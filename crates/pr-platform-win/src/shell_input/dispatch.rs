@@ -725,13 +725,9 @@ impl Drop for InputCore {
 }
 
 impl InputCore {
-    /// C# `PixelsToDip` / `ClientDip(x, y)`: pixels over `window.dpi_scale()`.
+    /// C# `PixelsToDip` / `ClientDip(x, y)`: `window.client_pixel_to_dip` (pixels over `dpi_scale`, from the image area origin).
     fn client_dip(&self, pixel_x: i32, pixel_y: i32) -> PointD {
-        let scale = self.deps.window.dpi_scale();
-        PointD {
-            x: f64::from(pixel_x) / scale,
-            y: f64::from(pixel_y) / scale,
-        }
+        self.deps.window.client_pixel_to_dip(pixel_x, pixel_y)
     }
 
     /// C# `IsOverImage(point)`: inside the image rectangle (`surface.image_origin()`, `image_actual_width/height`), `RectD::contains`.

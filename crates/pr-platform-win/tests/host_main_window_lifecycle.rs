@@ -31,6 +31,7 @@ use main_window_fixture::{
     take_built, wait_until,
 };
 use pr_app::coordinators::presenter::state::PresenterChanges;
+use pr_app::input::primitives::{RectD, SizeD};
 use pr_app::viewmodels::compare::CompareProperty;
 use pr_app::viewmodels::main::{ChangeSet, ImageChangingEventArgs, MainProperty};
 use pr_app::viewmodels::viewer_state::{ViewerChanges, ViewerProperty};
@@ -746,6 +747,46 @@ fn dpi_change_with_the_same_dip_size_still_updates_the_viewer_scale_and_decode_b
         "the decode box follows the new dpi in the same turn"
     );
     assert_ne!(decode_box, DecodeBox::UNBOUNDED);
+    finish(ui);
+}
+
+// Rust-only (image area): the decode box comes from the real client, so an area change decodes nothing again. The only check of the
+// `lifecycle.rs` side of that rule: it needs a real window, so CI does not run it.
+#[test]
+#[ignore = "native: needs desktop"]
+fn image_area_change_leaves_the_decode_box_unchanged_through_fit_layout_and_dpi_change() {
+    let ui = start_ui();
+    run(&ui, || {
+        let b = build(BuildOptions::default());
+        b.window.image_area_changed();
+        let before = b.size_source.target_decode_box();
+        b.window.set_image_area(Some(Rc::new(|client: SizeD, _| RectD {
+            x: 10.0,
+            y: 10.0,
+            width: client.width / 2.0,
+            height: client.height / 2.0,
+        })));
+
+        b.window.image_area_changed();
+        b.window.viewport().update_layout();
+
+        assert_eq!(b.size_source.target_decode_box(), before);
+        let client = b.shell.client_size_dip();
+        assert_eq!(
+            b.window.viewport().viewport_size(),
+            (client.width / 2.0, client.height / 2.0)
+        );
+
+        let hwnd = b.shell.hwnd();
+        let outer = window_rect(hwnd);
+        let new_dpi = (b.shell.dpi_scale() * 96.0 * 1.5).round() as i32;
+        send_dpi_changed(hwnd, new_dpi, outer);
+        let client = b.shell.client_size_dip();
+        assert_eq!(
+            b.size_source.target_decode_box(),
+            target_decode_box_for(client.width, client.height, b.shell.dpi_scale()).expect("a valid dpi")
+        );
+    });
     finish(ui);
 }
 

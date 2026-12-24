@@ -81,6 +81,12 @@ impl AppPaths {
         self.user_root().join("presets.json")
     }
 
+    /// Rust-only: layout choice and panel flags, next to `config.json`.
+    pub fn workspace_file(&self) -> PathBuf {
+        self.config_file
+            .with_file_name(crate::settings::workspace_settings::WORKSPACE_FILE_NAME)
+    }
+
     /// The folder of the per-user files (`<app>`, or the data root when isolated).
     fn user_root(&self) -> &Path {
         self.window_placement_file.parent().unwrap_or(Path::new(""))
@@ -246,10 +252,12 @@ mod tests {
         assert_eq!(p.collections_file(), app.join("collections.json"));
         assert_eq!(p.edits_file(), app.join("edits.json"));
         assert_eq!(p.presets_file(), app.join("presets.json"));
+        assert_eq!(p.workspace_file(), app.join("workspace.json"));
         let isolated = AppPaths::new(&local(), Some(r"D:\data"), true);
         assert_eq!(isolated.xmp_backup_dir(), PathBuf::from(r"D:\data\xmp-backup"));
         assert_eq!(isolated.edits_file(), PathBuf::from(r"D:\data\edits.json"));
         assert_eq!(isolated.presets_file(), PathBuf::from(r"D:\data\presets.json"));
+        assert_eq!(isolated.workspace_file(), PathBuf::from(r"D:\data\workspace.json"));
     }
 
     #[test]

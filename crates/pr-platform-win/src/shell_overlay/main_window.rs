@@ -23,13 +23,14 @@ use pr_l10n::localizer::{CurrentChangedSubscription, Localizer};
 use crate::host::contracts::{EventHandlerId, ShellWindowApi, ShellWindowEvent, WindowMessageHandler};
 use crate::host::frame_clock::HostFrameClock;
 use crate::host::main_window::core::{MainWindowFeature, MainWindowId, coalesced_wake};
+use crate::host::main_window::image_area::ImageAreaWindow;
 use crate::host::shell_window::ShellWindow;
 use crate::host::ui_dispatcher::Win32UiDispatcher;
 use crate::shell_overlay::messages::{OverlayInput, OverlayMessageHandler};
 use crate::shell_overlay::native::OverlayOs;
 use crate::shell_overlay::overlay::state::{OverlayMenuHost, ShellOverlay, ShellOverlayOptions, overlay_clock};
 use crate::shell_overlay::tooltips::{
-    DeferredTooltips, LocalPoster, NativeTooltipHost, OverlayTooltips, TooltipFactory,
+    DeferredTooltips, LocalPoster, NativeTooltipHost, OffsetTooltips, OverlayTooltips, TooltipFactory,
 };
 
 /// What the overlay needs from the shell window beyond [`ShellWindowApi`]: C# calls `ShellWindow.InsertMessageHandlerFirst`, which is on the concrete
@@ -37,11 +38,27 @@ use crate::shell_overlay::tooltips::{
 pub trait OverlayWindowPort: ShellWindowApi {
     /// C# `InsertMessageHandlerFirst(handler)`: the handler goes to the FRONT of the chain.
     fn insert_message_handler_first(&self, handler: Rc<dyn WindowMessageHandler>);
+
+    /// Rust-only: where this window's coordinates start in the real client (the image area origin).
+    fn origin_in_window(&self) -> PointD {
+        PointD { x: 0.0, y: 0.0 }
+    }
 }
 
 impl OverlayWindowPort for ShellWindow {
     fn insert_message_handler_first(&self, handler: Rc<dyn WindowMessageHandler>) {
         ShellWindow::insert_message_handler_first(self, handler);
+    }
+}
+
+impl OverlayWindowPort for ImageAreaWindow {
+    fn insert_message_handler_first(&self, handler: Rc<dyn WindowMessageHandler>) {
+        // The adapter's `ShellWindowApi` method passes the same `Rc` to the real window.
+        ShellWindowApi::insert_message_handler_first(self, handler);
+    }
+
+    fn origin_in_window(&self) -> PointD {
+        self.origin()
     }
 }
 
@@ -327,7 +344,13 @@ impl MainWindowOverlay {
                     Box::new(move || window.is_active())
                 },
                 menus,
-                tooltips: Some(Rc::clone(&tooltips) as Rc<dyn OverlayTooltips>),
+                // The overlay lays out in the image area; the control needs client rectangles. The message handler relays real points.
+                tooltips: Some(
+                    Rc::new(OffsetTooltips::new(Rc::clone(&tooltips) as Rc<dyn OverlayTooltips>, {
+                        let window = Rc::clone(&window);
+                        Box::new(move || window.origin_in_window())
+                    })) as Rc<dyn OverlayTooltips>,
+                ),
                 client_origin_on_screen_dip: {
                     let weak = weak.clone();
                     Some(Box::new(move || {
@@ -550,12 +573,18 @@ impl MainWindowOverlay {
         self.overlay.update(self.view_model.overlay_model());
     }
 
-    /// C# `ClientOriginOnScreenDip()`: [`client_origin_dip`] of `os.client_origin_on_screen(window.hwnd())` and `window.dpi_scale()`.
+    /// C# `ClientOriginOnScreenDip()`: [`client_origin_dip`] of `os.client_origin_on_screen(window.hwnd())` and `window.dpi_scale()`, plus the
+    /// Rust-only image area origin (the overlay's points are relative to it).
     pub fn client_origin_on_screen_dip(&self) -> PointD {
-        client_origin_dip(
+        let client = client_origin_dip(
             self.os.client_origin_on_screen(self.window.hwnd()),
             self.window.dpi_scale(),
-        )
+        );
+        let area = self.window.origin_in_window();
+        PointD {
+            x: client.x + area.x,
+            y: client.y + area.y,
+        }
     }
 
     /// C# `OnOverlayCommandFailed(actionName, exception)`: `view_model.report_action_failed(action_name, message)`; nothing when disposed.
@@ -612,6 +641,10 @@ impl MainWindowFeature for MainWindowOverlay {
 
     fn compare_bottom_margin(&self) -> Option<f64> {
         MainWindowOverlay::compare_bottom_margin(self)
+    }
+
+    fn on_image_area_changed(&self) {
+        self.mark_model_dirty();
     }
 
     /// The single entry that replaces the three C# `PropertyChanged` subscriptions.
