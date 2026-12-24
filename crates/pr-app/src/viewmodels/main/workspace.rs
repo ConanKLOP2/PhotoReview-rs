@@ -19,6 +19,7 @@ use pr_core::abstractions::UiAction;
 use pr_core::settings::workspace_settings::{LayoutChoice, MAX_CELL_DIP, MIN_CELL_DIP, WorkspaceSettings};
 use pr_core::text::eq_ignore_case;
 
+use super::navigation::Deferred;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::zoom_detail::catch_job;
 use crate::input::review_command::{PanelToggle, ReviewCommand, ReviewCommandType};
@@ -132,7 +133,7 @@ impl MainViewModel {
         if !self.workspace_layout_on() {
             return WorkspaceKeys::Off;
         }
-        if self.is_edit_mode() || self.workspace.want_develop.is_some() {
+        if self.is_edit_mode() || self.develop_wished() {
             return WorkspaceKeys::Develop;
         }
         match self.workspace_view() {
@@ -164,7 +165,7 @@ impl MainViewModel {
         }
         let next = if self.workspace_layout_on() {
             self.workspace.grid = false;
-            self.workspace.want_develop = None;
+            self.forget_develop_wish();
             LayoutChoice::Classic
         } else {
             LayoutChoice::Workspace
@@ -180,7 +181,7 @@ impl MainViewModel {
         if self.is_closed || !self.workspace_layout_on() {
             return ChangeSet::default();
         }
-        self.workspace.want_develop = None;
+        self.forget_develop_wish();
         let mut result = match view {
             WorkspaceView::Grid | WorkspaceView::Loupe => {
                 let mut result = self.close_multi_view();
@@ -202,37 +203,67 @@ impl MainViewModel {
         }
         let mut result = match module {
             WorkspaceModule::Library => {
-                self.workspace.want_develop = None;
+                self.forget_develop_wish();
                 self.leave_edit_mode()
             }
             WorkspaceModule::Develop => {
                 if !self.has_images() || self.edit.source.is_none() {
                     return ChangeSet::default();
                 }
-                self.workspace.want_develop = None;
-                let selected = self.presenter.multi_selected_path().map(str::to_owned);
-                let mut result = self.close_multi_view();
-                // The selected cell stays the photo, also when it is the other file of a pair.
-                if let Some(selected) = selected {
-                    let shown = self
-                        .presenter
-                        .current_presented_path()
-                        .is_some_and(|path| eq_ignore_case(path, &selected));
-                    if !shown || self.catalog.index_of(&selected) != self.catalog.current_index() {
-                        result.merge(self.show_core(&selected, self.folder_load_epoch));
-                    }
+                self.forget_develop_wish();
+                if self.deferred.is_empty() {
+                    return self.enter_develop();
                 }
-                let Some(photo) = self.action_source() else {
-                    return result;
-                };
-                self.workspace.grid = false;
-                self.workspace.want_develop = Some(photo);
-                result.merge(self.sync_develop_intent());
-                result
+                // Keys still wait to move on: Develop waits behind them, for the photo they lead to.
+                let folder_epoch = self.folder_load_epoch;
+                self.deferred
+                    .push_back((self.next_ticket, Deferred::ShowDevelop { folder_epoch }));
+                ChangeSet::default()
             }
         };
         result.workspace = true;
         result
+    }
+
+    /// Develop on the selected photo, now or as soon as it is on screen.
+    pub(super) fn enter_develop(&mut self) -> ChangeSet {
+        self.workspace.want_develop = None;
+        let selected = self.presenter.multi_selected_path().map(str::to_owned);
+        let mut result = self.close_multi_view();
+        // The selected cell stays the photo, also when it is the other file of a pair.
+        if let Some(selected) = selected {
+            let shown = self
+                .presenter
+                .current_presented_path()
+                .is_some_and(|path| eq_ignore_case(path, &selected));
+            if !shown || self.catalog.index_of(&selected) != self.catalog.current_index() {
+                result.merge(self.show_core(&selected, self.folder_load_epoch));
+            }
+        }
+        let Some(photo) = self.action_source() else {
+            return result;
+        };
+        self.workspace.grid = false;
+        self.workspace.want_develop = Some(photo);
+        result.merge(self.sync_develop_intent());
+        result.workspace = true;
+        result
+    }
+
+    /// Develop is asked for and not open yet: it waits for its photo, or behind keys that wait to move on.
+    fn develop_wished(&self) -> bool {
+        self.workspace.want_develop.is_some()
+            || self
+                .deferred
+                .iter()
+                .any(|(_, command)| matches!(command, Deferred::ShowDevelop { .. }))
+    }
+
+    /// Drops a wish for Develop, the parked one included.
+    pub(super) fn forget_develop_wish(&mut self) {
+        self.workspace.want_develop = None;
+        self.deferred
+            .retain(|(_, command)| !matches!(command, Deferred::ShowDevelop { .. }));
     }
 
     /// Opens or closes panels and remembers it.
@@ -315,7 +346,7 @@ impl MainViewModel {
     /// Esc: Develop to Loupe; Compare and Survey to the previous view; Loupe to Grid; in the grid nothing. Never closes
     /// the window.
     fn workspace_escape(&mut self) -> ChangeSet {
-        if self.is_edit_mode() || self.workspace.want_develop.is_some() {
+        if self.is_edit_mode() || self.develop_wished() {
             return self.show_view(WorkspaceView::Loupe);
         }
         if self.multi_view_visible() {
@@ -352,6 +383,10 @@ impl MainViewModel {
             self.workspace.compare_by_survey = false;
             return ChangeSet::default();
         }
+        let paths = survey_paths(&self.catalog, &self.survey_marks, None);
+        if let Some(refused) = self.survey_refusal(&paths) {
+            return refused;
+        }
         let mut result = self.close_multi_view();
         result.merge(self.toggle_survey());
         result
@@ -369,14 +404,11 @@ impl MainViewModel {
             result.merge(self.toggle_compare());
             return result;
         }
-        if self.file_action_gate.is_held() || !self.queued_file_commands.is_empty() {
-            return self.show_operation_busy();
-        }
         let presented = self.presented_path_of_current_entry();
         let mut paths = survey_paths(&self.catalog, &self.survey_marks, presented.as_deref());
         paths.truncate(MIN_SURVEY_CELLS);
-        if paths.is_empty() {
-            return self.show_survey_needs_two();
+        if let Some(refused) = self.survey_refusal(&paths) {
+            return refused;
         }
         let mut result = self.close_multi_view();
         result.merge(self.open_survey_with(paths));
@@ -384,6 +416,19 @@ impl MainViewModel {
             self.workspace.compare_by_survey = true;
         }
         result
+    }
+
+    /// What to answer when a survey of `paths` cannot open now; `None` when it can. Asked before an open view is
+    /// closed for that survey, so that a refusal leaves the view as it is.
+    fn survey_refusal(&mut self, paths: &[String]) -> Option<ChangeSet> {
+        if self.file_action_gate.is_held() || !self.queued_file_commands.is_empty() {
+            return Some(self.show_operation_busy());
+        }
+        if paths.is_empty() {
+            return Some(self.show_survey_needs_two());
+        }
+        // As `open_survey_with`, which says nothing here.
+        (self.folder_coordinator.pending_order() || !self.deferred.is_empty()).then(ChangeSet::default)
     }
 
     /// Opens edit mode once the wished photo is on screen; drops the wish when another view or photo came first.

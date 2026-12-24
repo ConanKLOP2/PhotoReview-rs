@@ -176,8 +176,10 @@ impl MainViewModel {
                     return ChangeSet::default();
                 };
                 let changes = self.finish_export(&running.source, result);
-                for waiter in std::mem::take(self.export.waiters.get_mut()) {
-                    self.file_action_gate.when_released(waiter);
+                // Asked again: a write may have started while the export ran.
+                let waiters = std::mem::take(self.export.waiters.get_mut());
+                for waiter in waiters {
+                    self.when_file_action_idle(waiter);
                 }
                 changes
             }
@@ -195,7 +197,7 @@ impl MainViewModel {
         }))
     }
 
-    /// Runs `waiter` through the file-action gate once the running export has ended.
+    /// Asks `when_file_action_idle` again for `waiter` once the running export has ended.
     pub(super) fn keep_export_waiter(&self, waiter: UiAction) {
         self.export.waiters.borrow_mut().push(waiter);
     }

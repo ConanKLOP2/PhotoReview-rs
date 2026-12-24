@@ -122,6 +122,11 @@ pub(super) enum Deferred {
     },
     /// Rust-only (W4): `step_by`.
     StepBy(i32),
+    /// Rust-only (W4): the Develop module behind a waiting command. It runs after every other parked command: edit mode
+    /// follows the photo, so it opens where the keys pressed after it lead too.
+    ShowDevelop {
+        folder_epoch: i64,
+    },
     /// Rust-only (R5a): a rating, flag or label key behind a waiting command; its photo is the one on screen when it
     /// runs.
     Metadata {
@@ -652,7 +657,7 @@ impl MainViewModel {
         // screen when the new scan fails.
         self.survey_marks.clear();
         // Rust-only (W4): a wait for Develop was for a photo of the folder being left. The grid stays.
-        self.workspace.want_develop = None;
+        self.forget_develop_wish();
         // Rust-only (E4): the edit of the photo being left is saved.
         let mut unfiltered = self.leave_edit_mode();
         unfiltered.merge(self.close_survey());
@@ -824,6 +829,11 @@ impl MainViewModel {
                 result.merge(self.show_action_not_run());
                 continue;
             }
+            // Rust-only (W4): see `Deferred::ShowDevelop`. There is one at most, so the loop ends.
+            if matches!(command, Deferred::ShowDevelop { .. }) && !self.deferred.is_empty() {
+                self.deferred.push_back((pressed_at, command));
+                continue;
+            }
             result.merge(self.run_deferred(command));
         }
         // Rust-only (W4): Develop may have waited for these keys.
@@ -852,6 +862,13 @@ impl MainViewModel {
             Deferred::ToggleQuickCollection => self.toggle_in_collection(QUICK_COLLECTION),
             Deferred::Skip => self.skip_core(),
             Deferred::Show { path, folder_epoch } => self.show_core(&path, folder_epoch),
+            Deferred::ShowDevelop { folder_epoch } => {
+                if folder_epoch != self.folder_load_epoch || self.is_closed || !self.workspace_layout_on() {
+                    ChangeSet::default()
+                } else {
+                    self.enter_develop()
+                }
+            }
             Deferred::FileTurn { ticket } => self.resume_file_turn(ticket),
             Deferred::Metadata {
                 change,

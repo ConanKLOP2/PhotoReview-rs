@@ -8,7 +8,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
+use pr_app::coordinators::develop::{
+    EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer, render_platform_image,
+};
+use pr_app::coordinators::export::{EXPORT_THREAD, ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
 use pr_app::input::review_command::{PanelToggle, ReviewCommand};
 use pr_app::input::shortcut_router::WorkspaceKeys;
 use pr_app::viewmodels::edit::{EDIT_HISTORY_LIMIT, EditHistory};
@@ -505,4 +508,132 @@ fn a_failed_write_does_not_hold_the_close() {
 
     assert!(!rig.env.vm.defer_close_for_file_action());
     assert!(!rig.env.vm.workspace_chrome().settings.panels.film);
+}
+
+/// A folder of three photos opened with the first one on screen while its Explorer order is still pending.
+fn pending_order() -> (MainEnv, Vec<String>) {
+    let mut env = MainEnv::new();
+    env.vm
+        .set_develop(Arc::new(FakeEdits::default()), Arc::new(render_platform_image));
+    env.vm
+        .set_edit_delay(Arc::new(|_: Duration, cancel: &CancelToken| !cancel.is_canceled()));
+    env.vm.set_workspace_store(
+        Arc::new(FakeWorkspaceStore::default()),
+        WorkspaceSettings {
+            layout: LayoutChoice::Workspace,
+            ..WorkspaceSettings::default()
+        },
+    );
+    let (folder, files) = env.images("pending_develop", &["1.png", "2.png", "3.png"]);
+    env.explorer.set_order(files.clone());
+    env.vm
+        .open_folder(&folder, Some(&files[0]))
+        .unwrap_or_else(|error| panic!("open: {error}"));
+    env.settle_holding("the opened file to be presented", &["Explorer"], |_| false);
+    (env, files)
+}
+
+fn settle_edit(env: &mut MainEnv) {
+    env.settle();
+    env.settle_until("the edit renders", |env| {
+        !env.vm.presenter().is_developing() && env.vm.is_idle()
+    });
+}
+
+#[test]
+fn develop_waits_behind_parked_keys_and_opens_on_the_photo_they_lead_to() {
+    let (mut env, files) = pending_order();
+    let epoch = env.vm.folder_load_epoch();
+
+    env.vm.show_photo(&files[1], epoch);
+    env.vm.show_module(WorkspaceModule::Develop);
+    assert_eq!(
+        env.vm.workspace_keys(),
+        WorkspaceKeys::Develop,
+        "Ctrl+Z stays with the edit"
+    );
+    assert!(!env.vm.is_edit_mode());
+    settle_edit(&mut env);
+
+    assert_eq!(env.vm.current_index(), 1);
+    assert!(env.vm.is_edit_mode());
+
+    let (mut env, files) = pending_order();
+    let epoch = env.vm.folder_load_epoch();
+    env.vm.show_photo(&files[1], epoch);
+    env.vm.show_module(WorkspaceModule::Develop);
+    env.vm.next();
+    settle_edit(&mut env);
+
+    assert_eq!(env.vm.current_index(), 2);
+    assert!(env.vm.is_edit_mode());
+}
+
+#[test]
+fn escape_takes_back_a_parked_develop() {
+    let (mut env, files) = pending_order();
+    let epoch = env.vm.folder_load_epoch();
+
+    env.vm.show_photo(&files[1], epoch);
+    env.vm.show_module(WorkspaceModule::Develop);
+    env.vm.apply_workspace_command(ReviewCommand::WORKSPACE_ESCAPE);
+    assert_eq!(env.vm.workspace_keys(), WorkspaceKeys::Loupe);
+    settle_edit(&mut env);
+
+    assert_eq!(env.vm.current_index(), 1);
+    assert!(!env.vm.is_edit_mode());
+}
+
+#[test]
+fn a_survey_that_cannot_open_leaves_compare_open() {
+    // A numbered pair, compared from the last photo: no photo follows it, so there is nothing to survey.
+    let mut rig = Rig::workspace();
+    let (folder, _) = rig.env.images("pair", &["a.jpg", "a (1).jpg"]);
+    rig.env.open(&folder);
+    rig.env.vm.last();
+    rig.settle();
+    assert_eq!(rig.at().1, WorkspaceView::Compare);
+
+    rig.view(WorkspaceView::Survey);
+
+    assert_eq!(rig.at().1, WorkspaceView::Compare);
+    assert!(!rig.env.vm.survey().is_open());
+}
+
+struct FakeExporter;
+
+impl JpegExporter for FakeExporter {
+    fn export(
+        &self,
+        _request: &ExportRequest,
+        _cancel: &CancelToken,
+        _stage: &dyn Fn(ExportStage),
+    ) -> Result<Exported, ExportFailure> {
+        Err(ExportFailure::Canceled)
+    }
+}
+
+#[test]
+fn a_close_held_by_an_export_still_waits_for_the_settings_write() {
+    let mut rig = Rig::workspace();
+    rig.env.vm.set_exporter(Arc::new(FakeExporter));
+    rig.env.vm.export_current();
+    rig.env.vm.toggle_panels(PanelToggle::Film);
+    assert!(rig.env.vm.defer_close_for_file_action());
+    let released = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&released);
+    assert!(
+        !rig.env
+            .vm
+            .when_file_action_idle(Box::new(move || flag.store(true, Ordering::SeqCst)))
+    );
+
+    assert!(rig.env.runner.run_tagged(EXPORT_THREAD));
+    rig.env.pump();
+    assert!(!rig.env.vm.is_exporting());
+    assert!(!released.load(Ordering::SeqCst), "the settings are not written yet");
+
+    assert!(rig.env.runner.run_tagged(SAVE));
+    rig.env.pump();
+    assert!(released.load(Ordering::SeqCst));
 }
