@@ -332,6 +332,32 @@ fn a_photo_rated_into_its_jpeg_after_the_move_comes_back() {
 }
 
 #[test]
+fn a_file_that_returns_with_the_wrong_size_is_reported_as_returned_unverified() {
+    let f = Fixture::new();
+    let mut undo = f.undo();
+    let single = moved(&f, "a.jpg");
+    let pair = moved_pair(&f, "c");
+    undo.register_batch(&[BatchUndoItem::Single(&single), BatchUndoItem::Group(&pair)]);
+    // Moves 1 and 2 bring the pair back, move 3 the single photo: the last file of each is rewritten on arrival.
+    for (nth, name) in [(2, "c.cr2"), (3, "a.jpg")] {
+        f.fs.after_move(
+            nth,
+            vec![Action::Add {
+                path: original(name),
+                size: 3,
+                stamp: write_time(),
+            }],
+        );
+    }
+
+    let results = ctrl_z(&mut undo);
+
+    assert!(results.iter().all(|result| !result.succeeded), "{results:?}");
+    assert_eq!(results[0].returned_unverified, [original("c.cr2")]);
+    assert_eq!(results[1].returned_unverified, [original("a.jpg")]);
+}
+
+#[test]
 fn two_partly_failing_pairs_each_close_their_own_failed_line() {
     let f = Fixture::new();
     let mut undo = f.undo();

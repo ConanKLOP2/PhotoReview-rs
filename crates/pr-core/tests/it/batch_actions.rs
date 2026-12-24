@@ -219,6 +219,86 @@ fn plan_batch_bin_overflow_keeps_room_for_travelling_sidecars() {
 }
 
 #[test]
+fn plan_batch_bin_room_for_sidecars_is_one_mebibyte_per_photo() {
+    const NEEDED: u64 = 60 + 1_048_576;
+    for (capacity, overflow) in [(NEEDED, None), (NEEDED - 1, Some(ONE))] {
+        let fx = carrying();
+        fx.add_file(ONE, 60);
+        fx.bin.set_capacity(r"C:\", capacity);
+
+        let plan = plan(&fx, vec![photo(ONE)], Recycle, None);
+
+        assert_eq!(plan.bin_overflow.as_deref(), overflow, "{capacity}");
+    }
+}
+
+#[test]
+fn plan_batch_only_a_delete_that_carries_sidecars_ignores_an_unreadable_sidecar() {
+    let cases = [
+        (true, Recycle, RAW_XMP, true),
+        (false, Recycle, RAW_XMP, false),
+        (true, Recycle, RAW, false),
+        (true, Move, RAW_XMP, false),
+    ];
+    for (carries, operation, unreadable, runs) in cases {
+        let fx = if carries { carrying() } else { Fixture::new() };
+        for path in [JPEG, RAW, RAW_XMP] {
+            fx.add_file(path, 10);
+        }
+        fx.hooks.set_stat_hook(Some(Arc::new(move |path: &Path| {
+            (path == Path::new(unreadable)).then(|| io::Error::other("access denied"))
+        })));
+        let group = CaptureGroup::new(JPEG, RAW, Some(RAW_XMP.to_owned())).expect("valid capture group");
+        let target = BatchTarget {
+            source: JPEG.to_owned(),
+            group: Some(group),
+        };
+
+        let plan = plan(&fx, vec![target], operation, Some("sel"));
+
+        let case = (carries, operation, unreadable);
+        if runs {
+            assert!(plan.excluded.is_empty(), "{case:?}: {:?}", plan.excluded);
+            assert_eq!(plan.files, 2, "{case:?}");
+        } else {
+            assert_eq!(plan.excluded, [(JPEG.to_owned(), BatchExclusion::Missing)], "{case:?}");
+            assert!(plan.items.is_empty(), "{case:?}");
+        }
+    }
+}
+
+#[test]
+fn execute_batch_item_pair_with_a_partner_still_missing_runs() {
+    let fx = Fixture::new();
+    fx.add_file(JPEG, 20);
+    let plan = plan(&fx, vec![pair()], Recycle, None);
+
+    let outcome = run(&fx, &plan, &plan.items[0]);
+
+    assert!(succeeded(&outcome), "{outcome:?}");
+    assert!(!fx.file_exists(JPEG));
+}
+
+#[test]
+fn execute_batch_item_sidecar_that_appeared_after_planning_stops_the_photo() {
+    let fx = carrying();
+    fx.add_file(JPEG, 20);
+    fx.add_file(RAW, 30);
+    let group = CaptureGroup::new(JPEG, RAW, Some(RAW_XMP.to_owned())).expect("valid capture group");
+    let target = BatchTarget {
+        source: JPEG.to_owned(),
+        group: Some(group),
+    };
+    let plan = plan(&fx, vec![target], Recycle, None);
+    fx.add_file(RAW_XMP, 5);
+
+    let outcome = run(&fx, &plan, &plan.items[0]);
+
+    assert_eq!(outcome, BatchOutcome::Changed);
+    assert!(fx.file_exists(JPEG) && fx.file_exists(RAW) && fx.file_exists(RAW_XMP));
+}
+
+#[test]
 fn execute_batch_item_file_changed_after_planning_is_not_touched() {
     let fx = Fixture::new();
     fx.add_file(ONE, 10);
