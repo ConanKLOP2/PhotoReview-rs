@@ -32,7 +32,7 @@ pub struct Snapshot {
     /// The parameter the keys change.
     pub chosen: Option<EditParam>,
     pub target: Option<Target>,
-    /// What [`curve_points`] makes of the recipe; `None` without one.
+    /// What [`curve_points`] makes of the curve on screen; `None` without a recipe.
     pub points: Option<Arc<[f32; 256]>>,
 }
 
@@ -45,12 +45,18 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
         return Snapshot::default();
     };
     let (rows, sliders) = edit_rows::rows(vm, &recipe, PanelKind::Curve);
+    // Before shows the photo without its curve.
+    let curve = if vm.is_before_shown() {
+        [0; 3]
+    } else {
+        recipe.develop.curve
+    };
     Snapshot {
         rows,
         sliders,
         chosen: vm.edit_param(),
         target: Some(target),
-        points: Some(Arc::new(curve_points(recipe.develop.curve))),
+        points: Some(Arc::new(curve_points(curve))),
     }
 }
 

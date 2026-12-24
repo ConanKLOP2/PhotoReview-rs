@@ -1,5 +1,6 @@
 //! Rust-only (no C# counterpart): the Develop panel (steps W6 and W10): one value text and one mouse slider per edit
-//! parameter but those of the tone curve ([`super::curve`]), Reset all and Before/After. While the row of the chosen
+//! parameter but those of the tone curve ([`super::curve`]) and of the crop ([`super::geometry`]), Reset all and
+//! Before/After. While the row of the chosen
 //! parameter is on screen the overlay's edit panel is hidden (`develop_values_visible`). The rows themselves are in
 //! [`edit_rows`].
 
@@ -19,8 +20,6 @@ use crate::workspace::scene::ItemKind;
 /// [`edit_rows`], the buttons these.
 const RESET_CODE: u32 = 128;
 const BEFORE_CODE: u32 = 129;
-const CROP_CODE: u32 = 130;
-const KEEP_RATIO_CODE: u32 = 131;
 
 /// What the commands of one scene are for. A press begun under another target does nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,8 +57,6 @@ pub struct Snapshot {
     pub target: Option<Target>,
     /// The unedited photo is on screen.
     pub before: bool,
-    /// The crop frame is open; the value: a drag keeps the ratio.
-    pub crop: Option<bool>,
 }
 
 impl Snapshot {
@@ -90,6 +87,8 @@ pub enum Command {
     /// Opens the crop frame, or closes it and keeps the crop.
     Crop,
     KeepRatio,
+    /// Turns the photo by this many quarter turns clockwise.
+    Turn(i32),
 }
 
 pub fn key(_revisions: &Revisions) -> Option<Revisions> {
@@ -117,7 +116,6 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
         chosen: vm.edit_param(),
         target: Some(target),
         before: vm.is_before_shown(),
-        crop: vm.is_cropping().then(|| vm.crop_keeps_ratio()),
     }
 }
 
@@ -158,30 +156,6 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         },
         true,
     );
-    let area = out.row(ROW);
-    let crop = out.text(WorkspaceText::Crop);
-    out.push(
-        target.index(CROP_CODE),
-        RectD { width, ..area },
-        ItemKind::Button {
-            text: crop,
-            active: snapshot.crop.is_some(),
-        },
-        true,
-    );
-    if let Some(checked) = snapshot.crop {
-        let text = out.text(WorkspaceText::KeepRatio);
-        out.push(
-            target.index(KEEP_RATIO_CODE),
-            RectD {
-                x: area.right() - width,
-                width,
-                ..area
-            },
-            ItemKind::Check { text, checked },
-            true,
-        );
-    }
 }
 
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
@@ -197,8 +171,6 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
         (Some(param), outcome) => slider_command(param, outcome, item)?,
         (None, Outcome::Click { .. }) if code == RESET_CODE => Command::ResetAll,
         (None, Outcome::Click { .. }) if code == BEFORE_CODE => Command::BeforeAfter,
-        (None, Outcome::Click { .. }) if code == CROP_CODE => Command::Crop,
-        (None, Outcome::Click { .. }) if code == KEEP_RATIO_CODE => Command::KeepRatio,
         _ => return None,
     };
     Some(Action {
@@ -249,6 +221,7 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         Command::BeforeAfter => vm.toggle_before_after(),
         Command::Crop => vm.toggle_crop(),
         Command::KeepRatio => vm.toggle_crop_ratio(),
+        Command::Turn(turns) => vm.edit_turn(photo, epoch, turns),
     }
 }
 

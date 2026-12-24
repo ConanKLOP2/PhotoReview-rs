@@ -63,6 +63,7 @@ pub struct ImageCall {
     pub original_width: i32,
     pub original_height: i32,
     pub is_same_source_swap: bool,
+    pub quarter_turns: i32,
 }
 
 /// Everything the sink was told, in call order per kind.
@@ -118,6 +119,7 @@ impl IPresentationSink for RecordingSink {
             original_width: change.original_width,
             original_height: change.original_height,
             is_same_source_swap: change.is_same_source_swap,
+            quarter_turns: change.quarter_turns,
         });
     }
 

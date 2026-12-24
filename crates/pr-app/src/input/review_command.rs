@@ -154,6 +154,8 @@ pub enum ReviewCommandType {
     SelectAll = 61,
     /// Rust-only: brings back the edit step the last undo or jump left.
     EditRedo = 62,
+    /// Rust-only: turns the photo by `action_index` quarter turns, -1 left or 1 right.
+    EditTurn = 63,
 }
 
 impl ReviewCommandType {
@@ -161,7 +163,7 @@ impl ReviewCommandType {
     /// Recycle, RunAction, Undo, MoveToFolder, CopyToFolder, ToggleInfoOverlay, Fullscreen, ToggleCompare, ClickZoom,
     /// ToggleKeepZoom, OpenFolder, CustomZoom, ToggleCaptureMember, Refresh, OpenInDefaultEditor, RenameFile; and for the
     /// Rust-only SetRating, SetFlag, SetLabel, ToggleQuickCollection, MarkForSurvey, ToggleSurvey, SurveyPrevious,
-    /// SurveyNext, SurveyDrop, ExportJpeg, ToggleEdit, EditSelect, EditReset, and every workspace command except
+    /// SurveyNext, SurveyDrop, ExportJpeg, ToggleEdit, EditSelect, EditReset, EditTurn, and every workspace command except
     /// GridMove and CellSize. Every other kind is false, EditAdjust included (`[` and `]` repeat).
     pub fn ignores_auto_repeat(self) -> bool {
         matches!(
@@ -210,6 +212,7 @@ impl ReviewCommandType {
                 | Self::EditUndo
                 | Self::SelectAll
                 | Self::EditRedo
+                | Self::EditTurn
         )
     }
 
@@ -368,6 +371,14 @@ impl ReviewCommand {
         Self {
             force_picker: all,
             ..Self::new(ReviewCommandType::EditReset)
+        }
+    }
+
+    /// Rust-only: a quarter turn left (-1) or right (1).
+    pub fn edit_turn(turns: i32) -> Self {
+        Self {
+            action_index: turns,
+            ..Self::new(ReviewCommandType::EditTurn)
         }
     }
 

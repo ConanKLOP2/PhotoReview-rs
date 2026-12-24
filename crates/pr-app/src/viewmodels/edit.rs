@@ -114,7 +114,8 @@ impl EditParam {
 
     /// The value of this parameter in `recipe`.
     pub fn value(self, recipe: &EditRecipe) -> i32 {
-        let crop = recipe.crop.unwrap_or_default();
+        // Ratio and offsets as the turned photo shows them: left and right are those of the screen.
+        let crop = recipe.crop.unwrap_or_default().turned(recipe.geometry.turns);
         match self {
             Self::Exposure => recipe.exposure,
             Self::Temperature => recipe.temperature,
@@ -156,7 +157,9 @@ impl EditParam {
             Self::CurveMiddle => recipe.develop.curve[1] = value,
             Self::CurveHigh => recipe.develop.curve[2] = value,
             Self::CropRatio | Self::CropSize | Self::CropX | Self::CropY => {
-                recipe.crop = Some(self.with_crop(recipe.crop.unwrap_or_default(), value));
+                let turns = recipe.geometry.turns.rem_euclid(4);
+                let shown = recipe.crop.unwrap_or_default().turned(turns);
+                recipe.crop = Some(self.with_crop(shown, value).turned(4 - turns));
             }
         }
         // Drops a crop that keeps the whole photo.

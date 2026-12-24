@@ -14,13 +14,13 @@
 //! The preset file is read when edit mode opens and after a save, one job at a time on a worker. A window close waits
 //! for a preset save.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
 use pr_core::abstractions::UiAction;
 use pr_core::edit::preset::{EditClipboard, Preset, PresetStore, PresetValues, SaveOutcome, preset_name};
-use pr_core::edit::recipe::{CropRecipe, CropRect, EditRecipe};
+use pr_core::edit::recipe::{CropRecipe, CropRect, EditRecipe, Geometry};
 use pr_core::edit::store::Fingerprint;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
@@ -114,6 +114,8 @@ struct Session {
     drag: Option<Drag>,
     /// The crop frame is open.
     cropping: Option<OpenCrop>,
+    /// The frame and the size of the whole photo as last seen on screen: it stays while a turned photo is rendered.
+    frame: Cell<Option<(CropRect, (i32, i32))>>,
     /// A drag begun under another number is stale: another photo, or a drag cancelled or interrupted by a key while
     /// the button is held.
     gesture: u64,
@@ -218,6 +220,17 @@ impl Session {
     }
 }
 
+/// What Before shows: the unedited photo, in the same quarter turn.
+fn before_look(recipe: &EditRecipe) -> EditLook {
+    EditLook {
+        geometry: Geometry {
+            turns: EditLook::of(recipe).geometry.turns,
+            straighten: 0,
+        },
+        ..EditLook::default()
+    }
+}
+
 /// The first parameter the overlay shows: a window of its rows with the chosen one near the middle.
 fn first_overlay_row(chosen: EditParam) -> usize {
     let at = EditParam::ALL.iter().position(|&param| param == chosen).unwrap_or(0);
@@ -287,13 +300,16 @@ impl MainViewModel {
             return self.show_action_not_run();
         }
         // Rust-only (multi-select): what would change one photo of a selection.
-        if matches!(action, EditAction::Paste | EditAction::ApplyPreset(_))
-            && let Some(refused) = self.route_photo_command(super::selection::PhotoCommand::Edit)
+        if matches!(
+            action,
+            EditAction::Paste | EditAction::ApplyPreset(_) | EditAction::Turn(_)
+        ) && let Some(refused) = self.route_photo_command(super::selection::PhotoCommand::Edit)
         {
             return refused;
         }
         match action {
             EditAction::Toggle => self.toggle_edit_mode(),
+            EditAction::Turn(turns) => self.edit_turn(photo, folder_epoch, *turns),
             EditAction::Copy => {
                 let Some(recipe) = self.edit_recipe() else {
                     return ChangeSet::default();
@@ -356,6 +372,10 @@ impl MainViewModel {
             ReviewCommandType::EditSelect => self.edit_select(command.action_index),
             ReviewCommandType::EditAdjust => self.edit_adjust(command.action_index, command.force_picker),
             ReviewCommandType::EditReset => self.edit_reset(command.force_picker),
+            ReviewCommandType::EditTurn => match self.edit_photo().map(str::to_owned) {
+                Some(photo) => self.edit_turn(&photo, self.folder_load_epoch, command.action_index),
+                None => ChangeSet::default(),
+            },
             _ => ChangeSet::default(),
         }
     }
@@ -524,6 +544,27 @@ impl MainViewModel {
         self.change_edit(Gesture::Step, |_, _| EditRecipe::default())
     }
 
+    /// Turns the photo by `turns` quarter turns clockwise, as one step; refused like [`Self::edit_drag`]. The chosen
+    /// parameter stays.
+    pub fn edit_turn(&mut self, photo: &str, folder_epoch: i64, turns: i32) -> ChangeSet {
+        let Some(param) = self.edit_param() else {
+            return ChangeSet::default();
+        };
+        if !self.choose_param(photo, folder_epoch, param) {
+            return ChangeSet::default();
+        }
+        self.change_edit(Gesture::Step, move |_, mut recipe| {
+            recipe.geometry.turns = (recipe.geometry.turns.rem_euclid(4) + turns.rem_euclid(4)) % 4;
+            recipe
+        })
+    }
+
+    /// The parameter whose slider or crop frame is held.
+    pub(crate) fn edit_drag_param(&self) -> Option<EditParam> {
+        let session = self.edit.session.as_ref()?;
+        session.drag.as_ref().map(|drag| drag.param)
+    }
+
     /// The crop frame is open.
     pub fn is_cropping(&self) -> bool {
         self.edit
@@ -545,19 +586,54 @@ impl MainViewModel {
         self.crop_changed()
     }
 
-    /// The kept part and the size of the whole photo, in pixels; `None` without the frame and until the whole photo is on
-    /// screen.
+    /// The kept part and the size of the whole photo, in pixels, both as turned on screen; `None` without the frame and
+    /// until the whole photo is on screen. While a turned photo is rendered the frame of the one still shown stays.
     pub fn crop_frame(&self) -> Option<(CropRect, (i32, i32))> {
+        if !self.is_cropping() {
+            return None;
+        }
+        let session = self.edit.session.as_ref()?;
+        if let Some(frame) = self.crop_frame_now() {
+            session.frame.set(Some(frame));
+            return Some(frame);
+        }
+        session
+            .frame
+            .get()
+            .filter(|_| self.presenter.uncropped_size().is_some())
+    }
+
+    /// [`Self::crop_frame`] only while the screen shows the whole photo of the current recipe.
+    fn crop_frame_now(&self) -> Option<(CropRect, (i32, i32))> {
         if !self.is_cropping() {
             return None;
         }
         let recipe = self.edit_recipe()?;
         let (width, height) = self.presenter.uncropped_size()?;
+        let look = EditLook {
+            crop: None,
+            ..EditLook::of(&recipe)
+        };
+        let whole = look.size(width, height);
         let shown = (
             self.presenter.current_original_width(),
             self.presenter.current_original_height(),
         );
-        (shown == (width, height)).then(|| (recipe.crop.unwrap_or_default().rect(width, height), (width, height)))
+        if shown != whole {
+            return None;
+        }
+        // The stored crop is of the photo before its turn.
+        let turns = look.geometry.turns;
+        let unturned = EditLook {
+            geometry: Geometry {
+                turns: 0,
+                ..look.geometry
+            },
+            ..look
+        };
+        let (across, down) = unturned.size(width, height);
+        let rect = recipe.crop.unwrap_or_default().rect(across, down);
+        Some((rect.turned(across, down, turns), whole))
     }
 
     /// Opens the crop frame over the whole photo, or closes it and keeps the crop (R, Enter, the button). The frame is
@@ -613,7 +689,7 @@ impl MainViewModel {
     /// `part` of the crop frame is `by` (fractions of the photo) from where the drag began, on the `photo` and folder load
     /// it began on. Ended by [`Self::edit_drag_end`]; refused like [`Self::edit_drag`].
     pub fn crop_drag(&mut self, photo: &str, folder_epoch: i64, part: CropPart, by: PointD) -> ChangeSet {
-        let Some((_, (width, height))) = self.crop_frame() else {
+        let Some((_, (width, height))) = self.crop_frame_now() else {
             return ChangeSet::default();
         };
         if !self.choose_param(photo, folder_epoch, EditParam::CropSize) {
@@ -623,16 +699,24 @@ impl MainViewModel {
         let gesture = self.drag_gesture();
         self.change_edit(gesture, |_, recipe| {
             let crop = recipe.crop.unwrap_or_default();
-            let own = crop.ratio_width == 0 || crop.ratio_height == 0;
+            // The frame is dragged as the screen shows it, turned; the crop is stored before the turn.
+            let turns = recipe.geometry.clamped().turns;
+            let seen = crop.turned(turns);
+            let (across, down) = if turns % 2 == 1 {
+                (height, width)
+            } else {
+                (width, height)
+            };
+            let own = seen.ratio_width == 0 || seen.ratio_height == 0;
             let terms = if own {
                 (width, height)
             } else {
-                (crop.ratio_width, crop.ratio_height)
+                (seen.ratio_width, seen.ratio_height)
             };
             let shape = f64::from(terms.0) / f64::from(terms.1.max(1));
             let delta = (by.x * f64::from(width), by.y * f64::from(height));
             let rect = dragged(
-                crop.rect(width, height),
+                crop.rect(across, down).turned(across, down, turns),
                 part,
                 delta,
                 (width, height),
@@ -642,14 +726,19 @@ impl MainViewModel {
             let moves = part == CropPart::at(0, 0);
             let ratio = (keep || moves).then_some((crop.ratio_width, crop.ratio_height));
             EditRecipe {
-                crop: Some(CropRecipe::from_rect(rect, width, height, ratio)),
+                crop: Some(CropRecipe::from_rect(
+                    rect.turned(width, height, 4 - turns),
+                    across,
+                    down,
+                    ratio,
+                )),
                 ..recipe
             }
             .clamped()
         })
     }
 
-    /// While the crop frame is open the screen shows the photo with `recipe`'s tone, whole.
+    /// While the crop frame is open the screen shows the photo with `recipe`'s look, uncropped.
     fn crop_look(&self, recipe: &EditRecipe) -> Option<EditLook> {
         self.is_cropping().then(|| EditLook {
             crop: None,
@@ -675,9 +764,9 @@ impl MainViewModel {
         }
     }
 
-    /// The unedited photo is on screen.
+    /// The unedited photo is on screen, turned as the edit turns it.
     pub fn is_before_shown(&self) -> bool {
-        !self.is_cropping() && self.presenter.display_look().is_some_and(|look| look.is_neutral())
+        !self.is_cropping() && self.presenter.display_look().is_some()
     }
 
     /// Before/After: the unedited photo, or the edited one again.
@@ -699,7 +788,8 @@ impl MainViewModel {
             // The frame would lie on a photo without its edit.
             before_changes = self.close_crop();
             self.edit_drag_end();
-            self.presenter.set_display_look(Some(EditLook::default()))
+            let look = self.edit_recipe().map(|recipe| before_look(&recipe));
+            self.presenter.set_display_look(look)
         } else {
             self.presenter.set_display_look(None)
         };
@@ -971,6 +1061,7 @@ impl MainViewModel {
     fn remember_crop(&mut self, crop: Option<CropRecipe>) {
         let known = self.edit_history().map_or(0, |(states, _)| states.len() - 1);
         if let Some(session) = self.edit.session.as_mut() {
+            session.frame.set(None);
             session.cropping = Some(OpenCrop {
                 base: crop,
                 back: crop,
@@ -1076,6 +1167,7 @@ impl MainViewModel {
             timer: None,
             drag: None,
             cropping: None,
+            frame: Cell::new(None),
             gesture: open_id,
         });
         let mut result = if handle.is_some() {
@@ -1255,6 +1347,8 @@ impl MainViewModel {
                     self.remember_crop(handle.recipe.crop);
                     let screen = self.crop_look(&handle.recipe);
                     result.merge(self.show_look(screen));
+                } else if self.is_before_shown() {
+                    result.merge(self.show_look(Some(before_look(&handle.recipe))));
                 }
                 // The panel shows the values that were read, also when the status line reads the same.
                 result.metadata = true;

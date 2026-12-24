@@ -59,8 +59,10 @@ fn classic_never_answers_with_a_workspace_command() {
                         ..state(WorkspaceKeys::Off)
                     };
                     if let Some(command) = press(&router, key, KeyModifiers(bits), state) {
+                        // A turn is an edit command, so Classic has it too, in edit mode.
+                        let turn = is_edit_mode && command.kind == ReviewCommandType::EditTurn;
                         assert!(
-                            (command.kind as u8) < ReviewCommandType::ShowGrid as u8,
+                            turn || (command.kind as u8) < ReviewCommandType::ShowGrid as u8,
                             "{key:?} {bits} {command:?}"
                         );
                     }

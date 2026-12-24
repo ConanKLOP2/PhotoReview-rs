@@ -224,6 +224,17 @@ fn a_row_says_what_changed() {
 }
 
 #[test]
+fn a_turn_is_named_by_its_direction() {
+    let (mut env, _) = editing();
+    let (photo, epoch) = target(&env);
+    for turns in [1, -1, 2] {
+        env.vm.edit_turn(&photo, epoch, turns);
+    }
+
+    assert_eq!(rows(&env), ["*Rotate 180°", "Rotate left", "Rotate right", "Start"]);
+}
+
+#[test]
 fn one_value_back_at_neutral_is_not_a_reset() {
     let (mut env, _) = editing();
     env.vm.edit_adjust(1, false);

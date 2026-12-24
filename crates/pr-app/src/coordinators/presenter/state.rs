@@ -23,7 +23,6 @@ use pr_core::text::ignore_case_key;
 use pr_imaging::cache::thumbnails::{ThumbnailCache, ThumbnailResult};
 use pr_imaging::cache_key::ImageCacheKey;
 use pr_imaging::decode_types::{DecodedImage, PlatformImage};
-use pr_imaging::develop::CropRecipe;
 use pr_imaging::service::{PreviewError, PreviewImage, PreviewImageService, PreviewResult};
 
 use crate::coordinators::traits::{IPreloadController, IPresentationSink};
@@ -155,6 +154,9 @@ pub struct ImageChange<'a> {
     pub original_height: i32,
     /// C# `IsSameSourceSwap`: true only during a zoom-detail swap of the SAME source.
     pub is_same_source_swap: bool,
+    /// Rust-only (D14): the clockwise quarter turns (0 to 3) from the picture that was on screen to this one; 0 unless
+    /// `is_same_source_swap`.
+    pub quarter_turns: i32,
 }
 
 /// Construction arguments of [`ImagePresenter::new`] (the C# constructor parameters minus the catalog, the settings and the session getters, which are per-call, and minus the compare view model).
@@ -511,8 +513,9 @@ pub struct ImagePresenter {
     pub(super) current_image: Option<PlatformImage>,
     pub(super) current_original_width: i32,
     pub(super) current_original_height: i32,
-    /// Rust-only (E7): the crop of the image on screen; `current_original_*` are already the cropped size.
-    pub(super) shown_crop: Option<CropRecipe>,
+    /// Rust-only (E7): the look of an image on screen that is cropped, turned or straightened; `current_original_*`
+    /// already are its size.
+    pub(super) shown_look: Option<EditLook>,
     pub(super) is_same_source_swap: bool,
     pub(super) status_text: String,
     pub(super) status_needs_attention: bool,
@@ -614,7 +617,7 @@ impl ImagePresenter {
             current_image: None,
             current_original_width: 0,
             current_original_height: 0,
-            shown_crop: None,
+            shown_look: None,
             is_same_source_swap: false,
             status_text: String::new(),
             status_needs_attention: false,
@@ -734,11 +737,11 @@ impl ImagePresenter {
         self.current_photo_info.as_ref()
     }
 
-    /// Rust-only (E7): [`Self::current_photo_info`] with the sizes of the crop on screen.
+    /// Rust-only (E7): [`Self::current_photo_info`] with the sizes of the look on screen.
     pub fn shown_photo_info(&self) -> Option<PhotoInfo> {
         let info = self.current_photo_info.as_ref()?;
-        Some(match &self.shown_crop {
-            Some(crop) => info.cropped(crop),
+        Some(match &self.shown_look {
+            Some(look) => info.reshaped(look),
             None => info.clone(),
         })
     }
@@ -833,7 +836,7 @@ impl ImagePresenter {
         self.develop.display_look()
     }
 
-    /// Rust-only (W15): the size of the photo on screen without its crop.
+    /// Rust-only (W15): the size of the upright photo on screen, before its look.
     pub fn uncropped_size(&self) -> Option<(i32, i32)> {
         self.develop.uncropped_size(&self.clock)
     }
@@ -1178,7 +1181,7 @@ impl ImagePresenter {
         match shown {
             Shown::Base => self.assign_image(image, original_width, original_height, path, None),
             Shown::Edited(edited) => {
-                self.assign_image(Some(edited.image), edited.width, edited.height, path, edited.crop);
+                self.assign_image(Some(edited.image), edited.width, edited.height, path, edited.look);
             }
             Shown::Hold => {}
         }
@@ -1192,24 +1195,26 @@ impl ImagePresenter {
             developed.width,
             developed.height,
             None,
-            developed.crop,
+            developed.look,
         );
         self.is_same_source_swap = false;
     }
 
     /// The assignment of [`Self::update_current_image`], with the image exactly as given. `original_*` belong to it:
-    /// cropped when `crop` is set.
+    /// those of `look` when it is set.
     pub(super) fn assign_image(
         &mut self,
         image: Option<PlatformImage>,
         original_width: i32,
         original_height: i32,
         path: Option<&str>,
-        crop: Option<CropRecipe>,
+        look: Option<EditLook>,
     ) {
         // Dimensions first: the sink's image-changed callback reads them to size the element.
         let has_image = image.is_some();
-        self.shown_crop = if has_image { crop } else { None };
+        let turns_of = |look: Option<EditLook>| look.map_or(0, |look| look.geometry.turns);
+        let turned = turns_of(look) - turns_of(self.shown_look);
+        self.shown_look = if has_image { look } else { None };
         self.current_original_width = if has_image { original_width } else { 0 };
         self.current_original_height = if has_image { original_height } else { 0 };
         self.current_image.clone_from(&image);
@@ -1230,6 +1235,11 @@ impl ImagePresenter {
             original_width: self.current_original_width,
             original_height: self.current_original_height,
             is_same_source_swap: self.is_same_source_swap,
+            quarter_turns: if self.is_same_source_swap {
+                turned.rem_euclid(4)
+            } else {
+                0
+            },
         };
         self.sink.set_current_image(image, is_file_change, &change);
         self.sync_viewer_zoom_from_sink();

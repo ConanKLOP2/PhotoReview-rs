@@ -445,7 +445,8 @@ impl ShellInputHost for MainWindowInputHost {
             ReviewCommandType::ToggleEdit
             | ReviewCommandType::EditSelect
             | ReviewCommandType::EditAdjust
-            | ReviewCommandType::EditReset => self.call(|vm| vm.apply_edit_command(command)),
+            | ReviewCommandType::EditReset
+            | ReviewCommandType::EditTurn => self.call(|vm| vm.apply_edit_command(command)),
             // Rust-only (W4): without a grid to ask, only left and right move.
             ReviewCommandType::GridMove => {
                 if let Some(key) = command.grid_key() {

@@ -329,6 +329,7 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
         | K::EditSelect
         | K::EditAdjust
         | K::EditReset
+        | K::EditTurn
         | K::ShowGrid
         | K::ShowLoupe
         | K::ShowDevelop
@@ -349,7 +350,7 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
     true
 }
 
-const ALL_KINDS: [ReviewCommandType; 62] = {
+const ALL_KINDS: [ReviewCommandType; 64] = {
     use ReviewCommandType as K;
     [
         K::Fullscreen,
@@ -414,6 +415,8 @@ const ALL_KINDS: [ReviewCommandType; 62] = {
         K::PasteEdits,
         K::EditUndo,
         K::SelectAll,
+        K::EditRedo,
+        K::EditTurn,
     ]
 };
 
@@ -447,6 +450,9 @@ fn every_menu_panel_and_toolbar_action_on_a_photo_is_refused_with_a_selection() 
     });
     rig.refused("paste", |vm| {
         vm.apply_edit_action(&current, epoch, &EditAction::Paste);
+    });
+    rig.refused("rotate", |vm| {
+        vm.apply_edit_action(&current, epoch, &EditAction::Turn(1));
     });
     rig.refused("preset", |vm| {
         vm.apply_edit_action(&current, epoch, &EditAction::ApplyPreset(PresetValues::default()));

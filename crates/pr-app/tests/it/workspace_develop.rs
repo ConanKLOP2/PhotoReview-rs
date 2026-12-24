@@ -701,6 +701,74 @@ mod panel {
         builder.finish(false).items
     }
 
+    fn geometry(env: &MainEnv) -> PanelSnapshot {
+        panels::read(PanelKind::Geometry, &env.vm, &ShellSnapshot::default())
+    }
+
+    fn geometry_items(snapshot: &PanelSnapshot, language: &str) -> Vec<SceneItem> {
+        let area = RectD {
+            x: 0.0,
+            y: 0.0,
+            width: 250.0,
+            height: 600.0,
+        };
+        let mut builder = PanelBuilder::new(PanelKind::Geometry.owner(), area, language);
+        panels::build(snapshot, &mut builder);
+        builder.finish(false).items
+    }
+
+    fn geometry_item(snapshot: &PanelSnapshot, code: u32) -> SceneItem {
+        geometry_items(snapshot, "en")
+            .into_iter()
+            .find(|item| item.id.index & 0xFF == code)
+            .expect("item")
+    }
+
+    #[test]
+    fn the_geometry_panel_has_the_crop_rows_the_crop_button_and_both_turns() {
+        let (mut env, _) = editing();
+        for (language, crop, left, right) in [
+            ("en", "Crop", "Rotate left", "Rotate right"),
+            ("vi", "Cắt ảnh", "Xoay trái", "Xoay phải"),
+        ] {
+            let items = geometry_items(&geometry(&env), language);
+            let sliders = items
+                .iter()
+                .filter(|item| matches!(item.kind, ItemKind::Slider { .. }))
+                .count();
+            assert_eq!(sliders, 4);
+            let buttons: Vec<&str> = items
+                .iter()
+                .filter_map(|item| match &item.kind {
+                    ItemKind::Button { text, .. } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(buttons, [crop, left, right]);
+        }
+        for (code, turns) in [(134, 1), (133, 0), (133, 3)] {
+            let shown = geometry(&env);
+            let button = geometry_item(&shown, code);
+            assert!(send(&mut env, &shown, click(&button, 0.5), Some(button.rect)));
+            assert_eq!(env.vm.edit_recipe().map(|recipe| recipe.geometry.turns), Some(turns));
+        }
+    }
+
+    #[test]
+    fn a_drag_stays_open_when_the_chosen_value_moves_to_another_panel() {
+        let (mut env, _) = editing();
+        drag(&mut env, 40);
+        for _ in 0..3 {
+            env.vm.edit_select_group(1);
+        }
+        assert_eq!(env.vm.edit_param(), Some(EditParam::CurveLow));
+
+        env.vm.want_panels(&[PanelKind::Develop]);
+        assert_eq!(env.runner.count_of(DELAY), 0, "the slider that is held is on screen");
+        env.vm.want_panels(&[PanelKind::Curve]);
+        assert_eq!(env.runner.count_of(DELAY), 1);
+    }
+
     /// The item with this code (the low byte of its id), the header apart.
     fn item(snapshot: &PanelSnapshot, code: u32) -> SceneItem {
         items(snapshot, "en")
@@ -744,12 +812,12 @@ mod panel {
     }
 
     #[test]
-    fn the_panel_has_a_slider_and_a_value_text_per_param_and_three_buttons() {
+    fn the_panel_has_a_slider_and_a_value_text_per_param_and_two_buttons() {
         let (env, _) = editing_with(&[("a.jpg", toned(40))]);
         let shown = develop_snapshot(&env);
-        for (language, reset, before, crop) in [
-            ("en", "Reset all", "Before / After", "Crop"),
-            ("vi", "Đặt lại tất cả", "Trước / Sau", "Cắt ảnh"),
+        for (language, reset, before) in [
+            ("en", "Reset all", "Before / After"),
+            ("vi", "Đặt lại tất cả", "Trước / Sau"),
         ] {
             let items = items(&snapshot(&env), language);
             let sliders: Vec<(f64, f64, f64)> = items
@@ -762,8 +830,6 @@ mod panel {
             assert_eq!(sliders.len(), edit_rows::params_of(PanelKind::Develop).count());
             assert_eq!(sliders[0], (40.0, -200.0, 200.0));
             assert_eq!(sliders[4], (0.0, -100.0, 100.0));
-            assert_eq!(sliders[10], (0.0, 0.0, 9.0));
-            assert_eq!(sliders[11], (1000.0, 1.0, 1000.0));
             let texts: Vec<&str> = items
                 .iter()
                 .filter_map(|item| match &item.kind {
@@ -779,14 +845,14 @@ mod panel {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(buttons, [reset, before, crop]);
+            assert_eq!(buttons, [reset, before]);
         }
     }
 
     #[test]
     fn the_offset_sliders_are_disabled_without_a_crop() {
         let (env, _) = editing();
-        let enabled = |env: &MainEnv| [15, 16].map(|code| item(&snapshot(env), code).enabled);
+        let enabled = |env: &MainEnv| [15, 16].map(|code| geometry_item(&geometry(env), code).enabled);
         assert_eq!(enabled(&env), [false, false]);
 
         let (env, _) = editing_with(&[("a.jpg", cropped(0))]);
@@ -990,25 +1056,33 @@ mod panel {
         let (env, _) = editing_with(&[("a.jpg", cropped(0))]);
         let shown = snapshot(&env);
         // At 150 % the two physical pixels next to the middle of the panel's slider are a third of a DIP off it.
+        let crop_shown = geometry(&env);
         for (code, param) in [(0, EditParam::Exposure), (15, EditParam::CropX), (16, EditParam::CropY)] {
-            let slider = item(&shown, code);
+            let in_develop = param == EditParam::Exposure;
+            let shown = if in_develop { &shown } else { &crop_shown };
+            let slider = if in_develop {
+                item(shown, code)
+            } else {
+                geometry_item(shown, code)
+            };
+            let command = |action: Option<panels::PanelAction>| match action {
+                Some(panels::PanelAction::Develop(action) | panels::PanelAction::Geometry(action)) => action.command,
+                other => panic!("no action for {param:?}: {other:?}"),
+            };
             let span = slider.rect.width - SLIDER_KNOB_WIDTH;
             for offset in [-1.0 / 3.0, 0.0, 1.0 / 3.0] {
-                let action = panels::action(&click(&slider, 0.5 + offset / span), Some(slider.rect), &shown);
-                let Some(panels::PanelAction::Develop(action)) = action else {
-                    panic!("no action for {param:?}");
-                };
-                assert_eq!(action.command, develop::Command::Set(param, 0), "{offset}");
+                let action = panels::action(&click(&slider, 0.5 + offset / span), Some(slider.rect), shown);
+                assert_eq!(command(action), develop::Command::Set(param, 0), "{offset}");
             }
             for offset in [-1.0, 1.0] {
-                let action = panels::action(&click(&slider, 0.5 + offset / span), Some(slider.rect), &shown);
-                let Some(panels::PanelAction::Develop(action)) = action else {
-                    panic!("no action for {param:?}");
-                };
+                let action = command(panels::action(
+                    &click(&slider, 0.5 + offset / span),
+                    Some(slider.rect),
+                    shown,
+                ));
                 assert!(
-                    matches!(action.command, develop::Command::Set(_, value) if f64::from(value) * offset > 0.0),
-                    "{offset}: {:?}",
-                    action.command
+                    matches!(action, develop::Command::Set(_, value) if f64::from(value) * offset > 0.0),
+                    "{offset}: {action:?}"
                 );
             }
         }
@@ -1266,6 +1340,170 @@ mod crop_frame {
         env.vm.toggle_crop();
         settle(&mut env);
         assert_eq!(shown_size(&env), (kept.width, kept.height));
+    }
+
+    fn turn(env: &mut MainEnv, turns: i32) {
+        let (photo, epoch) = target(env);
+        env.vm.edit_turn(&photo, epoch, turns);
+    }
+
+    fn turns(env: &MainEnv) -> i32 {
+        env.vm.edit_recipe().expect("a recipe").geometry.turns
+    }
+
+    #[test]
+    fn the_frame_is_dragged_as_the_turned_photo_shows_it() {
+        // The top left quarter of the screen is this corner of the photo before its turn.
+        for (quarter, offsets) in [
+            (0, (-1000, -1000)),
+            (1, (-1000, 1000)),
+            (2, (1000, 1000)),
+            (3, (1000, -1000)),
+        ] {
+            let (mut env, _) = cropping_with(&[]);
+            turn(&mut env, quarter);
+            settle(&mut env);
+            let (kept, whole) = env.vm.crop_frame().expect("a frame");
+            let expected = if quarter % 2 == 1 { (4000, 6000) } else { (6000, 4000) };
+            assert_eq!(whole, expected, "{quarter}");
+            assert_eq!(shown_size(&env), whole);
+            assert_eq!((kept.width, kept.height), whole);
+
+            pull(&mut env, (1, 1), -0.5, -0.5);
+            env.vm.edit_drag_end();
+            settle(&mut env);
+
+            let crop = stored(&env).expect("a crop");
+            assert_eq!(
+                (crop.size, crop.offset_x, crop.offset_y),
+                (500, offsets.0, offsets.1),
+                "{quarter}"
+            );
+            let (kept, _) = env.vm.crop_frame().expect("a frame");
+            assert_eq!(
+                (kept.x, kept.y, kept.width, kept.height),
+                (0, 0, whole.0 / 2, whole.1 / 2),
+                "{quarter}"
+            );
+            env.vm.toggle_crop();
+            settle(&mut env);
+            assert_eq!(shown_size(&env), (kept.width, kept.height), "{quarter}");
+        }
+    }
+
+    #[test]
+    fn the_frame_stays_as_it_was_until_the_turned_photo_is_shown() {
+        let (mut env, _) = cropping_with(&[]);
+        let before = env.vm.crop_frame().expect("a frame");
+
+        turn(&mut env, 1);
+        assert_eq!(env.vm.crop_frame(), Some(before));
+        pull(&mut env, (1, 1), -0.5, -0.5);
+        assert_eq!(stored(&env), None, "a frame that lags takes no drag");
+
+        settle(&mut env);
+        assert_eq!(env.vm.crop_frame().expect("a frame").1, (4000, 6000));
+    }
+
+    #[test]
+    fn closing_the_frame_after_a_turn_never_shows_the_upright_photo() {
+        for close in [ReviewCommand::TOGGLE_CROP, ReviewCommand::WORKSPACE_ESCAPE] {
+            let (mut env, _) = cropping_with(&[("a.jpg", toned(40))]);
+            turn(&mut env, 1);
+            // Before the save delay, whose end would render the turned look behind the frame.
+            env.settle_holding("the turned frame", &[DELAY], |env| {
+                shown_size(env) == (4000, 6000) && !env.vm.presenter().is_developing()
+            });
+
+            env.vm.apply_workspace_command(close);
+
+            assert!(!env.vm.is_cropping());
+            assert_eq!(shown_size(&env), (4000, 6000), "{close:?}");
+            assert_eq!(shown_exposure(&env), Some(40), "{close:?}");
+            settle(&mut env);
+            assert_eq!(shown_size(&env), (4000, 6000), "{close:?}");
+        }
+    }
+
+    #[test]
+    fn the_turn_command_turns_the_photo() {
+        let (mut env, _) = editing();
+
+        env.vm.apply_edit_command(ReviewCommand::edit_turn(-1));
+
+        assert_eq!(turns(&env), 3);
+    }
+
+    #[test]
+    fn escape_after_a_turn_gives_the_old_crop_and_keeps_the_turn() {
+        let (mut env, _) = cropping_with(&[("a.jpg", cropped(0))]);
+        pull(&mut env, (1, 1), -0.2, -0.2);
+        env.vm.edit_drag_end();
+        turn(&mut env, 1);
+        settle(&mut env);
+
+        env.vm.apply_workspace_command(ReviewCommand::WORKSPACE_ESCAPE);
+        settle(&mut env);
+
+        assert_eq!(stored(&env), Some(square_crop()));
+        assert_eq!(turns(&env), 1);
+    }
+
+    #[test]
+    fn a_turn_swaps_the_sides_on_screen_and_in_the_export_and_before_keeps_it() {
+        let (mut env, _) = editing_with(&[("a.jpg", toned(40))]);
+        let exporter = Arc::new(FakeExporter::default());
+        env.vm.set_exporter(exporter.clone());
+
+        turn(&mut env, -1);
+        settle(&mut env);
+        assert_eq!(shown_size(&env), (4000, 6000));
+        env.vm.export_current();
+        settle(&mut env);
+        let exported: Vec<i32> = lock(&exporter.requests)
+            .iter()
+            .map(|request| request.edit.geometry.turns)
+            .collect();
+        assert_eq!(exported, [3]);
+
+        env.vm.set_before_after(true);
+        settle(&mut env);
+        assert!(env.vm.is_before_shown());
+        assert_eq!(shown_size(&env), (4000, 6000));
+        assert_eq!(shown_exposure(&env), Some(0));
+        env.vm.set_before_after(false);
+        settle(&mut env);
+        assert!(!env.vm.is_before_shown());
+        assert_eq!(shown_exposure(&env), Some(40));
+
+        let (photo, epoch) = target(&env);
+        env.vm.edit_reset_all(&photo, epoch);
+        settle(&mut env);
+        assert_eq!(turns(&env), 0);
+        assert_eq!(shown_size(&env), (6000, 4000));
+    }
+
+    #[test]
+    fn the_crop_values_are_those_of_the_turned_photo() {
+        let mut recipe = EditRecipe {
+            crop: Some(CropRecipe {
+                ratio_width: 3,
+                ratio_height: 2,
+                ..CropRecipe::default()
+            }),
+            ..EditRecipe::default()
+        };
+        recipe.geometry.turns = 1;
+        // 2:3 on screen.
+        assert_eq!(EditParam::CropRatio.value(&recipe), 7);
+
+        // Left on screen is the bottom of the photo before its turn.
+        let left = EditParam::CropX.set_to(recipe, -1000);
+        let crop = left.crop.expect("a crop");
+        assert_eq!((crop.offset_x, crop.offset_y), (0, 1000));
+        assert_eq!((crop.ratio_width, crop.ratio_height), (3, 2));
+        assert_eq!(EditParam::CropX.value(&left), -1000);
+        assert_eq!(EditParam::CropY.value(&left), 0);
     }
 
     #[test]
@@ -1676,6 +1914,19 @@ mod curve_panel {
             .find(|item| matches!(item.kind, ItemKind::Curve { .. }))
             .expect("the graph");
         assert!(!graph_item.kind.is_interactive());
+    }
+
+    #[test]
+    fn the_graph_is_neutral_while_before_is_shown() {
+        let mut recipe = EditRecipe::default();
+        recipe.develop.curve = [20, -10, 30];
+        let (mut env, _) = editing_with(&[("a.jpg", recipe)]);
+        assert_eq!(graph(&snapshot(&env)), curve_points([20, -10, 30]));
+
+        env.vm.set_before_after(true);
+        assert_eq!(graph(&snapshot(&env)), curve_points([0; 3]));
+        env.vm.set_before_after(false);
+        assert_eq!(graph(&snapshot(&env)), curve_points([20, -10, 30]));
     }
 
     #[test]

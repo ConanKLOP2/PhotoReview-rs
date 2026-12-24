@@ -523,6 +523,7 @@ impl PresentationBridge {
             }
             let zoom_before = viewer.effective_zoom();
             let update = if change.is_same_source_swap {
+                viewer.set_swap_turns(change.quarter_turns);
                 viewer.swap_source_size(change.original_width, change.original_height, &mut |before| {
                     if let Some(hook) = state.on_source_size_swapping.as_mut() {
                         hook(before);

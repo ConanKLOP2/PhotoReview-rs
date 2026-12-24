@@ -1,7 +1,7 @@
 //! Rust-only (no C# counterpart): the History panel of Develop (step D12): the edit steps of the photo in this session,
 //! the newest on top and the current one marked. A click jumps there; that is no new step.
 
-use pr_core::edit::recipe::EditRecipe;
+use pr_core::edit::recipe::{EditRecipe, Geometry};
 
 use crate::input::primitives::RectD;
 use crate::localization::feature_texts::{self, FeatureText};
@@ -88,6 +88,22 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
     let Some(before) = before else {
         return text(WorkspaceText::HistoryStart);
     };
+    // A turn is named as one: the crop values are those of the screen, so it changes them too.
+    let turned = EditRecipe {
+        geometry: Geometry {
+            turns: after.geometry.turns,
+            ..before.geometry
+        },
+        ..*before
+    };
+    if turned == *after {
+        match (after.geometry.turns - before.geometry.turns).rem_euclid(4) {
+            1 => return text(WorkspaceText::RotateRight),
+            2 => return text(WorkspaceText::Rotate180),
+            3 => return text(WorkspaceText::RotateLeft),
+            _ => {}
+        }
+    }
     let (crop, values): (Vec<EditParam>, Vec<EditParam>) = EditParam::ALL
         .into_iter()
         .filter(|param| param.value(before) != param.value(after))

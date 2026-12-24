@@ -26,6 +26,7 @@ fn change() -> ImageChange<'static> {
         original_width: 640,
         original_height: 480,
         is_same_source_swap: false,
+        quarter_turns: 0,
     }
 }
 
@@ -147,6 +148,7 @@ fn set_current_image_passes_the_change_to_the_view_model() {
         original_width: 10,
         original_height: 20,
         is_same_source_swap: true,
+        quarter_turns: 0,
     };
     sink.set_current_image(None, false, &c);
     assert_eq!(*seen.borrow(), [(Some("a.jpg".to_owned()), 10, 20, true)]);

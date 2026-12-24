@@ -34,6 +34,7 @@ pub mod filmstrip;
 pub mod filter_bar;
 pub mod filters;
 pub mod folders;
+pub mod geometry;
 pub mod grid;
 pub mod histogram;
 pub mod history;
@@ -88,8 +89,8 @@ pub(crate) fn want(vm: &mut MainViewModel, visible: &[PanelKind]) -> ChangeSet {
     result.merge(folders::want(vm, visible.contains(&PanelKind::Folders)));
     // A drag cannot outlive its slider (the panel is closed or gone in mid-drag).
     // The crop frame is dragged without that panel.
-    let holder = vm.edit_param().map_or(PanelKind::Develop, edit_rows::panel_of);
-    if !visible.contains(&holder) && !vm.is_cropping() {
+    let holder = vm.edit_drag_param().map(edit_rows::panel_of);
+    if holder.is_some_and(|holder| !visible.contains(&holder)) && !vm.is_cropping() {
         result.merge(vm.edit_drag_end());
     }
     result
@@ -176,6 +177,7 @@ registry! {
     Details => details, Right;
     Develop => develop, Right;
     Curve => curve, Right;
+    Geometry => geometry, Right;
     History => history, Right;
     Filmstrip => filmstrip, Film;
     Grid => grid, Grid;
@@ -208,9 +210,12 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
         .copied()
         .filter(|kind| {
             let module = match kind {
-                PanelKind::Presets | PanelKind::Develop | PanelKind::Curve | PanelKind::History | PanelKind::Crop => {
-                    !library
-                }
+                PanelKind::Presets
+                | PanelKind::Develop
+                | PanelKind::Curve
+                | PanelKind::Geometry
+                | PanelKind::History
+                | PanelKind::Crop => !library,
                 PanelKind::Folders | PanelKind::Filters | PanelKind::Details => library,
                 // They share the zoom place of the toolbar.
                 PanelKind::ToolZoom => chrome.view != WorkspaceView::Grid,

@@ -513,6 +513,7 @@ fn win32_sink_factory_adapter_forwards_every_callback_and_the_zoom_pull() {
         original_width: 640,
         original_height: 480,
         is_same_source_swap: true,
+        quarter_turns: 0,
     };
     sink.set_current_image(Some(PlatformImage::Opaque(Arc::new(7_u8))), true, &change);
     sink.set_status_text("3 of 9");

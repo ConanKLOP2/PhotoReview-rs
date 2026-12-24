@@ -15,5 +15,6 @@ pub fn image_change<'a>(path: Option<&'a str>, width: i32, height: i32, swap: bo
         original_width: width,
         original_height: height,
         is_same_source_swap: swap,
+        quarter_turns: 0,
     }
 }
