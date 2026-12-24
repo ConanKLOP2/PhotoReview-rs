@@ -293,6 +293,7 @@ pub fn compose(
             tips: Vec::new(),
         };
     }
+    ui.follow_context(info.chrome.module, info.chrome.view, info.edit_photo.as_deref());
     let layout = compute(client, dpi_scale, &info.chrome);
     let segments = layout.tool_bar.map(|bar| cache.toolbar(bar));
     let view_bar = segments.map(|segments| segments.views);

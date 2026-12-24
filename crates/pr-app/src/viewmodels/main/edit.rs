@@ -695,9 +695,13 @@ impl MainViewModel {
         if !self.choose_param(photo, folder_epoch, EditParam::CropSize) {
             return ChangeSet::default();
         }
+        // `by` counts from the press: a step of its own would add it to a frame that has it already. A window that
+        // waits to close takes no more moves of the frame.
+        if self.close_deferred.get() {
+            return self.interrupt_drag();
+        }
         let keep = self.crop_keeps_ratio();
-        let gesture = self.drag_gesture();
-        self.change_edit(gesture, |_, recipe| {
+        self.change_edit(Gesture::Drag, |_, recipe| {
             let crop = recipe.crop.unwrap_or_default();
             // The frame is dragged as the screen shows it, turned; the crop is stored before the turn.
             let turns = recipe.geometry.clamped().turns;
@@ -870,22 +874,30 @@ impl MainViewModel {
         if self.edit.session.as_ref().is_none_or(|session| session.drag.is_none()) {
             return ChangeSet::default();
         }
-        let id = self.edit.take_id();
         let mut result = self.edit_drag_end();
-        if let Some(session) = self.edit.session.as_mut() {
-            session.gesture = id;
-        }
-        // The panel is rebuilt under the new number, also when the key changes no value.
-        self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
+        self.retire_press();
         result.metadata = true;
         result.workspace = self.workspace_layout_on();
         result
     }
 
+    /// The press held now is stale: the panels take a new number.
+    fn retire_press(&mut self) {
+        let id = self.edit.take_id();
+        if let Some(session) = self.edit.session.as_mut() {
+            session.gesture = id;
+        }
+        // The panel is rebuilt under the new number, also when the key changes no value.
+        self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
+    }
+
     /// Queues a changed recipe for saving now, and the ones whose save failed again.
     pub fn flush_edit(&mut self) {
         // A drag cut short (photo, folder or window left) keeps its last value, on the photo it began on.
-        self.end_drag();
+        // The crop frame moves by the way from the press: what is left of that press would add it again.
+        if self.end_drag() && self.is_cropping() {
+            self.retire_press();
+        }
         // Before the change of the session: a newer recipe of the same photo replaces the failed one.
         for save in std::mem::take(&mut self.edit.failed) {
             self.edit.queue.push(save);

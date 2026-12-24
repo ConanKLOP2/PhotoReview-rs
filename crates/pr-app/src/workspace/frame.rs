@@ -57,6 +57,8 @@ pub struct FrameInfo {
     pub cropping: bool,
     /// The parameter the edit keys change; `None` outside edit mode.
     pub edit_param: Option<EditParam>,
+    /// The photo edit mode is on.
+    pub edit_photo: Option<String>,
     /// UI language code.
     pub language: String,
 }

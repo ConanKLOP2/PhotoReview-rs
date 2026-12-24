@@ -9,7 +9,8 @@
 //!
 //! Edit mode (E4): [`EditSource::open`] and [`EditSource::save`] read and write one photo's recipe for the view model,
 //! and the loader keeps the look this window set ("override") so that it wins over what was read. While it is being
-//! adjusted the photo is rendered from the preview, one render at a time, the latest one winning.
+//! adjusted the photo is rendered from the preview (a RAW shown from its full decode: from that), one render at a
+//! time, the latest one winning.
 //!
 //! While a slider is held a large image is rendered from a reduced copy, and nothing made from it is remembered; the end
 //! of the drag renders in full. The sizes reported with an image are those of the photo, so it takes the same place.
@@ -111,7 +112,8 @@ pub fn is_photo_changed(error: &StoreError) -> bool {
     matches!(error, StoreError::Io(error) if error.get_ref().is_some_and(|inner| inner.is::<PhotoChanged>()))
 }
 
-/// Builds the edited image (tone and crop); `Ok(None)` when the base stays as it is. Runs on a worker.
+/// Builds the edited image (tone and crop); `Ok(None)` when there is nothing to build it from or no edit. Runs on a
+/// worker.
 pub type ToneRenderer =
     Arc<dyn Fn(&PlatformImage, &EditLook) -> Result<Option<PlatformImage>, PixelBufferError> + Send + Sync>;
 
@@ -122,8 +124,9 @@ pub fn render_platform_image(base: &PlatformImage, look: &EditLook) -> Result<Op
     };
     Ok(match render_look(pixels, look)? {
         Some(buffer) => Some(PlatformImage::Pixels(Arc::new(buffer))),
-        // A crop that keeps every pixel still is an answer: it replaces a smaller crop on screen.
-        None => look.crop.is_some().then(|| base.clone()),
+        // A look that changes no pixel (a crop that keeps them all, a curve point that rounds away) still is an
+        // answer: it replaces the render of an earlier look on screen.
+        None => (!look.is_neutral()).then(|| base.clone()),
     })
 }
 
@@ -710,7 +713,7 @@ impl DevelopLoader {
     }
 
     /// The end of a render of the display look: its image, when the photo and the base are still wanted. A render left to
-    /// finish while a slider was held is of an earlier look: it is shown too, and then the latest one is rendered.
+    /// finish while the look changed is of an earlier one: it is shown too, and then the latest one is rendered.
     fn finish_display(
         &mut self,
         job: &Job,
@@ -783,11 +786,11 @@ impl DevelopLoader {
         if wanted == self.display {
             return None;
         }
-        // One render of the dragged look runs at a time; its end starts the latest one.
-        let follows = self.dragging
-            && wanted.as_ref().is_some_and(|(key, look)| {
-                !look.is_neutral() && self.jobs.iter().any(|job| job.kind == Kind::Display && &job.key == key)
-            });
+        // One render of the display look runs at a time, for a drag and for a held key alike; its end starts the latest
+        // one. A started render cannot be stopped, so a canceled one would only run beside its successor.
+        let follows = wanted.as_ref().is_some_and(|(key, look)| {
+            !look.is_neutral() && self.jobs.iter().any(|job| job.kind == Kind::Display && &job.key == key)
+        });
         self.display = wanted;
         if follows {
             return None;
@@ -1094,9 +1097,11 @@ impl DevelopLoader {
             return;
         }
         // With the full-resolution image on screen the worker fetches the preview; else the shown image is the preview.
-        let base = (!current.full).then(|| current.base.clone());
+        // The preview of a RAW is another picture than its full decode: that one is rendered itself.
+        let full = current.full && self.service.is_raw_full_decode_request(&current.path);
+        let base = (full || !current.full).then(|| current.base.clone());
         let (path, key) = (current.path.clone(), current.key.clone());
-        self.spawn_job(&path, key, base, false, Some(look), Kind::Live);
+        self.spawn_job(&path, key, base, full, Some(look), Kind::Live);
     }
 
     /// The end of a live render: shown even when the look has moved on, and then the latest one is rendered.
@@ -1117,7 +1122,7 @@ impl DevelopLoader {
             self.remember(Entry {
                 key: job.key.clone(),
                 base,
-                full: false,
+                full: job.full,
                 look,
                 image: image.clone(),
                 stale: false,
@@ -1132,7 +1137,7 @@ impl DevelopLoader {
             .as_ref()
             .filter(|current| current.key == job.key && clock.is_navigation_current(current.token))?;
         // A preview must not replace an up-to-date full-resolution edit.
-        if current.full && self.entry(&job.key, &current.base).is_some() {
+        if !job.full && current.full && self.entry(&job.key, &current.base).is_some() {
             return None;
         }
         let (on_screen, width, height) = (current.base.clone(), current.width, current.height);

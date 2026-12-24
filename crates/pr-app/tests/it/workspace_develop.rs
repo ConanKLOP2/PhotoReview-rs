@@ -1361,6 +1361,25 @@ mod crop_frame {
         assert_eq!(shown_size(&env), (kept.width, kept.height));
     }
 
+    #[test]
+    fn a_frame_pulled_while_the_window_waits_to_close_is_not_pulled_twice() {
+        let (mut env, store) = cropping_with(&[]);
+        pull(&mut env, (1, 1), -0.2, -0.2);
+        let pulled = stored(&env);
+        assert!(pulled.is_some());
+        let press = env.vm.edit_gesture();
+
+        assert!(env.vm.defer_close_for_file_action());
+        env.vm.show_close_deferred_status();
+        assert_ne!(env.vm.edit_gesture(), press, "the panel refuses the rest of the press");
+        pull(&mut env, (1, 1), -0.2, -0.2);
+        pull(&mut env, (1, 1), -0.25, -0.25);
+
+        assert_eq!(stored(&env), pulled);
+        settle(&mut env);
+        assert_eq!(store.saves().len(), 1);
+    }
+
     fn turn(env: &mut MainEnv, turns: i32) {
         let (photo, epoch) = target(env);
         env.vm.edit_turn(&photo, epoch, turns);
