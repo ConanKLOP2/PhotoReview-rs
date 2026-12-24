@@ -8,7 +8,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
+use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
 use pr_app::localization::batch_texts::{self, TransferQuestion};
 use pr_app::viewmodels::main::{SelectKind, WorkspaceStore};
 use pr_app::workspace::layout::WorkspaceView;
@@ -16,6 +18,8 @@ use pr_core::file_actions::batch::BatchStop;
 use pr_core::file_actions::companion_texts::{self, CompanionText};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::{CollectionStore, QUICK_COLLECTION};
+use pr_core::library::meta::{ExifMeta, XmpMeta};
+use pr_core::metadata::LabelNames;
 use pr_core::model::{FileOperationType, RawPairMode};
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_test_support::LogLevel;
@@ -276,12 +280,37 @@ fn a_copy_keeps_a_set_made_while_it_ran() {
     assert_eq!(rig.selected(), chosen);
 }
 
+struct Unrated;
+
+impl MetadataSource for Unrated {
+    fn exif(&self, _photo: &str) -> Option<ExifMeta> {
+        None
+    }
+
+    fn label_names(&self) -> LabelNames {
+        LabelNames::default()
+    }
+
+    fn xmp(&self, _photo: &str, _names: &LabelNames) -> XmpMeta {
+        XmpMeta::default()
+    }
+}
+
+struct IdleGate;
+
+impl PreloadGate for IdleGate {
+    fn wait_idle(&self, _timeout: Duration) -> bool {
+        true
+    }
+}
+
 #[test]
 fn what_failed_stays_selected_when_the_move_had_emptied_a_collection_view() {
     let mut rig = Rig::new();
     let file = rig.env.root.join("data").join("collections.json");
     let store = Arc::new(CollectionStore::new(Arc::new(PhysicalFileSystem), file));
     store.add(QUICK_COLLECTION, &rig.paths[..3]).expect("add");
+    rig.env.vm.set_metadata_index(Arc::new(Unrated), Arc::new(IdleGate));
     rig.env.vm.set_collection_store(store);
     rig.env.settle();
     rig.env.vm.show_collection(Some(QUICK_COLLECTION.to_owned()));
