@@ -312,6 +312,8 @@ fn what_failed_stays_selected_when_the_move_had_emptied_a_collection_view() {
     store.add(QUICK_COLLECTION, &rig.paths[..3]).expect("add");
     rig.env.vm.set_metadata_index(Arc::new(Unrated), Arc::new(IdleGate));
     rig.env.vm.set_collection_store(store);
+    // Read the list, as a folder open does.
+    rig.env.open(&rig.folder.clone());
     rig.env.settle();
     rig.env.vm.show_collection(Some(QUICK_COLLECTION.to_owned()));
     rig.env.settle();
