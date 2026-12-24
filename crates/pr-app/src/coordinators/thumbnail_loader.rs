@@ -71,10 +71,21 @@ pub struct Thumb {
     pub origin: ThumbOrigin,
 }
 
+/// What a source answers for one request.
+#[derive(Debug, Clone)]
+pub enum Loaded {
+    Thumb(Thumb),
+    /// Nothing at this effort, and the same file would give nothing again.
+    Nothing,
+    /// A transient failure (decoder busy, memory, I/O, canceled): not remembered, the next
+    /// [`ThumbnailLoader::want`] asks again (INV-12).
+    Later,
+}
+
 /// Makes thumbnails. Called on worker threads; an open file must be closed before it returns.
 pub trait ThumbnailSource: Send + Sync {
-    /// `None` when this effort gives nothing.
-    fn load(&self, request: &ThumbRequest, effort: Effort, cancel: &CancelToken) -> Option<Thumb>;
+    /// At [`Effort::Cheap`], `Nothing` and `Later` both send the visible cell on to [`Effort::Full`].
+    fn load(&self, request: &ThumbRequest, effort: Effort, cancel: &CancelToken) -> Loaded;
 }
 
 /// A worker's answer, to be given back to [`ThumbnailLoader::complete`] on the UI thread.
@@ -82,7 +93,7 @@ pub trait ThumbnailSource: Send + Sync {
 pub struct ThumbEvent {
     key: String,
     ticket: u64,
-    thumb: Option<Thumb>,
+    loaded: Loaded,
 }
 
 type Report = Arc<dyn Fn(ThumbEvent) + Send + Sync>;
@@ -111,7 +122,7 @@ struct State {
     busy: HashMap<String, u64>,
     /// The cheap sources had nothing.
     missed: HashSet<String>,
-    /// Every source had nothing: not tried again while the photo stays listed.
+    /// Every source had [`Loaded::Nothing`]: not tried again while the photo stays listed.
     failed: HashSet<String>,
     next_ticket: u64,
     jobs: usize,
@@ -277,24 +288,26 @@ impl ThumbnailLoader {
 
     /// Takes a worker's answer. True when a thumbnail was stored (something to repaint).
     pub fn complete(&mut self, event: ThumbEvent) -> bool {
-        let ThumbEvent { key, ticket, thumb } = event;
+        let ThumbEvent { key, ticket, loaded } = event;
         let mut state = self.shared.lock();
         if state.busy.get(&key) != Some(&ticket) {
             return false;
         }
         state.busy.remove(&key);
-        match thumb {
-            Some(thumb) => {
+        match loaded {
+            Loaded::Thumb(thumb) => {
                 state.missed.remove(&key);
                 self.ram.set(key, thumb);
                 true
             }
-            None => {
+            Loaded::Nothing => {
                 if state.listed.contains(&key) {
                     state.failed.insert(key);
                 }
                 false
             }
+            // Only the next `want` asks again: queueing it here would spin while the cause lasts.
+            Loaded::Later => false,
         }
     }
 
@@ -385,7 +398,10 @@ fn drain(shared: &Shared) {
         let cancel = state.cancel.clone();
         drop(state);
 
-        let thumb = catch_job(|| shared.source.load(&item.request, effort, &cancel), |_| None);
+        let loaded = catch_job(
+            || shared.source.load(&item.request, effort, &cancel),
+            |_| Loaded::Nothing,
+        );
 
         let mut state = shared.lock();
         if effort == Effort::Full {
@@ -395,7 +411,7 @@ fn drain(shared: &Shared) {
             // Forgotten or reset while loading.
             continue;
         }
-        if thumb.is_none() && effort == Effort::Cheap {
+        if effort == Effort::Cheap && !matches!(loaded, Loaded::Thumb(_)) {
             state.busy.remove(&item.key);
             state.missed.insert(item.key.clone());
             if state.wanted_visible.contains(&item.key) {
@@ -407,7 +423,7 @@ fn drain(shared: &Shared) {
         (shared.report)(ThumbEvent {
             key: item.key,
             ticket,
-            thumb,
+            loaded,
         });
     }
 }

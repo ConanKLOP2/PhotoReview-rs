@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use pr_app::coordinators::thumbnail_loader::{Effort, ThumbOrigin, ThumbRequest, ThumbnailSource};
+use pr_app::coordinators::thumbnail_loader::{Effort, Loaded, ThumbOrigin, ThumbRequest, ThumbnailSource};
 use pr_core::abstractions::{FileStat, FileSystem, ReadSeek, SourceReadPriority};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::sync::CancelToken;
@@ -131,6 +131,8 @@ struct Setup {
     has_thumbnail: bool,
     on_open: Option<OnOpen>,
     cached: Option<SourceBytes>,
+    /// The box decode fails with this.
+    decode_error: Option<fn() -> DecodeError>,
 }
 
 impl Default for Setup {
@@ -140,6 +142,7 @@ impl Default for Setup {
             has_thumbnail: true,
             on_open: None,
             cached: None,
+            decode_error: None,
         }
     }
 }
@@ -159,6 +162,7 @@ fn build(fs: Arc<dyn FileSystem>, setup: Setup) -> Built {
         has_thumbnail,
         on_open,
         cached,
+        decode_error,
     } = setup;
     let source = WorkspaceThumbnailSource::new(ThumbnailDeps {
         fs,
@@ -169,7 +173,10 @@ fn build(fs: Arc<dyn FileSystem>, setup: Setup) -> Built {
         decode: Arc::new(
             move |request: &DecodeRequest, _: &CancelToken| -> Result<Arc<dyn DecodedImageView>, DecodeError> {
                 log.lock().unwrap().push(request.clone());
-                Ok(image(320, 213))
+                match decode_error {
+                    Some(error) => Err(error()),
+                    None => Ok(image(320, 213)),
+                }
             },
         ),
         scaler: Arc::clone(&scaler) as Arc<dyn FineScaler>,
@@ -194,10 +201,10 @@ fn load(built: &Built, path: &str, effort: Effort) -> Option<(i32, i32, ThumbOri
         path: path.to_owned(),
         stat: None,
     };
-    built
-        .source
-        .load(&request, effort, &CancelToken::new())
-        .map(|thumb| (thumb.pixels.width(), thumb.pixels.height(), thumb.origin))
+    match built.source.load(&request, effort, &CancelToken::new()) {
+        Loaded::Thumb(thumb) => Some((thumb.pixels.width(), thumb.pixels.height(), thumb.origin)),
+        Loaded::Nothing | Loaded::Later => None,
+    }
 }
 
 #[test]
@@ -294,6 +301,34 @@ fn raw_and_png_skip_the_embedded_reader_and_decode_into_the_small_box() {
 }
 
 #[test]
+fn only_a_failure_of_the_file_itself_is_reported_as_nothing() {
+    let answer = |error: fn() -> DecodeError| {
+        let built = build(
+            files(&[r"C:\p\a.png"]),
+            Setup {
+                decode_error: Some(error),
+                ..Setup::default()
+            },
+        );
+        let request = ThumbRequest {
+            path: r"C:\p\a.png".to_owned(),
+            stat: None,
+        };
+        built.source.load(&request, Effort::Full, &CancelToken::new())
+    };
+    let transient: [fn() -> DecodeError; 3] = [DecodeError::busy, DecodeError::memory_admission, || {
+        DecodeError::Io(std::io::Error::other("share dropped"))
+    }];
+    for error in transient {
+        assert!(matches!(answer(error), Loaded::Later), "{:?}", error());
+    }
+    let corrupt = answer(|| DecodeError::InvalidData {
+        message: "corrupt".to_owned(),
+    });
+    assert!(matches!(corrupt, Loaded::Nothing));
+}
+
+#[test]
 fn cached_source_bytes_are_handed_to_the_decoder() {
     let bytes: SourceBytes = Arc::from(&b"data"[..]);
     let built = build(
@@ -318,7 +353,10 @@ fn a_missing_file_or_a_canceled_token_loads_nothing() {
         path: r"C:\p\a.jpg".to_owned(),
         stat: None,
     };
-    assert!(built.source.load(&request, Effort::Full, &canceled).is_none());
+    assert!(matches!(
+        built.source.load(&request, Effort::Full, &canceled),
+        Loaded::Later
+    ));
     assert_eq!(fs.count(FsOp::OpenRead), 0);
     assert!(built.decodes.lock().unwrap().is_empty());
 }

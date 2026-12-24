@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use pr_app::coordinators::metadata_index::PreloadGate;
 use pr_app::coordinators::thumbnail_loader::{
-    Effort, Thumb, ThumbEvent, ThumbOrigin, ThumbRequest, ThumbnailLoader, ThumbnailSource, crop_pixels,
+    Effort, Loaded, Thumb, ThumbEvent, ThumbOrigin, ThumbRequest, ThumbnailLoader, ThumbnailSource, crop_pixels,
     thumbnail_budget, thumbnail_content_rect,
 };
 use pr_app::coordinators::zoom_detail::{BackgroundJob, BackgroundRunner};
@@ -31,6 +31,8 @@ struct FakeSource {
     log: Mutex<Loads>,
     tokens: Mutex<Vec<CancelToken>>,
     script: Script,
+    /// The next [`Effort::Full`] load answers [`Loaded::Later`].
+    busy_once: AtomicBool,
 }
 
 impl FakeSource {
@@ -40,10 +42,16 @@ impl FakeSource {
 }
 
 impl ThumbnailSource for FakeSource {
-    fn load(&self, request: &ThumbRequest, effort: Effort, cancel: &CancelToken) -> Option<Thumb> {
+    fn load(&self, request: &ThumbRequest, effort: Effort, cancel: &CancelToken) -> Loaded {
         self.log.lock().unwrap().push((request.path.clone(), effort));
         self.tokens.lock().unwrap().push(cancel.clone());
-        (self.script)(request, effort).then(|| Thumb {
+        if effort == Effort::Full && self.busy_once.swap(false, Ordering::SeqCst) {
+            return Loaded::Later;
+        }
+        if !(self.script)(request, effort) {
+            return Loaded::Nothing;
+        }
+        Loaded::Thumb(Thumb {
             pixels: Arc::new(PixelBuffer::allocate(10, 10, PixelLayout::Bgr32).unwrap()),
             stat: request.stat,
             origin: ThumbOrigin::Embedded,
@@ -108,6 +116,7 @@ impl Harness {
             log: Mutex::default(),
             tokens: Mutex::default(),
             script: Box::new(script),
+            busy_once: AtomicBool::new(false),
         });
         let runner = Arc::new(QueuedRunner::default());
         let gate = Arc::new(FakeGate {
@@ -375,6 +384,25 @@ fn a_failure_is_not_retried_while_the_cell_stays_listed() {
     h.loader.want(&requests(&["bad.jpg"]), &[]);
     h.settle();
     assert_eq!(h.source.log().len(), 5);
+}
+
+#[test]
+fn a_transient_failure_is_asked_again_by_the_next_want_only() {
+    let mut h = Harness::new(|_, effort| effort == Effort::Full);
+    h.source.busy_once.store(true, Ordering::SeqCst);
+    h.loader.want(&requests(&["a.cr3"]), &[]);
+    assert_eq!(h.settle(), 0);
+    assert!(h.runner.take().is_none(), "no retry on its own");
+    h.loader.want(&requests(&["a.cr3"]), &[]);
+    assert_eq!(h.settle(), 1);
+    assert_eq!(
+        h.source.log(),
+        [
+            loaded("a.cr3", Effort::Cheap),
+            loaded("a.cr3", Effort::Full),
+            loaded("a.cr3", Effort::Full)
+        ]
+    );
 }
 
 #[test]

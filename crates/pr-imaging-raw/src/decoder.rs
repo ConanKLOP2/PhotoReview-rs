@@ -25,6 +25,7 @@ use crate::RawHeaderSource;
 use pr_core::abstractions::{SourceReadPriority, SourceReader};
 use pr_core::caching::lru::BoundedLruCache;
 use pr_core::model::enums::DecoderBackend;
+use pr_core::sync::CancelToken;
 use pr_imaging::cache::source_bytes::{SOURCE_READ_BUFFER_SIZE, SourceBytesCache, SourceBytesError};
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest, DecodedImageView, ImageInfo, PlatformImage};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder, UserText};
@@ -406,7 +407,12 @@ impl RawDecoder {
     /// C# `Decode`: EXIF (cached once complete), preview selection, the
     /// no-preview branch (`decode_without_preview`) or the preview chain (`decode_preview_with_fallbacks`,
     /// then the sensor size / downscaled / byte-count rules and the [`RawDecodedImage`] wrapper.
-    fn decode_impl(&self, request: &DecodeRequest) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
+    /// `token` (Rust only) reaches the full decode; the preview chain does not observe it.
+    fn decode_impl(
+        &self,
+        request: &DecodeRequest,
+        token: &CancelToken,
+    ) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
         let mut lookup = self.get_container_info(request.path.to_string_lossy().as_ref(), request.priority)?;
         let mut info = lookup.cached.info.clone();
         let (exif, _) = self.container_exif(&mut lookup);
@@ -420,7 +426,8 @@ impl RawDecoder {
         lookup.cached = self.remember_resolved_previews(&lookup.key, lookup.cached, selection.resolved_previews);
         info = lookup.cached.info.clone();
         let outcome = if let Some(preview) = selection.chosen.filter(|p| p.length > 0) {
-            self.decode_preview_with_fallbacks(request, &info, &lookup.key, &mut lookup.header_source, preview)?
+            let source = &mut lookup.header_source;
+            self.decode_preview_with_fallbacks(request, &info, &lookup.key, source, preview, token)?
         } else {
             if self.preview_fallback.is_none() && self.no_preview_decoder.is_none() {
                 return Err(DecodeError::InvalidData {
@@ -428,7 +435,7 @@ impl RawDecoder {
                 }
                 .with_user_text(self.user_text(|t| t.raw_no_preview())));
             }
-            self.decode_without_preview(request, &info)?
+            self.decode_without_preview(request, &info, token)?
         };
         let mut sw = info.sensor_width;
         let mut sh = info.sensor_height;
@@ -773,7 +780,19 @@ impl ImageDecoder for RawDecoder {
         if is_blank(&request.path.to_string_lossy()) {
             return Err(blank_path_error("path"));
         }
-        self.decode_impl(request)
+        self.decode_impl(request, &CancelToken::none())
+    }
+
+    /// Rust only: [`ImageDecoder::decode`] with a token for the full decode of a RAW.
+    fn decode_observing(
+        &self,
+        request: &DecodeRequest,
+        token: &CancelToken,
+    ) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
+        if is_blank(&request.path.to_string_lossy()) {
+            return Err(blank_path_error("path"));
+        }
+        self.decode_impl(request, token)
     }
 
     /// C# `ReadInfo(string)`: blank path => `InvalidArgument`; else `RawDecoder::read_info_impl`.

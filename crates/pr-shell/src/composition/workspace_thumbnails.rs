@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use pr_app::coordinators::metadata_index::PreloadGate;
 use pr_app::coordinators::thumbnail_loader::{
-    Effort, MAX_PREVIEW_PIXELS, THUMB_SIDE, Thumb, ThumbEvent, ThumbOrigin, ThumbRequest, ThumbnailLoader,
+    Effort, Loaded, MAX_PREVIEW_PIXELS, THUMB_SIDE, Thumb, ThumbEvent, ThumbOrigin, ThumbRequest, ThumbnailLoader,
     ThumbnailSource, crop_pixels, thumbnail_budget, thumbnail_content_rect,
 };
 use pr_app::coordinators::zoom_detail::BackgroundRunner;
@@ -19,6 +19,7 @@ use pr_imaging::decode_types::{DecodeBox, DecodeRequest, DecodedImageView, Sourc
 use pr_imaging::decoder_traits::{DecodeError, PlatformImageCodec};
 use pr_imaging::embedded_thumbnail::{EmbeddedThumbnailBackend, try_read};
 use pr_imaging::pixels::PixelBuffer;
+use pr_imaging::preload::policy::is_permanent_failure;
 use pr_imaging::service::PreviewImage;
 use pr_turbojpeg::decoder::FineScaler;
 
@@ -100,41 +101,65 @@ impl WorkspaceThumbnailSource {
         }
     }
 
-    fn from_decode(&self, path: &str, cancel: &CancelToken) -> Option<Arc<PixelBuffer>> {
+    /// `Err` says whether to remember the failure ([`Loaded::Nothing`]) or ask again ([`Loaded::Later`]): only what
+    /// preload also calls permanent is remembered.
+    fn from_decode(&self, path: &str, cancel: &CancelToken) -> Result<Arc<PixelBuffer>, Loaded> {
         let mut request = DecodeRequest::with_box(path, DecodeBox::new(THUMB_SIDE, THUMB_SIDE))
             .with_priority(SourceReadPriority::Preload);
         request.bytes = (self.deps.source_bytes)(path);
-        let image = (self.deps.decode)(&request, cancel).ok()?;
-        self.fit(image.platform_image().as_pixels()?)
+        let image = (self.deps.decode)(&request, cancel).map_err(|error| {
+            if is_permanent_failure(&error) {
+                Loaded::Nothing
+            } else {
+                Loaded::Later
+            }
+        })?;
+        // The file decoded: what can still fail is memory for the scaled copy.
+        image
+            .platform_image()
+            .as_pixels()
+            .and_then(|pixels| self.fit(pixels))
+            .ok_or(Loaded::Later)
     }
 }
 
 impl ThumbnailSource for WorkspaceThumbnailSource {
-    fn load(&self, request: &ThumbRequest, effort: Effort, cancel: &CancelToken) -> Option<Thumb> {
+    fn load(&self, request: &ThumbRequest, effort: Effort, cancel: &CancelToken) -> Loaded {
         if cancel.is_canceled() {
-            return None;
+            return Loaded::Later;
         }
         let path = request.path.as_str();
         let stat = match request.stat {
             Some(stat) => stat,
-            None => self.deps.fs.get_file_stat(Path::new(path))?,
+            // A failed stat does not tell a missing file from a share that dropped.
+            None => match self.deps.fs.get_file_stat(Path::new(path)) {
+                Some(stat) => stat,
+                None => return Loaded::Later,
+            },
         };
-        let thumb = |pixels, origin| Thumb {
-            pixels,
-            stat: Some(stat),
-            origin,
+        let thumb = |pixels, origin| {
+            Loaded::Thumb(Thumb {
+                pixels,
+                stat: Some(stat),
+                origin,
+            })
         };
         if let Some(pixels) = self.from_preview(path, &stat) {
-            return Some(thumb(pixels, ThumbOrigin::Preview));
+            return thumb(pixels, ThumbOrigin::Preview);
         }
         if let Some(pixels) = self.from_embedded(path) {
-            return Some(thumb(pixels, ThumbOrigin::Embedded));
+            return thumb(pixels, ThumbOrigin::Embedded);
         }
-        if effort == Effort::Cheap || cancel.is_canceled() {
-            return None;
+        if effort == Effort::Cheap {
+            return Loaded::Nothing;
         }
-        self.from_decode(path, cancel)
-            .map(|pixels| thumb(pixels, ThumbOrigin::Decoded))
+        if cancel.is_canceled() {
+            return Loaded::Later;
+        }
+        match self.from_decode(path, cancel) {
+            Ok(pixels) => thumb(pixels, ThumbOrigin::Decoded),
+            Err(failure) => failure,
+        }
     }
 }
 
@@ -160,11 +185,9 @@ pub fn create_thumbnail_loader(
     let factory = services.decoder_factory()?;
     let store = services.settings_store();
     let decode: BoxDecode = Arc::new(move |request: &DecodeRequest, cancel: &CancelToken| {
-        let decoder = factory.create(store.current().decoder_backend.unwrap_or(DecoderBackend::Wpf));
-        match decoder.as_cancellable() {
-            Some(cancellable) => cancellable.decode_cancellable(request, cancel),
-            None => decoder.decode(request),
-        }
+        factory
+            .create(store.current().decoder_backend.unwrap_or(DecoderBackend::Wpf))
+            .decode_observing(request, cancel)
     });
     let deps = services.decoder_deps();
     let source = WorkspaceThumbnailSource::new(ThumbnailDeps {
