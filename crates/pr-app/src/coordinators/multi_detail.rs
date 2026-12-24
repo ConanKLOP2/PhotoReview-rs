@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pr_core::sync::CancelToken;
+use pr_core::text::eq_ignore_case;
 use pr_imaging::decode_types::DecodedImage;
 use pr_imaging::service::{PreviewError, PreviewImageService, PreviewResult};
 
@@ -155,6 +156,15 @@ impl MultiDetailLoader {
             }
         }
         ended
+    }
+
+    /// Rust-only (R7b): the file at `path` was rewritten with the same pixels. A held original stays; a failure or a
+    /// running decode that met the write is dropped, so the next [`Self::request`] decodes it again.
+    pub fn restat(&mut self, path: &str) {
+        self.failed.retain(|failed| !eq_ignore_case(failed, path));
+        if let Some(load) = self.load.take_if(|load| eq_ignore_case(&load.path, path)) {
+            load.cancel.cancel();
+        }
     }
 
     /// Leaving the view or showing other photos: cancels the decode and releases every original.

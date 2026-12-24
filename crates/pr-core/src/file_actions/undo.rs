@@ -213,6 +213,82 @@ struct MoveFingerprint {
     last_write_utc: DateTimeUtc,
 }
 
+/// Rust-only (R7b): photos this app rewrote in place (XMP inside a JPEG), so their size and write time changed although
+/// they are the same photos. An Undo of a Move or Rename made before accepts the new stamp, and only for a file that
+/// held exactly the recorded stamp when it was rewritten. Shared with the UI thread, which must not wait for an undo in
+/// progress to note one.
+#[derive(Debug, Clone, Default)]
+pub struct RewriteLog {
+    /// By `ignore_case_key` of the path: the stats one file had there, oldest first; all but the first left by a
+    /// rewrite. An action may have recorded any of them.
+    entries: Arc<Mutex<HashMap<String, Vec<FileStat>>>>,
+}
+
+impl RewriteLog {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Vec<FileStat>>> {
+        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The file at `path` was rewritten from `before` to `after`.
+    pub fn note(&self, path: &str, before: FileStat, after: FileStat) {
+        let mut entries = self.lock();
+        let history = entries.entry(ignore_case_key(path)).or_default();
+        if history.last() != Some(&before) {
+            *history = vec![before];
+        }
+        history.push(after);
+    }
+
+    /// The identity to expect at `path` for a file recorded as `size` and `last_write_utc`: that of the last rewrite
+    /// when `current` is what it left and the rewritten file was the recorded one, else the recorded identity.
+    fn expected(
+        &self,
+        path: &str,
+        size: i64,
+        last_write_utc: DateTimeUtc,
+        current: Option<FileStat>,
+    ) -> (i64, DateTimeUtc) {
+        match self.rewritten(path, size, last_write_utc) {
+            Some(now) if current == Some(now) => {
+                i64::try_from(now.length).map_or((size, last_write_utc), |length| (length, now.last_write_utc))
+            }
+            _ => (size, last_write_utc),
+        }
+    }
+
+    /// What the last rewrite at `path` left of the file recorded as `size` and `last_write_utc`; `None` when no noted
+    /// rewrite there was of that file.
+    fn rewritten(&self, path: &str, size: i64, last_write_utc: DateTimeUtc) -> Option<FileStat> {
+        let entries = self.lock();
+        let (now, earlier) = entries.get(&ignore_case_key(path))?.split_last()?;
+        earlier
+            .iter()
+            .any(|stat| matches_moved_destination(stat, size, last_write_utc))
+            .then_some(*now)
+    }
+
+    /// [`expected`](Self::expected) for a file that an earlier try already moved back from `moved` to `path`: it may
+    /// have been rewritten at either place, or at both.
+    fn expected_back(
+        &self,
+        moved: &str,
+        path: &str,
+        size: i64,
+        last_write_utc: DateTimeUtc,
+        current: Option<FileStat>,
+    ) -> (i64, DateTimeUtc) {
+        let (size, last_write_utc) = self
+            .rewritten(moved, size, last_write_utc)
+            .and_then(|now| {
+                i64::try_from(now.length)
+                    .ok()
+                    .map(|length| (length, now.last_write_utc))
+            })
+            .unwrap_or((size, last_write_utc));
+        self.expected(path, size, last_write_utc, current)
+    }
+}
+
 /// C# `private sealed record UndoActionRecord`. Held in an `Arc` because C# compares it BY REFERENCE
 /// (`ReferenceEquals(partial.Action, action)`) and mutates `CurrentFailedEntry` on the object that may still be
 /// `_lastUndoAction`: use `Arc::ptr_eq` for identity and the `Mutex` for that one mutable field. (`ptr_eq` cannot
@@ -299,6 +375,8 @@ pub struct UndoService {
     /// C# `Dictionary<string, (long, DateTime)>(StringComparer.OrdinalIgnoreCase)`: keyed by
     /// `crate::text::ignore_case_key(destination)`. Its order never leaks, so a `HashMap` is fine.
     move_fingerprints: HashMap<String, MoveFingerprint>,
+    /// Rust-only (R7b): see [`RewriteLog`].
+    rewrites: RewriteLog,
     /// C# `_lastUndoAction`.
     last_undo_action: Option<Arc<UndoActionRecord>>,
     /// C# `_partialGroupUndo`.
@@ -345,6 +423,7 @@ impl UndoService {
             own_gate: Arc::new(GateFlag::new()),
             move_history: Vec::new(),
             move_fingerprints: HashMap::new(),
+            rewrites: RewriteLog::default(),
             last_undo_action: None,
             partial_group_undo: None,
         }
@@ -367,6 +446,11 @@ impl UndoService {
     pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
         self.clock = clock;
         self
+    }
+
+    /// Rust-only (R7b): where the rewrites of photos are noted.
+    pub fn rewrite_log(&self) -> RewriteLog {
+        self.rewrites.clone()
     }
 
     /// C# `internal int MoveFingerprintCount` (test seam): number of cached move fingerprints.
@@ -774,6 +858,13 @@ impl UndoService {
                 fingerprint
             }
         };
+        let (size, last_write_utc) = self.rewrites.expected(
+            destination,
+            fingerprint.size,
+            fingerprint.last_write_utc,
+            destination_stat,
+        );
+        let fingerprint = MoveFingerprint { size, last_write_utc };
         // Destination-side compare, tolerant of a volume that rounds the write time.
         let Some(destination_stat) = destination_stat
             .filter(|stat| matches_moved_destination(stat, fingerprint.size, fingerprint.last_write_utc))
@@ -1079,14 +1170,20 @@ impl UndoService {
             let source_stat = CaseOnlyRename::stat_as(self.file_system.as_ref(), &undo_member.source, Some(&original))?;
             let destination_stat =
                 CaseOnlyRename::stat_as(self.file_system.as_ref(), &original, Some(&undo_member.source))?;
+            // R7b: what the old place holds if an earlier try returned the file and it was rated since.
+            let (back_size, back_write_utc) = self.rewrites.expected_back(
+                &undo_member.source,
+                &original,
+                undo_member.size,
+                undo_member.last_write_utc.value,
+                destination_stat,
+            );
             // The moved photo is gone and its old place does not hold it: report once and drop the entry, or every later
             // Ctrl+Z hits it again (same rule as `undo_single_move`).
             if action.single_photo
                 && index == 0
                 && source_stat.is_none()
-                && !destination_stat.is_some_and(|stat| {
-                    matches_moved_destination(&stat, undo_member.size, undo_member.last_write_utc.value)
-                })
+                && !destination_stat.is_some_and(|stat| matches_moved_destination(&stat, back_size, back_write_utc))
             {
                 self.drop_group_undo(members);
                 return Err(Self::plain_error(self.texts.core_undo_source_or_destination_changed()));
@@ -1107,15 +1204,26 @@ impl UndoService {
                 }
                 continue;
             }
+            // R7b: a member this app rewrote since the Move is the same photo under a new stamp.
+            let (size, last_write_utc) = self.rewrites.expected(
+                &undo_member.source,
+                undo_member.size,
+                undo_member.last_write_utc.value,
+                source_stat,
+            );
+            if size != undo_member.size || last_write_utc != undo_member.last_write_utc.value {
+                undo_member.size = size;
+                undo_member.last_write_utc = JournalDateTime::utc(last_write_utc);
+            }
             if source_stat.is_some() && destination_stat.is_some() {
                 return Err(Self::plain_error(self.texts.core_undo_source_or_destination_changed()));
             }
             // Already back at the original path: only when it is the moved file itself (tolerant compare).
             if source_stat.is_none()
-                && destination_stat.is_some_and(|stat| {
-                    matches_moved_destination(&stat, undo_member.size, undo_member.last_write_utc.value)
-                })
+                && destination_stat.is_some_and(|stat| matches_moved_destination(&stat, back_size, back_write_utc))
             {
+                undo_member.size = back_size;
+                undo_member.last_write_utc = JournalDateTime::utc(back_write_utc);
                 restored.push(original);
                 continue;
             }
@@ -1329,6 +1437,8 @@ impl UndoService {
         let mut unrecoverable: Vec<JournalGroupMember> = Vec::new();
         // R4b: the original paths of the sidecars that stay in the bin (never a photo).
         let mut not_returned: Vec<String> = Vec::new();
+        // R7b: members already back and rated since, with the stamp they have now.
+        let mut restamped: Vec<(String, i64, DateTimeUtc)> = Vec::new();
         let lenient = |member: &JournalGroupMember| action.lenient_sidecars && is_companion_path(&member.source);
         for member in members {
             // A member deleted permanently cannot be restored; the members that reached the bin still can.
@@ -1349,9 +1459,11 @@ impl UndoService {
                 continue;
             };
             // Something is at the original path: "already restored" only when it is the recycled file itself.
-            if i64::try_from(existing.length) != Ok(member.size)
-                || existing.last_write_utc != member.last_write_utc.value
-            {
+            // R7b: it may have been rated since an earlier try restored it.
+            let (size, last_write_utc) =
+                self.rewrites
+                    .expected(&member.source, member.size, member.last_write_utc.value, Some(existing));
+            if i64::try_from(existing.length) != Ok(size) || existing.last_write_utc != last_write_utc {
                 // A sidecar's place taken does not hold the photo back.
                 if lenient(member) {
                     not_returned.push(member.source.clone());
@@ -1361,6 +1473,9 @@ impl UndoService {
                     self.texts
                         .core_undo_recycle_target_exists(get_file_name(&member.source)),
                 ));
+            }
+            if size != member.size || last_write_utc != member.last_write_utc.value {
+                restamped.push((member.source.clone(), size, last_write_utc));
             }
             restored.push(member.source.clone());
         }
@@ -1377,6 +1492,13 @@ impl UndoService {
             .iter()
             .filter(|member| !member.permanent && !not_returned.contains(&member.source))
             .cloned()
+            .map(|mut member| {
+                if let Some(&(_, size, written)) = restamped.iter().find(|(path, ..)| *path == member.source) {
+                    member.size = size;
+                    member.last_write_utc = JournalDateTime::utc(written);
+                }
+                member
+            })
             .collect();
         let Some(first) = undo_members.first() else {
             return Err(Self::plain_error(self.texts.core_recovery_already_handled()));

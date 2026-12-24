@@ -9,11 +9,14 @@
 
 use crate::support;
 
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use pr_core::abstractions::FileSystem;
 use pr_core::catalog::types::{CatalogEntry, RAW_EXTENSIONS};
 use pr_core::diagnostics::metrics::ReviewMetrics;
+use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::model::enums::DecoderBackend;
 use pr_core::time::DateTimeUtc;
 use std::error::Error as _;
@@ -1461,4 +1464,37 @@ fn new_with_a_failing_spawner_is_a_spawn_error_and_the_started_worker_exits() {
     receiver
         .recv_timeout(TIMEOUT)
         .expect("the started persist worker exited");
+}
+
+// Rust-only (R7b): a rewrite that keeps the pixels moves the cached preview to the new stat of the file.
+#[test]
+fn restat_cached_path_moves_the_preview_to_the_new_stat_and_drops_other_stats() {
+    let root = TempRoot::new("preview-state-restat");
+    let path = file_in(&root, "a.jpg");
+    let service = service_with(base_config(root.path(), FakeDecoder::new()));
+    finish(service.get_preview_path(&path)).expect("decode");
+    let stat = || PhysicalFileSystem.get_file_stat(Path::new(&path)).expect("stat");
+    let before = stat();
+    let mut bytes = std::fs::read(&path).expect("read");
+    bytes.push(0);
+    std::fs::write(&path, bytes).expect("rewrite");
+    let after = stat();
+    assert!(service.try_get_cached_preview_path(&path).is_none());
+
+    assert_eq!(
+        service.restat_cached_path(&path, before, after, None).expect("restat"),
+        1
+    );
+    assert!(service.try_get_cached_preview_path(&path).is_some());
+
+    // A `before` that is not what is cached moves nothing and leaves no other stat behind.
+    assert_eq!(
+        service.restat_cached_path(&path, after, before, None).expect("restat"),
+        1
+    );
+    assert_eq!(
+        service.restat_cached_path(&path, after, after, None).expect("restat"),
+        0
+    );
+    assert_eq!(service.cache_count(), 0);
 }

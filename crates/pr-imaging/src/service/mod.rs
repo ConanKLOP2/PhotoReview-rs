@@ -18,7 +18,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 #[cfg(test)]
 use std::time::Duration;
 
-use pr_core::abstractions::{Clock, FileSystem, Log, NullLog, PhysicalSourceReader, SourceReader, SystemClock};
+use pr_core::abstractions::{
+    Clock, FileStat, FileSystem, Log, NullLog, PhysicalSourceReader, SourceReader, SystemClock,
+};
 use pr_core::app_paths::AppPaths;
 use pr_core::caching::lru::BoundedLruCache;
 use pr_core::catalog::types::{CatalogEntry, is_raw_path};
@@ -788,6 +790,48 @@ impl PreviewImageService {
             also_invalidate(&normalized);
         }
         Ok(())
+    }
+
+    /// Rust-only (R7b): the file at `path` was rewritten without touching its pixels (XMP inside a JPEG). Its source
+    /// bytes are dropped (they hold the old XMP); previews and dimensions of the stat `before` move to the stat `after`,
+    /// so nothing is decoded again; other stats of the path are dropped. Returns how many previews moved. The disk cache
+    /// is left alone: its files are named by the stat, so the old one is never read for the new file.
+    /// `also_invalidate` is as in [`Self::evict_cached_path`].
+    ///
+    /// # Errors
+    /// As [`Self::evict_cached_path`].
+    pub fn restat_cached_path(
+        &self,
+        path: &str,
+        before: FileStat,
+        after: FileStat,
+        also_invalidate: Option<&dyn Fn(&str)>,
+    ) -> Result<usize, PreviewError> {
+        let normalized = normalize_key_path(path).map_err(PreviewError::InvalidPath)?;
+        if let Some(source_bytes) = &self.inner.source_bytes_cache {
+            source_bytes.evict(Path::new(path)).map_err(PreviewError::SourceBytes)?;
+        }
+        let identity = |stat: FileStat| {
+            (
+                i64::try_from(stat.length).unwrap_or(i64::MAX),
+                stat.last_write_utc.ticks(),
+            )
+        };
+        let (old, new) = (identity(before), identity(after));
+        let of = |key: &ImageCacheKey| (key.length(), key.last_write_utc_ticks());
+        let moved_key = |key: &ImageCacheKey| {
+            (key.path() == normalized && of(key) == old).then(|| key.with_source_stat(new.0, new.1))
+        };
+        let stale = |key: &ImageCacheKey| key.path() == normalized && of(key) != new;
+        let _gate = lock(&self.inner.lifecycle_gate);
+        let moved = self.inner.cache.rekey(moved_key);
+        self.inner.original_dimensions.rekey(moved_key);
+        self.inner.cache.remove_where(stale);
+        self.inner.original_dimensions.remove_where(stale);
+        if let Some(also_invalidate) = also_invalidate {
+            also_invalidate(&normalized);
+        }
+        Ok(moved)
     }
 
     /// C# `CacheCleared += handler` (INV-2): `listener` runs on the thread that called [`Self::clear_cache`],

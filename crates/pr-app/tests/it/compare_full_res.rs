@@ -4,11 +4,13 @@ use crate::support;
 
 use std::sync::Arc;
 
-use pr_app::coordinators::presenter::state::PresenterEnv;
+use pr_app::coordinators::presenter::state::{PresentRequest, PresenterEnv};
 use pr_app::input::primitives::RectD;
 use pr_app::viewmodels::compare_view::{CompareGesture, CompareRequest};
+use pr_core::abstractions::FileStat;
+use pr_core::time::DateTimeUtc;
 use pr_imaging::decode_types::DecodedImageView;
-use support::present_helpers::present;
+use support::present_helpers::{present, present_request};
 use support::presenter_fakes::PresenterFixture;
 use support::preview_fakes::{SizedDecoder, TIMEOUT};
 
@@ -173,4 +175,45 @@ fn a_layout_change_alone_loads_the_originals_and_releases_them_again() {
 
     resize(&mut f, 400.0);
     assert_eq!(shown(&f), [600, 600]);
+}
+
+#[test]
+fn a_rewritten_file_forgets_the_failed_decode_and_tries_again() {
+    let decoder = SizedDecoder::new();
+    decoder.fail(LEFT);
+    let mut f = pair(Arc::clone(&decoder), [LEFT, RIGHT]);
+    gesture(&mut f, CompareGesture::ActualSize);
+    f.pump_until_idle();
+    assert_eq!(decoder.original_decodes(LEFT), 1);
+
+    // A write of this photo ended: a failure may only have met the write.
+    let left = f.presenter.compare().left_path().expect("left").to_owned();
+    let stat = FileStat {
+        length: 1,
+        last_write_utc: DateTimeUtc::default(),
+    };
+    f.presenter.restat_cached_path(&left, stat, stat).expect("restat");
+    gesture(&mut f, CompareGesture::ActualSize);
+    f.pump_until_idle();
+
+    assert_eq!(decoder.original_decodes(LEFT), 2);
+}
+
+#[test]
+fn a_kept_selection_does_not_outlive_compare() {
+    let mut f = pair(SizedDecoder::new(), [LEFT, RIGHT]);
+    f.presenter.compare_mut().select_right();
+    f.presenter.keep_compare_selection(0);
+    present_request(&mut f, PresentRequest::new(0)).expect("present");
+    assert!(f.presenter.multi_selected_path().is_some(), "kept while Compare stays");
+    f.pump_until_idle();
+
+    // Compare is switched off while the re-present after a write is still on its way.
+    f.presenter.keep_compare_selection(0);
+    f.presenter.compare_mut().set_visible(false);
+    let mut request = PresentRequest::new(0);
+    request.allow_compare = false;
+    present_request(&mut f, request).expect("present");
+    assert_eq!(f.presenter.multi_selected_path(), None);
+    f.pump_until_idle();
 }

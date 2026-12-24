@@ -251,6 +251,17 @@ impl OverlayViewModel for MainWindowOverlayViewModel {
         }
     }
 
+    fn jpeg_switch(&self) -> Option<bool> {
+        self.view_model.try_borrow().ok()?.jpeg_switch_state()
+    }
+
+    fn toggle_jpeg_xmp(&self) {
+        if let Some(window) = self.window() {
+            window.update_view_model(pr_app::viewmodels::main::MainViewModel::toggle_jpeg_xmp);
+            self.apply_deferred();
+        }
+    }
+
     /// A shared borrow; `None` (no menu entry) while a modal command holds the view model.
     fn layout_switch(&self) -> Option<(bool, String)> {
         self.view_model.try_borrow().ok()?.layout_switch_state()

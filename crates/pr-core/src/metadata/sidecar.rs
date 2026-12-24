@@ -34,19 +34,29 @@ pub fn is_sidecar_path(path: &Path) -> bool {
 /// What `stream` holds, at most one byte more than [`MAX_XMP_BYTES`]: an oversized file is refused by the parser and
 /// never loaded whole.
 pub(super) fn read_limited(stream: Box<dyn ReadSeek>) -> io::Result<Vec<u8>> {
+    read_limited_to(stream, MAX_XMP_BYTES)
+}
+
+/// What `stream` holds, at most one byte more than `max`.
+fn read_limited_to(stream: Box<dyn ReadSeek>, max: usize) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    stream.take(MAX_XMP_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+    stream.take((max as u64).saturating_add(1)).read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
 /// The bytes of a file, `None` when there is none ([`read_limited`]).
 pub(super) fn read_bytes(file_system: &dyn FileSystem, path: &Path) -> io::Result<Option<Vec<u8>>> {
+    read_up_to(file_system, path, MAX_XMP_BYTES)
+}
+
+/// [`read_bytes`] with another bound: at most one byte more than `max`.
+pub(super) fn read_up_to(file_system: &dyn FileSystem, path: &Path, max: usize) -> io::Result<Option<Vec<u8>>> {
     let stream = match file_system.open_read_shared(path, 64 * 1024) {
         Ok(stream) => stream,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    read_limited(stream).map(Some)
+    read_limited_to(stream, max).map(Some)
 }
 
 /// `<path>.<32 hex>.<extension>`: a new name in the same folder.

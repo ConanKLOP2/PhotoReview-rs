@@ -135,7 +135,12 @@ impl ImagePresenter {
             perf_log.show_start(token, index, &format!("{:?}", env.settings.loading_mode_or_default()));
         }
 
-        if !self.compare.select(None).is_empty() {
+        // Rust-only (R7b): a re-present after a write keeps the selected cell, and keys meanwhile still act on it.
+        // Not once Compare was switched off: the hidden cell must not stay the target of the keys.
+        if self.keep_selection_at != Some(index) || !request.allow_compare || !self.compare.is_visible() {
+            self.keep_selection_at = None;
+        }
+        if self.keep_selection_at.is_none() && !self.compare.select(None).is_empty() {
             self.changes |= PresenterChanges::COMPARE;
         }
         // The stat below is awaited off the UI thread, so this navigation is "in progress" from here on: the photo information line must not keep describing the previous image (it is set again below).

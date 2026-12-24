@@ -115,6 +115,15 @@ impl ImageCacheKey {
         let path = normalize_key_path(new_path)?;
         Ok(Self { path, ..self.clone() })
     }
+    /// Rust-only: the same identity for a source whose size and write time changed but not its pixels.
+    #[must_use]
+    pub fn with_source_stat(&self, length: i64, last_write_utc_ticks: i64) -> Self {
+        Self {
+            length,
+            last_write_utc_ticks,
+            ..self.clone()
+        }
+    }
     /// Full path, upper-cased with `ToUpperInvariant` (ordinal-comparable; NOT the on-disk spelling).
     pub fn path(&self) -> &str {
         &self.path

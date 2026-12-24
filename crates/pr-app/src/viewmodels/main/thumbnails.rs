@@ -356,7 +356,7 @@ impl MainViewModel {
     }
 
     /// Asks for the badges of a rested list, or starts the wait for it to rest.
-    fn read_badges(&mut self) {
+    pub(super) fn read_badges(&mut self) {
         if !self.rating_enabled() || self.workspace.thumbnails.visible.is_empty() {
             return;
         }

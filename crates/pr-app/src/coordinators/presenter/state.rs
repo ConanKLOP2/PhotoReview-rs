@@ -2,12 +2,13 @@
 //! UI-thread only, no `async`: the C# `PresentAsync` task is a `Navigation` record resumed by [`ImagePresenter::pump`]; every worker completion carries the token and is dropped when `is_navigation_current(token)` is false (INV-1).
 //! The presenter OWNS the sink, the compare view model and the zoom-detail loader; the catalog, settings, session and format context are lent per call in [`PresenterEnv`]. Mutators return [`PresenterChanges`] (a bit set).
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::ops::{BitOr, BitOrAssign};
 use std::sync::Arc;
 use std::time::Instant;
 
-use pr_core::abstractions::{FileSystem, UiScheduler};
+use pr_core::abstractions::{FileStat, FileSystem, UiScheduler};
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::diagnostics::metrics::ReviewMetrics;
@@ -18,6 +19,7 @@ use pr_core::session::store::{SessionState, SessionStore};
 use pr_core::session::writer::SessionWriter;
 use pr_core::settings::app_settings::AppSettings;
 use pr_core::sync::CancelToken;
+use pr_core::text::ignore_case_key;
 use pr_imaging::cache::thumbnails::{ThumbnailCache, ThumbnailResult};
 use pr_imaging::cache_key::ImageCacheKey;
 use pr_imaging::decode_types::{DecodedImage, PlatformImage};
@@ -477,6 +479,8 @@ pub struct ImagePresenter {
     pub(super) zoom_detail: ZoomDetailLoader,
     /// Rust-only (C4): the full-resolution images of the Compare cells.
     pub(super) multi_detail: MultiDetailLoader,
+    /// Rust-only (R7b): see [`ImagePresenter::keep_compare_selection`].
+    pub(super) keep_selection_at: Option<i32>,
     /// Rust-only (E3): shows edited photos with their edit; idle until [`ImagePresenter::set_develop`].
     pub(super) develop: DevelopLoader,
     pub(super) compare_cache: ComparePairCache,
@@ -495,6 +499,11 @@ pub struct ImagePresenter {
     pub(super) missing: Option<MissingRun>,
     /// C# `_presentedFilePath`: the file anchoring the displayed bitmap (crossfade decision).
     pub(super) presented_file_path: Option<String>,
+    /// Rust-only (R7b): photos this folder load rewrites (XMP inside a JPEG), by `ignore_case_key`: a decode that says
+    /// their source changed is asked again instead of shown as a failure.
+    pub(super) rewriting: HashSet<String>,
+    /// Rust-only (R7b): how often a survey cell of one of them was asked again.
+    pub(super) survey_reloads: HashMap<String, u8>,
     /// C# `_currentNavigationPath` (= `CurrentPresentedPath`).
     pub(super) current_navigation_path: Option<String>,
     /// C# `_infoWhileOriginalShown`.
@@ -587,6 +596,7 @@ impl ImagePresenter {
             inbox: CompletionInbox::new(wake),
             zoom_detail,
             multi_detail,
+            keep_selection_at: None,
             develop,
             compare_cache: ComparePairCache::new(),
             survey: SurveyViewModel::default(),
@@ -597,6 +607,8 @@ impl ImagePresenter {
             retired_parent_by_child: std::collections::HashMap::new(),
             missing: None,
             presented_file_path: None,
+            rewriting: HashSet::new(),
+            survey_reloads: HashMap::new(),
             current_navigation_path: None,
             info_while_original_shown: None,
             current_image: None,
@@ -884,9 +896,50 @@ impl ImagePresenter {
         )
     }
 
+    /// Rust-only (R7b): the next presentations of the catalog item at `index` keep the selected Compare cell.
+    pub fn keep_compare_selection(&mut self, index: i32) {
+        self.keep_selection_at = Some(index);
+    }
+
+    /// Rust-only (R7b): a write of the photo file at `path` is on its way.
+    pub fn note_rewriting(&mut self, path: &str) {
+        self.rewriting.insert(ignore_case_key(path));
+    }
+
+    /// Rust-only (R7b): true when this folder load rewrites the photo file at `path`.
+    pub(super) fn is_rewriting(&self, path: &str) -> bool {
+        self.rewriting.contains(&ignore_case_key(path))
+    }
+
+    /// Rust-only (R7b): the file at `path` got a new stat but kept its pixels: previews, preload marks and the zoom
+    /// detail move to the new stat. Returns the changes of the presenter.
+    ///
+    /// # Errors
+    /// As [`Self::evict_cached_path`].
+    pub fn restat_cached_path(
+        &mut self,
+        path: &str,
+        before: FileStat,
+        after: FileStat,
+    ) -> Result<PresenterChanges, PreviewError> {
+        let preload = &self.preload;
+        self.preview_service.restat_cached_path(
+            path,
+            before,
+            after,
+            Some(&|normalized: &str| preload.remove_preloaded_keys_for_path(normalized)),
+        )?;
+        self.multi_detail.restat(path);
+        let effects = self.zoom_detail.restat(path, before, after);
+        self.apply_zoom_effects(effects);
+        Ok(self.take_changes())
+    }
+
     /// C# `ResetFileIdentity()`: `presented_file_path = None` (called once when a folder starts loading, so its first image never fades).
     pub fn reset_file_identity(&mut self) {
         self.presented_file_path = None;
+        self.rewriting.clear();
+        self.survey_reloads.clear();
         self.develop.reset(); // Rust-only (E3): the edits are read again for the new folder
     }
 

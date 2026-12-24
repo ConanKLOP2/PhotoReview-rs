@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::metadata::{
-    Label, LabelNames, Rating, SidecarTarget, TargetRefusal, XmpMetadata, metadata_key, read_photo_sidecar,
-    read_photo_xmp, sidecar_target,
+    Label, LabelNames, MetadataTarget, Rating, SidecarTarget, TargetRefusal, XmpMetadata, metadata_key,
+    metadata_target, read_jpeg_xmp, read_photo_sidecar, read_photo_xmp, sidecar_target,
 };
 use pr_test_support::{FakeFileSystem, FsOp, HookFileSystem, TempRoot};
 
@@ -230,4 +230,98 @@ fn an_unlisted_folder_matters_only_when_there_is_a_sidecar() {
 fn a_photo_path_without_a_folder_is_still_an_error() {
     let error = read_photo_sidecar(&disk(&[]), "a.cr3").unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
+}
+
+fn embedded(files: &[&str], photo: &str) -> Result<MetadataTarget, TargetRefusal> {
+    metadata_target(&disk(files), &path(photo), true).unwrap()
+}
+
+#[test]
+fn without_embedding_the_metadata_target_is_the_sidecar_target() {
+    for (files, photo) in [
+        (&["a.cr3"][..], "a.cr3"),
+        (&["a.jpg", "a.cr3"][..], "a.jpg"),
+        (&["a.jpg"][..], "a.jpg"),
+        (&["a.jpg", "a.dng"][..], "a.jpg"),
+        (&["a.jpg.cr3", "a.jpg"][..], "a.jpg.cr3"),
+        (&["a.png"][..], "a.png"),
+    ] {
+        assert_eq!(
+            metadata_target(&disk(files), &path(photo), false).unwrap(),
+            target(files, photo).map(MetadataTarget::Sidecar),
+            "{files:?}"
+        );
+    }
+}
+
+#[test]
+fn with_embedding_a_jpeg_is_written_itself_and_beside_its_raw_both() {
+    let itself = || Ok(MetadataTarget::Embedded(PathBuf::from(path("a.jpg"))));
+    assert_eq!(embedded(&["a.jpg"], "a.jpg"), itself());
+    assert_eq!(embedded(&["a.jpg", "a.dng"], "a.jpg"), itself());
+    assert_eq!(
+        embedded(&["a.jpg", "a.cr3"], "a.jpg"),
+        Ok(MetadataTarget::Both {
+            image: PathBuf::from(path("a.jpg")),
+            sidecar: into("a.cr3", "a.xmp").unwrap(),
+        })
+    );
+    assert_eq!(
+        embedded(&["a.cr3"], "a.cr3"),
+        into("a.cr3", "a.xmp").map(MetadataTarget::Sidecar)
+    );
+    assert_eq!(embedded(&["a.png"], "a.png"), Err(TargetRefusal::ReadOnlyFormat));
+
+    let hooked = HookFileSystem::new(Arc::new(disk(&["a.jpg", "a.cr3"])));
+    hooked.set_enumerate_files_hook(Some(Arc::new(|_: &std::path::Path| {
+        Some(std::io::Error::from(ErrorKind::PermissionDenied))
+    })));
+    assert!(metadata_target(&hooked, &path("a.jpg"), true).is_err());
+}
+
+/// Start of image and one XMP segment, with nothing after it.
+fn jpeg_head(packet: &str) -> Vec<u8> {
+    let payload = [&b"http://ns.adobe.com/xap/1.0/\0"[..], packet.as_bytes()].concat();
+    let length = u16::try_from(payload.len() + 2).unwrap().to_be_bytes();
+    // An APP0 and fill bytes before it are passed over.
+    [
+        &[0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 1, 2, 0xFF, 0xFF, 0xE1][..],
+        &length,
+        &payload,
+    ]
+    .concat()
+}
+
+#[test]
+fn read_jpeg_xmp_reads_the_head_of_the_file_only() {
+    let packet = concat!(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">"#,
+        r#"<rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4" xmp:Label="Red"/>"#,
+        "</rdf:RDF></x:xmpmeta>"
+    );
+    let disk = FakeFileSystem::new();
+    let values = |name: &str, bytes: &[u8]| {
+        disk.add_file(path(name), bytes);
+        read_jpeg_xmp(&disk, &path(name), &LabelNames::default()).unwrap()
+    };
+    // The file ends right after the segment: nothing behind it is needed.
+    let read = values("a.jpg", &jpeg_head(packet));
+    assert_eq!((read.rating, read.label), (Rating::new(4), Some(Label::Red)));
+
+    let whole = jpeg_head(packet);
+    for (name, bytes) in [
+        ("cut.jpg", &whole[..whole.len() - 1]),
+        ("none.jpg", &[0xFF, 0xD8, 0xFF, 0xDA, 0, 2][..]),
+        ("text.jpg", b"not a jpeg"),
+        ("empty.jpg", b""),
+        ("bad.jpg", &jpeg_head("not xml")[..]),
+    ] {
+        assert_eq!(values(name, bytes), XmpMetadata::default(), "{name}");
+    }
+
+    disk.reset_counts();
+    assert_eq!(values("a.cr3", &whole), XmpMetadata::default());
+    assert_eq!(disk.count(FsOp::OpenRead), 0);
+    disk.fail(FsOp::OpenRead, path("a.jpg"), ErrorKind::PermissionDenied);
+    assert!(read_jpeg_xmp(&disk, &path("a.jpg"), &LabelNames::default()).is_err());
 }

@@ -136,7 +136,7 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - The settings file is read again before every sidecar write. Nothing is written when it cannot be understood (its label names and backup cap are unknown), or when it says rating is off because another window switched it off; that window then turns rating off too. Changes accepted before a switch off in the same window are still written.
 - A choice in the right-click menu applies to the photo the menu was opened on; if another photo is on screen by then, nothing is changed.
 - With rating on, the right-click menu gets a "Rating" submenu after the C# items (stars, flag, colour label, and their removal), and a badge at the top right shows the stars, flag and label of the photo on screen (the selected cell in Compare). It fades with the other overlay panels.
-- The badge shows what the sidecar already says (for example from Lightroom): the sidecar of the photo on screen only is read by the write worker, once per photo and folder load. A value still waiting to be written stays on top of what was read. A photo without a sidecar, a lone JPEG, a read-only format and a sidecar the parser refuses show no badge; XMP inside JPEG or DNG files is not read.
+- The badge shows what the sidecar already says (for example from Lightroom): the sidecar of the photo on screen only is read by the write worker, once per photo and folder load. A value still waiting to be written stays on top of what was read. A photo without a sidecar, a lone JPEG, a read-only format and a sidecar the parser refuses show no badge; XMP inside DNG files is not read; XMP inside a JPEG only with the JPEG switch on (R7b).
 
 ### Undo of rating changes (plan PR R6)
 
@@ -224,6 +224,31 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - `C`, Skip, Home, End, a folder change and Undo leave the survey (the C6 and C7 rules). Undo of a rating given in a survey therefore leaves it too.
 - A marked photo has no sign on screen, only the status line.
 - Undo: revert plan PR C8.
+
+### Embedded XMP for JPEG (plan PR R7a)
+
+`pr_core::metadata::patch_jpeg` turns JPEG bytes and one change into new JPEG bytes. It does no I/O.
+
+- Only the XMP APP1 segment changes. The packet is patched by the same code as a sidecar, and its padding (`<?xpacket end="w"`) grows or shrinks so that the segment keeps its length. A packet without enough padding, or read-only, grows.
+- A file without XMP gets a new segment after the leading APP0 and Exif segments, with 2 KiB of padding. A change that only clears creates nothing.
+- Refused: not a JPEG; a broken segment structure or no end of image; an extension segment or `HasExtendedXMP`; more than one XMP segment; XMP after image data; any APP11 JUMBF segment (counted as signed, so some unsigned files are refused too); an XMP packet with `dcterms:provenance` (the link to a C2PA manifest stored outside the file, also counted as signed); an old or new packet over 65,502 bytes; a packet the XMP parser refuses.
+- A file with a multi-picture index (APP2 `MPF`) is written only when its length stays the same, because the index holds file offsets. So a camera JPEG with MPF and no XMP is refused. Alternative rejected for now: rewriting the MPF offsets, which changes a second segment.
+- Bytes after the end of image are copied unread. An Exif or Windows rating is not updated.
+
+### Writing XMP inside a JPEG (plan PR R7, first half)
+
+`SidecarWriter::write_jpeg_replacing` (`pr-core` `metadata/jpeg_writer.rs`).
+
+- Same result types and the same swap, put-back and recovery code as for sidecars ("Settings and sidecar writer"): expected-value check for undo, previous value, unchanged without touching the file, read-only refusal, temp file beside the photo, `ReplaceFileW`, one retry. A file without XMP gets a segment, so the outcome is never "created". Files above 256 MiB, before or after the patch, are refused (the whole file is held in memory).
+- Before the swap the new bytes are checked: apart from the XMP segment they equal the original (`verify_jpeg_patch`), the field reads as written, and the temp file reads back as those bytes.
+- Backup: only the old XMP packet (at most 65,502 bytes) goes to `xmp-backup`, listed with the path of the JPEG; a file without XMP gets none. Copies of whole photos would not fit the cap (200 MB); the rest of the file is protected by the checks before the swap and by the displaced `.old`, which is deleted only after it compared equal to the bytes that were patched. Restoring the packet by hand restores the metadata, not the exact file. Alternative rejected: a full copy per write.
+- A JPEG another program saves in the swap window is put back and never copied; any file of another program is never deleted. When the displaced `.old` cannot be read back after the swap, the JPEG write fails and names it (a sidecar write still succeeds and leaves it). Where the sidecar writer would delete a backed-up older save, the write fails and names the file that keeps it. A process that dies can leave `<name>.jpg.<32 hex>.tmp` (photo untouched) or `.old` (the whole old photo); nothing removes them.
+- Multi-picture index (MPF). This replaces "written only when its length stays the same" above, and is the single exception to "only the XMP segment changes": when the XMP segment changes length, the size of the first picture in the index is updated. Offsets count from the MP header, so they stay right when the header and the other pictures both lie after the XMP segment. Allowed only when that is provable: one index, before the image data, behind the XMP segment (or the place of a new one), well formed, first picture at offset 0 with a size that reaches its end of image and no further than the next picture, every other picture behind the first and starting with a JPEG start marker. Every other case is refused. The layout was taken from memory of CIPA DC-007 and not checked on real camera files.
+- Camera data: when the XMP segment changes length and bytes follow the end of image, every Exif block must be proven to point only inside itself (IFD0, IFD1, the Exif, GPS, interoperability and sub directories, their values and thumbnails). A maker note or DNG private data cannot be checked (Sony's preview pointer, tag 0x2001, counts from the TIFF header and points behind the image, per ExifTool's documentation; not tried on a Sony file), so it refuses the write, as does anything not understood. The cost: most camera JPEGs with a preview or MPF behind the image are refused unless their XMP has enough padding. Alternative rejected: rewriting vendor offsets.
+- Not detectable: a vendor trailer that holds absolute file offsets goes stale when the length changes. Check this and real MPF files in the owner check.
+- Target (`metadata_target`): embedding happens only when the caller asks. A JPEG then gets its own bytes written, and also its RAW's sidecar when it has one. `sidecar_target` and its answers are unchanged.
+- Reading (`read_jpeg_xmp`) reads the head of the file up to the first XMP segment or the image data.
+- Undo of the feature: revert the PR.
 
 ### Thumbnail loader (workspace plan W2)
 
@@ -340,9 +365,22 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - A right-click entry or a status sentence names a key only where the shortcut router, asked with the state of the window (`MainViewModel::route_state`), still gives that key the named command: the zoom entries on `2` and `4` with rating on, the rating keys and `B` in edit mode, `Ctrl+E` in the survey or with `E` bound to fit, zoom, undo or open folder, and `S` in the "needs two photos" sentence. The entry stays usable. With rating off the C# menu is unchanged.
 - The rating badge moves below the zoom indicator or the capture-pair badge only when their boxes overlap. Alternative rejected: a fixed second row, which would move it in wide windows too.
 
+### JPEG XMP switch in the app (plan PR R7, second half)
+
+- Setting `jpegXmp`, off by default, a Tools menu entry under the rating one, usable only while rating is on. Off: no photo file is written or read for XMP, and a lone JPEG is refused with a sentence that names the switch. What a window reads follows the switch that window shows, not one saved meanwhile by another window. The writer changes a photo only when the settings file, or a switch being saved in this window, says so.
+- On: a change on a JPEG goes into the JPEG, and into its RAW's `.xmp` when it has one; a RAW shown as one photo with its JPEG writes both. The sidecar is written first and the JPEG is tried even when the sidecar failed. A RAW of a pair that gets no sidecar (DNG) is said: only the JPEG was saved. Each place succeeds or fails alone; the status line names the one that was saved. The shown value follows the sidecar when there is one. Ctrl+Z restores each place to its own old value; a place whose undo cannot be done is named with the reason, and only a place that may succeed later is offered once more. Pressing the same key again after half a failure makes one undo of both. After an undo the value shown and filtered is read from disk again. A write in Compare keeps the selected cell.
+- Reading: the sidecar wins; a JPEG without one shows its own XMP, in the badge and in the filter index.
+- After a write the file has another size and write time but the same pixels: the cached previews, the zoom target and the catalog entry move to the new stat, so nothing is decoded again; a decode that meets the change is asked again. Disk cache files are named by the stat and are not renamed: the next session decodes such a photo once, and the old file goes with the cache limit.
+- Undo of a Move or Rename made before the write accepts the new stat, only for a file that held exactly the recorded stat when this app rewrote it (memory only). Anything else is refused as before. A pending Recovery entry of such a photo reports a changed source.
+- A JPEG whose XMP lies inside its image data is refused: the edit store recognises a photo by that data.
+- Byte-identical copies stop being identical once one of them is rated.
+- The owner reported the check below as done on 2026-12-24 (P-502).
+
 ## Owner check (by hand, not in CI)
 
-After plan PR R6, on a real LrC with test photos: import RAW + `.xmp`; Read Metadata on an imported photo; rating, label, pick and reject in both directions; clearing each; a `.acr` file. Before R7 merges: JPEG with embedded XMP, and a RAW+JPEG pair under both LrC import options. Record the results here. If flags fail, keep them app-to-file only and say so in the UI text.
+After plan PR R6, on a real LrC with test photos: import RAW + `.xmp`; Read Metadata on an imported photo; rating, label, pick and reject in both directions; clearing each; a `.acr` file. Before R7 merges: JPEG with embedded XMP, and a RAW+JPEG pair under both LrC import options. If flags fail, keep them app-to-file only and say so in the UI text.
+
+Result: on 2026-12-24 the owner reported the check as done, with no fault named. The Lightroom version, the camera models and the cases covered were not given, so do not claim support for a specific one.
 
 ## Consequences
 

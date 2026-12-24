@@ -14,26 +14,30 @@
 //!   newest request waits, writes go first, and a hold stops it like a write, so an answer never replaces a newer value;
 //! - the newest write that changed a file can be undone once ([`MetadataCoordinator::take_undo`], R6): an ordinary
 //!   queued write that is made only while the file still holds what that write left there; one that fails and may
-//!   succeed later is offered once more. Memory only, no journal.
+//!   succeed later is offered once more. Memory only, no journal;
+//! - with the JPEG switch on (R7b) a change goes to two places: the sidecar, when the photo gets one, and the XMP inside
+//!   the JPEG ([`WriteRequest`]). Each place succeeds or fails on its own, and an undo remembers each one's old value.
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use pr_core::abstractions::{Clock, FileReplacer, FileSystem, UiAction};
+use pr_core::abstractions::{Clock, FileReplacer, FileStat, FileSystem, UiAction};
 use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::metadata::{
     BackupStore, LabelNames, Replaced, SidecarError, SidecarWriter, TargetRefusal, XmpChange, XmpMetadata,
-    metadata_key, read, read_photo_sidecar, sidecar_target,
+    metadata_key, read, read_jpeg_xmp, read_photo_sidecar, sidecar_target,
 };
 use pr_core::settings::metadata_settings::{MetadataSettings, MetadataSettingsFile};
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 
 use crate::coordinators::zoom_detail::{BackgroundRunner, catch_job};
+pub use crate::localization::feature_texts::Place;
 use crate::localization::feature_texts::{FeatureText, ValueText, text_for};
 
 /// Why a change was not saved.
@@ -49,6 +53,59 @@ pub enum MetadataFailure {
     /// The folder of the photo could not be listed.
     Folder(io::Error),
     Panicked(String),
+    /// An undo of a change in a JPEG while writing into JPEG files is switched off.
+    JpegSwitchedOff,
+    /// The old value of one place cannot be written, so an undo left it.
+    OldValueUnknown,
+    /// Only the JPEG was to be written, and that failed.
+    InJpeg(Box<MetadataFailure>),
+    /// Two places were to be written: `saved` was, the other one failed with `cause`.
+    Partly {
+        saved: Place,
+        cause: Box<MetadataFailure>,
+    },
+}
+
+/// The part of a change that goes into a JPEG's own XMP.
+#[derive(Debug, Clone, Copy)]
+pub struct JpegRequest<'a> {
+    pub path: &'a str,
+    pub change: &'a XmpChange,
+    /// Set for an undo, as [`MetadataWriter::write`].
+    pub expected: Option<&'a XmpChange>,
+}
+
+/// One change and the places it goes to.
+#[derive(Debug, Clone, Copy)]
+pub struct WriteRequest<'a> {
+    /// The change of the sidecar, with its `expected`.
+    pub change: &'a XmpChange,
+    pub expected: Option<&'a XmpChange>,
+    /// False for an undo that only concerns the JPEG.
+    pub sidecar: bool,
+    pub jpeg: Option<JpegRequest<'a>>,
+}
+
+/// A photo the write changed, with its stat before and after.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rewritten {
+    pub path: String,
+    pub before: FileStat,
+    pub after: FileStat,
+}
+
+/// What became of each place of a [`WriteRequest`]; `None`: not tried (the photo gets no sidecar).
+#[derive(Debug)]
+pub struct WriteReport {
+    pub sidecar: Option<Result<Replaced, MetadataFailure>>,
+    pub jpeg: Option<Result<Replaced, MetadataFailure>>,
+    pub rewritten: Option<Rewritten>,
+}
+
+impl WriteReport {
+    fn succeeded(&self) -> bool {
+        matches!(self.sidecar, Some(Ok(_))) || matches!(self.jpeg, Some(Ok(_)))
+    }
 }
 
 /// Saves one change of one photo. Called on the worker thread only.
@@ -58,7 +115,16 @@ pub trait MetadataWriter: Send + Sync {
     fn write(&self, photo: &str, change: &XmpChange, expected: Option<&XmpChange>)
     -> Result<Replaced, MetadataFailure>;
 
-    /// What the sidecar of `photo` says now; empty for a photo without one or with one the parser refuses, `None` when
+    /// [`write`](Self::write) for every place of `request`. A writer without JPEG support writes the sidecar only.
+    fn write_places(&self, photo: &str, request: &WriteRequest<'_>) -> WriteReport {
+        WriteReport {
+            sidecar: Some(self.write(photo, request.change, request.expected)),
+            jpeg: None,
+            rewritten: None,
+        }
+    }
+
+    /// What the sidecar of `photo` (or, with the JPEG switch on and no sidecar, the JPEG) says now; empty for a photo without one or with one the parser refuses, `None` when
     /// it cannot be read just now (the values already known then stay).
     fn read(&self, photo: &str) -> Option<XmpMetadata> {
         let _ = photo;
@@ -66,9 +132,18 @@ pub trait MetadataWriter: Send + Sync {
     }
 }
 
-/// [`MetadataWriter::read`] of both production writers. `names` is asked only when there is a document to parse.
-fn shown_values(file_system: &dyn FileSystem, photo: &str, names: impl FnOnce() -> LabelNames) -> Option<XmpMetadata> {
+/// [`MetadataWriter::read`] of both production writers. `names` is asked only when there is a document to parse. The
+/// sidecar wins; with `embedded`, a JPEG without one shows the XMP inside itself.
+fn shown_values(
+    file_system: &dyn FileSystem,
+    photo: &str,
+    embedded: bool,
+    names: impl FnOnce() -> LabelNames,
+) -> Option<XmpMetadata> {
     match read_photo_sidecar(file_system, photo).ok()? {
+        None if embedded && extension_in(JPEG_EXTENSIONS, get_extension(photo)) => {
+            read_jpeg_xmp(file_system, photo, &names()).ok()
+        }
         None => Some(XmpMetadata::default()),
         // A document the parser refuses shows nothing: what it held before is not on disk any more.
         Some(bytes) => Some(read(&bytes, &names()).unwrap_or_default()),
@@ -119,8 +194,56 @@ impl MetadataWriter for SidecarMetadataWriter {
             .map_err(MetadataFailure::Sidecar)
     }
 
+    fn write_places(&self, photo: &str, request: &WriteRequest<'_>) -> WriteReport {
+        let Some(jpeg) = request.jpeg else {
+            return WriteReport {
+                sidecar: Some(self.write(photo, request.change, request.expected)),
+                jpeg: None,
+                rewritten: None,
+            };
+        };
+        let names = (self.label_names)();
+        let sidecar = match request
+            .sidecar
+            .then(|| sidecar_target(self.file_system.as_ref(), photo))
+        {
+            Some(Ok(Ok(target))) => Some(
+                self.writer
+                    .write_replacing(&target.image, &target.sidecar, request.change, &names, request.expected)
+                    .map(|(_, replaced)| replaced)
+                    .map_err(MetadataFailure::Sidecar),
+            ),
+            Some(Err(error)) => Some(Err(MetadataFailure::Folder(error))),
+            // A pair shown as its RAW: that RAW gets nothing, which must be said. Not told by comparing the paths: a lone
+            // JPEG renamed while its change waited keeps its old name in `photo`.
+            Some(Ok(Err(refusal))) if !extension_in(JPEG_EXTENSIONS, get_extension(photo)) => {
+                Some(Err(MetadataFailure::Refused(refusal)))
+            }
+            // The photo gets no sidecar: the JPEG is the only place.
+            Some(Ok(Err(_))) | None => None,
+        };
+        let mut rewritten = None;
+        let embedded = self
+            .writer
+            .write_jpeg_stamped(Path::new(jpeg.path), jpeg.change, &names, jpeg.expected)
+            .map(|(_, replaced, restamp)| {
+                rewritten = restamp.map(|restamp| Rewritten {
+                    path: jpeg.path.to_owned(),
+                    before: restamp.before,
+                    after: restamp.after,
+                });
+                replaced
+            })
+            .map_err(MetadataFailure::Sidecar);
+        WriteReport {
+            sidecar,
+            jpeg: Some(embedded),
+            rewritten,
+        }
+    }
+
     fn read(&self, photo: &str) -> Option<XmpMetadata> {
-        shown_values(self.file_system.as_ref(), photo, || (self.label_names)())
+        shown_values(self.file_system.as_ref(), photo, false, || (self.label_names)())
     }
 }
 
@@ -134,6 +257,24 @@ pub trait RatingStore: Send + Sync {
     }
     /// Keeps the switch; `Err` when the file must be left as it is or cannot be written.
     fn save_enabled(&self, enabled: bool) -> io::Result<()>;
+    /// Rust-only (R7b): whether ratings are also written into JPEG files.
+    fn load_jpeg_xmp(&self) -> bool {
+        false
+    }
+    /// The window now shows, or stops showing, the XMP inside JPEG files. Called on the UI thread. Must not block on
+    /// I/O.
+    fn show_jpeg_xmp(&self, enabled: bool) {
+        let _ = enabled;
+    }
+    /// [`announce`](Self::announce) for the JPEG switch.
+    fn announce_jpeg(&self, enabled: bool) {
+        let _ = enabled;
+    }
+    /// [`save_enabled`](Self::save_enabled) for the JPEG switch.
+    fn save_jpeg_xmp(&self, enabled: bool) -> io::Result<()> {
+        let _ = enabled;
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
 }
 
 /// What the user last chose in this window, as far as it bears on a write.
@@ -157,6 +298,9 @@ pub struct SettingsMetadataWriter {
     settings_file: PathBuf,
     backup_dir: PathBuf,
     own_choice: Mutex<OwnChoice>,
+    jpeg_choice: Mutex<OwnChoice>,
+    /// The JPEG switch as last loaded or chosen: reads of photos do not load the settings for it.
+    embedded: AtomicBool,
 }
 
 impl SettingsMetadataWriter {
@@ -174,6 +318,8 @@ impl SettingsMetadataWriter {
             settings_file,
             backup_dir,
             own_choice: Mutex::new(OwnChoice::None),
+            jpeg_choice: Mutex::new(OwnChoice::None),
+            embedded: AtomicBool::new(false),
         }
     }
 
@@ -183,6 +329,10 @@ impl SettingsMetadataWriter {
 
     fn own_choice(&self) -> MutexGuard<'_, OwnChoice> {
         self.own_choice.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn jpeg_choice(&self) -> MutexGuard<'_, OwnChoice> {
+        self.jpeg_choice.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn sidecars(&self, settings: MetadataSettings) -> SidecarMetadataWriter {
@@ -227,8 +377,53 @@ impl MetadataWriter for SettingsMetadataWriter {
         self.sidecars(file.settings).write(photo, change, expected)
     }
 
+    fn write_places(&self, photo: &str, request: &WriteRequest<'_>) -> WriteReport {
+        // Taken before the load, as in `write`.
+        let choice = *self.own_choice();
+        let jpeg_choice = *self.jpeg_choice();
+        let file = self.load();
+        let refusal = || {
+            if !file.is_writable() {
+                Some(MetadataFailure::SettingsNotUnderstood)
+            } else if choice == OwnChoice::None && !file.settings.rating_enabled {
+                Some(MetadataFailure::SwitchedOff)
+            } else {
+                None
+            }
+        };
+        if let Some(failure) = refusal() {
+            return WriteReport {
+                sidecar: request.sidecar.then_some(Err(failure)),
+                jpeg: request.jpeg.and_then(|_| refusal()).map(Err),
+                rewritten: None,
+            };
+        }
+        // The photo file is only changed when the file, or a switch being saved here, says so.
+        let allowed = match jpeg_choice {
+            OwnChoice::Off => false,
+            OwnChoice::Switching => true,
+            OwnChoice::None => file.settings.jpeg_xmp,
+        };
+        let writer = self.sidecars(file.settings.clone());
+        if allowed || request.jpeg.is_none() {
+            return writer.write_places(photo, request);
+        }
+        // A switch off in this window is not news to the user; one from another window is, and so is an undo.
+        let tell = jpeg_choice == OwnChoice::None || request.jpeg.and_then(|jpeg| jpeg.expected).is_some();
+        WriteReport {
+            sidecar: request
+                .sidecar
+                .then(|| writer.write(photo, request.change, request.expected)),
+            jpeg: tell.then_some(Err(MetadataFailure::JpegSwitchedOff)),
+            rewritten: None,
+        }
+    }
+
     fn read(&self, photo: &str) -> Option<XmpMetadata> {
-        shown_values(self.file_system.as_ref(), photo, || self.load().settings.label_names)
+        let embedded = self.embedded.load(Ordering::SeqCst);
+        shown_values(self.file_system.as_ref(), photo, embedded, || {
+            self.load().settings.label_names
+        })
     }
 }
 
@@ -241,8 +436,36 @@ impl RatingStore for SettingsMetadataWriter {
         *self.own_choice() = if enabled { OwnChoice::Switching } else { OwnChoice::Off };
     }
 
+    fn load_jpeg_xmp(&self) -> bool {
+        let enabled = self.load().settings.jpeg_xmp;
+        // A switch made in this window meanwhile is the newer word on what it shows.
+        let choice = self.jpeg_choice();
+        if *choice == OwnChoice::None {
+            self.embedded.store(enabled, Ordering::SeqCst);
+        }
+        enabled
+    }
+
+    fn show_jpeg_xmp(&self, enabled: bool) {
+        self.embedded.store(enabled, Ordering::SeqCst);
+    }
+
+    fn announce_jpeg(&self, enabled: bool) {
+        *self.jpeg_choice() = if enabled { OwnChoice::Switching } else { OwnChoice::Off };
+        self.embedded.store(enabled, Ordering::SeqCst);
+    }
+
+    fn save_jpeg_xmp(&self, enabled: bool) -> io::Result<()> {
+        let saved = self.save_switch(|settings| settings.jpeg_xmp = enabled);
+        let mut choice = self.jpeg_choice();
+        if enabled && *choice == OwnChoice::Switching {
+            *choice = OwnChoice::None;
+        }
+        saved
+    }
+
     fn save_enabled(&self, enabled: bool) -> io::Result<()> {
-        let saved = self.save_switch(enabled);
+        let saved = self.save_switch(|settings| settings.rating_enabled = enabled);
         // Saved or not, the file decides again; a newer switch off stays.
         let mut choice = self.own_choice();
         if enabled && *choice == OwnChoice::Switching {
@@ -253,9 +476,9 @@ impl RatingStore for SettingsMetadataWriter {
 }
 
 impl SettingsMetadataWriter {
-    fn save_switch(&self, enabled: bool) -> io::Result<()> {
+    fn save_switch(&self, set: impl FnOnce(&mut MetadataSettings)) -> io::Result<()> {
         let mut file = self.load();
-        file.settings.rating_enabled = enabled;
+        set(&mut file.settings);
         // The data folder may not exist yet on a first run.
         if let Some(folder) = self.settings_file.parent() {
             self.file_system.create_directory(folder)?;
@@ -270,14 +493,10 @@ pub struct MetadataEvent(Done);
 
 #[derive(Debug)]
 enum Done {
+    /// Boxed: much larger than the other variant.
     Write {
-        seq: u64,
-        photo: String,
-        change: XmpChange,
-        stamp: u64,
-        /// Set for an undo.
-        expected: Option<XmpChange>,
-        result: Result<Replaced, MetadataFailure>,
+        change: Box<Change>,
+        report: Box<WriteReport>,
     },
     Read {
         seq: u64,
@@ -290,12 +509,9 @@ impl MetadataEvent {
     /// The photo and change of a label that was written: its text in the file is the writer's choice.
     pub fn written_label(&self) -> Option<(String, XmpChange)> {
         match &self.0 {
-            Done::Write {
-                photo,
-                change: change @ XmpChange::Label(_),
-                result: Ok(_),
-                ..
-            } => Some((photo.clone(), change.clone())),
+            Done::Write { change, report } if matches!(change.change, XmpChange::Label(_)) && report.succeeded() => {
+                Some((change.photo.clone(), change.change.clone()))
+            }
             _ => None,
         }
     }
@@ -305,12 +521,11 @@ impl MetadataEvent {
     /// The photo and change of a rating or flag that was written, by a key or an undo.
     pub fn written_value(&self) -> Option<(String, XmpChange)> {
         match &self.0 {
-            Done::Write {
-                photo,
-                change: change @ (XmpChange::Rating(_) | XmpChange::Flag(_)),
-                result: Ok(_),
-                ..
-            } => Some((photo.clone(), change.clone())),
+            Done::Write { change, report }
+                if matches!(change.change, XmpChange::Rating(_) | XmpChange::Flag(_)) && report.succeeded() =>
+            {
+                Some((change.photo.clone(), change.change.clone()))
+            }
             _ => None,
         }
     }
@@ -318,16 +533,28 @@ impl MetadataEvent {
     /// The photo and restored value of an undo that succeeded.
     pub fn undone(&self) -> Option<(&str, &XmpChange)> {
         match &self.0 {
-            Done::Write {
-                photo,
-                change,
-                expected: Some(_),
-                result: Ok(_),
-                ..
-            } => Some((photo, change)),
+            Done::Write { change, report } if change.is_undo() && report.succeeded() => {
+                Some((&change.photo, &change.change))
+            }
             _ => None,
         }
     }
+
+    /// The photo file this write changed (R7b).
+    pub fn rewritten(&self) -> Option<&Rewritten> {
+        match &self.0 {
+            Done::Write { report, .. } => report.rewritten.as_ref(),
+            Done::Read { .. } => None,
+        }
+    }
+}
+
+/// The part of an undo record that is in a JPEG.
+#[derive(Debug, Clone)]
+struct JpegUndo {
+    path: String,
+    written: XmpChange,
+    previous: Option<XmpChange>,
 }
 
 /// The one change that can be undone.
@@ -337,12 +564,61 @@ pub struct UndoRecord {
     /// The `stamp` the change was submitted with.
     pub stamp: u64,
     pub photo: String,
-    /// What this window wrote, a label by its exact text.
+    /// What this window wrote, a label by its exact text: into the sidecar, or else into the JPEG.
     pub written: XmpChange,
     /// What puts the file back; `None` when the old value cannot be written.
     pub previous: Option<XmpChange>,
+    /// The sidecar is part of this change.
+    sidecar: bool,
+    /// The JPEG is part of this change (R7b).
+    jpeg: Option<JpegUndo>,
+    /// A place left out of this undo, see [`UndoRecord::restorable`].
+    skipped: Option<Place>,
     /// An Undo of this change has failed once: it is not offered again when it fails again.
     retry: bool,
+}
+
+impl UndoRecord {
+    /// The JPEG this change is also in, or only in.
+    pub fn jpeg_path(&self) -> Option<&str> {
+        self.jpeg.as_ref().map(|jpeg| jpeg.path.as_str())
+    }
+
+    /// With two places of which one has an old value that cannot be written: only the other one.
+    #[must_use]
+    pub fn restorable(mut self) -> Self {
+        let Some(jpeg) = self.jpeg.as_ref().filter(|_| self.sidecar) else {
+            return self;
+        };
+        match (self.previous.is_some(), jpeg.previous.clone()) {
+            (false, Some(previous)) => {
+                self.written = jpeg.written.clone();
+                self.previous = Some(previous);
+                self.sidecar = false;
+                self.skipped = Some(Place::Sidecar);
+            }
+            (true, None) => {
+                self.jpeg = None;
+                self.skipped = Some(Place::Jpeg);
+            }
+            _ => {}
+        }
+        self
+    }
+
+    /// `other` and `self` wrote the same value of the same photo into different places (a key pressed again after
+    /// one of the two places failed): one undo takes both back.
+    fn absorb(&mut self, other: &Self) {
+        if !eq_ignore_case(&self.photo, &other.photo) || self.written != other.written {
+            return;
+        }
+        if self.sidecar && self.jpeg.is_none() && !other.sidecar {
+            self.jpeg.clone_from(&other.jpeg);
+        } else if !self.sidecar && other.sidecar && other.jpeg.is_none() {
+            self.sidecar = true;
+            self.previous.clone_from(&other.previous);
+        }
+    }
 }
 
 /// A change that was not saved and that nothing newer replaces, or an undo that failed: what to tell the user.
@@ -358,47 +634,31 @@ pub struct NotSaved {
 impl NotSaved {
     /// The status line, in the language of `language_code`.
     pub fn message(&self, language_code: &str) -> String {
-        let detail;
-        let kept;
-        let reason = match &self.failure {
-            MetadataFailure::SettingsNotUnderstood => FeatureText::SettingsNotUnderstood,
-            MetadataFailure::SwitchedOff => FeatureText::SwitchedOff,
-            MetadataFailure::Refused(TargetRefusal::LoneJpeg) => FeatureText::LoneJpeg,
-            MetadataFailure::Refused(TargetRefusal::ReadOnlyFormat) => FeatureText::ReadOnlyFormat,
-            MetadataFailure::Refused(TargetRefusal::SidecarOfAnotherImage) => FeatureText::SidecarOfAnotherImage,
-            MetadataFailure::Sidecar(SidecarError::ImageMissing) => FeatureText::PhotoMissing,
-            MetadataFailure::Sidecar(SidecarError::ReadOnly) => FeatureText::ReadOnlySidecar,
-            MetadataFailure::Sidecar(SidecarError::Ambiguous) => FeatureText::AmbiguousSidecar,
-            MetadataFailure::Sidecar(SidecarError::Changed) => FeatureText::SidecarBusy,
-            MetadataFailure::Sidecar(SidecarError::NotExpected) => FeatureText::ChangedSince,
-            MetadataFailure::Sidecar(SidecarError::Xmp(error)) => {
-                detail = error.to_string();
-                FeatureText::BadSidecar { detail: &detail }
-            }
-            MetadataFailure::Sidecar(SidecarError::Backup(error)) => {
-                detail = error.to_string();
-                FeatureText::NoBackup { detail: &detail }
-            }
-            MetadataFailure::Sidecar(SidecarError::Stranded { error, kept: path }) => {
-                detail = error.to_string();
-                kept = path.display().to_string();
-                FeatureText::Stranded {
-                    kept: &kept,
-                    detail: &detail,
-                }
-            }
-            MetadataFailure::Sidecar(error @ (SidecarError::NotASidecar | SidecarError::Io(_))) => {
-                detail = error.to_string();
-                FeatureText::Failed { detail: &detail }
-            }
-            MetadataFailure::Folder(error) => {
-                detail = error.to_string();
-                FeatureText::Failed { detail: &detail }
-            }
-            MetadataFailure::Panicked(text) => FeatureText::Failed { detail: text },
-        };
-        let reason = text_for(language_code, reason);
         let (value, file) = (field(&self.change), get_file_name(&self.photo));
+        if let MetadataFailure::Partly { saved, cause } = &self.failure {
+            let saved = *saved;
+            let reason = reason_text(cause, saved == Place::Sidecar, language_code);
+            let reason = &reason;
+            return text_for(
+                language_code,
+                if self.undo {
+                    FeatureText::PartlyUndone {
+                        value,
+                        file,
+                        saved,
+                        reason,
+                    }
+                } else {
+                    FeatureText::PartlySaved {
+                        value,
+                        file,
+                        saved,
+                        reason,
+                    }
+                },
+            );
+        }
+        let reason = reason_text(&self.failure, false, language_code);
         let reason = &reason;
         text_for(
             language_code,
@@ -409,6 +669,77 @@ impl NotSaved {
             },
         )
     }
+}
+
+/// Why `failure` happened, in the language of `language_code`; `in_jpeg`: it was writing into the photo file.
+fn reason_text(failure: &MetadataFailure, in_jpeg: bool, language_code: &str) -> String {
+    let detail;
+    let kept;
+    let reason = match failure {
+        MetadataFailure::InJpeg(cause) => return reason_text(cause, true, language_code),
+        MetadataFailure::Partly { saved, cause } => {
+            return reason_text(cause, *saved == Place::Sidecar, language_code);
+        }
+        MetadataFailure::JpegSwitchedOff => FeatureText::JpegSwitchedOff,
+        MetadataFailure::OldValueUnknown => FeatureText::OldValueUnknown,
+        MetadataFailure::SettingsNotUnderstood => FeatureText::SettingsNotUnderstood,
+        MetadataFailure::SwitchedOff => FeatureText::SwitchedOff,
+        MetadataFailure::Refused(TargetRefusal::LoneJpeg) => FeatureText::LoneJpeg,
+        MetadataFailure::Refused(TargetRefusal::ReadOnlyFormat) => FeatureText::ReadOnlyFormat,
+        MetadataFailure::Refused(TargetRefusal::SidecarOfAnotherImage) => FeatureText::SidecarOfAnotherImage,
+        MetadataFailure::Sidecar(SidecarError::ImageMissing) => FeatureText::PhotoMissing,
+        MetadataFailure::Sidecar(SidecarError::ReadOnly) if in_jpeg => FeatureText::JpegReadOnly,
+        MetadataFailure::Sidecar(SidecarError::ReadOnly) => FeatureText::ReadOnlySidecar,
+        MetadataFailure::Sidecar(SidecarError::Ambiguous) => FeatureText::AmbiguousSidecar,
+        MetadataFailure::Sidecar(SidecarError::Changed) if in_jpeg => FeatureText::JpegBusy,
+        MetadataFailure::Sidecar(SidecarError::Changed) => FeatureText::SidecarBusy,
+        MetadataFailure::Sidecar(SidecarError::NotExpected) => FeatureText::ChangedSince,
+        MetadataFailure::Sidecar(SidecarError::Xmp(error)) => {
+            detail = error.to_string();
+            if in_jpeg {
+                FeatureText::JpegKept { detail: &detail }
+            } else {
+                FeatureText::BadSidecar { detail: &detail }
+            }
+        }
+        MetadataFailure::Sidecar(SidecarError::Backup(error)) => {
+            detail = error.to_string();
+            if in_jpeg {
+                FeatureText::JpegNoBackup { detail: &detail }
+            } else {
+                FeatureText::NoBackup { detail: &detail }
+            }
+        }
+        MetadataFailure::Sidecar(SidecarError::Stranded { error, kept: path }) => {
+            detail = error.to_string();
+            kept = path.display().to_string();
+            if in_jpeg {
+                FeatureText::JpegStranded {
+                    kept: &kept,
+                    detail: &detail,
+                }
+            } else {
+                FeatureText::Stranded {
+                    kept: &kept,
+                    detail: &detail,
+                }
+            }
+        }
+        MetadataFailure::Sidecar(error @ (SidecarError::NotASidecar | SidecarError::Jpeg(_) | SidecarError::Io(_))) => {
+            detail = error.to_string();
+            if in_jpeg {
+                FeatureText::JpegKept { detail: &detail }
+            } else {
+                FeatureText::Failed { detail: &detail }
+            }
+        }
+        MetadataFailure::Folder(error) => {
+            detail = error.to_string();
+            FeatureText::Failed { detail: &detail }
+        }
+        MetadataFailure::Panicked(text) => FeatureText::Failed { detail: text },
+    };
+    text_for(language_code, reason)
 }
 
 pub(crate) fn field(change: &XmpChange) -> ValueText {
@@ -430,12 +761,28 @@ fn apply(values: &mut XmpMetadata, change: &XmpChange) {
 /// A retry cannot cure an undo that failed this way: the field was changed since, no sidecar is written for the photo,
 /// the parser refuses the sidecar (also as too large) or the settings file is not understood.
 fn is_final(failure: &MetadataFailure) -> bool {
-    matches!(
-        failure,
+    match failure {
+        MetadataFailure::InJpeg(cause) | MetadataFailure::Partly { cause, .. } => is_final(cause),
         MetadataFailure::Refused(_)
-            | MetadataFailure::SettingsNotUnderstood
-            | MetadataFailure::Sidecar(SidecarError::NotExpected | SidecarError::ImageMissing | SidecarError::Xmp(_))
-    )
+        | MetadataFailure::SettingsNotUnderstood
+        | MetadataFailure::OldValueUnknown
+        | MetadataFailure::Sidecar(
+            SidecarError::NotExpected | SidecarError::ImageMissing | SidecarError::Xmp(_) | SidecarError::Jpeg(_),
+        ) => true,
+        _ => false,
+    }
+}
+
+/// What one place replaced, as `(previous, written)`; `change` is what was asked of it.
+fn replaced_in(
+    result: Option<&Result<Replaced, MetadataFailure>>,
+    change: &XmpChange,
+) -> Option<(Option<XmpChange>, XmpChange)> {
+    match result? {
+        Ok(Replaced::Value { previous, written }) => Some((Some(previous.clone()), written.clone())),
+        Ok(Replaced::Unknown) => Some((None, change.clone())),
+        Ok(Replaced::Nothing) | Err(_) => None,
+    }
 }
 
 /// The path that reaches the sidecar of `photo` after `renames`; `None` to keep `photo`. The sidecar of a JPEG is its
@@ -458,19 +805,46 @@ fn base_key(photo: &str) -> String {
     ignore_case_key(&photo[..photo.len() - get_extension(photo).len()])
 }
 
+/// The JPEG part of a [`Change`].
+#[derive(Debug, Clone)]
+struct JpegPart {
+    path: String,
+    value: XmpChange,
+    /// Set for an undo.
+    expected: Option<XmpChange>,
+}
+
 #[derive(Debug, Clone)]
 struct Change {
     seq: u64,
     photo: String,
     change: XmpChange,
     stamp: u64,
-    /// Set for an undo: see [`MetadataWriter::write`].
+    /// Set for an undo of the sidecar: see [`MetadataWriter::write`].
     expected: Option<XmpChange>,
+    sidecar: bool,
+    jpeg: Option<JpegPart>,
+    /// An undo leaves this place: its old value cannot be written.
+    skipped: Option<Place>,
 }
 
 impl Change {
     fn same_slot(&self, photo: &str, change: &XmpChange) -> bool {
         field(&self.change) == field(change) && eq_ignore_case(&self.photo, photo)
+    }
+
+    fn is_undo(&self) -> bool {
+        self.expected.is_some() || self.jpeg.as_ref().is_some_and(|jpeg| jpeg.expected.is_some())
+    }
+
+    /// The photo or its JPEG has the base name `key`.
+    fn has_base(&self, key: &str) -> bool {
+        base_key(&self.photo) == key || self.jpeg.as_ref().is_some_and(|jpeg| base_key(&jpeg.path) == key)
+    }
+
+    /// The photo or its JPEG shows its values under `key`.
+    fn has_values_key(&self, key: &str) -> bool {
+        metadata_key(&self.photo) == key || self.jpeg.as_ref().is_some_and(|jpeg| metadata_key(&jpeg.path) == key)
     }
 }
 
@@ -495,6 +869,14 @@ struct Queue {
 }
 
 impl Queue {
+    fn allows_change(&self, change: &Change) -> bool {
+        match &self.hold {
+            Hold::Nothing => true,
+            Hold::BaseName(key) => !change.has_base(key),
+            Hold::All => false,
+        }
+    }
+
     fn allows(&self, photo: &str) -> bool {
         match &self.hold {
             Hold::Nothing => true,
@@ -504,7 +886,7 @@ impl Queue {
     }
 
     fn next_runnable(&self) -> Option<usize> {
-        self.waiting.iter().position(|change| self.allows(&change.photo))
+        self.waiting.iter().position(|change| self.allows_change(change))
     }
 
     fn read_runnable(&self) -> bool {
@@ -578,7 +960,26 @@ impl MetadataCoordinator {
 
     /// [`submit`](Self::submit) with the caller's mark of when the key was pressed, kept in the [`UndoRecord`].
     pub fn submit_stamped(&mut self, photo: &str, change: XmpChange, stamp: u64) {
-        self.enqueue(photo, change, stamp, None);
+        self.submit_to(photo, change, stamp, None);
+    }
+
+    /// [`submit_stamped`](Self::submit_stamped) that also writes into the JPEG `jpeg` (R7b).
+    pub fn submit_to(&mut self, photo: &str, change: XmpChange, stamp: u64, jpeg: Option<&str>) {
+        let jpeg = jpeg.map(|path| JpegPart {
+            path: path.to_owned(),
+            value: change.clone(),
+            expected: None,
+        });
+        self.enqueue(Change {
+            seq: 0,
+            photo: photo.to_owned(),
+            change,
+            stamp,
+            expected: None,
+            sidecar: true,
+            jpeg,
+            skipped: None,
+        });
     }
 
     /// The `stamp` of the change that can be undone.
@@ -594,21 +995,37 @@ impl MetadataCoordinator {
     /// Write `previous` for the photo of `record`, but only while the file still holds what `record` wrote. The first
     /// attempt that fails and may succeed later gives the record back ([`complete`](Self::complete)).
     pub fn submit_undo(&mut self, record: &UndoRecord, previous: XmpChange) {
-        self.enqueue(&record.photo, previous, record.stamp, Some(record.written.clone()));
+        let jpeg = record.jpeg.as_ref().and_then(|jpeg| {
+            // With both places each one gets its own old value back.
+            let value = if record.sidecar {
+                jpeg.previous.clone()?
+            } else {
+                previous.clone()
+            };
+            Some(JpegPart {
+                path: jpeg.path.clone(),
+                value,
+                expected: Some(jpeg.written.clone()),
+            })
+        });
+        self.enqueue(Change {
+            seq: 0,
+            photo: record.photo.clone(),
+            change: previous,
+            stamp: record.stamp,
+            expected: record.sidecar.then(|| record.written.clone()),
+            sidecar: record.sidecar,
+            jpeg,
+            skipped: record.skipped,
+        });
         if record.retry {
             self.retrying = Some(self.next_seq);
         }
     }
 
-    fn enqueue(&mut self, photo: &str, change: XmpChange, stamp: u64, expected: Option<XmpChange>) {
+    fn enqueue(&mut self, mut accepted: Change) {
         self.next_seq = self.next_seq.wrapping_add(1);
-        let accepted = Change {
-            seq: self.next_seq,
-            photo: photo.to_owned(),
-            change,
-            stamp,
-            expected,
-        };
+        accepted.seq = self.next_seq;
         self.unsaved
             .retain(|other| !other.same_slot(&accepted.photo, &accepted.change));
         self.unsaved.push(accepted.clone());
@@ -637,15 +1054,8 @@ impl MetadataCoordinator {
 
     /// Apply a worker report. `Some` when the user must be told.
     pub fn complete(&mut self, event: MetadataEvent) -> Option<NotSaved> {
-        let (seq, photo, change, stamp, expected, result) = match event.0 {
-            Done::Write {
-                seq,
-                photo,
-                change,
-                stamp,
-                expected,
-                result,
-            } => (seq, photo, change, stamp, expected, result),
+        let (written, report) = match event.0 {
+            Done::Write { change, report } => (change, report),
             Done::Read { seq, photo, values } => {
                 if self.reading == Some(seq) {
                     self.reading = None;
@@ -660,65 +1070,176 @@ impl MetadataCoordinator {
                 return None;
             }
         };
+        let undo = written.is_undo();
+        let Change {
+            seq,
+            photo,
+            change,
+            stamp,
+            expected,
+            sidecar: asked_sidecar,
+            jpeg,
+            skipped,
+        } = *written;
         self.unsaved.retain(|other| other.seq != seq);
-        match result {
-            Ok(replaced) => {
-                apply(self.saved.entry(metadata_key(&photo)).or_default(), &change);
-                let (previous, written) = match replaced {
-                    Replaced::Nothing => return None,
-                    Replaced::Value { previous, written } => (Some(previous), written),
-                    Replaced::Unknown => (None, change),
-                };
-                if expected.is_none() && self.undo.as_ref().is_none_or(|record| record.seq < seq) {
-                    self.undo = Some(UndoRecord {
-                        seq,
-                        stamp,
-                        photo,
-                        written,
-                        previous,
-                        retry: false,
-                    });
-                }
-                None
+        let WriteReport {
+            sidecar,
+            jpeg: embedded,
+            rewritten: _,
+        } = *report;
+        // A JPEG without a sidecar that was renamed while this waited: the write followed the file, so does its name.
+        let photo = match jpeg.as_ref() {
+            Some(part)
+                if extension_in(JPEG_EXTENSIONS, get_extension(&photo))
+                    && matches!(sidecar, None | Some(Err(MetadataFailure::Refused(_)))) =>
+            {
+                part.path.clone()
             }
-            Err(failure) => {
-                // The known value is not the file's any more.
-                if matches!(failure, MetadataFailure::Sidecar(SidecarError::NotExpected)) {
-                    self.saved.remove(&metadata_key(&photo));
-                }
-                let undo = expected.is_some();
-                // Rust-only (R6): an undo that may succeed later stays on offer for one more attempt, so the next Undo
-                // does not revert something older instead; after that it must not block the older one.
-                if let Some(written) = expected
-                    && !is_final(&failure)
-                    && self.retrying != Some(seq)
-                    && self.undo.as_ref().is_none_or(|record| record.seq < seq)
-                {
-                    self.undo = Some(UndoRecord {
-                        seq,
-                        stamp,
-                        photo: photo.clone(),
-                        written,
-                        previous: Some(change.clone()),
-                        retry: true,
-                    });
-                }
-                // A failed undo is always told: the next Undo may revert a file action.
-                (undo || !self.unsaved.iter().any(|other| other.same_slot(&photo, &change))).then_some(NotSaved {
-                    photo,
-                    change,
-                    failure,
-                    undo,
-                })
+            _ => photo,
+        };
+        let mut keys = vec![metadata_key(&photo)];
+        if let Some(part) = jpeg.as_ref() {
+            let key = metadata_key(&part.path);
+            if !keys.contains(&key) {
+                keys.push(key);
             }
         }
+        // The sidecar is what is shown; the JPEG counts when it is the only place.
+        match (&sidecar, &embedded) {
+            (Some(Ok(_)), _) => apply(self.saved.entry(metadata_key(&photo)).or_default(), &change),
+            // An undo of the JPEG alone: a sidecar may hold another value, so only the disk knows what is shown now.
+            (None, Some(Ok(_))) if undo && !asked_sidecar => {
+                for key in &keys {
+                    self.saved.remove(key);
+                }
+            }
+            (None, Some(Ok(_))) => {
+                let value = jpeg.as_ref().map_or(&change, |part| &part.value);
+                for key in &keys {
+                    apply(self.saved.entry(key.clone()).or_default(), value);
+                }
+            }
+            // A RAW that gets no sidecar, with a key of its own (DNG): only its JPEG holds the value.
+            (Some(Err(MetadataFailure::Refused(_))), Some(Ok(_))) => {
+                if let Some(part) = jpeg.as_ref() {
+                    let key = metadata_key(&part.path);
+                    if key != metadata_key(&photo) {
+                        apply(self.saved.entry(key).or_default(), &part.value);
+                    }
+                }
+            }
+            _ => {}
+        }
+        // The known value is not the file's any more.
+        if [&sidecar, &embedded]
+            .iter()
+            .any(|result| matches!(result, Some(Err(MetadataFailure::Sidecar(SidecarError::NotExpected)))))
+        {
+            for key in &keys {
+                self.saved.remove(key);
+            }
+        }
+        let newest = self.undo.as_ref().is_none_or(|record| record.seq < seq);
+        if !undo {
+            let in_sidecar = replaced_in(sidecar.as_ref(), &change);
+            let in_jpeg = jpeg.as_ref().and_then(|part| {
+                replaced_in(embedded.as_ref(), &part.value).map(|(previous, written)| JpegUndo {
+                    path: part.path.clone(),
+                    written,
+                    previous,
+                })
+            });
+            let has_sidecar = in_sidecar.is_some();
+            let primary = in_sidecar.or_else(|| {
+                in_jpeg
+                    .as_ref()
+                    .map(|part| (part.previous.clone(), part.written.clone()))
+            });
+            if newest && let Some((previous, written)) = primary {
+                let mut record = UndoRecord {
+                    seq,
+                    stamp,
+                    photo: photo.clone(),
+                    written,
+                    previous,
+                    sidecar: has_sidecar,
+                    jpeg: in_jpeg,
+                    skipped: None,
+                    retry: false,
+                };
+                if let Some(older) = self.undo.as_ref() {
+                    record.absorb(older);
+                }
+                self.undo = Some(record);
+            }
+        } else if newest && self.retrying != Some(seq) {
+            // Rust-only (R6): an undo that may succeed later stays on offer for one more attempt, so the next Undo
+            // does not revert something older instead; after that it must not block the older one. Only the places
+            // that failed are offered again.
+            let again = |result: &Option<Result<Replaced, MetadataFailure>>| matches!(result, Some(Err(failure)) if !is_final(failure));
+            let in_sidecar = expected.filter(|_| again(&sidecar));
+            let in_jpeg = jpeg.filter(|_| again(&embedded)).and_then(|part| {
+                Some(JpegUndo {
+                    path: part.path,
+                    written: part.expected?,
+                    previous: Some(part.value),
+                })
+            });
+            let has_sidecar = in_sidecar.is_some();
+            let primary = in_sidecar.map(|written| (Some(change.clone()), written)).or_else(|| {
+                in_jpeg
+                    .as_ref()
+                    .map(|part| (part.previous.clone(), part.written.clone()))
+            });
+            if let Some((previous, written)) = primary {
+                self.undo = Some(UndoRecord {
+                    seq,
+                    stamp,
+                    photo: photo.clone(),
+                    written,
+                    previous,
+                    sidecar: has_sidecar,
+                    jpeg: in_jpeg,
+                    skipped: None,
+                    retry: true,
+                });
+            }
+        }
+        let sidecar_saved = matches!(sidecar, Some(Ok(_)));
+        let jpeg_saved = matches!(embedded, Some(Ok(_)));
+        let failure = match (sidecar.and_then(Result::err), embedded.and_then(Result::err)) {
+            (None, None) => skipped.map(|place| MetadataFailure::Partly {
+                saved: match place {
+                    Place::Sidecar => Place::Jpeg,
+                    Place::Jpeg => Place::Sidecar,
+                },
+                cause: Box::new(MetadataFailure::OldValueUnknown),
+            }),
+            (Some(cause), None) if jpeg_saved => Some(MetadataFailure::Partly {
+                saved: Place::Jpeg,
+                cause: Box::new(cause),
+            }),
+            (None, Some(cause)) if sidecar_saved => Some(MetadataFailure::Partly {
+                saved: Place::Sidecar,
+                cause: Box::new(cause),
+            }),
+            (None, Some(cause)) => Some(MetadataFailure::InJpeg(Box::new(cause))),
+            (Some(cause), _) => Some(cause),
+        }?;
+        // A failed undo is always told: the next Undo may revert a file action.
+        (undo || !self.unsaved.iter().any(|other| other.same_slot(&photo, &change))).then_some(NotSaved {
+            photo,
+            change,
+            failure,
+            undo,
+        })
     }
 
     /// The values to show for `photo`: the saved ones, under what the keys asked for since.
     pub fn value(&self, photo: &str) -> XmpMetadata {
         let key = metadata_key(photo);
         let mut values = self.saved.get(&key).cloned().unwrap_or_default();
-        for change in self.unsaved.iter().filter(|change| metadata_key(&change.photo) == key) {
+        for change in self.unsaved.iter().filter(|change| change.has_values_key(&key)) {
             apply(&mut values, &change.change);
         }
         values
@@ -734,13 +1255,13 @@ impl MetadataCoordinator {
         let key = metadata_key(photo);
         self.unsaved
             .iter()
-            .any(|other| field(&other.change) == field(change) && metadata_key(&other.photo) == key)
+            .any(|other| field(&other.change) == field(change) && other.has_values_key(&key))
     }
 
     /// True while a change of `photo`, or of a file with the same base name, is not reported back.
     pub fn has_writes_for(&self, photo: &str) -> bool {
         let key = base_key(photo);
-        self.unsaved.iter().any(|change| base_key(&change.photo) == key)
+        self.unsaved.iter().any(|change| change.has_base(&key))
     }
 
     /// Do not start writes for the base name of `photo` until [`release`](Self::release).
@@ -762,15 +1283,36 @@ impl MetadataCoordinator {
     /// Files were renamed: waiting changes and known values follow them.
     pub fn retarget(&mut self, renames: &PathKeyMap) {
         let renamed = |change: &mut Change| {
-            if let Some(path) = sidecar_moved_to(renames, &change.photo) {
+            if let Some(jpeg) = change.jpeg.as_mut()
+                && let Some(path) = renames.get(&jpeg.path)
+            {
+                jpeg.path.clone_from(path);
+            }
+            // Without a sidecar the photo is just the file that was asked for.
+            let moved = if change.sidecar {
+                sidecar_moved_to(renames, &change.photo)
+            } else {
+                renames.get(&change.photo).cloned()
+            };
+            if let Some(path) = moved {
                 change.photo = path;
             }
         };
         self.unsaved.iter_mut().for_each(renamed);
-        if let Some(record) = self.undo.as_mut()
-            && let Some(path) = sidecar_moved_to(renames, &record.photo)
-        {
-            record.photo = path;
+        if let Some(record) = self.undo.as_mut() {
+            if let Some(jpeg) = record.jpeg.as_mut()
+                && let Some(path) = renames.get(&jpeg.path)
+            {
+                jpeg.path.clone_from(path);
+            }
+            let moved = if record.sidecar {
+                sidecar_moved_to(renames, &record.photo)
+            } else {
+                renames.get(&record.photo).cloned()
+            };
+            if let Some(path) = moved {
+                record.photo = path;
+            }
         }
         lock(&self.queue).waiting.iter_mut().for_each(renamed);
         for (old, new) in renames.iter() {
@@ -790,6 +1332,14 @@ impl MetadataCoordinator {
         let key = metadata_key(photo);
         self.saved.remove(&key);
         self.forgotten.insert(key, self.next_seq);
+    }
+
+    /// Forget every known value, also those a read still on its way may bring: where values are read from changed.
+    pub fn forget_saved(&mut self) {
+        for key in self.saved.keys() {
+            self.forgotten.insert(key.clone(), self.next_seq);
+        }
+        self.saved.clear();
     }
 
     /// Keep `waiter` until nothing is left to write ([`take_idle_waiters`](Self::take_idle_waiters)).
@@ -829,7 +1379,7 @@ impl MetadataCoordinator {
 
 /// What the worker does next.
 enum Job {
-    Write(Change),
+    Write(Box<Change>),
     Read(u64, String),
 }
 
@@ -841,7 +1391,7 @@ fn drain(queue: &Mutex<Queue>, writer: &dyn MetadataWriter, report: &(dyn Fn(Met
             let mut next = queue
                 .next_runnable()
                 .and_then(|index| queue.waiting.remove(index))
-                .map(Job::Write);
+                .map(|change| Job::Write(Box::new(change)));
             if next.is_none() && queue.read_runnable() {
                 next = queue.read.take().map(|(seq, photo)| Job::Read(seq, photo));
             }
@@ -852,24 +1402,32 @@ fn drain(queue: &Mutex<Queue>, writer: &dyn MetadataWriter, report: &(dyn Fn(Met
         };
         let done = match next {
             None => return,
-            Some(Job::Write(Change {
-                seq,
-                photo,
-                change,
-                stamp,
-                expected,
-            })) => {
-                let result = catch_job(
-                    || writer.write(&photo, &change, expected.as_ref()),
-                    |text| Err(MetadataFailure::Panicked(text)),
+            Some(Job::Write(change)) => {
+                let request = WriteRequest {
+                    change: &change.change,
+                    expected: change.expected.as_ref(),
+                    sidecar: change.sidecar,
+                    jpeg: change.jpeg.as_ref().map(|jpeg| JpegRequest {
+                        path: &jpeg.path,
+                        change: &jpeg.value,
+                        expected: jpeg.expected.as_ref(),
+                    }),
+                };
+                let report = catch_job(
+                    || writer.write_places(&change.photo, &request),
+                    |text| {
+                        let failed = Some(Err(MetadataFailure::Panicked(text)));
+                        let (sidecar, jpeg) = if change.sidecar { (failed, None) } else { (None, failed) };
+                        WriteReport {
+                            sidecar,
+                            jpeg,
+                            rewritten: None,
+                        }
+                    },
                 );
                 Done::Write {
-                    seq,
-                    photo,
                     change,
-                    stamp,
-                    expected,
-                    result,
+                    report: Box::new(report),
                 }
             }
             Some(Job::Read(seq, photo)) => {

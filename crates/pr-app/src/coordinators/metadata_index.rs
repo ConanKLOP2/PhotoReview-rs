@@ -23,6 +23,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -30,7 +31,10 @@ use pr_core::abstractions::{FileSystem, SourceReadPriority};
 use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_raw_path};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::meta::{ExifMeta, FlagValue, Loaded, PhotoMeta, Stars, XmpMeta};
-use pr_core::metadata::{Flag, Label, LabelNames, XmpChange, XmpMetadata, metadata_key, read_photo_xmp};
+use pr_core::metadata::{
+    Flag, Label, LabelNames, XmpChange, XmpMetadata, metadata_key, read, read_jpeg_xmp, read_photo_sidecar,
+    read_photo_xmp,
+};
 use pr_core::sync::CancelToken;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 use pr_imaging::exif_summary::ExifSummary;
@@ -51,6 +55,11 @@ pub trait MetadataSource: Send + Sync {
     fn label_names(&self) -> LabelNames;
     /// Nothing set when the photo has no sidecar or it cannot be read.
     fn xmp(&self, photo: &str, names: &LabelNames) -> XmpMeta;
+    /// Rust-only (R7b): [`xmp`](Self::xmp) of a JPEG while the JPEG switch is on ([`MetadataIndex::set_embedded`]):
+    /// its value is its own, not the one of its base name.
+    fn xmp_embedded(&self, photo: &str, names: &LabelNames) -> XmpMeta {
+        self.xmp(photo, names)
+    }
 }
 
 /// Lets the preload go first.
@@ -171,6 +180,17 @@ impl MetadataSource for PhotoMetadataSource {
         let values = read_photo_xmp(self.file_system.as_ref(), photo, names).unwrap_or_default();
         xmp_meta(&values, names)
     }
+
+    fn xmp_embedded(&self, photo: &str, names: &LabelNames) -> XmpMeta {
+        let file_system = self.file_system.as_ref();
+        // The sidecar wins, as in the badge.
+        let values = match read_photo_sidecar(file_system, photo) {
+            Ok(Some(bytes)) => read(&bytes, names).unwrap_or_default(),
+            Ok(None) => read_jpeg_xmp(file_system, photo, names).unwrap_or_default(),
+            Err(_) => XmpMetadata::default(),
+        };
+        xmp_meta(&values, names)
+    }
 }
 
 /// Which values a filter or sort needs.
@@ -282,6 +302,8 @@ pub struct MetadataIndex {
     moves: HashMap<String, u64>,
     /// As the worker last loaded them; only used to show a label key that is not written yet.
     names: LabelNames,
+    /// Rust-only (R7b): the JPEG switch of the window, shared with the worker.
+    embedded: Arc<AtomicBool>,
 }
 
 impl fmt::Debug for MetadataIndex {
@@ -321,6 +343,7 @@ impl MetadataIndex {
             revisions: HashMap::new(),
             moves: HashMap::new(),
             names: LabelNames::default(),
+            embedded: Arc::default(),
         }
     }
 
@@ -544,6 +567,44 @@ impl MetadataIndex {
         self.outdate_sidecar(&key);
     }
 
+    /// Rust-only (R7b): whether a JPEG without a sidecar shows the XMP inside itself. A change forgets every sidecar
+    /// value, also those still on their way.
+    pub fn set_embedded(&mut self, on: bool) {
+        if self.embedded.swap(on, Ordering::SeqCst) == on {
+            return;
+        }
+        // A badge read has no entry before its report.
+        let keys: HashSet<String> = self
+            .entries
+            .keys()
+            .chain(&self.badge_asked)
+            .map(|path| metadata_key(path))
+            .collect();
+        for key in &keys {
+            *self.revisions.entry(key.clone()).or_default() += 1;
+        }
+        let mut waiting = HashSet::new();
+        {
+            let mut queue = lock(&self.queue);
+            for job in &mut queue.waiting {
+                if job.needs.xmp {
+                    job.revision = revision_of(&self.revisions, &job.photo);
+                    waiting.insert(ignore_case_key(&job.photo));
+                }
+            }
+            // A badge read that runs now reports the old way and is dropped: it may be asked for again.
+            self.badge_asked.clear();
+            for job in &mut queue.badges {
+                job.revision = revision_of(&self.revisions, &job.photo);
+                self.badge_asked.insert(ignore_case_key(&job.photo));
+            }
+        }
+        for (path, entry) in &mut self.entries {
+            entry.meta.xmp = Loaded::Pending;
+            entry.asked.xmp = waiting.contains(path);
+        }
+    }
+
     /// Forget the sidecar values of `key`, also those the worker still holds or reports.
     fn outdate_sidecar(&mut self, key: &str) {
         let revision = self.revisions.entry(key.to_owned()).or_default();
@@ -651,6 +712,7 @@ impl MetadataIndex {
             source: Arc::clone(&self.source),
             gate: Arc::clone(&self.gate),
             report: Arc::clone(&self.report),
+            embedded: Arc::clone(&self.embedded),
         }
     }
 }
@@ -662,9 +724,15 @@ struct Worker {
     source: Arc<dyn MetadataSource>,
     gate: Arc<dyn PreloadGate>,
     report: Report,
+    embedded: Arc<AtomicBool>,
 }
 
 impl Worker {
+    /// A JPEG while the JPEG switch is on: its values may be inside itself, so no other photo shares them.
+    fn reads_itself(&self, photo: &str) -> bool {
+        self.embedded.load(Ordering::SeqCst) && extension_in(JPEG_EXTENSIONS, get_extension(photo))
+    }
+
     /// The badge lane: one gate slice per photo at most, so the badges arrive under a preload that never rests.
     fn drain_badges(&self) {
         let mut names: Option<LabelNames> = None;
@@ -694,7 +762,11 @@ impl Worker {
             let had_names = names.is_some();
             let loaded =
                 names.get_or_insert_with(|| catch_job(|| self.source.label_names(), |_| LabelNames::default()));
-            let xmp = catch_job(|| self.source.xmp(&photo, loaded), |_| XmpMeta::default());
+            let xmp = if self.reads_itself(&photo) {
+                catch_job(|| self.source.xmp_embedded(&photo, loaded), |_| XmpMeta::default())
+            } else {
+                catch_job(|| self.source.xmp(&photo, loaded), |_| XmpMeta::default())
+            };
             if self.cancel.is_canceled() {
                 continue;
             }
@@ -745,6 +817,12 @@ impl Worker {
             let had_names = names.is_some();
             let exif = needs.exif.then(|| catch_job(|| self.source.exif(&photo), |_| None));
             let xmp = needs.xmp.then(|| {
+                if self.reads_itself(&photo) {
+                    let names =
+                        names.get_or_insert_with(|| catch_job(|| self.source.label_names(), |_| LabelNames::default()));
+                    let xmp = catch_job(|| self.source.xmp_embedded(&photo, names), |_| XmpMeta::default());
+                    return (revision, xmp);
+                }
                 let key = metadata_key(&photo);
                 if let Some((read_at, xmp)) = sidecars.get(&key)
                     && *read_at == revision

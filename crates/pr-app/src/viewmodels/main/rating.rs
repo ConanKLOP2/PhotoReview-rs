@@ -5,8 +5,10 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use pr_core::abstractions::FileStat;
+use pr_core::catalog::types::{CatalogEntry, JPEG_EXTENSIONS, extension_in, get_extension};
 use pr_core::file_actions::rename::PathKeyMap;
-use pr_core::metadata::{XmpChange, XmpMetadata, metadata_key};
+use pr_core::metadata::{TargetRefusal, XmpChange, XmpMetadata, metadata_key};
 use pr_core::model::FileOperationType;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::eq_ignore_case;
@@ -16,12 +18,22 @@ use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::collection_paths::moved_paths;
 use crate::coordinators::file_actions::recycle::{ExecOutcome, FileActionEvent, UndoOutcome};
 use crate::coordinators::metadata::{
-    MetadataCoordinator, MetadataEvent, MetadataFailure, MetadataWriter, RatingStore, field,
+    MetadataCoordinator, MetadataEvent, MetadataFailure, MetadataWriter, Place, RatingStore, Rewritten, field,
 };
 use crate::coordinators::zoom_detail::catch_job;
 use crate::input::review_command::ReviewCommand;
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::overlay::metadata_badge::badge_text;
+
+/// The file says writing into JPEG files is off although this window had it on.
+fn jpeg_switched_off(failure: &MetadataFailure) -> bool {
+    match failure {
+        MetadataFailure::JpegSwitchedOff | MetadataFailure::Refused(TargetRefusal::LoneJpeg) => true,
+        MetadataFailure::InJpeg(cause) => jpeg_switched_off(cause),
+        MetadataFailure::Partly { saved, cause } => *saved == Place::Sidecar && jpeg_switched_off(cause),
+        _ => false,
+    }
+}
 
 /// The one holder of the file-action gate that waits for writes before it starts.
 #[derive(Debug, Clone)]
@@ -44,6 +56,9 @@ pub(super) enum AfterWrites {
 pub enum RatingSwitchEvent {
     Loaded(bool),
     Saved(Result<(), String>),
+    /// The JPEG switch (R7b), when it loaded as on.
+    JpegLoaded,
+    JpegSaved(Result<(), String>),
 }
 
 /// The rating switch on disk, always read and written on a worker.
@@ -70,14 +85,81 @@ impl MainViewModel {
     pub fn set_rating_store(&mut self, store: Arc<dyn RatingStore>) {
         self.rating_switch.store = Some(Arc::clone(&store));
         self.rating_switch.loading = true;
+        self.jpeg_switch.store = Some(Arc::clone(&store));
+        self.jpeg_switch.save_lock = Arc::clone(&self.rating_switch.save_lock);
         let inbox = self.inbox.clone();
         self.runner.run(
             "rating-switch",
             Box::new(move || {
                 let enabled = catch_job(|| store.load_enabled(), |_| false);
+                let jpeg = catch_job(|| store.load_jpeg_xmp(), |_| false);
+                // Sent first: the load counts as running until `Loaded` is handled.
+                if jpeg {
+                    inbox.send(MainEvent::RatingSwitch(RatingSwitchEvent::JpegLoaded));
+                }
                 inbox.send(MainEvent::RatingSwitch(RatingSwitchEvent::Loaded(enabled)));
             }),
         );
+    }
+
+    /// Rust-only (R7b): the user's on/off switch for writing into JPEG files; usable only while rating is on.
+    pub fn toggle_jpeg_xmp(&mut self) -> ChangeSet {
+        if !self.rating_enabled() {
+            return ChangeSet::default();
+        }
+        let enabled = !self.jpeg_xmp;
+        self.jpeg_switch.chosen = true;
+        self.jpeg_switch.wanted.store(enabled, Ordering::SeqCst);
+        if let Some(store) = self.jpeg_switch.store.clone() {
+            store.announce_jpeg(enabled);
+            self.jpeg_switch.saves = self.jpeg_switch.saves.saturating_add(1);
+            let inbox = self.inbox.clone();
+            let wanted = Arc::clone(&self.jpeg_switch.wanted);
+            let save_lock = Arc::clone(&self.jpeg_switch.save_lock);
+            self.runner.run(
+                "rating-switch",
+                Box::new(move || {
+                    let result = catch_job(
+                        || {
+                            let _one_at_a_time = save_lock.lock().unwrap_or_else(PoisonError::into_inner);
+                            store
+                                .save_jpeg_xmp(wanted.load(Ordering::SeqCst))
+                                .map_err(|error| error.to_string())
+                        },
+                        Err,
+                    );
+                    inbox.send(MainEvent::RatingSwitch(RatingSwitchEvent::JpegSaved(result)));
+                }),
+            );
+        }
+        self.set_jpeg_xmp(enabled)
+    }
+
+    /// Writes into JPEG files too, and shows what a JPEG without a sidecar holds, or stops doing both.
+    pub fn set_jpeg_xmp(&mut self, enabled: bool) -> ChangeSet {
+        if self.jpeg_xmp == enabled {
+            return ChangeSet::default();
+        }
+        self.jpeg_xmp = enabled;
+        if let Some(store) = &self.jpeg_switch.store {
+            store.show_jpeg_xmp(enabled);
+        }
+        if let Some(metadata) = self.metadata.as_mut() {
+            metadata.forget_saved();
+        }
+        self.reread_sidecar_values();
+        self.metadata_requested = None;
+        self.refresh_metadata_read();
+        ChangeSet {
+            metadata: true,
+            ..ChangeSet::default()
+        }
+    }
+
+    /// For the JPEG entry of the menu: on or off; `None` while no writer is connected.
+    pub fn jpeg_switch_state(&self) -> Option<bool> {
+        self.metadata.as_ref()?;
+        Some(self.jpeg_xmp)
     }
 
     /// The user's on/off switch: shows at once, saved on a worker.
@@ -137,6 +219,31 @@ impl MainViewModel {
                     changes.merge(self.set_failure_status(&text));
                 }
                 // The save may be the last thing a close waits for: what failed is shown before the window goes.
+                self.show_close_failures();
+                self.release_idle_waiters();
+                changes
+            }
+            RatingSwitchEvent::JpegLoaded => {
+                if self.jpeg_switch.chosen {
+                    ChangeSet::default()
+                } else {
+                    self.set_jpeg_xmp(true)
+                }
+            }
+            RatingSwitchEvent::JpegSaved(result) => {
+                self.jpeg_switch.saves = self.jpeg_switch.saves.saturating_sub(1);
+                let mut changes = ChangeSet::default();
+                if let Err(detail) = result {
+                    // Fail closed: a switch on that is not on disk would not write the photo file.
+                    if self.jpeg_switch.saves == 0 && self.jpeg_switch.wanted.load(Ordering::SeqCst) {
+                        changes = self.set_jpeg_xmp(false);
+                    }
+                    let text = self.with_ctx(|ctx| {
+                        text_for(ctx.texts.code(), FeatureText::JpegSwitchNotSaved { detail: &detail })
+                    });
+                    self.log.error(&text, None);
+                    changes.merge(self.set_failure_status(&text));
+                }
                 self.show_close_failures();
                 self.release_idle_waiters();
                 changes
@@ -211,6 +318,12 @@ impl MainViewModel {
             move |event| inbox.send(MainEvent::Metadata(event)),
         ));
         self.rating_enabled = rating_enabled;
+        self.rewrites = Some(
+            self.undo_service
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .rewrite_log(),
+        );
     }
 
     /// Switch the rating feature on or off; accepted changes are still written.
@@ -302,14 +415,102 @@ impl MainViewModel {
         let Some(photo) = self.action_source() else {
             return false;
         };
+        let jpeg = self.jpeg_target(&photo);
         let Some(metadata) = self.metadata.as_mut() else {
             return false;
         };
+        if let Some(jpeg) = &jpeg {
+            self.presenter.note_rewriting(jpeg);
+        }
         self.library.note_change(&photo, &change);
-        metadata.submit_stamped(&photo, change, pressed_at);
+        metadata.submit_to(&photo, change, pressed_at, jpeg.as_deref());
         self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
         self.workspace.library_rev = self.workspace.library_rev.wrapping_add(1);
         true
+    }
+
+    /// Rust-only (R7b): the JPEG a change of `photo` is also written into, with the switch on: `photo` itself, or the
+    /// JPEG of the capture pair that `photo` is shown as one photo with.
+    fn jpeg_target(&self, photo: &str) -> Option<String> {
+        if !self.jpeg_xmp {
+            return None;
+        }
+        if extension_in(JPEG_EXTENSIONS, get_extension(photo)) {
+            return Some(photo.to_owned());
+        }
+        let holds = |entry: &&CatalogEntry| {
+            entry
+                .capture_group
+                .as_ref()
+                .is_some_and(|group| group.paths().iter().any(|path| eq_ignore_case(path, photo)))
+        };
+        let entry = self
+            .catalog
+            .find(photo)
+            .filter(holds)
+            .or_else(|| self.catalog.current().filter(holds))?;
+        entry.capture_group.as_ref().map(|group| group.jpeg_path().to_owned())
+    }
+
+    /// Rust-only (R7b): a write changed the size and write time of a photo, not its pixels. Everything that keys on
+    /// them follows, so nothing is decoded again and nothing stale is shown.
+    fn after_rewrite(&mut self, rewritten: &Rewritten) -> ChangeSet {
+        let Rewritten { path, before, after } = rewritten;
+        let (before, after): (FileStat, FileStat) = (*before, *after);
+        if let Some(rewrites) = &self.rewrites {
+            rewrites.note(path, before, after);
+        }
+        let mut result = ChangeSet::default();
+        match self.presenter.restat_cached_path(path, before, after) {
+            Ok(changes) => result.merge(self.finish_presenter_call(changes)),
+            Err(error) => {
+                self.log
+                    .warn(&format!("Could not re-key '{path}' in the image cache: {error}"));
+                if let Err(error) = self.presenter.evict_cached_path(path) {
+                    self.log
+                        .warn(&format!("Could not evict '{path}' from the image cache: {error}"));
+                }
+            }
+        }
+        // A hidden photo too. A pair shown as its RAW keeps the RAW's stat.
+        let known = self.catalog.find(path).cloned().or_else(|| {
+            self.catalog
+                .base_entries()
+                .into_iter()
+                .find(|entry| eq_ignore_case(entry.path(), path))
+        });
+        if let Some(entry) = known.filter(|entry| entry.matches(&before))
+            && let Ok(length) = i64::try_from(after.length)
+        {
+            self.catalog
+                .update_metadata(path, length, after.last_write_utc, entry.width, entry.height);
+            if let Some(preload) = &self.preload_controller {
+                preload.catalog_changed(&self.catalog);
+                if self.catalog.current_index() >= 0 {
+                    drop(preload.preload_around(self.catalog.current_index()));
+                }
+            }
+        }
+        // Compare writes the size and hash of both files under them.
+        let settings = self.settings.current();
+        if (settings.compare_size_enabled || settings.compare_hash_enabled)
+            && self.presenter.multi_view_visible()
+            && !self.presenter.survey().is_open()
+            && !self.presenter.is_present_in_flight()
+        {
+            // The selected cell stays: the next key must not act on the other photo.
+            self.presenter.keep_compare_selection(self.catalog.current_index());
+            result.merge(self.represent_current_after_settings());
+        }
+        // A cell whose original was being decoded while the file changed is decoded again.
+        if self.presenter.multi_view_visible()
+            && !self.presenter.survey().is_open()
+            && !self.presenter.is_present_in_flight()
+        {
+            let changes = self.with_presenter(|presenter, env| presenter.refresh_multi_detail(env));
+            result.merge(self.finish_presenter_call(changes));
+        }
+        result
     }
 
     /// Rust-only (R6): Undo takes a rating, flag or label change when it is newer than the file action that could be
@@ -329,7 +530,8 @@ impl MainViewModel {
             return None;
         }
         let metadata = self.metadata.as_mut()?;
-        let record = metadata.take_undo()?;
+        // With two places, one whose old value cannot be written is left out and said so.
+        let record = metadata.take_undo()?.restorable();
         let Some(previous) = record.previous.clone() else {
             let text = self.with_ctx(|ctx| {
                 let code = ctx.texts.code();
@@ -345,6 +547,9 @@ impl MainViewModel {
             });
             return Some(self.set_failure_status(&text));
         };
+        if let Some(jpeg) = record.jpeg_path() {
+            self.presenter.note_rewriting(jpeg);
+        }
         self.library.note_change(&record.photo, &previous);
         metadata.submit_undo(&record, previous);
         self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
@@ -380,6 +585,7 @@ impl MainViewModel {
     pub(super) fn metadata_outstanding(&self) -> bool {
         self.metadata_busy()
             || self.rating_switch.saves > 0
+            || self.jpeg_switch.saves > 0
             || self
                 .deferred
                 .iter()
@@ -398,24 +604,27 @@ impl MainViewModel {
         let undone = event
             .undone()
             .map(|(photo, change)| (get_file_name(photo).to_owned(), field(change)));
-        // An undone label comes back as the text it was: the file says which colour that is now.
-        let reread = event
-            .undone()
-            .is_some_and(|(_, change)| matches!(change, XmpChange::Label(Some(_))));
+        // After an undo the disk says what is shown: a sidecar may differ from what went back into the JPEG, and a
+        // label comes back as the text it was.
+        let reread = undone.is_some();
+        let rewritten = event.rewritten().cloned();
         // A sidecar read, done for every photo shown, changes no count of the filter panel; a write does.
-        let wrote = saved.is_some() || written.is_some() || undone.is_some();
+        let wrote = saved.is_some() || written.is_some() || undone.is_some() || rewritten.is_some();
         let not_saved = metadata.complete(event);
         self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
-        // Rust-only (L5): a written value counts until a reload reads the file again.
-        if let Some((photo, change)) = saved
-            && !metadata.has_newer_write(&photo, &change)
-        {
-            self.library.settle_change(&photo, &change);
+        let newest = |(photo, change): &(String, XmpChange)| !metadata.has_newer_write(photo, change);
+        let saved = saved.filter(newest);
+        let written = written.filter(newest);
+        // Rust-only (L5): a written value counts until a reload reads the file again; after an undo it is read now.
+        if let Some((photo, change)) = saved {
+            if reread {
+                self.forget_noted_change(&photo, &change);
+            } else {
+                self.library.settle_change(&photo, &change);
+            }
         }
         // Rust-only (L5): the index reads the written text from the file instead of guessing it.
-        if let Some((photo, change)) = written
-            && !metadata.has_newer_write(&photo, &change)
-        {
+        if let Some((photo, change)) = written {
             self.forget_noted_change(&photo, &change);
         }
         let mut result = ChangeSet {
@@ -433,6 +642,10 @@ impl MainViewModel {
             let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::Undone { value, file: &file }));
             result.merge(self.set_status_text(&text));
         }
+        // Before anything that waited for this write starts: it must see the new stat.
+        if let Some(rewritten) = &rewritten {
+            result.merge(self.after_rewrite(rewritten));
+        }
         if let Some(not_saved) = not_saved {
             // An Undo that waited for this write would now revert something older than what was asked for.
             if matches!(self.after_writes, Some(AfterWrites::Undo { .. })) {
@@ -447,6 +660,10 @@ impl MainViewModel {
             // Another window switched rating off: follow the file.
             if matches!(not_saved.failure, MetadataFailure::SwitchedOff) && self.rating_switch.saves == 0 {
                 result.merge(self.set_rating_enabled(false));
+            }
+            // Likewise for the JPEG switch.
+            if jpeg_switched_off(&not_saved.failure) && self.jpeg_switch.saves == 0 {
+                result.merge(self.set_jpeg_xmp(false));
             }
             // A newer key of this value may wait behind a failed undo: what it noted stays.
             if !self

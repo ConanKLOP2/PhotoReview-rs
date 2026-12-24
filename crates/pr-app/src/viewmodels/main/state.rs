@@ -19,7 +19,7 @@ use pr_core::abstractions::{DialogService, FileSystem, Log, SkippedEntry};
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::diagnostics::metrics::ReviewMetrics;
-use pr_core::file_actions::undo::{UndoActionIdentity, UndoService};
+use pr_core::file_actions::undo::{RewriteLog, UndoActionIdentity, UndoService};
 use pr_core::instance::ownership::{FolderOpenDecision, FolderOwnership, FolderOwnershipError};
 use pr_core::session::store::SessionState;
 use pr_core::session::writer::SessionWriter;
@@ -903,6 +903,11 @@ pub struct MainViewModel {
     pub(super) rating_enabled: bool,
     /// Rust-only (R5b): where the switch is kept (`set_rating_store`), and what is on its way.
     pub(super) rating_switch: RatingSwitch,
+    /// Rust-only (R7b): ratings are also written into JPEG files; its switch shares the save lock of `rating_switch`.
+    pub(super) jpeg_xmp: bool,
+    pub(super) jpeg_switch: RatingSwitch,
+    /// Rust-only (R7b): where the rewrites of photo files are noted for Undo.
+    pub(super) rewrites: Option<RewriteLog>,
     /// The folder load and photo whose sidecar was last asked for.
     pub(super) metadata_requested: Option<(i64, String)>,
     /// The gate holder that waits for writes before it starts.
@@ -1026,6 +1031,9 @@ impl MainViewModel {
             metadata: None,
             rating_enabled: false,
             rating_switch: RatingSwitch::default(),
+            jpeg_xmp: false,
+            jpeg_switch: RatingSwitch::default(),
+            rewrites: None,
             metadata_requested: None,
             after_writes: None,
             close_deferred: Cell::new(false),
@@ -1439,6 +1447,7 @@ impl MainViewModel {
             && !self.metadata_busy()
             && !self.metadata_reading()
             && self.rating_switch.is_idle()
+            && self.jpeg_switch.is_idle()
             && !self.library.index_busy()
             && self.collections.idle()
             && !self.is_exporting()

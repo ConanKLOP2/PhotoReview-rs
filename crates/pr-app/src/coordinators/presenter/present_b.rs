@@ -105,6 +105,11 @@ impl PresentFailure {
         }
     }
 
+    /// The decode saw another size or write time than the one it was asked for.
+    pub(super) fn is_source_changed(&self) -> bool {
+        matches!(self, Self::Preview(PreviewError::SourceChanged { .. }))
+    }
+
     /// C# `ex is FileNotFoundException || ex is DirectoryNotFoundException`: `Preview(Decode(e))` with kind `FileNotFound` or `DirectoryNotFound`, `Key(SourceNoLongerExists)`,
     /// an `Io` error with `ErrorKind::NotFound`, `CacheKey(SourceNoLongerExists)`. NOT `SourceChanged` (an `IOException` that is neither).
     pub(super) fn is_not_found(&self) -> bool {
@@ -244,7 +249,13 @@ impl ImagePresenter {
         self.note_compare(changes);
         let changes = self.compare.set_right_path(Some(pair.1.clone()));
         self.note_compare(changes);
-        let changes = self.compare.select(Some(nav.path.clone()));
+        let kept = self
+            .compare
+            .selected_path()
+            .filter(|_| self.keep_selection_at == Some(nav.request.index))
+            .filter(|selected| eq_ignore_case(selected, &pair.0) || eq_ignore_case(selected, &pair.1))
+            .map(str::to_owned);
+        let changes = self.compare.select(Some(kept.unwrap_or_else(|| nav.path.clone())));
         self.note_compare(changes);
         let changes = self.compare.set_visible(true);
         self.note_compare(changes);
@@ -326,6 +337,18 @@ impl ImagePresenter {
             (Ok(left), Ok(right)) => (left, right),
             // The LEFT error wins when both failed.
             (Err(error), _) | (Ok(_), Err(error)) => {
+                let failure = PresentFailure::Preview(error);
+                // Rust-only (R7b): a photo of the pair was rewritten while it was decoded: ask again.
+                if failure.is_source_changed()
+                    && self.clock.is_navigation_current(token)
+                    && (self.is_rewriting(&pair.0) || self.is_rewriting(&pair.1))
+                {
+                    self.recheck_then_present(nav, failure);
+                    return;
+                }
+                let PresentFailure::Preview(error) = failure else {
+                    return;
+                };
                 if !error.is_canceled() && self.clock.is_navigation_current(token) {
                     self.compare_partner_failed(env, nav, pair, error);
                 } else {
@@ -590,6 +613,7 @@ impl ImagePresenter {
         if nav.perf {
             self.sink.trace_presented(token, "compare", perf::timestamp());
         }
+        self.keep_selection_at = None;
         let text = self.compare.status_text().to_owned();
         self.update_status(text, false);
         self.update_multi_detail(env); // keep-zoom: the new pair may already be past its previews
@@ -812,7 +836,7 @@ impl ImagePresenter {
     /// The `catch` clauses, lines 646 to 711, in this order (first match wins): (1) canceled and superseded: log, end; (2) current and not-found: the stale-NotFound path, request the recheck stat (`AwaitRecheckStat`, see `on_recheck_stat`);
     /// (3) current: the generic failure: log, restore `_currentNavigationPath` via `previous_navigation_path` / `same_entry_as_shown`, clear photo info (and image and compare when not `same_entry_as_shown`), error status with attention;
     /// (4) otherwise (stale): log only.
-    pub(super) fn fail(&mut self, env: &mut PresenterEnv<'_>, mut nav: Navigation, failure: PresentFailure) {
+    pub(super) fn fail(&mut self, env: &mut PresenterEnv<'_>, nav: Navigation, failure: PresentFailure) {
         let token = nav.token;
         let index = nav.request.index;
         let log = AppLog::global();
@@ -826,14 +850,12 @@ impl ImagePresenter {
             return;
         }
 
-        if current && failure.is_not_found() {
+        // Rust-only (R7b): a photo this app rewrote changed under the decode; the file system knows its new stat.
+        if current && (failure.is_not_found() || (failure.is_source_changed() && self.is_rewriting(&nav.path))) {
             // A decode that is still in flight is shared by every request for the same key (path + length + mtime), so this FileNotFound may belong to an
             // EARLIER state of the path: the file was moved away while that decode opened it and has come back since (Undo of the Move keeps length and mtime).
             // Trust the file system, not the joined failure.
-            self.submit_stat(token, &nav.path, StatPurpose::Recheck, &CancelToken::none());
-            nav.phase = Phase::AwaitRecheckStat;
-            nav.pending_failure = Some(failure);
-            self.navigation = Some(nav);
+            self.recheck_then_present(nav, failure);
             return;
         }
 
@@ -875,6 +897,14 @@ impl ImagePresenter {
             ),
             failure.as_error(),
         );
+    }
+
+    /// Stats the photo of `nav` again; `on_recheck_stat` presents it anew or drops it.
+    fn recheck_then_present(&mut self, mut nav: Navigation, failure: PresentFailure) {
+        self.submit_stat(nav.token, &nav.path, StatPurpose::Recheck, &CancelToken::none());
+        nav.phase = Phase::AwaitRecheckStat;
+        nav.pending_failure = Some(failure);
+        self.navigation = Some(nav);
     }
 
     /// The code after the stale-NotFound recheck stat (lines 659 to 683): a superseded present ends. `Found && stale_not_found_retries >= 3`: log, clear the image and compare, error status with attention, end.

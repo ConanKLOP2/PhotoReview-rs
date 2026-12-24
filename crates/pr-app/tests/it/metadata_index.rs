@@ -56,6 +56,11 @@ impl MetadataSource for FakeSource {
         })
     }
 
+    fn xmp_embedded(&self, photo: &str, _names: &LabelNames) -> XmpMeta {
+        self.reads.add(format!("embedded:{photo}"));
+        XmpMeta::default()
+    }
+
     fn label_names(&self) -> LabelNames {
         *self.name_loads.lock().expect("loads") += 1;
         LabelNames::default()
@@ -556,6 +561,66 @@ fn a_saved_rating_still_wins_over_a_scan_until_a_reset() {
     f.index.settle_change(r"C:\p\a.cr2", &stars(5));
     f.deliver();
     assert_eq!(f.rating(r"C:\p\a.cr2"), Some(5));
+}
+
+#[test]
+fn a_switch_toggle_drops_what_was_read_the_old_way_and_reads_jpegs_from_themselves() {
+    let mut fixture = Fixture::new();
+    fixture.index.request(["a.jpg"], XMP);
+    fixture.runner.run_all();
+    // Toggled before the report of the old way arrives.
+    fixture.index.set_embedded(true);
+    let stale: Vec<IndexEvent> = fixture.events.lock().expect("events").drain(..).collect();
+    for event in stale {
+        fixture.index.complete(event);
+    }
+    assert!(matches!(fixture.index.meta("a.jpg").xmp, Loaded::Pending));
+    fixture.index.request(["a.jpg"], XMP);
+    fixture.runner.run_all();
+    assert_eq!(fixture.source.reads.take(), ["xmp:a.jpg", "embedded:a.jpg"]);
+}
+
+#[test]
+fn badges_of_jpegs_come_from_themselves_while_the_switch_is_on() {
+    let mut f = Fixture::new();
+    f.index.set_embedded(true);
+    f.index.request_badges(["a.jpg", "b.cr3"]);
+
+    f.settle();
+
+    assert_eq!(f.source.reads.take(), ["embedded:a.jpg", "xmp:b.cr3"]);
+}
+
+#[test]
+fn a_switch_toggle_drops_a_badge_that_was_read_the_old_way() {
+    let mut f = Fixture::new();
+    f.index.request_badges(["a.jpg"]);
+    f.runner.run_all();
+    // Toggled before the report arrives; the cells ask again at once.
+    f.index.set_embedded(true);
+    f.index.request_badges(["a.jpg"]);
+    let stale: Vec<IndexEvent> = f.events.lock().expect("events").drain(..).collect();
+    for event in stale {
+        f.index.complete(event);
+    }
+    assert!(matches!(f.index.meta("a.jpg").xmp, Loaded::Pending));
+
+    f.settle();
+
+    assert_eq!(f.source.reads.take(), ["xmp:a.jpg", "embedded:a.jpg"]);
+    assert!(matches!(f.index.meta("a.jpg").xmp, Loaded::Ready(_)));
+}
+
+#[test]
+fn a_badge_that_waits_during_a_switch_toggle_still_counts() {
+    let mut f = Fixture::new();
+    f.index.request_badges(["a.jpg"]);
+    f.index.set_embedded(true);
+
+    f.settle();
+
+    assert_eq!(f.source.reads.take(), ["embedded:a.jpg"]);
+    assert!(matches!(f.index.meta("a.jpg").xmp, Loaded::Ready(_)));
 }
 
 #[test]

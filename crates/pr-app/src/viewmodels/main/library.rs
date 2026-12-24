@@ -139,6 +139,13 @@ impl LibraryState {
         }
     }
 
+    /// The JPEG switch (R7b), see [`MetadataIndex::set_embedded`].
+    pub(super) fn set_embedded(&mut self, on: bool) {
+        if let Some(index) = self.index.as_mut() {
+            index.set_embedded(on);
+        }
+    }
+
     /// Files were renamed: what this window noted follows them.
     pub(super) fn retarget(&mut self, renames: &PathKeyMap) {
         if let Some(index) = self.index.as_mut() {
@@ -158,6 +165,7 @@ impl MainViewModel {
             Arc::clone(&self.runner),
             move |event| inbox.send(MainEvent::Index(event)),
         ));
+        self.library.set_embedded(self.jpeg_xmp);
     }
 
     /// Connect the collection store: its members follow moves, renames and their undo (L7). Once, before the first key.
@@ -358,6 +366,15 @@ impl MainViewModel {
             entries.iter().map(pr_core::catalog::types::CatalogEntry::path),
             request.needs(),
         );
+    }
+
+    /// Rust-only (R7b): where the sidecar values are read from changed: read what a view and the cells on screen need again.
+    pub(super) fn reread_sidecar_values(&mut self) {
+        self.library.set_embedded(self.jpeg_xmp);
+        if self.library.view.as_ref().is_some_and(|request| request.needs().xmp) {
+            self.request_view_values();
+        }
+        self.read_badges();
     }
 
     /// The index reported one photo.
