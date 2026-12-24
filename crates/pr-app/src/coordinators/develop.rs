@@ -112,7 +112,8 @@ pub fn is_photo_changed(error: &StoreError) -> bool {
     matches!(error, StoreError::Io(error) if error.get_ref().is_some_and(|inner| inner.is::<PhotoChanged>()))
 }
 
-/// Builds the edited image (tone and crop); `Ok(None)` when the base stays as it is. Runs on a worker.
+/// Builds the edited image (tone and crop); `Ok(None)` when there is nothing to build it from or no edit. Runs on a
+/// worker.
 pub type ToneRenderer =
     Arc<dyn Fn(&PlatformImage, &EditLook) -> Result<Option<PlatformImage>, PixelBufferError> + Send + Sync>;
 
@@ -123,8 +124,9 @@ pub fn render_platform_image(base: &PlatformImage, look: &EditLook) -> Result<Op
     };
     Ok(match render_look(pixels, look)? {
         Some(buffer) => Some(PlatformImage::Pixels(Arc::new(buffer))),
-        // A crop that keeps every pixel still is an answer: it replaces a smaller crop on screen.
-        None => look.crop.is_some().then(|| base.clone()),
+        // A look that changes no pixel (a crop that keeps them all, a curve point that rounds away) still is an
+        // answer: it replaces the render of an earlier look on screen.
+        None => (!look.is_neutral()).then(|| base.clone()),
     })
 }
 

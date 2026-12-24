@@ -16,6 +16,7 @@ use pr_core::edit::store::{EditStore, identify};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_imaging::decode_types::{PlatformImage, SourceBytes};
 use pr_imaging::develop::ToneRecipe;
+use pr_imaging::develop::render::render_look;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_test_support::{FakeFileSystem, HookFileSystem, PathHook, TempRoot};
 
@@ -262,6 +263,30 @@ fn the_renderer_cuts_the_pixels_and_keeps_a_full_crop_as_the_base() {
         .expect("render")
         .expect("the base");
     assert!(same_platform_image(&full, &base));
+}
+
+#[test]
+fn a_look_that_changes_no_pixel_still_answers_with_the_base() {
+    let mut pixels = PixelBuffer::allocate(4, 2, PixelLayout::Bgr32).expect("buffer");
+    pixels.bytes_mut().expect("bytes").fill(100);
+    let base = PlatformImage::Pixels(Arc::new(pixels));
+
+    // One step of a curve point is less than half a level everywhere: the tables are the identity.
+    for (point, value) in [(0, 1), (0, -1), (1, 1), (1, -1), (2, 1), (2, -1)] {
+        let mut look = EditLook::default();
+        look.develop.curve[point] = value;
+        assert!(!look.is_neutral());
+        assert!(
+            render_look(base.as_pixels().expect("pixels"), &look)
+                .expect("render")
+                .is_none(),
+            "point {point} at {value} changes a pixel"
+        );
+
+        let shown = render_platform_image(&base, &look).expect("render").expect("the base");
+
+        assert!(same_platform_image(&shown, &base));
+    }
 }
 
 #[test]
