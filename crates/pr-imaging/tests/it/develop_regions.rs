@@ -99,6 +99,62 @@ fn one_light_slider_at_an_end_moves_its_anchor_as_planned() {
     }
 }
 
+/// Each pair of neighbouring steps in one look, at an input where the other order gives another level.
+#[test]
+fn the_steps_apply_in_their_order() {
+    let none = DevelopTone::default();
+    let contrasted = ToneRecipe {
+        contrast: 50,
+        ..ToneRecipe::default()
+    };
+    let anchors = [
+        (
+            ToneRecipe::default(),
+            DevelopTone {
+                shadows: 100,
+                highlights: -100,
+                ..none
+            },
+            113,
+            108,
+        ),
+        (
+            ToneRecipe::default(),
+            DevelopTone {
+                highlights: 100,
+                blacks: 100,
+                ..none
+            },
+            89,
+            119,
+        ),
+        (
+            ToneRecipe::default(),
+            DevelopTone {
+                blacks: 100,
+                whites: -100,
+                ..none
+            },
+            7,
+            39,
+        ),
+        (contrasted, DevelopTone { whites: -100, ..none }, 243, 255),
+        (
+            contrasted,
+            DevelopTone {
+                curve: [100; 3],
+                ..none
+            },
+            43,
+            1,
+        ),
+    ];
+    for (tone, develop, input, output) in anchors {
+        let lut = ToneLut::from_look(&tone, &develop);
+        assert_eq!(lut.green[input], output, "{tone:?} {develop:?} at {input}");
+    }
+}
+
 #[test]
 fn highlights_down_bring_back_what_the_exposure_pushed_over_white() {
     let recover = DevelopTone {
