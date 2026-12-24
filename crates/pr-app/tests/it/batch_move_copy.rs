@@ -8,15 +8,21 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
+use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
 use pr_app::localization::batch_texts::{self, TransferQuestion};
 use pr_app::viewmodels::main::{SelectKind, WorkspaceStore};
 use pr_app::workspace::layout::WorkspaceView;
 use pr_core::file_actions::batch::BatchStop;
+use pr_core::file_actions::companion_texts::{self, CompanionText};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::{CollectionStore, QUICK_COLLECTION};
+use pr_core::library::meta::{ExifMeta, XmpMeta};
+use pr_core::metadata::LabelNames;
 use pr_core::model::{FileOperationType, RawPairMode};
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
+use pr_test_support::LogLevel;
 use support::main_env::{EnvOptions, MainEnv};
 use support::preview_fakes::lock;
 
@@ -202,6 +208,131 @@ fn a_configured_move_asks_once_takes_the_set_and_ctrl_z_brings_it_back() {
 }
 
 #[test]
+fn a_batch_move_says_which_sidecars_the_photos_took_over_at_the_destination() {
+    let options = EnvOptions {
+        carry_sidecars: true,
+        ..EnvOptions::default()
+    };
+    let mut rig = Rig::with(options, &NAMES);
+    std::fs::create_dir_all(rig.path("Sorted")).expect("destination");
+    std::fs::write(rig.path("Sorted/1.xmp"), "stray").expect("sidecar");
+    rig.select_to(2);
+
+    rig.run(MOVE_ACTION);
+
+    let summary = batch_texts::transfer_summary("en", FileOperationType::Move, 3, 0, 0);
+    assert_eq!(
+        rig.env.vm.status_text(),
+        format!("{summary} {}", batch_texts::sidecar_notes("en")),
+        "no file names over the picture"
+    );
+    assert_eq!(
+        rig.errors(),
+        [(
+            batch_texts::transfer_title("en", FileOperationType::Move),
+            format!(
+                "{summary} {}",
+                companion_texts::text_for("en", CompanionText::TakenOver("1.xmp"))
+            )
+        )]
+    );
+}
+
+#[test]
+fn the_log_names_every_sidecar_the_dialog_of_a_batch_leaves_out() {
+    let options = EnvOptions {
+        carry_sidecars: true,
+        ..EnvOptions::default()
+    };
+    let names: Vec<String> = (0..=batch_texts::MAX_LISTED_NAMES)
+        .map(|index| format!("{index:02}.jpg"))
+        .collect();
+    let files: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut rig = Rig::with(options, &files);
+    std::fs::create_dir_all(rig.path("Sorted")).expect("destination");
+    for index in 0..files.len() {
+        std::fs::write(rig.path(&format!("Sorted/{index:02}.xmp")), "stray").expect("sidecar");
+    }
+    rig.select_to(files.len() - 1);
+
+    rig.run(MOVE_ACTION);
+
+    let errors = rig.errors();
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].1.contains("(+1)"), "{}", errors[0].1);
+    assert!(!errors[0].1.contains("20.xmp"), "{}", errors[0].1);
+    assert!(rig.env.log.contains(LogLevel::Warn, "20.xmp"));
+}
+
+#[test]
+fn a_copy_keeps_a_set_made_while_it_ran() {
+    let mut rig = Rig::with_three();
+    rig.run_to_first_file(COPY_ACTION);
+    let epoch = rig.env.vm.folder_load_epoch();
+    let last = rig.paths[4].clone();
+    rig.env.vm.select_photo(&last, epoch, SelectKind::Range);
+    let chosen = rig.selected();
+    assert!(chosen.contains(&"4.jpg".to_owned()), "{chosen:?}");
+
+    rig.env.settle();
+
+    assert!(rig.exists("Backup/2.jpg"), "the copy ran");
+    assert_eq!(rig.selected(), chosen);
+}
+
+struct Unrated;
+
+impl MetadataSource for Unrated {
+    fn exif(&self, _photo: &str) -> Option<ExifMeta> {
+        None
+    }
+
+    fn label_names(&self) -> LabelNames {
+        LabelNames::default()
+    }
+
+    fn xmp(&self, _photo: &str, _names: &LabelNames) -> XmpMeta {
+        XmpMeta::default()
+    }
+}
+
+struct IdleGate;
+
+impl PreloadGate for IdleGate {
+    fn wait_idle(&self, _timeout: Duration) -> bool {
+        true
+    }
+}
+
+#[test]
+fn what_failed_stays_selected_when_the_move_had_emptied_a_collection_view() {
+    let mut rig = Rig::new();
+    let file = rig.env.root.join("data").join("collections.json");
+    let store = Arc::new(CollectionStore::new(Arc::new(PhysicalFileSystem), file));
+    store.add(QUICK_COLLECTION, &rig.paths[..3]).expect("add");
+    rig.env.vm.set_metadata_index(Arc::new(Unrated), Arc::new(IdleGate));
+    rig.env.vm.set_collection_store(store);
+    // Read the list, as a folder open does.
+    rig.env.open(&rig.folder.clone());
+    rig.env.settle();
+    rig.env.vm.show_collection(Some(QUICK_COLLECTION.to_owned()));
+    rig.env.settle();
+    assert_eq!(rig.env.names(), ["0.jpg", "1.jpg", "2.jpg"]);
+    rig.env.vm.select_all_shown();
+    rig.env.settle();
+    rig.run_to_first_file(MOVE_ACTION);
+    for name in ["1.jpg", "2.jpg"] {
+        std::fs::write(rig.path(name), b"changed since the question").expect("write");
+    }
+
+    rig.env.settle();
+
+    assert_eq!(rig.env.vm.library_collection(), Some(QUICK_COLLECTION));
+    assert_eq!(rig.env.names(), ["1.jpg", "2.jpg"]);
+    assert_eq!(rig.selected(), ["1.jpg", "2.jpg"]);
+}
+
+#[test]
 fn a_no_moves_nothing() {
     let mut rig = Rig::with_three();
     rig.env.dialog.confirm_answer.store(false, Ordering::SeqCst);
@@ -240,6 +371,11 @@ fn a_copy_leaves_the_list_and_the_undo_of_an_earlier_move_alone_and_says_so() {
         batch_texts::transfer_summary("en", FileOperationType::Copy, 3, 0, 0)
     );
     assert_eq!(rig.pending_undo(), None);
+
+    rig.undo();
+
+    assert_eq!(rig.env.vm.status_text(), batch_texts::nothing_to_undo("en"));
+    assert_eq!(rig.env.names(), ["1.jpg", "2.jpg", "3.jpg", "4.jpg"]);
 
     rig.undo();
 

@@ -24,6 +24,8 @@ pub(super) enum UndoKind {
     File,
     Collection,
     Paste,
+    /// A batch with nothing to take back: Ctrl+Z says so and takes nothing older.
+    Nothing,
     Metadata,
 }
 
@@ -41,7 +43,7 @@ fn newest(offers: &[(UndoKind, Option<u64>)]) -> Option<UndoKind> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct CollectionBatch {
     /// The ticket of the key that started the batch.
-    stamp: u64,
+    pub(super) stamp: u64,
     pub(super) name: String,
     pub(super) photos: Vec<Vec<String>>,
     /// Its Undo already failed to write once.
@@ -135,10 +137,16 @@ impl MainViewModel {
         newest(&[
             (UndoKind::File, file),
             (UndoKind::Collection, self.collections.undo.stamp()),
-            // Before the rating: one pressed just before the paste carries the same number.
+            // Before the rating: one pressed just before the paste or batch carries the same number.
             (UndoKind::Paste, self.pasted_undo_stamp()),
+            (UndoKind::Nothing, self.batch.nothing_to_undo),
             (UndoKind::Metadata, metadata),
         ])
+    }
+
+    /// The confirmed batch with `stamp` ended and left nothing that Ctrl+Z could take back.
+    pub(super) fn note_nothing_to_undo(&mut self, stamp: u64) {
+        self.batch.nothing_to_undo = self.batch.nothing_to_undo.max(Some(stamp));
     }
 
     /// A change of one photo that Ctrl+Z cannot take back in the Library: the batch before it is not reached either.
@@ -217,7 +225,9 @@ impl MainViewModel {
             let code = ctx.texts.code();
             texts::added(code, &display_name(&batch.name, code), added.len(), batch.photos.len())
         });
-        if !added.is_empty() {
+        if added.is_empty() {
+            self.note_nothing_to_undo(batch.stamp);
+        } else {
             self.collections.undo.offer(CollectionBatch {
                 stamp: batch.stamp,
                 name: batch.name.clone(),

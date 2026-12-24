@@ -15,6 +15,7 @@ use pr_app::coordinators::file_action_gate::GateTurn;
 use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::localization::batch_collection_texts as texts;
+use pr_app::localization::batch_texts;
 use pr_app::localization::feature_texts::{self, FeatureText};
 use pr_app::menus::collections::CollectionAction;
 use pr_app::viewmodels::main::WorkspaceStore;
@@ -240,7 +241,10 @@ fn b_only_adds_and_makes_the_quick_collection() {
     assert_eq!(rig.contents(), ["Quick Collection: a.jpg,b.jpg,c.jpg"]);
     assert_eq!(rig.env.vm.status_text(), texts::added("en", QUICK, 0, 3));
 
-    // The batch that added nothing leaves the Undo of the one before.
+    // The batch that added nothing is said first and leaves the Undo of the one before.
+    rig.undo();
+    assert_eq!(rig.env.vm.status_text(), batch_texts::nothing_to_undo("en"));
+    assert_eq!(rig.contents(), ["Quick Collection: a.jpg,b.jpg,c.jpg"]);
     rig.undo();
     assert_eq!(rig.contents(), ["Quick Collection: "]);
 }
