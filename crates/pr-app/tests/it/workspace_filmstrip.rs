@@ -157,6 +157,7 @@ fn click(index: u32, ctrl: bool) -> Outcome {
         },
         at: PointD::default(),
         ctrl,
+        shift: false,
     }
 }
 

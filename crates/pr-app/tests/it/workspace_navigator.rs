@@ -203,7 +203,12 @@ fn click_drag_and_drag_end_scroll() {
     let id = navigator_id(navigator::PICTURE_INDEX);
     let at = point(110.0, 70.0);
     let outcomes = [
-        Outcome::Click { id, at, ctrl: false },
+        Outcome::Click {
+            id,
+            at,
+            ctrl: false,
+            shift: false,
+        },
         Outcome::Drag { id, from: at, at },
         Outcome::DragEnd { id, at },
     ];
@@ -222,6 +227,7 @@ fn click_drag_and_drag_end_scroll() {
         id,
         at: point(-50.0, 500.0),
         ctrl: false,
+        shift: false,
     };
     assert_eq!(
         navigator::action(&outside, Some(item), &snapshot),
@@ -237,6 +243,7 @@ fn click_drag_and_drag_end_scroll() {
             id: other,
             at,
             ctrl: false,
+            shift: false,
         },
     ] {
         assert_eq!(navigator::action(&outcome, Some(item), &snapshot), None, "{outcome:?}");
@@ -342,6 +349,7 @@ fn each_zoom_button_asks_for_its_command() {
             id: item.id,
             at: point(0.0, 0.0),
             ctrl: false,
+            shift: false,
         };
         assert_eq!(
             zoom::action(&click, Some(item.rect), &snapshot),
@@ -372,6 +380,7 @@ fn disabled_zoom_buttons_take_no_click() {
             id: item.id,
             at: point(0.0, 0.0),
             ctrl: false,
+            shift: false,
         };
         assert_eq!(zoom::action(&click, Some(item.rect), &snapshot), None);
     }
