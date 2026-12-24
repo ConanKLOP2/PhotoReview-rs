@@ -309,7 +309,8 @@ impl PanelUi {
     }
 
     /// Keeps the offset on screen until the group is scrolled or its window changes height, a section opens or closes,
-    /// another row is brought into view or [`follow_context`](Self::follow_context) sees a change: a click that shortens the content must leave what is under the pointer where it is.
+    /// another row is brought into view or [`follow_context`](Self::follow_context) sees a change: a click that
+    /// shortens the content must leave what is under the pointer where it is.
     pub fn hold_scroll(&mut self, group: GroupId) {
         if let Some(index) = slot(group) {
             self.held[index] = self.scroll(group);
