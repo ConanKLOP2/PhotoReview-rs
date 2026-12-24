@@ -191,9 +191,13 @@ impl Composer<'_> {
 }
 
 /// Every Develop value of `scene` is wholly on screen, so the overlay need not show them. A row that is cut off,
-/// scrolled away, collapsed or missing answers no: the values being changed must stay visible.
-pub fn develop_values_visible(scene: &Scene) -> bool {
+/// scrolled away, collapsed or missing answers no: the values being changed must stay visible. While cropping always
+/// yes: the overlay would cover the frame, and the frame itself shows the crop.
+pub fn develop_values_visible(info: &FrameInfo, scene: &Scene) -> bool {
     const SLACK: f64 = 1e-9;
+    if info.cropping {
+        return true;
+    }
     let owner = PanelKind::Develop.owner();
     let mut rows = scene
         .items()

@@ -1,7 +1,7 @@
 # Plan: Lightroom-style features
 
 Rating, filtering, multi-photo compare and quick edits, built as Rust-only additions to the port. Written 2026-12-22 on
-`master` 4aa71a8f from a code read; nothing here is built or measured yet. Open choices are rows P-495 to P-508 of
+`master` 4aa71a8f from a code read; **status 2026-12-24: every step is merged except R7** (ratings inside a JPEG, waits for the owner's check). Open choices are rows P-495 to P-508 of
 [`PROPOSED-DECISIONS.md`](PROPOSED-DECISIONS.md).
 
 Order: foundation (F) -> rating (R) -> library (L) -> compare (C) -> edit (E). Source paths below omit `crates/<crate>/src/`
@@ -292,7 +292,8 @@ Before R7 merges: JPEG with embedded XMP, and a RAW+JPEG pair under both LrC imp
 
 ## Not planned
 
-Grid or filmstrip, smart collections, collections across folders, saved filters, batch "keep one, reject the rest", GPS or keyword filters, sliders and mouse crop, rotation, histogram, 16-bit RAW editing, `crs:` export, batch export, file watching.
+Smart collections, collections across folders, saved filters, batch "keep one, reject the rest", GPS or keyword filters, rotation, 16-bit RAW editing, `crs:` export, batch export, file watching.
+Grid, filmstrip, sliders, mouse crop and histogram were on this list; the [workspace layout](WORKSPACE-PLAN.md) has them.
 Batch reject needs a multi-level undo decision first; `rawler` (LGPL-2.1) would need an owner decision and is not used.
 
 ## Open decisions

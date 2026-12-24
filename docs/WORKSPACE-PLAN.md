@@ -1,6 +1,6 @@
 # Plan: Lightroom-style workspace next to the Classic layout
 
-Checked by reading `master` f59786f5 (2026-12-24). No cargo run; nothing built, measured or seen on screen. Paths omit `crates/` and `src/`. "Lightroom" may appear in docs, never in UI text.
+**Status 2026-12-24: W1 to W17 are done; the owner has not checked the result.** What was built differently and what was measured is in the [layout](adr/ADR-D-2026-12-24-workspace-layout.md) and [panels](adr/ADR-D-2026-12-24-workspace-panels.md) ADRs. The plan was written by reading `master` f59786f5. Paths omit `crates/` and `src/`. "Lightroom" may appear in docs, never in UI text.
 
 ## 0. Facts that shape the design (checked in the code)
 

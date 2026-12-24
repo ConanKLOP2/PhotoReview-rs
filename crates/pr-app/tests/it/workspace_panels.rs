@@ -238,7 +238,7 @@ fn the_overlay_keeps_the_values_while_any_develop_row_is_out_of_sight() {
     settle(&mut env);
     let visible = |client: SizeD, ui: &mut PanelUi| {
         let (info, cache) = refreshed(&env, client, 1.0);
-        develop_values_visible(&compose(&info, &cache, ui, client, 1.0, None).scene)
+        develop_values_visible(&info, &compose(&info, &cache, ui, client, 1.0, None).scene)
     };
 
     assert!(visible(size(1024.0, 720.0), &mut PanelUi::default()));
@@ -256,6 +256,12 @@ fn the_overlay_keeps_the_values_while_any_develop_row_is_out_of_sight() {
 
     // No right panel at all.
     assert!(!visible(size(600.0, 720.0), &mut PanelUi::default()));
+
+    // The overlay would cover the crop frame.
+    let (mut info, cache) = refreshed(&env, low, 1.0);
+    info.cropping = true;
+    let composed = compose(&info, &cache, &mut PanelUi::default(), low, 1.0, None);
+    assert!(develop_values_visible(&info, &composed.scene));
 }
 
 #[test]
