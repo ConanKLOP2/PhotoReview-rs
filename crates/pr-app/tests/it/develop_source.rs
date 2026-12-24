@@ -11,7 +11,7 @@ use pr_app::coordinators::develop::{
 use pr_app::coordinators::export::{ExportFailure, saved_edit};
 use pr_app::coordinators::zoom_detail::same_platform_image;
 use pr_core::abstractions::FileSystem;
-use pr_core::edit::recipe::{CropRecipe, EditRecipe};
+use pr_core::edit::recipe::{CropRecipe, DevelopTone, EditRecipe};
 use pr_core::edit::store::{EditStore, identify};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_imaging::decode_types::{PlatformImage, SourceBytes};
@@ -170,6 +170,25 @@ fn a_reset_reads_a_refused_file_again() {
         assert_eq!(source.lookup(&path), EditAnswer::NoEditsAtAll);
         assert_eq!(reads.load(Ordering::SeqCst), 2);
     }
+}
+
+#[test]
+fn an_edit_of_a_newer_process_is_neither_shown_nor_opened() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    let develop = DevelopTone {
+        highlights: 5,
+        ..DevelopTone::default()
+    };
+    save(&root, &path, EditRecipe { develop, ..brighter() });
+    let file = root.join("edits.json");
+    let text = std::fs::read_to_string(&file).expect("read");
+    std::fs::write(&file, text.replace(r#""highlights": 5"#, r#""process": 2"#)).expect("write");
+    let source = source(&root, no_cache());
+
+    assert_eq!(source.lookup(&path), EditAnswer::Unreadable);
+    assert_eq!(saved_edit(Some(&source), &path), Err(ExportFailure::EditUnreadable));
+    assert!(source.open(&path).is_err());
 }
 
 #[test]
