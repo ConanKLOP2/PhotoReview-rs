@@ -246,7 +246,7 @@ def main_rs(helpers, shared_files, modules, lints=()):
         out += ["// Some modules compile their own copy of a `src` file, as they did when each was a binary.",
                 f"#![allow({', '.join(lints)})]", ""]
     for name, files in helpers.items():
-        if files == ["mod"]:
+        if "mod" in files:
             out += [f'#[path = "../{name}/mod.rs"]', f"mod {name};"]
         else:
             out += [f'#[path = "../{name}"]', f"mod {name} {{"] + [f"    pub mod {f};" for f in files] + ["}"]
