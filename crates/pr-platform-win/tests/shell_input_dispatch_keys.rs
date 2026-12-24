@@ -267,6 +267,34 @@ fn escape_cancels_a_running_export_before_leaving_fullscreen_or_closing() {
     assert_eq!(vec![ReviewCommand::EXIT_FULLSCREEN], rig.host.commands_snapshot());
 }
 
+// Rust-only (W10).
+#[test]
+fn escape_cancels_a_slider_drag_before_leaving_fullscreen() {
+    let rig = Rig::new();
+    rig.host.edit_drag_running.set(true);
+    rig.host.is_fullscreen.set(true);
+
+    assert!(rig.key_down(KeyId::ESCAPE, false, false).0);
+    rig.drain();
+    assert!(!rig.host.edit_drag_running.get());
+    assert!(rig.host.commands_snapshot().is_empty());
+    assert!(rig.key_down(KeyId::ESCAPE, false, false).0);
+    rig.drain();
+    assert_eq!(vec![ReviewCommand::EXIT_FULLSCREEN], rig.host.commands_snapshot());
+}
+
+// Rust-only (W10).
+#[test]
+fn a_held_escape_that_cancelled_a_drag_does_nothing_more() {
+    let rig = Rig::new();
+    rig.host.edit_drag_running.set(true);
+
+    assert!(rig.key_down(KeyId::ESCAPE, false, false).0);
+    assert!(rig.key_down(KeyId::ESCAPE, true, false).0);
+    rig.drain();
+    assert!(rig.host.commands_snapshot().is_empty());
+}
+
 // Rust-only: the Esc that cancelled an export or a duplicate check is used up while it is held.
 #[test]
 fn a_held_escape_that_cancelled_an_export_does_nothing_more() {

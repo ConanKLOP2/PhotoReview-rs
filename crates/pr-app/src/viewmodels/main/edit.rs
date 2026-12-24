@@ -107,6 +107,8 @@ struct Session {
     /// The running save delay.
     timer: Option<(u64, CancelToken)>,
     drag: Option<Drag>,
+    /// A drag begun under another number is stale: another photo, or a drag cancelled while the button is held.
+    gesture: u64,
 }
 
 /// The state of edit mode in the view model.
@@ -341,6 +343,11 @@ impl MainViewModel {
         self.edit.session.as_ref().map(|session| session.photo.as_str())
     }
 
+    /// The number a panel's drag belongs to; `None` outside edit mode.
+    pub fn edit_gesture(&self) -> Option<u64> {
+        self.edit.session.as_ref().map(|session| session.gesture)
+    }
+
     /// A slider of `param` is dragged to `value`, on the `photo` and folder load the drag began on. The first call
     /// begins the drag; [`Self::edit_drag_end`] ends it. Refused for another photo, while the recipe is read and while
     /// keys that will change the photo wait. A panel sends at most one of these per frame.
@@ -364,6 +371,31 @@ impl MainViewModel {
             self.restart_edit_timer();
         }
         ChangeSet::default()
+    }
+
+    /// Esc in mid-drag: the recipe from before the drag is back, no history step is added, and the press still held is
+    /// stale. `None` without a drag.
+    pub fn edit_drag_cancel(&mut self) -> Option<ChangeSet> {
+        if self.is_closed || !self.deferred.is_empty() {
+            return None;
+        }
+        let id = self.edit.take_id();
+        let session = self.edit.session.as_mut()?;
+        let drag = session.drag.take()?;
+        session.gesture = id;
+        let current = session.handle?.recipe;
+        if current != drag.start {
+            // Without a drag now: the save delay starts again.
+            return Some(self.apply_recipe(drag.start));
+        }
+        if session.dirty {
+            self.restart_edit_timer();
+        }
+        self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
+        let mut result = self.show_edit_status();
+        result.metadata = true;
+        result.workspace = self.workspace_layout_on();
+        Some(result)
     }
 
     /// Sets `param` to `value` as one step; refused like [`Self::edit_drag`].
@@ -638,6 +670,7 @@ impl MainViewModel {
             keep_status: false,
             timer: None,
             drag: None,
+            gesture: open_id,
         });
         let mut result = if handle.is_some() {
             self.show_edit_status()

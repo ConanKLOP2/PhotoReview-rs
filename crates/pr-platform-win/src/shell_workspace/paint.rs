@@ -5,7 +5,7 @@ use pr_app::input::primitives::{PointD, RectD};
 use pr_app::services::render::{ColorF, DrawContext, TextRenderer, TextStyle, TextTrimming};
 use pr_app::workspace::layout::{FILMSTRIP_HEADER, WorkspaceLayout};
 use pr_app::workspace::palette::WorkspacePalette;
-use pr_app::workspace::scene::{HistogramBins, IconKind, ItemKind, Scene, SceneItem, WidgetId};
+use pr_app::workspace::scene::{HistogramBins, IconKind, ItemKind, SLIDER_KNOB_WIDTH, Scene, SceneItem, WidgetId};
 
 /// Length and thickness of the grip mark of a handle.
 const GRIP_LENGTH: f64 = 24.0;
@@ -13,9 +13,8 @@ const GRIP_THICKNESS: f64 = 2.0;
 /// Alpha of the hover tint and of a disabled label.
 const HOVER_ALPHA: f32 = 0.15;
 const DISABLED_ALPHA: f32 = 0.4;
-/// Side of a check box, width of a slider knob and space between a mark and its text.
+/// Side of a check box and space between a mark and its text.
 const CHECK_SIDE: f64 = 12.0;
-const KNOB_WIDTH: f64 = 6.0;
 const MARK_GAP: f64 = 6.0;
 
 fn rect(x: f64, y: f64, width: f64, height: f64) -> RectD {
@@ -155,8 +154,8 @@ fn paint_item(
             context.fill_rectangle(track, palette.accent);
             let share = if max > min { (value - min) / (max - min) } else { 0.0 };
             let share = if share.is_finite() { share.clamp(0.0, 1.0) } else { 0.0 };
-            let x = item.rect.x + share * (item.rect.width - KNOB_WIDTH).max(0.0);
-            context.fill_rectangle(rect(x, item.rect.y, KNOB_WIDTH, item.rect.height), ink);
+            let x = item.rect.x + share * (item.rect.width - SLIDER_KNOB_WIDTH).max(0.0);
+            context.fill_rectangle(rect(x, item.rect.y, SLIDER_KNOB_WIDTH, item.rect.height), ink);
         }
         ItemKind::Star { filled } => {
             let glyph = if *filled { "\u{2605}" } else { "\u{2606}" };

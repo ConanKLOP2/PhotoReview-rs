@@ -26,6 +26,7 @@ use pr_l10n::keys::{MAIN_TOOLBAR_OPEN_FOLDER_TOOL_TIP, MAIN_TOOLBAR_SETTINGS_TOO
 use pr_l10n::localizer::Localizer;
 
 use super::input::{WorkspaceHost, WorkspaceInput};
+use super::pace::DragPacer;
 use super::paint::paint;
 use crate::host::contracts::{ShellWindowApi, WindowMessageHandler};
 use crate::host::main_window::MainWindow;
@@ -92,8 +93,8 @@ struct WorkspaceFeature {
     refresh_pending: Cell<bool>,
     /// Client size and scale of the last refresh: which panels fit depends on them.
     refreshed_for: Cell<(SizeD, f64)>,
-    /// The newest slider position not handled yet; one job takes it.
-    drag: Cell<Option<(Outcome, Option<RectD>)>>,
+    /// The newest slider position not handled yet; taken once per frame.
+    drag: DragPacer<(Outcome, Option<RectD>)>,
     input: Rc<WorkspaceInput>,
     text: Rc<dyn TextRenderer>,
     poster: Rc<dyn LocalPoster>,
@@ -116,8 +117,15 @@ impl MainWindow {
             Box::new(move || NativeTooltipHost::new(hwnd).map(|host| Rc::new(host) as Rc<dyn OverlayTooltips>))
         });
         let tooltips = DeferredTooltips::new(factory, poster.as_ref());
+        let clock = Rc::clone(self.inner().frame_clock());
         let feature = Rc::new_cyclic(|weak: &Weak<WorkspaceFeature>| {
             let host: Weak<dyn WorkspaceHost> = weak.clone();
+            let paced = weak.clone();
+            let on_frame: Rc<dyn Fn()> = Rc::new(move || {
+                if let Some(feature) = paced.upgrade() {
+                    feature.drag_frame();
+                }
+            });
             WorkspaceFeature {
                 inner: Rc::downgrade(self.inner()),
                 window: Rc::clone(&window),
@@ -133,7 +141,7 @@ impl MainWindow {
                 composed: RefCell::new(None),
                 refresh_pending: Cell::new(false),
                 refreshed_for: Cell::new((SizeD::default(), 0.0)),
-                drag: Cell::new(None),
+                drag: DragPacer::new(clock, on_frame),
                 input: Rc::new(WorkspaceInput::new(Rc::clone(&window) as Rc<dyn ShellWindowApi>, host)),
                 text,
                 poster,
@@ -346,6 +354,13 @@ impl WorkspaceFeature {
         );
     }
 
+    /// A frame while a slider is dragged: the newest position, if the pointer moved since the last one.
+    fn drag_frame(&self) {
+        if let Some((outcome, item)) = self.drag.frame() {
+            self.post(move |feature| feature.handle(outcome, item, PointD::default()));
+        }
+    }
+
     /// Follows the view model: area, overlay and canvas. Does nothing when nothing the frame shows changed.
     fn sync(&self) {
         let Some(inner) = self.inner.upgrade() else {
@@ -498,15 +513,13 @@ impl WorkspaceHost for WorkspaceFeature {
 
     fn outcome(&self, outcome: Outcome, item: Option<RectD>, anchor: PointD) {
         if matches!(outcome, Outcome::Drag { .. }) {
-            // Moves arrive faster than they are handled: the one waiting job takes the newest.
-            if self.drag.replace(Some((outcome, item))).is_none() {
-                self.post(|feature| {
-                    if let Some((outcome, item)) = feature.drag.take() {
-                        feature.handle(outcome, item, PointD::default());
-                    }
-                });
-            }
+            // Moves arrive faster than frames: one change per frame.
+            self.drag.push((outcome, item));
             return;
+        }
+        // The last move comes before whatever ends the drag: posted jobs keep their order.
+        if let Some((outcome, item)) = self.drag.flush() {
+            self.post(move |feature| feature.handle(outcome, item, PointD::default()));
         }
         self.post(move |feature| feature.handle(outcome, item, anchor));
     }
@@ -528,6 +541,8 @@ impl MainWindowFeature for WorkspaceFeature {
     fn dispose(&self) {
         let handler = Rc::clone(&self.input) as Rc<dyn WindowMessageHandler>;
         self.window.remove_message_handler(&handler);
+        // Leaves the frame clock.
+        let _ = self.drag.flush();
         self.tooltips.dispose();
     }
 
