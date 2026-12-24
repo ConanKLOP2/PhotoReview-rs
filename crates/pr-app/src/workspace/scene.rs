@@ -48,6 +48,22 @@ pub enum ItemKind {
         text: String,
         open: bool,
     },
+    /// A button showing one of the drawn icons.
+    Icon {
+        icon: IconKind,
+        active: bool,
+    },
+    /// A strip or tab that opens or closes a panel.
+    Handle,
+}
+
+/// The icons made of rectangles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IconKind {
+    /// Changes between the Classic and the workspace layout.
+    Switch,
+    Library,
+    Develop,
 }
 
 impl ItemKind {

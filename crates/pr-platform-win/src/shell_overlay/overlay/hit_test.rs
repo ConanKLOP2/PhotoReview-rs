@@ -65,6 +65,7 @@ impl ShellOverlay {
         self.note_info_activity();
         {
             let mut state = self.state.borrow_mut();
+            let extra = state.toolbar_extra;
             let bar = state.toolbar().map(|toolbar| toolbar.base().bounds());
             if let Some(bar) = bar {
                 state.toolbar_mouse_inside_hot_zone = ToolbarAutoHidePolicy::is_inside_hot_zone(
@@ -72,7 +73,7 @@ impl ShellOverlay {
                     point.y,
                     bar.x,
                     bar.y,
-                    bar.width,
+                    bar.width + extra,
                     bar.height,
                     HOT_ZONE_MARGIN,
                 );

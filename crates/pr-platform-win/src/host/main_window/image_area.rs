@@ -318,6 +318,34 @@ impl MainWindowInner {
     pub(crate) fn image_window(&self) -> &Rc<ImageAreaWindow> {
         &self.area_window
     }
+
+    /// Sets or removes the colour behind the photo that replaces the theme's canvas.
+    pub(crate) fn set_canvas_override(&self, color: Option<ColorF>) {
+        self.canvas_override.set(color);
+    }
+
+    /// Tells the features that the image area is about to change.
+    pub(crate) fn image_area_changing(&self) {
+        for feature in self.feature_snapshot() {
+            feature.on_image_area_changing();
+        }
+    }
+
+    /// The body of [`MainWindow::image_area_changed`].
+    pub(crate) fn image_area_changed(&self) {
+        if self.disposed.get() {
+            return;
+        }
+        if let Some(composer) = self.current_composer() {
+            composer.cancel_crossfade();
+        }
+        self.update_fit_size();
+        self.viewport.invalidate_layout();
+        for feature in self.feature_snapshot() {
+            feature.on_image_area_changed();
+        }
+        self.window.invalidate();
+    }
 }
 
 impl MainWindow {
@@ -341,18 +369,6 @@ impl MainWindow {
     /// The image area moved or changed size: the crossfade ends, Fit and the layout follow the new area and the features are told. The decode box
     /// comes from the real client, so it does not change and nothing is decoded again. Never call it while a view-model or viewer borrow is held.
     pub fn image_area_changed(&self) {
-        let inner = &*self.inner;
-        if inner.disposed.get() {
-            return;
-        }
-        if let Some(composer) = inner.current_composer() {
-            composer.cancel_crossfade();
-        }
-        inner.update_fit_size();
-        inner.viewport.invalidate_layout();
-        for feature in inner.feature_snapshot() {
-            feature.on_image_area_changed();
-        }
-        inner.window.invalidate();
+        self.inner.image_area_changed();
     }
 }

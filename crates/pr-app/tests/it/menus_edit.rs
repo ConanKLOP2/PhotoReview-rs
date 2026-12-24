@@ -1,5 +1,6 @@
 //! The "Quick edit" submenu (`docs/LIGHTROOM-PLAN.md`, E5). Rust-only, no C# counterpart.
 
+use pr_app::input::shortcut_router::{RouteState, WorkspaceKeys};
 use pr_app::menus::edit::{self, EditAction, EditMenu, EditMenuState};
 use pr_app::menus::library::MAX_VALUES;
 use pr_app::menus::model::MenuItemModel;
@@ -41,7 +42,7 @@ fn find<'a>(menu: &'a EditMenu, id: &str) -> Option<&'a MenuItemModel> {
 }
 
 fn build(state: &EditMenuState) -> EditMenu {
-    edit::entries(state, &AppSettings::default())
+    edit::entries(state, &AppSettings::default(), RouteState::new(false, true))
 }
 
 #[test]
@@ -135,7 +136,37 @@ fn the_key_is_not_shown_when_the_user_bound_it() {
     let mut settings = AppSettings::default();
     settings.shortcuts.next = "E".to_owned();
 
-    let menu = edit::entries(&state("en", false), &settings);
+    let menu = edit::entries(&state("en", false), &settings, RouteState::new(false, true));
 
     assert_eq!(find(&menu, "QuickEdit.Mode").expect("mode").shortcut_text, None);
+}
+
+/// The shortcut text of the mode entry under the workspace keys `keys`.
+fn workspace_hint(editing: bool, keys: WorkspaceKeys, settings: &AppSettings) -> Option<String> {
+    let mut route = RouteState::new(false, true);
+    route.workspace = keys;
+    let menu = edit::entries(&state("en", editing), settings, route);
+    find(&menu, "QuickEdit.Mode").expect("mode").shortcut_text.clone()
+}
+
+#[test]
+fn in_the_workspace_the_key_is_the_one_that_works_there() {
+    let settings = AppSettings::default();
+    for keys in [WorkspaceKeys::Loupe, WorkspaceKeys::Compare, WorkspaceKeys::Survey] {
+        assert_eq!(workspace_hint(false, keys, &settings).as_deref(), Some("D"), "{keys:?}");
+    }
+    assert_eq!(
+        workspace_hint(true, WorkspaceKeys::Develop, &settings).as_deref(),
+        Some("E")
+    );
+}
+
+#[test]
+fn in_the_workspace_a_key_the_user_bound_is_not_shown() {
+    let mut settings = AppSettings::default();
+    settings.shortcuts.next = "D".to_owned();
+    assert_eq!(workspace_hint(false, WorkspaceKeys::Loupe, &settings), None);
+
+    settings.shortcuts.next = "E".to_owned();
+    assert_eq!(workspace_hint(true, WorkspaceKeys::Develop, &settings), None);
 }

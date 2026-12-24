@@ -135,6 +135,9 @@ impl ShellOverlay {
             return false;
         }
         self.note_info_activity();
+        if virtual_key == VK_TAB && self.state.borrow().workspace {
+            return false; // the workspace toggles its panels with Tab
+        }
         if virtual_key == VK_TAB {
             if is_auto_repeat {
                 return self.has_keyboard_focus();
@@ -214,6 +217,24 @@ impl ShellOverlay {
     /// `apply_toolbar_visibility()`, `request_render`. An `Err` of `show` goes to `on_menu_failed(&*error)` (else `on_command_failed("Tools menu", &error.to_string())`) and counts as
     /// "nothing chosen". A chosen id (not after dispose) runs `tools_menu::execute(id, commands, has_images)`.
     pub(super) fn show_tools_menu(&self) {
+        self.tools_menu(None);
+    }
+
+    /// Rust-only (W5): the Tools menu at `anchor` (screen DIP), for a button that is not the toolbar's.
+    pub fn show_tools_menu_at(&self, anchor: PointD) {
+        if !self.is_disposed() {
+            self.tools_menu(Some(anchor));
+        }
+    }
+
+    /// Rust-only (W5): runs what a click on the toolbar's `button` runs, for the workspace's own buttons.
+    pub fn invoke(&self, button: OverlayButton) {
+        if !self.is_disposed() {
+            self.dispatch_click(button);
+        }
+    }
+
+    fn tools_menu(&self, anchor: Option<PointD>) {
         let Some(menus) = self.menus.clone() else {
             return;
         };
@@ -231,14 +252,16 @@ impl ShellOverlay {
             }
             (bar, state.model.has_images)
         };
-        let origin = self
-            .client_origin_on_screen_dip
-            .as_ref()
-            .map_or_else(PointD::default, |origin| origin());
-        let anchor = PointD {
-            x: origin.x + bar.x,
-            y: origin.y + bar.y + bar.height,
-        };
+        let anchor = anchor.unwrap_or_else(|| {
+            let origin = self
+                .client_origin_on_screen_dip
+                .as_ref()
+                .map_or_else(PointD::default, |origin| origin());
+            PointD {
+                x: origin.x + bar.x,
+                y: origin.y + bar.y + bar.height,
+            }
+        });
         self.apply_toolbar_visibility();
 
         let mut items = tools_menu::build(has_images);
@@ -257,6 +280,14 @@ impl ShellOverlay {
             if let Some(checked) = jpeg {
                 items.push(tools_menu::jpeg_entry(enabled, checked, &language));
             }
+        }
+        let layout = self
+            .commands
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut commands| commands.layout_switch());
+        if let Some((workspace_on, language)) = layout {
+            items.extend(tools_menu::layout_entries(workspace_on, &language));
         }
         let chosen = match menus.show(&items, anchor) {
             Ok(chosen) => chosen,

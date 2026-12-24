@@ -13,6 +13,8 @@ use std::rc::Rc;
 
 use overlay_main_window_fixture::{FAR_AWAY, InputRig, MenuAnswer};
 use pr_app::input::primitives::PointD;
+use pr_app::overlay::element::ElementNode;
+use pr_app::overlay::model::EditPanelModel;
 use pr_app::overlay::tools_menu::TOOLS_IDS;
 use pr_platform_win::shell_overlay::messages::OverlayInput;
 use pr_platform_win::shell_overlay::native::{VK_ESCAPE, VK_RETURN, VK_SPACE, VK_TAB};
@@ -673,4 +675,87 @@ fn escape_releases_the_toolbar_focus_and_space_then_reaches_the_image() {
     assert!(!rig.overlay.has_keyboard_focus());
     assert!(!rig.overlay.key_down(VK_SPACE, false, false));
     assert!(rig.log().is_empty(), "no toolbar button may run");
+}
+
+// Workspace layout (W5, Rust-only) -------------------------------------------------------------------------------------
+
+fn arrange(rig: &InputRig) {
+    rig.overlay.arrange(
+        pr_app::input::primitives::SizeD {
+            width: 1000.0,
+            height: 700.0,
+        },
+        1.0,
+    );
+}
+
+#[test]
+fn the_workspace_hides_the_toolbar_and_folder_info_until_classic_returns() {
+    let rig = rig();
+    rig.full_model();
+    arrange(&rig);
+    let button = rig.center(OverlayButton::Settings);
+
+    rig.overlay.set_workspace(true);
+    // A model update and a theme change must not bring them back.
+    rig.full_model();
+    rig.overlay.apply_theme();
+    arrange(&rig);
+
+    assert_eq!(rig.overlay.hit_button(button), None);
+    assert!(!rig.overlay.pointer_down(button));
+    assert!(!rig.overlay.with_folder_info(|panel| panel.base().is_visible));
+    assert!(!rig.overlay.key_down(VK_TAB, false, false), "Tab is the workspace's");
+    assert!(!rig.overlay.has_keyboard_focus());
+
+    rig.overlay.set_workspace(false);
+    arrange(&rig);
+
+    assert_eq!(rig.overlay.hit_button(button), Some(OverlayButton::Settings));
+    assert!(rig.overlay.with_folder_info(|panel| panel.base().is_visible));
+}
+
+#[test]
+fn the_workspace_keeps_the_edit_panel() {
+    let rig = rig();
+    arrange(&rig);
+    rig.overlay.set_workspace(true);
+    let visible = || rig.overlay.with_edit_panel(|panel| panel.base().is_visible);
+    assert!(!visible());
+
+    rig.update(|model| {
+        model.edit_panel = Some(EditPanelModel {
+            title: "Quick edit".to_owned(),
+            rows: Default::default(),
+        });
+    });
+    assert!(visible());
+
+    rig.update(|model| model.edit_panel = None);
+    assert!(!visible());
+}
+
+#[test]
+fn entering_the_workspace_takes_the_keyboard_from_the_toolbar() {
+    let rig = rig();
+    assert!(rig.overlay.key_down(VK_TAB, false, false));
+    rig.overlay.set_workspace(true);
+    assert!(!rig.overlay.has_keyboard_focus());
+}
+
+#[test]
+fn the_tools_menu_opens_at_the_given_point_with_the_layout_entry() {
+    let rig = rig();
+    rig.layout.set(Some(true));
+    *rig.menus.answer.borrow_mut() = MenuAnswer::Chosen("Tools.Layout");
+
+    rig.overlay.show_tools_menu_at(PointD { x: 5.0, y: 6.0 });
+
+    {
+        let shown = rig.menus.shown.borrow();
+        let (items, anchor) = &shown[0];
+        assert_eq!(*anchor, PointD { x: 5.0, y: 6.0 });
+        assert_eq!(items.last(), Some(&("Tools.Layout".to_owned(), true)));
+    }
+    assert_eq!(rig.log(), vec!["ToggleLayout".to_owned()]);
 }

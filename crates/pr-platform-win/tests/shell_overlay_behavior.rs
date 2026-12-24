@@ -1017,3 +1017,24 @@ fn no_borrow_error_when_request_render_reenters() {
     assert!(reentries.get() > 5);
     assert_eq!(rig.overlay.toolbar_opacity(), 1.0);
 }
+
+// Rust-only (W5): the layout switch button stands right of the toolbar.
+#[test]
+fn the_extra_hot_zone_reaches_further_right() {
+    let rig = rig();
+    let bx = rig.toolbar_bounds();
+    let beside = PointD {
+        x: bx.x + bx.width + HOT_ZONE_MARGIN + 30.0,
+        y: bx.y + 10.0,
+    };
+
+    rig.overlay.set_toolbar_hot_zone_extra(38.0);
+    rig.move_to(beside);
+    rig.advance(5000);
+    assert_eq!(rig.overlay.toolbar_opacity(), 1.0);
+
+    rig.overlay.set_toolbar_hot_zone_extra(0.0);
+    rig.move_to(beside);
+    rig.advance(1500 + 1 + 200);
+    assert_eq!(rig.overlay.toolbar_opacity(), 0.0);
+}

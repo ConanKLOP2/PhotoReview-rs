@@ -108,6 +108,12 @@ pub trait OverlayViewModel {
     }
     /// Rust-only (R7b): `MainViewModel::toggle_jpeg_xmp`.
     fn toggle_jpeg_xmp(&self) {}
+    /// Rust-only (W5): `MainViewModel::layout_switch_state`.
+    fn layout_switch(&self) -> Option<(bool, String)> {
+        None
+    }
+    /// Rust-only (W5): `MainViewModel::switch_layout`.
+    fn toggle_layout(&self) {}
 }
 
 /// A thread-safe "something is pending for the overlay" signal. `wake` may be called from any thread and must be cheap and
@@ -201,6 +207,14 @@ impl OverlayCommands for ViewModelOverlayCommands {
 
     fn toggle_jpeg_xmp(&mut self) {
         self.view_model.toggle_jpeg_xmp();
+    }
+
+    fn layout_switch(&mut self) -> Option<(bool, String)> {
+        self.view_model.layout_switch()
+    }
+
+    fn toggle_layout(&mut self) {
+        self.view_model.toggle_layout();
     }
 }
 
@@ -585,6 +599,21 @@ impl MainWindowOverlay {
             x: client.x + area.x,
             y: client.y + area.y,
         }
+    }
+
+    /// Rust-only (W5): the Tools menu under `point`, a point of the real client (not of the image area).
+    pub fn show_tools_menu_at_window_point(&self, point: PointD) {
+        if self.disposed.get() {
+            return;
+        }
+        let client = client_origin_dip(
+            self.os.client_origin_on_screen(self.window.hwnd()),
+            self.window.dpi_scale(),
+        );
+        self.overlay.show_tools_menu_at(PointD {
+            x: client.x + point.x,
+            y: client.y + point.y,
+        });
     }
 
     /// C# `OnOverlayCommandFailed(actionName, exception)`: `view_model.report_action_failed(action_name, message)`; nothing when disposed.
