@@ -50,3 +50,10 @@ Sections 1.6 and 1.7 of the plan: the workspace owns the mouse outside the image
 - In the grid a command that changes, marks or sends away the selected photo runs only while its cell is on screen; otherwise the key scrolls to it. Zoom and pan commands do nothing there.
 - A failed write of `workspace.json` is logged and does not hold a window close.
 
+
+### Develop sliders and Before/After (step W10, view-model half)
+
+- A drag is one history step and one save: no save delay runs until it ends. It also ends with another slider, a key or button, Ctrl+Z (which then takes the drag back) and when the photo, the folder or the window is left; the last value is saved to the photo the drag began on. While a window close waits, moves are saved like key presses.
+- A slider command names its photo and folder load and is ignored for any other, while the recipe is read and while keys wait to move on.
+- Before/After is a display look in the presenter, apart from the look of the window: the recipe, its save and an export keep the edit. Every change of the recipe, another photo, leaving Develop and switching to the Classic layout turn it off.
+- Not done here: the slider panel (so nothing yet limits the drag to one change per frame) and the slider latency on a 45 MP photo, which is not measured.

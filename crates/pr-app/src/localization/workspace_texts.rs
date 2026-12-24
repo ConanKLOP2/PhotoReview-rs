@@ -6,17 +6,21 @@
 pub enum WorkspaceText {
     /// Ctrl+Z in Develop with an empty edit history.
     NothingToUndo,
+    /// The status line while Before/After shows the unedited photo.
+    BeforeShown,
 }
 
 fn english(text: WorkspaceText) -> String {
     match text {
         WorkspaceText::NothingToUndo => "Nothing left to undo".to_owned(),
+        WorkspaceText::BeforeShown => "Before: the unedited photo".to_owned(),
     }
 }
 
 fn vietnamese(text: WorkspaceText) -> String {
     match text {
         WorkspaceText::NothingToUndo => "Không còn gì để hoàn tác".to_owned(),
+        WorkspaceText::BeforeShown => "Trước khi sửa: ảnh gốc".to_owned(),
     }
 }
 

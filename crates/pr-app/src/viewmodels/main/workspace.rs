@@ -158,12 +158,14 @@ impl MainViewModel {
     }
 
     /// Changes between the Classic and the workspace layout. Photo, zoom, filter, Compare, Survey and the edit session
-    /// stay; Classic forgets the grid and a wait for Develop.
+    /// stay; Classic forgets the grid and a wait for Develop, and ends Before/After (it has no key for it).
     pub fn switch_layout(&mut self) -> ChangeSet {
         if self.is_closed {
             return ChangeSet::default();
         }
+        let mut result = workspace_change();
         let next = if self.workspace_layout_on() {
+            result.merge(self.set_before_after(false));
             self.workspace.grid = false;
             self.forget_develop_wish();
             LayoutChoice::Classic
@@ -172,7 +174,8 @@ impl MainViewModel {
         };
         self.workspace.settings.layout = next;
         self.queue_workspace_save();
-        workspace_change()
+        result.workspace = true;
+        result
     }
 
     /// Shows one of the four views. Grid and Loupe first close Compare or Survey and leave edit mode (which saves the
@@ -305,8 +308,8 @@ impl MainViewModel {
         workspace_change()
     }
 
-    /// One routed workspace command. Nothing happens in Classic. Commands of later steps (filter bar, Before/After,
-    /// crop) do nothing yet; `ZoomToggleActual` is a viewport command of the shell.
+    /// One routed workspace command. Nothing happens in Classic. Commands of later steps (filter bar, crop) do nothing
+    /// yet; `ZoomToggleActual` is a viewport command of the shell.
     pub fn apply_workspace_command(&mut self, command: ReviewCommand) -> ChangeSet {
         if self.is_closed || !self.workspace_layout_on() {
             return ChangeSet::default();
@@ -339,6 +342,7 @@ impl MainViewModel {
             ReviewCommandType::CopyEdits => self.apply_edit_action_here(&EditAction::Copy),
             ReviewCommandType::PasteEdits => self.apply_edit_action_here(&EditAction::Paste),
             ReviewCommandType::EditUndo => self.edit_undo(),
+            ReviewCommandType::ToggleBeforeAfter => self.toggle_before_after(),
             _ => ChangeSet::default(),
         }
     }

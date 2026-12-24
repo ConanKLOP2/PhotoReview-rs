@@ -756,6 +756,27 @@ impl ImagePresenter {
         self.take_changes()
     }
 
+    /// Rust-only (W10): shows the photo on screen with `look` instead of its own, or (`None`) with its own again. Only the
+    /// screen: `window_look`, the save and the export do not see it. A change of the photo drops it.
+    pub fn set_display_look(&mut self, look: Option<EditLook>) -> PresenterChanges {
+        if let Some(developed) = self.develop.set_display_look(look, &self.clock)
+            && !self.multi_view_visible()
+            && !(self.current_original_width == developed.width
+                && self.current_original_height == developed.height
+                && self
+                    .current_image()
+                    .is_some_and(|shown| same_platform_image(shown, &developed.image)))
+        {
+            self.apply_developed(developed);
+        }
+        self.take_changes()
+    }
+
+    /// Rust-only (W10): the display look that is set.
+    pub fn display_look(&self) -> Option<EditLook> {
+        self.develop.display_look()
+    }
+
     /// Rust-only (E4): the look stopped changing; a full-resolution image on screen is edited too.
     pub fn edit_settled(&mut self) {
         self.develop.settle_full(&self.clock);
