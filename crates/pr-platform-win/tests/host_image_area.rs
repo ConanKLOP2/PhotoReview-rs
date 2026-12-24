@@ -21,7 +21,9 @@ use pr_app::viewport::types::ViewerStretchMode;
 use pr_imaging::pixels::PixelBuffer;
 use pr_platform_win::host::contracts::{ShellWindowApi, WindowMessage, WindowMessageHandler};
 use pr_platform_win::host::main_window::core::MainWindowFeature;
-use pr_platform_win::host::main_window::image_area::{ImageAreaFn, ImageAreaWindow, draw_in_area, draw_layers};
+use pr_platform_win::host::main_window::image_area::{
+    ImageAreaFn, ImageAreaWindow, draw_in_area, draw_layers, frame_shows_image,
+};
 use pr_platform_win::shell_overlay::tooltips::{OffsetTooltips, OverlayTooltip, OverlayTooltips};
 use pr_platform_win::shell_viewing::scrollbars::{ScrollBarOptions, ShellScrollBars};
 use pr_platform_win::shell_viewing::viewport_controller::{
@@ -397,6 +399,54 @@ fn draw_layers_keeps_the_order_and_each_features_space_and_a_failed_photo_skips_
     let mut recorder = Recorder::default();
     draw_layers(&mut recorder, None, |_| false, &features);
     assert!(recorder.ops.is_empty(), "{:?}", recorder.ops);
+}
+
+/// Fills one rectangle under every overlay.
+struct Underlay;
+
+impl MainWindowFeature for Underlay {
+    fn name(&self) -> &'static str {
+        "underlay"
+    }
+    fn draw_underlay(&self, context: &mut dyn DrawContext) {
+        context.fill_rectangle(rect(5.0, 5.0, 2.0, 2.0), black());
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+#[test]
+fn an_underlay_is_drawn_in_client_space_before_every_overlay() {
+    let area = rect(100.0, 50.0, 600.0, 400.0);
+    let features: Vec<Rc<dyn MainWindowFeature>> = vec![Rc::new(Feature { window_space: true }), Rc::new(Underlay)];
+    let mut recorder = Recorder::default();
+    draw_layers(&mut recorder, Some(area), |_| true, &features);
+    let fills: Vec<_> = recorder
+        .ops
+        .iter()
+        .filter(|(op, _)| *op == "fill")
+        .map(|(_, r)| *r)
+        .collect();
+    assert_eq!(fills, [rect(5.0, 5.0, 2.0, 2.0), rect(1.0, 1.0, 2.0, 2.0)]);
+}
+
+#[test]
+fn a_hidden_photo_counts_as_shown_when_there_is_one() {
+    for (drawn, hidden, has_image, shown) in [
+        (false, false, false, false),
+        (false, false, true, false),
+        (false, true, false, false),
+        (false, true, true, true),
+        (true, false, true, true),
+        (true, true, true, true),
+    ] {
+        assert_eq!(
+            frame_shows_image(drawn, hidden, has_image),
+            shown,
+            "{drawn} {hidden} {has_image}"
+        );
+    }
 }
 
 // ---- viewport and scroll bars over the adapter -------------------------------------------------------------------------------------------------

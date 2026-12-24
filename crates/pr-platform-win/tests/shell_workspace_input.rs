@@ -27,7 +27,7 @@ use pr_platform_win::host::frame_clock::base::HostFrameClock;
 use pr_platform_win::shell_input::environment::ShellInputEnvironment;
 use pr_platform_win::shell_workspace::input::{WorkspaceHost, WorkspaceInput};
 use pr_platform_win::shell_workspace::pace::DragPacer;
-use pr_platform_win::shell_workspace::paint::{paint, paint_navigator};
+use pr_platform_win::shell_workspace::paint::{paint, paint_grid, paint_navigator};
 use pr_platform_win::win32::messages::{
     WM_CAPTURECHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
@@ -69,6 +69,7 @@ struct FakeHost {
     area: Option<RectD>,
     outcomes: RefCell<Vec<(Outcome, Option<RectD>)>>,
     stops: Cell<usize>,
+    grid: Cell<bool>,
 }
 
 impl WorkspaceHost for FakeHost {
@@ -77,6 +78,9 @@ impl WorkspaceHost for FakeHost {
     }
     fn image_area(&self) -> Option<RectD> {
         self.area
+    }
+    fn owns_centre(&self) -> bool {
+        self.grid.get()
     }
     fn stop_glide(&self) {
         self.stops.set(self.stops.get() + 1);
@@ -599,4 +603,62 @@ fn flush_returns_the_waiting_move_and_leaves_the_clock() {
     assert_eq!(pacer.flush(), None);
     clock.tick(0.0);
     assert!(taken.borrow().is_empty());
+}
+
+// ---- the grid (W8) ----------------------------------------------------------------------------------------------------------
+
+#[test]
+fn nothing_in_the_grid_reaches_the_photo_under_it() {
+    let rig = rig(LayoutChoice::Workspace);
+    for (message, _) in OTHER_MESSAGES {
+        assert_eq!(rig.at(message, ON_PHOTO), None, "{message:#x} in the loupe");
+    }
+    assert_eq!(rig.at(WM_LBUTTONUP, ON_PHOTO), None);
+
+    let grid = self::rig(LayoutChoice::Workspace);
+    grid.host.grid.set(true);
+    for (message, answer) in OTHER_MESSAGES {
+        assert_eq!(grid.at(message, ON_PHOTO), Some(answer), "{message:#x}");
+        // Ends a press.
+        let _ = grid.at(WM_LBUTTONUP, ON_PHOTO);
+        let _ = grid.at(WM_RBUTTONUP, ON_PHOTO);
+    }
+    assert_eq!(grid.at(WM_LBUTTONUP, ON_PHOTO), Some(0), "a release without a press");
+    assert!(
+        grid.outcomes()
+            .iter()
+            .all(|outcome| !matches!(outcome, Outcome::Click { .. }))
+    );
+}
+
+#[test]
+fn the_cells_are_painted_apart_from_the_frame() {
+    let owner = PanelKind::Grid.owner();
+    let cell = |owner: u16, index: u32| SceneItem {
+        id: WidgetId { owner, index },
+        rect: area(300.0, 100.0 + 50.0 * f64::from(index), 40.0, 40.0),
+        kind: ItemKind::Thumbnail {
+            path: format!("{index}.jpg"),
+            selected: false,
+            current: true,
+        },
+        enabled: true,
+    };
+    let mut scene = Scene::default();
+    scene.push(cell(owner, 0));
+    scene.push(cell(PanelKind::Filmstrip.owner(), 1));
+
+    // The frame of the current photo tells the cells apart.
+    let drawn = |grid: bool| -> Vec<f64> {
+        let mut context = RecordingDrawContext::new();
+        let text = FakeTextRenderer::new();
+        if grid {
+            paint_grid(&mut context, &scene, None, None, &text);
+        } else {
+            paint(&mut context, None, &scene, None, None, &text);
+        }
+        context.strokes.iter().map(|(rect, ..)| rect.y).collect()
+    };
+    assert_eq!(drawn(true), [100.0]);
+    assert_eq!(drawn(false), [150.0]);
 }
