@@ -135,6 +135,16 @@ impl EditParam {
         self.with(recipe, self.value(&recipe).saturating_add(change))
     }
 
+    /// `recipe` with this parameter at `value`, kept inside its range. A negative crop ratio (a ratio of no list entry)
+    /// changes nothing.
+    #[must_use]
+    pub fn set_to(self, recipe: EditRecipe, value: i32) -> EditRecipe {
+        if self == Self::CropRatio && value < 0 {
+            return recipe;
+        }
+        self.with(recipe, value)
+    }
+
     /// `recipe` with this parameter back where it changes nothing.
     #[must_use]
     pub fn cleared(self, recipe: EditRecipe) -> EditRecipe {

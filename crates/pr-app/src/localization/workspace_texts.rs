@@ -55,6 +55,8 @@ pub enum WorkspaceText {
     ZoomIn,
     ZoomOut,
     ThumbnailSize,
+    /// The status line while Before/After shows the unedited photo.
+    BeforeShown,
 }
 
 impl WorkspaceText {
@@ -108,6 +110,7 @@ impl WorkspaceText {
         Self::ZoomIn,
         Self::ZoomOut,
         Self::ThumbnailSize,
+        Self::BeforeShown,
     ];
 }
 
@@ -161,6 +164,7 @@ fn english(text: WorkspaceText) -> String {
         WorkspaceText::ZoomIn => "Zoom in".to_owned(),
         WorkspaceText::ZoomOut => "Zoom out".to_owned(),
         WorkspaceText::ThumbnailSize => "Thumbnail size".to_owned(),
+        WorkspaceText::BeforeShown => "Before: the unedited photo".to_owned(),
     }
 }
 
@@ -214,6 +218,7 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::ZoomIn => "Phóng to".to_owned(),
         WorkspaceText::ZoomOut => "Thu nhỏ".to_owned(),
         WorkspaceText::ThumbnailSize => "Cỡ ảnh thu nhỏ".to_owned(),
+        WorkspaceText::BeforeShown => "Trước khi sửa: ảnh gốc".to_owned(),
     }
 }
 

@@ -1142,3 +1142,53 @@ fn a_cropped_raw_at_fit_is_shown_from_the_whole_embedded_jpeg() {
     assert_eq!(size(&rig.last()), (4000, 4000), "the sensor size, cropped");
     assert_eq!(rig.renders.count(), 2, "the preview, then the embedded JPEG");
 }
+
+// ---- the display look (W10) ----
+
+#[test]
+fn a_display_look_replaces_the_screen_until_it_is_taken_away() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.edit(A);
+    rig.show(0);
+
+    rig.f.presenter.set_display_look(Some(look(exposure(10))));
+    rig.settle();
+    assert_eq!(rig.shown_tone(), Some(exposure(10)));
+
+    rig.f.presenter.set_display_look(None);
+    rig.settle();
+    assert_eq!(rig.shown_tone(), Some(tone()));
+}
+
+#[test]
+fn a_lookup_that_ends_behind_a_display_look_is_not_shown() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.edit(A);
+    let gate = rig.source.gate(A);
+    rig.present_only(0);
+
+    rig.f.presenter.set_display_look(Some(EditLook::default()));
+    gate.open();
+    rig.settle();
+    assert!(!rig.any_edited());
+
+    rig.f.presenter.set_display_look(None);
+    rig.settle();
+    assert_eq!(rig.shown_tone(), Some(tone()));
+}
+
+#[test]
+fn zoom_behind_a_neutral_display_look_stays_unedited() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.edit(A);
+    rig.show(0);
+    rig.f.presenter.set_display_look(Some(EditLook::default()));
+
+    rig.f.presenter.set_viewer_zoom(Some(1.0));
+    rig.settle();
+    assert_eq!(rig.shown_tone(), None);
+
+    rig.f.presenter.set_display_look(None);
+    rig.settle();
+    assert_eq!(rig.shown_tone(), Some(tone()));
+}
