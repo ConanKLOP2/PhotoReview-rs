@@ -1530,7 +1530,7 @@ impl MainViewModel {
     }
 
     /// Runs `f` with the format context.
-    pub(super) fn with_ctx<R>(&self, f: impl FnOnce(&FormatContext<'_>) -> R) -> R {
+    pub(crate) fn with_ctx<R>(&self, f: impl FnOnce(&FormatContext<'_>) -> R) -> R {
         let mut run = Some(f);
         let mut result = None;
         self.format.with_context(&mut |ctx| {

@@ -1,5 +1,5 @@
 //! Rust-only (no C# counterpart): the frame of the workspace layout and the layout switch button as a scene
-//! (ADR-D-2026-12-24, plan sections 1.4 and 1.5, step W5). Panel contents come with later steps.
+//! (ADR-D-2026-12-24, plan sections 1.4 and 1.5, step W5). The panels are in [`panels`](super::panels).
 
 use pr_core::settings::workspace_settings::LayoutChoice;
 
@@ -8,9 +8,9 @@ use crate::input::review_command::PanelToggle;
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::overlay::toolbar::{OPEN_FOLDER_GLYPH, SETTINGS_GLYPH, TOOLS_GLYPH};
 
-use super::GRID_AVAILABLE;
 use super::layout::{Chrome, WorkspaceLayout, WorkspaceModule, WorkspaceView, compute};
 use super::scene::{IconKind, ItemKind, Scene, SceneItem, WidgetId};
+use super::toolbar::views;
 
 /// Size of the layout switch button and of the icon buttons of the top bar, DIP.
 pub const SWITCH_WIDTH: f64 = 34.0;
@@ -19,7 +19,7 @@ pub const SWITCH_HEIGHT: f64 = 32.0;
 pub const SWITCH_GAP: f64 = 4.0;
 
 /// Width of a labelled button (a module or a view).
-const LABEL_WIDTH: f64 = 80.0;
+pub(crate) const LABEL_WIDTH: f64 = 80.0;
 /// Narrowest client whose module buttons carry their name; below it they are icons. Narrower, the labelled buttons
 /// would leave no room for the collapse tab before the four buttons of the right edge.
 const MODULE_LABELS_MIN_WIDTH: f64 =
@@ -33,10 +33,10 @@ const OWNER: u16 = 1;
 const SWITCH: u32 = 0;
 const LIBRARY: u32 = 1;
 const DEVELOP: u32 = 2;
-const LOUPE: u32 = 3;
-const COMPARE: u32 = 4;
-const SURVEY: u32 = 5;
-const GRID: u32 = 6;
+pub(crate) const LOUPE: u32 = 3;
+pub(crate) const COMPARE: u32 = 4;
+pub(crate) const SURVEY: u32 = 5;
+pub(crate) const GRID: u32 = 6;
 const TOOLS: u32 = 7;
 const SETTINGS: u32 = 8;
 const OPEN_FOLDER: u32 = 9;
@@ -130,7 +130,7 @@ pub fn classic_switch_rect(toolbar: RectD, client: SizeD) -> Option<RectD> {
     })
 }
 
-fn push(scene: &mut Scene, index: u32, rect: RectD, kind: ItemKind, enabled: bool) {
+pub(crate) fn push(scene: &mut Scene, index: u32, rect: RectD, kind: ItemKind, enabled: bool) {
     scene.push(SceneItem {
         id: widget(index),
         rect,
@@ -149,6 +149,18 @@ fn switch_icon() -> ItemKind {
 /// The clickable items of the frame. In Classic only the switch button beside `classic_toolbar` (the box of the Classic
 /// toolbar), not in full screen.
 pub fn build_scene(info: &FrameInfo, client: SizeD, dpi_scale: f64, classic_toolbar: Option<RectD>) -> Scene {
+    build_scene_in(info, client, dpi_scale, classic_toolbar, None)
+}
+
+/// [`build_scene`] with the view buttons in `view_bar`, the part of the toolbar the other segments leave; `None` = all
+/// of the toolbar.
+pub fn build_scene_in(
+    info: &FrameInfo,
+    client: SizeD,
+    dpi_scale: f64,
+    classic_toolbar: Option<RectD>,
+    view_bar: Option<RectD>,
+) -> Scene {
     let mut scene = Scene::default();
     if info.chrome.settings.layout == LayoutChoice::Classic {
         if info.switch_available
@@ -169,7 +181,7 @@ pub fn build_scene(info: &FrameInfo, client: SizeD, dpi_scale: f64, classic_tool
     }
     side_strips(&mut scene, &layout);
     if let Some(bar) = layout.tool_bar {
-        view_buttons(&mut scene, info, bar);
+        views::build(&mut scene, info, view_bar.unwrap_or(bar));
     }
     scene
 }
@@ -253,34 +265,5 @@ fn side_strips(scene: &mut Scene, layout: &WorkspaceLayout) {
         if let Some(rect) = strip {
             push(scene, index, rect, ItemKind::Handle, true);
         }
-    }
-}
-
-fn view_buttons(scene: &mut Scene, info: &FrameInfo, bar: RectD) {
-    let mut views = vec![
-        (LOUPE, WorkspaceView::Loupe, WorkspaceText::ViewLoupe),
-        (COMPARE, WorkspaceView::Compare, WorkspaceText::ViewCompare),
-        (SURVEY, WorkspaceView::Survey, WorkspaceText::ViewSurvey),
-    ];
-    if GRID_AVAILABLE {
-        views.insert(0, (GRID, WorkspaceView::Grid, WorkspaceText::ViewGrid));
-    }
-    let count = views.len() as f64;
-    let gaps = SWITCH_GAP * (count - 1.0);
-    let width = ((bar.width - 2.0 * SWITCH_GAP - gaps) / count).clamp(0.0, LABEL_WIDTH);
-    let mut x = bar.x + (bar.width - count * width - gaps) / 2.0;
-    for (index, view, text) in views {
-        let rect = RectD {
-            x,
-            y: bar.y + (bar.height - SWITCH_HEIGHT) / 2.0,
-            width,
-            height: SWITCH_HEIGHT,
-        };
-        let kind = ItemKind::Button {
-            text: workspace_texts::text_for(&info.language, text),
-            active: info.chrome.view == view,
-        };
-        push(scene, index, rect, kind, info.has_images);
-        x += width + SWITCH_GAP;
     }
 }

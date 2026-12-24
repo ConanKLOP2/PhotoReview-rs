@@ -1,0 +1,208 @@
+//! Rust-only (no C# counterpart): the panels of the workspace (ADR-D-2026-12-24, plan section 2, step W6).
+//!
+//! One file per panel. Each has `Snapshot` (what it shows), `Action` (what a click means) and:
+//! - `key`: `None` to read at every refresh (cheap data), or the part of [`Revisions`] that a folder-wide read depends
+//!   on, so that it is read again only when that part changes;
+//! - `read`: the snapshot from the view model; `build`: the items; `action`: what a pointer outcome means (`item` is the
+//!   rectangle of the item, for positions on a slider or the navigator); `apply`: runs it.
+//!
+//! A panel with worker results also has `State` (kept by the view model), `Event` (a variant of
+//! [`WorkspaceEvent`](crate::viewmodels::main::WorkspaceEvent)), `want` and `handle_event`. `want` is called at every
+//! refresh with the panel's visibility: it must answer an empty change set unless something changed (the change set
+//! leads to the next refresh), and report new data with `MainViewModel::note_panel_data`.
+//!
+//! A panel without content adds no items, so no empty header is ever shown. Every panel is registered here; a later step
+//! fills only its own file.
+
+use crate::input::primitives::{PointD, RectD, SizeD};
+use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
+
+use super::builder::PanelBuilder;
+use super::interact::Outcome;
+use super::layout::{Chrome, WorkspaceLayout, WorkspaceModule, WorkspaceView};
+use super::toolbar::{rating as tool_rating, sort as tool_sort, zoom as tool_zoom};
+
+pub mod collections;
+pub mod details;
+pub mod develop;
+pub mod export;
+pub mod filmstrip;
+pub mod filter_bar;
+pub mod filters;
+pub mod folders;
+pub mod grid;
+pub mod histogram;
+pub mod navigator;
+pub mod presets;
+pub mod rating;
+
+/// What the window knows that the view model does not.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ShellSnapshot {
+    /// Scroll offset of the photo (W14).
+    pub viewport_offset: PointD,
+    /// Size of the photo's viewport (W14).
+    pub viewport_extent: SizeD,
+    /// Zoom of the photo, 1 = 100 % (W14).
+    pub zoom: f64,
+    /// Counts the thumbnails that arrived (W7).
+    pub thumbnails_ready: u64,
+    /// The cells of the filmstrip, under its header; empty while there is none.
+    pub film_area: RectD,
+    pub film_scroll: f64,
+    /// The place of the grid; empty outside the Grid view.
+    pub grid_area: RectD,
+    pub grid_scroll: f64,
+}
+
+/// Where a panel is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot {
+    Left,
+    /// Pinned to the bottom of the left panel.
+    LeftFooter,
+    Right,
+    Film,
+    Grid,
+    FilterBar,
+    Toolbar,
+}
+
+/// The state of the panels that have workers.
+#[derive(Debug, Default)]
+pub struct PanelStates {
+    pub histogram: histogram::State,
+    pub folders: folders::State,
+}
+
+/// Tells the panels with workers whether they are on screen.
+pub(crate) fn want(vm: &mut MainViewModel, visible: &[PanelKind]) -> ChangeSet {
+    let mut result = histogram::want(vm, visible.contains(&PanelKind::Histogram));
+    result.merge(folders::want(vm, visible.contains(&PanelKind::Folders)));
+    result
+}
+
+/// The owner id of the frame's items is 1; panels start here.
+const FIRST_OWNER: u16 = 10;
+
+macro_rules! registry {
+    ($($kind:ident => $module:ident, $slot:ident;)+) => {
+        /// A panel or toolbar segment, in the order they are stacked.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum PanelKind {
+            $($kind,)+
+        }
+
+        /// Every panel.
+        pub const ALL: &[PanelKind] = &[$(PanelKind::$kind,)+];
+
+        impl PanelKind {
+            pub fn slot(self) -> Slot {
+                match self {
+                    $(Self::$kind => Slot::$slot,)+
+                }
+            }
+        }
+
+        /// What a panel shows.
+        #[derive(Debug, Clone, PartialEq)]
+        pub enum PanelSnapshot {
+            $($kind($module::Snapshot),)+
+        }
+
+        /// What a panel was asked to do.
+        #[derive(Debug, Clone, PartialEq)]
+        pub enum PanelAction {
+            $($kind($module::Action),)+
+        }
+
+        /// See the module documentation.
+        pub fn key(kind: PanelKind, revisions: &Revisions) -> Option<Revisions> {
+            match kind {
+                $(PanelKind::$kind => $module::key(revisions),)+
+            }
+        }
+
+        pub fn read(kind: PanelKind, vm: &MainViewModel, shell: &ShellSnapshot) -> PanelSnapshot {
+            match kind {
+                $(PanelKind::$kind => PanelSnapshot::$kind($module::read(vm, shell)),)+
+            }
+        }
+
+        pub fn build(snapshot: &PanelSnapshot, out: &mut PanelBuilder<'_>) {
+            match snapshot {
+                $(PanelSnapshot::$kind(snapshot) => $module::build(snapshot, out),)+
+            }
+        }
+
+        pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &PanelSnapshot) -> Option<PanelAction> {
+            match snapshot {
+                $(PanelSnapshot::$kind(snapshot) => {
+                    $module::action(outcome, item, snapshot).map(PanelAction::$kind)
+                })+
+            }
+        }
+
+        pub fn apply(vm: &mut MainViewModel, action: &PanelAction) -> ChangeSet {
+            match action {
+                $(PanelAction::$kind(action) => $module::apply(vm, action),)+
+            }
+        }
+    };
+}
+
+registry! {
+    Navigator => navigator, Left;
+    Presets => presets, Left;
+    Folders => folders, Left;
+    Collections => collections, Left;
+    Filters => filters, Left;
+    Export => export, LeftFooter;
+    Histogram => histogram, Right;
+    Rating => rating, Right;
+    Details => details, Right;
+    Develop => develop, Right;
+    Filmstrip => filmstrip, Film;
+    Grid => grid, Grid;
+    FilterBar => filter_bar, FilterBar;
+    ToolRating => tool_rating, Toolbar;
+    ToolSort => tool_sort, Toolbar;
+    ToolZoom => tool_zoom, Toolbar;
+}
+
+impl PanelKind {
+    /// The builder id of the panel's items.
+    pub fn owner(self) -> u16 {
+        FIRST_OWNER + self as u16
+    }
+
+    pub fn from_owner(owner: u16) -> Option<Self> {
+        ALL.get(usize::from(owner.checked_sub(FIRST_OWNER)?)).copied()
+    }
+}
+
+/// The panels on screen. A panel that is not listed is neither read nor built.
+pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
+    if chrome.settings.layout != pr_core::settings::workspace_settings::LayoutChoice::Workspace {
+        return Vec::new();
+    }
+    let library = chrome.module == WorkspaceModule::Library;
+    ALL.iter()
+        .copied()
+        .filter(|kind| {
+            let module = match kind {
+                PanelKind::Presets | PanelKind::Develop => !library,
+                PanelKind::Folders | PanelKind::Filters | PanelKind::Details => library,
+                _ => true,
+            };
+            module
+                && match kind.slot() {
+                    Slot::Left | Slot::LeftFooter => layout.left.is_some(),
+                    Slot::Right => layout.right.is_some(),
+                    Slot::Film => layout.filmstrip.is_some(),
+                    Slot::Grid | Slot::FilterBar => chrome.view == WorkspaceView::Grid,
+                    Slot::Toolbar => layout.tool_bar.is_some(),
+                }
+        })
+        .collect()
+}

@@ -1,6 +1,9 @@
 //! The main-window feature of the workspace frame: keeps the image area, the overlay and the canvas colour in step with
 //! the view model, draws the frame (in Classic only the switch button) and runs what its items are clicked for.
 //! Registered after the overlay, so it draws on top, and its mouse handler is inserted first.
+//!
+//! The panels (W6) are read from the view model in a posted refresh only; painting and hit testing use the snapshots, so
+//! a modal dialog that holds the view model is safe.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -9,10 +12,14 @@ use std::rc::{Rc, Weak};
 use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::services::render::{DrawContext, TextRenderer};
 use pr_app::viewmodels::main::{ChangeSet, MainViewModel};
+use pr_app::workspace::builder::{GROUP_FILM, GROUP_GRID, HEADER_INDEX, PanelUi};
 use pr_app::workspace::frame::{self, FrameAction, FrameInfo, SWITCH_GAP, SWITCH_WIDTH};
-use pr_app::workspace::layout::{Chrome, WorkspaceModule, WorkspaceView, compute};
+use pr_app::workspace::interact::Outcome;
+use pr_app::workspace::layout::{Chrome, WorkspaceLayout, WorkspaceModule, WorkspaceView, compute};
 use pr_app::workspace::palette::WorkspacePalette;
-use pr_app::workspace::scene::Scene;
+use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot};
+use pr_app::workspace::scene::{GroupId, Scene, WidgetId};
+use pr_app::workspace::snapshot::{PanelCache, compose, film_area};
 use pr_core::abstractions::UiPriority;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_l10n::keys::{MAIN_TOOLBAR_OPEN_FOLDER_TOOL_TIP, MAIN_TOOLBAR_SETTINGS_TOOL_TIP, MAIN_TOOLBAR_TOOLS_TOOL_TIP};
@@ -55,12 +62,38 @@ struct Toolbar {
     clickable: bool,
 }
 
+/// What a composed scene was made from.
+#[derive(PartialEq)]
+struct ComposeKey {
+    client: SizeD,
+    scale: f64,
+    info: FrameInfo,
+    toolbar: Option<RectD>,
+    generation: u64,
+    ui: u64,
+}
+
+/// The scene on screen and its hover texts.
+#[derive(Clone, Default)]
+struct OnScreen {
+    scene: Rc<Scene>,
+    tips: Rc<Vec<(WidgetId, String)>>,
+}
+
 struct WorkspaceFeature {
     inner: Weak<MainWindowInner>,
     window: Rc<ShellWindow>,
     /// What the image area function answers with; it must not borrow the view model.
     chrome: Rc<Cell<Chrome>>,
     info: RefCell<Option<FrameInfo>>,
+    cache: RefCell<PanelCache>,
+    ui: RefCell<PanelUi>,
+    composed: RefCell<Option<(ComposeKey, OnScreen)>>,
+    refresh_pending: Cell<bool>,
+    /// Client size and scale of the last refresh: which panels fit depends on them.
+    refreshed_for: Cell<(SizeD, f64)>,
+    /// The newest slider position not handled yet; one job takes it.
+    drag: Cell<Option<(Outcome, Option<RectD>)>>,
     input: Rc<WorkspaceInput>,
     text: Rc<dyn TextRenderer>,
     poster: Rc<dyn LocalPoster>,
@@ -95,6 +128,12 @@ impl MainWindow {
                     fullscreen: false,
                 })),
                 info: RefCell::new(None),
+                cache: RefCell::default(),
+                ui: RefCell::default(),
+                composed: RefCell::new(None),
+                refresh_pending: Cell::new(false),
+                refreshed_for: Cell::new((SizeD::default(), 0.0)),
+                drag: Cell::new(None),
                 input: Rc::new(WorkspaceInput::new(Rc::clone(&window) as Rc<dyn ShellWindowApi>, host)),
                 text,
                 poster,
@@ -105,6 +144,9 @@ impl MainWindow {
         self.add_feature(Rc::clone(&feature) as Rc<dyn MainWindowFeature>);
         window.insert_message_handler_first(Rc::clone(&feature.input) as Rc<dyn WindowMessageHandler>);
         feature.sync();
+        if feature.chrome.get().settings.layout == LayoutChoice::Workspace {
+            feature.schedule_refresh();
+        }
     }
 }
 
@@ -123,13 +165,188 @@ impl WorkspaceFeature {
             .flatten()
     }
 
-    fn build(&self, info: &FrameInfo, toolbar: Option<Toolbar>) -> Scene {
-        frame::build_scene(
+    /// The scene of `info` and the panel snapshots. Reads no view model.
+    fn composed(&self, info: &FrameInfo, toolbar: Option<Toolbar>) -> OnScreen {
+        let (client, scale) = (self.window.client_size_dip(), self.window.dpi_scale());
+        let key = ComposeKey {
+            client,
+            scale,
+            info: info.clone(),
+            toolbar: toolbar.map(|toolbar| toolbar.bounds),
+            generation: self.cache.borrow().generation(),
+            ui: self.ui.borrow().version(),
+        };
+        if let Some((old, on_screen)) = self.composed.borrow().as_ref()
+            && *old == key
+        {
+            return on_screen.clone();
+        }
+        let composed = compose(
             info,
-            self.window.client_size_dip(),
-            self.window.dpi_scale(),
-            toolbar.map(|toolbar| toolbar.bounds),
-        )
+            &self.cache.borrow(),
+            &mut self.ui.borrow_mut(),
+            client,
+            scale,
+            key.toolbar,
+        );
+        let on_screen = OnScreen {
+            scene: Rc::new(composed.scene),
+            tips: Rc::new(composed.tips),
+        };
+        *self.composed.borrow_mut() = Some((key, on_screen.clone()));
+        on_screen
+    }
+
+    /// Reads the panels again, later.
+    fn schedule_refresh(&self) {
+        if self.refresh_pending.replace(true) {
+            return;
+        }
+        let weak = self.weak_self.clone();
+        self.poster.post(
+            UiPriority::Background,
+            Box::new(move || {
+                if let Some(feature) = weak.upgrade() {
+                    feature.refresh();
+                }
+            }),
+        );
+    }
+
+    fn shell_snapshot(&self, info: &FrameInfo, layout: &WorkspaceLayout) -> ShellSnapshot {
+        let ui = self.ui.borrow();
+        let grid = info.chrome.view == WorkspaceView::Grid;
+        ShellSnapshot {
+            film_area: film_area(layout).unwrap_or_default(),
+            film_scroll: ui.scroll(GROUP_FILM),
+            grid_area: if grid { layout.image_area } else { RectD::default() },
+            grid_scroll: ui.scroll(GROUP_GRID),
+            ..ShellSnapshot::default()
+        }
+    }
+
+    /// Tells the view model which panels are on screen and takes their snapshots. While the view model is busy (a modal
+    /// command) nothing happens: the change set of that command schedules the next refresh.
+    fn refresh(&self) {
+        self.refresh_pending.set(false);
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        if inner.is_disposed() {
+            return;
+        }
+        let Some(info) = self.info.borrow().clone() else {
+            return;
+        };
+        let (client, scale) = (self.window.client_size_dip(), self.window.dpi_scale());
+        self.refreshed_for.set((client, scale));
+        let layout =
+            (info.chrome.settings.layout == LayoutChoice::Workspace).then(|| compute(client, scale, &info.chrome));
+        let visible = layout
+            .as_ref()
+            .map(|layout| panels::visible(&info.chrome, layout))
+            .unwrap_or_default();
+        let shell = layout
+            .as_ref()
+            .map(|layout| self.shell_snapshot(&info, layout))
+            .unwrap_or_default();
+        let changes = {
+            let Ok(mut view_model) = inner.view_model().try_borrow_mut() else {
+                return;
+            };
+            view_model.want_panels(&visible)
+        };
+        if !changes.is_empty() {
+            inner.apply_changes(&changes);
+        }
+        let changed = {
+            let Ok(view_model) = inner.view_model().try_borrow() else {
+                return;
+            };
+            self.cache.borrow_mut().refresh(&view_model, &shell, &visible)
+        };
+        let values_shown = !self.ui.borrow().is_collapsed(PanelKind::Develop)
+            && matches!(
+                self.cache.borrow().get(PanelKind::Develop),
+                Some(PanelSnapshot::Develop(develop)) if develop.shows_values()
+            );
+        inner.with_feature::<MainWindowOverlay, _>(|overlay| {
+            overlay.overlay().set_workspace_values_shown(values_shown);
+        });
+        if changed {
+            self.window.invalidate();
+        }
+    }
+
+    /// A pointer outcome on a panel or a scroll group; runs from a posted job.
+    fn handle(&self, outcome: Outcome, item: Option<RectD>, anchor: PointD) {
+        let id = match outcome {
+            Outcome::Scroll { group, delta } => {
+                if self.ui.borrow_mut().scroll_by(group, delta) {
+                    self.window.invalidate();
+                    self.schedule_refresh();
+                }
+                return;
+            }
+            Outcome::Resize { group, .. } => {
+                self.resize(group, outcome);
+                return;
+            }
+            Outcome::Click { id, .. }
+            | Outcome::Context { id, .. }
+            | Outcome::Drag { id, .. }
+            | Outcome::DragEnd { id, .. } => id,
+            Outcome::DoubleClick(id) | Outcome::DragCancel(id) => id,
+            Outcome::None | Outcome::Pressed(_) => return,
+        };
+        if let Some(action) = frame::action(id) {
+            if matches!(outcome, Outcome::Click { .. }) {
+                self.run(action, anchor);
+            }
+            return;
+        }
+        let Some(kind) = PanelKind::from_owner(id.owner) else {
+            return;
+        };
+        if id.index == HEADER_INDEX {
+            if matches!(outcome, Outcome::Click { .. }) {
+                self.ui.borrow_mut().toggle(kind);
+                self.window.invalidate();
+                self.schedule_refresh();
+            }
+            return;
+        }
+        self.run_panel(kind, outcome, item);
+    }
+
+    /// Ctrl+wheel: only the grid has a size to change.
+    fn resize(&self, group: GroupId, outcome: Outcome) {
+        if group == GROUP_GRID {
+            self.run_panel(PanelKind::Grid, outcome, None);
+        }
+    }
+
+    fn run_panel(&self, kind: PanelKind, outcome: Outcome, item: Option<RectD>) {
+        let action = self
+            .cache
+            .borrow()
+            .get(kind)
+            .and_then(|snapshot| panels::action(&outcome, item, snapshot));
+        if let (Some(action), Some(inner)) = (action, self.inner.upgrade()) {
+            inner.update_view_model(|vm| panels::apply(vm, &action));
+        }
+    }
+
+    fn post(&self, job: impl FnOnce(&WorkspaceFeature) + 'static) {
+        let weak = self.weak_self.clone();
+        self.poster.post(
+            UiPriority::Normal,
+            Box::new(move || {
+                if let Some(feature) = weak.upgrade() {
+                    job(&feature);
+                }
+            }),
+        );
     }
 
     /// Follows the view model: area, overlay and canvas. Does nothing when nothing the frame shows changed.
@@ -213,23 +430,41 @@ impl WorkspaceFeature {
     }
 }
 
-/// The hover texts of the items of `scene`.
-fn tooltips(scene: &Scene, info: &FrameInfo) -> Vec<OverlayTooltip> {
-    scene
+/// The part of `rect` inside `clip`; `None` when nothing of it is.
+fn visible_part(rect: RectD, clip: Option<RectD>) -> Option<RectD> {
+    let Some(clip) = clip else {
+        return Some(rect);
+    };
+    let x = rect.x.max(clip.x);
+    let y = rect.y.max(clip.y);
+    let width = rect.right().min(clip.right()) - x;
+    let height = rect.bottom().min(clip.bottom()) - y;
+    (width > 0.0 && height > 0.0).then_some(RectD { x, y, width, height })
+}
+
+/// The hover texts of the items on screen.
+fn tooltips(on_screen: &OnScreen, info: &FrameInfo) -> Vec<OverlayTooltip> {
+    on_screen
+        .scene
         .items()
-        .filter_map(|(item, _)| {
-            let text = frame::tooltip(item.id, info).or_else(|| {
-                let key = match frame::action(item.id)? {
-                    FrameAction::OpenFolder => MAIN_TOOLBAR_OPEN_FOLDER_TOOL_TIP,
-                    FrameAction::Settings => MAIN_TOOLBAR_SETTINGS_TOOL_TIP,
-                    FrameAction::Tools => MAIN_TOOLBAR_TOOLS_TOOL_TIP,
-                    _ => return None,
-                };
-                Some(Localizer::current().get(key))
-            })?;
+        .filter_map(|(item, clip)| {
+            let text = frame::tooltip(item.id, info)
+                .or_else(|| {
+                    let key = match frame::action(item.id)? {
+                        FrameAction::OpenFolder => MAIN_TOOLBAR_OPEN_FOLDER_TOOL_TIP,
+                        FrameAction::Settings => MAIN_TOOLBAR_SETTINGS_TOOL_TIP,
+                        FrameAction::Tools => MAIN_TOOLBAR_TOOLS_TOOL_TIP,
+                        _ => return None,
+                    };
+                    Some(Localizer::current().get(key))
+                })
+                .or_else(|| {
+                    let tip = on_screen.tips.iter().find(|(id, _)| *id == item.id)?;
+                    Some(tip.1.clone())
+                })?;
             Some(OverlayTooltip {
-                id: format!("workspace.{}", item.id.index),
-                bounds: item.rect,
+                id: format!("workspace.{}.{}", item.id.owner, item.id.index),
+                bounds: visible_part(item.rect, clip)?,
                 text,
             })
         })
@@ -247,7 +482,7 @@ impl WorkspaceHost for WorkspaceFeature {
             .then(|| self.toolbar())
             .flatten()
             .filter(|toolbar| toolbar.clickable);
-        Rc::new(self.build(&info, toolbar))
+        self.composed(&info, toolbar).scene
     }
 
     fn image_area(&self) -> Option<RectD> {
@@ -264,16 +499,19 @@ impl WorkspaceHost for WorkspaceFeature {
         }
     }
 
-    fn perform(&self, action: FrameAction, anchor: PointD) {
-        let weak = self.weak_self.clone();
-        self.poster.post(
-            UiPriority::Normal,
-            Box::new(move || {
-                if let Some(feature) = weak.upgrade() {
-                    feature.run(action, anchor);
-                }
-            }),
-        );
+    fn outcome(&self, outcome: Outcome, item: Option<RectD>, anchor: PointD) {
+        if matches!(outcome, Outcome::Drag { .. }) {
+            // Moves arrive faster than they are handled: the one waiting job takes the newest.
+            if self.drag.replace(Some((outcome, item))).is_none() {
+                self.post(|feature| {
+                    if let Some((outcome, item)) = feature.drag.take() {
+                        feature.handle(outcome, item, PointD::default());
+                    }
+                });
+            }
+            return;
+        }
+        self.post(move |feature| feature.handle(outcome, item, anchor));
     }
 
     fn hover_changed(&self) {
@@ -302,7 +540,10 @@ impl MainWindowFeature for WorkspaceFeature {
         };
         let classic = info.chrome.settings.layout == LayoutChoice::Classic;
         let toolbar = classic.then(|| self.toolbar()).flatten();
-        let scene = self.build(&info, toolbar);
+        if !classic && self.refreshed_for.get() != (self.window.client_size_dip(), self.window.dpi_scale()) {
+            self.schedule_refresh();
+        }
+        let on_screen = self.composed(&info, toolbar);
         let scale = self.window.dpi_scale();
         let layout = (!classic).then(|| compute(self.window.client_size_dip(), scale, &info.chrome));
         // The Classic button fades with the toolbar.
@@ -316,7 +557,7 @@ impl MainWindowFeature for WorkspaceFeature {
             paint(
                 context,
                 layout.as_ref(),
-                &scene,
+                &on_screen.scene,
                 self.input.hovered(),
                 self.input.pressed(),
                 self.text.as_ref(),
@@ -325,13 +566,23 @@ impl MainWindowFeature for WorkspaceFeature {
             let _ = context.pop_opacity();
         }
         let live = !classic || toolbar.is_some_and(|toolbar| toolbar.clickable);
-        let regions = if live { tooltips(&scene, &info) } else { Vec::new() };
+        let regions = if live { tooltips(&on_screen, &info) } else { Vec::new() };
         self.tooltips.sync(&regions, scale);
     }
 
-    fn on_changes(&self, _changes: &ChangeSet) {
+    fn on_changes(&self, changes: &ChangeSet) {
+        let was_workspace = self.chrome.get().settings.layout == LayoutChoice::Workspace;
         // Full screen arrives as a viewer change and edit mode as a main one, so every change set is looked at.
         self.sync();
+        // Once more after leaving the workspace, so that its panels drop what they hold.
+        let workspace = self.chrome.get().settings.layout == LayoutChoice::Workspace;
+        if !changes.is_empty() && (workspace || was_workspace) {
+            self.schedule_refresh();
+        }
+    }
+
+    fn on_image_area_changed(&self) {
+        self.schedule_refresh();
     }
 
     fn draws_in_window_space(&self) -> bool {

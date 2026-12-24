@@ -276,6 +276,7 @@ mod workspace_frame;
 mod workspace_interact;
 mod workspace_keys;
 mod workspace_layout;
+mod workspace_panels;
 mod workspace_state;
 mod workspace_strip;
 mod zoom_detail;

@@ -736,6 +736,29 @@ fn the_workspace_keeps_the_edit_panel() {
 }
 
 #[test]
+fn the_edit_panel_hides_while_the_develop_panel_shows_the_values() {
+    let rig = rig();
+    arrange(&rig);
+    let visible = || rig.overlay.with_edit_panel(|panel| panel.base().is_visible);
+    rig.update(|model| {
+        model.edit_panel = Some(EditPanelModel {
+            title: "Quick edit".to_owned(),
+            rows: Default::default(),
+        });
+    });
+    rig.overlay.set_workspace_values_shown(true);
+    assert!(visible(), "Classic has no Develop panel");
+
+    rig.overlay.set_workspace(true);
+    assert!(!visible());
+    rig.update(|_| {});
+    assert!(!visible(), "a new model keeps it hidden");
+
+    rig.overlay.set_workspace_values_shown(false);
+    assert!(visible());
+}
+
+#[test]
 fn entering_the_workspace_takes_the_keyboard_from_the_toolbar() {
     let rig = rig();
     assert!(rig.overlay.key_down(VK_TAB, false, false));

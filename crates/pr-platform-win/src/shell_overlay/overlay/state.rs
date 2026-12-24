@@ -186,6 +186,8 @@ pub(super) struct OverlayState {
     pub(super) disposed: bool,
     /// Rust-only (W5): the workspace layout is on: no toolbar or folder info.
     pub(super) workspace: bool,
+    /// Rust-only (W6): the workspace's Develop panel shows the edit values, so the edit panel is hidden there.
+    pub(super) workspace_values_shown: bool,
     /// Rust-only (W5): DIP the toolbar's hot zone reaches further right (the layout switch button beside it).
     pub(super) toolbar_extra: f64,
     /// The single frame-clock subscription: present while the animator runs or either timer runs.
@@ -378,6 +380,7 @@ impl ShellOverlay {
             last_dpi: 1.0,
             disposed: false,
             workspace: false,
+            workspace_values_shown: false,
             toolbar_extra: 0.0,
             frame_subscription: None,
         };
@@ -674,6 +677,19 @@ impl ShellOverlay {
         (self.request_render)();
     }
 
+    /// Rust-only (W6): see `OverlayState::workspace_values_shown`.
+    pub fn set_workspace_values_shown(&self, shown: bool) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.disposed || state.workspace_values_shown == shown {
+                return;
+            }
+            state.workspace_values_shown = shown;
+        }
+        self.apply_model();
+        (self.request_render)();
+    }
+
     /// Rust-only (W5): see `OverlayState::toolbar_extra`.
     pub fn set_toolbar_hot_zone_extra(&self, dip: f64) {
         self.state.borrow_mut().toolbar_extra = dip;
@@ -708,6 +724,7 @@ impl ShellOverlay {
         let mut guard = self.state.borrow_mut();
         let state = &mut *guard;
         let workspace = state.workspace;
+        let values_shown = state.workspace_values_shown;
         if let Some(panel) = state.host.root_mut::<ToolbarPanel>(toolbar::PANEL_ID) {
             panel.base_mut().is_visible = !workspace;
         }
@@ -737,8 +754,14 @@ impl ShellOverlay {
             panel.apply(model);
         }
         // The workspace panels show the folder info (the apply above sets the visibility anew each time). The edit panel
-        // stays: nothing else shows the edit values yet, and the Develop keys change them.
+        // stays unless the Develop panel is on screen: the Develop keys change values that must be seen.
         if workspace && let Some(panel) = layer.child_mut::<FolderInfoPanel>(1) {
+            panel.base_mut().is_visible = false;
+        }
+        if workspace
+            && values_shown
+            && let Some(panel) = layer.child_mut::<EditPanel>(6)
+        {
             panel.base_mut().is_visible = false;
         }
     }
