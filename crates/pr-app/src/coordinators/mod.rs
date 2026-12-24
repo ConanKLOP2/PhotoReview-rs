@@ -16,6 +16,7 @@ pub mod presenter;
 pub mod rename;
 pub mod sibling_navigator;
 pub mod sink_callbacks;
+pub mod thumbnail_loader;
 pub mod traits;
 pub mod transition;
 pub mod zoom_detail;

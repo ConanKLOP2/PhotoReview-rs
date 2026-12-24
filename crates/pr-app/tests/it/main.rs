@@ -208,6 +208,7 @@ mod startup_smoke;
 mod startup_task;
 mod startup_ui_hop;
 mod survey_keys;
+mod thumbnail_loader;
 mod touchpad_gestures;
 mod verify2_w8_01a;
 mod verify3_w8_01c;

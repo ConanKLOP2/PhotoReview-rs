@@ -6,6 +6,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{DecodeRequest, DecodedImageView, ImageInfo};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 
@@ -90,6 +91,16 @@ impl ImageDecoder for FormatRoutingDecoder {
     fn decode(&self, request: &DecodeRequest) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
         let decoder = self.route(&request.path.to_string_lossy())?;
         decoder.decode(request)
+    }
+
+    /// Rust-only: the same route, with the token handed on (the RAW decoder passes it to its full decode).
+    fn decode_observing(
+        &self,
+        request: &DecodeRequest,
+        token: &CancelToken,
+    ) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
+        let decoder = self.route(&request.path.to_string_lossy())?;
+        decoder.decode_observing(request, token)
     }
 
     /// C# `ReadInfo(path)`: blank/whitespace path (`chars().all(char::is_whitespace)`, includes `""`) ->

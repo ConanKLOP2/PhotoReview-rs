@@ -12,9 +12,10 @@ use pr_core::abstractions::{ReadSeek, SourceReadPriority, SourceReader};
 use pr_core::sync::CancelToken;
 use pr_imaging::cache::source_bytes::SourceBytesCache;
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest, DecodedImageView, ImageInfo, PlatformImage};
-use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
+use pr_imaging::decoder_traits::{CancellableImageDecoder, DecodeError, ImageDecoder};
 use pr_imaging_raw::decoder::{RawDecoder, RawDecoderOptions};
 use pr_imaging_raw::registry::RawContainerReaderRegistry;
+use pr_imaging_raw::routing::{FormatRoutingDecoder, RawRoutingTexts};
 use pr_imaging_raw::{
     EmbeddedPreview, EmbeddedPreviewKind, ExifBlock, PreviewColorSpace, RawContainerInfo, RawContainerReader,
     RawFormat, RawHeaderError, RawHeaderSource, RawPreviewFallback,
@@ -670,6 +671,78 @@ fn full_decode_with_physical_file_counts_file_length_once() {
     );
     assert_eq!(image.source_bytes_read(), Some(FILE_LENGTH as i64));
     assert_eq!(decoder_stats.full_calls.load(Ordering::SeqCst), 1);
+}
+
+/// A full decoder that refuses a canceled token.
+struct CancellableFull;
+
+impl ImageDecoder for CancellableFull {
+    fn decode(&self, _: &DecodeRequest) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
+        Err(DecodeError::InvalidOperation {
+            message: "the token was not handed on".to_owned(),
+        })
+    }
+
+    fn read_info(&self, _: &str) -> Result<ImageInfo, DecodeError> {
+        unreachable!("not read by this test")
+    }
+
+    fn as_cancellable(&self) -> Option<&dyn CancellableImageDecoder> {
+        Some(self)
+    }
+}
+
+impl CancellableImageDecoder for CancellableFull {
+    fn decode_cancellable(
+        &self,
+        request: &DecodeRequest,
+        token: &CancelToken,
+    ) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
+        if token.is_canceled() {
+            Err(DecodeError::Canceled)
+        } else {
+            self.decode(request)
+        }
+    }
+}
+
+struct NoTexts;
+
+impl RawRoutingTexts for NoTexts {
+    fn raw_disabled(&self, file_name: &str) -> String {
+        file_name.to_owned()
+    }
+}
+
+#[test]
+fn the_token_of_decode_observing_reaches_the_full_decode_through_the_router() {
+    let io_stats = Arc::new(IoStats::default());
+    let registry = Arc::new(RawContainerReaderRegistry::with_readers([Box::new(FixedReader {
+        info: Some(no_preview_info()),
+        stats: Arc::clone(&io_stats),
+    })
+        as Box<dyn RawContainerReader>]));
+    let raw: Arc<dyn ImageDecoder> = Arc::new(RawDecoder::with_options(
+        Arc::new(CancellableFull),
+        RawDecoderOptions {
+            source_reader: Some(Arc::new(MemoryReader {
+                bytes: Arc::from(vec![0_u8; 4096]),
+                stats: io_stats,
+            })),
+            registry: Some(registry),
+            no_preview_decoder: Some(Arc::new(CancellableFull)),
+            ..Default::default()
+        },
+    ));
+    let router = FormatRoutingDecoder::new(Arc::new(CancellableFull), raw, Arc::new(|| true), Arc::new(NoTexts));
+    let root = TempRoot::new("observing-token");
+    let request = DecodeRequest::with_box(root.join("missing.dng"), DecodeBox::new(320, 320));
+    let canceled = CancelToken::new();
+    canceled.cancel();
+
+    let result = router.decode_observing(&request, &canceled);
+
+    assert!(matches!(result, Err(DecodeError::Canceled)), "{:?}", result.err());
 }
 
 // ---- I/O failures must stay I/O failures ---------------------------------------------------------------------------------
