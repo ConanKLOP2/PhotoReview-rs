@@ -1,0 +1,625 @@
+//! The Develop sliders and Before/After on `MainViewModel` (`docs/WORKSPACE-PLAN.md`, W10, the parts without a panel).
+//! Rust-only, no C# counterpart. Fake edit source, renderer, exporter and settings store; the save delay is a job the
+//! test runs by hand.
+
+use crate::support;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
+use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
+use pr_app::input::review_command::ReviewCommand;
+use pr_app::menus::edit::EditAction;
+use pr_app::viewmodels::edit::EditParam;
+use pr_app::viewmodels::main::WorkspaceStore;
+use pr_core::edit::recipe::{CropRecipe, EditRecipe};
+use pr_core::edit::store::Fingerprint;
+use pr_core::library::json_store::StoreError;
+use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
+use pr_core::sync::CancelToken;
+use pr_imaging::decode_types::PlatformImage;
+use pr_imaging::develop::ToneRecipe;
+use pr_imaging::pixels::PixelBufferError;
+use support::main_env::MainEnv;
+use support::preview_fakes::{Gate, lock};
+
+const NAMES: [&str; 3] = ["a.jpg", "b.jpg", "c.jpg"];
+const DELAY: &str = "PhotoReviewRs.EditDelay";
+const OPEN: &str = "PhotoReviewRs.EditOpen";
+const SAVE: &str = "PhotoReviewRs.EditSave";
+
+/// The edits in memory, by file name.
+#[derive(Default)]
+struct FakeStore {
+    recipes: Mutex<HashMap<String, EditRecipe>>,
+    saves: Mutex<Vec<(String, EditRecipe)>>,
+    render_gate: Arc<Mutex<Option<Arc<Gate>>>>,
+}
+
+impl FakeStore {
+    /// File name and exposure of every save, in order.
+    fn saves(&self) -> Vec<(String, i32)> {
+        lock(&self.saves)
+            .iter()
+            .map(|(name, recipe)| (name.clone(), recipe.exposure))
+            .collect()
+    }
+}
+
+impl EditSource for FakeStore {
+    fn lookup(&self, _photo: &str) -> EditAnswer {
+        EditAnswer::Unchanged
+    }
+
+    fn reset(&self) {}
+
+    fn open(&self, photo: &str) -> Result<EditHandle, String> {
+        Ok(EditHandle {
+            recipe: lock(&self.recipes)
+                .get(&MainEnv::leaf(photo))
+                .copied()
+                .unwrap_or_default(),
+            fingerprint: Fingerprint {
+                hash: [0; 32],
+                length: 1,
+            },
+        })
+    }
+
+    fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError> {
+        let name = MainEnv::leaf(photo);
+        lock(&self.saves).push((name.clone(), handle.recipe));
+        lock(&self.recipes).insert(name, handle.recipe);
+        Ok(())
+    }
+}
+
+struct NoWorkspaceFile;
+
+impl WorkspaceStore for NoWorkspaceFile {
+    fn save(&self, _value: &WorkspaceSettings) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct FakeExporter {
+    requests: Mutex<Vec<ExportRequest>>,
+}
+
+impl JpegExporter for FakeExporter {
+    fn export(
+        &self,
+        request: &ExportRequest,
+        _cancel: &CancelToken,
+        _stage: &dyn Fn(ExportStage),
+    ) -> Result<Exported, ExportFailure> {
+        lock(&self.requests).push(request.clone());
+        Ok(Exported {
+            path: PathBuf::from("Export").join("a.jpg"),
+            width: 10,
+            height: 10,
+            bytes: 1,
+            preview_only: false,
+        })
+    }
+}
+
+/// Three photos in the workspace layout, opened on the first, with `recipes` stored.
+fn album(recipes: &[(&str, EditRecipe)]) -> (MainEnv, Arc<FakeStore>) {
+    let mut env = MainEnv::new();
+    let store = Arc::new(FakeStore::default());
+    for (name, recipe) in recipes {
+        lock(&store.recipes).insert((*name).to_owned(), *recipe);
+    }
+    let gate = Arc::clone(&store.render_gate);
+    let renderer: ToneRenderer = Arc::new(move |_: &PlatformImage, look: &EditLook| {
+        let held = lock(&gate).clone();
+        if let Some(held) = held {
+            assert!(held.wait(), "the render gate was never opened");
+        }
+        Ok::<_, PixelBufferError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
+    });
+    env.vm.set_develop(Arc::clone(&store) as Arc<dyn EditSource>, renderer);
+    env.vm
+        .set_edit_delay(Arc::new(|_: Duration, cancel: &CancelToken| !cancel.is_canceled()));
+    env.vm.set_workspace_store(
+        Arc::new(NoWorkspaceFile),
+        WorkspaceSettings {
+            layout: LayoutChoice::Workspace,
+            ..WorkspaceSettings::default()
+        },
+    );
+    let (folder, _) = env.images("album", &NAMES);
+    env.open(&folder);
+    (env, store)
+}
+
+fn settle(env: &mut MainEnv) {
+    env.settle();
+    env.settle_until("the edit renders", |env| {
+        !env.vm.presenter().is_developing() && env.vm.is_idle()
+    });
+}
+
+/// Develop open on the first photo with its recipe read; nothing else is pending.
+fn editing_with(recipes: &[(&str, EditRecipe)]) -> (MainEnv, Arc<FakeStore>) {
+    let (mut env, store) = album(recipes);
+    env.vm.toggle_edit_mode();
+    settle(&mut env);
+    assert!(env.vm.edit_recipe().is_some());
+    (env, store)
+}
+
+fn editing() -> (MainEnv, Arc<FakeStore>) {
+    editing_with(&[])
+}
+
+/// What a panel captures when a drag begins.
+fn target(env: &MainEnv) -> (String, i64) {
+    let photo = env.vm.edit_photo().expect("edit mode").to_owned();
+    (photo, env.vm.workspace_revisions().folder)
+}
+
+fn drag(env: &mut MainEnv, value: i32) {
+    let (photo, epoch) = target(env);
+    env.vm.edit_drag(&photo, epoch, EditParam::Exposure, value);
+}
+
+fn exposure(env: &MainEnv) -> Option<i32> {
+    env.vm.edit_recipe().map(|recipe| recipe.exposure)
+}
+
+/// The tone of the rendered image on screen; `None` for the unedited one.
+fn shown_tone(env: &MainEnv) -> Option<ToneRecipe> {
+    match env.vm.current_image()? {
+        PlatformImage::Opaque(any) => any.downcast_ref::<ToneRecipe>().copied(),
+        PlatformImage::Pixels(_) => None,
+    }
+}
+
+fn shown_exposure(env: &MainEnv) -> Option<i32> {
+    shown_tone(env).map(|tone| tone.exposure)
+}
+
+fn shown_size(env: &MainEnv) -> (i32, i32) {
+    let presenter = env.vm.presenter();
+    (presenter.current_original_width(), presenter.current_original_height())
+}
+
+fn saved(name: &str, exposure: i32) -> (String, i32) {
+    (name.to_owned(), exposure)
+}
+
+fn toned(exposure: i32) -> EditRecipe {
+    EditRecipe {
+        exposure,
+        ..EditRecipe::default()
+    }
+}
+
+fn square_crop() -> CropRecipe {
+    CropRecipe {
+        ratio_width: 1,
+        ratio_height: 1,
+        ..CropRecipe::default()
+    }
+}
+
+fn cropped(exposure: i32) -> EditRecipe {
+    EditRecipe {
+        crop: Some(square_crop()),
+        ..toned(exposure)
+    }
+}
+
+#[test]
+fn a_hundred_drag_moves_start_one_save_job() {
+    let (mut env, store) = editing();
+
+    for value in 1..=100 {
+        drag(&mut env, value);
+    }
+
+    assert_eq!(exposure(&env), Some(100));
+    assert_eq!(env.runner.count_of(DELAY), 0);
+    assert_eq!(env.runner.count_of(SAVE), 0);
+    env.vm.edit_drag_end();
+    assert_eq!(env.runner.count_of(DELAY), 1);
+    settle(&mut env);
+    assert_eq!(store.saves(), [saved("a.jpg", 100)]);
+    assert_eq!(shown_exposure(&env), Some(100));
+}
+
+#[test]
+fn a_drag_is_one_history_step() {
+    let (mut env, _) = editing();
+    for value in [10, 20, 30] {
+        drag(&mut env, value);
+    }
+    env.vm.edit_drag_end();
+
+    env.vm.edit_undo();
+    assert_eq!(exposure(&env), Some(0));
+    env.vm.edit_undo();
+
+    assert_eq!(env.vm.status_text(), "Nothing left to undo");
+}
+
+#[test]
+fn a_drag_cancels_the_running_save_delay() {
+    let (mut env, store) = editing();
+    env.vm.edit_adjust(1, false);
+    assert_eq!(env.runner.count_of(DELAY), 1);
+
+    drag(&mut env, 30);
+    assert!(env.runner.run_tagged(DELAY), "the delay of the key press");
+    env.pump();
+
+    assert_eq!(env.runner.count_of(SAVE), 0);
+    env.vm.edit_drag_end();
+    settle(&mut env);
+    assert_eq!(store.saves(), [saved("a.jpg", 30)]);
+}
+
+#[test]
+fn a_drag_back_to_its_start_adds_no_step_and_still_saves_the_earlier_change() {
+    let (mut env, store) = editing();
+    env.vm.edit_adjust(1, false);
+
+    drag(&mut env, 50);
+    drag(&mut env, 10);
+    env.vm.edit_drag_end();
+    settle(&mut env);
+
+    assert_eq!(store.saves(), [saved("a.jpg", 10)]);
+    env.vm.edit_undo();
+    assert_eq!(exposure(&env), Some(0), "only the key press was a step");
+}
+
+#[test]
+fn another_slider_or_a_key_in_mid_drag_ends_the_step() {
+    let (mut env, _) = editing();
+    let (photo, epoch) = target(&env);
+
+    env.vm.edit_drag(&photo, epoch, EditParam::Exposure, 40);
+    env.vm.edit_drag(&photo, epoch, EditParam::Contrast, 20);
+    assert_eq!(env.vm.edit_param(), Some(EditParam::Contrast));
+    env.vm.edit_adjust(1, false);
+
+    env.vm.edit_undo();
+    assert_eq!(env.vm.edit_recipe().map(|r| (r.exposure, r.contrast)), Some((40, 20)));
+    env.vm.edit_undo();
+    assert_eq!(env.vm.edit_recipe().map(|r| (r.exposure, r.contrast)), Some((40, 0)));
+    env.vm.edit_undo();
+    assert_eq!(env.vm.edit_recipe(), Some(EditRecipe::default()));
+}
+
+#[test]
+fn navigating_in_mid_drag_saves_the_last_value_to_the_dragged_photo() {
+    let (mut env, store) = editing();
+    let (first, epoch) = target(&env);
+    drag(&mut env, 25);
+    drag(&mut env, 35);
+
+    env.vm.next();
+    settle(&mut env);
+    assert_eq!(store.saves(), [saved("a.jpg", 35)]);
+
+    assert!(env.vm.edit_drag(&first, epoch, EditParam::Exposure, 90).is_empty());
+    env.vm.edit_drag_end();
+    settle(&mut env);
+    assert_eq!(exposure(&env), Some(0), "the next photo");
+    assert_eq!(store.saves(), [saved("a.jpg", 35)]);
+
+    env.vm.previous();
+    settle(&mut env);
+    env.vm.edit_undo();
+    assert_eq!(exposure(&env), Some(0), "the cut drag is one step of its photo");
+}
+
+#[test]
+fn closing_in_mid_drag_saves_the_last_value() {
+    let (mut env, store) = editing();
+    drag(&mut env, 45);
+
+    assert!(env.vm.defer_close_for_file_action());
+    env.vm.show_close_deferred_status();
+    assert_eq!(env.runner.count_of(SAVE), 1, "saved without the delay");
+    settle(&mut env);
+
+    assert_eq!(store.saves(), [saved("a.jpg", 45)]);
+    assert!(!env.vm.defer_close_for_file_action());
+}
+
+#[test]
+fn another_folder_in_mid_drag_saves_the_last_value() {
+    let (mut env, store) = editing();
+    drag(&mut env, 15);
+    let (other, _) = env.images("other", &["x.jpg"]);
+
+    env.open(&other);
+    settle(&mut env);
+
+    assert_eq!(store.saves(), [saved("a.jpg", 15)]);
+}
+
+#[test]
+fn a_second_drag_end_does_nothing() {
+    let (mut env, store) = editing();
+    drag(&mut env, 20);
+
+    env.vm.edit_drag_end();
+    env.vm.edit_drag_end();
+
+    assert_eq!(env.runner.count_of(DELAY), 1);
+    settle(&mut env);
+    assert_eq!(store.saves(), [saved("a.jpg", 20)]);
+}
+
+#[test]
+fn a_drag_while_the_recipe_is_read_is_ignored() {
+    let (mut env, store) = album(&[]);
+    env.vm.toggle_edit_mode();
+    assert_eq!(env.runner.count_of(OPEN), 1);
+
+    drag(&mut env, 50);
+    env.vm.edit_drag_end();
+
+    assert_eq!(env.vm.edit_recipe(), None);
+    assert_eq!(env.runner.count_of(DELAY), 0);
+    settle(&mut env);
+    assert_eq!(exposure(&env), Some(0));
+    assert!(store.saves().is_empty());
+}
+
+#[test]
+fn a_command_for_another_photo_or_folder_load_is_refused() {
+    let (mut env, store) = editing_with(&[("a.jpg", toned(10))]);
+    let (photo, epoch) = target(&env);
+    let other = photo.replace("a.jpg", "b.jpg");
+
+    for (photo, epoch) in [(other.as_str(), epoch), (photo.as_str(), epoch - 1)] {
+        env.vm.edit_drag(photo, epoch, EditParam::Exposure, 50);
+        env.vm.edit_set(photo, epoch, EditParam::Exposure, 50);
+        env.vm.edit_clear(photo, epoch, EditParam::Exposure);
+        env.vm.edit_reset_all(photo, epoch);
+    }
+    env.vm.edit_drag_end();
+    settle(&mut env);
+
+    assert_eq!(exposure(&env), Some(10));
+    assert!(store.saves().is_empty());
+}
+
+#[test]
+fn set_clear_and_reset_all_stay_in_range_and_are_one_step_each() {
+    let (mut env, _) = editing_with(&[("a.jpg", cropped(0))]);
+    let (photo, epoch) = target(&env);
+
+    env.vm.edit_set(&photo, epoch, EditParam::Exposure, 9999);
+    assert_eq!(exposure(&env), Some(200));
+    env.vm.edit_set(&photo, epoch, EditParam::CropRatio, -1);
+    assert_eq!(env.vm.edit_recipe().and_then(|r| r.crop), Some(square_crop()));
+    env.vm.edit_clear(&photo, epoch, EditParam::Exposure);
+    assert_eq!(exposure(&env), Some(0));
+    env.vm.edit_set(&photo, epoch, EditParam::Tint, 5);
+    env.vm.edit_reset_all(&photo, epoch);
+    assert_eq!(env.vm.edit_recipe(), Some(EditRecipe::default()));
+
+    env.vm.edit_undo();
+    assert_eq!(
+        env.vm.edit_recipe().map(|r| (r.tint, r.crop.is_some())),
+        Some((5, true))
+    );
+    env.vm.edit_undo();
+    env.vm.edit_undo();
+    assert_eq!(exposure(&env), Some(200));
+    env.vm.edit_undo();
+    assert_eq!(env.vm.edit_recipe(), Some(cropped(0)));
+}
+
+#[test]
+fn set_to_ignores_a_custom_crop_ratio() {
+    let recipe = cropped(0);
+
+    assert_eq!(EditParam::CropRatio.set_to(recipe, -1), recipe);
+    assert_eq!(EditParam::Exposure.set_to(recipe, -9999).exposure, -200);
+}
+
+#[test]
+fn paste_after_a_drag_keeps_the_crop() {
+    let (mut env, _) = editing_with(&[("a.jpg", cropped(0)), ("b.jpg", toned(30))]);
+    env.vm.next();
+    settle(&mut env);
+    let (second, epoch) = target(&env);
+    env.vm.apply_edit_action(&second, epoch, &EditAction::Copy);
+    env.vm.previous();
+    settle(&mut env);
+    let (first, epoch) = target(&env);
+    drag(&mut env, 70);
+
+    env.vm.apply_edit_action(&first, epoch, &EditAction::Paste);
+
+    assert_eq!(env.vm.edit_recipe(), Some(cropped(30)));
+    env.vm.edit_undo();
+    assert_eq!(env.vm.edit_recipe(), Some(cropped(70)), "the drag is its own step");
+}
+
+#[test]
+fn the_before_command_shows_the_unedited_photo_and_back() {
+    let (mut env, store) = editing_with(&[("a.jpg", toned(40))]);
+    assert_eq!(shown_exposure(&env), Some(40));
+
+    env.vm.apply_workspace_command(ReviewCommand::TOGGLE_BEFORE_AFTER);
+    assert!(env.vm.is_before_shown());
+    assert_eq!(shown_tone(&env), None);
+    assert!(env.vm.current_image().is_some());
+    assert_eq!(env.vm.status_text(), "Before: the unedited photo");
+    assert_eq!(exposure(&env), Some(40), "the recipe stays");
+
+    env.vm.apply_workspace_command(ReviewCommand::TOGGLE_BEFORE_AFTER);
+    settle(&mut env);
+    assert!(!env.vm.is_before_shown());
+    assert_eq!(shown_exposure(&env), Some(40));
+    assert_eq!(env.vm.status_text(), "Edit: Exposure +0.40");
+    assert!(store.saves().is_empty());
+
+    env.format.use_language(true);
+    env.vm.toggle_before_after();
+    assert_eq!(env.vm.status_text(), "Trước khi sửa: ảnh gốc");
+}
+
+#[test]
+fn a_command_that_changes_nothing_during_before_keeps_the_before_line() {
+    const BEFORE: &str = "Before: the unedited photo";
+    let (mut env, store) = editing_with(&[("a.jpg", toned(200))]);
+    let (photo, epoch) = target(&env);
+    env.vm.set_before_after(true);
+
+    env.vm.edit_adjust(1, false);
+    assert_eq!(env.vm.status_text(), BEFORE, "a step at the range limit");
+    env.vm.edit_drag(&photo, epoch, EditParam::Exposure, 200);
+    env.vm.edit_drag_end();
+    assert_eq!(env.vm.status_text(), BEFORE, "a drag to the value it has");
+    env.vm.edit_undo();
+    assert_eq!(env.vm.status_text(), BEFORE, "an undo without a step");
+
+    assert!(env.vm.edit_select(1).metadata, "the panel marks another row");
+    assert_eq!(env.vm.status_text(), BEFORE);
+    env.vm.edit_reset(false);
+    assert_eq!(env.vm.status_text(), BEFORE, "a reset of a neutral parameter");
+
+    assert!(env.vm.is_before_shown());
+    assert_eq!(shown_tone(&env), None);
+    settle(&mut env);
+    assert!(store.saves().is_empty());
+}
+
+#[test]
+fn before_shows_the_uncropped_size() {
+    let (mut env, _) = editing_with(&[("a.jpg", cropped(0))]);
+    let (width, height) = shown_size(&env);
+    assert_eq!(width, height, "the square crop");
+
+    env.vm.set_before_after(true);
+    let full = shown_size(&env);
+    assert_ne!(full.0, full.1);
+
+    env.vm.set_before_after(false);
+    settle(&mut env);
+    assert_eq!(shown_size(&env), (width, height));
+}
+
+#[test]
+fn a_change_or_an_undo_during_before_turns_it_off() {
+    let (mut env, _) = editing();
+    env.vm.edit_adjust(1, false);
+    settle(&mut env);
+
+    env.vm.set_before_after(true);
+    env.vm.edit_adjust(1, false);
+    settle(&mut env);
+    assert!(!env.vm.is_before_shown());
+    assert_eq!(shown_exposure(&env), Some(20));
+
+    env.vm.set_before_after(true);
+    env.vm.edit_undo();
+    settle(&mut env);
+    assert!(!env.vm.is_before_shown());
+    assert_eq!(shown_exposure(&env), Some(10));
+
+    env.vm.set_before_after(true);
+    drag(&mut env, 60);
+    env.vm.edit_drag_end();
+    settle(&mut env);
+    assert!(!env.vm.is_before_shown());
+    assert_eq!(shown_exposure(&env), Some(60));
+}
+
+#[test]
+fn another_photo_ends_before_and_the_photo_keeps_its_edit() {
+    let (mut env, _) = editing_with(&[("a.jpg", toned(40))]);
+    env.vm.set_before_after(true);
+
+    env.vm.next();
+    settle(&mut env);
+    assert!(!env.vm.is_before_shown());
+    assert_eq!(shown_tone(&env), None, "the next photo has no edit");
+
+    env.vm.previous();
+    settle(&mut env);
+    assert!(!env.vm.is_before_shown());
+    assert_eq!(shown_exposure(&env), Some(40));
+}
+
+#[test]
+fn leaving_develop_or_the_workspace_ends_before() {
+    let (mut env, _) = editing_with(&[("a.jpg", toned(40))]);
+    env.vm.set_before_after(true);
+    env.vm.toggle_edit_mode();
+    settle(&mut env);
+    assert!(!env.vm.is_before_shown());
+    assert_eq!(shown_exposure(&env), Some(40));
+
+    env.vm.toggle_edit_mode();
+    settle(&mut env);
+    env.vm.set_before_after(true);
+    env.vm.switch_layout();
+    settle(&mut env);
+    assert!(env.vm.is_edit_mode());
+    assert!(!env.vm.is_before_shown());
+    assert_eq!(shown_exposure(&env), Some(40));
+}
+
+#[test]
+fn before_is_refused_outside_develop_and_while_the_recipe_is_read() {
+    let (mut env, _) = album(&[]);
+    assert!(env.vm.set_before_after(true).is_empty());
+    assert!(!env.vm.is_before_shown());
+
+    env.vm.toggle_edit_mode();
+    assert!(env.vm.set_before_after(true).is_empty());
+    assert!(!env.vm.is_before_shown());
+}
+
+#[test]
+fn an_export_during_before_still_contains_the_edit() {
+    let (mut env, _) = editing();
+    let exporter = Arc::new(FakeExporter::default());
+    env.vm.set_exporter(exporter.clone());
+    env.vm.edit_adjust(1, false);
+    env.vm.set_before_after(true);
+
+    env.vm.export_current();
+    env.settle_holding("the export of the unsaved edit", &[DELAY], |env| !env.vm.is_exporting());
+    settle(&mut env);
+    assert!(env.vm.is_before_shown());
+    env.vm.export_current();
+    settle(&mut env);
+
+    let edits: Vec<EditLook> = lock(&exporter.requests).iter().map(|request| request.edit).collect();
+    assert_eq!(edits, [EditLook::of(&toned(10)), EditLook::of(&toned(10))]);
+}
+
+#[test]
+fn a_render_that_ends_during_before_does_not_bring_the_edit_back() {
+    let (mut env, store) = editing();
+    let gate = Gate::new();
+    *lock(&store.render_gate) = Some(Arc::clone(&gate));
+    env.vm.edit_adjust(1, false);
+
+    env.vm.set_before_after(true);
+    gate.open();
+    settle(&mut env);
+
+    assert_eq!(store.saves(), [saved("a.jpg", 10)], "the save went on");
+    assert!(env.vm.is_before_shown());
+    assert_eq!(shown_tone(&env), None);
+    env.vm.set_before_after(false);
+    settle(&mut env);
+    assert_eq!(shown_exposure(&env), Some(10));
+}

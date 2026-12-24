@@ -58,3 +58,10 @@ Sections 1.6 and 1.7 of the plan: the workspace owns the mouse outside the image
 - A panel swallows presses, the wheel and the other buttons outside the image area; a release passes unless the frame took the press, so an image pan that ends over a panel ends normally. A pan or compare drag that is active when the area changes is ended first.
 - With the top bar collapsed, and in full screen Loupe, Compare and Survey, there is no switch button; the 8-high strip or F11 brings it back.
 - The "Quick edit" menu entry names the key of the layout in use (`E` in Classic; `D` to open Develop and `E` to leave it in the workspace).
+
+### Develop sliders and Before/After (step W10, view-model half)
+
+- A drag is one history step and one save: no save delay runs until it ends. It also ends with another slider, a key or button, Ctrl+Z (which then takes the drag back) and when the photo, the folder or the window is left; the last value is saved to the photo the drag began on. While a window close waits, moves are saved like key presses.
+- A slider command names its photo and folder load and is ignored for any other, while the recipe is read and while keys wait to move on.
+- Before/After is a display look in the presenter, apart from the look of the window: the recipe, its save and an export keep the edit. Every change of the recipe, another photo, leaving Develop and switching to the Classic layout turn it off.
+- Not done here: the slider panel (so nothing yet limits the drag to one change per frame) and the slider latency on a 45 MP photo, which is not measured.

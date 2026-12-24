@@ -10,6 +10,10 @@
 //! Edit mode (E4): [`EditSource::open`] and [`EditSource::save`] read and write one photo's recipe for the view model,
 //! and the loader keeps the look this window set ("override") so that it wins over what was read. While it is being
 //! adjusted the photo is rendered from the preview, one render at a time, the latest one winning.
+//!
+//! A display look (Before/After, later the crop frame) replaces what is on screen only. It never enters the overrides, the
+//! entries or the set of unedited photos, so an export and a save cannot see it; the lookups and renders of the real
+//! look go on behind it and their images are not put on screen while it is set.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Cursor, Read, Seek};
@@ -352,6 +356,8 @@ struct Job {
     cancel: CancelToken,
     /// A render of the look being adjusted: it is left to finish when the look changes again.
     live: bool,
+    /// A render of the display look: put on screen, never remembered.
+    display: bool,
 }
 
 /// The look this window set for a photo.
@@ -453,6 +459,8 @@ pub(crate) struct DevelopLoader {
     no_edits: bool,
     /// By photo key. They win over the store and over what was rendered before.
     overrides: HashMap<String, Override>,
+    /// The display look of one photo (by key): on screen only, never stored and never exported.
+    display: Option<(String, EditLook)>,
     /// A look was set in this folder: "no photo has an edit" from a book read earlier is not to be believed.
     edited_here: bool,
     next_id: u64,
@@ -482,6 +490,7 @@ impl DevelopLoader {
             current: None,
             no_edits: false,
             overrides: HashMap::new(),
+            display: None,
             edited_here: false,
             next_id: 0,
         }
@@ -530,6 +539,14 @@ impl DevelopLoader {
             height,
             held: false,
         });
+        if let Some(look) = self.display_of(&key) {
+            if look.is_neutral() {
+                return Shown::Base;
+            }
+            self.spawn_display(path, key, base.clone(), full, look);
+            // The display image on screen stays until the one of this base is rendered.
+            return if swap { Shown::Hold } else { Shown::Base };
+        }
         if !self.is_active() || self.unchanged.contains(&key) || self.is_reset(&key) {
             return Shown::Base;
         }
@@ -592,6 +609,7 @@ impl DevelopLoader {
     /// Takes the finished jobs; the image to put on screen, if the current one has one now.
     pub(crate) fn pump(&mut self, clock: &GenerationClock) -> Option<Developed> {
         let mut developed = None;
+        let mut displayed = None;
         for done in self.inbox.drain() {
             // A job that was dropped is ignored.
             let Some(at) = self.jobs.iter().position(|job| job.id == done.id) else {
@@ -599,6 +617,10 @@ impl DevelopLoader {
             };
             let mut job = self.jobs.remove(at);
             let base = done.base.or_else(|| job.base.take());
+            if job.display {
+                displayed = self.finish_display(&job, base, done.outcome, clock).or(displayed);
+                continue;
+            }
             if job.live {
                 developed = self.finish_live(&job, base, done.outcome, clock).or(developed);
                 continue;
@@ -660,7 +682,99 @@ impl DevelopLoader {
             }
             developed = self.settle(&job.key, is_current_base, respawn, clock).or(developed);
         }
-        developed
+        // Behind a display look the real one is kept up to date but not put on screen.
+        let covered = self
+            .current
+            .as_ref()
+            .is_some_and(|current| self.display_of(&current.key).is_some());
+        if covered { displayed } else { developed }
+    }
+
+    /// The end of a render of the display look: its image, when that look and that base are still wanted.
+    fn finish_display(
+        &self,
+        job: &Job,
+        base: Option<PlatformImage>,
+        outcome: Outcome,
+        clock: &GenerationClock,
+    ) -> Option<Developed> {
+        let wanted = self.display_of(&job.key)?;
+        let current = self
+            .current
+            .as_ref()
+            .filter(|current| current.key == job.key && clock.is_navigation_current(current.token))?;
+        if !base.is_some_and(|base| same_platform_image(&base, &current.base)) {
+            return None;
+        }
+        let (on_screen, width, height) = (current.base.clone(), current.width, current.height);
+        match outcome {
+            Outcome::Edited { look, image } if look == wanted => {
+                Some(Developed::of(look, Some(image), on_screen, width, height))
+            }
+            // Nothing to change, or it cannot be rendered: the photo as it is.
+            Outcome::Unchanged | Outcome::RenderFailed { .. } => Some(Developed::unedited(on_screen, width, height)),
+            _ => None,
+        }
+    }
+
+    /// The display look of the photo `key`.
+    fn display_of(&self, key: &str) -> Option<EditLook> {
+        self.display
+            .as_ref()
+            .filter(|(shown, _)| shown == key)
+            .map(|(_, look)| *look)
+    }
+
+    /// The display look that is set.
+    pub(crate) fn display_look(&self) -> Option<EditLook> {
+        self.display.as_ref().map(|(_, look)| *look)
+    }
+
+    /// Shows the photo on screen with `look` instead of its own, or (`None`) with its own again. The image to put on
+    /// screen at once, if there is one. Without a photo on screen nothing is set.
+    pub(crate) fn set_display_look(&mut self, look: Option<EditLook>, clock: &GenerationClock) -> Option<Developed> {
+        self.backend.as_ref()?;
+        let wanted = look.and_then(|look| {
+            self.current
+                .as_ref()
+                .filter(|current| clock.is_navigation_current(current.token))
+                .map(|current| (current.key.clone(), look))
+        });
+        // Without a change nothing is canceled: a live render must go on while a slider is dragged.
+        if wanted == self.display {
+            return None;
+        }
+        self.display = wanted;
+        self.cancel_jobs_where(|job| job.display);
+        let current = self
+            .current
+            .as_mut()
+            .filter(|current| clock.is_navigation_current(current.token))?;
+        current.held = false;
+        let (path, key) = (current.path.clone(), current.key.clone());
+        let (base, full, token) = (current.base.clone(), current.full, current.token);
+        let (width, height) = (current.width, current.height);
+        match look {
+            Some(look) if look.is_neutral() => Some(Developed::unedited(base, width, height)),
+            Some(look) => {
+                self.spawn_display(&path, key, base, full, look);
+                None
+            }
+            None => match self.present(&path, &base, full, false, token, width, height) {
+                Shown::Base => Some(Developed::unedited(base, width, height)),
+                Shown::Edited(developed) => Some(developed),
+                Shown::Hold => None,
+            },
+        }
+    }
+
+    /// One render of the display look over `base`; an earlier one is dropped.
+    fn spawn_display(&mut self, path: &str, key: String, base: PlatformImage, full: bool, look: EditLook) {
+        self.cancel_jobs_where(|job| job.display);
+        self.spawn(path, key, Some(base), full, Some(look));
+        if let Some(job) = self.jobs.last_mut() {
+            job.display = true;
+        }
     }
 
     /// Edit mode set the look of the photo at `path`: it wins from now on. The image to show at once, if there is one;
@@ -714,7 +828,11 @@ impl DevelopLoader {
         self.no_edits = false;
         self.edited_here = true;
         // Lookups and full-resolution renders of the earlier look.
-        self.cancel_jobs_where(|job| job.key == key && !job.live);
+        self.cancel_jobs_where(|job| job.key == key && !job.live && !job.display);
+        // Behind a display look: kept, shown when that look is taken away.
+        if self.display_of(&key).is_some() {
+            return None;
+        }
         let current = self
             .current
             .as_mut()
@@ -756,10 +874,11 @@ impl DevelopLoader {
         };
         let covered = look.is_neutral()
             || self.entry(&key, &base).is_some()
-            || self
-                .jobs
-                .iter()
-                .any(|job| job.key == key && job.base.as_ref().is_some_and(|other| same_platform_image(other, &base)));
+            || self.jobs.iter().any(|job| {
+                job.key == key
+                    && !job.display
+                    && job.base.as_ref().is_some_and(|other| same_platform_image(other, &base))
+            });
         if covered {
             return;
         }
@@ -813,11 +932,11 @@ impl DevelopLoader {
         let restart: Vec<_> = self
             .jobs
             .iter()
-            .filter(|job| !keep.contains(&job.key) && on_screen.as_ref() != Some(&job.key))
+            .filter(|job| !job.display && !keep.contains(&job.key) && on_screen.as_ref() != Some(&job.key))
             .map(|job| (job.path.clone(), job.key.clone(), job.base.clone(), job.full))
             .collect();
         // These may have read the edits as they were before the save.
-        self.cancel_jobs_where(|job| !keep.contains(&job.key));
+        self.cancel_jobs_where(|job| !job.display && !keep.contains(&job.key));
         for entry in &mut self.edits {
             if !keep.contains(&entry.key) {
                 entry.stale = true;
@@ -871,7 +990,7 @@ impl DevelopLoader {
         let Some(look) = self.overrides.get(&current.key).map(|set| set.look) else {
             return;
         };
-        if look.is_neutral() || self.jobs.iter().any(|job| job.key == current.key) {
+        if look.is_neutral() || self.jobs.iter().any(|job| job.key == current.key && !job.display) {
             return;
         }
         // With the full-resolution image on screen the worker fetches the preview; else the shown image is the preview.
@@ -956,7 +1075,7 @@ impl DevelopLoader {
             return self.release_held(clock);
         }
         // The job was a prefetch of another decode of this photo (or could not decode it): edit what is on screen.
-        if entry.is_none() && !self.jobs.iter().any(|job| job.key == key) {
+        if entry.is_none() && !self.jobs.iter().any(|job| job.key == key && !job.display) {
             let (path, base, full) = (current.path.clone(), current.base.clone(), current.full);
             let look = self.known_look(key);
             self.spawn(&path, key.to_owned(), Some(base), full, look);
@@ -985,6 +1104,9 @@ impl DevelopLoader {
             return;
         }
         let key = ignore_case_key(next);
+        if self.display_of(&key).is_none() {
+            self.display = None;
+        }
         self.current = None;
         self.cancel_jobs_where(|job| job.key != key);
         self.edits.retain(|entry| !entry.full);
@@ -996,6 +1118,7 @@ impl DevelopLoader {
             return;
         }
         self.current = None;
+        self.display = None;
         self.cancel_jobs_where(|_| true);
         self.edits.retain(|entry| !entry.full);
     }
@@ -1009,6 +1132,9 @@ impl DevelopLoader {
         self.cancel_jobs_where(|job| job.key == key);
         self.edits.retain(|entry| entry.key != key);
         self.unchanged.remove(&key);
+        if self.display_of(&key).is_some() {
+            self.display = None;
+        }
         // A look still to be saved belongs to the picture that was edited.
         if self.overrides.get(&key).is_some_and(|set| set.saved) {
             self.overrides.remove(&key);
@@ -1051,6 +1177,9 @@ impl DevelopLoader {
             .filter(|(key, _)| !replaced(key))
             .map(|(key, set)| (moved.get(&key).map_or(key, |(new, _)| new.clone()), set))
             .collect();
+        self.display = std::mem::take(&mut self.display)
+            .filter(|(key, _)| !replaced(key))
+            .map(|(key, look)| (moved.get(&key).map_or(key, |(new, _)| new.clone()), look));
         let Some(current) = self.current.as_mut() else {
             return;
         };
@@ -1067,13 +1196,17 @@ impl DevelopLoader {
         let prepared = self.entry(key, &base).is_some_and(|entry| !self.is_stale(entry));
         if interrupted && !self.unchanged.contains(key) && !prepared {
             let look = self.known_look(key);
-            self.spawn(path, key.clone(), Some(base), full, look);
+            self.spawn(path, key.clone(), Some(base.clone()), full, look);
+        }
+        if let Some(look) = self.display_of(key).filter(|look| !look.is_neutral()) {
+            self.spawn_display(path, key.clone(), base, full, look);
         }
     }
 
     /// Another folder (or a reload): the edits are read again.
     pub(crate) fn reset(&mut self) {
         self.drop_everything();
+        self.display = None;
         self.no_edits = false;
         // A look not saved yet stays: the file must not be read over it.
         self.overrides.retain(|_, set| !set.saved);
@@ -1188,6 +1321,7 @@ impl DevelopLoader {
             full,
             cancel: cancel.clone(),
             live,
+            display: false,
         });
         let service = Arc::clone(&self.service);
         let inbox = self.inbox.clone();
