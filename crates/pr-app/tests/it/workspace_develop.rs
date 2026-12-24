@@ -623,3 +623,460 @@ fn a_render_that_ends_during_before_does_not_bring_the_edit_back() {
     settle(&mut env);
     assert_eq!(shown_exposure(&env), Some(10));
 }
+
+#[test]
+fn a_value_passed_in_mid_drag_does_not_take_the_crop_offset_with_it() {
+    // Full size in the photo's own ratio is no crop: the offset is dropped there.
+    let sized = CropRecipe {
+        size: 500,
+        offset_x: 400,
+        ..CropRecipe::default()
+    };
+    let shaped = CropRecipe {
+        offset_x: 400,
+        ..square_crop()
+    };
+    for (crop, param, through, back) in [
+        (sized, EditParam::CropSize, 1000, 500),
+        (shaped, EditParam::CropRatio, 0, 1),
+    ] {
+        let recipe = EditRecipe {
+            crop: Some(crop),
+            ..EditRecipe::default()
+        };
+        let (mut env, _) = editing_with(&[("a.jpg", recipe)]);
+        let (photo, epoch) = target(&env);
+
+        env.vm.edit_drag(&photo, epoch, param, through);
+        assert_eq!(env.vm.edit_recipe().and_then(|r| r.crop), None, "{param:?}");
+        env.vm.edit_drag(&photo, epoch, param, back);
+        env.vm.edit_drag_end();
+
+        assert_eq!(env.vm.edit_recipe(), Some(recipe), "{param:?}");
+    }
+}
+
+/// The panel half: what the Develop panel shows and what the pointer does to it.
+mod panel {
+    use super::*;
+
+    use pr_app::input::primitives::{PointD, RectD};
+    use pr_app::workspace::builder::PanelBuilder;
+    use pr_app::workspace::interact::Outcome;
+    use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, develop};
+    use pr_app::workspace::scene::{ItemKind, SLIDER_KNOB_WIDTH, SceneItem};
+
+    const RESET: u32 = 16;
+    const BEFORE: u32 = 17;
+    const EXPOSURE: u32 = 0;
+
+    fn snapshot(env: &MainEnv) -> PanelSnapshot {
+        panels::read(PanelKind::Develop, &env.vm, &ShellSnapshot::default())
+    }
+
+    fn develop_snapshot(env: &MainEnv) -> develop::Snapshot {
+        match snapshot(env) {
+            PanelSnapshot::Develop(snapshot) => snapshot,
+            other => panic!("not the develop panel: {other:?}"),
+        }
+    }
+
+    fn items(snapshot: &PanelSnapshot, language: &str) -> Vec<SceneItem> {
+        let area = RectD {
+            x: 0.0,
+            y: 0.0,
+            width: 250.0,
+            height: 600.0,
+        };
+        let mut builder = PanelBuilder::new(PanelKind::Develop.owner(), area, language);
+        panels::build(snapshot, &mut builder);
+        builder.finish(false).items
+    }
+
+    /// The item with this code (the low byte of its id), the header apart.
+    fn item(snapshot: &PanelSnapshot, code: u32) -> SceneItem {
+        items(snapshot, "en")
+            .into_iter()
+            .find(|item| item.id.index & 0xFF == code)
+            .expect("item")
+    }
+
+    /// A point of the slider where its knob stands for `share` of the range.
+    fn at(item: &SceneItem, share: f64) -> PointD {
+        PointD {
+            x: item.rect.x + SLIDER_KNOB_WIDTH / 2.0 + share * (item.rect.width - SLIDER_KNOB_WIDTH),
+            y: item.rect.y + 1.0,
+        }
+    }
+
+    fn click(item: &SceneItem, share: f64) -> Outcome {
+        Outcome::Click {
+            id: item.id,
+            at: at(item, share),
+            ctrl: false,
+        }
+    }
+
+    fn moved(item: &SceneItem, share: f64) -> Outcome {
+        Outcome::Drag {
+            id: item.id,
+            from: at(item, 0.5),
+            at: at(item, share),
+        }
+    }
+
+    /// Runs what `outcome` on the scene of `snapshot` means; false when it means nothing.
+    fn send(env: &mut MainEnv, snapshot: &PanelSnapshot, outcome: Outcome, rect: Option<RectD>) -> bool {
+        let Some(action) = panels::action(&outcome, rect, snapshot) else {
+            return false;
+        };
+        panels::apply(&mut env.vm, &action);
+        true
+    }
+
+    #[test]
+    fn the_panel_has_a_slider_and_a_value_text_per_param_and_two_buttons() {
+        let (env, _) = editing_with(&[("a.jpg", toned(40))]);
+        let shown = develop_snapshot(&env);
+        for (language, reset, before) in [
+            ("en", "Reset all", "Before / After"),
+            ("vi", "Đặt lại tất cả", "Trước / Sau"),
+        ] {
+            let items = items(&snapshot(&env), language);
+            let sliders: Vec<(f64, f64, f64)> = items
+                .iter()
+                .filter_map(|item| match item.kind {
+                    ItemKind::Slider { value, min, max } => Some((value, min, max)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(sliders.len(), EditParam::ALL.len());
+            assert_eq!(sliders[0], (40.0, -200.0, 200.0));
+            assert_eq!(sliders[4], (0.0, 0.0, 9.0));
+            assert_eq!(sliders[5], (1000.0, 1.0, 1000.0));
+            let texts: Vec<&str> = items
+                .iter()
+                .filter_map(|item| match &item.kind {
+                    ItemKind::Label { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(texts, shown.rows);
+            let buttons: Vec<&str> = items
+                .iter()
+                .filter_map(|item| match &item.kind {
+                    ItemKind::Button { text, .. } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(buttons, [reset, before]);
+        }
+    }
+
+    #[test]
+    fn the_offset_sliders_are_disabled_without_a_crop() {
+        let (env, _) = editing();
+        let enabled = |env: &MainEnv| [6, 7].map(|code| item(&snapshot(env), code).enabled);
+        assert_eq!(enabled(&env), [false, false]);
+
+        let (env, _) = editing_with(&[("a.jpg", cropped(0))]);
+        assert_eq!(enabled(&env), [true, true]);
+    }
+
+    #[test]
+    fn a_slider_position_maps_to_the_value_at_both_ends_and_between() {
+        let (env, _) = editing_with(&[("a.jpg", cropped(0))]);
+        let shown = snapshot(&env);
+        for (code, param) in (0..).zip(EditParam::ALL) {
+            let slider = item(&shown, code);
+            let (min, max) = param.range();
+            let quarter = (f64::from(min) + (f64::from(max - min) * 0.25).round()) as i32;
+            for (share, expected) in [(-1.0, min), (0.0, min), (0.25, quarter), (1.0, max), (2.0, max)] {
+                let action = panels::action(&click(&slider, share), Some(slider.rect), &shown);
+                let Some(panels::PanelAction::Develop(action)) = action else {
+                    panic!("no action for {param:?}");
+                };
+                assert_eq!(action.command, develop::Command::Set(param, expected), "{share}");
+            }
+            let narrow = RectD {
+                width: SLIDER_KNOB_WIDTH,
+                ..slider.rect
+            };
+            assert!(panels::action(&click(&slider, 0.5), Some(narrow), &shown).is_none());
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_slider_sets_it_as_one_step() {
+        let (mut env, _) = editing();
+        let shown = snapshot(&env);
+        let slider = item(&shown, EXPOSURE);
+
+        assert!(send(&mut env, &shown, click(&slider, 1.0), Some(slider.rect)));
+
+        assert_eq!(exposure(&env), Some(200));
+        env.vm.edit_undo();
+        assert_eq!(exposure(&env), Some(0));
+    }
+
+    #[test]
+    fn a_double_click_resets_only_that_value() {
+        let recipe = EditRecipe {
+            contrast: 20,
+            ..toned(40)
+        };
+        let (mut env, _) = editing_with(&[("a.jpg", recipe)]);
+        let shown = snapshot(&env);
+        let slider = item(&shown, EXPOSURE);
+
+        assert!(send(
+            &mut env,
+            &shown,
+            Outcome::DoubleClick(slider.id),
+            Some(slider.rect)
+        ));
+
+        assert_eq!(env.vm.edit_recipe().map(|r| (r.exposure, r.contrast)), Some((0, 20)));
+    }
+
+    #[test]
+    fn the_reset_button_clears_every_value_and_the_crop_as_one_step() {
+        let (mut env, _) = editing_with(&[("a.jpg", cropped(40))]);
+        let shown = snapshot(&env);
+        let button = item(&shown, RESET);
+
+        assert!(send(&mut env, &shown, click(&button, 0.5), Some(button.rect)));
+
+        assert_eq!(env.vm.edit_recipe(), Some(EditRecipe::default()));
+        env.vm.edit_undo();
+        assert_eq!(env.vm.edit_recipe(), Some(cropped(40)));
+    }
+
+    #[test]
+    fn the_before_button_shows_the_unedited_photo_and_is_marked_active() {
+        let (mut env, _) = editing_with(&[("a.jpg", toned(40))]);
+        let shown = snapshot(&env);
+        let button = item(&shown, BEFORE);
+
+        assert!(send(&mut env, &shown, click(&button, 0.5), Some(button.rect)));
+
+        assert!(env.vm.is_before_shown());
+        let kind = item(&snapshot(&env), BEFORE).kind;
+        assert!(matches!(kind, ItemKind::Button { active: true, .. }), "{kind:?}");
+    }
+
+    #[test]
+    fn a_panel_drag_ends_on_release_with_the_release_position() {
+        let (mut env, store) = editing();
+        let shown = snapshot(&env);
+        let slider = item(&shown, EXPOSURE);
+
+        send(&mut env, &shown, moved(&slider, 0.75), Some(slider.rect));
+        assert_eq!(exposure(&env), Some(100));
+        assert_eq!(env.runner.count_of(DELAY), 0);
+        let release = Outcome::DragEnd {
+            id: slider.id,
+            at: at(&slider, 1.0),
+        };
+        send(&mut env, &shown, release, Some(slider.rect));
+
+        assert_eq!(env.runner.count_of(DELAY), 1);
+        settle(&mut env);
+        assert_eq!(store.saves(), [saved("a.jpg", 200)]);
+    }
+
+    #[test]
+    fn a_lost_capture_ends_the_drag_and_keeps_the_last_value() {
+        let (mut env, store) = editing();
+        let shown = snapshot(&env);
+        let slider = item(&shown, EXPOSURE);
+        send(&mut env, &shown, moved(&slider, 0.75), Some(slider.rect));
+
+        send(&mut env, &shown, Outcome::DragCancel(slider.id), None);
+
+        assert_eq!(env.runner.count_of(DELAY), 1);
+        settle(&mut env);
+        assert_eq!(store.saves(), [saved("a.jpg", 100)]);
+    }
+
+    #[test]
+    fn escape_during_a_drag_restores_the_value_without_a_history_step() {
+        let (mut env, store) = editing();
+        env.vm.edit_adjust(1, false);
+        drag(&mut env, 90);
+
+        assert!(env.vm.edit_drag_cancel().is_some());
+
+        assert_eq!(exposure(&env), Some(10));
+        settle(&mut env);
+        assert_eq!(store.saves(), [saved("a.jpg", 10)]);
+        env.vm.edit_undo();
+        assert_eq!(exposure(&env), Some(0), "only the key press was a step");
+    }
+
+    #[test]
+    fn moves_after_a_cancelled_drag_are_ignored_with_the_old_and_the_new_scene() {
+        let (mut env, _) = editing();
+        let old = snapshot(&env);
+        let slider = item(&old, EXPOSURE);
+        send(&mut env, &old, moved(&slider, 0.75), Some(slider.rect));
+        env.vm.edit_drag_cancel();
+
+        send(&mut env, &old, moved(&slider, 1.0), Some(slider.rect));
+        assert_eq!(exposure(&env), Some(0), "the old scene is refused");
+        let new = snapshot(&env);
+        assert!(!send(&mut env, &new, moved(&slider, 1.0), Some(slider.rect)));
+        assert_eq!(exposure(&env), Some(0));
+    }
+
+    #[test]
+    fn a_drag_cancel_without_a_drag_is_none() {
+        let (mut env, _) = editing();
+        assert!(env.vm.edit_drag_cancel().is_none());
+
+        drag(&mut env, 30);
+        env.vm.edit_drag_end();
+        assert!(env.vm.edit_drag_cancel().is_none());
+        assert_eq!(exposure(&env), Some(30));
+    }
+
+    #[test]
+    fn a_press_from_the_previous_photo_changes_nothing() {
+        let (mut env, store) = editing();
+        let old = snapshot(&env);
+        let slider = item(&old, EXPOSURE);
+        send(&mut env, &old, moved(&slider, 0.75), Some(slider.rect));
+
+        env.vm.next();
+        settle(&mut env);
+
+        let new = snapshot(&env);
+        assert!(!send(&mut env, &new, moved(&slider, 1.0), Some(slider.rect)));
+        send(&mut env, &old, moved(&slider, 1.0), Some(slider.rect));
+        assert_eq!(exposure(&env), Some(0));
+        assert_eq!(store.saves(), [saved("a.jpg", 100)]);
+    }
+
+    #[test]
+    fn an_action_of_an_old_folder_load_is_refused() {
+        let (mut env, _) = editing();
+        let mut shown = develop_snapshot(&env);
+        if let Some(target) = shown.target.as_mut() {
+            target.folder_epoch -= 1;
+        }
+        let shown = PanelSnapshot::Develop(shown);
+        let slider = item(&shown, EXPOSURE);
+
+        send(&mut env, &shown, click(&slider, 1.0), Some(slider.rect));
+
+        assert_eq!(exposure(&env), Some(0));
+    }
+
+    #[test]
+    fn a_pixel_next_to_the_middle_means_the_neutral_value() {
+        let (env, _) = editing_with(&[("a.jpg", cropped(0))]);
+        let shown = snapshot(&env);
+        // At 150 % the two physical pixels next to the middle of the panel's slider are a third of a DIP off it.
+        for (code, param) in [(0, EditParam::Exposure), (6, EditParam::CropX), (7, EditParam::CropY)] {
+            let slider = item(&shown, code);
+            let span = slider.rect.width - SLIDER_KNOB_WIDTH;
+            for offset in [-1.0 / 3.0, 0.0, 1.0 / 3.0] {
+                let action = panels::action(&click(&slider, 0.5 + offset / span), Some(slider.rect), &shown);
+                let Some(panels::PanelAction::Develop(action)) = action else {
+                    panic!("no action for {param:?}");
+                };
+                assert_eq!(action.command, develop::Command::Set(param, 0), "{offset}");
+            }
+            for offset in [-1.0, 1.0] {
+                let action = panels::action(&click(&slider, 0.5 + offset / span), Some(slider.rect), &shown);
+                let Some(panels::PanelAction::Develop(action)) = action else {
+                    panic!("no action for {param:?}");
+                };
+                assert!(
+                    matches!(action.command, develop::Command::Set(_, value) if f64::from(value) * offset > 0.0),
+                    "{offset}: {:?}",
+                    action.command
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn undo_in_mid_drag_is_not_undone_by_the_rest_of_the_press() {
+        let (mut env, store) = editing();
+        let old = snapshot(&env);
+        let slider = item(&old, EXPOSURE);
+        send(&mut env, &old, moved(&slider, 0.75), Some(slider.rect));
+
+        let changes = env.vm.edit_undo();
+        assert!(changes.metadata, "the panel is rebuilt");
+        let new = snapshot(&env);
+        assert!(!send(&mut env, &new, moved(&slider, 1.0), Some(slider.rect)));
+        send(&mut env, &old, moved(&slider, 1.0), Some(slider.rect));
+        let release = Outcome::DragEnd {
+            id: slider.id,
+            at: at(&slider, 0.75),
+        };
+        send(&mut env, &old, release, Some(slider.rect));
+        settle(&mut env);
+
+        assert_eq!(exposure(&env), Some(0));
+        assert_eq!(store.saves(), [saved("a.jpg", 0)]);
+        env.vm.edit_undo();
+        assert_eq!(env.vm.status_text(), "Nothing left to undo");
+    }
+
+    #[test]
+    fn a_reset_key_in_mid_drag_is_not_overwritten_by_the_release() {
+        let (mut env, store) = editing();
+        let old = snapshot(&env);
+        let slider = item(&old, EXPOSURE);
+        send(&mut env, &old, moved(&slider, 0.75), Some(slider.rect));
+
+        env.vm.edit_reset(false);
+        let release = Outcome::DragEnd {
+            id: slider.id,
+            at: at(&slider, 0.75),
+        };
+        send(&mut env, &old, release, Some(slider.rect));
+        settle(&mut env);
+
+        assert_eq!(exposure(&env), Some(0));
+        assert_eq!(store.saves(), [saved("a.jpg", 0)]);
+        env.vm.edit_undo();
+        assert_eq!(exposure(&env), Some(100), "the drag is one step, the key another");
+        env.vm.edit_undo();
+        assert_eq!(exposure(&env), Some(0));
+    }
+
+    #[test]
+    fn a_key_that_changes_nothing_still_ends_the_press_and_the_next_one_works() {
+        let (mut env, _) = editing();
+        let old = snapshot(&env);
+        let slider = item(&old, EXPOSURE);
+        send(&mut env, &old, moved(&slider, 1.0), Some(slider.rect));
+
+        // Already at the highest value.
+        let changes = env.vm.edit_adjust(1, false);
+        assert!(changes.metadata, "the panel is rebuilt");
+        send(&mut env, &old, moved(&slider, 0.75), Some(slider.rect));
+        assert_eq!(exposure(&env), Some(200));
+
+        let new = snapshot(&env);
+        let slider = item(&new, EXPOSURE);
+        assert!(send(&mut env, &new, moved(&slider, 0.75), Some(slider.rect)));
+        assert_eq!(exposure(&env), Some(100));
+    }
+
+    #[test]
+    fn hiding_the_develop_panel_ends_a_drag() {
+        let (mut env, _) = editing();
+        drag(&mut env, 40);
+
+        env.vm.want_panels(&[PanelKind::Develop]);
+        assert_eq!(env.runner.count_of(DELAY), 0);
+        env.vm.want_panels(&[]);
+
+        assert_eq!(env.runner.count_of(DELAY), 1);
+    }
+}

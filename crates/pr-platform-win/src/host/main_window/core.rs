@@ -1052,6 +1052,11 @@ impl MainWindowInner {
         &self.view_model
     }
 
+    /// Accessor: the frame clock of the window.
+    pub(crate) fn frame_clock(&self) -> &Rc<dyn HostFrameClock> {
+        &self.frame_clock
+    }
+
     /// records that a command was refused because the view model was busy (a modal command is running its nested loop). Callers also log.
     pub(crate) fn note_dropped_command(&self) {
         self.modal_intents.note_dropped_command();
