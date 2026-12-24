@@ -10,7 +10,7 @@ use std::time::Duration;
 use pr_core::edit::preset::{
     EditClipboard, MAX_NAME_CHARS, Preset, PresetStore, PresetValues, SaveOutcome, preset_name,
 };
-use pr_core::edit::recipe::{CropRecipe, EditRecipe};
+use pr_core::edit::recipe::{CropRecipe, DevelopTone, EditRecipe, Geometry};
 use pr_core::edit::store::{EditStore, Fingerprint};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
@@ -56,7 +56,35 @@ fn values(exposure: i32, temperature: i32, tint: i32, contrast: i32) -> PresetVa
         temperature,
         tint,
         contrast,
+        develop: DevelopTone::default(),
     }
+}
+
+const DEVELOP: DevelopTone = DevelopTone {
+    highlights: -40,
+    shadows: 30,
+    whites: 20,
+    blacks: -10,
+    vibrance: 50,
+    saturation: -60,
+    curve: [1, -2, 3],
+};
+
+const GEOMETRY: Geometry = Geometry {
+    turns: 1,
+    straighten: 120,
+};
+
+/// `values` with every new value set.
+fn developed(exposure: i32) -> PresetValues {
+    PresetValues {
+        develop: DEVELOP,
+        ..values(exposure, 0, 0, 0)
+    }
+}
+
+fn json(text: &str) -> serde_json::Value {
+    serde_json::from_str(text).expect("json")
 }
 
 fn recipe(exposure: i32, temperature: i32, tint: i32, contrast: i32, crop: Option<CropRecipe>) -> EditRecipe {
@@ -107,6 +135,182 @@ fn applying_a_neutral_preset_resets_the_tone_and_keeps_the_crop() {
 fn applying_clamps_values_out_of_range() {
     let applied = values(i32::MAX, i32::MIN, 101, -101).apply_to(&EditRecipe::default());
     assert_eq!(applied, recipe(200, -100, 100, -100, None));
+}
+
+#[test]
+fn applying_sets_the_new_values_and_keeps_crop_turns_and_straighten() {
+    let target = EditRecipe {
+        crop: Some(CROP),
+        develop: DevelopTone {
+            whites: 99,
+            ..DevelopTone::default()
+        },
+        geometry: GEOMETRY,
+        ..EditRecipe::default()
+    };
+
+    let applied = developed(5).apply_to(&target);
+
+    assert_eq!(
+        applied,
+        EditRecipe {
+            exposure: 5,
+            develop: DEVELOP,
+            ..target
+        }
+    );
+    // A preset without new values, an old one included, sets them to 0.
+    assert_eq!(values(5, 0, 0, 0).apply_to(&target).develop, DevelopTone::default());
+}
+
+#[test]
+fn a_copy_carries_the_new_values_and_never_the_geometry_of_the_source() {
+    let source = EditRecipe {
+        crop: Some(CROP),
+        develop: DEVELOP,
+        geometry: GEOMETRY,
+        ..EditRecipe::default()
+    };
+    let mut clipboard = EditClipboard::default();
+    clipboard.copy(&source);
+
+    let pasted = clipboard.paste(&EditRecipe::default()).expect("copied");
+
+    assert_eq!(
+        pasted,
+        EditRecipe {
+            develop: DEVELOP,
+            ..EditRecipe::default()
+        }
+    );
+}
+
+#[test]
+fn new_values_out_of_range_are_clamped() {
+    let wild = DevelopTone {
+        highlights: 101,
+        curve: [-101, 0, i32::MAX],
+        ..DevelopTone::default()
+    };
+    let values = PresetValues {
+        develop: wild,
+        ..PresetValues::default()
+    };
+    assert_eq!(values.clamped().develop, wild.clamped());
+    assert_eq!(values.apply_to(&EditRecipe::default()).develop, wild.clamped());
+}
+
+#[test]
+fn new_values_are_saved_with_a_stamp_of_the_first_four_and_loaded_again() {
+    let f = Fixture::new();
+    let store = f.store();
+    save(&store, "a", developed(7));
+    save(&store, "plain", values(1, 0, 0, 0));
+
+    let value = json(&f.text());
+    assert_eq!(value["presets"][0]["develop"]["highlights"], -40);
+    assert_eq!(
+        value["presets"][0]["develop"]["stamp"],
+        json(r#"{"exposure":7,"temperature":0,"tint":0,"contrast":0}"#)
+    );
+    assert!(value["presets"][1].get("develop").is_none());
+    assert_eq!(
+        f.store().load().expect("load"),
+        [preset("a", developed(7)), preset("plain", values(1, 0, 0, 0))]
+    );
+    assert_eq!(save(&store, "a", developed(7)), SaveOutcome::Unchanged);
+}
+
+#[test]
+fn the_same_name_with_other_new_values_is_asked_before_replacing() {
+    let f = Fixture::new();
+    let store = f.store();
+    save(&store, "a", developed(7));
+    let before = f.text();
+
+    let outcome = save(&store, "a", values(7, 0, 0, 0));
+
+    let old = preset("a", developed(7));
+    assert_eq!(outcome, SaveOutcome::NameTaken(old.clone()));
+    assert_eq!(f.text(), before);
+    store.save("a", values(7, 0, 0, 0), Some(&old)).expect("replace");
+    assert_eq!(store.load().expect("load"), [preset("a", values(7, 0, 0, 0))]);
+    // Nothing of the old values is left to come back.
+    assert!(json(&f.text())["presets"][0].get("develop").is_none());
+}
+
+#[test]
+fn a_preset_replaced_by_an_older_build_has_no_new_values_and_loses_nothing() {
+    let f = Fixture::new();
+    let store = f.store();
+    save(&store, "a", developed(7));
+    // What an older build does: it writes the four values and leaves the rest of the item.
+    let mut value = json(&f.text());
+    value["presets"][0]["exposure"] = 8.into();
+    f.put(value.to_string().as_bytes());
+    let before = f.text();
+
+    let old = preset("a", values(8, 0, 0, 0));
+    assert_eq!(store.load().expect("load"), std::slice::from_ref(&old));
+    assert_eq!(save(&store, "a", values(8, 0, 0, 0)), SaveOutcome::Unchanged);
+    assert_eq!(f.text(), before);
+
+    assert_eq!(save(&store, "a", developed(8)), SaveOutcome::NameTaken(old.clone()));
+    store.save("a", developed(8), Some(&old)).expect("replace");
+    assert_eq!(store.load().expect("load"), [preset("a", developed(8))]);
+}
+
+#[test]
+fn a_develop_object_without_a_stamp_counts_as_absent() {
+    let f = Fixture::new();
+    f.put(br#"{"version":1,"presets":[{"name":"a","develop":{"highlights":5}},{"name":"b","develop":7}]}"#);
+    assert_eq!(
+        f.store().load().expect("load"),
+        [
+            preset("a", PresetValues::default()),
+            preset("b", PresetValues::default())
+        ]
+    );
+}
+
+#[test]
+fn unknown_keys_inside_develop_survive_a_replacement() {
+    let f = Fixture::new();
+    f.put(br#"{"version":1,"presets":[{"name":"a","develop":{"grain":3,"stamp":{}}}]}"#);
+    let store = f.store();
+    let loaded = store.load().expect("load");
+
+    store.save("a", developed(2), Some(&loaded[0])).expect("replace");
+    assert_eq!(json(&f.text())["presets"][0]["develop"]["grain"], 3);
+
+    let old = preset("a", developed(2));
+    store.save("a", values(2, 0, 0, 0), Some(&old)).expect("reset");
+    let develop = json(&f.text())["presets"][0]["develop"].clone();
+    assert_eq!(
+        develop,
+        json(r#"{"grain":3,"stamp":{"exposure":2,"temperature":0,"tint":0,"contrast":0}}"#)
+    );
+}
+
+#[test]
+fn a_preset_of_a_newer_process_is_not_offered_and_not_replaced() {
+    let f = Fixture::new();
+    f.put(
+        br#"{"version":1,"presets":[{"name":"new","develop":{"process":2,"stamp":{}}},
+          {"name":"NEW","exposure":1},{"name":"b"}]}"#,
+    );
+    let before = f.text();
+    let store = f.store();
+
+    assert_eq!(store.load().expect("load"), [preset("b", PresetValues::default())]);
+    assert!(matches!(
+        store.save("new", values(1, 0, 0, 0), None),
+        Err(StoreError::Newer)
+    ));
+    assert_eq!(f.text(), before);
+    // The other presets can still be saved, and it stays.
+    save(&store, "c", values(1, 0, 0, 0));
+    assert_eq!(json(&f.text())["presets"][0]["develop"]["process"], 2);
 }
 
 #[test]
