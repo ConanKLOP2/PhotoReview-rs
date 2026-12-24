@@ -67,6 +67,8 @@ pub enum WorkspaceText {
     /// The button that opens the crop frame.
     Crop,
     KeepRatio,
+    /// The status line when a command for one photo is refused.
+    NotWithSelection,
 }
 
 impl WorkspaceText {
@@ -127,6 +129,7 @@ impl WorkspaceText {
         Self::BeforeShown,
         Self::Crop,
         Self::KeepRatio,
+        Self::NotWithSelection,
     ];
 }
 
@@ -187,6 +190,7 @@ fn english(text: WorkspaceText) -> String {
         WorkspaceText::BeforeShown => "Before: the unedited photo".to_owned(),
         WorkspaceText::Crop => "Crop".to_owned(),
         WorkspaceText::KeepRatio => "Keep ratio".to_owned(),
+        WorkspaceText::NotWithSelection => "Not available while several photos are selected".to_owned(),
     }
 }
 
@@ -247,15 +251,29 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::BeforeShown => "Trước khi sửa: ảnh gốc".to_owned(),
         WorkspaceText::Crop => "Cắt ảnh".to_owned(),
         WorkspaceText::KeepRatio => "Giữ tỉ lệ".to_owned(),
+        WorkspaceText::NotWithSelection => "Không dùng được khi đang chọn nhiều ảnh".to_owned(),
     }
+}
+
+fn is_vietnamese(language_code: &str) -> bool {
+    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
+    primary.eq_ignore_ascii_case("vi")
 }
 
 /// The text for a language code (`"vi"`, `"vi-VN"`, any case = Vietnamese; everything else English).
 pub fn text_for(language_code: &str, text: WorkspaceText) -> String {
-    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
-    if primary.eq_ignore_ascii_case("vi") {
+    if is_vietnamese(language_code) {
         vietnamese(text)
     } else {
         english(text)
+    }
+}
+
+/// How many photos are selected; `count` is two or more, so English needs no singular.
+pub fn selected_count(language_code: &str, count: usize) -> String {
+    if is_vietnamese(language_code) {
+        format!("Đã chọn {count} ảnh")
+    } else {
+        format!("{count} photos selected")
     }
 }

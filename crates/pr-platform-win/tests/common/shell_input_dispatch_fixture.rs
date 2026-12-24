@@ -293,6 +293,8 @@ pub struct RecordingHost {
     pub workspace: Cell<pr_app::input::shortcut_router::WorkspaceKeys>,
     /// The selected grid cell is off screen.
     pub selection_hidden: Cell<bool>,
+    /// Several photos are selected.
+    pub several_selected: Cell<bool>,
     /// How often `reveal_grid_selection` was called.
     pub reveals: Cell<u32>,
 }
@@ -326,6 +328,7 @@ impl RecordingHost {
             survey_selections: RefCell::new(Vec::new()),
             workspace: Cell::default(),
             selection_hidden: Cell::new(false),
+            several_selected: Cell::new(false),
             reveals: Cell::new(0),
         })
     }
@@ -387,6 +390,9 @@ impl ShellInputHost for RecordingHost {
     }
     fn grid_selection_visible(&self) -> bool {
         !self.selection_hidden.get()
+    }
+    fn grid_has_selection(&self) -> bool {
+        self.several_selected.get()
     }
     fn reveal_grid_selection(&self) {
         self.reveals.set(self.reveals.get() + 1);

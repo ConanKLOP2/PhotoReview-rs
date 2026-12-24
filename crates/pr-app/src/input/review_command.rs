@@ -150,8 +150,10 @@ pub enum ReviewCommandType {
     PasteEdits = 59,
     /// Rust-only (W4): takes back the last edit step of the photo; never a file action.
     EditUndo = 60,
+    /// Rust-only (multi-select): Ctrl+A, every photo of the shown list.
+    SelectAll = 61,
     /// Rust-only: brings back the edit step the last undo or jump left.
-    EditRedo = 61,
+    EditRedo = 62,
 }
 
 impl ReviewCommandType {
@@ -206,6 +208,7 @@ impl ReviewCommandType {
                 | Self::CopyEdits
                 | Self::PasteEdits
                 | Self::EditUndo
+                | Self::SelectAll
                 | Self::EditRedo
         )
     }
@@ -229,6 +232,12 @@ impl ReviewCommandType {
                 | Self::OpenInDefaultEditor
                 | Self::ToggleCaptureMember
         )
+    }
+
+    /// Rust-only (multi-select): with a selection the command is about all of it. The survey mark and the RAW/JPEG
+    /// toggle stay about the current photo.
+    pub fn takes_selection(self) -> bool {
+        self.acts_on_selection() && !matches!(self, Self::MarkForSurvey | Self::ToggleCaptureMember)
     }
 }
 
@@ -460,5 +469,6 @@ impl ReviewCommand {
     pub const COPY_EDITS: Self = Self::new(ReviewCommandType::CopyEdits);
     pub const PASTE_EDITS: Self = Self::new(ReviewCommandType::PasteEdits);
     pub const EDIT_UNDO: Self = Self::new(ReviewCommandType::EditUndo);
+    pub const SELECT_ALL: Self = Self::new(ReviewCommandType::SelectAll);
     pub const EDIT_REDO: Self = Self::new(ReviewCommandType::EditRedo);
 }

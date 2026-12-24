@@ -225,6 +225,29 @@ fn escape_never_closes_the_window_in_the_workspace() {
 }
 
 #[test]
+fn ctrl_a_selects_all_in_the_loupe_and_the_grid_only() {
+    let default = router();
+    for workspace in WORKSPACE {
+        let expected = matches!(workspace, WorkspaceKeys::Loupe | WorkspaceKeys::Grid);
+        assert_eq!(
+            press(&default, KeyId::A, CTRL, state(workspace)) == Some(ReviewCommand::SELECT_ALL),
+            expected,
+            "{workspace:?}"
+        );
+    }
+    assert_eq!(press(&default, KeyId::A, CTRL, state(WorkspaceKeys::Off)), None);
+    let rebound = ShortcutMappings {
+        skip: "A".to_owned(),
+        ..ShortcutMappings::default()
+    };
+    let rebound = ShortcutRouter::from_settings(&rebound, &actions());
+    assert_ne!(
+        press(&rebound, KeyId::A, CTRL, state(WorkspaceKeys::Grid)),
+        Some(ReviewCommand::SELECT_ALL)
+    );
+}
+
+#[test]
 fn enter_closes_the_crop_frame() {
     let router = router();
     assert_eq!(

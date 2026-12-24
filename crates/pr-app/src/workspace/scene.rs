@@ -56,8 +56,11 @@ pub enum ItemKind {
     },
     Thumbnail {
         path: String,
+        /// One of the selected photos.
         selected: bool,
         current: bool,
+        /// Marked for the next survey.
+        marked: bool,
     },
     Histogram {
         bins: Arc<HistogramBins>,

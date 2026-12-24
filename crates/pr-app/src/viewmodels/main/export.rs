@@ -12,6 +12,7 @@ use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::eq_ignore_case;
 
+use super::selection::PhotoCommand;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::EditLook;
 use crate::coordinators::export::{
@@ -59,6 +60,9 @@ impl MainViewModel {
         };
         if self.is_closed {
             return ChangeSet::default();
+        }
+        if let Some(refused) = self.route_photo_command(PhotoCommand::Export) {
+            return refused;
         }
         if self.is_exporting() {
             let text = self.export_sentence(ExportText::Busy);

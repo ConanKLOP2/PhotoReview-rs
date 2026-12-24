@@ -467,6 +467,14 @@ impl ShortcutRouter {
         if !state.has_image {
             return None;
         }
+        // Library only: the Loupe and the grid have a selection.
+        if modifiers == KeyModifiers::CONTROL
+            && key == KeyId::A
+            && matches!(state.workspace, WorkspaceKeys::Loupe | WorkspaceKeys::Grid)
+            && self.is_free(key)
+        {
+            return found(ReviewCommand::SELECT_ALL);
+        }
         if bare && self.is_free(key) {
             match key {
                 KeyId::G => return found(ReviewCommand::SHOW_GRID),

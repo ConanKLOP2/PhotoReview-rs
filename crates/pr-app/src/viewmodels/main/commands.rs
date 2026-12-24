@@ -29,6 +29,7 @@ use pr_l10n::template::LocArg;
 use super::collections::CollectionOp;
 use super::navigation::{Deferred, OpenPurpose};
 use super::rating::AfterWrites;
+use super::selection::PhotoCommand;
 use super::state::{ChangeSet, MainEvent, MainProperty, MainViewModel};
 use crate::coordinators::duplicate_cleanup::{
     DuplicateCleanupCx, DuplicateCleanupEvent, DuplicateCleanupStep, RecycleOutcome,
@@ -193,6 +194,9 @@ impl MainViewModel {
     /// sent the event inside the call, so the inbox is drained at once (the confirmation dialog of the C# prefix appears without a
     /// dispatcher hop); `Queued` waits for the successor post.
     pub(super) fn submit_queued(&mut self, kind: QueuedKind) -> ChangeSet {
+        if let Some(refused) = self.route_photo_command(PhotoCommand::File) {
+            return refused;
+        }
         let ticket = self.next_ticket;
         self.next_ticket += 1;
         // R02: the identity of the folder load the user was looking at.
@@ -321,6 +325,10 @@ impl MainViewModel {
     /// its turn and waits (`AfterWrites::FileTurn`); once it runs, later writes of that base name wait for it. It waits
     /// the same way for a running collection toggle (L8), which would else write the path the photo had.
     pub(super) fn run_queued_command(&mut self, ticket: u64, turn: GateTurn) -> ChangeSet {
+        // Rust-only (multi-select): photos were selected while the command waited for its turn.
+        if self.selected_count() > 0 {
+            return self.refuse_queued_command(ticket, turn);
+        }
         let (source, compare_selected) = match self.queued_source(ticket) {
             QueuedSource::Gone => return self.refuse_queued_command(ticket, turn),
             QueuedSource::Cell(path) => (Some(path.clone()), Some(path)),
@@ -840,6 +848,9 @@ impl MainViewModel {
 
     /// Port of MainViewModel.LaunchExternalEditor, C# 7eaee2a2 lines805-829.
     fn launch_external_editor(&mut self, editor: &ExternalEditor) -> Result<ChangeSet, ExternalEditorBug> {
+        if let Some(refused) = self.route_photo_command(PhotoCommand::ExternalEditor) {
+            return Ok(refused);
+        }
         let Some(shown) = self.current_file_path() else {
             return Ok(ChangeSet::default());
         };

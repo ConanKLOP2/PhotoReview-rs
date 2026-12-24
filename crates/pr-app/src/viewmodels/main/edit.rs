@@ -286,6 +286,12 @@ impl MainViewModel {
         if !self.deferred.is_empty() || self.multi_view_visible() || !same_photo {
             return self.show_action_not_run();
         }
+        // Rust-only (multi-select): what would change one photo of a selection.
+        if matches!(action, EditAction::Paste | EditAction::ApplyPreset(_))
+            && let Some(refused) = self.route_photo_command(super::selection::PhotoCommand::Edit)
+        {
+            return refused;
+        }
         match action {
             EditAction::Toggle => self.toggle_edit_mode(),
             EditAction::Copy => {

@@ -179,7 +179,7 @@ fn only_the_cells_on_screen_are_listed_with_the_next_screen_behind_them() {
 }
 
 #[test]
-fn a_click_shows_the_photo_and_ctrl_click_marks_it() {
+fn a_click_shows_the_photo_and_ctrl_click_selects_it() {
     let mut rig = Rig::new(4, false);
     let snapshot = rig.snapshot(0.0);
 
@@ -191,11 +191,13 @@ fn a_click_shows_the_photo_and_ctrl_click_marks_it() {
     assert!(!rig.env.vm.is_action_target(&rig.paths[1], snapshot.folder));
     assert!(!rig.env.vm.is_action_target(&rig.paths[2], snapshot.folder - 1));
 
-    let mark = filmstrip::action(&click(1, true), None, &snapshot).expect("a cell");
-    filmstrip::apply(&mut rig.env.vm, &mark);
-    assert!(rig.env.vm.survey_marks().contains(&rig.paths[1]));
-    assert_eq!(rig.env.vm.catalog().current_index(), 2, "a mark moves nowhere");
-    assert!(rig.snapshot(0.0).cells[1].badge.marked);
+    let select = filmstrip::action(&click(1, true), None, &snapshot).expect("a cell");
+    filmstrip::apply(&mut rig.env.vm, &select);
+    assert_eq!(rig.env.vm.selected_photos(), rig.paths[1..3]);
+    assert_eq!(rig.env.vm.catalog().current_index(), 2, "selecting moves nowhere");
+    let shown = rig.snapshot(0.0);
+    assert!(shown.cells[1].selected && shown.cells[2].selected);
+    assert!(shown.header.contains("2 photos selected"), "{}", shown.header);
 }
 
 #[test]

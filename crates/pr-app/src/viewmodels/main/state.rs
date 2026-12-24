@@ -63,6 +63,7 @@ use crate::viewmodels::info_overlay::{
     FolderInfoLabels, InfoOverlayChanges, InfoOverlayRefresh, InfoOverlayViewModel, SearchOutcome,
     SiblingSearch as OverlaySiblingSearch, ViewInputs,
 };
+use crate::viewmodels::selection::PhotoSelection;
 use crate::viewmodels::survey::{SurveyMarks, SurveyViewModel};
 use crate::viewmodels::viewer_state::{ViewerChanges, ViewerState, ViewerUpdate};
 
@@ -924,6 +925,9 @@ pub struct MainViewModel {
     // ---- Rust-only (C6): the photos marked for a survey (the survey itself lives in the presenter) ----
     pub(super) survey_marks: SurveyMarks,
 
+    // ---- Rust-only (multi-select): the selected photos ----
+    pub(super) selection: PhotoSelection,
+
     // ---- Rust-only (E6): JPEG export (`export`) ----
     pub(super) export: ExportState,
 
@@ -1041,6 +1045,7 @@ impl MainViewModel {
             library: LibraryState::default(),
             collections: CollectionsState::default(),
             survey_marks: SurveyMarks::default(),
+            selection: PhotoSelection::default(),
             export: ExportState::default(),
             edit: EditMode::default(),
             workspace: WorkspaceState::default(),
@@ -1208,6 +1213,8 @@ impl MainViewModel {
             || !self.event_status.text.is_empty()
             || !self.folder_open_error.is_empty()
             || self.presenter.status_needs_attention()
+            // Rust-only (multi-select): commands are refused, so the count must be seen.
+            || self.selected_count() > 0
             // Rust-only (E4): the info layer, which holds the edit panel (E5), does not fade while editing.
             || self.is_edit_mode()
     }
@@ -1254,6 +1261,13 @@ impl MainViewModel {
         }
         if !self.folder_open_error.is_empty() && !self.presenter.status_needs_attention() {
             return self.folder_open_error.clone();
+        }
+        // Rust-only (multi-select): read from the live set, so that it can neither get lost nor go stale.
+        if let Some(count) = self
+            .selected_count_label()
+            .filter(|_| !self.presenter.status_needs_attention())
+        {
+            return count;
         }
         if self.presenter.zoom_detail().is_raw_decode_indicator_visible() && !self.presenter.status_needs_attention() {
             return self.with_ctx(crate::viewmodels::format::status::decoding_raw);
@@ -1788,7 +1802,12 @@ impl MainViewModel {
     ) -> ChangeSet {
         let changes = self.with_presenter(|presenter, env| presenter.present(env, request));
         match changes {
-            Ok(changes) => self.finish_presenter_call(changes),
+            Ok(changes) => {
+                // Rust-only (multi-select): every way to another photo passes here.
+                let mut result = self.follow_selection();
+                result.merge(self.finish_presenter_call(changes));
+                result
+            }
             Err(error) => {
                 self.log.error("Could not present the selected path", Some(&error));
                 ChangeSet::default()

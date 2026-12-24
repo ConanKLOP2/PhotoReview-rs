@@ -163,6 +163,10 @@ pub trait ShellInputHost {
     fn grid_selection_visible(&self) -> bool {
         true
     }
+    /// Rust-only (multi-select): several photos are selected. Default: no.
+    fn grid_has_selection(&self) -> bool {
+        false
+    }
     /// Rust-only (W4): scrolls the grid to the selected cell. Default: nothing.
     fn reveal_grid_selection(&self) {}
 }
@@ -1259,7 +1263,12 @@ impl InputCore {
                 self.escape_used.set(true);
             }
             // Rust-only (W4): in the grid a file key acts only on a cell that is on screen; else it only shows it.
-            if workspace == WorkspaceKeys::Grid && command.kind.acts_on_selection() && !host.grid_selection_visible() {
+            // A selection is wider than the screen; its commands say how many photos they take.
+            if workspace == WorkspaceKeys::Grid
+                && command.kind.acts_on_selection()
+                && !(command.kind.takes_selection() && host.grid_has_selection())
+                && !host.grid_selection_visible()
+            {
                 host.reveal_grid_selection();
                 return true;
             }

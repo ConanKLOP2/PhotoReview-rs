@@ -7,7 +7,7 @@
 use crate::coordinators::thumbnail_loader::ThumbRequest;
 use crate::input::primitives::{RectD, SizeD};
 use crate::input::review_command::ReviewCommand;
-use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
+use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions, SelectKind};
 use crate::workspace::builder::{GROUP_GRID, PanelBuilder, PanelUi};
 use crate::workspace::interact::Outcome;
 use crate::workspace::layout::WorkspaceView;
@@ -50,9 +50,11 @@ pub enum Action {
         path: String,
         folder: i64,
     },
-    ToggleMark {
+    /// Ctrl+click or Shift+click.
+    Select {
         path: String,
         folder: i64,
+        kind: SelectKind,
     },
     /// A right click: the photo is shown, then the window opens its menu.
     Menu {
@@ -188,8 +190,9 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             cell.rect,
             ItemKind::Thumbnail {
                 path: cell.path.clone(),
-                selected: cell.badge.marked,
+                selected: cell.selected,
                 current: cell.current,
+                marked: cell.badge.marked,
             },
             true,
         );
@@ -201,14 +204,13 @@ pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> O
     let folder = snapshot.folder;
     let path = |index: u32| Some(snapshot.cell(index)?.path.clone());
     match *outcome {
-        Outcome::Click { id, ctrl: true, .. } => Some(Action::ToggleMark {
-            path: path(id.index)?,
-            folder,
-        }),
-        Outcome::Click { id, ctrl: false, .. } => Some(Action::Show {
-            path: path(id.index)?,
-            folder,
-        }),
+        Outcome::Click { id, ctrl, shift, .. } => {
+            let path = path(id.index)?;
+            Some(match filmstrip::select_kind(ctrl, shift) {
+                Some(kind) => Action::Select { path, folder, kind },
+                None => Action::Show { path, folder },
+            })
+        }
         Outcome::DoubleClick(id) => Some(Action::Open {
             path: path(id.index)?,
             folder,
@@ -225,7 +227,7 @@ pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> O
 pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
     match action {
         Action::Show { path, folder } | Action::Menu { path, folder } => vm.show_photo(path, *folder),
-        Action::ToggleMark { path, folder } => vm.toggle_survey_mark_of(path, *folder),
+        Action::Select { path, folder, kind } => vm.select_photo(path, *folder, *kind),
         Action::Open { path, folder } => {
             // A cell of another folder load must not even leave the grid.
             if *folder != vm.workspace_revisions().folder {

@@ -138,6 +138,14 @@ pub fn paint(
                 context.draw_image(image.as_ref(), destination, None, ImageInterpolation::Linear, 1.0);
             }
         }
+        if let ItemKind::Thumbnail {
+            selected: true,
+            current,
+            ..
+        } = item.kind
+        {
+            paint_selection(context, item.rect, current, &palette);
+        }
         paint_badges(context, item.rect, cell, &palette, text);
         if clip.is_some() {
             // Pushed above; a failure would only surface at `EndDraw`, which reports it.
@@ -145,6 +153,18 @@ pub fn paint(
         }
     }
     waiting
+}
+
+/// The wash and frame of a selected cell, over the picture so that they show on a photo that fills it. The current
+/// photo is always one of the set: only the colour of its frame tells it apart.
+pub fn paint_selection(context: &mut dyn DrawContext, cell: RectD, current: bool, palette: &WorkspacePalette) {
+    let wash = ColorF {
+        a: 0.25,
+        ..palette.accent
+    };
+    context.fill_rectangle(cell, wash);
+    let frame = if current { palette.text } else { palette.accent };
+    context.draw_rectangle(cell, frame, 2.0);
 }
 
 fn paint_badges(
