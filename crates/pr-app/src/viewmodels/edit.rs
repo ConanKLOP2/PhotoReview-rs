@@ -40,6 +40,10 @@ pub enum EditParam {
     Blacks,
     Vibrance,
     Saturation,
+    /// The tone curve at 25, 50 and 75 % of the input.
+    CurveLow,
+    CurveMiddle,
+    CurveHigh,
     /// The value is the index in [`CROP_RATIOS`], -1 for another ratio (only a file edited by hand has one).
     CropRatio,
     /// Thousandths of the largest rectangle of the ratio.
@@ -52,7 +56,7 @@ pub enum EditParam {
 
 impl EditParam {
     /// In the order of the panel's rows and of Up and Down.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 17] = [
         Self::Exposure,
         Self::Temperature,
         Self::Tint,
@@ -63,6 +67,9 @@ impl EditParam {
         Self::Blacks,
         Self::Vibrance,
         Self::Saturation,
+        Self::CurveLow,
+        Self::CurveMiddle,
+        Self::CurveHigh,
         Self::CropRatio,
         Self::CropSize,
         Self::CropX,
@@ -81,13 +88,14 @@ impl EditParam {
         Self::ALL.get(to).copied().unwrap_or(self)
     }
 
-    /// The group Shift+Up and Shift+Down walk: first values, light, colour, crop. Each is a run of [`Self::ALL`].
+    /// The group Shift+Up and Shift+Down walk: first values, light, colour, curve, crop. Each is a run of [`Self::ALL`].
     fn group(self) -> u8 {
         match self {
             Self::Exposure | Self::Temperature | Self::Tint | Self::Contrast => 0,
             Self::Highlights | Self::Shadows | Self::Whites | Self::Blacks => 1,
             Self::Vibrance | Self::Saturation => 2,
-            Self::CropRatio | Self::CropSize | Self::CropX | Self::CropY => 3,
+            Self::CurveLow | Self::CurveMiddle | Self::CurveHigh => 3,
+            Self::CropRatio | Self::CropSize | Self::CropX | Self::CropY => 4,
         }
     }
 
@@ -118,6 +126,9 @@ impl EditParam {
             Self::Blacks => recipe.develop.blacks,
             Self::Vibrance => recipe.develop.vibrance,
             Self::Saturation => recipe.develop.saturation,
+            Self::CurveLow => recipe.develop.curve[0],
+            Self::CurveMiddle => recipe.develop.curve[1],
+            Self::CurveHigh => recipe.develop.curve[2],
             Self::CropRatio => CROP_RATIOS
                 .iter()
                 .position(|&ratio| ratio == (crop.ratio_width, crop.ratio_height))
@@ -141,6 +152,9 @@ impl EditParam {
             Self::Blacks => recipe.develop.blacks = value,
             Self::Vibrance => recipe.develop.vibrance = value,
             Self::Saturation => recipe.develop.saturation = value,
+            Self::CurveLow => recipe.develop.curve[0] = value,
+            Self::CurveMiddle => recipe.develop.curve[1] = value,
+            Self::CurveHigh => recipe.develop.curve[2] = value,
             Self::CropRatio | Self::CropSize | Self::CropX | Self::CropY => {
                 recipe.crop = Some(self.with_crop(recipe.crop.unwrap_or_default(), value));
             }
@@ -170,7 +184,10 @@ impl EditParam {
             | Self::Whites
             | Self::Blacks
             | Self::Vibrance
-            | Self::Saturation => {}
+            | Self::Saturation
+            | Self::CurveLow
+            | Self::CurveMiddle
+            | Self::CurveHigh => {}
         }
         crop
     }
@@ -190,7 +207,10 @@ impl EditParam {
             | Self::Whites
             | Self::Blacks
             | Self::Vibrance
-            | Self::Saturation => (5, 20),
+            | Self::Saturation
+            | Self::CurveLow
+            | Self::CurveMiddle
+            | Self::CurveHigh => (5, 20),
             Self::CropRatio => (1, 1),
             Self::CropSize => (10, 100),
             Self::CropX | Self::CropY => (50, 250),
@@ -233,7 +253,10 @@ impl EditParam {
             | Self::Whites
             | Self::Blacks
             | Self::Vibrance
-            | Self::Saturation => (-SLIDER_LIMIT, SLIDER_LIMIT),
+            | Self::Saturation
+            | Self::CurveLow
+            | Self::CurveMiddle
+            | Self::CurveHigh => (-SLIDER_LIMIT, SLIDER_LIMIT),
             Self::CropRatio => (0, i32::try_from(CROP_RATIOS.len() - 1).unwrap_or(0)),
             Self::CropSize => (1, CROP_SIZE_FULL),
             Self::CropX | Self::CropY => (-CROP_OFFSET_LIMIT, CROP_OFFSET_LIMIT),

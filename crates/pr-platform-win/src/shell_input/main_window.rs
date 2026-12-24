@@ -305,6 +305,10 @@ impl ShellInputHost for MainWindowInputHost {
         self.query(|vm| vm.cancel_duplicate_check()).unwrap_or(false)
     }
 
+    fn cancel_batch(&self) -> bool {
+        self.query(|vm| vm.cancel_batch()).unwrap_or(false)
+    }
+
     fn cancel_export(&self) -> bool {
         self.query(|vm| vm.cancel_export()).unwrap_or(false)
     }
@@ -466,6 +470,7 @@ impl ShellInputHost for MainWindowInputHost {
             | ReviewCommandType::CopyEdits
             | ReviewCommandType::PasteEdits
             | ReviewCommandType::EditUndo
+            | ReviewCommandType::EditRedo
             | ReviewCommandType::SelectAll => self.call(|vm| vm.apply_workspace_command(command)),
             // The viewport commands never arrive here: `ShellInput` handled them.
             ReviewCommandType::ZoomToggleActual

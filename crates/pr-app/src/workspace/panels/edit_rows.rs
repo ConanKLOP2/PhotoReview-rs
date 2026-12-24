@@ -1,8 +1,12 @@
 //! Rust-only (no C# counterpart): the row of one edit parameter (its value text and its mouse slider), shared by the
 //! panels that hold parameters, and which panel holds which.
 
+use pr_core::edit::recipe::EditRecipe;
+
 use crate::input::primitives::{PointD, RectD};
+use crate::localization::feature_texts::{self, FeatureText};
 use crate::viewmodels::edit::EditParam;
+use crate::viewmodels::main::MainViewModel;
 use crate::workspace::builder::PanelBuilder;
 use crate::workspace::panels::PanelKind;
 use crate::workspace::panels::develop::Target;
@@ -47,7 +51,33 @@ pub fn panel_of(param: EditParam) -> PanelKind {
         | EditParam::CropSize
         | EditParam::CropX
         | EditParam::CropY => PanelKind::Develop,
+        EditParam::CurveLow | EditParam::CurveMiddle | EditParam::CurveHigh => PanelKind::Curve,
     }
+}
+
+/// The parameters of the panel `kind`, in the order of its rows.
+pub fn params_of(kind: PanelKind) -> impl Iterator<Item = EditParam> {
+    EditParam::ALL.into_iter().filter(move |&param| panel_of(param) == kind)
+}
+
+/// The value texts (the chosen one marked) and the sliders of the panel `kind`.
+pub(super) fn rows(vm: &MainViewModel, recipe: &EditRecipe, kind: PanelKind) -> (Vec<String>, Vec<SliderRow>) {
+    let chosen = vm.edit_param();
+    vm.with_ctx(|ctx| {
+        params_of(kind)
+            .map(|param| {
+                let value = param.value(recipe);
+                let row = feature_texts::text_for(ctx.texts.code(), FeatureText::EditPanelRow { param, value });
+                let text = if chosen == Some(param) {
+                    format!("▸ {row}")
+                } else {
+                    row
+                };
+                let enabled = !matches!(param, EditParam::CropX | EditParam::CropY) || recipe.crop.is_some();
+                (text, SliderRow { value, enabled })
+            })
+            .unzip()
+    })
 }
 
 /// The parameter whose slider has `code`.

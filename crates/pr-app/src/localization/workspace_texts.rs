@@ -6,6 +6,13 @@
 pub enum WorkspaceText {
     /// Ctrl+Z in Develop with an empty edit history.
     NothingToUndo,
+    /// Ctrl+Y in Develop with nothing to redo.
+    NothingToRedo,
+    PanelHistory,
+    /// The oldest state of the history.
+    HistoryStart,
+    /// A history step that changed more than one value.
+    HistorySeveral,
     ModuleLibrary,
     ModuleDevelop,
     ViewLoupe,
@@ -18,6 +25,7 @@ pub enum WorkspaceText {
     SwitchToClassic,
     PanelDetails,
     PanelDevelop,
+    PanelCurve,
     PanelNavigator,
     PanelHistogram,
     HistogramNote,
@@ -68,6 +76,10 @@ impl WorkspaceText {
     /// Every text.
     pub const ALL: &[Self] = &[
         Self::NothingToUndo,
+        Self::NothingToRedo,
+        Self::PanelHistory,
+        Self::HistoryStart,
+        Self::HistorySeveral,
         Self::ModuleLibrary,
         Self::ModuleDevelop,
         Self::ViewLoupe,
@@ -78,6 +90,7 @@ impl WorkspaceText {
         Self::SwitchToClassic,
         Self::PanelDetails,
         Self::PanelDevelop,
+        Self::PanelCurve,
         Self::PanelNavigator,
         Self::PanelHistogram,
         Self::HistogramNote,
@@ -125,6 +138,10 @@ impl WorkspaceText {
 fn english(text: WorkspaceText) -> String {
     match text {
         WorkspaceText::NothingToUndo => "Nothing left to undo".to_owned(),
+        WorkspaceText::NothingToRedo => "Nothing left to redo".to_owned(),
+        WorkspaceText::PanelHistory => "History".to_owned(),
+        WorkspaceText::HistoryStart => "Start".to_owned(),
+        WorkspaceText::HistorySeveral => "Several settings".to_owned(),
         WorkspaceText::ModuleLibrary => "Library".to_owned(),
         WorkspaceText::ModuleDevelop => "Develop".to_owned(),
         WorkspaceText::ViewLoupe => "Loupe".to_owned(),
@@ -135,6 +152,7 @@ fn english(text: WorkspaceText) -> String {
         WorkspaceText::SwitchToClassic => "Switch to classic layout".to_owned(),
         WorkspaceText::PanelDetails => "Photo details".to_owned(),
         WorkspaceText::PanelDevelop => "Develop settings".to_owned(),
+        WorkspaceText::PanelCurve => "Tone curve".to_owned(),
         WorkspaceText::PanelNavigator => "Navigator".to_owned(),
         WorkspaceText::PanelHistogram => "Histogram".to_owned(),
         WorkspaceText::HistogramNote => "Of the displayed preview".to_owned(),
@@ -182,6 +200,10 @@ fn english(text: WorkspaceText) -> String {
 fn vietnamese(text: WorkspaceText) -> String {
     match text {
         WorkspaceText::NothingToUndo => "Không còn gì để hoàn tác".to_owned(),
+        WorkspaceText::NothingToRedo => "Không còn gì để làm lại".to_owned(),
+        WorkspaceText::PanelHistory => "Lịch sử".to_owned(),
+        WorkspaceText::HistoryStart => "Ban đầu".to_owned(),
+        WorkspaceText::HistorySeveral => "Nhiều thông số".to_owned(),
         WorkspaceText::ModuleLibrary => "Thư viện".to_owned(),
         WorkspaceText::ModuleDevelop => "Chỉnh sửa".to_owned(),
         WorkspaceText::ViewLoupe => "Một ảnh".to_owned(),
@@ -192,6 +214,7 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::SwitchToClassic => "Chuyển sang bố cục cổ điển".to_owned(),
         WorkspaceText::PanelDetails => "Thông tin ảnh".to_owned(),
         WorkspaceText::PanelDevelop => "Thông số chỉnh sửa".to_owned(),
+        WorkspaceText::PanelCurve => "Đường cong tông màu".to_owned(),
         WorkspaceText::PanelNavigator => "Điều hướng".to_owned(),
         WorkspaceText::PanelHistogram => "Biểu đồ màu".to_owned(),
         WorkspaceText::HistogramNote => "Theo ảnh xem trước đang hiển thị".to_owned(),

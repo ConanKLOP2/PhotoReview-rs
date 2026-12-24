@@ -184,8 +184,12 @@ impl MainViewModel {
         self.submit_queued(QueuedKind::RunAction { index })
     }
 
-    /// C# `RecycleAsync()` (line 600): as `run_action`, `QueuedKind::Recycle`.
+    /// C# `RecycleAsync()` (line 600): as `run_action`, `QueuedKind::Recycle`. Rust-only (multi-select): with photos
+    /// selected it deletes them all as one batch.
     pub fn recycle(&mut self) -> ChangeSet {
+        if self.selected_count() > 0 {
+            return self.recycle_selection();
+        }
         self.submit_queued(QueuedKind::Recycle)
     }
 
@@ -481,7 +485,7 @@ impl MainViewModel {
     }
 
     /// What the file Undo would take now.
-    fn undo_slot(&self) -> Option<UndoActionIdentity> {
+    pub(super) fn undo_slot(&self) -> Option<UndoActionIdentity> {
         self.undo_service
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -578,6 +582,15 @@ impl MainViewModel {
             self.after_writes = Some(AfterWrites::Undo { undo_epoch });
             return ChangeSet::default();
         }
+        // Rust-only (multi-select): the pending batch is undone file by file.
+        let batch = self
+            .undo_service
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pending_batch();
+        if let Some(photos) = batch {
+            return self.begin_batch_undo(undo_epoch, photos);
+        }
         if let Some(metadata) = self.metadata.as_mut() {
             metadata.hold_all();
         }
@@ -602,6 +615,8 @@ impl MainViewModel {
     /// Rust-only: the window close was deferred because a file action holds the gate; the status line says an operation
     /// is still running, so the window does not look hung. The returned change set goes through the window's `apply_changes`.
     pub fn show_close_deferred_status(&mut self) -> ChangeSet {
+        // Rust-only (multi-select): the close waits for the running file only, not for the rest of a batch.
+        self.cancel_batch();
         // Rust-only (E4): the close must not wait for the save delay.
         self.flush_edit();
         let only_export = self.is_exporting()

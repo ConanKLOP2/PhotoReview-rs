@@ -252,12 +252,17 @@ impl FileActionController {
     }
 
     /// For a file-action job: what follows the files it moves.
-    pub(super) fn collection_follower(&self) -> Option<CollectionFollower> {
+    pub(crate) fn collection_follower(&self) -> Option<CollectionFollower> {
         self.collections.as_ref().map(|store| CollectionFollower {
             store: Arc::clone(store),
             log: Arc::clone(&self.deps.log),
             failures: Arc::clone(&self.follow_failures),
         })
+    }
+
+    /// Rust-only (multi-select): what runs the files of a batch.
+    pub(crate) fn executor(&self) -> Option<Arc<dyn IFileActionExecutor + Send + Sync>> {
+        self.deps.file_actions.clone()
     }
 
     /// Rust-only (L8): the follow failures of the jobs since the last call.

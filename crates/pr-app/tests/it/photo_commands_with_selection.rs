@@ -267,9 +267,6 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
         K::RunAction => {
             vm.run_action(0);
         }
-        K::Recycle => {
-            vm.recycle();
-        }
         K::MoveToFolder => {
             vm.move_to_folder(false);
         }
@@ -294,9 +291,10 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
         K::PasteEdits => {
             vm.apply_workspace_command(ReviewCommand::PASTE_EDITS);
         }
-        // The survey mark and the RAW/JPEG toggle stay single; the rest is not about one photo, or is only routed
-        // in Develop, Compare or the survey, where there is no selection.
-        K::MarkForSurvey
+        // Delete takes the whole selection (`batch_recycle.rs`). The survey mark and the RAW/JPEG toggle stay single; the
+        // rest is not about one photo, or is only routed in Develop, Compare or the survey, where there is no selection.
+        K::Recycle
+        | K::MarkForSurvey
         | K::ToggleCaptureMember
         | K::Fullscreen
         | K::ExitFullscreen
@@ -345,6 +343,7 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
         | K::ToggleCrop
         | K::CopyEdits
         | K::EditUndo
+        | K::EditRedo
         | K::SelectAll => return false,
     }
     true
@@ -425,7 +424,7 @@ fn every_command_for_one_photo_is_refused_with_a_selection() {
         assert_eq!(usize::from(kind as u8), value, "{kind:?}: the list has every command");
         rig.env.vm.set_status_text("");
         let refused = photo_command(&mut rig.env.vm, kind);
-        if kind.acts_on_selection() {
+        if kind.acts_on_selection() && kind != ReviewCommandType::Recycle {
             assert_eq!(refused, kind.takes_selection(), "{kind:?}");
         }
         if refused {
@@ -544,7 +543,7 @@ fn the_status_line_counts_the_set_as_long_as_it_lives() {
     assert!(rig.env.vm.status_needs_attention());
 
     // A refusal takes the line until the next move.
-    rig.env.vm.recycle();
+    rig.env.vm.run_action(0);
     assert_ne!(rig.env.vm.status_text(), count);
     rig.env.vm.previous();
     rig.env.settle();

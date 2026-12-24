@@ -61,6 +61,8 @@ pub(super) struct LibraryState {
     view: Option<ViewRequest>,
     /// The view a running action emptied, with the image paths of the photo it removed.
     dropped: Option<(Vec<String>, ViewRequest)>,
+    /// The same for a batch that deleted every shown photo: kept for its Undo.
+    parked: Option<(Vec<String>, ViewRequest)>,
     /// The last view matched no photo and was dropped.
     no_match: bool,
     /// Counts the reports of the index, to tell the filter panel about the progress now and then.
@@ -79,9 +81,26 @@ impl LibraryState {
     pub(super) fn reset(&mut self) {
         self.view = None;
         self.dropped = None;
+        self.parked = None;
         self.no_match = false;
         if let Some(index) = self.index.as_mut() {
             index.reset();
+        }
+    }
+
+    /// A batch left nothing of the view it emptied: only its Undo can bring that view back.
+    pub(super) fn park_dropped_view(&mut self) {
+        if let Some(dropped) = self.dropped.take() {
+            self.parked = Some(dropped);
+        }
+    }
+
+    /// The Undo put photos back: the view they emptied waits for them again.
+    pub(super) fn unpark_dropped_view(&mut self) {
+        if let Some(parked) = self.parked.take()
+            && self.view.is_none()
+        {
+            self.dropped = Some(parked);
         }
     }
 
@@ -92,8 +111,8 @@ impl LibraryState {
     /// The shown collection was renamed: the view keeps showing it.
     pub(super) fn rename_shown_collection(&mut self, from: &str, to: &str) {
         let shown = self.view.as_mut();
-        let waiting = self.dropped.as_mut().map(|(_, request)| request);
-        for request in shown.into_iter().chain(waiting) {
+        let waiting = self.dropped.iter_mut().chain(self.parked.iter_mut());
+        for request in shown.into_iter().chain(waiting.map(|(_, request)| request)) {
             if let Some(name) = request.collection.as_mut()
                 && eq_ignore_case(name, from)
             {
@@ -237,6 +256,8 @@ impl MainViewModel {
         if self.library.index.is_none() {
             return ChangeSet::default();
         }
+        // A newer view: an Undo must not replace it by the one a batch emptied.
+        self.library.parked = None;
         let before = self.library_collection().map(str::to_owned);
         self.library.dropped = None;
         self.library.no_match = false;
@@ -268,6 +289,7 @@ impl MainViewModel {
     pub fn clear_library_view(&mut self) -> ChangeSet {
         let before = self.library_collection().map(str::to_owned);
         self.library.no_match = false;
+        self.library.parked = None;
         let mut result = self.drop_library_view();
         self.note_shown_collection(before.as_deref(), &mut result);
         self.note_library_values(&mut result);

@@ -25,6 +25,7 @@ use super::toolbar::{cell_size as tool_cell, rating as tool_rating, sort as tool
 
 pub mod collections;
 pub mod crop;
+pub mod curve;
 pub mod details;
 pub mod develop;
 pub mod edit_rows;
@@ -35,6 +36,7 @@ pub mod filters;
 pub mod folders;
 pub mod grid;
 pub mod histogram;
+pub mod history;
 pub mod navigator;
 pub mod presets;
 pub mod rating;
@@ -173,6 +175,8 @@ registry! {
     Rating => rating, Right;
     Details => details, Right;
     Develop => develop, Right;
+    Curve => curve, Right;
+    History => history, Right;
     Filmstrip => filmstrip, Film;
     Grid => grid, Grid;
     FilterBar => filter_bar, FilterBar;
@@ -204,7 +208,9 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
         .copied()
         .filter(|kind| {
             let module = match kind {
-                PanelKind::Presets | PanelKind::Develop | PanelKind::Crop => !library,
+                PanelKind::Presets | PanelKind::Develop | PanelKind::Curve | PanelKind::History | PanelKind::Crop => {
+                    !library
+                }
                 PanelKind::Folders | PanelKind::Filters | PanelKind::Details => library,
                 // They share the zoom place of the toolbar.
                 PanelKind::ToolZoom => chrome.view != WorkspaceView::Grid,
