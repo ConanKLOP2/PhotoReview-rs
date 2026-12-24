@@ -17,4 +17,4 @@ P-506 limited quick edits to exposure, white balance, contrast and crop. On 2026
 
 ## Consequences
 
-An older build shows and exports without the new values, without a warning, and does not lose them. Strong lifts of an 8-bit source show noise and steps. Undo: revert the plan PRs; `edits.json` stays readable.
+An older build shows and exports without the new values, without a warning, and does not lose them. One rare order of steps mixes values: an older build puts a moved copy of a picture on a path whose earlier entry was marked as gone by that older build, and the new build then gives that entry's new values to the copy. Comparing the stored stamp would close this but could lose values after an ordinary reset, so it is accepted and pinned by a test. Strong lifts of an 8-bit source show noise and steps. Undo: revert the plan PRs; `edits.json` stays readable.

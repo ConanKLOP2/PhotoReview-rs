@@ -9,6 +9,7 @@ mod recovery_retry_support;
 #[path = "../undo_support/mod.rs"]
 mod undo_support;
 
+mod batch_actions;
 mod batch_undo;
 mod bounded_lru;
 mod capture_group_rename_plan;

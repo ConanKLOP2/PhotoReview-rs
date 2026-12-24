@@ -1,12 +1,12 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E4; ADR-D-2026-12-22): the pure state of edit mode, i.e.
 //! which parameter a key changes and by how much, and which recipes still wait to be stored.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use pr_core::edit::recipe::{CROP_OFFSET_LIMIT, CROP_SIZE_FULL, CropRecipe, EXPOSURE_LIMIT, EditRecipe, SLIDER_LIMIT};
 use pr_core::file_actions::rename::PathKeyMap;
-use pr_core::text::{eq_ignore_case, ignore_case_key};
+use pr_core::text::eq_ignore_case;
 
 use crate::coordinators::develop::EditHandle;
 
@@ -234,79 +234,6 @@ impl SaveQueue {
             if let Some(renamed) = renames.get(&save.photo) {
                 save.photo.clone_from(renamed);
             }
-        }
-    }
-}
-
-/// Edit steps kept of one photo.
-pub const EDIT_HISTORY_LIMIT: usize = 100;
-
-#[derive(Debug)]
-struct PhotoSteps {
-    photo: String,
-    /// The recipe before and after each change, oldest first.
-    steps: VecDeque<(EditRecipe, EditRecipe)>,
-}
-
-/// The edit steps of this session, per photo (paths compared case-insensitively), for Ctrl+Z in Develop. Never stored.
-#[derive(Debug, Default)]
-pub struct EditHistory {
-    photos: HashMap<String, PhotoSteps>,
-}
-
-impl EditHistory {
-    /// A change of `photo` from `before` to `after`; the oldest step goes when the limit is reached.
-    pub fn push(&mut self, photo: &str, before: EditRecipe, after: EditRecipe) {
-        if before == after {
-            return;
-        }
-        let entry = self.photos.entry(ignore_case_key(photo)).or_insert_with(|| PhotoSteps {
-            photo: photo.to_owned(),
-            steps: VecDeque::new(),
-        });
-        entry.steps.push_back((before, after));
-        while entry.steps.len() > EDIT_HISTORY_LIMIT {
-            entry.steps.pop_front();
-        }
-    }
-
-    /// The recipe before the last change of `photo`, whose recipe is now `current`. A recipe that did not come from
-    /// that change (another window, a replaced picture) ends the history of the photo.
-    pub fn pop(&mut self, photo: &str, current: &EditRecipe) -> Option<EditRecipe> {
-        let key = ignore_case_key(photo);
-        let entry = self.photos.get_mut(&key)?;
-        let &(before, after) = entry.steps.back()?;
-        if after != *current {
-            self.photos.remove(&key);
-            return None;
-        }
-        entry.steps.pop_back();
-        Some(before)
-    }
-
-    /// Drops the steps of `photo`.
-    pub fn forget(&mut self, photo: &str) {
-        self.photos.remove(&ignore_case_key(photo));
-    }
-
-    /// Files were renamed: the steps follow. Steps kept under a new name belong to a photo that is gone.
-    pub fn rename(&mut self, renames: &PathKeyMap) {
-        let keys: Vec<String> = self
-            .photos
-            .iter()
-            .filter(|(_, entry)| renames.get(&entry.photo).is_some())
-            .map(|(key, _)| key.clone())
-            .collect();
-        // All are taken out first: a rename can take the name of another one.
-        let moved: Vec<PhotoSteps> = keys.iter().filter_map(|key| self.photos.remove(key)).collect();
-        for (_, renamed) in renames.iter() {
-            self.forget(renamed);
-        }
-        for mut entry in moved {
-            if let Some(renamed) = renames.get(&entry.photo) {
-                entry.photo.clone_from(renamed);
-            }
-            self.photos.insert(ignore_case_key(&entry.photo), entry);
         }
     }
 }

@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use pr_core::abstractions::{Log, RecycleBin};
+use pr_core::abstractions::{Log, RecycleBin, RestoreSession};
 use pr_core::time::DateTimeUtc;
 use recycle_bin::{RecycleBinRestoreBackend, ShellRecycleOutcome};
 use recycle_bin_settings::{DriveType, RecycleBinPolicy, RecycleBinSettingsSource, RecycleBinVolumeSettings};
@@ -985,4 +985,63 @@ fn contains_recycled_item_reports_backend_errors_and_unsupported_backends() {
         .contains_recycled_item(Path::new(""), 42, stamp)
         .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+}
+
+/// Backend with a restore session that records what reaches it.
+#[derive(Default)]
+struct SessionBackend {
+    asked: Arc<Mutex<Vec<PathBuf>>>,
+}
+
+impl RecycleBinRestoreBackend for SessionBackend {
+    fn try_restore(&self, _: &Path, _: u64, _: DateTimeUtc) -> io::Result<bool> {
+        panic!("a session restore must go through the session");
+    }
+
+    fn restore_session(&self) -> Option<Box<dyn RestoreSession>> {
+        Some(Box::new(RecordingSession(Arc::clone(&self.asked))))
+    }
+}
+
+struct RecordingSession(Arc<Mutex<Vec<PathBuf>>>);
+
+impl RestoreSession for RecordingSession {
+    fn try_restore(&mut self, path: &Path, _: u64, _: DateTimeUtc) -> io::Result<bool> {
+        self.0.lock().unwrap().push(path.to_path_buf());
+        Ok(true)
+    }
+}
+
+#[test]
+fn restore_session_keeps_the_checks_of_a_single_restore() {
+    let backend = Arc::new(SessionBackend::default());
+    let asked = Arc::clone(&backend.asked);
+    let occupied = r"C:\photos\occupied.jpg";
+    let bin = healthy_bin(
+        Some(DriveType::Fixed),
+        move |path| path == Path::new(occupied),
+        |_| Ok(1),
+        |_| panic!("a restore must not recycle"),
+        |_| panic!("a restore must not delete"),
+        backend,
+    );
+    let mut session = bin.restore_session().expect("a session");
+
+    assert!(!session.try_restore(Path::new(occupied), 1, DateTimeUtc::MIN).unwrap());
+    assert_eq!(
+        session
+            .try_restore(Path::new(""), 1, DateTimeUtc::MIN)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::InvalidInput
+    );
+    assert!(asked.lock().unwrap().is_empty());
+    assert!(session.try_restore(Path::new(PHOTO), 1, DateTimeUtc::MIN).unwrap());
+    assert_eq!(*asked.lock().unwrap(), vec![PathBuf::from(PHOTO)]);
+}
+
+#[test]
+fn restore_session_is_none_when_the_backend_offers_none() {
+    let bin = bin_over(RestoreOutcome::returning(Ok(true)));
+    assert!(bin.restore_session().is_none());
 }

@@ -83,11 +83,14 @@ pub struct FileActionResult {
     /// back, a second copy stayed at the destination, or the photo left its folder). `error` names them; the caller must report it even after a folder change.
     /// Default false.
     pub rollback_incomplete: bool,
+    /// Rust-only: the Prepared line could not be written, so no file was touched (`journal_persisted` stays true).
+    /// Default false.
+    pub journal_refused: bool,
 }
 
 impl FileActionResult {
     /// Defaults: `rejected` false, `journal_persisted` TRUE, `journal_error` None, `permanently_deleted` false,
-    /// `source_removed` false, `companions` None, `rollback_incomplete` false.
+    /// `source_removed` false, `companions` None, `rollback_incomplete` false, `journal_refused` false.
     pub fn new(
         succeeded: bool,
         operation: FileOperationType,
@@ -113,6 +116,7 @@ impl FileActionResult {
             no_change: false,
             companions: None,
             rollback_incomplete: false,
+            journal_refused: false,
         }
     }
 }
@@ -195,11 +199,14 @@ pub struct CaptureGroupActionResult {
     /// Rust-only (R4b): a FAILED Move/Copy of a capture that carried sidecars and left files out of place. `error`
     /// names them; the caller must report it even after a folder change. Default false.
     pub rollback_incomplete: bool,
+    /// Rust-only: the Prepared line could not be written, so no file was touched (`journal_persisted` stays true).
+    /// Default false.
+    pub journal_refused: bool,
 }
 
 impl CaptureGroupActionResult {
     /// Defaults: `journal_persisted` TRUE, `journal_error` None, `permanently_deleted` false, `skipped_missing` None,
-    /// `companions` None, `rollback_incomplete` false.
+    /// `companions` None, `rollback_incomplete` false, `journal_refused` false.
     pub fn new(
         succeeded: bool,
         rejected: bool,
@@ -223,6 +230,7 @@ impl CaptureGroupActionResult {
             skipped_missing: None,
             companions: None,
             rollback_incomplete: false,
+            journal_refused: false,
         }
     }
 }
