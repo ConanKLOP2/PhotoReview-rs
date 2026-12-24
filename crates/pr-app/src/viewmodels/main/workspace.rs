@@ -21,7 +21,7 @@ use pr_core::text::eq_ignore_case;
 
 use super::navigation::Deferred;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
-use crate::coordinators::zoom_detail::catch_job;
+use crate::coordinators::zoom_detail::{BackgroundRunner, catch_job};
 use crate::input::review_command::{PanelToggle, ReviewCommand, ReviewCommandType};
 use crate::input::shortcut_router::WorkspaceKeys;
 use crate::menus::edit::EditAction;
@@ -29,6 +29,7 @@ use crate::viewmodels::survey::{MIN_SURVEY_CELLS, survey_paths};
 use crate::workspace::GRID_AVAILABLE;
 use crate::workspace::frame::FrameInfo;
 use crate::workspace::layout::{Chrome, WorkspaceModule, WorkspaceView};
+use crate::workspace::panels::{self, PanelKind, PanelStates};
 use crate::workspace::strip::GridKey;
 
 /// Thread name of the settings write.
@@ -48,6 +49,10 @@ pub trait WorkspaceStore: Send + Sync {
 pub enum WorkspaceEvent {
     /// The running write ended.
     Saved { result: Result<(), String> },
+    /// A worker of the histogram panel answered.
+    Histogram(panels::histogram::Event),
+    /// A worker of the folders panel answered.
+    Folders(panels::folders::Event),
 }
 
 /// Counters a panel compares to know whether its snapshot is out of date (plan section 1.5).
@@ -63,6 +68,8 @@ pub struct Revisions {
     pub edit: u64,
     pub rating: u64,
     pub language: u64,
+    /// Data of the panels' workers, one counter per [`PanelKind`].
+    pub panels: [u64; panels::ALL.len()],
 }
 
 /// The workspace state of the view model.
@@ -87,6 +94,8 @@ pub(super) struct WorkspaceState {
     pub(super) edit_rev: u64,
     pub(super) rating_rev: u64,
     pub(super) language_rev: u64,
+    panels_rev: [u64; panels::ALL.len()],
+    panel_states: PanelStates,
 }
 
 impl MainViewModel {
@@ -186,7 +195,39 @@ impl MainViewModel {
             edit: self.workspace.edit_rev,
             rating: self.workspace.rating_rev,
             language: self.workspace.language_rev,
+            panels: self.workspace.panels_rev,
         }
+    }
+
+    /// Tells the panels with workers which panels are on screen.
+    pub fn want_panels(&mut self, visible: &[PanelKind]) -> ChangeSet {
+        if self.is_closed {
+            return ChangeSet::default();
+        }
+        panels::want(self, visible)
+    }
+
+    /// New data of the worker of `kind`: the panels are read again.
+    pub fn note_panel_data(&mut self, kind: PanelKind) -> ChangeSet {
+        let counter = &mut self.workspace.panels_rev[kind as usize];
+        *counter = counter.wrapping_add(1);
+        workspace_change()
+    }
+
+    /// The state the panels with workers keep.
+    pub fn panel_states_mut(&mut self) -> &mut PanelStates {
+        &mut self.workspace.panel_states
+    }
+
+    /// Where a panel starts its jobs.
+    pub fn panel_runner(&self) -> Arc<dyn BackgroundRunner> {
+        Arc::clone(&self.runner)
+    }
+
+    /// How a job of a panel answers; callable from any thread.
+    pub fn panel_sender(&self) -> impl Fn(WorkspaceEvent) + Send + Sync + 'static + use<> {
+        let inbox = self.inbox.clone();
+        move |event| inbox.send(MainEvent::Workspace(event))
     }
 
     /// Changes between the Classic and the workspace layout. Photo, zoom, filter, Compare, Survey and the edit session
@@ -531,7 +572,14 @@ impl MainViewModel {
 
     /// A failed write is logged only: the choice stays for this window and a close is not held back.
     pub(super) fn handle_workspace_event(&mut self, event: WorkspaceEvent) -> ChangeSet {
-        let WorkspaceEvent::Saved { result } = event;
+        match event {
+            WorkspaceEvent::Saved { result } => self.on_workspace_saved(result),
+            WorkspaceEvent::Histogram(event) => panels::histogram::handle_event(self, event),
+            WorkspaceEvent::Folders(event) => panels::folders::handle_event(self, event),
+        }
+    }
+
+    fn on_workspace_saved(&mut self, result: Result<(), String>) -> ChangeSet {
         self.workspace.saving = false;
         if let Err(error) = result {
             self.log

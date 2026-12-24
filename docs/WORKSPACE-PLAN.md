@@ -192,7 +192,7 @@ pub struct Scene { /* items, clip groups with scroll offsets */ }
 impl Scene { pub fn hit(&self, p: PointD) -> Option<&SceneItem>; pub fn scroll_group_at(&self, p: PointD) -> Option<GroupId>; }
 pub enum PointerEvent { Down { button: PointerButton, clicks: u32, ctrl: bool }, Move, Up, Cancel, Wheel { delta: i32, ctrl: bool } }
 pub enum Outcome { None, Pressed(WidgetId), Drag { id: WidgetId, from: PointD, at: PointD }, DragEnd { id: WidgetId, at: PointD },
-    DragCancel(WidgetId), Click { id: WidgetId, ctrl: bool }, DoubleClick(WidgetId), Context { id: WidgetId, at: PointD },
+    DragCancel(WidgetId), Click { id: WidgetId, at: PointD, ctrl: bool }, DoubleClick(WidgetId), Context { id: WidgetId, at: PointD },
     Scroll { group: GroupId, delta: f64 }, Resize { group: GroupId, steps: i32 } }
 impl PointerMachine { pub fn handle(&mut self, scene: &Scene, event: PointerEvent, at: PointD) -> Outcome; }
 

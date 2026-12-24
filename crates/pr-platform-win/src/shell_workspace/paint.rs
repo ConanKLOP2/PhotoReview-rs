@@ -5,7 +5,7 @@ use pr_app::input::primitives::{PointD, RectD};
 use pr_app::services::render::{ColorF, DrawContext, TextRenderer, TextStyle, TextTrimming};
 use pr_app::workspace::layout::{FILMSTRIP_HEADER, WorkspaceLayout};
 use pr_app::workspace::palette::WorkspacePalette;
-use pr_app::workspace::scene::{IconKind, ItemKind, Scene, SceneItem, WidgetId};
+use pr_app::workspace::scene::{HistogramBins, IconKind, ItemKind, Scene, SceneItem, WidgetId};
 
 /// Length and thickness of the grip mark of a handle.
 const GRIP_LENGTH: f64 = 24.0;
@@ -13,6 +13,10 @@ const GRIP_THICKNESS: f64 = 2.0;
 /// Alpha of the hover tint and of a disabled label.
 const HOVER_ALPHA: f32 = 0.15;
 const DISABLED_ALPHA: f32 = 0.4;
+/// Side of a check box, width of a slider knob and space between a mark and its text.
+const CHECK_SIDE: f64 = 12.0;
+const KNOB_WIDTH: f64 = 6.0;
+const MARK_GAP: f64 = 6.0;
 
 fn rect(x: f64, y: f64, width: f64, height: f64) -> RectD {
     RectD { x, y, width, height }
@@ -56,7 +60,14 @@ pub fn paint(
             context.fill_rectangle(line, palette.canvas);
         }
     }
-    for (item, _) in scene.items() {
+    for (item, clip) in scene.items() {
+        if let Some(clip) = clip {
+            let r = item.rect;
+            if r.right() <= clip.x || r.x >= clip.right() || r.bottom() <= clip.y || r.y >= clip.bottom() {
+                continue;
+            }
+            context.push_clip(clip);
+        }
         paint_item(
             context,
             item,
@@ -65,6 +76,10 @@ pub fn paint(
             pressed == Some(item.id),
             text,
         );
+        if clip.is_some() {
+            // Pushed above; a failure would only surface at `EndDraw`, which reports it.
+            let _ = context.pop_clip();
+        }
     }
 }
 
@@ -112,15 +127,103 @@ fn paint_item(
             };
             context.fill_rectangle(grip, palette.accent);
         }
-        // Panel contents come with the later steps.
-        ItemKind::Label { .. }
-        | ItemKind::Check { .. }
-        | ItemKind::Slider { .. }
-        | ItemKind::Star { .. }
-        | ItemKind::Thumbnail { .. }
-        | ItemKind::Histogram
-        | ItemKind::Header { .. } => {}
+        ItemKind::Label { text: label } => paint_line(context, label, item.rect, ink, text),
+        ItemKind::Header { text: label, open } => {
+            context.fill_rectangle(item.rect, palette.canvas);
+            let mark = rect(item.rect.x + MARK_GAP, item.rect.y, 8.0, item.rect.height);
+            context.fill_rectangle(centred(mark, 8.0, 2.0), ink);
+            if !open {
+                context.fill_rectangle(centred(mark, 2.0, 8.0), ink);
+            }
+            let from = mark.right() + MARK_GAP;
+            let title = rect(from, item.rect.y, (item.rect.right() - from).max(0.0), item.rect.height);
+            paint_line(context, label, title, ink, text);
+        }
+        ItemKind::Check { text: label, checked } => {
+            let side = rect(item.rect.x, item.rect.y, CHECK_SIDE, item.rect.height);
+            let square = centred(side, CHECK_SIDE, CHECK_SIDE);
+            context.draw_rectangle(square, ink, 1.0);
+            if *checked {
+                context.fill_rectangle(centred(square, CHECK_SIDE - 4.0, CHECK_SIDE - 4.0), ink);
+            }
+            let from = side.right() + MARK_GAP;
+            let name = rect(from, item.rect.y, (item.rect.right() - from).max(0.0), item.rect.height);
+            paint_line(context, label, name, ink, text);
+        }
+        ItemKind::Slider { value, min, max } => {
+            let track = centred(item.rect, item.rect.width, 2.0);
+            context.fill_rectangle(track, palette.accent);
+            let share = if max > min { (value - min) / (max - min) } else { 0.0 };
+            let share = if share.is_finite() { share.clamp(0.0, 1.0) } else { 0.0 };
+            let x = item.rect.x + share * (item.rect.width - KNOB_WIDTH).max(0.0);
+            context.fill_rectangle(rect(x, item.rect.y, KNOB_WIDTH, item.rect.height), ink);
+        }
+        ItemKind::Star { filled } => {
+            let glyph = if *filled { "\u{2605}" } else { "\u{2606}" };
+            paint_label(context, glyph, item.rect, ink, text);
+        }
+        ItemKind::Swatch { rgb, active } => {
+            let channel = |shift: u32| f32::from((rgb >> shift) as u8) / 255.0;
+            let color = ColorF {
+                r: channel(16),
+                g: channel(8),
+                b: channel(0),
+                a: ink.a,
+            };
+            context.fill_rectangle(item.rect, color);
+            if *active {
+                context.draw_rectangle(item.rect, palette.text, 2.0);
+            }
+        }
+        // The pictures are drawn over this by their own step.
+        ItemKind::Thumbnail { selected, current, .. } => {
+            context.fill_rectangle(item.rect, palette.canvas);
+            if *selected || *current {
+                context.draw_rectangle(item.rect, palette.accent, if *current { 2.0 } else { 1.0 });
+            }
+        }
+        ItemKind::Histogram { bins } => paint_histogram(context, bins, item.rect, palette),
+        ItemKind::Outline => context.draw_rectangle(item.rect, palette.text, 1.0),
+        ItemKind::DragArea => {}
     }
+}
+
+/// The four curves as columns, drawn over each other.
+fn paint_histogram(context: &mut dyn DrawContext, bins: &HistogramBins, bounds: RectD, palette: &WorkspacePalette) {
+    context.fill_rectangle(bounds, palette.canvas);
+    let channel = |r: f32, g: f32, b: f32| ColorF { r, g, b, a: 0.5 };
+    let width = bounds.width / 256.0;
+    for (curve, color) in [
+        (&bins.luma, channel(0.8, 0.8, 0.8)),
+        (&bins.red, channel(0.9, 0.2, 0.2)),
+        (&bins.green, channel(0.2, 0.8, 0.2)),
+        (&bins.blue, channel(0.3, 0.4, 0.9)),
+    ] {
+        let mut x = bounds.x;
+        for &value in curve {
+            let height = f64::from(value.clamp(0.0, 1.0)) * bounds.height;
+            if height > 0.0 {
+                context.fill_rectangle(rect(x, bounds.bottom() - height, width, height), color);
+            }
+            x += width;
+        }
+    }
+}
+
+/// One line from the left edge of `bounds`, cut off with an ellipsis.
+fn paint_line(context: &mut dyn DrawContext, label: &str, bounds: RectD, color: ColorF, text: &dyn TextRenderer) {
+    let style = TextStyle::default();
+    let Ok(layout) = text.create_layout(label, &style, bounds.width, TextTrimming::CharacterEllipsis) else {
+        return;
+    };
+    let origin = PointD {
+        x: bounds.x,
+        y: bounds.y + (bounds.height - layout.size().height) / 2.0,
+    };
+    context.push_clip(bounds);
+    let _ = context.draw_text(layout.as_ref(), origin, color);
+    // The clip was pushed above; a failure would only surface at `EndDraw`, which reports it.
+    let _ = context.pop_clip();
 }
 
 /// One centred line, clipped to `bounds`. A layout or draw failure leaves the button without its name.

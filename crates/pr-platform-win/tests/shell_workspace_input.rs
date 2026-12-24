@@ -11,10 +11,12 @@ use std::rc::{Rc, Weak};
 use overlay_fakes::{FakeShellWindow, FakeTextRenderer, RecordingDrawContext};
 use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::workspace::frame::{FrameAction, FrameInfo, action, build_scene};
+use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::{Chrome, WorkspaceModule, WorkspaceView, compute};
-use pr_app::workspace::scene::Scene;
+use pr_app::workspace::scene::{GroupId, ItemKind, Scene, SceneItem, WidgetId};
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_platform_win::host::contracts::{ShellWindowApi, WindowMessage, WindowMessageHandler};
+use pr_platform_win::shell_input::environment::ShellInputEnvironment;
 use pr_platform_win::shell_workspace::input::{WorkspaceHost, WorkspaceInput};
 use pr_platform_win::shell_workspace::paint::paint;
 use pr_platform_win::win32::messages::{
@@ -55,7 +57,7 @@ const OTHER_MESSAGES: [(u32, isize); 10] = [
 struct FakeHost {
     scene: Rc<Scene>,
     area: Option<RectD>,
-    performed: RefCell<Vec<FrameAction>>,
+    outcomes: RefCell<Vec<(Outcome, Option<RectD>)>>,
     stops: Cell<usize>,
 }
 
@@ -69,11 +71,15 @@ impl WorkspaceHost for FakeHost {
     fn stop_glide(&self) {
         self.stops.set(self.stops.get() + 1);
     }
-    fn perform(&self, action: FrameAction, _anchor: PointD) {
-        self.performed.borrow_mut().push(action);
+    fn outcome(&self, outcome: Outcome, item: Option<RectD>, _anchor: PointD) {
+        self.outcomes.borrow_mut().push((outcome, item));
     }
     fn hover_changed(&self) {}
     fn relay_mouse(&self, _message: u32, _wparam: usize, _lparam: isize) {}
+}
+
+fn packed((x, y): (i16, i16)) -> isize {
+    (isize::from(y) << 16) | (x as u16) as isize
 }
 
 struct Rig {
@@ -103,29 +109,57 @@ fn info(layout: LayoutChoice) -> FrameInfo {
 fn rig(layout: LayoutChoice) -> Rig {
     let info = info(layout);
     let area = (layout == LayoutChoice::Workspace).then(|| compute(CLIENT, 1.0, &info.chrome).image_area);
+    rig_over(build_scene(&info, CLIENT, 1.0, Some(TOOLBAR)), area)
+}
+
+/// A fixed clock: every press comes at once, so a second one at the same place is a double click.
+fn environment() -> ShellInputEnvironment {
+    ShellInputEnvironment {
+        message_time: Box::new(|| 1000),
+        double_click_time_ms: Box::new(|| 500),
+        double_click_size_pixels: Box::new(|_| (4, 4)),
+        ..ShellInputEnvironment::default()
+    }
+}
+
+fn rig_over(scene: Scene, area: Option<RectD>) -> Rig {
     let window = Rc::new(FakeShellWindow::default());
     let host = Rc::new(FakeHost {
-        scene: Rc::new(build_scene(&info, CLIENT, 1.0, Some(TOOLBAR))),
+        scene: Rc::new(scene),
         area,
         ..FakeHost::default()
     });
     let weak: Weak<FakeHost> = Rc::downgrade(&host);
-    let input = Rc::new(WorkspaceInput::new(Rc::clone(&window) as Rc<dyn ShellWindowApi>, weak));
+    let input = WorkspaceInput::new(Rc::clone(&window) as Rc<dyn ShellWindowApi>, weak);
+    let input = Rc::new(input.with_environment(environment()));
     Rig { window, host, input }
 }
 
 impl Rig {
     fn send(&self, msg: u32, lparam: isize) -> Option<isize> {
+        self.send_with(msg, 0, lparam)
+    }
+
+    fn send_with(&self, msg: u32, wparam: usize, lparam: isize) -> Option<isize> {
         self.input.try_handle(&WindowMessage {
             hwnd: self.window.handle,
             msg,
-            wparam: 0,
+            wparam,
             lparam,
         })
     }
 
-    fn at(&self, msg: u32, (x, y): (i16, i16)) -> Option<isize> {
-        self.send(msg, (isize::from(y) << 16) | (x as u16) as isize)
+    fn at(&self, msg: u32, point: (i16, i16)) -> Option<isize> {
+        self.send(msg, packed(point))
+    }
+
+    fn outcomes(&self) -> Vec<Outcome> {
+        self.host
+            .outcomes
+            .borrow()
+            .iter()
+            .map(|(outcome, _)| *outcome)
+            .collect()
     }
 
     fn switch_centre(&self) -> (i16, i16) {
@@ -141,8 +175,15 @@ impl Rig {
         )
     }
 
+    /// The frame actions of the clicks.
     fn performed(&self) -> Vec<FrameAction> {
-        self.host.performed.borrow().clone()
+        self.outcomes()
+            .into_iter()
+            .filter_map(|outcome| match outcome {
+                Outcome::Click { id, .. } => action(id),
+                _ => None,
+            })
+            .collect()
     }
 }
 
@@ -274,4 +315,141 @@ fn the_frame_is_drawn_around_the_photo_with_balanced_clips() {
         );
     }
     assert!(context.texts.iter().any(|(text, ..)| text == "Library"));
+}
+
+const SLIDER: WidgetId = WidgetId { owner: 19, index: 0 };
+const PANEL_GROUP: GroupId = GroupId(2);
+const GRID_GROUP: GroupId = GroupId(4);
+/// On the slider of the panel.
+const ON_SLIDER: (i16, i16) = (50, 110);
+/// Under the slider, still in the panel's group.
+const IN_GROUP: (i16, i16) = (50, 300);
+/// In a group inside the image area (the grid).
+const IN_GRID: (i16, i16) = (600, 300);
+
+fn area(x: f64, y: f64, width: f64, height: f64) -> RectD {
+    RectD { x, y, width, height }
+}
+
+/// A slider in a scrolled panel left of the photo, and a scroll group inside the image area.
+fn panel_rig() -> Rig {
+    let mut scene = Scene::default();
+    scene.begin_group(PANEL_GROUP, area(20.0, 100.0, 200.0, 300.0), PointD::default());
+    scene.push(SceneItem {
+        id: SLIDER,
+        rect: area(30.0, 100.0, 150.0, 20.0),
+        kind: ItemKind::Slider {
+            value: 0.0,
+            min: -1.0,
+            max: 1.0,
+        },
+        enabled: true,
+    });
+    scene.end_group();
+    scene.begin_group(GRID_GROUP, area(500.0, 200.0, 200.0, 200.0), PointD::default());
+    scene.end_group();
+    rig_over(scene, Some(area(250.0, 0.0, 550.0, 600.0)))
+}
+
+fn wheel(rig: &Rig, point: (i16, i16), delta: i16, keys: usize) -> Option<isize> {
+    let wparam = (usize::from(delta as u16) << 16) | keys;
+    rig.send_with(WM_MOUSEWHEEL, wparam, packed(point))
+}
+
+#[test]
+fn the_wheel_scrolls_a_group_and_ctrl_resizes_it() {
+    let rig = panel_rig();
+
+    assert_eq!(wheel(&rig, IN_GROUP, 120, 0), Some(0));
+    assert_eq!(wheel(&rig, IN_GRID, -120, 0), Some(0), "a group inside the image area");
+    assert_eq!(wheel(&rig, IN_GRID, 120, 0x0008), Some(0));
+    assert_eq!(wheel(&rig, (400, 100), 120, 0), None, "the photo");
+
+    assert_eq!(
+        rig.outcomes(),
+        [
+            Outcome::Scroll {
+                group: PANEL_GROUP,
+                delta: -48.0
+            },
+            Outcome::Scroll {
+                group: GRID_GROUP,
+                delta: 48.0
+            },
+            Outcome::Resize {
+                group: GRID_GROUP,
+                steps: 1
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_right_click_on_an_item_asks_for_its_context() {
+    let rig = panel_rig();
+
+    assert_eq!(rig.at(WM_RBUTTONDOWN, ON_SLIDER), Some(0));
+    assert_eq!(rig.at(WM_LBUTTONUP, ON_SLIDER), None, "not the button that is down");
+    assert_eq!(rig.at(WM_RBUTTONUP, ON_SLIDER), Some(0));
+    assert_eq!(rig.at(WM_RBUTTONDOWN, IN_GROUP), Some(0), "beside every item");
+    assert_eq!(rig.at(WM_RBUTTONUP, IN_GROUP), Some(0));
+
+    let at = PointD { x: 50.0, y: 110.0 };
+    assert_eq!(rig.outcomes(), [Outcome::Context { id: SLIDER, at }]);
+    assert!(!rig.window.captured.get());
+}
+
+#[test]
+fn a_ctrl_click_and_a_double_click_are_told_apart() {
+    let rig = panel_rig();
+
+    rig.send_with(WM_LBUTTONDOWN, 0x0008, packed(ON_SLIDER));
+    rig.at(WM_LBUTTONUP, ON_SLIDER);
+    let on_slider = PointD { x: 50.0, y: 110.0 };
+    assert_eq!(
+        rig.outcomes(),
+        [Outcome::Click {
+            id: SLIDER,
+            at: on_slider,
+            ctrl: true
+        }]
+    );
+
+    let rig = panel_rig();
+    for _ in 0..2 {
+        rig.at(WM_LBUTTONDOWN, ON_SLIDER);
+        rig.at(WM_LBUTTONUP, ON_SLIDER);
+    }
+    assert_eq!(
+        rig.outcomes(),
+        [
+            Outcome::Click {
+                id: SLIDER,
+                at: on_slider,
+                ctrl: false
+            },
+            Outcome::DoubleClick(SLIDER)
+        ]
+    );
+    assert!(!rig.window.captured.get());
+}
+
+#[test]
+fn a_slider_drag_ends_or_is_cancelled() {
+    let rig = panel_rig();
+    let from = PointD { x: 50.0, y: 110.0 };
+    let at = PointD { x: 90.0, y: 110.0 };
+
+    rig.at(WM_LBUTTONDOWN, ON_SLIDER);
+    rig.at(WM_MOUSEMOVE, (90, 110));
+    rig.at(WM_LBUTTONUP, (90, 110));
+    rig.at(WM_LBUTTONDOWN, ON_SLIDER);
+    rig.at(WM_MOUSEMOVE, (90, 110));
+    rig.send(WM_CAPTURECHANGED, 99);
+
+    let drag = Outcome::Drag { id: SLIDER, from, at };
+    let outcomes = rig.outcomes();
+    assert_eq!(outcomes[..2], [drag, Outcome::DragEnd { id: SLIDER, at }]);
+    assert_eq!(outcomes.last(), Some(&Outcome::DragCancel(SLIDER)));
+    assert_eq!(rig.host.outcomes.borrow()[0].1, Some(area(30.0, 100.0, 150.0, 20.0)));
 }

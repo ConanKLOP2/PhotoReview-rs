@@ -4,16 +4,22 @@
 //! In the workspace everything outside the image area is its own: nothing there reaches the photo, also when the zoomed
 //! photo lies under a panel. In Classic only a press on the switch button is taken. While somebody else holds the capture
 //! (an image pan, a scroll bar) every message passes through.
+//!
+//! Panels (W6): a press on an item is ours with either of the two main buttons, and the pointer machine says what it
+//! meant; the wheel over a scroll group is taken also inside the image area (the grid).
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use pr_app::input::primitives::{PointD, PointerButton, RectD};
-use pr_app::workspace::frame::{self, FrameAction};
+use pr_app::input::wheel_message;
 use pr_app::workspace::interact::{Outcome, PointerEvent, PointerMachine};
 use pr_app::workspace::scene::{Scene, WidgetId};
 
 use crate::host::contracts::{ShellWindowApi, WindowMessage, WindowMessageHandler};
+use crate::shell_input::click_counter::ClickCounter;
+use crate::shell_input::environment::ShellInputEnvironment;
+use crate::shell_input::native::MK_CONTROL;
 use crate::shell_overlay::messages::{high_word, low_word};
 use crate::win32::control_constants::WM_MOUSELEAVE;
 use crate::win32::messages::{
@@ -31,9 +37,9 @@ pub trait WorkspaceHost {
     fn image_area(&self) -> Option<RectD>;
     /// Stops a kinetic glide and a pending Fit, before a press is swallowed.
     fn stop_glide(&self);
-    /// Runs the action of a clicked item. `anchor`: the item's bottom-left corner, client DIP. It may open a dialog, so
-    /// the implementation posts it.
-    fn perform(&self, action: FrameAction, anchor: PointD);
+    /// What the pointer did to an item or a scroll group (never `None` or `Pressed`). `item`: the item's rectangle;
+    /// `anchor`: its bottom-left corner, client DIP. It may open a dialog, so the implementation posts it.
+    fn outcome(&self, outcome: Outcome, item: Option<RectD>, anchor: PointD);
     /// The highlighted or pressed item changed.
     fn hover_changed(&self);
     /// Hands a mouse message to the frame's tooltips.
@@ -46,8 +52,11 @@ pub struct WorkspaceInput {
     window: Rc<dyn ShellWindowApi>,
     host: Weak<dyn WorkspaceHost>,
     machine: RefCell<PointerMachine>,
-    /// A left press of ours is down and we hold the capture.
-    holding: Cell<bool>,
+    clicks: RefCell<ClickCounter>,
+    /// The double click settings and the message clock (tests replace them).
+    env: ShellInputEnvironment,
+    /// The button of a press of ours that is down and for which we hold the capture.
+    holding: Cell<Option<PointerButton>>,
     /// Our own `release_pointer` is running: the `WM_CAPTURECHANGED` it causes is not a stolen capture.
     releasing: Cell<bool>,
     hover: Cell<Option<WidgetId>>,
@@ -66,16 +75,45 @@ fn outside(area: Option<RectD>, p: PointD) -> bool {
     area.is_some_and(|a| !((a.x..a.right()).contains(&p.x) && (a.y..a.bottom()).contains(&p.y)))
 }
 
+/// Hands `outcome` to the host with the rectangle of its item.
+fn deliver(host: &dyn WorkspaceHost, scene: &Scene, outcome: Outcome, at: PointD) {
+    let id = match outcome {
+        Outcome::None | Outcome::Pressed(_) => return,
+        Outcome::Drag { id, .. }
+        | Outcome::DragEnd { id, .. }
+        | Outcome::Click { id, .. }
+        | Outcome::Context { id, .. }
+        | Outcome::DragCancel(id)
+        | Outcome::DoubleClick(id) => Some(id),
+        Outcome::Scroll { .. } | Outcome::Resize { .. } => None,
+    };
+    let item = id.and_then(|id| scene.items().find(|(item, _)| item.id == id).map(|(item, _)| item.rect));
+    let anchor = item.map_or(at, |rect| PointD {
+        x: rect.x,
+        y: rect.bottom(),
+    });
+    host.outcome(outcome, item, anchor);
+}
+
 impl WorkspaceInput {
     pub fn new(window: Rc<dyn ShellWindowApi>, host: Weak<dyn WorkspaceHost>) -> Self {
         Self {
             window,
             host,
             machine: RefCell::new(PointerMachine::default()),
-            holding: Cell::new(false),
+            clicks: RefCell::new(ClickCounter::new()),
+            env: ShellInputEnvironment::default(),
+            holding: Cell::new(None),
             releasing: Cell::new(false),
             hover: Cell::new(None),
         }
+    }
+
+    /// Replaces the double click settings and the clock.
+    #[must_use]
+    pub fn with_environment(mut self, env: ShellInputEnvironment) -> Self {
+        self.env = env;
+        self
     }
 
     /// The item under the pointer.
@@ -96,14 +134,18 @@ impl WorkspaceInput {
         self.hover.set(None);
     }
 
-    /// True when a press of ours was down.
+    /// True when a press of ours was down. A drag it was part of is reported as cancelled.
     fn drop_press(&self) -> bool {
-        if !self.holding.replace(false) {
+        if self.holding.replace(None).is_none() {
             return false;
         }
-        self.machine
+        let outcome = self
+            .machine
             .borrow_mut()
             .handle(&Scene::default(), PointerEvent::Cancel, PointD::default());
+        if let Some(host) = self.host.upgrade() {
+            deliver(host.as_ref(), &Scene::default(), outcome, PointD::default());
+        }
         true
     }
 
@@ -118,7 +160,24 @@ impl WorkspaceInput {
             .client_pixel_to_dip(low_word(message.lparam), high_word(message.lparam))
     }
 
-    fn left_down(&self, host: &dyn WorkspaceHost, message: &WindowMessage) -> Option<Lresult> {
+    fn click_count(&self, button: PointerButton, message: &WindowMessage) -> u32 {
+        let dpi = (self.window.dpi_scale() * 96.0).round() as u32;
+        let (width, height) = (self.env.double_click_size_pixels)(dpi);
+        let count = self.clicks.borrow_mut().register(
+            button,
+            low_word(message.lparam),
+            high_word(message.lparam),
+            (self.env.message_time)(),
+            (self.env.double_click_time_ms)(),
+            width,
+            height,
+        );
+        u32::try_from(count).unwrap_or(1)
+    }
+
+    /// A press of the left or right button. The left one is ours anywhere outside the photo, the right one only on an
+    /// item.
+    fn down(&self, host: &dyn WorkspaceHost, message: &WindowMessage, button: PointerButton) -> Option<Lresult> {
         let at = self.client_point(message);
         let scene = host.scene();
         let hit = scene.hit(at).is_some();
@@ -126,43 +185,41 @@ impl WorkspaceInput {
             return None;
         }
         host.stop_glide();
-        host.relay_mouse(message.msg, message.wparam, message.lparam);
+        let left = button == PointerButton::Left;
+        if left {
+            host.relay_mouse(message.msg, message.wparam, message.lparam);
+        }
         if hit {
             let down = PointerEvent::Down {
-                button: PointerButton::Left,
-                clicks: 1,
-                ctrl: false,
+                button,
+                clicks: self.click_count(button, message),
+                ctrl: (message.wparam as i32 & MK_CONTROL) != 0,
             };
-            self.machine.borrow_mut().handle(&scene, down, at);
-            self.holding.set(true);
+            let outcome = self.machine.borrow_mut().handle(&scene, down, at);
+            self.holding.set(Some(button));
             self.window.capture_pointer();
+            deliver(host, &scene, outcome, at);
             host.hover_changed();
         }
         Some(0)
     }
 
-    fn left_up(&self, host: &dyn WorkspaceHost, message: &WindowMessage) -> Option<Lresult> {
+    fn up(&self, host: &dyn WorkspaceHost, message: &WindowMessage, button: PointerButton) -> Option<Lresult> {
         // Only the release of a press we took: the release of an image press must reach the pointer controller.
-        if !self.holding.replace(false) {
+        if self.holding.get() != Some(button) {
             return None;
         }
-        host.relay_mouse(message.msg, message.wparam, message.lparam);
+        self.holding.set(None);
+        if button == PointerButton::Left {
+            host.relay_mouse(message.msg, message.wparam, message.lparam);
+        }
         if self.window.has_pointer_capture() {
             self.release();
         }
         let at = self.client_point(message);
         let scene = host.scene();
         let outcome = self.machine.borrow_mut().handle(&scene, PointerEvent::Up, at);
-        if let Outcome::Click { id, .. } = outcome
-            && let Some(item) = scene.hit(at)
-            && let Some(action) = frame::action(id)
-        {
-            let anchor = PointD {
-                x: item.rect.x,
-                y: item.rect.bottom(),
-            };
-            host.perform(action, anchor);
-        }
+        deliver(host, &scene, outcome, at);
         host.hover_changed();
         Some(0)
     }
@@ -178,10 +235,28 @@ impl WorkspaceInput {
             host.hover_changed();
         }
         host.relay_mouse(message.msg, message.wparam, message.lparam);
-        if !self.holding.get() {
+        self.holding.get()?;
+        let outcome = self.machine.borrow_mut().handle(&scene, PointerEvent::Move, at);
+        deliver(host, &scene, outcome, at);
+        Some(0)
+    }
+
+    /// The vertical wheel: taken outside the photo and over a scroll group, which scrolls or resizes.
+    fn wheel(&self, host: &dyn WorkspaceHost, message: &WindowMessage) -> Option<Lresult> {
+        // The wheel messages carry screen pixels.
+        let at = self
+            .window
+            .screen_to_client_dip(wheel_message::screen_point(message.lparam as i64));
+        let scene = host.scene();
+        if !outside(host.image_area(), at) && scene.scroll_group_at(at).is_none() {
             return None;
         }
-        self.machine.borrow_mut().handle(&scene, PointerEvent::Move, at);
+        let event = PointerEvent::Wheel {
+            delta: wheel_message::delta(message.wparam as i64),
+            ctrl: (message.wparam as i32 & MK_CONTROL) != 0,
+        };
+        let outcome = self.machine.borrow_mut().handle(&scene, event, at);
+        deliver(host, &scene, outcome, at);
         Some(0)
     }
 
@@ -211,13 +286,32 @@ impl WindowMessageHandler for WorkspaceInput {
             _ => {}
         }
         // Somebody else's drag.
-        if !self.holding.get() && self.window.has_pointer_capture() {
+        if self.holding.get().is_none() && self.window.has_pointer_capture() {
             return None;
         }
         match message.msg {
-            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => self.left_down(host, message),
-            WM_LBUTTONUP => self.left_up(host, message),
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if self.holding.get().is_none() => {
+                self.down(host, message, PointerButton::Left)
+            }
+            WM_LBUTTONUP => self.up(host, message, PointerButton::Left),
             WM_MOUSEMOVE => self.moved(host, message),
+            WM_MOUSEWHEEL => self.wheel(host, message),
+            // Our own press holds the capture: the other buttons do nothing.
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONDBLCLK | WM_MBUTTONDOWN
+            | WM_MBUTTONDBLCLK
+                if self.holding.get().is_some() =>
+            {
+                Some(0)
+            }
+            // In Classic a right click on the switch button stays the photo's.
+            WM_RBUTTONDOWN | WM_RBUTTONDBLCLK
+                if host.image_area().is_some() && host.scene().hit(self.client_point(message)).is_some() =>
+            {
+                self.down(host, message, PointerButton::Right)
+            }
+            WM_RBUTTONUP if self.holding.get() == Some(PointerButton::Right) => {
+                self.up(host, message, PointerButton::Right)
+            }
             WM_RBUTTONDOWN | WM_RBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK => {
                 let result = self.swallow_outside(host, self.client_point(message), 0);
                 if result.is_some() {
@@ -236,12 +330,8 @@ impl WindowMessageHandler for WorkspaceInput {
             // Swallowing the right release also keeps the right-click menu of the photo away.
             WM_RBUTTONUP | WM_MBUTTONUP => self.swallow_outside(host, self.client_point(message), 0),
             WM_XBUTTONUP => self.swallow_outside(host, self.client_point(message), 1),
-            WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
-                // The wheel messages carry screen pixels.
-                let screen = PointD {
-                    x: f64::from(low_word(message.lparam)),
-                    y: f64::from(high_word(message.lparam)),
-                };
+            WM_MOUSEHWHEEL => {
+                let screen = wheel_message::screen_point(message.lparam as i64);
                 self.swallow_outside(host, self.window.screen_to_client_dip(screen), 0)
             }
             _ => None,
