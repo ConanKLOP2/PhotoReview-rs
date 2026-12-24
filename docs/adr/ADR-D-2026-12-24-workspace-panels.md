@@ -25,6 +25,13 @@
 - With rating off the rating panel has one "Turn on ratings" button and the toolbar segment is empty. Nothing else turns rating on.
 - The Quick Collection check of the photo is in the rating panel: the collections panel is cached by revisions and not read again for another photo. A click on a collection row shows only that collection, a second one every photo. Adding the photo to a named collection stays in the right-click menu.
 
+## Filter and sort (step W11)
+- The filter panel is the "Filter and sort" submenu of the right-click menu flattened into rows, so counts, rating gating, ticked values no photo has, the cap of 100 values per group and the texts are the menu's. An item's id is a hash of what it does, so a press on one value never releases as another while values arrive.
+- Nothing is read until a filter, a sort or "Read photo details" asks. While reading, the panel is read again after every 64 photos and at the end, not after each one: every read walks the folder.
+- A filter that matches no photo is dropped as before (L2); the panel says "No photo matches" until the next request, "Clear filters" or a folder load.
+- The toolbar segment cycles through the sort keys (rating only with rating on) and has a button for the direction. A key that needs EXIF or sidecar values reads them for the folder, also when it is only passed on the way to another one.
+- The filter bar of the grid has the exact star values, the pick and reject flags and "Clear filters". `\` opens it in the grid only; this is kept for the window's session, not in `workspace.json`.
+
 ## Navigator and zoom buttons (step W14)
 - The navigator paints the picture the photo area already holds, from the window's GPU cache: no decode, no file read. It therefore follows EXIF rotation and the stored crop, and shows the old photo until the next one arrives. The panel snapshot is read after the new photo is first painted, so the picture keeps its own shape inside the old drag area and the frame is left out until the two match.
 - The navigator scales with Linear filtering, although the reduction is large and fine detail can alias. It is redrawn with every frame of the window, and a cubic reduction of a 24 MP photo costs 27 to 45 ms of GPU time (`viewing::scaling_policy`), which photo switching and panning cannot spend on a thumbnail.
