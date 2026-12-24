@@ -23,6 +23,10 @@ const RESET_CODE: u32 = 16;
 const BEFORE_CODE: u32 = 17;
 const CODE_BITS: u32 = 8;
 
+/// How near (DIP) the knob's neutral position a pointer still means 0 on a slider with values both ways. Without it no
+/// physical pixel gives 0 at some display scales (150%); from 100% up the nearest one is never further than this.
+const NEUTRAL_SNAP: f64 = 0.5;
+
 /// What the commands of one scene are for. A press begun under another target does nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
@@ -197,14 +201,18 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     );
 }
 
-/// The value of a slider of `range` at `at`: the inverse of where the painter puts the knob's middle. `None` for a
-/// slider too narrow to move.
+/// The value of a slider of `range` at `at`: the inverse of where the painter puts the knob's middle, with 0 held
+/// within [`NEUTRAL_SNAP`]. `None` for a slider too narrow to move.
 fn value_at(item: RectD, at: PointD, (min, max): (i32, i32)) -> Option<i32> {
     let span = item.width - SLIDER_KNOB_WIDTH;
     if !span.is_finite() || span <= 0.0 || !at.x.is_finite() {
         return None;
     }
-    let share = ((at.x - item.x - SLIDER_KNOB_WIDTH / 2.0) / span).clamp(0.0, 1.0);
+    let along = at.x - item.x - SLIDER_KNOB_WIDTH / 2.0;
+    if min < 0 && max > 0 && (along - span * f64::from(-min) / f64::from(max - min)).abs() <= NEUTRAL_SNAP {
+        return Some(0);
+    }
+    let share = (along / span).clamp(0.0, 1.0);
     // `share` is in 0..=1, so the result is within `min..=max`.
     Some((f64::from(min) + (share * f64::from(max - min)).round()) as i32)
 }
