@@ -1,0 +1,77 @@
+name: Mutants
+
+# By hand only: cargo-mutants on named pure files, so that this costs no local CPU. Not a check of any pull request.
+# gh workflow run mutants.yml --ref <branch> -f jobs='[{"name":"undo","package":"pr-core","file":"crates/pr-core/src/file_actions/undo.rs","re":"batch","test":"it","filters":"batch_undo"}]'
+# file: one source file. re: regex on the mutant name (empty: the whole file). test: the test binary. filters: test name filters, separated by spaces.
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: 'JSON list of {name, package, file, re, test, filters}'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  RUSTFLAGS: -C linker=rust-lld.exe -C link-arg=/DEBUG:NONE
+
+jobs:
+  mutants:
+    name: mutants (${{ matrix.job.name }})
+    runs-on: windows-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        job: ${{ fromJSON(inputs.jobs) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        run: rustup show
+      - name: Cache
+        uses: Swatinem/rust-cache@f13886b937689c021905a6b90929199931d60db1 # v2.8.1
+        with:
+          shared-key: mutants-27.1.0
+      - name: Install pinned cargo-mutants
+        shell: pwsh
+        run: |
+          cargo install --locked cargo-mutants --version 27.1.0
+          if ($LASTEXITCODE -ne 0) { throw 'cargo-mutants installation failed' }
+      - name: Run
+        timeout-minutes: 60
+        shell: pwsh
+        # Inputs come in through the environment, never as script text.
+        env:
+          PACKAGE: ${{ matrix.job.package }}
+          FILE: ${{ matrix.job.file }}
+          RE: ${{ matrix.job.re }}
+          TEST: ${{ matrix.job.test }}
+          FILTERS: ${{ matrix.job.filters }}
+        run: |
+          if ($env:FILE -match 'recycle_bin|wic/interop') { throw 'this file is excluded from mutation (ADR-D-2026-11-10)' }
+          if (-not (Test-Path $env:FILE)) { throw "no such file: $env:FILE" }
+          $filters = @($env:FILTERS -split ' ' | Where-Object { $_ })
+          # The filters must select tests, else every mutant would count as missed.
+          cargo test -p $env:PACKAGE --locked --test $env:TEST -- @filters 2>&1 | Tee-Object -Variable base
+          if ($LASTEXITCODE -ne 0) { throw 'the tests fail without a mutation' }
+          if (-not ($base | Select-String -Pattern 'running [1-9][0-9]* tests?')) { throw 'the filters select no test' }
+          $select = @('--package', $env:PACKAGE, '--file', $env:FILE)
+          if ($env:RE) { $select += @('--re', $env:RE) }
+          cargo mutants @select --in-place --baseline skip --timeout 120 --no-shuffle --colors never -- --locked --test $env:TEST -- @filters
+          $code = $LASTEXITCODE
+          $out = 'mutants.out'
+          foreach ($list in 'missed', 'timeout', 'unviable', 'caught') {
+            $lines = @(if (Test-Path "$out/$list.txt") { Get-Content "$out/$list.txt" })
+            "### ${list}: $($lines.Count)" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            if ($list -in 'missed', 'timeout') { $lines | ForEach-Object { "- ``$_``" } | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append }
+          }
+          # 0: all caught, 2: some missed, 3: some timed out. Missed mutants are a report, not a failure.
+          if ($code -notin 0, 2, 3) { exit $code }
+          exit 0
