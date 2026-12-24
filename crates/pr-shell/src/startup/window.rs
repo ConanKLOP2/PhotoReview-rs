@@ -272,7 +272,7 @@ impl StartupState {
         .with_log(log.clone());
         let fit_slot = Rc::downgrade(&self.main);
         let overlay = MainWindowOverlay::attach(OverlayDeps {
-            window: main.window().clone(),
+            window: main.image_window(),
             clock,
             view_model: Rc::new(MainWindowOverlayViewModel::new(
                 main.view_model().clone(),

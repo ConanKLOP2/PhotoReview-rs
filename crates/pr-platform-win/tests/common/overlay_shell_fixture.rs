@@ -31,6 +31,7 @@ use pr_platform_win::host::contracts::{
 };
 use pr_platform_win::host::error::HostError;
 use pr_platform_win::host::frame_clock::HostFrameClock;
+use pr_platform_win::host::main_window::image_area::ImageAreaWindow;
 use pr_platform_win::shell_overlay::main_window::{
     MainWindowOverlay, OverlayDeps, OverlayViewModel, OverlayWindowPort, UiWake,
 };
@@ -447,6 +448,8 @@ pub struct ShellTips {
     pub dpi: Cell<f64>,
     pub tool_count: Cell<usize>,
     pub disposed: Cell<bool>,
+    /// The bounds of the last `sync`.
+    pub bounds: RefCell<Vec<RectD>>,
 }
 
 impl OverlayTooltips for ShellTips {
@@ -454,6 +457,7 @@ impl OverlayTooltips for ShellTips {
         self.sync_count.set(self.sync_count.get() + 1);
         self.dpi.set(dpi_scale);
         self.tool_count.set(tools.len());
+        *self.bounds.borrow_mut() = tools.iter().map(|tool| tool.bounds).collect();
     }
     fn relay_mouse(&self, _message: u32, _wparam: Wparam, _lparam: Lparam) {}
     fn dispose(&self) {
@@ -494,6 +498,8 @@ pub struct RigOptions {
     pub store: bool,
     /// A handler already in the window's chain BEFORE `attach` (so "inserted first" is observable).
     pub existing_handler: Option<Rc<dyn WindowMessageHandler>>,
+    /// An image area (client DIP): the overlay then attaches to an `ImageAreaWindow` over the fake window.
+    pub area: Option<RectD>,
 }
 
 pub struct Rig {
@@ -551,8 +557,16 @@ impl Rig {
             let tips = Rc::clone(&tips);
             Box::new(move || Ok(tips as Rc<dyn OverlayTooltips>))
         };
+        let port: Rc<dyn OverlayWindowPort> = match options.area {
+            Some(area) => {
+                let adapter = ImageAreaWindow::new(Rc::clone(&window) as Rc<dyn ShellWindowApi>);
+                adapter.set_area(Some(Rc::new(move |_: SizeD, _: f64| area)));
+                Rc::new(adapter)
+            }
+            None => Rc::clone(&window) as Rc<dyn OverlayWindowPort>,
+        };
         let overlay = MainWindowOverlay::attach(OverlayDeps {
-            window: Rc::clone(&window) as Rc<dyn OverlayWindowPort>,
+            window: port,
             clock: Rc::clone(&clock) as Rc<dyn HostFrameClock>,
             view_model: Rc::clone(&vm) as Rc<dyn OverlayViewModel>,
             text: Rc::new(FakeTextRenderer::new()),

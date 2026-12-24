@@ -274,7 +274,7 @@ impl Default for ViewingState {
 
 impl MainWindowInner {
     /// The composer, cloned out of its cell (no cell borrow is held across a call into it).
-    fn current_composer(&self) -> Option<Rc<PresentationComposer>> {
+    pub(super) fn current_composer(&self) -> Option<Rc<PresentationComposer>> {
         self.viewing.composer.borrow().clone()
     }
 
@@ -585,7 +585,7 @@ impl MainWindowInner {
     }
 
     /// C# `DrawPresentation(context)` (229-261): without a composer nothing. `inputs` from the viewer (`effective_scaling_quality`, `scaling_quality`), the
-    /// viewport (`image_origin`, `image_actual_width/height`), the window (`client_size_dip` converted to `pr_app`'s `SizeD`, `dpi_scale`) and `vm.compare()`
+    /// viewport (`image_origin`, `image_actual_width/height`), the image area (`client_size_dip` converted to `pr_app`'s `SizeD`, `dpi_scale`) and `vm.compare()`
     /// (short borrow); `frame = composer.draw(context, &inputs)` (an `Err` is logged and the frame goes on). `image_drawn_in_frame = true` when `frame.main_drawn`
     /// and `composer.current()` is the image the presenter assigned (`Arc::ptr_eq` with `hub.current_image()`'s pixels), else when `frame.compare_images > 0`.
     pub(super) fn draw_presentation(&self, context: &mut dyn DrawContext) {
@@ -624,7 +624,7 @@ impl MainWindowInner {
                 }
                 Err(_) => self.viewing.compare_paint_cache.borrow().clone(),
             };
-        let client = self.window.client_size_dip();
+        let client = self.area_window.client_size_dip();
         let inputs = PresentationInputs {
             viewport: SizeD {
                 width: client.width,
@@ -708,7 +708,7 @@ impl MainWindowInner {
     /// The contents of the two compare cells and the DPI scale; `None` while the cells have no room (a minimised window
     /// keeps the originals).
     fn compare_cells(&self, bottom: f64) -> Option<([RectD; 2], f64)> {
-        let client = self.window.client_size_dip();
+        let client = self.area_window.client_size_dip();
         let contents = [CompareSide::Left, CompareSide::Right].map(|side| layout::content_above(client, side, bottom));
         contents
             .iter()
@@ -750,7 +750,7 @@ impl MainWindowInner {
         {
             return false;
         }
-        let client = self.window.client_size_dip();
+        let client = self.area_window.client_size_dip();
         // Rust-only (C8).
         let survey_cells = self
             .view_model

@@ -5,7 +5,6 @@ use pr_app::viewing::scrollbar_geometry::{self, ScrollAxis, ScrollBarLayout, Scr
 
 use super::state::ShellScrollBars;
 use crate::shell_viewing::compare;
-use crate::shell_viewing::viewport_controller::normalized_dpi;
 
 impl ShellScrollBars {
     /// The client size in DIP as a `pr_app` `SizeD` (the window API returns the interim host twin). `None` when the window is gone.
@@ -74,16 +73,12 @@ impl ShellScrollBars {
         self.pointer_inside.set(inside);
     }
 
-    /// C# `ToDip(pixelX, pixelY)`: client pixels to DIP, divided by `viewport_controller::normalized_dpi(window.dpi_scale())`.
+    /// C# `ToDip(pixelX, pixelY)`: client pixels to DIP through `window.client_pixel_to_dip` (from the image area origin).
     pub(super) fn to_dip(&self, pixel_x: i32, pixel_y: i32) -> PointD {
         let Some(window) = self.window.upgrade() else {
             return PointD { x: 0.0, y: 0.0 };
         };
-        let scale = normalized_dpi(window.dpi_scale());
-        PointD {
-            x: f64::from(pixel_x) / scale,
-            y: f64::from(pixel_y) / scale,
-        }
+        window.client_pixel_to_dip(pixel_x, pixel_y)
     }
 
     /// C# `IsOverPageRegion(layout, point)`: the point is on the track part the held page button belongs to (`TrackBefore` for direction -1, else

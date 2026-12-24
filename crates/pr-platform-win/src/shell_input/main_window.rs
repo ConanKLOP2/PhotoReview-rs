@@ -750,7 +750,7 @@ impl MainWindowInputAdapter {
         };
         Self {
             id: inner.id(),
-            window: Rc::clone(inner.window()) as Rc<dyn ShellWindowApi>,
+            window: Rc::clone(inner.image_window()) as Rc<dyn ShellWindowApi>,
             viewport: Rc::clone(inner.viewport()) as Rc<dyn ViewportControllerApi>,
             viewer: inner.viewer(),
             bridge,
@@ -895,6 +895,10 @@ impl MainWindowFeature for MainWindowInputFeature {
     /// C# `onPress: () => _input?.Pointer.OnWindowPreviewMouseDown()`.
     fn on_scroll_bar_press(&self) {
         self.input.input().pointer_press_tunnel();
+    }
+    /// The glide moves in the old area's coordinates.
+    fn on_image_area_changed(&self) {
+        self.input.input().stop_kinetic();
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self

@@ -472,10 +472,14 @@ impl MainWindowInner {
     }
 
     /// C# `UpdateTargetDecodeBox(viewportSize?)` (269-276): `viewer.set_dpi_scale(window.dpi_scale())`; `size_source.set_target_decode_box(
-    /// calculate_target_decode_box(w > 1 ? w : 2200, h > 1 ? h : 1400, dpi, 1.15))` with `(w, h)` = the argument or `viewport.viewport_size()`. The scale and the
-    /// box change in the same turn (never through a post).
+    /// calculate_target_decode_box(w > 1 ? w : 2200, h > 1 ? h : 1400, dpi, 1.15))` with `(w, h)` = the argument or the client size. The scale and the
+    /// box change in the same turn (never through a post). Rust-only: without an argument the size is the REAL client, not the viewport (which is the
+    /// image area), so a change of the area keeps the box and decodes nothing again.
     pub(super) fn update_target_decode_box(&self, viewport_size: Option<(f64, f64)>) {
-        let (width, height) = viewport_size.unwrap_or_else(|| self.viewport.viewport_size());
+        let (width, height) = viewport_size.unwrap_or_else(|| {
+            let client = self.window.client_size_dip();
+            (client.width, client.height)
+        });
         let dpi = self.window.dpi_scale();
         let changes = {
             let mut viewer = self.viewer.borrow_mut();
