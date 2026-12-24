@@ -853,6 +853,10 @@ pub struct MainViewModel {
     pub(super) folder_load_epoch: i64,
     /// Number of the last open request (see `on_ownership_decided`).
     pub(super) open_requests: u64,
+    /// The folder of the last `OpenPurpose::User` request (Rust-only, W12).
+    pub(super) latest_user_open: String,
+    /// Ownership negotiations that have not answered (Rust-only, W12).
+    pub(super) pending_ownerships: usize,
     /// Highest request number whose load started.
     pub(super) newest_loaded_request: u64,
     /// The same for `OpenPurpose::User` only: the program's own opens never supersede a user's open (R09).
@@ -998,6 +1002,8 @@ impl MainViewModel {
             instance_label: None,
             folder_load_epoch: 0,
             open_requests: 0,
+            latest_user_open: String::new(),
+            pending_ownerships: 0,
             newest_loaded_request: 0,
             newest_loaded_open: 0,
             open_notice: None,

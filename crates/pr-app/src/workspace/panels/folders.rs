@@ -26,6 +26,8 @@ pub struct Snapshot {
 pub struct Action {
     /// The folder to open.
     pub path: String,
+    /// The row is marked: the folder on screen.
+    pub current: bool,
 }
 
 pub fn key(revisions: &Revisions) -> Option<Revisions> {
@@ -59,6 +61,9 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             checked: row.current,
         };
         out.push(index, rect, kind, true);
+        if row.current {
+            out.reveal(rect, row.path.clone());
+        }
         // A long name is cut off in the row.
         out.tooltip(index, row.path.clone());
     }
@@ -69,10 +74,17 @@ pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> O
         return None;
     };
     let row = snapshot.rows.get(usize::try_from(id.index).ok()?)?;
-    (!row.current).then(|| Action { path: row.path.clone() })
+    Some(Action {
+        path: row.path.clone(),
+        current: row.current,
+    })
 }
 
 pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
+    // The folder on screen is opened again only to take back a later choice that is still on its way.
+    if action.current && !vm.other_open_pending(&action.path) {
+        return ChangeSet::default();
+    }
     match vm.open_folder(&action.path, None) {
         Ok(changes) => changes,
         Err(error) => {

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
 use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::viewmodels::main::WorkspaceStore;
-use pr_app::workspace::builder::{Built, HEADER_INDEX, PanelBuilder, PanelUi};
+use pr_app::workspace::builder::{Built, GROUP_LEFT, HEADER_INDEX, PanelBuilder, PanelUi};
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::{WorkspaceModule, WorkspaceView, compute};
 use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, folders, histogram};
@@ -24,7 +24,7 @@ use pr_imaging::decode_types::{
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::ToneRecipe;
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
-use support::main_env::{EnvOptions, MainEnv};
+use support::main_env::{EnvOptions, MainEnv, RecordingOwnership};
 
 const HISTOGRAM_JOB: &str = "PhotoReviewRs.Histogram";
 const FOLDERS_JOB: &str = "PhotoReviewRs.Folders";
@@ -374,10 +374,9 @@ fn a_click_on_a_folder_opens_it() {
     list_folders_of_screen(&mut env);
     let snapshot = panels::read(PanelKind::Folders, &env.vm, &ShellSnapshot::default());
 
-    assert!(
-        panels::action(&click(1), None, &snapshot).is_none(),
-        "the current folder"
-    );
+    let current = panels::action(&click(1), None, &snapshot).expect("an action");
+    assert!(panels::apply(&mut env.vm, &current).is_empty(), "the current folder");
+    assert_eq!(env.runner.pending(), 0, "nothing is loaded again");
     assert!(panels::action(&click(HEADER_INDEX), None, &snapshot).is_none());
     let action = panels::action(&click(2), None, &snapshot).expect("an action");
     panels::apply(&mut env.vm, &action);
@@ -386,6 +385,73 @@ fn a_click_on_a_folder_opens_it() {
 
     assert_eq!(env.vm.shown_folder().map(MainEnv::leaf).as_deref(), Some("c"));
     assert_eq!(marked(&listed(&env)), ["c"]);
+}
+
+#[test]
+fn a_click_on_the_current_folder_takes_back_a_folder_that_is_still_loading() {
+    let (mut env, folders) = siblings();
+    list_folders_of_screen(&mut env);
+    let snapshot = panels::read(PanelKind::Folders, &env.vm, &ShellSnapshot::default());
+
+    env.vm.open_folder(&folders[2], None).unwrap();
+    let back = panels::action(&click(1), None, &snapshot).expect("an action");
+    panels::apply(&mut env.vm, &back);
+    settle(&mut env);
+
+    assert_eq!(env.vm.shown_folder().map(MainEnv::leaf).as_deref(), Some("b"));
+}
+
+#[test]
+fn a_click_on_the_current_folder_takes_back_a_folder_still_being_negotiated() {
+    let (mut env, folders) = siblings();
+    list_folders_of_screen(&mut env);
+    let snapshot = panels::read(PanelKind::Folders, &env.vm, &ShellSnapshot::default());
+    env.vm.set_folder_ownership(Some(RecordingOwnership::new()));
+
+    env.vm.open_folder(&folders[2], None).unwrap();
+    let back = panels::action(&click(1), None, &snapshot).expect("an action");
+    panels::apply(&mut env.vm, &back);
+    settle(&mut env);
+
+    assert_eq!(env.vm.shown_folder().map(MainEnv::leaf).as_deref(), Some("b"));
+}
+
+#[test]
+fn the_current_folder_is_scrolled_into_view_once() {
+    let mut env = workspace(PixelsDecoder::default(), false);
+    let names: Vec<String> = (0..40).map(|number| format!("f{number:02}")).collect();
+    let paths: Vec<String> = names.iter().map(|name| env.images(name, &["a.jpg"]).0).collect();
+    env.open(&paths[34]);
+    settle(&mut env);
+    list_folders_of_screen(&mut env);
+
+    let client = SizeD {
+        width: 1024.0,
+        height: 400.0,
+    };
+    let info = env.vm.workspace_frame_info();
+    let layout = compute(client, 1.0, &info.chrome);
+    let mut cache = PanelCache::default();
+    cache.refresh(
+        &env.vm,
+        &ShellSnapshot::default(),
+        &panels::visible(&info.chrome, &layout),
+    );
+    let mut ui = PanelUi::default();
+    let in_view = |ui: &mut PanelUi| {
+        let composed = compose(&info, &cache, ui, client, 1.0, None);
+        let id = WidgetId {
+            owner: PanelKind::Folders.owner(),
+            index: 34,
+        };
+        let (item, clip) = composed.scene.items().find(|(item, _)| item.id == id).expect("the row");
+        let clip = clip.expect("clipped");
+        item.rect.y >= clip.y && item.rect.bottom() <= clip.bottom()
+    };
+
+    assert!(in_view(&mut ui));
+    assert!(ui.scroll_by(GROUP_LEFT, -10_000.0));
+    assert!(!in_view(&mut ui), "the user's scrolling stays");
 }
 
 #[test]
