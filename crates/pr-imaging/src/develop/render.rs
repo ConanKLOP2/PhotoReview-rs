@@ -1,10 +1,12 @@
 //! Applies a [`Look`] to a [`PixelBuffer`] (Rust-only, `docs/LIGHTROOM-PLAN.md` E2 and E7). Pure: the source is never
 //! changed. The crop is taken from the upright image and copied or painted in the same pass, so only one new buffer is made;
-//! a straightened or turned picture is shaped into that buffer first and painted in it.
+//! a straightened or turned picture is painted run by run as it is shaped, by the same threads.
 //!
 //! `Bgr32`: the fourth byte is copied. `Pbgra32`: a pixel with alpha 0 or 255 is handled directly; any other alpha is
 //! un-premultiplied, mapped through the tables and premultiplied again, so the colour never exceeds the alpha, which is copied.
-//! Big images are split into bands of rows and worked on by several threads.
+//! Big images are split into bands of rows, which several threads take one after another.
+
+use std::sync::{Mutex, PoisonError};
 
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout};
 
@@ -16,7 +18,10 @@ use super::{CropRecipe, CropRect, Look, ToneRecipe, geometry};
 pub const PARALLEL_MIN_PIXELS: i64 = 1 << 20;
 
 /// Most threads used for one image.
-pub const MAX_THREADS: usize = 8;
+pub const MAX_THREADS: usize = 16;
+
+/// Bands per thread: a thread that is slowed down takes fewer of them.
+const BANDS_PER_THREAD: usize = 4;
 
 /// What is done to every pixel: the tone tables, then the colour. `None` copies.
 type Paint<'a> = Option<(&'a ToneLut, Option<&'a ColorTable>)>;
@@ -53,9 +58,13 @@ pub fn render_look(src: &PixelBuffer, look: &Look) -> Result<Option<PixelBuffer>
     };
     let rect = look.crop.map_or(full, |crop| crop.rect(width, height));
     if !shape.is_neutral() {
-        let mut shaped = geometry::reshape(src, rect, shape)?;
-        paint_in_place(&mut shaped, paint)?;
-        return Ok(Some(shaped));
+        let layout = src.layout();
+        let finish = |run: &mut [u8]| {
+            if let Some(paint) = paint {
+                paint_run(layout, paint, run);
+            }
+        };
+        return geometry::reshape(src, rect, shape, &finish).map(Some);
     }
     if paint.is_none() && rect == full {
         return Ok(None);
@@ -106,54 +115,63 @@ fn render_region(src: &PixelBuffer, rect: CropRect, paint: Paint<'_>) -> Result<
     let source = source.get(top..).unwrap_or(&[]);
     let pixels = i64::from(rect.width) * i64::from(rect.height);
     let target = dst.bytes_mut()?;
-    let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    let threads = worker_count(pixels, stride, available);
-    if threads <= 1 {
-        region_rows(layout, paint, source, src_stride, left, target, stride);
-    } else {
-        let rows = usize::try_from(rect.height).unwrap_or(1);
-        let band_rows = rows.div_ceil(threads).max(1);
-        std::thread::scope(|scope| {
-            for (index, to) in target.chunks_mut(stride.saturating_mul(band_rows)).enumerate() {
-                let start = index.saturating_mul(band_rows).saturating_mul(src_stride);
-                let from = source.get(start..).unwrap_or(&[]);
-                scope.spawn(move || region_rows(layout, paint, from, src_stride, left, to, stride));
-            }
-        });
-    }
+    for_each_band(target, stride, pixels, |first_row, band| {
+        let from = source.get(first_row.saturating_mul(src_stride)..).unwrap_or(&[]);
+        region_rows(layout, paint, from, src_stride, left, band, stride);
+    });
     Ok(dst)
 }
 
-/// Paints every pixel of `buffer` over itself.
-fn paint_in_place(buffer: &mut PixelBuffer, paint: Paint<'_>) -> Result<(), PixelBufferError> {
-    let Some(paint) = paint else {
-        return Ok(());
-    };
-    let layout = buffer.layout();
-    let pixels = i64::from(buffer.width()) * i64::from(buffer.height());
-    let stride = usize::try_from(buffer.stride()).unwrap_or(0);
-    let rows = usize::try_from(buffer.height()).unwrap_or(1);
-    let target = buffer.bytes_mut()?;
+/// Calls `work(first_row, band)` until every row of `target` (rows of `stride` bytes, `pixels` pixels in all) is done. A
+/// large image is cut into more bands than there are threads and each thread, this one too, takes the next one.
+pub(super) fn for_each_band(target: &mut [u8], stride: usize, pixels: i64, work: impl Fn(usize, &mut [u8]) + Sync) {
     let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
     let threads = worker_count(pixels, stride, available);
     if threads <= 1 {
-        repaint(layout, paint, target);
-    } else {
-        let band = stride.saturating_mul(rows.div_ceil(threads).max(1));
-        std::thread::scope(|scope| {
-            for to in target.chunks_mut(band) {
-                scope.spawn(move || repaint(layout, paint, to));
-            }
-        });
+        work(0, target);
+        return;
     }
-    Ok(())
+    // `worker_count` gives 1 without a stride, so neither divisor is zero.
+    let band_rows = (target.len() / stride)
+        .div_ceil(threads.saturating_mul(BANDS_PER_THREAD))
+        .max(1);
+    let bands = Mutex::new(target.chunks_mut(stride.saturating_mul(band_rows)).enumerate());
+    let take = || {
+        loop {
+            // The lock is held only to take a band.
+            let next = bands.lock().unwrap_or_else(PoisonError::into_inner).next();
+            let Some((index, band)) = next else {
+                break;
+            };
+            work(index.saturating_mul(band_rows), band);
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 1..threads {
+            scope.spawn(take);
+        }
+        take();
+    });
 }
 
-fn repaint(layout: PixelLayout, paint: (&ToneLut, Option<&ColorTable>), target: &mut [u8]) {
-    for pixel in target.chunks_exact_mut(BYTES_PER_PIXEL as usize) {
-        let mut from = [0u8; BYTES_PER_PIXEL as usize];
-        from.copy_from_slice(pixel);
-        paint_rows(layout, paint, &from, pixel);
+/// Paints every pixel of `run`, whole pixels, over itself.
+fn paint_run(layout: PixelLayout, paint: (&ToneLut, Option<&ColorTable>), run: &mut [u8]) {
+    let pixels = run.chunks_exact_mut(BYTES_PER_PIXEL as usize);
+    match layout {
+        PixelLayout::Bgr32 => {
+            for pixel in pixels {
+                let [blue, green, red] = painted(paint, [pixel[0], pixel[1], pixel[2]]);
+                pixel[0] = blue;
+                pixel[1] = green;
+                pixel[2] = red;
+            }
+        }
+        PixelLayout::Pbgra32 => {
+            for pixel in pixels {
+                let from = [pixel[0], pixel[1], pixel[2], pixel[3]];
+                paint_premultiplied(paint, &from, pixel);
+            }
+        }
     }
 }
 

@@ -1,16 +1,30 @@
 //! Straighten and quarter turns (Rust-only). One inverse map from each pixel of the result to the source, over the kept part
 //! only, into one new buffer. Without an angle the pixels are copied as they are; with one they are sampled with a
-//! Catmull-Rom cubic. Every position is computed from the index of the pixel, so the number of threads cannot change a byte.
+//! Catmull-Rom cubic. Positions are fixed-point numbers that depend only on the pixel of the straightened photo, so neither
+//! the number of threads, nor the crop, nor the turns can change a byte. The weights of the cubic come from a table over
+//! 1024 fractions of a pixel, which moves a channel by at most one level from the cubic at the exact position.
 
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout};
 
-use super::render::worker_count;
+use super::render::for_each_band;
 use super::{CropRect, Geometry, STRAIGHTEN_LIMIT};
 
 const PIXEL: usize = BYTES_PER_PIXEL as usize;
 
 /// Side of the square block of pixels written at once: after a quarter turn a row of the result is a column of the source.
 const TILE: usize = 32;
+
+/// Bits of a source position below one pixel.
+const FRACTION: u32 = 32;
+
+/// Bits of the fraction that pick the weights of the cubic.
+const PHASE_BITS: u32 = 10;
+
+/// Fractions of a pixel that have weights of their own.
+const PHASES: usize = 1 << PHASE_BITS;
+
+/// Bytes of the four taps of one source row.
+const TAPS: usize = 4 * PIXEL;
 
 /// The size of the largest upright rectangle of the photo's own ratio inside a `width` x `height` photo turned by
 /// `hundredths` of a degree, at least 1x1. An unknown size (`<= 0`) is returned as it is.
@@ -36,75 +50,115 @@ pub(super) fn turned_size(width: i32, height: i32, turns: i32) -> (i32, i32) {
     }
 }
 
-/// A new buffer of the pixels of `rect` (inside the straightened photo), turned.
-pub(super) fn reshape(src: &PixelBuffer, rect: CropRect, geometry: Geometry) -> Result<PixelBuffer, PixelBufferError> {
+/// A new buffer of the pixels of `rect` (inside the straightened photo), turned. `finish` gets every run of pixels of the
+/// result once, after it is filled, on the thread that filled it.
+pub(super) fn reshape(
+    src: &PixelBuffer,
+    rect: CropRect,
+    geometry: Geometry,
+    finish: &(impl Fn(&mut [u8]) + Sync),
+) -> Result<PixelBuffer, PixelBufferError> {
     let geometry = geometry.clamped();
     let (width, height) = turned_size(rect.width, rect.height, geometry.turns);
-    let rotation = (geometry.straighten != 0).then(|| {
-        let (across, down) = straightened_size(src.width(), src.height(), geometry.straighten);
+    let (rect_width, rect_height) = (i64::from(rect.width), i64::from(rect.height));
+    let (left, top) = (i64::from(rect.x), i64::from(rect.y));
+    // The pixel of the straightened photo under the pixel `(x, y)` of the result: `origin + x * right + y * down`.
+    let (origin, right, down) = match geometry.turns {
+        1 => ((left, top + rect_height - 1), (0, -1), (1, 0)),
+        2 => ((left + rect_width - 1, top + rect_height - 1), (-1, 0), (0, -1)),
+        3 => ((left + rect_width - 1, top), (0, 1), (-1, 0)),
+        _ => ((left, top), (1, 0), (0, 1)),
+    };
+    let source = src.bytes()?;
+    let stride = usize::try_from(src.stride()).unwrap_or(0);
+    let from = if geometry.straighten == 0 {
+        let bytes = |(x, y): (i64, i64)| x * i64::from(BYTES_PER_PIXEL) + y * i64::from(src.stride());
+        Origin::Copy(Steps {
+            origin: (bytes(origin), 0),
+            right: (bytes(right), 0),
+            down: (bytes(down), 0),
+        })
+    } else {
+        let (across, deep) = straightened_size(src.width(), src.height(), geometry.straighten);
         let (sin, cos) = (f64::from(geometry.straighten) / 100.0).to_radians().sin_cos();
-        Rotation {
-            sin,
-            cos,
-            middle_x: f64::from(across) / 2.0,
-            middle_y: f64::from(down) / 2.0,
-        }
-    });
+        // Turned back by the angle, about the middle of the source; the straightened pixel (0, 0) first.
+        let first_across = 0.5 - f64::from(across) / 2.0;
+        let first_down = 0.5 - f64::from(deep) / 2.0;
+        let x = first_across * cos + first_down * sin + f64::from(src.width()) / 2.0 - 0.5;
+        let y = first_down * cos - first_across * sin + f64::from(src.height()) / 2.0 - 0.5;
+        // A position is within a few pixels of the source, so it fits an `i64` with its fraction.
+        let fixed = |value: f64| (value * (1_u64 << FRACTION) as f64).round() as i64;
+        let (sin, cos) = (fixed(sin), fixed(cos));
+        // Half a phase more, so that cutting the fraction off rounds it to the nearest phase.
+        let half = 1_i64 << (FRACTION - PHASE_BITS - 1);
+        let turned = |(x, y): (i64, i64)| (x * cos + y * sin, y * cos - x * sin);
+        let (from_x, from_y) = turned(origin);
+        Origin::Sample(
+            Steps {
+                origin: (fixed(x) + half + from_x, fixed(y) + half + from_y),
+                right: turned(right),
+                down: turned(down),
+            },
+            weights(),
+        )
+    };
     let map = Map {
-        source: src.bytes()?,
+        source,
         layout: src.layout(),
-        stride: usize::try_from(src.stride()).unwrap_or(0),
+        stride,
         width: src.width(),
         height: src.height(),
-        rect,
-        turns: geometry.turns,
-        rotation,
+        from,
     };
     let mut dst = PixelBuffer::allocate(width, height, src.layout())?;
     let stride = usize::try_from(dst.stride()).unwrap_or(0);
-    let rows = usize::try_from(height).unwrap_or(1);
     let pixels = i64::from(width) * i64::from(height);
     let target = dst.bytes_mut()?;
-    let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    let threads = worker_count(pixels, stride, available);
-    if threads <= 1 {
-        map.fill(0, target, stride);
-    } else {
-        let band_rows = rows.div_ceil(threads).max(1);
-        std::thread::scope(|scope| {
-            for (index, band) in target.chunks_mut(stride.saturating_mul(band_rows)).enumerate() {
-                let map = &map;
-                scope.spawn(move || map.fill(index.saturating_mul(band_rows), band, stride));
-            }
-        });
-    }
+    for_each_band(target, stride, pixels, |first_row, band| {
+        map.fill(first_row, band, stride, finish);
+    });
     Ok(dst)
 }
 
-/// The angle and the middle of the straightened photo.
-struct Rotation {
-    sin: f64,
-    cos: f64,
-    middle_x: f64,
-    middle_y: f64,
+/// A position that moves by a fixed step with each pixel of the result.
+struct Steps {
+    origin: (i64, i64),
+    right: (i64, i64),
+    down: (i64, i64),
 }
 
-/// Where each pixel of the result comes from.
+impl Steps {
+    fn at(&self, x: usize, y: usize) -> (i64, i64) {
+        // A position inside the result fits an `i64`, as its sides fit an `i32`.
+        let (x, y) = (x as i64, y as i64);
+        (
+            self.origin.0 + x * self.right.0 + y * self.down.0,
+            self.origin.1 + x * self.right.1 + y * self.down.1,
+        )
+    }
+}
+
+/// Where the pixels of the result come from.
+enum Origin {
+    /// The byte of the source (first of the two numbers; the second is unused).
+    Copy(Steps),
+    /// The position in the source, across and down, with [`FRACTION`] bits below a pixel, and the weights by phase.
+    Sample(Steps, Box<[[f32; 4]; PHASES]>),
+}
+
+/// The source and the way to it.
 struct Map<'a> {
     source: &'a [u8],
     layout: PixelLayout,
     stride: usize,
     width: i32,
     height: i32,
-    /// The kept part of the straightened photo, before the turns.
-    rect: CropRect,
-    turns: i32,
-    rotation: Option<Rotation>,
+    from: Origin,
 }
 
 impl Map<'_> {
     /// Fills `band`, whole rows of `stride` bytes of the result starting at row `first_row`.
-    fn fill(&self, first_row: usize, band: &mut [u8], stride: usize) {
+    fn fill(&self, first_row: usize, band: &mut [u8], stride: usize, finish: &impl Fn(&mut [u8])) {
         if stride == 0 {
             return;
         }
@@ -117,96 +171,124 @@ impl Map<'_> {
                     let Some(run) = band.get_mut(row + left * PIXEL..row + right * PIXEL) else {
                         return;
                     };
-                    for (x, to) in (left..right).zip(run.chunks_exact_mut(PIXEL)) {
-                        to.copy_from_slice(&self.pixel(x, first_row + y));
+                    match &self.from {
+                        Origin::Copy(steps) => self.copy(steps, left, first_row + y, run),
+                        Origin::Sample(steps, weights) => self.sample(steps, weights, left, first_row + y, run),
                     }
+                    finish(run);
                 }
             }
         }
     }
 
-    /// The pixel `(x, y)` of the result, inside it.
-    fn pixel(&self, x: usize, y: usize) -> [u8; PIXEL] {
-        // A position inside the result fits an `i32`, as its sides do.
-        let (x, y) = (i32::try_from(x).unwrap_or(0), i32::try_from(y).unwrap_or(0));
-        let rect = self.rect;
-        // The same pixel before the turns.
-        let (u, v) = match self.turns {
-            1 => (y, rect.height - 1 - x),
-            2 => (rect.width - 1 - x, rect.height - 1 - y),
-            3 => (rect.width - 1 - y, x),
-            _ => (x, y),
-        };
-        let (x, y) = (rect.x + u, rect.y + v);
-        match &self.rotation {
-            None => self.copied(x, y),
-            Some(rotation) => {
-                let across = f64::from(x) + 0.5 - rotation.middle_x;
-                let down = f64::from(y) + 0.5 - rotation.middle_y;
-                // Turned back by the angle, about the middle of the source.
-                self.sampled(
-                    across * rotation.cos + down * rotation.sin + f64::from(self.width) / 2.0 - 0.5,
-                    down * rotation.cos - across * rotation.sin + f64::from(self.height) / 2.0 - 0.5,
-                )
+    /// The pixels `(left.., y)` of the result, copied.
+    fn copy(&self, steps: &Steps, left: usize, y: usize, run: &mut [u8]) {
+        let mut at = steps.at(left, y).0;
+        for to in run.chunks_exact_mut(PIXEL) {
+            let start = usize::try_from(at).unwrap_or(usize::MAX);
+            if let Some(from) = self.source.get(start..).and_then(|rest| rest.first_chunk::<PIXEL>()) {
+                to.copy_from_slice(from);
             }
+            at += steps.right.0;
         }
     }
 
-    fn copied(&self, x: i32, y: i32) -> [u8; PIXEL] {
-        let at = usize::try_from(y).unwrap_or(0) * self.stride + usize::try_from(x).unwrap_or(0) * PIXEL;
-        let mut pixel = [0u8; PIXEL];
-        if let Some(from) = self.source.get(at..at + PIXEL) {
-            pixel.copy_from_slice(from);
+    /// The pixels `(left.., y)` of the result, sampled.
+    fn sample(&self, steps: &Steps, weights: &[[f32; 4]; PHASES], left: usize, y: usize, run: &mut [u8]) {
+        let (mut x, mut y) = steps.at(left, y);
+        // The last first tap, across and down, that leaves all four inside the source.
+        let inner_x = u64::try_from(i64::from(self.width) - 4).ok();
+        let inner_y = u64::try_from(i64::from(self.height) - 4).ok();
+        let premultiplied = self.layout == PixelLayout::Pbgra32;
+        for to in run.chunks_exact_mut(PIXEL) {
+            let column = (x >> FRACTION) - 1;
+            let row = (y >> FRACTION) - 1;
+            let phase = |at: i64| (at >> (FRACTION - PHASE_BITS)) as usize % PHASES;
+            // A negative first tap is a huge `u64`, so one comparison checks both ends.
+            let inside =
+                inner_x.is_some_and(|last| column as u64 <= last) && inner_y.is_some_and(|last| row as u64 <= last);
+            let taps = if inside {
+                self.inner(column as usize, row as usize)
+            } else {
+                self.edge(column, row)
+            };
+            let mut pixel = cubic(&taps, &weights[phase(x)], &weights[phase(y)]);
+            if premultiplied {
+                let alpha = pixel[3];
+                for colour in &mut pixel[..3] {
+                    *colour = (*colour).min(alpha);
+                }
+            }
+            to.copy_from_slice(&pixel);
+            x += steps.right.0;
+            y += steps.right.1;
         }
-        pixel
     }
 
-    /// The source at `(x, y)`, where whole numbers are the middles of its pixels. Taps outside it repeat its edge.
-    fn sampled(&self, x: f64, y: f64) -> [u8; PIXEL] {
-        let (columns, across_weights) = taps(x, self.width);
-        let (rows, down_weights) = taps(y, self.height);
-        let mut sum = [0.0f32; PIXEL];
-        for (row, down) in rows.into_iter().zip(down_weights) {
-            let start = row * self.stride;
-            let mut line = [0.0f32; PIXEL];
-            for (column, weight) in columns.into_iter().zip(across_weights) {
-                let at = start + column * PIXEL;
+    /// The 4 x 4 pixels from `(column, row)` on, all inside the source.
+    #[inline]
+    fn inner(&self, column: usize, row: usize) -> [[u8; TAPS]; 4] {
+        let mut taps = [[0u8; TAPS]; 4];
+        let mut at = row * self.stride + column * PIXEL;
+        for line in &mut taps {
+            if let Some(from) = self.source.get(at..).and_then(|rest| rest.first_chunk::<TAPS>()) {
+                *line = *from;
+            }
+            at += self.stride;
+        }
+        taps
+    }
+
+    /// The same, where taps outside the source repeat its edge.
+    #[cold]
+    fn edge(&self, column: i64, row: i64) -> [[u8; TAPS]; 4] {
+        let clamped = |at: i64, length: i32| usize::try_from(at.clamp(0, i64::from(length.max(1)) - 1)).unwrap_or(0);
+        let mut taps = [[0u8; TAPS]; 4];
+        for (line, row) in taps.iter_mut().zip(row..) {
+            let start = clamped(row, self.height) * self.stride;
+            for (tap, column) in line.chunks_exact_mut(PIXEL).zip(column..) {
+                let at = start + clamped(column, self.width) * PIXEL;
                 if let Some(from) = self.source.get(at..at + PIXEL) {
-                    for (total, &value) in line.iter_mut().zip(from) {
-                        *total += weight * f32::from(value);
-                    }
+                    tap.copy_from_slice(from);
                 }
             }
-            for (total, value) in sum.iter_mut().zip(line) {
-                *total += down * value;
-            }
         }
-        // The cubic overshoots at an edge; the value is clamped before the conversion.
-        let mut pixel = sum.map(|value| value.round().clamp(0.0, 255.0) as u8);
-        if self.layout == PixelLayout::Pbgra32 {
-            let alpha = pixel[3];
-            for colour in &mut pixel[..3] {
-                *colour = (*colour).min(alpha);
-            }
-        }
-        pixel
+        taps
     }
 }
 
-/// The four source indices around `at` on a side of `length` (at least 1) pixels, and their Catmull-Rom weights.
-fn taps(at: f64, length: i32) -> ([usize; 4], [f32; 4]) {
-    let base = at.floor();
-    let t = (at - base) as f32;
-    // `at` is within a few pixels of the source, so the conversion does not truncate.
-    let base = base as i64;
-    let last = i64::from(length.max(1)) - 1;
-    let indices = [-1, 0, 1, 2].map(|step| usize::try_from((base + step).clamp(0, last)).unwrap_or(0));
-    let (t2, t3) = (t * t, t * t * t);
-    let weights = [
-        0.5 * (-t3 + 2.0 * t2 - t),
-        0.5 * (3.0 * t3 - 5.0 * t2 + 2.0),
-        0.5 * (-3.0 * t3 + 4.0 * t2 + t),
-        0.5 * (t3 - t2),
-    ];
-    (indices, weights)
+/// The Catmull-Rom weights of the four pixels around a position, by the phase of its fraction.
+fn weights() -> Box<[[f32; 4]; PHASES]> {
+    let mut table = Box::new([[0.0f32; 4]; PHASES]);
+    for (phase, weights) in table.iter_mut().enumerate() {
+        let t = phase as f32 / PHASES as f32;
+        let (t2, t3) = (t * t, t * t * t);
+        *weights = [
+            0.5 * (-t3 + 2.0 * t2 - t),
+            0.5 * (3.0 * t3 - 5.0 * t2 + 2.0),
+            0.5 * (-3.0 * t3 + 4.0 * t2 + t),
+            0.5 * (t3 - t2),
+        ];
+    }
+    table
+}
+
+/// One pixel from its 4 x 4 taps. The loops have fixed lengths and work on four channels at once, for the vectoriser. Not
+/// inlined: inside the loop over a run the compiler takes the channels apart and works on the bytes one by one.
+#[inline(never)]
+fn cubic(taps: &[[u8; TAPS]; 4], across: &[f32; 4], down: &[f32; 4]) -> [u8; PIXEL] {
+    let mut sum = [0.0f32; PIXEL];
+    for (line, &down) in taps.iter().zip(down) {
+        let mut row = [0.0f32; PIXEL];
+        for (tap, &weight) in line.chunks_exact(PIXEL).zip(across) {
+            for (total, &value) in row.iter_mut().zip(tap) {
+                *total += weight * f32::from(value);
+            }
+        }
+        for (total, value) in sum.iter_mut().zip(row) {
+            *total += down * value;
+        }
+    }
+    // The cubic overshoots at an edge; the conversion saturates, so half a level more rounds to the nearest in `0..=255`.
+    sum.map(|value| (value + 0.5) as u8)
 }
