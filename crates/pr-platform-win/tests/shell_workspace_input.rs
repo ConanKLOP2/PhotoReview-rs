@@ -7,22 +7,27 @@ mod overlay_fakes;
 #[path = "common/viewing_fakes.rs"]
 mod viewing_fakes;
 
+use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 
 use overlay_fakes::{FakeShellWindow, FakeTextRenderer, RecordingDrawContext};
 use pr_app::input::primitives::{PointD, RectD, SizeD};
+use pr_app::services::render::{GpuImage, GpuImageCache, RenderError};
 use pr_app::workspace::frame::{FrameAction, FrameInfo, action, build_scene};
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::{Chrome, WorkspaceModule, WorkspaceView, compute};
+use pr_app::workspace::panels::{PanelKind, navigator};
 use pr_app::workspace::scene::{GroupId, ItemKind, Scene, SceneItem, WidgetId};
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
+use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_platform_win::host::contracts::{ShellWindowApi, WindowMessage, WindowMessageHandler};
 use pr_platform_win::host::frame_clock::base::HostFrameClock;
 use pr_platform_win::shell_input::environment::ShellInputEnvironment;
 use pr_platform_win::shell_workspace::input::{WorkspaceHost, WorkspaceInput};
 use pr_platform_win::shell_workspace::pace::DragPacer;
-use pr_platform_win::shell_workspace::paint::paint;
+use pr_platform_win::shell_workspace::paint::{paint, paint_navigator};
 use pr_platform_win::win32::messages::{
     WM_CAPTURECHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
@@ -457,6 +462,83 @@ fn a_slider_drag_ends_or_is_cancelled() {
     assert_eq!(outcomes[..2], [drag, Outcome::DragEnd { id: SLIDER, at }]);
     assert_eq!(outcomes.last(), Some(&Outcome::DragCancel(SLIDER)));
     assert_eq!(rig.host.outcomes.borrow()[0].1, Some(area(30.0, 100.0, 150.0, 20.0)));
+}
+
+/// An uploaded picture and the cache that always has it.
+struct Uploaded;
+
+impl GpuImage for Uploaded {
+    fn pixel_buffer_id(&self) -> i64 {
+        0
+    }
+    fn pixel_width(&self) -> i32 {
+        0
+    }
+    fn pixel_height(&self) -> i32 {
+        0
+    }
+    fn gpu_bytes(&self) -> i64 {
+        0
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+impl GpuImageCache for Uploaded {
+    fn get_or_upload(&self, _pixels: &PixelBuffer) -> Result<Rc<dyn GpuImage>, RenderError> {
+        Ok(Rc::new(Uploaded))
+    }
+    fn prefetch(&self, _pixels: &Arc<PixelBuffer>) -> Result<(), RenderError> {
+        Ok(())
+    }
+    fn retain(&self, _pixel_buffer_ids: &[i64]) -> Result<(), RenderError> {
+        Ok(())
+    }
+    fn budget_bytes(&self) -> i64 {
+        0
+    }
+    fn set_budget_bytes(&self, _value: i64) -> Result<(), RenderError> {
+        Ok(())
+    }
+    fn clear(&self) {}
+}
+
+#[test]
+fn the_navigator_never_stretches_a_picture_of_another_shape() {
+    // The items of a 3:2 photo.
+    let drag_area = area(10.0, 20.0, 150.0, 100.0);
+    let mut scene = Scene::default();
+    for (index, rect, kind) in [
+        (navigator::FRAME_INDEX, area(20.0, 30.0, 50.0, 40.0), ItemKind::Outline),
+        (navigator::PICTURE_INDEX, drag_area, ItemKind::DragArea),
+    ] {
+        let id = WidgetId {
+            owner: PanelKind::Navigator.owner(),
+            index,
+        };
+        scene.push(SceneItem {
+            id,
+            rect,
+            kind,
+            enabled: true,
+        });
+    }
+    let drawn = |width, height| {
+        let pixels = PixelBuffer::allocate(width, height, PixelLayout::Bgr32).expect("pixels");
+        let mut context = RecordingDrawContext::new();
+        paint_navigator(&mut context, &scene, &Uploaded, &pixels);
+        (context.images, context.strokes.len())
+    };
+
+    // The same shape, off by the rounding of a preview.
+    let (images, frames) = drawn(301, 200);
+    assert_eq!((images.len(), frames), (1, 1));
+
+    // The next photo is upright: kept upright in the middle, without the old frame.
+    let (images, frames) = drawn(200, 400);
+    assert_eq!(images, [area(60.0, 20.0, 50.0, 100.0)]);
+    assert_eq!(frames, 0);
 }
 
 type Taken = Rc<RefCell<Vec<i32>>>;

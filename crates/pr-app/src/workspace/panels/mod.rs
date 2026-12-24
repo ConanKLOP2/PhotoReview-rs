@@ -44,8 +44,8 @@ pub struct ShellSnapshot {
     pub viewport_offset: PointD,
     /// Size of the photo's viewport (W14).
     pub viewport_extent: SizeD,
-    /// Zoom of the photo, 1 = 100 % (W14).
-    pub zoom: f64,
+    /// The photo in viewport coordinates: origin and size on screen (W14).
+    pub photo: RectD,
     /// Counts the thumbnails that arrived (W7).
     pub thumbnails_ready: u64,
     /// The cells of the filmstrip, under its header; empty while there is none.

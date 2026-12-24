@@ -9,13 +9,11 @@ use crate::workspace::builder::{PAD, PanelBuilder};
 use crate::workspace::interact::Outcome;
 use crate::workspace::layout::WorkspaceView;
 use crate::workspace::panels::ShellSnapshot;
-use crate::workspace::scene::ItemKind;
+use crate::workspace::scene::{ItemKind, SLIDER_KNOB_WIDTH};
 
 /// Room of the segment, DIP.
 const WIDTH: f64 = 120.0;
 const HEIGHT: f64 = 16.0;
-/// Width of the slider's knob as the painter draws it: its centre follows the pointer.
-const KNOB_WIDTH: f64 = 6.0;
 /// Sizes the slider stops at.
 const STEP_DIP: f64 = 4.0;
 
@@ -65,11 +63,11 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
 
 /// The size at pointer position `x` on a slider at `item`.
 fn size_at(item: RectD, x: f64) -> Option<u16> {
-    let track = item.width - KNOB_WIDTH;
+    let track = item.width - SLIDER_KNOB_WIDTH;
     if track <= 0.0 {
         return None;
     }
-    let share = (x - item.x - KNOB_WIDTH / 2.0) / track;
+    let share = (x - item.x - SLIDER_KNOB_WIDTH / 2.0) / track;
     if !share.is_finite() {
         return None;
     }

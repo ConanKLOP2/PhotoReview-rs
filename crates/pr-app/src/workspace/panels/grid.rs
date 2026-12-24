@@ -113,7 +113,7 @@ pub fn follow(last: &mut Option<Followed>, ui: &mut PanelUi, vm: &MainViewModel,
         return;
     };
     let grid = geometry(area, vm.catalog().count(), key.cell);
-    ui.reveal(GROUP_GRID, grid.content_height(), area.height, |scroll| {
+    ui.scroll_to(GROUP_GRID, grid.content_height(), area.height, |scroll| {
         grid.reveal(current, scroll)
     });
 }

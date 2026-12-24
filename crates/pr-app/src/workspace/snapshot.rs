@@ -61,6 +61,10 @@ impl PanelCache {
         self.generation
     }
 
+    fn filter_bar_open(&self) -> bool {
+        matches!(self.get(PanelKind::FilterBar), Some(PanelSnapshot::FilterBar(s)) if s.bar.is_some())
+    }
+
     /// The panel in the zoom place of the toolbar: the cell size in the grid.
     fn zoom_kind(&self) -> PanelKind {
         match self.get(PanelKind::ToolCell) {
@@ -234,6 +238,21 @@ pub fn film_area(layout: &WorkspaceLayout) -> Option<RectD> {
 /// Height of the filter bar at the top of the grid, DIP.
 pub const FILTER_BAR_HEIGHT: f64 = 32.0;
 
+/// The cells of the grid: the image area, below the filter bar while that is open.
+pub fn grid_area(layout: &WorkspaceLayout, filter_bar: bool) -> RectD {
+    let area = layout.image_area;
+    let bar = if filter_bar {
+        FILTER_BAR_HEIGHT.min(area.height)
+    } else {
+        0.0
+    };
+    RectD {
+        y: area.y + bar,
+        height: area.height - bar,
+        ..area
+    }
+}
+
 /// The frame and the panels of `cache` for a client of this size. In Classic only the frame's switch button.
 pub fn compose(
     info: &FrameInfo,
@@ -274,12 +293,8 @@ pub fn compose(
     }
     // Also with an old snapshot: no cell may stay over the photo until the next refresh.
     if info.chrome.view == WorkspaceView::Grid {
-        composer.single(
-            ui,
-            PanelKind::Grid,
-            layout.image_area,
-            Some((GROUP_GRID, layout.image_area.height)),
-        );
+        let area = grid_area(&layout, cache.filter_bar_open());
+        composer.single(ui, PanelKind::Grid, area, Some((GROUP_GRID, area.height)));
     }
     let filter_bar = RectD {
         height: FILTER_BAR_HEIGHT.min(layout.image_area.height),
