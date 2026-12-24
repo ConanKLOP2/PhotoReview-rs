@@ -794,6 +794,11 @@ impl ImagePresenter {
         self.take_changes()
     }
 
+    /// Rust-only (Develop D11): a slider or the crop frame is held, or was let go. See `DevelopLoader::set_dragging`.
+    pub fn set_edit_dragging(&mut self, dragging: bool) {
+        self.develop.set_dragging(dragging, &self.clock);
+    }
+
     /// Rust-only (E4): edit mode read the stored look of `path`; shows it when the screen does not.
     pub fn edit_opened(&mut self, path: &str, look: EditLook) -> PresenterChanges {
         if !self.multi_view_visible()

@@ -11,6 +11,9 @@
 //! and the loader keeps the look this window set ("override") so that it wins over what was read. While it is being
 //! adjusted the photo is rendered from the preview, one render at a time, the latest one winning.
 //!
+//! While a slider is held a large image is rendered from a reduced copy, and nothing made from it is remembered; the end
+//! of the drag renders in full. The sizes reported with an image are those of the photo, so it takes the same place.
+//!
 //! A display look (Before/After, later the crop frame) replaces what is on screen only. It never enters the overrides, the
 //! entries or the set of unedited photos, so an export and a save cannot see it; the lookups and renders of the real
 //! look go on behind it and their images are not put on screen while it is set.
@@ -31,6 +34,7 @@ use pr_core::sync::CancelToken;
 use pr_core::text::ignore_case_key;
 use pr_imaging::decode_types::{PlatformImage, SourceBytes};
 use pr_imaging::develop::CropRecipe;
+use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
 use pr_imaging::develop::render::render_look;
 use pr_imaging::pixels::PixelBufferError;
 use pr_imaging::service::PreviewImageService;
@@ -312,11 +316,31 @@ enum Outcome {
     Failed,
 }
 
+/// The reduced copy of `base` that is rendered in its place while a slider is held.
+#[derive(Clone)]
+struct ReducedCopy {
+    base: PlatformImage,
+    copy: PlatformImage,
+}
+
 struct Done {
     id: u64,
     /// The image the job edited (a prefetch finds it on the worker).
     base: Option<PlatformImage>,
     outcome: Outcome,
+    /// The outcome was rendered from this copy, not from `base`.
+    reduced: Option<ReducedCopy>,
+}
+
+/// What a job is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// A lookup, a prefetch or a render that is remembered.
+    Once,
+    /// A render of the look being adjusted: it is left to finish when the look changes again.
+    Live,
+    /// A render of the display look: put on screen, never remembered.
+    Display,
 }
 
 struct Job {
@@ -329,10 +353,11 @@ struct Job {
     /// `base` is the full-resolution image.
     full: bool,
     cancel: CancelToken,
-    /// A render of the look being adjusted: it is left to finish when the look changes again.
-    live: bool,
-    /// A render of the display look: put on screen, never remembered.
-    display: bool,
+    kind: Kind,
+    /// The look it was started with; `None` for a lookup.
+    look: Option<EditLook>,
+    /// It renders, or rendered, a reduced copy: it does not cover its base.
+    reduced: bool,
 }
 
 /// The look this window set for a photo.
@@ -372,6 +397,8 @@ struct Current {
     height: i32,
     /// The previous edited image is still on screen instead of `base`.
     held: bool,
+    /// The image on screen was rendered from a reduced copy: it must not be the last one.
+    reduced: bool,
 }
 
 /// What to put on screen for an image right now.
@@ -438,6 +465,12 @@ pub(crate) struct DevelopLoader {
     display: Option<(String, EditLook)>,
     /// A look was set in this folder: "no photo has an edit" from a book read earlier is not to be believed.
     edited_here: bool,
+    /// A slider or the crop frame is held.
+    dragging: bool,
+    /// A reduced render was started since the drag began: its end renders in full.
+    reduced_asked: bool,
+    /// Of the large image of the photo on screen.
+    reduced_copy: Option<ReducedCopy>,
     next_id: u64,
 }
 
@@ -467,6 +500,9 @@ impl DevelopLoader {
             overrides: HashMap::new(),
             display: None,
             edited_here: false,
+            dragging: false,
+            reduced_asked: false,
+            reduced_copy: None,
             next_id: 0,
         }
     }
@@ -513,6 +549,7 @@ impl DevelopLoader {
             width,
             height,
             held: false,
+            reduced: false,
         });
         if let Some(look) = self.display_of(&key) {
             if look.is_neutral() {
@@ -531,7 +568,7 @@ impl DevelopLoader {
                 && job
                     .base
                     .as_ref()
-                    .map_or(!job.live, |other| same_platform_image(other, base))
+                    .map_or(job.kind != Kind::Live, |other| same_platform_image(other, base))
         });
         if let Some(entry) = self.entry(&key, base) {
             let (look, image) = (entry.look, entry.image.clone());
@@ -592,13 +629,20 @@ impl DevelopLoader {
             };
             let mut job = self.jobs.remove(at);
             let base = done.base.or_else(|| job.base.take());
-            if job.display {
-                displayed = self.finish_display(&job, base, done.outcome, clock).or(displayed);
-                continue;
+            job.reduced = done.reduced.is_some();
+            if done.reduced.is_some() && self.current.as_ref().is_some_and(|current| current.key == job.key) {
+                self.reduced_copy = done.reduced;
             }
-            if job.live {
-                developed = self.finish_live(&job, base, done.outcome, clock).or(developed);
-                continue;
+            match job.kind {
+                Kind::Display => {
+                    displayed = self.finish_display(&job, base, done.outcome, clock).or(displayed);
+                    continue;
+                }
+                Kind::Live => {
+                    developed = self.finish_live(&job, base, done.outcome, clock).or(developed);
+                    continue;
+                }
+                Kind::Once => {}
             }
             let is_current_base = self.current.as_ref().is_some_and(|current| {
                 current.key == job.key
@@ -665,9 +709,10 @@ impl DevelopLoader {
         if covered { displayed } else { developed }
     }
 
-    /// The end of a render of the display look: its image, when that look and that base are still wanted.
+    /// The end of a render of the display look: its image, when the photo and the base are still wanted. A render left to
+    /// finish while a slider was held is of an earlier look: it is shown too, and then the latest one is rendered.
     fn finish_display(
-        &self,
+        &mut self,
         job: &Job,
         base: Option<PlatformImage>,
         outcome: Outcome,
@@ -681,15 +726,25 @@ impl DevelopLoader {
         if !base.is_some_and(|base| same_platform_image(&base, &current.base)) {
             return None;
         }
-        let (on_screen, width, height) = (current.base.clone(), current.width, current.height);
-        match outcome {
-            Outcome::Edited { look, image } if look == wanted => {
-                Some(Developed::of(look, Some(image), on_screen, width, height))
-            }
+        let behind = job.look != Some(wanted);
+        let (path, on_screen, full) = (current.path.clone(), current.base.clone(), current.full);
+        let (width, height) = (current.width, current.height);
+        let was_reduced = current.reduced;
+        let reduced = job.reduced && matches!(outcome, Outcome::Edited { .. });
+        let developed = match outcome {
+            Outcome::Edited { look, image } => Developed::of(look, Some(image), on_screen.clone(), width, height),
             // Nothing to change, or it cannot be rendered: the photo as it is.
-            Outcome::Unchanged | Outcome::RenderFailed { .. } => Some(Developed::unedited(on_screen, width, height)),
-            _ => None,
+            Outcome::Unchanged | Outcome::RenderFailed { .. } => Developed::unedited(on_screen.clone(), width, height),
+            Outcome::Failed if was_reduced && !job.reduced => Developed::unedited(on_screen.clone(), width, height),
+            _ => return None,
+        };
+        if let Some(current) = self.current.as_mut() {
+            current.reduced = reduced;
         }
+        if behind {
+            self.spawn_display(&path, job.key.clone(), on_screen, full, wanted);
+        }
+        Some(developed)
     }
 
     /// The display look of the photo `key`.
@@ -728,13 +783,23 @@ impl DevelopLoader {
         if wanted == self.display {
             return None;
         }
+        // One render of the dragged look runs at a time; its end starts the latest one.
+        let follows = self.dragging
+            && wanted.as_ref().is_some_and(|(key, look)| {
+                !look.is_neutral() && self.jobs.iter().any(|job| job.kind == Kind::Display && &job.key == key)
+            });
         self.display = wanted;
-        self.cancel_jobs_where(|job| job.display);
+        if follows {
+            return None;
+        }
+        self.cancel_jobs_where(|job| job.kind == Kind::Display);
         let current = self
             .current
             .as_mut()
             .filter(|current| clock.is_navigation_current(current.token))?;
         current.held = false;
+        // A neutral look puts the photo itself on screen at once.
+        current.reduced &= !look.is_some_and(|look| look.is_neutral());
         let (path, key) = (current.path.clone(), current.key.clone());
         let (base, full, token) = (current.base.clone(), current.full, current.token);
         let (width, height) = (current.width, current.height);
@@ -754,10 +819,37 @@ impl DevelopLoader {
 
     /// One render of the display look over `base`; an earlier one is dropped.
     fn spawn_display(&mut self, path: &str, key: String, base: PlatformImage, full: bool, look: EditLook) {
-        self.cancel_jobs_where(|job| job.display);
-        self.spawn(path, key, Some(base), full, Some(look));
-        if let Some(job) = self.jobs.last_mut() {
-            job.display = true;
+        self.cancel_jobs_where(|job| job.kind == Kind::Display);
+        self.spawn_job(path, key, Some(base), full, Some(look), Kind::Display);
+    }
+
+    /// A slider or the crop frame is held (`true`) or was let go. Renders started while it is held use a reduced copy of
+    /// a large image; letting go renders the latest look in full.
+    pub(crate) fn set_dragging(&mut self, dragging: bool, clock: &GenerationClock) {
+        if self.dragging == dragging {
+            return;
+        }
+        self.dragging = dragging;
+        if dragging || !std::mem::take(&mut self.reduced_asked) {
+            return;
+        }
+        // Whatever a reduced render brings from now on is dropped.
+        self.cancel_jobs_where(|job| job.reduced);
+        let Some(current) = self
+            .current
+            .as_ref()
+            .filter(|current| clock.is_navigation_current(current.token))
+        else {
+            return;
+        };
+        let (path, key) = (current.path.clone(), current.key.clone());
+        let (base, full) = (current.base.clone(), current.full);
+        if let Some(look) = self.display_of(&key) {
+            if !look.is_neutral() {
+                self.spawn_display(&path, key, base, full, look);
+            }
+        } else if self.entry(&key, &base).is_none() {
+            self.spawn_live();
         }
     }
 
@@ -777,6 +869,8 @@ impl DevelopLoader {
     /// is one.
     pub(crate) fn show_stored(&mut self, path: &str, look: EditLook, clock: &GenerationClock) -> Option<Developed> {
         self.backend.as_ref()?;
+        // A stored look is shown in full.
+        self.set_dragging(false, clock);
         let key = ignore_case_key(path);
         let existing = self.overrides.get(&key).copied();
         // A look of this window that is not stored yet wins.
@@ -822,7 +916,7 @@ impl DevelopLoader {
         self.no_edits = false;
         self.edited_here = true;
         // Lookups and full-resolution renders of the earlier look.
-        self.cancel_jobs_where(|job| job.key == key && !job.live && !job.display);
+        self.cancel_jobs_where(|job| job.key == key && job.kind == Kind::Once);
         // Behind a display look: kept, shown when that look is taken away.
         if self.display_of(&key).is_some() {
             return None;
@@ -835,12 +929,16 @@ impl DevelopLoader {
         let (base, full) = (current.base.clone(), current.full);
         let (width, height) = (current.width, current.height);
         if look.is_neutral() {
+            current.reduced = false;
             return Some(Developed::unedited(base, width, height));
         }
         if let Some(entry) = self.entry(&key, &base) {
             let image = entry.image.clone();
             // A live render of an earlier look must not come back over this one (nor evict it).
-            self.cancel_jobs_where(|job| job.key == key && job.live);
+            self.cancel_jobs_where(|job| job.key == key && job.kind == Kind::Live);
+            if let Some(current) = self.current.as_mut() {
+                current.reduced = false;
+            }
             return Some(Developed::of(look, image, base, width, height));
         }
         // A look that is not being adjusted needs no preview first: the image on screen is edited.
@@ -870,13 +968,14 @@ impl DevelopLoader {
             || self.entry(&key, &base).is_some()
             || self.jobs.iter().any(|job| {
                 job.key == key
-                    && !job.display
+                    && job.kind != Kind::Display
+                    && !job.reduced
                     && job.base.as_ref().is_some_and(|other| same_platform_image(other, &base))
             });
         if covered {
             return;
         }
-        self.cancel_jobs_where(|job| job.key == key && job.live);
+        self.cancel_jobs_where(|job| job.key == key && job.kind == Kind::Live);
         self.spawn(&path, key, Some(base), full, Some(look));
     }
 
@@ -926,11 +1025,11 @@ impl DevelopLoader {
         let restart: Vec<_> = self
             .jobs
             .iter()
-            .filter(|job| !job.display && !keep.contains(&job.key) && on_screen.as_ref() != Some(&job.key))
+            .filter(|job| job.kind != Kind::Display && !keep.contains(&job.key) && on_screen.as_ref() != Some(&job.key))
             .map(|job| (job.path.clone(), job.key.clone(), job.base.clone(), job.full))
             .collect();
         // These may have read the edits as they were before the save.
-        self.cancel_jobs_where(|job| !job.display && !keep.contains(&job.key));
+        self.cancel_jobs_where(|job| job.kind != Kind::Display && !keep.contains(&job.key));
         for entry in &mut self.edits {
             if !keep.contains(&entry.key) {
                 entry.stale = true;
@@ -984,13 +1083,18 @@ impl DevelopLoader {
         let Some(look) = self.overrides.get(&current.key).map(|set| set.look) else {
             return;
         };
-        if look.is_neutral() || self.jobs.iter().any(|job| job.key == current.key && !job.display) {
+        if look.is_neutral()
+            || self
+                .jobs
+                .iter()
+                .any(|job| job.key == current.key && job.kind != Kind::Display)
+        {
             return;
         }
         // With the full-resolution image on screen the worker fetches the preview; else the shown image is the preview.
         let base = (!current.full).then(|| current.base.clone());
         let (path, key) = (current.path.clone(), current.key.clone());
-        self.spawn_job(&path, key, base, false, Some(look), true);
+        self.spawn_job(&path, key, base, false, Some(look), Kind::Live);
     }
 
     /// The end of a live render: shown even when the look has moved on, and then the latest one is rendered.
@@ -1006,7 +1110,8 @@ impl DevelopLoader {
             Outcome::RenderFailed { look } => (look, None),
             _ => return self.release_held(clock),
         };
-        if let Some(base) = base {
+        // An image of the reduced copy is not the edit of `base`.
+        if let Some(base) = base.filter(|_| !job.reduced) {
             self.remember(Entry {
                 key: job.key.clone(),
                 base,
@@ -1029,14 +1134,18 @@ impl DevelopLoader {
             return None;
         }
         let (on_screen, width, height) = (current.base.clone(), current.width, current.height);
+        let shows_reduced = current.reduced;
         let developed = match image {
             Some(image) => {
                 if let Some(current) = self.current.as_mut() {
                     current.held = false;
+                    current.reduced = job.reduced;
                 }
                 // The crop of the render, not the latest one: it belongs to these pixels.
                 Some(Developed::of(look, Some(image), on_screen, width, height))
             }
+            // The last reduced image stays while the drag goes on: its end renders in full.
+            None if job.reduced && shows_reduced => None,
             None => self.release_held(clock),
         };
         if wanted.is_some_and(|wanted| wanted != look) {
@@ -1069,7 +1178,7 @@ impl DevelopLoader {
             return self.release_held(clock);
         }
         // The job was a prefetch of another decode of this photo (or could not decode it): edit what is on screen.
-        if entry.is_none() && !self.jobs.iter().any(|job| job.key == key && !job.display) {
+        if entry.is_none() && !self.jobs.iter().any(|job| job.key == key && job.kind != Kind::Display) {
             let (path, base, full) = (current.path.clone(), current.base.clone(), current.full);
             let look = self.known_look(key);
             self.spawn(&path, key.to_owned(), Some(base), full, look);
@@ -1077,19 +1186,22 @@ impl DevelopLoader {
         None
     }
 
-    /// When an older edited image is still on screen and nothing will replace it: the image that belongs there.
+    /// When an older edited image, or one of a reduced copy, is still on screen and nothing will replace it: the image
+    /// that belongs there.
     fn release_held(&mut self, clock: &GenerationClock) -> Option<Developed> {
         let current = self
             .current
             .as_mut()
-            .filter(|current| current.held && clock.is_navigation_current(current.token))?;
+            .filter(|current| (current.held || current.reduced) && clock.is_navigation_current(current.token))?;
         current.held = false;
+        current.reduced = false;
         Some(Developed::unedited(current.base.clone(), current.width, current.height))
     }
 
     /// The image on screen is not one of a photo any more (cleared, a thumbnail, a multi-photo view).
     pub(crate) fn clear_current(&mut self) {
         self.current = None;
+        self.reduced_copy = None;
     }
 
     /// The viewer moves to `next`: jobs for other photos are dropped and the full-resolution edit is released.
@@ -1102,6 +1214,7 @@ impl DevelopLoader {
             self.display = None;
         }
         self.current = None;
+        self.end_reduced();
         self.cancel_jobs_where(|job| job.key != key);
         self.edits.retain(|entry| !entry.full);
     }
@@ -1113,8 +1226,16 @@ impl DevelopLoader {
         }
         self.current = None;
         self.display = None;
+        self.end_reduced();
         self.cancel_jobs_where(|_| true);
         self.edits.retain(|entry| !entry.full);
+    }
+
+    /// The photo is left: no drag of it goes on, and its reduced copy is freed.
+    fn end_reduced(&mut self) {
+        self.dragging = false;
+        self.reduced_asked = false;
+        self.reduced_copy = None;
     }
 
     /// The file at `path` changed, or another file may be there now.
@@ -1135,6 +1256,7 @@ impl DevelopLoader {
         }
         if self.current.as_ref().is_some_and(|current| current.key == key) {
             self.current = None;
+            self.reduced_copy = None;
         }
     }
 
@@ -1200,6 +1322,7 @@ impl DevelopLoader {
     /// Another folder (or a reload): the edits are read again.
     pub(crate) fn reset(&mut self) {
         self.drop_everything();
+        self.end_reduced();
         self.display = None;
         self.no_edits = false;
         // A look not saved yet stays: the file must not be read over it.
@@ -1229,6 +1352,7 @@ impl DevelopLoader {
         self.edits.clear();
         self.unchanged.clear();
         self.current = None;
+        self.reduced_copy = None;
     }
 
     fn cancel_jobs_where(&mut self, dropped: impl Fn(&Job) -> bool) {
@@ -1277,7 +1401,7 @@ impl DevelopLoader {
     }
 
     fn spawn(&mut self, path: &str, key: String, base: Option<PlatformImage>, full: bool, look: Option<EditLook>) {
-        self.spawn_job(path, key, base, full, look, false);
+        self.spawn_job(path, key, base, full, look, Kind::Once);
     }
 
     fn spawn_job(
@@ -1287,7 +1411,7 @@ impl DevelopLoader {
         base: Option<PlatformImage>,
         full: bool,
         look: Option<EditLook>,
-        live: bool,
+        kind: Kind,
     ) {
         let Some((source, renderer)) = self.backend.clone() else {
             return;
@@ -1307,6 +1431,10 @@ impl DevelopLoader {
                     && base.as_ref().is_none_or(|base| same_platform_image(&entry.base, base))
             })
             .map(|entry| entry.look);
+        // Only what is put on screen at each move; a base not known yet is the preview, measured on the worker.
+        let reduce = self.dragging && kind != Kind::Once && base.as_ref().is_none_or(is_large);
+        self.reduced_asked |= reduce;
+        let copy = self.reduced_copy.clone().filter(|_| reduce);
         self.jobs.push(Job {
             id,
             path: path.to_owned(),
@@ -1314,8 +1442,9 @@ impl DevelopLoader {
             base: base.clone(),
             full,
             cancel: cancel.clone(),
-            live,
-            display: false,
+            kind,
+            look,
+            reduced: reduce,
         });
         let service = Arc::clone(&self.service);
         let inbox = self.inbox.clone();
@@ -1334,6 +1463,7 @@ impl DevelopLoader {
                             base,
                             look,
                             stale,
+                            reduce.then_some(copy),
                             &cancel,
                         )
                     },
@@ -1343,6 +1473,7 @@ impl DevelopLoader {
                             id,
                             base: None,
                             outcome: Outcome::Failed,
+                            reduced: None,
                         })
                     },
                 );
@@ -1351,6 +1482,31 @@ impl DevelopLoader {
                 }
             }),
         );
+    }
+}
+
+/// `image` has more pixels than are rendered at each move of a drag.
+fn is_large(image: &PlatformImage) -> bool {
+    image
+        .as_pixels()
+        .is_some_and(|pixels| i64::from(pixels.width()) * i64::from(pixels.height()) > LIVE_PIXELS)
+}
+
+/// The copy to render in place of `base` while a slider is held: the `kept` one when it is of this image, else a new
+/// one. `None` when `base` is rendered as it is.
+fn reduced_of(base: &PlatformImage, kept: Option<ReducedCopy>) -> Option<ReducedCopy> {
+    if let Some(kept) = kept.filter(|kept| same_platform_image(&kept.base, base)) {
+        return Some(kept);
+    }
+    match shrink(base.as_pixels()?, LIVE_PIXELS) {
+        Ok(copy) => copy.map(|copy| ReducedCopy {
+            base: base.clone(),
+            copy: PlatformImage::Pixels(Arc::new(copy)),
+        }),
+        Err(error) => {
+            AppLog::global().error("A reduced copy could not be made", Some(&error));
+            None
+        }
     }
 }
 
@@ -1386,7 +1542,8 @@ fn trim_previews(edits: &mut Vec<Entry>, on_screen: Option<&str>, byte_budget: i
 }
 
 /// The worker job: look the edit up (unless known), get the preview (for a prefetch), render. `None` once canceled.
-/// A lookup that answers `stale` ends there: the image made with that look is still held.
+/// A lookup that answers `stale` ends there: the image made with that look is still held. With `reduce` (the copy made
+/// before, if any) a large base is rendered from its reduced copy.
 #[allow(clippy::too_many_arguments)] // Everything the job owns, passed once from `spawn`.
 fn develop(
     id: u64,
@@ -1397,9 +1554,17 @@ fn develop(
     base: Option<PlatformImage>,
     look: Option<EditLook>,
     stale: Option<EditLook>,
+    reduce: Option<Option<ReducedCopy>>,
     cancel: &CancelToken,
 ) -> Option<Done> {
-    let done = |base, outcome| Some(Done { id, base, outcome });
+    let done = |base, outcome| {
+        Some(Done {
+            id,
+            base,
+            outcome,
+            reduced: None,
+        })
+    };
     if cancel.is_canceled() {
         return None;
     }
@@ -1438,7 +1603,8 @@ fn develop(
     if cancel.is_canceled() {
         return None;
     }
-    let outcome = match renderer(&base, &look) {
+    let reduced = reduce.and_then(|kept| reduced_of(&base, kept));
+    let outcome = match renderer(reduced.as_ref().map_or(&base, |reduced| &reduced.copy), &look) {
         Ok(Some(image)) => Outcome::Edited { look, image },
         Ok(None) => Outcome::Unchanged,
         Err(error) => {
@@ -1446,7 +1612,12 @@ fn develop(
             Outcome::RenderFailed { look }
         }
     };
-    done(Some(base), outcome)
+    Some(Done {
+        id,
+        base: Some(base),
+        outcome,
+        reduced,
+    })
 }
 
 #[cfg(test)]

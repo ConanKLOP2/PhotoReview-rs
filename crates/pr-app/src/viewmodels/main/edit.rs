@@ -452,6 +452,7 @@ impl MainViewModel {
         if session.dirty {
             self.restart_edit_timer();
         }
+        self.presenter.set_edit_dragging(false);
         self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
         let mut result = self.show_edit_status();
         result.metadata = true;
@@ -733,6 +734,7 @@ impl MainViewModel {
                 .history
                 .push(&session.photo, handle.fingerprint, drag.start, handle.recipe);
         }
+        self.presenter.set_edit_dragging(false);
         true
     }
 
@@ -858,8 +860,15 @@ impl MainViewModel {
         self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
         // A change is shown: Before/After ends. The crop frame lies on the whole photo.
         let screen = self.crop_look(&recipe);
+        if dragging {
+            self.presenter.set_edit_dragging(true);
+        }
         let mut changes = self.presenter.set_display_look(screen);
         changes |= self.presenter.edit_preview(&photo, EditLook::of(&recipe));
+        // After the look is set: what is rendered in full is the latest one.
+        if !dragging {
+            self.presenter.set_edit_dragging(false);
+        }
         let mut result = self.finish_presenter_call(changes);
         // The panel repaints, also when the status line of the chosen parameter reads the same.
         result.metadata = true;
