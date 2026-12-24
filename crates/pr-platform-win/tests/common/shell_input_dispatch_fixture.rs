@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use pr_app::input::key_id::KeyId;
 use pr_app::input::key_mapping;
 use pr_app::input::primitives::SizeD as AppSizeD;
-use pr_app::input::primitives::{KeyModifiers, PointD};
+use pr_app::input::primitives::{KeyModifiers, PointD, RectD};
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::input::surface::{ImageSurface, RenderFrameHandler, RenderHookId};
 use pr_app::input::touchpad_gestures::WheelDeviceHint;
@@ -38,6 +38,7 @@ use pr_platform_win::host::contracts::{
     WindowEventHandler, WindowMessage, WindowMessageHandler,
 };
 use pr_platform_win::host::error::HostError;
+use pr_platform_win::host::main_window::image_area::ImageAreaWindow;
 use pr_platform_win::shell_input::dispatch::{FrameRouter, InputSurface, ShellInput, ShellInputDeps, ShellInputHost};
 use pr_platform_win::shell_input::environment::ShellInputEnvironment;
 use pr_platform_win::shell_viewing::viewport_controller::{
@@ -813,6 +814,8 @@ pub struct RigOptions {
     pub dpi_scale: f64,
     /// The DPI scale the WINDOW reports when it differs from the viewer's (C# `SizedShellWindow.DpiScale` is always 1.0).
     pub window_dpi_scale: Option<f64>,
+    /// An image area (client DIP): the viewport and the input then work through an `ImageAreaWindow` over the fake window.
+    pub area: Option<RectD>,
     pub configure: Option<ConfigureFn>,
 }
 
@@ -825,6 +828,7 @@ impl Default for RigOptions {
             image_height: 2000,
             dpi_scale: 1.0,
             window_dpi_scale: None,
+            area: None,
             configure: None,
         }
     }
@@ -899,17 +903,25 @@ impl Rig {
         let mouse: Rc<Cell<Option<PointD>>> = Rc::new(Cell::new(None));
         let mouse_for_viewport = Rc::clone(&mouse);
         let content_for_viewport = Rc::clone(&content);
-        let window_for_fit = Rc::clone(&window);
+        let window_api: Rc<dyn ShellWindowApi> = match options.area {
+            Some(area) => {
+                let adapter = ImageAreaWindow::new(Rc::clone(&window) as Rc<dyn ShellWindowApi>);
+                adapter.set_area(Some(Rc::new(move |_: SizeD, _: f64| area)));
+                Rc::new(adapter)
+            }
+            None => Rc::clone(&window) as Rc<dyn ShellWindowApi>,
+        };
+        let window_for_fit = Rc::clone(&window_api);
         let viewer_for_fit = viewer.clone();
         let timestamp_for_viewport = Rc::clone(&timestamp);
         let viewport = ViewportController::new(
-            Rc::clone(&window) as Rc<dyn ShellWindowApi>,
+            Rc::clone(&window_api),
             Rc::new(RigPoster(Arc::clone(&dispatcher))),
             Rc::clone(&clock) as Rc<dyn pr_platform_win::host::frame_clock::base::HostFrameClock>,
             Rc::new(move || content_for_viewport.current()),
             Rc::new(move || {
                 // C# `UpdateFitSize`: `Viewer.UpdateViewport(ViewportSize)`.
-                let size = window_for_fit.client_size.get();
+                let size = window_for_fit.client_size_dip();
                 let sane = |value: f64| if value.is_finite() && value > 0.0 { value } else { 0.0 };
                 let _ = viewer_for_fit
                     .borrow_mut()
@@ -958,7 +970,7 @@ impl Rig {
 
         let settings_for_input = Rc::clone(&settings);
         let input = ShellInput::new(ShellInputDeps {
-            window: Rc::clone(&window) as Rc<dyn ShellWindowApi>,
+            window: window_api,
             surface: Rc::clone(&surface) as Rc<RefCell<dyn InputSurface>>,
             viewer: viewer.clone(),
             settings: Rc::new(move || Arc::clone(&settings_for_input.borrow())),

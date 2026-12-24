@@ -53,6 +53,11 @@ impl ScrollWindow {
         self.handlers.borrow().len()
     }
 
+    /// The registered handlers, in chain order.
+    pub fn handlers(&self) -> Vec<Rc<dyn WindowMessageHandler>> {
+        self.handlers.borrow().clone()
+    }
+
     /// C# `Dispatch(message, wParam, lParam)`: runs the chain in registration order on a snapshot; the first `Some` wins.
     pub fn dispatch(&self, msg: u32, wparam: Wparam, lparam: Lparam) -> Option<Lresult> {
         let message = WindowMessage {

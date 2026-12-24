@@ -31,6 +31,7 @@ use pr_imaging::decode_types::PlatformImage;
 use pr_imaging::pixels::PixelBuffer;
 
 use super::frame::FrameState;
+use super::image_area::ImageAreaWindow;
 use super::scrollbars::ScrollBarState;
 use super::viewing::ViewingState;
 use super::windowing::{ShellWindowingSeams, WindowingState};
@@ -174,7 +175,7 @@ pub use crate::shell_viewing::viewport_controller::ViewportContent;
 /// What the composition root's factory gets to build the `ViewportController`: the window collaborators it needs and the two window-owned callbacks of the C#
 /// constructor (`ContentFromViewer`, `UpdateFitSize`).
 pub struct ViewportCallbacks {
-    /// The native window (`Rc<ShellWindow>` coerced).
+    /// The window as the viewport sees it: the [`ImageAreaWindow`] over the native window.
     pub window: Rc<dyn ShellWindowApi>,
     /// The frame clock of the window.
     pub frame_clock: Rc<dyn HostFrameClock>,
@@ -258,6 +259,12 @@ pub trait MainWindowFeature {
     fn on_current_index_changed(&self, _index: i32) {}
     /// C# `onPress: () => _input?.Pointer.OnWindowPreviewMouseDown()` (14c): a press on a scroll bar.
     fn on_scroll_bar_press(&self) {}
+    /// Rust-only: `true` when [`draw_overlay`](Self::draw_overlay) draws in client coordinates, `false` (default) when it draws in the image area.
+    fn draws_in_window_space(&self) -> bool {
+        false
+    }
+    /// Rust-only: the image area moved or changed size (`MainWindow::image_area_changed`).
+    fn on_image_area_changed(&self) {}
     /// Down-cast support (the owning unit finds its own object again).
     fn as_any(&self) -> &dyn Any;
 }
@@ -725,6 +732,10 @@ pub struct MainWindowInner {
     pub(super) id: MainWindowId,
     pub(super) weak_self: Weak<MainWindowInner>,
     pub(super) window: Rc<ShellWindow>,
+    /// Rust-only: `window` as the image-space parts see it. A field: the scroll bars keep only a `Weak` of it.
+    pub(super) area_window: Rc<ImageAreaWindow>,
+    /// Rust-only: the photo and its scroll bars are not drawn.
+    pub(super) photo_hidden: Cell<bool>,
     pub(super) dispatcher: Win32UiDispatcher,
     pub(super) poster: UiLocalPoster,
     pub(super) frame_clock: Rc<dyn HostFrameClock>,
@@ -822,7 +833,8 @@ impl MainWindowInner {
         // Step 2: the viewport, with callbacks that hold a `Weak` (a window that is gone gives the empty content / does nothing).
         let content_owner = weak_self.clone();
         let fit_owner = weak_self.clone();
-        let window_api: Rc<dyn ShellWindowApi> = window.clone();
+        let area_window = Rc::new(ImageAreaWindow::new(window.clone() as Rc<dyn ShellWindowApi>));
+        let window_api: Rc<dyn ShellWindowApi> = area_window.clone();
         let viewport = viewport_factory(ViewportCallbacks {
             window: window_api,
             frame_clock: Rc::clone(&frame_clock),
@@ -844,6 +856,8 @@ impl MainWindowInner {
             id,
             weak_self,
             window,
+            area_window,
+            photo_hidden: Cell::new(false),
             dispatcher,
             poster,
             frame_clock,
@@ -1010,11 +1024,6 @@ impl MainWindowInner {
         let window: Rc<dyn KeepWarmWindow> = self.window.clone();
         let setup = register_keep_warm(&window, registration);
         self.set_keep_warm(setup);
-    }
-
-    /// Accessor: C# `Window`.
-    pub(crate) fn window(&self) -> &Rc<ShellWindow> {
-        &self.window
     }
 
     /// Accessor: C# `_viewModel.Viewer` (a clone of the shared handle; borrow it briefly).

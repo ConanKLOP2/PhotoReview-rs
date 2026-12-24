@@ -8,6 +8,7 @@ use pr_app::services::render::{DrawContext, PresentResult};
 use pr_core::diagnostics::perf::{STOPWATCH_FREQUENCY, ShellPerfMarks, timestamp};
 
 use super::core::{MainWindow, MainWindowInner, canvas_color};
+use super::image_area::draw_layers;
 use crate::host::contracts::{EventHandlerId, ShellWindowApi, ShellWindowEvent, WindowEventHandler};
 use crate::host::shell_window::create::EventList;
 use crate::shell_viewing::frame_stats::{FrameStats, ticks_to_ms};
@@ -231,6 +232,8 @@ impl MainWindowInner {
         let features = self.feature_snapshot();
         self.update_compare_bottom(&features); // P-493: the compare panel is drawn before the overlay, so ask first
         self.frame.draw_failed.set(false);
+        let area = self.area_window.area_rect(); // before the surface borrow: the area function is foreign code
+        let photo_hidden = self.photo_hidden.get();
         let (result, present_ticks, present_start) = {
             let Ok(mut guard) = self.surface.try_borrow_mut() else {
                 return;
@@ -246,12 +249,18 @@ impl MainWindowInner {
                 }
                 Ok(context) => {
                     context.clear(canvas_color());
-                    self.draw_content(context);
-                    if !self.frame.draw_failed.get() {
-                        for feature in &features {
-                            feature.draw_overlay(context); // WP-23: the HUD over the bars, same frame
-                        }
-                    }
+                    // WP-23: the HUD over the bars, same frame.
+                    draw_layers(
+                        context,
+                        area,
+                        |context| {
+                            if !photo_hidden {
+                                self.draw_content(context);
+                            }
+                            !self.frame.draw_failed.get()
+                        },
+                        &features,
+                    );
                 }
             }
             // Always once a frame was begun (C# `finally`).
