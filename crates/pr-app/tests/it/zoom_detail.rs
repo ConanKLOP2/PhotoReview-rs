@@ -10,7 +10,7 @@ use crate::support;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pr_app::coordinators::zoom_detail::{
     CompletionInbox, IndicatorDelay, ThreadRunner, ZoomDetailEffect, ZoomDetailLoader, ZoomDetailRefreshResult,
@@ -675,6 +675,11 @@ fn navigation_releases_the_original_for_garbage_collection() {
 
     assert!(!fixture.loader.pending_load());
     assert!(fixture.loader.held_original().is_none());
+    // The decode thread wakes the loader before it lets go of its own reference.
+    let deadline = Instant::now() + TIMEOUT;
+    while weak.strong_count() > 0 && Instant::now() < deadline {
+        std::thread::yield_now();
+    }
     assert!(
         weak.upgrade().is_none(),
         "The previous image's full-resolution decode is still reachable after navigation."
