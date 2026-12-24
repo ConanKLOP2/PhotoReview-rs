@@ -2,7 +2,7 @@
 
 use pr_imaging::develop::color::ColorTable;
 use pr_imaging::develop::render::{PARALLEL_MIN_PIXELS, premultiply, render_look, unpremultiply};
-use pr_imaging::develop::{DevelopTone, Look};
+use pr_imaging::develop::{DevelopTone, Look, ToneRecipe};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
 fn colour(saturation: i32, vibrance: i32) -> DevelopTone {
@@ -78,6 +78,7 @@ fn saturation_and_vibrance_move_pixels_away_from_or_towards_their_grey() {
         (0, 100, [[99, 117, 155], [8, 32, 251], [238, 91, 11]]),
         (0, -100, [[121, 123, 125], [32, 48, 189], [162, 89, 49]]),
         (100, 100, [[86, 114, 172], [0, 0, 255], [255, 95, 0]]),
+        (-100, -100, [[123, 123, 123], [76, 76, 76], [86, 86, 86]]),
     ] {
         let table = table(saturation, vibrance);
         assert_eq!(
@@ -116,6 +117,20 @@ fn vibrance_changes_a_pale_colour_more_than_a_strong_one() {
 fn saturation_alone_gives_an_image_and_keeps_the_fourth_byte() {
     let source = buffer_of(&[[110, 120, 140, 7], [20, 40, 220, 9]], 2, PixelLayout::Bgr32);
     assert_eq!(rendered(&source, &look(-100, 0)), [123, 123, 123, 7, 76, 76, 76, 9]);
+}
+
+#[test]
+fn colour_is_applied_after_the_tone_tables() {
+    let source = buffer_of(&[[20, 40, 220, 7]], 1, PixelLayout::Bgr32);
+    let look = Look {
+        tone: ToneRecipe {
+            exposure: 100,
+            ..ToneRecipe::default()
+        },
+        ..look(-100, 0)
+    };
+    // Colour first would give 106.
+    assert_eq!(rendered(&source, &look), [98, 98, 98, 7]);
 }
 
 #[test]
