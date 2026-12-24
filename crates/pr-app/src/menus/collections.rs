@@ -20,7 +20,7 @@ use crate::menus::model::{MenuItemKind, MenuItemModel};
 pub const SUBMENU_ID: &str = "Collections";
 
 /// One collection, as the menu was opened.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CollectionItem {
     pub name: String,
     /// The photo of the menu is in it.
@@ -41,6 +41,16 @@ pub struct CollectionMenuState {
     /// "Show only" can be offered.
     pub can_show: bool,
     /// The Quick Collection first, always.
+    pub items: Vec<CollectionItem>,
+}
+
+/// Rust-only (W9): the collections for the panel of the workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollectionList {
+    pub folder_epoch: i64,
+    /// "Show only" can be offered.
+    pub can_show: bool,
+    /// The Quick Collection first, always; `member` is never set.
     pub items: Vec<CollectionItem>,
 }
 

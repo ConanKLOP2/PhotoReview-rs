@@ -4,6 +4,8 @@
 
 #[path = "common/overlay_fakes.rs"]
 mod overlay_fakes;
+#[path = "common/viewing_fakes.rs"]
+mod viewing_fakes;
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -21,13 +23,16 @@ use pr_app::workspace::scene::{GroupId, ItemKind, Scene, SceneItem, WidgetId};
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_platform_win::host::contracts::{ShellWindowApi, WindowMessage, WindowMessageHandler};
+use pr_platform_win::host::frame_clock::base::HostFrameClock;
 use pr_platform_win::shell_input::environment::ShellInputEnvironment;
 use pr_platform_win::shell_workspace::input::{WorkspaceHost, WorkspaceInput};
+use pr_platform_win::shell_workspace::pace::DragPacer;
 use pr_platform_win::shell_workspace::paint::{paint, paint_navigator};
 use pr_platform_win::win32::messages::{
     WM_CAPTURECHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
 };
+use viewing_fakes::FakeHostClock;
 
 const CLIENT: SizeD = SizeD {
     width: 800.0,
@@ -534,4 +539,64 @@ fn the_navigator_never_stretches_a_picture_of_another_shape() {
     let (images, frames) = drawn(200, 400);
     assert_eq!(images, [area(60.0, 20.0, 50.0, 100.0)]);
     assert_eq!(frames, 0);
+}
+
+type Taken = Rc<RefCell<Vec<i32>>>;
+
+/// A pacer on a fake clock, and what its frame handler took.
+fn pacer() -> (Rc<FakeHostClock>, Rc<DragPacer<i32>>, Taken) {
+    let clock = FakeHostClock::new();
+    let taken = Rc::new(RefCell::new(Vec::new()));
+    let pacer = Rc::new_cyclic(|weak: &Weak<DragPacer<i32>>| {
+        let weak = weak.clone();
+        let taken = Rc::clone(&taken);
+        let on_frame: Rc<dyn Fn()> = Rc::new(move || {
+            if let Some(value) = weak.upgrade().and_then(|pacer| pacer.frame()) {
+                taken.borrow_mut().push(value);
+            }
+        });
+        DragPacer::new(Rc::clone(&clock) as Rc<dyn HostFrameClock>, on_frame)
+    });
+    (clock, pacer, taken)
+}
+
+#[test]
+fn many_moves_in_a_frame_release_only_the_newest() {
+    let (clock, pacer, taken) = pacer();
+
+    for value in 1..=100 {
+        pacer.push(value);
+    }
+    assert_eq!(clock.subscriber_count(), 1);
+    assert!(taken.borrow().is_empty(), "nothing before the frame");
+    clock.tick(0.0);
+
+    assert_eq!(*taken.borrow(), [100]);
+}
+
+#[test]
+fn an_idle_frame_leaves_the_clock_and_the_next_move_joins_again() {
+    let (clock, pacer, taken) = pacer();
+    pacer.push(1);
+    clock.tick(0.0);
+    clock.tick(16.0);
+    assert_eq!(clock.subscriber_count(), 0);
+
+    pacer.push(2);
+    assert_eq!(clock.subscriber_count(), 1);
+    clock.tick(32.0);
+
+    assert_eq!(*taken.borrow(), [1, 2]);
+}
+
+#[test]
+fn flush_returns_the_waiting_move_and_leaves_the_clock() {
+    let (clock, pacer, taken) = pacer();
+    pacer.push(7);
+
+    assert_eq!(pacer.flush(), Some(7));
+    assert_eq!(clock.subscriber_count(), 0);
+    assert_eq!(pacer.flush(), None);
+    clock.tick(0.0);
+    assert!(taken.borrow().is_empty());
 }

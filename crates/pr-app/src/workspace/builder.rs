@@ -262,6 +262,14 @@ impl PanelUi {
         true
     }
 
+    /// Brings content into view: `offset` turns the offset on screen into the wanted one. For content that was not
+    /// laid out yet, `content` and `view` give the limit.
+    pub fn scroll_to(&mut self, group: GroupId, content: f64, view: f64, offset: impl FnOnce(f64) -> f64) {
+        let current = self.set_extent(group, content, view);
+        let next = offset(current);
+        self.scroll_by(group, next - current);
+    }
+
     /// Scrolls so that the row at `top` of the content is in the window, only when `key` differs from the last one:
     /// afterwards the user scrolls freely. Call before [`set_extent`](Self::set_extent).
     pub fn reveal(&mut self, group: GroupId, row: &Reveal, top: f64, content: f64, view: f64) {

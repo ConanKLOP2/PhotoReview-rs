@@ -302,13 +302,12 @@ fn a_column_higher_than_the_panel_scrolls() {
     let client = size(1024.0, 240.0);
     let (info, cache) = refreshed(&env, client, 1.0);
     let mut ui = PanelUi::default();
+    // The left column comes first in the scene and does not move with the right one.
     let header = |composed: &Composed| {
-        let develop = PanelKind::Develop.owner();
-        let items = panel_items(composed);
-        items
+        panel_items(composed)
             .iter()
-            .find(|(item, _)| item.id.owner == develop)
-            .expect("develop header")
+            .find(|(item, _)| PanelKind::from_owner(item.id.owner).is_some_and(|kind| kind.slot() == Slot::Right))
+            .expect("the right column has items")
             .0
             .rect
             .y

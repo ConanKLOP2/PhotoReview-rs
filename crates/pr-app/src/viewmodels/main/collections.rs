@@ -26,7 +26,7 @@ use super::rating::AfterWrites;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::feature_texts::{self, FeatureText, text_for};
-use crate::menus::collections::{CollectionAction, CollectionItem, CollectionMenuState, display_name};
+use crate::menus::collections::{CollectionAction, CollectionItem, CollectionList, CollectionMenuState, display_name};
 
 /// Longest name a collection gets from the name box.
 const MAX_NAME_CHARS: usize = 100;
@@ -254,6 +254,13 @@ impl MainViewModel {
             .map_or_else(|| vec![photo.to_owned()], |group| group.image_paths().to_vec())
     }
 
+    /// The Quick Collection holds the photo at `path` (a capture pair by either file); for the cell badges.
+    pub(super) fn quick_holds(&self, path: &str) -> bool {
+        self.catalog
+            .find(path)
+            .is_some_and(|entry| self.collections.holds(QUICK_COLLECTION, entry))
+    }
+
     /// For the badge.
     pub(super) fn in_quick_collection(&self) -> bool {
         let Some(keys) = self
@@ -331,6 +338,8 @@ impl MainViewModel {
         }
         let mut result = ChangeSet {
             metadata: marked != self.in_quick_collection(),
+            // Rust-only (W9): the panel shows the list that was just read, also when nothing else changed.
+            workspace: self.workspace_layout_on(),
             ..ChangeSet::default()
         };
         match outcome {
@@ -462,6 +471,39 @@ impl MainViewModel {
             .iter()
             .map(|path| ignore_case_key(path))
             .collect();
+        Some(CollectionMenuState {
+            language: self.with_ctx(|ctx| ctx.texts.code().to_owned()),
+            photo,
+            folder_epoch: self.folder_load_epoch,
+            can_show: self.library.has_index(),
+            items: self.collection_items(&mine),
+        })
+    }
+
+    /// Rust-only (W9): the collections for the panel, which needs no photo; `None` without a store or a folder. Reads
+    /// no file.
+    pub fn collection_list(&self) -> Option<CollectionList> {
+        self.collections.store.as_ref()?;
+        // A shown collection stays listed even with nothing left to show, so that it can be left.
+        if !self.has_images() && self.library_collection().is_none() {
+            return None;
+        }
+        Some(CollectionList {
+            folder_epoch: self.folder_load_epoch,
+            can_show: self.library.has_index(),
+            items: self.collection_items(&[]),
+        })
+    }
+
+    /// Rust-only (W9): the photo on screen and whether it is in the Quick Collection; `None` without a store or a photo.
+    pub fn quick_collection_mark(&self) -> Option<(String, bool)> {
+        self.collections.store.as_ref()?;
+        let photo = self.action_source()?;
+        Some((photo, self.in_quick_collection()))
+    }
+
+    /// Every collection, the Quick Collection first; `mine` are the keys of the files of the photo asked about.
+    fn collection_items(&self, mine: &[String]) -> Vec<CollectionItem> {
         let folder: Vec<Vec<String>> = self.catalog.base_entries().iter().map(entry_keys).collect();
         let shown = self.library_collection();
         let item = |name: &str| {
@@ -469,7 +511,7 @@ impl MainViewModel {
             let has = |keys: &[String]| members.is_some_and(|members| keys.iter().any(|key| members.contains(key)));
             CollectionItem {
                 name: name.to_owned(),
-                member: has(&mine),
+                member: has(mine),
                 in_folder: folder.iter().filter(|keys| has(keys)).count(),
                 shown: shown.is_some_and(|shown| eq_ignore_case(shown, name)),
             }
@@ -482,13 +524,7 @@ impl MainViewModel {
                 .filter(|(collection, _)| !eq_ignore_case(&collection.name, QUICK_COLLECTION))
                 .map(|(collection, _)| item(&collection.name)),
         );
-        Some(CollectionMenuState {
-            language: self.with_ctx(|ctx| ctx.texts.code().to_owned()),
-            photo,
-            folder_epoch: self.folder_load_epoch,
-            can_show: self.library.has_index(),
-            items,
-        })
+        items
     }
 
     /// An entry of that submenu was chosen, for the `photo` and the folder load it was built from.

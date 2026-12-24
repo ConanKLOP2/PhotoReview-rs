@@ -4,7 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
-use pr_core::edit::recipe::{CROP_SIZE_FULL, CropRecipe, EditRecipe};
+use pr_core::edit::recipe::{CROP_OFFSET_LIMIT, CROP_SIZE_FULL, CropRecipe, EXPOSURE_LIMIT, EditRecipe, SLIDER_LIMIT};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 
@@ -153,6 +153,18 @@ impl EditParam {
             _ => 0,
         };
         self.with(recipe, neutral)
+    }
+
+    /// The lowest and highest value a slider offers.
+    #[must_use]
+    pub fn range(self) -> (i32, i32) {
+        match self {
+            Self::Exposure => (-EXPOSURE_LIMIT, EXPOSURE_LIMIT),
+            Self::Temperature | Self::Tint | Self::Contrast => (-SLIDER_LIMIT, SLIDER_LIMIT),
+            Self::CropRatio => (0, i32::try_from(CROP_RATIOS.len() - 1).unwrap_or(0)),
+            Self::CropSize => (1, CROP_SIZE_FULL),
+            Self::CropX | Self::CropY => (-CROP_OFFSET_LIMIT, CROP_OFFSET_LIMIT),
+        }
     }
 }
 
