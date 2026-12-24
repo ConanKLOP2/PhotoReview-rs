@@ -237,8 +237,12 @@ impl MainViewModel {
                     return ChangeSet::default();
                 };
                 self.edit.clipboard.copy(&recipe);
+                // Rust-only (W9): the panel offers Paste now.
+                self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
                 let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::EditCopied));
-                self.set_edit_status(text)
+                let mut result = self.set_edit_status(text);
+                result.workspace |= self.workspace_layout_on();
+                result
             }
             EditAction::Paste => {
                 let clipboard = self.edit.clipboard;
@@ -618,6 +622,8 @@ impl MainViewModel {
     fn open_edit_session(&mut self, photo: String, param: EditParam) -> ChangeSet {
         // Rust-only (W4): edit mode is the Develop module, not the grid.
         self.workspace.grid = false;
+        // Rust-only (W9): another session; a recipe that still waits to be saved is there with no event to say so.
+        self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
         let open_id = self.edit.take_id();
         let handle = self.edit.queue.latest(&photo).or_else(|| {
             self.edit
@@ -966,6 +972,7 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let mut changes = ChangeSet::default();
+        let list_changed = matches!(&list, Ok(list) if *list != self.edit.presets);
         match list {
             Ok(list) => self.edit.presets = list,
             // The old list stays. A failed save is told to the user below, a failed read alone here.
@@ -990,6 +997,11 @@ impl MainViewModel {
                 Ok(SaveOutcome::NameTaken(old)) => self.ask_to_replace(name, values, old),
                 Err(error) => self.preset_not_saved(&name, &error.to_string()),
             };
+        }
+        // Rust-only (W9): the panel lists the new presets.
+        if list_changed {
+            self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
+            changes.workspace |= self.workspace_layout_on();
         }
         self.start_preset_job();
         // Before anything can release a gate: a waiting close must not run under the dialog.
