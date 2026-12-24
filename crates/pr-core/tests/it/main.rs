@@ -168,3 +168,4 @@ mod w3_jrnl_killers7;
 mod w3_jrnl_killers8;
 mod w3_stj_timeout_killers;
 mod w3_undo_stat_parity;
+mod workspace_settings;

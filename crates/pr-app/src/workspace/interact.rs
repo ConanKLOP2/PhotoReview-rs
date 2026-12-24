@@ -1,0 +1,185 @@
+//! Rust-only (no C# counterpart): the one pointer state machine of the panels (ADR-D-2026-12-24, plan section 2).
+//! Idle, pressed, dragging. Click counting and mouse capture belong to the window glue.
+
+use crate::input::primitives::{PointD, PointerButton};
+
+use super::scene::{GroupId, Scene, WidgetId};
+
+/// A drag starts when the pointer moves more than this far (DIP, on either axis).
+pub const DRAG_THRESHOLD: f64 = 3.0;
+/// Wheel delta of one notch.
+pub const WHEEL_NOTCH: i32 = 120;
+/// Scroll distance of one notch, DIP.
+pub const WHEEL_SCROLL_DIP: f64 = 48.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerEvent {
+    Down {
+        button: PointerButton,
+        clicks: u32,
+        ctrl: bool,
+    },
+    Move,
+    /// Release of the button that was pressed; the glue forwards no other release.
+    Up,
+    /// The capture was lost or the drag was abandoned.
+    Cancel,
+    Wheel {
+        delta: i32,
+        ctrl: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Outcome {
+    None,
+    Pressed(WidgetId),
+    Drag {
+        id: WidgetId,
+        from: PointD,
+        at: PointD,
+    },
+    DragEnd {
+        id: WidgetId,
+        at: PointD,
+    },
+    DragCancel(WidgetId),
+    Click {
+        id: WidgetId,
+        ctrl: bool,
+    },
+    DoubleClick(WidgetId),
+    Context {
+        id: WidgetId,
+        at: PointD,
+    },
+    /// `delta` is added to the group's scroll offset.
+    Scroll {
+        group: GroupId,
+        delta: f64,
+    },
+    /// Ctrl+wheel: whole notches, positive away from the user.
+    Resize {
+        group: GroupId,
+        steps: i32,
+    },
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Press {
+    id: WidgetId,
+    button: PointerButton,
+    at: PointD,
+    ctrl: bool,
+    drags: bool,
+    dragging: bool,
+}
+
+#[derive(Debug, Default)]
+pub struct PointerMachine {
+    press: Option<Press>,
+    /// Ctrl+wheel delta not yet worth a notch.
+    resize_rest: i32,
+}
+
+impl PointerMachine {
+    /// The item held down now.
+    pub fn pressed(&self) -> Option<WidgetId> {
+        self.press.map(|p| p.id)
+    }
+
+    /// Feeds one event at `at` (same coordinates as the scene) and says what it means.
+    pub fn handle(&mut self, scene: &Scene, event: PointerEvent, at: PointD) -> Outcome {
+        match event {
+            PointerEvent::Down { button, clicks, ctrl } => self.down(scene, button, clicks, ctrl, at),
+            PointerEvent::Move => self.moved(at),
+            PointerEvent::Up => self.up(scene, at),
+            PointerEvent::Cancel => match self.press.take() {
+                Some(press) if press.dragging => Outcome::DragCancel(press.id),
+                _ => Outcome::None,
+            },
+            PointerEvent::Wheel { delta, ctrl } => self.wheel(scene, delta, ctrl, at),
+        }
+    }
+
+    fn down(&mut self, scene: &Scene, button: PointerButton, clicks: u32, ctrl: bool, at: PointD) -> Outcome {
+        if self.press.is_some() || !matches!(button, PointerButton::Left | PointerButton::Right) {
+            return Outcome::None;
+        }
+        let Some(item) = scene.hit(at).filter(|i| i.enabled && i.kind.is_interactive()) else {
+            return Outcome::None;
+        };
+        let left = button == PointerButton::Left;
+        if left && clicks >= 2 && item.kind.takes_double_click() {
+            // Not armed: the release of the second click means nothing.
+            return Outcome::DoubleClick(item.id);
+        }
+        self.press = Some(Press {
+            id: item.id,
+            button,
+            at,
+            ctrl,
+            drags: left && item.kind.drags(),
+            dragging: false,
+        });
+        if left { Outcome::Pressed(item.id) } else { Outcome::None }
+    }
+
+    fn moved(&mut self, at: PointD) -> Outcome {
+        let Some(press) = self.press.as_mut().filter(|p| p.drags) else {
+            return Outcome::None;
+        };
+        let far = (at.x - press.at.x).abs() > DRAG_THRESHOLD || (at.y - press.at.y).abs() > DRAG_THRESHOLD;
+        if !press.dragging && !far {
+            return Outcome::None;
+        }
+        press.dragging = true;
+        Outcome::Drag {
+            id: press.id,
+            from: press.at,
+            at,
+        }
+    }
+
+    fn up(&mut self, scene: &Scene, at: PointD) -> Outcome {
+        let Some(press) = self.press.take() else {
+            return Outcome::None;
+        };
+        if press.dragging {
+            return Outcome::DragEnd { id: press.id, at };
+        }
+        if !scene.hit(at).is_some_and(|i| i.id == press.id && i.enabled) {
+            return Outcome::None;
+        }
+        if press.button == PointerButton::Right {
+            Outcome::Context { id: press.id, at }
+        } else {
+            Outcome::Click {
+                id: press.id,
+                ctrl: press.ctrl,
+            }
+        }
+    }
+
+    fn wheel(&mut self, scene: &Scene, delta: i32, ctrl: bool, at: PointD) -> Outcome {
+        if self.press.is_some() {
+            return Outcome::None;
+        }
+        let Some(group) = scene.scroll_group_at(at) else {
+            return Outcome::None;
+        };
+        if !ctrl {
+            return Outcome::Scroll {
+                group,
+                delta: -f64::from(delta) / f64::from(WHEEL_NOTCH) * WHEEL_SCROLL_DIP,
+            };
+        }
+        // Precision touchpads send fractions of a notch.
+        let total = self.resize_rest.saturating_add(delta);
+        self.resize_rest = total % WHEEL_NOTCH;
+        match total / WHEEL_NOTCH {
+            0 => Outcome::None,
+            steps => Outcome::Resize { group, steps },
+        }
+    }
+}
