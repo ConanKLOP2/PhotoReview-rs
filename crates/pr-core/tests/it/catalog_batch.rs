@@ -202,6 +202,8 @@ fn put_back_replaces_the_surviving_member_of_a_partly_deleted_pair() {
                 c.apply_view(&ps(view));
             }
             let before = c.entries_snapshot();
+            let hidden = c.hidden_entries().to_vec();
+            assert_eq!(hidden.is_empty(), view.is_none());
             let group = before[0].capture_group.clone();
             let taken = c.take_out(&ps(&["a.jpg"]));
             assert!(c.restore_members(&ps(&[survivor]), 0, group.as_ref(), true));
@@ -211,6 +213,7 @@ fn put_back_replaces_the_surviving_member_of_a_partly_deleted_pair() {
             assert_eq!(c.put_back(taken), 1);
 
             assert_eq!(c.entries_snapshot(), before, "{view:?} {survivor}");
+            assert_eq!(c.hidden_entries(), hidden.as_slice(), "{view:?} {survivor}");
             assert_eq!(current(&c), p("a.jpg"));
         }
     }
@@ -241,6 +244,23 @@ fn take_out_of_every_shown_photo_drops_the_view_and_names_them_all() {
     assert_eq!(current(&c), p("c.jpg"));
     assert_eq!(c.put_back(taken), 2);
     assert_eq!(shown(&c), ps(&["a.jpg", "b.jpg", "c.jpg", "d.jpg"]));
+}
+
+#[test]
+fn take_out_that_does_not_empty_a_view_names_no_dropped_photos() {
+    // Everything goes and nothing is hidden: the list is empty, no view was dropped.
+    let mut c = catalog(&["a.jpg", "b.jpg"]);
+    c.take_out(&ps(&["a.jpg", "b.jpg"]));
+    assert_eq!(c.current_index(), -1);
+    assert!(!c.take_view_dropped());
+    assert!(c.dropped_paths().is_empty());
+
+    // A photo stays hidden, but the shown list is not emptied.
+    let mut c = catalog(&["a.jpg", "b.jpg", "c.jpg"]);
+    c.apply_view(&ps(&["a.jpg", "b.jpg"]));
+    c.take_out(&ps(&["a.jpg"]));
+    assert!(c.view_active());
+    assert!(c.dropped_paths().is_empty());
 }
 
 #[test]

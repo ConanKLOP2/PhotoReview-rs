@@ -3,6 +3,7 @@
 
 use std::time::Instant;
 
+use pr_imaging::develop::lut::ToneLut;
 use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
 use pr_imaging::develop::render::{render_look, render_tone};
 use pr_imaging::develop::{CropRecipe, DevelopTone, Geometry, Look, ToneRecipe};
@@ -74,27 +75,93 @@ fn every_stage() -> Look {
     }
 }
 
-/// The reduction of a `width` x `height` image to at most `limit` pixels (once per drag), then one move of the drag.
+/// Fastest and median of `RUNS` calls of `work`, in milliseconds.
+fn measure(mut work: impl FnMut()) -> String {
+    const RUNS: usize = 15;
+    let mut times: Vec<f64> = (0..RUNS)
+        .map(|_| {
+            let start = Instant::now();
+            work();
+            start.elapsed().as_secs_f64() * 1000.0
+        })
+        .collect();
+    times.sort_by(f64::total_cmp);
+    format!("min {:5.1}  median {:5.1} ms", times[0], times[RUNS / 2])
+}
+
+/// Each stage of [`every_stage`] alone, then together.
+fn stages() -> [(&'static str, Look); 6] {
+    let all = every_stage();
+    let tables = DevelopTone {
+        vibrance: 0,
+        saturation: 0,
+        ..all.develop
+    };
+    let colour = DevelopTone {
+        vibrance: all.develop.vibrance,
+        saturation: all.develop.saturation,
+        ..DevelopTone::default()
+    };
+    let shape = |turns, straighten| Look {
+        geometry: Geometry { turns, straighten },
+        ..Look::default()
+    };
+    [
+        (
+            "tables",
+            Look {
+                tone: all.tone,
+                develop: tables,
+                ..Look::default()
+            },
+        ),
+        (
+            "colour",
+            Look {
+                develop: colour,
+                ..Look::default()
+            },
+        ),
+        ("turn", shape(all.geometry.turns, 0)),
+        ("straighten", shape(0, all.geometry.straighten)),
+        (
+            "unstraightened",
+            Look {
+                geometry: Geometry {
+                    straighten: 0,
+                    ..all.geometry
+                },
+                ..all
+            },
+        ),
+        ("every stage", all),
+    ]
+}
+
+/// The reduction of a `width` x `height` image to at most `limit` pixels (once per drag), then the moves of the drag.
 fn time_drag(width: i32, height: i32, limit: i64, layout: PixelLayout) {
     let source = varied(width, height, layout);
     let start = Instant::now();
     let reduced = shrink(&source, limit).expect("shrink");
     let reducing = start.elapsed();
     let base = reduced.as_ref().unwrap_or(&source);
-    // A few moves: the first also pays for the threads and pages of a new buffer.
-    let moves: Vec<u128> = (0..5)
-        .map(|_| {
-            let start = Instant::now();
-            render_look(base, &every_stage()).expect("render").expect("edited");
-            start.elapsed().as_millis()
-        })
-        .collect();
     println!(
-        "{width}x{height} {layout:?} -> {}x{}: reduce {} ms, render {moves:?} ms",
+        "{width}x{height} {layout:?} -> {}x{}: reduce {} ms",
         base.width(),
         base.height(),
         reducing.as_millis()
     );
+    for (name, look) in stages() {
+        let time = measure(|| {
+            render_look(base, &look).expect("render").expect("edited");
+        });
+        println!("    {name:15} {time}");
+    }
+    let look = every_stage();
+    let time = measure(|| {
+        std::hint::black_box(ToneLut::from_look(&look.tone, &look.develop));
+    });
+    println!("    {:15} {time}", "build tables");
 }
 
 #[test]
