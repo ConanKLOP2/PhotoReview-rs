@@ -1,5 +1,6 @@
 //! Port target: `PhotoReview.Core/FileActions`.
 
+pub mod batch;
 pub mod case_only_rename;
 pub mod compaction;
 pub mod companion_texts;

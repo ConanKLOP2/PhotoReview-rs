@@ -184,9 +184,9 @@ pub type AfterMutationFault = Arc<dyn Fn() -> io::Result<()> + Send + Sync>;
 /// SAME instance, so its gate is the one file-action gate of the process.
 pub struct FileActionService {
     journal: Arc<OperationJournal>,
-    fs: Arc<dyn FileSystem>,
+    pub(super) fs: Arc<dyn FileSystem>,
     clock: Arc<dyn Clock>,
-    recycle_bin: Arc<dyn RecycleBin>,
+    pub(super) recycle_bin: Arc<dyn RecycleBin>,
     /// C# `_moveOverride`; `None` = `FileSystem::move_file`.
     move_override: Option<MoveOverride>,
     /// test seam: runs right after a Recycle marked its mutation completed (always `None` in production).
@@ -716,6 +716,8 @@ impl FileActionService {
         failure: ActionFailure,
     ) -> FileActionResult {
         let prepared = run.tx.as_ref().is_some_and(JournalTransaction::is_prepared);
+        // A transaction is begun as soon as it exists: not prepared means its first append failed.
+        let journal_refused = run.tx.is_some() && !prepared;
         // failed before the Prepared line exists: the empty folders this call created go again.
         if !prepared {
             self.remove_created_empty_folders(&run.created_folders);
@@ -783,6 +785,7 @@ impl FileActionService {
             journal_error,
             permanently_deleted: run.permanent && mutation_completed,
             source_removed,
+            journal_refused,
             ..FileActionResult::new(
                 mutation_completed,
                 request.operation,
@@ -1500,7 +1503,7 @@ impl FileActionService {
     }
 
     /// Byte equality; a target that cannot be inspected is not identical.
-    fn same_content(&self, source: &str, source_stat: &FileStat, target: &str) -> io::Result<bool> {
+    pub(super) fn same_content(&self, source: &str, source_stat: &FileStat, target: &str) -> io::Result<bool> {
         if self.stat(target)?.is_none_or(|stat| stat.length != source_stat.length) {
             return Ok(false);
         }
@@ -1580,6 +1583,7 @@ impl FileActionService {
                     journal_error: failed.journal_error,
                     source_removed: left.source_removed,
                     rollback_incomplete: left.rollback_incomplete,
+                    journal_refused: failed.journal_refused,
                     ..result(false, Some(left.message))
                 }
             }
@@ -1676,6 +1680,7 @@ impl FileActionService {
         failure: ActionFailure,
     ) -> (CaptureGroupActionResult, usize) {
         let prepared = run.tx.as_ref().is_some_and(JournalTransaction::is_prepared);
+        let journal_refused = run.tx.is_some() && !prepared;
         if !prepared {
             self.remove_created_empty_folders(&run.created_folders);
         }
@@ -1739,6 +1744,7 @@ impl FileActionService {
             journal_persisted: journal_error.is_none(),
             journal_error,
             permanently_deleted,
+            journal_refused,
             skipped_missing: (!run.missing.is_empty()).then(|| run.missing.clone()),
             ..CaptureGroupActionResult::new(
                 false,
@@ -2200,7 +2206,7 @@ fn hand_off(cancel: &CancelToken) -> Result<(), ActionFailure> {
 }
 
 /// `FileStat.Length` as the journal's `long` (saturating, never `as`).
-fn size_of(stat: &FileStat) -> i64 {
+pub(super) fn size_of(stat: &FileStat) -> i64 {
     i64::try_from(stat.length).unwrap_or(i64::MAX)
 }
 
@@ -2246,7 +2252,7 @@ fn is_same_path(first: &str, second: &str) -> Result<bool, PathError> {
 /// `second`; `first` empty => `second`; `second` empty => `first`; else `first + second` when `first` ends with `'\\'`
 /// or `'/'` (NOT `':'`: `"C:" + "x"` is `"C:\x"`), otherwise `first + "\\" + second`. No normalization of any kind.
 /// Candidate for `text::dotnet_path` (open question 5).
-fn combine(first: &str, second: &str) -> String {
+pub(super) fn combine(first: &str, second: &str) -> String {
     if first.is_empty() {
         return second.to_owned();
     }
