@@ -8,7 +8,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::rc::{Rc, Weak};
 
-use pr_app::input::primitives::RectD;
+use pr_app::input::primitives::{PointD, RectD};
 use pr_app::theme::Theme;
 use pr_core::abstractions::UiPriority;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
@@ -63,6 +63,58 @@ pub trait OverlayTooltips {
 
     /// C# `Dispose()`: destroys the control; idempotent; afterwards `sync` and `relay_mouse` do nothing.
     fn dispose(&self);
+}
+
+/// Rust-only: the overlay's regions are relative to the image area; the control needs client rectangles. Everything else forwards.
+pub struct OffsetTooltips {
+    inner: Rc<dyn OverlayTooltips>,
+    origin: Box<dyn Fn() -> PointD>,
+}
+
+impl OffsetTooltips {
+    /// `origin`: the image area origin in client DIP, read at every `sync`.
+    pub fn new(inner: Rc<dyn OverlayTooltips>, origin: Box<dyn Fn() -> PointD>) -> Self {
+        Self { inner, origin }
+    }
+}
+
+impl fmt::Debug for OffsetTooltips {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OffsetTooltips").finish_non_exhaustive()
+    }
+}
+
+impl OverlayTooltips for OffsetTooltips {
+    /// At origin `(0, 0)` the list is forwarded as it is (no copy); else a copy with moved bounds.
+    fn sync(&self, tools: &[OverlayTooltip], dpi_scale: f64) {
+        let origin = (self.origin)();
+        if origin.x == 0.0 && origin.y == 0.0 {
+            self.inner.sync(tools, dpi_scale);
+            return;
+        }
+        let moved: Vec<OverlayTooltip> = tools
+            .iter()
+            .map(|tool| {
+                let mut tool = tool.clone();
+                tool.bounds.x += origin.x;
+                tool.bounds.y += origin.y;
+                tool
+            })
+            .collect();
+        self.inner.sync(&moved, dpi_scale);
+    }
+
+    fn relay_mouse(&self, message: u32, wparam: Wparam, lparam: Lparam) {
+        self.inner.relay_mouse(message, wparam, lparam);
+    }
+
+    fn apply_theme(&self, theme: Theme) {
+        self.inner.apply_theme(theme);
+    }
+
+    fn dispose(&self) {
+        self.inner.dispose();
+    }
 }
 
 /// How the tooltip control is drawn in a theme (Rust-only).

@@ -80,14 +80,10 @@ impl OverlayMessageHandler {
         }
     }
 
-    /// C# `ClientPoint(lParam)`: `(low_word / dpi, high_word / dpi)` with `dpi = window.dpi_scale()`, or `1` when that is `<= 0`.
+    /// C# `ClientPoint(lParam)`: `window.client_pixel_to_dip(low_word, high_word)` (over `dpi_scale`, or `1` when that is `<= 0`; from the image
+    /// area origin).
     fn client_point(&self, lparam: Lparam) -> PointD {
-        let scale = self.window.dpi_scale();
-        let scale = if scale <= 0.0 { 1.0 } else { scale };
-        PointD {
-            x: f64::from(low_word(lparam)) / scale,
-            y: f64::from(high_word(lparam)) / scale,
-        }
+        self.window.client_pixel_to_dip(low_word(lparam), high_word(lparam))
     }
 }
 

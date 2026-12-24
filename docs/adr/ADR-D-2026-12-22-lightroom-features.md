@@ -225,6 +225,14 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - A marked photo has no sign on screen, only the status line.
 - Undo: revert plan PR C8.
 
+### Thumbnail loader (workspace plan W2)
+
+- A new `ThumbnailLoader` serves the workspace layout; `ThumbnailCache` stays as it is (it starts one thread per miss). At most 2 worker jobs and 1 box decode; each `want` replaces the queue (visible cells, then read-ahead); the loader starts paused.
+- Sources in order: a preview already in RAM of at most 16 MP (looked up by cache key without a stat; the lookup counts as a use of that preview), the embedded EXIF thumbnail (JPEG only, black bars cut by the photo's aspect), a 320 px box decode for a visible cell.
+- "Wait until that photo is preloaded" is applied as "wait until the preload is idle": the box decode and the read-ahead start only then. A photo outside the preload window would otherwise never get a thumbnail. Cached source bytes are used when present.
+- A photo that every source fails on is not retried until its cell has left the two lists and come back.
+- RAM only: at most 320 px on the long side, LRU of 1/64 of physical memory between 64 and 256 MB. Nothing is written to disk.
+
 ### Rust-only JSON stores
 
 `collections.json`, `edits.json` and `presets.json` can be open in several processes, one per folder. Every change takes a lock file (opened with `OpenOptionsExt::share_mode(0)`, retried for a bounded time on a sharing violation; closing the handle or ending the process releases it), reloads the file, applies that one change and writes it with `FileSystem::write_all_text_atomic(.., durable = true)`. A damaged file or a file of a newer version is read-only and never overwritten. Unknown fields are kept. Alternative rejected: `std::fs::File::lock`, stable only from Rust 1.89, above the declared `rust-version` 1.86.

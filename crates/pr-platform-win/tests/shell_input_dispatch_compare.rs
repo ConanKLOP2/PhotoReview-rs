@@ -7,9 +7,9 @@ mod fixture;
 #[path = "common/viewing_fakes.rs"]
 mod viewing_fakes;
 
-use fixture::Rig;
+use fixture::{Rig, RigOptions};
 use pr_app::input::key_id::KeyId;
-use pr_app::input::primitives::PointD;
+use pr_app::input::primitives::{PointD, RectD};
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::viewmodels::compare_view::{CompareGesture, CompareRequest};
 use pr_platform_win::shell_input::native::MK_LBUTTON;
@@ -107,6 +107,39 @@ fn the_wheel_zooms_through_the_cell_under_the_cursor() {
     }
     assert_eq!(rig.viewer.borrow().zoom(), zoom);
     assert_eq!(rig.host.nexts.get() + rig.host.previouses.get(), 0);
+}
+
+// Rust-only (image area): the compare cells are laid out in the area, so the same spot of a cell gives the same request.
+#[test]
+fn with_an_image_area_the_wheel_request_is_the_one_of_a_window_of_the_area_size() {
+    let plain = Rig::with(RigOptions {
+        client_width: 600.0,
+        client_height: 400.0,
+        ..RigOptions::default()
+    });
+    let moved = Rig::with(RigOptions {
+        area: Some(RectD {
+            x: 200.0,
+            y: 100.0,
+            width: 600.0,
+            height: 400.0,
+        }),
+        ..RigOptions::default()
+    });
+    for rig in [&plain, &moved] {
+        rig.host.is_compare_visible.set(true);
+    }
+    let (x, y) = middle(&plain, CompareSide::Right);
+
+    plain.wheel(WM_MOUSEWHEEL, 120, x, y, true);
+    moved.wheel(WM_MOUSEWHEEL, 120, x + 200, y + 100, true);
+
+    let (expected, actual) = (requests(&plain), requests(&moved));
+    assert_eq!(expected.len(), 1);
+    assert_eq!(actual.len(), 1);
+    assert_eq!(actual[0].contents, expected[0].contents);
+    assert_eq!(actual[0].acting, expected[0].acting);
+    assert_eq!(actual[0].anchor, expected[0].anchor);
 }
 
 #[test]
