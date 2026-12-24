@@ -234,6 +234,8 @@ pub struct PanelUi {
     scroll: [f64; GROUPS],
     /// Largest scroll offset of each group, from the last layout.
     limit: [f64; GROUPS],
+    /// The offset the pointer works at, 0 for none: content that shrinks under it does not move the group.
+    held: [f64; GROUPS],
     /// The key of the row each group last brought into view.
     revealed: [Option<String>; GROUPS],
     version: u64,
@@ -249,6 +251,7 @@ impl PanelUi {
         if !self.collapsed.remove(&kind) {
             self.collapsed.insert(kind);
         }
+        self.held = [0.0; GROUPS];
         self.version = self.version.wrapping_add(1);
     }
 
@@ -281,8 +284,19 @@ impl PanelUi {
             return false;
         }
         self.scroll[index] = next;
+        if self.held[index] > 0.0 {
+            self.held[index] = next;
+        }
         self.version = self.version.wrapping_add(1);
         true
+    }
+
+    /// Keeps the offset on screen until the group is scrolled, a section opens or closes, or another row is brought into
+    /// view: a click that shortens the content must leave what is under the pointer where it is.
+    pub fn hold_scroll(&mut self, group: GroupId) {
+        if let Some(index) = slot(group) {
+            self.held[index] = self.scroll(group);
+        }
     }
 
     /// Brings content into view: `offset` turns the offset on screen into the wanted one. For content that was not
@@ -303,6 +317,7 @@ impl PanelUi {
             return;
         }
         self.revealed[index] = Some(row.key.clone());
+        self.held[index] = 0.0;
         let limit = (content - view).max(0.0);
         let offset = self.scroll[index].min(limit);
         if top < offset || top + row.height > offset + view {
@@ -324,7 +339,7 @@ impl PanelUi {
             return 0.0;
         };
         let limit = content - view;
-        self.limit[index] = if limit.is_finite() { limit.max(0.0) } else { 0.0 };
+        self.limit[index] = if limit.is_finite() { limit.max(0.0) } else { 0.0 }.max(self.held[index]);
         self.scroll(group)
     }
 

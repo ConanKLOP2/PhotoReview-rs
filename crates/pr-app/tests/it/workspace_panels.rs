@@ -372,6 +372,69 @@ fn a_value_chosen_with_the_pointer_does_not_scroll_the_column() {
 }
 
 #[test]
+fn a_click_that_cuts_the_history_leaves_the_column_under_the_pointer() {
+    let mut env = env();
+    env.vm.show_module(WorkspaceModule::Develop);
+    settle(&mut env);
+    for _ in 0..8 {
+        env.vm.edit_adjust(1, false);
+    }
+    // Back to an old state: the states after it stay listed until the next change.
+    let (states, _) = env.vm.edit_history().expect("steps");
+    let (count, old) = (states.len(), states[1]);
+    let photo = env.vm.edit_photo().expect("edit mode").to_owned();
+    let folder = env.vm.workspace_revisions().folder;
+    env.vm.edit_jump(&photo, folder, 1, old);
+    settle(&mut env);
+
+    let window = size(1024.0, 720.0);
+    let mut ui = PanelUi::default();
+    chosen_row(&env, window, &mut ui, EditParam::Straighten);
+    assert!(ui.scroll_by(GROUP_RIGHT, 10_000.0));
+    let scrolled = ui.scroll(GROUP_RIGHT);
+    let [_, (slider, clip)] = chosen_row(&env, window, &mut ui, EditParam::Straighten);
+    assert!(slider.rect.y >= clip.y && slider.rect.bottom() <= clip.bottom());
+    let at = PointD {
+        x: slider.rect.x + slider.rect.width * 0.75,
+        y: slider.rect.y + slider.rect.height / 2.0,
+    };
+    let mut machine = PointerMachine::default();
+    let down = |clicks| PointerEvent::Down {
+        button: PointerButton::Left,
+        clicks,
+        ctrl: false,
+        shift: false,
+    };
+    let (info, cache) = refreshed(&env, window, 1.0);
+    let scene = compose(&info, &cache, &mut ui, window, 1.0, None).scene;
+    machine.handle(&scene, down(1), at);
+    let click = machine.handle(&scene, PointerEvent::Up, at);
+    let snapshot = cache.get(PanelKind::Geometry).expect("the panel");
+    let Some(PanelAction::Geometry(action)) = panels::action(&click, Some(slider.rect), snapshot) else {
+        panic!("no action for {click:?}");
+    };
+    develop::apply(&mut env.vm, &action);
+    develop::keep_scroll(&mut ui, &env.vm, &action);
+    settle(&mut env);
+    assert!(env.vm.edit_history().expect("steps").0.len() < count, "cut");
+
+    let (info, cache) = refreshed(&env, window, 1.0);
+    let scene = compose(&info, &cache, &mut ui, window, 1.0, None).scene;
+    assert_eq!(ui.scroll(GROUP_RIGHT), scrolled);
+    assert_eq!(
+        machine.handle(&scene, down(2), at),
+        Outcome::DoubleClick(slider.id),
+        "the second click finds the same slider"
+    );
+
+    // The next scroll gives the room back.
+    assert!(ui.scroll_by(GROUP_RIGHT, -10_000.0));
+    compose(&info, &cache, &mut ui, window, 1.0, None);
+    assert!(ui.scroll_by(GROUP_RIGHT, 10_000.0));
+    assert!(ui.scroll(GROUP_RIGHT) < scrolled);
+}
+
+#[test]
 fn every_chosen_value_is_scrolled_into_view_at_each_size_and_language() {
     let mut env = env();
     env.vm.show_module(WorkspaceModule::Develop);

@@ -225,12 +225,14 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
     }
 }
 
-/// Call after [`apply`]. A parameter chosen with the pointer does not scroll the column: the second click of a double
-/// click must find the same row. The crop button does: the row it chooses is not under the pointer.
+/// Call after [`apply`]. A parameter chosen with the pointer does not scroll the column, also when the history below
+/// gets shorter: the second click of a double click must find the same row. The crop button does scroll: the row it
+/// chooses is not under the pointer.
 pub fn keep_scroll(ui: &mut PanelUi, vm: &MainViewModel, action: &Action) {
     if action.command == Command::Crop {
         return;
     }
+    ui.hold_scroll(GROUP_RIGHT);
     if let Some(param) = vm.edit_param() {
         ui.keep_scroll(GROUP_RIGHT, edit_rows::reveal_key(param));
     }
