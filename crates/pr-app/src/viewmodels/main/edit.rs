@@ -7,6 +7,10 @@
 //! kept and tried again at the next of these; one for a picture that is not there any more is dropped, and the session
 //! reads the photo anew.
 //!
+//! A slider drag is one step (W10): no save delay runs until it ends, and it ends with the drag, a key, an undo or the
+//! photo being left. Before/After shows the unedited photo through the presenter's display look; any change of the
+//! recipe, another photo and the end of the mode turn it off.
+//!
 //! The preset file is read when edit mode opens and after a save, one job at a time on a worker. A window close waits
 //! for a preset save.
 
@@ -72,6 +76,22 @@ pub enum EditEvent {
     },
 }
 
+/// A slider being dragged.
+struct Drag {
+    param: EditParam,
+    /// The recipe when it began: the start of its one history step.
+    start: EditRecipe,
+}
+
+/// How a change of the recipe is recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gesture {
+    /// One history step; the save delay starts again.
+    Step,
+    /// Part of a drag: its step and the save delay wait for its end.
+    Drag,
+}
+
 /// Edit mode on one photo.
 struct Session {
     photo: String,
@@ -86,6 +106,10 @@ struct Session {
     keep_status: bool,
     /// The running save delay.
     timer: Option<(u64, CancelToken)>,
+    drag: Option<Drag>,
+    /// A drag begun under another number is stale: another photo, or a drag cancelled or interrupted by a key while
+    /// the button is held.
+    gesture: u64,
 }
 
 /// The state of edit mode in the view model.
@@ -216,16 +240,22 @@ impl MainViewModel {
                     return ChangeSet::default();
                 };
                 self.edit.clipboard.copy(&recipe);
+                // Rust-only (W9): the panel offers Paste now.
+                self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
                 let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::EditCopied));
-                self.set_edit_status(text)
+                let mut result = self.set_edit_status(text);
+                result.workspace |= self.workspace_layout_on();
+                result
             }
             EditAction::Paste => {
                 let clipboard = self.edit.clipboard;
-                self.change_edit(move |_, recipe| clipboard.paste(&recipe).unwrap_or(recipe))
+                self.change_edit(Gesture::Step, move |_, recipe| {
+                    clipboard.paste(&recipe).unwrap_or(recipe)
+                })
             }
             EditAction::ApplyPreset(values) => {
                 let values = *values;
-                self.change_edit(move |_, recipe| values.apply_to(&recipe))
+                self.change_edit(Gesture::Step, move |_, recipe| values.apply_to(&recipe))
             }
             // The values are taken before the name box opens.
             EditAction::SavePreset => match self.edit_recipe() {
@@ -299,12 +329,12 @@ impl MainViewModel {
 
     /// One step of the chosen parameter.
     pub fn edit_adjust(&mut self, delta: i32, large: bool) -> ChangeSet {
-        self.change_edit(|param, recipe| param.stepped(recipe, delta, large))
+        self.change_edit(Gesture::Step, |param, recipe| param.stepped(recipe, delta, large))
     }
 
     /// Resets the chosen parameter, or all of them, the crop included.
     pub fn edit_reset(&mut self, all: bool) -> ChangeSet {
-        self.change_edit(|param, recipe| {
+        self.change_edit(Gesture::Step, |param, recipe| {
             if all {
                 EditRecipe::default()
             } else {
@@ -313,8 +343,213 @@ impl MainViewModel {
         })
     }
 
+    /// The photo edit mode is on; with [`Revisions::folder`](super::Revisions) it says what a panel's command is for.
+    pub fn edit_photo(&self) -> Option<&str> {
+        self.edit.session.as_ref().map(|session| session.photo.as_str())
+    }
+
+    /// The number a panel's drag belongs to; `None` outside edit mode.
+    pub fn edit_gesture(&self) -> Option<u64> {
+        self.edit.session.as_ref().map(|session| session.gesture)
+    }
+
+    /// A slider of `param` is dragged to `value`, on the `photo` and folder load the drag began on. The first call
+    /// begins the drag; [`Self::edit_drag_end`] ends it. Refused for another photo, while the recipe is read and while
+    /// keys that will change the photo wait. A panel sends at most one of these per frame.
+    pub fn edit_drag(&mut self, photo: &str, folder_epoch: i64, param: EditParam, value: i32) -> ChangeSet {
+        if !self.choose_param(photo, folder_epoch, param) {
+            return ChangeSet::default();
+        }
+        // A window that waits to close must not wait for the mouse button too.
+        let gesture = if self.close_deferred.get() {
+            // The press stays valid: this is the drag itself, not a key that interrupts it.
+            self.edit_drag_end();
+            Gesture::Step
+        } else {
+            Gesture::Drag
+        };
+        self.change_edit(gesture, |param, recipe| param.set_to(recipe, value))
+    }
+
+    /// The drag ended (button released, or the capture was lost): one history step, and the save delay starts. Without
+    /// a drag nothing happens.
+    pub fn edit_drag_end(&mut self) -> ChangeSet {
+        if self.end_drag() && self.edit.session.as_ref().is_some_and(|session| session.dirty) {
+            self.restart_edit_timer();
+        }
+        ChangeSet::default()
+    }
+
+    /// Esc in mid-drag: the recipe from before the drag is back, no history step is added, and the press still held is
+    /// stale. `None` without a drag.
+    pub fn edit_drag_cancel(&mut self) -> Option<ChangeSet> {
+        if self.is_closed || !self.deferred.is_empty() {
+            return None;
+        }
+        let id = self.edit.take_id();
+        let session = self.edit.session.as_mut()?;
+        let drag = session.drag.take()?;
+        session.gesture = id;
+        let current = session.handle?.recipe;
+        if current != drag.start {
+            // Without a drag now: the save delay starts again.
+            return Some(self.apply_recipe(drag.start));
+        }
+        if session.dirty {
+            self.restart_edit_timer();
+        }
+        self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
+        let mut result = self.show_edit_status();
+        result.metadata = true;
+        result.workspace = self.workspace_layout_on();
+        Some(result)
+    }
+
+    /// Sets `param` to `value` as one step; refused like [`Self::edit_drag`].
+    pub fn edit_set(&mut self, photo: &str, folder_epoch: i64, param: EditParam, value: i32) -> ChangeSet {
+        if !self.choose_param(photo, folder_epoch, param) {
+            return ChangeSet::default();
+        }
+        self.change_edit(Gesture::Step, |param, recipe| param.set_to(recipe, value))
+    }
+
+    /// Puts `param` back where it changes nothing (double click on a slider).
+    pub fn edit_clear(&mut self, photo: &str, folder_epoch: i64, param: EditParam) -> ChangeSet {
+        if !self.choose_param(photo, folder_epoch, param) {
+            return ChangeSet::default();
+        }
+        self.change_edit(Gesture::Step, |param, recipe| param.cleared(recipe))
+    }
+
+    /// Resets every value, the crop included, as one step (the reset button).
+    pub fn edit_reset_all(&mut self, photo: &str, folder_epoch: i64) -> ChangeSet {
+        let Some(param) = self.edit_param() else {
+            return ChangeSet::default();
+        };
+        if !self.choose_param(photo, folder_epoch, param) {
+            return ChangeSet::default();
+        }
+        self.change_edit(Gesture::Step, |_, _| EditRecipe::default())
+    }
+
+    /// The unedited photo is on screen.
+    pub fn is_before_shown(&self) -> bool {
+        self.presenter.display_look().is_some_and(|look| look.is_neutral())
+    }
+
+    /// Before/After: the unedited photo, or the edited one again.
+    pub fn toggle_before_after(&mut self) -> ChangeSet {
+        self.set_before_after(!self.is_before_shown())
+    }
+
+    /// Shows the unedited photo (`before`) or the edited one. Only the screen changes: the recipe, its save and an
+    /// export keep the edit. The unedited one needs edit mode with its recipe read.
+    pub fn set_before_after(&mut self, before: bool) -> ChangeSet {
+        if before == self.is_before_shown() {
+            return ChangeSet::default();
+        }
+        let changes = if before {
+            if self.is_closed || !self.deferred.is_empty() || self.edit_recipe().is_none() {
+                return ChangeSet::default();
+            }
+            self.edit_drag_end();
+            self.presenter.set_display_look(Some(EditLook::default()))
+        } else {
+            self.presenter.set_display_look(None)
+        };
+        let mut result = if changes.is_empty() {
+            ChangeSet::default()
+        } else {
+            self.finish_presenter_call(changes)
+        };
+        if before {
+            // No single photo on screen: nothing was set.
+            if !self.is_before_shown() {
+                return result;
+            }
+            result.merge(self.show_before_status());
+        } else {
+            result.merge(self.show_edit_status());
+        }
+        self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
+        result.metadata = true;
+        result.workspace = self.workspace_layout_on();
+        result
+    }
+
+    /// Makes `param` the chosen one of the session on `photo`; false when a command for that photo is refused.
+    fn choose_param(&mut self, photo: &str, folder_epoch: i64, param: EditParam) -> bool {
+        if self.is_closed || folder_epoch != self.folder_load_epoch || !self.deferred.is_empty() {
+            return false;
+        }
+        match self.edit.session.as_mut() {
+            Some(session) if session.handle.is_some() && eq_ignore_case(&session.photo, photo) => {
+                session.param = param;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Opens the drag of the chosen parameter, ending one of another parameter. No save delay runs during it.
+    fn begin_drag(&mut self) {
+        let Some(session) = self.edit.session.as_ref() else {
+            return;
+        };
+        if session.drag.as_ref().is_some_and(|drag| drag.param != session.param) {
+            self.end_drag();
+        }
+        let Some(session) = self.edit.session.as_mut() else {
+            return;
+        };
+        if session.drag.is_none()
+            && let Some(handle) = session.handle
+        {
+            session.drag = Some(Drag {
+                param: session.param,
+                start: handle.recipe,
+            });
+            session.stop_timer();
+        }
+    }
+
+    /// Closes an open drag into one history step; false without one.
+    fn end_drag(&mut self) -> bool {
+        let Some(session) = self.edit.session.as_mut() else {
+            return false;
+        };
+        let Some(drag) = session.drag.take() else {
+            return false;
+        };
+        if let Some(handle) = session.handle {
+            self.edit.history.push(&session.photo, drag.start, handle.recipe);
+        }
+        true
+    }
+
+    /// A key or a button closes an open drag as its own step. The press still held is stale from then on, as after
+    /// [`Self::edit_drag_cancel`]: its next move or its release would undo what the key did. Without a drag nothing
+    /// happens.
+    fn interrupt_drag(&mut self) -> ChangeSet {
+        if self.edit.session.as_ref().is_none_or(|session| session.drag.is_none()) {
+            return ChangeSet::default();
+        }
+        let id = self.edit.take_id();
+        let mut result = self.edit_drag_end();
+        if let Some(session) = self.edit.session.as_mut() {
+            session.gesture = id;
+        }
+        // The panel is rebuilt under the new number, also when the key changes no value.
+        self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
+        result.metadata = true;
+        result.workspace = self.workspace_layout_on();
+        result
+    }
+
     /// Queues a changed recipe for saving now, and the ones whose save failed again.
     pub fn flush_edit(&mut self) {
+        // A drag cut short (photo, folder or window left) keeps its last value, on the photo it began on.
+        self.end_drag();
         // Before the change of the session: a newer recipe of the same photo replaces the failed one.
         for save in std::mem::take(&mut self.edit.failed) {
             self.edit.queue.push(save);
@@ -334,25 +569,39 @@ impl MainViewModel {
         self.start_next_save();
     }
 
-    fn change_edit(&mut self, change: impl FnOnce(EditParam, EditRecipe) -> EditRecipe) -> ChangeSet {
-        if !self.deferred.is_empty() {
+    fn change_edit(&mut self, gesture: Gesture, change: impl FnOnce(EditParam, EditRecipe) -> EditRecipe) -> ChangeSet {
+        if !self.deferred.is_empty() || self.edit_recipe().is_none() {
             return ChangeSet::default();
         }
+        let mut result = match gesture {
+            Gesture::Step => self.interrupt_drag(),
+            Gesture::Drag => {
+                self.begin_drag();
+                ChangeSet::default()
+            }
+        };
         let Some(session) = self.edit.session.as_mut() else {
-            return ChangeSet::default();
+            return result;
         };
         let param = session.param;
         let Some(handle) = session.handle.as_mut() else {
-            return ChangeSet::default();
+            return result;
         };
         let before = handle.recipe;
-        let recipe = change(param, before);
+        // Every move of a drag starts from the recipe it began with: a value passed on the way (a crop that keeps the
+        // whole photo is dropped, its offsets with it) takes nothing along.
+        let from = session.drag.as_ref().map_or(before, |drag| drag.start);
+        let recipe = change(param, from);
         if recipe == before {
-            return self.show_edit_status();
+            result.merge(self.show_edit_status());
+            return result;
         }
-        let photo = session.photo.clone();
-        self.edit.history.push(&photo, before, recipe);
-        self.apply_recipe(recipe)
+        if gesture == Gesture::Step {
+            let photo = session.photo.clone();
+            self.edit.history.push(&photo, before, recipe);
+        }
+        result.merge(self.apply_recipe(recipe));
+        result
     }
 
     /// Takes back the last edit step of the photo (Ctrl+Z in Develop). Only edits: the file undo is never reached from
@@ -368,17 +617,22 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let photo = session.photo.clone();
-        match self.edit.history.pop(&photo, &handle.recipe) {
+        // Ctrl+Z in mid-drag takes that drag back.
+        let mut result = self.interrupt_drag();
+        result.merge(match self.edit.history.pop(&photo, &handle.recipe) {
             Some(before) => self.apply_recipe(before),
+            // The unedited photo stays on screen, and so does the line that says it.
+            None if self.is_before_shown() => self.show_before_status(),
             None => {
                 let text =
                     self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::NothingToUndo));
                 self.set_edit_status(text)
             }
-        }
+        });
+        result
     }
 
-    /// Shows `recipe` on the photo of the session and starts its save delay.
+    /// Shows `recipe` on the photo of the session and, outside a drag, starts its save delay.
     fn apply_recipe(&mut self, recipe: EditRecipe) -> ChangeSet {
         let Some(session) = self.edit.session.as_mut() else {
             return ChangeSet::default();
@@ -388,13 +642,18 @@ impl MainViewModel {
         };
         handle.recipe = recipe;
         session.dirty = true;
+        let dragging = session.drag.is_some();
         let photo = session.photo.clone();
         self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
-        let changes = self.presenter.edit_preview(&photo, EditLook::of(&recipe));
+        // A change is shown: Before/After ends.
+        let mut changes = self.presenter.set_display_look(None);
+        changes |= self.presenter.edit_preview(&photo, EditLook::of(&recipe));
         let mut result = self.finish_presenter_call(changes);
         // The panel repaints, also when the status line of the chosen parameter reads the same.
         result.metadata = true;
-        self.restart_edit_timer();
+        if !dragging {
+            self.restart_edit_timer();
+        }
         result.merge(self.show_edit_status());
         result
     }
@@ -423,6 +682,8 @@ impl MainViewModel {
     fn open_edit_session(&mut self, photo: String, param: EditParam) -> ChangeSet {
         // Rust-only (W4): edit mode is the Develop module, not the grid.
         self.workspace.grid = false;
+        // Rust-only (W9): another session; a recipe that still waits to be saved is there with no event to say so.
+        self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
         let open_id = self.edit.take_id();
         let handle = self.edit.queue.latest(&photo).or_else(|| {
             self.edit
@@ -442,6 +703,8 @@ impl MainViewModel {
             dirty: false,
             keep_status: false,
             timer: None,
+            drag: None,
+            gesture: open_id,
         });
         let mut result = if handle.is_some() {
             self.show_edit_status()
@@ -490,6 +753,13 @@ impl MainViewModel {
         );
     }
 
+    /// The line that says the unedited photo is on screen.
+    fn show_before_status(&mut self) -> ChangeSet {
+        let text = self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::BeforeShown));
+        self.set_edit_status(text)
+    }
+
+    /// The chosen parameter and its value; during Before/After the Before line stays instead.
     fn show_edit_status(&mut self) -> ChangeSet {
         let Some(session) = self.edit.session.as_ref() else {
             return ChangeSet::default();
@@ -497,6 +767,12 @@ impl MainViewModel {
         let Some(handle) = session.handle else {
             return ChangeSet::default();
         };
+        if self.is_before_shown() {
+            let mut result = self.show_before_status();
+            // The status line may read the same while another parameter is chosen: the panel repaints.
+            result.metadata = true;
+            return result;
+        }
         let text = FeatureText::EditValue {
             param: session.param,
             value: session.param.value(&handle.recipe),
@@ -526,9 +802,17 @@ impl MainViewModel {
         if self.edit.session.take().is_none() {
             return ChangeSet::default();
         }
+        // Before/After belongs to the mode. After the session is gone: the presenter call syncs edit mode again.
+        let changes = self.presenter.set_display_look(None);
+        let shown = if changes.is_empty() {
+            ChangeSet::default()
+        } else {
+            self.finish_presenter_call(changes)
+        };
         // The save delay may not have run: a full-resolution image on screen would keep showing the preview's edit.
         self.presenter.edit_settled();
-        let mut result = self.clear_edit_status();
+        let mut result = shown;
+        result.merge(self.clear_edit_status());
         // The panel goes away.
         result.metadata = true;
         result.workspace = self.workspace_layout_on();
@@ -604,11 +888,20 @@ impl MainViewModel {
             Err(detail) => {
                 let photo = session.photo.clone();
                 self.edit.session = None;
+                // Rust-only (W9): edit mode closed, so the panels of the session are read again.
+                self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
+                let restored = self.presenter.set_display_look(None);
                 let file = get_file_name(&photo);
                 let text = self
                     .with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::EditUnavailable { file, detail: &detail }));
                 self.log.error(&text, None);
-                self.set_failure_status(&text)
+                let mut result = if restored.is_empty() {
+                    ChangeSet::default()
+                } else {
+                    self.finish_presenter_call(restored)
+                };
+                result.merge(self.set_failure_status(&text));
+                result
             }
         }
     }
@@ -742,6 +1035,7 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let mut changes = ChangeSet::default();
+        let list_changed = matches!(&list, Ok(list) if *list != self.edit.presets);
         match list {
             Ok(list) => self.edit.presets = list,
             // The old list stays. A failed save is told to the user below, a failed read alone here.
@@ -766,6 +1060,11 @@ impl MainViewModel {
                 Ok(SaveOutcome::NameTaken(old)) => self.ask_to_replace(name, values, old),
                 Err(error) => self.preset_not_saved(&name, &error.to_string()),
             };
+        }
+        // Rust-only (W9): the panel lists the new presets.
+        if list_changed {
+            self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
+            changes.workspace |= self.workspace_layout_on();
         }
         self.start_preset_job();
         // Before anything can release a gate: a waiting close must not run under the dialog.
@@ -841,6 +1140,8 @@ impl MainViewModel {
         session.stop_timer();
         session.dirty = false;
         session.handle = None;
+        // It started from the values that are gone.
+        session.drag = None;
         session.keep_status = true;
         session.open_id = id;
         self.read_edit(id, photo.to_owned());
@@ -869,6 +1170,7 @@ impl MainViewModel {
             if session.handle.take().is_some() {
                 session.keep_status = !own_line;
             }
+            session.drag = None;
             session.open_id = id;
         }
         self.read_edit(id, photo);

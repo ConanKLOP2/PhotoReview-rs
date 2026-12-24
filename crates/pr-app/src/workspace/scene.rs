@@ -1,6 +1,8 @@
 //! Rust-only (no C# counterpart): panels as data (ADR-D-2026-12-24, plan section 1.5). A scene is a list of items
 //! with rectangles and ids, grouped into scrolled clip areas. One painter and one hit test read it.
 
+use std::sync::Arc;
+
 use crate::input::primitives::{PointD, RectD};
 
 use super::covers;
@@ -15,6 +17,19 @@ pub struct WidgetId {
 /// A clipped, scrollable area.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GroupId(pub u16);
+
+/// The curves of a histogram, each value 0..=1 of the highest bin.
+#[derive(Debug, PartialEq)]
+pub struct HistogramBins {
+    pub red: [f32; 256],
+    pub green: [f32; 256],
+    pub blue: [f32; 256],
+    pub luma: [f32; 256],
+}
+
+/// Width of the knob of a [`ItemKind::Slider`], DIP. The painter and the panels that turn a position into a value
+/// share it: the knob moves over the item's width less this.
+pub const SLIDER_KNOB_WIDTH: f64 = 6.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ItemKind {
@@ -43,7 +58,18 @@ pub enum ItemKind {
         selected: bool,
         current: bool,
     },
-    Histogram,
+    Histogram {
+        bins: Arc<HistogramBins>,
+    },
+    /// A colour label button; `rgb` is `0xRRGGBB`.
+    Swatch {
+        rgb: u32,
+        active: bool,
+    },
+    /// A frame only (the visible part in the navigator); it takes no pointer.
+    Outline,
+    /// An invisible area that follows the pointer (the navigator image).
+    DragArea,
     Header {
         text: String,
         open: bool,
@@ -64,17 +90,21 @@ pub enum IconKind {
     Switch,
     Library,
     Develop,
+    OpenFolder,
+    Settings,
+    /// Opens the Tools menu.
+    Tools,
 }
 
 impl ItemKind {
     /// Reacts to the pointer.
     pub fn is_interactive(&self) -> bool {
-        !matches!(self, Self::Label { .. } | Self::Histogram)
+        !matches!(self, Self::Label { .. } | Self::Histogram { .. } | Self::Outline)
     }
 
     /// Follows the pointer while the left button is held.
     pub fn drags(&self) -> bool {
-        matches!(self, Self::Slider { .. })
+        matches!(self, Self::Slider { .. } | Self::DragArea)
     }
 
     /// The second click of a double click is its own action.

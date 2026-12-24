@@ -654,6 +654,24 @@ impl ImagePresenter {
         self.current_navigation_path.as_deref()
     }
 
+    /// Rust only: a present has not put its preview (or its failure) on screen yet. The work after the preview (status
+    /// line, dimensions, compare partner) does not count.
+    pub fn is_current_photo_loading(&self) -> bool {
+        self.navigation.as_ref().is_some_and(|nav| {
+            self.clock.is_navigation_current(nav.token)
+                && matches!(
+                    nav.phase,
+                    Phase::AwaitInitialStat | Phase::AwaitPreview { .. } | Phase::AwaitRecheckStat
+                )
+        })
+    }
+
+    /// Rust-only: the file the image on screen belongs to. It differs from [`Self::current_presented_path`] while the
+    /// next photo loads.
+    pub fn presented_file_path(&self) -> Option<&str> {
+        self.presented_file_path.as_deref()
+    }
+
     /// C# `CurrentOriginalWidth`.
     pub fn current_original_width(&self) -> i32 {
         self.current_original_width
@@ -766,6 +784,27 @@ impl ImagePresenter {
             self.apply_developed(developed);
         }
         self.take_changes()
+    }
+
+    /// Rust-only (W10): shows the photo on screen with `look` instead of its own, or (`None`) with its own again. Only the
+    /// screen: `window_look`, the save and the export do not see it. A change of the photo drops it.
+    pub fn set_display_look(&mut self, look: Option<EditLook>) -> PresenterChanges {
+        if let Some(developed) = self.develop.set_display_look(look, &self.clock)
+            && !self.multi_view_visible()
+            && !(self.current_original_width == developed.width
+                && self.current_original_height == developed.height
+                && self
+                    .current_image()
+                    .is_some_and(|shown| same_platform_image(shown, &developed.image)))
+        {
+            self.apply_developed(developed);
+        }
+        self.take_changes()
+    }
+
+    /// Rust-only (W10): the display look that is set.
+    pub fn display_look(&self) -> Option<EditLook> {
+        self.develop.display_look()
     }
 
     /// Rust-only (E4): the look stopped changing; a full-resolution image on screen is edited too.

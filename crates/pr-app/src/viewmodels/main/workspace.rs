@@ -21,7 +21,9 @@ use pr_core::text::eq_ignore_case;
 
 use super::navigation::Deferred;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
-use crate::coordinators::zoom_detail::catch_job;
+use super::thumbnails::{ThumbnailDelay, ThumbnailState};
+use crate::coordinators::thumbnail_loader::ThumbEvent;
+use crate::coordinators::zoom_detail::{BackgroundRunner, catch_job};
 use crate::input::review_command::{PanelToggle, ReviewCommand, ReviewCommandType};
 use crate::input::shortcut_router::WorkspaceKeys;
 use crate::menus::edit::EditAction;
@@ -29,6 +31,7 @@ use crate::viewmodels::survey::{MIN_SURVEY_CELLS, survey_paths};
 use crate::workspace::GRID_AVAILABLE;
 use crate::workspace::frame::FrameInfo;
 use crate::workspace::layout::{Chrome, WorkspaceModule, WorkspaceView};
+use crate::workspace::panels::{self, PanelKind, PanelStates};
 use crate::workspace::strip::GridKey;
 
 /// Thread name of the settings write.
@@ -48,6 +51,14 @@ pub trait WorkspaceStore: Send + Sync {
 pub enum WorkspaceEvent {
     /// The running write ended.
     Saved { result: Result<(), String> },
+    /// A worker of the histogram panel answered.
+    Histogram(panels::histogram::Event),
+    /// A worker of the folders panel answered.
+    Folders(panels::folders::Event),
+    /// A thumbnail worker answered.
+    Thumbnail(ThumbEvent),
+    /// A wait of the cells ended.
+    ThumbnailDelay(ThumbnailDelay),
 }
 
 /// Counters a panel compares to know whether its snapshot is out of date (plan section 1.5).
@@ -63,6 +74,8 @@ pub struct Revisions {
     pub edit: u64,
     pub rating: u64,
     pub language: u64,
+    /// Data of the panels' workers, one counter per [`PanelKind`].
+    pub panels: [u64; panels::ALL.len()],
 }
 
 /// The workspace state of the view model.
@@ -87,6 +100,9 @@ pub(super) struct WorkspaceState {
     pub(super) edit_rev: u64,
     pub(super) rating_rev: u64,
     pub(super) language_rev: u64,
+    panels_rev: [u64; panels::ALL.len()],
+    panel_states: PanelStates,
+    pub(super) thumbnails: ThumbnailState,
 }
 
 impl MainViewModel {
@@ -186,16 +202,55 @@ impl MainViewModel {
             edit: self.workspace.edit_rev,
             rating: self.workspace.rating_rev,
             language: self.workspace.language_rev,
+            panels: self.workspace.panels_rev,
         }
     }
 
+    /// Tells the panels with workers which panels are on screen.
+    pub fn want_panels(&mut self, visible: &[PanelKind]) -> ChangeSet {
+        if self.is_closed {
+            return ChangeSet::default();
+        }
+        panels::want(self, visible)
+    }
+
+    /// New data of the worker of `kind`: the panels are read again.
+    pub fn note_panel_data(&mut self, kind: PanelKind) -> ChangeSet {
+        let counter = &mut self.workspace.panels_rev[kind as usize];
+        *counter = counter.wrapping_add(1);
+        workspace_change()
+    }
+
+    /// The state the panels with workers keep, to read.
+    pub fn panel_states(&self) -> &PanelStates {
+        &self.workspace.panel_states
+    }
+
+    /// The state the panels with workers keep.
+    pub fn panel_states_mut(&mut self) -> &mut PanelStates {
+        &mut self.workspace.panel_states
+    }
+
+    /// Where a panel starts its jobs.
+    pub fn panel_runner(&self) -> Arc<dyn BackgroundRunner> {
+        Arc::clone(&self.runner)
+    }
+
+    /// How a job of a panel answers; callable from any thread.
+    pub fn panel_sender(&self) -> impl Fn(WorkspaceEvent) + Send + Sync + 'static + use<> {
+        let inbox = self.inbox.clone();
+        move |event| inbox.send(MainEvent::Workspace(event))
+    }
+
     /// Changes between the Classic and the workspace layout. Photo, zoom, filter, Compare, Survey and the edit session
-    /// stay; Classic forgets the grid and a wait for Develop.
+    /// stay; Classic forgets the grid and a wait for Develop, and ends Before/After (it has no key for it).
     pub fn switch_layout(&mut self) -> ChangeSet {
         if self.is_closed {
             return ChangeSet::default();
         }
+        let mut result = workspace_change();
         let next = if self.workspace_layout_on() {
+            result.merge(self.set_before_after(false));
             self.workspace.grid = false;
             self.forget_develop_wish();
             LayoutChoice::Classic
@@ -204,7 +259,8 @@ impl MainViewModel {
         };
         self.workspace.settings.layout = next;
         self.queue_workspace_save();
-        workspace_change()
+        result.workspace = true;
+        result
     }
 
     /// Shows one of the four views. Grid and Loupe first close Compare or Survey and leave edit mode (which saves the
@@ -340,8 +396,8 @@ impl MainViewModel {
         workspace_change()
     }
 
-    /// One routed workspace command. Nothing happens in Classic. Commands of later steps (filter bar, Before/After,
-    /// crop) do nothing yet; `ZoomToggleActual` is a viewport command of the shell.
+    /// One routed workspace command. Nothing happens in Classic. Commands of later steps (filter bar, crop) do nothing
+    /// yet; `ZoomToggleActual` is a viewport command of the shell.
     pub fn apply_workspace_command(&mut self, command: ReviewCommand) -> ChangeSet {
         if self.is_closed || !self.workspace_layout_on() {
             return ChangeSet::default();
@@ -374,6 +430,7 @@ impl MainViewModel {
             ReviewCommandType::CopyEdits => self.apply_edit_action_here(&EditAction::Copy),
             ReviewCommandType::PasteEdits => self.apply_edit_action_here(&EditAction::Paste),
             ReviewCommandType::EditUndo => self.edit_undo(),
+            ReviewCommandType::ToggleBeforeAfter => self.toggle_before_after(),
             _ => ChangeSet::default(),
         }
     }
@@ -531,7 +588,16 @@ impl MainViewModel {
 
     /// A failed write is logged only: the choice stays for this window and a close is not held back.
     pub(super) fn handle_workspace_event(&mut self, event: WorkspaceEvent) -> ChangeSet {
-        let WorkspaceEvent::Saved { result } = event;
+        match event {
+            WorkspaceEvent::Saved { result } => self.on_workspace_saved(result),
+            WorkspaceEvent::Histogram(event) => panels::histogram::handle_event(self, event),
+            WorkspaceEvent::Folders(event) => panels::folders::handle_event(self, event),
+            WorkspaceEvent::Thumbnail(event) => self.handle_thumbnail(event),
+            WorkspaceEvent::ThumbnailDelay(event) => self.handle_thumbnail_delay(event),
+        }
+    }
+
+    fn on_workspace_saved(&mut self, result: Result<(), String>) -> ChangeSet {
         self.workspace.saving = false;
         if let Err(error) = result {
             self.log
@@ -548,7 +614,7 @@ impl MainViewModel {
 }
 
 /// A change set saying only that the workspace changed.
-fn workspace_change() -> ChangeSet {
+pub(super) fn workspace_change() -> ChangeSet {
     ChangeSet {
         workspace: true,
         ..ChangeSet::default()

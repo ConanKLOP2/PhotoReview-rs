@@ -12,6 +12,7 @@ pub mod exif_query;
 pub mod exif_summary;
 pub mod factory;
 pub mod fallback;
+pub mod histogram;
 pub mod jpeg_coefficients;
 pub mod memory_headroom;
 pub mod metadata_reader;

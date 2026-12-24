@@ -14,6 +14,7 @@
 //! | `export` | Rust-only (E6): the JPEG export |
 //! | `edit` | Rust-only (E4): edit mode and its delayed saves |
 //! | `workspace` | Rust-only (W4): the workspace layout's module, view, panels and `workspace.json` |
+//! | `thumbnails` | Rust-only (W7): the thumbnails and badges of the workspace cells |
 
 mod collections;
 pub mod commands;
@@ -27,6 +28,7 @@ pub mod rename;
 pub mod rename_prompt;
 pub mod session;
 pub mod state;
+mod thumbnails;
 mod workspace;
 
 pub use collections::{CollectionDone, CollectionsEvent};
@@ -38,4 +40,5 @@ pub use state::{
     ChangeSet, FormatContextSource, ImageChangingEventArgs, MainChanges, MainEvent, MainFolderInfoLabels, MainProperty,
     MainViewModel, MainViewModelDeps, MainWorkerPort, PresentationBridge, SettingsEdit, SettingsSource, ViewerHandle,
 };
+pub use thumbnails::{CellDelay, LATER_RETRIES, PhotoBadge, ThumbnailDelay, ThumbnailFactory, ThumbnailReport};
 pub use workspace::{Revisions, WorkspaceEvent, WorkspaceStore};

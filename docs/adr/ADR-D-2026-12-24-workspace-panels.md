@@ -1,0 +1,26 @@
+# ADR-D-2026-12-24-workspace-panels: the panel framework of the workspace layout (step W6)
+
+- **Status:** Proposed, acted on (2026-12-24, standing instruction; no user confirmation yet)
+- **Sources:** `docs/LIGHTROOM-PLAN.md`, [ADR-D-2026-12-22](ADR-D-2026-12-22-lightroom-features.md), `docs/WORKSPACE-PLAN.md` (W6). Rust only; C# has no twin.
+
+## Decision
+- Every panel and toolbar segment is registered once (`pr_app::workspace::panels`). A panel without content adds no items, so no empty header is shown. Folder-wide snapshots are cached by the revisions they depend on; a closed panel is not read.
+- The view model is read in a posted refresh only. Painting and hit testing use the snapshots.
+- New worker data is counted per panel, so it does not read another panel's folder-wide snapshot again.
+- Collapsed sections and scroll offsets last for the window's session only; `workspace.json` does not change. A scroll offset survives content that is shorter for a moment (the details of a photo still loading).
+- A panel's `action` also gets the rectangle of the item, and a click carries the release position, so a slider or the navigator can turn a pointer position into a value.
+- The overlay's edit panel is hidden only while the Develop panel is on screen, open and every value row is wholly inside the visible part of its column. With the right panel closed (F8, narrow window), the section collapsed or a row cut off or scrolled away (low window) it stays, so the values being changed are always visible. The plan said "the step that adds that panel hides it".
+- The photo details show the nine values of the photo, whatever the setting of the information line says.
+
+## Filmstrip, thumbnails and badges (step W7)
+- The shell tells the view model which cells are on screen after each change; without cells (Classic, full screen, panel closed) no loader is made and nothing is queued. The loader is paused until the current photo is presented or has failed (Compare and Survey count as presented).
+- A transient thumbnail failure is asked again after 500 ms, at most 3 times for one list of cells. A still window therefore has no permanently empty cell from a short failure and no polling loop. After the third failure the next scroll or selection asks again.
+- Badges use a second lane of the metadata index (not counted as busy, one 100 ms gate slice per photo) once the cells have rested for 150 ms; with rating off nothing is read.
+- The strip scrolls to the current photo when the photo, the list or the width changes; a scroll by the user stays until then.
+- A right click selects the photo and opens the photo's menu at the pointer as soon as that photo is the target of the commands. Any other pointer input cancels a menu that still waits, and so does the end of the parked keys it waited for.
+
+## Panels over the menu commands (step W9)
+- The panels add no command: they call those of the right-click menu (`apply_metadata_from_menu`, `apply_collection_action`, `apply_edit_action`, export). A click names the photo and the folder load its items were read for; with another photo on screen the command is refused with the "not run" status, after another folder load it does nothing. Prompts and questions are the existing ones and open from the posted click.
+- A click on the stars, flag or label that is set takes it off.
+- With rating off the rating panel has one "Turn on ratings" button and the toolbar segment is empty. Nothing else turns rating on.
+- The Quick Collection check of the photo is in the rating panel: the collections panel is cached by revisions and not read again for another photo. A click on a collection row shows only that collection, a second one every photo. Adding the photo to a named collection stays in the right-click menu.

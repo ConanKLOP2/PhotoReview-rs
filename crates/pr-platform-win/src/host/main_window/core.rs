@@ -41,8 +41,8 @@ use crate::host::frame_clock::base::HostFrameClock;
 use crate::host::shell_window::ShellWindow;
 use crate::host::ui_dispatcher::Win32UiDispatcher;
 use crate::render::device::RenderFault;
-use crate::render::image_cache::policy::{StripeScheduler, StripeToken};
-use crate::render::image_cache::upload::{D2dGpuImageCache, ResourcesBitmapDevice};
+use crate::render::image_cache::policy::{DEFAULT_STRIPE_BYTES, StripeScheduler, StripeToken};
+use crate::render::image_cache::upload::{D2dGpuImageCache, DEFAULT_GUTTER, ResourcesBitmapDevice};
 use crate::render::surface::{D2dRenderSurface, SurfaceOptions};
 use crate::shell_viewing::keep_warm::{KeepWarmRegistration, KeepWarmSetup, KeepWarmWindow, register_keep_warm};
 use crate::shell_viewing::presentation_sink::ImageChangedHandler;
@@ -276,6 +276,16 @@ pub trait MainWindowFeature {
 pub trait RenderSurfaceFactoryHook {
     /// C# `Create(hwnd, options)`.
     fn create(&self, hwnd: Hwnd, options: SurfaceOptions) -> Result<D2dRenderSurface, RenderFault>;
+}
+
+/// GPU memory for the workspace thumbnails.
+const THUMBNAIL_GPU_BUDGET: i64 = 96 * 1024 * 1024;
+
+/// The thumbnail cache never prefetches.
+struct NoStripes;
+
+impl StripeScheduler for NoStripes {
+    fn schedule_stripe(&self, _token: StripeToken) {}
 }
 
 /// The GPU image cache of the window: the budgeted policy cache over the Direct2D backend.
@@ -766,6 +776,8 @@ pub struct MainWindowInner {
     pub(super) surface: RefCell<Option<D2dRenderSurface>>,
     /// C# `_cache`.
     pub(super) cache: RefCell<Option<Rc<WindowImageCache>>>,
+    /// Rust-only (W7): the GPU thumbnails of the workspace cells; created and released with `cache`.
+    pub(super) thumbnail_cache: RefCell<Option<Rc<WindowImageCache>>>,
     /// C# `_image`: the bitmap the viewport lays out and `present` draws (the composer's `Current`).
     pub(super) image: RefCell<Option<Arc<PixelBuffer>>>,
     /// C# `_firstPresentDone`.
@@ -882,6 +894,7 @@ impl MainWindowInner {
             hub_subscription: Cell::new(None),
             surface: RefCell::new(None),
             cache: RefCell::new(None),
+            thumbnail_cache: RefCell::new(None),
             image: RefCell::new(None),
             first_present_done: Cell::new(false),
             close_when_file_action_done: Cell::new(false),
@@ -1052,6 +1065,11 @@ impl MainWindowInner {
         &self.view_model
     }
 
+    /// Accessor: the frame clock of the window.
+    pub(crate) fn frame_clock(&self) -> &Rc<dyn HostFrameClock> {
+        &self.frame_clock
+    }
+
     /// records that a command was refused because the view model was busy (a modal command is running its nested loop). Callers also log.
     pub(crate) fn note_dropped_command(&self) {
         self.modal_intents.note_dropped_command();
@@ -1081,6 +1099,11 @@ impl MainWindowInner {
     /// Accessor: the options (features read their [`FeatureOptions`] entry here).
     pub(crate) fn options(&self) -> &MainWindowOptions {
         &self.options
+    }
+
+    /// Rust-only (W7): the GPU cache of the workspace thumbnails.
+    pub(crate) fn thumbnail_cache(&self) -> Option<Rc<WindowImageCache>> {
+        self.thumbnail_cache.try_borrow().ok().and_then(|cache| cache.clone())
     }
 
     /// C# `_disposed`.
@@ -1297,10 +1320,29 @@ impl MainWindow {
                 message: "The GPU image cache could not be created.",
             })
         })?;
+        // Rust-only (W7): a small cache of its own, so thumbnails never evict photos. It subscribes to the same device.
+        // Thumbnails are uploaded whole, so its scheduler has nothing to do.
+        let thumbnails = D2dGpuImageCache::with_options(
+            Rc::clone(&device),
+            Rc::new(NoStripes),
+            THUMBNAIL_GPU_BUDGET,
+            DEFAULT_STRIPE_BYTES,
+            None,
+            DEFAULT_GUTTER,
+        )
+        .map_err(|error| {
+            inner
+                .log
+                .error("The GPU thumbnail cache could not be created", Some(&error));
+            MainWindowError::Render(RenderFault::InvalidOperation {
+                message: "The GPU image cache could not be created.",
+            })
+        })?;
         // C# `GpuImageCache` ctor: `surface.DeviceRecreated += OnDeviceRecreated`. No unsubscribe: the surface holds only a `Weak` to the adapter.
         device.attach_to_surface(&mut surface);
         *inner.surface.borrow_mut() = Some(surface);
         *inner.cache.borrow_mut() = Some(Rc::new(cache));
+        *inner.thumbnail_cache.borrow_mut() = Some(Rc::new(thumbnails));
         inner.attach_viewing();
         inner.window.set_surface_ready(true);
         Ok(())
