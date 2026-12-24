@@ -64,7 +64,7 @@ fn pbgra32_skips_transparent_and_unpremultiplies() {
     let result = histogram(&buffer);
     assert_eq!(result.samples, 2);
     assert_eq!(filled(&result.red), [(3, 1), (255, 1)]);
-    assert_eq!(filled(&result.green), [(2, 1), (127, 1)]);
+    assert_eq!(filled(&result.green), [(2, 1), (128, 1)]);
     assert_eq!(filled(&result.blue), [(0, 1), (1, 1)]);
 }
 

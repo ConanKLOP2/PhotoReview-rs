@@ -6,6 +6,7 @@ use std::fmt;
 
 use pr_core::sync::CancelToken;
 
+use crate::develop::render::unpremultiply;
 use crate::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
 
 /// Most pixels one histogram counts.
@@ -93,7 +94,7 @@ pub fn compute_histogram(pixels: &PixelBuffer, cancel: &CancelToken) -> Result<H
                     continue;
                 }
                 if a != 255 {
-                    (b, g, r) = (straight(b, a), straight(g, a), straight(r, a));
+                    (b, g, r) = (unpremultiply(b, a), unpremultiply(g, a), unpremultiply(r, a));
                 }
             }
             count(&mut histogram.red, r);
@@ -109,12 +110,6 @@ pub fn compute_histogram(pixels: &PixelBuffer, cancel: &CancelToken) -> Result<H
 fn count(bins: &mut [u32; BINS], value: u8) {
     let bin = &mut bins[usize::from(value)];
     *bin = bin.saturating_add(1);
-}
-
-/// The colour before premultiplication by `alpha` (not 0), clamped: a channel above its alpha is not a valid pixel.
-fn straight(channel: u8, alpha: u8) -> u8 {
-    let value = u32::from(channel).saturating_mul(255) / u32::from(alpha.max(1));
-    u8::try_from(value).unwrap_or(u8::MAX)
 }
 
 /// Rec. 709 weights scaled to a sum of 256, rounded.
