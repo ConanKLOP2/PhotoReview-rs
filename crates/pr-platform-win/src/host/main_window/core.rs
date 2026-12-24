@@ -1080,6 +1080,13 @@ impl MainWindowInner {
         &self.viewport
     }
 
+    /// Rust-only (W14): the picture the photo area draws and the GPU cache that holds it.
+    pub(crate) fn shown_picture(&self) -> Option<(Arc<PixelBuffer>, Rc<WindowImageCache>)> {
+        let image = self.image.try_borrow().ok()?.clone()?;
+        let cache = self.cache.try_borrow().ok()?.clone()?;
+        Some((image, cache))
+    }
+
     /// Accessor: the poster for non-`Send` UI-thread closures (see [`UiLocalPoster`]).
     #[allow(dead_code)] // No caller yet; kept as the poster accessor next to the other plug-in accessors.
     pub(crate) fn poster(&self) -> &UiLocalPoster {

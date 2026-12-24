@@ -24,3 +24,10 @@
 - A click on the stars, flag or label that is set takes it off.
 - With rating off the rating panel has one "Turn on ratings" button and the toolbar segment is empty. Nothing else turns rating on.
 - The Quick Collection check of the photo is in the rating panel: the collections panel is cached by revisions and not read again for another photo. A click on a collection row shows only that collection, a second one every photo. Adding the photo to a named collection stays in the right-click menu.
+
+## Navigator and zoom buttons (step W14)
+- The navigator paints the picture the photo area already holds, from the window's GPU cache: no decode, no file read. It therefore follows EXIF rotation and the stored crop, and shows the old photo until the next one arrives. The panel snapshot is read after the new photo is first painted, so the picture keeps its own shape inside the old drag area and the frame is left out until the two match.
+- The navigator scales with Linear filtering, although the reduction is large and fine detail can alias. It is redrawn with every frame of the window, and a cubic reduction of a 24 MP photo costs 27 to 45 ms of GPU time (`viewing::scaling_policy`), which photo switching and panning cannot spend on a thumbnail.
+- The frame marks the visible part; there is none when the whole photo is on screen (within 0.5 DIP). A click or a drag then does nothing; otherwise it centres the view on the pointer, kept inside the photo.
+- Compare, Survey and Grid have no navigator. The zoom buttons (out, Fit, 100 %, in) stay in Compare and Survey with neither Fit nor 100 % marked, and are hidden in Grid. While a survey is open (also the two-photo one that stands in for Compare) they are disabled, because its cells do not zoom.
+- A zoom button runs the command of the matching key, so anchor, synced zoom and Fit behave as on the keyboard.
