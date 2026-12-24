@@ -1,6 +1,7 @@
 //! The geometry of the crop frame (`docs/WORKSPACE-PLAN.md`, W15). Rust-only, no C# counterpart.
 
-use pr_app::workspace::crop::{CropPart, dragged};
+use pr_app::input::primitives::RectD;
+use pr_app::workspace::crop::{CropPart, dragged, grid_lines};
 use pr_core::edit::recipe::CropRect;
 
 const PHOTO: (i32, i32) = (600, 400);
@@ -99,4 +100,53 @@ fn every_drag_stays_inside_the_photo() {
 fn a_drag_without_a_number_changes_nothing() {
     let start = rect(100, 100, 200, 100);
     assert_eq!(free(start, (1, 1), (f64::NAN, 0.0)), start);
+}
+
+#[test]
+fn the_grid_divides_the_photo_into_equal_cells() {
+    let photo = RectD {
+        x: 10.0,
+        y: 20.0,
+        width: 400.0,
+        height: 200.0,
+    };
+    let lines: Vec<(f64, f64, f64, f64)> = grid_lines(photo, 4)
+        .iter()
+        .map(|line| (line.x, line.y, line.width, line.height))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (10.0, 70.0, 400.0, 1.0),
+            (10.0, 120.0, 400.0, 1.0),
+            (10.0, 170.0, 400.0, 1.0),
+            (110.0, 20.0, 1.0, 200.0),
+            (210.0, 20.0, 1.0, 200.0),
+            (310.0, 20.0, 1.0, 200.0),
+        ]
+    );
+}
+
+#[test]
+fn a_grid_needs_a_photo_with_a_size_and_two_cells() {
+    let photo = RectD {
+        x: 0.0,
+        y: 0.0,
+        width: 400.0,
+        height: 200.0,
+    };
+    assert!(grid_lines(photo, 0).is_empty());
+    assert!(grid_lines(photo, 1).is_empty());
+    for broken in [
+        RectD { width: 0.0, ..photo },
+        RectD { height: -1.0, ..photo },
+        RectD {
+            width: f64::INFINITY,
+            ..photo
+        },
+        RectD { x: f64::NAN, ..photo },
+        RectD { y: f64::NAN, ..photo },
+    ] {
+        assert!(grid_lines(broken, 4).is_empty(), "{broken:?}");
+    }
 }

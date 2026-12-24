@@ -32,13 +32,34 @@ impl ImagePresenter {
         self.take_changes()
     }
 
-    /// Rust-only (E7): a cropped, turned or straightened photo needs the original also at Fit. Called after each image assignment and after a new
-    /// zoom-detail target is armed (arming forgets the earlier request).
+    /// Rust-only (D16): Develop (of the workspace) was opened or closed. Closing loads nothing and keeps what is shown.
+    pub fn set_develop_open(&mut self, open: bool) -> PresenterChanges {
+        self.develop_open = open;
+        self.sync_crop_detail();
+        self.take_changes()
+    }
+
+    /// Rust-only (E7): a cropped, turned or straightened photo needs the original also at Fit, and so (D16) does an
+    /// edited RAW in Develop. Called after each image assignment, after a new zoom-detail target is armed (arming
+    /// forgets the earlier request) and when the edit or Develop changed.
     pub(super) fn sync_crop_detail(&mut self) {
-        if self.shown_look.is_some() {
-            let effects = self.zoom_detail.require_original();
-            self.apply_zoom_effects(effects);
-        }
+        let effects = if self.develops_edited_raw() {
+            self.zoom_detail.require_full_decode()
+        } else if self.shown_look.is_some() {
+            self.zoom_detail.require_original()
+        } else {
+            return;
+        };
+        self.apply_zoom_effects(effects);
+    }
+
+    /// Rust-only (D16): Develop shows an edited RAW that the full decoder reads (none, or switched off: never).
+    fn develops_edited_raw(&self) -> bool {
+        self.develop_open
+            && !self.multi_view_visible()
+            && self.presented_file_path.as_deref().is_some_and(|path| {
+                self.preview_service.is_raw_full_decode_request(path) && self.edit_of(path).is_some()
+            })
     }
 
     /// `set_viewer_zoom` without taking the accumulated changes (used by the sink pull inside a larger call).

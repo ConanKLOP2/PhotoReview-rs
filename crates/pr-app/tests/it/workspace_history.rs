@@ -235,6 +235,15 @@ fn a_turn_is_named_by_its_direction() {
 }
 
 #[test]
+fn a_straighten_step_is_named_with_its_angle() {
+    let (mut env, _) = editing();
+    let (photo, epoch) = target(&env);
+    env.vm.edit_set(&photo, epoch, EditParam::Straighten, -120);
+
+    assert_eq!(rows(&env), ["*Straighten -1.20°", "Start"]);
+}
+
+#[test]
 fn one_value_back_at_neutral_is_not_a_reset() {
     let (mut env, _) = editing();
     env.vm.edit_adjust(1, false);

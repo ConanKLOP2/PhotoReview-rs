@@ -274,6 +274,9 @@ struct Target {
     /// Rust-only (E7): a RAW without the full decoder. Its whole embedded JPEG is worth a decode only when the photo
     /// is cropped, and keeps the sensor size.
     embedded_only: bool,
+    /// Rust-only (D16): the preview of a RAW the full decoder reads already has every pixel, but not the pixels an export
+    /// reads. Loaded for Develop only (see [`ZoomDetailLoader::require_full_decode`]).
+    develop_only: bool,
 }
 
 /// C# `_cts` (the in-flight decode of the current target). Present = "already decoding this target" and `PendingLoad != null`.
@@ -307,6 +310,8 @@ pub struct ZoomDetailLoader {
     refresh_hold: bool,
     /// Rust-only (E7): the photo on screen is cropped (see [`ZoomDetailLoader::require_original`]).
     cropped: bool,
+    /// Rust-only (D16): Develop asked for the full decode of the photo on screen.
+    developing: bool,
     load: Option<LoadSlot>,
     /// C# `_failedToken`: navigation token whose full-resolution decode failed; -1 = none.
     failed_token: i64,
@@ -414,6 +419,7 @@ impl ZoomDetailLoader {
             zoom: None,
             refresh_hold: false,
             cropped: false,
+            developing: false,
             load: None,
             failed_token: -1,
             indicator: None,
@@ -471,6 +477,7 @@ impl ZoomDetailLoader {
         self.showing_original = false;
         self.refresh_hold = false;
         self.cropped = false;
+        self.developing = false;
         effects
     }
 
@@ -480,6 +487,18 @@ impl ZoomDetailLoader {
     pub fn require_original(&mut self) -> ZoomDetailEffects {
         let mut effects = ZoomDetailEffects::new();
         if !self.cropped {
+            self.cropped = true;
+            self.update(&mut effects);
+        }
+        effects
+    }
+
+    /// Rust-only (D16): the photo on screen is an edited RAW in Develop, which shows what an export reads: the full
+    /// decode is wanted at every zoom, also when the preview is not downscaled, until the next `reset`.
+    pub fn require_full_decode(&mut self) -> ZoomDetailEffects {
+        let mut effects = ZoomDetailEffects::new();
+        if !self.developing {
+            self.developing = true;
             self.cropped = true;
             self.update(&mut effects);
         }
@@ -507,6 +526,7 @@ impl ZoomDetailLoader {
             .target
             .as_ref()
             .filter(|target| self.cropped || !target.embedded_only)
+            .filter(|target| self.developing || !target.develop_only)
             .map(|target| (target.token, target.original_width, target.preview_pixel_width))
             .filter(|(token, _, _)| self.clock.is_navigation_current(*token))
         else {
@@ -543,7 +563,8 @@ impl ZoomDetailLoader {
 
     /// C# `OnPreviewPresented(token, path, key, preview)`: `reset`, then arm a target for a downscaled preview unless the
     /// Original-mode rule says the shown bitmap is already as good as it gets; then `update`. A RAW without the full
-    /// decoder is armed for a crop only (Rust-only, E7): without one it behaves as in C# and loads nothing.
+    /// decoder is armed for a crop only (Rust-only, E7): without one it behaves as in C# and loads nothing. A RAW the
+    /// full decoder reads is armed for Develop also when its preview is not downscaled (Rust-only, D16).
     pub fn on_preview_presented(
         &mut self,
         token: i64,
@@ -552,13 +573,13 @@ impl ZoomDetailLoader {
         preview: &PreviewImage,
     ) -> ZoomDetailEffects {
         let mut effects = self.reset();
-        if !preview.downscaled() {
+        let full_decoder = self.service.is_raw_full_decode_request(path);
+        if !preview.downscaled() && !full_decoder {
             return effects; // already full resolution
         }
         // A RAW's shown image is only its embedded JPEG (downscaled while smaller than the sensor). Without the RAW full
         // decoder the ordinary one serves at most that whole JPEG: not worth it for a zoom (C#), but a crop keeps only a
         // part of it, so the shrunk preview is not enough then. An Original-mode key is already that whole image.
-        let full_decoder = self.service.is_raw_full_decode_request(path);
         if !full_decoder && key.is_original() {
             return effects;
         }
@@ -574,6 +595,7 @@ impl ZoomDetailLoader {
             original_width: preview.original_width(),
             original_height: preview.original_height(),
             embedded_only,
+            develop_only: !preview.downscaled(),
         });
         self.update(&mut effects);
         effects
@@ -615,7 +637,7 @@ impl ZoomDetailLoader {
         if !self.clock.is_navigation_current(target.token) {
             return;
         }
-        if target.embedded_only && !self.cropped {
+        if (target.embedded_only && !self.cropped) || (target.develop_only && !self.developing) {
             return;
         }
 
@@ -653,6 +675,7 @@ impl ZoomDetailLoader {
         // The preview already has at least as many pixels as the screen shows: no decode needed. (A Refresh hold was set only
         // after Refresh measured the opposite, so it skips this check.)
         if !self.refresh_hold
+            && !self.developing
             && self
                 .zoom
                 .is_some_and(|zoom| zoom * f64::from(target.original_width) <= f64::from(target.preview_pixel_width))

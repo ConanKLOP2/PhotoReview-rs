@@ -1,5 +1,5 @@
-//! Rust-only (no C# counterpart): the Geometry panel of Develop (step D14): the crop values with their sliders, the crop
-//! frame buttons and the quarter turns. The sliders act as those of [`super::develop`]; the crop values are those of the
+//! Rust-only (no C# counterpart): the Geometry panel of Develop (steps D14 and D15): the crop values and the straighten
+//! angle with their sliders, the crop frame buttons and the quarter turns. The sliders act as those of [`super::develop`]; the crop values are those of the
 //! photo as the screen shows it.
 
 use crate::input::primitives::RectD;
@@ -23,7 +23,7 @@ const ROTATE_RIGHT_CODE: u32 = 134;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
-    /// One row per crop value, the chosen one marked; empty without an open recipe.
+    /// One row per value, the chosen one marked; empty without an open recipe.
     pub rows: Vec<String>,
     /// The sliders, in the order of `rows`.
     pub sliders: Vec<SliderRow>,

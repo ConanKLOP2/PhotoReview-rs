@@ -157,7 +157,7 @@ fn the_selection_stops_at_both_ends() {
     assert_eq!(EditParam::Exposure.neighbour(-1), EditParam::Exposure);
     assert_eq!(EditParam::Exposure.neighbour(1), EditParam::Temperature);
     assert_eq!(EditParam::Contrast.neighbour(-1), EditParam::Tint);
-    // Light, colour, the tone curve, then the crop: ratio, size and the two offsets.
+    // Light, colour, the tone curve, then the geometry: crop ratio, size, the two offsets and the straighten angle.
     let after_contrast = [
         EditParam::Highlights,
         EditParam::Shadows,
@@ -178,7 +178,8 @@ fn the_selection_stops_at_both_ends() {
     assert_eq!(EditParam::CropRatio.neighbour(1), EditParam::CropSize);
     assert_eq!(EditParam::CropSize.neighbour(1), EditParam::CropX);
     assert_eq!(EditParam::CropX.neighbour(1), EditParam::CropY);
-    assert_eq!(EditParam::CropY.neighbour(1), EditParam::CropY);
+    assert_eq!(EditParam::CropY.neighbour(1), EditParam::Straighten);
+    assert_eq!(EditParam::Straighten.neighbour(1), EditParam::Straighten);
 }
 
 #[test]
@@ -303,6 +304,20 @@ fn crop_size_and_offsets_step_and_clamp() {
     assert_eq!(EditParam::CropX.cleared(recipe).crop.expect("cropped").offset_x, 0);
     assert_eq!(EditParam::CropY.cleared(recipe).crop.expect("cropped").offset_y, 0);
     assert_eq!(EditParam::CropSize.cleared(recipe).crop, None);
+}
+
+#[test]
+fn the_straighten_angle_steps_a_tenth_or_one_degree_and_clamps_at_fifteen() {
+    let flat = EditRecipe::default();
+    let angle = |recipe: &EditRecipe| recipe.geometry.straighten;
+    assert_eq!(angle(&EditParam::Straighten.stepped(flat, 1, false)), 10);
+    assert_eq!(angle(&EditParam::Straighten.stepped(flat, -1, true)), -100);
+    assert_eq!(EditParam::Straighten.range(), (-1500, 1500));
+    let most = EditParam::Straighten.set_to(flat, 9000);
+    assert_eq!(angle(&most), 1500);
+    assert_eq!(EditParam::Straighten.value(&most), 1500);
+    assert_eq!(EditParam::Straighten.stepped(most, 1, true), most);
+    assert_eq!(EditParam::Straighten.cleared(most), flat);
 }
 
 #[test]

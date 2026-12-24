@@ -1140,6 +1140,17 @@ impl MainViewModel {
         );
     }
 
+    /// Rust-only (D16): tells the presenter whether Develop is open. The quick edit of the Classic layout is not it.
+    pub(super) fn sync_develop_detail(&mut self) -> ChangeSet {
+        let open = self.is_edit_mode() && self.workspace_layout_on();
+        let changes = self.presenter.set_develop_open(open);
+        if changes.is_empty() {
+            ChangeSet::default()
+        } else {
+            self.finish_presenter_call(changes)
+        }
+    }
+
     /// Edit mode on `photo`: with the recipe still waiting to be saved when there is one, else read on a worker.
     fn open_edit_session(&mut self, photo: String, param: EditParam) -> ChangeSet {
         // Rust-only (W4): edit mode is the Develop module, not the grid.
@@ -1179,6 +1190,7 @@ impl MainViewModel {
                 ..ChangeSet::default()
             }
         };
+        result.merge(self.sync_develop_detail());
         result.workspace = self.workspace_layout_on();
         result
     }
@@ -1276,6 +1288,7 @@ impl MainViewModel {
         // The save delay may not have run: a full-resolution image on screen would keep showing the preview's edit.
         self.presenter.edit_settled();
         let mut result = shown;
+        result.merge(self.sync_develop_detail());
         result.merge(self.clear_edit_status());
         // The panel goes away.
         result.metadata = true;
@@ -1372,6 +1385,8 @@ impl MainViewModel {
                 } else {
                     self.finish_presenter_call(restored)
                 };
+                // Develop closed without `leave_edit_mode`.
+                result.merge(self.sync_develop_detail());
                 result.merge(self.set_failure_status(&text));
                 result
             }
