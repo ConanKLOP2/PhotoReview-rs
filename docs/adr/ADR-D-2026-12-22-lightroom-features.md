@@ -265,7 +265,7 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 
 ### Showing edited photos (plan PR E3)
 
-- The single view shows a photo that has an edit with its tone and crop (E7b) applied; thumbnails and the Compare view are not edited. Without any edit the only cost is one job per folder that finds no `edits.json`.
+- The single view shows a photo that has an edit with its tone and crop (E7b) applied; the Compare view is not edited, and thumbnails show an edit the window knows ([workspace ADR](ADR-D-2026-12-24-workspace-panels.md), step W16). Without any edit the only cost is one job per folder that finds no `edits.json`.
 - The lookup and the render run on a worker. The photo shows unedited first and the edited image swaps in as the same source (no fade, zoom and pan kept), except for the neighbour in the direction of travel, whose edit is prepared ahead. At another size of a photo already shown edited (zoom to 100 %), the edited image on screen stays until the new one is ready, so unedited pixels do not flash in.
 - At most four edited previews and one edited full-resolution image are held, outside the RAM cache budget; edited images never enter the preview or disk cache. Leaving a photo releases its full-resolution edit.
 - File actions do not wait for an edit being rendered.
