@@ -46,12 +46,9 @@ pub fn panel_of(param: EditParam) -> PanelKind {
         | EditParam::Whites
         | EditParam::Blacks
         | EditParam::Vibrance
-        | EditParam::Saturation
-        | EditParam::CropRatio
-        | EditParam::CropSize
-        | EditParam::CropX
-        | EditParam::CropY => PanelKind::Develop,
+        | EditParam::Saturation => PanelKind::Develop,
         EditParam::CurveLow | EditParam::CurveMiddle | EditParam::CurveHigh => PanelKind::Curve,
+        EditParam::CropRatio | EditParam::CropSize | EditParam::CropX | EditParam::CropY => PanelKind::Geometry,
     }
 }
 

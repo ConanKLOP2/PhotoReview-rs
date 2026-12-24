@@ -96,6 +96,7 @@ fn main_view_model_uses_the_host_clipboard_and_the_host_sink_factory() {
             original_width: 400,
             original_height: 300,
             is_same_source_swap: false,
+            quarter_turns: 0,
         },
     );
     assert!(vm.pump().image_changing.unwrap().is_file_change);
@@ -119,6 +120,7 @@ fn sink_callbacks_set_current_image_reports_image_changing_only_for_a_file_chang
         original_width: 400,
         original_height: 300,
         is_same_source_swap: false,
+        quarter_turns: 0,
     };
     (callbacks.set_current_image)(None, false, &change);
     assert!(vm.pump().image_changing.is_none());
@@ -142,6 +144,7 @@ fn viewer_state_is_transient_so_every_main_view_model_owns_its_own_viewer() {
             original_width: 400,
             original_height: 300,
             is_same_source_swap: false,
+            quarter_turns: 0,
         },
     );
     assert_eq!(first.viewer().borrow().source_pixel_width(), 400);

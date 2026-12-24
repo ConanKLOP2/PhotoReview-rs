@@ -909,6 +909,7 @@ fn publish_swap(rig: &FeatureRig, width: i32, height: i32) {
             original_width: width,
             original_height: height,
             is_same_source_swap: true,
+            quarter_turns: 0,
         },
         false,
     );

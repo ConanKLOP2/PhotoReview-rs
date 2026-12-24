@@ -516,3 +516,33 @@ fn zero_or_negative_source_dimension_uses_element_anchor() {
         );
     }
 }
+
+// Rust-only (D14): the point at the viewport centre stays there when the picture is turned.
+#[test]
+fn source_size_swap_of_a_turned_picture_keeps_the_point_at_the_centre() {
+    // The centre is at (0.35, 0.55) of a 4000 x 2000 picture.
+    for (turns, width, height, scroll) in [
+        (1, 1000, 2000, (500.0, 1100.0)),
+        (2, 2000, 1000, (2200.0, 600.0)),
+        (3, 1000, 2000, (700.0, 2300.0)),
+    ] {
+        let mut f = Fixture::new();
+        f.zoomed_with_source(2000, 1000);
+        f.surface.origins_follow_scroll = true;
+        (f.surface.extent_width, f.surface.extent_height) = (4000.0, 2000.0);
+        (f.surface.horizontal, f.surface.vertical) = (1000.0, 800.0);
+
+        f.viewer.set_swap_turns(turns);
+        pending_swap(&mut f, width, height);
+        if turns % 2 == 1 {
+            (f.surface.extent_width, f.surface.extent_height) = (2000.0, 4000.0);
+        }
+        drive_swap(&mut f);
+
+        let (x, y) = *f.surface.scrolls.last().expect("re-anchored");
+        assert!(
+            (x - scroll.0).abs() < 1e-6 && (y - scroll.1).abs() < 1e-6,
+            "{turns}: {x} {y}"
+        );
+    }
+}

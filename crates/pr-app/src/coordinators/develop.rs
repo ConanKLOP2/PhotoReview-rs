@@ -33,7 +33,6 @@ use pr_core::library::json_store::StoreError;
 use pr_core::sync::CancelToken;
 use pr_core::text::ignore_case_key;
 use pr_imaging::decode_types::{PlatformImage, SourceBytes};
-use pr_imaging::develop::CropRecipe;
 use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
 use pr_imaging::develop::render::render_look;
 use pr_imaging::pixels::PixelBufferError;
@@ -413,10 +412,11 @@ pub(crate) enum Shown {
 /// An image to put on screen in place of the unedited one.
 pub(crate) struct Developed {
     pub(crate) image: PlatformImage,
-    /// The original size it stands for: cropped when `crop` is set.
+    /// The original size it stands for: the one `look` gives when it is set.
     pub(crate) width: i32,
     pub(crate) height: i32,
-    pub(crate) crop: Option<CropRecipe>,
+    /// The look of an image that is cropped, turned or straightened.
+    pub(crate) look: Option<EditLook>,
 }
 
 impl Developed {
@@ -426,11 +426,11 @@ impl Developed {
             image: base,
             width,
             height,
-            crop: None,
+            look: None,
         }
     }
 
-    /// `edited` (the render of `look`) of a `width` x `height` photo; `base` uncropped when the render failed.
+    /// `edited` (the render of `look`) of a `width` x `height` photo; `base` as it is when the render failed.
     fn of(look: EditLook, edited: Option<PlatformImage>, base: PlatformImage, width: i32, height: i32) -> Self {
         let Some(image) = edited else {
             return Self::unedited(base, width, height);
@@ -440,7 +440,7 @@ impl Developed {
             image,
             width,
             height,
-            crop: look.crop,
+            look: Some(look).filter(EditLook::reshapes),
         }
     }
 }
@@ -760,7 +760,7 @@ impl DevelopLoader {
         self.display.as_ref().map(|(_, look)| *look)
     }
 
-    /// The size of the photo on screen before any crop.
+    /// The size of the upright photo on screen, before its look.
     pub(crate) fn uncropped_size(&self, clock: &GenerationClock) -> Option<(i32, i32)> {
         self.current
             .as_ref()
@@ -809,7 +809,9 @@ impl DevelopLoader {
                 self.spawn_display(&path, key, base, full, look);
                 None
             }
-            None => match self.present(&path, &base, full, false, token, width, height) {
+            // As a swap: while the photo's own look is not rendered, the image on screen stays, so that the upright,
+            // unedited photo does not flash in between.
+            None => match self.present(&path, &base, full, true, token, width, height) {
                 Shown::Base => Some(Developed::unedited(base, width, height)),
                 Shown::Edited(developed) => Some(developed),
                 Shown::Hold => None,

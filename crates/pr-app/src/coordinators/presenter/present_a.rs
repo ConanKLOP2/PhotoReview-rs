@@ -126,7 +126,7 @@ impl ImagePresenter {
         self.multi_detail.reset(); // and the Compare originals of the previous pair
         self.end_survey(); // Rust-only (C6): whatever is presented replaces the survey
         self.develop.on_navigation(&path); // Rust-only (E3): and the edits of the previous photo
-        self.shown_crop = None; // Rust-only (E7): the info of this photo must not be cut by it
+        self.shown_look = None; // Rust-only (E7): the info of this photo must not be reshaped by it
         self.preload.notify_navigation(index);
 
         let perf_path_id = if perf { perf::path_id(&path) } else { String::new() };

@@ -125,6 +125,7 @@ impl Composer<'_> {
         match self.cache.get(kind) {
             Some(PanelSnapshot::Develop(snapshot)) => snapshot.chosen == self.edit_param,
             Some(PanelSnapshot::Curve(snapshot)) => snapshot.chosen == self.edit_param,
+            Some(PanelSnapshot::Geometry(snapshot)) => snapshot.chosen == self.edit_param,
             _ => true,
         }
     }

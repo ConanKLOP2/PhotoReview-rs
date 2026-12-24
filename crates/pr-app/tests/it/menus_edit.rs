@@ -103,6 +103,18 @@ fn the_entries_are_enabled_by_ready_and_can_paste() {
 }
 
 #[test]
+fn edit_mode_offers_both_quarter_turns() {
+    for (language, left, right) in [("en", "Rotate left", "Rotate right"), ("vi", "Xoay trái", "Xoay phải")] {
+        let menu = build(&state(language, true));
+        for (id, text, turns) in [("QuickEdit.RotateLeft", left, -1), ("QuickEdit.RotateRight", right, 1)] {
+            let entry = find(&menu, id).expect(id);
+            assert_eq!((entry.text.as_str(), entry.is_enabled), (text, true), "{id}");
+            assert_eq!(menu.action(id), Some(&EditAction::Turn(turns)));
+        }
+    }
+}
+
+#[test]
 fn preset_entries_carry_their_values_and_a_long_list_is_cut() {
     let menu = build(&state("en", true));
     assert_eq!(find(&menu, "QuickEdit.Apply.1").expect("dark").text, "Dark");

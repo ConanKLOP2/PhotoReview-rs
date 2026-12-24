@@ -132,6 +132,7 @@ fn rename_current_async_then_notify_and_zoom_swap_the_viewer_still_sees_the_same
             original_width: 6000,
             original_height: 4000,
             is_same_source_swap: false,
+            quarter_turns: 0,
         },
         false,
     );

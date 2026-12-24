@@ -417,6 +417,7 @@ fn present_stat_io_error_clears_the_previously_shown_image() {
             original_width: 1,
             original_height: 1,
             is_same_source_swap: false,
+            quarter_turns: 0,
         },
     );
 

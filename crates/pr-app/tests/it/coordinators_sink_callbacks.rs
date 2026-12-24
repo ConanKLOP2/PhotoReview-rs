@@ -86,6 +86,7 @@ fn factory_create_hands_every_callback_to_the_sink_including_the_zoom_pull() {
         original_width: 4,
         original_height: 3,
         is_same_source_swap: false,
+        quarter_turns: 0,
     };
 
     sink.set_current_image(None, true, &change);

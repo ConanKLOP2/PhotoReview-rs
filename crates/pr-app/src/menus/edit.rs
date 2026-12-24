@@ -11,6 +11,7 @@ use crate::input::primitives::KeyModifiers;
 use crate::input::review_command::ReviewCommand;
 use crate::input::shortcut_router::{RouteState, ShortcutRouter, WorkspaceKeys};
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::builder::{display_key_name, separator};
 use crate::menus::library::{MAX_VALUES, shorten};
 use crate::menus::model::{MenuItemKind, MenuItemModel};
@@ -41,6 +42,8 @@ pub struct EditMenuState {
 pub enum EditAction {
     /// Opens or closes edit mode.
     Toggle,
+    /// Turns the photo by this many quarter turns clockwise.
+    Turn(i32),
     Copy,
     Paste,
     SavePreset,
@@ -153,6 +156,19 @@ pub fn entries(state: &EditMenuState, settings: &AppSettings, route: RouteState)
 
     if state.editing {
         children.push(separator(format!("Separator.{SUBMENU_ID}.Values")));
+        for (name, label, turns) in [
+            ("RotateLeft", WorkspaceText::RotateLeft, -1),
+            ("RotateRight", WorkspaceText::RotateRight, 1),
+        ] {
+            children.push(command(
+                &mut menu,
+                name,
+                MenuItemKind::Command,
+                workspace_texts::text_for(&state.language, label),
+                state.ready,
+                EditAction::Turn(turns),
+            ));
+        }
         children.push(command(
             &mut menu,
             "Copy",

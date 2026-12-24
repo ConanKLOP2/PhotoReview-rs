@@ -148,6 +148,17 @@ pub(super) fn capture_zoom_anchor(is_fit: bool, surface: &dyn ImageSurface, mous
     window_helpers::normalize_image_point(element, actual)
 }
 
+/// Where the point `anchor` of a picture is after `turns` clockwise quarter turns of it.
+fn turned_anchor(anchor: ZoomImagePoint, turns: i32) -> ZoomImagePoint {
+    let ZoomImagePoint { x, y } = anchor;
+    match turns.rem_euclid(4) {
+        1 => ZoomImagePoint { x: 1.0 - y, y: x },
+        2 => ZoomImagePoint { x: 1.0 - x, y: 1.0 - y },
+        3 => ZoomImagePoint { x: y, y: 1.0 - x },
+        _ => anchor,
+    }
+}
+
 /// C# `ViewportCentre`: `(viewport_width / 2, viewport_height / 2)`.
 pub(super) fn viewport_centre(surface: &dyn ImageSurface) -> PointD {
     PointD {
@@ -390,7 +401,10 @@ impl PointerInputController {
             return;
         }
         let centre = viewport_centre(surface);
-        let anchor = capture_zoom_anchor(viewer.is_fit(), surface, centre);
+        let anchor = turned_anchor(
+            capture_zoom_anchor(viewer.is_fit(), surface, centre),
+            viewer.swap_turns(),
+        );
         self.pending_continuation = Some(PointerContinuation {
             kind: ContinuationKind::Reanchor(ReanchorPass {
                 version: versions.current(),

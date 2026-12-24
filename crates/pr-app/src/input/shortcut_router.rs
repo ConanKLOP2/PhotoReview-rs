@@ -577,10 +577,17 @@ impl ShortcutRouter {
     }
 
     /// Rust-only (E4): `E` opens and closes edit mode; in it Up/Down choose a parameter (Shift: group), `[`/`]` change it (Shift: large
-    /// step) and Backspace resets it (Shift: all). A key the user bound to a command or an action keeps that meaning.
+    /// step), Backspace resets it (Shift: all) and Ctrl+`[`/`]` turns the photo. A key the user bound to a command or an action keeps that meaning.
     fn edit_command(&self, key: KeyId, modifiers: KeyModifiers, editing: bool) -> Option<ReviewCommand> {
         let bare = modifiers == KeyModifiers::NONE;
         let shift = modifiers == KeyModifiers::SHIFT;
+        if editing && modifiers == KeyModifiers::CONTROL && self.is_free(key) {
+            match key {
+                KeyId::OEM_OPEN_BRACKETS => return Some(ReviewCommand::edit_turn(-1)),
+                KeyId::OEM_CLOSE_BRACKETS => return Some(ReviewCommand::edit_turn(1)),
+                _ => {}
+            }
+        }
         if !(bare || shift) || !self.is_free(key) {
             return None;
         }

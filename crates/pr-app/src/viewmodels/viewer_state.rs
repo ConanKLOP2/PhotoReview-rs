@@ -172,6 +172,8 @@ pub struct ViewerState {
     fit_axis: FitAxis,
     fit_axis_viewport: f64,
     pending_fit_zoom_mode_changed: bool,
+    /// Rust-only (D14): see [`ViewerState::set_swap_turns`].
+    swap_turns: i32,
 }
 
 /// C# `ViewerState.CalculateDisplaySize(originalWidth, originalHeight, zoom, dpiScale)`: the on-screen DIP size of an image of
@@ -244,7 +246,18 @@ impl ViewerState {
             fit_axis: FitAxis::None,
             fit_axis_viewport: 0.0,
             pending_fit_zoom_mode_changed: false,
+            swap_turns: 0,
         }
+    }
+
+    /// Rust-only (D14): the clockwise quarter turns of the picture the next [`ViewerState::swap_source_size`] brings, so
+    /// that its callback can follow the point on screen.
+    pub fn set_swap_turns(&mut self, turns: i32) {
+        self.swap_turns = turns.rem_euclid(4);
+    }
+
+    pub fn swap_turns(&self) -> i32 {
+        self.swap_turns
     }
 
     // ---- read-only views (C# get accessors and computed properties) ----
@@ -499,7 +512,8 @@ impl ViewerState {
     ) -> ViewerUpdate {
         let width = width.max(0);
         let height = height.max(0);
-        if width == self.source_pixel_width && height == self.source_pixel_height {
+        // A half turn, or a turn of a square photo, keeps the size but moves every point.
+        if width == self.source_pixel_width && height == self.source_pixel_height && self.swap_turns == 0 {
             return ViewerUpdate::default();
         }
         if self.source_pixel_width <= 0 || self.source_pixel_height <= 0 || width <= 0 || height <= 0 || self.is_fit() {

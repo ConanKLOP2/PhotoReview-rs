@@ -91,11 +91,25 @@ fn the_edit_column_chooses_changes_and_resets() {
 fn ctrl_and_alt_chords_are_not_edit_keys() {
     for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT, KeyModifiers::WINDOWS] {
         for key in [KeyId::E, KeyId::UP, KeyId::OEM_CLOSE_BRACKETS, KeyId::BACK] {
-            // Ctrl+E is the export (E6).
-            let expected =
-                (key == KeyId::E && modifiers == KeyModifiers::CONTROL).then_some(ReviewCommand::EXPORT_JPEG);
+            // Ctrl+E is the export (E6), Ctrl+] a quarter turn (D14).
+            let expected = match key {
+                KeyId::E if modifiers == KeyModifiers::CONTROL => Some(ReviewCommand::EXPORT_JPEG),
+                KeyId::OEM_CLOSE_BRACKETS if modifiers == KeyModifiers::CONTROL => Some(ReviewCommand::edit_turn(1)),
+                _ => None,
+            };
             assert_eq!(route(key, modifiers, editing()), expected, "{key:?} {modifiers:?}");
         }
+    }
+}
+
+#[test]
+fn ctrl_and_a_bracket_turns_the_photo_in_edit_mode_only() {
+    for (key, turns) in [(KeyId::OEM_OPEN_BRACKETS, -1), (KeyId::OEM_CLOSE_BRACKETS, 1)] {
+        assert_eq!(
+            route(key, KeyModifiers::CONTROL, editing()),
+            Some(ReviewCommand::edit_turn(turns))
+        );
+        assert_eq!(route(key, KeyModifiers::CONTROL, viewing()), None);
     }
 }
 

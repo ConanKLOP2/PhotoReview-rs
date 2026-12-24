@@ -302,7 +302,7 @@ fn chosen_row(env: &MainEnv, client: SizeD, ui: &mut PanelUi, param: EditParam) 
     [64 + code, code].map(|code| {
         panel_items(&composed)
             .into_iter()
-            .find(|(item, _)| item.id.owner == PanelKind::Develop.owner() && item.id.index & 0xFF == code)
+            .find(|(item, _)| item.id.owner == edit_rows::panel_of(param).owner() && item.id.index & 0xFF == code)
             .map(|(item, clip)| (item, clip.expect("a clip")))
             .expect("the row")
     })

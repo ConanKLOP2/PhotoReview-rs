@@ -16,7 +16,7 @@ use pr_core::edit::store::Fingerprint;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
 use pr_imaging::decode_types::PlatformImage;
-use pr_imaging::develop::{CropRecipe, ToneRecipe};
+use pr_imaging::develop::{CropRecipe, Geometry, ToneRecipe};
 use pr_imaging::pixels::PixelBufferError;
 use support::present_helpers::{GatedDecoder, start};
 use support::presenter_fakes::{FixtureOptions, ImageCall, PresenterFixture, build_thumbnail_cache_with};
@@ -952,6 +952,64 @@ fn a_save_that_changes_only_the_crop_of_a_copy_replaces_its_edit() {
     assert_eq!(edit_of(&shown).expect("edited").crop, square().crop);
     assert_eq!(size(&shown), (4000, 4000));
     assert_eq!(rig.info_size(), (4000, 4000));
+}
+
+// Rust-only (D14): a turned photo is its turned size for the viewer, the info line and 100 % zoom.
+#[test]
+fn a_turned_photo_has_swapped_sides_also_at_full_size() {
+    let mut rig = Rig::new(&[A]);
+    rig.show(0);
+    let turned = EditLook {
+        geometry: Geometry {
+            turns: 1,
+            straighten: 0,
+        },
+        ..EditLook::default()
+    };
+
+    rig.adjust_look(A, turned);
+    rig.settle();
+    assert_eq!(size(&rig.last()), (4000, 6000));
+    assert_eq!(rig.info_size(), (4000, 6000));
+
+    rig.f.presenter.set_viewer_zoom(Some(1.0));
+    rig.settle();
+    assert_eq!(size(&rig.last()), (4000, 6000));
+    assert_eq!(rig.info_size(), (4000, 6000));
+}
+
+// Rust-only (D14): the swap says how far the picture turned from the one on screen, so that the view can follow it.
+#[test]
+fn a_swap_reports_the_quarter_turns_from_the_picture_on_screen() {
+    let mut rig = Rig::new(&[A]);
+    rig.show(0);
+    let turned = |turns, exposure_value| EditLook {
+        tone: exposure(exposure_value),
+        geometry: Geometry { turns, straighten: 0 },
+        ..EditLook::default()
+    };
+
+    for (turns, exposure_value, step) in [(1, 0, 1), (1, 10, 0), (3, 10, 2), (0, 10, 1), (3, 10, 3)] {
+        let before = rig.images().len();
+        rig.adjust_look(A, turned(turns, exposure_value));
+        rig.settle();
+        let swaps = rig.images()[before..].to_vec();
+        assert!(!swaps.is_empty() && swaps.iter().all(|call| call.is_same_source_swap));
+        // Only the first picture with the new look turns; the original that follows it does not.
+        let steps: Vec<i32> = swaps
+            .iter()
+            .map(|call| call.quarter_turns)
+            .filter(|&n| n != 0)
+            .collect();
+        let expected: Vec<i32> = Some(step).filter(|&n| n != 0).into_iter().collect();
+        assert_eq!(steps, expected, "to {turns} turns");
+    }
+
+    // The original of the same look swaps in unturned.
+    let before = rig.images().len();
+    rig.f.presenter.set_viewer_zoom(Some(1.0));
+    rig.settle();
+    assert!(rig.images()[before..].iter().all(|call| call.quarter_turns == 0));
 }
 
 #[test]

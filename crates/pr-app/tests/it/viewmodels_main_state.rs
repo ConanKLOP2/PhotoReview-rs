@@ -294,6 +294,25 @@ fn bridge_same_source_swap_calls_the_swapping_hook_before_the_size_changes() {
     );
 }
 
+// Rust-only (D14): a half turn keeps the size, so only the turns tell the hook that the points moved.
+#[test]
+fn bridge_swap_of_a_turned_picture_hands_the_turns_to_the_swapping_hook() {
+    let (bridge, viewer) = main_vm::bridge();
+    bridge.on_set_current_image(&main_vm::image_change(Some("a.jpg"), 640, 480, false), true);
+    viewer.borrow_mut().zoom_to_actual_size();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let captured = Rc::clone(&seen);
+    bridge.set_source_size_swapping_hook(Some(Box::new(move |before| {
+        captured.borrow_mut().push(before.swap_turns());
+    })));
+
+    let mut change = main_vm::image_change(Some("a.jpg"), 640, 480, true);
+    change.quarter_turns = 2;
+    bridge.on_set_current_image(&change, false);
+
+    assert_eq!(&*seen.borrow(), &[2]);
+}
+
 #[test]
 fn bridge_zoom_mode_change_is_returned_once_by_take_viewer_zoom_change() {
     // C#: MainViewModel.NotifyCurrentImageChanged

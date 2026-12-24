@@ -32,10 +32,10 @@ impl ImagePresenter {
         self.take_changes()
     }
 
-    /// Rust-only (E7): a cropped photo needs the original also at Fit. Called after each image assignment and after a new
+    /// Rust-only (E7): a cropped, turned or straightened photo needs the original also at Fit. Called after each image assignment and after a new
     /// zoom-detail target is armed (arming forgets the earlier request).
     pub(super) fn sync_crop_detail(&mut self) {
-        if self.shown_crop.is_some() {
+        if self.shown_look.is_some() {
             let effects = self.zoom_detail.require_original();
             self.apply_zoom_effects(effects);
         }
