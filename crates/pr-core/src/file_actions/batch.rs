@@ -104,12 +104,17 @@ pub fn stop_after(outcome: &BatchOutcome) -> Option<BatchStop> {
         // A group result has no `source_removed`, and `rollback_incomplete` only for carried sidecars: ask the members.
         BatchOutcome::Group(result) => {
             let failed = !result.succeeded;
+            // A Delete has no rollback to report an unknown member through, so it counts as gone.
+            let recycle = result.operation == FileOperationType::Recycle;
             let source_gone = failed
                 && result.operation != FileOperationType::Copy
-                && result
-                    .members
-                    .iter()
-                    .any(|member| member.state_known && !member.source_exists);
+                && result.members.iter().any(|member| {
+                    if member.state_known {
+                        !member.source_exists
+                    } else {
+                        recycle
+                    }
+                });
             let left_behind = failed
                 && result.operation != FileOperationType::Recycle
                 && result

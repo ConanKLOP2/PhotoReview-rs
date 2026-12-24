@@ -62,6 +62,14 @@ fn run_all(fx: &Fixture, plan: &BatchPlan) -> Vec<BatchOutcome> {
     plan.items.iter().map(|item| run(fx, plan, item)).collect()
 }
 
+fn succeeded(outcome: &BatchOutcome) -> bool {
+    match outcome {
+        BatchOutcome::Single(result) => result.succeeded,
+        BatchOutcome::Group(result) => result.succeeded,
+        BatchOutcome::Changed => false,
+    }
+}
+
 fn refused_and_persisted(outcome: &BatchOutcome) -> (bool, bool) {
     match outcome {
         BatchOutcome::Single(result) => (result.journal_refused, result.journal_persisted),
@@ -137,6 +145,37 @@ fn plan_batch_taken_name_is_left_out_and_never_overwritten() {
     assert!(fx.file_exists(ONE));
     assert_eq!(fx.content(r"C:\photos\sel\one.jpg"), Some(pattern_bytes(3)));
     assert_eq!(stop_after(&outcomes[0]), None, "the other photos still run");
+}
+
+#[test]
+fn plan_batch_identical_sidecar_at_the_destination_keeps_the_photo_and_a_different_one_does_not() {
+    const AT_DESTINATION: &str = r"C:\photos\sel\pair.xmp";
+    for identical in [true, false] {
+        let fx = carrying();
+        for path in [JPEG, RAW, RAW_XMP] {
+            fx.add_file(path, 10);
+        }
+        // Same length either way: only the bytes tell them apart.
+        let existing = if identical { pattern_bytes(10) } else { vec![b'z'; 10] };
+        fx.add_file_bytes(AT_DESTINATION, &existing, last_write_plus(0));
+        let group = CaptureGroup::new(JPEG, RAW, Some(RAW_XMP.to_owned())).expect("valid capture group");
+        let target = BatchTarget {
+            source: JPEG.to_owned(),
+            group: Some(group),
+        };
+
+        let plan = plan(&fx, vec![target], Move, Some("sel"));
+
+        if identical {
+            assert!(plan.excluded.is_empty(), "{:?}", plan.excluded);
+            assert!(succeeded(&run(&fx, &plan, &plan.items[0])));
+            assert!(!fx.file_exists(JPEG) && !fx.file_exists(RAW));
+        } else {
+            assert_eq!(plan.excluded, [(JPEG.to_owned(), BatchExclusion::NameTaken)]);
+            assert!(plan.items.is_empty());
+        }
+        assert_eq!(fx.content(AT_DESTINATION), Some(existing));
+    }
 }
 
 #[test]
@@ -313,6 +352,25 @@ fn execute_batch_item_writes_the_same_journal_lines_as_single_actions() {
     }
 }
 
+#[test]
+fn stop_after_successful_photos_lets_the_batch_go_on() {
+    for (operation, destination) in [(Recycle, None), (Move, Some("sel"))] {
+        let fx = Fixture::new();
+        fx.add_file(ONE, 10);
+        fx.add_file(JPEG, 20);
+        fx.add_file(RAW, 30);
+        let plan = plan(&fx, vec![photo(ONE), pair()], operation, destination);
+
+        let outcomes = run_all(&fx, &plan);
+
+        assert_eq!(outcomes.len(), 2, "{operation:?}");
+        for outcome in &outcomes {
+            assert!(succeeded(outcome), "{operation:?}: {outcome:?}");
+            assert_eq!(stop_after(outcome), None, "{operation:?}");
+        }
+    }
+}
+
 fn failed_single() -> FileActionResult {
     FileActionResult::new(false, Move, ONE, None, 0, DateTimeUtc::MIN, None)
 }
@@ -371,6 +429,12 @@ fn stop_after_names_the_reason_or_lets_the_batch_go_on() {
         stop_after(&failed_group(Recycle, false, false)),
         Some(BatchStop::SourceGone)
     );
+    // A member that could not be inspected after a failed Delete may well be gone.
+    let mut unknown = failed_group(Recycle, false, false);
+    if let BatchOutcome::Group(result) = &mut unknown {
+        result.members[0].state_known = false;
+    }
+    assert_eq!(stop_after(&unknown), Some(BatchStop::SourceGone));
     assert_eq!(
         stop_after(&failed_group(Copy, true, true)),
         Some(BatchStop::RollbackIncomplete)
