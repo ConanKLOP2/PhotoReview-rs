@@ -303,8 +303,11 @@ fn one_colour_stays_one_colour() {
 /// middle.
 #[test]
 fn a_straightened_pixel_is_taken_from_the_photo_turned_back_about_its_middle() {
-    let (width, height) = (200, 120);
-    let source = picture(width, height, PixelLayout::Bgr32, |x, y| [x as u8, y as u8, 0, 255]);
+    let (width, height) = (60, 40);
+    // Four levels a pixel: the nearest source pixel would be up to two levels off.
+    let source = picture(width, height, PixelLayout::Bgr32, |x, y| {
+        [(4 * x) as u8, (4 * y) as u8, 0, 255]
+    });
     for straighten in [700, -700] {
         let result = shaped(&source, 0, straighten, None);
         let (sin, cos) = (f64::from(straighten) / 100.0).to_radians().sin_cos();
@@ -321,7 +324,7 @@ fn a_straightened_pixel_is_taken_from_the_photo_turned_back_about_its_middle() {
                 }
                 let [blue, green, ..] = pixel(&result, x, y);
                 assert!(
-                    (f64::from(blue) - from_x).abs() <= 0.51 && (f64::from(green) - from_y).abs() <= 0.51,
+                    (f64::from(blue) - 4.0 * from_x).abs() <= 0.51 && (f64::from(green) - 4.0 * from_y).abs() <= 0.51,
                     "{straighten} ({x}, {y}): {blue}, {green} for {from_x}, {from_y}"
                 );
                 checked += 1;
