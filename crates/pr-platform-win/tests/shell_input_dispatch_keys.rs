@@ -267,6 +267,24 @@ fn escape_cancels_a_running_export_before_leaving_fullscreen_or_closing() {
     assert_eq!(vec![ReviewCommand::EXIT_FULLSCREEN], rig.host.commands_snapshot());
 }
 
+// Rust-only (multi-select).
+#[test]
+fn escape_stops_a_running_batch_before_leaving_fullscreen() {
+    let rig = Rig::new();
+    rig.host.batch_running.set(true);
+    rig.host.is_fullscreen.set(true);
+
+    assert!(rig.key_down(KeyId::ESCAPE, false, false).0);
+    assert!(rig.key_down(KeyId::ESCAPE, true, false).0);
+    rig.drain();
+    assert!(!rig.host.batch_running.get());
+    assert!(rig.host.commands_snapshot().is_empty());
+
+    assert!(rig.key_down(KeyId::ESCAPE, false, false).0);
+    rig.drain();
+    assert_eq!(vec![ReviewCommand::EXIT_FULLSCREEN], rig.host.commands_snapshot());
+}
+
 // Rust-only (W10).
 #[test]
 fn escape_cancels_a_slider_drag_before_leaving_fullscreen() {

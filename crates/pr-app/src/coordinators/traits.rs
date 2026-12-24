@@ -10,12 +10,14 @@ use std::time::Duration;
 
 use pr_core::abstractions::SkippedEntry;
 use pr_core::catalog::types::CaptureGroup;
+use pr_core::file_actions::batch::{BatchExclusion, BatchItem, BatchOutcome, BatchPlan, BatchTarget};
 use pr_core::file_actions::rename::RenameRequest;
 use pr_core::file_actions::service::FileActionService;
 use pr_core::file_actions::types::{
     CaptureGroupActionRequest, CaptureGroupActionResult, FileActionRequest, FileActionResult,
 };
 use pr_core::file_actions::undo::MoveOverride;
+use pr_core::model::FileOperationType;
 use pr_core::session::store::SessionState;
 use pr_core::sync::CancelToken;
 use pr_imaging::cache_key::ImageCacheKey;
@@ -102,6 +104,50 @@ pub trait IFileActionExecutor {
             None,
         )
     }
+
+    /// Rust-only (multi-select): [`FileActionService::plan_batch`]. Default: every photo is left out.
+    fn plan_batch(
+        &self,
+        targets: Vec<BatchTarget>,
+        operation: FileOperationType,
+        destination: Option<String>,
+        stop: &CancelToken,
+    ) -> BatchPlan {
+        let _ = stop;
+        BatchPlan {
+            operation,
+            destination,
+            items: Vec::new(),
+            excluded: targets
+                .into_iter()
+                .map(|target| (target.source, BatchExclusion::Missing))
+                .collect(),
+            files: 0,
+            sidecars_travel: false,
+            bin_overflow: None,
+        }
+    }
+
+    /// Rust-only (multi-select): [`FileActionService::execute_batch_item`]. Default: rejected.
+    fn execute_batch_item(
+        &self,
+        operation: FileOperationType,
+        destination: Option<&str>,
+        item: &BatchItem,
+    ) -> BatchOutcome {
+        let _ = destination;
+        let mut result = FileActionResult::new(
+            false,
+            operation,
+            item.target.source.clone(),
+            None,
+            0,
+            pr_core::time::DateTimeUtc::MIN,
+            None,
+        );
+        result.rejected = true;
+        BatchOutcome::Single(result)
+    }
 }
 
 /// C# `FileActionServiceExecutor(FileActionService service)`: production executor, forwards to the real service.
@@ -140,6 +186,25 @@ impl IFileActionExecutor for FileActionServiceExecutor {
 
     fn rename_group(&self, group: &CaptureGroup, typed_stem: &str, cancel: &CancelToken) -> CaptureGroupActionResult {
         self.service.rename_group(group, typed_stem, cancel)
+    }
+
+    fn plan_batch(
+        &self,
+        targets: Vec<BatchTarget>,
+        operation: FileOperationType,
+        destination: Option<String>,
+        stop: &CancelToken,
+    ) -> BatchPlan {
+        self.service.plan_batch(targets, operation, destination, stop)
+    }
+
+    fn execute_batch_item(
+        &self,
+        operation: FileOperationType,
+        destination: Option<&str>,
+        item: &BatchItem,
+    ) -> BatchOutcome {
+        self.service.execute_batch_item(operation, destination, item)
     }
 }
 

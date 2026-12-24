@@ -668,6 +668,8 @@ pub struct TestBin {
     no_bin_paths: Mutex<std::collections::HashSet<String>>,
     pub permanently_deleted: Mutex<Vec<String>>,
     pub restore_calls: AtomicUsize,
+    /// Runs inside each restore, between the journal line before it and the one after it.
+    pub on_restore: Mutex<Option<Box<dyn FnMut() + Send>>>,
     stored: Mutex<HashMap<String, PathBuf>>,
     counter: AtomicUsize,
 }
@@ -689,6 +691,7 @@ impl TestBin {
             no_bin_paths: Mutex::new(std::collections::HashSet::new()),
             permanently_deleted: Mutex::new(Vec::new()),
             restore_calls: AtomicUsize::new(0),
+            on_restore: Mutex::new(None),
             stored: Mutex::new(HashMap::new()),
             counter: AtomicUsize::new(0),
         })
@@ -770,6 +773,9 @@ impl RecycleBin for TestBin {
         _expected_last_write_utc: DateTimeUtc,
     ) -> std::io::Result<bool> {
         self.restore_calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(hook) = lock(&self.on_restore).as_mut() {
+            hook();
+        }
         let stored = lock(&self.stored).remove(&Self::key(original_path));
         match stored {
             Some(target) => {
