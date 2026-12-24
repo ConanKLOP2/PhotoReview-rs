@@ -72,3 +72,24 @@
 - A known edit is drawn into the thumbnail on a worker, and its cell has a mark. Known means: made in this window, or read when the photo was shown. An edit stored earlier and not read yet is not shown, because the lookup hashes the file.
 - While a slider or the crop frame is held the thumbnail keeps its last picture; the end of the drag draws the new one.
 - The file name is the hover text of the cell under the pointer. Only that cell is registered with the tooltip control: the control is filled anew on each change, and a grid would add hundreds of entries at every scroll step.
+
+## Finish (step W17)
+- While the crop frame is open the read-only values of the overlay are hidden, also when a row of the Develop panel is off screen: they covered the frame in a low window.
+- "Photo details" shows the size after the crop, like the title bar and the photo information. The status line shows the size and length of the file.
+
+Timing on one PC: 30 generated JPEG of 24 MP, window 1500x900, 100 %, release build, medians. "Before" is `master` 17fd5407, the last commit without the workspace. Empty cache: 4 starts and 80 photo changes 150 ms apart; filled cache: 6 starts and up to 90 changes 500 ms apart. Every change found its preview in RAM.
+
+| | Before | Classic now | Workspace |
+|---|---|---|---|
+| First image, empty cache | 140 ms | 142 ms | 143 ms |
+| First image, filled cache | 144 ms | 137 ms | 138 ms |
+| Photo change to the presented frame, median (95 %), empty cache | 20 ms (31) | 21 ms (31) | 10 ms (19) |
+| The same, filled cache | 21 ms (32) | 21 ms (31) | 10 ms (23) |
+
+Not measured: RAW files, slow or network drives, 4K screens, scrolling a grid of thousands of photos, slider delay on 45 MP photos.
+
+Seen on screen by the author with generated photos: Library and Develop, grid, compare, crop frame, sliders, en and vi, windows from 1000x640 to 1900x1100, Classic, all at 100 %. Checklist for the owner:
+- 150 % and 200 %, a second monitor, full screen;
+- the four themes in Classic, and Classic after switching back;
+- real camera files, a folder of thousands of photos, survey, hover texts, dragging a slider on a large photo;
+- file actions from the grid (a copy of a folder first).

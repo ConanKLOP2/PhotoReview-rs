@@ -180,7 +180,7 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::NothingToUndo => "Không còn gì để hoàn tác".to_owned(),
         WorkspaceText::ModuleLibrary => "Thư viện".to_owned(),
         WorkspaceText::ModuleDevelop => "Chỉnh sửa".to_owned(),
-        WorkspaceText::ViewLoupe => "Xem một ảnh".to_owned(),
+        WorkspaceText::ViewLoupe => "Một ảnh".to_owned(),
         WorkspaceText::ViewCompare => "So sánh".to_owned(),
         WorkspaceText::ViewSurvey => "Khảo sát".to_owned(),
         WorkspaceText::ViewGrid => "Lưới".to_owned(),

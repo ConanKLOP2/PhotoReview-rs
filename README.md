@@ -46,6 +46,22 @@ Two to four photos side by side. A shortcut or action you bound to one of these 
 
 The file actions work on the selected photo. Details: [the ADR](docs/adr/ADR-D-2026-12-22-lightroom-features.md).
 
+## Workspace layout (Rust only)
+
+The last button of the toolbar switches between the Classic layout (the default, unchanged) and a dark workspace: panels at both sides, a filmstrip, and the modules Library and Develop. The choice is kept. Keys, only in the workspace and only where you did not change the binding:
+
+| Key | Effect |
+|---|---|
+| `G`, `E`, `D` | grid, one photo, Develop |
+| Tab | side panels on or off |
+| Enter, double click | open the photo from the grid |
+| Page Up, Page Down | scroll the grid |
+| `\` | filter bar of the grid |
+| `R` in Develop | crop with the mouse; `R` or Enter keeps it, Esc takes it back |
+| Ctrl+Z in Develop | undo the last edit of the photo, never a file action |
+
+Develop has the values of the quick edit as sliders (double click resets one), Before/After and presets. Thumbnails show an edit once its photo was opened. Details: [the ADR](docs/adr/ADR-D-2026-12-24-workspace-panels.md).
+
 ## Shared assets
 
 Language catalogs and test fixtures come from the C# repo:

@@ -23,7 +23,8 @@ Keep this file under about 10 KB; cut old status lines (git history keeps them).
 - `AGENTS.md` "UI changes and UI review": six rules for UI work and what the tests do not meet yet.
 - `AGENTS.md` now opens with the language rule and has sections on deleting what you created, secrets and Windows shell traps; the mutation and sizing text moved to `docs/MUTATION-AND-SIZING.md`.
 - 2026-12-09 serde_json 1.0.157 and serde 1.0.230 (RUSTSEC-2026-0649/0650/0659 and yanked serde 1.0.229): master CI was red on the dependency audit (#842).
-- 2026-12-22 Lightroom-style features (rating, library, compare, edit): plan only, no code yet, in [`docs/LIGHTROOM-PLAN.md`](docs/LIGHTROOM-PLAN.md); defaults are P-495..P-508. Next: F1 (umbrella ADR).
+- 2026-12-22 Lightroom-style features (rating, library, compare, edit): [`docs/LIGHTROOM-PLAN.md`](docs/LIGHTROOM-PLAN.md), all merged except R7 (#929, ratings inside a JPEG: waits for the owner's check in Lightroom).
+- 2026-12-24 workspace layout (switchable, Classic stays the default): [`docs/WORKSPACE-PLAN.md`](docs/WORKSPACE-PLAN.md) W1..W17, #931..#950 and the finishing PR. Open: the owner's check (checklist in the panels ADR), stronger edits and multi-select (P-505, P-506, P-516: need the owner's decision).
 
 ## Open (details in the PR bodies and `docs/reviews/BACKLOG.md`)
 
