@@ -15,7 +15,7 @@ use pr_app::viewmodels::main::WorkspaceStore;
 use pr_app::workspace::builder::{Built, GROUP_FILM, GROUP_RIGHT, HEADER_INDEX, PanelBuilder, PanelUi};
 use pr_app::workspace::frame::{FrameInfo, SWITCH_WIDTH};
 use pr_app::workspace::layout::{Chrome, WorkspaceModule, WorkspaceView, compute};
-use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, details};
+use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, Slot, details};
 use pr_app::workspace::scene::{ItemKind, Scene, SceneItem, WidgetId};
 use pr_app::workspace::snapshot::{Composed, PanelCache, add_film, compose, develop_values_visible};
 use pr_app::workspace::toolbar::arrange;
@@ -109,11 +109,12 @@ fn refreshed(env: &MainEnv, client: SizeD, dpi: f64) -> (FrameInfo, PanelCache) 
     (info, cache)
 }
 
+/// The items of the panels; the toolbar segments lie outside the columns and are not clipped.
 fn panel_items(composed: &Composed) -> Vec<(SceneItem, Option<RectD>)> {
     composed
         .scene
         .items()
-        .filter(|(item, _)| PanelKind::from_owner(item.id.owner).is_some())
+        .filter(|(item, _)| PanelKind::from_owner(item.id.owner).is_some_and(|kind| kind.slot() != Slot::Toolbar))
         .map(|(item, clip)| (item.clone(), clip))
         .collect()
 }
@@ -179,7 +180,10 @@ fn built(env: &MainEnv, kind: PanelKind, collapsed: bool) -> Built {
 fn a_stub_panel_has_no_items_and_no_header() {
     let env = env();
     for &kind in panels::ALL {
-        if matches!(kind, PanelKind::Details | PanelKind::Develop) {
+        if matches!(
+            kind,
+            PanelKind::Details | PanelKind::Develop | PanelKind::Navigator | PanelKind::ToolZoom
+        ) {
             continue;
         }
         let built = built(&env, kind, false);
@@ -298,7 +302,17 @@ fn a_column_higher_than_the_panel_scrolls() {
     let client = size(1024.0, 240.0);
     let (info, cache) = refreshed(&env, client, 1.0);
     let mut ui = PanelUi::default();
-    let header = |composed: &Composed| panel_items(composed)[0].0.rect.y;
+    let header = |composed: &Composed| {
+        let develop = PanelKind::Develop.owner();
+        let items = panel_items(composed);
+        items
+            .iter()
+            .find(|(item, _)| item.id.owner == develop)
+            .expect("develop header")
+            .0
+            .rect
+            .y
+    };
     let before = header(&compose(&info, &cache, &mut ui, client, 1.0, None));
 
     assert!(ui.scroll_by(GROUP_RIGHT, 20.0));

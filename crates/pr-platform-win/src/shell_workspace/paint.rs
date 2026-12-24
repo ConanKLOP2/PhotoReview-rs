@@ -2,10 +2,15 @@
 //! colours of [`WorkspacePalette`]. The image area is never painted here.
 
 use pr_app::input::primitives::{PointD, RectD};
-use pr_app::services::render::{ColorF, DrawContext, TextRenderer, TextStyle, TextTrimming};
+use pr_app::services::render::{
+    ColorF, DrawContext, GpuImageCache, ImageInterpolation, TextRenderer, TextStyle, TextTrimming,
+};
+use pr_app::viewing::image_layer::try_draw;
 use pr_app::workspace::layout::{FILMSTRIP_HEADER, WorkspaceLayout};
 use pr_app::workspace::palette::WorkspacePalette;
+use pr_app::workspace::panels::{PanelKind, navigator};
 use pr_app::workspace::scene::{HistogramBins, IconKind, ItemKind, Scene, SceneItem, WidgetId};
+use pr_imaging::pixels::PixelBuffer;
 
 /// Length and thickness of the grip mark of a handle.
 const GRIP_LENGTH: f64 = 24.0;
@@ -80,6 +85,33 @@ pub fn paint(
             // Pushed above; a failure would only surface at `EndDraw`, which reports it.
             let _ = context.pop_clip();
         }
+    }
+}
+
+/// The small image of the navigator, drawn over its drag area from the picture the photo area already uploaded, with the
+/// frame of the visible part on top. Does nothing while the panel is closed or collapsed.
+pub fn paint_navigator(context: &mut dyn DrawContext, scene: &Scene, cache: &dyn GpuImageCache, pixels: &PixelBuffer) {
+    let find = |index| {
+        let id = WidgetId {
+            owner: PanelKind::Navigator.owner(),
+            index,
+        };
+        scene.items().find(|(item, _)| item.id == id)
+    };
+    let Some((picture, clip)) = find(navigator::PICTURE_INDEX).filter(|(item, _)| item.enabled) else {
+        return;
+    };
+    if let Some(clip) = clip {
+        context.push_clip(clip);
+    }
+    // A failed upload leaves the area empty; the next frame tries again.
+    let _ = try_draw(cache, context, pixels, picture.rect, ImageInterpolation::Linear, 1.0, 1);
+    if let Some((frame, _)) = find(navigator::FRAME_INDEX) {
+        context.draw_rectangle(frame.rect, WorkspacePalette::default().text, 1.0);
+    }
+    if clip.is_some() {
+        // Pushed above; a failure would only surface at `EndDraw`, which reports it.
+        let _ = context.pop_clip();
     }
 }
 

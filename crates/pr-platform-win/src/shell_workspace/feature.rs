@@ -17,16 +17,17 @@ use pr_app::workspace::frame::{self, FrameAction, FrameInfo, SWITCH_GAP, SWITCH_
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::{Chrome, WorkspaceLayout, WorkspaceModule, WorkspaceView, compute};
 use pr_app::workspace::palette::WorkspacePalette;
-use pr_app::workspace::panels::{self, PanelKind, ShellSnapshot};
+use pr_app::workspace::panels::{self, PanelAction, PanelKind, ShellSnapshot, navigator};
 use pr_app::workspace::scene::{GroupId, Scene, WidgetId};
 use pr_app::workspace::snapshot::{PanelCache, compose, develop_values_visible, film_area};
+use pr_app::workspace::toolbar::zoom as tool_zoom;
 use pr_core::abstractions::UiPriority;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_l10n::keys::{MAIN_TOOLBAR_OPEN_FOLDER_TOOL_TIP, MAIN_TOOLBAR_SETTINGS_TOOL_TIP, MAIN_TOOLBAR_TOOLS_TOOL_TIP};
 use pr_l10n::localizer::Localizer;
 
 use super::input::{WorkspaceHost, WorkspaceInput};
-use super::paint::paint;
+use super::paint::{paint, paint_navigator};
 use crate::host::contracts::{ShellWindowApi, WindowMessageHandler};
 use crate::host::main_window::MainWindow;
 use crate::host::main_window::core::{MainWindowFeature, MainWindowInner};
@@ -92,6 +93,8 @@ struct WorkspaceFeature {
     refresh_pending: Cell<bool>,
     /// Client size and scale of the last refresh: which panels fit depends on them.
     refreshed_for: Cell<(SizeD, f64)>,
+    /// Pan, wheel and scroll bars make no change set; the navigator follows the viewport's layout.
+    layout_subscription: Cell<Option<u64>>,
     /// The newest slider position not handled yet; one job takes it.
     drag: Cell<Option<(Outcome, Option<RectD>)>>,
     input: Rc<WorkspaceInput>,
@@ -134,6 +137,7 @@ impl MainWindow {
                 refresh_pending: Cell::new(false),
                 refreshed_for: Cell::new((SizeD::default(), 0.0)),
                 drag: Cell::new(None),
+                layout_subscription: Cell::new(None),
                 input: Rc::new(WorkspaceInput::new(Rc::clone(&window) as Rc<dyn ShellWindowApi>, host)),
                 text,
                 poster,
@@ -143,6 +147,15 @@ impl MainWindow {
         });
         self.add_feature(Rc::clone(&feature) as Rc<dyn MainWindowFeature>);
         window.insert_message_handler_first(Rc::clone(&feature.input) as Rc<dyn WindowMessageHandler>);
+        let weak = Rc::downgrade(&feature);
+        let id = self.viewport().subscribe_layout_updated(Rc::new(move || {
+            if let Some(feature) = weak.upgrade()
+                && feature.chrome.get().settings.layout == LayoutChoice::Workspace
+            {
+                feature.schedule_refresh();
+            }
+        }));
+        feature.layout_subscription.set(Some(id));
         feature.sync();
         if feature.chrome.get().settings.layout == LayoutChoice::Workspace {
             feature.schedule_refresh();
@@ -216,7 +229,18 @@ impl WorkspaceFeature {
     fn shell_snapshot(&self, info: &FrameInfo, layout: &WorkspaceLayout) -> ShellSnapshot {
         let ui = self.ui.borrow();
         let grid = info.chrome.view == WorkspaceView::Grid;
+        let inner = self.inner.upgrade();
+        let viewport = inner.as_ref().map(|inner| inner.viewport());
         ShellSnapshot {
+            viewport_offset: viewport.map_or_else(PointD::default, |viewport| PointD {
+                x: viewport.horizontal_offset(),
+                y: viewport.vertical_offset(),
+            }),
+            viewport_extent: viewport.map_or_else(SizeD::default, |viewport| SizeD {
+                width: viewport.viewport_width(),
+                height: viewport.viewport_height(),
+            }),
+            photo: viewport.map_or_else(RectD::default, |viewport| viewport.photo_rect()),
             film_area: film_area(layout).unwrap_or_default(),
             film_scroll: ui.scroll(GROUP_FILM),
             grid_area: if grid { layout.image_area } else { RectD::default() },
@@ -329,8 +353,18 @@ impl WorkspaceFeature {
             .borrow()
             .get(kind)
             .and_then(|snapshot| panels::action(&outcome, item, snapshot));
-        if let (Some(action), Some(inner)) = (action, self.inner.upgrade()) {
-            inner.update_view_model(|vm| panels::apply(vm, &action));
+        let (Some(action), Some(inner)) = (action, self.inner.upgrade()) else {
+            return;
+        };
+        // Scrolling and zooming belong to the window: the same path as the mouse and the keys.
+        match &action {
+            PanelAction::Navigator(navigator::Action::Scroll(to)) => inner.viewport().scroll_to(to.x, to.y),
+            PanelAction::ToolZoom(tool_zoom::Action(command)) => {
+                inner.with_feature::<MainWindowInputFeature, _>(|feature| feature.input().input().execute(*command));
+                // A zoom that leaves the layout as it is (a small photo) still changes which button is marked.
+                self.schedule_refresh();
+            }
+            _ => inner.update_view_model(|vm| panels::apply(vm, &action)),
         }
     }
 
@@ -528,6 +562,11 @@ impl MainWindowFeature for WorkspaceFeature {
     fn dispose(&self) {
         let handler = Rc::clone(&self.input) as Rc<dyn WindowMessageHandler>;
         self.window.remove_message_handler(&handler);
+        if let Some(id) = self.layout_subscription.take()
+            && let Some(inner) = self.inner.upgrade()
+        {
+            inner.viewport().unsubscribe_layout_updated(id);
+        }
         self.tooltips.dispose();
     }
 
@@ -559,6 +598,9 @@ impl MainWindowFeature for WorkspaceFeature {
                 self.input.pressed(),
                 self.text.as_ref(),
             );
+            if !classic && let Some((pixels, cache)) = self.inner.upgrade().and_then(|inner| inner.shown_picture()) {
+                paint_navigator(context, &on_screen.scene, cache.as_ref(), &pixels);
+            }
             // Pushed above; a failure would only surface at `EndDraw`, which reports it.
             let _ = context.pop_opacity();
         }

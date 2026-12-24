@@ -134,6 +134,28 @@ fn scroll_to_is_applied_by_the_next_layout_clamped_and_redraws() {
     assert_eq!(rig.window.invalidations.get(), 2);
 }
 
+#[test]
+fn photo_rect_follows_the_scroll_and_centres_a_small_photo() {
+    let rig = Rig::new();
+    let controller = rig.create();
+    controller.scroll_to(100.0, 50.0);
+    rig.poster.drain();
+
+    let large = controller.photo_rect();
+    assert_eq!((large.x, large.y), (-100.0, -50.0));
+    assert_eq!((large.width, large.height), (3000.0, 2000.0));
+
+    rig.set_content(|content| {
+        content.image_width = 300.0;
+        content.image_height = 200.0;
+    });
+    controller.update_layout();
+
+    let small = controller.photo_rect();
+    assert_eq!((small.x, small.y), (350.0, 200.0));
+    assert_eq!((small.width, small.height), (300.0, 200.0));
+}
+
 // C#: ViewportControllerTests.ALayoutThatChangesNothing_DoesNotRedraw
 #[test]
 fn a_layout_that_changes_nothing_does_not_redraw() {
