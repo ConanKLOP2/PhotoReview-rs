@@ -52,6 +52,16 @@ fn toggle_of_the_shown_photo_moves_to_the_nearest_selected_one() {
 }
 
 #[test]
+fn toggle_of_the_shown_photo_prefers_an_earlier_one_that_is_nearer() {
+    let visible = photos(8);
+    let mut selection = PhotoSelection::default();
+    let paths: Vec<String> = [2, 4, 7].iter().map(|&i| visible[i].clone()).collect();
+    selection.replace(&paths, &visible[4], STAMP);
+
+    assert_eq!(selection.apply(SelectOp::Toggle(4), &visible, 4, STAMP), Some(2));
+}
+
+#[test]
 fn toggle_of_the_shown_photo_takes_the_later_of_two_equally_near() {
     let visible = photos(5);
     let mut selection = PhotoSelection::default();
@@ -226,6 +236,12 @@ fn revision_changes_with_the_set_only() {
 
     assert!(selection.clear());
     assert_eq!(selection.revision, 2);
+
+    // One non-empty set to another under the same stamp.
+    selection.apply(SelectOp::Range(1), &visible, 0, STAMP);
+    assert_eq!(selection.revision, 3);
+    selection.apply(SelectOp::Toggle(2), &visible, 0, STAMP);
+    assert_eq!(selection.revision, 4);
 }
 
 #[test]
