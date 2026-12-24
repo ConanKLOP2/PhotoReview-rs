@@ -323,6 +323,7 @@ fn run(script: &Value) -> Result<Vec<Checkpoint>, String> {
         image_height: setup["imagePixelHeight"].as_i64().expect("imagePixelHeight") as i32,
         dpi_scale: number(setup, "dpiScale"),
         window_dpi_scale: Some(1.0),
+        area: None,
         configure: None,
     });
     // C# `ContentFromViewer` reads the viewer on every call; the rig caches it, so make every read live (inside a layout pass the Fit size feeds back into it).

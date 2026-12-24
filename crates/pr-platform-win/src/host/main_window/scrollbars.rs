@@ -46,7 +46,7 @@ impl MainWindowInner {
     /// press on a bar is still a "window preview mouse down"); subscribes `Closed` (id kept in `closed_subscription`).
     pub(super) fn register_scroll_bars(&self) {
         // Ownership (the C# window owns the bars): every closure given to the bars holds a `Weak` of this window, so the bars never keep it alive.
-        let window_api: Rc<dyn ShellWindowApi> = self.window.clone();
+        let window_api: Rc<dyn ShellWindowApi> = self.area_window.clone();
         let weak = self.weak_self.clone();
         let is_compare_visible: Rc<dyn Fn() -> bool> = Rc::new(move || {
             weak.upgrade().is_some_and(|inner| {

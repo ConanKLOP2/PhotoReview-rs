@@ -13,6 +13,7 @@
 
 use std::sync::Arc;
 
+use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{DecodeRequest, DecodedImageView};
 use pr_imaging::decoder_traits::{DecodeError, UserText};
 
@@ -166,6 +167,7 @@ impl RawDecoder {
         key: &RawInfoKey,
         header_source: &mut dyn RawHeaderSource,
         chosen: EmbeddedPreview,
+        token: &CancelToken,
     ) -> Result<PreviewOutcome, DecodeError> {
         let mut tried_offsets = Vec::new();
         let mut first_failure = None;
@@ -250,7 +252,7 @@ impl RawDecoder {
         }
 
         if self.no_preview_decoder.is_some() {
-            let (image, full_decode_bytes_read) = self.full_decode(request)?;
+            let (image, full_decode_bytes_read) = self.full_decode(request, token)?;
             return Ok(PreviewOutcome {
                 image,
                 preview_bytes_read: failed_bytes,
@@ -299,6 +301,7 @@ impl RawDecoder {
         &self,
         request: &DecodeRequest,
         info: &RawContainerInfo,
+        token: &CancelToken,
     ) -> Result<PreviewOutcome, DecodeError> {
         if self.preview_fallback.is_some() {
             match self.decode_fallback_thumbnail(
@@ -322,7 +325,7 @@ impl RawDecoder {
                 Err(error) => return Err(error),
             }
         }
-        let (image, full_decode_bytes_read) = self.full_decode(request)?;
+        let (image, full_decode_bytes_read) = self.full_decode(request, token)?;
         Ok(PreviewOutcome {
             image,
             preview_bytes_read: 0,
@@ -368,17 +371,21 @@ impl RawDecoder {
         self.inner_decoder.decode(&inner_request).map(|image| (image, count))
     }
 
-    /// The full decode: `no_preview_decoder.decode(request)` (the caller's request unchanged) and the whole-file length
-    /// (`stat_file`, 0 when there is no physical file). Callers guarantee the decoder exists; a missing one is
-    /// `InvalidOperation` (never a panic).
-    fn full_decode(&self, request: &DecodeRequest) -> Result<(Arc<dyn DecodedImageView>, i64), DecodeError> {
+    /// The full decode: `no_preview_decoder.decode_observing(request, token)` (the caller's request unchanged)
+    /// and the whole-file length (`stat_file`, 0 when there is no physical file). Callers guarantee the decoder exists; a
+    /// missing one is `InvalidOperation` (never a panic).
+    fn full_decode(
+        &self,
+        request: &DecodeRequest,
+        token: &CancelToken,
+    ) -> Result<(Arc<dyn DecodedImageView>, i64), DecodeError> {
         let decoder = self
             .no_preview_decoder
             .as_ref()
             .ok_or_else(|| DecodeError::InvalidOperation {
                 message: "RAW full decoder was requested but is unavailable.".to_owned(),
             })?;
-        let image = decoder.decode(request)?;
+        let image = decoder.decode_observing(request, token)?;
         let bytes = super::stat_file(&request.path.to_string_lossy()).map_or(0, |(length, _)| length);
         Ok((image, bytes))
     }

@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use fixture::{Rig, RigOptions};
 use pr_app::input::key_id::KeyId;
-use pr_app::input::primitives::PointD;
+use pr_app::input::primitives::{PointD, RectD};
 use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
 use pr_app::input::touchpad_gestures::WheelDeviceHint;
 use pr_core::model::enums::{MiddleClickAction, MouseWheelAction};
@@ -274,6 +274,32 @@ fn pixel_coordinates_are_converted_to_dips_by_the_window_dpi() {
             "dpi {dpi}"
         );
     }
+}
+
+// Rust-only (image area): real pixels are hit-tested relative to the area, and a drag that leaves it keeps panning.
+#[test]
+fn with_an_image_area_at_150_percent_points_and_drags_are_relative_to_the_area() {
+    let rig = Rig::with(RigOptions {
+        dpi_scale: 1.5,
+        area: Some(RectD {
+            x: 100.0,
+            y: 50.0,
+            width: 800.0,
+            height: 500.0,
+        }),
+        ..RigOptions::default()
+    });
+    actual_size(&rig);
+    // Real pixel (450, 300) is client DIP (300, 200), area DIP (200, 150).
+    rig.mouse(WM_MOUSEMOVE, 450, 300, 0);
+    assert_eq!(rig.input.last_pointer_position(), Some(PointD { x: 200.0, y: 150.0 }));
+    let x0 = rig.viewport.horizontal_offset();
+
+    assert!(rig.mouse(WM_LBUTTONDOWN, 450, 300, MKL).0);
+    rig.mouse(WM_MOUSEMOVE, -30, 300, MKL); // left of the window: area x = -120
+
+    assert_eq!(rig.input.last_pointer_position(), Some(PointD { x: -120.0, y: 150.0 }));
+    assert!(rig.viewport.horizontal_offset() > x0);
 }
 
 // C#: PointerInputTests.ThePointerActivityEvent_FiresOnMove
