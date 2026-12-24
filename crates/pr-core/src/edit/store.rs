@@ -1033,7 +1033,6 @@ impl EditStore {
         if !self.store.exists() {
             return Ok(());
         }
-        let key = ignore_case_key(path);
         let source_key = ignore_case_key(from);
         // Before the lock of the change: other windows must not wait for an unreachable share.
         let missing: HashSet<String> = self
