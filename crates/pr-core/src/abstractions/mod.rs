@@ -32,7 +32,7 @@ pub use live_operations::{InProcessLiveOperationRegistry, LiveMarker, LiveOperat
 pub use log::{Log, NullLog};
 pub use memory::{MemoryProbe, MemorySnapshot};
 pub use misc::{KeyNameValidator, NaturalComparer};
-pub use recycle_bin::RecycleBin;
+pub use recycle_bin::{RecycleBin, RestoreSession};
 pub use shell_integration::{ShellIntegration, ShellMenuState, shell_menu_command};
 pub use source_reader::{PhysicalSourceReader, SourceReadPriority, SourceReader};
 pub use ui::{

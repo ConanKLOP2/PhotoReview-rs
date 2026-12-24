@@ -87,7 +87,7 @@ impl EditSource for Edited {
                 exposure: 50,
                 ..ToneRecipe::default()
             },
-            crop: None,
+            ..EditLook::default()
         })
     }
 
@@ -355,6 +355,7 @@ fn click(index: u32) -> Outcome {
         },
         at: PointD::default(),
         ctrl: false,
+        shift: false,
     }
 }
 

@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use pr_core::abstractions::{FileSystem, RecycleBin};
+use pr_core::abstractions::{FileSystem, RecycleBin, RestoreSession};
 use pr_core::text::path_eq_ignore_case;
 use pr_core::time::DateTimeUtc;
 
@@ -30,12 +30,15 @@ struct State {
     restore_hook: Option<BinHook>,
     contains_hook: Option<BinHook>,
     capacity: Option<u64>,
+    restore_sessions: bool,
+    sessions_opened: usize,
+    sessions_open: usize,
 }
 
 /// Recycles by removing the file from the fake file system and keeping its bytes so `try_restore` can put it back.
 pub struct FakeRecycleBin {
     fs: Arc<FakeFileSystem>,
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
 }
 
 impl fmt::Debug for FakeRecycleBin {
@@ -50,10 +53,10 @@ impl FakeRecycleBin {
     pub fn new(fs: Arc<FakeFileSystem>) -> Self {
         Self {
             fs,
-            state: Mutex::new(State {
+            state: Arc::new(Mutex::new(State {
                 can_recycle: true,
                 ..State::default()
-            }),
+            })),
         }
     }
 
@@ -85,6 +88,21 @@ impl FakeRecycleBin {
     /// Runs at the start of every `contains_recycled_item`: `Some(err)` = the bin could not be asked.
     pub fn set_contains_hook(&self, hook: Option<BinHook>) {
         self.lock().contains_hook = hook;
+    }
+
+    /// Makes `restore_session` offer a session (default: none).
+    pub fn set_restore_sessions(&self, value: bool) {
+        self.lock().restore_sessions = value;
+    }
+
+    /// Restore sessions opened so far.
+    pub fn sessions_opened(&self) -> usize {
+        self.lock().sessions_opened
+    }
+
+    /// Restore sessions not yet dropped.
+    pub fn sessions_open(&self) -> usize {
+        self.lock().sessions_open
     }
 
     /// Original paths of the files currently in the bin, oldest first.
@@ -162,6 +180,20 @@ impl RecycleBin for FakeRecycleBin {
         Ok(true)
     }
 
+    fn restore_session(&self) -> Option<Box<dyn RestoreSession>> {
+        let mut state = self.lock();
+        if !state.restore_sessions {
+            return None;
+        }
+        state.sessions_opened += 1;
+        state.sessions_open += 1;
+        drop(state);
+        Some(Box::new(FakeRestoreSession(Self {
+            fs: Arc::clone(&self.fs),
+            state: Arc::clone(&self.state),
+        })))
+    }
+
     fn fits_in_recycle_bin(&self, _path: &Path, file_size: u64) -> bool {
         self.lock().capacity.is_none_or(|capacity| file_size <= capacity)
     }
@@ -179,6 +211,21 @@ impl RecycleBin for FakeRecycleBin {
                 && content.len() as u64 == expected_size
                 && *written == expected_last_write_utc
         }))
+    }
+}
+
+/// A second handle on the same bin; counted while it lives.
+struct FakeRestoreSession(FakeRecycleBin);
+
+impl RestoreSession for FakeRestoreSession {
+    fn try_restore(&mut self, path: &Path, size: u64, last_write_utc: DateTimeUtc) -> io::Result<bool> {
+        self.0.try_restore(path, size, last_write_utc)
+    }
+}
+
+impl Drop for FakeRestoreSession {
+    fn drop(&mut self) {
+        self.0.lock().sessions_open -= 1;
     }
 }
 
