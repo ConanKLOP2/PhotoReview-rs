@@ -61,7 +61,7 @@ pub enum EditAnswer {
     Unchanged,
     /// This photo is shown with this look.
     Edit(EditLook),
-    /// The edits or the photo could not be read now: shown as it is, nothing is remembered.
+    /// The edits or the photo could not be read: shown as it is, nothing is remembered, and it is not exported.
     Unreadable,
 }
 
@@ -159,13 +159,15 @@ fn handle_of<R: Read + Seek + ?Sized>(
 /// The bytes of a photo that are already in RAM; never reads the file.
 pub type CachedBytes = Box<dyn Fn(&str) -> Option<SourceBytes> + Send + Sync>;
 
-/// [`EditSource`] over `edits.json`. The file is read once per folder (until [`EditSource::reset`]).
+/// [`EditSource`] over `edits.json`. The file is read once per folder (until [`EditSource::reset`]); a damaged or newer
+/// file is remembered as that, so no photo of it passes for unedited.
 pub struct StoreEditSource {
     file_system: Arc<dyn FileSystem>,
     store: EditStore,
     cached: CachedBytes,
-    /// Replaced by `reset`, so a lookup that still reads the old file cannot fill the new one.
-    book: Mutex<Arc<OnceLock<EditBook>>>,
+    /// Replaced by `reset`, so a lookup that still reads the old file cannot fill the new one. `None` inside: the file is
+    /// damaged or from a newer version.
+    book: Mutex<Arc<OnceLock<Option<EditBook>>>>,
 }
 
 impl std::fmt::Debug for StoreEditSource {
@@ -187,23 +189,24 @@ impl StoreEditSource {
         }
     }
 
-    /// The entries in `cell`, read on first use. `None` when the file cannot be read now (the next call tries again).
-    fn entries<'a>(&self, cell: &'a OnceLock<EditBook>) -> Option<&'a EditBook> {
+    /// The entries in `cell`, read on first use. `None` when the file cannot be used: damaged or newer (remembered), or
+    /// not readable now (the next call tries again).
+    fn entries<'a>(&self, cell: &'a OnceLock<Option<EditBook>>) -> Option<&'a EditBook> {
         if let Some(book) = cell.get() {
-            return Some(book);
+            return book.as_ref();
         }
         let loaded = match self.store.load() {
-            Ok(book) => book,
+            Ok(book) => Some(book),
             Err(error @ (StoreError::Damaged | StoreError::Newer)) => {
                 AppLog::global().error("Edits are not shown", Some(&error));
-                EditBook::default()
+                None
             }
             Err(error) => {
                 AppLog::global().error("Edits could not be read", Some(&error));
                 return None;
             }
         };
-        Some(cell.get_or_init(|| loaded))
+        cell.get_or_init(|| loaded).as_ref()
     }
 }
 

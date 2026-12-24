@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, render_platform_image};
+use pr_app::coordinators::develop::{
+    EditAnswer, EditHandle, EditLook, EditSource, StoreEditSource, render_platform_image,
+};
 use pr_app::coordinators::export::{
     EXPORT_THREAD, ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter,
     fit_longest_side,
@@ -18,10 +20,12 @@ use pr_app::menus::export::ExportMenuAction;
 use pr_core::abstractions::UiAction;
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
+use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
 use pr_core::model::RawPairMode;
 use pr_core::sync::CancelToken;
 use pr_imaging::develop::{CropRecipe, ToneRecipe};
+use pr_test_support::TempRoot;
 use support::main_env::{EnvOptions, MainEnv};
 use support::preview_fakes::lock;
 
@@ -297,6 +301,26 @@ fn export_with_an_unreadable_edit_fails_and_never_calls_the_exporter() {
         rig.env.vm.status_text(),
         failed("1.jpg", FeatureText::Export(ExportText::EditUnreadable))
     );
+}
+
+#[test]
+fn export_over_a_damaged_or_newer_edits_file_is_refused_and_names_the_file() {
+    for content in [&b"damaged"[..], br#"{"version": 2, "edits": []}"#] {
+        let root = TempRoot::new("export-refused");
+        let edits = root.join("edits.json");
+        std::fs::write(&edits, content).expect("write");
+        let source = StoreEditSource::new(Arc::new(PhysicalFileSystem), edits.clone(), Box::new(|_: &str| None));
+        let mut rig = Rig::with_source(Some(Arc::new(source)));
+
+        rig.env.vm.export_current();
+        rig.env.settle();
+
+        assert!(rig.exporter.requests().is_empty());
+        let expected = failed("1.jpg", FeatureText::Export(ExportText::EditUnreadable));
+        assert!(expected.contains("edits.json"), "{expected}");
+        assert_eq!(rig.env.vm.status_text(), expected);
+        assert_eq!(std::fs::read(&edits).expect("read"), content);
+    }
 }
 
 #[test]
