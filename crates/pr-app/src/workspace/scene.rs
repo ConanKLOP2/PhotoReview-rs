@@ -86,6 +86,10 @@ pub enum IconKind {
     Switch,
     Library,
     Develop,
+    OpenFolder,
+    Settings,
+    /// Opens the Tools menu.
+    Tools,
 }
 
 impl ItemKind {

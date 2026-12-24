@@ -65,3 +65,7 @@ Sections 1.6 and 1.7 of the plan: the workspace owns the mouse outside the image
 - A slider command names its photo and folder load and is ignored for any other, while the recipe is read and while keys wait to move on.
 - Before/After is a display look in the presenter, apart from the look of the window: the recipe, its save and an export keep the edit. Every change of the recipe, another photo, leaving Develop and switching to the Classic layout turn it off.
 - Not done here: the slider panel (so nothing yet limits the drag to one change per frame) and the slider latency on a 45 MP photo, which is not measured.
+
+### Look after the first trial build
+
+- The bars and strips are `#1E1E1E`, darker than the panels (`#383838`), so that the parts stand apart. The folder and the gear use the glyphs of the Windows icon font instead of the colour emoji. In Classic the switch button has round corners like the toolbar beside it.
