@@ -29,7 +29,7 @@ A shortcut or action you bound to one of these keys keeps its own meaning. By de
 - **Sidecars**: `.xmp` and `.acr` files follow move, copy, delete, rename and undo.
 - **Filter and sort**, **Collections**: in the right-click menu; `B` adds the photo to the Quick Collection or takes it out.
 - **Compare** zooms and pans both photos together.
-- **Quick edit**: `E` opens it, Up and Down choose a value (exposure, temperature, tint, contrast, highlights, shadows, whites, blacks, vibrance, saturation, the tone curve at 25, 50 and 75 %, crop; with Shift: the previous or next group), `[` and `]` change it (Shift: large step), Backspace resets it (Shift: all). Presets and copy/paste are in the right-click menu. Lightroom does not see these edits.
+- **Quick edit**: `E` opens it, Up and Down choose a value (exposure, temperature, tint, contrast, highlights, shadows, whites, blacks, vibrance, saturation, the tone curve at 25, 50 and 75 %, crop, straighten; with Shift: the previous or next group), `[` and `]` change it (Shift: large step), Backspace resets it (Shift: all). Ctrl+`[` and Ctrl+`]` turn the photo by 90 degrees. Presets and copy/paste are in the right-click menu and never change crop, turn or straighten. Lightroom does not see these edits.
 - **Export**: Ctrl+E writes a JPEG with the edit to the `Export` folder next to the photo and never overwrites a file.
 
 ## Survey view (Rust only)
@@ -59,9 +59,13 @@ The last button of the toolbar switches between the Classic layout (the default,
 | Page Up, Page Down | scroll the grid |
 | `\` | filter bar of the grid |
 | `R` in Develop | crop with the mouse; `R` or Enter keeps it, Esc takes it back |
-| Ctrl+Z in Develop | undo the last edit of the photo, never a file action |
+| Ctrl+Z, Ctrl+Y in Develop | undo, redo an edit of the photo, never a file action |
+| Ctrl+click, Shift+click, Ctrl+A | select several photos in the grid or the filmstrip; Esc clears the selection |
+| Ctrl+Shift+V | paste the copied edit on the selected photos |
 
-Develop has the values of the quick edit as sliders (double click resets one), a graph of the tone curve, Before/After and presets. Thumbnails show an edit once its photo was opened. Details: [the ADR](docs/adr/ADR-D-2026-12-24-workspace-panels.md).
+**Several photos.** With two or more photos selected, delete, move, copy, configured actions, rating, flag, label, export, `B` or a collection, paste and presets act on all of them. The app asks once and names the number of photos; it never deletes permanently in a batch and never overwrites a file. Esc stops after the current file. One Ctrl+Z takes back the whole batch while the app is open, except a copy and an export. Rename and the external editor are refused with a selection. The survey mark is only on the key `S`.
+
+Develop has the values of the quick edit as sliders (double click resets one), a graph of the tone curve, turn and straighten with a grid, a History panel (click a step to go back to it), Before/After and presets. The new values work on the whole photo; there are no brushes or masks. An older version of the app ignores them, on screen and in exports, and does not lose them. Thumbnails show an edit once its photo was opened. Details: [the ADR](docs/adr/ADR-D-2026-12-24-workspace-panels.md).
 
 ## Shared assets
 

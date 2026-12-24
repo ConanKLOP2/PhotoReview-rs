@@ -1,6 +1,6 @@
 # Plan: stronger Develop and a History panel
 
-**Status 2026-12-24: approved by the owner as a goal ("stronger edits", "select several photos"); the defaults in section 5 are proposals, acted on until the owner changes them.** The final check of this plan found faults; section 6 corrects them and **wins over the steps above it**.
+**Status 2026-12-24: D1 to D16 are done** (#954, #960 to #965, #970, #972, #973, #976 to #978, #980, fixes #982); the defaults in section 5 are proposals, acted on until the owner changes them. What was built differently is in the [ADR](adr/ADR-D-2026-12-24-develop-controls.md) and the PARITY rows `D-dev-*`. The final check of this plan found faults; section 6 corrects them and **wins over the steps above it**.
 
 Paths start at `crates/`. Code read at `656bfbe7` (`origin/master`). No build, test or app was run; a script checked the tone formulas.
 

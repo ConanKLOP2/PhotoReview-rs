@@ -413,8 +413,8 @@ Recorded as P-nn rows in W1 and followed until the owner decides otherwise.
 
 **The owner should be told these limits now, not at the end:**
 
-1. Develop has only exposure, temperature, tint, contrast and crop. Highlights, shadows, saturation, straighten and curves need a new renderer (P-506). There is no history panel. *Lifted by the owner on 2026-12-24.*
-2. No multi-select and no batch actions, so no "delete all rejected" (P-505). *Lifted by the owner on 2026-12-24.*
+1. Develop has only exposure, temperature, tint, contrast and crop. Highlights, shadows, saturation, straighten and curves need a new renderer (P-506). There is no history panel. *Lifted by the owner on 2026-12-24 and done: [`DEVELOP-PLAN.md`](DEVELOP-PLAN.md).*
+2. No multi-select and no batch actions, so no "delete all rejected" (P-505). *Lifted by the owner on 2026-12-24 and done: [`MULTISELECT-PLAN.md`](MULTISELECT-PLAN.md).*
 3. A JPEG without a RAW can be rated only with the "ratings inside JPEG files" switch (#929, off by default).
 4. Compare of two ordinary photos has no Select/Candidate roles.
 5. Collections filter the open folder only (P-504).
