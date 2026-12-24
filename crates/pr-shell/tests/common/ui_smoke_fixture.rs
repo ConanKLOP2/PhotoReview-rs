@@ -304,6 +304,7 @@ impl UiSmokeRun {
                         install_process_hooks: false,
                         start_perf_listener: false,
                         apply_appearance: false,
+                        load_workspace: false,
                         // The texts of the smoke tests do not depend on the locale of the machine; a test overrides it through `SmokeConfig::configure`.
                         number_culture: Some(pr_l10n::template::NumberCulture::invariant()),
                         journal_recovery: Some(Box::new(|_, _, _| Vec::new())),

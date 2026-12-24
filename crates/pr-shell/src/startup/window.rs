@@ -182,6 +182,7 @@ impl StartupState {
                 .map(|scope| scope as Arc<dyn FolderOwnership>)
         };
         view_model.borrow_mut().set_folder_ownership(instance);
+        self.connect_workspace(&view_model);
         if let Some(label) = super::graph::diag_options().instance_label.clone() {
             view_model.borrow_mut().set_instance_label(Some(label));
         }
@@ -353,6 +354,7 @@ mod tests {
             install_process_hooks: false,
             start_perf_listener: false,
             apply_appearance: false,
+            load_workspace: false,
             set_cloaked: Some(Arc::new(move |hwnd, cloaked| {
                 if cloaked {
                     assert!(!pr_platform_win::win32::api::user32::is_window_visible(hwnd));

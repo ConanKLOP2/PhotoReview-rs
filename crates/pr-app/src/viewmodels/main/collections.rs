@@ -325,6 +325,7 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let marked = self.in_quick_collection();
+        self.workspace.collections_rev = self.workspace.collections_rev.wrapping_add(1);
         if let Some(list) = list {
             self.collections.replace(list);
         }

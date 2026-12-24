@@ -1,19 +1,22 @@
 //! Port of the click-to-zoom parts of `PhotoReview.App.Shared/Input/PointerInputController.cs`: `ClickZoomAsync`, `ToggleClickZoomAsync`, `SetClickZoomLevelAsync`.
 //! The struct is defined in `wheel.rs`; a C# `await` is a [`PointerStep`], the zoom is a [`ZoomAction`].
 
-use crate::input::mouse_gestures::{ClickZoomTarget, click_zoom_factor, decide_click_zoom};
+use crate::input::mouse_gestures::{
+    ClickZoomTarget, click_zoom_factor, decide_click_zoom, resolve_keyboard_zoom_anchor,
+};
 use crate::input::pointer::wheel::{PointerContext, PointerInputController};
 use crate::input::pointer::zoom::{PointerStep, ZoomAction, viewport_centre};
 use crate::input::primitives::PointD;
+use pr_core::model::enums::KeyboardZoomAnchor;
 
 impl PointerInputController {
-    /// C# private `ClickZoomAsync(mouse)`: `target = click_zoom_factor(settings.click_zoom_percent)`. When
+    /// C# private `ClickZoomAsync(mouse)`: `target = click_zoom_factor(percent)` (C#: the click zoom setting). When
     /// `decide_click_zoom(viewer.is_fit(), viewer.zoom(), target) == ClickZoomTarget::Fit`: `commands.apply_fit()` (posts the Fit,
     /// no render yield here) and `Done`. Otherwise `zoom_at_point(mouse, ZoomAction::SetZoom(target))`.
     /// Called by `on_image_release` with the release point (the mouse click always anchors at the cursor) and by
     /// `toggle_click_zoom` with the keyboard anchor.
-    pub(super) fn click_zoom(&mut self, ctx: &mut PointerContext<'_>, mouse: PointD) -> PointerStep {
-        let target = click_zoom_factor(ctx.settings.click_zoom_percent);
+    pub(super) fn click_zoom(&mut self, ctx: &mut PointerContext<'_>, mouse: PointD, percent: i32) -> PointerStep {
+        let target = click_zoom_factor(percent);
         if decide_click_zoom(ctx.viewer.is_fit(), ctx.viewer.zoom(), target) == ClickZoomTarget::Fit {
             ctx.commands.apply_fit();
             PointerStep::Done
@@ -43,7 +46,25 @@ impl PointerInputController {
             return PointerStep::Done;
         }
         let anchor = self.resolve_keyboard_anchor(ctx);
-        self.click_zoom(ctx, anchor)
+        let percent = ctx.settings.click_zoom_percent;
+        self.click_zoom(ctx, anchor, percent)
+    }
+
+    /// Rust-only (W4): the workspace `Z` key: Fit or 100 % at the pointer (the viewport centre while the pointer is
+    /// outside), whatever the zoom settings say.
+    pub fn toggle_actual_size(&mut self, ctx: &mut PointerContext<'_>) -> PointerStep {
+        if !ctx.commands.has_images() {
+            return PointerStep::Done;
+        }
+        self.cancel_pan(ctx.surface);
+        self.stop_kinetic(ctx.surface);
+        let anchor = resolve_keyboard_zoom_anchor(
+            KeyboardZoomAnchor::Pointer,
+            ctx.surface.pointer_position(),
+            ctx.surface.viewport_width(),
+            ctx.surface.viewport_height(),
+        );
+        self.click_zoom(ctx, anchor, 100)
     }
 
     /// C# `SetClickZoomLevelAsync(percent)` (context menu): no images gives `Done`; else `cancel_pan`, `stop_kinetic`,

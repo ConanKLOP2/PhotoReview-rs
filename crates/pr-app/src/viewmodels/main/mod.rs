@@ -13,6 +13,7 @@
 //! | `collections` | Rust-only (L8): collections and the Quick Collection |
 //! | `export` | Rust-only (E6): the JPEG export |
 //! | `edit` | Rust-only (E4): edit mode and its delayed saves |
+//! | `workspace` | Rust-only (W4): the workspace layout's module, view, panels and `workspace.json` |
 
 mod collections;
 pub mod commands;
@@ -26,6 +27,7 @@ pub mod rename;
 pub mod rename_prompt;
 pub mod session;
 pub mod state;
+mod workspace;
 
 pub use collections::{CollectionDone, CollectionsEvent};
 pub use commands::{ExternalEditorBug, ExternalEditorFailure, ExternalEditorLauncher, ProcessEditorLauncher};
@@ -36,3 +38,4 @@ pub use state::{
     ChangeSet, FormatContextSource, ImageChangingEventArgs, MainChanges, MainEvent, MainFolderInfoLabels, MainProperty,
     MainViewModel, MainViewModelDeps, MainWorkerPort, PresentationBridge, SettingsEdit, SettingsSource, ViewerHandle,
 };
+pub use workspace::{Revisions, WorkspaceEvent, WorkspaceStore};

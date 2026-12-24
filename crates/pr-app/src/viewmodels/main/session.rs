@@ -332,6 +332,7 @@ impl MainViewModel {
     /// line from the stored state; report `SkippedWarningText`; overlay refresh; report `CapturePairBadge`, `CapturePairBadgeToolTip`; then
     /// `notify_exif_line_changed()`. The event status text keeps its language until the next update (as C#).
     pub fn refresh_localized_text(&mut self) -> ChangeSet {
+        self.workspace.language_rev = self.workspace.language_rev.wrapping_add(1);
         let mut result = self.update_folder_title(None);
         if let Some(folder) = self.folder_text_folder.clone() {
             let count = self.folder_text_count;

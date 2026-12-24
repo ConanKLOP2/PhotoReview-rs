@@ -6,3 +6,4 @@ pub mod language_options;
 pub mod service;
 pub mod source;
 pub mod translation_problems;
+pub mod workspace_texts;

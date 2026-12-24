@@ -80,7 +80,7 @@ impl PointerInputController {
         }
 
         let can_pan = Self::can_pan(ctx.viewer, ctx.surface);
-        if !can_pan && !ctx.settings.click_to_zoom_enabled {
+        if !can_pan && !(self.workspace_click || ctx.settings.click_to_zoom_enabled) {
             return false;
         }
 
@@ -197,7 +197,7 @@ impl PointerInputController {
             self.pan_moved,
             self.press_can_pan,
             self.press_consumed,
-            ctx.settings.click_to_zoom_enabled,
+            self.workspace_click || ctx.settings.click_to_zoom_enabled,
             ctx.settings.kinetic_pan_enabled,
         );
         let moved = self.pan_moved;
@@ -206,7 +206,12 @@ impl PointerInputController {
 
         match action {
             PointerReleaseAction::ClickZoom => {
-                step = self.click_zoom(ctx, position);
+                let percent = if self.workspace_click {
+                    100
+                } else {
+                    ctx.settings.click_zoom_percent
+                };
+                step = self.click_zoom(ctx, position, percent);
                 handled = true;
             }
             PointerReleaseAction::StartKinetic => {
