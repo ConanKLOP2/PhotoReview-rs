@@ -1,9 +1,9 @@
 //! Rust-only (no C# counterpart, docs/LIGHTROOM-PLAN.md L2): a filtered or sorted view inside [`ReviewCatalog`].
 //!
 //! `ReviewCatalog::entries` stays the visible list; filtered-out entries live in `hidden`. From the first `apply_view`
-//! until `reset` or `replace_order`, `base_order` remembers the unfiltered order, removed photos included, so an undo
-//! returns a photo to its place in that order and not to a visible index. Before the first view nothing here changes
-//! any behaviour.
+//! or `take_out` until `reset` or `replace_order`, `base_order` remembers the unfiltered order, removed photos
+//! included, so an undo returns a photo to its place in that order and not to a visible index. Before that nothing here
+//! changes any behaviour.
 
 use std::collections::{HashMap, HashSet};
 
@@ -28,7 +28,7 @@ pub enum ViewOutcome {
 
 #[derive(Debug, Default)]
 pub(super) struct ViewState {
-    /// Every image path (capture-group members adjacent) in unfiltered order; `None` before the first view.
+    /// Every image path (capture-group members adjacent) in unfiltered order; `None` before the first view or batch.
     pub(super) base_order: Option<Vec<String>>,
     /// The order of the visible list as applied; `Some` while a view is active.
     pub(super) view_order: Option<Vec<String>>,
@@ -38,14 +38,14 @@ pub(super) struct ViewState {
     removed: HashMap<String, CatalogEntry>,
     /// The view was dropped because a removal emptied the visible list; read once.
     dropped: bool,
-    /// The image paths of the entry whose removal dropped the view.
-    dropped_paths: Vec<String>,
+    /// The image paths of the entries whose removal dropped the view.
+    pub(super) dropped_paths: Vec<String>,
     /// Shown entries put back that the applied view never ordered (see [`ReviewCatalog::place_in_view`]).
-    unplaced: Vec<String>,
+    pub(super) unplaced: Vec<String>,
 }
 
 /// The entry path, then the other image members of its capture group.
-fn entry_paths(entry: &CatalogEntry) -> impl Iterator<Item = &str> {
+pub(super) fn entry_paths(entry: &CatalogEntry) -> impl Iterator<Item = &str> {
     std::iter::once(entry.path()).chain(
         entry
             .capture_group
@@ -56,12 +56,12 @@ fn entry_paths(entry: &CatalogEntry) -> impl Iterator<Item = &str> {
     )
 }
 
-fn expanded(entries: &[CatalogEntry]) -> Vec<String> {
+pub(super) fn expanded(entries: &[CatalogEntry]) -> Vec<String> {
     entries.iter().flat_map(entry_paths).map(str::to_owned).collect()
 }
 
 /// `ignore_case_key(path)` -> first position in `order`.
-fn ranks(order: &[String]) -> HashMap<String, usize> {
+pub(super) fn ranks(order: &[String]) -> HashMap<String, usize> {
     let mut map = HashMap::with_capacity(order.len());
     for (rank, path) in order.iter().enumerate() {
         map.entry(ignore_case_key(path)).or_insert(rank);
@@ -69,7 +69,7 @@ fn ranks(order: &[String]) -> HashMap<String, usize> {
     map
 }
 
-fn rank_of(map: &HashMap<String, usize>, entry: &CatalogEntry) -> Option<usize> {
+pub(super) fn rank_of(map: &HashMap<String, usize>, entry: &CatalogEntry) -> Option<usize> {
     entry_paths(entry).find_map(|path| map.get(&ignore_case_key(path)).copied())
 }
 
@@ -93,6 +93,16 @@ impl ViewState {
             self.removed.clear();
         }
         self.removed.insert(ignore_case_key(entry.path()), entry.clone());
+    }
+
+    /// [`record_removed`](Self::record_removed) for a batch: the limit never cuts one batch in two.
+    pub(super) fn record_taken<'a>(&mut self, entries: impl ExactSizeIterator<Item = &'a CatalogEntry>) {
+        if self.removed.len() + entries.len() > MAX_REMEMBERED_REMOVED {
+            self.removed.clear();
+        }
+        for entry in entries {
+            self.removed.insert(ignore_case_key(entry.path()), entry.clone());
+        }
     }
 
     /// A restored entry gets back the size, time and dimensions it had when it was removed. Only with a base order.
@@ -145,7 +155,8 @@ impl ReviewCatalog {
         self.view.view_order.is_some()
     }
 
-    /// True once a view was applied since the last `reset`/`replace_order`: restores then follow the base order.
+    /// True once a view was applied or photos were taken out since the last `reset`/`replace_order`: restores then
+    /// follow the base order.
     pub fn tracks_base_order(&self) -> bool {
         self.view.base_order.is_some()
     }
@@ -163,7 +174,7 @@ impl ReviewCatalog {
         std::mem::take(&mut self.view.dropped)
     }
 
-    /// The image paths of the photo whose removal dropped the view last.
+    /// The image paths of the photos whose removal dropped the view last.
     pub fn dropped_paths(&self) -> &[String] {
         &self.view.dropped_paths
     }
@@ -231,7 +242,7 @@ impl ReviewCatalog {
         all
     }
 
-    /// The remembered base order, removed photos included; empty before the first view.
+    /// The remembered base order, removed photos included; empty before the first view or batch.
     pub fn base_paths(&self) -> &[String] {
         self.view.base_order.as_deref().unwrap_or_default()
     }

@@ -52,6 +52,7 @@ fn down(clicks: u32) -> PointerEvent {
         button: PointerButton::Left,
         clicks,
         ctrl: false,
+        shift: false,
     }
 }
 
@@ -123,6 +124,7 @@ fn press_and_release_on_the_same_item_clicks_with_the_ctrl_of_the_press() {
         button: PointerButton::Left,
         clicks: 1,
         ctrl: true,
+        shift: false,
     };
     assert_eq!(machine.handle(&scene, press, point(5.0, 5.0)), Outcome::Pressed(id(0)));
     assert_eq!(machine.pressed(), Some(id(0)));
@@ -131,7 +133,8 @@ fn press_and_release_on_the_same_item_clicks_with_the_ctrl_of_the_press() {
         Outcome::Click {
             id: id(0),
             at: point(6.0, 6.0),
-            ctrl: true
+            ctrl: true,
+            shift: false,
         }
     );
     assert_eq!(machine.pressed(), None);
@@ -238,7 +241,8 @@ fn double_click_on_a_slider_or_thumbnail_and_no_click_on_its_release() {
         Outcome::Click {
             id: id(0),
             at: point(5.0, 5.0),
-            ctrl: false
+            ctrl: false,
+            shift: false,
         }
     );
 }
@@ -257,6 +261,7 @@ fn press_release(machine: &mut PointerMachine, scene: &Scene, clicks: u32, ctrl:
         button: PointerButton::Left,
         clicks,
         ctrl,
+        shift: false,
     };
     (
         machine.handle(scene, press, point(x, 5.0)),
@@ -274,6 +279,7 @@ fn fast_second_ctrl_click_is_a_click_not_a_double_click() {
             id: id(0),
             at: point(5.0, 5.0),
             ctrl: true,
+            shift: false,
         },
     );
     assert_eq!(press_release(&mut machine, &scene, 1, true, 5.0), click);
@@ -281,6 +287,40 @@ fn fast_second_ctrl_click_is_a_click_not_a_double_click() {
     // A plain press right after a Ctrl+click is not the second half of a double click either.
     assert_eq!(
         press_release(&mut machine, &scene, 3, false, 5.0).0,
+        Outcome::Pressed(id(0))
+    );
+}
+
+#[test]
+fn shift_click_carries_shift_and_is_never_part_of_a_double_click() {
+    let scene = scene_of(thumbnail("a.jpg"));
+    let mut machine = PointerMachine::default();
+    let shift_press = |clicks| PointerEvent::Down {
+        button: PointerButton::Left,
+        clicks,
+        ctrl: false,
+        shift: true,
+    };
+    let shift_click = Outcome::Click {
+        id: id(0),
+        at: point(5.0, 5.0),
+        ctrl: false,
+        shift: true,
+    };
+    for clicks in [1, 2] {
+        assert_eq!(
+            machine.handle(&scene, shift_press(clicks), point(5.0, 5.0)),
+            Outcome::Pressed(id(0))
+        );
+        assert_eq!(machine.handle(&scene, PointerEvent::Up, point(5.0, 5.0)), shift_click);
+    }
+    // Neither a plain press after a Shift+click nor a Shift press after a plain click is a double click.
+    assert_eq!(
+        press_release(&mut machine, &scene, 3, false, 5.0).0,
+        Outcome::Pressed(id(0))
+    );
+    assert_eq!(
+        machine.handle(&scene, shift_press(4), point(5.0, 5.0)),
         Outcome::Pressed(id(0))
     );
 }
@@ -300,7 +340,8 @@ fn double_click_needs_the_click_before_it_on_the_same_photo() {
             Outcome::Click {
                 id: id(1),
                 at: point(10.0, 5.0),
-                ctrl: false
+                ctrl: false,
+                shift: false,
             }
         )
     );
@@ -350,6 +391,7 @@ fn right_click_gives_context_on_release() {
         button: PointerButton::Right,
         clicks: 1,
         ctrl: false,
+        shift: false,
     };
     assert_eq!(machine.handle(&scene, press, point(5.0, 5.0)), Outcome::None);
     assert_eq!(
@@ -370,6 +412,7 @@ fn second_button_while_pressed_is_ignored() {
         button: PointerButton::Right,
         clicks: 1,
         ctrl: false,
+        shift: false,
     };
     assert_eq!(machine.handle(&scene, right, point(5.0, 5.0)), Outcome::None);
     assert!(matches!(
