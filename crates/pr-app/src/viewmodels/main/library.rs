@@ -16,9 +16,9 @@ use std::sync::Arc;
 use pr_core::catalog::view_state::ViewOutcome;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::collections::CollectionStore;
-use pr_core::library::meta::PhotoMeta;
+use pr_core::library::meta::{PhotoMeta, XmpMeta};
 use pr_core::library::view::{Filter, SortKey, SortSpec, facet_counts, plan_view};
-use pr_core::metadata::{XmpChange, metadata_key};
+use pr_core::metadata::{Label, XmpChange, metadata_key};
 use pr_core::text::eq_ignore_case;
 
 use super::rating::AfterWrites;
@@ -92,6 +92,22 @@ impl LibraryState {
                 to.clone_into(name);
             }
         }
+    }
+
+    /// The sidecar values of the workspace cells (W7), on the badge lane.
+    pub(super) fn request_badges<'a>(&mut self, photos: impl IntoIterator<Item = &'a str>) {
+        if let Some(index) = self.index.as_mut() {
+            index.request_badges(photos);
+        }
+    }
+
+    /// What the index knows of `photo`, with the label its text stands for; `None` until its sidecar was read.
+    pub(super) fn badge_values(&self, photo: &str) -> Option<(XmpMeta, Option<Label>)> {
+        let index = self.index.as_ref()?;
+        let meta = index.meta(photo);
+        let xmp = meta.xmp.ready()?;
+        let label = xmp.label.as_deref().and_then(|text| index.label_of(text));
+        Some((xmp.clone(), label))
     }
 
     /// A rating, flag or label key was accepted for `photo`.
@@ -319,7 +335,10 @@ impl MainViewModel {
             index.complete(event);
         }
         self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
-        self.try_apply_view()
+        let mut result = self.try_apply_view();
+        // The cells show what was read.
+        result.workspace |= self.workspace_cells_shown();
+        result
     }
 
     /// Something runs that a change of the visible list must wait for.

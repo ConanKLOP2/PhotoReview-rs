@@ -578,6 +578,9 @@ impl MainWindowInner {
         if let Some(cache) = self.current_cache() {
             cache.clear();
         }
+        if let Some(thumbnails) = self.thumbnail_cache() {
+            thumbnails.clear();
+        }
         if let Some(composer) = self.current_composer() {
             composer.cancel_crossfade();
         }
