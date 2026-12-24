@@ -14,8 +14,9 @@
 //! - a deleted or moved photo takes what was read and noted with it ([`MetadataIndex::forget_removed`]), so another
 //!   file that gets its name is judged by its own sidecar;
 //! - [`MetadataIndex::request_badges`] (the workspace cells, step W7) is a second lane with its own worker: it does not
-//!   count as busy, waits at most one gate slice per photo and gives way to a [`MetadataIndex::request`] of the same
-//!   photo, so a view that needs nothing is not held back and badges arrive also while the preload never rests.
+//!   count as busy and waits at most one gate slice per photo, so a view that needs nothing is not held back and badges
+//!   arrive also while the preload never rests, also for photos that a [`MetadataIndex::request`] still has queued.
+//!   Whichever lane gets a sidecar first takes it off the other one.
 //!
 //! The view model owns the index on the UI thread and hands the worker's [`IndexEvent`] back to
 //! [`MetadataIndex::complete`] (plan PR L5).
@@ -31,7 +32,7 @@ use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::meta::{ExifMeta, FlagValue, Loaded, PhotoMeta, Stars, XmpMeta};
 use pr_core::metadata::{Flag, Label, LabelNames, XmpChange, XmpMetadata, metadata_key, read_photo_xmp};
 use pr_core::sync::CancelToken;
-use pr_core::text::ignore_case_key;
+use pr_core::text::{eq_ignore_case, ignore_case_key};
 use pr_imaging::exif_summary::ExifSummary;
 use pr_imaging::metadata_reader::{ExifRead, ExifReader};
 use pr_imaging::preload::scheduler::PreloadScheduler;
@@ -197,6 +198,8 @@ pub struct IndexEvent {
     moves: u64,
     /// The label names the worker loaded for this photo.
     names: Option<LabelNames>,
+    /// From the badge lane.
+    badge: bool,
 }
 
 #[derive(Debug)]
@@ -366,10 +369,6 @@ impl MetadataIndex {
                 }
                 entry.asked.exif |= wanted.exif;
                 entry.asked.xmp |= wanted.xmp;
-                if wanted.xmp && self.badge_asked.contains(&key) {
-                    // The view's read takes over a badge read that has not started.
-                    queue.badges.retain(|job| ignore_case_key(&job.photo) != key);
-                }
                 let revision = revision_of(&self.revisions, photo);
                 let moves = self.moves.get(&key).copied().unwrap_or(0);
                 if let Some(job) = waiting.get(&key).and_then(|&index| queue.waiting.get_mut(index)) {
@@ -400,10 +399,11 @@ impl MetadataIndex {
             }
             for photo in photos {
                 let key = ignore_case_key(photo);
+                // One that only waits in the view's queue is not known: that lane may reach it much later.
                 let known = self
                     .entries
                     .get(&key)
-                    .is_some_and(|entry| entry.asked.xmp || entry.meta.xmp.ready().is_some());
+                    .is_some_and(|entry| entry.meta.xmp.ready().is_some());
                 if known || !self.badge_asked.insert(key.clone()) {
                     continue;
                 }
@@ -445,9 +445,26 @@ impl MetadataIndex {
             && revision == revision_of(&self.revisions, &event.photo)
         {
             entry.meta.xmp = Loaded::Ready(xmp);
-            entry.asked.xmp = false;
+            let queued_by_view = std::mem::take(&mut entry.asked.xmp);
+            if event.badge && queued_by_view {
+                self.drop_waiting_sidecar(&event.photo);
+            }
         }
         true
+    }
+
+    /// The badge lane read the sidecar of `photo`: the view's queue need not read it again.
+    fn drop_waiting_sidecar(&self, photo: &str) {
+        let mut queue = lock(&self.queue);
+        let Some(at) = queue.waiting.iter().position(|job| eq_ignore_case(&job.photo, photo)) else {
+            return;
+        };
+        if let Some(job) = queue.waiting.get_mut(at) {
+            job.needs.xmp = false;
+            if !job.needs.any() {
+                queue.waiting.remove(at);
+            }
+        }
     }
 
     /// What is known about `photo`, with the changes of this window over what was read.
@@ -688,6 +705,7 @@ impl Worker {
                 xmp: Some((revision, xmp)),
                 moves,
                 names: names.clone().filter(|_| !had_names),
+                badge: true,
             });
         }
     }
@@ -706,6 +724,10 @@ impl Worker {
                 } else {
                     queue.waiting.pop_front()
                 };
+                if let Some(job) = next.as_ref().filter(|job| job.needs.xmp) {
+                    // This read serves the badge too.
+                    queue.badges.retain(|badge| !eq_ignore_case(&badge.photo, &job.photo));
+                }
                 if next.is_none() {
                     queue.draining = false;
                 }
@@ -745,6 +767,7 @@ impl Worker {
                 xmp,
                 moves,
                 names: names.clone().filter(|_| !had_names),
+                badge: false,
             });
         }
     }

@@ -74,6 +74,8 @@ pub(super) struct ThumbnailState {
     rested: Option<u64>,
     rest_pending: bool,
     retry_pending: bool,
+    /// A transient failure arrived while a wait was running: it may belong to a list that wait was not started for.
+    retry_owed: bool,
     retries: u8,
 }
 
@@ -114,6 +116,7 @@ impl MainViewModel {
         if other_folder || state.visible != visible {
             state.generation = state.generation.wrapping_add(1);
             state.rested = None;
+            state.retry_owed = false;
             state.retries = 0;
         }
         state.visible = visible;
@@ -197,6 +200,10 @@ impl MainViewModel {
 
     /// The photo on screen is the current one, or it cannot be shown: thumbnails may load.
     fn current_photo_settled(&self) -> bool {
+        // The current path is set before the stat and the decode, so it alone does not say the photo is on screen.
+        if self.presenter.is_current_photo_loading() {
+            return false;
+        }
         if self.presenter.multi_view_visible() || self.presenter.status_is_error() {
             return true;
         }
@@ -245,15 +252,25 @@ impl MainViewModel {
         let later = event.is_later();
         let state = &mut self.workspace.thumbnails;
         let stored = state.loader.as_mut().is_some_and(|loader| loader.complete(event));
-        if later && !state.retry_pending && state.retries < LATER_RETRIES && !self.is_closed {
-            state.retry_pending = true;
-            let generation = state.generation;
-            self.start_cell_wait(LATER_DELAY, ThumbnailDelay::Retry { generation });
+        if later && !self.is_closed {
+            self.retry_later();
         }
         if stored {
             workspace_change()
         } else {
             ChangeSet::default()
+        }
+    }
+
+    /// Starts the wait before a transient failure is asked again, or notes that one is owed after the running wait.
+    fn retry_later(&mut self) {
+        let state = &mut self.workspace.thumbnails;
+        if state.retry_pending {
+            state.retry_owed = true;
+        } else if state.retries < LATER_RETRIES {
+            state.retry_pending = true;
+            let generation = state.generation;
+            self.start_cell_wait(LATER_DELAY, ThumbnailDelay::Retry { generation });
         }
     }
 
@@ -265,11 +282,15 @@ impl MainViewModel {
         match event {
             ThumbnailDelay::Retry { generation } => {
                 state.retry_pending = false;
+                let owed = std::mem::take(&mut state.retry_owed);
                 if generation == state.generation {
                     state.retries = state.retries.saturating_add(1);
                     if let Some(loader) = state.loader.as_mut() {
                         loader.want(&state.visible, &state.ahead);
                     }
+                } else if owed {
+                    // The wait was for a list that is gone: the one on screen gets its own.
+                    self.retry_later();
                 }
             }
             ThumbnailDelay::BadgesRested { generation } => {

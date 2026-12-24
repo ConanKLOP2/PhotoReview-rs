@@ -642,6 +642,18 @@ impl ImagePresenter {
         self.current_navigation_path.as_deref()
     }
 
+    /// Rust only: a present has not put its preview (or its failure) on screen yet. The work after the preview (status
+    /// line, dimensions, compare partner) does not count.
+    pub fn is_current_photo_loading(&self) -> bool {
+        self.navigation.as_ref().is_some_and(|nav| {
+            self.clock.is_navigation_current(nav.token)
+                && matches!(
+                    nav.phase,
+                    Phase::AwaitInitialStat | Phase::AwaitPreview { .. } | Phase::AwaitRecheckStat
+                )
+        })
+    }
+
     /// C# `CurrentOriginalWidth`.
     pub fn current_original_width(&self) -> i32 {
         self.current_original_width

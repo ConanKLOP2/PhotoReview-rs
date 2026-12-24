@@ -296,3 +296,55 @@ fn a_transient_failure_is_retried_a_bounded_number_of_times() {
         .count();
     assert_eq!(full, 1 + usize::from(pr_app::viewmodels::main::LATER_RETRIES));
 }
+
+#[test]
+fn a_transient_failure_of_a_new_list_is_retried_although_an_older_wait_still_runs() {
+    let mut rig = Rig::new(2, true);
+    let cell = |rig: &Rig, index: usize| {
+        vec![ThumbRequest {
+            path: rig.paths[index].clone(),
+            stat: None,
+        }]
+    };
+    // The first list fails; its wait is started and not run yet.
+    let first = cell(&rig, 0);
+    rig.env.vm.want_thumbnails(first, Vec::new());
+    rig.workers.run_all();
+    rig.env.pump();
+    // The list moves and the new one fails too, while that wait still runs.
+    let second = cell(&rig, 1);
+    rig.env.vm.want_thumbnails(second, Vec::new());
+    rig.workers.run_all();
+    rig.env.pump();
+    rig.drain();
+
+    let full = rig
+        .source
+        .loads
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(name, effort)| name == "01.jpg" && *effort == Effort::Full)
+        .count();
+    assert_eq!(full, 1 + usize::from(pr_app::viewmodels::main::LATER_RETRIES));
+}
+
+#[test]
+fn no_thumbnail_is_loaded_before_the_current_photo_is_on_screen() {
+    let mut rig = Rig::new(4, false);
+    let show = filmstrip::action(&click(2, false), None, &rig.snapshot(0.0)).expect("a cell");
+    filmstrip::apply(&mut rig.env.vm, &show);
+    assert_eq!(rig.env.vm.catalog().current_index(), 2);
+
+    rig.want();
+    rig.workers.run_all();
+    assert!(
+        rig.source.loads.lock().unwrap().is_empty(),
+        "the photo is still loading"
+    );
+
+    rig.env.settle();
+    rig.want();
+    rig.drain();
+    assert!(!rig.source.loads.lock().unwrap().is_empty());
+}
