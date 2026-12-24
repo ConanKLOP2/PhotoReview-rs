@@ -1,6 +1,6 @@
 //! Rust-only (no C# counterpart): the Develop panel (steps W6 and W10): one value text and one mouse slider per edit
 //! parameter, Reset all and Before/After. While the row of the chosen parameter is on screen the overlay's edit panel
-//! is hidden (`develop_values_visible`). The rows themselves are in [`edit_rows`](super::edit_rows).
+//! is hidden (`develop_values_visible`). The rows themselves are in [`edit_rows`].
 
 use crate::input::primitives::RectD;
 use crate::localization::feature_texts::{self, FeatureText};
@@ -14,7 +14,7 @@ use crate::workspace::panels::edit_rows::{self, CODE_BITS, SliderRow};
 use crate::workspace::scene::ItemKind;
 
 /// An item id is the gesture (low 24 bits of it) above a code: the rows have those of
-/// [`edit_rows`](super::edit_rows), the buttons these.
+/// [`edit_rows`], the buttons these.
 const RESET_CODE: u32 = 128;
 const BEFORE_CODE: u32 = 129;
 const CROP_CODE: u32 = 130;
