@@ -533,22 +533,13 @@ impl MainViewModel {
         result
     }
 
-    /// Rust-only (R6): Undo takes a rating, flag or label change when it is newer than the file action that could be
-    /// undone, or when there is none. `None`: the file Undo runs as before. Writes must be done (`metadata_busy`).
+    /// Rust-only (R6): the Undo of a rating, flag or label change, for when [`newest_undo`](Self::newest_undo) is that.
+    /// `None`: there is none. Writes must be done (`metadata_busy`).
     pub(super) fn undo_metadata(&mut self) -> Option<ChangeSet> {
         if !self.rating_enabled() {
             return None;
         }
         let stamp = self.metadata.as_ref()?.undo_stamp()?;
-        if self.file_undo_ticket.is_some_and(|ticket| ticket >= stamp)
-            && self
-                .undo_service
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .has_last_undo_action()
-        {
-            return None;
-        }
         if self.metadata.as_ref()?.undo_batch().is_some() {
             return Some(self.undo_rating_batch(stamp));
         }

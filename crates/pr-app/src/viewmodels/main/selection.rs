@@ -2,7 +2,7 @@
 //!
 //! The set itself is [`PhotoSelection`](crate::viewmodels::selection::PhotoSelection). It is live only in the Library
 //! Grid and Loupe: Develop, Compare and Survey keep it and do not use it; Classic never has one. While it is live, a
-//! command for one photo acts on all of it (`batch`, `batch_rating`, `batch_export`) or is refused.
+//! command for one photo acts on all of it (`batch`, `batch_rating`, `batch_collection`, `batch_export`) or is refused.
 
 use pr_core::metadata::XmpChange;
 
@@ -26,7 +26,7 @@ pub enum SelectKind {
 pub(super) enum PhotoCommand {
     File,
     Metadata(XmpChange),
-    Collection,
+    Collection { name: String },
     Edit,
     Export,
     ExternalEditor,
@@ -104,6 +104,7 @@ impl MainViewModel {
         }
         let command = match command {
             PhotoCommand::Metadata(change) => return Some(self.rate_selection(change)),
+            PhotoCommand::Collection { name } => return Some(self.add_selection_to_collection(name)),
             PhotoCommand::Export => return Some(self.export_selection()),
             refused => refused,
         };

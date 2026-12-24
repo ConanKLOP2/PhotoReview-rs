@@ -4,6 +4,7 @@
 //! - One job at a time, in the order of the keys, and none starts while the file-action gate is held. A file action or
 //!   Undo that gets the gate while a toggle is running waits for it, so a toggle never races the action that moves its
 //!   photo. A waiting toggle follows a move, a rename and their undo.
+//! - A change of the selected photos (`batch_collection`) is one job of the same queue.
 //! - A toggle makes no collection but the Quick Collection: one that another window deleted or renamed stays gone.
 //! - The list on screen is the one the last job read. It is read again when a folder opens and after a file action.
 //! - Every failed write, the follow of a file action included, is shown to the user; a failed read is only logged.
@@ -21,6 +22,7 @@ use pr_core::library::json_store::StoreError;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 
+use super::batch_collection::{CollectionBatch, CollectionUndo};
 use super::navigation::Deferred;
 use super::rating::AfterWrites;
 use super::selection::PhotoCommand;
@@ -42,6 +44,10 @@ pub(super) enum CollectionOp {
         /// The photo of the key, for the status line.
         photo: String,
     },
+    /// The selected photos go in; a member stays one.
+    Add(CollectionBatch),
+    /// The Undo of an `Add`: what it added goes out.
+    Remove(CollectionBatch),
     Create {
         name: String,
     },
@@ -55,11 +61,13 @@ pub(super) enum CollectionOp {
 }
 
 /// What a finished job did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CollectionDone {
     Nothing,
     Added,
     Removed,
+    /// An add of several photos: the files that were not members yet.
+    AddedNew(Vec<String>),
     NameTaken,
     /// The collection of a toggle is not in the file any more.
     Gone,
@@ -88,6 +96,7 @@ pub(super) struct CollectionsState {
     waiting_gate: bool,
     /// Window-close waiters kept until the writes are done.
     idle_waiters: RefCell<Vec<UiAction>>,
+    pub(super) undo: CollectionUndo,
 }
 
 impl CollectionsState {
@@ -99,9 +108,20 @@ impl CollectionsState {
         self.running.is_none() && self.queue.is_empty()
     }
 
-    /// A toggle is on its worker: a file action must not move its photo until it is over.
+    /// A change of members is on its worker: a file action must not move its photos until it is over.
     pub(super) fn toggle_running(&self) -> bool {
-        matches!(self.running, Some(CollectionOp::Toggle { .. }))
+        matches!(
+            self.running,
+            Some(CollectionOp::Toggle { .. } | CollectionOp::Add(_) | CollectionOp::Remove(_))
+        )
+    }
+
+    /// An add of several photos, or its Undo, is running or queued: what Ctrl+Z would take is not settled yet.
+    pub(super) fn batch_outstanding(&self) -> bool {
+        self.running
+            .iter()
+            .chain(&self.queue)
+            .any(|op| matches!(op, CollectionOp::Add(_) | CollectionOp::Remove(_)))
     }
 
     /// A change is running or queued.
@@ -124,18 +144,28 @@ impl CollectionsState {
             .is_some_and(|keys| entry_keys(entry).iter().any(|key| keys.contains(key)))
     }
 
-    /// Files were moved or renamed: the toggles that still wait follow them.
+    /// Files were moved or renamed: the changes that still wait, and the Undo on offer, follow them.
     pub(super) fn retarget(&mut self, moves: &PathKeyMap) {
+        let follow = |path: &mut String| {
+            if let Some(new) = moves.get(path) {
+                path.clone_from(new);
+            }
+        };
         for op in &mut self.queue {
-            let CollectionOp::Toggle { paths, photo, .. } = op else {
-                continue;
-            };
-            for path in paths.iter_mut().chain(std::iter::once(photo)) {
-                if let Some(new) = moves.get(path) {
-                    path.clone_from(new);
+            match op {
+                CollectionOp::Toggle { paths, photo, .. } => {
+                    paths.iter_mut().chain(std::iter::once(photo)).for_each(follow);
                 }
+                CollectionOp::Add(batch) | CollectionOp::Remove(batch) => {
+                    batch.photos.iter_mut().flatten().for_each(follow);
+                }
+                CollectionOp::Load
+                | CollectionOp::Create { .. }
+                | CollectionOp::Rename { .. }
+                | CollectionOp::Delete { .. } => {}
             }
         }
+        self.undo.retarget(moves);
     }
 
     fn replace(&mut self, list: Vec<Collection>) {
@@ -168,6 +198,21 @@ fn run(store: &CollectionStore, op: &CollectionOp) -> (Result<CollectionDone, St
             Some(true) => CollectionDone::Added,
             Some(false) => CollectionDone::Removed,
             None => CollectionDone::Gone,
+        }),
+        CollectionOp::Add(batch) => store.add_new(&batch.name, &batch.files()).map(|added| match added {
+            Some(new) => CollectionDone::AddedNew(new),
+            None => CollectionDone::Gone,
+        }),
+        CollectionOp::Remove(batch) => store.remove(&batch.name, &batch.files()).and_then(|()| {
+            let there = store
+                .load()?
+                .iter()
+                .any(|other| eq_ignore_case(&other.name, &batch.name));
+            Ok(if there {
+                CollectionDone::Nothing
+            } else {
+                CollectionDone::Gone
+            })
         }),
         CollectionOp::Create { name } => store.create(name).map(|created| {
             if created {
@@ -234,10 +279,11 @@ impl MainViewModel {
 
     /// Queues the toggle of the photo on screen (the selected cell of Compare), fixed now.
     pub(super) fn toggle_in_collection(&mut self, name: &str) -> ChangeSet {
-        if let Some(refused) = self.route_photo_command(PhotoCommand::Collection) {
+        if let Some(refused) = self.route_photo_command(PhotoCommand::Collection { name: name.to_owned() }) {
             return refused;
         }
         if let Some(photo) = self.action_source() {
+            self.drop_collection_undo();
             let paths = self.photo_paths(&photo);
             self.queue_collection_op(CollectionOp::Toggle {
                 name: name.to_owned(),
@@ -352,7 +398,13 @@ impl MainViewModel {
                 self.log
                     .error(&format!("Collections could not be read: {detail}"), None);
             }
-            Err(detail) => result.merge(self.report_collection_failure(&detail)),
+            Err(detail) => {
+                // What was not taken out is offered once more.
+                if let CollectionOp::Remove(batch) = &op {
+                    self.collections.undo.offer_again(batch.clone());
+                }
+                result.merge(self.report_collection_failure(&detail));
+            }
         }
         self.start_collection_job();
         // Before anything can release a waiter: a waiting close must not run under the dialog.
@@ -370,13 +422,14 @@ impl MainViewModel {
     }
 
     fn collection_done(&mut self, op: &CollectionOp, done: CollectionDone) -> ChangeSet {
-        match (op, done) {
+        match (op, &done) {
             (CollectionOp::Toggle { name, photo, .. }, CollectionDone::Added | CollectionDone::Removed) => {
+                let added = done == CollectionDone::Added;
                 let text = self.with_ctx(|ctx| {
                     let code = ctx.texts.code();
                     let name = display_name(name, code);
                     let file = get_file_name(photo);
-                    let sentence = if done == CollectionDone::Added {
+                    let sentence = if added {
                         FeatureText::CollectionAdded { name: &name, file }
                     } else {
                         FeatureText::CollectionRemoved { name: &name, file }
@@ -385,7 +438,15 @@ impl MainViewModel {
                 });
                 self.set_status_text(&text)
             }
-            (CollectionOp::Toggle { name, .. } | CollectionOp::Rename { from: name, .. }, CollectionDone::Gone) => {
+            (CollectionOp::Add(batch), CollectionDone::AddedNew(new)) => self.collection_batch_added(batch, new),
+            (CollectionOp::Remove(batch), CollectionDone::Nothing) => self.collection_batch_removed(batch),
+            (
+                CollectionOp::Toggle { name, .. }
+                | CollectionOp::Rename { from: name, .. }
+                | CollectionOp::Add(CollectionBatch { name, .. })
+                | CollectionOp::Remove(CollectionBatch { name, .. }),
+                CollectionDone::Gone,
+            ) => {
                 let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::CollectionGone { name }));
                 self.set_failure_status(&text)
             }
@@ -394,9 +455,11 @@ impl MainViewModel {
             }
             (CollectionOp::Rename { from, to }, _) => {
                 self.library.rename_shown_collection(from, to);
+                self.collections.undo.rename(from, to);
                 ChangeSet::default()
             }
             (CollectionOp::Delete { name }, _) => {
+                self.collections.undo.forget(name);
                 if self
                     .library_collection()
                     .is_some_and(|shown| eq_ignore_case(shown, name))

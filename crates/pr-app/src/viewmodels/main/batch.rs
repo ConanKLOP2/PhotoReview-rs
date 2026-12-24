@@ -126,7 +126,7 @@ enum BatchTo {
 }
 
 /// The image files an entry stands for.
-fn image_paths(entry: &CatalogEntry) -> Vec<String> {
+pub(super) fn image_paths(entry: &CatalogEntry) -> Vec<String> {
     match &entry.capture_group {
         Some(group) => group.image_paths().to_vec(),
         None => vec![entry.path().to_owned()],

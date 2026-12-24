@@ -20,6 +20,7 @@
 //! | `thumbnails` | Rust-only (W7): the thumbnails and badges of the workspace cells |
 
 mod batch;
+mod batch_collection;
 mod batch_export;
 mod batch_rating;
 mod collections;

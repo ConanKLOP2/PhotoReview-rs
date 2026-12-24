@@ -14,7 +14,6 @@ use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
 use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
 use pr_app::localization::feature_texts::{self, FeatureText};
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
-use pr_app::menus::collections::CollectionAction;
 use pr_app::menus::edit::EditAction;
 use pr_app::viewmodels::main::{
     ExternalEditorFailure, ExternalEditorLauncher, MainViewModel, SelectKind, WorkspaceStore,
@@ -28,7 +27,7 @@ use pr_core::edit::preset::PresetValues;
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
 use pr_core::io::physical::PhysicalFileSystem;
-use pr_core::library::collections::{CollectionStore, QUICK_COLLECTION};
+use pr_core::library::collections::CollectionStore;
 use pr_core::library::json_store::StoreError;
 use pr_core::metadata::{Replaced, XmpChange};
 use pr_core::settings::external_editors::ExternalEditor;
@@ -261,16 +260,13 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
         K::RenameFile => {
             vm.prompt_rename_current();
         }
-        K::ToggleQuickCollection => {
-            vm.toggle_quick_collection();
-        }
         K::PasteEdits => {
             vm.apply_workspace_command(ReviewCommand::PASTE_EDITS);
         }
         // Delete, Move, Copy and the configured actions (`batch_recycle.rs`, `batch_move_copy.rs`), rating, flag and
-        // label (`batch_rating.rs`) and the export (`batch_export.rs`) take the whole selection. The survey mark and the
-        // RAW/JPEG toggle stay single; the rest is not about one photo, or is only routed in Develop, Compare or the
-        // survey, where there is no selection.
+        // label (`batch_rating.rs`), the Quick Collection (`batch_collection.rs`) and the export (`batch_export.rs`) take
+        // the whole selection. The survey mark and the RAW/JPEG toggle stay single; the rest is not about one photo, or
+        // is only routed in Develop, Compare or the survey, where there is no selection.
         K::Recycle
         | K::RunAction
         | K::MoveToFolder
@@ -278,6 +274,7 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
         | K::SetRating
         | K::SetFlag
         | K::SetLabel
+        | K::ToggleQuickCollection
         | K::ExportJpeg
         | K::MarkForSurvey
         | K::ToggleCaptureMember
@@ -422,6 +419,7 @@ fn every_command_for_one_photo_is_refused_with_a_selection() {
                 | K::SetRating
                 | K::SetFlag
                 | K::SetLabel
+                | K::ToggleQuickCollection
                 | K::ExportJpeg
         );
         if kind.acts_on_selection() && !batched {
@@ -439,9 +437,6 @@ fn every_menu_panel_and_toolbar_action_on_a_photo_is_refused_with_a_selection() 
     let current = rig.paths[0].clone();
     let epoch = rig.env.vm.folder_load_epoch();
 
-    rig.refused("collections menu and panel", |vm| {
-        vm.apply_collection_action(&current, epoch, &CollectionAction::Toggle(QUICK_COLLECTION.to_owned()));
-    });
     rig.refused("paste", |vm| {
         vm.apply_edit_action(&current, epoch, &EditAction::Paste);
     });

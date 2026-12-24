@@ -1098,6 +1098,8 @@ impl MainViewModel {
         session.dirty = true;
         let dragging = session.drag.is_some();
         let photo = session.photo.clone();
+        // Rust-only (multi-select, D17): an edit has no Library Undo.
+        self.drop_collection_undo();
         self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
         // A change is shown: Before/After ends. The crop frame lies on the whole photo.
         let screen = self.crop_look(&recipe);
