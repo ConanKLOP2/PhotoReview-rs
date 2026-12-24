@@ -6,7 +6,7 @@ use crate::support;
 use std::collections::HashSet;
 use std::io;
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -55,6 +55,9 @@ impl FileReplacer for RenameReplacer {
 struct Scripted {
     calls: Mutex<Vec<String>>,
     failing: HashSet<&'static str>,
+    all_fail: bool,
+    /// Files that hold the asked value already, once `unchanged` is set.
+    unchanged: AtomicBool,
     unknown: HashSet<&'static str>,
     /// The write of this file opens the first gate and waits for the second.
     stop_at: Option<(&'static str, Arc<Gate>, Arc<Gate>)>,
@@ -75,8 +78,11 @@ impl MetadataWriter for Scripted {
             reached.open();
             assert!(release.wait(), "released");
         }
-        if self.failing.contains(name.as_str()) {
+        if self.all_fail || self.failing.contains(name.as_str()) {
             return Err(MetadataFailure::Folder(io::Error::other("fake")));
+        }
+        if self.unchanged.load(Ordering::SeqCst) {
+            return Ok(Replaced::Nothing);
         }
         if self.unknown.contains(name.as_str()) {
             return Ok(Replaced::Unknown);
@@ -539,6 +545,28 @@ fn a_batch_newer_than_a_delete_is_taken_back_first() {
 }
 
 #[test]
+fn a_batch_that_changed_nothing_is_not_skipped_silently_by_ctrl_z() {
+    let writer = Arc::new(Scripted::default());
+    let mut rig = Rig::scripted(&writer);
+    // One rating of the current photo, older than the batch.
+    rig.rate(3);
+    writer.unchanged.store(true, Ordering::SeqCst);
+    rig.select_all();
+    rig.rate(5);
+    let written = lock(&writer.calls).len();
+
+    rig.undo();
+
+    assert_eq!(rig.env.vm.status_text(), batch_texts::nothing_to_undo("en"));
+    assert_eq!(lock(&writer.calls).len(), written, "nothing older is taken back");
+    assert!(!rig.env.vm.is_file_action_in_progress());
+
+    rig.undo();
+
+    assert_eq!(lock(&writer.calls).len(), written + 1, "now the older rating");
+}
+
+#[test]
 fn a_delete_newer_than_a_batch_is_taken_back_first() {
     let writer = Arc::new(Scripted::default());
     let mut rig = Rig::scripted(&writer);
@@ -638,6 +666,30 @@ fn esc_during_the_undo_keeps_what_was_not_taken_back_on_offer() {
 
     assert_eq!(lock(&writer.calls).len(), 8);
     assert_eq!(rig.confirmations()[2], batch_rating_texts::confirm_undo("en", 4, 0));
+}
+
+#[test]
+fn a_window_close_lists_at_most_twenty_failed_writes() {
+    let writer = Arc::new(Scripted {
+        all_fail: true,
+        ..Scripted::default()
+    });
+    let names: Vec<String> = (0..25).map(|index| format!("{index:02}.jpg")).collect();
+    let connected = Arc::clone(&writer);
+    let mut rig = Rig::new(&names, move |env| {
+        env.vm.set_metadata_writer(connected, true);
+    });
+    rig.select_all();
+    rig.press(3);
+
+    assert!(rig.env.vm.defer_close_for_file_action());
+    rig.env.settle();
+
+    let errors = rig.errors();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let lines: Vec<&str> = errors[0].1.lines().collect();
+    assert_eq!(lines.len(), 21, "{lines:?}");
+    assert_eq!(lines[20], "…and 5 more");
 }
 
 #[test]

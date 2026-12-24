@@ -21,7 +21,7 @@
 //! The view model owns the index on the UI thread and hands the worker's [`IndexEvent`] back to
 //! [`MetadataIndex::complete`] (plan PR L5).
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -290,8 +290,10 @@ pub struct MetadataIndex {
     generation: u64,
     cancel: CancelToken,
     queue: Arc<Mutex<Queue>>,
-    /// By the path, OrdinalIgnoreCase.
-    entries: HashMap<String, Entry>,
+    /// By the path, OrdinalIgnoreCase. Ordered, so that the photos of one `metadata_key` are found without a search.
+    entries: BTreeMap<String, Entry>,
+    /// Entries looked at to outdate sidecar values; a test holds this against the size of the folder.
+    examined: u64,
     /// By the path: badge reads queued or running. Not counted by `is_busy`.
     badge_asked: HashSet<String>,
     /// By `metadata_key`, so a RAW and its JPEG share it. What still waits for its write is kept across folders.
@@ -337,7 +339,8 @@ impl MetadataIndex {
             generation: 0,
             cancel: CancelToken::new(),
             queue: Arc::new(Mutex::new(Queue::default())),
-            entries: HashMap::new(),
+            entries: BTreeMap::new(),
+            examined: 0,
             badge_asked: HashSet::new(),
             changed: HashMap::new(),
             revisions: HashMap::new(),
@@ -637,12 +640,31 @@ impl MetadataIndex {
                 waiting.insert(ignore_case_key(&job.photo));
             }
         }
-        for (path, entry) in &mut self.entries {
-            if keys.contains(&metadata_key(path)) {
-                entry.meta.xmp = Loaded::Pending;
-                entry.asked.xmp = waiting.contains(path);
+        for key in keys {
+            // Only the key itself and `<key>.<extension>` can have it.
+            for prefix in [key.clone(), format!("{key}.")] {
+                let exact = prefix.len() == key.len();
+                let held = self.entries.range_mut(prefix.clone()..).take_while(|(path, _)| {
+                    if exact {
+                        **path == prefix
+                    } else {
+                        path.starts_with(&prefix)
+                    }
+                });
+                for (path, entry) in held {
+                    self.examined += 1;
+                    if metadata_key(path) == *key {
+                        entry.meta.xmp = Loaded::Pending;
+                        entry.asked.xmp = waiting.contains(path);
+                    }
+                }
             }
         }
+    }
+
+    /// How many entries were looked at to outdate sidecar values since the index was made.
+    pub fn entries_examined(&self) -> u64 {
+        self.examined
     }
 
     /// Files were renamed: the changes of this window follow their sidecar, and what was read under the old and the new

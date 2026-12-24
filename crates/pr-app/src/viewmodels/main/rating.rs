@@ -23,6 +23,7 @@ use crate::coordinators::metadata::{
 };
 use crate::coordinators::zoom_detail::catch_job;
 use crate::input::review_command::ReviewCommand;
+use crate::localization::batch_texts;
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::overlay::metadata_badge::badge_text;
 
@@ -725,7 +726,9 @@ impl MainViewModel {
         {
             return;
         }
-        let message = std::mem::take(&mut self.close_failures).join("\n");
+        let failures = std::mem::take(&mut self.close_failures);
+        // Cut to a height a dialog can show; the log has every line.
+        let message = self.with_ctx(|ctx| batch_texts::listed(ctx.texts.code(), &failures));
         let title = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::NotSavedTitle));
         self.dialog_service.show_error(&title, &message);
     }

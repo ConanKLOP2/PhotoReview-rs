@@ -1056,6 +1056,8 @@ pub struct MetadataCoordinator {
     queue: Arc<Mutex<Queue>>,
     next_seq: u64,
     undo: Option<UndoSlot>,
+    /// The `stamp` of the last batch that had something to offer.
+    offered_batch: Option<u64>,
     /// Accepted, not reported back and not replaced by a newer key, in key order.
     unsaved: Vec<Change>,
     /// What the sidecars held at the last read, plus what this window saved since, by `metadata_key`.
@@ -1090,6 +1092,7 @@ impl MetadataCoordinator {
             queue: Arc::new(Mutex::new(Queue::default())),
             next_seq: 0,
             undo: None,
+            offered_batch: None,
             unsaved: Vec::new(),
             saved: HashMap::new(),
             forgotten: HashMap::new(),
@@ -1128,6 +1131,11 @@ impl MetadataCoordinator {
             .as_ref()
             .and_then(|slot| slot.records.first())
             .map(|record| record.stamp)
+    }
+
+    /// Whether a write of the batch with `stamp` replaced something that could be taken back.
+    pub fn batch_offered(&self, stamp: u64) -> bool {
+        self.offered_batch == Some(stamp)
     }
 
     /// Takes the change that can be undone: one level. `None` when it is a batch, which stays.
@@ -1215,6 +1223,9 @@ impl MetadataCoordinator {
 
     /// Keep `record` for Undo unless what is on offer is newer.
     fn offer(&mut self, mut record: UndoRecord, batch: Option<u64>) {
+        if batch.is_some() {
+            self.offered_batch = Some(record.stamp);
+        }
         let id = batch.unwrap_or(record.seq);
         let joins = match &self.undo {
             Some(slot) if batch.is_some() && slot.batch && slot.id == id => true,

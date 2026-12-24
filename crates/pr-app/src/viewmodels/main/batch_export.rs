@@ -214,6 +214,10 @@ impl MainViewModel {
         if let Some(run) = self.export.batch.as_mut() {
             run.confirmed = true;
         }
+        // An export has no Undo, and it takes its own place in the order of Ctrl+Z.
+        let stamp = self.next_ticket;
+        self.next_ticket += 1;
+        self.note_nothing_to_undo(stamp);
         self.submit_batch_export()
     }
 

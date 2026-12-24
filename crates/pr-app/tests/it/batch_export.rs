@@ -475,3 +475,23 @@ fn a_retry_exports_the_raw_also_after_the_user_moved_on() {
 
     assert_eq!(rig.exported(), ["1.cr3", "2.jpg", "3.jpg", "1.cr3", "2.jpg"]);
 }
+
+#[test]
+fn ctrl_z_after_an_export_says_so_before_it_takes_an_older_delete() {
+    let mut rig = Rig::with(EnvOptions::default(), &NAMES);
+    rig.env.vm.recycle();
+    rig.env.settle();
+    rig.select_to(3);
+    rig.export();
+
+    rig.env.vm.undo();
+    rig.env.settle();
+
+    assert_eq!(rig.env.vm.status_text(), batch_texts::nothing_to_undo("en"));
+    assert_eq!(rig.env.bin.restore_calls(), 0);
+
+    rig.env.vm.undo();
+    rig.env.settle();
+
+    assert_eq!(rig.env.bin.restore_calls(), 1);
+}

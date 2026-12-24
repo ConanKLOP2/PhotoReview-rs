@@ -392,6 +392,15 @@ impl MainViewModel {
         let Some(mut run) = self.rating_batch.take() else {
             return ChangeSet::default();
         };
+        // Nothing held the value already, every write failed or Esc dropped them all.
+        if !run.undo
+            && !self
+                .metadata
+                .as_ref()
+                .is_some_and(|metadata| metadata.batch_offered(run.stamp))
+        {
+            self.note_nothing_to_undo(run.stamp);
+        }
         let mut forget = std::mem::take(&mut run.forget);
         // A key pressed since holds the newer value.
         if let Some(metadata) = self.metadata.as_ref() {

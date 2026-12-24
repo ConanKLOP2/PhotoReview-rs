@@ -5,7 +5,7 @@
 //! holds the same lines as that many single actions (no batch id). There is no way to ask this API for a permanent
 //! delete. Threading (R0003): both calls are BLOCKING; the caller runs them on a worker.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::abstractions::FileStat;
@@ -19,12 +19,14 @@ use crate::file_actions::types::{
 };
 use crate::model::FileOperationType;
 use crate::sync::CancelToken;
-use crate::text::dotnet_path::{get_directory_name, get_file_name, get_full_path, is_path_rooted};
+use crate::text::dotnet_path::{
+    get_directory_name, get_file_name, get_file_name_without_extension, get_full_path, is_path_rooted,
+};
 use crate::text::{eq_ignore_case, ignore_case_key};
 use crate::time::DateTimeUtc;
 
-/// Room kept in the Recycle Bin for the sidecars of one photo. They are not listed while planning (that would read
-/// every folder once per photo), and each action still checks its own files.
+/// The least room kept in the Recycle Bin for the sidecars of one photo, also for one that appears after planning.
+/// Larger sidecars count with their real size.
 pub const SIDECAR_ALLOWANCE_BYTES: u64 = 1024 * 1024;
 
 /// One selected photo: the listed path and, for a capture shown as one entry, its group.
@@ -286,19 +288,75 @@ impl FileActionService {
             last_write_utc: JournalDateTime::utc(written),
             permanent: false,
         };
-        let allowance = i64::try_from(SIDECAR_ALLOWANCE_BYTES).unwrap_or(i64::MAX);
+        let sidecars = if carrying {
+            self.sidecar_sizes(items)
+        } else {
+            Vec::new()
+        };
         let mut members = Vec::new();
-        for item in items {
+        for (index, item) in items.iter().enumerate() {
             members.extend(
                 item.files
                     .iter()
                     .map(|(path, stat)| member(path, size_of(stat), stat.last_write_utc)),
             );
-            if carrying {
-                members.push(member(&item.target.source, allowance, DateTimeUtc::MIN));
+            if let Some(&size) = sidecars.get(index) {
+                let room = i64::try_from(size.max(SIDECAR_ALLOWANCE_BYTES)).unwrap_or(i64::MAX);
+                members.push(member(&item.target.source, room, DateTimeUtc::MIN));
             }
         }
         errors::first_overflow(&*self.recycle_bin, &members).map(|first| first.source.clone())
+    }
+
+    /// Per item, the bytes of the unlisted sidecars beside its images, one listing per folder. A sidecar counts once.
+    fn sidecar_sizes(&self, items: &[BatchItem]) -> Vec<u64> {
+        let mut folders = HashMap::new();
+        let mut counted: HashSet<String> = items
+            .iter()
+            .flat_map(|item| &item.files)
+            .map(|(path, _)| ignore_case_key(path))
+            .collect();
+        items
+            .iter()
+            .map(|item| {
+                let mut total = 0_u64;
+                for (path, _) in item.files.iter().filter(|(path, _)| !is_companion_path(path)) {
+                    let folder = get_directory_name(path).unwrap_or_default();
+                    let sidecars = folders
+                        .entry(ignore_case_key(&folder))
+                        .or_insert_with(|| self.list_sidecars(&folder));
+                    // `<base>.xmp` and `.acr`, and `<file>.<ext>.xmp`.
+                    for stem in [get_file_name_without_extension(path), get_file_name(path)] {
+                        for (sidecar, size) in sidecars.get(&ignore_case_key(stem)).into_iter().flatten() {
+                            if counted.insert(ignore_case_key(sidecar)) {
+                                total = total.saturating_add(*size);
+                            }
+                        }
+                    }
+                }
+                total
+            })
+            .collect()
+    }
+
+    /// (path, size) of the sidecars of `folder`, by the name they sit beside. Empty when the folder cannot be listed:
+    /// the allowance then stands.
+    fn list_sidecars(&self, folder: &str) -> HashMap<String, Vec<(String, u64)>> {
+        let include = |path: &Path| path.to_str().is_some_and(is_companion_path);
+        let listing = self
+            .fs
+            .enumerate_files_with_stat(Path::new(folder), &include, &mut |_| {})
+            .unwrap_or_default();
+        let mut by_stem: HashMap<String, Vec<(String, u64)>> = HashMap::new();
+        for (path, stat) in listing {
+            if let (Some(path), Some(stat)) = (path.to_str(), stat) {
+                by_stem
+                    .entry(ignore_case_key(get_file_name_without_extension(path)))
+                    .or_default()
+                    .push((path.to_owned(), stat.length));
+            }
+        }
+        by_stem
     }
 
     /// Every planned file still has its size and write time, and no partner that was missing has appeared.

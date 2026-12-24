@@ -38,6 +38,8 @@ struct PastedUndo {
     /// The ticket of its key: it orders this Undo against those of files and ratings.
     stamp: u64,
     updates: Vec<EditUpdate>,
+    /// Its Undo already failed to write once.
+    retried: bool,
 }
 
 #[derive(Debug)]
@@ -327,12 +329,19 @@ impl MainViewModel {
             self.report_lost_edits(&event.outcome);
         }
         self.release_active_turn();
+        let mut given_up = false;
         let batch = match event.outcome {
             Ok(Some(batch)) => batch,
             outcome => {
                 // Nothing was written: an Undo is still on offer.
-                if let RunKind::Undo(undo) = run.kind {
-                    self.batch_edit.undo = Some(undo);
+                match run.kind {
+                    // Offered for good, a write that always fails would hide every older Undo.
+                    RunKind::Undo(undo) if outcome.is_ok() => self.batch_edit.undo = Some(undo),
+                    RunKind::Undo(undo) if !undo.retried => {
+                        self.batch_edit.undo = Some(PastedUndo { retried: true, ..undo });
+                    }
+                    RunKind::Undo(_) => given_up = true,
+                    RunKind::Apply(_) => self.note_nothing_to_undo(run.ticket),
                 }
                 if self.is_closed {
                     return ChangeSet::default();
@@ -340,7 +349,11 @@ impl MainViewModel {
                 return match outcome {
                     Err(detail) => {
                         self.log.error(&format!("A batch edit was not saved: {detail}"), None);
-                        let text = self.edit_text(|code| batch_edit_texts::not_saved(code, &detail));
+                        let mut text = self.edit_text(|code| batch_edit_texts::not_saved(code, &detail));
+                        if given_up {
+                            text.push(' ');
+                            text.push_str(&self.edit_text(batch_edit_texts::undo_given_up));
+                        }
                         self.set_failure_status(&text)
                     }
                     Ok(_) => {
@@ -364,10 +377,13 @@ impl MainViewModel {
         let written = batch.updates.len();
         let (title, summary, again) = match run.kind {
             RunKind::Apply(photos) => {
-                if !batch.updates.is_empty() {
+                if batch.updates.is_empty() {
+                    self.note_nothing_to_undo(run.ticket);
+                } else {
                     self.batch_edit.undo = Some(PastedUndo {
                         stamp: run.ticket,
                         updates: batch.updates,
+                        retried: false,
                     });
                 }
                 let unchanged = photos.len().saturating_sub(written + failed.len());
@@ -394,13 +410,23 @@ impl MainViewModel {
                     .filter(|update| failed.contains(&ignore_case_key(&update.target.path)))
                     .collect();
                 if !left.is_empty() {
-                    self.batch_edit.undo = Some(PastedUndo {
-                        stamp: undo.stamp,
-                        updates: left,
-                    });
+                    if undo.retried {
+                        given_up = true;
+                    } else {
+                        self.batch_edit.undo = Some(PastedUndo {
+                            stamp: undo.stamp,
+                            updates: left,
+                            retried: true,
+                        });
+                    }
                 }
                 let title = self.edit_text(batch_edit_texts::undo_title);
-                let summary = self.edit_text(|code| batch_edit_texts::undo_summary(code, written, kept, failed.len()));
+                let mut summary =
+                    self.edit_text(|code| batch_edit_texts::undo_summary(code, written, kept, failed.len()));
+                if given_up {
+                    summary.push(' ');
+                    summary.push_str(&self.edit_text(batch_edit_texts::undo_given_up));
+                }
                 (title, summary, None)
             }
         };

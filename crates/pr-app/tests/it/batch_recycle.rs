@@ -257,6 +257,42 @@ fn ctrl_z_asks_once_and_brings_every_photo_back_while_the_shown_one_stays() {
 }
 
 #[test]
+fn a_batch_that_ends_late_leaves_the_user_on_the_photo_they_moved_to() {
+    let mut rig = Rig::with_three();
+    rig.delete_to_first_file();
+    rig.env.vm.next();
+    rig.env.settle_holding("the next photo", &[WORKER], |_| false);
+    assert_eq!(rig.current(), "4.jpg");
+
+    assert!(rig.env.vm.cancel_batch());
+    rig.env.settle();
+
+    assert_eq!(rig.env.names(), ["1.jpg", "2.jpg", "3.jpg", "4.jpg"]);
+    assert_eq!(rig.current(), "4.jpg");
+    assert_eq!(rig.env.vm.selected_count(), 0);
+}
+
+#[test]
+fn the_end_of_a_batch_undo_does_not_look_at_the_restored_files_again() {
+    let mut rig = Rig::with_three();
+    rig.delete();
+    rig.env.vm.undo();
+    for file in 0..3 {
+        assert!(rig.env.runner.run_tagged(WORKER), "restore {file}");
+        // The last report is not delivered yet.
+        if file < 2 {
+            rig.env.pump();
+        }
+    }
+    // Gone after the last restore reported: only a second look on the UI thread would notice.
+    std::fs::remove_file(Path::new(&rig.folder).join("0.jpg")).expect("remove");
+
+    rig.env.settle();
+
+    assert_eq!(rig.env.names(), NAMES);
+}
+
+#[test]
 fn esc_stops_after_the_running_file_and_selects_what_did_not_run() {
     let mut rig = Rig::with_three();
     rig.delete_to_first_file();
@@ -402,6 +438,42 @@ fn another_folder_stops_the_batch_and_ctrl_z_opens_the_old_one_once() {
     assert_eq!(rig.env.names(), NAMES);
     assert!(rig.exists("0.jpg"));
     assert!(!rig.env.vm.is_file_action_in_progress());
+}
+
+#[test]
+fn a_folder_that_cannot_be_opened_during_a_batch_keeps_the_photos_that_did_not_run() {
+    let mut rig = Rig::with_three();
+    let missing = rig.env.root.join("nowhere").to_string_lossy().into_owned();
+    rig.delete_to_first_file();
+    rig.env.vm.open_folder(&missing, None).expect("open");
+    rig.env.settle_holding("the failed open", &[WORKER], |_| false);
+
+    rig.env.settle();
+
+    assert_eq!(rig.recycled(), ["0.jpg"]);
+    assert_eq!(rig.env.names(), ["1.jpg", "2.jpg", "3.jpg", "4.jpg"]);
+    assert_eq!(rig.pending_undo(), Some(1));
+}
+
+#[test]
+fn a_folder_that_cannot_be_opened_during_the_undo_keeps_the_restored_photos_listed() {
+    let mut rig = Rig::with_three();
+    let missing = rig.env.root.join("nowhere").to_string_lossy().into_owned();
+    rig.delete();
+    rig.env.vm.undo();
+    assert_eq!(rig.env.runner.count_of(WORKER), 1, "the first restore");
+    rig.env.vm.open_folder(&missing, None).expect("open");
+    rig.env.settle_holding("the failed open", &[WORKER], |_| false);
+
+    rig.env.settle();
+
+    assert_eq!(rig.env.bin.restore_calls(), 1);
+    assert_eq!(rig.env.names(), ["2.jpg", "3.jpg", "4.jpg"]);
+    assert_eq!(rig.pending_undo(), Some(2));
+
+    rig.undo();
+
+    assert_eq!(rig.env.names(), NAMES);
 }
 
 #[test]

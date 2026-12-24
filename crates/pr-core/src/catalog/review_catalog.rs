@@ -41,6 +41,8 @@ pub struct ReviewCatalog {
     index_rebuild_count: Cell<u32>,
     paths_cache: RefCell<Option<Arc<[String]>>>,
     structural_version: i32,
+    /// Calls of [`reset`](Self::reset): whether the list was replaced since it was read.
+    reset_count: u64,
     pub(super) current_index: i32,
     /// Rust-only filtered/sorted view (`catalog::view_state`).
     pub(super) view: ViewState,
@@ -67,6 +69,7 @@ impl ReviewCatalog {
             index_rebuild_count: Cell::new(0),
             paths_cache: RefCell::new(None),
             structural_version: 0,
+            reset_count: 0,
             current_index: -1,
             view: ViewState::default(),
         }
@@ -98,6 +101,11 @@ impl ReviewCatalog {
     /// `update_metadata`, nor by a call that returns false/empty without changing anything.
     pub fn structural_version(&self) -> i32 {
         self.structural_version
+    }
+
+    /// How often the list was replaced as a whole.
+    pub fn reset_count(&self) -> u64 {
+        self.reset_count
     }
 
     /// `Count`.
@@ -210,6 +218,7 @@ impl ReviewCatalog {
     /// replace all entries; remember the mode; `current_index = 0` if non-empty else `-1`; `invalidate_index`.
     pub fn reset(&mut self, entries: Vec<CatalogEntry>, raw_pair_mode: RawPairMode, sidecar_paths: Option<&[String]>) {
         self.assert_owner_thread("Reset");
+        self.reset_count = self.reset_count.wrapping_add(1);
         let fresh: Vec<CatalogEntry> = entries.into_iter().filter(|e| !e.path().trim().is_empty()).collect();
         self.entries = capture_groups::group_entries(&fresh, raw_pair_mode, sidecar_paths);
         self.raw_pair_mode = raw_pair_mode;
