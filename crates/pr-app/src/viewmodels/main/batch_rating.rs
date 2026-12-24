@@ -66,7 +66,8 @@ impl MainViewModel {
         self.with_ctx(|ctx| text(ctx.texts.code()))
     }
 
-    fn rating_batch_refused(&self) -> bool {
+    /// A batch that writes without the file-action gate never queues either.
+    pub(super) fn batch_refused_now(&self) -> bool {
         self.batch_running()
             || self.rating_batch.is_some()
             || self.is_file_action_in_progress()
@@ -169,7 +170,7 @@ impl MainViewModel {
         if self.is_closed {
             return ChangeSet::default();
         }
-        if self.rating_batch_refused() {
+        if self.batch_refused_now() {
             return self.show_operation_busy();
         }
         let epoch = self.folder_load_epoch;
@@ -195,7 +196,7 @@ impl MainViewModel {
             || list != self.catalog.structural_version()
             || self.selected_photos() != selected
             || !self.rating_enabled()
-            || self.rating_batch_refused()
+            || self.batch_refused_now()
             || self.rating_targets(&selected) != targets
         {
             let text = self.rating_text(batch_rating_texts::list_changed);

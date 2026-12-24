@@ -2,7 +2,7 @@
 //!
 //! The set itself is [`PhotoSelection`](crate::viewmodels::selection::PhotoSelection). It is live only in the Library
 //! Grid and Loupe: Develop, Compare and Survey keep it and do not use it; Classic never has one. While it is live, a
-//! command for one photo acts on all of it (`batch`, `batch_rating`, `batch_export`) or is refused.
+//! command for one photo acts on all of it (`batch`, `batch_rating`, `batch_collection`, `batch_export`) or is refused.
 
 use pr_core::metadata::XmpChange;
 
@@ -10,6 +10,7 @@ use super::state::{ChangeSet, MainProperty, MainViewModel};
 use super::workspace::workspace_change;
 use crate::input::shortcut_router::WorkspaceKeys;
 use crate::localization::workspace_texts::{self, WorkspaceText};
+use crate::menus::edit::EditAction;
 use crate::viewmodels::selection::{ListStamp, SelectOp};
 
 /// A selecting click on a cell.
@@ -26,8 +27,8 @@ pub enum SelectKind {
 pub(super) enum PhotoCommand {
     File,
     Metadata(XmpChange),
-    Collection,
-    Edit,
+    Collection { name: String },
+    Edit(EditAction),
     Export,
     ExternalEditor,
 }
@@ -104,7 +105,11 @@ impl MainViewModel {
         }
         let command = match command {
             PhotoCommand::Metadata(change) => return Some(self.rate_selection(change)),
+            PhotoCommand::Collection { name } => return Some(self.add_selection_to_collection(name)),
             PhotoCommand::Export => return Some(self.export_selection()),
+            PhotoCommand::Edit(edit @ (EditAction::Paste | EditAction::ApplyPreset(_))) => {
+                return Some(self.edit_selection(&edit));
+            }
             refused => refused,
         };
         self.log
@@ -166,6 +171,7 @@ impl MainViewModel {
         let visible = self.catalog.paths();
         let stamp = self.selection_stamp();
         let before = self.selection.revision;
+        let had_selection = self.selected_count() > 0;
         let next = self.selection.apply(op, &visible, current, stamp);
         if self.selection.revision == before {
             return ChangeSet::default();
@@ -177,6 +183,10 @@ impl MainViewModel {
         // An older message gives way to the count, which the status line reads from the set.
         result.merge(self.set_status_text(""));
         result.merge(selection_change());
+        // The presets of the menu are otherwise read when edit mode opens.
+        if !had_selection && self.selected_count() > 0 {
+            self.load_presets();
+        }
         result
     }
 }

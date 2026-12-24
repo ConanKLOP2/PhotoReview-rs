@@ -475,6 +475,14 @@ impl ShortcutRouter {
         {
             return found(ReviewCommand::SELECT_ALL);
         }
+        // Rust-only (multi-select): the same place pastes onto the selection; without one nothing happens.
+        if ctrl_shift
+            && key == KeyId::V
+            && matches!(state.workspace, WorkspaceKeys::Loupe | WorkspaceKeys::Grid)
+            && self.is_free(key)
+        {
+            return found(ReviewCommand::PASTE_EDITS);
+        }
         if bare && self.is_free(key) {
             match key {
                 KeyId::G => return found(ReviewCommand::SHOW_GRID),

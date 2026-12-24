@@ -250,6 +250,31 @@ fn ctrl_a_selects_all_in_the_loupe_and_the_grid_only() {
 }
 
 #[test]
+fn ctrl_shift_v_pastes_in_the_loupe_the_grid_and_develop() {
+    let router = router();
+    for workspace in WORKSPACE {
+        let expected = matches!(
+            workspace,
+            WorkspaceKeys::Loupe | WorkspaceKeys::Grid | WorkspaceKeys::Develop | WorkspaceKeys::Crop
+        );
+        assert_eq!(
+            press(&router, KeyId::V, CTRL | SHIFT, state(workspace)) == Some(ReviewCommand::PASTE_EDITS),
+            expected,
+            "{workspace:?}"
+        );
+    }
+    let rebound = ShortcutMappings {
+        skip: "V".to_owned(),
+        ..ShortcutMappings::default()
+    };
+    let rebound = ShortcutRouter::from_settings(&rebound, &actions());
+    assert_ne!(
+        press(&rebound, KeyId::V, CTRL | SHIFT, state(WorkspaceKeys::Grid)),
+        Some(ReviewCommand::PASTE_EDITS)
+    );
+}
+
+#[test]
 fn enter_closes_the_crop_frame() {
     let router = router();
     assert_eq!(

@@ -26,6 +26,7 @@ use pr_core::text::dotnet_path::{get_directory_name, get_file_name};
 use pr_core::text::eq_ignore_case;
 use pr_l10n::template::LocArg;
 
+use super::batch_collection::UndoKind;
 use super::collections::CollectionOp;
 use super::navigation::{Deferred, OpenPurpose};
 use super::rating::AfterWrites;
@@ -557,6 +558,8 @@ impl MainViewModel {
             .deferred
             .iter()
             .any(|(_, command)| matches!(command, Deferred::Metadata { .. }))
+            // Rust-only (multi-select): nor is a collection batch still being written.
+            || self.collections.batch_outstanding()
         {
             return self.show_operation_busy();
         }
@@ -583,10 +586,19 @@ impl MainViewModel {
             self.after_writes = Some(AfterWrites::Undo { undo_epoch });
             return ChangeSet::default();
         }
-        // Rust-only (R6): a newer rating change is undone instead; it is an ordinary write, so the turn ends here.
-        if let Some(changes) = self.undo_metadata() {
-            self.release_active_turn();
-            return changes;
+        // Rust-only (multi-select, D17): a newer collection batch, paste or rating change is undone instead.
+        match self.newest_undo() {
+            Some(UndoKind::Collection) => return self.undo_collection_batch(),
+            // It keeps the turn until written.
+            Some(UndoKind::Paste) => return self.begin_edit_undo(),
+            // Rust-only (R6): it is an ordinary write, so the turn ends here.
+            Some(UndoKind::Metadata) => {
+                if let Some(changes) = self.undo_metadata() {
+                    self.release_active_turn();
+                    return changes;
+                }
+            }
+            Some(UndoKind::File) | None => {}
         }
         // Rust-only (L8): the undo moves files back; a running collection toggle is over first.
         if self.collections.toggle_running() {

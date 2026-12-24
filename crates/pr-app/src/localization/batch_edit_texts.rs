@@ -1,0 +1,130 @@
+//! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): the texts of a paste or a preset on the selected
+//! photos, and of its Undo, in English and Vietnamese.
+
+fn is_vietnamese(language_code: &str) -> bool {
+    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
+    primary.eq_ignore_ascii_case("vi")
+}
+
+fn pick(language_code: &str, english: impl FnOnce() -> String, vietnamese: impl FnOnce() -> String) -> String {
+    if is_vietnamese(language_code) {
+        vietnamese()
+    } else {
+        english()
+    }
+}
+
+pub fn paste_title(code: &str) -> String {
+    pick(code, || "Paste edits".to_owned(), || "Dán chỉnh sửa".to_owned())
+}
+
+pub fn preset_title(code: &str) -> String {
+    pick(code, || "Apply preset".to_owned(), || "Áp dụng mẫu".to_owned())
+}
+
+pub fn undo_title(code: &str) -> String {
+    pick(code, || "Undo edits".to_owned(), || "Hoàn tác chỉnh sửa".to_owned())
+}
+
+/// What neither a paste nor a preset changes, and that it can be taken back.
+fn kept_and_undo(code: &str) -> String {
+    pick(
+        code,
+        || {
+            "\nCrop, rotation and straightening stay as they are.\n\nCtrl+Z takes it back while the app stays open."
+                .to_owned()
+        },
+        || "\nPhần cắt, xoay và chỉnh nghiêng được giữ nguyên.\n\nCtrl+Z hoàn tác được khi ứng dụng còn mở.".to_owned(),
+    )
+}
+
+pub fn confirm_paste(code: &str, photos: usize) -> String {
+    let question = pick(
+        code,
+        || format!("Paste the copied tone, colour and curve onto {photos} photos?"),
+        || format!("Dán sắc độ, màu và đường cong đã sao chép cho {photos} ảnh?"),
+    );
+    question + &kept_and_undo(code)
+}
+
+pub fn confirm_preset(code: &str, photos: usize) -> String {
+    let question = pick(
+        code,
+        || format!("Apply the tone, colour and curve of the preset to {photos} photos?"),
+        || format!("Áp dụng sắc độ, màu và đường cong của mẫu cho {photos} ảnh?"),
+    );
+    question + &kept_and_undo(code)
+}
+
+pub fn confirm_undo(code: &str, photos: usize) -> String {
+    pick(
+        code,
+        || format!("Take back the edits on {photos} photos? A photo edited since keeps its edit."),
+        || format!("Hoàn tác chỉnh sửa trên {photos} ảnh? Ảnh đã được sửa sau đó thì giữ nguyên."),
+    )
+}
+
+pub fn nothing_copied(code: &str) -> String {
+    pick(
+        code,
+        || "No edits are copied yet. Copy them in Develop first.".to_owned(),
+        || "Chưa sao chép chỉnh sửa nào. Hãy sao chép trong Develop trước.".to_owned(),
+    )
+}
+
+pub fn list_changed(code: &str) -> String {
+    pick(
+        code,
+        || "The photo list changed. No edit was changed.".to_owned(),
+        || "Danh sách ảnh đã thay đổi. Chưa đổi chỉnh sửa nào.".to_owned(),
+    )
+}
+
+pub fn writing(code: &str, photos: usize) -> String {
+    pick(
+        code,
+        || format!("Saving the edits of {photos} photos… (Esc stops)"),
+        || format!("Đang ghi chỉnh sửa của {photos} ảnh… (Esc để dừng)"),
+    )
+}
+
+pub fn stopped(code: &str) -> String {
+    pick(
+        code,
+        || "Stopped. No edit was changed.".to_owned(),
+        || "Đã dừng. Chưa đổi chỉnh sửa nào.".to_owned(),
+    )
+}
+
+pub fn not_saved(code: &str, detail: &str) -> String {
+    pick(
+        code,
+        || format!("The edits were not saved ({detail})."),
+        || format!("Chưa ghi được chỉnh sửa ({detail})."),
+    )
+}
+
+pub fn not_changed(code: &str, names: &str) -> String {
+    pick(
+        code,
+        || format!("The edits of these photos were not changed:\n{names}"),
+        || format!("Chưa đổi được chỉnh sửa của các ảnh sau:\n{names}"),
+    )
+}
+
+pub fn summary(code: &str, changed: usize, unchanged: usize, failed: usize) -> String {
+    pick(
+        code,
+        || format!("Edits changed on {changed} photos, already the same {unchanged}, failed {failed}."),
+        || format!("Đã đổi chỉnh sửa của {changed} ảnh, đã giống sẵn {unchanged}, lỗi {failed}."),
+    )
+}
+
+/// `kept`: photos whose edit was changed since and stays.
+pub fn undo_summary(code: &str, restored: usize, kept: usize, failed: usize) -> String {
+    pick(
+        code,
+        || format!("Edits taken back on {restored} photos, edited since and kept {kept}, failed {failed}."),
+        || format!("Đã hoàn tác chỉnh sửa của {restored} ảnh, sửa sau đó nên giữ nguyên {kept}, lỗi {failed}."),
+    )
+}
