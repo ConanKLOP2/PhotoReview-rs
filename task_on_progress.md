@@ -24,7 +24,7 @@ Keep this file under about 10 KB; cut old status lines (git history keeps them).
 - `AGENTS.md` now opens with the language rule and has sections on deleting what you created, secrets and Windows shell traps; the mutation and sizing text moved to `docs/MUTATION-AND-SIZING.md`.
 - 2026-12-09 serde_json 1.0.157 and serde 1.0.230 (RUSTSEC-2026-0649/0650/0659 and yanked serde 1.0.229): master CI was red on the dependency audit (#842).
 - 2026-12-22 Lightroom-style features (rating, library, compare, edit): [`docs/LIGHTROOM-PLAN.md`](docs/LIGHTROOM-PLAN.md), all merged; R7 (#929, ratings inside a JPEG, off by default) was approved by the owner on 2026-12-24.
-- 2026-12-24 workspace layout (switchable, Classic stays the default): [`docs/WORKSPACE-PLAN.md`](docs/WORKSPACE-PLAN.md) W1..W17, #931..#952. Open: the owner's check (checklist in the panels ADR). In work since 2026-12-24, asked by the owner: stronger Develop ([`docs/DEVELOP-PLAN.md`](docs/DEVELOP-PLAN.md), D1..D16) and multi-select with batch actions ([`docs/MULTISELECT-PLAN.md`](docs/MULTISELECT-PLAN.md), S1..S13), P-517..P-520.
+- 2026-12-24 workspace layout (switchable, Classic stays the default): [`docs/WORKSPACE-PLAN.md`](docs/WORKSPACE-PLAN.md) W1..W17, #931..#952. Open: the owner's check (checklist in the panels ADR). Stronger Develop ([`docs/DEVELOP-PLAN.md`](docs/DEVELOP-PLAN.md), D1..D16) and multi-select with batch actions ([`docs/MULTISELECT-PLAN.md`](docs/MULTISELECT-PLAN.md), S1..S13), P-517..P-520: done 2026-12-24, #953..#985, each audited as a whole. Open: real RAW files, the real Recycle Bin, network shares, thousands of photos, 150 % and 200 % (nobody tried them).
 
 ## Open (details in the PR bodies and `docs/reviews/BACKLOG.md`)
 

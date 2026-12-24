@@ -30,7 +30,7 @@ A 45 MP photo is rendered from a copy of 2064x1376 while a slider is held (`LIVE
 
 ### Not verified
 
-No real RAW file was opened in Develop. Seen on screen by the lead: the sliders of D10 at 100 %, in English. Not seen: 150 % and 200 %, straighten with its grid, the turned crop frame.
+Seen on screen by the lead at 100 %, in English, with generated JPEG files: the sliders, the tone curve, straighten with its grid, a quarter turn, the History panel; thumbnail, navigator and histogram followed. Not seen: a real RAW file, 150 % and 200 %, Vietnamese, the crop frame on a turned or straightened photo.
 
 ## Consequences
 

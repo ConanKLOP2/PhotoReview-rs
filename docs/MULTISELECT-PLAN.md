@@ -1,6 +1,6 @@
 # Plan: select several photos and act on them (workspace layout)
 
-**Status 2026-12-24: approved by the owner as a goal ("stronger edits", "select several photos"); the defaults in section 5 are proposals, acted on until the owner changes them.** The final check of this plan found faults; section 6 corrects them and **wins over the steps above it**.
+**Status 2026-12-24: S1 to S13 are done** (#955 to #959, #966 to #968, #971, #974, #975, #981, #983, fixes #985); the defaults in section 5 are proposals, acted on until the owner changes them. What was built differently is in the [ADR](adr/ADR-D-2026-12-24-multi-select.md) and the PARITY rows `D-ms-*`. The final check of this plan found faults; section 6 corrects them and **wins over the steps above it**.
 
 Read from `origin/master` `656bfbe7`; nothing was built, run or seen. Paths omit `crates/`. `vm/` = `pr-app/src/viewmodels/main/`, `coord/` = `pr-app/src/coordinators/`, `panels/` = `pr-app/src/workspace/panels/`, `fa/` = `pr-core/src/file_actions/`, `win/` = `pr-platform-win/src/`.
 

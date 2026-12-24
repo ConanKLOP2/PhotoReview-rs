@@ -21,6 +21,8 @@ P-505 and P-516 excluded batch actions. On 2026-12-24 the owner lifted that. The
 - `update_many` answers with the changed photos and the failed ones; an ambiguous or unreadable photo is reported and left alone.
 - Two JPEG files with one base name (`a.jpg`, `a.jpeg`) are both rated. Closing the window writes the rest of a rating batch first; only Esc drops it.
 - While a folder is still being scanned nothing can be selected: the list shown is that of the folder being left.
+- After a batch that left nothing to undo (nothing changed, everything failed, a copy, an export) the next Ctrl+Z only says so; the one after it takes the older action. Without this it would silently undo something else than the batch the user just ran.
+- A batch that ends after the user moved on keeps the photo and the selection the user has then.
 - An export of a selection stops when another folder is opened; a fault of one photo does not stop it.
 
 ### Not verified
