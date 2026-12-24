@@ -21,7 +21,7 @@ use pr_app::workspace::scene::{ItemKind, Scene, WidgetId};
 use crate::host::contracts::{ShellCursor, ShellWindowApi, WindowMessage, WindowMessageHandler};
 use crate::shell_input::click_counter::ClickCounter;
 use crate::shell_input::environment::ShellInputEnvironment;
-use crate::shell_input::native::MK_CONTROL;
+use crate::shell_input::native::{MK_CONTROL, MK_SHIFT};
 use crate::shell_overlay::messages::{high_word, low_word};
 use crate::win32::control_constants::WM_MOUSELEAVE;
 use crate::win32::messages::{
@@ -238,6 +238,7 @@ impl WorkspaceInput {
                 button,
                 clicks: self.click_count(button, message),
                 ctrl: (message.wparam as i32 & MK_CONTROL) != 0,
+                shift: (message.wparam as i32 & MK_SHIFT) != 0,
             };
             let outcome = self.machine.borrow_mut().handle(&scene, down, at);
             self.holding.set(Some(button));

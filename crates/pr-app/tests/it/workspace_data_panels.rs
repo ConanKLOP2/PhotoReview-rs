@@ -355,6 +355,7 @@ fn click(index: u32) -> Outcome {
         },
         at: PointD::default(),
         ctrl: false,
+        shift: false,
     }
 }
 

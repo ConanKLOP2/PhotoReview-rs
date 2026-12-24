@@ -308,6 +308,7 @@ impl Rig {
             },
             at: PointD::default(),
             ctrl: false,
+            shift: false,
         };
         panels::action(&outcome, None, &self.snapshot(kind))
     }
