@@ -656,6 +656,24 @@ fn a_file_key_on_a_hidden_grid_cell_only_reveals_it() {
 }
 
 #[test]
+fn with_a_selection_only_a_key_for_the_current_photo_waits_for_its_cell() {
+    let rig = fitted_rig();
+    rig.host.workspace.set(WorkspaceKeys::Grid);
+    rig.host.selection_hidden.set(true);
+    rig.host.several_selected.set(true);
+
+    // The survey mark is set on the current photo alone, which is not seen.
+    let (handled, _) = rig.key_down(KeyId::S, false, false);
+    assert!(handled);
+    assert_eq!(rig.host.reveals.get(), 1);
+    assert!(rig.host.commands_snapshot().is_empty());
+
+    rig.key_down(KeyId::DELETE, false, false);
+    assert_eq!(rig.host.reveals.get(), 1);
+    assert_eq!(vec![cmd(ReviewCommandType::Recycle)], rig.host.commands_snapshot());
+}
+
+#[test]
 fn a_held_escape_stays_used_up_in_the_workspace() {
     let rig = fitted_rig();
     rig.host.workspace.set(WorkspaceKeys::Loupe);

@@ -4,7 +4,7 @@
 //! Grid and Loupe: Develop, Compare and Survey keep it and do not use it; Classic never has one. While it is live, a
 //! command for one photo is refused.
 
-use super::state::{ChangeSet, MainViewModel};
+use super::state::{ChangeSet, MainProperty, MainViewModel};
 use super::workspace::workspace_change;
 use crate::input::shortcut_router::WorkspaceKeys;
 use crate::localization::workspace_texts::{self, WorkspaceText};
@@ -87,7 +87,7 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         let mut result = self.set_status_text("");
-        result.merge(workspace_change());
+        result.merge(selection_change());
         result
     }
 
@@ -103,10 +103,11 @@ impl MainViewModel {
     }
 
     /// The current photo was presented: a photo outside the selection ends it for good.
-    pub(super) fn follow_selection(&mut self) {
+    pub(super) fn follow_selection(&mut self) -> ChangeSet {
         let stamp = self.selection_stamp();
-        if let Some(current) = self.catalog.current() {
-            self.selection.follow(current.path(), stamp);
+        match self.catalog.current() {
+            Some(current) if self.selection.follow(current.path(), stamp) => selection_change(),
+            _ => ChangeSet::default(),
         }
     }
 
@@ -148,10 +149,22 @@ impl MainViewModel {
         if let Some(path) = next.and_then(|index| visible.get(index)) {
             result.merge(self.show_core(path, self.folder_load_epoch));
         }
-        // After the presentation, which clears the status line.
-        let status = self.selected_count_label().unwrap_or_default();
-        result.merge(self.set_status_text(&status));
-        result.merge(workspace_change());
+        // An older message gives way to the count, which the status line reads from the set.
+        result.merge(self.set_status_text(""));
+        result.merge(selection_change());
         result
     }
+}
+
+/// The cells and the count in the status line.
+fn selection_change() -> ChangeSet {
+    let mut result = workspace_change();
+    for property in [
+        MainProperty::StatusText,
+        MainProperty::StatusNeedsAttention,
+        MainProperty::IsStatusPanelVisible,
+    ] {
+        result.main.insert(property);
+    }
+    result
 }

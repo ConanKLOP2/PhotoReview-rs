@@ -1213,6 +1213,8 @@ impl MainViewModel {
             || !self.event_status.text.is_empty()
             || !self.folder_open_error.is_empty()
             || self.presenter.status_needs_attention()
+            // Rust-only (multi-select): commands are refused, so the count must be seen.
+            || self.selected_count() > 0
             // Rust-only (E4): the info layer, which holds the edit panel (E5), does not fade while editing.
             || self.is_edit_mode()
     }
@@ -1259,6 +1261,13 @@ impl MainViewModel {
         }
         if !self.folder_open_error.is_empty() && !self.presenter.status_needs_attention() {
             return self.folder_open_error.clone();
+        }
+        // Rust-only (multi-select): read from the live set, so that it can neither get lost nor go stale.
+        if let Some(count) = self
+            .selected_count_label()
+            .filter(|_| !self.presenter.status_needs_attention())
+        {
+            return count;
         }
         if self.presenter.zoom_detail().is_raw_decode_indicator_visible() && !self.presenter.status_needs_attention() {
             return self.with_ctx(crate::viewmodels::format::status::decoding_raw);
@@ -1795,8 +1804,9 @@ impl MainViewModel {
         match changes {
             Ok(changes) => {
                 // Rust-only (multi-select): every way to another photo passes here.
-                self.follow_selection();
-                self.finish_presenter_call(changes)
+                let mut result = self.follow_selection();
+                result.merge(self.finish_presenter_call(changes));
+                result
             }
             Err(error) => {
                 self.log.error("Could not present the selected path", Some(&error));

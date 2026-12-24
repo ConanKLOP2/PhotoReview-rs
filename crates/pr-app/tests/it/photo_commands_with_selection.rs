@@ -426,11 +426,7 @@ fn every_command_for_one_photo_is_refused_with_a_selection() {
         rig.env.vm.set_status_text("");
         let refused = photo_command(&mut rig.env.vm, kind);
         if kind.acts_on_selection() {
-            let single = matches!(
-                kind,
-                ReviewCommandType::MarkForSurvey | ReviewCommandType::ToggleCaptureMember
-            );
-            assert_eq!(refused, !single, "{kind:?}");
+            assert_eq!(refused, kind.takes_selection(), "{kind:?}");
         }
         if refused {
             rig.check_refused(&format!("{kind:?}"));
@@ -535,6 +531,35 @@ fn a_move_inside_keeps_the_set_and_another_photo_ends_it_for_good() {
     rig.env.vm.previous();
     rig.env.settle();
     assert_eq!((rig.index(), rig.env.vm.selected_count()), (2, 0));
+}
+
+#[test]
+fn the_status_line_counts_the_set_as_long_as_it_lives() {
+    let mut rig = Rig::with_three();
+    let count = workspace_texts::selected_count("en", 3);
+
+    rig.env.vm.next();
+    rig.env.settle();
+    assert_eq!(rig.env.vm.status_text(), count);
+    assert!(rig.env.vm.status_needs_attention());
+
+    // A refusal takes the line until the next move.
+    rig.env.vm.recycle();
+    assert_ne!(rig.env.vm.status_text(), count);
+    rig.env.vm.previous();
+    rig.env.settle();
+    assert_eq!(rig.env.vm.status_text(), count);
+
+    // Where the set is not used, it is not counted.
+    rig.env.vm.show_view(WorkspaceView::Compare);
+    rig.env.settle();
+    assert_ne!(rig.env.vm.status_text(), count);
+    rig.escape();
+    assert_eq!(rig.env.vm.status_text(), count);
+
+    rig.escape();
+    assert_eq!(rig.env.vm.selected_count(), 0);
+    assert_ne!(rig.env.vm.status_text(), count);
 }
 
 #[test]

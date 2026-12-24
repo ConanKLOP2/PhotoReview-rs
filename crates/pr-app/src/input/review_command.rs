@@ -229,6 +229,12 @@ impl ReviewCommandType {
                 | Self::ToggleCaptureMember
         )
     }
+
+    /// Rust-only (multi-select): with a selection the command is about all of it. The survey mark and the RAW/JPEG
+    /// toggle stay about the current photo.
+    pub fn takes_selection(self) -> bool {
+        self.acts_on_selection() && !matches!(self, Self::MarkForSurvey | Self::ToggleCaptureMember)
+    }
 }
 
 /// C# `ReviewCommand` (`readonly record struct`, positional `(ReviewCommandType Type, int ActionIndex = -1, bool ForcePicker = false)`).

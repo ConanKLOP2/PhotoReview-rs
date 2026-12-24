@@ -285,6 +285,10 @@ impl ShellInputHost for MainWindowInputHost {
         self.services.grid_selection_visible()
     }
 
+    fn grid_has_selection(&self) -> bool {
+        self.query(|vm| vm.selected_count() > 0).unwrap_or(false)
+    }
+
     fn reveal_grid_selection(&self) {
         self.services.reveal_grid_selection();
     }
