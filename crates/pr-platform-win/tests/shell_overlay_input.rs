@@ -14,6 +14,7 @@ use std::rc::Rc;
 use overlay_main_window_fixture::{FAR_AWAY, InputRig, MenuAnswer};
 use pr_app::input::primitives::PointD;
 use pr_app::overlay::element::ElementNode;
+use pr_app::overlay::model::EditPanelModel;
 use pr_app::overlay::tools_menu::TOOLS_IDS;
 use pr_platform_win::shell_overlay::messages::OverlayInput;
 use pr_platform_win::shell_overlay::native::{VK_ESCAPE, VK_RETURN, VK_SPACE, VK_TAB};
@@ -712,6 +713,26 @@ fn the_workspace_hides_the_toolbar_and_folder_info_until_classic_returns() {
 
     assert_eq!(rig.overlay.hit_button(button), Some(OverlayButton::Settings));
     assert!(rig.overlay.with_folder_info(|panel| panel.base().is_visible));
+}
+
+#[test]
+fn the_workspace_keeps_the_edit_panel() {
+    let rig = rig();
+    arrange(&rig);
+    rig.overlay.set_workspace(true);
+    let visible = || rig.overlay.with_edit_panel(|panel| panel.base().is_visible);
+    assert!(!visible());
+
+    rig.update(|model| {
+        model.edit_panel = Some(EditPanelModel {
+            title: "Quick edit".to_owned(),
+            rows: Default::default(),
+        });
+    });
+    assert!(visible());
+
+    rig.update(|model| model.edit_panel = None);
+    assert!(!visible());
 }
 
 #[test]

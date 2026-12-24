@@ -20,8 +20,10 @@ pub const SWITCH_GAP: f64 = 4.0;
 
 /// Width of a labelled button (a module or a view).
 const LABEL_WIDTH: f64 = 80.0;
-/// Narrowest client whose module buttons carry their name; below it they are icons.
-const MODULE_LABELS_MIN_WIDTH: f64 = 360.0;
+/// Narrowest client whose module buttons carry their name; below it they are icons. Narrower, the labelled buttons
+/// would leave no room for the collapse tab before the four buttons of the right edge.
+const MODULE_LABELS_MIN_WIDTH: f64 =
+    2.0 * (SWITCH_GAP + LABEL_WIDTH) + HANDLE_WIDTH + 4.0 * (SWITCH_WIDTH + SWITCH_GAP);
 /// Size of the tab that collapses the open top bar.
 const HANDLE_WIDTH: f64 = 48.0;
 const HANDLE_HEIGHT: f64 = 6.0;

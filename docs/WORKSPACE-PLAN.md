@@ -103,7 +103,7 @@ Allowed Classic differences: the switch button and one Tools menu entry. `Toolba
 - **Right click on a cell** selects it (path and folder epoch) and opens the existing menu once `action_source()` is that photo. Any other input cancels the pending menu. Empty space opens nothing.
 - **File keys in Grid** act only when the selected cell is visible. Otherwise the key scrolls to the cell and does nothing else.
 - **Ctrl+click on a cell** toggles its survey mark (at most 4). It is not a multi-select for file commands.
-- In the workspace the overlay hides toolbar, folder info and edit panel, and gives up Tab. Status, errors, zoom indicator and badges stay in the centre; Grid keeps only status and the centre message.
+- In the workspace the overlay hides toolbar and folder info, and gives up Tab. The read-only edit panel stays until the Develop panel shows the values (W6); the step that adds that panel hides it. Status, errors, zoom indicator and badges stay in the centre; Grid keeps only status and the centre message.
 - All commands keep their gate, journal, undo and refusal rules.
 
 ### 1.7 Keys (workspace only)

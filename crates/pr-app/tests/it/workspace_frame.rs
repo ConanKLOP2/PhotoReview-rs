@@ -152,6 +152,18 @@ fn workspace_items_fit_the_client_without_overlap_and_off_the_photo() {
 }
 
 #[test]
+fn the_open_top_bar_has_its_collapse_tab_at_every_width() {
+    let shown = info(LayoutChoice::Workspace);
+    for width in (320_u16..=640).map(f64::from) {
+        let scene = build_scene(&shown, size(width, 400.0), 1.0, None);
+        let tab = find(&scene, FrameAction::Panel(PanelToggle::Top)).unwrap_or_else(|| panic!("no tab at {width}"));
+        for item in items(&scene) {
+            assert!(item.id == tab.id || !overlap(tab.rect, item.rect), "{width}: {item:?}");
+        }
+    }
+}
+
+#[test]
 fn a_collapsed_top_bar_is_one_handle_and_the_strips_open_their_panels() {
     let mut shown = info(LayoutChoice::Workspace);
     shown.chrome.settings.panels = PanelFlags {

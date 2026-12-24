@@ -184,7 +184,7 @@ pub(super) struct OverlayState {
     /// C# `_lastDpi` (initially `1`).
     pub(super) last_dpi: f64,
     pub(super) disposed: bool,
-    /// Rust-only (W5): the workspace layout is on: no toolbar, folder info or edit panel.
+    /// Rust-only (W5): the workspace layout is on: no toolbar or folder info.
     pub(super) workspace: bool,
     /// Rust-only (W5): DIP the toolbar's hot zone reaches further right (the layout switch button beside it).
     pub(super) toolbar_extra: f64,
@@ -658,7 +658,7 @@ impl ShellOverlay {
         (self.request_render)();
     }
 
-    /// Rust-only (W5): the workspace layout hides the toolbar, folder info and edit panel and takes Tab back.
+    /// Rust-only (W5): the workspace layout hides the toolbar and folder info and takes Tab back.
     pub fn set_workspace(&self, workspace: bool) {
         {
             let mut state = self.state.borrow_mut();
@@ -736,14 +736,10 @@ impl ShellOverlay {
         if let Some(panel) = layer.child_mut::<EditPanel>(6) {
             panel.apply(model);
         }
-        if workspace {
-            // The workspace panels show these (the applies above set the visibility anew each time).
-            if let Some(panel) = layer.child_mut::<FolderInfoPanel>(1) {
-                panel.base_mut().is_visible = false;
-            }
-            if let Some(panel) = layer.child_mut::<EditPanel>(6) {
-                panel.base_mut().is_visible = false;
-            }
+        // The workspace panels show the folder info (the apply above sets the visibility anew each time). The edit panel
+        // stays: nothing else shows the edit values yet, and the Develop keys change them.
+        if workspace && let Some(panel) = layer.child_mut::<FolderInfoPanel>(1) {
+            panel.base_mut().is_visible = false;
         }
     }
 
