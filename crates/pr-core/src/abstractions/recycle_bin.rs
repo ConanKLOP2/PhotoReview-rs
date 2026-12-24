@@ -8,6 +8,12 @@ use std::path::Path;
 
 use crate::time::DateTimeUtc;
 
+/// Several restores that share one look into the bin. Dropping it ends the session.
+pub trait RestoreSession: Send {
+    /// [`RecycleBin::try_restore`] through this session. After an `Err` the session is dropped, not asked again.
+    fn try_restore(&mut self, path: &Path, size: u64, last_write_utc: DateTimeUtc) -> io::Result<bool>;
+}
+
 pub trait RecycleBin: Send + Sync {
     /// Moves `path` to the Recycle Bin (restorable).
     fn send_to_recycle_bin(&self, path: &Path) -> io::Result<()>;
@@ -37,6 +43,12 @@ pub trait RecycleBin: Send + Sync {
         expected_size: u64,
         expected_last_write_utc: DateTimeUtc,
     ) -> io::Result<bool>;
+
+    /// A session for restoring many files in a row; `None` (default): each goes through
+    /// [`try_restore`](Self::try_restore).
+    fn restore_session(&self) -> Option<Box<dyn RestoreSession>> {
+        None
+    }
 
     /// true only when the bin of `path`'s volume is known to accept `file_size` bytes. False when that bin
     /// is off, too small, or unreadable: the shell would then delete PERMANENTLY without asking, so the caller must

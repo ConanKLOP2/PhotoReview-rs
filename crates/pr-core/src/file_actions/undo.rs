@@ -5,13 +5,17 @@
 //! Every undo that mutates files is itself journaled (Prepared, then Committed/Failed, `Undo: true`) through
 //! `JournalTransaction`, and shares the one file-action gate with `FileActionService`.
 //!
+//! Rust-only: that one level may be a whole batch ([`UndoService::register_batch`]). Its records are undone one per
+//! call by the same code as a single action.
+//!
 //! The C# `async Task` methods are blocking here: the caller runs `undo_last` on the file-action lane, never on the UI
 //! thread. Undo state is `&mut self` (one owner); only the gate methods take `&self`. Localized texts come from an
 //! injected [`UndoTexts`] because `pr-core` cannot see `pr-l10n`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::io;
+use std::mem;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,7 +29,7 @@ use super::journal::OperationJournal;
 use super::journal_line::{JournalDateTime, JournalEntry, JournalGroupMember};
 use super::transaction::JournalTransaction;
 use super::types::{CaptureGroupActionResult, FileActionResult, UndoResult, matches_moved_destination};
-use crate::abstractions::{Clock, FileStat, FileSystem, RecycleBin, SystemClock};
+use crate::abstractions::{Clock, FileStat, FileSystem, RecycleBin, RestoreSession, SystemClock};
 use crate::io::physical::new_guid_n;
 use crate::model::{FileOperationType, JournalState};
 use crate::text::dotnet_path::{get_directory_name, get_file_name};
@@ -358,6 +362,31 @@ struct PartialGroupUndo {
     failed_entries: Vec<JournalEntry>,
 }
 
+/// One finished action of a batch, as [`UndoService::register_batch`] takes it.
+#[derive(Debug, Clone, Copy)]
+pub enum BatchUndoItem<'a> {
+    Single(&'a FileActionResult),
+    Group(&'a CaptureGroupActionResult),
+}
+
+/// What a batch keeps per action: exactly what the single-action slots would hold for it.
+struct BatchRecord {
+    action: Arc<UndoActionRecord>,
+    partial: Option<PartialGroupUndo>,
+    /// A plain single Move: its `move_history` pair, on the history only while it is being undone.
+    moved: Option<(String, String)>,
+}
+
+struct Batch {
+    /// Oldest first: the back is undone next, a record that may be retried goes to the front.
+    records: VecDeque<BatchRecord>,
+    /// Stands for the whole batch in [`UndoService::last_undo_action_identity`].
+    identity: Arc<UndoActionRecord>,
+    session: Option<Box<dyn RestoreSession>>,
+    /// True while one record is being undone; only then does a restore go through `session`.
+    stepping: bool,
+}
+
 /// C# `UndoService`. See the module docs.
 pub struct UndoService {
     journal: Arc<OperationJournal>,
@@ -381,6 +410,8 @@ pub struct UndoService {
     last_undo_action: Option<Arc<UndoActionRecord>>,
     /// C# `_partialGroupUndo`.
     partial_group_undo: Option<PartialGroupUndo>,
+    /// Never `Some` with no record left.
+    batch: Option<Batch>,
 }
 
 impl fmt::Debug for UndoService {
@@ -393,6 +424,7 @@ impl fmt::Debug for UndoService {
             .field("move_fingerprints", &self.move_fingerprints.len())
             .field("last_undo_action", &self.last_undo_action)
             .field("partial_group_undo", &self.partial_group_undo)
+            .field("pending_batch", &self.pending_batch())
             .finish_non_exhaustive()
     }
 }
@@ -426,6 +458,7 @@ impl UndoService {
             rewrites: RewriteLog::default(),
             last_undo_action: None,
             partial_group_undo: None,
+            batch: None,
         }
     }
 
@@ -473,13 +506,16 @@ impl UndoService {
     /// C# `LastUndoAction is not null` (the C# property is an opaque `object?`, only ever tested for null).
     /// Snapshot the current Undo slot by reference identity, like C# `ReferenceEquals(LastUndoAction, remembered)`.
     /// This reads only in-memory state and never changes the journal or the slot.
+    /// A pending batch has one identity of its own, the same until the batch is gone.
     pub fn last_undo_action_identity(&self) -> Option<UndoActionIdentity> {
-        self.last_undo_action
+        self.batch
             .as_ref()
+            .map(|batch| &batch.identity)
+            .or(self.last_undo_action.as_ref())
             .map(|action| UndoActionIdentity(Arc::clone(action)))
     }
     pub fn has_last_undo_action(&self) -> bool {
-        self.last_undo_action.is_some()
+        self.batch.is_some() || self.last_undo_action.is_some()
     }
 
     /// C# `IsBusy`: the shared gate's `is_busy()` when one was given, else the own flag (SeqCst load).
@@ -502,131 +538,163 @@ impl UndoService {
     /// C# `Register(FileActionResult)`: makes a successful single Move or Recycle the undoable last action. Contract,
     /// semantics 2.
     pub fn register(&mut self, result: &FileActionResult) {
-        if !result.succeeded || result.rejected {
+        let Some((record, moved)) = UndoActionRecord::of_single(result) else {
             return;
+        };
+        self.batch = None;
+        if let Some((source, destination)) = moved {
+            self.move_fingerprints
+                .insert(ignore_case_key(&destination), record.fingerprint());
+            self.move_history.push((source, destination));
         }
-        // R4a/R4b: a Move or Delete that carried sidecars is undone as the manifest it was journaled as.
-        let carried = result
-            .companions
-            .as_deref()
-            .map(|report| report.members.as_slice())
-            .filter(|members| !members.is_empty() && result.operation != FileOperationType::Copy);
-        if let Some(members) = carried {
-            let mut record = UndoActionRecord::new(
-                result.operation,
-                result.source.clone(),
-                result.destination_path.clone(),
-                result.size,
-                result.last_write_utc,
-                false,
-                Some(members.to_vec()),
-                None,
-            );
-            record.lenient_sidecars = true;
-            record.single_photo = true;
-            self.last_undo_action = Some(Arc::new(record));
-            return;
-        }
-        match (result.operation, result.destination_path.as_deref()) {
-            (FileOperationType::Move, Some(destination)) if !destination.is_empty() => {
-                self.move_history.push((result.source.clone(), destination.to_owned()));
-                self.move_fingerprints.insert(
-                    ignore_case_key(destination),
-                    MoveFingerprint {
-                        size: result.size,
-                        last_write_utc: result.last_write_utc,
-                    },
-                );
-                self.last_undo_action = Some(Arc::new(UndoActionRecord::new(
-                    FileOperationType::Move,
-                    result.source.clone(),
-                    Some(destination.to_owned()),
-                    result.size,
-                    result.last_write_utc,
-                    false,
-                    None,
-                    None,
-                )));
-            }
-            (FileOperationType::Recycle, _) => {
-                self.last_undo_action = Some(Arc::new(UndoActionRecord::new(
-                    FileOperationType::Recycle,
-                    result.source.clone(),
-                    None,
-                    result.size,
-                    result.last_write_utc,
-                    result.permanently_deleted,
-                    None,
-                    None,
-                )));
-            }
-            _ => {}
-        }
+        self.last_undo_action = Some(Arc::new(record));
     }
 
     /// C# `RegisterGroup(CaptureGroupActionResult)`: makes a capture-group Move/Recycle (or the completed members of
     /// a part-way failed group Delete) the undoable last action. Contract, semantics 3.
     pub fn register_group(&mut self, result: &CaptureGroupActionResult) {
-        if result.rejected {
-            return;
-        }
-        let entry = result.entry.as_deref();
-        let members: Vec<JournalGroupMember> = if result.succeeded {
-            // An empty member list is rejected by the `members.first()` check below (no separate guard needed).
-            match entry.and_then(|entry| entry.group_members.as_ref()) {
-                Some(members) => members.clone(),
-                None => return,
-            }
-        } else if result.operation == FileOperationType::Recycle {
-            // A group Delete that failed part-way: the members that already reached the bin still deserve a Ctrl+Z.
-            let completed: Vec<JournalGroupMember> = result
-                .members
-                .iter()
-                .filter(|member| member.completed)
-                .map(|member| member.member.clone())
-                .collect();
-            if completed.is_empty() {
-                return;
-            }
-            completed
-        } else {
+        let Some(record) = UndoActionRecord::of_group(result) else {
             return;
         };
-        if !matches!(result.operation, FileOperationType::Move | FileOperationType::Recycle) {
-            return;
-        }
-        let Some(first) = members.first() else {
-            return;
-        };
-        let source = entry.map_or_else(|| first.source.clone(), |entry| entry.source.clone());
-        // C# `result.Entry?.Destination ?? members[0].Destination`: a null entry destination falls back too.
-        let destination = entry
-            .and_then(|entry| entry.destination.clone())
-            .or_else(|| first.destination.clone());
-        let size = entry.map_or(first.size, |entry| entry.size);
-        let last_write_utc = entry.map_or(first.last_write_utc.value, |entry| entry.last_write_utc.value);
-        // Permanence is per member: only a capture whose EVERY member was deleted permanently has nothing to restore.
-        let permanent = result.operation == FileOperationType::Recycle && members.iter().all(|member| member.permanent);
-        let failed_entry = entry
-            .filter(|entry| {
-                !result.succeeded
-                    && entry.state == JournalState::Failed
-                    && entry.group_members.as_ref().is_some_and(|members| !members.is_empty())
-            })
-            .cloned();
-        let mut record = UndoActionRecord::new(
-            result.operation,
-            source,
-            destination,
-            size,
-            last_write_utc,
-            permanent,
-            Some(members),
-            failed_entry,
-        );
-        // Only a Move or a Delete reaches this point.
-        record.lenient_sidecars = result.companions.is_some();
+        self.batch = None;
         self.last_undo_action = Some(Arc::new(record));
+    }
+
+    /// Makes several actions, given in the order they ran, the one undoable last action. Takes what
+    /// [`register`](Self::register) and [`register_group`](Self::register_group) would take and returns how many that
+    /// is; 0 changes nothing.
+    pub fn register_batch(&mut self, items: &[BatchUndoItem<'_>]) -> usize {
+        let records: VecDeque<BatchRecord> = items
+            .iter()
+            .filter_map(|item| match item {
+                BatchUndoItem::Single(result) => UndoActionRecord::of_single(result),
+                BatchUndoItem::Group(result) => UndoActionRecord::of_group(result).map(|record| (record, None)),
+            })
+            .map(|(record, moved)| BatchRecord {
+                action: Arc::new(record),
+                partial: None,
+                moved,
+            })
+            .collect();
+        let Some(first) = records.front() else {
+            return 0;
+        };
+        let identity = Arc::new(UndoActionRecord::new(
+            first.action.operation,
+            first.action.source.clone(),
+            None,
+            0,
+            first.action.last_write_utc,
+            false,
+            None,
+            None,
+        ));
+        let taken = records.len();
+        self.last_undo_action = None;
+        self.partial_group_undo = None;
+        self.batch = Some(Batch {
+            records,
+            identity,
+            session: None,
+            stepping: false,
+        });
+        taken
+    }
+
+    /// How many actions of the batch are still to be undone; `None` without a batch.
+    pub fn pending_batch(&self) -> Option<usize> {
+        self.batch.as_ref().map(|batch| batch.records.len())
+    }
+
+    /// Undoes the newest remaining action of the batch; `None` without a batch. One that may be retried goes behind
+    /// all the others, so one Ctrl+Z makes at most [`pending_batch`](Self::pending_batch) calls. Blocking; a busy gate
+    /// rejects without changing anything.
+    pub fn undo_batch_next(&mut self) -> Option<UndoResult> {
+        self.batch.as_ref()?;
+        if self.is_busy() {
+            return Some(UndoResult {
+                rejected: true,
+                ..UndoResult::new(false, None, "", None, Some(self.texts.core_undo_busy()))
+            });
+        }
+        let batch = self.batch.as_mut()?;
+        let mut record = batch.records.pop_back()?;
+        batch.stepping = true;
+
+        // Lend the record to the single-action slots.
+        let outer_action = self.last_undo_action.replace(Arc::clone(&record.action));
+        let outer_partial = mem::replace(&mut self.partial_group_undo, record.partial.take());
+        let history_length = self.move_history.len();
+        let outer_fingerprint = record.moved.as_ref().map(|(source, destination)| {
+            let key = ignore_case_key(destination);
+            let earlier = self.move_fingerprints.insert(key.clone(), record.action.fingerprint());
+            self.move_history.push((source.clone(), destination.clone()));
+            (key, earlier)
+        });
+
+        let outcome = catch_unwind(AssertUnwindSafe(|| self.undo_slot()));
+
+        // Read the slots back: an action left in its slot may be retried.
+        self.move_history.truncate(history_length);
+        match outer_fingerprint {
+            Some((key, Some(earlier))) => {
+                self.move_fingerprints.insert(key, earlier);
+            }
+            Some((key, None)) => {
+                self.move_fingerprints.remove(&key);
+            }
+            None => {}
+        }
+        let left = mem::replace(&mut self.last_undo_action, outer_action);
+        let partial = mem::replace(&mut self.partial_group_undo, outer_partial);
+        if let Some(batch) = self.batch.as_mut() {
+            batch.stepping = false;
+            if outcome.is_err() {
+                batch.session = None;
+            }
+            if let Some(action) = left {
+                record.action = action;
+                record.partial = partial;
+                // Rejected: the gate was taken in between, so nothing ran and the order stays.
+                if matches!(&outcome, Ok(result) if result.rejected) {
+                    batch.records.push_back(record);
+                } else {
+                    batch.records.push_front(record);
+                }
+            }
+            if batch.records.is_empty() {
+                self.batch = None;
+            }
+        }
+        match outcome {
+            Ok(result) => Some(result),
+            Err(payload) => resume_unwind(payload),
+        }
+    }
+
+    /// Ends one Ctrl+Z over the batch: closes its restore session. What is left stays for the next one.
+    pub fn end_batch_undo(&mut self) {
+        if let Some(batch) = self.batch.as_mut() {
+            batch.session = None;
+        }
+    }
+
+    /// One restore from the bin, through the batch's session while a batch record is being undone.
+    fn restore_recycled(&mut self, path: &Path, size: u64, last_write_utc: DateTimeUtc) -> io::Result<bool> {
+        if let Some(batch) = self.batch.as_mut().filter(|batch| batch.stepping) {
+            if batch.session.is_none() {
+                batch.session = self.recycle_bin.restore_session();
+            }
+            if let Some(session) = batch.session.as_mut() {
+                let outcome = session.try_restore(path, size, last_write_utc);
+                // A session that failed is not asked again.
+                if outcome.is_err() {
+                    batch.session = None;
+                }
+                return outcome;
+            }
+        }
+        self.recycle_bin.try_restore(path, size, last_write_utc)
     }
 
     /// C# `UndoMoveAsync`: undoes the Move on TOP of the history (not necessarily the last action). Blocking; takes
@@ -657,8 +725,17 @@ impl UndoService {
     }
 
     /// C# `UndoLastAsync`: undoes the last registered action (Move, Recycle, group Move, group Recycle). Blocking.
-    /// Rejected without touching any state while the gate is held. Contract, semantics 5-9.
+    /// Rejected without touching any state while the gate is held. Contract, semantics 5-9. With a batch pending this
+    /// is one [`undo_batch_next`](Self::undo_batch_next).
     pub fn undo_last(&mut self) -> UndoResult {
+        match self.undo_batch_next() {
+            Some(result) => result,
+            None => self.undo_slot(),
+        }
+    }
+
+    /// [`undo_last`](Self::undo_last) of the single-action slot.
+    fn undo_slot(&mut self) -> UndoResult {
         if self.is_busy() {
             return UndoResult {
                 rejected: true,
@@ -1014,8 +1091,7 @@ impl UndoService {
         }
         // A bin that fails is not trusted either way: the proof below decides (`Err` is the C# throw).
         let restore_fault = self
-            .recycle_bin
-            .try_restore(
+            .restore_recycled(
                 Path::new(&action.source),
                 u64::try_from(action.size).unwrap_or(0),
                 action.last_write_utc,
@@ -1556,19 +1632,20 @@ impl UndoService {
     }
 
     /// One member of a group Recycle undo: restored from the bin and proven back.
-    fn restore_from_bin(&self, member: &JournalGroupMember) -> io::Result<()> {
+    fn restore_from_bin(&mut self, member: &JournalGroupMember) -> io::Result<()> {
+        // An `Err` from the bin is the C# throw and fails the undo with its message.
+        let reported = self.restore_recycled(
+            Path::new(&member.source),
+            u64::try_from(member.size).unwrap_or(0),
+            member.last_write_utc.value,
+        )?;
         let restore_failed = || {
             Self::plain_error(
                 self.texts
                     .core_undo_recycle_restore_failed(get_file_name(&member.source)),
             )
         };
-        // An `Err` from the bin is the C# throw and fails the undo with its message.
-        if !self.recycle_bin.try_restore(
-            Path::new(&member.source),
-            u64::try_from(member.size).unwrap_or(0),
-            member.last_write_utc.value,
-        )? {
+        if !reported {
             return Err(restore_failed());
         }
         // R18: the recycled file itself must be back (size and write time), not merely some file at the path.
@@ -1771,6 +1848,130 @@ impl UndoService {
 }
 
 impl UndoActionRecord {
+    /// The identity a single Move committed for its destination.
+    fn fingerprint(&self) -> MoveFingerprint {
+        MoveFingerprint {
+            size: self.size,
+            last_write_utc: self.last_write_utc,
+        }
+    }
+
+    /// The record C# `Register` makes, and for a plain Move its history pair; `None`: the result is not undoable.
+    fn of_single(result: &FileActionResult) -> Option<(Self, Option<(String, String)>)> {
+        if !result.succeeded || result.rejected {
+            return None;
+        }
+        // R4a/R4b: a Move or Delete that carried sidecars is undone as the manifest it was journaled as.
+        let carried = result
+            .companions
+            .as_deref()
+            .map(|report| report.members.as_slice())
+            .filter(|members| !members.is_empty() && result.operation != FileOperationType::Copy);
+        if let Some(members) = carried {
+            let mut record = Self::new(
+                result.operation,
+                result.source.clone(),
+                result.destination_path.clone(),
+                result.size,
+                result.last_write_utc,
+                false,
+                Some(members.to_vec()),
+                None,
+            );
+            record.lenient_sidecars = true;
+            record.single_photo = true;
+            return Some((record, None));
+        }
+        match (result.operation, result.destination_path.as_deref()) {
+            (FileOperationType::Move, Some(destination)) if !destination.is_empty() => {
+                let record = Self::new(
+                    FileOperationType::Move,
+                    result.source.clone(),
+                    Some(destination.to_owned()),
+                    result.size,
+                    result.last_write_utc,
+                    false,
+                    None,
+                    None,
+                );
+                Some((record, Some((result.source.clone(), destination.to_owned()))))
+            }
+            (FileOperationType::Recycle, _) => {
+                let record = Self::new(
+                    FileOperationType::Recycle,
+                    result.source.clone(),
+                    None,
+                    result.size,
+                    result.last_write_utc,
+                    result.permanently_deleted,
+                    None,
+                    None,
+                );
+                Some((record, None))
+            }
+            _ => None,
+        }
+    }
+
+    /// The record C# `RegisterGroup` makes; `None`: the result is not undoable.
+    fn of_group(result: &CaptureGroupActionResult) -> Option<Self> {
+        if result.rejected {
+            return None;
+        }
+        let entry = result.entry.as_deref();
+        let members: Vec<JournalGroupMember> = if result.succeeded {
+            // An empty member list is rejected by the `members.first()` check below (no separate guard needed).
+            entry.and_then(|entry| entry.group_members.clone())?
+        } else if result.operation == FileOperationType::Recycle {
+            // A group Delete that failed part-way: the members that already reached the bin still deserve a Ctrl+Z.
+            let completed: Vec<JournalGroupMember> = result
+                .members
+                .iter()
+                .filter(|member| member.completed)
+                .map(|member| member.member.clone())
+                .collect();
+            if completed.is_empty() {
+                return None;
+            }
+            completed
+        } else {
+            return None;
+        };
+        if !matches!(result.operation, FileOperationType::Move | FileOperationType::Recycle) {
+            return None;
+        }
+        let first = members.first()?;
+        let source = entry.map_or_else(|| first.source.clone(), |entry| entry.source.clone());
+        // C# `result.Entry?.Destination ?? members[0].Destination`: a null entry destination falls back too.
+        let destination = entry
+            .and_then(|entry| entry.destination.clone())
+            .or_else(|| first.destination.clone());
+        let size = entry.map_or(first.size, |entry| entry.size);
+        let last_write_utc = entry.map_or(first.last_write_utc.value, |entry| entry.last_write_utc.value);
+        // Permanence is per member: only a capture whose EVERY member was deleted permanently has nothing to restore.
+        let permanent = result.operation == FileOperationType::Recycle && members.iter().all(|member| member.permanent);
+        let failed_entry = entry
+            .filter(|entry| {
+                !result.succeeded
+                    && entry.state == JournalState::Failed
+                    && entry.group_members.as_ref().is_some_and(|members| !members.is_empty())
+            })
+            .cloned();
+        let mut record = Self::new(
+            result.operation,
+            source,
+            destination,
+            size,
+            last_write_utc,
+            permanent,
+            Some(members),
+            failed_entry,
+        );
+        // Only a Move or a Delete reaches this point.
+        record.lenient_sidecars = result.companions.is_some();
+        Some(record)
+    }
+
     /// C# `new UndoActionRecord(...)` with `CurrentFailedEntry = FailedEntry`.
     #[allow(clippy::too_many_arguments)]
     fn new(
