@@ -15,19 +15,20 @@ use std::sync::Arc;
 use overlay_fakes::{FakeShellWindow, FakeTextRenderer, RecordingDrawContext};
 use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::services::render::{GpuImage, GpuImageCache, RenderError};
+use pr_app::workspace::crop::CropPart;
 use pr_app::workspace::frame::{FrameAction, FrameInfo, action, build_scene};
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::{Chrome, WorkspaceModule, WorkspaceView, compute};
-use pr_app::workspace::panels::{PanelKind, navigator};
+use pr_app::workspace::panels::{PanelKind, crop, develop, navigator};
 use pr_app::workspace::scene::{GroupId, ItemKind, Scene, SceneItem, WidgetId};
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
-use pr_platform_win::host::contracts::{ShellWindowApi, WindowMessage, WindowMessageHandler};
+use pr_platform_win::host::contracts::{ShellCursor, ShellWindowApi, WindowMessage, WindowMessageHandler};
 use pr_platform_win::host::frame_clock::base::HostFrameClock;
 use pr_platform_win::shell_input::environment::ShellInputEnvironment;
 use pr_platform_win::shell_workspace::input::{WorkspaceHost, WorkspaceInput};
 use pr_platform_win::shell_workspace::pace::DragPacer;
-use pr_platform_win::shell_workspace::paint::{paint, paint_grid, paint_navigator};
+use pr_platform_win::shell_workspace::paint::{paint, paint_crop, paint_grid, paint_navigator};
 use pr_platform_win::win32::messages::{
     WM_CAPTURECHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
@@ -117,6 +118,7 @@ fn info(layout: LayoutChoice) -> FrameInfo {
         switch_available: true,
         has_images: true,
         develop_available: true,
+        cropping: false,
         language: "en".to_owned(),
     }
 }
@@ -695,4 +697,77 @@ fn the_cells_are_painted_apart_from_the_frame() {
     };
     assert_eq!(drawn(true), [100.0]);
     assert_eq!(drawn(false), [150.0]);
+}
+
+#[test]
+fn the_parts_of_the_crop_frame_set_the_cursor() {
+    let mut scene = Scene::default();
+    for (index, part) in (0..).zip(CropPart::ALL) {
+        scene.push(SceneItem {
+            id: WidgetId {
+                owner: PanelKind::Crop.owner(),
+                index,
+            },
+            rect: area(300.0 + 20.0 * f64::from(index), 100.0, 20.0, 20.0),
+            kind: ItemKind::CropPart(part),
+            enabled: true,
+        });
+    }
+    let rig = rig_over(scene, Some(area(212.0, 0.0, 400.0, 600.0)));
+    rig.host.grid.set(true);
+
+    let expected = [
+        ShellCursor::SizeAll,
+        ShellCursor::SizeWe,
+        ShellCursor::SizeWe,
+        ShellCursor::SizeNs,
+        ShellCursor::SizeNs,
+        ShellCursor::SizeNwse,
+        ShellCursor::SizeNesw,
+        ShellCursor::SizeNesw,
+        ShellCursor::SizeNwse,
+    ];
+    for (x, cursor) in (310..).step_by(20).zip(expected) {
+        rig.at(WM_MOUSEMOVE, (x, 110));
+        assert_eq!(rig.window.cursor.get(), Some(cursor), "{x}");
+    }
+
+    // A drag keeps its cursor wherever the pointer goes.
+    rig.at(WM_LBUTTONDOWN, (470, 110));
+    rig.at(WM_MOUSEMOVE, (330, 110));
+    assert_eq!(rig.window.cursor.get(), Some(ShellCursor::SizeNwse));
+    rig.at(WM_LBUTTONUP, (330, 110));
+
+    rig.at(WM_MOUSEMOVE, (330, 300));
+    assert_eq!(rig.window.cursor.get(), Some(ShellCursor::Arrow));
+}
+
+#[test]
+fn the_photo_outside_the_crop_frame_is_drawn_darker() {
+    let photo = area(10.0, 20.0, 300.0, 200.0);
+    let frame = crop::Frame {
+        target: develop::Target {
+            photo: "a.jpg".to_owned(),
+            folder_epoch: 1,
+            gesture: 1,
+        },
+        photo,
+        kept: area(0.25, 0.0, 0.5, 0.5),
+    };
+    let mut context = RecordingDrawContext::new();
+
+    paint_crop(&mut context, area(100.0, 0.0, 400.0, 400.0), &frame);
+
+    // Below, left and right; nothing is left above the frame.
+    let dimmed: Vec<RectD> = context.fills.iter().take(3).map(|fill| fill.rect).collect();
+    assert_eq!(
+        dimmed,
+        [
+            area(110.0, 120.0, 300.0, 100.0),
+            area(110.0, 20.0, 75.0, 100.0),
+            area(335.0, 20.0, 75.0, 100.0),
+        ]
+    );
+    assert_eq!(context.strokes[0].0, area(185.0, 20.0, 150.0, 100.0));
+    assert_eq!(context.clips, [area(100.0, 0.0, 400.0, 400.0)]);
 }

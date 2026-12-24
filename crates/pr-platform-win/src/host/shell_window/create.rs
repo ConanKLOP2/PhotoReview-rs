@@ -473,9 +473,14 @@ pub(super) fn cursor_handle(cursor: ShellCursor) -> isize {
     static ARROW: OnceLock<isize> = OnceLock::new();
     static SIZE_ALL: OnceLock<isize> = OnceLock::new();
     static WAIT: OnceLock<isize> = OnceLock::new();
+    static SIZES: [OnceLock<isize>; 4] = [const { OnceLock::new() }; 4];
     let (slot, id) = match cursor {
         ShellCursor::SizeAll => (&SIZE_ALL, native::IDC_SIZEALL),
         ShellCursor::Wait => (&WAIT, native::IDC_WAIT),
+        ShellCursor::SizeWe => (&SIZES[0], native::IDC_SIZEWE),
+        ShellCursor::SizeNs => (&SIZES[1], native::IDC_SIZENS),
+        ShellCursor::SizeNwse => (&SIZES[2], native::IDC_SIZENWSE),
+        ShellCursor::SizeNesw => (&SIZES[3], native::IDC_SIZENESW),
         ShellCursor::Arrow => (&ARROW, user32::IDC_ARROW),
     };
     // A failed load is remembered as 0 (no cursor change), like the C# static readonly fields.

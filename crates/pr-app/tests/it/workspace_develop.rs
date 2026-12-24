@@ -735,12 +735,12 @@ mod panel {
     }
 
     #[test]
-    fn the_panel_has_a_slider_and_a_value_text_per_param_and_two_buttons() {
+    fn the_panel_has_a_slider_and_a_value_text_per_param_and_three_buttons() {
         let (env, _) = editing_with(&[("a.jpg", toned(40))]);
         let shown = develop_snapshot(&env);
-        for (language, reset, before) in [
-            ("en", "Reset all", "Before / After"),
-            ("vi", "Đặt lại tất cả", "Trước / Sau"),
+        for (language, reset, before, crop) in [
+            ("en", "Reset all", "Before / After", "Crop"),
+            ("vi", "Đặt lại tất cả", "Trước / Sau", "Cắt ảnh"),
         ] {
             let items = items(&snapshot(&env), language);
             let sliders: Vec<(f64, f64, f64)> = items
@@ -769,7 +769,7 @@ mod panel {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(buttons, [reset, before]);
+            assert_eq!(buttons, [reset, before, crop]);
         }
     }
 
@@ -1078,5 +1078,294 @@ mod panel {
         env.vm.want_panels(&[]);
 
         assert_eq!(env.runner.count_of(DELAY), 1);
+    }
+}
+
+/// The crop frame (W15): the recipe holds the crop all the time, the screen shows the whole photo.
+mod crop_frame {
+    use super::*;
+
+    use pr_app::input::primitives::{PointD, RectD};
+    use pr_app::input::shortcut_router::WorkspaceKeys;
+    use pr_app::workspace::builder::PanelBuilder;
+    use pr_app::workspace::crop::CropPart;
+    use pr_app::workspace::interact::Outcome;
+    use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, crop};
+    use pr_app::workspace::scene::{ItemKind, SceneItem};
+
+    /// The image area of the tests, and the photo in it.
+    const AREA: RectD = RectD {
+        x: 200.0,
+        y: 50.0,
+        width: 700.0,
+        height: 500.0,
+    };
+    const PHOTO: RectD = RectD {
+        x: 50.0,
+        y: 50.0,
+        width: 600.0,
+        height: 400.0,
+    };
+
+    fn cropping_with(recipes: &[(&str, EditRecipe)]) -> (MainEnv, Arc<FakeStore>) {
+        let (mut env, store) = editing_with(recipes);
+        env.vm.apply_workspace_command(ReviewCommand::TOGGLE_CROP);
+        settle(&mut env);
+        assert!(env.vm.is_cropping());
+        (env, store)
+    }
+
+    fn stored(env: &MainEnv) -> Option<CropRecipe> {
+        env.vm.edit_recipe().expect("a recipe").crop
+    }
+
+    /// Pulls a part by these shares of the photo, without the release.
+    fn pull(env: &mut MainEnv, part: (i8, i8), x: f64, y: f64) {
+        let (photo, epoch) = target(env);
+        env.vm
+            .crop_drag(&photo, epoch, CropPart::at(part.0, part.1), PointD { x, y });
+    }
+
+    fn snapshot(env: &MainEnv) -> PanelSnapshot {
+        let shell = ShellSnapshot {
+            photo: PHOTO,
+            ..ShellSnapshot::default()
+        };
+        panels::read(PanelKind::Crop, &env.vm, &shell)
+    }
+
+    fn items(snapshot: &PanelSnapshot) -> Vec<SceneItem> {
+        let mut builder = PanelBuilder::new(PanelKind::Crop.owner(), AREA, "en");
+        panels::build(snapshot, &mut builder);
+        builder.finish(false).items
+    }
+
+    #[test]
+    fn the_frame_shows_the_whole_photo_and_closing_it_the_crop() {
+        let (mut env, store) = editing_with(&[("a.jpg", cropped(40))]);
+        let small = shown_size(&env);
+        assert_eq!(small.0, small.1, "the square crop");
+
+        env.vm.apply_workspace_command(ReviewCommand::TOGGLE_CROP);
+        settle(&mut env);
+
+        assert_eq!(env.vm.workspace_keys(), WorkspaceKeys::Crop);
+        let (kept, whole) = env.vm.crop_frame().expect("a frame");
+        assert_eq!(shown_size(&env), whole);
+        assert_ne!(whole.0, whole.1);
+        assert_eq!((kept.width, kept.height), small);
+        assert_eq!(shown_exposure(&env), Some(40), "with its tone");
+        assert!(!env.vm.is_before_shown());
+
+        env.vm.apply_workspace_command(ReviewCommand::TOGGLE_CROP);
+        settle(&mut env);
+
+        assert_eq!(env.vm.workspace_keys(), WorkspaceKeys::Develop);
+        assert_eq!(shown_size(&env), small);
+        assert!(store.saves().is_empty(), "nothing changed");
+    }
+
+    #[test]
+    fn an_unedited_photo_can_be_cropped_and_is_not_the_before_photo() {
+        let (mut env, _) = cropping_with(&[]);
+        assert!(!env.vm.is_before_shown());
+        let (kept, whole) = env.vm.crop_frame().expect("a frame");
+        assert_eq!((kept.width, kept.height), whole);
+
+        pull(&mut env, (1, 1), -0.5, -0.5);
+        env.vm.edit_drag_end();
+
+        let (kept, _) = env.vm.crop_frame().expect("still whole on screen");
+        assert!(kept.width < whole.0 && kept.height < whole.1);
+        assert_eq!((kept.x, kept.y), (0, 0));
+        env.vm.toggle_crop();
+        settle(&mut env);
+        assert_eq!(shown_size(&env), (kept.width, kept.height));
+    }
+
+    #[test]
+    fn a_drag_is_one_step_and_one_save() {
+        let (mut env, store) = cropping_with(&[("a.jpg", cropped(0))]);
+        for share in [-0.1, -0.2, -0.3] {
+            pull(&mut env, (1, 1), share, share);
+        }
+        env.vm.edit_drag_end();
+        settle(&mut env);
+
+        let after = stored(&env).expect("a crop");
+        assert_eq!((after.ratio_width, after.ratio_height), (1, 1), "the ratio is kept");
+        assert!(after.size < 1000);
+        assert_eq!(store.saves().len(), 1);
+
+        env.vm.edit_undo();
+        assert_eq!(stored(&env), Some(square_crop()));
+        assert!(env.vm.is_cropping());
+    }
+
+    #[test]
+    fn a_drag_without_the_lock_changes_the_shape_and_a_move_never_does() {
+        let (mut env, _) = cropping_with(&[("a.jpg", cropped(0))]);
+        assert!(env.vm.crop_keeps_ratio());
+        env.vm.toggle_crop_ratio();
+
+        pull(&mut env, (0, 1), 0.0, -0.5);
+        env.vm.edit_drag_end();
+        let flat = stored(&env).expect("a crop");
+        assert!(flat.ratio_width > flat.ratio_height, "{flat:?}");
+
+        pull(&mut env, (0, 0), 0.0, 0.1);
+        env.vm.edit_drag_end();
+        let moved = stored(&env).expect("a crop");
+        assert_eq!(
+            (moved.ratio_width, moved.ratio_height),
+            (flat.ratio_width, flat.ratio_height)
+        );
+        assert_eq!(moved.size, flat.size);
+        assert!(moved.offset_y > flat.offset_y);
+    }
+
+    #[test]
+    fn escape_gives_the_old_crop_back_as_one_step_and_stays_in_develop() {
+        let (mut env, _) = cropping_with(&[("a.jpg", cropped(0))]);
+        pull(&mut env, (1, 1), -0.2, -0.2);
+        env.vm.edit_drag_end();
+        pull(&mut env, (-1, -1), 0.1, 0.1);
+        env.vm.edit_drag_end();
+        let changed = stored(&env);
+
+        env.vm.apply_workspace_command(ReviewCommand::WORKSPACE_ESCAPE);
+        settle(&mut env);
+
+        assert!(!env.vm.is_cropping());
+        assert!(env.vm.is_edit_mode());
+        assert_eq!(stored(&env), Some(square_crop()));
+        env.vm.edit_undo();
+        assert_eq!(stored(&env), changed);
+    }
+
+    #[test]
+    fn escape_in_mid_drag_ends_only_the_drag() {
+        let (mut env, _) = cropping_with(&[("a.jpg", cropped(0))]);
+        pull(&mut env, (1, 1), -0.2, -0.2);
+
+        assert!(env.vm.edit_drag_cancel().is_some());
+
+        assert!(env.vm.is_cropping());
+        assert_eq!(stored(&env), Some(square_crop()));
+    }
+
+    #[test]
+    fn another_photo_keeps_the_crop_of_the_dragged_one_and_closes_the_frame() {
+        let (mut env, store) = cropping_with(&[]);
+        pull(&mut env, (1, 1), -0.5, -0.5);
+        let crop = stored(&env);
+        assert!(crop.is_some());
+
+        env.vm.next();
+        settle(&mut env);
+
+        assert!(!env.vm.is_cropping());
+        assert_eq!(stored(&env), None, "the next photo");
+        assert_eq!(lock(&store.recipes).get("a.jpg").and_then(|recipe| recipe.crop), crop);
+        assert_eq!(lock(&store.recipes).get("b.jpg"), None);
+    }
+
+    #[test]
+    fn an_export_under_the_frame_contains_the_crop() {
+        let (mut env, _) = cropping_with(&[("a.jpg", cropped(20))]);
+        let exporter = Arc::new(FakeExporter::default());
+        env.vm.set_exporter(exporter.clone());
+
+        env.vm.export_current();
+        settle(&mut env);
+
+        let edits: Vec<EditLook> = lock(&exporter.requests).iter().map(|request| request.edit).collect();
+        assert_eq!(edits, [EditLook::of(&cropped(20))]);
+    }
+
+    #[test]
+    fn before_after_closes_the_frame() {
+        let (mut env, _) = cropping_with(&[("a.jpg", cropped(20))]);
+        env.vm.toggle_before_after();
+        assert!(!env.vm.is_cropping());
+        assert!(env.vm.is_before_shown());
+        assert_eq!(shown_tone(&env), None);
+    }
+
+    #[test]
+    fn the_frame_opens_only_in_develop_of_the_workspace_and_ends_with_it() {
+        let (mut env, _) = album(&[]);
+        assert!(env.vm.toggle_crop().is_empty());
+        assert!(!env.vm.is_cropping());
+
+        let (mut env, _) = cropping_with(&[("a.jpg", cropped(20))]);
+        let whole = shown_size(&env);
+        env.vm.switch_layout();
+        settle(&mut env);
+        assert!(!env.vm.is_cropping());
+        assert_ne!(shown_size(&env), whole);
+        assert!(env.vm.toggle_crop().is_empty(), "Classic");
+
+        let (mut env, _) = cropping_with(&[("a.jpg", cropped(20))]);
+        env.vm.toggle_edit_mode();
+        settle(&mut env);
+        assert!(!env.vm.is_cropping());
+        assert_ne!(shown_size(&env), whole);
+    }
+
+    #[test]
+    fn the_panel_has_nine_parts_only_while_the_frame_is_open() {
+        let (env, _) = editing();
+        assert!(items(&snapshot(&env)).is_empty());
+
+        let (env, _) = cropping_with(&[]);
+        let parts: Vec<CropPart> = items(&snapshot(&env))
+            .iter()
+            .filter_map(|item| match item.kind {
+                ItemKind::CropPart(part) => Some(part),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(parts, CropPart::ALL);
+        let unplaced = panels::read(PanelKind::Crop, &env.vm, &ShellSnapshot::default());
+        assert!(items(&unplaced).is_empty(), "no photo on screen yet");
+    }
+
+    #[test]
+    fn the_frame_lies_on_the_photo_in_the_image_area() {
+        let (env, _) = cropping_with(&[]);
+        let PanelSnapshot::Crop(crop::Snapshot { frame: Some(frame) }) = snapshot(&env) else {
+            panic!("no frame");
+        };
+        let (photo, kept) = crop::frame_rects(AREA, &frame);
+        assert_eq!(
+            (photo.x, photo.y, photo.width, photo.height),
+            (250.0, 100.0, 600.0, 400.0)
+        );
+        assert_eq!(kept, photo, "no crop yet");
+    }
+
+    #[test]
+    fn dragging_a_part_by_the_mouse_changes_the_crop_and_an_old_press_does_not() {
+        let (mut env, _) = cropping_with(&[]);
+        let shown = snapshot(&env);
+        let corner = items(&shown).pop().expect("the last corner");
+        let at = |x: f64, y: f64| PointD { x, y };
+        let drag = Outcome::Drag {
+            id: corner.id,
+            from: at(850.0, 500.0),
+            at: at(550.0, 300.0),
+        };
+
+        let action = panels::action(&drag, Some(corner.rect), &shown).expect("an action");
+        panels::apply(&mut env.vm, &action);
+        let half = stored(&env).expect("a crop");
+        assert_eq!((half.size, half.offset_x, half.offset_y), (500, -1000, -1000));
+
+        // The key ends the drag; the button is still held.
+        env.vm.edit_undo();
+        assert_eq!(stored(&env), None);
+        panels::apply(&mut env.vm, &action);
+        assert_eq!(stored(&env), None);
     }
 }

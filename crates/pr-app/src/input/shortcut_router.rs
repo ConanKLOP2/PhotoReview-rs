@@ -535,9 +535,9 @@ impl ShortcutRouter {
         if ctrl_shift && key == KeyId::E && state.survey != SurveyKeys::Open && !zooms {
             return found(ReviewCommand::EXPORT_JPEG);
         }
-        // The crop frame owns Enter: it must not reach the Move action (W15 applies the crop).
+        // The crop frame owns Enter: it closes the frame and must not reach the Move action.
         if state.workspace == WorkspaceKeys::Crop && bare && key == KeyId::ENTER {
-            return Some(None);
+            return found(ReviewCommand::TOGGLE_CROP);
         }
         None
     }

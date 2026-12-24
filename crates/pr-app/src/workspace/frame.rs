@@ -52,6 +52,8 @@ pub struct FrameInfo {
     pub has_images: bool,
     /// There is a photo and edits are connected.
     pub develop_available: bool,
+    /// The crop frame is open: the centre takes every press.
+    pub cropping: bool,
     /// UI language code.
     pub language: String,
 }

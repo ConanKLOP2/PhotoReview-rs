@@ -57,3 +57,12 @@
 - A collapsed section starts no worker.
 - A press of the right button that the frame took also ends there, so the photo's menu does not open.
 - The right-click menu of the workspace ends with "Switch to classic layout", the way back without a mouse. The menu of Classic is unchanged.
+
+## Mouse crop (step W15)
+- While the crop frame is open the recipe already holds the crop: each drag is an ordinary edit (one history step, saved after the same delay). The screen shows the whole photo with its tone through the display-only look. Another photo, an export or a file command therefore needs no "apply" and always has the crop on screen.
+- R or the "Crop" button of Develop opens the frame at Fit; R, Enter or the button closes it and keeps the crop. Esc closes it and gives the crop from before back, as one step. Esc in mid-drag ends only that drag. Enter never reaches the Move action.
+- The recipe has no new fields. A rectangle is stored as ratio, size and offset in thousandths, so an edge can move by up to a thousandth of the side when it is stored; the frame shows the stored crop already while it is dragged.
+- "Keep ratio" is on at first and stays as set while the window is open. A photo without a crop has its own ratio. Without the lock a drag writes the new shape as the ratio; moving the frame never does.
+- Edges and corners can be grabbed 12 DIP across, corners 24. A side cannot get shorter than 2 % of the photo's shorter side with the mouse.
+- The image area belongs to the frame while it is open: no pan, no wheel zoom, no photo menu. The zoom keys still work.
+- The frame is hidden until the whole photo is on screen. Before/After closes it.

@@ -1,6 +1,6 @@
 //! The quick-edit recipe (`docs/LIGHTROOM-PLAN.md`, E1). Rust-only, no C# counterpart.
 
-use pr_core::edit::recipe::{CropRecipe, EXPOSURE_LIMIT, EditRecipe, SLIDER_LIMIT};
+use pr_core::edit::recipe::{CropRecipe, CropRect, EXPOSURE_LIMIT, EditRecipe, SLIDER_LIMIT};
 
 fn crop(ratio_width: i32, ratio_height: i32, size: i32, offset_x: i32, offset_y: i32) -> CropRecipe {
     CropRecipe {
@@ -77,4 +77,78 @@ fn neutral_recipe_is_the_default_after_clamping() {
     ] {
         assert!(!recipe.is_neutral(), "{recipe:?}");
     }
+}
+
+/// Every edge of `kept` is where `wanted` has it, up to a thousandth of the side and the rounding to pixels.
+fn assert_near(kept: CropRect, wanted: CropRect, (width, height): (i32, i32)) {
+    let near = |a: i32, b: i32, side: i32| (a - b).abs() <= side / 1000 + 2;
+    assert!(
+        near(kept.x, wanted.x, width)
+            && near(kept.x + kept.width, wanted.x + wanted.width, width)
+            && near(kept.y, wanted.y, height)
+            && near(kept.y + kept.height, wanted.y + wanted.height, height),
+        "{width}x{height}: {kept:?} for {wanted:?}"
+    );
+}
+
+#[test]
+fn a_rectangle_becomes_the_crop_that_keeps_it() {
+    // Both orientations, a panorama and a small photo.
+    for size in [(6000, 4000), (4000, 6000), (12000, 1500), (301, 200)] {
+        let (width, height) = size;
+        for (left, top, right, bottom) in [(0, 0, 50, 50), (10, 20, 90, 45), (33, 5, 40, 95), (70, 70, 100, 100)] {
+            let rect = CropRect {
+                x: width * left / 100,
+                y: height * top / 100,
+                width: width * (right - left) / 100,
+                height: height * (bottom - top) / 100,
+            };
+            let crop = CropRecipe::from_rect(rect, width, height, None);
+            assert_eq!(crop.normalized(), Some(crop), "inside the ranges");
+            assert_near(crop.rect(width, height), rect, size);
+        }
+    }
+}
+
+#[test]
+fn a_rectangle_of_a_known_ratio_keeps_the_terms() {
+    for (across, down) in [(1, 1), (3, 2), (2, 3), (16, 9), (5, 4)] {
+        for size in [(6000, 4000), (4000, 6000)] {
+            let recipe = crop(across, down, 437, -350, 820);
+            let rect = recipe.rect(size.0, size.1);
+            let read = CropRecipe::from_rect(rect, size.0, size.1, Some((across, down)));
+            assert_eq!((read.ratio_width, read.ratio_height), (across, down));
+            assert_near(read.rect(size.0, size.1), rect, size);
+        }
+    }
+    let own = CropRecipe::from_rect(crop(0, 0, 500, 0, 0).rect(6000, 4000), 6000, 4000, Some((0, 0)));
+    assert_eq!(own, crop(0, 0, 500, 0, 0));
+}
+
+#[test]
+fn a_rectangle_of_the_whole_photo_is_no_crop() {
+    for (width, height) in [(6000, 4000), (1, 1), (4000, 4000)] {
+        let whole = CropRect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        for ratio in [None, Some((0, 0)), Some((width, height))] {
+            assert_eq!(CropRecipe::from_rect(whole, width, height, ratio).normalized(), None);
+        }
+    }
+}
+
+#[test]
+fn a_rectangle_outside_the_photo_is_brought_inside() {
+    let outside = CropRect {
+        x: 900,
+        y: -50,
+        width: 400,
+        height: 0,
+    };
+    let kept = CropRecipe::from_rect(outside, 1000, 800, None).rect(1000, 800);
+    assert!(kept.width >= 1 && kept.height >= 1);
+    assert!(kept.x >= 0 && kept.y >= 0 && kept.x + kept.width <= 1000 && kept.y + kept.height <= 800);
 }

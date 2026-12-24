@@ -5,7 +5,7 @@
 //! photo lies under a panel. In Classic only a press on the switch button is taken. While somebody else holds the capture
 //! (an image pan, a scroll bar) every message passes through.
 //!
-//! In the grid (W8) the image area is the frame's too.
+//! In the grid (W8) and while the crop frame is open (W15) the image area is the frame's too.
 //!
 //! Panels (W6): a press on an item is ours with either of the two main buttons, and the pointer machine says what it
 //! meant; the wheel over a scroll group is taken also inside the image area (the grid).
@@ -16,9 +16,9 @@ use std::rc::{Rc, Weak};
 use pr_app::input::primitives::{PointD, PointerButton, RectD};
 use pr_app::input::wheel_message;
 use pr_app::workspace::interact::{Outcome, PointerEvent, PointerMachine};
-use pr_app::workspace::scene::{Scene, WidgetId};
+use pr_app::workspace::scene::{ItemKind, Scene, WidgetId};
 
-use crate::host::contracts::{ShellWindowApi, WindowMessage, WindowMessageHandler};
+use crate::host::contracts::{ShellCursor, ShellWindowApi, WindowMessage, WindowMessageHandler};
 use crate::shell_input::click_counter::ClickCounter;
 use crate::shell_input::environment::ShellInputEnvironment;
 use crate::shell_input::native::MK_CONTROL;
@@ -68,6 +68,8 @@ pub struct WorkspaceInput {
     /// Our own `release_pointer` is running: the `WM_CAPTURECHANGED` it causes is not a stolen capture.
     releasing: Cell<bool>,
     hover: Cell<Option<WidgetId>>,
+    /// The cursor a part of the crop frame set.
+    cursor: Cell<Option<ShellCursor>>,
 }
 
 impl std::fmt::Debug for WorkspaceInput {
@@ -81,6 +83,20 @@ impl std::fmt::Debug for WorkspaceInput {
 /// Outside the area (left and top edges inside, right and bottom outside).
 fn outside(area: Option<RectD>, p: PointD) -> bool {
     area.is_some_and(|a| !((a.x..a.right()).contains(&p.x) && (a.y..a.bottom()).contains(&p.y)))
+}
+
+/// The cursor over a part of the crop frame; `None` elsewhere.
+fn cursor_of(kind: &ItemKind) -> Option<ShellCursor> {
+    let ItemKind::CropPart(part) = kind else {
+        return None;
+    };
+    Some(match (part.horizontal, part.vertical) {
+        (0, 0) => ShellCursor::SizeAll,
+        (_, 0) => ShellCursor::SizeWe,
+        (0, _) => ShellCursor::SizeNs,
+        (x, y) if x == y => ShellCursor::SizeNwse,
+        _ => ShellCursor::SizeNesw,
+    })
 }
 
 /// A point where the photo takes no mouse message.
@@ -120,6 +136,7 @@ impl WorkspaceInput {
             right_swallowed: Cell::new(false),
             releasing: Cell::new(false),
             hover: Cell::new(None),
+            cursor: Cell::new(None),
         }
     }
 
@@ -146,6 +163,7 @@ impl WorkspaceInput {
             self.release();
         }
         self.hover.set(None);
+        self.show_cursor(None);
     }
 
     /// True when a press of ours was down. A drag it was part of is reported as cancelled.
@@ -161,6 +179,18 @@ impl WorkspaceInput {
             deliver(host.as_ref(), &Scene::default(), outcome, PointD::default());
         }
         true
+    }
+
+    /// Sets the cursor of a part of the crop frame, and the arrow again after it. The photo's own cursor is left alone.
+    fn show_cursor(&self, cursor: Option<ShellCursor>) {
+        if self.cursor.replace(cursor) != cursor {
+            self.window.set_cursor(cursor.unwrap_or(ShellCursor::Arrow));
+        }
+    }
+
+    /// The crop frame is gone, and its cursor with it.
+    pub fn leave_crop(&self) {
+        self.show_cursor(None);
     }
 
     fn release(&self) {
@@ -241,10 +271,12 @@ impl WorkspaceInput {
     fn moved(&self, host: &dyn WorkspaceHost, message: &WindowMessage) -> Option<Lresult> {
         let at = self.client_point(message);
         let scene = host.scene();
-        let hover = scene
-            .hit(at)
-            .filter(|item| item.enabled && item.kind.is_interactive())
-            .map(|item| item.id);
+        let hit = scene.hit(at).filter(|item| item.enabled && item.kind.is_interactive());
+        let hover = hit.map(|item| item.id);
+        // A drag keeps the cursor it began with.
+        if self.holding.get().is_none() {
+            self.show_cursor(hit.and_then(|item| cursor_of(&item.kind)));
+        }
         if self.hover.replace(hover) != hover {
             host.hover_changed();
         }

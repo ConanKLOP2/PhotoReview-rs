@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use pr_core::abstractions::UiAction;
 use pr_core::edit::preset::{EditClipboard, Preset, PresetStore, PresetValues, SaveOutcome, preset_name};
-use pr_core::edit::recipe::EditRecipe;
+use pr_core::edit::recipe::{CropRecipe, CropRect, EditRecipe};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
 use pr_core::sync::CancelToken;
@@ -30,12 +30,14 @@ use pr_core::text::eq_ignore_case;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::{EditHandle, EditLook, EditSource, is_photo_changed};
 use crate::coordinators::zoom_detail::{IndicatorDelay, catch_job, default_indicator_delay};
+use crate::input::primitives::PointD;
 use crate::input::review_command::{ReviewCommand, ReviewCommandType};
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::edit::{EditAction, EditMenuState};
 use crate::overlay::model::EditPanelModel;
 use crate::viewmodels::edit::{EDIT_SAVE_DELAY, EditHistory, EditParam, PendingSave, SaveQueue};
+use crate::workspace::crop::{CropPart, dragged};
 
 /// Thread names of the three jobs.
 const OPEN_THREAD: &str = "PhotoReviewRs.EditOpen";
@@ -107,6 +109,8 @@ struct Session {
     /// The running save delay.
     timer: Option<(u64, CancelToken)>,
     drag: Option<Drag>,
+    /// The crop frame is open; the crop Esc gives back.
+    cropping: Option<Option<CropRecipe>>,
     /// A drag begun under another number is stale: another photo, or a drag cancelled or interrupted by a key while
     /// the button is held.
     gesture: u64,
@@ -134,6 +138,8 @@ pub(super) struct EditMode {
     preset_running: Option<PresetJob>,
     /// Rust-only (W4): the steps Ctrl+Z takes back in Develop.
     history: EditHistory,
+    /// A drag of the crop frame changes its shape too (W15); kept while the window lives.
+    crop_free: bool,
 }
 
 impl Default for EditMode {
@@ -153,6 +159,7 @@ impl Default for EditMode {
             preset_queue: VecDeque::new(),
             preset_running: None,
             history: EditHistory::default(),
+            crop_free: false,
         }
     }
 }
@@ -360,15 +367,19 @@ impl MainViewModel {
         if !self.choose_param(photo, folder_epoch, param) {
             return ChangeSet::default();
         }
-        // A window that waits to close must not wait for the mouse button too.
-        let gesture = if self.close_deferred.get() {
+        let gesture = self.drag_gesture();
+        self.change_edit(gesture, |param, recipe| param.set_to(recipe, value))
+    }
+
+    /// A window that waits to close must not wait for the mouse button too: each move is a step of its own then.
+    fn drag_gesture(&mut self) -> Gesture {
+        if self.close_deferred.get() {
             // The press stays valid: this is the drag itself, not a key that interrupts it.
             self.edit_drag_end();
             Gesture::Step
         } else {
             Gesture::Drag
-        };
-        self.change_edit(gesture, |param, recipe| param.set_to(recipe, value))
+        }
     }
 
     /// The drag ended (button released, or the capture was lost): one history step, and the save delay starts. Without
@@ -432,9 +443,160 @@ impl MainViewModel {
         self.change_edit(Gesture::Step, |_, _| EditRecipe::default())
     }
 
+    /// The crop frame is open.
+    pub fn is_cropping(&self) -> bool {
+        self.edit
+            .session
+            .as_ref()
+            .is_some_and(|session| session.cropping.is_some())
+    }
+
+    /// A drag of the crop frame keeps the ratio.
+    pub fn crop_keeps_ratio(&self) -> bool {
+        !self.edit.crop_free
+    }
+
+    pub fn toggle_crop_ratio(&mut self) -> ChangeSet {
+        if !self.is_cropping() {
+            return ChangeSet::default();
+        }
+        self.edit.crop_free = !self.edit.crop_free;
+        self.crop_changed()
+    }
+
+    /// The kept part and the size of the whole photo, in pixels; `None` without the frame and until the whole photo is on
+    /// screen.
+    pub fn crop_frame(&self) -> Option<(CropRect, (i32, i32))> {
+        if !self.is_cropping() {
+            return None;
+        }
+        let recipe = self.edit_recipe()?;
+        let (width, height) = self.presenter.uncropped_size()?;
+        let shown = (
+            self.presenter.current_original_width(),
+            self.presenter.current_original_height(),
+        );
+        (shown == (width, height)).then(|| (recipe.crop.unwrap_or_default().rect(width, height), (width, height)))
+    }
+
+    /// Opens the crop frame over the whole photo, or closes it and keeps the crop (R, Enter, the button). The frame is
+    /// the crop of the recipe itself, so whatever comes next (another photo, an export, a file command) already has it.
+    pub fn toggle_crop(&mut self) -> ChangeSet {
+        if self.is_cropping() {
+            return self.close_crop();
+        }
+        if self.is_closed || !self.workspace_layout_on() || !self.deferred.is_empty() {
+            return ChangeSet::default();
+        }
+        let Some(recipe) = self.edit_recipe() else {
+            return ChangeSet::default();
+        };
+        let mut result = self.interrupt_drag();
+        if let Some(session) = self.edit.session.as_mut() {
+            session.cropping = Some(recipe.crop);
+            session.param = EditParam::CropSize;
+        }
+        let screen = self.crop_look(&recipe);
+        result.merge(self.show_look(screen));
+        // The whole frame must be in reach.
+        result.merge(self.toggle_fit());
+        result.merge(self.show_edit_status());
+        result.merge(self.crop_changed());
+        result
+    }
+
+    /// Closes the crop frame and keeps the crop. Without the frame nothing happens.
+    pub(super) fn close_crop(&mut self) -> ChangeSet {
+        if !self.is_cropping() {
+            return ChangeSet::default();
+        }
+        let mut result = self.interrupt_drag();
+        if let Some(session) = self.edit.session.as_mut() {
+            session.cropping = None;
+        }
+        result.merge(self.show_look(None));
+        result.merge(self.crop_changed());
+        result
+    }
+
+    /// Esc: closes the crop frame; the crop from before it is back, as one step.
+    pub(super) fn cancel_crop(&mut self) -> ChangeSet {
+        let start = self.edit.session.as_ref().and_then(|session| session.cropping);
+        let mut result = self.close_crop();
+        if let Some(crop) = start {
+            result.merge(self.change_edit(Gesture::Step, |_, recipe| EditRecipe { crop, ..recipe }));
+        }
+        result
+    }
+
+    /// `part` of the crop frame is `by` (fractions of the photo) from where the drag began, on the `photo` and folder load
+    /// it began on. Ended by [`Self::edit_drag_end`]; refused like [`Self::edit_drag`].
+    pub fn crop_drag(&mut self, photo: &str, folder_epoch: i64, part: CropPart, by: PointD) -> ChangeSet {
+        let Some((_, (width, height))) = self.crop_frame() else {
+            return ChangeSet::default();
+        };
+        if !self.choose_param(photo, folder_epoch, EditParam::CropSize) {
+            return ChangeSet::default();
+        }
+        let keep = self.crop_keeps_ratio();
+        let gesture = self.drag_gesture();
+        self.change_edit(gesture, |_, recipe| {
+            let crop = recipe.crop.unwrap_or_default();
+            let own = crop.ratio_width == 0 || crop.ratio_height == 0;
+            let terms = if own {
+                (width, height)
+            } else {
+                (crop.ratio_width, crop.ratio_height)
+            };
+            let shape = f64::from(terms.0) / f64::from(terms.1.max(1));
+            let delta = (by.x * f64::from(width), by.y * f64::from(height));
+            let rect = dragged(
+                crop.rect(width, height),
+                part,
+                delta,
+                (width, height),
+                keep.then_some(shape),
+            );
+            // Moving keeps the shape as it is written.
+            let moves = part == CropPart::at(0, 0);
+            let ratio = (keep || moves).then_some((crop.ratio_width, crop.ratio_height));
+            EditRecipe {
+                crop: Some(CropRecipe::from_rect(rect, width, height, ratio)),
+                ..recipe
+            }
+            .clamped()
+        })
+    }
+
+    /// While the crop frame is open the screen shows the photo with `recipe`'s tone, whole.
+    fn crop_look(&self, recipe: &EditRecipe) -> Option<EditLook> {
+        self.is_cropping().then(|| EditLook {
+            crop: None,
+            ..EditLook::of(recipe)
+        })
+    }
+
+    fn show_look(&mut self, look: Option<EditLook>) -> ChangeSet {
+        let changes = self.presenter.set_display_look(look);
+        if changes.is_empty() {
+            return ChangeSet::default();
+        }
+        self.finish_presenter_call(changes)
+    }
+
+    /// The frame, its panel and its keys are shown anew.
+    fn crop_changed(&mut self) -> ChangeSet {
+        self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
+        ChangeSet {
+            metadata: true,
+            workspace: self.workspace_layout_on(),
+            ..ChangeSet::default()
+        }
+    }
+
     /// The unedited photo is on screen.
     pub fn is_before_shown(&self) -> bool {
-        self.presenter.display_look().is_some_and(|look| look.is_neutral())
+        !self.is_cropping() && self.presenter.display_look().is_some_and(|look| look.is_neutral())
     }
 
     /// Before/After: the unedited photo, or the edited one again.
@@ -448,20 +610,22 @@ impl MainViewModel {
         if before == self.is_before_shown() {
             return ChangeSet::default();
         }
+        let mut before_changes = ChangeSet::default();
         let changes = if before {
             if self.is_closed || !self.deferred.is_empty() || self.edit_recipe().is_none() {
                 return ChangeSet::default();
             }
+            // The frame would lie on a photo without its edit.
+            before_changes = self.close_crop();
             self.edit_drag_end();
             self.presenter.set_display_look(Some(EditLook::default()))
         } else {
             self.presenter.set_display_look(None)
         };
-        let mut result = if changes.is_empty() {
-            ChangeSet::default()
-        } else {
-            self.finish_presenter_call(changes)
-        };
+        let mut result = before_changes;
+        if !changes.is_empty() {
+            result.merge(self.finish_presenter_call(changes));
+        }
         if before {
             // No single photo on screen: nothing was set.
             if !self.is_before_shown() {
@@ -645,8 +809,9 @@ impl MainViewModel {
         let dragging = session.drag.is_some();
         let photo = session.photo.clone();
         self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
-        // A change is shown: Before/After ends.
-        let mut changes = self.presenter.set_display_look(None);
+        // A change is shown: Before/After ends. The crop frame lies on the whole photo.
+        let screen = self.crop_look(&recipe);
+        let mut changes = self.presenter.set_display_look(screen);
         changes |= self.presenter.edit_preview(&photo, EditLook::of(&recipe));
         let mut result = self.finish_presenter_call(changes);
         // The panel repaints, also when the status line of the chosen parameter reads the same.
@@ -704,6 +869,7 @@ impl MainViewModel {
             keep_status: false,
             timer: None,
             drag: None,
+            cropping: None,
             gesture: open_id,
         });
         let mut result = if handle.is_some() {
@@ -878,6 +1044,14 @@ impl MainViewModel {
                 // The recipe may be newer than what is shown (saved by another window, or for a copy of the picture).
                 let changes = self.presenter.edit_opened(&photo, EditLook::of(&handle.recipe));
                 let mut result = self.finish_presenter_call(changes);
+                // The photo was read anew under the crop frame.
+                if let Some(session) = self.edit.session.as_mut()
+                    && let Some(start) = session.cropping.as_mut()
+                {
+                    *start = handle.recipe.crop;
+                    let screen = self.crop_look(&handle.recipe);
+                    result.merge(self.show_look(screen));
+                }
                 // The panel shows the values that were read, also when the status line reads the same.
                 result.metadata = true;
                 if !keep_status {

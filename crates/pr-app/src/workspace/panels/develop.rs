@@ -21,6 +21,8 @@ const SLIDER_HEIGHT: f64 = 14.0;
 const LABEL_CODE: u32 = 8;
 const RESET_CODE: u32 = 16;
 const BEFORE_CODE: u32 = 17;
+const CROP_CODE: u32 = 18;
+const KEEP_RATIO_CODE: u32 = 19;
 const CODE_BITS: u32 = 8;
 
 /// How near (DIP) the knob's neutral position a pointer still means 0 on a slider with values both ways. Without it no
@@ -39,14 +41,14 @@ pub struct Target {
 impl Target {
     /// The item id of `code`. Ids carry the gesture, so the pointer cannot carry a press over to another photo or past
     /// a cancelled drag.
-    fn index(&self, code: u32) -> u32 {
+    pub(super) fn index(&self, code: u32) -> u32 {
         // Cut on purpose: the low 24 bits tell consecutive gestures apart.
         let bits = (self.gesture & 0x00FF_FFFF) as u32;
         (bits << CODE_BITS) | code
     }
 
     /// The code of `index`; `None` for an id of another target.
-    fn code(&self, index: u32) -> Option<u32> {
+    pub(super) fn code(&self, index: u32) -> Option<u32> {
         let code = index & ((1 << CODE_BITS) - 1);
         (self.index(code) == index).then_some(code)
     }
@@ -69,6 +71,8 @@ pub struct Snapshot {
     pub target: Option<Target>,
     /// The unedited photo is on screen.
     pub before: bool,
+    /// The crop frame is open; the value: a drag keeps the ratio.
+    pub crop: Option<bool>,
 }
 
 impl Snapshot {
@@ -96,6 +100,9 @@ pub enum Command {
     Clear(EditParam),
     ResetAll,
     BeforeAfter,
+    /// Opens the crop frame, or closes it and keeps the crop.
+    Crop,
+    KeepRatio,
 }
 
 pub fn key(_revisions: &Revisions) -> Option<Revisions> {
@@ -137,6 +144,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
             gesture,
         }),
         before: vm.is_before_shown(),
+        crop: vm.is_cropping().then(|| vm.crop_keeps_ratio()),
     }
 }
 
@@ -199,6 +207,30 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         },
         true,
     );
+    let area = out.row(ROW);
+    let crop = out.text(WorkspaceText::Crop);
+    out.push(
+        target.index(CROP_CODE),
+        RectD { width, ..area },
+        ItemKind::Button {
+            text: crop,
+            active: snapshot.crop.is_some(),
+        },
+        true,
+    );
+    if let Some(checked) = snapshot.crop {
+        let text = out.text(WorkspaceText::KeepRatio);
+        out.push(
+            target.index(KEEP_RATIO_CODE),
+            RectD {
+                x: area.right() - width,
+                width,
+                ..area
+            },
+            ItemKind::Check { text, checked },
+            true,
+        );
+    }
 }
 
 /// The value of a slider of `range` at `at`: the inverse of where the painter puts the knob's middle, with 0 held
@@ -240,6 +272,8 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
         (Some(param), Outcome::DoubleClick(_)) => Command::Clear(param),
         (None, Outcome::Click { .. }) if code == RESET_CODE => Command::ResetAll,
         (None, Outcome::Click { .. }) if code == BEFORE_CODE => Command::BeforeAfter,
+        (None, Outcome::Click { .. }) if code == CROP_CODE => Command::Crop,
+        (None, Outcome::Click { .. }) if code == KEEP_RATIO_CODE => Command::KeepRatio,
         _ => return None,
     };
     Some(Action {
@@ -272,5 +306,7 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         Command::Clear(param) => vm.edit_clear(photo, epoch, param),
         Command::ResetAll => vm.edit_reset_all(photo, epoch),
         Command::BeforeAfter => vm.toggle_before_after(),
+        Command::Crop => vm.toggle_crop(),
+        Command::KeepRatio => vm.toggle_crop_ratio(),
     }
 }

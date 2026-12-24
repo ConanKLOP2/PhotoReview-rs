@@ -24,6 +24,7 @@ use super::layout::{Chrome, WorkspaceLayout, WorkspaceModule, WorkspaceView};
 use super::toolbar::{cell_size as tool_cell, rating as tool_rating, sort as tool_sort, zoom as tool_zoom};
 
 pub mod collections;
+pub mod crop;
 pub mod details;
 pub mod develop;
 pub mod export;
@@ -66,6 +67,8 @@ pub enum Slot {
     Film,
     Grid,
     FilterBar,
+    /// Over the photo.
+    Photo,
     Toolbar,
 }
 
@@ -81,7 +84,8 @@ pub(crate) fn want(vm: &mut MainViewModel, visible: &[PanelKind]) -> ChangeSet {
     let mut result = histogram::want(vm, visible.contains(&PanelKind::Histogram));
     result.merge(folders::want(vm, visible.contains(&PanelKind::Folders)));
     // A drag cannot outlive its slider (the panel is closed or gone in mid-drag).
-    if !visible.contains(&PanelKind::Develop) {
+    // The crop frame is dragged without that panel.
+    if !visible.contains(&PanelKind::Develop) && !vm.is_cropping() {
         result.merge(vm.edit_drag_end());
     }
     result
@@ -170,6 +174,7 @@ registry! {
     Filmstrip => filmstrip, Film;
     Grid => grid, Grid;
     FilterBar => filter_bar, FilterBar;
+    Crop => crop, Photo;
     ToolRating => tool_rating, Toolbar;
     ToolSort => tool_sort, Toolbar;
     ToolZoom => tool_zoom, Toolbar;
@@ -197,7 +202,7 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
         .copied()
         .filter(|kind| {
             let module = match kind {
-                PanelKind::Presets | PanelKind::Develop => !library,
+                PanelKind::Presets | PanelKind::Develop | PanelKind::Crop => !library,
                 PanelKind::Folders | PanelKind::Filters | PanelKind::Details => library,
                 // They share the zoom place of the toolbar.
                 PanelKind::ToolZoom => chrome.view != WorkspaceView::Grid,
@@ -210,6 +215,7 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
                     Slot::Right => layout.right.is_some(),
                     Slot::Film => layout.filmstrip.is_some(),
                     Slot::Grid | Slot::FilterBar => chrome.view == WorkspaceView::Grid,
+                    Slot::Photo => true,
                     Slot::Toolbar => layout.tool_bar.is_some(),
                 }
         })

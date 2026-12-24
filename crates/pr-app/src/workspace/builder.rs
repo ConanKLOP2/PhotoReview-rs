@@ -38,7 +38,9 @@ pub const GROUP_LEFT: GroupId = GroupId(1);
 pub const GROUP_RIGHT: GroupId = GroupId(2);
 pub const GROUP_FILM: GroupId = GroupId(3);
 pub const GROUP_GRID: GroupId = GroupId(4);
-const GROUPS: usize = 4;
+/// The crop frame, clipped to the image area; it does not scroll.
+pub const GROUP_CROP: GroupId = GroupId(5);
+const GROUPS: usize = 5;
 
 /// A row the column scrolls into view, once for each new `key`.
 #[derive(Debug, Clone, PartialEq)]

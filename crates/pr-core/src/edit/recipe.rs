@@ -124,6 +124,77 @@ impl CropRecipe {
     }
 }
 
+impl CropRecipe {
+    /// The crop that keeps `rect` of a `width` x `height` image, as near as thousandths can say it: each edge is off by at
+    /// most a thousandth of the side, plus a pixel of rounding. `ratio`: the terms to store (a 0 term: the image's own);
+    /// `None` stores the shape of `rect`. A crop of the whole image is the default.
+    #[must_use]
+    pub fn from_rect(rect: CropRect, width: i32, height: i32, ratio: Option<(i32, i32)>) -> Self {
+        let (w, h) = (width.max(1), height.max(1));
+        let (rect_w, rect_h) = (rect.width.clamp(1, w), rect.height.clamp(1, h));
+        let (x, y) = (rect.x.clamp(0, w - rect_w), rect.y.clamp(0, h - rect_h));
+        let (ratio_width, ratio_height) = ratio.unwrap_or_else(|| ratio_terms(rect_w, rect_h));
+        let shape = Self {
+            ratio_width,
+            ratio_height,
+            ..Self::default()
+        }
+        .clamped();
+        // The longer side of the largest rectangle has the finer thousandths.
+        let largest = shape.rect(w, h);
+        let size = if largest.width >= largest.height {
+            nearest(i64::from(rect_w) * i64::from(CROP_SIZE_FULL), i64::from(largest.width))
+        } else {
+            nearest(i64::from(rect_h) * i64::from(CROP_SIZE_FULL), i64::from(largest.height))
+        };
+        let sized = Self {
+            size: to_i32(size).clamp(1, CROP_SIZE_FULL),
+            ..shape
+        };
+        let kept = sized.rect(w, h);
+        if kept.width == w && kept.height == h {
+            return Self::default();
+        }
+        // The middle stays where it was when the thousandths change the size a little.
+        let offset = |start: i32, length: i32, kept: i32, full: i32| {
+            let space = i64::from(full - kept);
+            if space <= 0 {
+                return 0;
+            }
+            // Twice the start of the kept part: half pixels are kept.
+            let twice = (2 * i64::from(start) + i64::from(length) - i64::from(kept)).clamp(0, 2 * space);
+            to_i32(nearest(twice * i64::from(CROP_OFFSET_LIMIT), space)) - CROP_OFFSET_LIMIT
+        };
+        Self {
+            offset_x: offset(x, rect_w, kept.width, w),
+            offset_y: offset(y, rect_h, kept.height, h),
+            ..sized
+        }
+    }
+}
+
+/// `value / by`, rounded; both are positive.
+fn nearest(value: i64, by: i64) -> i64 {
+    (value + by / 2) / by
+}
+
+/// The shape of a `width` x `height` rectangle in terms of at most [`CROP_RATIO_LIMIT`].
+fn ratio_terms(width: i32, height: i32) -> (i32, i32) {
+    let (mut a, mut b) = (width, height);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    let divisor = a.max(1);
+    let (across, down) = (i64::from(width / divisor), i64::from(height / divisor));
+    let longest = across.max(down);
+    let limit = i64::from(CROP_RATIO_LIMIT);
+    if longest <= limit {
+        return (to_i32(across), to_i32(down));
+    }
+    let term = |value: i64| to_i32(nearest(value * limit, longest).max(1));
+    (term(across), term(down))
+}
+
 /// Every value passed here is between 0 and an `i32` dimension, so the fallback is never taken.
 fn to_i32(value: i64) -> i32 {
     i32::try_from(value).unwrap_or(i32::MAX)

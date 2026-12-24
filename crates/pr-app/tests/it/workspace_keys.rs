@@ -223,9 +223,12 @@ fn escape_never_closes_the_window_in_the_workspace() {
 }
 
 #[test]
-fn enter_in_the_crop_frame_does_nothing() {
+fn enter_closes_the_crop_frame() {
     let router = router();
-    assert_eq!(press(&router, KeyId::ENTER, NONE, state(WorkspaceKeys::Crop)), None);
+    assert_eq!(
+        press(&router, KeyId::ENTER, NONE, state(WorkspaceKeys::Crop)),
+        Some(ReviewCommand::TOGGLE_CROP)
+    );
 }
 
 #[test]

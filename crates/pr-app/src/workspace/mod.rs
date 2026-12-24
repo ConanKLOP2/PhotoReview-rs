@@ -4,6 +4,7 @@
 //! file or the GPU.
 
 pub mod builder;
+pub mod crop;
 pub mod frame;
 pub mod interact;
 pub mod layout;

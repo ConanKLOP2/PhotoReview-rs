@@ -17,6 +17,11 @@ pub enum ShellCursor {
     Arrow = 0,
     SizeAll = 1,
     Wait = 2,
+    // Rust-only (W15): the edges and corners of the crop frame.
+    SizeWe = 3,
+    SizeNs = 4,
+    SizeNwse = 5,
+    SizeNesw = 6,
 }
 
 /// C# `WindowMessage(nint Hwnd, uint Msg, nint WParam, nint LParam)` (`readonly record struct`).

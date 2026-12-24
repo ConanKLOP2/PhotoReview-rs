@@ -25,6 +25,10 @@ pub const WA_INACTIVE: i32 = 0;
 pub const IDC_WAIT: i32 = 32514;
 /// C# `IdcSizeAll`.
 pub const IDC_SIZEALL: i32 = 32646;
+pub const IDC_SIZENWSE: i32 = 32642;
+pub const IDC_SIZENESW: i32 = 32643;
+pub const IDC_SIZEWE: i32 = 32644;
+pub const IDC_SIZENS: i32 = 32645;
 /// `WM_SETICON` (0x0080); not in `win32::messages`.
 pub const WM_SETICON: u32 = 0x0080;
 /// `ICON_SMALL`.
