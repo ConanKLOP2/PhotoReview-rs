@@ -19,6 +19,7 @@ mod catalog_snapshot_validator;
 mod catalog_sorting;
 mod catalog_types;
 mod catalog_view;
+mod catalog_view_f916_mutants;
 mod diagnostics_file_log;
 mod diagnostics_review_metrics;
 mod edit_export_name;
