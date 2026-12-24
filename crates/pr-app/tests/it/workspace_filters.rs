@@ -558,7 +558,11 @@ fn the_badges_of_the_cells_do_not_count_the_folder_one_by_one() {
     rig.env.vm.want_thumbnails(cells, Vec::new());
     rig.settle();
 
-    assert_eq!(rig.source.xmp_reads.load(Ordering::SeqCst), read + 4, "one badge per cell");
+    assert_eq!(
+        rig.source.xmp_reads.load(Ordering::SeqCst),
+        read + 4,
+        "one badge per cell"
+    );
     assert_eq!(rig.env.vm.workspace_revisions().library, before);
 }
 
