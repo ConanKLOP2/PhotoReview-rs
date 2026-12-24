@@ -227,7 +227,7 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 
 ### Embedded XMP for JPEG (plan PR R7a)
 
-`pr_core::metadata::patch_jpeg` turns JPEG bytes and one change into new JPEG bytes. It does no I/O and nothing calls it yet; R7 merges only after the owner check.
+`pr_core::metadata::patch_jpeg` turns JPEG bytes and one change into new JPEG bytes. It does no I/O.
 
 - Only the XMP APP1 segment changes. The packet is patched by the same code as a sidecar, and its padding (`<?xpacket end="w"`) grows or shrinks so that the segment keeps its length. A packet without enough padding, or read-only, grows.
 - A file without XMP gets a new segment after the leading APP0 and Exif segments, with 2 KiB of padding. A change that only clears creates nothing.
@@ -237,7 +237,7 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 
 ### Writing XMP inside a JPEG (plan PR R7, first half)
 
-`SidecarWriter::write_jpeg_replacing` (`pr-core` `metadata/jpeg_writer.rs`). Nothing outside `pr-core` calls it; it merges only after the owner check.
+`SidecarWriter::write_jpeg_replacing` (`pr-core` `metadata/jpeg_writer.rs`).
 
 - Same result types and the same swap, put-back and recovery code as for sidecars ("Settings and sidecar writer"): expected-value check for undo, previous value, unchanged without touching the file, read-only refusal, temp file beside the photo, `ReplaceFileW`, one retry. A file without XMP gets a segment, so the outcome is never "created". Files above 256 MiB, before or after the patch, are refused (the whole file is held in memory).
 - Before the swap the new bytes are checked: apart from the XMP segment they equal the original (`verify_jpeg_patch`), the field reads as written, and the temp file reads back as those bytes.
@@ -366,11 +366,13 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 - Undo of a Move or Rename made before the write accepts the new stat, only for a file that held exactly the recorded stat when this app rewrote it (memory only). Anything else is refused as before. A pending Recovery entry of such a photo reports a changed source.
 - A JPEG whose XMP lies inside its image data is refused: the edit store recognises a photo by that data.
 - Byte-identical copies stop being identical once one of them is rated.
-- Not checked on Lightroom Classic; the owner check below is still open (P-502).
+- The owner reported the check below as done on 2026-12-24 (P-502).
 
 ## Owner check (by hand, not in CI)
 
-After plan PR R6, on a real LrC with test photos: import RAW + `.xmp`; Read Metadata on an imported photo; rating, label, pick and reject in both directions; clearing each; a `.acr` file. Before R7 merges: JPEG with embedded XMP, and a RAW+JPEG pair under both LrC import options. Record the results here. If flags fail, keep them app-to-file only and say so in the UI text.
+After plan PR R6, on a real LrC with test photos: import RAW + `.xmp`; Read Metadata on an imported photo; rating, label, pick and reject in both directions; clearing each; a `.acr` file. Before R7 merges: JPEG with embedded XMP, and a RAW+JPEG pair under both LrC import options. If flags fail, keep them app-to-file only and say so in the UI text.
+
+Result: on 2026-12-24 the owner reported the check as done, with no fault named. The Lightroom version, the camera models and the cases covered were not given, so do not claim support for a specific one.
 
 ## Consequences
 
