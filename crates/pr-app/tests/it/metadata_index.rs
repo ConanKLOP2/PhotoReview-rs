@@ -297,6 +297,24 @@ fn a_scan_never_overwrites_a_newer_rating_in_either_order() {
 }
 
 #[test]
+fn forgetting_many_changes_outdates_the_sidecar_of_each() {
+    let mut f = Fixture::new();
+    let photos = [r"C:\p\a.cr2", r"C:\p\b.cr2"];
+    f.index.request(photos, BOTH);
+    f.settle();
+    for photo in photos {
+        f.index.note_change(photo, &stars(5));
+    }
+
+    f.index
+        .forget_changes(&photos.map(|photo| (photo.to_owned(), stars(5))));
+
+    for photo in photos {
+        assert_eq!(f.index.meta(photo).xmp, Loaded::Pending);
+    }
+}
+
+#[test]
 fn a_failed_write_is_dropped_and_the_sidecar_read_again() {
     let mut f = Fixture::new();
     f.index.request([r"C:\p\a.cr2"], BOTH);

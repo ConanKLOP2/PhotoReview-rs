@@ -198,6 +198,17 @@ impl MainViewModel {
     /// sent the event inside the call, so the inbox is drained at once (the confirmation dialog of the C# prefix appears without a
     /// dispatcher hop); `Queued` waits for the successor post.
     pub(super) fn submit_queued(&mut self, kind: QueuedKind) -> ChangeSet {
+        // Rust-only (multi-select): Move to, Copy to and the configured actions take the whole selection.
+        if self.selected_count() > 0 {
+            match kind {
+                QueuedKind::MoveCopy {
+                    operation,
+                    force_picker,
+                } => return self.transfer_selection(operation, force_picker),
+                QueuedKind::RunAction { index } => return self.run_action_on_selection(index),
+                QueuedKind::Rename { .. } | QueuedKind::Recycle => {}
+            }
+        }
         if let Some(refused) = self.route_photo_command(PhotoCommand::File) {
             return refused;
         }
@@ -616,7 +627,7 @@ impl MainViewModel {
     /// is still running, so the window does not look hung. The returned change set goes through the window's `apply_changes`.
     pub fn show_close_deferred_status(&mut self) -> ChangeSet {
         // Rust-only (multi-select): the close waits for the running file only, not for the rest of a batch.
-        self.cancel_batch();
+        self.cancel_file_batch();
         // Rust-only (E4): the close must not wait for the save delay.
         self.flush_edit();
         let only_export = self.is_exporting()

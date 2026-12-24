@@ -16,7 +16,6 @@ use pr_app::localization::feature_texts::{self, FeatureText};
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
 use pr_app::menus::collections::CollectionAction;
 use pr_app::menus::edit::EditAction;
-use pr_app::menus::export::ExportMenuAction;
 use pr_app::viewmodels::main::{
     ExternalEditorFailure, ExternalEditorLauncher, MainViewModel, SelectKind, WorkspaceStore,
 };
@@ -31,7 +30,7 @@ use pr_core::edit::store::Fingerprint;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::{CollectionStore, QUICK_COLLECTION};
 use pr_core::library::json_store::StoreError;
-use pr_core::metadata::{Flag, Label, Rating, Replaced, XmpChange};
+use pr_core::metadata::{Replaced, XmpChange};
 use pr_core::settings::external_editors::ExternalEditor;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_core::sync::CancelToken;
@@ -251,49 +250,35 @@ impl Rig {
     }
 }
 
-fn rating() -> XmpChange {
-    XmpChange::Rating(Rating::new(3).expect("stars"))
-}
-
-fn metadata(vm: &mut MainViewModel, change: &XmpChange) {
-    vm.apply_metadata_command(ReviewCommand::metadata(change, true).expect("a command"));
-}
-
 /// What the shell calls for `kind`, when it is a command for one photo; false (nothing called) for any other. No
 /// wildcard: a new command has to be placed here.
 fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
     use ReviewCommandType as K;
     match kind {
-        K::RunAction => {
-            vm.run_action(0);
-        }
-        K::MoveToFolder => {
-            vm.move_to_folder(false);
-        }
-        K::CopyToFolder => {
-            vm.copy_to_folder(false);
-        }
         K::OpenInDefaultEditor => {
             vm.open_in_external_editor().expect("no bug");
         }
         K::RenameFile => {
             vm.prompt_rename_current();
         }
-        K::SetRating => metadata(vm, &rating()),
-        K::SetFlag => metadata(vm, &XmpChange::Flag(Flag::Picked)),
-        K::SetLabel => metadata(vm, &XmpChange::Label(Some(Label::Red))),
         K::ToggleQuickCollection => {
             vm.toggle_quick_collection();
-        }
-        K::ExportJpeg => {
-            vm.export_current();
         }
         K::PasteEdits => {
             vm.apply_workspace_command(ReviewCommand::PASTE_EDITS);
         }
-        // Delete takes the whole selection (`batch_recycle.rs`). The survey mark and the RAW/JPEG toggle stay single; the
-        // rest is not about one photo, or is only routed in Develop, Compare or the survey, where there is no selection.
+        // Delete, Move, Copy and the configured actions (`batch_recycle.rs`, `batch_move_copy.rs`), rating, flag and
+        // label (`batch_rating.rs`) and the export (`batch_export.rs`) take the whole selection. The survey mark and the
+        // RAW/JPEG toggle stay single; the rest is not about one photo, or is only routed in Develop, Compare or the
+        // survey, where there is no selection.
         K::Recycle
+        | K::RunAction
+        | K::MoveToFolder
+        | K::CopyToFolder
+        | K::SetRating
+        | K::SetFlag
+        | K::SetLabel
+        | K::ExportJpeg
         | K::MarkForSurvey
         | K::ToggleCaptureMember
         | K::Fullscreen
@@ -427,7 +412,19 @@ fn every_command_for_one_photo_is_refused_with_a_selection() {
         assert_eq!(usize::from(kind as u8), value, "{kind:?}: the list has every command");
         rig.env.vm.set_status_text("");
         let refused = photo_command(&mut rig.env.vm, kind);
-        if kind.acts_on_selection() && kind != ReviewCommandType::Recycle {
+        use ReviewCommandType as K;
+        let batched = matches!(
+            kind,
+            K::Recycle
+                | K::RunAction
+                | K::MoveToFolder
+                | K::CopyToFolder
+                | K::SetRating
+                | K::SetFlag
+                | K::SetLabel
+                | K::ExportJpeg
+        );
+        if kind.acts_on_selection() && !batched {
             assert_eq!(refused, kind.takes_selection(), "{kind:?}");
         }
         if refused {
@@ -442,9 +439,6 @@ fn every_menu_panel_and_toolbar_action_on_a_photo_is_refused_with_a_selection() 
     let current = rig.paths[0].clone();
     let epoch = rig.env.vm.folder_load_epoch();
 
-    rig.refused("rating menu and toolbar", |vm| {
-        vm.apply_metadata_from_menu(&current, rating());
-    });
     rig.refused("collections menu and panel", |vm| {
         vm.apply_collection_action(&current, epoch, &CollectionAction::Toggle(QUICK_COLLECTION.to_owned()));
     });
@@ -456,12 +450,6 @@ fn every_menu_panel_and_toolbar_action_on_a_photo_is_refused_with_a_selection() 
     });
     rig.refused("preset", |vm| {
         vm.apply_edit_action(&current, epoch, &EditAction::ApplyPreset(PresetValues::default()));
-    });
-    rig.refused("export panel", |vm| {
-        vm.export_photo(&current, epoch);
-    });
-    rig.refused("export menu", |vm| {
-        vm.apply_export_action(ExportMenuAction::Run);
     });
     rig.refused("editor menu", |vm| {
         vm.open_in_external_editor_by_id(EDITOR_ID).expect("no bug");
@@ -549,7 +537,7 @@ fn the_status_line_counts_the_set_as_long_as_it_lives() {
     assert!(rig.env.vm.status_needs_attention());
 
     // A refusal takes the line until the next move.
-    rig.env.vm.run_action(0);
+    rig.env.vm.rename_current("other");
     assert_ne!(rig.env.vm.status_text(), count);
     rig.env.vm.previous();
     rig.env.settle();

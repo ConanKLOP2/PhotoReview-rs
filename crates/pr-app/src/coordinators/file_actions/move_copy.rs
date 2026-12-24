@@ -2,6 +2,7 @@
 //! `RestoresOutsideFolder`, `ReloadPathAfterUndo`, `IsInFolder`.
 use std::path::Path;
 
+use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::catalog::types::is_supported_with;
 use pr_core::file_actions::destination_policy::{PickedFolderCheck, validate_picked_folder};
 use pr_core::file_actions::types::UndoResult;
@@ -26,6 +27,15 @@ pub struct MoveCopyTail {
     pub last_folder: Option<String>,
     /// File name of the photo (`get_file_name(source)`).
     pub file_name: String,
+}
+
+/// The folder a Move to / Copy to goes to.
+pub(crate) struct ChosenFolder {
+    pub(crate) action_name: String,
+    /// `trim_ending_directory_separator(get_full_path(destination))`.
+    pub(crate) folder: String,
+    /// The remembered folder read before the picker.
+    pub(crate) last_folder: Option<String>,
 }
 
 fn done(succeeded: bool) -> FileActionStep {
@@ -65,108 +75,20 @@ impl FileActionController {
             return Ok(done(false));
         };
 
-        let is_move = operation == FileOperationType::Move;
-        let action_name = self.deps.texts.get(if is_move {
-            keys::ACTION_MOVE_TO_FOLDER_NAME
-        } else {
-            keys::ACTION_COPY_TO_FOLDER_NAME
-        });
-        let settings = (self.deps.get_settings)();
-        let last_folder = if is_move {
-            settings.last_move_to_folder.clone()
-        } else {
-            settings.last_copy_to_folder.clone()
-        };
-        let file_system = self.deps.file_system.clone();
-        let directory_exists = move |path: &str| match &file_system {
-            Some(fs) => fs.directory_exists(Path::new(path)),
-            None => Path::new(path).is_dir(),
-        };
-        let last_usable = matches!(
-            validate_picked_folder(last_folder.as_deref(), &photo_folder, &directory_exists),
-            Ok(PickedFolderCheck::Ok)
-        );
-
-        let destination = if settings.move_copy_reuse_last_folder && !force_picker && last_usable {
-            last_folder.clone()
-        } else {
-            let Some(picker) = picker else {
-                return Ok(done(false));
-            };
-            let initial_folder = match last_folder.as_deref() {
-                Some(last) if directory_exists(last) => last.to_string(),
-                _ => get_directory_name(&photo_folder).unwrap_or_else(|| photo_folder.clone()),
-            };
-
-            // The picker runs a nested loop: a forwarded open can switch the folder, and anything that still reaches the view
-            // model can change the photo or start a file operation meanwhile.
-            let folder_before = self.deps.clock.current_folder();
-            let title = self.deps.texts.get(if is_move {
-                keys::DIALOG_MOVE_TO_FOLDER_TITLE
-            } else {
-                keys::DIALOG_COPY_TO_FOLDER_TITLE
-            });
-            let Some(picked) = picker.pick_folder(&title, Some(&initial_folder)) else {
-                return Ok(done(false)); // cancelled: no-op
-            };
-
+        let unchanged = |catalog: &ReviewCatalog| {
             let (compare_after, current_after) = get_source();
             let after = compare_after.or(current_after);
-            if self.deps.clock.current_folder() != folder_before
-                || self.deps.file_actions.as_ref().is_some_and(|f| f.is_busy())
-                || !after.as_deref().is_some_and(|a| eq_ignore_case(a, &source))
-                || cx.catalog.index_of(&source) < 0
-            {
-                cx.sink.set_failure_status(&self.deps.texts.format(
-                    keys::STATUS_MOVE_COPY_TO_STATE_CHANGED,
-                    &[LocArg::new("actionName", action_name)],
-                ));
-                return Ok(done(false));
-            }
-            Some(picked)
+            after.as_deref().is_some_and(|a| eq_ignore_case(a, &source)) && catalog.index_of(&source) >= 0
         };
-
-        let name_arg = || LocArg::new("actionName", action_name.clone());
-        match validate_picked_folder(destination.as_deref(), &photo_folder, &directory_exists) {
-            Ok(PickedFolderCheck::Ok) => {}
-            Ok(PickedFolderCheck::SameAsPhotoFolder) => {
-                cx.sink.set_failure_status(
-                    &self
-                        .deps
-                        .texts
-                        .format(keys::STATUS_MOVE_COPY_TO_SAME_FOLDER, &[name_arg()]),
-                );
-                return Ok(done(false));
-            }
-            Ok(PickedFolderCheck::Missing) => {
-                cx.sink.set_failure_status(&self.deps.texts.format(
-                    keys::STATUS_MOVE_COPY_TO_FOLDER_MISSING,
-                    &[
-                        name_arg(),
-                        LocArg::new("folder", destination.clone().unwrap_or_default()),
-                    ],
-                ));
-                return Ok(done(false));
-            }
-            // Empty, NotAbsolute and a path error: the destination is not a usable full path.
-            Ok(PickedFolderCheck::Empty | PickedFolderCheck::NotAbsolute) | Err(_) => {
-                cx.sink.set_failure_status(
-                    &self
-                        .deps
-                        .texts
-                        .format(keys::STATUS_MOVE_COPY_TO_NOT_ABSOLUTE, &[name_arg()]),
-                );
-                return Ok(done(false));
-            }
-        }
-
-        let Some(destination) = destination else {
+        let Some(chosen) = self.choose_destination(cx, picker, operation, force_picker, &photo_folder, &unchanged)
+        else {
             return Ok(done(false));
         };
-        let Ok(full) = get_full_path(&destination) else {
-            return Ok(done(false)); // unreachable after a successful validation
-        };
-        let folder = trim_ending_directory_separator(&full).to_string();
+        let ChosenFolder {
+            action_name,
+            folder,
+            last_folder,
+        } = chosen;
         let tail = MoveCopyTail {
             operation,
             folder: folder.clone(),
@@ -187,16 +109,134 @@ impl FileActionController {
         Ok(step)
     }
 
+    /// The folder choice of Move to / Copy to, for one photo and for a batch: the remembered folder or one picker, then
+    /// the validation against `photo_folder`. `unchanged` asks, after the picker, whether it is still about the same
+    /// photos. `None`: cancelled, or refused with a status.
+    pub(crate) fn choose_destination(
+        &mut self,
+        cx: &mut FileActionCx<'_>,
+        picker: Option<&mut dyn IFolderPicker>,
+        operation: FileOperationType,
+        force_picker: bool,
+        photo_folder: &str,
+        unchanged: &dyn Fn(&ReviewCatalog) -> bool,
+    ) -> Option<ChosenFolder> {
+        let is_move = operation == FileOperationType::Move;
+        let action_name = self.deps.texts.get(if is_move {
+            keys::ACTION_MOVE_TO_FOLDER_NAME
+        } else {
+            keys::ACTION_COPY_TO_FOLDER_NAME
+        });
+        let settings = (self.deps.get_settings)();
+        let last_folder = if is_move {
+            settings.last_move_to_folder.clone()
+        } else {
+            settings.last_copy_to_folder.clone()
+        };
+        let file_system = self.deps.file_system.clone();
+        let directory_exists = move |path: &str| match &file_system {
+            Some(fs) => fs.directory_exists(Path::new(path)),
+            None => Path::new(path).is_dir(),
+        };
+        let last_usable = matches!(
+            validate_picked_folder(last_folder.as_deref(), photo_folder, &directory_exists),
+            Ok(PickedFolderCheck::Ok)
+        );
+
+        let destination = if settings.move_copy_reuse_last_folder && !force_picker && last_usable {
+            last_folder.clone()
+        } else {
+            let picker = picker?;
+            let initial_folder = match last_folder.as_deref() {
+                Some(last) if directory_exists(last) => last.to_string(),
+                _ => get_directory_name(photo_folder).unwrap_or_else(|| photo_folder.to_owned()),
+            };
+
+            // The picker runs a nested loop: a forwarded open can switch the folder, and anything that still reaches the view
+            // model can change the photo or start a file operation meanwhile.
+            let folder_before = self.deps.clock.current_folder();
+            let title = self.deps.texts.get(if is_move {
+                keys::DIALOG_MOVE_TO_FOLDER_TITLE
+            } else {
+                keys::DIALOG_COPY_TO_FOLDER_TITLE
+            });
+            // Cancelled: no-op.
+            let picked = picker.pick_folder(&title, Some(&initial_folder))?;
+
+            if self.deps.clock.current_folder() != folder_before
+                || self.deps.file_actions.as_ref().is_some_and(|f| f.is_busy())
+                || !unchanged(cx.catalog)
+            {
+                cx.sink.set_failure_status(&self.deps.texts.format(
+                    keys::STATUS_MOVE_COPY_TO_STATE_CHANGED,
+                    &[LocArg::new("actionName", action_name)],
+                ));
+                return None;
+            }
+            Some(picked)
+        };
+
+        let name_arg = || LocArg::new("actionName", action_name.clone());
+        match validate_picked_folder(destination.as_deref(), photo_folder, &directory_exists) {
+            Ok(PickedFolderCheck::Ok) => {}
+            Ok(PickedFolderCheck::SameAsPhotoFolder) => {
+                cx.sink.set_failure_status(
+                    &self
+                        .deps
+                        .texts
+                        .format(keys::STATUS_MOVE_COPY_TO_SAME_FOLDER, &[name_arg()]),
+                );
+                return None;
+            }
+            Ok(PickedFolderCheck::Missing) => {
+                cx.sink.set_failure_status(&self.deps.texts.format(
+                    keys::STATUS_MOVE_COPY_TO_FOLDER_MISSING,
+                    &[
+                        name_arg(),
+                        LocArg::new("folder", destination.clone().unwrap_or_default()),
+                    ],
+                ));
+                return None;
+            }
+            // Empty, NotAbsolute and a path error: the destination is not a usable full path.
+            Ok(PickedFolderCheck::Empty | PickedFolderCheck::NotAbsolute) | Err(_) => {
+                cx.sink.set_failure_status(
+                    &self
+                        .deps
+                        .texts
+                        .format(keys::STATUS_MOVE_COPY_TO_NOT_ABSOLUTE, &[name_arg()]),
+                );
+                return None;
+            }
+        }
+
+        // The path error is unreachable after a successful validation.
+        let full = get_full_path(&destination?).ok()?;
+        let folder = trim_ending_directory_separator(&full).to_string();
+        Some(ChosenFolder {
+            action_name,
+            folder,
+            last_folder,
+        })
+    }
+
+    /// Remembers `folder` for the next Move to / Copy to, when it is another one than `last_folder`.
+    pub(crate) fn remember_destination(
+        &mut self,
+        operation: FileOperationType,
+        folder: &str,
+        last_folder: Option<&str>,
+    ) {
+        let same_as_last = last_folder.is_some_and(|last| eq_ignore_case(folder, last));
+        if !same_as_last && let Some(remember) = self.deps.remember_folder.as_mut() {
+            remember(operation, folder);
+        }
+    }
+
     /// What follows a core that returned true for Move-to / Copy-to: remember the folder, then write the final
     /// status once the next photo's present finished and only while the folder is still the one the action ran in.
     pub(super) fn move_copy_after_core(&mut self, cx: &mut FileActionCx<'_>, tail: MoveCopyTail) -> FileActionStep {
-        let same_as_last = tail
-            .last_folder
-            .as_deref()
-            .is_some_and(|last| eq_ignore_case(&tail.folder, last));
-        if !same_as_last && let Some(remember) = self.deps.remember_folder.as_mut() {
-            remember(tail.operation, &tail.folder);
-        }
+        self.remember_destination(tail.operation, &tail.folder, tail.last_folder.as_deref());
         if self.present == PresentState::Running {
             self.parked = Some(ParkedTail::Core(CoreTail::MoveCopyFinal(tail)));
             return FileActionStep::Pending;

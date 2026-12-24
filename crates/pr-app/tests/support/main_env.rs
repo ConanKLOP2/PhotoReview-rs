@@ -839,6 +839,8 @@ pub struct EnvOptions {
     pub executor: Option<Arc<dyn IFileActionExecutor + Send + Sync>>,
     /// C# `moveOverride`: replaces the physical move of the service AND of the undo service (fail / observe a move).
     pub move_override: Option<MoveOverride>,
+    /// The file actions carry the `.xmp` / `.acr` sidecars of their photos.
+    pub carry_sidecars: bool,
     pub reset_caches: Option<Box<dyn FnMut()>>,
     pub picker: Option<TestPicker>,
     pub session_debounce: Option<Duration>,
@@ -861,6 +863,7 @@ impl Default for EnvOptions {
             catalog_builder: None,
             executor: None,
             move_override: None,
+            carry_sidecars: false,
             reset_caches: None,
             picker: None,
             session_debounce: None,
@@ -1127,6 +1130,9 @@ impl MainEnv {
             );
             if let Some(over) = options.move_override.clone() {
                 service = service.with_move_override(over);
+            }
+            if options.carry_sidecars {
+                service = service.with_carry_sidecars(Arc::new(|| true));
             }
             Arc::new(service)
         };

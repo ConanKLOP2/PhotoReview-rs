@@ -543,6 +543,14 @@ impl MetadataEvent {
         }
     }
 
+    /// The `stamp` the write was submitted with; `None` for a read.
+    pub fn stamp(&self) -> Option<u64> {
+        match &self.0 {
+            Done::Write { change, .. } => Some(change.stamp),
+            Done::Read { .. } => None,
+        }
+    }
+
     /// The photo file this write changed (R7b).
     pub fn rewritten(&self) -> Option<&Rewritten> {
         match &self.0 {
@@ -1129,6 +1137,14 @@ impl MetadataCoordinator {
             .and_then(|slot| slot.records.into_iter().next())
     }
 
+    /// The records of the batch that can be undone, without taking them.
+    pub fn undo_batch(&self) -> Option<&[UndoRecord]> {
+        self.undo
+            .as_ref()
+            .filter(|slot| slot.batch)
+            .map(|slot| slot.records.as_slice())
+    }
+
     /// [`take_undo`](Self::take_undo) for a batch, each record [`restorable`](UndoRecord::restorable). A record without
     /// `previous` cannot be undone and is for the caller to report.
     pub fn take_undo_batch(&mut self) -> Option<Vec<UndoRecord>> {
@@ -1423,6 +1439,11 @@ impl MetadataCoordinator {
     pub fn has_writes_for(&self, photo: &str) -> bool {
         let key = base_key(photo);
         self.unsaved.iter().any(|change| change.has_base(&key))
+    }
+
+    /// True while a change submitted with `stamp` is not reported back.
+    pub fn has_writes_stamped(&self, stamp: u64) -> bool {
+        self.unsaved.iter().any(|change| change.stamp == stamp)
     }
 
     /// Do not start writes for the base name of `photo` until [`release`](Self::release).
