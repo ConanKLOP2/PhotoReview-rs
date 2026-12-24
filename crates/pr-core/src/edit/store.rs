@@ -683,6 +683,276 @@ fn fill(fields: &mut Map<String, Value>, path: &str, fingerprint: Fingerprint, r
     fields.insert(CROP.into(), Value::Object(object));
 }
 
+/// A photo of [`EditStore::update_many`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditTarget {
+    pub path: String,
+    pub identity: PhotoIdentity,
+}
+
+/// What [`EditStore::update_many`] wrote for one photo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditUpdate {
+    pub target: EditTarget,
+    pub before: EditRecipe,
+    pub after: EditRecipe,
+}
+
+/// Why [`EditStore::update_many`] left a photo alone although it could not ask about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditFailure {
+    /// [`Match::Ambiguous`].
+    Ambiguous,
+    /// [`Match::Unreadable`].
+    Unreadable,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EditBatch {
+    /// In the order of the targets.
+    pub updates: Vec<EditUpdate>,
+    /// The paths of the photos whose edit is not known.
+    pub failed: Vec<(String, EditFailure)>,
+}
+
+/// The raw entries of one change, what they describe, and where to find them. `entries` and `keys` are in the order of
+/// `list`; a removed entry stays in place until [`Draft::finish`], so that the indices hold.
+struct Draft<'a> {
+    list: &'a mut Vec<Value>,
+    entries: Vec<EditEntry>,
+    keys: Vec<String>,
+    /// `gone` as the entries were read: an earlier copy of a batch may have marked a later one's source.
+    was_gone: Vec<bool>,
+    removed: Vec<bool>,
+    by_path: HashMap<String, Vec<usize>>,
+    by_print: HashMap<Fingerprint, Vec<usize>>,
+}
+
+impl<'a> Draft<'a> {
+    fn new(entries: Vec<EditEntry>, list: &'a mut Vec<Value>) -> Self {
+        let keys: Vec<String> = entries.iter().map(|entry| ignore_case_key(&entry.path)).collect();
+        let mut by_path: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut by_print: HashMap<Fingerprint, Vec<usize>> = HashMap::new();
+        for (index, (entry, key)) in entries.iter().zip(&keys).enumerate() {
+            by_path.entry(key.clone()).or_default().push(index);
+            by_print.entry(entry.fingerprint).or_default().push(index);
+        }
+        Self {
+            list,
+            was_gone: entries.iter().map(|entry| entry.gone).collect(),
+            removed: vec![false; entries.len()],
+            entries,
+            keys,
+            by_path,
+            by_print,
+        }
+    }
+
+    /// The entries still there among `indices`, oldest first.
+    fn present(&self, indices: Option<&Vec<usize>>) -> Vec<usize> {
+        indices
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&index| self.removed.get(index) == Some(&false))
+            .collect()
+    }
+
+    fn is_at(&self, index: usize, key: &str) -> bool {
+        self.keys.get(index).is_some_and(|own| own == key)
+    }
+
+    fn push(&mut self, item: Value, entry: EditEntry) {
+        let index = self.entries.len();
+        let key = ignore_case_key(&entry.path);
+        self.by_path.entry(key.clone()).or_default().push(index);
+        self.by_print.entry(entry.fingerprint).or_default().push(index);
+        self.keys.push(key);
+        self.removed.push(false);
+        self.entries.push(entry);
+        self.list.push(item);
+    }
+
+    fn put(&mut self, index: usize, item: Value, entry: EditEntry) {
+        if let Some((slot, described)) = self.list.get_mut(index).zip(self.entries.get_mut(index)) {
+            *slot = item;
+            *described = entry;
+        }
+    }
+
+    fn mark_gone(&mut self, index: usize) {
+        if let Some((item, entry)) = self.list.get_mut(index).zip(self.entries.get_mut(index))
+            && !entry.gone
+        {
+            set_gone(item);
+            entry.gone = true;
+        }
+    }
+
+    /// The write of [`EditStore::save`]. `recipe` is clamped; `left` has the paths, other than `path`, this photo was
+    /// renamed from. An `Err` changes nothing.
+    fn write(
+        &mut self,
+        path: &str,
+        fingerprint: Fingerprint,
+        recipe: &EditRecipe,
+        left: &HashSet<String>,
+    ) -> Result<(), StoreError> {
+        let key = ignore_case_key(path);
+        let at_path = self.present(self.by_path.get(&key));
+        let of_print = self.present(self.by_print.get(&fingerprint));
+        let own: Vec<usize> = of_print
+            .iter()
+            .copied()
+            .filter(|&index| self.is_at(index, &key))
+            .collect();
+        // The entry a lookup of this path answers with is the one to write.
+        let target = own
+            .iter()
+            .rev()
+            .copied()
+            .find(|&index| self.entries.get(index).is_some_and(|entry| !entry.gone))
+            .or_else(|| own.last().copied());
+        if target
+            .and_then(|index| self.entries.get(index))
+            .is_some_and(|entry| !entry.readable)
+        {
+            return Err(StoreError::Newer);
+        }
+        // What a reset must not remove: unknown keys, and an older entry this build cannot read.
+        let holds = own.iter().any(|&index| {
+            self.entries.get(index).is_some_and(|entry| !entry.readable)
+                || self.list.get(index).is_some_and(has_unknown)
+        });
+        // A reset of a picture that is also edited elsewhere stays as an entry: without it the next lookup would
+        // take the other recipe again.
+        let keep = !recipe.is_neutral()
+            || holds
+            || of_print.iter().any(|&index| {
+                !self.is_at(index, &key)
+                    && self
+                        .entries
+                        .get(index)
+                        .is_some_and(|entry| !entry.readable || !entry.recipe.is_neutral())
+            });
+        for &index in &at_path {
+            if self
+                .entries
+                .get(index)
+                .is_some_and(|entry| entry.fingerprint != fingerprint)
+            {
+                self.mark_gone(index);
+            }
+        }
+        for &index in &of_print {
+            if self.keys.get(index).is_some_and(|other| left.contains(other)) {
+                self.mark_gone(index);
+            }
+        }
+        if !keep {
+            for index in own {
+                if let Some(removed) = self.removed.get_mut(index) {
+                    *removed = true;
+                }
+            }
+            return Ok(());
+        }
+        let entry = EditEntry {
+            path: path.to_owned(),
+            fingerprint,
+            recipe: *recipe,
+            gone: false,
+            readable: true,
+        };
+        let found = target.and_then(|index| Some((index, self.list.get(index)?.as_object()?.clone())));
+        match found {
+            Some((index, mut fields)) => {
+                fill(&mut fields, path, fingerprint, recipe);
+                self.put(index, Value::Object(fields), entry);
+            }
+            None => {
+                let mut fields = Map::new();
+                fill(&mut fields, path, fingerprint, recipe);
+                self.push(Value::Object(fields), entry);
+            }
+        }
+        Ok(())
+    }
+
+    /// The copy of [`EditStore::adopt`]. `missing` has the paths without a file.
+    fn adopt(&mut self, path: &str, fingerprint: Fingerprint, from: &str, missing: &HashSet<String>) {
+        let key = ignore_case_key(path);
+        let source_key = ignore_case_key(from);
+        let at_path = self.present(self.by_path.get(&key));
+        let of_print = self.present(self.by_print.get(&fingerprint));
+        let live = |draft: &Self, index: usize| draft.entries.get(index).is_some_and(|entry| !entry.gone);
+        // Another window was first.
+        if of_print
+            .iter()
+            .any(|&index| live(self, index) && self.is_at(index, &key))
+        {
+            return;
+        }
+        let Some(source) = of_print
+            .iter()
+            .rev()
+            .copied()
+            .find(|&index| self.is_at(index, &source_key))
+        else {
+            return;
+        };
+        let Some((Value::Object(mut copy), source_entry)) =
+            self.list.get(source).cloned().zip(self.entries.get(source).cloned())
+        else {
+            return;
+        };
+        let own = of_print.iter().rev().copied().find(|&index| self.is_at(index, &key));
+        if own.is_some() && (self.was_gone.get(source) == Some(&true) || !missing.contains(&source_key)) {
+            return;
+        }
+        let beside = own.is_some_and(|index| {
+            self.entries.get(index).is_some_and(|entry| !entry.readable)
+                || self.list.get(index).is_some_and(has_unknown)
+        });
+        copy.insert(PATH.into(), path.into());
+        copy.remove(GONE);
+        // Also when the source has none: a backup of what was here before must not be given to the copy.
+        copy.entry(DEVELOP).or_insert_with(|| Value::Object(Map::new()));
+        let left: Vec<usize> = of_print
+            .iter()
+            .copied()
+            .filter(|&index| {
+                self.keys
+                    .get(index)
+                    .zip(self.entries.get(index))
+                    .is_some_and(|(entry_key, entry)| {
+                        missing.contains(entry_key)
+                            && (*entry_key == source_key
+                                || (entry.readable && source_entry.readable && entry.recipe == source_entry.recipe))
+                    })
+            })
+            .collect();
+        for index in left.into_iter().chain(at_path) {
+            self.mark_gone(index);
+        }
+        let entry = EditEntry {
+            path: path.to_owned(),
+            gone: false,
+            ..source_entry
+        };
+        match own.filter(|_| !beside) {
+            Some(index) => self.put(index, Value::Object(copy), entry),
+            None => self.push(Value::Object(copy), entry),
+        }
+    }
+
+    /// Takes the removed entries out of the list.
+    fn finish(self) {
+        let mut removed = self.removed.into_iter();
+        self.list.retain(|_| !removed.next().unwrap_or(false));
+    }
+}
+
 pub struct EditStore {
     store: JsonStore,
     file_system: Arc<dyn FileSystem>,
@@ -747,54 +1017,9 @@ impl EditStore {
             HashSet::new()
         };
         self.change(|entries, list| {
-            let own = |entry: &EditEntry| entry.fingerprint == fingerprint && ignore_case_key(&entry.path) == key;
-            // The entry a lookup of this path answers with is the one to write.
-            let target = entries
-                .iter()
-                .rposition(|entry| !entry.gone && own(entry))
-                .or_else(|| entries.iter().rposition(own));
-            if target
-                .and_then(|index| entries.get(index))
-                .is_some_and(|entry| !entry.readable)
-            {
-                return Err(StoreError::Newer);
-            }
-            // What a reset must not remove: unknown keys, and an older entry this build cannot read.
-            let holds = list
-                .iter()
-                .zip(&entries)
-                .any(|(item, entry)| own(entry) && (!entry.readable || has_unknown(item)));
-            // A reset of a picture that is also edited elsewhere stays as an entry: without it the next lookup would
-            // take the other recipe again.
-            let keep = !recipe.is_neutral()
-                || holds
-                || entries.iter().any(|entry| {
-                    entry.fingerprint == fingerprint && !own(entry) && (!entry.readable || !entry.recipe.is_neutral())
-                });
-            for (item, entry) in list.iter_mut().zip(&entries) {
-                let entry_key = ignore_case_key(&entry.path);
-                let replaced = entry.fingerprint != fingerprint && entry_key == key;
-                let renamed_from = entry.fingerprint == fingerprint && left.contains(&entry_key);
-                if !entry.gone && (replaced || renamed_from) {
-                    set_gone(item);
-                }
-            }
-            if !keep {
-                let mut removed = entries.iter().map(own);
-                list.retain(|_| !removed.next().unwrap_or(false));
-                return Ok(());
-            }
-            let found = match target {
-                Some(index) => list.get_mut(index).and_then(Value::as_object_mut),
-                None => None,
-            };
-            if let Some(fields) = found {
-                fill(fields, path, fingerprint, &recipe);
-            } else {
-                let mut fields = Map::new();
-                fill(&mut fields, path, fingerprint, &recipe);
-                list.push(Value::Object(fields));
-            }
+            let mut draft = Draft::new(entries, list);
+            draft.write(path, fingerprint, &recipe, &left)?;
+            draft.finish();
             Ok(())
         })
     }
@@ -808,7 +1033,6 @@ impl EditStore {
         if !self.store.exists() {
             return Ok(());
         }
-        let key = ignore_case_key(path);
         let source_key = ignore_case_key(from);
         // Before the lock of the change: other windows must not wait for an unreachable share.
         let missing: HashSet<String> = self
@@ -821,49 +1045,116 @@ impl EditStore {
             .map(|entry| ignore_case_key(&entry.path))
             .collect();
         self.change(|entries, list| {
-            let at =
-                |entry: &EditEntry, key: &str| entry.fingerprint == fingerprint && ignore_case_key(&entry.path) == key;
-            // Another window was first.
-            if entries.iter().any(|entry| !entry.gone && at(entry, &key)) {
-                return Ok(());
-            }
-            let Some(source) = entries.iter().rposition(|entry| at(entry, &source_key)) else {
-                return Ok(());
-            };
-            let Some((Value::Object(mut copy), source_entry)) = list.get(source).cloned().zip(entries.get(source))
-            else {
-                return Ok(());
-            };
-            let own = entries.iter().rposition(|entry| at(entry, &key));
-            if own.is_some() && (source_entry.gone || !missing.contains(&source_key)) {
-                return Ok(());
-            }
-            let beside = own
-                .and_then(|index| list.get(index).zip(entries.get(index)))
-                .is_some_and(|(item, entry)| !entry.readable || has_unknown(item));
-            copy.insert(PATH.into(), path.into());
-            copy.remove(GONE);
-            // Also when the source has none: a backup of what was here before must not be given to the copy.
-            copy.entry(DEVELOP).or_insert_with(|| Value::Object(Map::new()));
-            for (item, entry) in list.iter_mut().zip(&entries) {
-                if entry.gone {
-                    continue;
-                }
-                let entry_key = ignore_case_key(&entry.path);
-                let left = entry.fingerprint == fingerprint
-                    && missing.contains(&entry_key)
-                    && (entry_key == source_key
-                        || (entry.readable && source_entry.readable && entry.recipe == source_entry.recipe));
-                if left || entry_key == key {
-                    set_gone(item);
-                }
-            }
-            match own.filter(|_| !beside).and_then(|index| list.get_mut(index)) {
-                Some(item) => *item = Value::Object(copy),
-                None => list.push(Value::Object(copy)),
-            }
+            let mut draft = Draft::new(entries, list);
+            draft.adopt(path, fingerprint, from, &missing);
+            draft.finish();
             Ok(())
         })
+    }
+
+    /// Changes the recipes of many photos in one locked write. `change` is given each photo's recipe as a lookup finds
+    /// it (neutral without one) and answers the new one; `None`, or the same values, leaves the photo alone. It may be
+    /// asked more than once about a photo. A moved or copied photo gets its entry as [`EditStore::adopt`] and then
+    /// [`EditStore::save`] would give it. A photo whose edit is ambiguous or unreadable is reported in
+    /// [`EditBatch::failed`] and not asked about. A path named twice counts once. An `Err` means nothing was written.
+    /// Call it off the UI thread: looking for the files can block on an unreachable share.
+    pub fn update_many(
+        &self,
+        targets: &[EditTarget],
+        change: &dyn Fn(&EditTarget, &EditRecipe) -> Option<EditRecipe>,
+    ) -> Result<EditBatch, StoreError> {
+        let mut seen = HashSet::new();
+        let targets: Vec<(String, &EditTarget)> = targets
+            .iter()
+            .map(|target| (ignore_case_key(&target.path), target))
+            .filter(|(key, _)| seen.insert(key.clone()))
+            .collect();
+        // Without a file, only a recipe that is not neutral is worth creating it.
+        let worth = |target: &EditTarget| {
+            change(target, &EditRecipe::default()).is_some_and(|after| !after.clamped().is_neutral())
+        };
+        if targets.is_empty() || (!self.store.exists() && !targets.iter().any(|(_, target)| worth(target))) {
+            return Ok(EditBatch::default());
+        }
+        // Before the lock of the change, as in `adopt`: every path a match or a write of these photos can ask about.
+        let prints: HashSet<Fingerprint> = targets.iter().map(|(_, target)| target.identity.fingerprint).collect();
+        let loaded = self.load()?;
+        let paths = loaded
+            .entries
+            .iter()
+            .filter(|entry| prints.contains(&entry.fingerprint))
+            .map(|entry| entry.path.as_str())
+            .chain(targets.iter().map(|(_, target)| target.path.as_str()));
+        let mut probed = HashSet::new();
+        let mut missing = HashSet::new();
+        for path in paths {
+            let key = ignore_case_key(path);
+            if probed.insert(key.clone()) && !self.file_system.file_exists(Path::new(path)) {
+                missing.insert(key);
+            }
+        }
+        let mut batch = EditBatch::default();
+        self.change(|entries, list| {
+            // Every photo is matched against the file as it was, so that one write of the batch cannot change what
+            // the next photo is found to have.
+            let book = EditBook::new(entries.clone());
+            let exists = |path: &str| !missing.contains(&ignore_case_key(path));
+            let mut planned = Vec::new();
+            for (key, target) in &targets {
+                let (before, from) = match book.find(&target.path, &target.identity, &exists) {
+                    Match::None => (EditRecipe::default(), None),
+                    Match::Exact(recipe) | Match::Changed(recipe) => (recipe, None),
+                    Match::Cloned { recipe, from } => (recipe, Some(from)),
+                    Match::Ambiguous => {
+                        batch.failed.push((target.path.clone(), EditFailure::Ambiguous));
+                        continue;
+                    }
+                    Match::Unreadable => {
+                        batch.failed.push((target.path.clone(), EditFailure::Unreadable));
+                        continue;
+                    }
+                };
+                let Some(after) = change(target, &before).map(EditRecipe::clamped) else {
+                    continue;
+                };
+                if after != before {
+                    planned.push((key, *target, from, before, after));
+                }
+            }
+            let mut draft = Draft::new(entries, list);
+            // All copies first: each takes its source as it was.
+            for (_, target, from, _, _) in &planned {
+                if let Some(from) = from {
+                    draft.adopt(&target.path, target.identity.fingerprint, from, &missing);
+                }
+            }
+            for (key, target, _, before, after) in planned {
+                let fingerprint = target.identity.fingerprint;
+                // Nothing is concluded about other entries when the photo itself is not there.
+                let left: HashSet<String> = if missing.contains(key) {
+                    HashSet::new()
+                } else {
+                    book.entries
+                        .iter()
+                        .filter(|entry| !entry.gone && entry.fingerprint == fingerprint)
+                        .map(|entry| ignore_case_key(&entry.path))
+                        .filter(|other| other != key && missing.contains(other))
+                        .collect()
+                };
+                match draft.write(&target.path, fingerprint, &after, &left) {
+                    Ok(()) => batch.updates.push(EditUpdate {
+                        target: target.clone(),
+                        before,
+                        after,
+                    }),
+                    // Its only error: the entry to write cannot be read.
+                    Err(_) => batch.failed.push((target.path.clone(), EditFailure::Unreadable)),
+                }
+            }
+            draft.finish();
+            Ok(())
+        })?;
+        Ok(batch)
     }
 
     /// Reloads the file and lets `change` edit the raw entries (`entries` describes them, in the same order). Nothing
