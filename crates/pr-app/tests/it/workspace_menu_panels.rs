@@ -7,6 +7,7 @@ use crate::support;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -32,6 +33,7 @@ use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::json_store::StoreError;
 use pr_core::library::meta::{ExifMeta, FlagValue, Stars, XmpMeta};
+use pr_core::library::view::{Filter, SortKey, SortSpec};
 use pr_core::metadata::{BackupStore, Flag, Label, LabelNames, Rating, SidecarWriter, XmpMetadata, read};
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_core::sync::CancelToken;
@@ -97,6 +99,8 @@ impl PreloadGate for IdleGate {
 #[derive(Default)]
 struct Edits {
     recipes: Mutex<HashMap<String, EditRecipe>>,
+    /// Every recipe fails to open.
+    damaged: AtomicBool,
 }
 
 impl EditSource for Edits {
@@ -107,6 +111,9 @@ impl EditSource for Edits {
     fn reset(&self) {}
 
     fn open(&self, photo: &str) -> Result<EditHandle, String> {
+        if self.damaged.load(Ordering::SeqCst) {
+            return Err("damaged".to_owned());
+        }
         Ok(EditHandle {
             recipe: lock(&self.recipes)
                 .get(&MainEnv::leaf(photo))
@@ -175,6 +182,7 @@ struct Rig {
     folder: String,
     store: Arc<CollectionStore>,
     exporter: Arc<Exporter>,
+    edits: Arc<Edits>,
     language: &'static str,
 }
 
@@ -224,7 +232,8 @@ impl Rig {
         let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook| {
             Ok::<_, PixelBufferError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
         });
-        env.vm.set_develop(Arc::new(Edits::default()), renderer);
+        let edits = Arc::new(Edits::default());
+        env.vm.set_develop(edits.clone(), renderer);
         env.vm
             .set_edit_delay(Arc::new(|_: Duration, cancel: &CancelToken| !cancel.is_canceled()));
         let exporter = Arc::new(Exporter::default());
@@ -242,6 +251,7 @@ impl Rig {
             folder,
             store,
             exporter,
+            edits,
             language: setup.language,
         };
         rig.settle();
@@ -379,10 +389,7 @@ impl Rig {
     }
 
     fn confirm(&self, answer: bool) {
-        self.env
-            .dialog
-            .confirm_answer
-            .store(answer, std::sync::atomic::Ordering::SeqCst);
+        self.env.dialog.confirm_answer.store(answer, Ordering::SeqCst);
     }
 
     fn exported(&self) -> Vec<String> {
@@ -642,6 +649,66 @@ fn a_click_on_a_row_shows_only_that_collection_and_a_second_one_every_photo() {
     assert_eq!(rig.rows()[1], ("Trip (1)".to_owned(), false));
 }
 
+#[test]
+fn the_tooltip_of_a_row_holds_the_whole_name_and_the_count() {
+    let long = "long name ".repeat(4).trim().to_owned();
+    let rig = Rig::with(Setup {
+        collections: vec![long.clone()],
+        ..Setup::default()
+    });
+    let tips: Vec<String> = rig
+        .built(PanelKind::Collections)
+        .tips
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect();
+
+    assert!(tips.contains(&format!("{long} (1)")), "{tips:?}");
+    assert!(tips.contains(&"Quick Collection (0)".to_owned()), "{tips:?}");
+}
+
+/// The Quick Collection, which holds no photo, is asked for while the view cannot be applied: the sort by rating waits
+/// for the metadata index. The panel read in that time marks its row.
+fn pending_show_of_an_empty_collection(cache: &mut PanelCache) -> Rig {
+    let mut rig = trip();
+    let sort = SortSpec {
+        key: SortKey::Rating,
+        descending: false,
+    };
+    rig.env.vm.apply_library_view(Filter::default(), Some(sort));
+    let show = rig.click(PanelKind::Collections, 0).expect("show");
+    panels::apply(&mut rig.env.vm, &show);
+    assert!(rig.env.vm.is_library_view_pending());
+    assert_eq!(rig.rows()[0], ("Quick Collection (0)".to_owned(), true));
+    cache.refresh(&rig.env.vm, &ShellSnapshot::default(), &[PanelKind::Collections]);
+    rig
+}
+
+#[test]
+fn a_waiting_show_that_is_dropped_later_reads_the_rows_again() {
+    let mut cache = PanelCache::default();
+    let mut rig = pending_show_of_an_empty_collection(&mut cache);
+
+    rig.settle();
+
+    assert_eq!(rig.env.vm.library_collection(), None);
+    assert_eq!(rig.listed(), ["1.jpg", "2.jpg"]);
+    assert!(cache.refresh(&rig.env.vm, &ShellSnapshot::default(), &[PanelKind::Collections]));
+    assert_eq!(rig.rows()[0], ("Quick Collection (0)".to_owned(), false));
+}
+
+#[test]
+fn clearing_a_waiting_show_reads_the_rows_again() {
+    let mut cache = PanelCache::default();
+    let mut rig = pending_show_of_an_empty_collection(&mut cache);
+
+    let changes = rig.env.vm.clear_library_view();
+
+    assert!(changes.workspace);
+    assert!(cache.refresh(&rig.env.vm, &ShellSnapshot::default(), &[PanelKind::Collections]));
+    assert_eq!(rig.rows()[0], ("Quick Collection (0)".to_owned(), false));
+}
+
 // ---- presets ----------------------------------------------------------------------------------------------------------------
 
 #[test]
@@ -651,6 +718,23 @@ fn presets_are_empty_outside_develop() {
         ..Setup::default()
     });
 
+    assert!(rig.built(PanelKind::Presets).items.is_empty());
+}
+
+#[test]
+fn presets_are_emptied_when_the_recipe_fails_to_open() {
+    let mut rig = Rig::new();
+    rig.edits.damaged.store(true, Ordering::SeqCst);
+    let mut cache = PanelCache::default();
+    let shell = ShellSnapshot::default();
+    rig.env.vm.show_module(WorkspaceModule::Develop);
+    cache.refresh(&rig.env.vm, &shell, &[PanelKind::Presets]);
+    assert!(!rig.item(PanelKind::Presets, "Copy edits").enabled);
+
+    rig.settle();
+
+    assert!(!rig.env.vm.is_edit_mode());
+    assert!(cache.refresh(&rig.env.vm, &shell, &[PanelKind::Presets]));
     assert!(rig.built(PanelKind::Presets).items.is_empty());
 }
 

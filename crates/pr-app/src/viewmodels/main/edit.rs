@@ -827,6 +827,8 @@ impl MainViewModel {
             Err(detail) => {
                 let photo = session.photo.clone();
                 self.edit.session = None;
+                // Rust-only (W9): edit mode closed, so the panels of the session are read again.
+                self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
                 let restored = self.presenter.set_display_look(None);
                 let file = get_file_name(&photo);
                 let text = self

@@ -74,9 +74,9 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             checked: collection.shown,
         };
         out.push(first, check, kind, list.can_show);
-        // A long name is cut off in the row.
+        // A long name is cut off in the row, and the count behind it with it.
         let full = if quick { name } else { collection.name.clone() };
-        out.tooltip(first, full);
+        out.tooltip(first, format!("{full} ({})", collection.in_folder));
         if quick {
             continue;
         }

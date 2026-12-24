@@ -532,13 +532,7 @@ impl MainViewModel {
                 }
                 self.toggle_in_collection(name)
             }
-            CollectionAction::Show(name) => {
-                let mut result = self.show_collection(name.clone());
-                // Rust-only (W9): the mark of the shown collection can change while the list of photos does not.
-                self.workspace.collections_rev = self.workspace.collections_rev.wrapping_add(1);
-                result.workspace |= self.workspace_layout_on();
-                result
-            }
+            CollectionAction::Show(name) => self.show_collection(name.clone()),
             CollectionAction::New => match self.ask_collection_name(FeatureText::NewCollectionTitle, "") {
                 Some(name) if is_quick_name(&name) => self.show_name_taken(&name),
                 Some(name) => {
