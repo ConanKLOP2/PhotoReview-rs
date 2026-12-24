@@ -125,7 +125,7 @@ impl Rig {
     }
 
     fn at(&self, msg: u32, (x, y): (i16, i16)) -> Option<isize> {
-        self.send(msg, (isize::from(y) << 16) | isize::from(x as u16))
+        self.send(msg, (isize::from(y) << 16) | (x as u16) as isize)
     }
 
     fn switch_centre(&self) -> (i16, i16) {
