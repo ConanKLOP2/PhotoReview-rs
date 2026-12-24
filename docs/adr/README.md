@@ -57,6 +57,8 @@ Each file states its status in its first lines. "PROPOSED-DECISIONS" is `docs/PR
 | [`ADR-D-2026-12-24-image-area.md`](ADR-D-2026-12-24-image-area.md) | Proposed, acted on (2026-12-24, no user confirmation yet) | no P row, no PARITY row: no image area is set yet, so no behaviour differs |
 | [`ADR-D-2026-12-24-workspace-panels.md`](ADR-D-2026-12-24-workspace-panels.md) | Proposed, acted on (2026-12-24, no user confirmation yet) | plan step W6; PARITY row `D-ws-w6-panels` |
 | [`ADR-D-2026-12-24-workspace-histogram-folders.md`](ADR-D-2026-12-24-workspace-histogram-folders.md) | Proposed (2026-12-24, computing halves of W12 and W13; not wired) | PARITY row `D-ws-w13-histogram-folders` |
+| [`ADR-D-2026-12-24-develop-controls.md`](ADR-D-2026-12-24-develop-controls.md) | Proposed (2026-12-24, goal asked for by the owner; choices not confirmed) | P-517, P-518; each plan PR adds its own `Different` rows |
+| [`ADR-D-2026-12-24-multi-select.md`](ADR-D-2026-12-24-multi-select.md) | Proposed (2026-12-24, goal asked for by the owner; choices not confirmed) | P-519, P-520; each plan PR adds its own `Different` rows |
 | [`ADR-D-2026-11-03-file-action-gate-token.md`](ADR-D-2026-11-03-file-action-gate-token.md) | Accepted (owner chose option C, 2026-11-03) | P-71 option C; PARITY row `D-file-action-gate-token` |
 | [`ADR-D-2026-11-03-settings-backup-failure.md`](ADR-D-2026-11-03-settings-backup-failure.md) | Accepted (owner confirmed option A, 2026-11-01) | P-66; PARITY row `D-settings-newer-backup-failure` |
 | [`ADR-R-12-blank-rename-source.md`](ADR-R-12-blank-rename-source.md) | Accepted (2026-10-26, standing instruction, W9-R1 D-W9R-12) | no P row (P-49 covers D-W9R-1..14); see PARITY and `WAVE-9-PLAN` |
