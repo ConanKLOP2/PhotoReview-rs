@@ -661,6 +661,7 @@ fn with_a_selection_only_a_key_for_the_current_photo_waits_for_its_cell() {
     rig.host.workspace.set(WorkspaceKeys::Grid);
     rig.host.selection_hidden.set(true);
     rig.host.several_selected.set(true);
+    rig.host.survey_cells.set(Some(0));
 
     // The survey mark is set on the current photo alone, which is not seen.
     let (handled, _) = rig.key_down(KeyId::S, false, false);
