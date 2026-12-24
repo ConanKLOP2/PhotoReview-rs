@@ -35,7 +35,7 @@ use crate::coordinators::sibling_navigator::{SiblingNavError, SiblingSearch};
 use crate::input::key_id::KeyId;
 use crate::input::primitives::KeyModifiers;
 use crate::input::review_command::ReviewCommand;
-use crate::input::shortcut_router::ShortcutRouter;
+use crate::input::shortcut_router::{ShortcutRouter, WorkspaceKeys};
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::viewmodels::survey::{MAX_SURVEY_CELLS, MIN_SURVEY_CELLS, MarkOutcome, survey_paths};
 
@@ -1074,6 +1074,11 @@ impl MainViewModel {
         self.clock.next_interaction();
         let target = step_target(command, self.catalog.current_index(), count);
         self.clear_event_status_keep_duplicate_hint();
+        if matches!(command, Deferred::StepBy(delta) if delta.unsigned_abs() > 1)
+            && self.workspace_keys() == WorkspaceKeys::Grid
+        {
+            self.rest_preload_for_row_step();
+        }
         // R05: no explicit `notify_navigation_state_changed()` -- the presenter drives it through the bridge.
         self.present_request(PresentRequest::new(target))
     }

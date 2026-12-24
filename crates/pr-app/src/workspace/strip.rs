@@ -86,8 +86,22 @@ impl GridGeometry {
         ((self.area.width - self.columns() as f64 * self.cell) / 2.0).max(0.0)
     }
 
+    /// Height of all rows.
+    pub fn content_height(&self) -> f64 {
+        self.rows() as f64 * self.cell
+    }
+
     pub fn max_scroll(&self) -> f64 {
-        (self.rows() as f64 * self.cell - self.area.height).max(0.0)
+        (self.content_height() - self.area.height).max(0.0)
+    }
+
+    /// Photo `i` is on screen: the vertical centre of its cell lies in the area.
+    pub fn shows(&self, i: usize, scroll: f64) -> bool {
+        if i >= self.count || self.area.width <= 0.0 {
+            return false;
+        }
+        let cell = self.cell(i, scroll);
+        (0.0..self.area.height).contains(&(cell.y + cell.height / 2.0))
     }
 
     pub fn cell(&self, i: usize, scroll: f64) -> RectD {

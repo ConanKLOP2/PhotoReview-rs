@@ -26,6 +26,7 @@ use super::native;
 use super::surface::{ViewportControllerApi, ViewportImageSurface};
 use crate::host::contracts::{EventHandlerId, ShellWindowApi, ShellWindowEvent};
 use crate::host::main_window::core::{MainWindowFeature, MainWindowId, MainWindowInner, with_window};
+use crate::shell_workspace::feature::WorkspaceFeature;
 
 /// What the input wiring needs from the main window. Everything runs on the UI thread; `&self` because the window is re-entered.
 pub trait MainWindowInputServices {
@@ -35,6 +36,16 @@ pub trait MainWindowInputServices {
     fn viewport(&self) -> Rc<dyn ViewportControllerApi>;
     /// C# `_viewModel.Viewer`.
     fn viewer(&self) -> ViewerHandle;
+    /// Rust-only (W8): see [`ShellInputHost::grid_step`].
+    fn grid_step(&self, _key: GridKey) -> Option<i32> {
+        None
+    }
+    /// Rust-only (W8): see [`ShellInputHost::grid_selection_visible`].
+    fn grid_selection_visible(&self) -> bool {
+        true
+    }
+    /// Rust-only (W8): see [`ShellInputHost::reveal_grid_selection`].
+    fn reveal_grid_selection(&self) {}
     /// Rust-only: the room below the compare panel on screen.
     fn compare_bottom_margin(&self) -> f64 {
         crate::shell_viewing::compare::layout::PANEL_BOTTOM_MARGIN
@@ -264,6 +275,18 @@ impl ShellInputHost for MainWindowInputHost {
 
     fn workspace_keys(&self) -> WorkspaceKeys {
         self.query(|vm| vm.workspace_keys()).unwrap_or_default()
+    }
+
+    fn grid_step(&self, key: GridKey) -> Option<i32> {
+        self.services.grid_step(key)
+    }
+
+    fn grid_selection_visible(&self) -> bool {
+        self.services.grid_selection_visible()
+    }
+
+    fn reveal_grid_selection(&self) {
+        self.services.reveal_grid_selection();
     }
 
     fn next(&self) {
@@ -797,6 +820,25 @@ impl MainWindowInputServices for MainWindowInputAdapter {
     }
     fn viewer(&self) -> ViewerHandle {
         self.viewer.clone()
+    }
+    fn grid_step(&self, key: GridKey) -> Option<i32> {
+        with_window(self.id, |inner| {
+            inner.with_feature::<WorkspaceFeature, _>(|workspace| workspace.grid_step(key))
+        })
+        .flatten()
+        .flatten()
+    }
+    fn grid_selection_visible(&self) -> bool {
+        with_window(self.id, |inner| {
+            inner.with_feature::<WorkspaceFeature, _>(WorkspaceFeature::grid_selection_visible)
+        })
+        .flatten()
+        .unwrap_or(true)
+    }
+    fn reveal_grid_selection(&self) {
+        with_window(self.id, |inner| {
+            inner.with_feature::<WorkspaceFeature, _>(WorkspaceFeature::reveal_grid_selection);
+        });
     }
     fn settings(&self) -> SettingsSource {
         self.settings.clone()

@@ -17,10 +17,13 @@ use pr_app::workspace::frame::{self, FrameAction, FrameInfo, SWITCH_GAP, SWITCH_
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::{Chrome, WorkspaceLayout, WorkspaceModule, WorkspaceView, compute};
 use pr_app::workspace::palette::WorkspacePalette;
-use pr_app::workspace::panels::filmstrip::{self, Followed};
-use pr_app::workspace::panels::{self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, navigator};
+use pr_app::workspace::panels::filmstrip::Followed;
+use pr_app::workspace::panels::{
+    self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, filmstrip, filter_bar, grid, navigator,
+};
 use pr_app::workspace::scene::{GroupId, Scene, WidgetId};
-use pr_app::workspace::snapshot::{PanelCache, compose, develop_values_visible, film_area};
+use pr_app::workspace::snapshot::{PanelCache, compose, develop_values_visible, film_area, grid_area};
+use pr_app::workspace::strip::GridKey;
 use pr_app::workspace::toolbar::zoom as tool_zoom;
 use pr_core::abstractions::UiPriority;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
@@ -29,7 +32,7 @@ use pr_l10n::localizer::Localizer;
 
 use super::input::{WorkspaceHost, WorkspaceInput};
 use super::pace::DragPacer;
-use super::paint::{paint, paint_navigator};
+use super::paint::{paint, paint_grid, paint_navigator};
 use super::thumbs;
 use crate::host::contracts::{ShellWindowApi, WindowMessageHandler};
 use crate::host::main_window::MainWindow;
@@ -86,7 +89,7 @@ struct OnScreen {
     tips: Rc<Vec<(WidgetId, String)>>,
 }
 
-struct WorkspaceFeature {
+pub(crate) struct WorkspaceFeature {
     inner: Weak<MainWindowInner>,
     window: Rc<ShellWindow>,
     /// What the image area function answers with; it must not borrow the view model.
@@ -102,6 +105,10 @@ struct WorkspaceFeature {
     layout_subscription: Cell<Option<u64>>,
     /// What the filmstrip last scrolled to its current photo for.
     followed: Cell<Option<Followed>>,
+    /// The same for the grid; `None` while it is not shown, so that showing it again reveals the photo.
+    grid_followed: Cell<Option<grid::Followed>>,
+    /// Thumbnail uploads left in the running frame (grid and filmstrip share them).
+    uploads_left: Cell<usize>,
     /// A cell was right-clicked: its menu opens once the photo is the target of the commands.
     pending_menu: RefCell<Option<(String, i64)>>,
     /// The newest slider position not handled yet; taken once per frame.
@@ -154,6 +161,8 @@ impl MainWindow {
                 refreshed_for: Cell::new((SizeD::default(), 0.0)),
                 layout_subscription: Cell::new(None),
                 followed: Cell::new(None),
+                grid_followed: Cell::new(None),
+                uploads_left: Cell::new(0),
                 pending_menu: RefCell::new(None),
                 drag: DragPacer::new(clock, on_frame),
                 input: Rc::new(WorkspaceInput::new(Rc::clone(&window) as Rc<dyn ShellWindowApi>, host)),
@@ -246,8 +255,15 @@ impl WorkspaceFeature {
 
     fn shell_snapshot(&self, info: &FrameInfo, layout: &WorkspaceLayout) -> ShellSnapshot {
         let ui = self.ui.borrow();
-        let grid = info.chrome.view == WorkspaceView::Grid;
         let inner = self.inner.upgrade();
+        let cells = inner
+            .as_ref()
+            .filter(|_| info.chrome.view == WorkspaceView::Grid)
+            .and_then(|inner| {
+                let view_model = inner.view_model().try_borrow().ok()?;
+                Some(grid_area(layout, filter_bar::is_open(&view_model)))
+            })
+            .unwrap_or_default();
         let viewport = inner.as_ref().map(|inner| inner.viewport());
         ShellSnapshot {
             viewport_offset: viewport.map_or_else(PointD::default, |viewport| PointD {
@@ -261,7 +277,7 @@ impl WorkspaceFeature {
             photo: viewport.map_or_else(RectD::default, |viewport| viewport.photo_rect()),
             film_area: film_area(layout).unwrap_or_default(),
             film_scroll: ui.scroll(GROUP_FILM),
-            grid_area: if grid { layout.image_area } else { RectD::default() },
+            grid_area: cells,
             grid_scroll: ui.scroll(GROUP_GRID),
             ..ShellSnapshot::default()
         }
@@ -296,6 +312,18 @@ impl WorkspaceFeature {
             filmstrip::follow(&mut followed, &mut self.ui.borrow_mut(), &view_model, cells);
             self.followed.set(followed);
         }
+        if visible.contains(&PanelKind::Grid) {
+            if let Some(layout) = layout.as_ref()
+                && let Ok(view_model) = inner.view_model().try_borrow()
+            {
+                let mut followed = self.grid_followed.get();
+                let area = grid_area(layout, filter_bar::is_open(&view_model));
+                grid::follow(&mut followed, &mut self.ui.borrow_mut(), &view_model, area);
+                self.grid_followed.set(followed);
+            }
+        } else {
+            self.grid_followed.set(None);
+        }
         let shell = layout
             .as_ref()
             .map(|layout| self.shell_snapshot(&info, layout))
@@ -329,9 +357,17 @@ impl WorkspaceFeature {
 
     /// Tells the loader which cells are on screen; with no cells (Classic too) it drops what it queued.
     fn want_thumbnails(&self, inner: &MainWindowInner) {
-        let (visible, ahead) = match self.cache.borrow().get(PanelKind::Filmstrip) {
-            Some(PanelSnapshot::Filmstrip(snapshot)) => snapshot.requests(),
-            _ => Default::default(),
+        let (visible, ahead) = {
+            let cache = self.cache.borrow();
+            let cells = match cache.get(PanelKind::Grid) {
+                Some(PanelSnapshot::Grid(snapshot)) => snapshot.requests(),
+                _ => Default::default(),
+            };
+            let film = match cache.get(PanelKind::Filmstrip) {
+                Some(PanelSnapshot::Filmstrip(snapshot)) => snapshot.requests(),
+                _ => Default::default(),
+            };
+            grid::merge_requests(cells, film)
         };
         if let Ok(mut view_model) = inner.view_model().try_borrow_mut() {
             view_model.want_thumbnails(visible, ahead);
@@ -438,13 +474,100 @@ impl WorkspaceFeature {
                 // A zoom that leaves the layout as it is (a small photo) still changes which button is marked.
                 self.schedule_refresh();
             }
-            PanelAction::Filmstrip(filmstrip::Action::Menu { path, folder }) => {
+            PanelAction::Grid(grid::Action::Show { .. } | grid::Action::ToggleMark { .. }) => {
                 inner.update_view_model(|vm| panels::apply(vm, &action));
+                self.keep_grid_scroll(&inner);
+            }
+            PanelAction::Filmstrip(filmstrip::Action::Menu { path, folder })
+            | PanelAction::Grid(grid::Action::Menu { path, folder }) => {
+                inner.update_view_model(|vm| panels::apply(vm, &action));
+                if matches!(action, PanelAction::Grid(_)) {
+                    self.keep_grid_scroll(&inner);
+                }
                 *self.pending_menu.borrow_mut() = Some((path.clone(), *folder));
                 self.open_pending_menu();
             }
             _ => inner.update_view_model(|vm| panels::apply(vm, &action)),
         }
+    }
+
+    /// The place of the grid as the view model has it now; `None` outside the Grid view.
+    fn grid_place(&self, view_model: &MainViewModel) -> Option<RectD> {
+        let chrome = view_model.workspace_chrome();
+        let shown = chrome.settings.layout == LayoutChoice::Workspace && chrome.view == WorkspaceView::Grid;
+        shown.then(|| {
+            let layout = compute(self.window.client_size_dip(), self.window.dpi_scale(), &chrome);
+            grid_area(&layout, filter_bar::is_open(view_model))
+        })
+    }
+
+    /// A selection made with the pointer does not scroll: a partly visible cell must stay under the second click of a
+    /// double click.
+    fn keep_grid_scroll(&self, inner: &MainWindowInner) {
+        let Ok(view_model) = inner.view_model().try_borrow() else {
+            return;
+        };
+        if let Some(area) = self.grid_place(&view_model) {
+            self.grid_followed.set(Some(grid::followed(&view_model, area)));
+        }
+    }
+
+    /// How many photos `key` moves the selection; `None` outside the Grid view.
+    pub(crate) fn grid_step(&self, key: GridKey) -> Option<i32> {
+        let inner = self.inner.upgrade()?;
+        let view_model = inner.view_model().try_borrow().ok()?;
+        let area = self.grid_place(&view_model)?;
+        let current = usize::try_from(view_model.catalog().current_index()).ok()?;
+        let cell = view_model.workspace_chrome().settings.cell_dip;
+        Some(grid::geometry(area, view_model.catalog().count(), cell).step(current, key))
+    }
+
+    /// The selected cell is on screen; true outside the Grid view. While the view model is busy the answer is no, so
+    /// that no file action runs on a photo that may not be seen.
+    pub(crate) fn grid_selection_visible(&self) -> bool {
+        let Some(inner) = self.inner.upgrade() else {
+            return true;
+        };
+        let Ok(view_model) = inner.view_model().try_borrow() else {
+            return false;
+        };
+        let Some(area) = self.grid_place(&view_model) else {
+            return true;
+        };
+        let Ok(current) = usize::try_from(view_model.catalog().current_index()) else {
+            return true;
+        };
+        let cell = view_model.workspace_chrome().settings.cell_dip;
+        let geometry = grid::geometry(area, view_model.catalog().count(), cell);
+        let scroll = self.ui.borrow().scroll(GROUP_GRID).clamp(0.0, geometry.max_scroll());
+        geometry.shows(current, scroll)
+    }
+
+    /// Scrolls the grid to the selected cell.
+    pub(crate) fn reveal_grid_selection(&self) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        {
+            let Ok(view_model) = inner.view_model().try_borrow() else {
+                return;
+            };
+            let Some(area) = self.grid_place(&view_model) else {
+                return;
+            };
+            let Ok(current) = usize::try_from(view_model.catalog().current_index()) else {
+                return;
+            };
+            let cell = view_model.workspace_chrome().settings.cell_dip;
+            let geometry = grid::geometry(area, view_model.catalog().count(), cell);
+            self.ui
+                .borrow_mut()
+                .scroll_to(GROUP_GRID, geometry.content_height(), area.height, |scroll| {
+                    geometry.reveal(current, scroll)
+                });
+        }
+        self.window.invalidate();
+        self.schedule_refresh();
     }
 
     fn post(&self, job: impl FnOnce(&WorkspaceFeature) + 'static) {
@@ -490,11 +613,24 @@ impl WorkspaceFeature {
         };
         let old = self.chrome.get();
         let moved = area(&old) != area(&next.chrome);
-        if moved {
+        let grid_shown =
+            |chrome: &Chrome| chrome.settings.layout == LayoutChoice::Workspace && chrome.view == WorkspaceView::Grid;
+        let hidden = grid_shown(&next.chrome);
+        let hides = hidden != grid_shown(&old);
+        if moved || hides {
             // While the old area still answers.
-            self.input.cancel();
+            if moved {
+                self.input.cancel();
+            }
             inner.image_area_changing();
         }
+        if hides {
+            // A glide must not move a photo nobody sees.
+            inner.with_feature::<MainWindowInputFeature, _>(|feature| {
+                feature.input().input().stop_kinetic();
+            });
+        }
+        inner.set_photo_hidden(hidden);
         self.chrome.set(next.chrome);
         let workspace = next.chrome.settings.layout == LayoutChoice::Workspace;
         let switch_available = next.switch_available;
@@ -512,6 +648,7 @@ impl WorkspaceFeature {
         inner.with_feature::<MainWindowOverlay, _>(|overlay| {
             let overlay = overlay.overlay();
             overlay.set_workspace(workspace);
+            overlay.set_workspace_grid(hidden);
             overlay.set_toolbar_hot_zone_extra(if !workspace && switch_available {
                 SWITCH_WIDTH + SWITCH_GAP
             } else {
@@ -543,6 +680,36 @@ impl WorkspaceFeature {
             FrameAction::Tools => {
                 inner.with_feature::<MainWindowOverlay, _>(|o| o.show_tools_menu_at_window_point(anchor));
             }
+        }
+    }
+}
+
+impl WorkspaceFeature {
+    /// The pictures of the cells of `panel`, within the uploads left in this frame.
+    fn draw_thumbnails(
+        &self,
+        context: &mut dyn DrawContext,
+        scene: &Scene,
+        panel: PanelKind,
+        cells: &[filmstrip::Cell],
+    ) {
+        let Some(cache) = self.inner.upgrade().and_then(|inner| inner.thumbnail_cache()) else {
+            return;
+        };
+        let mut budget = self.uploads_left.get();
+        let waiting = thumbs::paint(
+            context,
+            scene,
+            panel.owner(),
+            cells,
+            cache.as_ref(),
+            self.text.as_ref(),
+            &mut budget,
+        );
+        self.uploads_left.set(budget);
+        if waiting {
+            // The rest is uploaded by the next frame.
+            self.window.invalidate();
         }
     }
 }
@@ -608,6 +775,11 @@ impl WorkspaceHost for WorkspaceFeature {
             .then(|| compute(self.window.client_size_dip(), self.window.dpi_scale(), &chrome).image_area)
     }
 
+    fn owns_centre(&self) -> bool {
+        let chrome = self.chrome.get();
+        chrome.settings.layout == LayoutChoice::Workspace && chrome.view == WorkspaceView::Grid
+    }
+
     fn stop_glide(&self) {
         self.pending_menu.borrow_mut().take();
         if let Some(inner) = self.inner.upgrade() {
@@ -657,6 +829,28 @@ impl MainWindowFeature for WorkspaceFeature {
         self.tooltips.dispose();
     }
 
+    /// The grid lies under the overlay, so that the status line and the centre message stay on top of it.
+    fn draw_underlay(&self, context: &mut dyn DrawContext) {
+        self.uploads_left.set(thumbs::MAX_UPLOADS_PER_FRAME);
+        let Some(info) = self.info.borrow().clone() else {
+            return;
+        };
+        if info.chrome.settings.layout != LayoutChoice::Workspace || info.chrome.view != WorkspaceView::Grid {
+            return;
+        }
+        let on_screen = self.composed(&info, None);
+        paint_grid(
+            context,
+            &on_screen.scene,
+            self.input.hovered(),
+            self.input.pressed(),
+            self.text.as_ref(),
+        );
+        if let Some(PanelSnapshot::Grid(snapshot)) = self.cache.borrow().get(PanelKind::Grid) {
+            self.draw_thumbnails(context, &on_screen.scene, PanelKind::Grid, &snapshot.cells);
+        }
+    }
+
     fn draw_overlay(&self, context: &mut dyn DrawContext) {
         let Some(info) = self.info.borrow().clone() else {
             return;
@@ -688,18 +882,8 @@ impl MainWindowFeature for WorkspaceFeature {
             if !classic && let Some((pixels, cache)) = self.inner.upgrade().and_then(|inner| inner.shown_picture()) {
                 paint_navigator(context, &on_screen.scene, cache.as_ref(), &pixels);
             }
-            if let Some(PanelSnapshot::Filmstrip(snapshot)) = self.cache.borrow().get(PanelKind::Filmstrip)
-                && let Some(cache) = self.inner.upgrade().and_then(|inner| inner.thumbnail_cache())
-                && thumbs::paint(
-                    context,
-                    &on_screen.scene,
-                    &snapshot.cells,
-                    cache.as_ref(),
-                    self.text.as_ref(),
-                )
-            {
-                // The rest is uploaded by the next frame.
-                self.window.invalidate();
+            if let Some(PanelSnapshot::Filmstrip(snapshot)) = self.cache.borrow().get(PanelKind::Filmstrip) {
+                self.draw_thumbnails(context, &on_screen.scene, PanelKind::Filmstrip, &snapshot.cells);
             }
             // Pushed above; a failure would only surface at `EndDraw`, which reports it.
             let _ = context.pop_opacity();

@@ -48,8 +48,13 @@ pub fn key(_revisions: &Revisions) -> Option<Revisions> {
     None
 }
 
+/// The bar takes its room above the cells.
+pub fn is_open(vm: &MainViewModel) -> bool {
+    vm.library_filter_bar_open() && vm.library_available()
+}
+
 pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
-    if !(vm.library_filter_bar_open() && vm.library_available()) {
+    if !is_open(vm) {
         return Snapshot::default();
     }
     let (filter, sort) = vm

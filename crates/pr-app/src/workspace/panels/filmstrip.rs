@@ -37,6 +37,16 @@ pub struct Cell {
     stat: Option<FileStat>,
 }
 
+impl Cell {
+    /// What the thumbnail loader is asked for.
+    pub(super) fn request(&self) -> ThumbRequest {
+        ThumbRequest {
+            path: self.path.clone(),
+            stat: self.stat,
+        }
+    }
+}
+
 impl PartialEq for Cell {
     fn eq(&self, other: &Self) -> bool {
         self.index == other.index
@@ -66,14 +76,7 @@ pub struct Snapshot {
 impl Snapshot {
     /// What the thumbnail loader is asked for: the cells on screen, then the next screen.
     pub fn requests(&self) -> (Vec<ThumbRequest>, Vec<ThumbRequest>) {
-        let visible = self
-            .cells
-            .iter()
-            .map(|cell| ThumbRequest {
-                path: cell.path.clone(),
-                stat: cell.stat,
-            })
-            .collect();
+        let visible = self.cells.iter().map(Cell::request).collect();
         (visible, self.ahead.clone())
     }
 
@@ -151,7 +154,7 @@ pub fn key(_revisions: &Revisions) -> Option<Revisions> {
     None
 }
 
-fn request(vm: &MainViewModel, index: usize) -> (String, Option<FileStat>) {
+pub(super) fn request(vm: &MainViewModel, index: usize) -> (String, Option<FileStat>) {
     let catalog = vm.catalog();
     let path = catalog.path_at(index).to_owned();
     let stat = catalog.find(&path).and_then(|entry| {
@@ -161,6 +164,20 @@ fn request(vm: &MainViewModel, index: usize) -> (String, Option<FileStat>) {
         })
     });
     (path, stat)
+}
+
+/// The cell of photo `index` at `rect` (client coordinates, scrolled).
+pub(super) fn cell_of(vm: &MainViewModel, index: usize, rect: RectD, current: bool) -> Option<Cell> {
+    let (path, stat) = request(vm, index);
+    Some(Cell {
+        index: u32::try_from(index).ok()?,
+        rect,
+        current,
+        pixels: vm.thumbnail_of(&path),
+        badge: vm.photo_badge(&path),
+        path,
+        stat,
+    })
 }
 
 fn header_of(vm: &MainViewModel) -> String {
@@ -192,21 +209,13 @@ pub fn read(vm: &MainViewModel, shell: &ShellSnapshot) -> Snapshot {
     let cells = shown
         .clone()
         .filter_map(|index| {
-            let (path, stat) = request(vm, index);
             let cell = strip.cell(index, scroll);
-            Some(Cell {
-                index: u32::try_from(index).ok()?,
-                rect: RectD {
-                    x: area.x + cell.x,
-                    y: area.y + cell.y,
-                    ..cell
-                },
-                current: current == Some(index),
-                pixels: vm.thumbnail_of(&path),
-                badge: vm.photo_badge(&path),
-                path,
-                stat,
-            })
+            let rect = RectD {
+                x: area.x + cell.x,
+                y: area.y + cell.y,
+                ..cell
+            };
+            cell_of(vm, index, rect, current == Some(index))
         })
         .collect();
     let ahead = (shown.end..shown.end.saturating_add(shown.len()).min(count))

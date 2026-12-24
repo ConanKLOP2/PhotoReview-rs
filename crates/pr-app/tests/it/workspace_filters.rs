@@ -285,7 +285,6 @@ impl Rig {
     }
 
     fn open_grid_bar(&mut self) {
-        self.env.vm.enable_grid_for_tests();
         self.env.vm.show_view(WorkspaceView::Grid);
         self.env.vm.apply_workspace_command(ReviewCommand::TOGGLE_FILTER_BAR);
         self.settle();
@@ -644,7 +643,6 @@ fn the_sort_segment_takes_room_only_with_an_index_and_a_photo() {
 #[test]
 fn backslash_opens_the_filter_bar_in_the_grid_only() {
     let mut rig = Rig::new();
-    rig.env.vm.enable_grid_for_tests();
     let toggle = |rig: &mut Rig| rig.env.vm.apply_workspace_command(ReviewCommand::TOGGLE_FILTER_BAR);
 
     assert!(toggle(&mut rig).is_empty(), "loupe");

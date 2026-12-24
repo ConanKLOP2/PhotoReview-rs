@@ -511,6 +511,10 @@ pub struct ImagePresenter {
     pub(super) status_is_error: bool,
     pub(super) last_present_started_from_ram: bool,
     pub(super) defer_next_preload_kick: bool,
+    /// Rust-only (W8): a presented photo keeps its preload kick until [`ImagePresenter::release_preload_kick`].
+    pub(super) hold_preload_kick: bool,
+    /// The kick held back: token, index and the path the navigation came from.
+    pub(super) held_kick: Option<(i64, i32, Option<String>)>,
     pub(super) current_photo_info: Option<PhotoInfo>,
     /// Changes accumulated by the current call; taken by the public entry points.
     pub(super) changes: PresenterChanges,
@@ -605,6 +609,8 @@ impl ImagePresenter {
             status_is_error: false,
             last_present_started_from_ram: false,
             defer_next_preload_kick: false,
+            hold_preload_kick: false,
+            held_kick: None,
             current_photo_info: None,
             changes: PresenterChanges::NONE,
         }
@@ -733,6 +739,21 @@ impl ImagePresenter {
     /// C# `DeferNextPreloadKick { set; }` (startup: the launch image's frame first, then preloading).
     pub fn set_defer_next_preload_kick(&mut self, value: bool) {
         self.defer_next_preload_kick = value;
+    }
+
+    /// Rust-only (W8): from now on a presented photo does not start the preload around it.
+    pub fn hold_preload_kick(&mut self) {
+        self.hold_preload_kick = true;
+    }
+
+    /// Ends the hold and starts the preload that was held back, if its photo is still the one navigated to.
+    pub fn release_preload_kick(&mut self, env: &mut PresenterEnv<'_>) {
+        self.hold_preload_kick = false;
+        if let Some((token, index, previous)) = self.held_kick.take()
+            && self.clock.is_navigation_current(token)
+        {
+            self.kick_preload(env, index, previous.as_deref());
+        }
     }
 
     /// C# `ZoomDetail` (read-only view: `held_original`, `is_showing_original`, `is_raw_decode_indicator_visible`, `pending_load`). Mutations go through the presenter

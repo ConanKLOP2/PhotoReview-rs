@@ -28,7 +28,6 @@ use crate::input::review_command::{PanelToggle, ReviewCommand, ReviewCommandType
 use crate::input::shortcut_router::WorkspaceKeys;
 use crate::menus::edit::EditAction;
 use crate::viewmodels::survey::{MIN_SURVEY_CELLS, survey_paths};
-use crate::workspace::GRID_AVAILABLE;
 use crate::workspace::frame::FrameInfo;
 use crate::workspace::layout::{Chrome, WorkspaceModule, WorkspaceView};
 use crate::workspace::panels::{self, PanelKind, PanelStates};
@@ -87,8 +86,6 @@ pub(super) struct WorkspaceState {
     store: Option<Arc<dyn WorkspaceStore>>,
     /// The Library view is the grid.
     pub(super) grid: bool,
-    /// Lets tests enter the grid before it is painted (`GRID_AVAILABLE`).
-    grid_for_tests: bool,
     /// The open survey is the two-photo view of Compare.
     pub(super) compare_by_survey: bool,
     /// The photo Develop waits for.
@@ -115,12 +112,6 @@ impl MainViewModel {
     pub fn set_workspace_store(&mut self, store: Arc<dyn WorkspaceStore>, initial: WorkspaceSettings) {
         self.workspace.store = Some(store);
         self.workspace.settings = initial;
-    }
-
-    /// Test seam: the grid state can be entered although nothing paints it yet. Goes away with `GRID_AVAILABLE`.
-    #[doc(hidden)]
-    pub fn enable_grid_for_tests(&mut self) {
-        self.workspace.grid_for_tests = true;
     }
 
     /// `(workspace layout on, UI language code)` for the layout switch; `None` without a settings store (no switch).
@@ -270,12 +261,9 @@ impl MainViewModel {
     }
 
     /// Shows one of the four views. Grid and Loupe first close Compare or Survey and leave edit mode (which saves the
-    /// edit). Grid does nothing while it cannot be painted (`GRID_AVAILABLE`).
+    /// edit).
     pub fn show_view(&mut self, view: WorkspaceView) -> ChangeSet {
         if self.is_closed || !self.workspace_layout_on() {
-            return ChangeSet::default();
-        }
-        if view == WorkspaceView::Grid && !(GRID_AVAILABLE || self.workspace.grid_for_tests) {
             return ChangeSet::default();
         }
         self.forget_develop_wish();

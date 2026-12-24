@@ -45,7 +45,8 @@ fn centred(outer: RectD, width: f64, height: f64) -> RectD {
     )
 }
 
-/// Draws the frame. `layout` is `None` in Classic (only the switch button is in `scene` then).
+/// Draws the frame, without the grid's cells ([`paint_grid`]). `layout` is `None` in Classic (only the switch button is
+/// in `scene` then).
 pub fn paint(
     context: &mut dyn DrawContext,
     layout: Option<&WorkspaceLayout>,
@@ -68,7 +69,45 @@ pub fn paint(
             context.fill_rectangle(line, palette.canvas);
         }
     }
+    let part = if layout.is_none() { Part::Classic } else { Part::Frame };
+    paint_items(context, scene, hover, pressed, text, part);
+}
+
+/// Draws the cells of the grid, which lie under the overlay.
+pub fn paint_grid(
+    context: &mut dyn DrawContext,
+    scene: &Scene,
+    hover: Option<WidgetId>,
+    pressed: Option<WidgetId>,
+    text: &dyn TextRenderer,
+) {
+    paint_items(context, scene, hover, pressed, text, Part::Grid);
+}
+
+/// Which items of the scene are painted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    /// The switch button beside the Classic toolbar.
+    Classic,
+    /// Everything of the workspace but the cells of the grid.
+    Frame,
+    Grid,
+}
+
+fn paint_items(
+    context: &mut dyn DrawContext,
+    scene: &Scene,
+    hover: Option<WidgetId>,
+    pressed: Option<WidgetId>,
+    text: &dyn TextRenderer,
+    part: Part,
+) {
+    let palette = WorkspacePalette::default();
+    let grid_owner = PanelKind::Grid.owner();
     for (item, clip) in scene.items() {
+        if (item.id.owner == grid_owner) != (part == Part::Grid) {
+            continue;
+        }
         if let Some(clip) = clip {
             let r = item.rect;
             if r.right() <= clip.x || r.x >= clip.right() || r.bottom() <= clip.y || r.y >= clip.bottom() {
@@ -80,7 +119,7 @@ pub fn paint(
             context,
             item,
             &palette,
-            layout.is_none(),
+            part == Part::Classic,
             hover == Some(item.id),
             pressed == Some(item.id),
             text,

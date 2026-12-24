@@ -21,7 +21,7 @@ use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
 use super::builder::PanelBuilder;
 use super::interact::Outcome;
 use super::layout::{Chrome, WorkspaceLayout, WorkspaceModule, WorkspaceView};
-use super::toolbar::{rating as tool_rating, sort as tool_sort, zoom as tool_zoom};
+use super::toolbar::{cell_size as tool_cell, rating as tool_rating, sort as tool_sort, zoom as tool_zoom};
 
 pub mod collections;
 pub mod details;
@@ -173,6 +173,7 @@ registry! {
     ToolRating => tool_rating, Toolbar;
     ToolSort => tool_sort, Toolbar;
     ToolZoom => tool_zoom, Toolbar;
+    ToolCell => tool_cell, Toolbar;
 }
 
 impl PanelKind {
@@ -198,6 +199,9 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
             let module = match kind {
                 PanelKind::Presets | PanelKind::Develop => !library,
                 PanelKind::Folders | PanelKind::Filters | PanelKind::Details => library,
+                // They share the zoom place of the toolbar.
+                PanelKind::ToolZoom => chrome.view != WorkspaceView::Grid,
+                PanelKind::ToolCell => chrome.view == WorkspaceView::Grid,
                 _ => true,
             };
             module

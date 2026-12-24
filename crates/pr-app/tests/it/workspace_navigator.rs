@@ -271,7 +271,6 @@ fn navigator_shows_one_photo_only() {
     env.settle();
     assert_eq!(navigator::read(&env.vm, &shell), navigator::Snapshot::default());
 
-    env.vm.enable_grid_for_tests();
     env.vm.show_view(WorkspaceView::Grid);
     env.settle();
     assert!(!navigator::read(&env.vm, &shell).shown);
@@ -304,7 +303,6 @@ fn zoom_buttons_follow_the_viewer() {
     assert_eq!(marks(&env), (false, false));
     assert!(!zoom::read(&env.vm, &shell).enabled, "a survey cell does not zoom");
 
-    env.vm.enable_grid_for_tests();
     env.vm.show_view(WorkspaceView::Grid);
     env.settle();
     assert!(zoom::width(&zoom::read(&env.vm, &shell)) == 0.0);

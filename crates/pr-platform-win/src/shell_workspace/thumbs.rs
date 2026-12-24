@@ -9,7 +9,6 @@ use pr_app::services::render::gpu_image::{GpuImage, GpuImageCache};
 use pr_app::services::render::{ColorF, DrawContext, TextRenderer, TextStyle, TextTrimming};
 use pr_app::viewport::render_geometry::{ImageInterpolation, color_from_rgb};
 use pr_app::workspace::palette::WorkspacePalette;
-use pr_app::workspace::panels::PanelKind;
 use pr_app::workspace::panels::filmstrip::Cell;
 use pr_app::workspace::scene::{ItemKind, Scene};
 use pr_core::metadata::{Flag, Label};
@@ -102,17 +101,18 @@ fn draw_glyph(
     let _ = context.draw_text(layout.as_ref(), origin, ink);
 }
 
-/// Draws the pictures and badges of the filmstrip cells of `scene`. True when an upload was left for the next frame.
+/// Draws the pictures and badges of the `cells` of the panel `owner` in `scene`. `budget`: the uploads left in this
+/// frame. True when an upload was left for the next frame.
 pub fn paint(
     context: &mut dyn DrawContext,
     scene: &Scene,
+    owner: u16,
     cells: &[Cell],
     uploads: &dyn ThumbnailUploads,
     text: &dyn TextRenderer,
+    budget: &mut usize,
 ) -> bool {
-    let owner = PanelKind::Filmstrip.owner();
     let palette = WorkspacePalette::default();
-    let mut uploaded = 0;
     let mut waiting = false;
     for (item, clip) in scene.items() {
         if item.id.owner != owner || !matches!(item.kind, ItemKind::Thumbnail { .. }) {
@@ -130,10 +130,10 @@ pub fn paint(
         }
         if let Some(pixels) = &cell.pixels {
             let new = !uploads.is_uploaded(pixels.id());
-            if new && uploaded == MAX_UPLOADS_PER_FRAME {
+            if new && *budget == 0 {
                 waiting = true;
             } else if let Some(image) = uploads.image(pixels) {
-                uploaded += usize::from(new);
+                *budget = budget.saturating_sub(usize::from(new));
                 let destination = picture_rect(item.rect, pixels.width(), pixels.height());
                 context.draw_image(image.as_ref(), destination, None, ImageInterpolation::Linear, 1.0);
             }

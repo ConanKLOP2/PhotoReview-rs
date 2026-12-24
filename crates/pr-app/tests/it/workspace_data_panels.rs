@@ -247,7 +247,6 @@ fn histogram_includes_the_edit_and_keeps_it_until_the_unedited_one_is_ready() {
 #[test]
 fn no_histogram_in_compare_survey_or_grid() {
     let mut env = plain();
-    env.vm.enable_grid_for_tests();
     for view in [WorkspaceView::Compare, WorkspaceView::Survey, WorkspaceView::Grid] {
         env.vm.show_view(WorkspaceView::Loupe);
         settle(&mut env);
