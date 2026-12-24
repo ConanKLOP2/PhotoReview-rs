@@ -345,6 +345,7 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
         | K::ToggleCrop
         | K::CopyEdits
         | K::EditUndo
+        | K::EditRedo
         | K::SelectAll => return false,
     }
     true

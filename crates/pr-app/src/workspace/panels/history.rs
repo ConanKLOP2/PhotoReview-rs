@@ -1,0 +1,154 @@
+//! Rust-only (no C# counterpart): the History panel of Develop (step D12): the edit steps of the photo in this session,
+//! the newest on top and the current one marked. A click jumps there; that is no new step.
+
+use pr_core::edit::recipe::EditRecipe;
+
+use crate::input::primitives::RectD;
+use crate::localization::feature_texts::{self, FeatureText};
+use crate::localization::workspace_texts::{self, WorkspaceText};
+use crate::viewmodels::edit::EditParam;
+use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
+use crate::workspace::builder::{PanelBuilder, ROW, hashed_index};
+use crate::workspace::interact::Outcome;
+use crate::workspace::panels::ShellSnapshot;
+use crate::workspace::scene::ItemKind;
+
+/// One state of the history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    /// Its place in the history, 0 the oldest.
+    pub state: usize,
+    pub recipe: EditRecipe,
+    /// What led to it.
+    pub text: String,
+    pub current: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Snapshot {
+    /// The newest first; empty without a step.
+    pub rows: Vec<Row>,
+    pub photo: String,
+    pub folder_epoch: i64,
+}
+
+impl Snapshot {
+    /// The item index of `row`: a press on a row is never released as another state that took its place.
+    pub fn row_index(&self, row: &Row) -> u32 {
+        hashed_index(&format!("{}\n{}\n{:?}", self.photo, row.state, row.recipe), 1 << 31)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Action {
+    pub photo: String,
+    pub folder_epoch: i64,
+    pub state: usize,
+    /// The recipe the row showed.
+    pub expected: EditRecipe,
+}
+
+pub fn key(_revisions: &Revisions) -> Option<Revisions> {
+    None
+}
+
+pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
+    let (Some((states, at)), Some(photo)) = (vm.edit_history(), vm.edit_photo()) else {
+        return Snapshot::default();
+    };
+    let rows: Vec<Row> = vm.with_ctx(|ctx| {
+        let language = ctx.texts.code();
+        states
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(state, recipe)| Row {
+                state,
+                recipe: *recipe,
+                text: label(
+                    language,
+                    state.checked_sub(1).and_then(|before| states.get(before)),
+                    recipe,
+                ),
+                current: state == at,
+            })
+            .collect()
+    });
+    Snapshot {
+        rows,
+        photo: photo.to_owned(),
+        folder_epoch: vm.workspace_revisions().folder,
+    }
+}
+
+/// What led from `before` to `after`: the one value that changed, else what kind of change it was; "Reset all" only when
+/// more than one went back to neutral. `None` = the oldest state.
+fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> String {
+    let text = |text| workspace_texts::text_for(language, text);
+    let Some(before) = before else {
+        return text(WorkspaceText::HistoryStart);
+    };
+    let (crop, values): (Vec<EditParam>, Vec<EditParam>) = EditParam::ALL
+        .into_iter()
+        .filter(|param| param.value(before) != param.value(after))
+        .partition(|param| {
+            matches!(
+                param,
+                EditParam::CropRatio | EditParam::CropSize | EditParam::CropX | EditParam::CropY
+            )
+        });
+    let crop_changed = before.crop != after.crop;
+    // What has no parameter of its own.
+    let other = before.develop.curve != after.develop.curve || before.geometry != after.geometry;
+    let one = match (values.as_slice(), crop.as_slice()) {
+        _ if other => None,
+        (&[param], _) if !crop_changed => Some(param),
+        ([], &[param]) => Some(param),
+        ([], _) if crop_changed => return text(WorkspaceText::Crop),
+        _ => None,
+    };
+    match one {
+        Some(param) => feature_texts::text_for(
+            language,
+            FeatureText::EditPanelRow {
+                param,
+                value: param.value(after),
+            },
+        ),
+        None if *after == EditRecipe::default() => text(WorkspaceText::ResetAll),
+        None => text(WorkspaceText::HistorySeveral),
+    }
+}
+
+pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
+    out.section(out.text(WorkspaceText::PanelHistory));
+    for row in &snapshot.rows {
+        let area = out.row(ROW);
+        out.push(
+            snapshot.row_index(row),
+            area,
+            ItemKind::Button {
+                text: row.text.clone(),
+                active: row.current,
+            },
+            true,
+        );
+    }
+}
+
+pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
+    let Outcome::Click { id, .. } = *outcome else {
+        return None;
+    };
+    let row = snapshot.rows.iter().find(|row| snapshot.row_index(row) == id.index)?;
+    Some(Action {
+        photo: snapshot.photo.clone(),
+        folder_epoch: snapshot.folder_epoch,
+        state: row.state,
+        expected: row.recipe,
+    })
+}
+
+pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
+    vm.edit_jump(&action.photo, action.folder_epoch, action.state, action.expected)
+}

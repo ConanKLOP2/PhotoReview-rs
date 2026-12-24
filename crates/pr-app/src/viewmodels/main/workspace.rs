@@ -475,6 +475,7 @@ impl MainViewModel {
             ReviewCommandType::CopyEdits => self.apply_edit_action_here(&EditAction::Copy),
             ReviewCommandType::PasteEdits => self.apply_edit_action_here(&EditAction::Paste),
             ReviewCommandType::EditUndo => self.edit_undo(),
+            ReviewCommandType::EditRedo => self.edit_redo(),
             ReviewCommandType::ToggleBeforeAfter => self.toggle_before_after(),
             ReviewCommandType::ToggleFilterBar => self.toggle_filter_bar(),
             ReviewCommandType::ToggleCrop => self.toggle_crop(),
