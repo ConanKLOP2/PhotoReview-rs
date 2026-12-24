@@ -18,6 +18,7 @@ pub enum PointerEvent {
         button: PointerButton,
         clicks: u32,
         ctrl: bool,
+        shift: bool,
     },
     Move,
     /// Release of the button that was pressed; the glue forwards no other release.
@@ -49,8 +50,9 @@ pub enum Outcome {
         id: WidgetId,
         at: PointD,
         ctrl: bool,
+        shift: bool,
     },
-    /// Second left press without Ctrl on the item that the click just before it hit.
+    /// Second left press without Ctrl or Shift on the item that the click just before it hit.
     DoubleClick(WidgetId),
     Context {
         id: WidgetId,
@@ -74,6 +76,7 @@ struct Press {
     button: PointerButton,
     at: PointD,
     ctrl: bool,
+    shift: bool,
     drags: bool,
     dragging: bool,
 }
@@ -81,8 +84,8 @@ struct Press {
 #[derive(Debug, Default)]
 pub struct PointerMachine {
     press: Option<Press>,
-    /// The item of the last left click without Ctrl, until the next press. The glue counts clicks by time and place
-    /// only, so a double click needs this too.
+    /// The item of the last left click without Ctrl or Shift, until the next press. The glue counts clicks by time
+    /// and place only, so a double click needs this too.
     last_click: Option<(WidgetId, Option<String>)>,
     /// Ctrl+wheel delta not yet worth a notch, and the group it was turned over.
     resize_rest: Option<(GroupId, i32)>,
@@ -107,7 +110,12 @@ impl PointerMachine {
     /// Feeds one event at `at` (same coordinates as the scene) and says what it means.
     pub fn handle(&mut self, scene: &Scene, event: PointerEvent, at: PointD) -> Outcome {
         match event {
-            PointerEvent::Down { button, clicks, ctrl } => self.down(scene, button, clicks, ctrl, at),
+            PointerEvent::Down {
+                button,
+                clicks,
+                ctrl,
+                shift,
+            } => self.down(scene, button, clicks, ctrl, shift, at),
             PointerEvent::Move => self.moved(at),
             PointerEvent::Up => self.up(scene, at),
             PointerEvent::Cancel => match self.press.take() {
@@ -118,7 +126,15 @@ impl PointerMachine {
         }
     }
 
-    fn down(&mut self, scene: &Scene, button: PointerButton, clicks: u32, ctrl: bool, at: PointD) -> Outcome {
+    fn down(
+        &mut self,
+        scene: &Scene,
+        button: PointerButton,
+        clicks: u32,
+        ctrl: bool,
+        shift: bool,
+        at: PointD,
+    ) -> Outcome {
         if self.press.is_some() || !matches!(button, PointerButton::Left | PointerButton::Right) {
             return Outcome::None;
         }
@@ -128,8 +144,14 @@ impl PointerMachine {
             return Outcome::None;
         };
         let left = button == PointerButton::Left;
-        // Ctrl+click toggles, so a fast second one is another click.
-        if left && !ctrl && clicks >= 2 && item.kind.takes_double_click() && last_click == Some(identity(item)) {
+        // Ctrl+click toggles and Shift+click selects a range, so a fast second one is another click.
+        if left
+            && !ctrl
+            && !shift
+            && clicks >= 2
+            && item.kind.takes_double_click()
+            && last_click == Some(identity(item))
+        {
             // Not armed: the release of the second click means nothing.
             return Outcome::DoubleClick(item.id);
         }
@@ -138,6 +160,7 @@ impl PointerMachine {
             button,
             at,
             ctrl,
+            shift,
             drags: left && item.kind.drags(),
             dragging: false,
         });
@@ -173,13 +196,14 @@ impl PointerMachine {
         if press.button == PointerButton::Right {
             Outcome::Context { id: press.id, at }
         } else {
-            if !press.ctrl {
+            if !press.ctrl && !press.shift {
                 self.last_click = Some(identity(item));
             }
             Outcome::Click {
                 id: press.id,
                 at,
                 ctrl: press.ctrl,
+                shift: press.shift,
             }
         }
     }

@@ -461,7 +461,8 @@ fn a_ctrl_click_and_a_double_click_are_told_apart() {
         [Outcome::Click {
             id: SLIDER,
             at: on_slider,
-            ctrl: true
+            ctrl: true,
+            shift: false,
         }]
     );
 
@@ -476,12 +477,30 @@ fn a_ctrl_click_and_a_double_click_are_told_apart() {
             Outcome::Click {
                 id: SLIDER,
                 at: on_slider,
-                ctrl: false
+                ctrl: false,
+                shift: false,
             },
             Outcome::DoubleClick(SLIDER)
         ]
     );
     assert!(!rig.window.captured.get());
+}
+
+#[test]
+fn a_shift_click_is_passed_on_and_is_not_half_of_a_double_click() {
+    let rig = panel_rig();
+    // MK_SHIFT
+    for _ in 0..2 {
+        rig.send_with(WM_LBUTTONDOWN, 0x0004, packed(ON_SLIDER));
+        rig.at(WM_LBUTTONUP, ON_SLIDER);
+    }
+    let click = Outcome::Click {
+        id: SLIDER,
+        at: PointD { x: 50.0, y: 110.0 },
+        ctrl: false,
+        shift: true,
+    };
+    assert_eq!(rig.outcomes(), [click, click]);
 }
 
 #[test]
