@@ -21,6 +21,18 @@ pub const GAP: f64 = 4.0;
 /// The item index of a section header; a click on it collapses the section.
 pub const HEADER_INDEX: u32 = u32::MAX;
 
+/// An item index made from what the item does, below `limit` (a power of two). For rows that come and go: a press on one
+/// is never released as the one that took its place.
+pub fn hashed_index(key: &str, limit: u32) -> u32 {
+    const OFFSET: u32 = 0x811C_9DC5;
+    const PRIME: u32 = 0x0100_0193;
+    // FNV-1a: the multiplication wraps by definition of the hash.
+    let hash = key
+        .bytes()
+        .fold(OFFSET, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(PRIME));
+    hash & (limit - 1)
+}
+
 /// The scroll groups.
 pub const GROUP_LEFT: GroupId = GroupId(1);
 pub const GROUP_RIGHT: GroupId = GroupId(2);
@@ -240,6 +252,15 @@ impl PanelUi {
 
     pub fn is_collapsed(&self, kind: PanelKind) -> bool {
         self.collapsed.contains(&kind)
+    }
+
+    /// The panels of `visible` whose content is on screen: the workers of a closed section have nothing to do.
+    pub fn open_panels(&self, visible: &[PanelKind]) -> Vec<PanelKind> {
+        visible
+            .iter()
+            .copied()
+            .filter(|kind| !self.is_collapsed(*kind))
+            .collect()
     }
 
     /// The offset on screen: the asked one, within the content of the last layout.

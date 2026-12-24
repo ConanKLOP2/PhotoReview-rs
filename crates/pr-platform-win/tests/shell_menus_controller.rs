@@ -124,6 +124,8 @@ struct FakeActions {
     edit: RefCell<Option<EditMenuState>>,
     /// The "Export" submenu is offered.
     export: Cell<bool>,
+    /// The workspace layout is on.
+    workspace: Cell<bool>,
     /// The state the router is asked with; `None`: the trait default.
     route: Cell<Option<RouteState>>,
 }
@@ -147,6 +149,7 @@ impl FakeActions {
             collections: RefCell::new(None),
             edit: RefCell::new(None),
             export: Cell::new(false),
+            workspace: Cell::new(false),
             route: Cell::new(None),
         }
     }
@@ -197,6 +200,12 @@ impl ContextMenuActions for FakeActions {
     }
     fn apply_export_action(&self, action: ExportMenuAction) -> ActionResult {
         self.record(&format!("Export:{action:?}"))
+    }
+    fn workspace_menu(&self) -> Option<String> {
+        self.workspace.get().then(|| "en".to_owned())
+    }
+    fn switch_layout(&self) -> ActionResult {
+        self.record("SwitchLayout")
     }
     fn can_undo(&self) -> bool {
         self.can_undo.get()
@@ -503,6 +512,25 @@ fn the_export_entry_runs_the_export_command_and_is_dropped_when_the_photo_change
     env.host.choose("Export.Quality.75");
     env.controller.show(pt(1.0, 1.0));
     assert_eq!(env.actions.log(), strs(&["Export:Quality(75)"]));
+}
+
+// Rust-only (workspace plan).
+#[test]
+fn the_workspace_menu_ends_with_the_way_back_to_classic() {
+    let env = create(nothing_hidden());
+    let classic = env.controller.build_model().unwrap();
+    env.actions.workspace.set(true);
+    let mut items = env.controller.build_model().unwrap();
+    assert_eq!(
+        items.pop().map(|item| item.text).as_deref(),
+        Some("Switch to classic layout")
+    );
+    items.pop();
+    assert_eq!(items, classic, "only a separator and that entry are new");
+
+    env.host.choose("Workspace.Classic");
+    env.controller.show(pt(1.0, 1.0));
+    assert_eq!(env.actions.log(), strs(&["SwitchLayout"]));
 }
 
 #[test]

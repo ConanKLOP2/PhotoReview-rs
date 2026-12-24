@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
 use pr_app::input::primitives::{PointD, RectD, SizeD};
+use pr_app::input::shortcut_router::WorkspaceKeys;
 use pr_app::viewmodels::main::WorkspaceStore;
 use pr_app::workspace::builder::{Built, GROUP_LEFT, HEADER_INDEX, PanelBuilder, PanelUi};
 use pr_app::workspace::interact::Outcome;
@@ -339,6 +340,13 @@ fn list_folders_of_screen(env: &mut MainEnv) {
     settle(env);
 }
 
+/// The item index of the row of the folder `name`.
+fn row(env: &MainEnv, name: &str) -> u32 {
+    let snapshot = listed(env);
+    let row = snapshot.rows.iter().find(|row| row.name == name).expect("the folder");
+    folders::row_index(&row.path)
+}
+
 fn click(index: u32) -> Outcome {
     Outcome::Click {
         id: WidgetId {
@@ -373,11 +381,11 @@ fn a_click_on_a_folder_opens_it() {
     list_folders_of_screen(&mut env);
     let snapshot = panels::read(PanelKind::Folders, &env.vm, &ShellSnapshot::default());
 
-    let current = panels::action(&click(1), None, &snapshot).expect("an action");
+    let current = panels::action(&click(row(&env, "b")), None, &snapshot).expect("an action");
     assert!(panels::apply(&mut env.vm, &current).is_empty(), "the current folder");
     assert_eq!(env.runner.pending(), 0, "nothing is loaded again");
     assert!(panels::action(&click(HEADER_INDEX), None, &snapshot).is_none());
-    let action = panels::action(&click(2), None, &snapshot).expect("an action");
+    let action = panels::action(&click(row(&env, "c")), None, &snapshot).expect("an action");
     panels::apply(&mut env.vm, &action);
     settle(&mut env);
     list_folders_of_screen(&mut env);
@@ -393,7 +401,7 @@ fn a_click_on_the_current_folder_takes_back_a_folder_that_is_still_loading() {
     let snapshot = panels::read(PanelKind::Folders, &env.vm, &ShellSnapshot::default());
 
     env.vm.open_folder(&folders[2], None).unwrap();
-    let back = panels::action(&click(1), None, &snapshot).expect("an action");
+    let back = panels::action(&click(row(&env, "b")), None, &snapshot).expect("an action");
     panels::apply(&mut env.vm, &back);
     settle(&mut env);
 
@@ -408,7 +416,7 @@ fn a_click_on_the_current_folder_takes_back_a_folder_still_being_negotiated() {
     env.vm.set_folder_ownership(Some(RecordingOwnership::new()));
 
     env.vm.open_folder(&folders[2], None).unwrap();
-    let back = panels::action(&click(1), None, &snapshot).expect("an action");
+    let back = panels::action(&click(row(&env, "b")), None, &snapshot).expect("an action");
     panels::apply(&mut env.vm, &back);
     settle(&mut env);
 
@@ -437,11 +445,12 @@ fn the_current_folder_is_scrolled_into_view_once() {
         &panels::visible(&info.chrome, &layout),
     );
     let mut ui = PanelUi::default();
+    let index = row(&env, "f34");
     let in_view = |ui: &mut PanelUi| {
         let composed = compose(&info, &cache, ui, client, 1.0, None);
         let id = WidgetId {
             owner: PanelKind::Folders.owner(),
-            index: 34,
+            index,
         };
         let (item, clip) = composed.scene.items().find(|(item, _)| item.id == id).expect("the row");
         let clip = clip.expect("clipped");
@@ -536,4 +545,56 @@ fn the_columns_with_data_do_not_overlap() {
             }
         }
     }
+}
+
+#[test]
+fn a_press_on_a_folder_is_not_released_on_the_row_that_took_its_place() {
+    let (mut env, _) = siblings();
+    list_folders_of_screen(&mut env);
+    let held = row(&env, "c");
+    let mut snapshot = listed(&env);
+    snapshot.rows.retain(|row| row.name != "c");
+    snapshot.rows.insert(0, snapshot.rows[0].clone());
+
+    assert!(
+        folders::action(&click(held), None, &snapshot).is_none(),
+        "the folder is gone"
+    );
+    let twice = folders::row_index(&snapshot.rows[0].path);
+    assert!(
+        folders::action(&click(twice), None, &snapshot).is_none(),
+        "two rows with one index"
+    );
+}
+
+#[test]
+fn a_closed_section_starts_no_worker() {
+    let mut ui = PanelUi::default();
+    let visible = [PanelKind::Folders, PanelKind::Histogram];
+    assert_eq!(ui.open_panels(&visible), visible);
+
+    ui.toggle(PanelKind::Folders);
+    assert_eq!(ui.open_panels(&visible), [PanelKind::Histogram]);
+}
+
+#[test]
+fn develop_wished_for_a_photo_that_cannot_be_read_is_dropped_and_keeps_the_error() {
+    let mut env = photos(
+        PixelsDecoder {
+            unreadable: Some("b.jpg"),
+        },
+        true,
+    );
+
+    env.vm.next();
+    env.vm.show_module(WorkspaceModule::Develop);
+    settle(&mut env);
+
+    assert_eq!(env.vm.current_index(), 1);
+    assert!(!env.vm.is_edit_mode());
+    assert!(env.vm.presenter().status_is_error());
+    assert_eq!(env.vm.workspace_keys(), WorkspaceKeys::Loupe, "the wish is gone");
+    env.vm.previous();
+    settle(&mut env);
+    assert!(!env.vm.is_edit_mode(), "not entered later");
 }

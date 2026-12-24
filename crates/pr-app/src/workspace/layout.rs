@@ -44,6 +44,13 @@ pub enum WorkspaceView {
     Survey,
 }
 
+/// A side panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
 /// Everything besides the window size that decides the layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Chrome {
@@ -51,6 +58,9 @@ pub struct Chrome {
     pub module: WorkspaceModule,
     pub view: WorkspaceView,
     pub fullscreen: bool,
+    /// The panel that stays when both are open and only one fits; `None`: the left one in the Library, the right one in
+    /// Develop.
+    pub wanted_side: Option<Side>,
 }
 
 /// The parts of the client area. `None` = the part is not shown.
@@ -130,11 +140,11 @@ pub fn compute(client: SizeD, dpi_scale: f64, chrome: &Chrome) -> WorkspaceLayou
     let mut has_left = panels.left && panels_fit;
     let mut has_right = panels.right && panels_fit;
     if has_left && has_right && w < BOTH_PANELS_MIN_WIDTH {
-        if develop {
-            has_left = false;
-        } else {
-            has_right = false;
-        }
+        let stays = chrome
+            .wanted_side
+            .unwrap_or(if develop { Side::Right } else { Side::Left });
+        has_left = stays == Side::Left;
+        has_right = stays == Side::Right;
     }
 
     let side = |x0: f64, x1: f64| between(x0, top, x1, film_y);

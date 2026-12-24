@@ -47,3 +47,13 @@
 - The frame marks the visible part; there is none when the whole photo is on screen (within 0.5 DIP). A click or a drag then does nothing; otherwise it centres the view on the pointer, kept inside the photo.
 - Compare, Survey and Grid have no navigator. The zoom buttons (out, Fit, 100 %, in) stay in Compare and Survey with neither Fit nor 100 % marked, and are hidden in Grid. While a survey is open (also the two-photo one that stands in for Compare) they are disabled, because its cells do not zoom.
 - A zoom button runs the command of the matching key, so anchor, synced zoom and Fit behave as on the keyboard.
+
+## After the review of the first version
+- When only one side panel fits, the one opened last stays, for this window and the module it was opened in; before any choice it is the left one in the Library and the right one in Develop. A panel key or strip whose panel is open but left out brings it in instead of closing it.
+- "Go to Develop" waits until the photo is painted; when the photo cannot be read the wish is dropped and the error stays on the status line.
+- Survey after the two-photo view shows every marked photo again, not only those two.
+- A photo renamed to the name of a gone photo starts with an empty edit history.
+- A row of the folder list is known by its path: a press is never released on another folder that took its place.
+- A collapsed section starts no worker.
+- A press of the right button that the frame took also ends there, so the photo's menu does not open.
+- The right-click menu of the workspace ends with "Switch to classic layout", the way back without a mouse. The menu of Classic is unchanged.
