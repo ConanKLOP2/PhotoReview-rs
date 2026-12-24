@@ -65,6 +65,10 @@ pub enum ItemKind {
     Histogram {
         bins: Arc<HistogramBins>,
     },
+    /// The graph of the tone curve: the output, 0..=1, at each input level. It takes no pointer.
+    Curve {
+        points: Arc<[f32; 256]>,
+    },
     /// A colour label button; `rgb` is `0xRRGGBB`.
     Swatch {
         rgb: u32,
@@ -105,7 +109,10 @@ pub enum IconKind {
 impl ItemKind {
     /// Reacts to the pointer.
     pub fn is_interactive(&self) -> bool {
-        !matches!(self, Self::Label { .. } | Self::Histogram { .. } | Self::Outline)
+        !matches!(
+            self,
+            Self::Label { .. } | Self::Histogram { .. } | Self::Curve { .. } | Self::Outline
+        )
     }
 
     /// Follows the pointer while the left button is held.

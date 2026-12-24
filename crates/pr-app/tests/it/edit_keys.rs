@@ -143,7 +143,7 @@ fn the_selection_stops_at_both_ends() {
     assert_eq!(EditParam::Exposure.neighbour(-1), EditParam::Exposure);
     assert_eq!(EditParam::Exposure.neighbour(1), EditParam::Temperature);
     assert_eq!(EditParam::Contrast.neighbour(-1), EditParam::Tint);
-    // Light, colour, then the crop: ratio, size and the two offsets.
+    // Light, colour, the tone curve, then the crop: ratio, size and the two offsets.
     let after_contrast = [
         EditParam::Highlights,
         EditParam::Shadows,
@@ -151,6 +151,9 @@ fn the_selection_stops_at_both_ends() {
         EditParam::Blacks,
         EditParam::Vibrance,
         EditParam::Saturation,
+        EditParam::CurveLow,
+        EditParam::CurveMiddle,
+        EditParam::CurveHigh,
         EditParam::CropRatio,
     ];
     let mut param = EditParam::Contrast;
@@ -170,8 +173,9 @@ fn a_group_step_goes_to_the_first_value_of_the_next_group_and_stops_at_both_ends
         (EditParam::Exposure, EditParam::Exposure, EditParam::Highlights),
         (EditParam::Contrast, EditParam::Contrast, EditParam::Highlights),
         (EditParam::Whites, EditParam::Exposure, EditParam::Vibrance),
-        (EditParam::Saturation, EditParam::Highlights, EditParam::CropRatio),
-        (EditParam::CropY, EditParam::Vibrance, EditParam::CropY),
+        (EditParam::Saturation, EditParam::Highlights, EditParam::CurveLow),
+        (EditParam::CurveHigh, EditParam::Vibrance, EditParam::CropRatio),
+        (EditParam::CropY, EditParam::CurveLow, EditParam::CropY),
     ] {
         assert_eq!(
             (from.neighbour_group(-1), from.neighbour_group(1)),
@@ -209,6 +213,24 @@ fn every_light_and_colour_value_has_its_own_field_steps_and_range() {
         [1, 2, 3, 4, 5, 6]
     );
     for (value, param) in (1..).zip(values) {
+        assert_eq!(param.value(&recipe), value, "{param:?}");
+        assert_eq!(param.value(&param.stepped(recipe, 1, false)), value + 5);
+        assert_eq!(param.value(&param.stepped(recipe, -1, true)), value - 20);
+        assert_eq!(param.value(&param.set_to(recipe, 999)), 100);
+        assert_eq!(param.value(&param.cleared(recipe)), 0);
+    }
+}
+
+#[test]
+fn every_curve_point_has_its_own_field_steps_and_range() {
+    let points = [EditParam::CurveLow, EditParam::CurveMiddle, EditParam::CurveHigh];
+    let mut recipe = EditRecipe::default();
+    for (value, param) in (1..).zip(points) {
+        assert_eq!(param.range(), (-100, 100));
+        recipe = param.set_to(recipe, value);
+    }
+    assert_eq!(recipe.develop.curve, [1, 2, 3]);
+    for (value, param) in (1..).zip(points) {
         assert_eq!(param.value(&recipe), value, "{param:?}");
         assert_eq!(param.value(&param.stepped(recipe, 1, false)), value + 5);
         assert_eq!(param.value(&param.stepped(recipe, -1, true)), value - 20);

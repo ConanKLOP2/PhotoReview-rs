@@ -124,6 +124,7 @@ impl Composer<'_> {
     fn may_reveal(&self, kind: PanelKind) -> bool {
         match self.cache.get(kind) {
             Some(PanelSnapshot::Develop(snapshot)) => snapshot.chosen == self.edit_param,
+            Some(PanelSnapshot::Curve(snapshot)) => snapshot.chosen == self.edit_param,
             _ => true,
         }
     }

@@ -29,7 +29,7 @@ A shortcut or action you bound to one of these keys keeps its own meaning. By de
 - **Sidecars**: `.xmp` and `.acr` files follow move, copy, delete, rename and undo.
 - **Filter and sort**, **Collections**: in the right-click menu; `B` adds the photo to the Quick Collection or takes it out.
 - **Compare** zooms and pans both photos together.
-- **Quick edit**: `E` opens it, Up and Down choose a value (exposure, temperature, tint, contrast, highlights, shadows, whites, blacks, vibrance, saturation, crop; with Shift: the previous or next group), `[` and `]` change it (Shift: large step), Backspace resets it (Shift: all). Presets and copy/paste are in the right-click menu. Lightroom does not see these edits.
+- **Quick edit**: `E` opens it, Up and Down choose a value (exposure, temperature, tint, contrast, highlights, shadows, whites, blacks, vibrance, saturation, the tone curve at 25, 50 and 75 %, crop; with Shift: the previous or next group), `[` and `]` change it (Shift: large step), Backspace resets it (Shift: all). Presets and copy/paste are in the right-click menu. Lightroom does not see these edits.
 - **Export**: Ctrl+E writes a JPEG with the edit to the `Export` folder next to the photo and never overwrites a file.
 
 ## Survey view (Rust only)
@@ -61,7 +61,7 @@ The last button of the toolbar switches between the Classic layout (the default,
 | `R` in Develop | crop with the mouse; `R` or Enter keeps it, Esc takes it back |
 | Ctrl+Z in Develop | undo the last edit of the photo, never a file action |
 
-Develop has the values of the quick edit as sliders (double click resets one), Before/After and presets. Thumbnails show an edit once its photo was opened. Details: [the ADR](docs/adr/ADR-D-2026-12-24-workspace-panels.md).
+Develop has the values of the quick edit as sliders (double click resets one), a graph of the tone curve, Before/After and presets. Thumbnails show an edit once its photo was opened. Details: [the ADR](docs/adr/ADR-D-2026-12-24-workspace-panels.md).
 
 ## Shared assets
 

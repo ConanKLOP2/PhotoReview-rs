@@ -233,6 +233,25 @@ fn one_value_back_at_neutral_is_not_a_reset() {
 }
 
 #[test]
+fn a_change_of_the_tone_curve_is_named() {
+    let (mut env, _) = editing();
+    let (photo, epoch) = target(&env);
+    env.vm.edit_set(&photo, epoch, EditParam::CurveLow, 20);
+    // Back to a neutral recipe: still the point, not a reset.
+    env.vm.edit_set(&photo, epoch, EditParam::CurveLow, 0);
+    let mut two_points = EditRecipe::default();
+    two_points.develop.curve = [10, -10, 0];
+    env.vm
+        .apply_edit_action(&photo, epoch, &EditAction::ApplyPreset(PresetValues::of(&two_points)));
+    env.vm.edit_reset_all(&photo, epoch);
+
+    assert_eq!(
+        rows(&env),
+        ["*Reset all", "Tone curve", "Curve 25% 0", "Curve 25% +20", "Start"]
+    );
+}
+
+#[test]
 fn redo_walks_forward_again_and_a_new_change_ends_it() {
     let (mut env, store) = two_steps();
     env.vm.edit_undo();

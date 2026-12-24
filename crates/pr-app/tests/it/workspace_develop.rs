@@ -670,7 +670,7 @@ mod panel {
     use pr_app::input::primitives::{PointD, RectD};
     use pr_app::workspace::builder::PanelBuilder;
     use pr_app::workspace::interact::Outcome;
-    use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, develop};
+    use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, develop, edit_rows};
     use pr_app::workspace::scene::{ItemKind, SLIDER_KNOB_WIDTH, SceneItem};
 
     const RESET: u32 = 128;
@@ -759,7 +759,7 @@ mod panel {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(sliders.len(), EditParam::ALL.len());
+            assert_eq!(sliders.len(), edit_rows::params_of(PanelKind::Develop).count());
             assert_eq!(sliders[0], (40.0, -200.0, 200.0));
             assert_eq!(sliders[4], (0.0, -100.0, 100.0));
             assert_eq!(sliders[10], (0.0, 0.0, 9.0));
@@ -786,7 +786,7 @@ mod panel {
     #[test]
     fn the_offset_sliders_are_disabled_without_a_crop() {
         let (env, _) = editing();
-        let enabled = |env: &MainEnv| [12, 13].map(|code| item(&snapshot(env), code).enabled);
+        let enabled = |env: &MainEnv| [15, 16].map(|code| item(&snapshot(env), code).enabled);
         assert_eq!(enabled(&env), [false, false]);
 
         let (env, _) = editing_with(&[("a.jpg", cropped(0))]);
@@ -797,7 +797,10 @@ mod panel {
     fn a_slider_position_maps_to_the_value_at_both_ends_and_between() {
         let (env, _) = editing_with(&[("a.jpg", cropped(0))]);
         let shown = snapshot(&env);
-        for (code, param) in (0..).zip(EditParam::ALL) {
+        let own = (0..)
+            .zip(EditParam::ALL)
+            .filter(|&(_, param)| edit_rows::panel_of(param) == PanelKind::Develop);
+        for (code, param) in own {
             let slider = item(&shown, code);
             let (min, max) = param.range();
             let quarter = (f64::from(min) + (f64::from(max - min) * 0.25).round()) as i32;
@@ -987,7 +990,7 @@ mod panel {
         let (env, _) = editing_with(&[("a.jpg", cropped(0))]);
         let shown = snapshot(&env);
         // At 150 % the two physical pixels next to the middle of the panel's slider are a third of a DIP off it.
-        for (code, param) in [(0, EditParam::Exposure), (12, EditParam::CropX), (13, EditParam::CropY)] {
+        for (code, param) in [(0, EditParam::Exposure), (15, EditParam::CropX), (16, EditParam::CropY)] {
             let slider = item(&shown, code);
             let span = slider.rect.width - SLIDER_KNOB_WIDTH;
             for offset in [-1.0 / 3.0, 0.0, 1.0 / 3.0] {
@@ -1578,5 +1581,163 @@ mod edited_thumbnails {
         assert!(env.vm.edit_drag_end().workspace, "the window refreshes");
         refresh(&mut env);
         assert_ne!(picture(&env, &first), plain);
+    }
+}
+
+/// The Tone curve panel (step D13): its graph, its sliders and what keeps them on screen.
+mod curve_panel {
+    use super::*;
+
+    use pr_app::input::primitives::{PointD, RectD};
+    use pr_app::workspace::builder::PanelBuilder;
+    use pr_app::workspace::interact::Outcome;
+    use pr_app::workspace::panels::{self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, develop};
+    use pr_app::workspace::scene::{ItemKind, SLIDER_KNOB_WIDTH, SceneItem};
+    use pr_imaging::develop::lut::curve_points;
+
+    fn snapshot(env: &MainEnv) -> PanelSnapshot {
+        panels::read(PanelKind::Curve, &env.vm, &ShellSnapshot::default())
+    }
+
+    fn items(snapshot: &PanelSnapshot, language: &str) -> Vec<SceneItem> {
+        let area = RectD {
+            x: 0.0,
+            y: 0.0,
+            width: 250.0,
+            height: 600.0,
+        };
+        let mut builder = PanelBuilder::new(PanelKind::Curve.owner(), area, language);
+        panels::build(snapshot, &mut builder);
+        builder.finish(false).items
+    }
+
+    fn sliders(snapshot: &PanelSnapshot) -> Vec<SceneItem> {
+        items(snapshot, "en")
+            .into_iter()
+            .filter(|item| matches!(item.kind, ItemKind::Slider { .. }))
+            .collect()
+    }
+
+    fn graph(snapshot: &PanelSnapshot) -> [f32; 256] {
+        items(snapshot, "en")
+            .into_iter()
+            .find_map(|item| match item.kind {
+                ItemKind::Curve { points } => Some(*points),
+                _ => None,
+            })
+            .expect("the graph")
+    }
+
+    /// The right end of `slider`.
+    fn end(slider: &SceneItem) -> PointD {
+        PointD {
+            x: slider.rect.right() - SLIDER_KNOB_WIDTH / 2.0,
+            y: slider.rect.y + 1.0,
+        }
+    }
+
+    fn send(env: &mut MainEnv, snapshot: &PanelSnapshot, outcome: Outcome, rect: RectD) -> Option<PanelAction> {
+        let action = panels::action(&outcome, Some(rect), snapshot)?;
+        panels::apply(&mut env.vm, &action);
+        Some(action)
+    }
+
+    fn curve(env: &MainEnv) -> Option<[i32; 3]> {
+        env.vm.edit_recipe().map(|recipe| recipe.develop.curve)
+    }
+
+    #[test]
+    fn the_panel_shows_the_graph_and_one_slider_per_point() {
+        let (env, _) = album(&[]);
+        assert!(items(&snapshot(&env), "en").is_empty(), "no recipe, no panel");
+
+        let (env, _) = editing();
+        for (language, title, first) in [
+            ("en", "Tone curve", "Curve 25% 0"),
+            ("vi", "Đường cong tông màu", "Curve 25% 0"),
+        ] {
+            let items = items(&snapshot(&env), language);
+            let texts: Vec<&str> = items
+                .iter()
+                .filter_map(|item| match &item.kind {
+                    ItemKind::Header { text, .. } | ItemKind::Label { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            // The row texts follow the language of the view model, the title that of the frame.
+            assert_eq!(texts[..2], [title, first]);
+            assert_eq!(texts.len(), 4);
+        }
+        let shown = snapshot(&env);
+        assert_eq!(sliders(&shown).len(), 3);
+        assert_eq!(graph(&shown), curve_points([0; 3]));
+        let graph_item = items(&shown, "en")
+            .into_iter()
+            .find(|item| matches!(item.kind, ItemKind::Curve { .. }))
+            .expect("the graph");
+        assert!(!graph_item.kind.is_interactive());
+    }
+
+    #[test]
+    fn a_slider_of_the_curve_sets_its_point_as_one_step_and_the_graph_follows() {
+        let (mut env, _) = editing();
+        for (at, expected) in [(0, [100, 0, 0]), (1, [100, 100, 0]), (2, [100, 100, 100])] {
+            let shown = snapshot(&env);
+            let slider = sliders(&shown)[at].clone();
+            let click = Outcome::Click {
+                id: slider.id,
+                at: end(&slider),
+                ctrl: false,
+                shift: false,
+            };
+
+            send(&mut env, &shown, click, slider.rect).expect("an action");
+
+            assert_eq!(curve(&env), Some(expected));
+            assert_eq!(graph(&snapshot(&env)), curve_points(expected));
+        }
+        env.vm.edit_undo();
+        assert_eq!(curve(&env), Some([100, 100, 0]));
+
+        let shown = snapshot(&env);
+        let slider = sliders(&shown)[1].clone();
+        let action = send(&mut env, &shown, Outcome::DoubleClick(slider.id), slider.rect);
+        let Some(PanelAction::Curve(action)) = action else {
+            panic!("no action of the curve panel");
+        };
+        assert_eq!(action.command, develop::Command::Clear(EditParam::CurveMiddle));
+        assert_eq!(curve(&env), Some([100, 0, 0]));
+    }
+
+    #[test]
+    fn a_slider_of_another_photo_is_refused() {
+        let (mut env, _) = editing();
+        let old = snapshot(&env);
+        let slider = sliders(&old)[0].clone();
+        env.vm.next();
+        settle(&mut env);
+        let click = Outcome::Click {
+            id: slider.id,
+            at: end(&slider),
+            ctrl: false,
+            shift: false,
+        };
+
+        send(&mut env, &old, click, slider.rect);
+
+        assert_eq!(curve(&env), Some([0; 3]));
+    }
+
+    #[test]
+    fn a_drag_of_the_curve_ends_when_its_panel_is_hidden() {
+        let (mut env, _) = editing();
+        let (photo, epoch) = target(&env);
+        env.vm.edit_drag(&photo, epoch, EditParam::CurveHigh, 40);
+
+        env.vm.want_panels(&[PanelKind::Curve]);
+        assert_eq!(env.runner.count_of(DELAY), 0);
+        env.vm.want_panels(&[PanelKind::Develop]);
+
+        assert_eq!(env.runner.count_of(DELAY), 1);
     }
 }

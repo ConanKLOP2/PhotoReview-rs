@@ -882,11 +882,13 @@ fn the_panel_model_shows_eight_rows_around_the_chosen_value() {
     env.vm.apply_edit_command(ReviewCommand::edit_select_group(1));
     assert_eq!(shown(&env), expect("Shadows 0", "▸ Vibrance 0"));
     env.vm.apply_edit_command(ReviewCommand::edit_select_group(1));
-    assert_eq!(shown(&env), expect("Whites 0", "▸ Crop ratio Original"));
+    assert_eq!(shown(&env), expect("Blacks 0", "▸ Curve 25% 0"));
+    env.vm.apply_edit_command(ReviewCommand::edit_select_group(1));
+    assert_eq!(shown(&env), expect("Saturation 0", "▸ Crop ratio Original"));
     env.vm.apply_edit_command(ReviewCommand::edit_select_group(1));
     assert_eq!(env.vm.edit_param(), Some(EditParam::CropRatio), "the last group");
     env.vm.apply_edit_command(ReviewCommand::edit_select_group(-1));
-    assert_eq!(env.vm.edit_param(), Some(EditParam::Vibrance));
+    assert_eq!(env.vm.edit_param(), Some(EditParam::CurveLow));
 }
 
 #[test]

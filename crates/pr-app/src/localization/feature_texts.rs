@@ -446,6 +446,9 @@ fn edit_number(param: EditParam, value: i32, original: &str, custom: &str) -> St
         | EditParam::Blacks
         | EditParam::Vibrance
         | EditParam::Saturation
+        | EditParam::CurveLow
+        | EditParam::CurveMiddle
+        | EditParam::CurveHigh
         | EditParam::CropX
         | EditParam::CropY => {
             format!("{sign}{magnitude}")
@@ -479,6 +482,9 @@ fn english_param(param: EditParam) -> &'static str {
         EditParam::Blacks => "Blacks",
         EditParam::Vibrance => "Vibrance",
         EditParam::Saturation => "Saturation",
+        EditParam::CurveLow => "Curve 25%",
+        EditParam::CurveMiddle => "Curve 50%",
+        EditParam::CurveHigh => "Curve 75%",
         EditParam::CropRatio => "Crop ratio",
         EditParam::CropSize => "Crop size",
         EditParam::CropX => "Crop left-right",
@@ -498,6 +504,9 @@ fn vietnamese_param(param: EditParam) -> &'static str {
         EditParam::Blacks => "Điểm đen",
         EditParam::Vibrance => "Độ rực",
         EditParam::Saturation => "Độ bão hoà",
+        EditParam::CurveLow => "Đường cong 25%",
+        EditParam::CurveMiddle => "Đường cong 50%",
+        EditParam::CurveHigh => "Đường cong 75%",
         EditParam::CropRatio => "Tỷ lệ cắt",
         EditParam::CropSize => "Cỡ khung cắt",
         EditParam::CropX => "Vị trí cắt ngang",
@@ -1093,6 +1102,18 @@ mod tests {
             FeatureText::EditPanelRow {
                 param: EditParam::Saturation,
                 value: -60,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::CurveLow,
+                value: -15,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::CurveMiddle,
+                value: 25,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::CurveHigh,
+                value: 35,
             },
             FeatureText::EditPanelRow {
                 param: EditParam::CropRatio,
