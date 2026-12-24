@@ -459,8 +459,10 @@ fn a_slider_drag_ends_or_is_cancelled() {
     assert_eq!(rig.host.outcomes.borrow()[0].1, Some(area(30.0, 100.0, 150.0, 20.0)));
 }
 
+type Taken = Rc<RefCell<Vec<i32>>>;
+
 /// A pacer on a fake clock, and what its frame handler took.
-fn pacer() -> (Rc<FakeHostClock>, Rc<DragPacer<i32>>, Rc<RefCell<Vec<i32>>>) {
+fn pacer() -> (Rc<FakeHostClock>, Rc<DragPacer<i32>>, Taken) {
     let clock = FakeHostClock::new();
     let taken = Rc::new(RefCell::new(Vec::new()));
     let pacer = Rc::new_cyclic(|weak: &Weak<DragPacer<i32>>| {
