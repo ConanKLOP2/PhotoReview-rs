@@ -399,6 +399,9 @@ impl MainViewModel {
                     .error(&format!("Collections could not be read: {detail}"), None);
             }
             Err(detail) => {
+                if let CollectionOp::Add(batch) = &op {
+                    self.note_nothing_to_undo(batch.stamp);
+                }
                 // What was not taken out is offered once more.
                 if let CollectionOp::Remove(batch) = &op {
                     self.collections.undo.offer_again(batch.clone());
@@ -447,6 +450,9 @@ impl MainViewModel {
                 | CollectionOp::Remove(CollectionBatch { name, .. }),
                 CollectionDone::Gone,
             ) => {
+                if let CollectionOp::Add(batch) = op {
+                    self.note_nothing_to_undo(batch.stamp);
+                }
                 let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::CollectionGone { name }));
                 self.set_failure_status(&text)
             }

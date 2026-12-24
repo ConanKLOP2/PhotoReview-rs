@@ -19,7 +19,8 @@ use pr_core::catalog::types::CatalogEntry;
 use pr_core::file_actions::batch::{
     BatchExclusion, BatchItem, BatchOutcome, BatchPlan, BatchStop, BatchTarget, stop_after,
 };
-use pr_core::file_actions::types::UndoResult;
+use pr_core::file_actions::companion_texts;
+use pr_core::file_actions::types::{CompanionReport, UndoResult};
 use pr_core::file_actions::undo::BatchUndoItem;
 use pr_core::model::FileOperationType;
 use pr_core::sync::CancelToken;
@@ -45,6 +46,8 @@ pub(super) struct BatchState {
     undo: Option<UndoRun>,
     /// What the batch now in the Undo slot took out of the list.
     taken: Option<TakenBatch>,
+    /// The ticket of the newest confirmed batch of any kind that left nothing to undo, until Ctrl+Z has said so.
+    pub(super) nothing_to_undo: Option<u64>,
 }
 
 /// A batch Delete, Move or Copy from the key to its last report.
@@ -74,6 +77,10 @@ struct Progress {
     /// One per item that ran, in order: the running one is `items[ran.len()]`.
     ran: Vec<Ran>,
     stop: Option<BatchStop>,
+    /// The photo on screen when the first file started; another one at the end means the user has moved on.
+    shown: Option<String>,
+    /// `ReviewCatalog::reset_count` of the list the photos were taken out of.
+    resets: u64,
 }
 
 /// How one photo ended; `None`: its job panicked.
@@ -109,8 +116,8 @@ struct UndoRun {
 struct TakenBatch {
     /// What the batch did: Delete or Move.
     operation: FileOperationType,
-    /// The folder load it was taken out of.
-    epoch: i64,
+    /// `ReviewCatalog::reset_count` of the list it was taken out of.
+    resets: u64,
     entries: Vec<TakenOut>,
 }
 
@@ -498,16 +505,23 @@ impl MainViewModel {
             }
             result.merge(self.notify_navigation_state_changed());
         }
+        let shown = self.current_path();
         if let Some(run) = self.batch.files.as_mut() {
             run.progress = Some(Progress {
                 items: plan.items,
                 taken,
                 ran: Vec::new(),
                 stop: None,
+                shown,
+                resets: self.catalog.reset_count(),
             });
         }
         result.merge(self.submit_batch_item());
         result
+    }
+
+    fn current_path(&self) -> Option<String> {
+        self.catalog.current().map(|entry| entry.path().to_owned())
     }
 
     fn submit_batch_item(&mut self) -> ChangeSet {
@@ -653,8 +667,9 @@ impl MainViewModel {
     }
 
     /// Lists again what of `taken` is still on disk. Returns the paths listed and the entries that are not wholly back.
-    /// A capture with only some of its files left returns as those files (`restore_members`).
-    fn put_back_existing(&mut self, taken: Vec<TakenOut>) -> (Vec<String>, Vec<TakenOut>) {
+    /// A capture with only some of its files left returns as those files (`restore_members`). A file whose key is in
+    /// `known` is not looked at: this runs on the UI thread and a folder on a network drive answers slowly.
+    fn put_back_existing(&mut self, taken: Vec<TakenOut>, known: &HashSet<String>) -> (Vec<String>, Vec<TakenOut>) {
         let mut listed = Vec::new();
         let mut whole = Vec::new();
         let mut partly = Vec::new();
@@ -663,7 +678,7 @@ impl MainViewModel {
             let images = image_paths(&item.entry);
             let existing: Vec<String> = images
                 .iter()
-                .filter(|path| self.file_system.file_exists(Path::new(path)))
+                .filter(|path| known.contains(&ignore_case_key(path)) || self.file_system.file_exists(Path::new(path)))
                 .cloned()
                 .collect();
             if existing.len() == images.len() {
@@ -700,8 +715,21 @@ impl MainViewModel {
             taken,
             ran,
             stop,
+            shown,
+            resets,
         } = progress;
+        // Read before anything returns to the list: what the user did while the files ran.
+        let stayed = self.current_path() == shown;
+        let set = self.selected_photos();
+        // Delete and Move took the old set out, so any set now is a new one.
+        let set_untouched = if run.operation == FileOperationType::Copy {
+            set == run.selected
+        } else {
+            set.is_empty()
+        };
         let same_folder = !self.is_closed && run.epoch == self.folder_load_epoch;
+        // Also true after a newer open that failed or still scans: the list the photos left is then still on screen.
+        let same_list = !self.is_closed && resets == self.catalog.reset_count();
         let undoable: Vec<BatchUndoItem<'_>> = ran
             .iter()
             .filter_map(|ran| match ran {
@@ -715,6 +743,9 @@ impl MainViewModel {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .register_batch(&undoable);
+        if registered == 0 {
+            self.note_nothing_to_undo(run.ticket);
+        }
 
         let operation = run.operation;
         // `None`: the photo never ran.
@@ -737,11 +768,12 @@ impl MainViewModel {
 
         let mut result = ChangeSet::default();
         let mut listed = Vec::new();
-        if same_folder {
+        let was_empty = self.catalog.count() == 0;
+        if same_list {
             // Untouched, so listed again without looking.
             listed.extend(unrun.iter().flat_map(|item| image_paths(&item.entry)));
             self.catalog.put_back(unrun);
-            let (back, not_back) = self.put_back_existing(failed);
+            let (back, not_back) = self.put_back_existing(failed, &HashSet::new());
             listed.extend(back);
             gone.extend(not_back);
             if registered > 0 && listed.is_empty() {
@@ -763,7 +795,7 @@ impl MainViewModel {
         if registered > 0 {
             self.batch.taken = Some(TakenBatch {
                 operation,
-                epoch: run.epoch,
+                resets,
                 entries: gone,
             });
         }
@@ -776,19 +808,31 @@ impl MainViewModel {
         }
         self.release_active_turn();
 
-        if operation != FileOperationType::Recycle {
-            // The job moved the members with the files; read them again.
-            self.queue_collection_op(CollectionOp::Load);
-        }
-        if operation == FileOperationType::Copy && same_folder && listed.is_empty() {
+        if operation == FileOperationType::Copy && same_folder && listed.is_empty() && set_untouched {
             result.merge(self.clear_selection());
         }
         if same_folder && !listed.is_empty() {
             result.merge(self.apply_sink_action(SinkAction::CatalogChanged { removed_path: None }));
             // A view these emptied comes back before the selection is made in it.
             result.merge(self.try_apply_view());
-            result.merge(self.select_after_batch(&listed));
+            // D5 gives way to a user who has moved on: the next key must not land on another photo.
+            if stayed && set_untouched {
+                result.merge(self.select_after_batch(&listed));
+            } else if !set.is_empty() {
+                result.merge(self.select_again(&set));
+            }
             result.merge(self.notify_navigation_state_changed());
+        } else if same_list && !listed.is_empty() {
+            result.merge(self.apply_sink_action(SinkAction::CatalogChanged { removed_path: None }));
+            if was_empty && self.pending_open.is_none() {
+                result.merge(self.present_request(PresentRequest::new(self.catalog.current_index().max(0))));
+            }
+            result.merge(self.notify_navigation_state_changed());
+        }
+        if operation != FileOperationType::Recycle {
+            // The job moved the members with the files; read them again. Only now: a view of a collection waits for
+            // the read, and applying it after the selection was made would end the selection.
+            self.queue_collection_op(CollectionOp::Load);
         }
         result.workspace = self.workspace_layout_on();
         result.merge(self.report_file_batch(operation, &items, &ran, stop, same_folder));
@@ -827,6 +871,11 @@ impl MainViewModel {
         let done = ran.iter().filter(|ran| fate(ran) == Some(true)).count();
         let failed = ran.iter().filter(|ran| fate(ran) == Some(false)).count();
         let not_run = items.len() - done - failed;
+        let mut sidecars = batch_sidecars(ran);
+        // The dialog names only the first files of each kind: the log is where the others are found.
+        self.log_batch_sidecars(&sidecars);
+        cut_notes(&mut sidecars);
+        let noted = self.with_ctx(|ctx| companion_texts::report_notice(ctx.texts.code(), &sidecars));
         let summary = self.language_text(|code| {
             let mut text = match operation {
                 FileOperationType::Recycle => batch_texts::delete_summary(code, done, failed, not_run),
@@ -840,6 +889,10 @@ impl MainViewModel {
             }
             text
         });
+        let status_line = match &noted {
+            Some(_) => self.language_text(|code| format!("{summary} {}", batch_texts::sidecar_notes(code))),
+            None => summary.clone(),
+        };
         let names: Vec<String> = items
             .iter()
             .zip(ran)
@@ -861,18 +914,43 @@ impl MainViewModel {
             .collect();
         let bad = failed > 0 || stop.is_some_and(|stop| stop != BatchStop::Cancelled);
         let status = match (same_folder, bad) {
-            (true, true) => self.set_failure_status(&summary),
-            (true, false) => self.set_status_text(&summary),
+            (true, true) => self.set_failure_status(&status_line),
+            (true, false) => self.set_status_text(&status_line),
             // Never over what the folder opened since shows.
-            (false, true) => self.apply_sink_action(SinkAction::LateFailure(summary.clone())),
-            (false, false) => self.apply_sink_action(SinkAction::LateStatus(summary.clone())),
+            (false, true) => self.apply_sink_action(SinkAction::LateFailure(status_line)),
+            (false, false) => self.apply_sink_action(SinkAction::LateStatus(status_line)),
         };
-        if !names.is_empty() {
+        // A note about sidecars needs the user's eye as a failed photo does: a status line is soon gone.
+        if !names.is_empty() || noted.is_some() {
             let title = self.batch_title(operation);
-            let message = self.language_text(|code| format!("{summary}\n\n{}", batch_texts::listed(code, &names)));
+            let summary = match &noted {
+                Some(noted) => format!("{summary} {noted}"),
+                None => summary,
+            };
+            let message = if names.is_empty() {
+                summary
+            } else {
+                self.language_text(|code| format!("{summary}\n\n{}", batch_texts::listed(code, &names)))
+            };
             self.dialog_service.show_error(&title, &message);
         }
         status
+    }
+
+    fn log_batch_sidecars(&self, notes: &CompanionReport) {
+        for (kind, paths) in [
+            ("left behind", &notes.left_behind),
+            ("name taken", &notes.name_taken),
+            ("already there", &notes.already_there),
+            ("taken over", &notes.adopted),
+            ("shared there", &notes.shared_there),
+            ("not recycled", &notes.not_recycled),
+            ("recycle unconfirmed", &notes.recycle_unconfirmed),
+        ] {
+            if !paths.is_empty() {
+                self.log.warn(&format!("Batch sidecars {kind}: {}", paths.join(" | ")));
+            }
+        }
     }
 
     // ---- undo ----
@@ -1023,12 +1101,13 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let still_here = !self.is_closed && run.epoch == self.folder_load_epoch;
-        let same_list = still_here
+        // Also true after a newer open that failed or still scans, as for the batch itself.
+        let same_list = !self.is_closed
             && self
                 .batch
                 .taken
                 .as_ref()
-                .is_some_and(|taken| taken.epoch == self.folder_load_epoch);
+                .is_some_and(|taken| taken.resets == self.catalog.reset_count());
         let summary = self.language_text(|code| batch_texts::undo_summary(code, run.restored, run.total));
         let mut result = ChangeSet::default();
         if same_list && let Some(taken) = self.batch.taken.take() {
@@ -1039,17 +1118,17 @@ impl MainViewModel {
                     .any(|path| keys.contains(&ignore_case_key(path)))
             });
             let was_empty = self.catalog.count() == 0;
-            let (listed, not_back) = self.put_back_existing(returned);
+            let (listed, not_back) = self.put_back_existing(returned, &keys);
             kept.extend(not_back);
             self.batch.taken = Some(TakenBatch {
                 operation: taken.operation,
-                epoch: taken.epoch,
+                resets: taken.resets,
                 entries: kept,
             });
             if !listed.is_empty() {
                 self.library.unpark_dropped_view();
                 result.merge(self.apply_sink_action(SinkAction::CatalogChanged { removed_path: None }));
-                if was_empty && self.catalog.count() > 0 {
+                if was_empty && self.catalog.count() > 0 && self.pending_open.is_none() {
                     result.merge(self.present_request(PresentRequest::new(self.catalog.current_index().max(0))));
                 } else if let Some(preload) = &self.preload_controller {
                     // The photo on screen stays; its neighbours changed.
@@ -1116,6 +1195,76 @@ impl MainViewModel {
             }));
         }
         result
+    }
+}
+
+/// The sidecar notes of all photos of a batch as one report, for one notice. Each list names a file once.
+fn batch_sidecars(ran: &[Ran]) -> CompanionReport {
+    let mut all = CompanionReport::default();
+    let mut travelled = HashSet::new();
+    for outcome in ran.iter().flatten() {
+        let (succeeded, report) = match outcome {
+            BatchOutcome::Single(result) => (result.succeeded, result.companions.as_deref()),
+            BatchOutcome::Group(result) => {
+                travelled.extend(
+                    result
+                        .members
+                        .iter()
+                        .filter(|member| member.completed)
+                        .map(|member| ignore_case_key(&member.member.source)),
+                );
+                (result.succeeded, result.companions.as_deref())
+            }
+            BatchOutcome::Changed => continue,
+        };
+        let Some(report) = report else {
+            continue;
+        };
+        if succeeded {
+            travelled.extend(report.members.iter().map(|member| ignore_case_key(&member.source)));
+        }
+        all.left_behind.extend_from_slice(&report.left_behind);
+        all.name_taken.extend_from_slice(&report.name_taken);
+        all.already_there.extend_from_slice(&report.already_there);
+        all.adopted.extend_from_slice(&report.adopted);
+        all.shared_there.extend_from_slice(&report.shared_there);
+        all.not_recycled.extend_from_slice(&report.not_recycled);
+        all.recycle_unconfirmed.extend_from_slice(&report.recycle_unconfirmed);
+    }
+    // A sidecar two photos share stays while the first goes and leaves with the second.
+    all.left_behind
+        .retain(|path| !travelled.contains(&ignore_case_key(path)));
+    for paths in [
+        &mut all.left_behind,
+        &mut all.name_taken,
+        &mut all.already_there,
+        &mut all.adopted,
+        &mut all.shared_there,
+        &mut all.not_recycled,
+        &mut all.recycle_unconfirmed,
+    ] {
+        let mut seen = HashSet::new();
+        paths.retain(|path| seen.insert(ignore_case_key(path)));
+    }
+    all
+}
+
+/// Each list of `notes` down to [`batch_texts::MAX_LISTED_NAMES`] files, then how many more.
+fn cut_notes(notes: &mut CompanionReport) {
+    for paths in [
+        &mut notes.left_behind,
+        &mut notes.name_taken,
+        &mut notes.already_there,
+        &mut notes.adopted,
+        &mut notes.shared_there,
+        &mut notes.not_recycled,
+        &mut notes.recycle_unconfirmed,
+    ] {
+        let more = paths.len().saturating_sub(batch_texts::MAX_LISTED_NAMES);
+        if more > 0 {
+            paths.truncate(batch_texts::MAX_LISTED_NAMES);
+            paths.push(format!("(+{more})"));
+        }
     }
 }
 

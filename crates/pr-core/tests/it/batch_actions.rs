@@ -233,6 +233,40 @@ fn plan_batch_bin_room_for_sidecars_is_one_mebibyte_per_photo() {
 }
 
 #[test]
+fn plan_batch_bin_room_is_the_real_size_of_large_sidecars() {
+    const SIDECAR: usize = 2 * 1_048_576;
+    const NEEDED: u64 = 60 + 2 * 1_048_576;
+    for (capacity, overflow) in [(NEEDED, None), (NEEDED - 1, Some(ONE))] {
+        let fx = carrying();
+        fx.add_file(ONE, 60);
+        fx.add_file(r"C:\photos\one.acr", SIDECAR);
+        // Beside no selected photo: it stays, and takes no room.
+        fx.add_file(r"C:\photos\other.acr", SIDECAR);
+        fx.bin.set_capacity(r"C:\", capacity);
+
+        let plan = plan(&fx, vec![photo(ONE)], Recycle, None);
+
+        assert_eq!(plan.bin_overflow.as_deref(), overflow, "{capacity}");
+    }
+}
+
+#[test]
+fn plan_batch_bin_room_counts_a_sidecar_two_photos_share_once() {
+    const RAW_ONE: &str = r"C:\photos\one.cr3";
+    // The sidecar once for the first photo, and the allowance for the second.
+    const NEEDED: u64 = 60 + 60 + 2 * 1_048_576 + 1_048_576;
+    let fx = carrying();
+    fx.add_file(ONE, 60);
+    fx.add_file(RAW_ONE, 60);
+    fx.add_file(r"C:\photos\one.xmp", 2 * 1_048_576);
+    fx.bin.set_capacity(r"C:\", NEEDED);
+
+    let plan = plan(&fx, vec![photo(ONE), photo(RAW_ONE)], Recycle, None);
+
+    assert_eq!(plan.bin_overflow, None);
+}
+
+#[test]
 fn plan_batch_only_a_delete_that_carries_sidecars_ignores_an_unreadable_sidecar() {
     let cases = [
         (true, Recycle, RAW_XMP, true),

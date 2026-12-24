@@ -120,6 +120,15 @@ pub fn summary(code: &str, changed: usize, unchanged: usize, failed: usize) -> S
     )
 }
 
+/// The second failed write of one Undo: it is no longer offered.
+pub fn undo_given_up(code: &str) -> String {
+    pick(
+        code,
+        || "Ctrl+Z will not try this Undo again.".to_owned(),
+        || "Ctrl+Z sẽ không thử hoàn tác việc này nữa.".to_owned(),
+    )
+}
+
 /// `kept`: photos whose edit was changed since and stays.
 pub fn undo_summary(code: &str, restored: usize, kept: usize, failed: usize) -> String {
     pick(

@@ -183,6 +183,24 @@ pub fn undo_summary(code: &str, restored: usize, of: usize) -> String {
     )
 }
 
+/// Ctrl+Z after an action on several photos that left nothing to take back.
+pub fn nothing_to_undo(code: &str) -> String {
+    pick(
+        code,
+        || "There is nothing to undo for the last action on several photos.".to_owned(),
+        || "Thao tác vừa rồi trên nhiều ảnh không có gì để hoàn tác.".to_owned(),
+    )
+}
+
+/// What the status line says instead of the sidecar notes, which name files and go in the dialog.
+pub fn sidecar_notes(code: &str) -> String {
+    pick(
+        code,
+        || "There are notes about sidecar files.".to_owned(),
+        || "Có ghi chú về các tệp đi kèm (sidecar).".to_owned(),
+    )
+}
+
 /// A file that was not what the question had seen.
 pub fn changed_since(code: &str, file: &str) -> String {
     pick(

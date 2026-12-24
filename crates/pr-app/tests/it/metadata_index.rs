@@ -297,6 +297,28 @@ fn a_scan_never_overwrites_a_newer_rating_in_either_order() {
 }
 
 #[test]
+fn a_removed_photo_is_not_searched_for_among_all_entries() {
+    let mut f = Fixture::new();
+    let others: Vec<String> = (10..210).map(|n| format!(r"C:\p\a{n}.cr2")).collect();
+    f.index.request([r"C:\p\a.cr2", r"C:\p\a.jpg", r"C:\p\a.png"], BOTH);
+    f.index.request(others.iter().map(String::as_str), BOTH);
+    f.settle();
+    let before = f.index.entries_examined();
+
+    f.index.forget_removed(r"C:\p\a.cr2", false);
+
+    assert_eq!(
+        f.index.meta(r"C:\p\a.jpg").xmp,
+        Loaded::Pending,
+        "it reads the same sidecar"
+    );
+    assert_ne!(f.index.meta(r"C:\p\a.png").xmp, Loaded::Pending);
+    assert_ne!(f.index.meta(&others[0]).xmp, Loaded::Pending);
+    let looked_at = f.index.entries_examined() - before;
+    assert!(looked_at <= 2, "{looked_at}");
+}
+
+#[test]
 fn forgetting_many_changes_outdates_the_sidecar_of_each() {
     let mut f = Fixture::new();
     let photos = [r"C:\p\a.cr2", r"C:\p\b.cr2"];

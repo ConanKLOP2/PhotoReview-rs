@@ -15,13 +15,13 @@ use pr_app::coordinators::develop::{
 };
 use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
 use pr_app::input::review_command::ReviewCommand;
-use pr_app::localization::batch_edit_texts;
+use pr_app::localization::{batch_edit_texts, batch_texts};
 use pr_app::menus::edit::EditAction;
 use pr_app::viewmodels::main::{SelectKind, WorkspaceStore};
 use pr_app::workspace::layout::WorkspaceView;
 use pr_core::edit::preset::PresetValues;
 use pr_core::edit::recipe::{EditRecipe, Geometry};
-use pr_core::edit::store::{EditBatch, EditTarget, EditUpdate, Fingerprint, PhotoIdentity};
+use pr_core::edit::store::{EditBatch, EditFailure, EditTarget, EditUpdate, Fingerprint, PhotoIdentity};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::json_store::StoreError;
@@ -118,6 +118,10 @@ impl EditSource for Edits {
         let mut batch = EditBatch::default();
         for target in targets {
             let name = MainEnv::leaf(&target.path);
+            if lock(&self.unreadable).contains(&name.as_str()) {
+                batch.failed.push((target.path.clone(), EditFailure::Unreadable));
+                continue;
+            }
             let before = self.recipe(&name);
             if let Some(after) = change(target, &before)
                 && after != before
@@ -325,6 +329,9 @@ fn the_pasted_look_is_exported_and_the_old_one_after_undo() {
     rig.apply(&EditAction::Paste);
     assert_eq!(rig.exported_looks(), before.map(|recipe| EditLook::of(&pasted(recipe))));
 
+    // The export has its own place in the order of Ctrl+Z.
+    rig.undo();
+    assert_eq!(rig.env.vm.status_text(), batch_texts::nothing_to_undo("en"));
     rig.undo();
     assert_eq!(rig.edits.writes(), 2);
     assert_eq!(rig.edits.recipe("1.jpg"), second());
@@ -333,6 +340,7 @@ fn the_pasted_look_is_exported_and_the_old_one_after_undo() {
     assert_eq!(rig.shown_look(2), None);
     assert_eq!(rig.exported_looks(), before.map(|recipe| EditLook::of(&recipe)));
 
+    rig.undo();
     rig.undo();
     assert_eq!(rig.edits.writes(), 2, "one level");
 }
@@ -352,6 +360,24 @@ fn undo_leaves_a_photo_edited_since() {
     assert_eq!(rig.edits.recipe("1.jpg"), second());
     assert_eq!(rig.edits.recipe("2.jpg"), later);
     assert_eq!(rig.env.vm.status_text(), batch_edit_texts::undo_summary("en", 1, 1, 0));
+}
+
+#[test]
+fn a_paste_that_changed_nothing_is_said_before_ctrl_z_takes_the_older_one() {
+    let mut rig = Rig::new();
+    rig.apply(&EditAction::Paste);
+    rig.apply(&EditAction::Paste);
+    let writes = rig.edits.writes();
+
+    rig.undo();
+
+    assert_eq!(rig.env.vm.status_text(), batch_texts::nothing_to_undo("en"));
+    assert_eq!(rig.edits.writes(), writes);
+    assert!(!rig.env.vm.is_file_action_in_progress());
+
+    rig.undo();
+
+    assert_eq!(rig.edits.recipe("1.jpg"), second());
 }
 
 #[test]
@@ -666,6 +692,51 @@ fn a_stopped_undo_stays_on_offer() {
 }
 
 #[test]
+fn an_undo_that_failed_twice_is_no_longer_offered() {
+    let mut rig = Rig::new();
+    rig.apply(&EditAction::Paste);
+    rig.edits.fail_writes.store(true, Ordering::SeqCst);
+
+    rig.undo();
+    rig.undo();
+
+    assert!(
+        rig.env
+            .vm
+            .status_text()
+            .ends_with(&batch_edit_texts::undo_given_up("en")),
+        "{}",
+        rig.env.vm.status_text()
+    );
+
+    rig.undo();
+
+    assert_eq!(rig.questions().len(), 3, "the paste and two tries");
+}
+
+#[test]
+fn an_undo_whose_photo_fails_twice_is_no_longer_offered() {
+    let mut rig = Rig::new();
+    rig.apply(&EditAction::Paste);
+    lock(&rig.edits.unreadable).push("1.jpg");
+    rig.undo();
+    rig.undo();
+
+    assert_eq!(
+        rig.env.vm.status_text(),
+        format!(
+            "{} {}",
+            batch_edit_texts::undo_summary("en", 0, 0, 1),
+            batch_edit_texts::undo_given_up("en")
+        )
+    );
+
+    rig.undo();
+
+    assert_eq!(rig.questions().len(), 3, "the paste and two tries");
+}
+
+#[test]
 fn an_undo_answered_no_stays_on_offer() {
     let mut rig = Rig::new();
     rig.apply(&EditAction::Paste);
@@ -693,6 +764,8 @@ fn undo_is_refused_during_an_export() {
     assert_eq!(rig.env.runner.count_of(WORKER), 0);
     assert!(!rig.env.vm.is_file_action_in_progress());
     rig.env.settle();
+    rig.undo();
+    assert_eq!(rig.env.vm.status_text(), batch_texts::nothing_to_undo("en"));
     rig.undo();
     assert_eq!(rig.edits.recipe("1.jpg"), second());
 }

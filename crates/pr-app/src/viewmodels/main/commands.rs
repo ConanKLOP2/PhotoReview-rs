@@ -40,6 +40,7 @@ use crate::coordinators::file_actions::recycle::{
     FileActionController, FileActionCx, FileActionDone, FileActionEvent, FileActionStep,
 };
 use crate::coordinators::rename::FileRenameStatus;
+use crate::localization::batch_texts;
 use crate::localization::feature_texts::ExportText;
 use crate::services::contracts::ClipboardService;
 use crate::viewmodels::viewer_state::{ViewerChanges, ViewerProperty, ViewerUpdate};
@@ -591,6 +592,13 @@ impl MainViewModel {
             Some(UndoKind::Collection) => return self.undo_collection_batch(),
             // It keeps the turn until written.
             Some(UndoKind::Paste) => return self.begin_edit_undo(),
+            // Said once; the Ctrl+Z after this one takes what is older.
+            Some(UndoKind::Nothing) => {
+                self.batch.nothing_to_undo = None;
+                self.release_active_turn();
+                let text = self.with_ctx(|ctx| batch_texts::nothing_to_undo(ctx.texts.code()));
+                return self.set_status_text(&text);
+            }
             // Rust-only (R6): it is an ordinary write, so the turn ends here.
             Some(UndoKind::Metadata) => {
                 if let Some(changes) = self.undo_metadata() {
