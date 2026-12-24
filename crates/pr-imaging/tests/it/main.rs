@@ -17,6 +17,7 @@ mod cache_source_bytes;
 mod decode_types;
 mod decoder_traits;
 mod develop_crop;
+mod develop_golden;
 mod develop_tone;
 mod embedded_thumbnail;
 mod exif_parser;
