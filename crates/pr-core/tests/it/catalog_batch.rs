@@ -287,3 +287,24 @@ fn put_back_rebuilds_the_path_index_once() {
     assert_eq!(c.index_rebuild_count_for_tests(), rebuilds + 1);
     assert_eq!(current(&c), p("d.jpg"));
 }
+
+#[test]
+fn take_out_and_put_back_bump_the_version_and_drop_the_cached_paths() {
+    let mut c = catalog(&NAMES);
+    assert_eq!(shown(&c), ps(&NAMES));
+    assert_eq!(c.index_of(&p("c.jpg")), 2);
+    let version = c.structural_version();
+
+    let taken = c.take_out(&ps(&["b.jpg", "e.jpg"]));
+
+    assert_ne!(c.structural_version(), version);
+    assert_eq!(shown(&c), ps(&["a.jpg", "c.jpg", "d.jpg", "f.jpg"]));
+    assert_eq!(c.index_of(&p("c.jpg")), 1);
+    let version = c.structural_version();
+
+    assert_eq!(c.put_back(taken), 2);
+
+    assert_ne!(c.structural_version(), version);
+    assert_eq!(shown(&c), ps(&NAMES));
+    assert_eq!(c.index_of(&p("c.jpg")), 2);
+}
