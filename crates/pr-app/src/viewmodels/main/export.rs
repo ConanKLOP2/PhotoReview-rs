@@ -3,15 +3,18 @@
 //! - One export at a time, on its own worker. Only its `Done` event ends it, so a cancel leaves the state running until
 //!   the worker has removed its temp file.
 //! - A window close cancels the export and waits for `Done`. File commands do not wait for an export.
+//! - The export of a selection is a queue over that one job (`batch_export`).
 
 use std::cell::RefCell;
+use std::path::Path;
 use std::sync::Arc;
 
-use pr_core::abstractions::UiAction;
+use pr_core::abstractions::{FileStat, FileSystem, UiAction};
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::eq_ignore_case;
 
+use super::batch_export::BatchExport;
 use super::selection::PhotoCommand;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::EditLook;
@@ -20,6 +23,7 @@ use crate::coordinators::export::{
     QUALITY_CHOICES, run_export,
 };
 use crate::coordinators::zoom_detail::catch_job;
+use crate::localization::batch_export_texts;
 use crate::localization::feature_texts::{ExportText, FeatureText, text_for};
 use crate::menus::export::{ExportMenuAction, ExportMenuState};
 
@@ -38,6 +42,8 @@ pub(super) struct ExportState {
     running: Option<Running>,
     next_id: u64,
     options: ExportOptions,
+    /// The export of the selected photos (`batch_export`), from the key to its report.
+    pub(super) batch: Option<BatchExport>,
     /// Close waiters that wait for the export to end.
     waiters: RefCell<Vec<UiAction>>,
 }
@@ -50,7 +56,19 @@ impl MainViewModel {
 
     /// True from the key that starts an export until its end was applied.
     pub fn is_exporting(&self) -> bool {
-        self.export.running.is_some()
+        self.export.running.is_some() || self.export.batch.is_some()
+    }
+
+    /// The exporter and the chosen options; `None` without an exporter.
+    pub(super) fn exporter(&self) -> Option<(Arc<dyn JpegExporter>, ExportOptions)> {
+        let exporter = self.export.exporter.clone()?;
+        Some((exporter, self.export.options))
+    }
+
+    /// A new id for an export job or for the planning of a batch.
+    pub(super) fn next_export_id(&mut self) -> u64 {
+        self.export.next_id = self.export.next_id.wrapping_add(1);
+        self.export.next_id
     }
 
     /// Exports the current photo (in Compare: the selected one) with its saved edit.
@@ -75,9 +93,22 @@ impl MainViewModel {
         let Some(source) = self.export_source() else {
             return ChangeSet::default();
         };
-        self.export.next_id = self.export.next_id.wrapping_add(1);
-        let id = self.export.next_id;
-        let cancel = CancelToken::new();
+        let options = self.export.options;
+        self.start_export_job(exporter, source, options, CancelToken::new(), None);
+        self.show_export_progress()
+    }
+
+    /// Starts the one export job of `source`. `planned`: the file as the question of a batch saw it; another one, or
+    /// none, is not exported.
+    pub(super) fn start_export_job(
+        &mut self,
+        exporter: Arc<dyn JpegExporter>,
+        source: String,
+        options: ExportOptions,
+        cancel: CancelToken,
+        planned: Option<(Arc<dyn FileSystem>, FileStat)>,
+    ) {
+        let id = self.next_export_id();
         self.export.running = Some(Running {
             id,
             cancel: cancel.clone(),
@@ -90,7 +121,6 @@ impl MainViewModel {
             .map(|recipe| EditLook::of(&recipe))
             .or_else(|| self.presenter.window_look(&source));
         let edits = self.edit.source.clone();
-        let options = self.export.options;
         let inbox = self.inbox.clone();
         self.runner.run(
             EXPORT_THREAD,
@@ -98,6 +128,13 @@ impl MainViewModel {
                 let progress = inbox.clone();
                 let result = catch_job(
                     || {
+                        if let Some((file_system, seen)) = planned {
+                            match file_system.get_file_stat(Path::new(&source)) {
+                                None => return Err(ExportFailure::PhotoMissing),
+                                Some(now) if now != seen => return Err(ExportFailure::Changed),
+                                Some(_) => {}
+                            }
+                        }
                         run_export(
                             exporter.as_ref(),
                             edits.as_deref(),
@@ -113,7 +150,6 @@ impl MainViewModel {
                 inbox.send(MainEvent::Export(ExportEvent::Done { id, result }));
             }),
         );
-        self.show_export_progress()
     }
 
     /// Rust-only (W9): the photo an export takes now. What is on screen: the selected cell, else the shown member of a
@@ -143,13 +179,17 @@ impl MainViewModel {
 
     /// Asks the running export to stop; true only when this call did it.
     pub fn cancel_export(&self) -> bool {
-        match &self.export.running {
-            Some(running) if !running.cancel.is_canceled() => {
-                running.cancel.cancel();
-                true
-            }
-            _ => false,
+        // A batch and its running job share one token.
+        let cancel = match (&self.export.batch, &self.export.running) {
+            (Some(batch), _) => &batch.cancel,
+            (None, Some(running)) => &running.cancel,
+            (None, None) => return false,
+        };
+        if cancel.is_canceled() {
+            return false;
         }
+        cancel.cancel();
+        true
     }
 
     /// What the "Export" submenu shows now; `None` without an exporter or a photo.
@@ -188,6 +228,11 @@ impl MainViewModel {
 
     pub(super) fn handle_export_event(&mut self, event: ExportEvent) -> ChangeSet {
         match event {
+            ExportEvent::Planned { id, stats } => {
+                let changes = self.on_batch_export_planned(id, stats);
+                self.release_export_waiters();
+                changes
+            }
             ExportEvent::Stage { id, stage } => {
                 match self.export.running.as_mut() {
                     Some(running) if running.id == id => running.stage = stage,
@@ -196,29 +241,43 @@ impl MainViewModel {
                 self.show_export_progress()
             }
             ExportEvent::Done { id, result } => {
+                let line = self.export_progress_text();
                 let Some(running) = self.export.running.take_if(|running| running.id == id) else {
                     return ChangeSet::default();
                 };
-                let changes = self.finish_export(&running.source, result);
-                // Asked again: a write may have started while the export ran.
-                let waiters = std::mem::take(self.export.waiters.get_mut());
-                for waiter in waiters {
-                    self.when_file_action_idle(waiter);
-                }
+                let changes = if self.export.batch.is_some() {
+                    self.on_batch_export_done(&running.source, result, line.as_deref())
+                } else {
+                    self.finish_export(&running.source, result)
+                };
+                self.release_export_waiters();
                 changes
             }
         }
     }
 
+    /// Once no export is left: the close waiters are asked again, a write may have started while it ran.
+    fn release_export_waiters(&mut self) {
+        if self.is_exporting() {
+            return;
+        }
+        let waiters = std::mem::take(self.export.waiters.get_mut());
+        for waiter in waiters {
+            self.when_file_action_idle(waiter);
+        }
+    }
+
     /// The status line of the running export.
     pub(super) fn export_progress_text(&self) -> Option<String> {
-        let running = self.export.running.as_ref()?;
-        let file = get_file_name(&running.source);
-        Some(self.export_sentence(match running.stage {
-            ExportStage::Reading => ExportText::Reading { file },
-            ExportStage::Processing => ExportText::Processing { file },
-            ExportStage::Writing => ExportText::Writing { file },
-        }))
+        let line = self.export.running.as_ref().map(|running| {
+            let file = get_file_name(&running.source);
+            self.export_sentence(match running.stage {
+                ExportStage::Reading => ExportText::Reading { file },
+                ExportStage::Processing => ExportText::Processing { file },
+                ExportStage::Writing => ExportText::Writing { file },
+            })
+        });
+        self.batch_export_progress(line)
     }
 
     /// Asks `when_file_action_idle` again for `waiter` once the running export has ended.
@@ -230,7 +289,7 @@ impl MainViewModel {
         self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::Export(text)))
     }
 
-    fn show_export_progress(&mut self) -> ChangeSet {
+    pub(super) fn show_export_progress(&mut self) -> ChangeSet {
         match self.export_progress_text() {
             Some(text) => self.set_status_text(&text),
             None => ChangeSet::default(),
@@ -279,8 +338,9 @@ impl MainViewModel {
     }
 }
 
-fn failure_reason(language: &str, failure: &ExportFailure) -> String {
+pub(super) fn failure_reason(language: &str, failure: &ExportFailure) -> String {
     let text = match failure {
+        ExportFailure::Changed => return batch_export_texts::changed(language),
         ExportFailure::Canceled => FeatureText::Export(ExportText::Canceled),
         ExportFailure::EditUnreadable => FeatureText::Export(ExportText::EditUnreadable),
         ExportFailure::PhotoMissing => FeatureText::PhotoMissing,

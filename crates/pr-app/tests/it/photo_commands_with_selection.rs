@@ -16,7 +16,6 @@ use pr_app::localization::feature_texts::{self, FeatureText};
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
 use pr_app::menus::collections::CollectionAction;
 use pr_app::menus::edit::EditAction;
-use pr_app::menus::export::ExportMenuAction;
 use pr_app::viewmodels::main::{
     ExternalEditorFailure, ExternalEditorLauncher, MainViewModel, SelectKind, WorkspaceStore,
 };
@@ -265,15 +264,13 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
         K::ToggleQuickCollection => {
             vm.toggle_quick_collection();
         }
-        K::ExportJpeg => {
-            vm.export_current();
-        }
         K::PasteEdits => {
             vm.apply_workspace_command(ReviewCommand::PASTE_EDITS);
         }
-        // Delete, Move, Copy and the configured actions (`batch_recycle.rs`, `batch_move_copy.rs`) and rating, flag and
-        // label (`batch_rating.rs`) take the whole selection. The survey mark and the RAW/JPEG toggle stay single; the
-        // rest is not about one photo, or is only routed in Develop, Compare or the survey, where there is no selection.
+        // Delete, Move, Copy and the configured actions (`batch_recycle.rs`, `batch_move_copy.rs`), rating, flag and
+        // label (`batch_rating.rs`) and the export (`batch_export.rs`) take the whole selection. The survey mark and the
+        // RAW/JPEG toggle stay single; the rest is not about one photo, or is only routed in Develop, Compare or the
+        // survey, where there is no selection.
         K::Recycle
         | K::RunAction
         | K::MoveToFolder
@@ -281,6 +278,7 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
         | K::SetRating
         | K::SetFlag
         | K::SetLabel
+        | K::ExportJpeg
         | K::MarkForSurvey
         | K::ToggleCaptureMember
         | K::Fullscreen
@@ -417,7 +415,14 @@ fn every_command_for_one_photo_is_refused_with_a_selection() {
         use ReviewCommandType as K;
         let batched = matches!(
             kind,
-            K::Recycle | K::RunAction | K::MoveToFolder | K::CopyToFolder | K::SetRating | K::SetFlag | K::SetLabel
+            K::Recycle
+                | K::RunAction
+                | K::MoveToFolder
+                | K::CopyToFolder
+                | K::SetRating
+                | K::SetFlag
+                | K::SetLabel
+                | K::ExportJpeg
         );
         if kind.acts_on_selection() && !batched {
             assert_eq!(refused, kind.takes_selection(), "{kind:?}");
@@ -445,12 +450,6 @@ fn every_menu_panel_and_toolbar_action_on_a_photo_is_refused_with_a_selection() 
     });
     rig.refused("preset", |vm| {
         vm.apply_edit_action(&current, epoch, &EditAction::ApplyPreset(PresetValues::default()));
-    });
-    rig.refused("export panel", |vm| {
-        vm.export_photo(&current, epoch);
-    });
-    rig.refused("export menu", |vm| {
-        vm.apply_export_action(ExportMenuAction::Run);
     });
     rig.refused("editor menu", |vm| {
         vm.open_in_external_editor_by_id(EDITOR_ID).expect("no bug");

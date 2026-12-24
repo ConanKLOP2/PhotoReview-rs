@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+use pr_core::abstractions::FileStat;
 use pr_core::sync::CancelToken;
 
 use super::develop::{EditAnswer, EditLook, EditSource};
@@ -73,6 +74,8 @@ pub enum ExportFailure {
     /// The photo or its saved edit could not be read: nothing is exported without the edit.
     EditUnreadable,
     PhotoMissing,
+    /// The file is not the one the question of a batch saw: it was not exported.
+    Changed,
     /// Only a reduced stand-in of the photo can be decoded.
     ReducedOnly,
     /// No file name can be made from the photo's path.
@@ -97,6 +100,11 @@ pub trait JpegExporter: Send + Sync {
 /// What the running export reports to the view model.
 #[derive(Debug)]
 pub enum ExportEvent {
+    /// The files of a batch were looked at, in the order of the selection; `None`: not found. `Err`: panic text.
+    Planned {
+        id: u64,
+        stats: Result<Vec<Option<FileStat>>, String>,
+    },
     Stage {
         id: u64,
         stage: ExportStage,

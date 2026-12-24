@@ -2,7 +2,7 @@
 //!
 //! The set itself is [`PhotoSelection`](crate::viewmodels::selection::PhotoSelection). It is live only in the Library
 //! Grid and Loupe: Develop, Compare and Survey keep it and do not use it; Classic never has one. While it is live, a
-//! command for one photo acts on all of it (`batch`, `batch_rating`) or is refused.
+//! command for one photo acts on all of it (`batch`, `batch_rating`, `batch_export`) or is refused.
 
 use pr_core::metadata::XmpChange;
 
@@ -102,9 +102,11 @@ impl MainViewModel {
         if self.selected_count() == 0 {
             return None;
         }
-        if let PhotoCommand::Metadata(change) = command {
-            return Some(self.rate_selection(change));
-        }
+        let command = match command {
+            PhotoCommand::Metadata(change) => return Some(self.rate_selection(change)),
+            PhotoCommand::Export => return Some(self.export_selection()),
+            refused => refused,
+        };
         self.log
             .info(&format!("Refused while photos are selected: {command:?}"));
         let text = self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::NotWithSelection));
