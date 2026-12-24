@@ -427,7 +427,8 @@ fn export_vietnamese(text: ExportText<'_>) -> String {
 }
 
 /// `+0.50` for exposure (stored in hundredths of an EV), `+5` for the other tone values and the crop offsets, `90.0%`
-/// for the crop size, `3:2` for a crop ratio (`original` and `custom` name the two without numbers).
+/// for the crop size, `+1.20°` for the straighten angle (stored in hundredths of a degree), `3:2` for a crop ratio
+/// (`original` and `custom` name the two without numbers).
 fn edit_number(param: EditParam, value: i32, original: &str, custom: &str) -> String {
     let sign = match value {
         0 => "",
@@ -454,6 +455,7 @@ fn edit_number(param: EditParam, value: i32, original: &str, custom: &str) -> St
             format!("{sign}{magnitude}")
         }
         EditParam::CropSize => format!("{}.{}%", magnitude / 10, magnitude % 10),
+        EditParam::Straighten => format!("{sign}{}.{:02}°", magnitude / 100, magnitude % 100),
         EditParam::CropRatio => match usize::try_from(value).ok().and_then(|at| CROP_RATIOS.get(at)) {
             Some(&(0, 0)) => original.to_owned(),
             Some(&(width, height)) => format!("{width}:{height}"),
@@ -489,6 +491,7 @@ fn english_param(param: EditParam) -> &'static str {
         EditParam::CropSize => "Crop size",
         EditParam::CropX => "Crop left-right",
         EditParam::CropY => "Crop up-down",
+        EditParam::Straighten => "Straighten",
     }
 }
 
@@ -511,6 +514,7 @@ fn vietnamese_param(param: EditParam) -> &'static str {
         EditParam::CropSize => "Cỡ khung cắt",
         EditParam::CropX => "Vị trí cắt ngang",
         EditParam::CropY => "Vị trí cắt dọc",
+        EditParam::Straighten => "Chỉnh thẳng",
     }
 }
 
@@ -1131,6 +1135,10 @@ mod tests {
                 param: EditParam::CropY,
                 value: 250,
             },
+            FeatureText::EditPanelRow {
+                param: EditParam::Straighten,
+                value: -120,
+            },
             FeatureText::EditModeEntry,
             FeatureText::CopyEdit,
             FeatureText::PasteEdit,
@@ -1250,6 +1258,16 @@ mod tests {
         assert_eq!(value(EditParam::CropSize, 1000), "Edit: Crop size 100.0%");
         assert_eq!(value(EditParam::CropSize, 5), "Edit: Crop size 0.5%");
         assert_eq!(value(EditParam::CropX, -250), "Edit: Crop left-right -250");
+        assert_eq!(value(EditParam::Straighten, 120), "Edit: Straighten +1.20°");
+        assert_eq!(value(EditParam::Straighten, -5), "Edit: Straighten -0.05°");
+        assert_eq!(value(EditParam::Straighten, 0), "Edit: Straighten 0.00°");
+        assert_eq!(
+            vietnamese(FeatureText::EditValue {
+                param: EditParam::Straighten,
+                value: -1500
+            }),
+            "Chỉnh ảnh: Chỉnh thẳng -15.00°"
+        );
         assert_eq!(
             vietnamese(FeatureText::EditValue {
                 param: EditParam::CropRatio,

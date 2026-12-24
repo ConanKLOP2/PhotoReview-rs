@@ -291,6 +291,8 @@ impl MainViewModel {
             LayoutChoice::Workspace
         };
         self.workspace.settings.layout = next;
+        // The quick edit may stay open across the switch.
+        result.merge(self.sync_develop_detail());
         self.queue_workspace_save();
         result.workspace = true;
         result

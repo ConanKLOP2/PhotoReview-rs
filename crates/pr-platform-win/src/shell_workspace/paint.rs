@@ -9,7 +9,7 @@ use pr_app::services::render::{
 };
 use pr_app::theme::Theme;
 use pr_app::viewing::image_layer::try_draw;
-use pr_app::workspace::crop::CropPart;
+use pr_app::workspace::crop::{CropPart, grid_lines};
 use pr_app::workspace::layout::{FILMSTRIP_HEADER, WorkspaceLayout};
 use pr_app::workspace::palette::WorkspacePalette;
 use pr_app::workspace::panels::{PanelKind, crop, navigator};
@@ -164,6 +164,27 @@ pub fn paint_navigator(context: &mut dyn DrawContext, scene: &Scene, cache: &dyn
         // Pushed above; a failure would only surface at `EndDraw`, which reports it.
         let _ = context.pop_clip();
     }
+}
+
+/// The grid over the photo while the straighten slider is held. `photo` is relative to `area`, the image area.
+pub fn paint_straighten_grid(context: &mut dyn DrawContext, area: RectD, photo: RectD) {
+    const CELLS: u32 = 8;
+    const LINE_ALPHA: f32 = 0.45;
+    let line = ColorF {
+        a: LINE_ALPHA,
+        ..WorkspacePalette::default().text
+    };
+    let photo = RectD {
+        x: area.x + photo.x,
+        y: area.y + photo.y,
+        ..photo
+    };
+    context.push_clip(area);
+    for part in grid_lines(photo, CELLS) {
+        context.fill_rectangle(part, line);
+    }
+    // Pushed above; a failure would only surface at `EndDraw`, which reports it.
+    let _ = context.pop_clip();
 }
 
 /// The crop frame: the rest of the photo darker, the frame, the lines of thirds and a mark at every edge and corner.

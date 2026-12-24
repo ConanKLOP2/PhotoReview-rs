@@ -516,6 +516,8 @@ pub struct ImagePresenter {
     /// Rust-only (E7): the look of an image on screen that is cropped, turned or straightened; `current_original_*`
     /// already are its size.
     pub(super) shown_look: Option<EditLook>,
+    /// Rust-only (D16): Develop is open, so an edited RAW is shown from its full decode, as an export reads it.
+    pub(super) develop_open: bool,
     pub(super) is_same_source_swap: bool,
     pub(super) status_text: String,
     pub(super) status_needs_attention: bool,
@@ -618,6 +620,7 @@ impl ImagePresenter {
             current_original_width: 0,
             current_original_height: 0,
             shown_look: None,
+            develop_open: false,
             is_same_source_swap: false,
             status_text: String::new(),
             status_needs_attention: false,
@@ -794,6 +797,7 @@ impl ImagePresenter {
         {
             self.apply_developed(developed);
         }
+        self.sync_crop_detail();
         self.take_changes()
     }
 
@@ -812,6 +816,7 @@ impl ImagePresenter {
         {
             self.apply_developed(developed);
         }
+        self.sync_crop_detail();
         self.take_changes()
     }
 

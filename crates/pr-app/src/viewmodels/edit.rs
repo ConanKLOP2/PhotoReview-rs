@@ -4,7 +4,9 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use pr_core::edit::recipe::{CROP_OFFSET_LIMIT, CROP_SIZE_FULL, CropRecipe, EXPOSURE_LIMIT, EditRecipe, SLIDER_LIMIT};
+use pr_core::edit::recipe::{
+    CROP_OFFSET_LIMIT, CROP_SIZE_FULL, CropRecipe, EXPOSURE_LIMIT, EditRecipe, SLIDER_LIMIT, STRAIGHTEN_LIMIT,
+};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::text::eq_ignore_case;
 
@@ -52,11 +54,13 @@ pub enum EditParam {
     CropX,
     /// `-1000` top, `1000` bottom.
     CropY,
+    /// Hundredths of a degree, positive is clockwise.
+    Straighten,
 }
 
 impl EditParam {
     /// In the order of the panel's rows and of Up and Down.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Exposure,
         Self::Temperature,
         Self::Tint,
@@ -74,6 +78,7 @@ impl EditParam {
         Self::CropSize,
         Self::CropX,
         Self::CropY,
+        Self::Straighten,
     ];
 
     /// The one above (`delta` below zero) or below; the first and the last stay.
@@ -88,14 +93,14 @@ impl EditParam {
         Self::ALL.get(to).copied().unwrap_or(self)
     }
 
-    /// The group Shift+Up and Shift+Down walk: first values, light, colour, curve, crop. Each is a run of [`Self::ALL`].
+    /// The group Shift+Up and Shift+Down walk: first values, light, colour, curve, geometry. Each is a run of [`Self::ALL`].
     fn group(self) -> u8 {
         match self {
             Self::Exposure | Self::Temperature | Self::Tint | Self::Contrast => 0,
             Self::Highlights | Self::Shadows | Self::Whites | Self::Blacks => 1,
             Self::Vibrance | Self::Saturation => 2,
             Self::CurveLow | Self::CurveMiddle | Self::CurveHigh => 3,
-            Self::CropRatio | Self::CropSize | Self::CropX | Self::CropY => 4,
+            Self::CropRatio | Self::CropSize | Self::CropX | Self::CropY | Self::Straighten => 4,
         }
     }
 
@@ -138,6 +143,7 @@ impl EditParam {
             Self::CropSize => crop.size,
             Self::CropX => crop.offset_x,
             Self::CropY => crop.offset_y,
+            Self::Straighten => recipe.geometry.straighten,
         }
     }
 
@@ -156,6 +162,7 @@ impl EditParam {
             Self::CurveLow => recipe.develop.curve[0] = value,
             Self::CurveMiddle => recipe.develop.curve[1] = value,
             Self::CurveHigh => recipe.develop.curve[2] = value,
+            Self::Straighten => recipe.geometry.straighten = value,
             Self::CropRatio | Self::CropSize | Self::CropX | Self::CropY => {
                 let turns = recipe.geometry.turns.rem_euclid(4);
                 let shown = recipe.crop.unwrap_or_default().turned(turns);
@@ -190,14 +197,16 @@ impl EditParam {
             | Self::Saturation
             | Self::CurveLow
             | Self::CurveMiddle
-            | Self::CurveHigh => {}
+            | Self::CurveHigh
+            | Self::Straighten => {}
         }
         crop
     }
 
     /// One step in the direction of `delta`. Exposure 0.10 EV (`large`: 0.50), the other tone and colour values 5
     /// (`large`: 20),
-    /// the crop ratio one entry, the crop size 1 % (`large`: 10 %), an offset 50 (`large`: 250).
+    /// the crop ratio one entry, the crop size 1 % (`large`: 10 %), an offset 50 (`large`: 250), the straighten angle
+    /// 0.10 degrees (`large`: 1.00).
     #[must_use]
     pub fn stepped(self, recipe: EditRecipe, delta: i32, large: bool) -> EditRecipe {
         let (small_step, large_step): (i32, i32) = match self {
@@ -217,6 +226,7 @@ impl EditParam {
             Self::CropRatio => (1, 1),
             Self::CropSize => (10, 100),
             Self::CropX | Self::CropY => (50, 250),
+            Self::Straighten => (10, 100),
         };
         let step = if large { large_step } else { small_step };
         let change = step.saturating_mul(delta.signum());
@@ -263,6 +273,7 @@ impl EditParam {
             Self::CropRatio => (0, i32::try_from(CROP_RATIOS.len() - 1).unwrap_or(0)),
             Self::CropSize => (1, CROP_SIZE_FULL),
             Self::CropX | Self::CropY => (-CROP_OFFSET_LIMIT, CROP_OFFSET_LIMIT),
+            Self::Straighten => (-STRAIGHTEN_LIMIT, STRAIGHTEN_LIMIT),
         }
     }
 }

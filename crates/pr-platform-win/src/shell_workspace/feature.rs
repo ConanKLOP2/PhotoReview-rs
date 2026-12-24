@@ -34,7 +34,7 @@ use pr_l10n::localizer::Localizer;
 
 use super::input::{WorkspaceHost, WorkspaceInput};
 use super::pace::DragPacer;
-use super::paint::{paint, paint_crop, paint_grid, paint_navigator};
+use super::paint::{paint, paint_crop, paint_grid, paint_navigator, paint_straighten_grid};
 use super::thumbs;
 use crate::host::contracts::{ShellWindowApi, WindowMessageHandler};
 use crate::host::main_window::MainWindow;
@@ -922,9 +922,15 @@ impl MainWindowFeature for WorkspaceFeature {
             if !classic && let Some((pixels, cache)) = self.inner.upgrade().and_then(|inner| inner.shown_picture()) {
                 paint_navigator(context, &on_screen.scene, cache.as_ref(), &pixels);
             }
+            if let Some(layout) = layout.as_ref()
+                && let Some(PanelSnapshot::Crop(crop::Snapshot { grid: Some(photo), .. })) =
+                    self.cache.borrow().get(PanelKind::Crop)
+            {
+                paint_straighten_grid(context, layout.image_area, *photo);
+            }
             if info.cropping
                 && let Some(layout) = layout.as_ref()
-                && let Some(PanelSnapshot::Crop(crop::Snapshot { frame: Some(frame) })) =
+                && let Some(PanelSnapshot::Crop(crop::Snapshot { frame: Some(frame), .. })) =
                     self.cache.borrow().get(PanelKind::Crop)
             {
                 paint_crop(context, layout.image_area, frame);

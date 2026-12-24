@@ -48,7 +48,9 @@ pub fn panel_of(param: EditParam) -> PanelKind {
         | EditParam::Vibrance
         | EditParam::Saturation => PanelKind::Develop,
         EditParam::CurveLow | EditParam::CurveMiddle | EditParam::CurveHigh => PanelKind::Curve,
-        EditParam::CropRatio | EditParam::CropSize | EditParam::CropX | EditParam::CropY => PanelKind::Geometry,
+        EditParam::CropRatio | EditParam::CropSize | EditParam::CropX | EditParam::CropY | EditParam::Straighten => {
+            PanelKind::Geometry
+        }
     }
 }
 

@@ -3,6 +3,8 @@
 
 use pr_core::edit::recipe::CropRect;
 
+use crate::input::primitives::RectD;
+
 /// The shortest side a drag leaves, as a share of the photo's shorter side: the handles stay apart.
 const MIN_SIDE_SHARE: f64 = 0.02;
 
@@ -32,6 +34,27 @@ impl CropPart {
     pub const fn at(horizontal: i8, vertical: i8) -> Self {
         Self { horizontal, vertical }
     }
+}
+
+/// The inner lines of a grid of `cells` by `cells` over `photo`, one unit thick: those across first. Nothing for a
+/// photo without a size or for fewer than two cells.
+pub fn grid_lines(photo: RectD, cells: u32) -> Vec<RectD> {
+    let usable = |side: f64| side.is_finite() && side > 0.0;
+    if !photo.x.is_finite() || !photo.y.is_finite() || !usable(photo.width) || !usable(photo.height) {
+        return Vec::new();
+    }
+    let share = |line: u32| f64::from(line) / f64::from(cells);
+    let across = (1..cells).map(|line| RectD {
+        y: photo.y + photo.height * share(line),
+        height: 1.0,
+        ..photo
+    });
+    let down = (1..cells).map(|line| RectD {
+        x: photo.x + photo.width * share(line),
+        width: 1.0,
+        ..photo
+    });
+    across.chain(down).collect()
 }
 
 /// One axis: the side at `edge` (-1 start, 1 end) moves by `delta`, the other one stays. The new length, unlimited.

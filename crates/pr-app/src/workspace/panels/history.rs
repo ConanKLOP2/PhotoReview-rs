@@ -114,8 +114,8 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
             )
         });
     let crop_changed = before.crop != after.crop;
-    // What has no parameter of its own.
-    let other = before.geometry != after.geometry;
+    // A turn has no parameter of its own.
+    let other = before.geometry.turns != after.geometry.turns;
     let curve_only = !values.is_empty()
         && values
             .iter()

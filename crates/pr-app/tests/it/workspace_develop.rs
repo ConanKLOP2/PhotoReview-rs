@@ -39,6 +39,8 @@ struct FakeStore {
     recipes: Mutex<HashMap<String, EditRecipe>>,
     saves: Mutex<Vec<(String, EditRecipe)>>,
     render_gate: Arc<Mutex<Option<Arc<Gate>>>>,
+    /// File names whose edits cannot be read.
+    unreadable: Mutex<Vec<String>>,
 }
 
 impl FakeStore {
@@ -59,6 +61,9 @@ impl EditSource for FakeStore {
     fn reset(&self) {}
 
     fn open(&self, photo: &str) -> Result<EditHandle, String> {
+        if lock(&self.unreadable).contains(&MainEnv::leaf(photo)) {
+            return Err("unreadable".to_owned());
+        }
         Ok(EditHandle {
             recipe: lock(&self.recipes)
                 .get(&MainEnv::leaf(photo))
@@ -734,9 +739,21 @@ mod panel {
             let items = geometry_items(&geometry(&env), language);
             let sliders = items
                 .iter()
-                .filter(|item| matches!(item.kind, ItemKind::Slider { .. }))
-                .count();
-            assert_eq!(sliders, 4);
+                .filter_map(|item| match item.kind {
+                    ItemKind::Slider { value, min, max } => Some((value, min, max)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                sliders,
+                [
+                    (0.0, 0.0, 9.0),
+                    (1000.0, 1.0, 1000.0),
+                    (0.0, -1000.0, 1000.0),
+                    (0.0, -1000.0, 1000.0),
+                    (0.0, -1500.0, 1500.0),
+                ]
+            );
             let buttons: Vec<&str> = items
                 .iter()
                 .filter_map(|item| match &item.kind {
@@ -1251,6 +1268,8 @@ mod crop_frame {
     use pr_app::workspace::interact::Outcome;
     use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, crop};
     use pr_app::workspace::scene::{ItemKind, SceneItem};
+    use pr_imaging::develop::render::render_look;
+    use pr_imaging::pixels::PixelLayout;
 
     /// The image area of the tests, and the photo in it.
     const AREA: RectD = RectD {
@@ -1636,6 +1655,100 @@ mod crop_frame {
         assert_ne!(shown_size(&env), whole);
     }
 
+    fn grid(env: &MainEnv) -> Option<RectD> {
+        match snapshot(env) {
+            PanelSnapshot::Crop(snapshot) => snapshot.grid,
+            other => panic!("not the crop panel: {other:?}"),
+        }
+    }
+
+    fn hold(env: &mut MainEnv, param: EditParam, value: i32) {
+        let (photo, epoch) = target(env);
+        env.vm.edit_drag(&photo, epoch, param, value);
+    }
+
+    #[test]
+    fn the_grid_lies_over_the_photo_only_while_the_straighten_slider_is_held() {
+        let (mut env, _) = editing();
+        assert_eq!(grid(&env), None);
+        hold(&mut env, EditParam::Exposure, 20);
+        assert_eq!(grid(&env), None, "another slider");
+
+        hold(&mut env, EditParam::Straighten, 120);
+        assert_eq!(grid(&env), Some(PHOTO));
+        let unplaced = panels::read(PanelKind::Crop, &env.vm, &ShellSnapshot::default());
+        assert!(matches!(
+            unplaced,
+            PanelSnapshot::Crop(crop::Snapshot { grid: None, .. })
+        ));
+        env.vm.edit_drag_end();
+        assert_eq!(grid(&env), None, "released");
+
+        hold(&mut env, EditParam::Straighten, 300);
+        assert_eq!(grid(&env), Some(PHOTO));
+        assert!(env.vm.edit_drag_cancel().is_some());
+        assert_eq!(grid(&env), None, "cancelled");
+
+        hold(&mut env, EditParam::Straighten, 300);
+        env.vm.next();
+        settle(&mut env);
+        assert_eq!(grid(&env), None, "another photo");
+    }
+
+    #[test]
+    fn a_drag_at_seven_degrees_keeps_the_pixels_the_frame_shows() {
+        let (mut env, _) = cropping_with(&[]);
+        let (photo, epoch) = target(&env);
+        env.vm.edit_set(&photo, epoch, EditParam::Straighten, 700);
+        settle(&mut env);
+        let (kept, whole) = env.vm.crop_frame().expect("a frame");
+        // The largest 3:2 rectangle inside the 6000x4000 photo turned by 7 degrees.
+        assert_eq!(whole, (5104, 3403));
+        assert_eq!(shown_size(&env), whole);
+        assert_eq!((kept.width, kept.height), whole);
+
+        pull(&mut env, (-1, -1), 0.25, 0.25);
+        env.vm.edit_drag_end();
+        settle(&mut env);
+
+        let recipe = env.vm.edit_recipe().expect("a recipe");
+        let crop = recipe.crop.expect("a crop");
+        assert_eq!((crop.size, crop.offset_x, crop.offset_y), (750, 1000, 1000));
+        let (kept, _) = env.vm.crop_frame().expect("a frame");
+        assert_eq!((kept.x, kept.y, kept.width, kept.height), (1276, 851, 3828, 2552));
+        env.vm.toggle_crop();
+        settle(&mut env);
+        assert_eq!(shown_size(&env), (kept.width, kept.height));
+
+        // The same recipe on the pixels of a small photo of that shape: what is kept is the frame's part of the whole
+        // straightened picture.
+        let mut source = PixelBuffer::allocate(300, 200, PixelLayout::Bgr32).expect("a buffer");
+        for (at, pixel) in source.bytes_mut().expect("bytes").chunks_exact_mut(4).enumerate() {
+            let (x, y) = (at % 300, at / 300);
+            pixel.copy_from_slice(&[(x % 256) as u8, y as u8, ((x * 7 + y * 13) % 256) as u8, 255]);
+        }
+        let render = |look: EditLook| render_look(&source, &look).expect("rendered").expect("a picture");
+        let all = render(EditLook {
+            crop: None,
+            ..EditLook::of(&recipe)
+        });
+        let cut = render(EditLook::of(&recipe));
+        assert_eq!((all.width(), all.height()), (255, 170));
+        assert_eq!((cut.width(), cut.height()), (191, 128));
+        let rows = |buffer: &PixelBuffer, x: usize, y: usize, width: usize, height: usize| {
+            let stride = usize::try_from(buffer.stride()).expect("a stride");
+            buffer
+                .bytes()
+                .expect("bytes")
+                .chunks(stride)
+                .skip(y)
+                .take(height)
+                .flat_map(|row| row[x * 4..(x + width) * 4].to_vec())
+                .collect::<Vec<u8>>()
+        };
+        assert_eq!(rows(&cut, 0, 0, 191, 128), rows(&all, 64, 42, 191, 128));
+    }
+
     #[test]
     fn the_panel_has_nine_parts_only_while_the_frame_is_open() {
         let (env, _) = editing();
@@ -1657,7 +1770,7 @@ mod crop_frame {
     #[test]
     fn the_frame_lies_on_the_photo_in_the_image_area() {
         let (env, _) = cropping_with(&[]);
-        let PanelSnapshot::Crop(crop::Snapshot { frame: Some(frame) }) = snapshot(&env) else {
+        let PanelSnapshot::Crop(crop::Snapshot { frame: Some(frame), .. }) = snapshot(&env) else {
             panic!("no frame");
         };
         let (photo, kept) = crop::frame_rects(AREA, &frame);
@@ -1990,5 +2103,217 @@ mod curve_panel {
         env.vm.want_panels(&[PanelKind::Develop]);
 
         assert_eq!(env.runner.count_of(DELAY), 1);
+    }
+}
+
+/// An edited RAW in Develop is shown from the full decode, as the export reads it (D16).
+mod raw_full_decode {
+    use super::*;
+
+    use crate::support::main_env::EnvOptions;
+    use crate::support::preview_fakes::{EmbeddedRawDecoder, SizedDecoder};
+    use pr_app::workspace::layout::WorkspaceModule;
+    use pr_core::model::{LoadingMode, RawFullDecode, RawPairMode};
+
+    /// Two RAW files, the first on screen, with `recipes` stored; no edit mode yet.
+    fn raw_album(
+        layout: LayoutChoice,
+        setting: RawFullDecode,
+        recipes: &[(&str, EditRecipe)],
+    ) -> (MainEnv, Arc<SizedDecoder>) {
+        let (env, full, _) = raw_album_with(layout, setting, recipes, LoadingMode::Preview, true);
+        (env, full)
+    }
+
+    fn raw_album_with(
+        layout: LayoutChoice,
+        setting: RawFullDecode,
+        recipes: &[(&str, EditRecipe)],
+        mode: LoadingMode,
+        downscaled: bool,
+    ) -> (MainEnv, Arc<SizedDecoder>, Arc<FakeStore>) {
+        let full = SizedDecoder::new();
+        let mut env = MainEnv::with_options(EnvOptions {
+            decoder: Arc::new(EmbeddedRawDecoder { downscaled }),
+            raw_full_decoder: Some(full.clone()),
+            settings: Box::new(move |settings| {
+                settings.loading_mode = Some(mode);
+                settings.raw_full_decode = setting;
+            }),
+            catalog_builder: Some(Box::new(|photos: &std::path::Path| {
+                let entries = ["a.cr2", "b.cr2"]
+                    .iter()
+                    .map(|name| {
+                        let path = photos.join(name);
+                        std::fs::write(&path, [0_u8; 64]).unwrap_or_else(|error| panic!("write: {error}"));
+                        pr_core::catalog::types::CatalogEntry::new(path.to_string_lossy().into_owned())
+                            .unwrap_or_else(|error| panic!("{error:?}"))
+                    })
+                    .collect();
+                let mut catalog = pr_core::catalog::review_catalog::ReviewCatalog::new();
+                catalog.reset(entries, RawPairMode::Separate, None);
+                catalog
+            })),
+            ..EnvOptions::default()
+        });
+        let store = Arc::new(FakeStore::default());
+        for (name, recipe) in recipes {
+            lock(&store.recipes).insert((*name).to_owned(), *recipe);
+        }
+        let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook| {
+            Ok::<_, PixelBufferError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
+        });
+        env.vm.set_develop(Arc::clone(&store) as Arc<dyn EditSource>, renderer);
+        env.vm
+            .set_edit_delay(Arc::new(|_: Duration, cancel: &CancelToken| !cancel.is_canceled()));
+        env.vm.set_workspace_store(
+            Arc::new(NoWorkspaceFile),
+            WorkspaceSettings {
+                layout,
+                ..WorkspaceSettings::default()
+            },
+        );
+        env.vm.first();
+        settle(&mut env);
+        (env, full, store)
+    }
+
+    const BOTH: [(&str, i32); 2] = [("a.cr2", 40), ("b.cr2", 20)];
+
+    fn edited() -> [(&'static str, EditRecipe); 2] {
+        BOTH.map(|(name, exposure)| (name, toned(exposure)))
+    }
+
+    #[test]
+    fn an_edited_raw_in_develop_is_shown_from_the_full_decode() {
+        let (mut env, full) = raw_album(LayoutChoice::Workspace, RawFullDecode::OnZoom, &edited());
+        assert_eq!(full.total_original_decodes(), 0, "not in Develop");
+
+        env.vm.toggle_edit_mode();
+        settle(&mut env);
+
+        assert_eq!(full.total_original_decodes(), 1);
+        assert!(env.vm.presenter().zoom_detail().is_showing_original());
+        assert_eq!(shown_exposure(&env), Some(40), "the full decode with its edit");
+
+        env.vm.next();
+        settle(&mut env);
+
+        assert_eq!(full.total_original_decodes(), 2);
+        assert_eq!(shown_exposure(&env), Some(20));
+
+        env.vm.show_module(WorkspaceModule::Library);
+        settle(&mut env);
+        env.vm.previous();
+        settle(&mut env);
+
+        assert_eq!(full.total_original_decodes(), 2, "the Library asks for none");
+        assert!(!env.vm.presenter().zoom_detail().is_showing_original());
+    }
+
+    #[test]
+    fn a_raw_asks_for_the_full_decode_once_it_is_edited() {
+        let (mut env, full) = raw_album(LayoutChoice::Workspace, RawFullDecode::OnZoom, &[]);
+        env.vm.toggle_edit_mode();
+        settle(&mut env);
+        assert_eq!(full.total_original_decodes(), 0, "unedited");
+
+        env.vm.edit_adjust(1, false);
+        settle(&mut env);
+
+        assert_eq!(full.total_original_decodes(), 1);
+    }
+
+    #[test]
+    fn an_edited_raw_stays_on_its_preview_with_the_setting_off() {
+        let (mut env, full) = raw_album(LayoutChoice::Workspace, RawFullDecode::Never, &edited());
+
+        env.vm.toggle_edit_mode();
+        settle(&mut env);
+
+        assert_eq!(full.total_original_decodes(), 0);
+        assert!(!env.vm.presenter().zoom_detail().is_showing_original());
+        assert_eq!(shown_exposure(&env), Some(40));
+    }
+
+    #[test]
+    fn the_quick_edit_of_classic_asks_for_no_full_decode_until_the_layout_is_the_workspace() {
+        let (mut env, full) = raw_album(LayoutChoice::Classic, RawFullDecode::OnZoom, &edited());
+
+        env.vm.toggle_edit_mode();
+        settle(&mut env);
+        assert_eq!(full.total_original_decodes(), 0);
+
+        env.vm.switch_layout();
+        settle(&mut env);
+        assert!(env.vm.is_edit_mode());
+        assert_eq!(full.total_original_decodes(), 1);
+    }
+
+    #[test]
+    fn a_preview_that_is_not_downscaled_still_gives_way_to_the_full_decode_in_develop() {
+        let (mut env, full, _) = raw_album_with(
+            LayoutChoice::Workspace,
+            RawFullDecode::OnZoom,
+            &edited(),
+            LoadingMode::Original,
+            false,
+        );
+        assert_eq!(full.total_original_decodes(), 0, "not in Develop");
+
+        env.vm.toggle_edit_mode();
+        settle(&mut env);
+
+        assert_eq!(full.total_original_decodes(), 1);
+        assert!(env.vm.presenter().zoom_detail().is_showing_original());
+        assert_eq!(shown_exposure(&env), Some(40));
+    }
+
+    #[test]
+    fn an_unedited_raw_with_a_preview_that_is_not_downscaled_asks_for_no_full_decode() {
+        let (mut env, full, _) = raw_album_with(
+            LayoutChoice::Workspace,
+            RawFullDecode::OnZoom,
+            &[],
+            LoadingMode::Original,
+            false,
+        );
+
+        env.vm.toggle_edit_mode();
+        settle(&mut env);
+
+        assert_eq!(full.total_original_decodes(), 0);
+        assert!(!env.vm.presenter().zoom_detail().is_showing_original());
+    }
+
+    #[test]
+    fn develop_that_closes_on_an_unreadable_edit_asks_for_no_more_full_decodes() {
+        let (mut env, full, store) = raw_album_with(
+            LayoutChoice::Workspace,
+            RawFullDecode::OnZoom,
+            &[("b.cr2", toned(20))],
+            LoadingMode::Preview,
+            true,
+        );
+        lock(&store.unreadable).push("a.cr2".to_owned());
+        // The look of b becomes known.
+        env.vm.next();
+        settle(&mut env);
+        env.vm.toggle_edit_mode();
+        settle(&mut env);
+        env.vm.toggle_edit_mode();
+        settle(&mut env);
+        env.vm.previous();
+        settle(&mut env);
+        assert_eq!(full.total_original_decodes(), 1);
+
+        env.vm.toggle_edit_mode();
+        settle(&mut env);
+        assert!(!env.vm.is_edit_mode(), "the recipe cannot be read");
+        env.vm.next();
+        settle(&mut env);
+
+        assert_eq!(full.total_original_decodes(), 1);
+        assert!(!env.vm.presenter().zoom_detail().is_showing_original());
     }
 }
