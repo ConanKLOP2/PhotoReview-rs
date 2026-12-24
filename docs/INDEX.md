@@ -14,6 +14,7 @@ One row per document (or per folder where a folder is one document set). Check t
 | [`../README.md`](../README.md) | Project summary, status and links to the plan | First visit to the repo |
 | [`PLAN.md`](PLAN.md) | Phases, gates, stack (Vietnamese) | Planning / picking next work |
 | [`LIGHTROOM-PLAN.md`](LIGHTROOM-PLAN.md) | Lightroom-style features (rating, library, compare, edit): shared design, ordered PRs, open decisions | Before working on any of these features |
+| [`WORKSPACE-PLAN.md`](WORKSPACE-PLAN.md) | Switchable workspace layout (panels, grid, filmstrip, sliders): decisions, ordered PRs W1 to W17, defaults | Before working on the workspace layout |
 | [`MULTI-AGENT-PLAN.md`](MULTI-AGENT-PLAN.md) | Waves, work units, model per unit, prompts, gates (Vietnamese) | Before launching agents |
 | [`MULTI-MACHINE.md`](MULTI-MACHINE.md) | Several machines porting in parallel: ownership, claims (`tools/autopilot/claim.sh`), branches, shared files | Before starting work on a second machine |
 | [`PROPOSED-DECISIONS.md`](PROPOSED-DECISIONS.md) | Unconfirmed proposals (P-nn) that were acted on; the user may reverse any row | Before changing a rule or repeating a decision |
