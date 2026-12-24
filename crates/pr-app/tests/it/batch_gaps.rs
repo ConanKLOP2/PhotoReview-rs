@@ -15,7 +15,6 @@ use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditSource, render_p
 use pr_app::coordinators::export::{
     EXPORT_THREAD, ExportEvent, ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter,
 };
-use pr_app::coordinators::file_action_gate::GateTurn;
 use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
 use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
 use pr_app::input::review_command::ReviewCommand;
@@ -353,12 +352,11 @@ enum Batch {
 
 const BATCHES: [Batch; 4] = [Batch::Delete, Batch::Rating, Batch::Export, Batch::Paste];
 
-/// Not here: a batch that runs and a queued command hold the gate as well; parked keys, a scanning folder and a
-/// pending Explorer order leave no selection to act on.
+/// Not here: a batch that runs and a queued command always hold the gate as well, so neither can hold alone;
+/// parked keys, a scanning folder and a pending Explorer order leave no selection to act on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Condition {
     Gate,
-    QueuedCommand,
     ViewPending,
     RatingNotWritten,
     CollectionNotWritten,
@@ -367,9 +365,8 @@ enum Condition {
     FileService,
 }
 
-const CONDITIONS: [Condition; 8] = [
+const CONDITIONS: [Condition; 7] = [
     Condition::Gate,
-    Condition::QueuedCommand,
     Condition::ViewPending,
     Condition::RatingNotWritten,
     Condition::CollectionNotWritten,
@@ -378,27 +375,14 @@ const CONDITIONS: [Condition; 8] = [
     Condition::FileService,
 ];
 
-/// What keeps a condition up while it lives.
-#[derive(Default)]
-struct Held {
-    service_token: Option<GateToken>,
-    queued_turn: Arc<Mutex<Option<GateTurn>>>,
-}
-
-/// 0.jpg to 2.jpg selected while `condition` holds.
-fn busy_rig(condition: Condition) -> (Rig, Held) {
+/// 0.jpg to 2.jpg selected while `condition` holds. The token keeps the file service busy while it lives.
+fn busy_rig(condition: Condition) -> (Rig, Option<GateToken>) {
     let mut rig = Rig::new();
-    let mut held = Held::default();
+    let mut service_token = None;
     match condition {
         Condition::Gate => {
             rig.select_to(2);
             assert!(rig.env.gate.try_enter());
-        }
-        Condition::QueuedCommand => {
-            let slot = Arc::clone(&held.queued_turn);
-            rig.env.gate.run_queued(move |turn| *lock(&slot) = Some(turn));
-            rig.env.vm.recycle();
-            rig.select_unsettled(2);
         }
         Condition::ViewPending => {
             rig.select_to(2);
@@ -432,11 +416,11 @@ fn busy_rig(condition: Condition) -> (Rig, Held) {
         }
         Condition::FileService => {
             rig.select_to(2);
-            held.service_token = Some(rig.env.service.try_begin().expect("the service is free"));
+            service_token = Some(rig.env.service.try_begin().expect("the service is free"));
         }
     }
     assert_eq!(rig.env.vm.selected_count(), 3, "{condition:?}");
-    (rig, held)
+    (rig, service_token)
 }
 
 #[test]
@@ -448,7 +432,7 @@ fn every_busy_condition_alone_refuses_every_batch_before_its_question() {
                 continue;
             }
             let what = format!("{batch:?} while {condition:?}");
-            let (mut rig, _held) = busy_rig(condition);
+            let (mut rig, _service_token) = busy_rig(condition);
             let exports = rig.env.runner.count_of(EXPORT_THREAD);
             rig.env.vm.set_status_text("");
 
