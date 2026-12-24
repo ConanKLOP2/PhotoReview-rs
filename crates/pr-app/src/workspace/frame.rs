@@ -6,7 +6,6 @@ use pr_core::settings::workspace_settings::LayoutChoice;
 use crate::input::primitives::{RectD, SizeD};
 use crate::input::review_command::PanelToggle;
 use crate::localization::workspace_texts::{self, WorkspaceText};
-use crate::overlay::toolbar::{OPEN_FOLDER_GLYPH, SETTINGS_GLYPH, TOOLS_GLYPH};
 
 use super::layout::{Chrome, WorkspaceLayout, WorkspaceModule, WorkspaceView, compute};
 use super::scene::{IconKind, ItemKind, Scene, SceneItem, WidgetId};
@@ -227,17 +226,14 @@ fn top_bar(scene: &mut Scene, info: &FrameInfo, top: RectD) {
     }
 
     // From the right edge inwards: the switch button is the outermost.
-    let glyph = |text: &str| ItemKind::Button {
-        text: text.to_owned(),
-        active: false,
-    };
+    let icon = |icon| ItemKind::Icon { icon, active: false };
     let mut x = top.right() - SWITCH_GAP - SWITCH_WIDTH;
     let mut right = top.right();
     for (index, kind) in [
         (SWITCH, switch_icon()),
-        (TOOLS, glyph(TOOLS_GLYPH)),
-        (SETTINGS, glyph(SETTINGS_GLYPH)),
-        (OPEN_FOLDER, glyph(OPEN_FOLDER_GLYPH)),
+        (TOOLS, icon(IconKind::Tools)),
+        (SETTINGS, icon(IconKind::Settings)),
+        (OPEN_FOLDER, icon(IconKind::OpenFolder)),
     ] {
         if index == SWITCH && !info.switch_available {
             continue;

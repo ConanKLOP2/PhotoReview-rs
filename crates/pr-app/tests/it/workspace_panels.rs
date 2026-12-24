@@ -15,7 +15,7 @@ use pr_app::viewmodels::main::WorkspaceStore;
 use pr_app::workspace::builder::{Built, GROUP_FILM, GROUP_RIGHT, HEADER_INDEX, PanelBuilder, PanelUi};
 use pr_app::workspace::frame::{FrameInfo, SWITCH_WIDTH};
 use pr_app::workspace::layout::{Chrome, WorkspaceModule, WorkspaceView, compute};
-use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, details};
+use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, Slot, details};
 use pr_app::workspace::scene::{ItemKind, Scene, SceneItem, WidgetId};
 use pr_app::workspace::snapshot::{Composed, PanelCache, add_film, compose, develop_values_visible};
 use pr_app::workspace::toolbar::arrange;
@@ -298,7 +298,16 @@ fn a_column_higher_than_the_panel_scrolls() {
     let client = size(1024.0, 240.0);
     let (info, cache) = refreshed(&env, client, 1.0);
     let mut ui = PanelUi::default();
-    let header = |composed: &Composed| panel_items(composed)[0].0.rect.y;
+    // The left column comes first in the scene and does not move with the right one.
+    let header = |composed: &Composed| {
+        panel_items(composed)
+            .iter()
+            .find(|(item, _)| PanelKind::from_owner(item.id.owner).is_some_and(|kind| kind.slot() == Slot::Right))
+            .expect("the right column has items")
+            .0
+            .rect
+            .y
+    };
     let before = header(&compose(&info, &cache, &mut ui, client, 1.0, None));
 
     assert!(ui.scroll_by(GROUP_RIGHT, 20.0));

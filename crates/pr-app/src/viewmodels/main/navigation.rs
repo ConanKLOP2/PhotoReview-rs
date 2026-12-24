@@ -517,6 +517,9 @@ impl MainViewModel {
         }
         self.open_requests += 1;
         let number = self.open_requests;
+        if purpose == OpenPurpose::User {
+            folder.clone_into(&mut self.latest_user_open);
+        }
         let Some(ownership) = self.folder_ownership.clone() else {
             return Ok(self.start_load(folder, initial_path, purpose, number));
         };
@@ -530,6 +533,7 @@ impl MainViewModel {
         };
         let inbox = self.inbox.clone();
         self.pending_worker_jobs += 1;
+        self.pending_ownerships += 1;
         // `before_open` can block on a named pipe: it runs on a worker, never on the UI thread.
         self.runner.run(
             "folder-ownership",
@@ -569,6 +573,7 @@ impl MainViewModel {
         result: Result<FolderOpenDecision, FolderOwnershipError>,
     ) -> ChangeSet {
         self.pending_worker_jobs = self.pending_worker_jobs.saturating_sub(1);
+        self.pending_ownerships = self.pending_ownerships.saturating_sub(1);
         let OwnershipRequest {
             folder,
             initial_path,
@@ -907,6 +912,15 @@ impl MainViewModel {
     /// C# `_shownFolder` (Q-R18): the folder whose catalog this window shows.
     pub fn shown_folder(&self) -> Option<&str> {
         self.shown_folder.as_deref()
+    }
+
+    /// Rust-only (W12): an open of a folder other than `folder` is still on its way (a load, or the user's latest
+    /// request in ownership negotiation), so the folder on screen is not what was asked for last.
+    pub(crate) fn other_open_pending(&self, folder: &str) -> bool {
+        self.pending_open
+            .as_ref()
+            .is_some_and(|open| !eq_ignore_case(&open.folder, folder))
+            || (self.pending_ownerships > 0 && !eq_ignore_case(&self.latest_user_open, folder))
     }
 
     /// C# `OnFolderShown(folder)` (line 448): `shown_folder = folder`, `ownership.on_folder_shown(folder)`. Called by the replay of

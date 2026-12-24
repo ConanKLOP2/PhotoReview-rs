@@ -2,11 +2,14 @@
 //! colours of [`WorkspacePalette`]. The image area is never painted here.
 
 use pr_app::input::primitives::{PointD, RectD};
+use pr_app::overlay::look;
+use pr_app::overlay::toolbar::{IOS_OPEN_FOLDER_GLYPH, IOS_SETTINGS_GLYPH};
 use pr_app::services::render::{ColorF, DrawContext, TextRenderer, TextStyle, TextTrimming};
+use pr_app::theme::Theme;
 use pr_app::workspace::layout::{FILMSTRIP_HEADER, WorkspaceLayout};
 use pr_app::workspace::palette::WorkspacePalette;
 use pr_app::workspace::panels::PanelKind;
-use pr_app::workspace::scene::{HistogramBins, IconKind, ItemKind, Scene, SceneItem, WidgetId};
+use pr_app::workspace::scene::{HistogramBins, IconKind, ItemKind, SLIDER_KNOB_WIDTH, Scene, SceneItem, WidgetId};
 
 /// Length and thickness of the grip mark of a handle.
 const GRIP_LENGTH: f64 = 24.0;
@@ -14,10 +17,13 @@ const GRIP_THICKNESS: f64 = 2.0;
 /// Alpha of the hover tint and of a disabled label.
 const HOVER_ALPHA: f32 = 0.15;
 const DISABLED_ALPHA: f32 = 0.4;
-/// Side of a check box, width of a slider knob and space between a mark and its text.
+/// Side of a check box and space between a mark and its text.
 const CHECK_SIDE: f64 = 12.0;
-const KNOB_WIDTH: f64 = 6.0;
 const MARK_GAP: f64 = 6.0;
+/// Font size of an icon glyph.
+const GLYPH_SIZE: f64 = 16.0;
+/// Corner radius of the switch button in Classic, where it lies over the photo beside the toolbar.
+const CLASSIC_RADIUS: f64 = 10.0;
 
 fn rect(x: f64, y: f64, width: f64, height: f64) -> RectD {
     RectD { x, y, width, height }
@@ -45,16 +51,11 @@ pub fn paint(
 ) {
     let palette = WorkspacePalette::default();
     if let Some(layout) = layout {
-        let parts = [
-            layout.top_bar,
-            layout.left_strip,
-            layout.right_strip,
-            layout.left,
-            layout.right,
-            layout.tool_bar,
-            layout.filmstrip,
-        ];
-        for part in parts.into_iter().flatten() {
+        let bars = [layout.top_bar, layout.left_strip, layout.right_strip, layout.tool_bar];
+        for part in bars.into_iter().flatten() {
+            context.fill_rectangle(part, palette.bar);
+        }
+        for part in [layout.left, layout.right, layout.filmstrip].into_iter().flatten() {
             context.fill_rectangle(part, palette.panel);
         }
         if let Some(film) = layout.filmstrip {
@@ -99,6 +100,7 @@ fn paint_items(
             context,
             item,
             &palette,
+            layout.is_none(),
             hover == Some(item.id),
             pressed == Some(item.id),
             text,
@@ -114,6 +116,7 @@ fn paint_item(
     context: &mut dyn DrawContext,
     item: &SceneItem,
     palette: &WorkspacePalette,
+    classic: bool,
     hover: bool,
     pressed: bool,
     text: &dyn TextRenderer,
@@ -128,21 +131,27 @@ fn paint_item(
     };
     // The background of a button.
     if let ItemKind::Button { active, .. } | ItemKind::Icon { active, .. } = &item.kind {
-        // Opaque: in Classic the switch button lies over the photo.
-        context.fill_rectangle(item.rect, palette.panel);
-        if *active || pressed {
-            let accent = ColorF {
+        let fill = if *active || pressed {
+            Some(ColorF {
                 a: 0.5,
                 ..palette.accent
-            };
-            context.fill_rectangle(item.rect, accent);
-        } else if hover {
-            context.fill_rectangle(item.rect, tint);
+            })
+        } else {
+            hover.then_some(tint)
+        };
+        if classic {
+            // Opaque: in Classic the switch button lies over the photo.
+            context.fill_rounded_rectangle(item.rect, CLASSIC_RADIUS, palette.bar);
+            if let Some(fill) = fill {
+                context.fill_rounded_rectangle(item.rect, CLASSIC_RADIUS, fill);
+            }
+        } else if let Some(fill) = fill {
+            context.fill_rectangle(item.rect, fill);
         }
     }
     match &item.kind {
         ItemKind::Button { text: label, .. } => paint_label(context, label, item.rect, ink, text),
-        ItemKind::Icon { icon, .. } => paint_icon(context, *icon, item.rect, ink),
+        ItemKind::Icon { icon, .. } => paint_icon(context, *icon, item.rect, ink, text),
         ItemKind::Handle => {
             if hover || pressed {
                 context.fill_rectangle(item.rect, tint);
@@ -182,8 +191,8 @@ fn paint_item(
             context.fill_rectangle(track, palette.accent);
             let share = if max > min { (value - min) / (max - min) } else { 0.0 };
             let share = if share.is_finite() { share.clamp(0.0, 1.0) } else { 0.0 };
-            let x = item.rect.x + share * (item.rect.width - KNOB_WIDTH).max(0.0);
-            context.fill_rectangle(rect(x, item.rect.y, KNOB_WIDTH, item.rect.height), ink);
+            let x = item.rect.x + share * (item.rect.width - SLIDER_KNOB_WIDTH).max(0.0);
+            context.fill_rectangle(rect(x, item.rect.y, SLIDER_KNOB_WIDTH, item.rect.height), ink);
         }
         ItemKind::Star { filled } => {
             let glyph = if *filled { "\u{2605}" } else { "\u{2606}" };
@@ -255,7 +264,18 @@ fn paint_line(context: &mut dyn DrawContext, label: &str, bounds: RectD, color: 
 
 /// One centred line, clipped to `bounds`. A layout or draw failure leaves the button without its name.
 fn paint_label(context: &mut dyn DrawContext, label: &str, bounds: RectD, color: ColorF, text: &dyn TextRenderer) {
-    let Ok(layout) = text.create_layout(label, &TextStyle::default(), f64::INFINITY, TextTrimming::None) else {
+    paint_centred(context, label, &TextStyle::default(), bounds, color, text);
+}
+
+fn paint_centred(
+    context: &mut dyn DrawContext,
+    label: &str,
+    style: &TextStyle,
+    bounds: RectD,
+    color: ColorF,
+    text: &dyn TextRenderer,
+) {
+    let Ok(layout) = text.create_layout(label, style, f64::INFINITY, TextTrimming::None) else {
         return;
     };
     let size = layout.size();
@@ -269,9 +289,26 @@ fn paint_label(context: &mut dyn DrawContext, label: &str, bounds: RectD, color:
     let _ = context.pop_clip();
 }
 
-/// Icons made of rectangles.
-fn paint_icon(context: &mut dyn DrawContext, icon: IconKind, bounds: RectD, color: ColorF) {
+/// Icons made of rectangles; the folder and the gear are the glyphs of the Windows icon font that the toolbar uses.
+fn paint_icon(context: &mut dyn DrawContext, icon: IconKind, bounds: RectD, color: ColorF, text: &dyn TextRenderer) {
+    let mut glyph = |glyph: &str| {
+        let style = TextStyle {
+            font_family: look::icon_font_family(Theme::IosDark).to_owned(),
+            font_size_dip: GLYPH_SIZE,
+            bold: false,
+        };
+        paint_centred(context, glyph, &style, bounds, color, text);
+    };
     match icon {
+        IconKind::OpenFolder => glyph(IOS_OPEN_FOLDER_GLYPH),
+        IconKind::Settings => glyph(IOS_SETTINGS_GLYPH),
+        // Three dots, one above the other.
+        IconKind::Tools => {
+            let all = centred(bounds, 3.0, 15.0);
+            for dy in [0.0, 6.0, 12.0] {
+                context.fill_rectangle(rect(all.x, all.y + dy, 3.0, 3.0), color);
+            }
+        }
         // A frame with two side bars and a bottom strip.
         IconKind::Switch => {
             let outer = centred(bounds, 18.0, 14.0);

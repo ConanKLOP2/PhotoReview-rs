@@ -660,6 +660,12 @@ impl ImagePresenter {
         })
     }
 
+    /// Rust-only: the file the image on screen belongs to. It differs from [`Self::current_presented_path`] while the
+    /// next photo loads.
+    pub fn presented_file_path(&self) -> Option<&str> {
+        self.presented_file_path.as_deref()
+    }
+
     /// C# `CurrentOriginalWidth`.
     pub fn current_original_width(&self) -> i32 {
         self.current_original_width

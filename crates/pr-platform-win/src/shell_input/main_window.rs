@@ -305,6 +305,19 @@ impl ShellInputHost for MainWindowInputHost {
         self.query(|vm| vm.cancel_export()).unwrap_or(false)
     }
 
+    fn cancel_edit_drag(&self) -> bool {
+        // Not `query`: the restored photo and panel must be applied.
+        let mut cancelled = false;
+        self.services.with_view_model(&mut |vm| match vm.edit_drag_cancel() {
+            Some(changes) => {
+                cancelled = true;
+                changes
+            }
+            None => ChangeSet::default(),
+        });
+        cancelled
+    }
+
     /// The viewer's `ZoomModeChanged` for a change made by the input: forwards the effective zoom to the presenter (zoom detail loader). `with_view_model`
     /// uses `try_borrow_mut`, so a call that arrives while the view model is busy is skipped and logged, never a RefCell panic.
     fn on_viewer_zoom_mode_changed(&self) {

@@ -119,6 +119,11 @@ pub trait ShellInputHost {
     fn cancel_export(&self) -> bool {
         false
     }
+    /// Rust-only (W10): Esc during a slider drag restores the value from before it and swallows the key; false without
+    /// a drag. Default: no sliders.
+    fn cancel_edit_drag(&self) -> bool {
+        false
+    }
     /// C# `ExecuteAsync(command)`: the commands that are not viewport commands (folder navigation, file actions, fullscreen, Close, OpenFolder,
     /// CustomZoom, Refresh ...). `Err` is reported by `ShellInput` through [`ShellInputHost::report_action_failed`].
     fn execute(&self, command: ReviewCommand) -> Result<(), Box<dyn Error>>;
@@ -1197,6 +1202,12 @@ impl InputCore {
         }
 
         if arrow_consumed {
+            return true;
+        }
+        // Rust-only (W10): Esc takes back a slider drag before anything else, also in full screen. Its repeats are
+        // swallowed (`escape_used`).
+        if key == KeyId::ESCAPE && host.cancel_edit_drag() {
+            self.escape_used.set(true);
             return true;
         }
         // R7-6: Esc closes the Tools popup first, not the application.

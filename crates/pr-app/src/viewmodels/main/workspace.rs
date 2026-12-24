@@ -212,6 +212,11 @@ impl MainViewModel {
         workspace_change()
     }
 
+    /// The state the panels with workers keep, to read.
+    pub fn panel_states(&self) -> &PanelStates {
+        &self.workspace.panel_states
+    }
+
     /// The state the panels with workers keep.
     pub fn panel_states_mut(&mut self) -> &mut PanelStates {
         &mut self.workspace.panel_states
