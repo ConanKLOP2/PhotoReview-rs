@@ -108,6 +108,7 @@ mod menus_export;
 mod menus_library;
 mod menus_zoom_rules;
 mod metadata_badge_reads;
+mod metadata_batch;
 mod metadata_index;
 mod metadata_jpeg_r7b;
 mod metadata_r5a_mutants;
