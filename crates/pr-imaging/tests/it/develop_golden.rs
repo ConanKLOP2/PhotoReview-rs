@@ -1,8 +1,8 @@
 //! Golden pixels of the quick edit (Rust-only): the renderer as it was before the single `Look` entry point, kept here
 //! verbatim (tables and pixel loops, on one thread) as the reference. An old recipe must give the same bytes for ever.
 
-use pr_imaging::develop::render::render_edit;
-use pr_imaging::develop::{CropRecipe, ToneRecipe};
+use pr_imaging::develop::render::render_look;
+use pr_imaging::develop::{CropRecipe, Look, ToneRecipe};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
 mod reference {
@@ -167,7 +167,11 @@ mod reference {
 
 /// The entry point under test.
 fn edited(src: &PixelBuffer, tone: &ToneRecipe, crop: Option<&CropRecipe>) -> Option<PixelBuffer> {
-    render_edit(src, tone, crop).expect("render")
+    let look = Look {
+        tone: *tone,
+        crop: crop.copied(),
+    };
+    render_look(src, &look).expect("render")
 }
 
 /// Every channel walks through many values; in `Pbgra32` the alpha takes the special and the odd values, also below the

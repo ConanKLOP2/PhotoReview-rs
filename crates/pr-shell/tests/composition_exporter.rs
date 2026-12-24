@@ -6,6 +6,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
+use pr_app::coordinators::develop::render_platform_image;
 use pr_app::coordinators::export::{
     ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter,
 };
@@ -15,7 +16,7 @@ use pr_imaging::decode_types::{
     DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage,
 };
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
-use pr_imaging::develop::{CropRecipe, ToneRecipe};
+use pr_imaging::develop::{CropRecipe, Look, ToneRecipe};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_shell::composition::exporter::{FullRawDecode, WicJpegExporter};
 use pr_test_support::{FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan};
@@ -203,14 +204,12 @@ fn a_cancel_during_processing_resizes_nothing() {
     let during = cancel.clone();
     let (exporter, encoded) = exporter(disk.clone(), Arc::default());
     // A disposed picture: resizing it fails, so only a cancel seen before the resize gives `Canceled`.
-    let exporter = exporter.with_renderer(Box::new(
-        move |_: &PixelBuffer, _: &ToneRecipe, _: Option<&CropRecipe>| {
-            during.cancel();
-            let mut pixels = PixelBuffer::allocate(16, 8, PixelLayout::Bgr32).expect("allocate");
-            pixels.dispose();
-            Ok(Some(pixels))
-        },
-    ));
+    let exporter = exporter.with_renderer(Box::new(move |_: &PixelBuffer, _: &Look| {
+        during.cancel();
+        let mut pixels = PixelBuffer::allocate(16, 8, PixelLayout::Bgr32).expect("allocate");
+        pixels.dispose();
+        Ok(Some(pixels))
+    }));
     let mut small = request(SOURCE);
     small.options.longest_side = Some(8);
 
@@ -236,6 +235,35 @@ fn the_saved_tone_is_applied_to_the_pixels_handed_to_the_encoder() {
     let encoded = lock(&encoded);
     assert_eq!(encoded[0][0], GREY);
     assert!(encoded[1][0] > GREY, "{}", encoded[1][0]);
+}
+
+#[test]
+fn the_preview_and_the_export_give_equal_bytes_for_the_same_pixels_and_look() {
+    let look = ExportEdit {
+        tone: ToneRecipe {
+            exposure: 70,
+            temperature: 25,
+            contrast: 20,
+            ..ToneRecipe::default()
+        },
+        crop: Some(CropRecipe {
+            size: 500,
+            ..CropRecipe::default()
+        }),
+    };
+    let decoded = picture(16, 8, false).expect("picture");
+    let preview = render_platform_image(decoded.platform_image(), &look)
+        .expect("render")
+        .expect("an edited preview");
+    let preview = preview.as_pixels().expect("pixels");
+    let (exporter, encoded) = exporter(disk(), Arc::default());
+    let mut edited = request(SOURCE);
+    edited.edit = look;
+
+    let exported = run(&exporter, &edited).expect("export");
+
+    assert_eq!((exported.width, exported.height), (preview.width(), preview.height()));
+    assert_eq!(*lock(&encoded), [preview.bytes().expect("bytes").to_vec()]);
 }
 
 #[test]

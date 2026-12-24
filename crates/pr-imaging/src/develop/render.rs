@@ -8,7 +8,7 @@
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout};
 
 use super::lut::ToneLut;
-use super::{CropRecipe, CropRect, ToneRecipe};
+use super::{CropRecipe, CropRect, Look, ToneRecipe};
 
 /// An image of at least this many pixels is split between threads.
 pub const PARALLEL_MIN_PIXELS: i64 = 1 << 20;
@@ -32,8 +32,14 @@ pub fn render_crop(src: &PixelBuffer, crop: &CropRecipe) -> Result<Option<PixelB
     render_edit(src, &ToneRecipe::default(), Some(crop))
 }
 
-/// Crop, then tone, in one pass with one allocation, so the screen and the export share one order. `None` when nothing changes.
-/// `src` must already be upright. `Err` as [`render_tone`].
+/// Everything a [`Look`] does, the one entry point of the screen and the export. `None` when nothing changes. `src` must
+/// already be upright. `Err` as [`render_tone`].
+pub fn render_look(src: &PixelBuffer, look: &Look) -> Result<Option<PixelBuffer>, PixelBufferError> {
+    render_edit(src, &look.tone, look.crop.as_ref())
+}
+
+/// Crop, then tone, in one pass with one allocation. `None` when nothing changes. `src` must already be upright. `Err` as
+/// [`render_tone`].
 pub fn render_edit(
     src: &PixelBuffer,
     tone: &ToneRecipe,
