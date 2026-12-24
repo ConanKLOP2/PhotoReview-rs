@@ -3,13 +3,17 @@
 //! Candidate selection and proof polling are independent from COM so tests can use fake sessions and a fake file
 //! system. The Shell session is opened on a short-lived STA worker, keeping blocking enumeration and restore off the
 //! caller (normally the UI) thread.
+//!
+//! Rust-only: [`restore_session`](crate::recycle_bin::RecycleBinRestoreBackend::restore_session) keeps one such worker
+//! and its one enumeration for several restores, so undoing a batch does not list the whole bin once per file.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
-use pr_core::abstractions::{Log, NullLog};
+use pr_core::abstractions::{Log, NullLog, RestoreSession};
 use pr_core::time::DateTimeUtc;
 
 use crate::recycle_candidate::{self, RecycleCandidate};
@@ -71,12 +75,203 @@ pub const SHELL_CONTAINS_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Shell restore backend used by `WindowsRecycleBin`.
 pub struct WindowsRecycleBinRestoreBackend {
+    shell: ShellSeams,
+    restore_timeout: Duration,
+}
+
+/// What a Shell worker needs; each worker gets its own clone.
+#[derive(Clone)]
+struct ShellSeams {
     open_session: Arc<SessionFactory>,
     prove_restored: Arc<RestoreProof>,
     pause: Arc<Pause>,
     attempts: usize,
     log: Arc<dyn Log>,
-    restore_timeout: Duration,
+}
+
+/// One enumeration of the bin. It never leaves the thread that made it. The items are declared first so that they are
+/// released before their session (which owns the COM apartment).
+struct Listing {
+    items: Vec<(RecycleCandidate, Box<dyn RecycleRestoreEntry>)>,
+    _session: Box<dyn RecycleRestoreSession>,
+}
+
+impl Listing {
+    /// The positions of the items that match the recorded file (C# `RecycleCandidateSelector.IsMatch`).
+    fn matching<'a>(
+        &'a self,
+        path: &'a Path,
+        expected_size: i64,
+        expected_last_write_utc: DateTimeUtc,
+    ) -> impl Iterator<Item = usize> + 'a {
+        self.items
+            .iter()
+            .enumerate()
+            .filter(move |(_, (candidate, _))| {
+                recycle_candidate::is_match(candidate, path, expected_size, expected_last_write_utc)
+            })
+            .map(|(index, _)| index)
+    }
+}
+
+impl ShellSeams {
+    /// Opens a Shell session and reads every item once; `None`: there is no bin folder. A per-item Shell failure skips
+    /// that item (logged); any other failure aborts with the error.
+    fn list(&self) -> io::Result<Option<Listing>> {
+        let Some(mut session) = (self.open_session)()? else {
+            return Ok(None);
+        };
+        let mut items = Vec::new();
+        for entry in session.entries()? {
+            match entry.candidate() {
+                Ok(Some(candidate)) => items.push((candidate, entry)),
+                Ok(None) => {}
+                Err(error) if error.is_per_item() => {
+                    self.log
+                        .error("Recycle Bin item inspection failed", Some(&error.source));
+                }
+                Err(error) => return Err(error.source),
+            }
+        }
+        Ok(Some(Listing {
+            items,
+            _session: session,
+        }))
+    }
+
+    /// Restores the item of `listing` that alone matches the recorded file, then proves it on the file system.
+    fn restore_from(
+        &self,
+        listing: &mut Listing,
+        path: &Path,
+        expected_size: u64,
+        expected_last_write_utc: DateTimeUtc,
+    ) -> io::Result<bool> {
+        let Ok(expected_size_i64) = i64::try_from(expected_size) else {
+            return Ok(false);
+        };
+        let index = {
+            let mut matches = listing.matching(path, expected_size_i64, expected_last_write_utc);
+            let (Some(index), None) = (matches.next(), matches.next()) else {
+                return Ok(false);
+            };
+            index
+        };
+        // Out of the listing before the call: an item is never invoked twice, whatever the Shell did with it.
+        let (_, entry) = listing.items.remove(index);
+        entry.invoke_restore()?;
+        Ok(wait_for_restore_with(
+            self.attempts,
+            || (self.prove_restored)(path, expected_size, expected_last_write_utc),
+            || (self.pause)(),
+        ))
+    }
+
+    /// [`restore_from`](Self::restore_from) over the listing of a session, which the first request takes.
+    fn restore_listed(&self, listing: &mut Option<Listing>, request: &RestoreRequest) -> io::Result<bool> {
+        if listing.is_none() {
+            *listing = self.list()?;
+        }
+        let Some(listing) = listing.as_mut() else {
+            return Ok(false);
+        };
+        self.restore_from(
+            listing,
+            &request.path,
+            request.expected_size,
+            request.expected_last_write_utc,
+        )
+    }
+}
+
+/// What the worker of a restore session is asked.
+struct RestoreRequest {
+    path: PathBuf,
+    expected_size: u64,
+    expected_last_write_utc: DateTimeUtc,
+    reply: mpsc::Sender<io::Result<bool>>,
+}
+
+/// The worker of a restore session: lists the bin at the first request and answers until the session is dropped.
+fn serve_restores(shell: &ShellSeams, requests: mpsc::Receiver<RestoreRequest>) {
+    let mut listing: Option<Listing> = None;
+    for request in requests {
+        let result = shell.restore_listed(&mut listing, &request);
+        let _ = request.reply.send(result);
+    }
+}
+
+/// The caller's end of a restore session. The first failure closes it; dropping it ends the worker.
+struct ShellRestoreSession {
+    requests: Option<mpsc::Sender<RestoreRequest>>,
+    worker: Option<JoinHandle<()>>,
+    timeout: Duration,
+}
+
+impl ShellRestoreSession {
+    /// Ends an idle (or dead) worker and waits until it has released the Shell objects.
+    fn close(&mut self) {
+        self.requests = None;
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+
+    /// Leaves a worker that is stuck in a Shell call; it ends by itself if that call ever returns.
+    fn abandon(&mut self) {
+        self.requests = None;
+        self.worker = None;
+    }
+}
+
+impl RestoreSession for ShellRestoreSession {
+    fn try_restore(&mut self, path: &Path, size: u64, last_write_utc: DateTimeUtc) -> io::Result<bool> {
+        let Some(requests) = self.requests.as_ref() else {
+            return Err(io::Error::other("the Recycle Bin restore session is closed"));
+        };
+        let (reply, answer) = mpsc::channel::<io::Result<bool>>();
+        // A request that cannot be sent is dropped with its `reply`, so `answer` reports the dead worker.
+        let _ = requests.send(RestoreRequest {
+            path: path.to_owned(),
+            expected_size: size,
+            expected_last_write_utc: last_write_utc,
+            reply,
+        });
+        match answer.recv_timeout(self.timeout) {
+            Ok(Ok(restored)) => Ok(restored),
+            Ok(Err(error)) => {
+                self.close();
+                Err(error)
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                self.abandon();
+                Err(restore_timed_out())
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                self.close();
+                Err(restore_panicked())
+            }
+        }
+    }
+}
+
+impl Drop for ShellRestoreSession {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// Never `Ok(true)`: nothing is known about the outcome. The undo flow then proves by the file system, and an item the
+/// Shell restores late shows up as "target exists" on a retry.
+fn restore_timed_out() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        "Recycle Bin restore has not completed (the Shell may be waiting on a hidden dialog); the file may still be restored later",
+    )
+}
+
+fn restore_panicked() -> io::Error {
+    io::Error::other("Recycle Bin restore worker panicked")
 }
 
 impl std::fmt::Debug for WindowsRecycleBinRestoreBackend {
@@ -115,11 +310,13 @@ impl WindowsRecycleBinRestoreBackend {
         log: Arc<dyn Log>,
     ) -> Self {
         Self {
-            open_session: Arc::new(open_session),
-            prove_restored: Arc::new(prove_restored),
-            pause: Arc::new(pause),
-            attempts,
-            log,
+            shell: ShellSeams {
+                open_session: Arc::new(open_session),
+                prove_restored: Arc::new(prove_restored),
+                pause: Arc::new(pause),
+                attempts,
+                log,
+            },
             restore_timeout: SHELL_RESTORE_TIMEOUT,
         }
     }
@@ -137,15 +334,11 @@ impl WindowsRecycleBinRestoreBackend {
         expected_size: u64,
         expected_last_write_utc: DateTimeUtc,
     ) -> io::Result<bool> {
-        let Ok(expected_size_i64) = i64::try_from(expected_size) else {
+        if i64::try_from(expected_size).is_err() {
             return Ok(false);
-        };
-        let open_session = Arc::clone(&self.open_session);
-        let prove_restored = Arc::clone(&self.prove_restored);
-        let pause = Arc::clone(&self.pause);
-        let log = Arc::clone(&self.log);
+        }
+        let shell = self.shell.clone();
         let path = original_path.to_owned();
-        let attempts = self.attempts;
         let (sender, receiver) = mpsc::channel::<io::Result<bool>>();
         // The worker is intentionally detached: a Shell call stuck in a dialog cannot be cancelled, and the caller must
         // not wait for it forever. If it finishes later its result is dropped (`send` fails on the closed channel).
@@ -153,37 +346,17 @@ impl WindowsRecycleBinRestoreBackend {
             .name("PhotoReviewRs-RestoreShell".to_owned())
             .spawn(move || {
                 let result = (move || -> io::Result<bool> {
-                    let Some(mut session) = (open_session)()? else {
+                    let Some(mut listing) = shell.list()? else {
                         return Ok(false);
                     };
-                    let matches = matching_entries(
-                        session.as_mut(),
-                        &path,
-                        expected_size_i64,
-                        expected_last_write_utc,
-                        log.as_ref(),
-                    )?;
-                    if matches.len() != 1 {
-                        return Ok(false);
-                    }
-                    matches[0].invoke_restore()?;
-                    Ok(wait_for_restore_with(
-                        attempts,
-                        || (prove_restored)(&path, expected_size, expected_last_write_utc),
-                        || (pause)(),
-                    ))
+                    shell.restore_from(&mut listing, &path, expected_size, expected_last_write_utc)
                 })();
                 let _ = sender.send(result);
             })?;
         match receiver.recv_timeout(self.restore_timeout) {
             Ok(result) => result,
-            // Never `Ok(true)`: nothing is known about the outcome. The undo flow then proves by the file system, and an
-            // item the Shell restores late shows up as "target exists" on a retry.
-            Err(mpsc::RecvTimeoutError::Timeout) => Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "Recycle Bin restore has not completed (the Shell may be waiting on a hidden dialog); the file may still be restored later",
-            )),
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(io::Error::other("Recycle Bin restore worker panicked")),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(restore_timed_out()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(restore_panicked()),
         }
     }
 
@@ -198,26 +371,22 @@ impl WindowsRecycleBinRestoreBackend {
         let Ok(expected_size_i64) = i64::try_from(expected_size) else {
             return Ok(false);
         };
-        let open_session = Arc::clone(&self.open_session);
-        let log = Arc::clone(&self.log);
+        let shell = self.shell.clone();
         let path = original_path.to_owned();
         let (sender, receiver) = mpsc::channel::<io::Result<bool>>();
         std::thread::Builder::new()
             .name("PhotoReviewRs-RecycleContains".to_owned())
             .spawn(move || {
                 let result = (move || -> io::Result<bool> {
-                    let Some(mut session) = (open_session)()? else {
+                    let Some(listing) = shell.list()? else {
                         // No Recycle Bin folder to ask: nothing can be confirmed (an answer "no" would be a guess).
                         return Err(io::Error::other("the Recycle Bin could not be opened"));
                     };
-                    let matches = matching_entries(
-                        session.as_mut(),
-                        &path,
-                        expected_size_i64,
-                        expected_last_write_utc,
-                        log.as_ref(),
-                    )?;
-                    Ok(!matches.is_empty())
+                    let found = listing
+                        .matching(&path, expected_size_i64, expected_last_write_utc)
+                        .next()
+                        .is_some();
+                    Ok(found)
                 })();
                 let _ = sender.send(result);
             })?;
@@ -250,33 +419,28 @@ impl crate::recycle_bin::RecycleBinRestoreBackend for WindowsRecycleBinRestoreBa
     ) -> io::Result<bool> {
         self.contains_on_worker(original_path, expected_size, expected_last_write_utc)
     }
-}
 
-/// The entries of `session` that match the recorded file (C# `RecycleCandidateSelector.IsMatch`). A per-item Shell
-/// failure skips that item (logged); any other failure aborts with the error.
-fn matching_entries(
-    session: &mut dyn RecycleRestoreSession,
-    path: &Path,
-    expected_size: i64,
-    expected_last_write_utc: DateTimeUtc,
-    log: &dyn Log,
-) -> io::Result<Vec<Box<dyn RecycleRestoreEntry>>> {
-    let mut matches = Vec::new();
-    for entry in session.entries()? {
-        match entry.candidate() {
-            Ok(Some(candidate))
-                if recycle_candidate::is_match(&candidate, path, expected_size, expected_last_write_utc) =>
-            {
-                matches.push(entry)
+    fn restore_session(&self) -> Option<Box<dyn RestoreSession>> {
+        let shell = self.shell.clone();
+        let (requests, received) = mpsc::channel::<RestoreRequest>();
+        let spawned = std::thread::Builder::new()
+            .name("PhotoReviewRs-RestoreShell".to_owned())
+            .spawn(move || serve_restores(&shell, received));
+        match spawned {
+            Ok(worker) => Some(Box::new(ShellRestoreSession {
+                requests: Some(requests),
+                worker: Some(worker),
+                timeout: self.restore_timeout,
+            })),
+            // Each restore then opens its own worker, and reports its own failure.
+            Err(error) => {
+                self.shell
+                    .log
+                    .error("Recycle Bin restore session could not start", Some(&error));
+                None
             }
-            Ok(_) => {}
-            Err(error) if error.is_per_item() => {
-                log.error("Recycle Bin item inspection failed", Some(&error.source));
-            }
-            Err(error) => return Err(error.source),
         }
     }
-    Ok(matches)
 }
 
 /// C# `WaitForRestore`: `attempts` checks, one pause after each miss, then a final check.
@@ -797,5 +961,182 @@ mod tests {
         assert_eq!(invokes.load(Ordering::SeqCst), 1);
         assert_eq!(entry_drops.load(Ordering::SeqCst), 1);
         assert_eq!(session_drops.load(Ordering::SeqCst), 1);
+    }
+
+    fn named(name: &str, invokes: &Arc<AtomicUsize>, drops: &Arc<AtomicUsize>) -> FakeEntrySpec {
+        FakeEntrySpec::from_metadata(Ok(Some(candidate(name))), Arc::clone(invokes), Arc::clone(drops))
+    }
+
+    fn session(backend: &WindowsRecycleBinRestoreBackend) -> Box<dyn RestoreSession> {
+        backend.restore_session().expect("a session")
+    }
+
+    fn ask(session: &mut dyn RestoreSession, name: &str) -> io::Result<bool> {
+        session.try_restore(&Path::new(r"C:\photos").join(name), 123, stamp())
+    }
+
+    #[test]
+    fn session_lists_the_bin_once_for_many_restores_and_releases_it_when_dropped() {
+        // FakeSession hands out its entries once: a second listing would fail.
+        let invokes = Arc::new(AtomicUsize::new(0));
+        let entry_drops = Arc::new(AtomicUsize::new(0));
+        let session_drops = Arc::new(AtomicUsize::new(0));
+        let opened = Arc::new(AtomicUsize::new(0));
+        let entries = ["a.jpg", "b.jpg", "other.jpg"]
+            .map(|name| named(name, &invokes, &entry_drops))
+            .to_vec();
+        let backend = backend(entries, true, Arc::clone(&opened), Arc::clone(&session_drops));
+        let mut session = session(&backend);
+
+        assert!(ask(session.as_mut(), "a.jpg").expect("restored"));
+        assert!(ask(session.as_mut(), "b.jpg").expect("restored"));
+        assert!(!ask(session.as_mut(), "missing.jpg").expect("not in the bin"));
+        assert_eq!(opened.load(Ordering::SeqCst), 1);
+        assert_eq!(invokes.load(Ordering::SeqCst), 2);
+        assert_eq!(entry_drops.load(Ordering::SeqCst), 2);
+        assert_eq!(session_drops.load(Ordering::SeqCst), 0);
+
+        drop(session);
+        // No wait: dropping joins the worker.
+        assert_eq!(entry_drops.load(Ordering::SeqCst), 3);
+        assert_eq!(session_drops.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn session_that_is_never_asked_does_not_open_the_bin() {
+        let opened = Arc::new(AtomicUsize::new(0));
+        let backend = backend(Vec::new(), true, Arc::clone(&opened), Arc::new(AtomicUsize::new(0)));
+
+        drop(session(&backend));
+
+        assert_eq!(opened.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn session_never_invokes_an_item_twice() {
+        let invokes = Arc::new(AtomicUsize::new(0));
+        let entries = vec![named("a.jpg", &invokes, &Arc::new(AtomicUsize::new(0)))];
+        let backend = backend(
+            entries,
+            false,
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicUsize::new(0)),
+        );
+        let mut session = session(&backend);
+
+        assert!(!ask(session.as_mut(), "a.jpg").expect("unproven is not an error"));
+        assert!(!ask(session.as_mut(), "a.jpg").expect("gone from the listing"));
+        assert_eq!(invokes.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn session_needs_exactly_one_match_and_stays_usable() {
+        let invokes = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(AtomicUsize::new(0));
+        let entries = ["a.jpg", "a.jpg", "b.jpg"]
+            .map(|name| named(name, &invokes, &drops))
+            .to_vec();
+        let backend = backend(
+            entries,
+            true,
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicUsize::new(0)),
+        );
+        let mut session = session(&backend);
+
+        assert!(!ask(session.as_mut(), "a.jpg").expect("ambiguous"));
+        assert_eq!(invokes.load(Ordering::SeqCst), 0);
+        assert!(ask(session.as_mut(), "b.jpg").expect("unique"));
+        assert_eq!(invokes.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn session_failed_restore_fails_that_item_and_closes_the_session() {
+        let invokes = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(AtomicUsize::new(0));
+        let session_drops = Arc::new(AtomicUsize::new(0));
+        let failing = FakeEntrySpec {
+            invoke_error: true,
+            ..named("a.jpg", &invokes, &drops)
+        };
+        let backend = backend(
+            vec![failing, named("b.jpg", &invokes, &drops)],
+            true,
+            Arc::new(AtomicUsize::new(0)),
+            Arc::clone(&session_drops),
+        );
+        let mut session = session(&backend);
+
+        assert_eq!(
+            ask(session.as_mut(), "a.jpg").expect_err("verb failure").to_string(),
+            "fake invocation failed"
+        );
+        assert_eq!(session_drops.load(Ordering::SeqCst), 1, "closed at once");
+        assert_eq!(drops.load(Ordering::SeqCst), 2);
+        assert!(ask(session.as_mut(), "b.jpg").is_err());
+        assert_eq!(invokes.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn session_listing_failure_is_an_error_and_is_not_retried() {
+        let opened = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&opened);
+        let backend = WindowsRecycleBinRestoreBackend::with_adapters(
+            move || {
+                count.fetch_add(1, Ordering::SeqCst);
+                Err(io::Error::other("shell down"))
+            },
+            |_, _, _| true,
+            || {},
+            1,
+            Arc::new(NullLog),
+        );
+        let mut session = session(&backend);
+
+        assert_eq!(
+            ask(session.as_mut(), "a.jpg").expect_err("error").to_string(),
+            "shell down"
+        );
+        assert!(ask(session.as_mut(), "a.jpg").is_err());
+        assert_eq!(opened.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn session_stuck_in_shell_times_out_and_dropping_it_does_not_wait() {
+        let (release, gate) = mpsc::channel::<()>();
+        let gate = std::sync::Mutex::new(gate);
+        let backend = WindowsRecycleBinRestoreBackend::with_adapters(
+            move || {
+                let _ = gate.lock().expect("gate lock").recv();
+                Ok(None)
+            },
+            |_, _, _| true,
+            || {},
+            1,
+            Arc::new(NullLog),
+        )
+        .with_restore_timeout(Duration::from_millis(50));
+        let mut session = session(&backend);
+
+        let error = ask(session.as_mut(), "a.jpg").expect_err("a stuck Shell must not report success or 'not found'");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(ask(session.as_mut(), "a.jpg").is_err());
+        drop(session);
+        let _ = release.send(()); // lets the detached worker end
+    }
+
+    #[test]
+    fn session_worker_panic_is_an_error() {
+        let backend = WindowsRecycleBinRestoreBackend::with_adapters(
+            || panic!("fake shell panic"),
+            |_, _, _| true,
+            || {},
+            1,
+            Arc::new(NullLog),
+        );
+        let mut session = session(&backend);
+
+        let error = ask(session.as_mut(), "a.jpg").expect_err("panic is an error");
+        assert!(error.to_string().contains("panicked"));
     }
 }
