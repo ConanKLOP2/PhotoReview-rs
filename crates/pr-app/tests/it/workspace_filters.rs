@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
 use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
+use pr_app::coordinators::thumbnail_loader::ThumbRequest;
 use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
@@ -538,6 +539,27 @@ fn reading_does_not_count_the_folder_after_every_photo() {
     let counted = rig.env.vm.workspace_revisions().library - before;
     assert!((2..=6).contains(&counted), "{counted}");
     assert_eq!(rig.row(&lens("lens")).expect("lens").text, "lens (200)");
+}
+
+#[test]
+fn the_badges_of_the_cells_do_not_count_the_folder_one_by_one() {
+    let mut rig = Rig::new();
+    rig.env.vm.set_thumbnails(Box::new(|_| None));
+    rig.env.vm.set_thumbnail_delay(Arc::new(|_: Duration| {}));
+    let before = rig.env.vm.workspace_revisions().library;
+    let read = rig.source.xmp_reads.load(Ordering::SeqCst);
+    let cells = (0..rig.env.vm.catalog().count())
+        .map(|at| ThumbRequest {
+            path: rig.env.vm.catalog().path_at(at).to_owned(),
+            stat: None,
+        })
+        .collect();
+
+    rig.env.vm.want_thumbnails(cells, Vec::new());
+    rig.settle();
+
+    assert_eq!(rig.source.xmp_reads.load(Ordering::SeqCst), read + 4, "one badge per cell");
+    assert_eq!(rig.env.vm.workspace_revisions().library, before);
 }
 
 #[test]

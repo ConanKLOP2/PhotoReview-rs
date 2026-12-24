@@ -28,6 +28,15 @@ pub const GROUP_FILM: GroupId = GroupId(3);
 pub const GROUP_GRID: GroupId = GroupId(4);
 const GROUPS: usize = 4;
 
+/// A row the column scrolls into view, once for each new `key`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reveal {
+    pub key: String,
+    /// From the top of the panel.
+    pub top: f64,
+    pub height: f64,
+}
+
 /// What one panel built.
 #[derive(Debug, Default)]
 pub struct Built {
@@ -38,6 +47,8 @@ pub struct Built {
     pub height: f64,
     /// The size of all content of a panel that scrolls itself (filmstrip: width, grid: height).
     pub extent: Option<f64>,
+    /// `None` when nothing has to be in view, or the section is collapsed.
+    pub reveal: Option<Reveal>,
 }
 
 /// Collects the items of one panel.
@@ -51,6 +62,7 @@ pub struct PanelBuilder<'a> {
     items: Vec<SceneItem>,
     tips: Vec<(WidgetId, String)>,
     extent: Option<f64>,
+    reveal: Option<Reveal>,
     language: &'a str,
 }
 
@@ -66,6 +78,7 @@ impl<'a> PanelBuilder<'a> {
             items: Vec::new(),
             tips: Vec::new(),
             extent: None,
+            reveal: None,
             language,
         }
     }
@@ -155,6 +168,15 @@ impl<'a> PanelBuilder<'a> {
         ));
     }
 
+    /// Asks the column to bring `rect` (a row of this panel) into view when `key` is new.
+    pub fn reveal(&mut self, rect: RectD, key: String) {
+        self.reveal = Some(Reveal {
+            key,
+            top: rect.y - self.area.y,
+            height: rect.height,
+        });
+    }
+
     /// The size of all content of a panel that scrolls itself.
     pub fn set_extent(&mut self, content: f64) {
         self.extent = Some(content);
@@ -176,6 +198,7 @@ impl<'a> PanelBuilder<'a> {
                 *open = false;
             }
             self.tips.clear();
+            self.reveal = None;
             height = HEADER + GAP;
         }
         Built {
@@ -183,6 +206,7 @@ impl<'a> PanelBuilder<'a> {
             tips: self.tips,
             height,
             extent: self.extent,
+            reveal: self.reveal,
         }
     }
 }
@@ -196,6 +220,8 @@ pub struct PanelUi {
     scroll: [f64; GROUPS],
     /// Largest scroll offset of each group, from the last layout.
     limit: [f64; GROUPS],
+    /// The key of the row each group last brought into view.
+    revealed: [Option<String>; GROUPS],
     version: u64,
 }
 
@@ -234,6 +260,32 @@ impl PanelUi {
         self.scroll[index] = next;
         self.version = self.version.wrapping_add(1);
         true
+    }
+
+    /// Brings content into view: `offset` turns the offset on screen into the wanted one. For content that was not
+    /// laid out yet, `content` and `view` give the limit.
+    pub fn scroll_to(&mut self, group: GroupId, content: f64, view: f64, offset: impl FnOnce(f64) -> f64) {
+        let current = self.set_extent(group, content, view);
+        let next = offset(current);
+        self.scroll_by(group, next - current);
+    }
+
+    /// Scrolls so that the row at `top` of the content is in the window, only when `key` differs from the last one:
+    /// afterwards the user scrolls freely. Call before [`set_extent`](Self::set_extent).
+    pub fn reveal(&mut self, group: GroupId, row: &Reveal, top: f64, content: f64, view: f64) {
+        let Some(index) = slot(group) else {
+            return;
+        };
+        if view <= 0.0 || self.revealed[index].as_deref() == Some(row.key.as_str()) {
+            return;
+        }
+        self.revealed[index] = Some(row.key.clone());
+        let limit = (content - view).max(0.0);
+        let offset = self.scroll[index].min(limit);
+        if top < offset || top + row.height > offset + view {
+            // In the middle of the window, so that its neighbours show too.
+            self.scroll[index] = (top - (view - row.height) / 2.0).clamp(0.0, limit);
+        }
     }
 
     /// Records the size of the content and of its window. Returns the offset on screen, clamped to them.

@@ -21,6 +21,8 @@ use pr_core::text::eq_ignore_case;
 
 use super::navigation::Deferred;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
+use super::thumbnails::{ThumbnailDelay, ThumbnailState};
+use crate::coordinators::thumbnail_loader::ThumbEvent;
 use crate::coordinators::zoom_detail::{BackgroundRunner, catch_job};
 use crate::input::review_command::{PanelToggle, ReviewCommand, ReviewCommandType};
 use crate::input::shortcut_router::WorkspaceKeys;
@@ -53,6 +55,10 @@ pub enum WorkspaceEvent {
     Histogram(panels::histogram::Event),
     /// A worker of the folders panel answered.
     Folders(panels::folders::Event),
+    /// A thumbnail worker answered.
+    Thumbnail(ThumbEvent),
+    /// A wait of the cells ended.
+    ThumbnailDelay(ThumbnailDelay),
 }
 
 /// Counters a panel compares to know whether its snapshot is out of date (plan section 1.5).
@@ -101,6 +107,7 @@ pub(super) struct WorkspaceState {
     filter_bar: bool,
     panels_rev: [u64; panels::ALL.len()],
     panel_states: PanelStates,
+    pub(super) thumbnails: ThumbnailState,
 }
 
 impl MainViewModel {
@@ -218,6 +225,11 @@ impl MainViewModel {
         let counter = &mut self.workspace.panels_rev[kind as usize];
         *counter = counter.wrapping_add(1);
         workspace_change()
+    }
+
+    /// The state the panels with workers keep, to read.
+    pub fn panel_states(&self) -> &PanelStates {
+        &self.workspace.panel_states
     }
 
     /// The state the panels with workers keep.
@@ -600,6 +612,8 @@ impl MainViewModel {
             WorkspaceEvent::Saved { result } => self.on_workspace_saved(result),
             WorkspaceEvent::Histogram(event) => panels::histogram::handle_event(self, event),
             WorkspaceEvent::Folders(event) => panels::folders::handle_event(self, event),
+            WorkspaceEvent::Thumbnail(event) => self.handle_thumbnail(event),
+            WorkspaceEvent::ThumbnailDelay(event) => self.handle_thumbnail_delay(event),
         }
     }
 
@@ -620,7 +634,7 @@ impl MainViewModel {
 }
 
 /// A change set saying only that the workspace changed.
-fn workspace_change() -> ChangeSet {
+pub(super) fn workspace_change() -> ChangeSet {
     ChangeSet {
         workspace: true,
         ..ChangeSet::default()

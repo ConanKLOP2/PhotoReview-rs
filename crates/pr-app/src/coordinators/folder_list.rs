@@ -74,6 +74,8 @@ pub struct FolderListCoordinator {
     /// The folder asked for and the ticket of its job.
     wanted: Option<(String, u64)>,
     current: Option<FolderList>,
+    /// The job of `wanted` has answered.
+    answered: bool,
 }
 
 impl FolderListCoordinator {
@@ -110,6 +112,7 @@ impl FolderListCoordinator {
             ),
             wanted: None,
             current: None,
+            answered: false,
         }
     }
 
@@ -129,6 +132,7 @@ impl FolderListCoordinator {
         let dropped = self.current.take().is_some();
         let ticket = self.jobs.submit(folder.to_owned());
         self.wanted = Some((folder.to_owned(), ticket));
+        self.answered = false;
         dropped
     }
 
@@ -137,9 +141,15 @@ impl FolderListCoordinator {
         if self.wanted.as_ref().is_none_or(|(_, ticket)| *ticket != event.ticket) {
             return false;
         }
+        self.answered = true;
         let changed = self.current != event.result;
         self.current = event.result;
         changed
+    }
+
+    /// A list was asked for and its job has not answered yet.
+    pub fn is_listing(&self) -> bool {
+        self.wanted.is_some() && !self.answered
     }
 
     /// The list to draw.

@@ -557,3 +557,63 @@ fn a_saved_rating_still_wins_over_a_scan_until_a_reset() {
     f.deliver();
     assert_eq!(f.rating(r"C:\p\a.cr2"), Some(5));
 }
+
+#[test]
+fn badges_arrive_under_a_preload_that_never_rests_and_do_not_count_as_busy() {
+    let mut f = Fixture::new();
+    f.gate.script.lock().expect("script").extend([false; 16]);
+    f.index.request_badges([r"C:\p\a.jpg", r"C:\p\b.jpg"]);
+    assert!(!f.index.is_busy());
+
+    assert_eq!(f.settle(), 2);
+
+    assert_eq!(f.source.reads.take(), [r"xmp:C:\p\a.jpg", r"xmp:C:\p\b.jpg"]);
+    assert_eq!(f.rating(r"C:\p\a.jpg"), Some(2));
+    // One gate slice per photo, and one before the lane ends.
+    assert_eq!(*f.gate.waits.lock().expect("waits"), 3);
+    f.index.request_badges([r"C:\p\a.jpg"]);
+    assert_eq!(f.settle(), 0, "a known value is not read again");
+}
+
+#[test]
+fn a_view_read_that_starts_first_serves_the_waiting_badge() {
+    let mut f = Fixture::new();
+    f.index.request([r"C:\p\a.jpg"], XMP);
+    f.index.request_badges([r"C:\p\a.jpg"]);
+    assert!(f.index.is_busy());
+
+    assert_eq!(f.settle(), 1);
+
+    assert_eq!(f.source.reads.take(), [r"xmp:C:\p\a.jpg"]);
+    assert!(!f.index.is_busy());
+}
+
+#[test]
+fn a_badge_is_read_ahead_of_the_view_queue_and_not_read_again() {
+    let mut f = Fixture::new();
+    f.index.request([r"C:\p\a.jpg", r"C:\p\b.jpg", r"C:\p\c.jpg"], XMP);
+    f.index.request_badges([r"C:\p\c.jpg"]);
+    // The view's job was submitted first: hold it back, as a busy preload would.
+    let view = f.runner.0.lock().expect("jobs").pop_front().expect("view job");
+
+    assert_eq!(f.settle(), 1);
+    assert_eq!(f.source.reads.take(), [r"xmp:C:\p\c.jpg"]);
+    assert_eq!(f.rating(r"C:\p\c.jpg"), Some(2));
+    assert_eq!(f.index.pending_count(), 2);
+
+    view();
+    assert_eq!(f.deliver(), 2);
+    assert_eq!(f.source.reads.take(), [r"xmp:C:\p\a.jpg", r"xmp:C:\p\b.jpg"]);
+    assert!(!f.index.is_busy());
+}
+
+#[test]
+fn a_new_badge_list_replaces_the_one_that_waits() {
+    let mut f = Fixture::new();
+    f.index.request_badges([r"C:\p\a.jpg", r"C:\p\b.jpg"]);
+    f.index.request_badges([r"C:\p\c.jpg"]);
+
+    f.settle();
+
+    assert_eq!(f.source.reads.take(), [r"xmp:C:\p\c.jpg"]);
+}

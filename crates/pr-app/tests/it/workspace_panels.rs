@@ -109,11 +109,12 @@ fn refreshed(env: &MainEnv, client: SizeD, dpi: f64) -> (FrameInfo, PanelCache) 
     (info, cache)
 }
 
+/// The items of the panels; the toolbar segments lie outside the columns and are not clipped.
 fn panel_items(composed: &Composed) -> Vec<(SceneItem, Option<RectD>)> {
     composed
         .scene
         .items()
-        .filter(|(item, _)| PanelKind::from_owner(item.id.owner).is_some())
+        .filter(|(item, _)| PanelKind::from_owner(item.id.owner).is_some_and(|kind| kind.slot() != Slot::Toolbar))
         .map(|(item, clip)| (item.clone(), clip))
         .collect()
 }
@@ -179,7 +180,10 @@ fn built(env: &MainEnv, kind: PanelKind, collapsed: bool) -> Built {
 fn a_stub_panel_has_no_items_and_no_header() {
     let env = env();
     for &kind in panels::ALL {
-        if matches!(kind, PanelKind::Details | PanelKind::Develop) {
+        if matches!(
+            kind,
+            PanelKind::Details | PanelKind::Develop | PanelKind::Navigator | PanelKind::ToolZoom
+        ) {
             continue;
         }
         let built = built(&env, kind, false);

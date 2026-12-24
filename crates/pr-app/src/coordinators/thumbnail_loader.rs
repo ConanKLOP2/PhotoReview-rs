@@ -96,6 +96,13 @@ pub struct ThumbEvent {
     loaded: Loaded,
 }
 
+impl ThumbEvent {
+    /// A transient failure: only another [`ThumbnailLoader::want`] asks again.
+    pub fn is_later(&self) -> bool {
+        matches!(self.loaded, Loaded::Later)
+    }
+}
+
 type Report = Arc<dyn Fn(ThumbEvent) + Send + Sync>;
 
 #[derive(Debug)]

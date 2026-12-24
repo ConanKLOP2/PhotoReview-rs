@@ -44,8 +44,8 @@ pub struct ShellSnapshot {
     pub viewport_offset: PointD,
     /// Size of the photo's viewport (W14).
     pub viewport_extent: SizeD,
-    /// Zoom of the photo, 1 = 100 % (W14).
-    pub zoom: f64,
+    /// The photo in viewport coordinates: origin and size on screen (W14).
+    pub photo: RectD,
     /// Counts the thumbnails that arrived (W7).
     pub thumbnails_ready: u64,
     /// The cells of the filmstrip, under its header; empty while there is none.
@@ -80,6 +80,10 @@ pub struct PanelStates {
 pub(crate) fn want(vm: &mut MainViewModel, visible: &[PanelKind]) -> ChangeSet {
     let mut result = histogram::want(vm, visible.contains(&PanelKind::Histogram));
     result.merge(folders::want(vm, visible.contains(&PanelKind::Folders)));
+    // A drag cannot outlive its slider (the panel is closed or gone in mid-drag).
+    if !visible.contains(&PanelKind::Develop) {
+        result.merge(vm.edit_drag_end());
+    }
     result
 }
 
