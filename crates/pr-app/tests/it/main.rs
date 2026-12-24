@@ -29,6 +29,7 @@ mod action_profiles;
 mod batch_collection;
 mod batch_edit;
 mod batch_export;
+mod batch_gaps;
 mod batch_move_copy;
 mod batch_rating;
 mod batch_recycle;

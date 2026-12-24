@@ -10,7 +10,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
@@ -35,8 +35,8 @@ use pr_app::viewmodels::main::{
 };
 use pr_app::viewmodels::viewer_state::ViewerState;
 use pr_core::abstractions::{
-    BatchReviewItem, DialogService, ExplorerOrderProvider, FileSystem, Log, RecycleBin, SettingsTarget, SkippedEntry,
-    SystemClock,
+    BatchReviewItem, DialogService, ExplorerOrderProvider, FileSystem, Log, RecycleBin, RestoreSession, SettingsTarget,
+    SkippedEntry, SystemClock,
 };
 use pr_core::app_paths::AppPaths;
 use pr_core::catalog::explorer_types::{
@@ -672,6 +672,12 @@ pub struct TestBin {
     pub on_restore: Mutex<Option<Box<dyn FnMut() + Send>>>,
     stored: Mutex<HashMap<String, PathBuf>>,
     counter: AtomicUsize,
+    /// Runs at the start of each recycling, between the journal line before it and the one after it.
+    pub on_send: Mutex<Option<Box<dyn FnMut() + Send>>>,
+    /// Makes `restore_session` offer a session (default: none).
+    pub restore_sessions: AtomicBool,
+    sessions_open: AtomicUsize,
+    me: Weak<TestBin>,
 }
 
 impl std::fmt::Debug for TestBin {
@@ -682,7 +688,11 @@ impl std::fmt::Debug for TestBin {
 
 impl TestBin {
     pub fn new(dir: PathBuf) -> Arc<Self> {
-        Arc::new(Self {
+        Arc::new_cyclic(|me| Self {
+            me: me.clone(),
+            on_send: Mutex::new(None),
+            restore_sessions: AtomicBool::new(false),
+            sessions_open: AtomicUsize::new(0),
             dir,
             no_bin: AtomicBool::new(false),
             fail_send: AtomicBool::new(false),
@@ -723,6 +733,11 @@ impl TestBin {
         self.restore_calls.load(Ordering::SeqCst)
     }
 
+    /// Restore sessions not yet dropped.
+    pub fn sessions_open(&self) -> usize {
+        self.sessions_open.load(Ordering::SeqCst)
+    }
+
     fn key(path: &Path) -> String {
         path.to_string_lossy().to_lowercase()
     }
@@ -730,6 +745,9 @@ impl TestBin {
 
 impl RecycleBin for TestBin {
     fn send_to_recycle_bin(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(hook) = lock(&self.on_send).as_mut() {
+            hook();
+        }
         if self.lacks_bin(path) {
             return Err(std::io::Error::other("no recycle bin"));
         }
@@ -784,6 +802,30 @@ impl RecycleBin for TestBin {
             }
             None => Ok(false),
         }
+    }
+
+    fn restore_session(&self) -> Option<Box<dyn RestoreSession>> {
+        if !self.restore_sessions.load(Ordering::SeqCst) {
+            return None;
+        }
+        let bin = self.me.upgrade()?;
+        self.sessions_open.fetch_add(1, Ordering::SeqCst);
+        Some(Box::new(TestSession(bin)))
+    }
+}
+
+/// A restore session of a [`TestBin`], counted while it lives.
+struct TestSession(Arc<TestBin>);
+
+impl RestoreSession for TestSession {
+    fn try_restore(&mut self, path: &Path, size: u64, last_write_utc: DateTimeUtc) -> std::io::Result<bool> {
+        self.0.try_restore(path, size, last_write_utc)
+    }
+}
+
+impl Drop for TestSession {
+    fn drop(&mut self) {
+        self.0.sessions_open.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
