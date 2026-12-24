@@ -337,12 +337,13 @@ impl MainViewModel {
         );
     }
 
-    /// Rust-only (R7b): where the sidecar values are read from changed: read what a view needs again.
+    /// Rust-only (R7b): where the sidecar values are read from changed: read what a view and the cells on screen need again.
     pub(super) fn reread_sidecar_values(&mut self) {
         self.library.set_embedded(self.jpeg_xmp);
         if self.library.view.as_ref().is_some_and(|request| request.needs().xmp) {
             self.request_view_values();
         }
+        self.read_badges();
     }
 
     /// The index reported one photo.
