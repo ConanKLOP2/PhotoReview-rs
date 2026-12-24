@@ -128,7 +128,11 @@ fn press_and_release_on_the_same_item_clicks_with_the_ctrl_of_the_press() {
     assert_eq!(machine.pressed(), Some(id(0)));
     assert_eq!(
         machine.handle(&scene, PointerEvent::Up, point(6.0, 6.0)),
-        Outcome::Click { id: id(0), ctrl: true }
+        Outcome::Click {
+            id: id(0),
+            at: point(6.0, 6.0),
+            ctrl: true
+        }
     );
     assert_eq!(machine.pressed(), None);
 
@@ -231,7 +235,11 @@ fn double_click_on_a_slider_or_thumbnail_and_no_click_on_its_release() {
     machine.handle(&scene, down(2), point(5.0, 5.0));
     assert_eq!(
         machine.handle(&scene, PointerEvent::Up, point(5.0, 5.0)),
-        Outcome::Click { id: id(0), ctrl: false }
+        Outcome::Click {
+            id: id(0),
+            at: point(5.0, 5.0),
+            ctrl: false
+        }
     );
 }
 
@@ -260,7 +268,14 @@ fn press_release(machine: &mut PointerMachine, scene: &Scene, clicks: u32, ctrl:
 fn fast_second_ctrl_click_is_a_click_not_a_double_click() {
     let scene = scene_of(thumbnail("a.jpg"));
     let mut machine = PointerMachine::default();
-    let click = (Outcome::Pressed(id(0)), Outcome::Click { id: id(0), ctrl: true });
+    let click = (
+        Outcome::Pressed(id(0)),
+        Outcome::Click {
+            id: id(0),
+            at: point(5.0, 5.0),
+            ctrl: true,
+        },
+    );
     assert_eq!(press_release(&mut machine, &scene, 1, true, 5.0), click);
     assert_eq!(press_release(&mut machine, &scene, 2, true, 5.0), click);
     // A plain press right after a Ctrl+click is not the second half of a double click either.
@@ -280,7 +295,14 @@ fn double_click_needs_the_click_before_it_on_the_same_photo() {
     press_release(&mut machine, &two, 1, false, 9.0);
     assert_eq!(
         press_release(&mut machine, &two, 2, false, 10.0),
-        (Outcome::Pressed(id(1)), Outcome::Click { id: id(1), ctrl: false })
+        (
+            Outcome::Pressed(id(1)),
+            Outcome::Click {
+                id: id(1),
+                at: point(10.0, 5.0),
+                ctrl: false
+            }
+        )
     );
     // The same id now shows another photo.
     let mut machine = PointerMachine::default();

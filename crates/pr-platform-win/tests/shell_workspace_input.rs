@@ -405,7 +405,15 @@ fn a_ctrl_click_and_a_double_click_are_told_apart() {
 
     rig.send_with(WM_LBUTTONDOWN, 0x0008, packed(ON_SLIDER));
     rig.at(WM_LBUTTONUP, ON_SLIDER);
-    assert_eq!(rig.outcomes(), [Outcome::Click { id: SLIDER, ctrl: true }]);
+    let on_slider = PointD { x: 50.0, y: 110.0 };
+    assert_eq!(
+        rig.outcomes(),
+        [Outcome::Click {
+            id: SLIDER,
+            at: on_slider,
+            ctrl: true
+        }]
+    );
 
     let rig = panel_rig();
     for _ in 0..2 {
@@ -417,6 +425,7 @@ fn a_ctrl_click_and_a_double_click_are_told_apart() {
         [
             Outcome::Click {
                 id: SLIDER,
+                at: on_slider,
                 ctrl: false
             },
             Outcome::DoubleClick(SLIDER)

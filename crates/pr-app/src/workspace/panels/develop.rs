@@ -1,5 +1,5 @@
 //! Rust-only (no C# counterpart): the edit values of the Develop module, as text (step W6; sliders come with W10). While
-//! this panel is on screen the overlay's edit panel is hidden.
+//! all its rows are on screen the overlay's edit panel is hidden (`develop_values_visible`).
 
 use crate::input::primitives::RectD;
 use crate::localization::feature_texts::{self, FeatureText};
@@ -17,7 +17,7 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    /// The edit values are in the panel, so the overlay need not show them.
+    /// The panel holds the edit values (whether they are on screen depends on the layout).
     pub fn shows_values(&self) -> bool {
         !self.rows.is_empty()
     }

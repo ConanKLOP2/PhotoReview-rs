@@ -68,8 +68,8 @@ pub struct Revisions {
     pub edit: u64,
     pub rating: u64,
     pub language: u64,
-    /// Data of a panel's worker.
-    pub panels: u64,
+    /// Data of the panels' workers, one counter per [`PanelKind`].
+    pub panels: [u64; panels::ALL.len()],
 }
 
 /// The workspace state of the view model.
@@ -94,7 +94,7 @@ pub(super) struct WorkspaceState {
     pub(super) edit_rev: u64,
     pub(super) rating_rev: u64,
     pub(super) language_rev: u64,
-    panels_rev: u64,
+    panels_rev: [u64; panels::ALL.len()],
     panel_states: PanelStates,
 }
 
@@ -207,9 +207,10 @@ impl MainViewModel {
         panels::want(self, visible)
     }
 
-    /// New data of a panel's worker: the panels are read again.
-    pub fn note_panel_data(&mut self) -> ChangeSet {
-        self.workspace.panels_rev = self.workspace.panels_rev.wrapping_add(1);
+    /// New data of the worker of `kind`: the panels are read again.
+    pub fn note_panel_data(&mut self, kind: PanelKind) -> ChangeSet {
+        let counter = &mut self.workspace.panels_rev[kind as usize];
+        *counter = counter.wrapping_add(1);
         workspace_change()
     }
 

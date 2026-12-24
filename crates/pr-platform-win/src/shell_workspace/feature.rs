@@ -17,9 +17,9 @@ use pr_app::workspace::frame::{self, FrameAction, FrameInfo, SWITCH_GAP, SWITCH_
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::{Chrome, WorkspaceLayout, WorkspaceModule, WorkspaceView, compute};
 use pr_app::workspace::palette::WorkspacePalette;
-use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot};
+use pr_app::workspace::panels::{self, PanelKind, ShellSnapshot};
 use pr_app::workspace::scene::{GroupId, Scene, WidgetId};
-use pr_app::workspace::snapshot::{PanelCache, compose, film_area};
+use pr_app::workspace::snapshot::{PanelCache, compose, develop_values_visible, film_area};
 use pr_core::abstractions::UiPriority;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_l10n::keys::{MAIN_TOOLBAR_OPEN_FOLDER_TOOL_TIP, MAIN_TOOLBAR_SETTINGS_TOOL_TIP, MAIN_TOOLBAR_TOOLS_TOOL_TIP};
@@ -265,11 +265,8 @@ impl WorkspaceFeature {
             };
             self.cache.borrow_mut().refresh(&view_model, &shell, &visible)
         };
-        let values_shown = !self.ui.borrow().is_collapsed(PanelKind::Develop)
-            && matches!(
-                self.cache.borrow().get(PanelKind::Develop),
-                Some(PanelSnapshot::Develop(develop)) if develop.shows_values()
-            );
+        // From the scene as it will be painted: a value cut off or scrolled away stays in the overlay.
+        let values_shown = layout.is_some() && develop_values_visible(&self.composed(&info, None).scene);
         inner.with_feature::<MainWindowOverlay, _>(|overlay| {
             overlay.overlay().set_workspace_values_shown(values_shown);
         });

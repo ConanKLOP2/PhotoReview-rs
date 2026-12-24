@@ -1,4 +1,7 @@
 //! Rust-only (no C# counterpart): the filmstrip cells (step W7).
+//!
+//! `build` gets the whole strip: items in its top `FILMSTRIP_HEADER` are the header row (folder, position, filters);
+//! items below it are cells and scroll sideways (`add_film`).
 
 use crate::input::primitives::RectD;
 use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};

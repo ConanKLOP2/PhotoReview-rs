@@ -4,7 +4,7 @@ use crate::input::primitives::RectD;
 use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
 use crate::workspace::builder::PanelBuilder;
 use crate::workspace::interact::Outcome;
-use crate::workspace::panels::ShellSnapshot;
+use crate::workspace::panels::{PanelKind, ShellSnapshot};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot;
@@ -13,12 +13,15 @@ pub struct Snapshot;
 pub struct Action;
 
 pub fn key(revisions: &Revisions) -> Option<Revisions> {
-    Some(Revisions {
+    let mut result = Revisions {
         folder: revisions.folder,
         language: revisions.language,
-        panels: revisions.panels,
         ..Revisions::default()
-    })
+    };
+    // Its own worker only: new data of another panel does not read the folders again.
+    let own = PanelKind::Folders as usize;
+    result.panels[own] = revisions.panels[own];
+    Some(result)
 }
 
 pub fn read(_vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {

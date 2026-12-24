@@ -191,6 +191,8 @@ impl<'a> PanelBuilder<'a> {
 #[derive(Debug, Default)]
 pub struct PanelUi {
     collapsed: HashSet<PanelKind>,
+    /// The offset the user asked for. Content that shrinks for a moment (the details of a photo still loading) shows
+    /// less of it and does not forget it.
     scroll: [f64; GROUPS],
     /// Largest scroll offset of each group, from the last layout.
     limit: [f64; GROUPS],
@@ -214,8 +216,9 @@ impl PanelUi {
         self.collapsed.contains(&kind)
     }
 
+    /// The offset on screen: the asked one, within the content of the last layout.
     pub fn scroll(&self, group: GroupId) -> f64 {
-        slot(group).map_or(0.0, |index| self.scroll[index])
+        slot(group).map_or(0.0, |index| self.scroll[index].min(self.limit[index]))
     }
 
     /// Scrolls within the last known content; true when the offset moved.
@@ -223,8 +226,9 @@ impl PanelUi {
         let Some(index) = slot(group) else {
             return false;
         };
-        let next = (self.scroll[index] + delta).clamp(0.0, self.limit[index]);
-        if !next.is_finite() || next == self.scroll[index] {
+        let current = self.scroll(group);
+        let next = (current + delta).clamp(0.0, self.limit[index]);
+        if !next.is_finite() || next == current {
             return false;
         }
         self.scroll[index] = next;
@@ -232,15 +236,14 @@ impl PanelUi {
         true
     }
 
-    /// Records the size of the content and of its window; the offset is clamped to them. Returns the offset.
+    /// Records the size of the content and of its window. Returns the offset on screen, clamped to them.
     pub fn set_extent(&mut self, group: GroupId, content: f64, view: f64) -> f64 {
         let Some(index) = slot(group) else {
             return 0.0;
         };
         let limit = content - view;
         self.limit[index] = if limit.is_finite() { limit.max(0.0) } else { 0.0 };
-        self.scroll[index] = self.scroll[index].clamp(0.0, self.limit[index]);
-        self.scroll[index]
+        self.scroll(group)
     }
 
     /// Changes with every [`toggle`](Self::toggle) and scroll.

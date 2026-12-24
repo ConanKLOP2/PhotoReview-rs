@@ -12,12 +12,12 @@ use pr_app::input::primitives::{RectD, SizeD};
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
 use pr_app::viewmodels::main::WorkspaceStore;
-use pr_app::workspace::builder::{Built, GROUP_RIGHT, HEADER_INDEX, PanelBuilder, PanelUi};
+use pr_app::workspace::builder::{Built, GROUP_FILM, GROUP_RIGHT, HEADER_INDEX, PanelBuilder, PanelUi};
 use pr_app::workspace::frame::{FrameInfo, SWITCH_WIDTH};
 use pr_app::workspace::layout::{Chrome, WorkspaceModule, WorkspaceView, compute};
 use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, details};
-use pr_app::workspace::scene::{ItemKind, SceneItem};
-use pr_app::workspace::snapshot::{Composed, PanelCache, compose};
+use pr_app::workspace::scene::{ItemKind, Scene, SceneItem, WidgetId};
+use pr_app::workspace::snapshot::{Composed, PanelCache, add_film, compose, develop_values_visible};
 use pr_app::workspace::toolbar::arrange;
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
@@ -216,6 +216,81 @@ fn a_scroll_offset_stays_inside_the_content() {
 }
 
 #[test]
+fn a_scroll_offset_survives_content_that_is_empty_for_a_moment() {
+    let mut ui = PanelUi::default();
+    ui.set_extent(GROUP_RIGHT, 266.0, 224.0);
+    assert!(ui.scroll_by(GROUP_RIGHT, 40.0));
+
+    assert_eq!(ui.set_extent(GROUP_RIGHT, 0.0, 224.0), 0.0);
+    assert!(!ui.scroll_by(GROUP_RIGHT, 48.0), "nothing to scroll");
+
+    assert_eq!(ui.set_extent(GROUP_RIGHT, 266.0, 224.0), 40.0);
+}
+
+#[test]
+fn the_overlay_keeps_the_values_while_any_develop_row_is_out_of_sight() {
+    let mut env = env();
+    env.vm.show_module(WorkspaceModule::Develop);
+    settle(&mut env);
+    let visible = |client: SizeD, ui: &mut PanelUi| {
+        let (info, cache) = refreshed(&env, client, 1.0);
+        develop_values_visible(&compose(&info, &cache, ui, client, 1.0, None).scene)
+    };
+
+    assert!(visible(size(1024.0, 720.0), &mut PanelUi::default()));
+
+    let mut collapsed = PanelUi::default();
+    collapsed.toggle(PanelKind::Develop);
+    assert!(!visible(size(1024.0, 720.0), &mut collapsed));
+
+    // A low window: the last row is cut off, and after scrolling down the first one is.
+    let low = size(800.0, 240.0);
+    let mut ui = PanelUi::default();
+    assert!(!visible(low, &mut ui));
+    assert!(ui.scroll_by(GROUP_RIGHT, 1000.0));
+    assert!(!visible(low, &mut ui));
+
+    // No right panel at all.
+    assert!(!visible(size(600.0, 720.0), &mut PanelUi::default()));
+}
+
+#[test]
+fn filmstrip_header_items_are_not_clipped_to_the_cells() {
+    let item = |index, x, y| SceneItem {
+        id: WidgetId {
+            owner: PanelKind::Filmstrip.owner(),
+            index,
+        },
+        rect: RectD {
+            x,
+            y,
+            width: 16.0,
+            height: 16.0,
+        },
+        kind: ItemKind::Star { filled: false },
+        enabled: true,
+    };
+    let cells = RectD {
+        x: 0.0,
+        y: 620.0,
+        width: 100.0,
+        height: 92.0,
+    };
+    let built = Built {
+        items: vec![item(0, 40.0, 602.0), item(1, 40.0, 620.0)],
+        extent: Some(300.0),
+        ..Built::default()
+    };
+    let mut ui = PanelUi::default();
+    let mut scene = Scene::default();
+    add_film(&mut scene, &mut ui, built, cells);
+
+    let clips: Vec<Option<RectD>> = scene.items().map(|(_, clip)| clip).collect();
+    assert_eq!(clips, [None, Some(cells)]);
+    assert!(ui.scroll_by(GROUP_FILM, 50.0));
+}
+
+#[test]
 fn a_column_higher_than_the_panel_scrolls() {
     let mut env = env();
     env.vm.show_module(WorkspaceModule::Develop);
@@ -393,7 +468,11 @@ fn a_closed_panel_is_not_read_and_new_panel_data_reads_again() {
     assert_eq!(cache.reads(PanelKind::Details), 0);
     assert!(cache.get(PanelKind::Details).is_none());
 
-    assert!(env.vm.note_panel_data().workspace);
+    assert!(env.vm.note_panel_data(PanelKind::Histogram).workspace);
+    cache.refresh(&env.vm, &shell, &[PanelKind::Folders]);
+    assert_eq!(cache.reads(PanelKind::Folders), 1, "another panel's worker");
+
+    assert!(env.vm.note_panel_data(PanelKind::Folders).workspace);
     cache.refresh(&env.vm, &shell, &[PanelKind::Folders]);
     assert_eq!(cache.reads(PanelKind::Folders), 2);
 

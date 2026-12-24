@@ -44,8 +44,10 @@ pub enum Outcome {
         at: PointD,
     },
     DragCancel(WidgetId),
+    /// `at`: where the button was released; a slider or the navigator turns it into a value.
     Click {
         id: WidgetId,
+        at: PointD,
         ctrl: bool,
     },
     /// Second left press without Ctrl on the item that the click just before it hit.
@@ -176,6 +178,7 @@ impl PointerMachine {
             }
             Outcome::Click {
                 id: press.id,
+                at,
                 ctrl: press.ctrl,
             }
         }

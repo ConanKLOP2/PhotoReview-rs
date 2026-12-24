@@ -9,7 +9,7 @@ use pr_core::settings::workspace_settings::LayoutChoice;
 use crate::input::primitives::{PointD, RectD, SizeD};
 use crate::viewmodels::main::{MainViewModel, Revisions};
 
-use super::builder::{Built, GROUP_FILM, GROUP_GRID, GROUP_LEFT, GROUP_RIGHT, PanelBuilder, PanelUi};
+use super::builder::{Built, GROUP_FILM, GROUP_GRID, GROUP_LEFT, GROUP_RIGHT, HEADER_INDEX, PanelBuilder, PanelUi};
 use super::frame::{FrameInfo, build_scene_in};
 use super::layout::{FILMSTRIP_HEADER, WorkspaceLayout, compute};
 use super::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, Slot};
@@ -168,6 +168,44 @@ impl Composer<'_> {
     }
 }
 
+/// Every Develop value of `scene` is wholly on screen, so the overlay need not show them. A row that is cut off,
+/// scrolled away, collapsed or missing answers no: the values being changed must stay visible.
+pub fn develop_values_visible(scene: &Scene) -> bool {
+    const SLACK: f64 = 1e-9;
+    let owner = PanelKind::Develop.owner();
+    let mut rows = scene
+        .items()
+        .filter(|(item, _)| item.id.owner == owner && item.id.index != HEADER_INDEX)
+        .peekable();
+    rows.peek().is_some()
+        && rows.all(|(item, clip)| {
+            clip.is_none_or(|clip| {
+                item.rect.x >= clip.x - SLACK
+                    && item.rect.y >= clip.y - SLACK
+                    && item.rect.right() <= clip.right() + SLACK
+                    && item.rect.bottom() <= clip.bottom() + SLACK
+            })
+        })
+}
+
+/// The items of the filmstrip: those above `cells` are its header, which is neither clipped nor scrolled; the others
+/// scroll along the cells.
+pub fn add_film(scene: &mut Scene, ui: &mut PanelUi, built: Built, cells: RectD) {
+    let (header, strip): (Vec<_>, Vec<_>) = built.items.into_iter().partition(|item| item.rect.y < cells.y);
+    for item in header {
+        scene.push(item);
+    }
+    if strip.is_empty() && built.extent.is_none() {
+        return;
+    }
+    ui.set_extent(GROUP_FILM, built.extent.unwrap_or(0.0), cells.width);
+    scene.begin_group(GROUP_FILM, cells, PointD::default());
+    for item in strip {
+        scene.push(item);
+    }
+    scene.end_group();
+}
+
 /// The cells of the filmstrip, under its header.
 pub fn film_area(layout: &WorkspaceLayout) -> Option<RectD> {
     layout.filmstrip.map(|film| RectD {
@@ -212,8 +250,11 @@ pub fn compose(
     if let Some(right) = layout.right {
         composer.column(ui, right, Slot::Right, None, GROUP_RIGHT);
     }
-    if let Some(film) = film_area(&layout) {
-        composer.single(ui, PanelKind::Filmstrip, film, Some((GROUP_FILM, film.width)));
+    // The panel's place is the whole strip, so that its header row can hold items.
+    if let (Some(film), Some(cells)) = (layout.filmstrip, film_area(&layout)) {
+        let mut built = composer.build(PanelKind::Filmstrip, film, ui);
+        composer.out.tips.append(&mut built.tips);
+        add_film(&mut composer.out.scene, ui, built, cells);
     }
     composer.single(
         ui,

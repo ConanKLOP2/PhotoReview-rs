@@ -9,7 +9,8 @@
 //! A panel with worker results also has `State` (kept by the view model), `Event` (a variant of
 //! [`WorkspaceEvent`](crate::viewmodels::main::WorkspaceEvent)), `want` and `handle_event`. `want` is called at every
 //! refresh with the panel's visibility: it must answer an empty change set unless something changed (the change set
-//! leads to the next refresh), and report new data with `MainViewModel::note_panel_data`.
+//! leads to the next refresh), and report new data with
+//! `MainViewModel::note_panel_data` under their own kind.
 //!
 //! A panel without content adds no items, so no empty header is ever shown. Every panel is registered here; a later step
 //! fills only its own file.
