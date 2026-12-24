@@ -38,6 +38,7 @@ use crate::input::review_command::ReviewCommand;
 use crate::input::shortcut_router::{ShortcutRouter, WorkspaceKeys};
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::viewmodels::survey::{MAX_SURVEY_CELLS, MIN_SURVEY_CELLS, MarkOutcome, survey_paths};
+use crate::workspace::layout::WorkspaceView;
 
 /// C# `ArgumentException.ThrowIfNullOrWhiteSpace(folder)` of `OpenFolderCoreAsync`: the only synchronous failure of an open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -202,6 +203,10 @@ impl MainViewModel {
             return self.close_survey();
         }
         let enable = !self.presenter.multi_view_visible();
+        // Rust-only (multi-select): two selected photos are compared, not the pair of the current one.
+        if enable && self.selected_count() == MIN_SURVEY_CELLS {
+            return self.show_view(WorkspaceView::Compare);
+        }
         let mut result = ChangeSet {
             compare: self.presenter.compare_mut().set_visible(enable),
             ..ChangeSet::default()
@@ -273,8 +278,18 @@ impl MainViewModel {
     /// with fewer than two photos, or while the Explorer order, keys or a file action are pending.
     pub fn open_survey(&mut self) -> ChangeSet {
         let presented = self.presented_path_of_current_entry();
-        let paths = survey_paths(&self.catalog, &self.survey_marks, presented.as_deref());
+        let paths = self.survey_candidates(presented.as_deref());
         self.open_survey_with(paths)
+    }
+
+    /// The photos a survey takes now: the selected ones when they fit in it, else the marked ones or the current one
+    /// and the ones after it.
+    pub(super) fn survey_candidates(&self, presented: Option<&str>) -> Vec<String> {
+        if (MIN_SURVEY_CELLS..=MAX_SURVEY_CELLS).contains(&self.selected_count()) {
+            self.selected_photos()
+        } else {
+            survey_paths(&self.catalog, &self.survey_marks, presented)
+        }
     }
 
     /// Opens a survey of `paths`, the current photo selected when it is one of them.
@@ -344,7 +359,7 @@ impl MainViewModel {
         if self.file_action_gate.is_held() || !self.queued_file_commands.is_empty() {
             return self.show_operation_busy();
         }
-        if survey_paths(&self.catalog, &self.survey_marks, None).is_empty() {
+        if self.survey_candidates(None).is_empty() {
             return self.show_survey_needs_two();
         }
         self.open_survey()

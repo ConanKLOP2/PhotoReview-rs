@@ -493,7 +493,7 @@ impl WorkspaceFeature {
                 // A zoom that leaves the layout as it is (a small photo) still changes which button is marked.
                 self.schedule_refresh();
             }
-            PanelAction::Grid(grid::Action::Show { .. } | grid::Action::ToggleMark { .. }) => {
+            PanelAction::Grid(grid::Action::Show { .. } | grid::Action::Select { .. }) => {
                 inner.update_view_model(|vm| panels::apply(vm, &action));
                 self.keep_grid_scroll(&inner);
             }

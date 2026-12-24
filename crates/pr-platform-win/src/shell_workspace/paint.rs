@@ -327,10 +327,10 @@ fn paint_item(
                 context.draw_rectangle(item.rect, palette.text, 2.0);
             }
         }
-        // The pictures are drawn over this by their own step.
-        ItemKind::Thumbnail { selected, current, .. } => {
+        // The pictures, and the frame of a selected cell, are drawn over this by their own step.
+        ItemKind::Thumbnail { current, marked, .. } => {
             context.fill_rectangle(item.rect, palette.canvas);
-            if *selected || *current {
+            if *marked || *current {
                 context.draw_rectangle(item.rect, palette.accent, if *current { 2.0 } else { 1.0 });
             }
         }

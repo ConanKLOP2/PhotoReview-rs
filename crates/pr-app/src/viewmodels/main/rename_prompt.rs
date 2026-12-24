@@ -1,5 +1,6 @@
 //! Port of `MainViewModel.PromptRenameCurrentAsync` at C# 7eaee2a2 (lines 599-627).
 use super::commands::QueuedKind;
+use super::selection::PhotoCommand;
 use super::state::{ChangeSet, MainViewModel};
 pub use crate::presenters::rename_prompt::PreparedRenamePrompt;
 use crate::presenters::rename_prompt::RenameCheck;
@@ -15,6 +16,10 @@ impl MainViewModel {
         if self.catalog.count() == 0 {
             self.pending_rename_prompt = None;
             return ChangeSet::default();
+        }
+        // Rust-only (multi-select): refused before the name box opens.
+        if let Some(refused) = self.route_photo_command(PhotoCommand::File) {
+            return refused;
         }
         let Some(source) = self
             .presenter

@@ -285,6 +285,10 @@ impl ShellInputHost for MainWindowInputHost {
         self.services.grid_selection_visible()
     }
 
+    fn grid_has_selection(&self) -> bool {
+        self.query(|vm| vm.selected_count() > 0).unwrap_or(false)
+    }
+
     fn reveal_grid_selection(&self) {
         self.services.reveal_grid_selection();
     }
@@ -461,7 +465,8 @@ impl ShellInputHost for MainWindowInputHost {
             | ReviewCommandType::ToggleCrop
             | ReviewCommandType::CopyEdits
             | ReviewCommandType::PasteEdits
-            | ReviewCommandType::EditUndo => self.call(|vm| vm.apply_workspace_command(command)),
+            | ReviewCommandType::EditUndo
+            | ReviewCommandType::SelectAll => self.call(|vm| vm.apply_workspace_command(command)),
             // The viewport commands never arrive here: `ShellInput` handled them.
             ReviewCommandType::ZoomToggleActual
             | ReviewCommandType::ToggleFit

@@ -14,6 +14,7 @@ use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::eq_ignore_case;
 
 use super::navigation::Deferred;
+use super::selection::PhotoCommand;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::collection_paths::moved_paths;
 use crate::coordinators::file_actions::recycle::{ExecOutcome, FileActionEvent, UndoOutcome};
@@ -360,6 +361,9 @@ impl MainViewModel {
     pub fn apply_metadata(&mut self, change: XmpChange, advance: bool) -> ChangeSet {
         if !self.rating_enabled() {
             return ChangeSet::default();
+        }
+        if let Some(refused) = self.route_photo_command(PhotoCommand::Metadata) {
+            return refused;
         }
         if matches!(self.after_writes, Some(AfterWrites::Undo { .. })) {
             return self.show_operation_busy();

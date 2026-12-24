@@ -6,7 +6,7 @@ use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
 use pr_core::metadata::{Flag, Label, Rating, XmpChange};
 
 /// All 32 kinds in C# declaration order (implicit values 0..=31), then the Rust-only ones. Its length is part of the type.
-const ALL_KINDS: [ReviewCommandType; 61] = [
+const ALL_KINDS: [ReviewCommandType; 62] = [
     ReviewCommandType::Fullscreen,
     ReviewCommandType::ExitFullscreen,
     ReviewCommandType::Close,
@@ -68,10 +68,11 @@ const ALL_KINDS: [ReviewCommandType; 61] = [
     ReviewCommandType::CopyEdits,
     ReviewCommandType::PasteEdits,
     ReviewCommandType::EditUndo,
+    ReviewCommandType::SelectAll,
 ];
 
 /// The 16 kinds for which C# `IgnoresAutoRepeat` is true, the three Rust-only metadata commands, the Quick Collection, the five survey commands, the export, three edit commands and the workspace commands except the grid move and the cell size.
-const IGNORE_AUTO_REPEAT: [ReviewCommandType; 42] = [
+const IGNORE_AUTO_REPEAT: [ReviewCommandType; 43] = [
     ReviewCommandType::Recycle,
     ReviewCommandType::RunAction,
     ReviewCommandType::Undo,
@@ -114,6 +115,7 @@ const IGNORE_AUTO_REPEAT: [ReviewCommandType; 42] = [
     ReviewCommandType::CopyEdits,
     ReviewCommandType::PasteEdits,
     ReviewCommandType::EditUndo,
+    ReviewCommandType::SelectAll,
 ];
 
 // C#: ReviewCommandAutoRepeatTests.FileChangingCommandsIgnoreAutoRepeat (10 InlineData rows, one test here)
@@ -163,7 +165,7 @@ fn navigation_commands_keep_auto_repeat() {
 // ExitFullscreen, so every kind is checked here against the full list.
 #[test]
 fn ignore_auto_repeat_is_exactly_the_sixteen_listed_commands() {
-    assert_eq!(IGNORE_AUTO_REPEAT.len(), 42);
+    assert_eq!(IGNORE_AUTO_REPEAT.len(), 43);
     for kind in ALL_KINDS {
         let expected = IGNORE_AUTO_REPEAT.contains(&kind);
         assert_eq!(kind.ignores_auto_repeat(), expected, "{kind:?}");

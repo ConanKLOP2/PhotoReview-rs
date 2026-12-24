@@ -13,6 +13,7 @@
 //! | `collections` | Rust-only (L8): collections and the Quick Collection |
 //! | `export` | Rust-only (E6): the JPEG export |
 //! | `edit` | Rust-only (E4): edit mode and its delayed saves |
+//! | `selection` | Rust-only (multi-select): the selected photos of the workspace layout |
 //! | `workspace` | Rust-only (W4): the workspace layout's module, view, panels and `workspace.json` |
 //! | `thumbnails` | Rust-only (W7): the thumbnails and badges of the workspace cells |
 
@@ -26,6 +27,7 @@ pub mod notify_move;
 mod rating;
 pub mod rename;
 pub mod rename_prompt;
+mod selection;
 pub mod session;
 pub mod state;
 mod thumbnails;
@@ -36,6 +38,7 @@ pub use commands::{ExternalEditorBug, ExternalEditorFailure, ExternalEditorLaunc
 pub use edit::EditEvent;
 pub use navigation::{OpenFolderError, OpenPurpose, OwnershipRequest};
 pub use notify_move::{SinkLog, remember_move_copy_folder};
+pub use selection::SelectKind;
 pub use state::{
     ChangeSet, FormatContextSource, ImageChangingEventArgs, MainChanges, MainEvent, MainFolderInfoLabels, MainProperty,
     MainViewModel, MainViewModelDeps, MainWorkerPort, PresentationBridge, SettingsEdit, SettingsSource, ViewerHandle,

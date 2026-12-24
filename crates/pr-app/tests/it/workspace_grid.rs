@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use pr_app::coordinators::thumbnail_loader::ThumbRequest;
 use pr_app::input::primitives::{PointD, RectD, SizeD};
-use pr_app::viewmodels::main::WorkspaceStore;
+use pr_app::viewmodels::main::{SelectKind, WorkspaceStore};
 use pr_app::workspace::builder::{GROUP_GRID, PanelUi};
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::{WorkspaceView, compute};
@@ -149,6 +149,15 @@ fn click(index: u32, ctrl: bool) -> Outcome {
     }
 }
 
+fn shift_click(index: u32) -> Outcome {
+    Outcome::Click {
+        id: id(index),
+        at: PointD::default(),
+        ctrl: true,
+        shift: true,
+    }
+}
+
 fn of(items: &[SceneItem], kind: PanelKind) -> Vec<&SceneItem> {
     items.iter().filter(|item| item.id.owner == kind.owner()).collect()
 }
@@ -174,16 +183,22 @@ fn only_the_cells_on_screen_are_listed_with_the_next_screen_behind_them() {
 }
 
 #[test]
-fn a_click_selects_ctrl_marks_and_a_right_click_names_its_own_photo() {
+fn a_click_shows_ctrl_and_shift_select_and_a_right_click_names_its_own_photo() {
     let mut rig = Rig::new(6);
 
     assert!(rig.send(&click(2, false)));
     assert_eq!((rig.index(), rig.view()), (2, WorkspaceView::Grid));
 
     assert!(rig.send(&click(1, true)));
-    assert!(rig.env.vm.survey_marks().contains(&rig.paths[1]));
-    assert_eq!(rig.index(), 2, "a mark moves nowhere");
-    assert!(rig.snapshot(0.0).cells[1].badge.marked);
+    assert_eq!(rig.env.vm.selected_photos(), rig.paths[1..3]);
+    assert_eq!(rig.index(), 2, "selecting moves nowhere");
+    let cells = rig.snapshot(0.0).cells;
+    assert!(cells[1].selected && cells[2].selected && !cells[3].selected);
+    assert!(!cells[1].badge.marked, "Ctrl+click no longer marks");
+
+    // Shift wins over Ctrl: the range from the current photo replaces the set.
+    assert!(rig.send(&shift_click(4)));
+    assert_eq!(rig.env.vm.selected_photos(), rig.paths[2..5]);
 
     let right = Outcome::Context {
         id: id(3),
@@ -199,6 +214,7 @@ fn a_click_selects_ctrl_marks_and_a_right_click_names_its_own_photo() {
     );
     assert!(rig.send(&right));
     assert_eq!((rig.index(), rig.view()), (3, WorkspaceView::Grid));
+    assert_eq!(rig.env.vm.selected_count(), 3, "a selected cell keeps the set");
     assert!(!rig.send(&click(9, false)), "no such cell");
 }
 
@@ -223,9 +239,10 @@ fn a_cell_of_another_folder_or_a_missing_photo_does_nothing() {
             path: path.clone(),
             folder: folder - 1,
         },
-        Action::ToggleMark {
+        Action::Select {
             path,
             folder: folder - 1,
+            kind: SelectKind::Toggle,
         },
         Action::Show {
             path: format!("{}x", rig.paths[2]),
@@ -235,7 +252,7 @@ fn a_cell_of_another_folder_or_a_missing_photo_does_nothing() {
         grid::apply(&mut rig.env.vm, &action);
         rig.env.settle();
         assert_eq!((rig.index(), rig.view()), (0, WorkspaceView::Grid), "{action:?}");
-        assert!(!rig.env.vm.survey_marks().contains(&rig.paths[2]), "{action:?}");
+        assert_eq!(rig.env.vm.selected_count(), 0, "{action:?}");
     }
 }
 
