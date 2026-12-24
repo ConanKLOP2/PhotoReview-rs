@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::io::physical::PhysicalFileSystem;
-use pr_core::library::collections::{Collection, CollectionStore};
+use pr_core::library::collections::{Collection, CollectionStore, QUICK_COLLECTION};
 use pr_core::library::json_store::StoreError;
 use pr_test_support::TempRoot;
 
@@ -119,6 +119,10 @@ fn a_held_lock_is_reported_and_nothing_is_written() {
 
     let store = f.store().with_lock_wait(Duration::ZERO);
     assert!(matches!(store.add("a", &paths(&[r"C:\2.jpg"])), Err(StoreError::Busy)));
+    assert!(matches!(
+        store.add_new("a", &paths(&[r"C:\2.jpg"])),
+        Err(StoreError::Busy)
+    ));
     assert!(matches!(store.load(), Err(StoreError::Busy)));
     drop(held);
 
@@ -333,8 +337,76 @@ fn a_damaged_file_refuses_every_change() {
     let one = paths(&[r"C:\1.jpg"]);
 
     assert!(matches!(store.toggle("a", &one), Err(StoreError::Damaged)));
+    assert!(matches!(store.add_new("a", &one), Err(StoreError::Damaged)));
     assert!(matches!(store.create("a"), Err(StoreError::Damaged)));
     assert!(matches!(store.rename("a", "b"), Err(StoreError::Damaged)));
     assert!(matches!(store.delete("a"), Err(StoreError::Damaged)));
     assert_eq!(f.text(), "{");
+}
+
+#[test]
+fn adding_returns_only_the_new_members_and_removing_them_keeps_the_old_ones() {
+    let f = Fixture::new();
+    let store = f.store();
+    store.add("Trip", &paths(&[r"C:\p\1.jpg"])).expect("add");
+
+    let added = store
+        .add_new(
+            "trip",
+            &paths(&[r"c:\P\1.JPG", r"C:\p\2.jpg", r"C:\p\2.cr3", r"C:\P\2.JPG"]),
+        )
+        .expect("add new")
+        .expect("there");
+    assert_eq!(added, paths(&[r"C:\p\2.jpg", r"C:\p\2.cr3"]));
+    assert_eq!(members(&store), paths(&[r"C:\p\1.jpg", r"C:\p\2.jpg", r"C:\p\2.cr3"]));
+
+    store.remove("Trip", &added).expect("take back");
+    assert_eq!(members(&store), paths(&[r"C:\p\1.jpg"]));
+}
+
+#[test]
+fn adding_only_members_returns_none_of_them_and_writes_nothing() {
+    let f = Fixture::new();
+    // Not as the store formats it: a rewrite would show.
+    f.put(br#"{"version":1,"collections":[{"name":"a","members":["C:\\1.jpg"]}]}"#);
+    let before = f.text();
+
+    let added = f.store().add_new("A", &paths(&[r"c:\1.JPG"])).expect("add new");
+
+    assert_eq!(added, Some(Vec::new()));
+    assert_eq!(f.text(), before);
+}
+
+#[test]
+fn adding_to_a_collection_that_is_gone_writes_nothing() {
+    let f = Fixture::new();
+    let store = f.store();
+    let one = paths(&[r"C:\1.jpg"]);
+
+    assert_eq!(store.add_new("Trip", &one).expect("no file"), None);
+    assert!(!f.file.exists());
+
+    assert!(store.create("Other").expect("create"));
+    let before = f.text();
+    assert_eq!(store.add_new("Trip", &one).expect("deleted"), None);
+    assert_eq!(f.text(), before);
+}
+
+#[test]
+fn adding_new_members_creates_a_missing_quick_collection() {
+    let f = Fixture::new();
+    let store = f.store();
+    let pair = paths(&[r"C:\p\1.jpg", r"C:\p\1.cr3"]);
+
+    assert_eq!(
+        store.add_new(QUICK_COLLECTION, &pair).expect("add new"),
+        Some(pair.clone())
+    );
+    assert_eq!(
+        store.load().expect("load"),
+        [Collection {
+            name: QUICK_COLLECTION.to_owned(),
+            members: pair,
+        }]
+    );
 }

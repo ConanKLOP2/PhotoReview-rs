@@ -82,8 +82,9 @@ fn put(fields: &mut Map<String, Value>, stored: Vec<Stored>) {
     fields.insert(COLLECTIONS.into(), list.into());
 }
 
-/// Adds `paths` to the collection `name`, which is created when there is none. True when something changed.
-fn insert(stored: &mut Vec<Stored>, name: &str, paths: &[String]) -> bool {
+/// Adds `paths` to the collection `name`, which is created when there is none. The paths that became members;
+/// `None` when nothing changed (a collection created from no paths is a change).
+fn insert(stored: &mut Vec<Stored>, name: &str, paths: &[String]) -> Option<Vec<String>> {
     let key = ignore_case_key(name);
     let found = stored
         .iter()
@@ -99,19 +100,22 @@ fn insert(stored: &mut Vec<Stored>, name: &str, paths: &[String]) -> bool {
         });
         stored.len() - 1
     });
-    let Some(item) = stored.get_mut(at) else {
-        return false;
-    };
+    let item = stored.get_mut(at)?;
     let members = &mut item.collection.members;
     let mut present: HashSet<String> = members.iter().map(|member| ignore_case_key(member)).collect();
-    let before = members.len();
-    members.extend(
-        paths
-            .iter()
-            .filter(|path| present.insert(ignore_case_key(path)))
-            .cloned(),
-    );
-    created || members.len() != before
+    let added: Vec<String> = paths
+        .iter()
+        .filter(|path| present.insert(ignore_case_key(path)))
+        .cloned()
+        .collect();
+    members.extend_from_slice(&added);
+    (created || !added.is_empty()).then_some(added)
+}
+
+/// Whether a `B`-like change of `name` may write: the collection is there, or it is the [`QUICK_COLLECTION`].
+fn is_writable(stored: &[Stored], name: &str) -> bool {
+    let key = ignore_case_key(name);
+    key == ignore_case_key(QUICK_COLLECTION) || stored.iter().any(|item| ignore_case_key(&item.collection.name) == key)
 }
 
 /// Takes `paths` out of every collection called `name`. True when something changed.
@@ -156,7 +160,24 @@ impl CollectionStore {
 
     /// Adds `paths` to the collection `name`, which is created when there is none. Names are compared ignoring case.
     pub fn add(&self, name: &str, paths: &[String]) -> Result<(), StoreError> {
-        self.change(|stored| insert(stored, name, paths))
+        self.change(|stored| insert(stored, name, paths).is_some())
+    }
+
+    /// Adds `paths` to the collection `name` and returns those that were not members yet, so that
+    /// [`remove`](Self::remove) of them takes back exactly this addition. `None`: there is no collection `name` and
+    /// nothing is written; as with [`toggle`](Self::toggle), only the [`QUICK_COLLECTION`] is made when missing.
+    pub fn add_new(&self, name: &str, paths: &[String]) -> Result<Option<Vec<String>>, StoreError> {
+        let mut added = None;
+        self.change(|stored| {
+            if !is_writable(stored, name) {
+                return false;
+            }
+            let new = insert(stored, name, paths);
+            let changed = new.is_some();
+            added = Some(new.unwrap_or_default());
+            changed
+        })?;
+        Ok(added)
     }
 
     /// Takes `paths` out of the collection `name`; the collection stays.
@@ -168,11 +189,9 @@ impl CollectionStore {
     /// (`Some(false)`), else they are all added (`Some(true)`). `None`: there is no collection `name` (another window
     /// deleted or renamed it) and nothing is written; only the [`QUICK_COLLECTION`] is made by a toggle.
     pub fn toggle(&self, name: &str, paths: &[String]) -> Result<Option<bool>, StoreError> {
-        let key = ignore_case_key(name);
-        let quick = key == ignore_case_key(QUICK_COLLECTION);
         let mut added = None;
         self.change(|stored| {
-            if !quick && !stored.iter().any(|item| ignore_case_key(&item.collection.name) == key) {
+            if !is_writable(stored, name) {
                 return false;
             }
             if take_out(stored, name, paths) {
@@ -180,7 +199,7 @@ impl CollectionStore {
                 return true;
             }
             added = Some(true);
-            insert(stored, name, paths)
+            insert(stored, name, paths).is_some()
         })?;
         Ok(added)
     }
@@ -191,7 +210,7 @@ impl CollectionStore {
         let mut created = false;
         self.change(|stored| {
             created = !stored.iter().any(|item| ignore_case_key(&item.collection.name) == key);
-            created && insert(stored, name, &[])
+            created && insert(stored, name, &[]).is_some()
         })?;
         Ok(created)
     }
