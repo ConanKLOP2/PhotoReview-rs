@@ -1262,6 +1262,28 @@ fn a_display_look_replaces_the_screen_until_it_is_taken_away() {
 }
 
 #[test]
+fn display_looks_set_while_one_renders_wait_for_it_and_only_the_latest_follows() {
+    // As a held key with the crop frame open: no drag.
+    let mut rig = Rig::new(&[A]);
+    rig.show(0);
+    let gate = rig.hold_renders();
+    let before = rig.images().len();
+
+    for value in [10, 20, 30] {
+        rig.f.presenter.set_display_look(Some(look(exposure(value))));
+    }
+    gate.open();
+    rig.settle();
+
+    let shown: Vec<_> = rig.images()[before..]
+        .iter()
+        .filter_map(|call| edit_of(call).map(|edited| edited.tone))
+        .collect();
+    assert_eq!(shown, [exposure(10), exposure(30)]);
+    assert_eq!(rig.renders.count(), 2);
+}
+
+#[test]
 fn a_lookup_that_ends_behind_a_display_look_is_not_shown() {
     let mut rig = Rig::new(&[A]);
     rig.source.edit(A);

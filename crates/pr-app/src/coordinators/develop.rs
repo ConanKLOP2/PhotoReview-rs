@@ -713,7 +713,7 @@ impl DevelopLoader {
     }
 
     /// The end of a render of the display look: its image, when the photo and the base are still wanted. A render left to
-    /// finish while a slider was held is of an earlier look: it is shown too, and then the latest one is rendered.
+    /// finish while the look changed is of an earlier one: it is shown too, and then the latest one is rendered.
     fn finish_display(
         &mut self,
         job: &Job,
@@ -786,11 +786,11 @@ impl DevelopLoader {
         if wanted == self.display {
             return None;
         }
-        // One render of the dragged look runs at a time; its end starts the latest one.
-        let follows = self.dragging
-            && wanted.as_ref().is_some_and(|(key, look)| {
-                !look.is_neutral() && self.jobs.iter().any(|job| job.kind == Kind::Display && &job.key == key)
-            });
+        // One render of the display look runs at a time, for a drag and for a held key alike; its end starts the latest
+        // one. A started render cannot be stopped, so a canceled one would only run beside its successor.
+        let follows = wanted.as_ref().is_some_and(|(key, look)| {
+            !look.is_neutral() && self.jobs.iter().any(|job| job.kind == Kind::Display && &job.key == key)
+        });
         self.display = wanted;
         if follows {
             return None;
