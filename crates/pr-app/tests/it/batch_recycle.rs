@@ -32,6 +32,9 @@ use pr_core::time::DateTimeUtc;
 use support::main_env::{EnvOptions, MainEnv};
 use support::preview_fakes::lock;
 
+/// A name for the message, and what the shell calls.
+type Command = (&'static str, fn(&mut MainViewModel));
+
 const WORKER: &str = "batch-files";
 const NAMES: [&str; 5] = ["0.jpg", "1.jpg", "2.jpg", "3.jpg", "4.jpg"];
 
@@ -333,7 +336,7 @@ fn commands_on_a_photo_and_undo_are_refused_while_a_batch_runs() {
     rig.delete_to_first_file();
     let busy = rig.env.text("core.undo.busy");
 
-    let commands: [(&str, fn(&mut MainViewModel)); 5] = [
+    let commands: [Command; 5] = [
         ("delete", |vm| {
             vm.recycle();
         }),
@@ -944,7 +947,7 @@ fn commands_are_refused_while_the_batch_undo_runs() {
     assert_eq!(rig.env.runner.count_of(WORKER), 1);
     let busy = rig.env.text("core.undo.busy");
 
-    let commands: [(&str, fn(&mut MainViewModel)); 3] = [
+    let commands: [Command; 3] = [
         ("delete", |vm| {
             vm.recycle();
         }),
