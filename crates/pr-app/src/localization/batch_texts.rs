@@ -2,6 +2,7 @@
 //! in English and Vietnamese.
 
 use pr_core::file_actions::batch::BatchStop;
+use pr_core::model::FileOperationType;
 
 /// Names listed in one dialog; the rest are counted.
 pub const MAX_LISTED_NAMES: usize = 20;
@@ -17,6 +18,29 @@ fn pick(language_code: &str, english: impl FnOnce() -> String, vietnamese: impl 
     } else {
         english()
     }
+}
+
+/// "1 photo", "3 photos" (English only).
+fn counted(count: usize, noun: &str) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {noun}{plural}")
+}
+
+fn sidecar_line(code: &str, photos: usize, copy: bool) -> String {
+    pick(
+        code,
+        || {
+            if photos == 1 {
+                "\nIts sidecar files go with it.".to_owned()
+            } else {
+                "\nTheir sidecar files go with them.".to_owned()
+            }
+        },
+        || {
+            let done = if copy { "sao chép" } else { "chuyển" };
+            format!("\nCác tệp đi kèm (sidecar) cũng được {done} theo.")
+        },
+    )
 }
 
 pub fn delete_title(code: &str) -> String {
@@ -66,20 +90,25 @@ pub fn confirm_delete(
 ) -> String {
     let mut text = pick(
         code,
-        || format!("Move {photos} photos ({files} files) to the Recycle Bin?"),
+        || {
+            format!(
+                "Move {} ({}) to the Recycle Bin?",
+                counted(photos, "photo"),
+                counted(files, "file")
+            )
+        },
         || format!("Chuyển {photos} ảnh ({files} tệp) vào Thùng rác?"),
     );
     if sidecars {
-        text.push_str(&pick(
-            code,
-            || "\nTheir sidecar files go with them.".to_owned(),
-            || "\nCác tệp đi kèm (sidecar) cũng được chuyển theo.".to_owned(),
-        ));
+        text.push_str(&sidecar_line(code, photos, false));
     }
     text.push_str(&left_out(code, missing, no_bin));
     text.push_str(&pick(
         code,
-        || "\n\nCtrl+Z brings them back while the app stays open.".to_owned(),
+        || {
+            let what = if photos == 1 { "it" } else { "them" };
+            format!("\n\nCtrl+Z brings {what} back while the app stays open.")
+        },
         || "\n\nCtrl+Z lấy lại được các ảnh khi ứng dụng còn mở.".to_owned(),
     ));
     text
@@ -141,7 +170,7 @@ pub fn delete_summary(code: &str, done: usize, failed: usize, not_run: usize) ->
 pub fn confirm_undo(code: &str, photos: usize) -> String {
     pick(
         code,
-        || format!("Bring back {photos} deleted photos from the Recycle Bin?"),
+        || format!("Bring back {} from the Recycle Bin?", counted(photos, "deleted photo")),
         || format!("Lấy lại {photos} ảnh đã xoá từ Thùng rác?"),
     )
 }
@@ -149,7 +178,7 @@ pub fn confirm_undo(code: &str, photos: usize) -> String {
 pub fn undo_summary(code: &str, restored: usize, of: usize) -> String {
     pick(
         code,
-        || format!("Restored {restored} of {of} photos."),
+        || format!("Restored {restored} of {}.", counted(of, "photo")),
         || format!("Đã khôi phục {restored}/{of} ảnh."),
     )
 }
@@ -174,8 +203,8 @@ pub fn stop_reason(code: &str, stop: BatchStop) -> String {
             "Đã dừng: mất một dòng nhật ký thao tác.",
         ),
         BatchStop::SourceGone => (
-            "Stopped: a file is gone although its delete failed.",
-            "Đã dừng: một tệp đã mất dù thao tác xoá báo lỗi.",
+            "Stopped: a file is gone although its action failed.",
+            "Đã dừng: một tệp đã mất dù thao tác báo lỗi.",
         ),
         BatchStop::RollbackIncomplete => (
             "Stopped: files were left out of place.",
@@ -190,6 +219,214 @@ pub fn stop_reason(code: &str, stop: BatchStop) -> String {
         BatchStop::Cancelled => ("Stopped.", "Đã dừng."),
     };
     pick(code, || english.to_owned(), || vietnamese.to_owned())
+}
+
+// ---- Move and Copy ----
+
+/// What the one question of a batch Move or Copy says.
+#[derive(Debug, Clone, Copy)]
+pub struct TransferQuestion<'a> {
+    pub operation: FileOperationType,
+    pub photos: usize,
+    pub files: usize,
+    /// As picked, or as the action has it (which may be relative to the photo folder).
+    pub folder: &'a str,
+    pub missing: usize,
+    /// File names of the photos left out because the folder already has a file of that name.
+    pub name_taken: &'a [String],
+    /// File names of the photos left out because an earlier selected photo takes the name.
+    pub same_name: &'a [String],
+    /// Sidecar files go with their photos.
+    pub sidecars: bool,
+}
+
+fn copies(operation: FileOperationType) -> bool {
+    operation == FileOperationType::Copy
+}
+
+pub fn transfer_title(code: &str, operation: FileOperationType) -> String {
+    if copies(operation) {
+        pick(code, || "Copy photos".to_owned(), || "Sao chép ảnh".to_owned())
+    } else {
+        pick(code, || "Move photos".to_owned(), || "Di chuyển ảnh".to_owned())
+    }
+}
+
+/// What a batch Move or Copy leaves out, by reason, with the names of the clashes.
+fn transfer_left_out(code: &str, question: &TransferQuestion<'_>) -> String {
+    let mut text = left_out(code, question.missing, 0);
+    let taken = question.name_taken.len();
+    if taken > 0 {
+        text.push_str(&pick(
+            code,
+            || format!("\nLeft out, the folder already has a file of that name: {taken}."),
+            || format!("\nBỏ qua vì thư mục đã có tệp trùng tên: {taken}."),
+        ));
+        text.push('\n');
+        text.push_str(&listed(code, question.name_taken));
+    }
+    let same = question.same_name.len();
+    if same > 0 {
+        text.push_str(&pick(
+            code,
+            || format!("\nLeft out, same name as another selected photo: {same}."),
+            || format!("\nBỏ qua vì trùng tên với ảnh khác đã chọn: {same}."),
+        ));
+        text.push('\n');
+        text.push_str(&listed(code, question.same_name));
+    }
+    text
+}
+
+pub fn confirm_transfer(code: &str, question: &TransferQuestion<'_>) -> String {
+    let TransferQuestion {
+        operation,
+        photos,
+        files,
+        folder,
+        sidecars,
+        ..
+    } = *question;
+    let mut text = pick(
+        code,
+        || {
+            let verb = if copies(operation) { "Copy" } else { "Move" };
+            format!(
+                "{verb} {} ({}) to this folder?\n{folder}",
+                counted(photos, "photo"),
+                counted(files, "file")
+            )
+        },
+        || {
+            let verb = if copies(operation) { "Sao chép" } else { "Di chuyển" };
+            format!("{verb} {photos} ảnh ({files} tệp) vào thư mục này?\n{folder}")
+        },
+    );
+    if sidecars {
+        text.push_str(&sidecar_line(code, photos, copies(operation)));
+    }
+    text.push_str(&transfer_left_out(code, question));
+    text.push_str("\n\n");
+    text.push_str(&if copies(operation) {
+        pick(
+            code,
+            || "Ctrl+Z does not undo a copy.".to_owned(),
+            || "Ctrl+Z không hoàn tác được việc sao chép.".to_owned(),
+        )
+    } else {
+        pick(
+            code,
+            || {
+                let what = if photos == 1 { "it" } else { "them" };
+                format!("Ctrl+Z moves {what} back while the app stays open.")
+            },
+            || "Ctrl+Z chuyển ảnh về chỗ cũ được khi ứng dụng còn mở.".to_owned(),
+        )
+    });
+    text
+}
+
+pub fn nothing_to_transfer(code: &str, question: &TransferQuestion<'_>) -> String {
+    let head = if copies(question.operation) {
+        pick(
+            code,
+            || "None of the selected photos can be copied.".to_owned(),
+            || "Không sao chép được ảnh nào trong số đã chọn.".to_owned(),
+        )
+    } else {
+        pick(
+            code,
+            || "None of the selected photos can be moved.".to_owned(),
+            || "Không di chuyển được ảnh nào trong số đã chọn.".to_owned(),
+        )
+    };
+    head + &transfer_left_out(code, question)
+}
+
+pub fn transfer_list_changed(code: &str, operation: FileOperationType) -> String {
+    if copies(operation) {
+        pick(
+            code,
+            || "The photo list changed. Nothing was copied.".to_owned(),
+            || "Danh sách ảnh đã thay đổi. Chưa sao chép gì.".to_owned(),
+        )
+    } else {
+        pick(
+            code,
+            || "The photo list changed. Nothing was moved.".to_owned(),
+            || "Danh sách ảnh đã thay đổi. Chưa di chuyển gì.".to_owned(),
+        )
+    }
+}
+
+pub fn transferring(code: &str, operation: FileOperationType, at: usize, of: usize) -> String {
+    if copies(operation) {
+        pick(
+            code,
+            || format!("Copying {at}/{of}… (Esc stops)"),
+            || format!("Đang sao chép {at}/{of}… (Esc để dừng)"),
+        )
+    } else {
+        pick(
+            code,
+            || format!("Moving {at}/{of}… (Esc stops)"),
+            || format!("Đang di chuyển {at}/{of}… (Esc để dừng)"),
+        )
+    }
+}
+
+pub fn transfer_summary(
+    code: &str,
+    operation: FileOperationType,
+    done: usize,
+    failed: usize,
+    not_run: usize,
+) -> String {
+    if copies(operation) {
+        pick(
+            code,
+            || format!("Copied {done}, failed {failed}, not run {not_run}."),
+            || format!("Đã sao chép {done}, lỗi {failed}, chưa chạy {not_run}."),
+        )
+    } else {
+        pick(
+            code,
+            || format!("Moved {done}, failed {failed}, not run {not_run}."),
+            || format!("Đã di chuyển {done}, lỗi {failed}, chưa chạy {not_run}."),
+        )
+    }
+}
+
+/// As [`changed_since`], for a Move or Copy.
+pub fn changed_before_transfer(code: &str, operation: FileOperationType, file: &str) -> String {
+    if copies(operation) {
+        pick(
+            code,
+            || format!("{file}: changed since the question, not copied"),
+            || format!("{file}: đã thay đổi sau khi hỏi, không sao chép"),
+        )
+    } else {
+        pick(
+            code,
+            || format!("{file}: changed since the question, not moved"),
+            || format!("{file}: đã thay đổi sau khi hỏi, không di chuyển"),
+        )
+    }
+}
+
+pub fn undo_move_title(code: &str) -> String {
+    pick(code, || "Undo move".to_owned(), || "Hoàn tác di chuyển".to_owned())
+}
+
+pub fn confirm_undo_move(code: &str, photos: usize) -> String {
+    pick(
+        code,
+        || {
+            let origin = if photos == 1 { "it" } else { "they" };
+            format!("Move {} back to where {origin} came from?", counted(photos, "photo"))
+        },
+        || format!("Chuyển {photos} ảnh về chỗ cũ?"),
+    )
 }
 
 /// One name per line, at most [`MAX_LISTED_NAMES`], then how many more.

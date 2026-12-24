@@ -47,9 +47,10 @@ pub(crate) fn plan(
     ticket: u64,
     targets: Vec<BatchTarget>,
     operation: FileOperationType,
+    destination: Option<String>,
     cancel: &CancelToken,
 ) -> BatchFilesEvent {
-    let plan = catch_job(|| Ok(executor.plan_batch(targets, operation, None, cancel)), Err);
+    let plan = catch_job(|| Ok(executor.plan_batch(targets, operation, destination, cancel)), Err);
     BatchFilesEvent::Planned { ticket, plan }
 }
 
@@ -59,9 +60,10 @@ pub(crate) fn item(
     ticket: u64,
     index: usize,
     operation: FileOperationType,
+    destination: Option<&str>,
     item: &BatchItem,
 ) -> BatchFilesEvent {
-    let outcome = catch_job(|| Ok(executor.execute_batch_item(operation, None, item)), Err);
+    let outcome = catch_job(|| Ok(executor.execute_batch_item(operation, destination, item)), Err);
     if let Some(follower) = follower
         && let Ok(outcome) = &outcome
         && let Some(outcome) = exec_outcome(outcome)

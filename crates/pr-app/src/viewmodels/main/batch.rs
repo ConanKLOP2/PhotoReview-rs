@@ -1,13 +1,18 @@
-//! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): the Delete of the selected photos and its Undo.
+//! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): the Delete, Move and Copy of the selected photos and
+//! their Undo.
 //!
 //! A batch holds one exclusive turn of the file-action gate, and the metadata writes, from the key until the catalog and
-//! the Undo slot are updated. The photos are planned on a worker, asked about once, taken out of the list together and
-//! then recycled one job at a time, so that Esc, a window close or another folder stops it between two files. Never a
-//! permanent delete. Ctrl+Z restores file by file in the same way.
+//! the Undo slot are updated. The photos are planned on a worker, asked about once, taken out of the list together
+//! (a Copy takes nothing out) and then handled one job at a time, so that Esc, a window close or another folder stops it
+//! between two files. Never a permanent delete and never an overwrite. Ctrl+Z restores a Delete or a Move file by file
+//! in the same way; a Copy has no Undo.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, PoisonError};
+
+use pr_l10n::keys;
+use pr_l10n::template::LocArg;
 
 use pr_core::catalog::batch_view::TakenOut;
 use pr_core::catalog::types::CatalogEntry;
@@ -21,29 +26,38 @@ use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::{get_directory_name, get_file_name};
 use pr_core::text::ignore_case_key;
 
+use super::collections::CollectionOp;
 use super::navigation::OpenPurpose;
 use super::notify_move::SinkAction;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::batch_files::{self, BatchFilesEvent};
 use crate::coordinators::file_action_gate::GateTurn;
-use crate::coordinators::file_actions::recycle::{FileActionEvent, UndoOutcome};
+use crate::coordinators::file_actions::recycle::{FileActionCx, FileActionEvent, UndoOutcome};
 use crate::coordinators::presenter::state::{ImagePresenter, PresentRequest};
-use crate::localization::batch_texts;
+use crate::coordinators::traits::IFolderPicker;
+use crate::localization::batch_texts::{self, TransferQuestion};
 
 const WORKER: &str = "batch-files";
 
 #[derive(Debug, Default)]
 pub(super) struct BatchState {
-    delete: Option<DeleteRun>,
+    files: Option<FileRun>,
     undo: Option<UndoRun>,
     /// What the batch now in the Undo slot took out of the list.
     taken: Option<TakenBatch>,
 }
 
-/// A batch Delete from the key to its last report.
+/// A batch Delete, Move or Copy from the key to its last report.
 #[derive(Debug)]
-struct DeleteRun {
+struct FileRun {
     ticket: u64,
+    operation: FileOperationType,
+    /// Move, Copy: the folder, as picked or as the configured action has it.
+    destination: Option<String>,
+    /// The folder came from Move to / Copy to: it is remembered once a photo went there.
+    remember: bool,
+    /// The remembered folder before this batch.
+    last_folder: Option<String>,
     /// The folder load, list version and set the question is about.
     epoch: i64,
     list: i32,
@@ -65,12 +79,14 @@ struct Progress {
 /// How one photo ended; `None`: its job panicked.
 type Ran = Option<BatchOutcome>;
 
-fn deleted(ran: &Ran) -> bool {
-    match ran {
-        Some(BatchOutcome::Single(result)) => result.succeeded,
-        Some(BatchOutcome::Group(result)) => result.succeeded,
-        Some(BatchOutcome::Changed) | None => false,
-    }
+/// Whether the photo went; `None`: it did not run (the service refused it and touched nothing).
+fn fate(ran: &Ran) -> Option<bool> {
+    let (rejected, succeeded) = match ran {
+        Some(BatchOutcome::Single(result)) => (result.rejected, result.succeeded),
+        Some(BatchOutcome::Group(result)) => (result.rejected, result.succeeded),
+        Some(BatchOutcome::Changed) | None => (false, false),
+    };
+    (!rejected).then_some(succeeded)
 }
 
 /// One Ctrl+Z over the pending batch.
@@ -91,9 +107,22 @@ struct UndoRun {
 
 #[derive(Debug)]
 struct TakenBatch {
+    /// What the batch did: Delete or Move.
+    operation: FileOperationType,
     /// The folder load it was taken out of.
     epoch: i64,
     entries: Vec<TakenOut>,
+}
+
+/// Where a new batch takes its photos.
+#[derive(Debug)]
+enum BatchTo {
+    /// The Recycle Bin.
+    Bin,
+    /// Move to / Copy to: the remembered folder or the picker.
+    Picked { force_picker: bool },
+    /// The destination of a configured action, maybe relative to the photo folder.
+    Folder(String),
 }
 
 /// The image files an entry stands for.
@@ -106,12 +135,12 @@ fn image_paths(entry: &CatalogEntry) -> Vec<String> {
 
 impl MainViewModel {
     pub(super) fn batch_running(&self) -> bool {
-        self.batch.delete.is_some() || self.batch.undo.is_some()
+        self.batch.files.is_some() || self.batch.undo.is_some()
     }
 
     /// Esc and a window close: the running batch or Undo stops after its current file. False when none runs.
     pub fn cancel_batch(&self) -> bool {
-        let cancel = match (&self.batch.delete, &self.batch.undo) {
+        let cancel = match (&self.batch.files, &self.batch.undo) {
             (Some(run), _) => &run.cancel,
             (None, Some(run)) => &run.cancel,
             (None, None) => return false,
@@ -139,10 +168,42 @@ impl MainViewModel {
         self.with_ctx(|ctx| text(ctx.texts.code()))
     }
 
-    // ---- delete ----
+    // ---- delete, move and copy ----
 
-    /// The Delete key with photos selected. Nothing is queued: with anything else under way it is refused.
+    /// The Delete key with photos selected.
     pub(super) fn recycle_selection(&mut self) -> ChangeSet {
+        self.begin_file_batch(FileOperationType::Recycle, BatchTo::Bin)
+    }
+
+    /// Move to / Copy to with photos selected.
+    pub(super) fn transfer_selection(&mut self, operation: FileOperationType, force_picker: bool) -> ChangeSet {
+        self.begin_file_batch(operation, BatchTo::Picked { force_picker })
+    }
+
+    /// The configured action `index` with photos selected. Its own confirmation gives way to the one of the batch.
+    pub(super) fn run_action_on_selection(&mut self, index: i32) -> ChangeSet {
+        let settings = self.settings.current();
+        let Some(action) = usize::try_from(index).ok().and_then(|i| settings.actions.get(i)) else {
+            return ChangeSet::default();
+        };
+        if action.operation == FileOperationType::Recycle {
+            return self.recycle_selection();
+        }
+        if action.destination.trim().is_empty() {
+            let text = self.with_ctx(|ctx| {
+                ctx.texts.format_with(
+                    keys::STATUS_ACTION_NO_DESTINATION,
+                    &[LocArg::new("actionName", action.name.as_str())],
+                    ctx.numbers,
+                )
+            });
+            return self.set_failure_status(&text);
+        }
+        self.begin_file_batch(action.operation, BatchTo::Folder(action.destination.clone()))
+    }
+
+    /// Nothing is queued: with anything else under way a batch is refused.
+    fn begin_file_batch(&mut self, operation: FileOperationType, to: BatchTo) -> ChangeSet {
         if self.is_closed {
             return ChangeSet::default();
         }
@@ -188,14 +249,34 @@ impl MainViewModel {
         self.next_ticket += 1;
         // R6: a rating made after this key is undone before the batch.
         self.active_command = Some((ticket, self.undo_slot()));
+        // The set the question is about, read before any dialog.
+        let (epoch, list) = (self.folder_load_epoch, self.catalog.structural_version());
+        let mut result = ChangeSet::default();
+        let (destination, remember, last_folder) = match to {
+            BatchTo::Bin => (None, false, None),
+            BatchTo::Folder(folder) => (Some(folder), false, None),
+            BatchTo::Picked { force_picker } => {
+                let (chosen, changes) = self.choose_batch_folder(operation, force_picker);
+                result.merge(changes);
+                let Some((folder, last_folder)) = chosen else {
+                    self.release_active_turn();
+                    return result;
+                };
+                (Some(folder), true, last_folder)
+            }
+        };
         if let Some(metadata) = self.metadata.as_mut() {
             metadata.hold_all();
         }
         let cancel = CancelToken::new();
-        self.batch.delete = Some(DeleteRun {
+        self.batch.files = Some(FileRun {
             ticket,
-            epoch: self.folder_load_epoch,
-            list: self.catalog.structural_version(),
+            operation,
+            destination: destination.clone(),
+            remember,
+            last_folder,
+            epoch,
+            list,
             selected,
             cancel: cancel.clone(),
             progress: None,
@@ -204,12 +285,51 @@ impl MainViewModel {
         self.runner.run(
             WORKER,
             Box::new(move || {
-                let event = batch_files::plan(executor.as_ref(), ticket, targets, FileOperationType::Recycle, &cancel);
+                let event = batch_files::plan(executor.as_ref(), ticket, targets, operation, destination, &cancel);
                 inbox.send(MainEvent::BatchFiles(event));
             }),
         );
         let text = self.language_text(batch_texts::preparing);
-        self.set_status_text(&text)
+        result.merge(self.set_status_text(&text));
+        result
+    }
+
+    /// The folder of Move to / Copy to, chosen and checked as for one photo, with the remembered folder it replaces.
+    /// `None`: cancelled or refused.
+    fn choose_batch_folder(
+        &mut self,
+        operation: FileOperationType,
+        force_picker: bool,
+    ) -> (Option<(String, Option<String>)>, ChangeSet) {
+        let Some(photo_folder) = self
+            .catalog
+            .current()
+            .and_then(|entry| get_directory_name(entry.path()))
+            .filter(|folder| !folder.is_empty())
+        else {
+            return (None, ChangeSet::default());
+        };
+        let chosen = {
+            let mut cx = FileActionCx {
+                catalog: &mut self.catalog,
+                sink: &mut self.sink,
+            };
+            let picker = self
+                .folder_picker
+                .as_mut()
+                .map(|picker| picker.as_mut() as &mut dyn IFolderPicker);
+            // This view model is borrowed: its photos cannot change behind the picker.
+            self.file_action_controller.choose_destination(
+                &mut cx,
+                picker,
+                operation,
+                force_picker,
+                &photo_folder,
+                &|_| true,
+            )
+        };
+        let changes = self.apply_sink_actions();
+        (chosen.map(|chosen| (chosen.folder, chosen.last_folder)), changes)
     }
 
     pub(super) fn handle_batch_event(&mut self, event: BatchFilesEvent) -> ChangeSet {
@@ -228,68 +348,93 @@ impl MainViewModel {
     }
 
     /// Ends a batch that touched nothing.
-    fn drop_batch_delete(&mut self) {
-        self.batch.delete = None;
+    fn drop_batch(&mut self) {
+        self.batch.files = None;
         self.release_active_turn();
     }
 
     fn on_batch_planned(&mut self, ticket: u64, plan: Result<BatchPlan, String>) -> ChangeSet {
         let Some(run) = self
             .batch
-            .delete
+            .files
             .as_ref()
             .filter(|run| run.ticket == ticket && run.progress.is_none())
         else {
             return ChangeSet::default();
         };
         let (epoch, list, selected, cancel) = (run.epoch, run.list, run.selected.clone(), run.cancel.clone());
+        let (operation, destination) = (run.operation, run.destination.clone().unwrap_or_default());
         if cancel.is_canceled() || self.is_closed {
-            self.drop_batch_delete();
+            self.drop_batch();
             return self.set_status_text("");
         }
         let plan = match plan {
             Ok(plan) => plan,
             Err(text) => {
-                self.log.error(&format!("Planning a batch Delete threw: {text}"), None);
-                self.drop_batch_delete();
+                self.log
+                    .error(&format!("Planning a batch {operation:?} threw: {text}"), None);
+                self.drop_batch();
                 return self.set_failure_status(&text);
             }
         };
         if !self.batch_set_unchanged(epoch, list, &selected) {
-            return self.refuse_changed_batch();
+            return self.refuse_changed_batch(operation);
         }
         let missing = plan
             .excluded
             .iter()
             .filter(|(_, reason)| *reason == BatchExclusion::Missing)
             .count();
-        let no_bin = plan.excluded.len() - missing;
-        let title = self.language_text(batch_texts::delete_title);
+        let left_out = |wanted: BatchExclusion| -> Vec<String> {
+            plan.excluded
+                .iter()
+                .filter(|(_, reason)| *reason == wanted)
+                .map(|(photo, _)| get_file_name(photo).to_owned())
+                .collect()
+        };
+        let no_bin = left_out(BatchExclusion::NoRecycleBin).len();
+        let name_taken = left_out(BatchExclusion::NameTaken);
+        let same_name = left_out(BatchExclusion::SameNameInBatch);
+        let transfer = TransferQuestion {
+            operation,
+            photos: plan.items.len(),
+            files: plan.files,
+            folder: &destination,
+            missing,
+            name_taken: &name_taken,
+            same_name: &same_name,
+            sidecars: plan.sidecars_travel,
+        };
+        let title = self.batch_title(operation);
         if let Some(photo) = &plan.bin_overflow {
             let text = self.language_text(|code| batch_texts::bin_too_small(code, get_file_name(photo)));
-            self.drop_batch_delete();
+            self.drop_batch();
             self.dialog_service.show_error(&title, &text);
             return self.set_failure_status(&text);
         }
         if plan.items.is_empty() {
-            let text = self.language_text(|code| batch_texts::nothing_to_delete(code, missing, no_bin));
-            self.drop_batch_delete();
+            let text = self.language_text(|code| match operation {
+                FileOperationType::Recycle => batch_texts::nothing_to_delete(code, missing, no_bin),
+                FileOperationType::Move | FileOperationType::Copy => batch_texts::nothing_to_transfer(code, &transfer),
+            });
+            self.drop_batch();
             self.dialog_service.show_error(&title, &text);
             return self.set_failure_status(&text);
         }
-        let question = self.language_text(|code| {
-            batch_texts::confirm_delete(
+        let question = self.language_text(|code| match operation {
+            FileOperationType::Recycle => batch_texts::confirm_delete(
                 code,
                 plan.items.len(),
                 plan.files,
                 missing,
                 no_bin,
                 plan.sidecars_travel,
-            )
+            ),
+            FileOperationType::Move | FileOperationType::Copy => batch_texts::confirm_transfer(code, &transfer),
         });
         let folder_before = self.clock.current_folder();
         if !self.dialog_service.show_confirmation(&title, &question) {
-            self.drop_batch_delete();
+            self.drop_batch();
             return self.set_status_text("");
         }
         // The dialog ran a nested loop.
@@ -301,38 +446,53 @@ impl MainViewModel {
                 .executor()
                 .is_none_or(|executor| executor.is_busy())
         {
-            return self.refuse_changed_batch();
+            return self.refuse_changed_batch(operation);
         }
-        self.start_batch_delete(plan)
+        self.start_batch(plan)
     }
 
-    fn refuse_changed_batch(&mut self) -> ChangeSet {
-        self.drop_batch_delete();
-        let text = self.language_text(batch_texts::list_changed);
+    fn batch_title(&self, operation: FileOperationType) -> String {
+        self.language_text(|code| match operation {
+            FileOperationType::Recycle => batch_texts::delete_title(code),
+            FileOperationType::Move | FileOperationType::Copy => batch_texts::transfer_title(code, operation),
+        })
+    }
+
+    fn refuse_changed_batch(&mut self, operation: FileOperationType) -> ChangeSet {
+        self.drop_batch();
+        let text = self.language_text(|code| match operation {
+            FileOperationType::Recycle => batch_texts::list_changed(code),
+            FileOperationType::Move | FileOperationType::Copy => batch_texts::transfer_list_changed(code, operation),
+        });
         self.set_failure_status(&text)
     }
 
-    /// Takes the photos out of the list, shows the next one (INV-3: before the file work) and starts the first file.
-    fn start_batch_delete(&mut self, plan: BatchPlan) -> ChangeSet {
-        self.clock.stop_for_action();
-        if let Some(preload) = &self.preload_controller {
-            preload.cancel();
+    /// Delete, Move: takes the photos out of the list and shows the next one (INV-3: before the file work). Then starts
+    /// the first file.
+    fn start_batch(&mut self, plan: BatchPlan) -> ChangeSet {
+        let mut result = ChangeSet::default();
+        let mut taken = Vec::new();
+        if plan.operation != FileOperationType::Copy {
+            self.clock.stop_for_action();
+            if let Some(preload) = &self.preload_controller {
+                preload.cancel();
+            }
+            let sources: Vec<String> = plan.items.iter().map(|item| item.target.source.clone()).collect();
+            taken = self.catalog.take_out(&sources);
+            // While the turn is held, so that a view this emptied is remembered.
+            result.merge(self.settle_dropped_view());
+            let gone: Vec<String> = taken.iter().flat_map(|item| image_paths(&item.entry)).collect();
+            result.merge(self.apply_sink_action(SinkAction::CatalogChanged { removed_path: None }));
+            result.merge(self.apply_sink_action(SinkAction::EvictPaths(gone)));
+            if self.catalog.count() > 0 {
+                result.merge(self.present_request(PresentRequest::new(self.catalog.current_index())));
+            } else {
+                let changes = self.with_presenter(ImagePresenter::clear_presentation);
+                result.merge(self.finish_presenter_call(changes));
+            }
+            result.merge(self.notify_navigation_state_changed());
         }
-        let sources: Vec<String> = plan.items.iter().map(|item| item.target.source.clone()).collect();
-        let taken = self.catalog.take_out(&sources);
-        // While the turn is held, so that a view this emptied is remembered.
-        let mut result = self.settle_dropped_view();
-        let gone: Vec<String> = taken.iter().flat_map(|item| image_paths(&item.entry)).collect();
-        result.merge(self.apply_sink_action(SinkAction::CatalogChanged { removed_path: None }));
-        result.merge(self.apply_sink_action(SinkAction::EvictPaths(gone)));
-        if self.catalog.count() > 0 {
-            result.merge(self.present_request(PresentRequest::new(self.catalog.current_index())));
-        } else {
-            let changes = self.with_presenter(ImagePresenter::clear_presentation);
-            result.merge(self.finish_presenter_call(changes));
-        }
-        result.merge(self.notify_navigation_state_changed());
-        if let Some(run) = self.batch.delete.as_mut() {
+        if let Some(run) = self.batch.files.as_mut() {
             run.progress = Some(Progress {
                 items: plan.items,
                 taken,
@@ -346,15 +506,23 @@ impl MainViewModel {
 
     fn submit_batch_item(&mut self) -> ChangeSet {
         let Some(executor) = self.file_action_controller.executor() else {
-            return self.finish_batch_delete();
+            return self.finish_file_batch();
         };
-        let Some((ticket, index, of, item)) = self.batch.delete.as_ref().and_then(|run| {
+        let Some((ticket, operation, destination, index, of, item)) = self.batch.files.as_ref().and_then(|run| {
             let progress = run.progress.as_ref()?;
             let index = progress.ran.len();
             let item = progress.items.get(index)?.clone();
-            Some((run.ticket, index, progress.items.len(), item))
+            let destination = run.destination.clone();
+            Some((
+                run.ticket,
+                run.operation,
+                destination,
+                index,
+                progress.items.len(),
+                item,
+            ))
         }) else {
-            return self.finish_batch_delete();
+            return self.finish_file_batch();
         };
         let follower = self.file_action_controller.collection_follower();
         let inbox = self.inbox.clone();
@@ -366,18 +534,24 @@ impl MainViewModel {
                     follower.as_ref(),
                     ticket,
                     index,
-                    FileOperationType::Recycle,
+                    operation,
+                    destination.as_deref(),
                     &item,
                 );
                 inbox.send(MainEvent::BatchFiles(event));
             }),
         );
-        let text = self.language_text(|code| batch_texts::deleting(code, index + 1, of));
+        let text = self.language_text(|code| match operation {
+            FileOperationType::Recycle => batch_texts::deleting(code, index + 1, of),
+            FileOperationType::Move | FileOperationType::Copy => {
+                batch_texts::transferring(code, operation, index + 1, of)
+            }
+        });
         self.set_status_text(&text)
     }
 
     fn on_batch_item(&mut self, ticket: u64, index: usize, outcome: Result<BatchOutcome, String>) -> ChangeSet {
-        let expected = self.batch.delete.as_ref().is_some_and(|run| {
+        let expected = self.batch.files.as_ref().is_some_and(|run| {
             run.ticket == ticket
                 && run
                     .progress
@@ -395,11 +569,11 @@ impl MainViewModel {
                 (Some(outcome), stop)
             }
             Err(text) => {
-                self.log.error(&format!("A batch Delete threw: {text}"), None);
+                self.log.error(&format!("A batch file action threw: {text}"), None);
                 (None, Some(BatchStop::Panicked))
             }
         };
-        let Some(run) = self.batch.delete.as_mut() else {
+        let Some(run) = self.batch.files.as_mut() else {
             return result;
         };
         if stop.is_none() {
@@ -419,12 +593,12 @@ impl MainViewModel {
         if more && stop.is_none() {
             result.merge(self.submit_batch_item());
         } else {
-            result.merge(self.finish_batch_delete());
+            result.merge(self.finish_file_batch());
         }
         result
     }
 
-    /// What follows one file, as after a single Delete: what is known about the removed files, and the journal warning.
+    /// What follows one file, as after a single action: what is known about the removed files, and the journal warning.
     fn note_batch_outcome(&mut self, ticket: u64, outcome: &BatchOutcome) -> ChangeSet {
         let Some(exec) = batch_files::exec_outcome(outcome) else {
             return ChangeSet::default();
@@ -455,7 +629,7 @@ impl MainViewModel {
         };
         if !succeeded || incomplete {
             self.log.error(
-                &format!("Batch Delete of {source} failed: {}", error.unwrap_or_default()),
+                &format!("Batch action on {source} failed: {}", error.unwrap_or_default()),
                 None,
             );
         }
@@ -464,7 +638,7 @@ impl MainViewModel {
         }
         self.log.error(
             &format!(
-                "Batch Delete of {source}: its journal entry could not be saved: {}",
+                "Batch action on {source}: its journal entry could not be saved: {}",
                 journal_error.unwrap_or_default()
             ),
             None,
@@ -507,8 +681,8 @@ impl MainViewModel {
     }
 
     /// Registers the Undo, lists the failed and unrun photos again, selects them, reports and frees the gate.
-    fn finish_batch_delete(&mut self) -> ChangeSet {
-        let Some(run) = self.batch.delete.take() else {
+    fn finish_file_batch(&mut self) -> ChangeSet {
+        let Some(run) = self.batch.files.take() else {
             return ChangeSet::default();
         };
         let Some(progress) = run.progress else {
@@ -536,18 +710,20 @@ impl MainViewModel {
             .unwrap_or_else(PoisonError::into_inner)
             .register_batch(&undoable);
 
+        let operation = run.operation;
         // `None`: the photo never ran.
         let fates: HashMap<String, Option<bool>> = items
             .iter()
             .enumerate()
-            .map(|(index, item)| (ignore_case_key(&item.target.source), ran.get(index).map(deleted)))
+            .map(|(index, item)| (ignore_case_key(&item.target.source), ran.get(index).and_then(fate)))
             .collect();
-        let mut deleted = Vec::new();
+        let went = fates.values().any(|fate| *fate == Some(true));
+        let mut gone = Vec::new();
         let mut failed = Vec::new();
         let mut unrun = Vec::new();
         for item in taken {
             match fates.get(&ignore_case_key(item.entry.path())).copied().flatten() {
-                Some(true) => deleted.push(item),
+                Some(true) => gone.push(item),
                 Some(false) => failed.push(item),
                 None => unrun.push(item),
             }
@@ -561,21 +737,46 @@ impl MainViewModel {
             self.catalog.put_back(unrun);
             let (back, not_back) = self.put_back_existing(failed);
             listed.extend(back);
-            deleted.extend(not_back);
+            gone.extend(not_back);
             if registered > 0 && listed.is_empty() {
                 self.library.park_dropped_view();
             }
         } else {
-            deleted.extend(failed);
+            gone.extend(failed);
+        }
+        if operation == FileOperationType::Copy && same_folder {
+            // A Copy took nothing out: what failed or did not run is still listed.
+            listed.extend(
+                items
+                    .iter()
+                    .map(|item| &item.target.source)
+                    .filter(|source| fates.get(&ignore_case_key(source)).copied().flatten() != Some(true))
+                    .cloned(),
+            );
         }
         if registered > 0 {
             self.batch.taken = Some(TakenBatch {
+                operation,
                 epoch: run.epoch,
-                entries: deleted,
+                entries: gone,
             });
+        }
+        if run.remember
+            && went
+            && let Some(folder) = &run.destination
+        {
+            self.file_action_controller
+                .remember_destination(operation, folder, run.last_folder.as_deref());
         }
         self.release_active_turn();
 
+        if operation != FileOperationType::Recycle {
+            // The job moved the members with the files; read them again.
+            self.queue_collection_op(CollectionOp::Load);
+        }
+        if operation == FileOperationType::Copy && same_folder && listed.is_empty() {
+            result.merge(self.clear_selection());
+        }
         if same_folder && !listed.is_empty() {
             result.merge(self.apply_sink_action(SinkAction::CatalogChanged { removed_path: None }));
             // A view these emptied comes back before the selection is made in it.
@@ -584,7 +785,7 @@ impl MainViewModel {
             result.merge(self.notify_navigation_state_changed());
         }
         result.workspace = self.workspace_layout_on();
-        result.merge(self.report_batch_delete(&items, &ran, stop, same_folder));
+        result.merge(self.report_file_batch(operation, &items, &ran, stop, same_folder));
         result
     }
 
@@ -609,18 +810,24 @@ impl MainViewModel {
     }
 
     /// The status line, and one dialog that names what failed. A photo left out by the plan was named by the question.
-    fn report_batch_delete(
+    fn report_file_batch(
         &mut self,
+        operation: FileOperationType,
         items: &[BatchItem],
         ran: &[Ran],
         stop: Option<BatchStop>,
         same_folder: bool,
     ) -> ChangeSet {
-        let done = ran.iter().filter(|ran| deleted(ran)).count();
-        let failed = ran.len() - done;
-        let not_run = items.len() - ran.len();
+        let done = ran.iter().filter(|ran| fate(ran) == Some(true)).count();
+        let failed = ran.iter().filter(|ran| fate(ran) == Some(false)).count();
+        let not_run = items.len() - done - failed;
         let summary = self.language_text(|code| {
-            let mut text = batch_texts::delete_summary(code, done, failed, not_run);
+            let mut text = match operation {
+                FileOperationType::Recycle => batch_texts::delete_summary(code, done, failed, not_run),
+                FileOperationType::Move | FileOperationType::Copy => {
+                    batch_texts::transfer_summary(code, operation, done, failed, not_run)
+                }
+            };
             if let Some(stop) = stop {
                 text.push(' ');
                 text.push_str(&batch_texts::stop_reason(code, stop));
@@ -630,11 +837,16 @@ impl MainViewModel {
         let names: Vec<String> = items
             .iter()
             .zip(ran)
-            .filter(|(_, ran)| !deleted(ran))
+            .filter(|(_, ran)| fate(ran) == Some(false))
             .map(|(item, ran)| {
                 let name = get_file_name(&item.target.source);
                 match ran {
-                    Some(BatchOutcome::Changed) => self.language_text(|code| batch_texts::changed_since(code, name)),
+                    Some(BatchOutcome::Changed) => self.language_text(|code| match operation {
+                        FileOperationType::Recycle => batch_texts::changed_since(code, name),
+                        FileOperationType::Move | FileOperationType::Copy => {
+                            batch_texts::changed_before_transfer(code, operation, name)
+                        }
+                    }),
                     Some(BatchOutcome::Single(result)) => with_reason(name, result.error.as_deref()),
                     Some(BatchOutcome::Group(result)) => with_reason(name, result.error.as_deref()),
                     None => name.to_owned(),
@@ -650,7 +862,7 @@ impl MainViewModel {
             (false, false) => self.apply_sink_action(SinkAction::LateStatus(summary.clone())),
         };
         if !names.is_empty() {
-            let title = self.language_text(batch_texts::delete_title);
+            let title = self.batch_title(operation);
             let message = self.language_text(|code| format!("{summary}\n\n{}", batch_texts::listed(code, &names)));
             self.dialog_service.show_error(&title, &message);
         }
@@ -661,8 +873,12 @@ impl MainViewModel {
 
     /// Ctrl+Z with a batch in the Undo slot, with its turn in `active_gate_turn`: one question, then one job per file.
     pub(super) fn begin_batch_undo(&mut self, epoch: i64, photos: usize) -> ChangeSet {
-        let title = self.language_text(batch_texts::undo_title);
-        let question = self.language_text(|code| batch_texts::confirm_undo(code, photos));
+        let operation = self.batch_undo_operation();
+        let title = self.batch_undo_title(operation);
+        let question = self.language_text(|code| match operation {
+            FileOperationType::Move => batch_texts::confirm_undo_move(code, photos),
+            FileOperationType::Copy | FileOperationType::Recycle => batch_texts::confirm_undo(code, photos),
+        });
         if self.is_closed
             || !self.dialog_service.show_confirmation(&title, &question)
             || epoch != self.folder_load_epoch
@@ -686,6 +902,21 @@ impl MainViewModel {
             failed: Vec::new(),
         });
         self.submit_batch_undo()
+    }
+
+    /// What the batch in the Undo slot did.
+    fn batch_undo_operation(&self) -> FileOperationType {
+        self.batch
+            .taken
+            .as_ref()
+            .map_or(FileOperationType::Recycle, |taken| taken.operation)
+    }
+
+    fn batch_undo_title(&self, operation: FileOperationType) -> String {
+        self.language_text(|code| match operation {
+            FileOperationType::Move => batch_texts::undo_move_title(code),
+            FileOperationType::Copy | FileOperationType::Recycle => batch_texts::undo_title(code),
+        })
     }
 
     fn submit_batch_undo(&mut self) -> ChangeSet {
@@ -776,6 +1007,7 @@ impl MainViewModel {
 
     /// The end of one Ctrl+Z, on every path: the restored photos are listed again, or their folder is opened once.
     fn finish_batch_undo(&mut self) -> ChangeSet {
+        let operation = self.batch_undo_operation();
         let pending = {
             let mut undo = self.undo_service.lock().unwrap_or_else(PoisonError::into_inner);
             undo.end_batch_undo();
@@ -804,6 +1036,7 @@ impl MainViewModel {
             let (listed, not_back) = self.put_back_existing(returned);
             kept.extend(not_back);
             self.batch.taken = Some(TakenBatch {
+                operation: taken.operation,
                 epoch: taken.epoch,
                 entries: kept,
             });
@@ -825,7 +1058,7 @@ impl MainViewModel {
             self.batch.taken = None;
         }
         if !run.failed.is_empty() {
-            let title = self.language_text(batch_texts::undo_title);
+            let title = self.batch_undo_title(operation);
             let message = self.language_text(|code| format!("{summary}\n\n{}", batch_texts::listed(code, &run.failed)));
             self.dialog_service.show_error(&title, &message);
         }
@@ -852,6 +1085,9 @@ impl MainViewModel {
             }
         }
         self.release_active_turn();
+        if operation != FileOperationType::Recycle {
+            self.queue_collection_op(CollectionOp::Load);
+        }
         result.merge(self.try_apply_view());
         if still_here {
             result.merge(if complete {

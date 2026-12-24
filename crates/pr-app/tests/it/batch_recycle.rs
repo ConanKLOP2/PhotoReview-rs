@@ -612,6 +612,41 @@ fn every_reason_to_stop_ends_the_batch_after_the_first_file() {
     }
 }
 
+#[test]
+fn a_refused_file_counts_as_not_run_and_not_as_failed() {
+    let executor = Arc::new(Scripted {
+        script: |item| {
+            let mut result = failed(item);
+            result.rejected = true;
+            BatchOutcome::Single(result)
+        },
+        ran: AtomicUsize::new(0),
+        busy: AtomicBool::new(false),
+    });
+    let mut rig = Rig::with(
+        EnvOptions {
+            executor: Some(executor),
+            ..EnvOptions::default()
+        },
+        &NAMES,
+    );
+    rig.select_to(2);
+
+    rig.delete();
+
+    assert_eq!(
+        rig.env.vm.status_text(),
+        format!(
+            "{} {}",
+            batch_texts::delete_summary("en", 0, 0, 3),
+            batch_texts::stop_reason("en", BatchStop::Busy)
+        )
+    );
+    assert_eq!(rig.errors(), Vec::new(), "nothing is named as failed");
+    assert_eq!(rig.selected(), ["0.jpg", "1.jpg", "2.jpg"]);
+    assert_eq!(rig.pending_undo(), None);
+}
+
 // ---- the order of Ctrl+Z ----
 
 #[derive(Default)]

@@ -264,15 +264,6 @@ fn metadata(vm: &mut MainViewModel, change: &XmpChange) {
 fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
     use ReviewCommandType as K;
     match kind {
-        K::RunAction => {
-            vm.run_action(0);
-        }
-        K::MoveToFolder => {
-            vm.move_to_folder(false);
-        }
-        K::CopyToFolder => {
-            vm.copy_to_folder(false);
-        }
         K::OpenInDefaultEditor => {
             vm.open_in_external_editor().expect("no bug");
         }
@@ -291,9 +282,13 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
         K::PasteEdits => {
             vm.apply_workspace_command(ReviewCommand::PASTE_EDITS);
         }
-        // Delete takes the whole selection (`batch_recycle.rs`). The survey mark and the RAW/JPEG toggle stay single; the
+        // Delete, Move, Copy and the configured actions take the whole selection (`batch_recycle.rs`,
+        // `batch_move_copy.rs`). The survey mark and the RAW/JPEG toggle stay single; the
         // rest is not about one photo, or is only routed in Develop, Compare or the survey, where there is no selection.
         K::Recycle
+        | K::RunAction
+        | K::MoveToFolder
+        | K::CopyToFolder
         | K::MarkForSurvey
         | K::ToggleCaptureMember
         | K::Fullscreen
@@ -427,7 +422,9 @@ fn every_command_for_one_photo_is_refused_with_a_selection() {
         assert_eq!(usize::from(kind as u8), value, "{kind:?}: the list has every command");
         rig.env.vm.set_status_text("");
         let refused = photo_command(&mut rig.env.vm, kind);
-        if kind.acts_on_selection() && kind != ReviewCommandType::Recycle {
+        use ReviewCommandType as K;
+        let batched = matches!(kind, K::Recycle | K::RunAction | K::MoveToFolder | K::CopyToFolder);
+        if kind.acts_on_selection() && !batched {
             assert_eq!(refused, kind.takes_selection(), "{kind:?}");
         }
         if refused {
@@ -549,7 +546,7 @@ fn the_status_line_counts_the_set_as_long_as_it_lives() {
     assert!(rig.env.vm.status_needs_attention());
 
     // A refusal takes the line until the next move.
-    rig.env.vm.run_action(0);
+    rig.env.vm.rename_current("other");
     assert_ne!(rig.env.vm.status_text(), count);
     rig.env.vm.previous();
     rig.env.settle();
