@@ -1,5 +1,6 @@
 //! Port target: `PhotoReview.Core/Catalog`.
 
+pub mod batch_view;
 pub mod capture_groups;
 pub mod compare;
 pub mod drag_drop;

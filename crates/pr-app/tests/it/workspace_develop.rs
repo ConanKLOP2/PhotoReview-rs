@@ -721,6 +721,7 @@ mod panel {
             id: item.id,
             at: at(item, share),
             ctrl: false,
+            shift: false,
         }
     }
 
