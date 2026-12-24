@@ -66,3 +66,9 @@
 - Edges and corners can be grabbed 12 DIP across, corners 24. A side cannot get shorter than 2 % of the photo's shorter side with the mouse.
 - The image area belongs to the frame while it is open: no pan, no wheel zoom, no photo menu. The zoom keys still work.
 - The frame is hidden until the whole photo is on screen. Before/After closes it.
+
+## Better thumbnails (step W16)
+- An embedded thumbnail shorter than 320 px is replaced once by the preview of the photo when the preload has put that into RAM. The loader looks when the preload is idle, once per change of the current photo, and only for cells on screen. No file is opened for it.
+- A known edit is drawn into the thumbnail on a worker, and its cell has a mark. Known means: made in this window, or read when the photo was shown. An edit stored earlier and not read yet is not shown, because the lookup hashes the file.
+- While a slider or the crop frame is held the thumbnail keeps its last picture; the end of the drag draws the new one.
+- The file name is the hover text of the cell under the pointer. Only that cell is registered with the tooltip control: the control is filled anew on each change, and a grid would add hundreds of entries at every scroll step.

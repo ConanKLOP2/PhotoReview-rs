@@ -385,10 +385,22 @@ impl MainViewModel {
     /// The drag ended (button released, or the capture was lost): one history step, and the save delay starts. Without
     /// a drag nothing happens.
     pub fn edit_drag_end(&mut self) -> ChangeSet {
-        if self.end_drag() && self.edit.session.as_ref().is_some_and(|session| session.dirty) {
+        if !self.end_drag() {
+            return ChangeSet::default();
+        }
+        if self.edit.session.as_ref().is_some_and(|session| session.dirty) {
             self.restart_edit_timer();
         }
-        ChangeSet::default()
+        // The thumbnail waited for the end.
+        ChangeSet {
+            workspace: self.workspace_layout_on(),
+            ..ChangeSet::default()
+        }
+    }
+
+    /// A slider or the crop frame is held.
+    pub(super) fn is_edit_dragging(&self) -> bool {
+        self.edit.session.as_ref().is_some_and(|session| session.drag.is_some())
     }
 
     /// Esc in mid-drag: the recipe from before the drag is back, no history step is added, and the press still held is

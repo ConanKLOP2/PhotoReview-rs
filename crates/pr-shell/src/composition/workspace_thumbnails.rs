@@ -131,6 +131,7 @@ impl ThumbnailSource for WorkspaceThumbnailSource {
         let path = request.path.as_str();
         let stat = match request.stat {
             Some(stat) => stat,
+            None if effort == Effort::Preview => return Loaded::Nothing,
             // A failed stat does not tell a missing file from a share that dropped.
             None => match self.deps.fs.get_file_stat(Path::new(path)) {
                 Some(stat) => stat,
@@ -146,6 +147,9 @@ impl ThumbnailSource for WorkspaceThumbnailSource {
         };
         if let Some(pixels) = self.preview_thumb(path, &stat) {
             return thumb(pixels, ThumbOrigin::Preview);
+        }
+        if effort == Effort::Preview {
+            return Loaded::Nothing;
         }
         if let Some(pixels) = self.embedded_thumb(path) {
             return thumb(pixels, ThumbOrigin::Embedded);

@@ -831,6 +831,16 @@ impl ImagePresenter {
         self.develop.window_look(path)
     }
 
+    /// Rust-only (W16): the edit the photo at `path` is known to have; never reads a file.
+    pub fn edit_of(&self, path: &str) -> Option<EditLook> {
+        self.develop.edit_of(path)
+    }
+
+    /// Rust-only (W16): draws an edit into an image. `None` without edits.
+    pub(crate) fn edit_renderer(&self) -> Option<ToneRenderer> {
+        self.develop.renderer()
+    }
+
     /// Rust-only (E4): the save of the look of `path` ended (`stored` = it succeeded).
     pub fn edit_saved(&mut self, path: &str, stored: bool) {
         self.develop.saved(path, stored);

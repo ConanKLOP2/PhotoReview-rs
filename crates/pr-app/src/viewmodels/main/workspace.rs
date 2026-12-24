@@ -21,7 +21,7 @@ use pr_core::text::eq_ignore_case;
 
 use super::navigation::Deferred;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
-use super::thumbnails::{ThumbnailDelay, ThumbnailState};
+use super::thumbnails::{EditedThumbnail, ThumbnailDelay, ThumbnailState};
 use crate::coordinators::thumbnail_loader::ThumbEvent;
 use crate::coordinators::zoom_detail::{BackgroundRunner, catch_job};
 use crate::input::review_command::{PanelToggle, ReviewCommand, ReviewCommandType};
@@ -58,6 +58,8 @@ pub enum WorkspaceEvent {
     Thumbnail(ThumbEvent),
     /// A wait of the cells ended.
     ThumbnailDelay(ThumbnailDelay),
+    /// The edits of some cells were drawn.
+    EditedThumbnails(Vec<EditedThumbnail>),
 }
 
 /// Counters a panel compares to know whether its snapshot is out of date (plan section 1.5).
@@ -667,6 +669,7 @@ impl MainViewModel {
             WorkspaceEvent::Folders(event) => panels::folders::handle_event(self, event),
             WorkspaceEvent::Thumbnail(event) => self.handle_thumbnail(event),
             WorkspaceEvent::ThumbnailDelay(event) => self.handle_thumbnail_delay(event),
+            WorkspaceEvent::EditedThumbnails(drawn) => self.handle_edited_thumbnails(drawn),
         }
     }
 

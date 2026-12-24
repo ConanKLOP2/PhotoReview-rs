@@ -394,3 +394,29 @@ fn rename_move_and_delete_succeed_while_the_embedded_reader_holds_the_file() {
     assert!(load(&built, photo.to_str().unwrap(), Effort::Cheap).is_some());
     assert_eq!(*results.lock().unwrap(), [Ok(()), Ok(()), Ok(())]);
 }
+
+#[test]
+fn looking_for_a_preview_touches_no_file() {
+    let fs = files(&[r"C:\p\a.jpg"]);
+    let without = build(fs.clone(), Setup::default());
+    assert_eq!(load(&without, r"C:\p\a.jpg", Effort::Preview), None);
+    assert!(without.decodes.lock().unwrap().is_empty());
+    assert_eq!(fs.count(FsOp::OpenRead), 0);
+
+    let with = build(
+        fs.clone(),
+        Setup {
+            preview: Some(image(300, 200)),
+            ..Setup::default()
+        },
+    );
+    let stat = fs.get_file_stat(std::path::Path::new(r"C:\p\a.jpg"));
+    assert!(stat.is_some());
+    let request = ThumbRequest {
+        path: r"C:\p\a.jpg".to_owned(),
+        stat,
+    };
+    let loaded = with.source.load(&request, Effort::Preview, &CancelToken::new());
+    assert!(matches!(loaded, Loaded::Thumb(thumb) if thumb.origin == ThumbOrigin::Preview));
+    assert_eq!(fs.count(FsOp::OpenRead), 0);
+}

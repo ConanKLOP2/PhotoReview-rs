@@ -40,5 +40,7 @@ pub use state::{
     ChangeSet, FormatContextSource, ImageChangingEventArgs, MainChanges, MainEvent, MainFolderInfoLabels, MainProperty,
     MainViewModel, MainViewModelDeps, MainWorkerPort, PresentationBridge, SettingsEdit, SettingsSource, ViewerHandle,
 };
-pub use thumbnails::{CellDelay, LATER_RETRIES, PhotoBadge, ThumbnailDelay, ThumbnailFactory, ThumbnailReport};
+pub use thumbnails::{
+    CellDelay, EditedThumbnail, LATER_RETRIES, PhotoBadge, ThumbnailDelay, ThumbnailFactory, ThumbnailReport,
+};
 pub use workspace::{Revisions, WorkspaceEvent, WorkspaceStore};

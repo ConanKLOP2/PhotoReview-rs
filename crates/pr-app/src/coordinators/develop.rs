@@ -825,6 +825,16 @@ impl DevelopLoader {
         self.apply_override(key, set, clock)
     }
 
+    /// The look the photo at `path` is known to have; `None` for an unedited photo and for an edit not read yet.
+    pub(crate) fn edit_of(&self, path: &str) -> Option<EditLook> {
+        self.look_of_key(&ignore_case_key(path))
+            .filter(|look| !look.is_neutral())
+    }
+
+    pub(crate) fn renderer(&self) -> Option<ToneRenderer> {
+        self.backend.as_ref().map(|(_, renderer)| Arc::clone(renderer))
+    }
+
     /// The look this window read or set for the photo at `path`.
     pub(crate) fn window_look(&self, path: &str) -> Option<EditLook> {
         self.overrides.get(&ignore_case_key(path)).map(|set| set.look)

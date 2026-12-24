@@ -9,19 +9,26 @@
 //!   a wait, at most [`LATER_RETRIES`] times for one list of cells, so a still window has no empty cells and no loop.
 //! - Badges (stars, flag, label) are read on their own lane of the metadata index once the list of cells has rested for
 //!   [`BADGE_REST`]; nothing is read with rating off.
+//! - A photo with an edit this window knows (made here, or read when the photo was shown) gets it drawn into its
+//!   thumbnail on a worker, one batch at a time, not while a slider is held. An edit stored earlier and not read yet is
+//!   not shown: nothing is read for it.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::meta::FlagValue;
 use pr_core::metadata::{Flag, Label};
-use pr_core::text::eq_ignore_case;
+use pr_core::text::{eq_ignore_case, ignore_case_key};
+use pr_imaging::decode_types::PlatformImage;
 use pr_imaging::pixels::PixelBuffer;
 
 use super::state::{ChangeSet, MainViewModel};
 use super::workspace::{WorkspaceEvent, workspace_change};
+use crate::coordinators::develop::EditLook;
 use crate::coordinators::thumbnail_loader::{ThumbEvent, ThumbRequest, ThumbnailLoader};
+use crate::coordinators::zoom_detail::catch_job;
 
 /// Retries of a transient failure for one list of cells.
 pub const LATER_RETRIES: u8 = 3;
@@ -33,6 +40,8 @@ const BADGE_REST: Duration = Duration::from_millis(150);
 const SELECTION_REST: Duration = Duration::from_millis(150);
 /// Thread name of the waits.
 const DELAY_THREAD: &str = "PhotoReview.ThumbnailWait";
+/// Thread name of the job that draws edits into thumbnails.
+const EDIT_THREAD: &str = "PhotoReview.ThumbnailEdit";
 
 /// Called by the loader's workers with each answer.
 pub type ThumbnailReport = Box<dyn Fn(ThumbEvent) + Send + Sync>;
@@ -67,6 +76,19 @@ pub struct PhotoBadge {
     pub quick: bool,
     /// Marked for a survey.
     pub marked: bool,
+    /// Has an edit this window knows.
+    pub edited: bool,
+}
+
+/// A thumbnail with the edit of its photo.
+#[derive(Debug, Clone)]
+pub struct EditedThumbnail {
+    key: String,
+    /// The thumbnail it was drawn from.
+    source: i64,
+    look: EditLook,
+    /// `None` when it could not be drawn: the unedited one is shown.
+    pixels: Option<Arc<PixelBuffer>>,
 }
 
 #[derive(Default)]
@@ -90,6 +112,11 @@ pub(super) struct ThumbnailState {
     /// Counts the row and page steps of the grid.
     step_generation: u64,
     step_wait: bool,
+    /// The current photo the preload was last followed to.
+    previews_at: Option<i32>,
+    /// By path key; only of the cells on screen.
+    edited: HashMap<String, EditedThumbnail>,
+    edit_running: bool,
 }
 
 impl MainViewModel {
@@ -123,6 +150,7 @@ impl MainViewModel {
         }
         let folder = self.folder_load_epoch;
         let paused = !self.current_photo_settled();
+        let current = self.catalog.current_index();
         let state = &mut self.workspace.thumbnails;
         let other_folder = state.folder != Some(folder);
         state.folder = Some(folder);
@@ -138,6 +166,9 @@ impl MainViewModel {
             if other_folder {
                 loader.reset();
             }
+            if state.previews_at.replace(current) != Some(current) {
+                loader.previews_moved();
+            }
             if paused {
                 loader.set_paused(true);
             }
@@ -147,6 +178,80 @@ impl MainViewModel {
             }
         }
         self.read_badges();
+        self.draw_edited_thumbnails();
+    }
+
+    /// Draws the known edits of the cells on screen into their thumbnails, those that changed.
+    fn draw_edited_thumbnails(&mut self) {
+        let state = &self.workspace.thumbnails;
+        // The end of the drag, or of the running batch, comes back here.
+        if state.edit_running || self.is_edit_dragging() {
+            return;
+        }
+        let Some(loader) = state.loader.as_ref() else {
+            return;
+        };
+        let mut shown = HashMap::new();
+        for request in &state.visible {
+            if let Some(look) = self.presenter.edit_of(&request.path) {
+                shown.insert(ignore_case_key(&request.path), (look, loader.get(&request.path)));
+            }
+        }
+        self.workspace
+            .thumbnails
+            .edited
+            .retain(|key, _| shown.contains_key(key));
+        let edited = &self.workspace.thumbnails.edited;
+        let work: Vec<(String, EditLook, Arc<PixelBuffer>)> = shown
+            .into_iter()
+            .filter_map(|(key, (look, pixels))| Some((key, look, pixels?)))
+            .filter(|(key, look, pixels)| {
+                edited
+                    .get(key)
+                    .is_none_or(|drawn| drawn.look != *look || drawn.source != pixels.id())
+            })
+            .collect();
+        if work.is_empty() {
+            return;
+        }
+        let Some(renderer) = self.presenter.edit_renderer() else {
+            return;
+        };
+        self.workspace.thumbnails.edit_running = true;
+        let send = self.panel_sender();
+        self.runner.run(
+            EDIT_THREAD,
+            Box::new(move || {
+                let draw = |pixels: &Arc<PixelBuffer>, look: &EditLook| {
+                    let base = PlatformImage::Pixels(Arc::clone(pixels));
+                    let image = renderer(&base, look).ok().flatten()?;
+                    image.as_pixels().cloned()
+                };
+                let drawn = work
+                    .into_iter()
+                    .map(|(key, look, pixels)| EditedThumbnail {
+                        key,
+                        source: pixels.id(),
+                        look,
+                        pixels: catch_job(|| draw(&pixels, &look), |_| None),
+                    })
+                    .collect();
+                send(WorkspaceEvent::EditedThumbnails(drawn));
+            }),
+        );
+    }
+
+    pub(super) fn handle_edited_thumbnails(&mut self, drawn: Vec<EditedThumbnail>) -> ChangeSet {
+        let state = &mut self.workspace.thumbnails;
+        state.edit_running = false;
+        if self.is_closed {
+            return ChangeSet::default();
+        }
+        state
+            .edited
+            .extend(drawn.into_iter().map(|thumbnail| (thumbnail.key.clone(), thumbnail)));
+        // The refresh that follows draws what changed meanwhile.
+        workspace_change()
     }
 
     /// A row or page step of the grid jumps over photos: its preload would be thrown away by the next one, so it
@@ -162,9 +267,16 @@ impl MainViewModel {
         }
     }
 
-    /// The thumbnail in RAM of the photo at `path`.
+    /// The thumbnail in RAM of the photo at `path`, with the edit this window knows. The last drawn one stays until a
+    /// changed edit is drawn.
     pub fn thumbnail_of(&self, path: &str) -> Option<Arc<PixelBuffer>> {
-        self.workspace.thumbnails.loader.as_ref()?.get(path)
+        let state = &self.workspace.thumbnails;
+        let pixels = state.loader.as_ref()?.get(path)?;
+        if self.presenter.edit_of(path).is_none() {
+            return Some(pixels);
+        }
+        let drawn = state.edited.get(&ignore_case_key(path));
+        Some(drawn.and_then(|drawn| drawn.pixels.clone()).unwrap_or(pixels))
     }
 
     /// What the cell of `path` shows besides the picture.
@@ -172,6 +284,7 @@ impl MainViewModel {
         let mut badge = PhotoBadge {
             quick: self.quick_holds(path),
             marked: self.survey_marks.contains(path),
+            edited: self.presenter.edit_of(path).is_some(),
             ..PhotoBadge::default()
         };
         if !self.rating_enabled() {
@@ -214,6 +327,7 @@ impl MainViewModel {
         if let Some(loader) = self.workspace.thumbnails.loader.as_mut() {
             loader.forget(path);
         }
+        self.workspace.thumbnails.edited.remove(&ignore_case_key(path));
     }
 
     /// Files were renamed or brought back: neither name keeps its picture.
