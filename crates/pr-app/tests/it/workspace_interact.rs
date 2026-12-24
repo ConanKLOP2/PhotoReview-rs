@@ -221,6 +221,7 @@ fn double_click_on_a_slider_or_thumbnail_and_no_click_on_its_release() {
         path: "a.jpg".to_owned(),
         selected: false,
         current: false,
+        marked: false,
     };
     for kind in [slider(), thumbnail] {
         let scene = scene_of(kind);
@@ -252,6 +253,7 @@ fn thumbnail(path: &str) -> ItemKind {
         path: path.to_owned(),
         selected: false,
         current: false,
+        marked: false,
     }
 }
 

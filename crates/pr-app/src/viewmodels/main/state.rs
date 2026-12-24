@@ -63,6 +63,7 @@ use crate::viewmodels::info_overlay::{
     FolderInfoLabels, InfoOverlayChanges, InfoOverlayRefresh, InfoOverlayViewModel, SearchOutcome,
     SiblingSearch as OverlaySiblingSearch, ViewInputs,
 };
+use crate::viewmodels::selection::PhotoSelection;
 use crate::viewmodels::survey::{SurveyMarks, SurveyViewModel};
 use crate::viewmodels::viewer_state::{ViewerChanges, ViewerState, ViewerUpdate};
 
@@ -924,6 +925,9 @@ pub struct MainViewModel {
     // ---- Rust-only (C6): the photos marked for a survey (the survey itself lives in the presenter) ----
     pub(super) survey_marks: SurveyMarks,
 
+    // ---- Rust-only (multi-select): the selected photos ----
+    pub(super) selection: PhotoSelection,
+
     // ---- Rust-only (E6): JPEG export (`export`) ----
     pub(super) export: ExportState,
 
@@ -1041,6 +1045,7 @@ impl MainViewModel {
             library: LibraryState::default(),
             collections: CollectionsState::default(),
             survey_marks: SurveyMarks::default(),
+            selection: PhotoSelection::default(),
             export: ExportState::default(),
             edit: EditMode::default(),
             workspace: WorkspaceState::default(),
@@ -1788,7 +1793,11 @@ impl MainViewModel {
     ) -> ChangeSet {
         let changes = self.with_presenter(|presenter, env| presenter.present(env, request));
         match changes {
-            Ok(changes) => self.finish_presenter_call(changes),
+            Ok(changes) => {
+                // Rust-only (multi-select): every way to another photo passes here.
+                self.follow_selection();
+                self.finish_presenter_call(changes)
+            }
             Err(error) => {
                 self.log.error("Could not present the selected path", Some(&error));
                 ChangeSet::default()

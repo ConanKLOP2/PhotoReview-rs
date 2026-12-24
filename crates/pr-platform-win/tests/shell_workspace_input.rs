@@ -696,6 +696,7 @@ fn the_cells_are_painted_apart_from_the_frame() {
             path: format!("{index}.jpg"),
             selected: false,
             current: true,
+            marked: false,
         },
         enabled: true,
     };

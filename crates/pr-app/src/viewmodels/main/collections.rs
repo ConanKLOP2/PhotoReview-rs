@@ -23,6 +23,7 @@ use pr_core::text::{eq_ignore_case, ignore_case_key};
 
 use super::navigation::Deferred;
 use super::rating::AfterWrites;
+use super::selection::PhotoCommand;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::feature_texts::{self, FeatureText, text_for};
@@ -233,6 +234,9 @@ impl MainViewModel {
 
     /// Queues the toggle of the photo on screen (the selected cell of Compare), fixed now.
     pub(super) fn toggle_in_collection(&mut self, name: &str) -> ChangeSet {
+        if let Some(refused) = self.route_photo_command(PhotoCommand::Collection) {
+            return refused;
+        }
         if let Some(photo) = self.action_source() {
             let paths = self.photo_paths(&photo);
             self.queue_collection_op(CollectionOp::Toggle {

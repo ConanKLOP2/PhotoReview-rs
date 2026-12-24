@@ -149,6 +149,8 @@ pub enum ReviewCommandType {
     PasteEdits = 59,
     /// Rust-only (W4): takes back the last edit step of the photo; never a file action.
     EditUndo = 60,
+    /// Rust-only (multi-select): Ctrl+A, every photo of the shown list.
+    SelectAll = 61,
 }
 
 impl ReviewCommandType {
@@ -203,6 +205,7 @@ impl ReviewCommandType {
                 | Self::CopyEdits
                 | Self::PasteEdits
                 | Self::EditUndo
+                | Self::SelectAll
         )
     }
 
@@ -448,4 +451,5 @@ impl ReviewCommand {
     pub const COPY_EDITS: Self = Self::new(ReviewCommandType::CopyEdits);
     pub const PASTE_EDITS: Self = Self::new(ReviewCommandType::PasteEdits);
     pub const EDIT_UNDO: Self = Self::new(ReviewCommandType::EditUndo);
+    pub const SELECT_ALL: Self = Self::new(ReviewCommandType::SelectAll);
 }

@@ -1,0 +1,157 @@
+//! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): the selection of the workspace layout.
+//!
+//! The set itself is [`PhotoSelection`](crate::viewmodels::selection::PhotoSelection). It is live only in the Library
+//! Grid and Loupe: Develop, Compare and Survey keep it and do not use it; Classic never has one. While it is live, a
+//! command for one photo is refused.
+
+use super::state::{ChangeSet, MainViewModel};
+use super::workspace::workspace_change;
+use crate::input::shortcut_router::WorkspaceKeys;
+use crate::localization::workspace_texts::{self, WorkspaceText};
+use crate::viewmodels::selection::{ListStamp, SelectOp};
+
+/// A selecting click on a cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectKind {
+    /// Ctrl+click.
+    Toggle,
+    /// Shift+click.
+    Range,
+}
+
+/// A command for one photo, refused while photos are selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PhotoCommand {
+    File,
+    Metadata,
+    Collection,
+    Edit,
+    Export,
+    ExternalEditor,
+}
+
+impl MainViewModel {
+    /// Ctrl+click or Shift+click on a grid or filmstrip cell; `path` and `folder_epoch` are those of the cell. Nothing
+    /// happens outside the Library Grid and Loupe, for another folder load or a photo that left, or while keys or the
+    /// Explorer order are pending; a range also waits for a pending filter or sort.
+    pub fn select_photo(&mut self, path: &str, folder_epoch: i64, kind: SelectKind) -> ChangeSet {
+        if folder_epoch != self.folder_load_epoch || !self.can_select() {
+            return ChangeSet::default();
+        }
+        if kind == SelectKind::Range && self.is_library_view_pending() {
+            return ChangeSet::default();
+        }
+        let Ok(index) = usize::try_from(self.catalog.index_of(path)) else {
+            return ChangeSet::default();
+        };
+        self.apply_selection(match kind {
+            SelectKind::Toggle => SelectOp::Toggle(index),
+            SelectKind::Range => SelectOp::Range(index),
+        })
+    }
+
+    /// Ctrl+A: every photo of the shown list.
+    pub fn select_all_shown(&mut self) -> ChangeSet {
+        if !self.can_select() || self.is_library_view_pending() {
+            return ChangeSet::default();
+        }
+        self.apply_selection(SelectOp::All)
+    }
+
+    /// The selected photos in shown order; empty means the one photo on screen, as without a selection.
+    pub fn selected_photos(&self) -> Vec<String> {
+        self.live_selection()
+            .map(|stamp| self.selection.ordered(&self.catalog.paths(), stamp))
+            .unwrap_or_default()
+    }
+
+    /// Two or more, or zero.
+    pub fn selected_count(&self) -> usize {
+        self.live_selection().map_or(0, |stamp| self.selection.len(stamp))
+    }
+
+    /// The cell of `path` is drawn selected.
+    pub fn is_selected(&self, path: &str) -> bool {
+        self.live_selection()
+            .is_some_and(|stamp| self.selection.contains(path, stamp))
+    }
+
+    /// "N selected"; `None` without a selection.
+    pub fn selected_count_label(&self) -> Option<String> {
+        let count = self.selected_count();
+        (count > 0).then(|| self.with_ctx(|ctx| workspace_texts::selected_count(ctx.texts.code(), count)))
+    }
+
+    pub(super) fn clear_selection(&mut self) -> ChangeSet {
+        if !self.selection.clear() {
+            return ChangeSet::default();
+        }
+        let mut result = self.set_status_text("");
+        result.merge(workspace_change());
+        result
+    }
+
+    /// `None`: there is no selection, the command acts on its one photo. `Some`: it was refused.
+    pub(super) fn route_photo_command(&mut self, command: PhotoCommand) -> Option<ChangeSet> {
+        if self.selected_count() == 0 {
+            return None;
+        }
+        self.log
+            .info(&format!("Refused while photos are selected: {command:?}"));
+        let text = self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::NotWithSelection));
+        Some(self.set_failure_status(&text))
+    }
+
+    /// The current photo was presented: a photo outside the selection ends it for good.
+    pub(super) fn follow_selection(&mut self) {
+        let stamp = self.selection_stamp();
+        if let Some(current) = self.catalog.current() {
+            self.selection.follow(current.path(), stamp);
+        }
+    }
+
+    fn selection_stamp(&self) -> ListStamp {
+        ListStamp {
+            folder: self.folder_load_epoch,
+            list: self.catalog.structural_version(),
+        }
+    }
+
+    /// The Library Grid or Loupe of the workspace layout is shown.
+    fn selection_view(&self) -> bool {
+        !self.is_closed && matches!(self.workspace_keys(), WorkspaceKeys::Loupe | WorkspaceKeys::Grid)
+    }
+
+    fn can_select(&self) -> bool {
+        self.selection_view() && self.deferred.is_empty() && !self.folder_coordinator.pending_order()
+    }
+
+    /// The stamp of the selection while it is in use: the view shows it and the current photo is one of it.
+    fn live_selection(&self) -> Option<ListStamp> {
+        let stamp = self.selection_stamp();
+        let current = self.catalog.current()?;
+        (self.selection_view() && self.selection.contains(current.path(), stamp)).then_some(stamp)
+    }
+
+    fn apply_selection(&mut self, op: SelectOp) -> ChangeSet {
+        let Ok(current) = usize::try_from(self.catalog.current_index()) else {
+            return ChangeSet::default();
+        };
+        let visible = self.catalog.paths();
+        let stamp = self.selection_stamp();
+        let before = self.selection.revision;
+        let next = self.selection.apply(op, &visible, current, stamp);
+        if self.selection.revision == before {
+            return ChangeSet::default();
+        }
+        let mut result = ChangeSet::default();
+        if let Some(path) = next.and_then(|index| visible.get(index)) {
+            result.merge(self.show_core(path, self.folder_load_epoch));
+        }
+        // After the presentation, which clears the status line.
+        let status = self.selected_count_label().unwrap_or_default();
+        result.merge(self.set_status_text(&status));
+        result.merge(workspace_change());
+        result
+    }
+}

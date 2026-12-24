@@ -493,7 +493,7 @@ impl WorkspaceFeature {
                 // A zoom that leaves the layout as it is (a small photo) still changes which button is marked.
                 self.schedule_refresh();
             }
-            PanelAction::Grid(grid::Action::Show { .. } | grid::Action::ToggleMark { .. }) => {
+            PanelAction::Grid(grid::Action::Show { .. } | grid::Action::Select { .. }) => {
                 inner.update_view_model(|vm| panels::apply(vm, &action));
                 self.keep_grid_scroll(&inner);
             }
@@ -541,8 +541,8 @@ impl WorkspaceFeature {
         Some(grid::geometry(area, view_model.catalog().count(), cell).step(current, key))
     }
 
-    /// The selected cell is on screen; true outside the Grid view. While the view model is busy the answer is no, so
-    /// that no file action runs on a photo that may not be seen.
+    /// The selected cell is on screen; true outside the Grid view and with a selection of several photos. While the
+    /// view model is busy the answer is no, so that no file action runs on a photo that may not be seen.
     pub(crate) fn grid_selection_visible(&self) -> bool {
         let Some(inner) = self.inner.upgrade() else {
             return true;
@@ -553,6 +553,10 @@ impl WorkspaceFeature {
         let Some(area) = self.grid_place(&view_model) else {
             return true;
         };
+        // A selection is wider than the screen; its commands say how many photos they take.
+        if view_model.selected_count() > 0 {
+            return true;
+        }
         let Ok(current) = usize::try_from(view_model.catalog().current_index()) else {
             return true;
         };

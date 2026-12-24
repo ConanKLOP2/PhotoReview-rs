@@ -138,6 +138,15 @@ pub fn paint(
                 context.draw_image(image.as_ref(), destination, None, ImageInterpolation::Linear, 1.0);
             }
         }
+        if let ItemKind::Thumbnail { selected: true, .. } = item.kind {
+            // Over the picture, so that it shows on a photo that fills its cell.
+            let wash = ColorF {
+                a: 0.25,
+                ..palette.accent
+            };
+            context.fill_rectangle(item.rect, wash);
+            context.draw_rectangle(item.rect, palette.accent, 2.0);
+        }
         paint_badges(context, item.rect, cell, &palette, text);
         if clip.is_some() {
             // Pushed above; a failure would only surface at `EndDraw`, which reports it.

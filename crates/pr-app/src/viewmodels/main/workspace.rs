@@ -77,6 +77,8 @@ pub struct Revisions {
     pub language: u64,
     /// Filter and sort values, ticks and reading progress.
     pub library: u64,
+    /// The selected photos.
+    pub selection: u64,
     /// Data of the panels' workers, one counter per [`PanelKind`].
     pub panels: [u64; panels::ALL.len()],
 }
@@ -228,6 +230,7 @@ impl MainViewModel {
             rating: self.workspace.rating_rev,
             language: self.workspace.language_rev,
             library: self.workspace.library_rev,
+            selection: self.selection.revision,
             panels: self.workspace.panels_rev,
         }
     }
@@ -280,6 +283,8 @@ impl MainViewModel {
             result.merge(self.close_crop());
             self.workspace.grid = false;
             self.forget_develop_wish();
+            // Classic never has a selection.
+            result.merge(self.clear_selection());
             LayoutChoice::Classic
         } else {
             LayoutChoice::Workspace
@@ -465,6 +470,7 @@ impl MainViewModel {
                 self.set_cell_size(dip)
             }
             ReviewCommandType::WorkspaceEscape => self.workspace_escape(),
+            ReviewCommandType::SelectAll => self.select_all_shown(),
             ReviewCommandType::CopyEdits => self.apply_edit_action_here(&EditAction::Copy),
             ReviewCommandType::PasteEdits => self.apply_edit_action_here(&EditAction::Paste),
             ReviewCommandType::EditUndo => self.edit_undo(),
@@ -489,7 +495,7 @@ impl MainViewModel {
     }
 
     /// Esc: the crop frame closes and gives the old crop back; Develop to Loupe; Compare and Survey to the previous view;
-    /// Loupe to Grid; in the grid nothing. Never closes the window.
+    /// a selection is cleared; Loupe to Grid; in the grid nothing. Never closes the window.
     fn workspace_escape(&mut self) -> ChangeSet {
         if self.is_cropping() {
             return self.cancel_crop();
@@ -501,6 +507,9 @@ impl MainViewModel {
             let mut result = self.close_multi_view();
             result.workspace = true;
             return result;
+        }
+        if self.selected_count() > 0 {
+            return self.clear_selection();
         }
         if self.workspace.grid {
             return ChangeSet::default();
@@ -543,7 +552,7 @@ impl MainViewModel {
                 return ChangeSet::default();
             }
         }
-        let paths = survey_paths(&self.catalog, &self.survey_marks, None);
+        let paths = self.survey_candidates(None);
         if let Some(refused) = self.survey_refusal(&paths) {
             return refused;
         }
@@ -553,20 +562,26 @@ impl MainViewModel {
     }
 
     /// Compare of a RAW and JPEG or numbered pair; without one a survey of two photos: the marked ones, else the
-    /// current and the next one.
+    /// current and the next one. Exactly two selected photos come before all of these.
     fn show_two_photos(&mut self) -> ChangeSet {
         let survey_open = self.presenter.survey().is_open();
         if (survey_open && self.workspace.compare_by_survey) || (!survey_open && self.multi_view_visible()) {
             return ChangeSet::default();
         }
-        if self.current_has_compare_pair() {
+        let two_selected = self.selected_count() == MIN_SURVEY_CELLS;
+        if !two_selected && self.current_has_compare_pair() {
             let mut result = self.close_multi_view();
             result.merge(self.toggle_compare());
             return result;
         }
-        let presented = self.presented_path_of_current_entry();
-        let mut paths = survey_paths(&self.catalog, &self.survey_marks, presented.as_deref());
-        paths.truncate(MIN_SURVEY_CELLS);
+        let paths = if two_selected {
+            self.selected_photos()
+        } else {
+            let presented = self.presented_path_of_current_entry();
+            let mut paths = survey_paths(&self.catalog, &self.survey_marks, presented.as_deref());
+            paths.truncate(MIN_SURVEY_CELLS);
+            paths
+        };
         if let Some(refused) = self.survey_refusal(&paths) {
             return refused;
         }

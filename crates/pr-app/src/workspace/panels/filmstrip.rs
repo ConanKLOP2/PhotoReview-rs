@@ -13,7 +13,7 @@ use pr_imaging::pixels::PixelBuffer;
 
 use crate::coordinators::thumbnail_loader::ThumbRequest;
 use crate::input::primitives::{RectD, SizeD};
-use crate::viewmodels::main::{ChangeSet, MainViewModel, PhotoBadge, Revisions};
+use crate::viewmodels::main::{ChangeSet, MainViewModel, PhotoBadge, Revisions, SelectKind};
 use crate::workspace::builder::{GROUP_FILM, PAD, PanelBuilder, PanelUi};
 use crate::workspace::interact::Outcome;
 use crate::workspace::layout::FILMSTRIP_HEADER;
@@ -32,6 +32,8 @@ pub struct Cell {
     /// In client coordinates, scrolled.
     pub rect: RectD,
     pub current: bool,
+    /// One of the selected photos.
+    pub selected: bool,
     pub pixels: Option<Arc<PixelBuffer>>,
     pub badge: PhotoBadge,
     stat: Option<FileStat>,
@@ -53,6 +55,7 @@ impl PartialEq for Cell {
             && self.path == other.path
             && self.rect == other.rect
             && self.current == other.current
+            && self.selected == other.selected
             && self.badge == other.badge
             && self.stat == other.stat
             // A buffer's pixels never change.
@@ -91,9 +94,11 @@ pub enum Action {
         path: String,
         folder: i64,
     },
-    ToggleMark {
+    /// Ctrl+click or Shift+click.
+    Select {
         path: String,
         folder: i64,
+        kind: SelectKind,
     },
     /// A right click: the photo is shown, then the window opens its menu.
     Menu {
@@ -150,6 +155,15 @@ pub fn follow(last: &mut Option<Followed>, ui: &mut PanelUi, vm: &MainViewModel,
     });
 }
 
+/// What a click with these modifiers selects; Shift wins over Ctrl. `None`: it only shows the photo.
+pub(super) fn select_kind(ctrl: bool, shift: bool) -> Option<SelectKind> {
+    if shift {
+        Some(SelectKind::Range)
+    } else {
+        ctrl.then_some(SelectKind::Toggle)
+    }
+}
+
 pub fn key(_revisions: &Revisions) -> Option<Revisions> {
     None
 }
@@ -173,6 +187,7 @@ pub(super) fn cell_of(vm: &MainViewModel, index: usize, rect: RectD, current: bo
         index: u32::try_from(index).ok()?,
         rect,
         current,
+        selected: vm.is_selected(&path),
         pixels: vm.thumbnail_of(&path),
         badge: vm.photo_badge(&path),
         path,
@@ -189,8 +204,13 @@ fn header_of(vm: &MainViewModel) -> String {
     let folder = get_directory_name(path).unwrap_or_default();
     let folder = get_file_name(&folder);
     let position = catalog.current_index().saturating_add(1);
+    // Before the name, which is what a narrow strip cuts off.
+    let selected = vm
+        .selected_count_label()
+        .map(|label| format!("{label}  \u{b7}  "))
+        .unwrap_or_default();
     format!(
-        "{folder}  \u{b7}  {position}/{}  \u{b7}  {}",
+        "{folder}  \u{b7}  {position}/{}  \u{b7}  {selected}{}",
         catalog.count(),
         get_file_name(path)
     )
@@ -259,8 +279,9 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             cell.rect,
             ItemKind::Thumbnail {
                 path: cell.path.clone(),
-                selected: cell.badge.marked,
+                selected: cell.selected,
                 current: cell.current,
+                marked: cell.badge.marked,
             },
             true,
         );
@@ -269,17 +290,17 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
 }
 
 pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
-    let (index, ctrl, menu) = match *outcome {
-        Outcome::Click { id, ctrl, .. } => (id.index, ctrl, false),
-        Outcome::Context { id, .. } => (id.index, false, true),
+    let (index, select, menu) = match *outcome {
+        Outcome::Click { id, ctrl, shift, .. } => (id.index, select_kind(ctrl, shift), false),
+        Outcome::Context { id, .. } => (id.index, None, true),
         _ => return None,
     };
     let path = snapshot.cell(index)?.path.clone();
     let folder = snapshot.folder;
     Some(if menu {
         Action::Menu { path, folder }
-    } else if ctrl {
-        Action::ToggleMark { path, folder }
+    } else if let Some(kind) = select {
+        Action::Select { path, folder, kind }
     } else {
         Action::Show { path, folder }
     })
@@ -288,6 +309,6 @@ pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> O
 pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
     match action {
         Action::Show { path, folder } | Action::Menu { path, folder } => vm.show_photo(path, *folder),
-        Action::ToggleMark { path, folder } => vm.toggle_survey_mark_of(path, *folder),
+        Action::Select { path, folder, kind } => vm.select_photo(path, *folder, *kind),
     }
 }
