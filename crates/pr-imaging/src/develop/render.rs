@@ -82,11 +82,6 @@ pub fn render_with_lut(src: &PixelBuffer, lut: &ToneLut) -> Result<PixelBuffer, 
     render_region(src, whole(src), Some((lut, None)))
 }
 
-/// A new buffer holding the pixels of `rect` (inside `src`) as they are.
-pub(super) fn copy_region(src: &PixelBuffer, rect: CropRect) -> Result<PixelBuffer, PixelBufferError> {
-    render_region(src, rect, None)
-}
-
 fn whole(src: &PixelBuffer) -> CropRect {
     CropRect {
         x: 0,
