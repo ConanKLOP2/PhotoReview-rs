@@ -17,7 +17,9 @@ use pr_app::workspace::builder::{Built, GROUP_FILM, GROUP_RIGHT, HEADER_INDEX, P
 use pr_app::workspace::frame::{FrameInfo, SWITCH_WIDTH};
 use pr_app::workspace::interact::{Outcome, PointerEvent, PointerMachine};
 use pr_app::workspace::layout::{Chrome, WorkspaceModule, WorkspaceView, compute};
-use pr_app::workspace::panels::{self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, Slot, details, develop};
+use pr_app::workspace::panels::{
+    self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, Slot, details, develop, edit_rows,
+};
 use pr_app::workspace::scene::{ItemKind, Scene, SceneItem, WidgetId};
 use pr_app::workspace::snapshot::{Composed, PanelCache, add_film, compose, develop_values_visible};
 use pr_app::workspace::toolbar::arrange;
@@ -581,7 +583,7 @@ fn develop_rows_appear_with_an_open_recipe_and_mark_the_chosen_value() {
         panic!("develop snapshot");
     };
     assert!(snapshot.shows_values());
-    assert_eq!(snapshot.rows.len(), EditParam::ALL.len());
+    assert_eq!(snapshot.rows.len(), edit_rows::params_of(PanelKind::Develop).count());
     assert_eq!(snapshot.rows.iter().filter(|row| row.starts_with("▸ ")).count(), 1);
     assert!(snapshot.rows[0].starts_with("▸ "));
 }

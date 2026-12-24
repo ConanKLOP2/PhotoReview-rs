@@ -335,6 +335,7 @@ fn paint_item(
             }
         }
         ItemKind::Histogram { bins } => paint_histogram(context, bins, item.rect, palette),
+        ItemKind::Curve { points } => paint_curve(context, points, item.rect, palette),
         ItemKind::Outline => context.draw_rectangle(item.rect, palette.text, 1.0),
         ItemKind::DragArea | ItemKind::CropPart(_) => {}
     }
@@ -359,6 +360,36 @@ fn paint_histogram(context: &mut dyn DrawContext, bins: &HistogramBins, bounds: 
             }
             x += width;
         }
+    }
+}
+
+/// The tone curve as columns, with the diagonal of the neutral curve dotted over them.
+fn paint_curve(context: &mut dyn DrawContext, points: &[f32; 256], bounds: RectD, palette: &WorkspacePalette) {
+    context.fill_rectangle(bounds, palette.canvas);
+    let fill = ColorF {
+        r: 0.8,
+        g: 0.8,
+        b: 0.8,
+        a: 0.5,
+    };
+    let width = bounds.width / 256.0;
+    let mut x = bounds.x;
+    for &value in points {
+        let height = f64::from(value.clamp(0.0, 1.0)) * bounds.height;
+        if height > 0.0 {
+            context.fill_rectangle(rect(x, bounds.bottom() - height, width, height), fill);
+        }
+        x += width;
+    }
+    for step in 1..16 {
+        let share = f64::from(step) / 16.0;
+        let dot = rect(
+            bounds.x + share * bounds.width - 1.0,
+            bounds.bottom() - share * bounds.height - 1.0,
+            2.0,
+            2.0,
+        );
+        context.fill_rectangle(dot, palette.text);
     }
 }
 

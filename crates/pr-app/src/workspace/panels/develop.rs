@@ -1,16 +1,18 @@
 //! Rust-only (no C# counterpart): the Develop panel (steps W6 and W10): one value text and one mouse slider per edit
-//! parameter, Reset all and Before/After. While the row of the chosen parameter is on screen the overlay's edit panel
-//! is hidden (`develop_values_visible`). The rows themselves are in [`edit_rows`].
+//! parameter but those of the tone curve ([`super::curve`]), Reset all and Before/After. While the row of the chosen
+//! parameter is on screen the overlay's edit panel is hidden (`develop_values_visible`). The rows themselves are in
+//! [`edit_rows`].
+
+use pr_core::edit::recipe::EditRecipe;
 
 use crate::input::primitives::RectD;
-use crate::localization::feature_texts::{self, FeatureText};
 use crate::localization::workspace_texts::WorkspaceText;
 use crate::viewmodels::edit::EditParam;
 use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
 use crate::workspace::builder::{GAP, GROUP_RIGHT, PanelBuilder, PanelUi, ROW};
 use crate::workspace::interact::Outcome;
-use crate::workspace::panels::ShellSnapshot;
 use crate::workspace::panels::edit_rows::{self, CODE_BITS, SliderRow};
+use crate::workspace::panels::{PanelKind, ShellSnapshot};
 use crate::workspace::scene::ItemKind;
 
 /// An item id is the gesture (low 24 bits of it) above a code: the rows have those of
@@ -47,7 +49,7 @@ impl Target {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
-    /// One row per parameter, the chosen one marked; empty without an open recipe.
+    /// One row per parameter of this panel, the chosen one marked; empty without an open recipe.
     pub rows: Vec<String>,
     /// The sliders, in the order of `rows`.
     pub sliders: Vec<SliderRow>,
@@ -94,41 +96,26 @@ pub fn key(_revisions: &Revisions) -> Option<Revisions> {
     None
 }
 
+/// The recipe being edited and the target of the commands on it; `None` outside edit mode and while it is read.
+pub(super) fn open_recipe(vm: &MainViewModel) -> Option<(EditRecipe, Target)> {
+    let target = Target {
+        photo: vm.edit_photo()?.to_owned(),
+        folder_epoch: vm.workspace_revisions().folder,
+        gesture: vm.edit_gesture()?,
+    };
+    Some((vm.edit_recipe()?, target))
+}
+
 pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
-    let (Some(recipe), Some(photo), Some(gesture)) = (vm.edit_recipe(), vm.edit_photo(), vm.edit_gesture()) else {
+    let Some((recipe, target)) = open_recipe(vm) else {
         return Snapshot::default();
     };
-    let chosen = vm.edit_param();
-    let rows: Vec<String> = vm.with_ctx(|ctx| {
-        EditParam::ALL
-            .iter()
-            .map(|&param| {
-                let value = param.value(&recipe);
-                let row = feature_texts::text_for(ctx.texts.code(), FeatureText::EditPanelRow { param, value });
-                if chosen == Some(param) {
-                    format!("▸ {row}")
-                } else {
-                    row
-                }
-            })
-            .collect()
-    });
-    let sliders: Vec<SliderRow> = EditParam::ALL
-        .iter()
-        .map(|&param| SliderRow {
-            value: param.value(&recipe),
-            enabled: !matches!(param, EditParam::CropX | EditParam::CropY) || recipe.crop.is_some(),
-        })
-        .collect();
+    let (rows, sliders) = edit_rows::rows(vm, &recipe, PanelKind::Develop);
     Snapshot {
         rows,
         sliders,
-        chosen,
-        target: Some(Target {
-            photo: photo.to_owned(),
-            folder_epoch: vm.workspace_revisions().folder,
-            gesture,
-        }),
+        chosen: vm.edit_param(),
+        target: Some(target),
         before: vm.is_before_shown(),
         crop: vm.is_cropping().then(|| vm.crop_keeps_ratio()),
     }
@@ -139,8 +126,10 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     let Some(target) = &snapshot.target else {
         return;
     };
-    let values = EditParam::ALL.iter().zip(&snapshot.rows).zip(&snapshot.sliders);
-    for ((&param, row), &slider) in values {
+    let values = edit_rows::params_of(PanelKind::Develop)
+        .zip(&snapshot.rows)
+        .zip(&snapshot.sliders);
+    for ((param, row), &slider) in values {
         edit_rows::push(out, target, param, row, slider, snapshot.chosen == Some(param));
     }
     let area = out.row(ROW);
@@ -205,15 +194,7 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
     let code = target.code(id.index)?;
     let param = edit_rows::param_of(code);
     let command = match (param, *outcome) {
-        (Some(param), Outcome::Click { at, .. }) => Command::Set(param, edit_rows::value_at(item?, at, param.range())?),
-        (Some(param), Outcome::Drag { at, .. }) => Command::Drag(param, edit_rows::value_at(item?, at, param.range())?),
-        // Without the item the drag still ends.
-        (Some(param), Outcome::DragEnd { at, .. }) => Command::DragEnd(
-            item.and_then(|item| edit_rows::value_at(item, at, param.range()))
-                .map(|value| (param, value)),
-        ),
-        (Some(_), Outcome::DragCancel(_)) => Command::DragEnd(None),
-        (Some(param), Outcome::DoubleClick(_)) => Command::Clear(param),
+        (Some(param), outcome) => slider_command(param, outcome, item)?,
         (None, Outcome::Click { .. }) if code == RESET_CODE => Command::ResetAll,
         (None, Outcome::Click { .. }) if code == BEFORE_CODE => Command::BeforeAfter,
         (None, Outcome::Click { .. }) if code == CROP_CODE => Command::Crop,
@@ -223,6 +204,22 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
     Some(Action {
         target: target.clone(),
         command,
+    })
+}
+
+/// What `outcome` on the slider of `param` (`item`: its rectangle) means.
+pub(super) fn slider_command(param: EditParam, outcome: Outcome, item: Option<RectD>) -> Option<Command> {
+    Some(match outcome {
+        Outcome::Click { at, .. } => Command::Set(param, edit_rows::value_at(item?, at, param.range())?),
+        Outcome::Drag { at, .. } => Command::Drag(param, edit_rows::value_at(item?, at, param.range())?),
+        // Without the item the drag still ends.
+        Outcome::DragEnd { at, .. } => Command::DragEnd(
+            item.and_then(|item| edit_rows::value_at(item, at, param.range()))
+                .map(|value| (param, value)),
+        ),
+        Outcome::DragCancel(_) => Command::DragEnd(None),
+        Outcome::DoubleClick(_) => Command::Clear(param),
+        _ => return None,
     })
 }
 

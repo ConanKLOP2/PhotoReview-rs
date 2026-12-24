@@ -10,7 +10,7 @@ use crate::viewmodels::edit::EditParam;
 use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
 use crate::workspace::builder::{PanelBuilder, ROW, hashed_index};
 use crate::workspace::interact::Outcome;
-use crate::workspace::panels::ShellSnapshot;
+use crate::workspace::panels::{PanelKind, ShellSnapshot, edit_rows};
 use crate::workspace::scene::ItemKind;
 
 /// One state of the history.
@@ -99,12 +99,18 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
         });
     let crop_changed = before.crop != after.crop;
     // What has no parameter of its own.
-    let other = before.develop.curve != after.develop.curve || before.geometry != after.geometry;
+    let other = before.geometry != after.geometry;
+    let curve_only = !values.is_empty()
+        && values
+            .iter()
+            .all(|&param| edit_rows::panel_of(param) == PanelKind::Curve);
     let one = match (values.as_slice(), crop.as_slice()) {
         _ if other => None,
         (&[param], _) if !crop_changed => Some(param),
         ([], &[param]) => Some(param),
         ([], _) if crop_changed => return text(WorkspaceText::Crop),
+        // Several points at once, as a preset sets them.
+        _ if curve_only && !crop_changed && *after != EditRecipe::default() => return text(WorkspaceText::PanelCurve),
         _ => None,
     };
     match one {
