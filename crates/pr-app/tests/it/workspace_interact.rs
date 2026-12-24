@@ -218,6 +218,8 @@ fn double_click_on_a_slider_or_thumbnail_and_no_click_on_its_release() {
     for kind in [slider(), thumbnail] {
         let scene = scene_of(kind);
         let mut machine = PointerMachine::default();
+        machine.handle(&scene, down(1), point(5.0, 5.0));
+        machine.handle(&scene, PointerEvent::Up, point(5.0, 5.0));
         assert_eq!(
             machine.handle(&scene, down(2), point(5.0, 5.0)),
             Outcome::DoubleClick(id(0))
@@ -231,6 +233,91 @@ fn double_click_on_a_slider_or_thumbnail_and_no_click_on_its_release() {
         machine.handle(&scene, PointerEvent::Up, point(5.0, 5.0)),
         Outcome::Click { id: id(0), ctrl: false }
     );
+}
+
+fn thumbnail(path: &str) -> ItemKind {
+    ItemKind::Thumbnail {
+        path: path.to_owned(),
+        selected: false,
+        current: false,
+    }
+}
+
+/// Press and release at `at`; returns both answers.
+fn press_release(machine: &mut PointerMachine, scene: &Scene, clicks: u32, ctrl: bool, x: f64) -> (Outcome, Outcome) {
+    let press = PointerEvent::Down {
+        button: PointerButton::Left,
+        clicks,
+        ctrl,
+    };
+    (
+        machine.handle(scene, press, point(x, 5.0)),
+        machine.handle(scene, PointerEvent::Up, point(x, 5.0)),
+    )
+}
+
+#[test]
+fn fast_second_ctrl_click_is_a_click_not_a_double_click() {
+    let scene = scene_of(thumbnail("a.jpg"));
+    let mut machine = PointerMachine::default();
+    let click = (Outcome::Pressed(id(0)), Outcome::Click { id: id(0), ctrl: true });
+    assert_eq!(press_release(&mut machine, &scene, 1, true, 5.0), click);
+    assert_eq!(press_release(&mut machine, &scene, 2, true, 5.0), click);
+    // A plain press right after a Ctrl+click is not the second half of a double click either.
+    assert_eq!(
+        press_release(&mut machine, &scene, 3, false, 5.0).0,
+        Outcome::Pressed(id(0))
+    );
+}
+
+#[test]
+fn double_click_needs_the_click_before_it_on_the_same_photo() {
+    let mut two = Scene::default();
+    two.push(item(0, rect(0.0, 0.0, 10.0, 10.0), thumbnail("a.jpg")));
+    two.push(item(1, rect(10.0, 0.0, 10.0, 10.0), thumbnail("b.jpg")));
+    let mut machine = PointerMachine::default();
+    // Across the shared edge of two cells.
+    press_release(&mut machine, &two, 1, false, 9.0);
+    assert_eq!(
+        press_release(&mut machine, &two, 2, false, 10.0),
+        (Outcome::Pressed(id(1)), Outcome::Click { id: id(1), ctrl: false })
+    );
+    // The same id now shows another photo.
+    let mut machine = PointerMachine::default();
+    press_release(&mut machine, &scene_of(thumbnail("a.jpg")), 1, false, 5.0);
+    let rebuilt = scene_of(thumbnail("b.jpg"));
+    assert_eq!(
+        press_release(&mut machine, &rebuilt, 2, false, 5.0).0,
+        Outcome::Pressed(id(0))
+    );
+    // A press on nothing in between ends the chain.
+    press_release(&mut machine, &rebuilt, 1, false, 500.0);
+    assert_eq!(
+        press_release(&mut machine, &rebuilt, 3, false, 5.0).0,
+        Outcome::Pressed(id(0))
+    );
+}
+
+#[test]
+fn ctrl_wheel_rest_is_dropped_on_reversal_and_on_another_group() {
+    let mut scene = Scene::default();
+    scene.begin_group(GroupId(1), rect(0.0, 0.0, 10.0, 10.0), PointD::default());
+    scene.end_group();
+    scene.begin_group(GroupId(2), rect(10.0, 0.0, 10.0, 10.0), PointD::default());
+    scene.end_group();
+    let mut machine = PointerMachine::default();
+    let wheel = |delta| PointerEvent::Wheel { delta, ctrl: true };
+    let (first, second) = (point(5.0, 5.0), point(15.0, 5.0));
+    assert_eq!(machine.handle(&scene, wheel(60), first), Outcome::None);
+    assert_eq!(
+        machine.handle(&scene, wheel(-120), first),
+        Outcome::Resize {
+            group: GroupId(1),
+            steps: -1
+        }
+    );
+    assert_eq!(machine.handle(&scene, wheel(100), first), Outcome::None);
+    assert_eq!(machine.handle(&scene, wheel(20), second), Outcome::None);
 }
 
 #[test]

@@ -3,7 +3,7 @@
 
 use crate::input::primitives::{PointD, PointerButton};
 
-use super::scene::{GroupId, Scene, WidgetId};
+use super::scene::{GroupId, ItemKind, Scene, SceneItem, WidgetId};
 
 /// A drag starts when the pointer moves more than this far (DIP, on either axis).
 pub const DRAG_THRESHOLD: f64 = 3.0;
@@ -48,6 +48,7 @@ pub enum Outcome {
         id: WidgetId,
         ctrl: bool,
     },
+    /// Second left press without Ctrl on the item that the click just before it hit.
     DoubleClick(WidgetId),
     Context {
         id: WidgetId,
@@ -78,8 +79,21 @@ struct Press {
 #[derive(Debug, Default)]
 pub struct PointerMachine {
     press: Option<Press>,
-    /// Ctrl+wheel delta not yet worth a notch.
-    resize_rest: i32,
+    /// The item of the last left click without Ctrl, until the next press. The glue counts clicks by time and place
+    /// only, so a double click needs this too.
+    last_click: Option<(WidgetId, Option<String>)>,
+    /// Ctrl+wheel delta not yet worth a notch, and the group it was turned over.
+    resize_rest: Option<(GroupId, i32)>,
+}
+
+/// What must still match on the second press. A rebuilt scene may give an id to another photo, so a thumbnail also
+/// carries its path.
+fn identity(item: &SceneItem) -> (WidgetId, Option<String>) {
+    let path = match &item.kind {
+        ItemKind::Thumbnail { path, .. } => Some(path.clone()),
+        _ => None,
+    };
+    (item.id, path)
 }
 
 impl PointerMachine {
@@ -106,11 +120,14 @@ impl PointerMachine {
         if self.press.is_some() || !matches!(button, PointerButton::Left | PointerButton::Right) {
             return Outcome::None;
         }
+        // Any new press ends the chain, also one on nothing.
+        let last_click = self.last_click.take();
         let Some(item) = scene.hit(at).filter(|i| i.enabled && i.kind.is_interactive()) else {
             return Outcome::None;
         };
         let left = button == PointerButton::Left;
-        if left && clicks >= 2 && item.kind.takes_double_click() {
+        // Ctrl+click toggles, so a fast second one is another click.
+        if left && !ctrl && clicks >= 2 && item.kind.takes_double_click() && last_click == Some(identity(item)) {
             // Not armed: the release of the second click means nothing.
             return Outcome::DoubleClick(item.id);
         }
@@ -148,12 +165,15 @@ impl PointerMachine {
         if press.dragging {
             return Outcome::DragEnd { id: press.id, at };
         }
-        if !scene.hit(at).is_some_and(|i| i.id == press.id && i.enabled) {
+        let Some(item) = scene.hit(at).filter(|i| i.id == press.id && i.enabled) else {
             return Outcome::None;
-        }
+        };
         if press.button == PointerButton::Right {
             Outcome::Context { id: press.id, at }
         } else {
+            if !press.ctrl {
+                self.last_click = Some(identity(item));
+            }
             Outcome::Click {
                 id: press.id,
                 ctrl: press.ctrl,
@@ -175,8 +195,13 @@ impl PointerMachine {
             };
         }
         // Precision touchpads send fractions of a notch.
-        let total = self.resize_rest.saturating_add(delta);
-        self.resize_rest = total % WHEEL_NOTCH;
+        // A rest from another group or from the other direction is dropped.
+        let rest = match self.resize_rest {
+            Some((from, rest)) if from == group && rest.signum() != -delta.signum() => rest,
+            _ => 0,
+        };
+        let total = rest.saturating_add(delta);
+        self.resize_rest = Some((group, total % WHEEL_NOTCH));
         match total / WHEEL_NOTCH {
             0 => Outcome::None,
             steps => Outcome::Resize { group, steps },
