@@ -90,6 +90,8 @@ pub struct PointerInputController {
     pub(super) press_consumed: bool,
     /// C# `_pressStoppedGlide`: set by the window-level tunnel, read (and cleared) by the image press.
     pub(super) press_stopped_glide: bool,
+    /// Rust-only (W4): a workspace Loupe or Develop: a click toggles Fit and 100 %, whatever the settings say.
+    pub(super) workspace_click: bool,
     /// C# `_pressTimestamp` (ms, `Environment.TickCount` clock; differences use wrapping arithmetic).
     pub(super) press_timestamp: i32,
     /// C# `_lastSeenIndex`, starts at -1.
@@ -133,6 +135,7 @@ impl PointerInputController {
             press_can_pan: false,
             press_consumed: false,
             press_stopped_glide: false,
+            workspace_click: false,
             press_timestamp: 0,
             last_seen_index: -1,
             wheel_gestures: WheelGestureInterpreter::new(),
@@ -147,6 +150,12 @@ impl PointerInputController {
             pending_continuation: None,
             viewer_update: ViewerUpdate::default(),
         }
+    }
+
+    /// Rust-only (W4, plan section 1.7): set by the shell before a press on the photo. On: the click toggles Fit and
+    /// 100 % at the pointer, whatever `ClickToZoomEnabled` and `ClickZoomPercent` say (neither is written).
+    pub fn set_workspace_click(&mut self, on: bool) {
+        self.workspace_click = on;
     }
 
     /// Everything the controller changed on the viewer since the last call (the property set of every `ViewerState` mutator it

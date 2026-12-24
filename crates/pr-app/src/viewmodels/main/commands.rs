@@ -515,6 +515,11 @@ impl MainViewModel {
             self.add_edit_waiter(waiter);
             return false;
         }
+        // Rust-only (W4): the workspace settings are being written.
+        if self.workspace_outstanding() {
+            self.hold_for_workspace(waiter);
+            return false;
+        }
         self.file_action_gate.when_released(waiter)
     }
 
@@ -594,7 +599,8 @@ impl MainViewModel {
         let only_export = self.is_exporting()
             && !self.is_file_action_in_progress()
             && !self.metadata_outstanding()
-            && !self.edit_outstanding();
+            && !self.edit_outstanding()
+            && !self.workspace_outstanding();
         let text = if only_export {
             self.export_sentence(ExportText::Closing)
         } else {
@@ -1108,6 +1114,8 @@ impl MainViewModel {
                 || self.collections_outstanding()
                 || self.edit_outstanding()
                 || self.edit_retry_waiting()
+                // Rust-only (W4).
+                || self.workspace_outstanding()
         };
         let defer = defer || exporting;
         self.close_deferred.set(self.close_deferred.get() || defer);

@@ -287,6 +287,12 @@ pub struct RecordingHost {
     pub survey_cells: Cell<Option<usize>>,
     /// Every `select_survey_cell(index)` call in order.
     pub survey_selections: RefCell<Vec<usize>>,
+    /// What `workspace_keys` answers (default: Classic).
+    pub workspace: Cell<pr_app::input::shortcut_router::WorkspaceKeys>,
+    /// The selected grid cell is off screen.
+    pub selection_hidden: Cell<bool>,
+    /// How often `reveal_grid_selection` was called.
+    pub reveals: Cell<u32>,
 }
 
 impl RecordingHost {
@@ -315,6 +321,9 @@ impl RecordingHost {
             compare_pannable_side: Cell::new(None),
             survey_cells: Cell::new(None),
             survey_selections: RefCell::new(Vec::new()),
+            workspace: Cell::default(),
+            selection_hidden: Cell::new(false),
+            reveals: Cell::new(0),
         })
     }
 
@@ -369,6 +378,15 @@ impl ShellInputHost for RecordingHost {
     }
     fn survey_cells(&self) -> Option<usize> {
         self.survey_cells.get()
+    }
+    fn workspace_keys(&self) -> pr_app::input::shortcut_router::WorkspaceKeys {
+        self.workspace.get()
+    }
+    fn grid_selection_visible(&self) -> bool {
+        !self.selection_hidden.get()
+    }
+    fn reveal_grid_selection(&self) {
+        self.reveals.set(self.reveals.get() + 1);
     }
     fn select_survey_cell(&self, index: usize) {
         self.survey_selections.borrow_mut().push(index);

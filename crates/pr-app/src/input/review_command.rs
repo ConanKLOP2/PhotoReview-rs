@@ -6,6 +6,53 @@
 
 use pr_core::metadata::{Flag, Label, Rating, XmpChange};
 
+use crate::workspace::strip::GridKey;
+
+/// Rust-only (W4): which workspace panels a [`ReviewCommandType::TogglePanels`] command opens or closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PanelToggle {
+    /// The left and right panel together.
+    Sides,
+    /// Top bar, side panels and filmstrip.
+    All,
+    Film,
+    Left,
+    Right,
+    Top,
+}
+
+impl PanelToggle {
+    /// In the order of [`code`](Self::code).
+    const ALL_CODES: [Self; 6] = [Self::Sides, Self::All, Self::Film, Self::Left, Self::Right, Self::Top];
+
+    /// The `action_index` of the command.
+    pub const fn code(self) -> i32 {
+        match self {
+            Self::Sides => 0,
+            Self::All => 1,
+            Self::Film => 2,
+            Self::Left => 3,
+            Self::Right => 4,
+            Self::Top => 5,
+        }
+    }
+
+    /// The value behind an `action_index`; `None` out of range.
+    pub fn from_code(code: i32) -> Option<Self> {
+        Self::ALL_CODES.into_iter().find(|which| which.code() == code)
+    }
+}
+
+/// The `action_index` values of [`ReviewCommandType::GridMove`], in order.
+const GRID_KEYS: [GridKey; 6] = [
+    GridKey::Left,
+    GridKey::Right,
+    GridKey::Up,
+    GridKey::Down,
+    GridKey::PageUp,
+    GridKey::PageDown,
+];
+
 /// C# `ReviewCommandType`. Variant order = C# declaration order = implicit values 0..=31.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -72,6 +119,36 @@ pub enum ReviewCommandType {
     EditAdjust = 44,
     /// Rust-only (E4): resets the parameter; `force_picker` = Shift, all of them.
     EditReset = 45,
+    /// Rust-only (W4): the workspace grid.
+    ShowGrid = 46,
+    /// Rust-only (W4): one photo, Library.
+    ShowLoupe = 47,
+    /// Rust-only (W4): the Develop module.
+    ShowDevelop = 48,
+    /// Rust-only (W4): Compare for two photos that are not a pair.
+    TwoPhotoView = 49,
+    /// Rust-only (W4): `action_index` is [`PanelToggle::code`].
+    TogglePanels = 50,
+    /// Rust-only (W4): a grid key; `action_index` 0 left, 1 right, 2 up, 3 down, 4 page up, 5 page down.
+    GridMove = 51,
+    /// Rust-only (W4): `action_index` -1 smaller, 1 larger thumbnails.
+    CellSize = 52,
+    /// Rust-only (W4): Esc in the workspace; never closes the window.
+    WorkspaceEscape = 53,
+    /// Rust-only (W4): Fit or 100 % at the pointer.
+    ZoomToggleActual = 54,
+    /// Rust-only (W4): the filter bar (does nothing before W11).
+    ToggleFilterBar = 55,
+    /// Rust-only (W4): the unedited photo (does nothing before W10).
+    ToggleBeforeAfter = 56,
+    /// Rust-only (W4): the crop frame (does nothing before W15).
+    ToggleCrop = 57,
+    /// Rust-only (W4): copies the edit of the photo.
+    CopyEdits = 58,
+    /// Rust-only (W4): pastes the copied edit.
+    PasteEdits = 59,
+    /// Rust-only (W4): takes back the last edit step of the photo; never a file action.
+    EditUndo = 60,
 }
 
 impl ReviewCommandType {
@@ -79,8 +156,8 @@ impl ReviewCommandType {
     /// Recycle, RunAction, Undo, MoveToFolder, CopyToFolder, ToggleInfoOverlay, Fullscreen, ToggleCompare, ClickZoom,
     /// ToggleKeepZoom, OpenFolder, CustomZoom, ToggleCaptureMember, Refresh, OpenInDefaultEditor, RenameFile; and for the
     /// Rust-only SetRating, SetFlag, SetLabel, ToggleQuickCollection, MarkForSurvey, ToggleSurvey, SurveyPrevious,
-    /// SurveyNext, SurveyDrop, ExportJpeg, ToggleEdit, EditSelect, EditReset. Every other kind is false, EditAdjust
-    /// included (`[` and `]` repeat).
+    /// SurveyNext, SurveyDrop, ExportJpeg, ToggleEdit, EditSelect, EditReset, and every workspace command except
+    /// GridMove and CellSize. Every other kind is false, EditAdjust included (`[` and `]` repeat).
     pub fn ignores_auto_repeat(self) -> bool {
         matches!(
             self,
@@ -113,6 +190,40 @@ impl ReviewCommandType {
                 | Self::ToggleEdit
                 | Self::EditSelect
                 | Self::EditReset
+                | Self::ShowGrid
+                | Self::ShowLoupe
+                | Self::ShowDevelop
+                | Self::TwoPhotoView
+                | Self::TogglePanels
+                | Self::WorkspaceEscape
+                | Self::ZoomToggleActual
+                | Self::ToggleFilterBar
+                | Self::ToggleBeforeAfter
+                | Self::ToggleCrop
+                | Self::CopyEdits
+                | Self::PasteEdits
+                | Self::EditUndo
+        )
+    }
+
+    /// Rust-only (W4): the command changes, marks or sends away the selected photo. In the workspace grid it runs only
+    /// while the selected cell is on screen.
+    pub fn acts_on_selection(self) -> bool {
+        matches!(
+            self,
+            Self::RunAction
+                | Self::Recycle
+                | Self::MoveToFolder
+                | Self::CopyToFolder
+                | Self::RenameFile
+                | Self::SetRating
+                | Self::SetFlag
+                | Self::SetLabel
+                | Self::ToggleQuickCollection
+                | Self::MarkForSurvey
+                | Self::ExportJpeg
+                | Self::OpenInDefaultEditor
+                | Self::ToggleCaptureMember
         )
     }
 }
@@ -239,6 +350,48 @@ impl ReviewCommand {
         }
     }
 
+    /// Rust-only (W4): a grid key.
+    pub fn grid_move(key: GridKey) -> Self {
+        let action_index = match key {
+            GridKey::Left => 0,
+            GridKey::Right => 1,
+            GridKey::Up => 2,
+            GridKey::Down => 3,
+            GridKey::PageUp => 4,
+            GridKey::PageDown => 5,
+        };
+        Self {
+            action_index,
+            ..Self::new(ReviewCommandType::GridMove)
+        }
+    }
+
+    /// Rust-only (W4): the key of a `GridMove`; `None` for every other command and a value out of range.
+    pub fn grid_key(self) -> Option<GridKey> {
+        if self.kind != ReviewCommandType::GridMove {
+            return None;
+        }
+        usize::try_from(self.action_index)
+            .ok()
+            .and_then(|at| GRID_KEYS.get(at).copied())
+    }
+
+    /// Rust-only (W4): smaller (-1) or larger (1) thumbnails.
+    pub fn cell_size(delta: i32) -> Self {
+        Self {
+            action_index: delta,
+            ..Self::new(ReviewCommandType::CellSize)
+        }
+    }
+
+    /// Rust-only (W4): opens or closes workspace panels.
+    pub fn toggle_panels(which: PanelToggle) -> Self {
+        Self {
+            action_index: which.code(),
+            ..Self::new(ReviewCommandType::TogglePanels)
+        }
+    }
+
     // The C# static properties (`ReviewCommand.Fullscreen`, ...): each is `new(kind)`. Associated constants, not functions.
     pub const FULLSCREEN: Self = Self::new(ReviewCommandType::Fullscreen);
     pub const EXIT_FULLSCREEN: Self = Self::new(ReviewCommandType::ExitFullscreen);
@@ -282,4 +435,17 @@ impl ReviewCommand {
     pub const EXPORT_JPEG: Self = Self::new(ReviewCommandType::ExportJpeg);
     /// Rust-only (E4).
     pub const TOGGLE_EDIT: Self = Self::new(ReviewCommandType::ToggleEdit);
+    // Rust-only (W4).
+    pub const SHOW_GRID: Self = Self::new(ReviewCommandType::ShowGrid);
+    pub const SHOW_LOUPE: Self = Self::new(ReviewCommandType::ShowLoupe);
+    pub const SHOW_DEVELOP: Self = Self::new(ReviewCommandType::ShowDevelop);
+    pub const TWO_PHOTO_VIEW: Self = Self::new(ReviewCommandType::TwoPhotoView);
+    pub const WORKSPACE_ESCAPE: Self = Self::new(ReviewCommandType::WorkspaceEscape);
+    pub const ZOOM_TOGGLE_ACTUAL: Self = Self::new(ReviewCommandType::ZoomToggleActual);
+    pub const TOGGLE_FILTER_BAR: Self = Self::new(ReviewCommandType::ToggleFilterBar);
+    pub const TOGGLE_BEFORE_AFTER: Self = Self::new(ReviewCommandType::ToggleBeforeAfter);
+    pub const TOGGLE_CROP: Self = Self::new(ReviewCommandType::ToggleCrop);
+    pub const COPY_EDITS: Self = Self::new(ReviewCommandType::CopyEdits);
+    pub const PASTE_EDITS: Self = Self::new(ReviewCommandType::PasteEdits);
+    pub const EDIT_UNDO: Self = Self::new(ReviewCommandType::EditUndo);
 }

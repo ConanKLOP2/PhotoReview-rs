@@ -299,6 +299,7 @@ impl MainViewModel {
         if let Some(index) = self.library.index.as_mut() {
             index.complete(event);
         }
+        self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
         self.try_apply_view()
     }
 

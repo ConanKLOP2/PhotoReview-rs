@@ -115,6 +115,13 @@ pub(super) enum Deferred {
     FileTurn {
         ticket: u64,
     },
+    /// Rust-only (W4): `show_photo`; the photo is found by its path when it runs.
+    Show {
+        path: String,
+        folder_epoch: i64,
+    },
+    /// Rust-only (W4): `step_by`.
+    StepBy(i32),
     /// Rust-only (R5a): a rating, flag or label key behind a waiting command; its photo is the one on screen when it
     /// runs.
     Metadata {
@@ -131,6 +138,7 @@ fn step_target(command: &Deferred, current: i32, count: i32) -> i32 {
         Deferred::Previous => (current - 1).max(0),
         Deferred::First => 0,
         Deferred::Last => count - 1,
+        Deferred::StepBy(delta) => current.saturating_add(*delta).min(count - 1).max(0),
         // `Next` (and `Skip`, which advances like it): the last image stays.
         _ => (current + 1).min(count - 1),
     }
@@ -222,6 +230,11 @@ impl MainViewModel {
         let Ok(index) = usize::try_from(self.catalog.index_of(&source)) else {
             return MarkOutcome::Refused;
         };
+        self.mark_index(index)
+    }
+
+    /// Marks or unmarks the entry at `index`.
+    fn mark_index(&mut self, index: usize) -> MarkOutcome {
         let path = self.catalog.path_at(index).to_owned();
         if !self.survey_marks.contains(&path) && self.survey_marks.paths().len() >= MAX_SURVEY_CELLS {
             // Marks of photos that are gone (not merely filtered out) must not keep new ones out.
@@ -232,9 +245,35 @@ impl MainViewModel {
         self.survey_marks.toggle(&path)
     }
 
+    /// Rust-only (W4): Ctrl+click on a grid or filmstrip cell. `path` and `folder_epoch` are those of the cell.
+    /// Nothing happens for another folder load, a photo that left, in the survey, or while keys wait.
+    pub fn toggle_survey_mark_of(&mut self, path: &str, folder_epoch: i64) -> ChangeSet {
+        if folder_epoch != self.folder_load_epoch
+            || self.is_closed
+            || self.presenter.survey().is_open()
+            || !self.deferred.is_empty()
+        {
+            return ChangeSet::default();
+        }
+        let Ok(index) = usize::try_from(self.catalog.index_of(path)) else {
+            return ChangeSet::default();
+        };
+        let outcome = self.mark_index(index);
+        let mut result = self.show_mark_outcome(outcome);
+        result.workspace = outcome != MarkOutcome::Refused;
+        result
+    }
+
     /// Opens the survey: the marked photos (two or more), else the current one and the ones after it. Nothing happens
     /// with fewer than two photos, or while the Explorer order, keys or a file action are pending.
     pub fn open_survey(&mut self) -> ChangeSet {
+        let presented = self.presented_path_of_current_entry();
+        let paths = survey_paths(&self.catalog, &self.survey_marks, presented.as_deref());
+        self.open_survey_with(paths)
+    }
+
+    /// Opens a survey of `paths`, the current photo selected when it is one of them.
+    pub(super) fn open_survey_with(&mut self, paths: Vec<String>) -> ChangeSet {
         if self.is_closed
             || self.presenter.survey().is_open()
             || self.folder_coordinator.pending_order()
@@ -244,8 +283,6 @@ impl MainViewModel {
         {
             return ChangeSet::default();
         }
-        let presented = self.presented_path_of_current_entry();
-        let paths = survey_paths(&self.catalog, &self.survey_marks, presented.as_deref());
         let current = self.catalog.current_index();
         let Some(selected) = paths
             .iter()
@@ -257,6 +294,8 @@ impl MainViewModel {
         };
         self.clock.next_interaction();
         self.clear_event_status_keep_duplicate_hint();
+        // Rust-only (W4): a survey, not the two-photo view, until the latter says otherwise.
+        self.workspace.compare_by_survey = false;
         let changes = self.with_presenter(|presenter, env| presenter.open_survey(env, paths, &selected));
         self.finish_presenter_call(changes)
     }
@@ -264,6 +303,11 @@ impl MainViewModel {
     /// The mark key: [`toggle_survey_mark`](Self::toggle_survey_mark) and a status line that says what happened.
     pub fn mark_for_survey(&mut self) -> ChangeSet {
         let outcome = self.toggle_survey_mark();
+        self.show_mark_outcome(outcome)
+    }
+
+    /// The status line of a mark.
+    fn show_mark_outcome(&mut self, outcome: MarkOutcome) -> ChangeSet {
         let count = self.live_survey_marks();
         self.show_survey_text(match outcome {
             MarkOutcome::Marked => FeatureText::SurveyMarked { count },
@@ -296,13 +340,18 @@ impl MainViewModel {
             return self.show_operation_busy();
         }
         if survey_paths(&self.catalog, &self.survey_marks, None).is_empty() {
-            let settings = self.settings();
-            let router = ShortcutRouter::from_settings(&settings.shortcuts, &settings.actions);
-            let routed = router.try_resolve(KeyId::S, KeyId::NONE, KeyModifiers::NONE, self.route_state());
-            let mark_key = routed == Some(ReviewCommand::MARK_FOR_SURVEY);
-            return self.show_survey_text(FeatureText::SurveyNeedsTwo { mark_key });
+            return self.show_survey_needs_two();
         }
         self.open_survey()
+    }
+
+    /// The status line for fewer than two photos; it names the mark key only while that key marks.
+    pub(super) fn show_survey_needs_two(&mut self) -> ChangeSet {
+        let settings = self.settings();
+        let router = ShortcutRouter::from_settings(&settings.shortcuts, &settings.actions);
+        let routed = router.try_resolve(KeyId::S, KeyId::NONE, KeyModifiers::NONE, self.route_state());
+        let mark_key = routed == Some(ReviewCommand::MARK_FOR_SURVEY);
+        self.show_survey_text(FeatureText::SurveyNeedsTwo { mark_key })
     }
 
     fn show_survey_text(&mut self, sentence: FeatureText<'_>) -> ChangeSet {
@@ -602,6 +651,8 @@ impl MainViewModel {
         // Rust-only (C6): the marks and the survey belong to the folder being left. Closing first keeps a photo on
         // screen when the new scan fails.
         self.survey_marks.clear();
+        // Rust-only (W4): a wait for Develop was for a photo of the folder being left. The grid stays.
+        self.workspace.want_develop = None;
         // Rust-only (E4): the edit of the photo being left is saved.
         let mut unfiltered = self.leave_edit_mode();
         unfiltered.merge(self.close_survey());
@@ -775,6 +826,8 @@ impl MainViewModel {
             }
             result.merge(self.run_deferred(command));
         }
+        // Rust-only (W4): Develop may have waited for these keys.
+        result.merge(self.sync_develop_intent());
         // Rust-only (R5a): a parked key that changed nothing leaves no write whose report would let a close go on.
         self.show_close_failures();
         self.release_idle_waiters();
@@ -798,6 +851,7 @@ impl MainViewModel {
             Deferred::ToggleCaptureMember => self.toggle_capture_group_member_core(),
             Deferred::ToggleQuickCollection => self.toggle_in_collection(QUICK_COLLECTION),
             Deferred::Skip => self.skip_core(),
+            Deferred::Show { path, folder_epoch } => self.show_core(&path, folder_epoch),
             Deferred::FileTurn { ticket } => self.resume_file_turn(ticket),
             Deferred::Metadata {
                 change,
@@ -907,6 +961,69 @@ impl MainViewModel {
     /// C# `LastAsync()` (line 525): like `next`, target index `count - 1`.
     pub fn last(&mut self) -> ChangeSet {
         self.step(Deferred::Last)
+    }
+
+    /// Rust-only (W4): moves `delta` photos, stopping at the first and last one (the grid's row and page keys). Parks
+    /// like `next`.
+    pub fn step_by(&mut self, delta: i32) -> ChangeSet {
+        if delta == 0 {
+            return ChangeSet::default();
+        }
+        self.step(Deferred::StepBy(delta))
+    }
+
+    /// Rust-only (W4): shows the photo at `path` (a click on a grid or filmstrip cell). `folder_epoch` is the load the
+    /// cell was built from. It waits behind a pending Explorer order and finds the photo by its path when it runs; a
+    /// stale epoch or a missing path does nothing. In the survey it selects the cell when the photo is one, else it
+    /// closes the survey.
+    pub fn show_photo(&mut self, path: &str, folder_epoch: i64) -> ChangeSet {
+        if folder_epoch != self.folder_load_epoch || self.is_closed {
+            return ChangeSet::default();
+        }
+        let command = Deferred::Show {
+            path: path.to_owned(),
+            folder_epoch,
+        };
+        if self.park_if_order_pending(command) {
+            return ChangeSet::default();
+        }
+        self.show_core(path, folder_epoch)
+    }
+
+    pub(super) fn show_core(&mut self, path: &str, folder_epoch: i64) -> ChangeSet {
+        if folder_epoch != self.folder_load_epoch || self.is_closed {
+            return ChangeSet::default();
+        }
+        let Ok(slot) = usize::try_from(self.catalog.index_of(path)) else {
+            return ChangeSet::default();
+        };
+        let Ok(index) = i32::try_from(slot) else {
+            return ChangeSet::default();
+        };
+        let mut result = ChangeSet::default();
+        if self.presenter.survey().is_open() {
+            let cell = self
+                .presenter
+                .survey()
+                .cells()
+                .iter()
+                .position(|cell| eq_ignore_case(cell.path(), path));
+            if let Some(cell) = cell {
+                return self.survey_select(cell);
+            }
+            result = self.close_survey();
+        }
+        // A member of a capture group other than the entry's own path is asked for by name.
+        let path_override = (!eq_ignore_case(path, self.catalog.path_at(slot))).then(|| path.to_owned());
+        self.clock.next_interaction();
+        self.clear_event_status_keep_duplicate_hint();
+        result.merge(self.present_request(PresentRequest {
+            index,
+            allow_compare: true,
+            path_override,
+            include_capture_group_in_compare: false,
+        }));
+        result
     }
 
     fn step(&mut self, command: Deferred) -> ChangeSet {

@@ -31,7 +31,7 @@ use pr_app::input::pointer::{
 };
 use pr_app::input::primitives::{KeyModifiers, PointD, PointerButton, RectD};
 use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
-use pr_app::input::shortcut_router::{RouteState, ShortcutRouter, SurveyKeys};
+use pr_app::input::shortcut_router::{RouteState, ShortcutRouter, SurveyKeys, WorkspaceKeys};
 use pr_app::input::surface::ImageSurface;
 use pr_app::input::touchpad_gestures::WheelInput;
 use pr_app::misc::viewport_convergence::is_stable_viewport;
@@ -43,6 +43,7 @@ use pr_app::viewport::fit::{
     FitContinuation, FitStep, FitSurface, FitViewer, OperationVersion, apply_fit_resume, apply_fit_start,
 };
 use pr_app::viewport::types::ViewportSnapshot;
+use pr_app::workspace::strip::GridKey;
 use pr_core::abstractions::{Log, UiDispatcher, UiPriority};
 use pr_core::diagnostics::perf::PhotoReviewPerf;
 use pr_core::model::enums::InitialViewMode;
@@ -145,6 +146,20 @@ pub trait ShellInputHost {
     }
     /// Rust-only (C8): a left press on the cell `index` of the survey selects it. Default: nothing.
     fn select_survey_cell(&self, _index: usize) {}
+    /// Rust-only (W4): which keys of the workspace layout are on. Default: Classic.
+    fn workspace_keys(&self) -> WorkspaceKeys {
+        WorkspaceKeys::Off
+    }
+    /// Rust-only (W4): how many photos a grid key moves; only the grid knows its columns. Default: it does not say.
+    fn grid_step(&self, _key: GridKey) -> Option<i32> {
+        None
+    }
+    /// Rust-only (W4): the selected grid cell is on screen. Default: yes.
+    fn grid_selection_visible(&self) -> bool {
+        true
+    }
+    /// Rust-only (W4): scrolls the grid to the selected cell. Default: nothing.
+    fn reveal_grid_selection(&self) {}
 }
 
 /// Everything `ShellInput::new` needs (the C# constructor arguments plus the services the Rust controllers take per call).
@@ -931,6 +946,23 @@ impl InputCore {
 
     /// C# `ExecuteAsync(command)`: the viewport commands on the controllers, everything else on the host (after every borrow was released).
     fn execute_command(&self, command: ReviewCommand) -> Result<(), Box<dyn Error>> {
+        // Rust-only (W4): the grid covers the photo, so zoom and pan commands do nothing there.
+        if matches!(
+            command.kind,
+            ReviewCommandType::ToggleFit
+                | ReviewCommandType::ZoomIn
+                | ReviewCommandType::ZoomOut
+                | ReviewCommandType::ZoomActualSize
+                | ReviewCommandType::ZoomToggleActual
+                | ReviewCommandType::ClickZoom
+                | ReviewCommandType::CustomZoom
+                | ReviewCommandType::FitWidth
+                | ReviewCommandType::FitWidth2
+                | ReviewCommandType::FitHeight
+        ) && self.deps.host.workspace_keys() == WorkspaceKeys::Grid
+        {
+            return Ok(());
+        }
         if self.deps.host.is_compare_visible()
             && let Some(gesture) = self.compare_command_gesture(command.kind)
         {
@@ -940,6 +972,10 @@ impl InputCore {
         match command.kind {
             ReviewCommandType::ZoomActualSize => {
                 let step = self.run_pointer(|pointer, ctx| pointer.zoom_actual_size(ctx));
+                self.post_pointer_step(step);
+            }
+            ReviewCommandType::ZoomToggleActual => {
+                let step = self.run_pointer(|pointer, ctx| pointer.toggle_actual_size(ctx));
                 self.post_pointer_step(step);
             }
             ReviewCommandType::ToggleFit => self.apply_fit_impl(),
@@ -982,6 +1018,10 @@ impl InputCore {
             ReviewCommandType::ZoomIn => CompareGesture::ZoomIn,
             ReviewCommandType::ZoomOut => CompareGesture::ZoomOut,
             ReviewCommandType::ZoomActualSize => CompareGesture::ActualSize,
+            ReviewCommandType::ZoomToggleActual => CompareGesture::ClickZoom {
+                percent: 100,
+                toggles_fit: true,
+            },
             ReviewCommandType::ClickZoom => CompareGesture::ClickZoom {
                 percent: settings.click_zoom_percent,
                 toggles_fit: settings.click_zoom_key_toggles_fit,
@@ -1129,9 +1169,12 @@ impl InputCore {
         }
         // Rust-only (E4): in edit mode the arrows belong to the router, also when zoomed in.
         let editing = host.is_edit_mode();
+        // Rust-only (W4).
+        let workspace = host.workspace_keys();
         // An arrow the controller consumes decides about the glide itself; every other key stops it unconditionally.
         let arrow_consumed = modifiers == KeyModifiers::NONE
             && !editing
+            && workspace != WorkspaceKeys::Grid
             && !host.is_compare_visible()
             && self.run_pointer(|pointer, ctx| pointer.try_pan_by_arrow(ctx, key, is_repeat));
         if !arrow_consumed {
@@ -1173,6 +1216,7 @@ impl InputCore {
             collections_enabled: host.collections_enabled(),
             survey: SurveyKeys::of(host.survey_cells()),
             is_edit_mode: editing,
+            workspace,
         };
         let command = self.state.borrow().router.try_resolve(
             if is_system_key { KeyId::SYSTEM } else { key },
@@ -1185,11 +1229,19 @@ impl InputCore {
         };
         // R2-F-06: a file action never repeats while the key is held; the key is still swallowed.
         if !(is_repeat && command.kind.ignores_auto_repeat()) {
-            // Rust-only: an Esc that leaves edit mode or the survey is used up.
+            // Rust-only: an Esc that leaves edit mode or the survey is used up. (W4) In the workspace every Esc is:
+            // holding it must not end in the Classic "close".
             if key == KeyId::ESCAPE
-                && (command.kind == ReviewCommandType::ToggleEdit || command == ReviewCommand::TOGGLE_SURVEY)
+                && (command.kind == ReviewCommandType::ToggleEdit
+                    || command == ReviewCommand::TOGGLE_SURVEY
+                    || workspace != WorkspaceKeys::Off)
             {
                 self.escape_used.set(true);
+            }
+            // Rust-only (W4): in the grid a file key acts only on a cell that is on screen; else it only shows it.
+            if workspace == WorkspaceKeys::Grid && command.kind.acts_on_selection() && !host.grid_selection_visible() {
+                host.reveal_grid_selection();
+                return true;
             }
             self.execute_guarded(command);
         }
@@ -1252,8 +1304,17 @@ impl InputCore {
             return button == PointerButton::Left && self.compare_press(point);
         }
         match button {
-            PointerButton::Left if self.is_over_image(point) => self
-                .run_pointer(|pointer, ctx| pointer.on_image_press(ctx, PointerButton::Left, click_count, point, time)),
+            PointerButton::Left if self.is_over_image(point) => {
+                // Rust-only (W4): in the workspace a click zooms whatever the settings say.
+                let workspace_click = matches!(
+                    self.deps.host.workspace_keys(),
+                    WorkspaceKeys::Loupe | WorkspaceKeys::Develop
+                );
+                self.state.borrow_mut().pointer.set_workspace_click(workspace_click);
+                self.run_pointer(|pointer, ctx| {
+                    pointer.on_image_press(ctx, PointerButton::Left, click_count, point, time)
+                })
+            }
             PointerButton::Middle if self.is_inside_viewport(point) => {
                 if click_count == 1 && self.deps.host.has_images() {
                     let action = (self.deps.settings)().middle_click_action_or_default();

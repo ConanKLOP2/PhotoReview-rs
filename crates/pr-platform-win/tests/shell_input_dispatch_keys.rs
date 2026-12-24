@@ -16,6 +16,7 @@ use fixture::{LogLevel, Rig};
 use pr_app::input::key_id::KeyId;
 use pr_app::input::primitives::KeyModifiers;
 use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
+use pr_app::input::shortcut_router::WorkspaceKeys;
 use pr_platform_win::shell_input::dispatch::Predicate;
 
 fn cmd(kind: ReviewCommandType) -> ReviewCommand {
@@ -583,6 +584,61 @@ fn a_held_escape_that_closed_edit_mode_does_not_close_the_window() {
     rig.drain();
     assert_eq!(
         vec![ReviewCommand::TOGGLE_EDIT, ReviewCommand::CLOSE],
+        rig.host.commands_snapshot()
+    );
+}
+
+// ---- the workspace layout (Rust-only, W4) ----
+
+#[test]
+fn in_the_grid_arrows_move_the_selection_and_zoom_keys_leave_the_photo_alone() {
+    let rig = fitted_rig();
+    rig.host.workspace.set(WorkspaceKeys::Grid);
+    rig.fit();
+
+    rig.key_down(KeyId::RIGHT, false, false);
+    rig.key_down(KeyId::D1, false, false); // ZoomActualSize
+
+    assert_eq!(
+        rig.host
+            .commands_snapshot()
+            .iter()
+            .map(|command| command.kind)
+            .collect::<Vec<_>>(),
+        [ReviewCommandType::GridMove]
+    );
+    assert!(rig.viewer.borrow().is_fit());
+}
+
+#[test]
+fn a_file_key_on_a_hidden_grid_cell_only_reveals_it() {
+    let rig = fitted_rig();
+    rig.host.workspace.set(WorkspaceKeys::Grid);
+    rig.host.selection_hidden.set(true);
+
+    let (handled, _) = rig.key_down(KeyId::DELETE, false, false);
+
+    assert!(handled);
+    assert_eq!(rig.host.reveals.get(), 1);
+    assert!(rig.host.commands_snapshot().is_empty());
+
+    rig.host.selection_hidden.set(false);
+    rig.key_down(KeyId::DELETE, false, false);
+    assert_eq!(vec![cmd(ReviewCommandType::Recycle)], rig.host.commands_snapshot());
+}
+
+#[test]
+fn a_held_escape_stays_used_up_in_the_workspace() {
+    let rig = fitted_rig();
+    rig.host.workspace.set(WorkspaceKeys::Loupe);
+
+    rig.key_down(KeyId::ESCAPE, false, false);
+    rig.host.workspace.set(WorkspaceKeys::Off);
+    let (handled, _) = rig.key_down(KeyId::ESCAPE, true, false);
+
+    assert!(handled);
+    assert_eq!(
+        vec![cmd(ReviewCommandType::WorkspaceEscape)],
         rig.host.commands_snapshot()
     );
 }

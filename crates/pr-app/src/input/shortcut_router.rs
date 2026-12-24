@@ -7,8 +7,9 @@ use pr_core::settings::shortcuts::{ReviewAction, ShortcutMappings};
 
 use crate::input::key_id::KeyId;
 use crate::input::primitives::KeyModifiers;
-use crate::input::review_command::ReviewCommand;
+use crate::input::review_command::{PanelToggle, ReviewCommand};
 use crate::services::shortcut_key_name::try_parse;
+use crate::workspace::strip::GridKey;
 
 /// Rust-only (C8): which survey keys are on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -33,6 +34,22 @@ impl SurveyKeys {
     }
 }
 
+/// Rust-only (W4, plan section 1.7): which keys of the workspace layout are on. `Off` is the Classic layout.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WorkspaceKeys {
+    /// Classic: the router answers as without the workspace.
+    #[default]
+    Off,
+    Loupe,
+    Grid,
+    Compare,
+    Survey,
+    /// The Develop module, also while it waits for its photo.
+    Develop,
+    /// The crop frame is open (W15).
+    Crop,
+}
+
 /// The per-event flags of C# `TryResolve`: `isFullscreen`, `hasImage`, `hasComparePair`, `isCompareVisible`,
 /// `hasCapturePair`, plus the Rust-only flags. Built with [`RouteState::new`], which applies the C# defaults of the
 /// optional flags.
@@ -49,8 +66,11 @@ pub struct RouteState {
     pub collections_enabled: bool,
     /// Rust-only (C8): the survey keys.
     pub survey: SurveyKeys,
-    /// Rust-only (E4): edit mode is open: its keys act, the rating keys do not, Esc closes it.
+    /// Rust-only (E4): edit mode is open: its keys act, the rating keys do not (they do in the workspace), Esc closes
+    /// it.
     pub is_edit_mode: bool,
+    /// Rust-only (W4): the workspace keys.
+    pub workspace: WorkspaceKeys,
 }
 
 impl RouteState {
@@ -67,6 +87,7 @@ impl RouteState {
             collections_enabled: false,
             survey: SurveyKeys::Off,
             is_edit_mode: false,
+            workspace: WorkspaceKeys::Off,
         }
     }
 }
@@ -77,6 +98,9 @@ impl RouteState {
 pub struct ActionBinding {
     pub key: KeyId,
     pub index: usize,
+    /// Rust-only (W4): the action at this position still has its default key, operation and destination, so a
+    /// workspace key that wins over a default binding wins over it.
+    pub is_default: bool,
 }
 
 /// The single-key bindings of C# (`_fullscreenKey` ... `_renameFileKey`). `None` = disabled (empty or unparseable).
@@ -183,10 +207,19 @@ impl ShortcutRouter {
             KeyId::OEM_MINUS,
         );
         // The index is the position in the FULL list: a skipped entry does not renumber the later ones.
+        let defaults = ReviewAction::defaults(&|_| String::new(), "");
         self.actions = actions
             .iter()
             .enumerate()
-            .filter_map(|(index, action)| p(&action.shortcut).map(|key| ActionBinding { key, index }))
+            .filter_map(|(index, action)| {
+                let key = p(&action.shortcut)?;
+                let is_default = defaults.get(index).is_some_and(|default| {
+                    p(&default.shortcut) == Some(key)
+                        && default.operation == action.operation
+                        && default.destination == action.destination
+                });
+                Some(ActionBinding { key, index, is_default })
+            })
             .collect();
     }
 
@@ -217,6 +250,12 @@ impl ShortcutRouter {
 
         if b.fullscreen == Some(pressed) {
             return Some(ReviewCommand::FULLSCREEN);
+        }
+        // Rust-only (W4): the workspace keys come before every other rule; Classic never gets here.
+        if state.workspace != WorkspaceKeys::Off
+            && let Some(answer) = self.workspace_command(key, modifiers, state)
+        {
+            return answer;
         }
         // Rust-only (E4).
         if state.is_edit_mode && key == KeyId::ESCAPE {
@@ -279,10 +318,12 @@ impl ShortcutRouter {
             && let Some(command) = self.rating_command(key, modifiers)
         {
             // Rust-only (E4): a key that would rate does nothing in edit mode (it does not fall back to a zoom).
-            return (!state.is_edit_mode).then_some(command);
+            // (W4) The workspace Develop rates like Library.
+            return (!state.is_edit_mode || state.workspace != WorkspaceKeys::Off).then_some(command);
         }
         // Rust-only (L8): a key the user bound to a command or an action keeps that meaning.
-        if state.collections_enabled && !state.is_edit_mode && bare && key == KeyId::B && self.is_free(key) {
+        let collection_keys = !state.is_edit_mode || state.workspace != WorkspaceKeys::Off;
+        if state.collections_enabled && collection_keys && bare && key == KeyId::B && self.is_free(key) {
             return Some(ReviewCommand::TOGGLE_QUICK_COLLECTION);
         }
         // Rust-only (C8). A key the user bound to a command or an action keeps that meaning.
@@ -299,7 +340,11 @@ impl ShortcutRouter {
         }
         if !chord && is(b.compare) {
             let nothing_to_toggle = !state.is_compare_visible && !state.has_compare_pair;
-            return (!nothing_to_toggle).then_some(ReviewCommand::TOGGLE_COMPARE);
+            if nothing_to_toggle {
+                // Rust-only (W4): the workspace compares the photo with another one.
+                return (state.workspace != WorkspaceKeys::Off).then_some(ReviewCommand::TWO_PHOTO_VIEW);
+            }
+            return Some(ReviewCommand::TOGGLE_COMPARE);
         }
         if !chord && is(b.toggle_capture_member) && state.has_capture_pair && !state.is_compare_visible {
             return Some(ReviewCommand::TOGGLE_CAPTURE_MEMBER);
@@ -366,6 +411,158 @@ impl ShortcutRouter {
             }
         }
         None
+    }
+
+    /// Rust-only (W4): the key table of the workspace (plan section 1.7). `None`: the other rules decide. `Some(None)`:
+    /// the key does nothing. A "free" key acts only while nothing of the user is bound to it; an "over default" key
+    /// ([`over_default`](Self::over_default)) also wins over a binding that still has its default value.
+    fn workspace_command(
+        &self,
+        key: KeyId,
+        modifiers: KeyModifiers,
+        state: RouteState,
+    ) -> Option<Option<ReviewCommand>> {
+        let b = &self.bindings;
+        let is = |binding: Option<KeyId>| binding == Some(key);
+        let ctrl = modifiers.contains(KeyModifiers::CONTROL);
+        let bare = modifiers == KeyModifiers::NONE;
+        let shift = modifiers == KeyModifiers::SHIFT;
+        let ctrl_shift = modifiers == KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+        let develop = matches!(state.workspace, WorkspaceKeys::Develop | WorkspaceKeys::Crop);
+        let grid = state.workspace == WorkspaceKeys::Grid;
+        let found = |command: ReviewCommand| Some(Some(command));
+
+        // Never closes the window.
+        if key == KeyId::ESCAPE {
+            return found(if state.is_fullscreen {
+                ReviewCommand::EXIT_FULLSCREEN
+            } else {
+                ReviewCommand::WORKSPACE_ESCAPE
+            });
+        }
+        // Develop: Ctrl+Z is the edit history and never reaches the file undo, also with an empty history.
+        let zooms = is(b.toggle_fit) || is(b.zoom_in) || is(b.zoom_out);
+        if develop && ctrl && (is(b.undo) || (key == KeyId::Z && !zooms)) {
+            return found(ReviewCommand::EDIT_UNDO);
+        }
+        if key == KeyId::TAB && (bare || shift) {
+            return found(ReviewCommand::toggle_panels(if shift {
+                PanelToggle::All
+            } else {
+                PanelToggle::Sides
+            }));
+        }
+        if bare && self.is_free(key) {
+            let panel = match key {
+                KeyId::F5 => Some(PanelToggle::Top),
+                KeyId::F6 => Some(PanelToggle::Film),
+                KeyId::F7 => Some(PanelToggle::Left),
+                KeyId::F8 => Some(PanelToggle::Right),
+                _ => None,
+            };
+            if let Some(which) = panel {
+                return found(ReviewCommand::toggle_panels(which));
+            }
+        }
+        if !state.has_image {
+            return None;
+        }
+        if bare && self.is_free(key) {
+            match key {
+                KeyId::G => return found(ReviewCommand::SHOW_GRID),
+                KeyId::E => return found(ReviewCommand::SHOW_LOUPE),
+                KeyId::D => return found(ReviewCommand::SHOW_DEVELOP),
+                _ => {}
+            }
+        }
+        if grid {
+            if bare {
+                let arrow = match key {
+                    KeyId::LEFT => Some(GridKey::Left),
+                    KeyId::RIGHT => Some(GridKey::Right),
+                    KeyId::UP => Some(GridKey::Up),
+                    KeyId::DOWN => Some(GridKey::Down),
+                    _ => None,
+                };
+                if let Some(arrow) = arrow {
+                    return found(ReviewCommand::grid_move(arrow));
+                }
+            }
+            if bare && self.over_default(key) {
+                match key {
+                    KeyId::PAGE_UP => return found(ReviewCommand::grid_move(GridKey::PageUp)),
+                    KeyId::PAGE_DOWN => return found(ReviewCommand::grid_move(GridKey::PageDown)),
+                    KeyId::ENTER => return found(ReviewCommand::SHOW_LOUPE),
+                    _ => {}
+                }
+            }
+            if !modifiers.contains(KeyModifiers::ALT)
+                && !modifiers.contains(KeyModifiers::WINDOWS)
+                && self.over_default(key)
+            {
+                match key {
+                    KeyId::ADD | KeyId::OEM_PLUS => return found(ReviewCommand::cell_size(1)),
+                    KeyId::SUBTRACT | KeyId::OEM_MINUS => return found(ReviewCommand::cell_size(-1)),
+                    _ => {}
+                }
+            }
+        }
+        if bare && !grid && key == KeyId::Z && self.over_default(key) {
+            return found(ReviewCommand::ZOOM_TOGGLE_ACTUAL);
+        }
+        if bare && (key == KeyId::OEM5 || key == KeyId::OEM102) && self.is_free(key) {
+            return found(if develop {
+                ReviewCommand::TOGGLE_BEFORE_AFTER
+            } else {
+                ReviewCommand::TOGGLE_FILTER_BAR
+            });
+        }
+        if develop {
+            if bare && key == KeyId::R && self.over_default(key) {
+                return found(ReviewCommand::TOGGLE_CROP);
+            }
+            // The copy dialog must not open in the middle of an edit.
+            if (bare || shift) && key == KeyId::Y && self.over_default(key) {
+                return Some(None);
+            }
+            if ctrl_shift && key == KeyId::C {
+                return found(ReviewCommand::COPY_EDITS);
+            }
+            if ctrl_shift && key == KeyId::V {
+                return found(ReviewCommand::PASTE_EDITS);
+            }
+        }
+        if ctrl_shift && key == KeyId::E && state.survey != SurveyKeys::Open && !zooms {
+            return found(ReviewCommand::EXPORT_JPEG);
+        }
+        // The crop frame owns Enter: it must not reach the Move action (W15 applies the crop).
+        if state.workspace == WorkspaceKeys::Crop && bare && key == KeyId::ENTER {
+            return Some(None);
+        }
+        None
+    }
+
+    /// Rust-only (W4): no binding the user changed uses `key`; the listed default bindings do not count.
+    fn over_default(&self, key: KeyId) -> bool {
+        let mut user = self.bindings;
+        for (binding, default) in [
+            (&mut user.previous_folder, KeyId::PAGE_UP),
+            (&mut user.next_folder, KeyId::PAGE_DOWN),
+            (&mut user.undo, KeyId::Z),
+            (&mut user.refresh, KeyId::R),
+            (&mut user.copy_to_folder, KeyId::Y),
+            (&mut user.zoom_in, KeyId::ADD),
+            (&mut user.zoom_out, KeyId::SUBTRACT),
+        ] {
+            if *binding == Some(default) {
+                *binding = None;
+            }
+        }
+        !user.claims(key)
+            && !self
+                .actions
+                .iter()
+                .any(|action| action.key == key && !action.is_default)
     }
 
     /// Rust-only (E4): `E` opens and closes edit mode; in it Up/Down choose a parameter, `[`/`]` change it (Shift: large

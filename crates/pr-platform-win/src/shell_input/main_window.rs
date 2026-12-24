@@ -8,10 +8,12 @@ use std::sync::Arc;
 
 use pr_app::input::primitives::PointD;
 use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
+use pr_app::input::shortcut_router::WorkspaceKeys;
 use pr_app::services::contracts::ZoomPromptService;
 use pr_app::viewmodels::compare_view::CompareRequest;
 use pr_app::viewmodels::main::{ChangeSet, MainViewModel, PresentationBridge, SettingsSource, ViewerHandle};
 use pr_app::viewmodels::viewer_state::ViewerProperty;
+use pr_app::workspace::strip::GridKey;
 use pr_core::abstractions::{DialogService, FileSystem, Log, UiDispatcher};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::settings::app_settings::AppSettings;
@@ -260,6 +262,10 @@ impl ShellInputHost for MainWindowInputHost {
         self.query(|vm| vm.is_edit_mode()).unwrap_or(false)
     }
 
+    fn workspace_keys(&self) -> WorkspaceKeys {
+        self.query(|vm| vm.workspace_keys()).unwrap_or_default()
+    }
+
     fn next(&self) {
         self.call(|vm| vm.next());
     }
@@ -396,8 +402,33 @@ impl ShellInputHost for MainWindowInputHost {
             | ReviewCommandType::EditSelect
             | ReviewCommandType::EditAdjust
             | ReviewCommandType::EditReset => self.call(|vm| vm.apply_edit_command(command)),
+            // Rust-only (W4): without a grid to ask, only left and right move.
+            ReviewCommandType::GridMove => {
+                if let Some(key) = command.grid_key() {
+                    let delta = self.grid_step(key).unwrap_or(match key {
+                        GridKey::Left => -1,
+                        GridKey::Right => 1,
+                        _ => 0,
+                    });
+                    self.call(|vm| vm.step_by(delta));
+                }
+            }
+            ReviewCommandType::ShowGrid
+            | ReviewCommandType::ShowLoupe
+            | ReviewCommandType::ShowDevelop
+            | ReviewCommandType::TwoPhotoView
+            | ReviewCommandType::TogglePanels
+            | ReviewCommandType::CellSize
+            | ReviewCommandType::WorkspaceEscape
+            | ReviewCommandType::ToggleFilterBar
+            | ReviewCommandType::ToggleBeforeAfter
+            | ReviewCommandType::ToggleCrop
+            | ReviewCommandType::CopyEdits
+            | ReviewCommandType::PasteEdits
+            | ReviewCommandType::EditUndo => self.call(|vm| vm.apply_workspace_command(command)),
             // The viewport commands never arrive here: `ShellInput` handled them.
-            ReviewCommandType::ToggleFit
+            ReviewCommandType::ZoomToggleActual
+            | ReviewCommandType::ToggleFit
             | ReviewCommandType::ZoomIn
             | ReviewCommandType::ZoomOut
             | ReviewCommandType::ZoomActualSize

@@ -38,6 +38,7 @@ use super::library::LibraryState;
 use super::navigation::{Deferred, OwnershipRequest, PendingOpen};
 use super::notify_move::SinkLog;
 use super::rating::{AfterWrites, RatingSwitch, RatingSwitchEvent};
+use super::workspace::{WorkspaceEvent, WorkspaceState};
 use crate::coordinators::develop::{EditSource, ToneRenderer};
 use crate::coordinators::duplicate_cleanup::{DuplicateCleanupController, DuplicateCleanupEvent};
 use crate::coordinators::export::ExportEvent;
@@ -216,6 +217,8 @@ pub struct ChangeSet {
     pub catalog_changed: bool,
     /// Rust-only (R5b): the rating, flag or label shown may have changed (the badge repaints).
     pub metadata: bool,
+    /// Rust-only (W4): the workspace layout, module, view or panels may have changed. Never set in Classic.
+    pub workspace: bool,
 }
 
 impl ChangeSet {
@@ -229,6 +232,7 @@ impl ChangeSet {
             && self.image_changing.is_none()
             && !self.catalog_changed
             && !self.metadata
+            && !self.workspace
     }
 
     /// Adds `other` to `self` (set unions; `image_changing` keeps the first `Some`; `catalog_changed` is or-ed).
@@ -241,6 +245,7 @@ impl ChangeSet {
         self.compare = self.compare.union(other.compare);
         self.presenter.0 |= other.presenter.0;
         self.metadata |= other.metadata;
+        self.workspace |= other.workspace;
         if self.image_changing.is_none() {
             self.image_changing = other.image_changing;
         }
@@ -678,6 +683,8 @@ pub enum MainEvent {
     Export(ExportEvent),
     /// Rust-only (E4): a recipe was read or stored, or the save delay elapsed.
     Edit(EditEvent),
+    /// Rust-only (W4): `workspace.json` was written.
+    Workspace(WorkspaceEvent),
 }
 
 /// Adapter the composition root uses to build the `WorkerPort<E>` of each coordinator: runs the job on a [`BackgroundRunner`]
@@ -913,6 +920,9 @@ pub struct MainViewModel {
 
     // ---- Rust-only (E4): edit mode and its delayed saves (`edit`) ----
     pub(super) edit: EditMode,
+
+    // ---- Rust-only (W4): the workspace layout (`workspace`) ----
+    pub(super) workspace: WorkspaceState,
 }
 
 impl fmt::Debug for MainViewModel {
@@ -1019,6 +1029,7 @@ impl MainViewModel {
             survey_marks: SurveyMarks::default(),
             export: ExportState::default(),
             edit: EditMode::default(),
+            workspace: WorkspaceState::default(),
         }
     }
 
@@ -1074,6 +1085,7 @@ impl MainViewModel {
             collections_enabled: self.collections_enabled(),
             survey: SurveyKeys::of(Some(self.survey().cells().len())),
             is_edit_mode: self.is_edit_mode(),
+            workspace: self.workspace_keys(),
             ..RouteState::new(false, self.has_images())
         }
     }
@@ -1425,6 +1437,7 @@ impl MainViewModel {
             && self.collections.idle()
             && !self.is_exporting()
             && !self.edit_busy()
+            && !self.workspace_outstanding()
             && self.settings_reloads_waiting == 0
             && self.pending_worker_jobs == 0
             && !self.controller_present_outstanding
@@ -1459,6 +1472,8 @@ impl MainViewModel {
         result.merge(self.try_apply_view());
         // Rust-only (L8): last, so that the status line of the action does not cover it.
         result.merge(self.report_follow_failures());
+        // Rust-only (W4): Develop may wait for a photo that is on screen now.
+        result.merge(self.sync_develop_intent());
         result
     }
 
@@ -1484,6 +1499,7 @@ impl MainViewModel {
             MainEvent::Collections(event) => self.handle_collections_event(event),
             MainEvent::Export(event) => self.handle_export_event(event),
             MainEvent::Edit(event) => self.handle_edit_event(event),
+            MainEvent::Workspace(event) => self.handle_workspace_event(event),
         }
     }
 
@@ -1560,6 +1576,8 @@ impl MainViewModel {
         }
         // Rust-only (E4): edit mode follows the photo on screen. Every presentation passes here.
         result.merge(self.sync_edit_mode());
+        // Rust-only (W4): a wait for Develop ends here when the photo arrived or another one is selected.
+        result.merge(self.sync_develop_intent());
         result
     }
 

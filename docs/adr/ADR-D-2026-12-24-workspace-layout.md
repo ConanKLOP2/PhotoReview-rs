@@ -41,3 +41,12 @@ Sections 1.6 and 1.7 of the plan: the workspace owns the mouse outside the image
 
 - Known limits of the first version: panels are not readable by screen readers and not reachable by keyboard (keys and menus still cover the commands); no multi-select or batch actions; comparing two ordinary photos has no Select and Candidate roles; Develop has only the parameters of the current recipe.
 - The first step (geometry, scene, pointer machine, grid and filmstrip geometry, settings file) is pure code and is not wired to anything.
+
+### State and keys (step W4)
+
+- Module and view are derived: Develop while edit mode is open; view = open survey (Compare when it stands in for two photos), else Compare, else the grid flag, else Loupe. There is no separate "return view": the grid flag stays set under Compare and Survey, so closing them returns to it. This replaces `return_view` of the plan's section 1.1.
+- "Go to Develop" is a wish for one photo, dropped by any other view or photo. The router treats the wish as Develop, so Ctrl+Z cannot reach the file undo while the photo is on its way.
+- The edit history (100 steps per photo, this session only) keeps the recipe before and after each change. A recipe that did not come from the last step (another window, a replaced picture) ends the history of that photo instead of being overwritten by an older one.
+- In the grid a command that changes, marks or sends away the selected photo runs only while its cell is on screen; otherwise the key scrolls to it. Zoom and pan commands do nothing there.
+- A failed write of `workspace.json` is logged and does not hold a window close.
+
