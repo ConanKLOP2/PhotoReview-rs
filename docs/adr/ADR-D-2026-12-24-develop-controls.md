@@ -1,0 +1,20 @@
+# ADR-D-2026-12-24: more Develop controls and a History panel
+
+Status: Proposed (2026-12-24; the goal was asked for by the owner, the choices below are not confirmed; nothing is built yet).
+
+## Context
+
+P-506 limited quick edits to exposure, white balance, contrast and crop. On 2026-12-24 the owner lifted that limit. The facts, formulas, file format and steps are in [`DEVELOP-PLAN.md`](../DEVELOP-PLAN.md). Builds on [`ADR-D-2026-12-22-lightroom-features.md`](ADR-D-2026-12-22-lightroom-features.md).
+
+## Decision
+
+- New values: highlights, shadows, whites, blacks, vibrance, saturation, a tone curve with three points, quarter turns, straighten (±15°). They work on the whole photo; there are no brushes or masks.
+- One `Look` and one render function serve preview, thumbnail and export. Old recipes keep their exact pixels (golden hashes).
+- `edits.json` stays version 1. New values are one object `develop` per entry with a copy in `develop_backup`, because an older build deletes an entry that looks neutral to it. A value the app cannot read stops editing and exporting that photo; it is never ignored.
+- An unreadable `edits.json` refuses exports instead of writing them without edits.
+- Crop is stored on the unturned photo, so an older build still crops the same region.
+- History is per window session, keyed by path and picture.
+
+## Consequences
+
+An older build shows and exports without the new values, without a warning, and does not lose them. Strong lifts of an 8-bit source show noise and steps. Undo: revert the plan PRs; `edits.json` stays readable.
