@@ -556,6 +556,21 @@ impl MetadataIndex {
     /// The write of `change` is over (it failed, or only the file knows the text it wrote): drop it and forget the
     /// sidecar values, so the next request reads the disk again.
     pub fn forget_change(&mut self, photo: &str, change: &XmpChange) {
+        let key = self.drop_noted(photo, change);
+        self.outdate_sidecar(&key);
+    }
+
+    /// [`forget_change`](Self::forget_change) for many photos, in one pass over what is held.
+    pub fn forget_changes(&mut self, changes: &[(String, XmpChange)]) {
+        let keys: HashSet<String> = changes
+            .iter()
+            .map(|(photo, change)| self.drop_noted(photo, change))
+            .collect();
+        self.outdate_sidecars(&keys);
+    }
+
+    /// Drops the noted value of `change` and returns the key of `photo`.
+    fn drop_noted(&mut self, photo: &str, change: &XmpChange) -> String {
         let key = metadata_key(photo);
         if let Some(changed) = self.changed.get_mut(&key) {
             match change {
@@ -564,7 +579,7 @@ impl MetadataIndex {
                 XmpChange::Label(_) => changed.label = None,
             }
         }
-        self.outdate_sidecar(&key);
+        key
     }
 
     /// Rust-only (R7b): whether a JPEG without a sidecar shows the XMP inside itself. A change forgets every sidecar
@@ -607,18 +622,23 @@ impl MetadataIndex {
 
     /// Forget the sidecar values of `key`, also those the worker still holds or reports.
     fn outdate_sidecar(&mut self, key: &str) {
-        let revision = self.revisions.entry(key.to_owned()).or_default();
-        *revision += 1;
+        self.outdate_sidecars(&HashSet::from([key.to_owned()]));
+    }
+
+    fn outdate_sidecars(&mut self, keys: &HashSet<String>) {
+        for key in keys {
+            *self.revisions.entry(key.clone()).or_default() += 1;
+        }
         // A photo that still waits is read after the write, so its report counts; one already read is asked again.
         let mut waiting = HashSet::new();
         for job in &mut lock(&self.queue).waiting {
-            if job.needs.xmp && metadata_key(&job.photo) == key {
-                job.revision = *revision;
+            if job.needs.xmp && keys.contains(&metadata_key(&job.photo)) {
+                job.revision = revision_of(&self.revisions, &job.photo);
                 waiting.insert(ignore_case_key(&job.photo));
             }
         }
         for (path, entry) in &mut self.entries {
-            if metadata_key(path) == key {
+            if keys.contains(&metadata_key(path)) {
                 entry.meta.xmp = Loaded::Pending;
                 entry.asked.xmp = waiting.contains(path);
             }

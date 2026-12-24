@@ -607,10 +607,18 @@ impl MainViewModel {
 
     /// Re-reads the sidecar values a finished write made doubtful, if the view uses them.
     pub(super) fn forget_noted_change(&mut self, photo: &str, change: &XmpChange) {
+        self.forget_noted_changes(&[(photo.to_owned(), change.clone())]);
+    }
+
+    /// [`forget_noted_change`](Self::forget_noted_change) for many photos, in one pass over the folder.
+    pub(super) fn forget_noted_changes(&mut self, changes: &[(String, XmpChange)]) {
+        if changes.is_empty() {
+            return;
+        }
         let Some(index) = self.library.index.as_mut() else {
             return;
         };
-        index.forget_change(photo, change);
+        index.forget_changes(changes);
         let Some(needs) = self
             .library
             .view
@@ -620,13 +628,13 @@ impl MainViewModel {
         else {
             return;
         };
-        let key = metadata_key(photo);
+        let keys: std::collections::HashSet<String> = changes.iter().map(|(photo, _)| metadata_key(photo)).collect();
         let entries = self.catalog.base_entries();
         index.request(
             entries
                 .iter()
                 .map(pr_core::catalog::types::CatalogEntry::path)
-                .filter(|path| metadata_key(path) == key),
+                .filter(|path| keys.contains(&metadata_key(path))),
             needs,
         );
     }

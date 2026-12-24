@@ -1,0 +1,461 @@
+//! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): a rating, flag or label on the selected photos, and
+//! its Undo.
+//!
+//! A batch never queues: with anything else under way it is refused. It asks once, then hands one change per sidecar to
+//! the metadata writer in one pass, without the file-action gate: browsing goes on, and a file batch is refused until the
+//! writes are done. Failures are collected and reported together at the end, and preload and Compare are refreshed then,
+//! once. Esc drops the changes that still wait; a window close waits for them. Every count told is in selected photos.
+
+use std::collections::{HashMap, HashSet};
+
+use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension};
+use pr_core::metadata::{XmpChange, metadata_key};
+use pr_core::text::dotnet_path::get_file_name;
+use pr_core::text::ignore_case_key;
+
+use super::notify_move::SinkAction;
+use super::state::{ChangeSet, MainEvent, MainViewModel};
+use crate::coordinators::metadata::{BatchChange, MetadataCoordinator, UndoRecord, field};
+use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::localization::{batch_rating_texts, batch_texts};
+
+/// Per photo, the `ignore_case_key` of every photo and JPEG that is written for it.
+pub(super) type Covers = Vec<Vec<String>>;
+
+/// One batch, or one Undo of a batch, from its writes being accepted to its report.
+#[derive(Debug)]
+pub(super) struct RatingRun {
+    /// The ticket of the key that started the batch, kept in its writes, its records and the writes of its Undo.
+    stamp: u64,
+    /// The folder load it was started in.
+    epoch: i64,
+    undo: bool,
+    /// The selected photos at the key; empty for an Undo.
+    selected: Vec<String>,
+    /// One entry per photo counted; for a batch in the order of `selected`.
+    covers: Covers,
+    /// What was noted for the filter, by photo, to be forgotten for a change that is dropped.
+    noted: HashMap<String, XmpChange>,
+    /// Noted values to forget, all in one pass at the end.
+    pub(super) forget: Vec<(String, XmpChange)>,
+    failures: Vec<String>,
+    /// `ignore_case_key` of the photos whose write failed, and of those whose write was dropped.
+    failed: HashSet<String>,
+    dropped: HashSet<String>,
+    /// `Some` once a file was rewritten; true when the list got a new stat.
+    rewritten: Option<bool>,
+}
+
+fn hit(names: &[String], set: &HashSet<String>) -> bool {
+    names.iter().any(|name| set.contains(name))
+}
+
+fn record_names(record: &UndoRecord) -> Vec<String> {
+    std::iter::once(record.photo.as_str())
+        .chain(record.jpeg_path())
+        .map(ignore_case_key)
+        .collect()
+}
+
+fn is_jpeg(path: &str) -> bool {
+    extension_in(JPEG_EXTENSIONS, get_extension(path))
+}
+
+impl MainViewModel {
+    fn rating_text(&self, text: impl FnOnce(&str) -> String) -> String {
+        self.with_ctx(|ctx| text(ctx.texts.code()))
+    }
+
+    fn rating_batch_refused(&self) -> bool {
+        self.batch_running()
+            || self.rating_batch.is_some()
+            || self.is_file_action_in_progress()
+            || !self.queued_file_commands.is_empty()
+            || !self.deferred.is_empty()
+            || self.pending_open.is_some()
+            || self.folder_coordinator.pending_order()
+            || self.is_library_view_pending()
+            || self.metadata_outstanding()
+            || self.collections_outstanding()
+            || self.edit_outstanding()
+            || self.is_exporting()
+    }
+
+    /// One change per JPEG to write, and one for a sidecar that no such change writes. Two JPEGs of one base name
+    /// hold their own XMP each, so both are kept.
+    fn rating_targets(&self, selected: &[String]) -> Vec<BatchChange> {
+        let all: Vec<BatchChange> = selected
+            .iter()
+            .map(|photo| BatchChange {
+                photo: photo.clone(),
+                jpeg: self.jpeg_target(photo),
+            })
+            .collect();
+        let with_jpeg: HashSet<String> = all
+            .iter()
+            .filter(|one| one.jpeg.is_some())
+            .map(|one| metadata_key(&one.photo))
+            .collect();
+        let mut jpegs = HashSet::new();
+        let mut sidecars = HashSet::new();
+        all.into_iter()
+            .filter(|one| match &one.jpeg {
+                Some(jpeg) => jpegs.insert(ignore_case_key(jpeg)),
+                None => {
+                    let key = metadata_key(&one.photo);
+                    !with_jpeg.contains(&key) && sidecars.insert(key)
+                }
+            })
+            .collect()
+    }
+
+    /// What of `targets` is written for each of the `selected` photos.
+    fn rating_covers(&self, selected: &[String], targets: &[BatchChange]) -> Covers {
+        let mut by_jpeg: HashMap<String, Vec<String>> = HashMap::new();
+        let mut by_key: HashMap<String, Vec<String>> = HashMap::new();
+        for one in targets {
+            let mut names = vec![ignore_case_key(&one.photo)];
+            if let Some(jpeg) = &one.jpeg {
+                names.push(ignore_case_key(jpeg));
+                by_jpeg.insert(ignore_case_key(jpeg), names.clone());
+            }
+            by_key.entry(metadata_key(&one.photo)).or_default().extend(names);
+        }
+        selected
+            .iter()
+            .map(|photo| {
+                let held = match self.jpeg_target(photo) {
+                    Some(jpeg) => by_jpeg.get(&ignore_case_key(&jpeg)),
+                    None => by_key.get(&metadata_key(photo)),
+                };
+                held.cloned().unwrap_or_default()
+            })
+            .collect()
+    }
+
+    /// The photos the Undo of `records` takes back: those of the batch with `stamp` that one of them was written for.
+    fn undo_covers(&self, stamp: u64, records: &[UndoRecord]) -> Covers {
+        let names: Covers = records.iter().map(record_names).collect();
+        let written: HashSet<String> = names.iter().flatten().cloned().collect();
+        let mut covers: Covers = match &self.rating_covers {
+            Some((held, covers)) if *held == stamp => covers.iter().filter(|one| hit(one, &written)).cloned().collect(),
+            _ => Covers::new(),
+        };
+        // A file renamed since the batch is counted by itself.
+        let known: HashSet<String> = covers.iter().flatten().cloned().collect();
+        covers.extend(names.into_iter().filter(|one| !hit(one, &known)));
+        covers
+    }
+
+    /// A selected JPEG that neither its entry nor the selection shows a RAW for.
+    fn holds_jpeg_without_raw(&self, selected: &[String]) -> bool {
+        let others: HashSet<String> = selected
+            .iter()
+            .filter(|path| !is_jpeg(path))
+            .map(|path| metadata_key(path))
+            .collect();
+        selected.iter().any(|path| {
+            is_jpeg(path)
+                && !others.contains(&metadata_key(path))
+                && self
+                    .catalog
+                    .find(path)
+                    .is_none_or(|entry| entry.capture_group.is_none())
+        })
+    }
+
+    /// A rating, flag or label key with photos selected: one question, then all the writes at once. No auto-advance.
+    pub(super) fn rate_selection(&mut self, change: XmpChange) -> ChangeSet {
+        if self.is_closed {
+            return ChangeSet::default();
+        }
+        if self.rating_batch_refused() {
+            return self.show_operation_busy();
+        }
+        let epoch = self.folder_load_epoch;
+        let list = self.catalog.structural_version();
+        let selected = self.selected_photos();
+        let targets = self.rating_targets(&selected);
+        if targets.is_empty() {
+            return ChangeSet::default();
+        }
+        let rewrites = targets.iter().filter(|one| one.jpeg.is_some()).count();
+        let lone_jpeg = !self.jpeg_xmp && self.holds_jpeg_without_raw(&selected);
+        let title = self.rating_text(batch_rating_texts::title);
+        let question =
+            self.rating_text(|code| batch_rating_texts::confirm(code, &change, selected.len(), rewrites, lone_jpeg));
+        let folder_before = self.clock.current_folder();
+        if !self.dialog_service.show_confirmation(&title, &question) {
+            return self.set_status_text("");
+        }
+        // The dialog ran a nested loop.
+        if self.is_closed
+            || self.clock.current_folder() != folder_before
+            || epoch != self.folder_load_epoch
+            || list != self.catalog.structural_version()
+            || self.selected_photos() != selected
+            || !self.rating_enabled()
+            || self.rating_batch_refused()
+            || self.rating_targets(&selected) != targets
+        {
+            let text = self.rating_text(batch_rating_texts::list_changed);
+            return self.set_failure_status(&text);
+        }
+
+        // Its own ticket: no other write carries it, and R6 orders the batch against file actions by it.
+        let stamp = self.next_ticket;
+        self.next_ticket += 1;
+        let covers = self.rating_covers(&selected, &targets);
+        self.rating_covers = Some((stamp, covers.clone()));
+        let photos = covers.len();
+        let Some(metadata) = self.metadata.as_mut() else {
+            return ChangeSet::default();
+        };
+        let mut noted = HashMap::new();
+        for one in &targets {
+            if let Some(jpeg) = &one.jpeg {
+                self.presenter.note_rewriting(jpeg);
+            }
+            self.library.note_change(&one.photo, &change);
+            noted.insert(one.photo.clone(), change.clone());
+        }
+        metadata.submit_batch(&targets, &change, stamp);
+        self.rating_batch = Some(RatingRun {
+            stamp,
+            epoch,
+            undo: false,
+            selected,
+            covers,
+            noted,
+            forget: Vec::new(),
+            failures: Vec::new(),
+            failed: HashSet::new(),
+            dropped: HashSet::new(),
+            rewritten: None,
+        });
+        let mut result = self.rating_values_changed();
+        let text = self.rating_text(|code| batch_rating_texts::writing(code, photos));
+        result.merge(self.set_status_text(&text));
+        result
+    }
+
+    fn rating_values_changed(&mut self) -> ChangeSet {
+        self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
+        self.workspace.library_rev = self.workspace.library_rev.wrapping_add(1);
+        ChangeSet {
+            metadata: true,
+            workspace: self.workspace_layout_on(),
+            ..ChangeSet::default()
+        }
+    }
+
+    /// The write of `record` cannot be taken back: its old value is not known.
+    pub(super) fn old_value_unknown_text(&self, record: &UndoRecord) -> String {
+        self.rating_text(|code| {
+            let reason = text_for(code, FeatureText::OldValueUnknown);
+            text_for(
+                code,
+                FeatureText::NotUndone {
+                    value: field(&record.written),
+                    file: get_file_name(&record.photo),
+                    reason: &reason,
+                },
+            )
+        })
+    }
+
+    /// Ctrl+Z with a batch of changes on offer, the writes done and the gate turn held: one question, then every write.
+    /// A No leaves the batch on offer.
+    pub(super) fn undo_rating_batch(&mut self, stamp: u64) -> ChangeSet {
+        let Some(records) = self.metadata.as_ref().and_then(MetadataCoordinator::undo_batch) else {
+            return ChangeSet::default();
+        };
+        let covers = self.undo_covers(stamp, records);
+        let photos = covers.len();
+        let rewrites = records
+            .iter()
+            .map(|record| record.clone().restorable())
+            .filter(|record| record.previous.is_some() && record.jpeg_path().is_some())
+            .count();
+        let title = self.rating_text(batch_rating_texts::undo_title);
+        let question = self.rating_text(|code| batch_rating_texts::confirm_undo(code, photos, rewrites));
+        if self.is_closed
+            || !self.dialog_service.show_confirmation(&title, &question)
+            || self.metadata.as_ref().and_then(MetadataCoordinator::undo_stamp) != Some(stamp)
+        {
+            return ChangeSet::default();
+        }
+        let Some(records) = self.metadata.as_mut().and_then(MetadataCoordinator::take_undo_batch) else {
+            return ChangeSet::default();
+        };
+        let mut noted = HashMap::new();
+        let mut failures = Vec::new();
+        let mut failed = HashSet::new();
+        for record in &records {
+            let Some(previous) = &record.previous else {
+                failures.push(self.old_value_unknown_text(record));
+                failed.insert(ignore_case_key(&record.photo));
+                continue;
+            };
+            if let Some(jpeg) = record.jpeg_path() {
+                self.presenter.note_rewriting(jpeg);
+            }
+            self.library.note_change(&record.photo, previous);
+            noted.insert(record.photo.clone(), previous.clone());
+        }
+        if let Some(metadata) = self.metadata.as_mut() {
+            metadata.submit_undo_batch(&records);
+        }
+        let waiting = covers.iter().filter(|one| !hit(one, &failed)).count();
+        self.rating_batch = Some(RatingRun {
+            stamp,
+            epoch: self.folder_load_epoch,
+            undo: true,
+            selected: Vec::new(),
+            covers,
+            noted,
+            forget: Vec::new(),
+            failures,
+            failed,
+            dropped: HashSet::new(),
+            rewritten: None,
+        });
+        let mut result = self.rating_values_changed();
+        let text = self.rating_text(|code| batch_rating_texts::writing(code, waiting));
+        result.merge(self.set_status_text(&text));
+        // Nothing to write when no old value is known.
+        result.merge(self.finish_rating_batch_when_written());
+        result
+    }
+
+    pub(super) fn is_rating_batch(&self, stamp: u64) -> bool {
+        self.rating_batch.as_ref().is_some_and(|run| run.stamp == stamp)
+    }
+
+    pub(super) fn note_batch_failure(&mut self, photo: &str, text: String) {
+        if let Some(run) = self.rating_batch.as_mut() {
+            run.failed.insert(ignore_case_key(photo));
+            run.failures.push(text);
+        }
+    }
+
+    pub(super) fn note_batch_rewrite(&mut self, listed: bool) {
+        if let Some(run) = self.rating_batch.as_mut() {
+            run.rewritten = Some(listed || run.rewritten == Some(true));
+        }
+    }
+
+    /// Esc: the changes the writer has not taken are dropped. False when there are none.
+    pub(super) fn cancel_rating_batch(&mut self) -> bool {
+        let (Some(run), Some(metadata)) = (self.rating_batch.as_mut(), self.metadata.as_mut()) else {
+            return false;
+        };
+        let photos = metadata.cancel_waiting(run.stamp);
+        if photos.is_empty() {
+            return false;
+        }
+        for photo in &photos {
+            run.dropped.insert(ignore_case_key(photo));
+            if let Some(change) = run.noted.get(photo) {
+                run.forget.push((photo.clone(), change.clone()));
+            }
+        }
+        let writing = metadata.has_writes_stamped(run.stamp);
+        // With a write on its way, its report ends the batch.
+        if !writing {
+            self.inbox.send(MainEvent::RatingBatchStopped);
+        }
+        true
+    }
+
+    /// No write is left that would report: what a last report does.
+    pub(super) fn on_rating_batch_stopped(&mut self) -> ChangeSet {
+        let mut result = self.finish_rating_batch_when_written();
+        self.show_close_failures();
+        result.merge(self.resume_after_writes());
+        result.merge(self.run_parked());
+        self.release_idle_waiters();
+        result
+    }
+
+    /// Ends the batch once none of its writes is left: one refresh, one report.
+    pub(super) fn finish_rating_batch_when_written(&mut self) -> ChangeSet {
+        let written = self.rating_batch.as_ref().is_some_and(|run| {
+            self.metadata
+                .as_ref()
+                .is_none_or(|metadata| !metadata.has_writes_stamped(run.stamp))
+        });
+        if !written {
+            return ChangeSet::default();
+        }
+        let Some(mut run) = self.rating_batch.take() else {
+            return ChangeSet::default();
+        };
+        let mut forget = std::mem::take(&mut run.forget);
+        // A key pressed since holds the newer value.
+        if let Some(metadata) = self.metadata.as_ref() {
+            forget.retain(|(photo, change)| !metadata.has_newer_write(photo, change));
+        }
+        self.forget_noted_changes(&forget);
+        let mut result = self.rating_values_changed();
+        if let Some(listed) = run.rewritten {
+            result.merge(self.refresh_after_rewrites(listed));
+        }
+        if self.is_closed {
+            return result;
+        }
+        let same_folder = run.epoch == self.folder_load_epoch;
+        // A closing window shows what failed in its own dialog.
+        let closing = self.close_deferred.get();
+        if same_folder && !closing {
+            result.merge(self.select_unsaved(&run));
+        }
+        let failed = run.covers.iter().filter(|one| hit(one, &run.failed)).count();
+        let dropped = run
+            .covers
+            .iter()
+            .filter(|one| !hit(one, &run.failed) && hit(one, &run.dropped))
+            .count();
+        let done = run.covers.len().saturating_sub(failed + dropped);
+        let any_failed = !run.failures.is_empty();
+        let summary = self.rating_text(|code| {
+            if run.undo {
+                batch_rating_texts::undo_summary(code, done, failed, dropped)
+            } else {
+                batch_rating_texts::summary(code, done, failed, dropped)
+            }
+        });
+        result.merge(match (same_folder, any_failed) {
+            (true, true) => self.set_failure_status(&summary),
+            (true, false) => self.set_status_text(&summary),
+            // Never over what the folder opened since shows.
+            (false, true) => self.apply_sink_action(SinkAction::LateFailure(summary.clone())),
+            (false, false) => self.apply_sink_action(SinkAction::LateStatus(summary.clone())),
+        });
+        if any_failed && !closing {
+            let title = self.rating_text(if run.undo {
+                batch_rating_texts::undo_title
+            } else {
+                batch_rating_texts::title
+            });
+            let message = self.rating_text(|code| format!("{summary}\n\n{}", batch_texts::listed(code, &run.failures)));
+            self.dialog_service.show_error(&title, &message);
+        }
+        result
+    }
+
+    /// D5: what failed or was not written is selected again, while the set of the key is still the selection.
+    fn select_unsaved(&mut self, run: &RatingRun) -> ChangeSet {
+        let unsaved: Vec<String> = run
+            .selected
+            .iter()
+            .zip(&run.covers)
+            .filter(|(_, names)| hit(names, &run.failed) || hit(names, &run.dropped))
+            .map(|(path, _)| path.clone())
+            .collect();
+        if unsaved.is_empty() || unsaved.len() == run.selected.len() || self.selected_photos() != run.selected {
+            return ChangeSet::default();
+        }
+        self.select_after_batch(&unsaved)
+    }
+}

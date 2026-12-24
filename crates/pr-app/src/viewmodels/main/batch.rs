@@ -138,8 +138,13 @@ impl MainViewModel {
         self.batch.files.is_some() || self.batch.undo.is_some()
     }
 
-    /// Esc and a window close: the running batch or Undo stops after its current file. False when none runs.
-    pub fn cancel_batch(&self) -> bool {
+    /// Esc: the running batch or Undo stops after its current file. False when none runs.
+    pub fn cancel_batch(&mut self) -> bool {
+        self.cancel_file_batch() || self.cancel_rating_batch()
+    }
+
+    /// What a window close stops: the file batch or its Undo. The close waits for the writes of a rating batch.
+    pub(super) fn cancel_file_batch(&self) -> bool {
         let cancel = match (&self.batch.files, &self.batch.undo) {
             (Some(run), _) => &run.cancel,
             (None, Some(run)) => &run.cancel,
@@ -151,7 +156,7 @@ impl MainViewModel {
 
     /// The window is closed: no further file, and no restore session left open.
     pub(super) fn close_batch(&mut self) {
-        self.cancel_batch();
+        self.cancel_file_batch();
         if self.batch.undo.is_some() {
             self.end_batch_undo_session();
         }
@@ -790,7 +795,7 @@ impl MainViewModel {
     }
 
     /// Shows the first of `paths` in shown order, then selects them.
-    fn select_after_batch(&mut self, paths: &[String]) -> ChangeSet {
+    pub(super) fn select_after_batch(&mut self, paths: &[String]) -> ChangeSet {
         let keys: HashSet<String> = paths.iter().map(|path| ignore_case_key(path)).collect();
         let shown: Vec<String> = self
             .catalog

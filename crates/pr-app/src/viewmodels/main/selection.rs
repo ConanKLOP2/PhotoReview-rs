@@ -2,7 +2,9 @@
 //!
 //! The set itself is [`PhotoSelection`](crate::viewmodels::selection::PhotoSelection). It is live only in the Library
 //! Grid and Loupe: Develop, Compare and Survey keep it and do not use it; Classic never has one. While it is live, a
-//! command for one photo is refused.
+//! command for one photo acts on all of it (`batch`, `batch_rating`) or is refused.
+
+use pr_core::metadata::XmpChange;
 
 use super::state::{ChangeSet, MainProperty, MainViewModel};
 use super::workspace::workspace_change;
@@ -19,11 +21,11 @@ pub enum SelectKind {
     Range,
 }
 
-/// A command for one photo, refused while photos are selected.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A command for one photo; while photos are selected it has a batch path or is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PhotoCommand {
     File,
-    Metadata,
+    Metadata(XmpChange),
     Collection,
     Edit,
     Export,
@@ -91,14 +93,17 @@ impl MainViewModel {
         result
     }
 
-    /// `None`: there is no selection, the command acts on its one photo. `Some`: it was refused. A running batch
-    /// refuses them all: a command that waited for it would act on whatever is on screen afterwards.
+    /// `None`: there is no selection, the command acts on its one photo. `Some`: a batch took it or it was refused. A
+    /// running file batch refuses them all: a command that waited for it would act on whatever is on screen afterwards.
     pub(super) fn route_photo_command(&mut self, command: PhotoCommand) -> Option<ChangeSet> {
         if self.batch_running() {
             return Some(self.show_operation_busy());
         }
         if self.selected_count() == 0 {
             return None;
+        }
+        if let PhotoCommand::Metadata(change) = command {
+            return Some(self.rate_selection(change));
         }
         self.log
             .info(&format!("Refused while photos are selected: {command:?}"));

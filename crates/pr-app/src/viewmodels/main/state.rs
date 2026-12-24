@@ -31,6 +31,7 @@ use pr_imaging::service::PreviewImageService;
 use pr_l10n::template::LocArg;
 
 use super::batch::BatchState;
+use super::batch_rating::{Covers, RatingRun};
 use super::collections::{CollectionsEvent, CollectionsState};
 use super::commands::{ExternalEditorLauncher, QueuedFileCommand, UndoContext};
 use super::edit::{EditEvent, EditMode};
@@ -691,6 +692,8 @@ pub enum MainEvent {
     Workspace(WorkspaceEvent),
     /// Rust-only (multi-select): one step of a batch ended.
     BatchFiles(BatchFilesEvent),
+    /// Rust-only (multi-select): a rating batch was stopped with no write left that would report.
+    RatingBatchStopped,
 }
 
 /// Adapter the composition root uses to build the `WorkerPort<E>` of each coordinator: runs the job on a [`BackgroundRunner`]
@@ -934,6 +937,10 @@ pub struct MainViewModel {
     pub(super) selection: PhotoSelection,
     /// The batch that runs or is undone, and what the last one took out (`batch`).
     pub(super) batch: BatchState,
+    /// The rating, flag or label batch whose writes are outstanding (`batch_rating`).
+    pub(super) rating_batch: Option<RatingRun>,
+    /// The photos of the last rating batch, for the count its Undo tells.
+    pub(super) rating_covers: Option<(u64, Covers)>,
 
     // ---- Rust-only (E6): JPEG export (`export`) ----
     pub(super) export: ExportState,
@@ -1054,6 +1061,8 @@ impl MainViewModel {
             survey_marks: SurveyMarks::default(),
             selection: PhotoSelection::default(),
             batch: BatchState::default(),
+            rating_batch: None,
+            rating_covers: None,
             export: ExportState::default(),
             edit: EditMode::default(),
             workspace: WorkspaceState::default(),
@@ -1538,6 +1547,7 @@ impl MainViewModel {
             MainEvent::Edit(event) => self.handle_edit_event(event),
             MainEvent::Workspace(event) => self.handle_workspace_event(event),
             MainEvent::BatchFiles(event) => self.handle_batch_event(event),
+            MainEvent::RatingBatchStopped => self.on_rating_batch_stopped(),
         }
     }
 

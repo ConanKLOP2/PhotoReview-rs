@@ -31,7 +31,7 @@ use pr_core::edit::store::Fingerprint;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::{CollectionStore, QUICK_COLLECTION};
 use pr_core::library::json_store::StoreError;
-use pr_core::metadata::{Flag, Label, Rating, Replaced, XmpChange};
+use pr_core::metadata::{Replaced, XmpChange};
 use pr_core::settings::external_editors::ExternalEditor;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_core::sync::CancelToken;
@@ -251,14 +251,6 @@ impl Rig {
     }
 }
 
-fn rating() -> XmpChange {
-    XmpChange::Rating(Rating::new(3).expect("stars"))
-}
-
-fn metadata(vm: &mut MainViewModel, change: &XmpChange) {
-    vm.apply_metadata_command(ReviewCommand::metadata(change, true).expect("a command"));
-}
-
 /// What the shell calls for `kind`, when it is a command for one photo; false (nothing called) for any other. No
 /// wildcard: a new command has to be placed here.
 fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
@@ -270,9 +262,6 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
         K::RenameFile => {
             vm.prompt_rename_current();
         }
-        K::SetRating => metadata(vm, &rating()),
-        K::SetFlag => metadata(vm, &XmpChange::Flag(Flag::Picked)),
-        K::SetLabel => metadata(vm, &XmpChange::Label(Some(Label::Red))),
         K::ToggleQuickCollection => {
             vm.toggle_quick_collection();
         }
@@ -282,13 +271,16 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
         K::PasteEdits => {
             vm.apply_workspace_command(ReviewCommand::PASTE_EDITS);
         }
-        // Delete, Move, Copy and the configured actions take the whole selection (`batch_recycle.rs`,
-        // `batch_move_copy.rs`). The survey mark and the RAW/JPEG toggle stay single; the
+        // Delete, Move, Copy and the configured actions (`batch_recycle.rs`, `batch_move_copy.rs`) and rating, flag and
+        // label (`batch_rating.rs`) take the whole selection. The survey mark and the RAW/JPEG toggle stay single; the
         // rest is not about one photo, or is only routed in Develop, Compare or the survey, where there is no selection.
         K::Recycle
         | K::RunAction
         | K::MoveToFolder
         | K::CopyToFolder
+        | K::SetRating
+        | K::SetFlag
+        | K::SetLabel
         | K::MarkForSurvey
         | K::ToggleCaptureMember
         | K::Fullscreen
@@ -423,7 +415,10 @@ fn every_command_for_one_photo_is_refused_with_a_selection() {
         rig.env.vm.set_status_text("");
         let refused = photo_command(&mut rig.env.vm, kind);
         use ReviewCommandType as K;
-        let batched = matches!(kind, K::Recycle | K::RunAction | K::MoveToFolder | K::CopyToFolder);
+        let batched = matches!(
+            kind,
+            K::Recycle | K::RunAction | K::MoveToFolder | K::CopyToFolder | K::SetRating | K::SetFlag | K::SetLabel
+        );
         if kind.acts_on_selection() && !batched {
             assert_eq!(refused, kind.takes_selection(), "{kind:?}");
         }
@@ -439,9 +434,6 @@ fn every_menu_panel_and_toolbar_action_on_a_photo_is_refused_with_a_selection() 
     let current = rig.paths[0].clone();
     let epoch = rig.env.vm.folder_load_epoch();
 
-    rig.refused("rating menu and toolbar", |vm| {
-        vm.apply_metadata_from_menu(&current, rating());
-    });
     rig.refused("collections menu and panel", |vm| {
         vm.apply_collection_action(&current, epoch, &CollectionAction::Toggle(QUICK_COLLECTION.to_owned()));
     });

@@ -362,7 +362,7 @@ impl MainViewModel {
         if !self.rating_enabled() {
             return ChangeSet::default();
         }
-        if let Some(refused) = self.route_photo_command(PhotoCommand::Metadata) {
+        if let Some(refused) = self.route_photo_command(PhotoCommand::Metadata(change.clone())) {
             return refused;
         }
         if matches!(self.after_writes, Some(AfterWrites::Undo { .. })) {
@@ -435,7 +435,7 @@ impl MainViewModel {
 
     /// Rust-only (R7b): the JPEG a change of `photo` is also written into, with the switch on: `photo` itself, or the
     /// JPEG of the capture pair that `photo` is shown as one photo with.
-    fn jpeg_target(&self, photo: &str) -> Option<String> {
+    pub(super) fn jpeg_target(&self, photo: &str) -> Option<String> {
         if !self.jpeg_xmp {
             return None;
         }
@@ -459,6 +459,13 @@ impl MainViewModel {
     /// Rust-only (R7b): a write changed the size and write time of a photo, not its pixels. Everything that keys on
     /// them follows, so nothing is decoded again and nothing stale is shown.
     fn after_rewrite(&mut self, rewritten: &Rewritten) -> ChangeSet {
+        let (mut result, listed) = self.rekey_rewritten(rewritten);
+        result.merge(self.refresh_after_rewrites(listed));
+        result
+    }
+
+    /// The part of [`after_rewrite`](Self::after_rewrite) that is per file. True when the list has a new stat.
+    fn rekey_rewritten(&mut self, rewritten: &Rewritten) -> (ChangeSet, bool) {
         let Rewritten { path, before, after } = rewritten;
         let (before, after): (FileStat, FileStat) = (*before, *after);
         if let Some(rewrites) = &self.rewrites {
@@ -483,16 +490,25 @@ impl MainViewModel {
                 .into_iter()
                 .find(|entry| eq_ignore_case(entry.path(), path))
         });
+        let mut listed = false;
         if let Some(entry) = known.filter(|entry| entry.matches(&before))
             && let Ok(length) = i64::try_from(after.length)
         {
             self.catalog
                 .update_metadata(path, length, after.last_write_utc, entry.width, entry.height);
-            if let Some(preload) = &self.preload_controller {
-                preload.catalog_changed(&self.catalog);
-                if self.catalog.current_index() >= 0 {
-                    drop(preload.preload_around(self.catalog.current_index()));
-                }
+            listed = true;
+        }
+        (result, listed)
+    }
+
+    /// The part of [`after_rewrite`](Self::after_rewrite) that a batch does once: preload, when the list has a new stat
+    /// (`listed`), and Compare.
+    pub(super) fn refresh_after_rewrites(&mut self, listed: bool) -> ChangeSet {
+        let mut result = ChangeSet::default();
+        if listed && let Some(preload) = &self.preload_controller {
+            preload.catalog_changed(&self.catalog);
+            if self.catalog.current_index() >= 0 {
+                drop(preload.preload_around(self.catalog.current_index()));
             }
         }
         // Compare writes the size and hash of both files under them.
@@ -533,29 +549,20 @@ impl MainViewModel {
         {
             return None;
         }
-        let metadata = self.metadata.as_mut()?;
+        if self.metadata.as_ref()?.undo_batch().is_some() {
+            return Some(self.undo_rating_batch(stamp));
+        }
         // With two places, one whose old value cannot be written is left out and said so.
-        let record = metadata.take_undo()?.restorable();
+        let record = self.metadata.as_mut()?.take_undo()?.restorable();
         let Some(previous) = record.previous.clone() else {
-            let text = self.with_ctx(|ctx| {
-                let code = ctx.texts.code();
-                let reason = text_for(code, FeatureText::OldValueUnknown);
-                text_for(
-                    code,
-                    FeatureText::NotUndone {
-                        value: field(&record.written),
-                        file: get_file_name(&record.photo),
-                        reason: &reason,
-                    },
-                )
-            });
+            let text = self.old_value_unknown_text(&record);
             return Some(self.set_failure_status(&text));
         };
         if let Some(jpeg) = record.jpeg_path() {
             self.presenter.note_rewriting(jpeg);
         }
         self.library.note_change(&record.photo, &previous);
-        metadata.submit_undo(&record, previous);
+        self.metadata.as_mut()?.submit_undo(&record, previous);
         self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
         self.workspace.library_rev = self.workspace.library_rev.wrapping_add(1);
         Some(ChangeSet {
@@ -600,6 +607,8 @@ impl MainViewModel {
     pub(super) fn handle_metadata_event(&mut self, event: MetadataEvent) -> ChangeSet {
         let shown = self.action_source();
         let before = shown.as_deref().map(|photo| self.metadata_value(photo));
+        // A batch reports once, at its end.
+        let in_batch = event.stamp().is_some_and(|stamp| self.is_rating_batch(stamp));
         let Some(metadata) = self.metadata.as_mut() else {
             return ChangeSet::default();
         };
@@ -622,33 +631,42 @@ impl MainViewModel {
         // Rust-only (L5): a written value counts until a reload reads the file again; after an undo it is read now.
         if let Some((photo, change)) = saved {
             if reread {
-                self.forget_noted_change(&photo, &change);
+                self.forget_after_write(in_batch, photo, change);
             } else {
                 self.library.settle_change(&photo, &change);
             }
         }
         // Rust-only (L5): the index reads the written text from the file instead of guessing it.
         if let Some((photo, change)) = written {
-            self.forget_noted_change(&photo, &change);
+            self.forget_after_write(in_batch, photo, change);
         }
         let mut result = ChangeSet {
             metadata: before != shown.as_deref().map(|photo| self.metadata_value(photo)),
             ..ChangeSet::default()
         };
-        if wrote || not_saved.is_some() {
+        // A batch recounts once, at its end.
+        if !in_batch && (wrote || not_saved.is_some()) {
             self.note_library_values(&mut result);
         }
         if reread {
             self.metadata_requested = None;
             self.refresh_metadata_read();
         }
-        if let Some((file, value)) = undone {
+        if let Some((file, value)) = undone
+            && !in_batch
+        {
             let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::Undone { value, file: &file }));
             result.merge(self.set_status_text(&text));
         }
         // Before anything that waited for this write starts: it must see the new stat.
         if let Some(rewritten) = &rewritten {
-            result.merge(self.after_rewrite(rewritten));
+            if in_batch {
+                let (changes, listed) = self.rekey_rewritten(rewritten);
+                result.merge(changes);
+                self.note_batch_rewrite(listed);
+            } else {
+                result.merge(self.after_rewrite(rewritten));
+            }
         }
         if let Some(not_saved) = not_saved {
             // An Undo that waited for this write would now revert something older than what was asked for.
@@ -675,15 +693,20 @@ impl MainViewModel {
                 .as_ref()
                 .is_some_and(|metadata| metadata.has_newer_write(&not_saved.photo, &not_saved.change))
             {
-                self.forget_noted_change(&not_saved.photo, &not_saved.change);
+                self.forget_after_write(in_batch, not_saved.photo.clone(), not_saved.change.clone());
             }
             let text = self.with_ctx(|ctx| not_saved.message(ctx.texts.code()));
             self.log.error(&text, None);
-            result.merge(self.set_failure_status(&text));
             if self.close_deferred.get() {
-                self.close_failures.push(text);
+                self.close_failures.push(text.clone());
+            }
+            if in_batch {
+                self.note_batch_failure(&not_saved.photo, text);
+            } else {
+                result.merge(self.set_failure_status(&text));
             }
         }
+        result.merge(self.finish_rating_batch_when_written());
         // Before anything can release a gate: a waiting close must not run under the dialog.
         self.show_close_failures();
         result.merge(self.resume_after_writes());
@@ -691,6 +714,14 @@ impl MainViewModel {
         result.merge(self.run_parked());
         self.release_idle_waiters();
         result
+    }
+
+    /// Forgets a noted value now, or for a batch with all its others at its end.
+    fn forget_after_write(&mut self, in_batch: bool, photo: String, change: XmpChange) {
+        match self.rating_batch.as_mut().filter(|_| in_batch) {
+            Some(run) => run.forget.push((photo, change)),
+            None => self.forget_noted_change(&photo, &change),
+        }
     }
 
     /// The status line goes with the window, so what failed during a deferred close is also shown in a dialog, once

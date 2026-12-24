@@ -19,6 +19,7 @@
 //! | `thumbnails` | Rust-only (W7): the thumbnails and badges of the workspace cells |
 
 mod batch;
+mod batch_rating;
 mod collections;
 pub mod commands;
 mod edit;
