@@ -1198,3 +1198,72 @@ fn an_unreadable_edit_affects_that_photo_only_and_is_not_overwritten() {
         assert_eq!(f.json()["edits"][0], kept, "{develop}");
     }
 }
+
+#[test]
+fn values_an_older_reset_dropped_come_back_to_the_entry_it_makes_next() {
+    let f = Fixture::new();
+    let a = f.photo("a.jpg", b"x");
+    f.save(&a, b"x", developed(50, -40));
+
+    f.old_save(&a, b"x", OldRecipe::default());
+    f.old_save(&a, b"x", old_exposure(10));
+
+    assert_eq!(f.found(&a, b"x"), Match::Exact(developed(10, -40)));
+    f.save(&f.path("other.jpg"), b"yy", exposure(1));
+    assert_eq!(f.json()["edits"][0]["develop"], json!({"highlights": -40}));
+}
+
+/// The accepted limit of giving a record back without comparing its stamp.
+#[test]
+fn a_live_record_goes_to_the_copy_an_older_adopt_put_in_place_of_its_gone_entry() {
+    let f = Fixture::new();
+    let (b, c) = (f.photo("b.jpg", b"x"), f.photo("c.jpg", b"x"));
+    f.save(&b, b"x", developed(0, 20));
+    f.save(&c, b"x", exposure(5));
+    // Another picture at the path: the entry is now gone, its backup still says live.
+    f.old_save(&b, b"yy", old_exposure(1));
+    f.photo("b.jpg", b"x");
+    fs::remove_file(&c).expect("moved back");
+
+    f.old_open(&b, b"x");
+
+    assert_eq!(f.found(&b, b"x"), Match::Exact(developed(5, 20)));
+}
+
+#[test]
+fn an_unreadable_edit_is_reported_for_a_rewritten_file_and_a_gone_entry() {
+    let f = Fixture::new();
+    let rewritten = entry(r"C:\a.tif", b"x", r#","develop":{"process":2}"#);
+    let gone = entry(r"C:\b.jpg", b"zzz", r#","gone":true,"develop":{"process":2}"#);
+    f.put(format!(r#"{{"version":1,"edits":[{rewritten},{gone}]}}"#).as_bytes());
+
+    assert_eq!(f.found(r"C:\a.tif", b"yy"), Match::Unreadable);
+    assert_eq!(f.found(r"C:\b.jpg", b"zzz"), Match::Unreadable);
+}
+
+#[test]
+fn a_reset_of_a_copy_stays_reset_beside_an_unreadable_edit() {
+    let f = Fixture::new();
+    let bad = entry(r"C:\a.jpg", b"x", r#","develop":{"process":2}"#);
+    let mine = entry(r"C:\b.jpg", b"x", r#","exposure":5"#);
+    f.put(format!(r#"{{"version":1,"edits":[{bad},{mine}]}}"#).as_bytes());
+
+    f.save(r"C:\b.jpg", b"x", EditRecipe::default());
+
+    assert_eq!(f.found(r"C:\b.jpg", b"x"), Match::Exact(EditRecipe::default()));
+}
+
+#[test]
+fn a_save_writes_the_live_entry_although_a_gone_one_of_the_same_key_follows() {
+    let f = Fixture::new();
+    let live = entry(r"C:\a.jpg", b"x", r#","exposure":1"#);
+    let gone = entry(r"C:\a.jpg", b"x", r#","gone":true,"exposure":2"#);
+    f.put(format!(r#"{{"version":1,"edits":[{live},{gone}]}}"#).as_bytes());
+
+    f.save(r"C:\a.jpg", b"x", exposure(7));
+
+    let value = f.json();
+    assert_eq!(value["edits"][0]["exposure"], 7);
+    let kept: Value = serde_json::from_str(&gone).expect("json");
+    assert_eq!(value["edits"][1], kept);
+}

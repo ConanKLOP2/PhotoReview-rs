@@ -566,6 +566,9 @@ fn parse_backup(item: &Value) -> Option<Backup<'_>> {
 /// - a record whose path and picture have no entry at all makes one with neutral older values, before the others.
 ///
 /// A record never crosses between a live and a `gone` entry, and of several for one place the last counts.
+///
+/// A limit: an older adopt over an entry it had marked `gone` leaves a live entry that looks like its reset followed by
+/// an edit, so the record of the live entry from before goes to that copy.
 fn healed(fields: &Map<String, Value>) -> Result<(Vec<Value>, Vec<EditEntry>), StoreError> {
     let entries = parse(fields)?;
     let mut list = fields.get(EDITS).and_then(Value::as_array).cloned().unwrap_or_default();
