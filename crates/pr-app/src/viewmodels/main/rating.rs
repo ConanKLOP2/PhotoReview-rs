@@ -216,6 +216,8 @@ impl MainViewModel {
     /// Switch the rating feature on or off; accepted changes are still written.
     pub fn set_rating_enabled(&mut self, enabled: bool) -> ChangeSet {
         self.rating_enabled = enabled;
+        // The filter panel offers the rating facets only with rating on.
+        self.workspace.library_rev = self.workspace.library_rev.wrapping_add(1);
         self.refresh_metadata_read();
         ChangeSet {
             metadata: true,
@@ -306,6 +308,7 @@ impl MainViewModel {
         self.library.note_change(&photo, &change);
         metadata.submit_stamped(&photo, change, pressed_at);
         self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
+        self.workspace.library_rev = self.workspace.library_rev.wrapping_add(1);
         true
     }
 
@@ -345,6 +348,7 @@ impl MainViewModel {
         self.library.note_change(&record.photo, &previous);
         metadata.submit_undo(&record, previous);
         self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
+        self.workspace.library_rev = self.workspace.library_rev.wrapping_add(1);
         Some(ChangeSet {
             metadata: true,
             ..ChangeSet::default()
@@ -398,6 +402,8 @@ impl MainViewModel {
         let reread = event
             .undone()
             .is_some_and(|(_, change)| matches!(change, XmpChange::Label(Some(_))));
+        // A sidecar read, done for every photo shown, changes no count of the filter panel; a write does.
+        let wrote = saved.is_some() || written.is_some() || undone.is_some();
         let not_saved = metadata.complete(event);
         self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
         // Rust-only (L5): a written value counts until a reload reads the file again.
@@ -416,6 +422,9 @@ impl MainViewModel {
             metadata: before != shown.as_deref().map(|photo| self.metadata_value(photo)),
             ..ChangeSet::default()
         };
+        if wrote || not_saved.is_some() {
+            self.note_library_values(&mut result);
+        }
         if reread {
             self.metadata_requested = None;
             self.refresh_metadata_read();
