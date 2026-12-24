@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use overlay_fakes::RecordingDrawContext;
 use overlay_shell_fixture::{CountingWake, QueuePoster, Rig, RigOptions, ShellTips, ShellVm, only, timeline, xy};
-use pr_app::input::primitives::PointD;
+use pr_app::input::primitives::{PointD, RectD};
 use pr_app::overlay::tools_menu::OverlayCommands;
 use pr_app::viewmodels::compare::CompareProperty;
 use pr_app::viewmodels::info_overlay::InfoOverlayProperty;
@@ -538,6 +538,52 @@ fn tools_menu_anchor_adds_the_client_origin_in_dips() {
         [PointD {
             x: 150.0 + tools.x,
             y: 75.0 + tools.y + tools.height
+        }]
+    );
+}
+
+// Rust-only (image area): the overlay lays out in the area; real pixels hit it, and what leaves the window adds the origin back.
+#[test]
+fn with_an_image_area_hits_tooltips_and_the_menu_anchor_use_the_area_origin() {
+    let rig = Rig::with(RigOptions {
+        area: Some(RectD {
+            x: 100.0,
+            y: 40.0,
+            width: 800.0,
+            height: 600.0,
+        }),
+        ..RigOptions::default()
+    });
+    rig.os.origin.set((300, 150));
+    rig.poster.run_all(); // creates the tooltip control
+    rig.draw();
+    let tools = rig.bounds_of(OverlayButton::Tools);
+    assert!(
+        tools.x + tools.width <= 800.0 && tools.y + tools.height <= 600.0,
+        "{tools:?}"
+    );
+
+    let bounds = rig.tips.bounds.borrow().clone();
+    assert!(
+        bounds.contains(&RectD {
+            x: tools.x + 100.0,
+            y: tools.y + 40.0,
+            width: tools.width,
+            height: tools.height
+        }),
+        "the Tools tooltip is in client coordinates: {bounds:?}"
+    );
+
+    let x = (tools.x + tools.width / 2.0 + 100.0).round() as i16;
+    let y = (tools.y + tools.height / 2.0 + 40.0).round() as i16;
+    assert_eq!(rig.window.dispatch(WM_LBUTTONDOWN, 1, xy(x, y)), Some(0));
+    assert_eq!(rig.window.dispatch(WM_LBUTTONUP, 0, xy(x, y)), Some(0));
+
+    assert_eq!(
+        rig.menus.anchors.borrow().as_slice(),
+        [PointD {
+            x: 300.0 + 100.0 + tools.x,
+            y: 150.0 + 40.0 + tools.y + tools.height
         }]
     );
 }

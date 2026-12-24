@@ -7,6 +7,7 @@
 //! |---|---|
 //! | `core` | `ShellMainWindow.cs` 1-226: options, fields, constructor, `RegisterFeatures`, `AttachRenderer`, `OpenInitialAsync` |
 //! | `lifecycle` | `ShellMainWindow.cs` 226-452: forwarded open, layout and decode box, change fan-out, closing, closed, `Dispose` |
+//! | `image_area` | Rust-only: the image area of the workspace layout (window adapter, offset drawing) |
 //! | `frame` | `ShellMainWindow.Frame.cs`: `Present`, `RenderNow`, first-present events |
 //! | `scrollbars` | `ShellMainWindow.ScrollBars.cs`: registration and drawing of the scroll bars |
 //! | `viewing` | `ShellMainWindow.Viewing.cs`: composer, prefetcher, image changes, GPU cache retain and clear |
@@ -19,6 +20,7 @@
 
 pub mod core;
 pub mod frame;
+pub mod image_area;
 pub mod lifecycle;
 pub mod lookup_pool;
 pub(crate) mod modal_intents;

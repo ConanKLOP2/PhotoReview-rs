@@ -341,7 +341,7 @@ impl MainWindowMenuAdapter {
     fn new(inner: &MainWindowInner) -> Self {
         Self {
             id: inner.id(),
-            window: Rc::clone(inner.window()) as Rc<dyn ShellWindowApi>,
+            window: Rc::clone(inner.image_window()) as Rc<dyn ShellWindowApi>,
             settings: inner.view_model().borrow().settings_source(),
             log: Arc::clone(inner.log()),
             shell_errors: inner

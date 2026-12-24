@@ -105,6 +105,15 @@ pub trait ShellWindowApi {
     fn has_pointer_capture(&self) -> bool;
     /// C# `ScreenToClientDip(PointD screenPixel)`.
     fn screen_to_client_dip(&self, screen_pixel: PointD) -> PointD;
+    /// Client pixels of a mouse message to client DIP (a `dpi_scale` that is not positive counts as 1).
+    fn client_pixel_to_dip(&self, x: i32, y: i32) -> PointD {
+        let scale = self.dpi_scale();
+        let scale = if scale <= 0.0 { 1.0 } else { scale };
+        PointD {
+            x: f64::from(x) / scale,
+            y: f64::from(y) / scale,
+        }
+    }
     /// C# `Close()`: synchronous `WM_CLOSE`; a `Closing` handler may cancel.
     fn close(&self);
 }

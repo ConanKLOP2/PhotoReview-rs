@@ -14,7 +14,7 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pr_app::coordinators::export::ExportOptions;
-use pr_app::input::primitives::{PointD, SizeD};
+use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::input::shortcut_router::RouteState;
 use pr_app::menus::collections::{CollectionAction, CollectionItem, CollectionMenuState};
@@ -31,6 +31,7 @@ use pr_platform_win::host::contracts::{
     WindowMessageHandler,
 };
 use pr_platform_win::host::error::HostError;
+use pr_platform_win::host::main_window::image_area::ImageAreaWindow;
 use pr_platform_win::shell_menus::controller::{
     ActionResult, ContextMenuActions, ContextMenuController, MenuFileTarget, PopupMenuHost, ZOOM_PRESET_PREFIX,
     try_parse_preset,
@@ -1312,6 +1313,39 @@ fn right_click_beyond_the_client_edges_is_left_to_the_system_menu() {
     }
 
     assert_eq!(h.env.host.show_count.get(), 0);
+}
+
+// Rust-only (image area): the menu belongs to the area; the keyboard menu opens at its centre.
+#[test]
+fn with_an_image_area_the_menu_opens_at_the_area_centre_and_not_outside_the_area() {
+    let env = create(default_settings());
+    let window = Rc::new(FakeShellWindow::new(1.5, (300.0, 150.0)));
+    let adapter = ImageAreaWindow::new(window as Rc<dyn ShellWindowApi>);
+    adapter.set_area(Some(Rc::new(|_: SizeD, _: f64| RectD {
+        x: 200.0,
+        y: 100.0,
+        width: 400.0,
+        height: 300.0,
+    })));
+    let handler = ContextMenuMessageHandler::new(Rc::new(adapter), Rc::clone(&env.controller));
+    let dispatch = |lparam: Lparam| {
+        handler.try_handle(&WindowMessage {
+            hwnd: 0x1234,
+            msg: WM_CONTEXTMENU,
+            wparam: 0,
+            lparam,
+        })
+    };
+
+    // Inside the client, left of and above the area.
+    assert_eq!(dispatch(pack(310, 160)), None);
+    assert_eq!(env.host.show_count.get(), 0);
+
+    assert_eq!(dispatch(pack(-1, -1)), Some(0));
+
+    let point = env.host.last_point.get().expect("the menu was shown");
+    assert_close(point.x, 300.0 / 1.5 + 400.0, "x");
+    assert_close(point.y, 150.0 / 1.5 + 250.0, "y");
 }
 
 // C#: TheClientEdges_AreInside_TopLeftInclusiveBottomRightExclusive
