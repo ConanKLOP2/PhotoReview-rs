@@ -144,6 +144,8 @@ fn develop_keys_answer_in_develop() {
         (KeyId::C, CTRL | SHIFT, Some(ReviewCommand::COPY_EDITS)),
         (KeyId::V, CTRL | SHIFT, Some(ReviewCommand::PASTE_EDITS)),
         (KeyId::Z, CTRL, Some(ReviewCommand::EDIT_UNDO)),
+        (KeyId::Z, CTRL | SHIFT, Some(ReviewCommand::EDIT_UNDO)),
+        (KeyId::Y, CTRL, Some(ReviewCommand::EDIT_REDO)),
         // Rating and Quick Collection keys work, unlike in the Classic edit mode.
         (KeyId::B, NONE, Some(ReviewCommand::TOGGLE_QUICK_COLLECTION)),
     ];
@@ -331,4 +333,17 @@ fn a_grid_command_round_trips_its_key() {
     assert_eq!(PanelToggle::from_code(6), None);
     assert!(ReviewCommandType::Recycle.acts_on_selection());
     assert!(!ReviewCommandType::Next.acts_on_selection());
+}
+
+#[test]
+fn a_users_binding_of_y_keeps_redo_off() {
+    let shortcuts = ShortcutMappings {
+        skip: "Y".to_owned(),
+        ..ShortcutMappings::default()
+    };
+    let router = ShortcutRouter::from_settings(&shortcuts, &actions());
+    assert_ne!(
+        press(&router, KeyId::Y, CTRL, state(WorkspaceKeys::Develop)),
+        Some(ReviewCommand::EDIT_REDO)
+    );
 }

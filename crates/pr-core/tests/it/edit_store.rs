@@ -6,14 +6,15 @@ use std::fs;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use pr_core::edit::recipe::{CropRecipe, DevelopTone, EditRecipe, Geometry};
-use pr_core::edit::store::{EditStore, Fingerprint, Lookup, Match, identify};
+use pr_core::edit::store::{EditFailure, EditStore, EditTarget, Fingerprint, Lookup, Match, identify};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
-use pr_test_support::TempRoot;
+use pr_test_support::{FakeFileSystem, HookFileSystem, PathHook, TempRoot};
 use serde_json::{Value, json};
 
 // A whole copy of the older code: not every item of it is called here.
@@ -1266,4 +1267,282 @@ fn a_save_writes_the_live_entry_although_a_gone_one_of_the_same_key_follows() {
     assert_eq!(value["edits"][0]["exposure"], 7);
     let kept: Value = serde_json::from_str(&gone).expect("json");
     assert_eq!(value["edits"][1], kept);
+}
+
+// ---- many photos in one write ----------------------------------------------------------------------------------------
+
+fn target(path: &str, bytes: &[u8]) -> EditTarget {
+    EditTarget {
+        path: path.to_owned(),
+        identity: identify(&mut Cursor::new(bytes)).expect("identify"),
+    }
+}
+
+/// Raises the exposure of every photo by one.
+fn brighter(_: &EditTarget, before: &EditRecipe) -> Option<EditRecipe> {
+    Some(exposure(before.exposure.saturating_add(1)))
+}
+
+#[test]
+fn many_photos_are_written_at_once_and_reported_with_both_recipes() {
+    let folder = TempRoot::new("edits-many");
+    let file = folder.path().join("edits.json");
+    let disk = Arc::new(FakeFileSystem::new());
+    let fs_hooked = Arc::new(HookFileSystem::new(Arc::clone(&disk)));
+    let writes = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&writes);
+    let hook: PathHook = Arc::new(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        None
+    });
+    fs_hooked.set_write_hook(Some(hook));
+    let store = EditStore::new(fs_hooked, file);
+    let paths: Vec<String> = ["a", "b", "c", "d"]
+        .iter()
+        .map(|name| folder.path().join(name).to_string_lossy().into_owned())
+        .collect();
+    for path in &paths {
+        disk.add_file(path, path.as_bytes());
+    }
+    let targets: Vec<EditTarget> = paths.iter().map(|path| target(path, path.as_bytes())).collect();
+
+    let batch = store
+        .update_many(&targets, &|photo, before| {
+            assert_eq!(*before, EditRecipe::default());
+            // Left alone, and given the values it has.
+            match photo.path.chars().last() {
+                Some('c') => None,
+                Some('d') => Some(*before),
+                _ => Some(exposure(250)),
+            }
+        })
+        .expect("update");
+
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+    assert!(batch.failed.is_empty());
+    assert_eq!(batch.updates.len(), 2);
+    for (update, wanted) in batch.updates.iter().zip(&targets) {
+        assert_eq!(update.target, *wanted);
+        assert_eq!(update.before, EditRecipe::default());
+        assert_eq!(update.after, exposure(200));
+    }
+    let book = store.load().expect("load");
+    assert_eq!(book.entry(&paths[0]).expect("a").recipe, exposure(200));
+    assert_eq!(book.entry(&paths[1]).expect("b").recipe, exposure(200));
+    assert!(book.entry(&paths[2]).is_none() && book.entry(&paths[3]).is_none());
+}
+
+#[test]
+fn nothing_to_change_creates_no_file_and_no_folder() {
+    let f = Fixture::new();
+    let a = f.photo("a.jpg", b"x");
+    let targets = [target(&a, b"x")];
+    for change in [None, Some(EditRecipe::default())] {
+        let batch = f.store().update_many(&targets, &|_, _| change).expect("update");
+        assert!(batch.updates.is_empty() && batch.failed.is_empty());
+    }
+    f.store().update_many(&[], &brighter).expect("no photos");
+    assert!(!f.file.parent().expect("folder").exists());
+}
+
+/// Moved, copied, renamed and reset photos: one photo in a batch leaves the file as a lookup, `adopt` and `save` do.
+#[test]
+fn a_photo_in_a_batch_is_written_as_a_lookup_and_a_save_write_it() {
+    type Setup = fn(&Fixture) -> (String, Vec<u8>);
+    let renamed: Setup = |f| {
+        let a = f.photo("a.jpg", b"x");
+        f.save(&a, b"x", developed(50, -40));
+        let b = f.path("b.jpg");
+        fs::rename(&a, &b).expect("rename");
+        (b, b"x".to_vec())
+    };
+    let copied: Setup = |f| {
+        let a = f.photo("a.jpg", b"x");
+        f.save(&a, b"x", developed(50, -40));
+        (f.photo("b.jpg", b"x"), b"x".to_vec())
+    };
+    let moved_back: Setup = |f| {
+        let a = f.photo("a.jpg", b"x");
+        f.save(&a, b"x", exposure(50));
+        let b = f.path("b.jpg");
+        fs::rename(&a, &b).expect("rename");
+        f.save(&b, b"x", exposure(80));
+        fs::rename(&b, &a).expect("rename back");
+        (a, b"x".to_vec())
+    };
+    let twin_deleted: Setup = |f| {
+        let (a, b) = (f.photo("a.jpg", b"x"), f.photo("b.jpg", b"x"));
+        f.save(&b, b"x", exposure(5));
+        f.save(&a, b"x", exposure(5));
+        fs::remove_file(&a).expect("delete");
+        (b, b"x".to_vec())
+    };
+    let unknown_keys: Setup = |f| {
+        let (a, b) = (f.path("a.jpg"), f.photo("b.jpg", b"x"));
+        let source = entry(&a, b"x", r#","exposure":5,"develop":{"grain":7}"#);
+        f.put(format!(r#"{{"version":1,"edits":[{source}]}}"#).as_bytes());
+        (b, b"x".to_vec())
+    };
+    let rewritten: Setup = |f| {
+        let a = f.photo("a.tif", b"new");
+        f.save(&a, b"old", exposure(5));
+        (a, b"new".to_vec())
+    };
+    for setup in [renamed, copied, moved_back, twin_deleted, unknown_keys, rewritten] {
+        for recipe in [exposure(7), EditRecipe::default()] {
+            let f = Fixture::new();
+            let (path, bytes) = setup(&f);
+            let before = f.text();
+
+            f.open(&path, &bytes);
+            f.save(&path, &bytes, recipe);
+            let one_by_one = f.text();
+
+            f.put(before.as_bytes());
+            let batch = f
+                .store()
+                .update_many(&[target(&path, &bytes)], &|_, _| Some(recipe))
+                .expect("update");
+
+            assert_eq!(batch.updates.len(), 1, "{path}");
+            assert_eq!(f.text(), one_by_one, "{path} {recipe:?}");
+        }
+    }
+}
+
+#[test]
+fn every_photo_is_matched_against_the_file_as_it_was() {
+    let f = Fixture::new();
+    let a = f.photo("a.jpg", b"x");
+    f.save(&a, b"x", exposure(5));
+    fs::remove_file(&a).expect("moved away");
+    let (b, c) = (f.photo("b.jpg", b"x"), f.photo("c.jpg", b"x"));
+
+    let batch = f
+        .store()
+        .update_many(&[target(&b, b"x"), target(&c, b"x")], &brighter)
+        .expect("update");
+
+    let befores: Vec<EditRecipe> = batch.updates.iter().map(|update| update.before).collect();
+    assert_eq!(befores, [exposure(5), exposure(5)]);
+    assert_eq!(f.found(&b, b"x"), Match::Exact(exposure(6)));
+    assert_eq!(f.found(&c, b"x"), Match::Exact(exposure(6)));
+    assert!(f.store().load().expect("load").entry(&a).expect("a").gone);
+}
+
+/// The copy made for one photo marks the source `gone`; the other, with a `gone` entry of its own, still gets it.
+#[test]
+fn an_earlier_copy_of_a_batch_does_not_change_what_a_later_one_takes() {
+    // The old entry of `b.jpg`: unreadable, and with a key this build does not know.
+    for develop in [r#"{"process":2}"#, r#"{"halo":1}"#] {
+        for b_first in [false, true] {
+            let f = Fixture::new();
+            let c = f.path("c.jpg");
+            let (a, b) = (f.photo("a.jpg", b"x"), f.photo("b.jpg", b"x"));
+            let source = entry(&c, b"x", r#","exposure":5,"develop":{"grain":7}"#);
+            let stale = entry(&b, b"x", &format!(r#","exposure":2,"develop":{develop},"gone":true"#));
+            f.put(format!(r#"{{"version":1,"edits":[{source},{stale}]}}"#).as_bytes());
+            let mut targets = [target(&a, b"x"), target(&b, b"x")];
+            if b_first {
+                targets.reverse();
+            }
+
+            let batch = f.store().update_many(&targets, &brighter).expect("update");
+
+            assert!(batch.failed.is_empty(), "{develop} {b_first}: {:?}", batch.failed);
+            assert_eq!(batch.updates.len(), 2);
+            let json = f.json();
+            assert_eq!(json["edits"][1], serde_json::from_str::<Value>(&stale).expect("json"));
+            for path in [&a, &b] {
+                assert_eq!(f.found(path, b"x"), Match::Exact(exposure(6)));
+                let copy = json["edits"]
+                    .as_array()
+                    .expect("edits")
+                    .iter()
+                    .find(|item| item["path"] == path.as_str() && item.get("gone").is_none())
+                    .expect("copy");
+                assert_eq!(copy["develop"], json!({"grain": 7}), "{develop} {b_first}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_copy_left_alone_is_not_adopted() {
+    let f = Fixture::new();
+    let a = f.photo("a.jpg", b"x");
+    f.save(&a, b"x", exposure(5));
+    let b = f.photo("b.jpg", b"x");
+    let before = f.text();
+
+    for change in [None, Some(exposure(5))] {
+        let batch = f
+            .store()
+            .update_many(&[target(&b, b"x")], &|_, _| change)
+            .expect("update");
+        assert!(batch.updates.is_empty());
+        assert_eq!(f.text(), before);
+    }
+}
+
+#[test]
+fn an_ambiguous_and_an_unreadable_photo_are_reported_and_the_others_written() {
+    let f = Fixture::new();
+    let (a, b) = (f.photo("a.jpg", b"x"), f.photo("b.jpg", b"x"));
+    let (copy, bad, fine) = (
+        f.photo("copy.jpg", b"x"),
+        f.photo("bad.jpg", b"yy"),
+        f.photo("fine.jpg", b"zzz"),
+    );
+    let entries = [
+        entry(&a, b"x", r#","exposure":1"#),
+        entry(&b, b"x", r#","exposure":2"#),
+        entry(&bad, b"yy", r#","develop":{"process":2}"#),
+    ];
+    f.put(format!(r#"{{"version":1,"edits":[{}]}}"#, entries.join(",")).as_bytes());
+
+    let targets = [target(&copy, b"x"), target(&bad, b"yy"), target(&fine, b"zzz")];
+    let batch = f
+        .store()
+        .update_many(&targets, &|photo, before| {
+            assert_eq!(photo.path, fine);
+            brighter(photo, before)
+        })
+        .expect("update");
+
+    assert_eq!(
+        batch.failed,
+        [(copy.clone(), EditFailure::Ambiguous), (bad, EditFailure::Unreadable)]
+    );
+    assert_eq!(batch.updates.len(), 1);
+    assert_eq!(f.found(&fine, b"zzz"), Match::Exact(exposure(1)));
+    assert_eq!(f.found(&copy, b"x"), Match::Ambiguous);
+    let kept: Value = serde_json::from_str(&entries[2]).expect("json");
+    assert_eq!(f.json()["edits"][2], kept);
+}
+
+#[test]
+fn a_photo_named_twice_is_changed_once() {
+    let f = Fixture::new();
+    let a = f.photo("a.jpg", b"x");
+
+    let batch = f
+        .store()
+        .update_many(&[target(&a, b"x"), target(&a.to_uppercase(), b"x")], &brighter)
+        .expect("update");
+
+    assert_eq!(batch.updates.len(), 1);
+    assert_eq!(f.found(&a, b"x"), Match::Exact(exposure(1)));
+}
+
+#[test]
+fn a_damaged_file_takes_no_batch() {
+    let f = Fixture::new();
+    let a = f.photo("a.jpg", b"x");
+    f.put(b"not json");
+
+    let result = f.store().update_many(&[target(&a, b"x")], &brighter);
+
+    assert!(matches!(result, Err(StoreError::Damaged)), "{result:?}");
+    assert_eq!(f.text(), "not json");
 }

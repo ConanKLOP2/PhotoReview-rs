@@ -152,6 +152,8 @@ pub enum ReviewCommandType {
     EditUndo = 60,
     /// Rust-only (multi-select): Ctrl+A, every photo of the shown list.
     SelectAll = 61,
+    /// Rust-only: brings back the edit step the last undo or jump left.
+    EditRedo = 62,
 }
 
 impl ReviewCommandType {
@@ -207,6 +209,7 @@ impl ReviewCommandType {
                 | Self::PasteEdits
                 | Self::EditUndo
                 | Self::SelectAll
+                | Self::EditRedo
         )
     }
 
@@ -467,4 +470,5 @@ impl ReviewCommand {
     pub const PASTE_EDITS: Self = Self::new(ReviewCommandType::PasteEdits);
     pub const EDIT_UNDO: Self = Self::new(ReviewCommandType::EditUndo);
     pub const SELECT_ALL: Self = Self::new(ReviewCommandType::SelectAll);
+    pub const EDIT_REDO: Self = Self::new(ReviewCommandType::EditRedo);
 }
