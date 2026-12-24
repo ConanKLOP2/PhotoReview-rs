@@ -32,6 +32,8 @@ pub const VK_LWIN: i32 = 0x5B;
 pub const VK_RWIN: i32 = 0x5C;
 /// C# `MkLButton`: key flag in `LOWORD(wParam)` of the mouse messages.
 pub const MK_LBUTTON: i32 = 0x0001;
+/// `MK_SHIFT`, the Shift flag in the same word.
+pub const MK_SHIFT: i32 = 0x0004;
 /// C# `MkControl`.
 pub const MK_CONTROL: i32 = 0x0008;
 /// C# `KeyRepeatBit`: bit 30 of the `lParam` of `WM_KEYDOWN` (the key was already down: auto-repeat).
