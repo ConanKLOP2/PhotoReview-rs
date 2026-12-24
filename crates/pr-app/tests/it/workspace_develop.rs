@@ -673,9 +673,10 @@ mod panel {
     use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, develop};
     use pr_app::workspace::scene::{ItemKind, SLIDER_KNOB_WIDTH, SceneItem};
 
-    const RESET: u32 = 16;
-    const BEFORE: u32 = 17;
+    const RESET: u32 = 128;
+    const BEFORE: u32 = 129;
     const EXPOSURE: u32 = 0;
+    const HIGHLIGHTS: u32 = 4;
 
     fn snapshot(env: &MainEnv) -> PanelSnapshot {
         panels::read(PanelKind::Develop, &env.vm, &ShellSnapshot::default())
@@ -760,8 +761,9 @@ mod panel {
                 .collect();
             assert_eq!(sliders.len(), EditParam::ALL.len());
             assert_eq!(sliders[0], (40.0, -200.0, 200.0));
-            assert_eq!(sliders[4], (0.0, 0.0, 9.0));
-            assert_eq!(sliders[5], (1000.0, 1.0, 1000.0));
+            assert_eq!(sliders[4], (0.0, -100.0, 100.0));
+            assert_eq!(sliders[10], (0.0, 0.0, 9.0));
+            assert_eq!(sliders[11], (1000.0, 1.0, 1000.0));
             let texts: Vec<&str> = items
                 .iter()
                 .filter_map(|item| match &item.kind {
@@ -784,7 +786,7 @@ mod panel {
     #[test]
     fn the_offset_sliders_are_disabled_without_a_crop() {
         let (env, _) = editing();
-        let enabled = |env: &MainEnv| [6, 7].map(|code| item(&snapshot(env), code).enabled);
+        let enabled = |env: &MainEnv| [12, 13].map(|code| item(&snapshot(env), code).enabled);
         assert_eq!(enabled(&env), [false, false]);
 
         let (env, _) = editing_with(&[("a.jpg", cropped(0))]);
@@ -985,7 +987,7 @@ mod panel {
         let (env, _) = editing_with(&[("a.jpg", cropped(0))]);
         let shown = snapshot(&env);
         // At 150 % the two physical pixels next to the middle of the panel's slider are a third of a DIP off it.
-        for (code, param) in [(0, EditParam::Exposure), (6, EditParam::CropX), (7, EditParam::CropY)] {
+        for (code, param) in [(0, EditParam::Exposure), (12, EditParam::CropX), (13, EditParam::CropY)] {
             let slider = item(&shown, code);
             let span = slider.rect.width - SLIDER_KNOB_WIDTH;
             for offset in [-1.0 / 3.0, 0.0, 1.0 / 3.0] {
@@ -1074,6 +1076,78 @@ mod panel {
         let slider = item(&new, EXPOSURE);
         assert!(send(&mut env, &new, moved(&slider, 0.75), Some(slider.rect)));
         assert_eq!(exposure(&env), Some(100));
+    }
+
+    #[test]
+    fn every_item_of_the_panel_has_its_own_id() {
+        let (env, _) = editing_with(&[("a.jpg", cropped(0))]);
+        let items = items(&snapshot(&env), "en");
+
+        let ids: std::collections::HashSet<u32> = items.iter().map(|item| item.id.index).collect();
+
+        assert_eq!(ids.len(), items.len());
+    }
+
+    #[test]
+    fn a_drag_of_a_new_value_is_one_step_and_is_saved() {
+        let (mut env, store) = editing();
+        let shown = snapshot(&env);
+        let slider = item(&shown, HIGHLIGHTS);
+        let highlights = |env: &MainEnv| env.vm.edit_recipe().map(|recipe| recipe.develop.highlights);
+
+        send(&mut env, &shown, moved(&slider, 0.25), Some(slider.rect));
+        assert_eq!(highlights(&env), Some(-50));
+        send(&mut env, &shown, moved(&slider, 0.75), Some(slider.rect));
+        let release = Outcome::DragEnd {
+            id: slider.id,
+            at: at(&slider, 0.75),
+        };
+        send(&mut env, &shown, release, Some(slider.rect));
+        settle(&mut env);
+
+        assert_eq!(highlights(&env), Some(50));
+        let stored = lock(&store.recipes).get("a.jpg").copied().expect("saved");
+        assert_eq!(stored.develop.highlights, 50);
+        env.vm.edit_undo();
+        assert_eq!(highlights(&env), Some(0));
+        env.vm.edit_undo();
+        assert_eq!(env.vm.status_text(), "Nothing left to undo");
+    }
+
+    #[test]
+    fn undo_in_mid_drag_keeps_the_step_before_the_drag() {
+        let (mut env, _) = editing();
+        env.vm.edit_adjust(1, false);
+        let (photo, epoch) = target(&env);
+        env.vm.edit_drag(&photo, epoch, EditParam::Highlights, 40);
+        let values = |env: &MainEnv| {
+            env.vm
+                .edit_recipe()
+                .map(|recipe| (recipe.exposure, recipe.develop.highlights))
+        };
+
+        env.vm.edit_undo();
+        assert_eq!(values(&env), Some((10, 0)));
+        env.vm.edit_undo();
+        assert_eq!(values(&env), Some((0, 0)));
+    }
+
+    #[test]
+    fn an_unsaved_new_value_reaches_the_export() {
+        let (mut env, _) = editing();
+        let exporter = Arc::new(FakeExporter::default());
+        env.vm.set_exporter(exporter.clone());
+        let (photo, epoch) = target(&env);
+        env.vm.edit_set(&photo, epoch, EditParam::Vibrance, 30);
+
+        env.vm.export_current();
+        env.settle_holding("the export of the unsaved edit", &[DELAY], |env| !env.vm.is_exporting());
+
+        let vibrance: Vec<i32> = lock(&exporter.requests)
+            .iter()
+            .map(|request| request.edit.develop.vibrance)
+            .collect();
+        assert_eq!(vibrance, [30]);
     }
 
     #[test]
@@ -1477,6 +1551,19 @@ mod edited_thumbnails {
         refresh(&mut env);
 
         assert!(env.vm.photo_badge(&second).edited);
+    }
+
+    #[test]
+    fn a_light_value_alone_changes_the_picture_and_marks_the_cell() {
+        let (mut env, first, _) = with_cells(&[]);
+        let plain = picture(&env, &first);
+        let (photo, epoch) = target(&env);
+
+        env.vm.edit_set(&photo, epoch, EditParam::Shadows, 30);
+        refresh(&mut env);
+
+        assert_ne!(picture(&env, &first), plain);
+        assert!(env.vm.photo_badge(&first).edited);
     }
 
     #[test]

@@ -437,7 +437,17 @@ fn edit_number(param: EditParam, value: i32, original: &str, custom: &str) -> St
     let magnitude = value.unsigned_abs();
     match param {
         EditParam::Exposure => format!("{sign}{}.{:02}", magnitude / 100, magnitude % 100),
-        EditParam::Temperature | EditParam::Tint | EditParam::Contrast | EditParam::CropX | EditParam::CropY => {
+        EditParam::Temperature
+        | EditParam::Tint
+        | EditParam::Contrast
+        | EditParam::Highlights
+        | EditParam::Shadows
+        | EditParam::Whites
+        | EditParam::Blacks
+        | EditParam::Vibrance
+        | EditParam::Saturation
+        | EditParam::CropX
+        | EditParam::CropY => {
             format!("{sign}{magnitude}")
         }
         EditParam::CropSize => format!("{}.{}%", magnitude / 10, magnitude % 10),
@@ -463,6 +473,12 @@ fn english_param(param: EditParam) -> &'static str {
         EditParam::Temperature => "Temperature",
         EditParam::Tint => "Tint",
         EditParam::Contrast => "Contrast",
+        EditParam::Highlights => "Highlights",
+        EditParam::Shadows => "Shadows",
+        EditParam::Whites => "Whites",
+        EditParam::Blacks => "Blacks",
+        EditParam::Vibrance => "Vibrance",
+        EditParam::Saturation => "Saturation",
         EditParam::CropRatio => "Crop ratio",
         EditParam::CropSize => "Crop size",
         EditParam::CropX => "Crop left-right",
@@ -476,6 +492,12 @@ fn vietnamese_param(param: EditParam) -> &'static str {
         EditParam::Temperature => "Nhiệt độ màu",
         EditParam::Tint => "Sắc độ",
         EditParam::Contrast => "Tương phản",
+        EditParam::Highlights => "Vùng sáng",
+        EditParam::Shadows => "Vùng tối",
+        EditParam::Whites => "Điểm trắng",
+        EditParam::Blacks => "Điểm đen",
+        EditParam::Vibrance => "Độ rực",
+        EditParam::Saturation => "Độ bão hoà",
         EditParam::CropRatio => "Tỷ lệ cắt",
         EditParam::CropSize => "Cỡ khung cắt",
         EditParam::CropX => "Vị trí cắt ngang",
@@ -1049,6 +1071,30 @@ mod tests {
                 value: 20,
             },
             FeatureText::EditPanelRow {
+                param: EditParam::Highlights,
+                value: -40,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::Shadows,
+                value: 30,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::Whites,
+                value: 20,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::Blacks,
+                value: -10,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::Vibrance,
+                value: 50,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::Saturation,
+                value: -60,
+            },
+            FeatureText::EditPanelRow {
                 param: EditParam::CropRatio,
                 value: 0,
             },
@@ -1168,6 +1214,15 @@ mod tests {
         assert_eq!(value(EditParam::Exposure, 150), "Edit: Exposure +1.50");
         assert_eq!(value(EditParam::Tint, 20), "Edit: Tint +20");
         assert_eq!(value(EditParam::Temperature, -100), "Edit: Temperature -100");
+        assert_eq!(value(EditParam::Highlights, -40), "Edit: Highlights -40");
+        assert_eq!(value(EditParam::Saturation, 0), "Edit: Saturation 0");
+        assert_eq!(
+            vietnamese(FeatureText::EditValue {
+                param: EditParam::Saturation,
+                value: 5
+            }),
+            "Chỉnh ảnh: Độ bão hoà +5"
+        );
         assert_eq!(value(EditParam::CropRatio, 0), "Edit: Crop ratio Original");
         assert_eq!(value(EditParam::CropRatio, 6), "Edit: Crop ratio 3:2");
         assert_eq!(value(EditParam::CropRatio, -1), "Edit: Crop ratio Custom");

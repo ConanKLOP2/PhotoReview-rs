@@ -35,6 +35,7 @@ use crate::input::review_command::{ReviewCommand, ReviewCommandType};
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::edit::{EditAction, EditMenuState};
+use crate::overlay::edit_panel::ROW_IDS;
 use crate::overlay::model::EditPanelModel;
 use crate::viewmodels::edit::{EDIT_SAVE_DELAY, EditParam, PendingSave, SaveQueue};
 use crate::viewmodels::edit_history::EditHistory;
@@ -180,6 +181,13 @@ impl Session {
     }
 }
 
+/// The first parameter the overlay shows: a window of its rows with the chosen one near the middle.
+fn first_overlay_row(chosen: EditParam) -> usize {
+    let at = EditParam::ALL.iter().position(|&param| param == chosen).unwrap_or(0);
+    at.saturating_sub(ROW_IDS.len() / 2 - 1)
+        .min(EditParam::ALL.len().saturating_sub(ROW_IDS.len()))
+}
+
 impl MainViewModel {
     /// Edit mode is open.
     pub fn is_edit_mode(&self) -> bool {
@@ -278,15 +286,21 @@ impl MainViewModel {
         let session = self.edit.session.as_ref()?;
         let recipe = session.handle?.recipe;
         let chosen = session.param;
+        let start = first_overlay_row(chosen);
         Some(self.with_ctx(|ctx| {
             let code = ctx.texts.code();
             EditPanelModel {
                 title: text_for(code, FeatureText::QuickEdit),
-                rows: EditParam::ALL.map(|param| {
-                    let value = param.value(&recipe);
-                    let row = text_for(code, FeatureText::EditPanelRow { param, value });
-                    if param == chosen { format!("▸ {row}") } else { row }
-                }),
+                rows: EditParam::ALL
+                    .into_iter()
+                    .skip(start)
+                    .take(ROW_IDS.len())
+                    .map(|param| {
+                        let value = param.value(&recipe);
+                        let row = text_for(code, FeatureText::EditPanelRow { param, value });
+                        if param == chosen { format!("▸ {row}") } else { row }
+                    })
+                    .collect(),
             }
         }))
     }
@@ -295,6 +309,7 @@ impl MainViewModel {
     pub fn apply_edit_command(&mut self, command: ReviewCommand) -> ChangeSet {
         match command.kind {
             ReviewCommandType::ToggleEdit => self.toggle_edit_mode(),
+            ReviewCommandType::EditSelect if command.force_picker => self.edit_select_group(command.action_index),
             ReviewCommandType::EditSelect => self.edit_select(command.action_index),
             ReviewCommandType::EditAdjust => self.edit_adjust(command.action_index, command.force_picker),
             ReviewCommandType::EditReset => self.edit_reset(command.force_picker),
@@ -326,9 +341,18 @@ impl MainViewModel {
 
     /// Chooses the parameter above (`delta` below zero) or below.
     pub fn edit_select(&mut self, delta: i32) -> ChangeSet {
+        self.select_param(|param| param.neighbour(delta))
+    }
+
+    /// Chooses the first parameter of the group above (`delta` below zero) or below.
+    pub fn edit_select_group(&mut self, delta: i32) -> ChangeSet {
+        self.select_param(|param| param.neighbour_group(delta))
+    }
+
+    fn select_param(&mut self, to: impl FnOnce(EditParam) -> EditParam) -> ChangeSet {
         match self.edit.session.as_mut() {
             Some(session) if session.handle.is_some() => {
-                session.param = session.param.neighbour(delta);
+                session.param = to(session.param);
                 self.show_edit_status()
             }
             _ => ChangeSet::default(),

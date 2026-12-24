@@ -71,6 +71,8 @@ fn the_edit_column_chooses_changes_and_resets() {
     let table = [
         (KeyId::UP, false, ReviewCommand::edit_select(-1)),
         (KeyId::DOWN, false, ReviewCommand::edit_select(1)),
+        (KeyId::UP, true, ReviewCommand::edit_select_group(-1)),
+        (KeyId::DOWN, true, ReviewCommand::edit_select_group(1)),
         (KeyId::OEM_OPEN_BRACKETS, false, ReviewCommand::edit_adjust(-1, false)),
         (KeyId::OEM_CLOSE_BRACKETS, false, ReviewCommand::edit_adjust(1, false)),
         (KeyId::OEM_OPEN_BRACKETS, true, ReviewCommand::edit_adjust(-1, true)),
@@ -141,12 +143,78 @@ fn the_selection_stops_at_both_ends() {
     assert_eq!(EditParam::Exposure.neighbour(-1), EditParam::Exposure);
     assert_eq!(EditParam::Exposure.neighbour(1), EditParam::Temperature);
     assert_eq!(EditParam::Contrast.neighbour(-1), EditParam::Tint);
-    // The crop follows the tone: ratio, size, then the two offsets.
-    assert_eq!(EditParam::Contrast.neighbour(1), EditParam::CropRatio);
+    // Light, colour, then the crop: ratio, size and the two offsets.
+    let after_contrast = [
+        EditParam::Highlights,
+        EditParam::Shadows,
+        EditParam::Whites,
+        EditParam::Blacks,
+        EditParam::Vibrance,
+        EditParam::Saturation,
+        EditParam::CropRatio,
+    ];
+    let mut param = EditParam::Contrast;
+    for next in after_contrast {
+        param = param.neighbour(1);
+        assert_eq!(param, next);
+    }
     assert_eq!(EditParam::CropRatio.neighbour(1), EditParam::CropSize);
     assert_eq!(EditParam::CropSize.neighbour(1), EditParam::CropX);
     assert_eq!(EditParam::CropX.neighbour(1), EditParam::CropY);
     assert_eq!(EditParam::CropY.neighbour(1), EditParam::CropY);
+}
+
+#[test]
+fn a_group_step_goes_to_the_first_value_of_the_next_group_and_stops_at_both_ends() {
+    for (from, up, down) in [
+        (EditParam::Exposure, EditParam::Exposure, EditParam::Highlights),
+        (EditParam::Contrast, EditParam::Contrast, EditParam::Highlights),
+        (EditParam::Whites, EditParam::Exposure, EditParam::Vibrance),
+        (EditParam::Saturation, EditParam::Highlights, EditParam::CropRatio),
+        (EditParam::CropY, EditParam::Vibrance, EditParam::CropY),
+    ] {
+        assert_eq!(
+            (from.neighbour_group(-1), from.neighbour_group(1)),
+            (up, down),
+            "{from:?}"
+        );
+    }
+}
+
+#[test]
+fn every_light_and_colour_value_has_its_own_field_steps_and_range() {
+    let values = [
+        EditParam::Highlights,
+        EditParam::Shadows,
+        EditParam::Whites,
+        EditParam::Blacks,
+        EditParam::Vibrance,
+        EditParam::Saturation,
+    ];
+    let mut recipe = EditRecipe::default();
+    for (value, param) in (1..).zip(values) {
+        assert_eq!(param.range(), (-100, 100));
+        recipe = param.set_to(recipe, value);
+    }
+    let tone = recipe.develop;
+    assert_eq!(
+        [
+            tone.highlights,
+            tone.shadows,
+            tone.whites,
+            tone.blacks,
+            tone.vibrance,
+            tone.saturation
+        ],
+        [1, 2, 3, 4, 5, 6]
+    );
+    for (value, param) in (1..).zip(values) {
+        assert_eq!(param.value(&recipe), value, "{param:?}");
+        assert_eq!(param.value(&param.stepped(recipe, 1, false)), value + 5);
+        assert_eq!(param.value(&param.stepped(recipe, -1, true)), value - 20);
+        assert_eq!(param.value(&param.set_to(recipe, 999)), 100);
+        assert_eq!(param.value(&param.cleared(recipe)), 0);
+    }
 }
 
 #[test]

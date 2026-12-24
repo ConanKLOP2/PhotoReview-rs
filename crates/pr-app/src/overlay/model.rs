@@ -12,8 +12,8 @@ use crate::input::primitives::f64_same;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditPanelModel {
     pub title: String,
-    /// One line per value, the chosen one marked.
-    pub rows: [String; 8],
+    /// One line per value, the chosen one marked; no more than the panel has rows.
+    pub rows: Vec<String>,
 }
 
 /// C# `OverlayModel` (`internal sealed record`, `init` properties). Strings are never null in Rust; the C# `?? string.Empty`
