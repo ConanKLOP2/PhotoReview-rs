@@ -271,4 +271,7 @@ mod windowing_contracts;
 mod windowing_fullscreen;
 mod windowing_placement_store;
 mod windowing_visibility;
+mod workspace_interact;
+mod workspace_layout;
+mod workspace_strip;
 mod zoom_detail;

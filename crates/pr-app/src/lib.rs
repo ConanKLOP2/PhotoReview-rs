@@ -18,3 +18,4 @@ pub mod viewing;
 pub mod viewmodels;
 pub mod viewport;
 pub mod windowing;
+pub mod workspace;
