@@ -194,7 +194,11 @@ fn called(calls: &[Call]) -> Vec<&str> {
 const ONE: &str = "C:/album/1.cr3";
 const ONE_JPEG: &str = "C:/album/1.jpg";
 const TWO: &str = "C:/album/2.cr3";
+const TWO_JPEG: &str = "C:/album/2.jpg";
 const THREE: &str = "C:/album/3.cr3";
+// A DNG keeps its extension in `metadata_key`, so its JPEG shows values under another key.
+const DNG: &str = "C:/album/4.dng";
+const DNG_JPEG: &str = "C:/album/4.jpg";
 
 // ---- the queue --------------------------------------------------------------------------------------------------------------
 
@@ -264,6 +268,21 @@ fn waiting_values_are_shown_for_both_files_of_a_pair_and_follow_a_rename() {
     rig.coordinator.retarget(&renames);
     assert_eq!(rig.stars("C:/album/1b.jpg"), Some(4));
     assert_eq!(rig.stars(ONE), None);
+}
+
+#[test]
+fn a_waiting_value_is_shown_for_the_jpeg_of_a_dng_and_follows_a_rename() {
+    let mut rig = Rig::new();
+    rig.coordinator.hold_all();
+    rig.coordinator.submit_batch(&[pair(DNG, DNG_JPEG)], &stars(4), 7);
+    assert_eq!(rig.stars(DNG), Some(4));
+    assert_eq!(rig.stars(DNG_JPEG), Some(4));
+    let mut renames = PathKeyMap::new();
+    renames.insert(DNG.to_owned(), "C:/album/4b.dng".to_owned());
+    renames.insert(DNG_JPEG.to_owned(), "C:/album/4b.jpg".to_owned());
+    rig.coordinator.retarget(&renames);
+    assert_eq!(rig.stars("C:/album/4b.jpg"), Some(4));
+    assert_eq!(rig.stars(DNG_JPEG), None);
 }
 
 // ---- the undo of a batch ----------------------------------------------------------------------------------------------------
@@ -446,6 +465,57 @@ fn each_failed_undo_of_a_batch_is_offered_once_more_and_together() {
     rig.coordinator.submit_undo_batch(&again);
     assert_eq!(rig.settle().len(), 2);
     assert_eq!(rig.coordinator.undo_stamp(), None, "no third attempt");
+}
+
+#[test]
+fn every_record_of_a_written_batch_follows_a_rename() {
+    let mut rig = Rig::new();
+    rig.coordinator
+        .submit_batch(&[alone(ONE), pair(TWO, TWO_JPEG)], &stars(4), 7);
+    assert!(rig.settle().is_empty());
+    let mut renames = PathKeyMap::new();
+    renames.insert(TWO.to_owned(), "C:/album/2b.cr3".to_owned());
+    renames.insert(TWO_JPEG.to_owned(), "C:/album/2b.jpg".to_owned());
+    rig.coordinator.retarget(&renames);
+    let records = rig.taken();
+    assert_eq!(photos(&records), [ONE, "C:/album/2b.cr3"]);
+    assert_eq!(records[1].jpeg_path(), Some("C:/album/2b.jpg"));
+}
+
+#[test]
+fn a_replaced_record_follows_a_rename_made_while_its_batch_is_pressed_again() {
+    let mut rig = Rig::new();
+    let both = [pair(ONE, ONE_JPEG), pair(TWO, TWO_JPEG)];
+    for _ in &both {
+        rig.push(Ok(replaced(&stars(4))));
+        rig.push(Err(failure()));
+    }
+    rig.coordinator.submit_batch(&both, &stars(4), 7);
+    assert_eq!(rig.settle().len(), 2);
+
+    // The first photo reports, so the old records are set aside; the second one still waits while it is renamed.
+    rig.coordinator.hold_for(TWO);
+    rig.push(Ok(Replaced::Nothing));
+    rig.push(Ok(replaced(&stars(4))));
+    rig.coordinator.submit_batch(&both, &stars(4), 8);
+    assert!(rig.settle().is_empty());
+    let mut renames = PathKeyMap::new();
+    renames.insert(TWO.to_owned(), "C:/album/2b.cr3".to_owned());
+    renames.insert(TWO_JPEG.to_owned(), "C:/album/2b.jpg".to_owned());
+    rig.coordinator.retarget(&renames);
+    rig.push(Ok(Replaced::Nothing));
+    rig.push(Ok(replaced(&stars(4))));
+    rig.coordinator.release();
+    assert!(rig.settle().is_empty());
+
+    let records = rig.taken();
+    rig.calls();
+    rig.coordinator.submit_undo_batch(&records);
+    assert!(rig.settle().is_empty());
+    assert_eq!(
+        called(&rig.calls()),
+        [ONE, ONE_JPEG, "C:/album/2b.cr3", "C:/album/2b.jpg"]
+    );
 }
 
 // ---- dropping what waits ------------------------------------------------------------------------------------------------------
