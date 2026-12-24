@@ -5,6 +5,7 @@ use pr_app::input::primitives::{PointD, RectD};
 use pr_app::services::render::{ColorF, DrawContext, TextRenderer, TextStyle, TextTrimming};
 use pr_app::workspace::layout::{FILMSTRIP_HEADER, WorkspaceLayout};
 use pr_app::workspace::palette::WorkspacePalette;
+use pr_app::workspace::panels::PanelKind;
 use pr_app::workspace::scene::{HistogramBins, IconKind, ItemKind, Scene, SceneItem, WidgetId};
 
 /// Length and thickness of the grip mark of a handle.
@@ -32,7 +33,8 @@ fn centred(outer: RectD, width: f64, height: f64) -> RectD {
     )
 }
 
-/// Draws the frame. `layout` is `None` in Classic (only the switch button is in `scene` then).
+/// Draws the frame, without the grid's cells ([`paint_grid`]). `layout` is `None` in Classic (only the switch button is
+/// in `scene` then).
 pub fn paint(
     context: &mut dyn DrawContext,
     layout: Option<&WorkspaceLayout>,
@@ -60,7 +62,32 @@ pub fn paint(
             context.fill_rectangle(line, palette.canvas);
         }
     }
-    for (item, clip) in scene.items() {
+    paint_items(context, scene, hover, pressed, text, false);
+}
+
+/// Draws the cells of the grid, which lie under the overlay.
+pub fn paint_grid(
+    context: &mut dyn DrawContext,
+    scene: &Scene,
+    hover: Option<WidgetId>,
+    pressed: Option<WidgetId>,
+    text: &dyn TextRenderer,
+) {
+    paint_items(context, scene, hover, pressed, text, true);
+}
+
+/// The items of the grid (`grid`) or all the others.
+fn paint_items(
+    context: &mut dyn DrawContext,
+    scene: &Scene,
+    hover: Option<WidgetId>,
+    pressed: Option<WidgetId>,
+    text: &dyn TextRenderer,
+    grid: bool,
+) {
+    let palette = WorkspacePalette::default();
+    let grid_owner = PanelKind::Grid.owner();
+    for (item, clip) in scene.items().filter(|(item, _)| (item.id.owner == grid_owner) == grid) {
         if let Some(clip) = clip {
             let r = item.rect;
             if r.right() <= clip.x || r.x >= clip.right() || r.bottom() <= clip.y || r.y >= clip.bottom() {

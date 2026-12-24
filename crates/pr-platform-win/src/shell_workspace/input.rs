@@ -5,6 +5,8 @@
 //! photo lies under a panel. In Classic only a press on the switch button is taken. While somebody else holds the capture
 //! (an image pan, a scroll bar) every message passes through.
 //!
+//! In the grid (W8) the image area is the frame's too.
+//!
 //! Panels (W6): a press on an item is ours with either of the two main buttons, and the pointer machine says what it
 //! meant; the wheel over a scroll group is taken also inside the image area (the grid).
 
@@ -35,6 +37,10 @@ pub trait WorkspaceHost {
     fn scene(&self) -> Rc<Scene>;
     /// The part of the client that belongs to the photo; `None` in Classic.
     fn image_area(&self) -> Option<RectD>;
+    /// The centre is the frame's too (the grid): nothing reaches the photo under it.
+    fn owns_centre(&self) -> bool {
+        false
+    }
     /// Stops a kinetic glide and a pending Fit, before a press is swallowed.
     fn stop_glide(&self);
     /// What the pointer did to an item or a scroll group (never `None` or `Pressed`). `item`: the item's rectangle;
@@ -73,6 +79,11 @@ impl std::fmt::Debug for WorkspaceInput {
 /// Outside the area (left and top edges inside, right and bottom outside).
 fn outside(area: Option<RectD>, p: PointD) -> bool {
     area.is_some_and(|a| !((a.x..a.right()).contains(&p.x) && (a.y..a.bottom()).contains(&p.y)))
+}
+
+/// A point where the photo takes no mouse message.
+fn foreign(host: &dyn WorkspaceHost, at: PointD) -> bool {
+    host.owns_centre() || outside(host.image_area(), at)
 }
 
 /// Hands `outcome` to the host with the rectangle of its item.
@@ -181,7 +192,7 @@ impl WorkspaceInput {
         let at = self.client_point(message);
         let scene = host.scene();
         let hit = scene.hit(at).is_some();
-        if !hit && !outside(host.image_area(), at) {
+        if !hit && !foreign(host, at) {
             return None;
         }
         host.stop_glide();
@@ -248,7 +259,7 @@ impl WorkspaceInput {
             .window
             .screen_to_client_dip(wheel_message::screen_point(message.lparam as i64));
         let scene = host.scene();
-        if !outside(host.image_area(), at) && scene.scroll_group_at(at).is_none() {
+        if !foreign(host, at) && scene.scroll_group_at(at).is_none() {
             return None;
         }
         let event = PointerEvent::Wheel {
@@ -260,9 +271,9 @@ impl WorkspaceInput {
         Some(0)
     }
 
-    /// Takes a message of another button or of the wheel when its point is not on the photo.
+    /// Takes a message of another button or of the wheel when its point is not the photo's.
     fn swallow_outside(&self, host: &dyn WorkspaceHost, at: PointD, result: Lresult) -> Option<Lresult> {
-        outside(host.image_area(), at).then_some(result)
+        foreign(host, at).then_some(result)
     }
 }
 
@@ -293,6 +304,8 @@ impl WindowMessageHandler for WorkspaceInput {
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if self.holding.get().is_none() => {
                 self.down(host, message, PointerButton::Left)
             }
+            // A release without a press of ours must not reach a photo that is not shown.
+            WM_LBUTTONUP if self.holding.get().is_none() && host.owns_centre() => Some(0),
             WM_LBUTTONUP => self.up(host, message, PointerButton::Left),
             WM_MOUSEMOVE => self.moved(host, message),
             WM_MOUSEWHEEL => self.wheel(host, message),

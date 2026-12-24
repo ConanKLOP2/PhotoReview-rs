@@ -11,7 +11,7 @@ use crate::viewmodels::main::{MainViewModel, Revisions};
 
 use super::builder::{Built, GROUP_FILM, GROUP_GRID, GROUP_LEFT, GROUP_RIGHT, HEADER_INDEX, PanelBuilder, PanelUi};
 use super::frame::{FrameInfo, build_scene_in};
-use super::layout::{FILMSTRIP_HEADER, WorkspaceLayout, compute};
+use super::layout::{FILMSTRIP_HEADER, WorkspaceLayout, WorkspaceView, compute};
 use super::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, Slot};
 use super::scene::{GroupId, Scene, WidgetId};
 use super::toolbar::{self, ToolbarRects};
@@ -61,18 +61,27 @@ impl PanelCache {
         self.generation
     }
 
+    /// The panel in the zoom place of the toolbar: the cell size in the grid.
+    fn zoom_kind(&self) -> PanelKind {
+        match self.get(PanelKind::ToolCell) {
+            Some(PanelSnapshot::ToolCell(s)) if toolbar::cell_size::width(s) > 0.0 => PanelKind::ToolCell,
+            _ => PanelKind::ToolZoom,
+        }
+    }
+
     fn toolbar(&self, bar: RectD) -> ToolbarRects {
         let width = |kind| match self.get(kind) {
             Some(PanelSnapshot::ToolRating(s)) => toolbar::rating::width(s),
             Some(PanelSnapshot::ToolSort(s)) => toolbar::sort::width(s),
             Some(PanelSnapshot::ToolZoom(s)) => toolbar::zoom::width(s),
+            Some(PanelSnapshot::ToolCell(s)) => toolbar::cell_size::width(s),
             _ => 0.0,
         };
         toolbar::arrange(
             bar,
             width(PanelKind::ToolRating),
             width(PanelKind::ToolSort),
-            width(PanelKind::ToolZoom),
+            width(self.zoom_kind()),
         )
     }
 }
@@ -256,12 +265,15 @@ pub fn compose(
         composer.out.tips.append(&mut built.tips);
         add_film(&mut composer.out.scene, ui, built, cells);
     }
-    composer.single(
-        ui,
-        PanelKind::Grid,
-        layout.image_area,
-        Some((GROUP_GRID, layout.image_area.height)),
-    );
+    // Also with an old snapshot: no cell may stay over the photo until the next refresh.
+    if info.chrome.view == WorkspaceView::Grid {
+        composer.single(
+            ui,
+            PanelKind::Grid,
+            layout.image_area,
+            Some((GROUP_GRID, layout.image_area.height)),
+        );
+    }
     let filter_bar = RectD {
         height: FILTER_BAR_HEIGHT.min(layout.image_area.height),
         ..layout.image_area
@@ -271,7 +283,7 @@ pub fn compose(
         for (kind, area) in [
             (PanelKind::ToolRating, segments.rating),
             (PanelKind::ToolSort, segments.sort),
-            (PanelKind::ToolZoom, segments.zoom),
+            (cache.zoom_kind(), segments.zoom),
         ] {
             if let Some(area) = area {
                 composer.single(ui, kind, area, None);

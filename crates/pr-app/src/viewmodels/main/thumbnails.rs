@@ -29,6 +29,8 @@ pub const LATER_RETRIES: u8 = 3;
 const LATER_DELAY: Duration = Duration::from_millis(500);
 /// How long the cells must stay the same before their badges are read.
 const BADGE_REST: Duration = Duration::from_millis(150);
+/// How long the selection must rest after a row or page step of the grid before the preload follows it.
+const SELECTION_REST: Duration = Duration::from_millis(150);
 /// Thread name of the waits.
 const DELAY_THREAD: &str = "PhotoReview.ThumbnailWait";
 
@@ -42,8 +44,16 @@ pub type CellDelay = Arc<dyn Fn(Duration) + Send + Sync>;
 /// A wait that ended. `generation`: the list of cells it was started for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThumbnailDelay {
-    Retry { generation: u64 },
-    BadgesRested { generation: u64 },
+    Retry {
+        generation: u64,
+    },
+    BadgesRested {
+        generation: u64,
+    },
+    /// `generation`: the row step the wait was started for.
+    SelectionRested {
+        generation: u64,
+    },
 }
 
 /// The badge of one cell.
@@ -77,6 +87,9 @@ pub(super) struct ThumbnailState {
     /// A transient failure arrived while a wait was running: it may belong to a list that wait was not started for.
     retry_owed: bool,
     retries: u8,
+    /// Counts the row and page steps of the grid.
+    step_generation: u64,
+    step_wait: bool,
 }
 
 impl MainViewModel {
@@ -134,6 +147,19 @@ impl MainViewModel {
             }
         }
         self.read_badges();
+    }
+
+    /// A row or page step of the grid jumps over photos: its preload would be thrown away by the next one, so it
+    /// waits until the selection rests (`docs/WORKSPACE-PLAN.md`, W8).
+    pub(super) fn rest_preload_for_row_step(&mut self) {
+        self.presenter.hold_preload_kick();
+        let state = &mut self.workspace.thumbnails;
+        state.step_generation = state.step_generation.wrapping_add(1);
+        if !state.step_wait {
+            state.step_wait = true;
+            let generation = state.step_generation;
+            self.start_cell_wait(SELECTION_REST, ThumbnailDelay::SelectionRested { generation });
+        }
     }
 
     /// The thumbnail in RAM of the photo at `path`.
@@ -300,6 +326,17 @@ impl MainViewModel {
                 }
                 // A list that moved meanwhile waits once more.
                 self.read_badges();
+            }
+            ThumbnailDelay::SelectionRested { generation } => {
+                state.step_wait = false;
+                if generation == state.step_generation {
+                    self.with_presenter(|presenter, env| presenter.release_preload_kick(env));
+                } else {
+                    // Stepped on meanwhile: one more wait.
+                    state.step_wait = true;
+                    let generation = state.step_generation;
+                    self.start_cell_wait(SELECTION_REST, ThumbnailDelay::SelectionRested { generation });
+                }
             }
         }
         ChangeSet::default()

@@ -560,7 +560,14 @@ impl ImagePresenter {
             perf_log.post_start(token, "preloadKick");
         }
         let index = nav.request.index;
-        let scheduler = self.ui_scheduler.clone().filter(|_| self.defer_next_preload_kick);
+        let hold = self.hold_preload_kick;
+        if hold {
+            self.held_kick = Some((token, index, nav.previous_navigation_path.clone()));
+        }
+        let scheduler = self
+            .ui_scheduler
+            .clone()
+            .filter(|_| !hold && self.defer_next_preload_kick);
         match scheduler {
             Some(scheduler) => {
                 // Startup: the launch image's frame first, then preloading. The flag is consumed NOW (when the event is posted), not when it runs.
@@ -573,12 +580,8 @@ impl ImagePresenter {
                     });
                 }));
             }
-            None => {
-                // Fire and forget: the run continues on the scheduler's own workers.
-                self.preload.catalog_changed(env.catalog);
-                drop(self.preload.preload_around(index));
-                self.prefetch_edit(env.catalog, index, nav.previous_navigation_path.as_deref());
-            }
+            None if !hold => self.kick_preload(env, index, nav.previous_navigation_path.as_deref()),
+            None => {}
         }
         if nav.perf {
             perf_log.post_end(token, "preloadKick", perf::ms(perf_kick));
@@ -592,10 +595,15 @@ impl ImagePresenter {
     /// `clock.is_navigation_current(token)`; otherwise the kick is dropped (the newer navigation kicks its own).
     pub(super) fn on_deferred_kick_due(&mut self, env: &mut PresenterEnv<'_>, token: i64, index: i32) {
         if self.clock.is_navigation_current(token) {
-            self.preload.catalog_changed(env.catalog);
-            drop(self.preload.preload_around(index));
-            self.prefetch_edit(env.catalog, index, None);
+            self.kick_preload(env, index, None);
         }
+    }
+
+    /// Fire and forget: the run continues on the scheduler's own workers.
+    pub(super) fn kick_preload(&mut self, env: &mut PresenterEnv<'_>, index: i32, previous: Option<&str>) {
+        self.preload.catalog_changed(env.catalog);
+        drop(self.preload.preload_around(index));
+        self.prefetch_edit(env.catalog, index, previous);
     }
 
     /// Rust-only (E3): prepares the edit of the neighbour in the direction of travel.
