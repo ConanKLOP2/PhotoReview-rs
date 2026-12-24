@@ -474,6 +474,32 @@ fn the_before_command_shows_the_unedited_photo_and_back() {
 }
 
 #[test]
+fn a_command_that_changes_nothing_during_before_keeps_the_before_line() {
+    const BEFORE: &str = "Before: the unedited photo";
+    let (mut env, store) = editing_with(&[("a.jpg", toned(200))]);
+    let (photo, epoch) = target(&env);
+    env.vm.set_before_after(true);
+
+    env.vm.edit_adjust(1, false);
+    assert_eq!(env.vm.status_text(), BEFORE, "a step at the range limit");
+    env.vm.edit_drag(&photo, epoch, EditParam::Exposure, 200);
+    env.vm.edit_drag_end();
+    assert_eq!(env.vm.status_text(), BEFORE, "a drag to the value it has");
+    env.vm.edit_undo();
+    assert_eq!(env.vm.status_text(), BEFORE, "an undo without a step");
+
+    assert!(env.vm.edit_select(1).metadata, "the panel marks another row");
+    assert_eq!(env.vm.status_text(), BEFORE);
+    env.vm.edit_reset(false);
+    assert_eq!(env.vm.status_text(), BEFORE, "a reset of a neutral parameter");
+
+    assert!(env.vm.is_before_shown());
+    assert_eq!(shown_tone(&env), None);
+    settle(&mut env);
+    assert!(store.saves().is_empty());
+}
+
+#[test]
 fn before_shows_the_uncropped_size() {
     let (mut env, _) = editing_with(&[("a.jpg", cropped(0))]);
     let (width, height) = shown_size(&env);

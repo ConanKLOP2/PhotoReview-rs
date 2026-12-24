@@ -428,8 +428,7 @@ impl MainViewModel {
             if !self.is_before_shown() {
                 return result;
             }
-            let text = self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::BeforeShown));
-            result.merge(self.set_edit_status(text));
+            result.merge(self.show_before_status());
         } else {
             result.merge(self.show_edit_status());
         }
@@ -559,6 +558,8 @@ impl MainViewModel {
         self.edit_drag_end();
         match self.edit.history.pop(&photo, &handle.recipe) {
             Some(before) => self.apply_recipe(before),
+            // The unedited photo stays on screen, and so does the line that says it.
+            None if self.is_before_shown() => self.show_before_status(),
             None => {
                 let text =
                     self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::NothingToUndo));
@@ -685,6 +686,13 @@ impl MainViewModel {
         );
     }
 
+    /// The line that says the unedited photo is on screen.
+    fn show_before_status(&mut self) -> ChangeSet {
+        let text = self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::BeforeShown));
+        self.set_edit_status(text)
+    }
+
+    /// The chosen parameter and its value; during Before/After the Before line stays instead.
     fn show_edit_status(&mut self) -> ChangeSet {
         let Some(session) = self.edit.session.as_ref() else {
             return ChangeSet::default();
@@ -692,6 +700,12 @@ impl MainViewModel {
         let Some(handle) = session.handle else {
             return ChangeSet::default();
         };
+        if self.is_before_shown() {
+            let mut result = self.show_before_status();
+            // The status line may read the same while another parameter is chosen: the panel repaints.
+            result.metadata = true;
+            return result;
+        }
         let text = FeatureText::EditValue {
             param: session.param,
             value: session.param.value(&handle.recipe),
