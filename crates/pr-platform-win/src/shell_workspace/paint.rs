@@ -387,18 +387,21 @@ fn paint_histogram(context: &mut dyn DrawContext, bins: &HistogramBins, bounds: 
 /// The tone curve as columns, with the diagonal of the neutral curve dotted over them.
 fn paint_curve(context: &mut dyn DrawContext, points: &[f32; 256], bounds: RectD, palette: &WorkspacePalette) {
     context.fill_rectangle(bounds, palette.canvas);
+    // Opaque, and each column reaches into the next one: two half-covered edges in one pixel would show as stripes. The
+    // curve never falls, so the longer column on the right hides what reaches in.
     let fill = ColorF {
-        r: 0.8,
-        g: 0.8,
-        b: 0.8,
-        a: 0.5,
+        r: 0.48,
+        g: 0.48,
+        b: 0.48,
+        a: 1.0,
     };
     let width = bounds.width / 256.0;
     let mut x = bounds.x;
     for &value in points {
         let height = f64::from(value.clamp(0.0, 1.0)) * bounds.height;
         if height > 0.0 {
-            context.fill_rectangle(rect(x, bounds.bottom() - height, width, height), fill);
+            let reach = (width + 1.0).min(bounds.right() - x);
+            context.fill_rectangle(rect(x, bounds.bottom() - height, reach, height), fill);
         }
         x += width;
     }
