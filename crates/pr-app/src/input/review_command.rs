@@ -150,6 +150,8 @@ pub enum ReviewCommandType {
     PasteEdits = 59,
     /// Rust-only (W4): takes back the last edit step of the photo; never a file action.
     EditUndo = 60,
+    /// Rust-only: brings back the edit step the last undo or jump left.
+    EditRedo = 61,
 }
 
 impl ReviewCommandType {
@@ -204,6 +206,7 @@ impl ReviewCommandType {
                 | Self::CopyEdits
                 | Self::PasteEdits
                 | Self::EditUndo
+                | Self::EditRedo
         )
     }
 
@@ -457,4 +460,5 @@ impl ReviewCommand {
     pub const COPY_EDITS: Self = Self::new(ReviewCommandType::CopyEdits);
     pub const PASTE_EDITS: Self = Self::new(ReviewCommandType::PasteEdits);
     pub const EDIT_UNDO: Self = Self::new(ReviewCommandType::EditUndo);
+    pub const EDIT_REDO: Self = Self::new(ReviewCommandType::EditRedo);
 }

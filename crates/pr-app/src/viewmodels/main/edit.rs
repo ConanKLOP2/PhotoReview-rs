@@ -21,6 +21,7 @@ use std::sync::Arc;
 use pr_core::abstractions::UiAction;
 use pr_core::edit::preset::{EditClipboard, Preset, PresetStore, PresetValues, SaveOutcome, preset_name};
 use pr_core::edit::recipe::{CropRecipe, CropRect, EditRecipe};
+use pr_core::edit::store::Fingerprint;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
 use pr_core::sync::CancelToken;
@@ -111,11 +112,22 @@ struct Session {
     /// The running save delay.
     timer: Option<(u64, CancelToken)>,
     drag: Option<Drag>,
-    /// The crop frame is open; the crop Esc gives back.
-    cropping: Option<Option<CropRecipe>>,
+    /// The crop frame is open.
+    cropping: Option<OpenCrop>,
     /// A drag begun under another number is stale: another photo, or a drag cancelled or interrupted by a key while
     /// the button is held.
     gesture: u64,
+}
+
+/// What Esc of the open crop frame gives back.
+#[derive(Clone, Copy)]
+struct OpenCrop {
+    /// The crop from which the changes made under the frame started.
+    base: Option<CropRecipe>,
+    /// The crop Esc gives now: `base`, or the one of an older history state walked to.
+    back: Option<CropRecipe>,
+    /// The last history state that was not made under the frame; `None` once the limit dropped them all.
+    known: Option<usize>,
 }
 
 /// The state of edit mode in the view model.
@@ -170,6 +182,31 @@ impl EditMode {
     fn take_id(&mut self) -> u64 {
         self.next_id = self.next_id.wrapping_add(1);
         self.next_id
+    }
+
+    /// Records one history step of the photo of the session, and that an open crop frame made it.
+    fn push_step(&mut self, of: Fingerprint, before: EditRecipe, after: EditRecipe) {
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        if before == after {
+            return;
+        }
+        let from = self.history.view(&session.photo, of, &before).map_or(0, |(_, at)| at);
+        self.history.push(&session.photo, of, before, after);
+        let to = self.history.view(&session.photo, of, &after).map_or(0, |(_, at)| at);
+        let Some(open) = session.cropping.as_mut() else {
+            return;
+        };
+        if open.known.is_some_and(|known| from <= known) {
+            // The later states are gone; the frame's own changes start here.
+            open.known = to.checked_sub(1);
+            open.base = before.crop;
+        } else {
+            // At the limit the oldest state went and every index moved down.
+            let shift = (from + 1).saturating_sub(to);
+            open.known = open.known.and_then(|known| known.checked_sub(shift));
+        }
     }
 }
 
@@ -530,9 +567,9 @@ impl MainViewModel {
         };
         let mut result = self.interrupt_drag();
         if let Some(session) = self.edit.session.as_mut() {
-            session.cropping = Some(recipe.crop);
             session.param = EditParam::CropSize;
         }
+        self.remember_crop(recipe.crop);
         let screen = self.crop_look(&recipe);
         result.merge(self.show_look(screen));
         // The whole frame must be in reach.
@@ -558,9 +595,9 @@ impl MainViewModel {
 
     /// Esc: closes the crop frame; the crop from before it is back, as one step.
     pub(super) fn cancel_crop(&mut self) -> ChangeSet {
-        let start = self.edit.session.as_ref().and_then(|session| session.cropping);
+        let open = self.edit.session.as_ref().and_then(|session| session.cropping);
         let mut result = self.close_crop();
-        if let Some(crop) = start {
+        if let Some(crop) = open.map(|open| open.back) {
             result.merge(self.change_edit(Gesture::Step, |_, recipe| EditRecipe { crop, ..recipe }));
         }
         result
@@ -723,9 +760,7 @@ impl MainViewModel {
             return false;
         };
         if let Some(handle) = session.handle {
-            self.edit
-                .history
-                .push(&session.photo, handle.fingerprint, drag.start, handle.recipe);
+            self.edit.push_step(handle.fingerprint, drag.start, handle.recipe);
         }
         true
     }
@@ -800,8 +835,8 @@ impl MainViewModel {
             return result;
         }
         if gesture == Gesture::Step {
-            let photo = session.photo.clone();
-            self.edit.history.push(&photo, handle.fingerprint, before, recipe);
+            let of = handle.fingerprint;
+            self.edit.push_step(of, before, recipe);
         }
         result.merge(self.apply_recipe(recipe));
         result
@@ -824,7 +859,7 @@ impl MainViewModel {
         let mut result = self.interrupt_drag();
         result.merge(
             match self.edit.history.undo(&photo, handle.fingerprint, &handle.recipe) {
-                Some(before) => self.apply_recipe(before),
+                Some(before) => self.show_state(before),
                 // The unedited photo stays on screen, and so does the line that says it.
                 None if self.is_before_shown() => self.show_before_status(),
                 None => {
@@ -835,6 +870,121 @@ impl MainViewModel {
             },
         );
         result
+    }
+
+    /// The states of the photo in edit mode, oldest first, and the index of the current one; `None` without a step. A
+    /// drag is no step until it ends: during one these are the states from before it.
+    pub fn edit_history(&self) -> Option<(&[EditRecipe], usize)> {
+        let session = self.edit.session.as_ref()?;
+        let handle = session.handle?;
+        let current = session.drag.as_ref().map_or(handle.recipe, |drag| drag.start);
+        self.edit.history.view(&session.photo, handle.fingerprint, &current)
+    }
+
+    /// Brings back the step the last undo or jump left (Ctrl+Y in Develop). Like [`Self::edit_undo`] it changes edits
+    /// only. A drag open at the time becomes a step of its own first, so nothing is left to redo after a changed one.
+    pub fn edit_redo(&mut self) -> ChangeSet {
+        if !self.deferred.is_empty() {
+            return ChangeSet::default();
+        }
+        let Some(session) = self.edit.session.as_ref() else {
+            return ChangeSet::default();
+        };
+        let Some(handle) = session.handle else {
+            return ChangeSet::default();
+        };
+        let photo = session.photo.clone();
+        let mut result = self.interrupt_drag();
+        result.merge(
+            match self.edit.history.redo(&photo, handle.fingerprint, &handle.recipe) {
+                Some(after) => self.show_state(after),
+                None if self.is_before_shown() => self.show_before_status(),
+                None => {
+                    let text =
+                        self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::NothingToRedo));
+                    self.set_edit_status(text)
+                }
+            },
+        );
+        result
+    }
+
+    /// Shows the state `state` of [`Self::edit_history`] on the `photo` and folder load the row was built from, without
+    /// adding a step. `expected` is the recipe that row showed: an old row is refused. A drag open at the time ends.
+    pub fn edit_jump(&mut self, photo: &str, folder_epoch: i64, state: usize, expected: EditRecipe) -> ChangeSet {
+        if self.is_closed || folder_epoch != self.folder_load_epoch || !self.deferred.is_empty() {
+            return ChangeSet::default();
+        }
+        let Some((photo, handle)) = self
+            .edit
+            .session
+            .as_ref()
+            .filter(|session| eq_ignore_case(&session.photo, photo))
+            .and_then(|session| session.handle.map(|handle| (session.photo.clone(), handle)))
+        else {
+            return ChangeSet::default();
+        };
+        let dragging = self.is_edit_dragging();
+        // The current state is no change, except that a drag is still away from it.
+        let jumps = self
+            .edit_history()
+            .is_some_and(|(states, at)| states.get(state) == Some(&expected) && (dragging || at != state));
+        if !jumps {
+            return ChangeSet::default();
+        }
+        let mut result = self.interrupt_drag();
+        // The drag as it was left, when it had moved.
+        let current = self.edit_recipe().unwrap_or(handle.recipe);
+        match self
+            .edit
+            .history
+            .jump(&photo, handle.fingerprint, &current, state, &expected)
+        {
+            Some(recipe) if recipe != current => result.merge(self.show_state(recipe)),
+            // The same values at another place of the list: only the mark moves.
+            Some(_) => {
+                self.keep_crop_on_escape();
+                result.metadata = true;
+                result.workspace |= self.workspace_layout_on();
+            }
+            None => {}
+        }
+        result
+    }
+
+    /// Shows a recipe of the history.
+    fn show_state(&mut self, recipe: EditRecipe) -> ChangeSet {
+        let result = self.apply_recipe(recipe);
+        self.keep_crop_on_escape();
+        result
+    }
+
+    /// The crop frame is over `crop`, at the current place of the history.
+    fn remember_crop(&mut self, crop: Option<CropRecipe>) {
+        let known = self.edit_history().map_or(0, |(states, _)| states.len() - 1);
+        if let Some(session) = self.edit.session.as_mut() {
+            session.cropping = Some(OpenCrop {
+                base: crop,
+                back: crop,
+                known: Some(known),
+            });
+        }
+    }
+
+    /// After a move in the history, Esc of an open crop frame keeps the crop walked to when that state is older than
+    /// the frame's own changes: another crop would be a new step there and drop the later ones. A state made under the
+    /// frame is cancelled with it.
+    fn keep_crop_on_escape(&mut self) {
+        let Some((at, crop)) = self.edit_history().map(|(states, at)| (at, states[at].crop)) else {
+            return;
+        };
+        if let Some(open) = self.edit.session.as_mut().and_then(|session| session.cropping.as_mut()) {
+            open.back = if open.known.is_some_and(|known| at <= known) {
+                crop
+            } else {
+                open.base
+            };
+        }
     }
 
     /// Shows `recipe` on the photo of the session and, outside a drag, starts its save delay.
@@ -1086,10 +1236,8 @@ impl MainViewModel {
                 let changes = self.presenter.edit_opened(&photo, EditLook::of(&handle.recipe));
                 let mut result = self.finish_presenter_call(changes);
                 // The photo was read anew under the crop frame.
-                if let Some(session) = self.edit.session.as_mut()
-                    && let Some(start) = session.cropping.as_mut()
-                {
-                    *start = handle.recipe.crop;
+                if self.is_cropping() {
+                    self.remember_crop(handle.recipe.crop);
                     let screen = self.crop_look(&handle.recipe);
                     result.merge(self.show_look(screen));
                 }

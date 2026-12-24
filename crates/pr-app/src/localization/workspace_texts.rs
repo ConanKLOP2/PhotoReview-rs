@@ -6,6 +6,13 @@
 pub enum WorkspaceText {
     /// Ctrl+Z in Develop with an empty edit history.
     NothingToUndo,
+    /// Ctrl+Y in Develop with nothing to redo.
+    NothingToRedo,
+    PanelHistory,
+    /// The oldest state of the history.
+    HistoryStart,
+    /// A history step that changed more than one value.
+    HistorySeveral,
     ModuleLibrary,
     ModuleDevelop,
     ViewLoupe,
@@ -66,6 +73,10 @@ impl WorkspaceText {
     /// Every text.
     pub const ALL: &[Self] = &[
         Self::NothingToUndo,
+        Self::NothingToRedo,
+        Self::PanelHistory,
+        Self::HistoryStart,
+        Self::HistorySeveral,
         Self::ModuleLibrary,
         Self::ModuleDevelop,
         Self::ViewLoupe,
@@ -122,6 +133,10 @@ impl WorkspaceText {
 fn english(text: WorkspaceText) -> String {
     match text {
         WorkspaceText::NothingToUndo => "Nothing left to undo".to_owned(),
+        WorkspaceText::NothingToRedo => "Nothing left to redo".to_owned(),
+        WorkspaceText::PanelHistory => "History".to_owned(),
+        WorkspaceText::HistoryStart => "Start".to_owned(),
+        WorkspaceText::HistorySeveral => "Several settings".to_owned(),
         WorkspaceText::ModuleLibrary => "Library".to_owned(),
         WorkspaceText::ModuleDevelop => "Develop".to_owned(),
         WorkspaceText::ViewLoupe => "Loupe".to_owned(),
@@ -178,6 +193,10 @@ fn english(text: WorkspaceText) -> String {
 fn vietnamese(text: WorkspaceText) -> String {
     match text {
         WorkspaceText::NothingToUndo => "Không còn gì để hoàn tác".to_owned(),
+        WorkspaceText::NothingToRedo => "Không còn gì để làm lại".to_owned(),
+        WorkspaceText::PanelHistory => "Lịch sử".to_owned(),
+        WorkspaceText::HistoryStart => "Ban đầu".to_owned(),
+        WorkspaceText::HistorySeveral => "Nhiều thông số".to_owned(),
         WorkspaceText::ModuleLibrary => "Thư viện".to_owned(),
         WorkspaceText::ModuleDevelop => "Chỉnh sửa".to_owned(),
         WorkspaceText::ViewLoupe => "Một ảnh".to_owned(),

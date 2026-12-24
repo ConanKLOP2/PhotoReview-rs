@@ -525,6 +525,9 @@ impl ShortcutRouter {
             if (bare || shift) && key == KeyId::Y && self.over_default(key) {
                 return Some(None);
             }
+            if modifiers == KeyModifiers::CONTROL && key == KeyId::Y && self.over_default(key) {
+                return found(ReviewCommand::EDIT_REDO);
+            }
             if ctrl_shift && key == KeyId::C {
                 return found(ReviewCommand::COPY_EDITS);
             }

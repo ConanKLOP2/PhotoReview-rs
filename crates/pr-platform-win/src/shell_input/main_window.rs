@@ -461,7 +461,8 @@ impl ShellInputHost for MainWindowInputHost {
             | ReviewCommandType::ToggleCrop
             | ReviewCommandType::CopyEdits
             | ReviewCommandType::PasteEdits
-            | ReviewCommandType::EditUndo => self.call(|vm| vm.apply_workspace_command(command)),
+            | ReviewCommandType::EditUndo
+            | ReviewCommandType::EditRedo => self.call(|vm| vm.apply_workspace_command(command)),
             // The viewport commands never arrive here: `ShellInput` handled them.
             ReviewCommandType::ZoomToggleActual
             | ReviewCommandType::ToggleFit

@@ -285,6 +285,7 @@ mod workspace_filmstrip;
 mod workspace_filters;
 mod workspace_frame;
 mod workspace_grid;
+mod workspace_history;
 mod workspace_interact;
 mod workspace_keys;
 mod workspace_layout;
