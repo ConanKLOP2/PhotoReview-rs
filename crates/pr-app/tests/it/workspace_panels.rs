@@ -434,6 +434,71 @@ fn a_click_that_cuts_the_history_leaves_the_column_under_the_pointer() {
     assert!(ui.scroll(GROUP_RIGHT) < scrolled);
 }
 
+/// The largest offset of the right column for what is on screen now.
+fn right_limit(info: &FrameInfo, cache: &PanelCache, client: SizeD) -> f64 {
+    let mut ui = PanelUi::default();
+    compose(info, cache, &mut ui, client, 1.0, None);
+    ui.scroll_by(GROUP_RIGHT, 10_000.0);
+    ui.scroll(GROUP_RIGHT)
+}
+
+#[test]
+fn a_held_column_is_let_go_when_the_photo_the_window_or_the_module_changes() {
+    let mut env = env();
+    env.vm.show_module(WorkspaceModule::Develop);
+    settle(&mut env);
+    for _ in 0..8 {
+        env.vm.edit_adjust(1, false);
+    }
+    settle(&mut env);
+    let window = size(1024.0, 720.0);
+    let mut ui = PanelUi::default();
+    let (info, cache) = refreshed(&env, window, 1.0);
+    compose(&info, &cache, &mut ui, window, 1.0, None);
+    assert!(ui.scroll_by(GROUP_RIGHT, 10_000.0));
+    let scrolled = ui.scroll(GROUP_RIGHT);
+    ui.hold_scroll(GROUP_RIGHT);
+
+    let (states, _) = env.vm.edit_history().expect("steps");
+    let old = states[1];
+    let photo = env.vm.edit_photo().expect("edit mode").to_owned();
+    let folder = env.vm.workspace_revisions().folder;
+    env.vm.edit_jump(&photo, folder, 1, old);
+    env.vm.edit_adjust(1, false);
+    settle(&mut env);
+    let (info, cache) = refreshed(&env, window, 1.0);
+    compose(&info, &cache, &mut ui, window, 1.0, None);
+    let short = right_limit(&info, &cache, window);
+    assert!(short > 0.0 && short < scrolled, "{short} {scrolled}");
+    assert_eq!(ui.scroll(GROUP_RIGHT), scrolled, "held beyond the content");
+
+    let next = FrameInfo {
+        edit_photo: Some("other.jpg".to_owned()),
+        ..info.clone()
+    };
+    compose(&next, &cache, &mut ui, window, 1.0, None);
+    assert_eq!(ui.scroll(GROUP_RIGHT), short, "another photo");
+
+    compose(&info, &cache, &mut ui, window, 1.0, None);
+    ui.hold_scroll(GROUP_RIGHT);
+    let taller = size(1024.0, 900.0);
+    let (tall_info, tall_cache) = refreshed(&env, taller, 1.0);
+    compose(&tall_info, &tall_cache, &mut ui, taller, 1.0, None);
+    let limit = right_limit(&tall_info, &tall_cache, taller);
+    assert!(limit < short, "{limit} {short}");
+    assert_eq!(ui.scroll(GROUP_RIGHT), limit, "a taller window");
+
+    compose(&info, &cache, &mut ui, window, 1.0, None);
+    ui.hold_scroll(GROUP_RIGHT);
+    env.vm.show_module(WorkspaceModule::Library);
+    settle(&mut env);
+    let (info, cache) = refreshed(&env, window, 1.0);
+    compose(&info, &cache, &mut ui, window, 1.0, None);
+    let limit = right_limit(&info, &cache, window);
+    assert!(limit < short, "{limit} {short}");
+    assert_eq!(ui.scroll(GROUP_RIGHT), limit, "Library");
+}
+
 #[test]
 fn every_chosen_value_is_scrolled_into_view_at_each_size_and_language() {
     let mut env = env();

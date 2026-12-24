@@ -36,6 +36,7 @@ fn info(layout: LayoutChoice) -> FrameInfo {
         develop_available: true,
         cropping: false,
         edit_param: None,
+        edit_photo: None,
         language: "en".to_owned(),
     }
 }

@@ -138,6 +138,7 @@ impl MainViewModel {
             develop_available: has_images && self.edit.source.is_some(),
             cropping: self.is_cropping(),
             edit_param: self.edit_param(),
+            edit_photo: self.edit_photo().map(str::to_owned),
             language: self.language_code(),
         }
     }

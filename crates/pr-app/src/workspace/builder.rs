@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use crate::input::primitives::RectD;
 use crate::localization::workspace_texts::{self, WorkspaceText};
 
+use super::layout::{WorkspaceModule, WorkspaceView};
 use super::panels::PanelKind;
 use super::scene::{GroupId, ItemKind, SceneItem, WidgetId};
 
@@ -236,6 +237,10 @@ pub struct PanelUi {
     limit: [f64; GROUPS],
     /// The offset the pointer works at, 0 for none: content that shrinks under it does not move the group.
     held: [f64; GROUPS],
+    /// The height of each group's window in the last layout.
+    view: [f64; GROUPS],
+    /// Module, view and edit photo of the last layout.
+    context: Option<(WorkspaceModule, WorkspaceView, Option<String>)>,
     /// The key of the row each group last brought into view.
     revealed: [Option<String>; GROUPS],
     version: u64,
@@ -291,8 +296,20 @@ impl PanelUi {
         true
     }
 
-    /// Keeps the offset on screen until the group is scrolled, a section opens or closes, or another row is brought into
-    /// view: a click that shortens the content must leave what is under the pointer where it is.
+    /// Call before a layout. Another module, view or photo has other content, so no offset is held for it.
+    pub fn follow_context(&mut self, module: WorkspaceModule, view: WorkspaceView, photo: Option<&str>) {
+        let same = self
+            .context
+            .as_ref()
+            .is_some_and(|(m, v, p)| *m == module && *v == view && p.as_deref() == photo);
+        if !same {
+            self.held = [0.0; GROUPS];
+            self.context = Some((module, view, photo.map(str::to_owned)));
+        }
+    }
+
+    /// Keeps the offset on screen until the group is scrolled or its window changes height, a section opens or closes,
+    /// another row is brought into view or [`follow_context`](Self::follow_context) sees a change: a click that shortens the content must leave what is under the pointer where it is.
     pub fn hold_scroll(&mut self, group: GroupId) {
         if let Some(index) = slot(group) {
             self.held[index] = self.scroll(group);
@@ -338,6 +355,10 @@ impl PanelUi {
         let Some(index) = slot(group) else {
             return 0.0;
         };
+        if view != self.view[index] {
+            self.held[index] = 0.0;
+            self.view[index] = view;
+        }
         let limit = content - view;
         self.limit[index] = if limit.is_finite() { limit.max(0.0) } else { 0.0 }.max(self.held[index]);
         self.scroll(group)
