@@ -22,6 +22,7 @@ use pr_imaging::cache_key::ImageCacheKey;
 use pr_imaging::preload::scheduler::{EntriesSnapshotFn, RunHandle, SnapshotVersionFn};
 
 use super::registry::{RegistryError, SharedServices};
+use super::workspace_thumbnails::create_thumbnail_loader;
 
 /// What the HOST registers for the view model (C# `IUiScheduler`, `IDialogService`, `IFolderPicker`, `IClipboardService`, `IPresentationSinkFactory`, `IPresentationObserver`, the optional `IPreloadController` override). All required except the two `Option`s:
 /// a host that gives no folder picker gets a view model without the Move-to/Copy-to picker; a host that gives a preload controller replaces the real scheduler entirely (the real one is NEVER created).
@@ -358,6 +359,7 @@ pub fn create_main_view_model(
         Some(Arc::new(move || raw_settings.current().raw_support_enabled)),
         Some(Arc::new(move || webp_settings.current().webp_heic_support_enabled)),
     ));
+    let cell_runner = Arc::clone(&host.runner);
     let mut view_model = MainViewModel::new(MainViewModelDeps {
         catalog,
         clock,
@@ -401,7 +403,18 @@ pub fn create_main_view_model(
     // Rust-only (E6): Ctrl+E and the "Export" menu.
     view_model.set_exporter(services.jpeg_exporter()?);
     if let Some(gate) = index_gate {
-        view_model.set_metadata_index(services.metadata_source()?, gate);
+        view_model.set_metadata_index(services.metadata_source()?, gate.clone());
+        // Rust-only (W7): the thumbnails of the workspace cells. Nothing is made until a cell is on screen.
+        let shared = services.clone();
+        view_model.set_thumbnails(Box::new(move |report| {
+            create_thumbnail_loader(&shared, gate, cell_runner, report)
+                .map_err(|error| {
+                    shared
+                        .log()
+                        .error("The thumbnail loader could not be created", Some(&error))
+                })
+                .ok()
+        }));
     }
     Ok(view_model)
 }

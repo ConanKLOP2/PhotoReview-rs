@@ -641,6 +641,12 @@ impl MainWindowInner {
             }
         };
         drop(cache);
+        let thumbnails = self
+            .thumbnail_cache
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut cache| cache.take());
+        drop(thumbnails);
         let surface = match self.surface.try_borrow_mut() {
             Ok(mut surface) => surface.take(),
             Err(_) => {

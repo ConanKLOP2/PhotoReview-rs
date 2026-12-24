@@ -17,9 +17,11 @@ use pr_app::workspace::frame::{self, FrameAction, FrameInfo, SWITCH_GAP, SWITCH_
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::{Chrome, WorkspaceLayout, WorkspaceModule, WorkspaceView, compute};
 use pr_app::workspace::palette::WorkspacePalette;
-use pr_app::workspace::panels::{self, PanelKind, ShellSnapshot};
+use pr_app::workspace::panels::filmstrip::{self, Followed};
+use pr_app::workspace::panels::{self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, navigator};
 use pr_app::workspace::scene::{GroupId, Scene, WidgetId};
 use pr_app::workspace::snapshot::{PanelCache, compose, develop_values_visible, film_area};
+use pr_app::workspace::toolbar::zoom as tool_zoom;
 use pr_core::abstractions::UiPriority;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_l10n::keys::{MAIN_TOOLBAR_OPEN_FOLDER_TOOL_TIP, MAIN_TOOLBAR_SETTINGS_TOOL_TIP, MAIN_TOOLBAR_TOOLS_TOOL_TIP};
@@ -27,13 +29,16 @@ use pr_l10n::localizer::Localizer;
 
 use super::input::{WorkspaceHost, WorkspaceInput};
 use super::pace::DragPacer;
-use super::paint::paint;
+use super::paint::{paint, paint_navigator};
+use super::thumbs;
 use crate::host::contracts::{ShellWindowApi, WindowMessageHandler};
 use crate::host::main_window::MainWindow;
 use crate::host::main_window::core::{MainWindowFeature, MainWindowInner};
 use crate::host::main_window::image_area::ImageAreaFn;
 use crate::host::shell_window::ShellWindow;
 use crate::shell_input::main_window::MainWindowInputFeature;
+use crate::shell_input::native::cursor_screen_pixel;
+use crate::shell_menus::main_window::MainWindowMenuFeature;
 use crate::shell_overlay::main_window::MainWindowOverlay;
 use crate::shell_overlay::overlay::state::OverlayButton;
 use crate::shell_overlay::tooltips::{
@@ -93,6 +98,12 @@ struct WorkspaceFeature {
     refresh_pending: Cell<bool>,
     /// Client size and scale of the last refresh: which panels fit depends on them.
     refreshed_for: Cell<(SizeD, f64)>,
+    /// Pan, wheel and scroll bars make no change set; the navigator follows the viewport's layout.
+    layout_subscription: Cell<Option<u64>>,
+    /// What the filmstrip last scrolled to its current photo for.
+    followed: Cell<Option<Followed>>,
+    /// A cell was right-clicked: its menu opens once the photo is the target of the commands.
+    pending_menu: RefCell<Option<(String, i64)>>,
     /// The newest slider position not handled yet; taken once per frame.
     drag: DragPacer<(Outcome, Option<RectD>)>,
     input: Rc<WorkspaceInput>,
@@ -141,6 +152,9 @@ impl MainWindow {
                 composed: RefCell::new(None),
                 refresh_pending: Cell::new(false),
                 refreshed_for: Cell::new((SizeD::default(), 0.0)),
+                layout_subscription: Cell::new(None),
+                followed: Cell::new(None),
+                pending_menu: RefCell::new(None),
                 drag: DragPacer::new(clock, on_frame),
                 input: Rc::new(WorkspaceInput::new(Rc::clone(&window) as Rc<dyn ShellWindowApi>, host)),
                 text,
@@ -151,6 +165,15 @@ impl MainWindow {
         });
         self.add_feature(Rc::clone(&feature) as Rc<dyn MainWindowFeature>);
         window.insert_message_handler_first(Rc::clone(&feature.input) as Rc<dyn WindowMessageHandler>);
+        let weak = Rc::downgrade(&feature);
+        let id = self.viewport().subscribe_layout_updated(Rc::new(move || {
+            if let Some(feature) = weak.upgrade()
+                && feature.chrome.get().settings.layout == LayoutChoice::Workspace
+            {
+                feature.schedule_refresh();
+            }
+        }));
+        feature.layout_subscription.set(Some(id));
         feature.sync();
         if feature.chrome.get().settings.layout == LayoutChoice::Workspace {
             feature.schedule_refresh();
@@ -224,7 +247,18 @@ impl WorkspaceFeature {
     fn shell_snapshot(&self, info: &FrameInfo, layout: &WorkspaceLayout) -> ShellSnapshot {
         let ui = self.ui.borrow();
         let grid = info.chrome.view == WorkspaceView::Grid;
+        let inner = self.inner.upgrade();
+        let viewport = inner.as_ref().map(|inner| inner.viewport());
         ShellSnapshot {
+            viewport_offset: viewport.map_or_else(PointD::default, |viewport| PointD {
+                x: viewport.horizontal_offset(),
+                y: viewport.vertical_offset(),
+            }),
+            viewport_extent: viewport.map_or_else(SizeD::default, |viewport| SizeD {
+                width: viewport.viewport_width(),
+                height: viewport.viewport_height(),
+            }),
+            photo: viewport.map_or_else(RectD::default, |viewport| viewport.photo_rect()),
             film_area: film_area(layout).unwrap_or_default(),
             film_scroll: ui.scroll(GROUP_FILM),
             grid_area: if grid { layout.image_area } else { RectD::default() },
@@ -254,6 +288,14 @@ impl WorkspaceFeature {
             .as_ref()
             .map(|layout| panels::visible(&info.chrome, layout))
             .unwrap_or_default();
+        if visible.contains(&PanelKind::Filmstrip)
+            && let Some(cells) = layout.as_ref().and_then(film_area)
+            && let Ok(view_model) = inner.view_model().try_borrow()
+        {
+            let mut followed = self.followed.get();
+            filmstrip::follow(&mut followed, &mut self.ui.borrow_mut(), &view_model, cells);
+            self.followed.set(followed);
+        }
         let shell = layout
             .as_ref()
             .map(|layout| self.shell_snapshot(&info, layout))
@@ -278,13 +320,61 @@ impl WorkspaceFeature {
         inner.with_feature::<MainWindowOverlay, _>(|overlay| {
             overlay.overlay().set_workspace_values_shown(values_shown);
         });
+        self.want_thumbnails(&inner);
         if changed {
             self.window.invalidate();
+        }
+        self.open_pending_menu();
+    }
+
+    /// Tells the loader which cells are on screen; with no cells (Classic too) it drops what it queued.
+    fn want_thumbnails(&self, inner: &MainWindowInner) {
+        let (visible, ahead) = match self.cache.borrow().get(PanelKind::Filmstrip) {
+            Some(PanelSnapshot::Filmstrip(snapshot)) => snapshot.requests(),
+            _ => Default::default(),
+        };
+        if let Ok(mut view_model) = inner.view_model().try_borrow_mut() {
+            view_model.want_thumbnails(visible, ahead);
+        }
+    }
+
+    /// Opens the menu of the right-clicked cell once its photo is the target. A wait ends with the keys that were in
+    /// front of it.
+    fn open_pending_menu(&self) {
+        let Some((path, folder)) = self.pending_menu.borrow().clone() else {
+            return;
+        };
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let (ready, parked) = {
+            let Ok(view_model) = inner.view_model().try_borrow() else {
+                return;
+            };
+            (view_model.is_action_target(&path, folder), view_model.has_parked_keys())
+        };
+        if !ready {
+            if !parked {
+                self.pending_menu.borrow_mut().take();
+            }
+            return;
+        }
+        self.pending_menu.borrow_mut().take();
+        let menu = inner.with_feature::<MainWindowMenuFeature, _>(|f| Rc::clone(f.menus().context_menu()));
+        if let (Some(menu), Some(pointer)) = (menu, cursor_screen_pixel()) {
+            let scale = self.window.dpi_scale();
+            let scale = if scale > 0.0 { scale } else { 1.0 };
+            menu.show(PointD {
+                x: pointer.x / scale,
+                y: pointer.y / scale,
+            });
         }
     }
 
     /// A pointer outcome on a panel or a scroll group; runs from a posted job.
     fn handle(&self, outcome: Outcome, item: Option<RectD>, anchor: PointD) {
+        // Any other input cancels a menu that still waits.
+        self.pending_menu.borrow_mut().take();
         let id = match outcome {
             Outcome::Scroll { group, delta } => {
                 if self.ui.borrow_mut().scroll_by(group, delta) {
@@ -337,8 +427,23 @@ impl WorkspaceFeature {
             .borrow()
             .get(kind)
             .and_then(|snapshot| panels::action(&outcome, item, snapshot));
-        if let (Some(action), Some(inner)) = (action, self.inner.upgrade()) {
-            inner.update_view_model(|vm| panels::apply(vm, &action));
+        let (Some(action), Some(inner)) = (action, self.inner.upgrade()) else {
+            return;
+        };
+        // Scrolling and zooming belong to the window: the same path as the mouse and the keys.
+        match &action {
+            PanelAction::Navigator(navigator::Action::Scroll(to)) => inner.viewport().scroll_to(to.x, to.y),
+            PanelAction::ToolZoom(tool_zoom::Action(command)) => {
+                inner.with_feature::<MainWindowInputFeature, _>(|feature| feature.input().input().execute(*command));
+                // A zoom that leaves the layout as it is (a small photo) still changes which button is marked.
+                self.schedule_refresh();
+            }
+            PanelAction::Filmstrip(filmstrip::Action::Menu { path, folder }) => {
+                inner.update_view_model(|vm| panels::apply(vm, &action));
+                *self.pending_menu.borrow_mut() = Some((path.clone(), *folder));
+                self.open_pending_menu();
+            }
+            _ => inner.update_view_model(|vm| panels::apply(vm, &action)),
         }
     }
 
@@ -504,6 +609,7 @@ impl WorkspaceHost for WorkspaceFeature {
     }
 
     fn stop_glide(&self) {
+        self.pending_menu.borrow_mut().take();
         if let Some(inner) = self.inner.upgrade() {
             inner.with_feature::<MainWindowInputFeature, _>(|feature| {
                 feature.input().input().pointer_press_tunnel();
@@ -541,6 +647,11 @@ impl MainWindowFeature for WorkspaceFeature {
     fn dispose(&self) {
         let handler = Rc::clone(&self.input) as Rc<dyn WindowMessageHandler>;
         self.window.remove_message_handler(&handler);
+        if let Some(id) = self.layout_subscription.take()
+            && let Some(inner) = self.inner.upgrade()
+        {
+            inner.viewport().unsubscribe_layout_updated(id);
+        }
         // Leaves the frame clock.
         let _ = self.drag.flush();
         self.tooltips.dispose();
@@ -574,6 +685,22 @@ impl MainWindowFeature for WorkspaceFeature {
                 self.input.pressed(),
                 self.text.as_ref(),
             );
+            if !classic && let Some((pixels, cache)) = self.inner.upgrade().and_then(|inner| inner.shown_picture()) {
+                paint_navigator(context, &on_screen.scene, cache.as_ref(), &pixels);
+            }
+            if let Some(PanelSnapshot::Filmstrip(snapshot)) = self.cache.borrow().get(PanelKind::Filmstrip)
+                && let Some(cache) = self.inner.upgrade().and_then(|inner| inner.thumbnail_cache())
+                && thumbs::paint(
+                    context,
+                    &on_screen.scene,
+                    &snapshot.cells,
+                    cache.as_ref(),
+                    self.text.as_ref(),
+                )
+            {
+                // The rest is uploaded by the next frame.
+                self.window.invalidate();
+            }
             // Pushed above; a failure would only surface at `EndDraw`, which reports it.
             let _ = context.pop_opacity();
         }

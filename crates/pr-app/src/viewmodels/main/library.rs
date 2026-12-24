@@ -16,9 +16,9 @@ use std::sync::Arc;
 use pr_core::catalog::view_state::ViewOutcome;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::collections::CollectionStore;
-use pr_core::library::meta::PhotoMeta;
+use pr_core::library::meta::{PhotoMeta, XmpMeta};
 use pr_core::library::view::{Filter, SortKey, SortSpec, facet_counts, plan_view};
-use pr_core::metadata::{XmpChange, metadata_key};
+use pr_core::metadata::{Label, XmpChange, metadata_key};
 use pr_core::text::eq_ignore_case;
 
 use super::rating::AfterWrites;
@@ -61,7 +61,14 @@ pub(super) struct LibraryState {
     view: Option<ViewRequest>,
     /// The view a running action emptied, with the image paths of the photo it removed.
     dropped: Option<(Vec<String>, ViewRequest)>,
+    /// The last view matched no photo and was dropped.
+    no_match: bool,
+    /// Counts the reports of the index, to tell the filter panel about the progress now and then.
+    events: u64,
 }
+
+/// The filter panel is told about the reading after this many photos: each time it walks the whole folder.
+const PROGRESS_STEP: u64 = 64;
 
 impl LibraryState {
     pub(super) fn index_busy(&self) -> bool {
@@ -72,6 +79,7 @@ impl LibraryState {
     pub(super) fn reset(&mut self) {
         self.view = None;
         self.dropped = None;
+        self.no_match = false;
         if let Some(index) = self.index.as_mut() {
             index.reset();
         }
@@ -92,6 +100,22 @@ impl LibraryState {
                 to.clone_into(name);
             }
         }
+    }
+
+    /// The sidecar values of the workspace cells (W7), on the badge lane.
+    pub(super) fn request_badges<'a>(&mut self, photos: impl IntoIterator<Item = &'a str>) {
+        if let Some(index) = self.index.as_mut() {
+            index.request_badges(photos);
+        }
+    }
+
+    /// What the index knows of `photo`, with the label its text stands for; `None` until its sidecar was read.
+    pub(super) fn badge_values(&self, photo: &str) -> Option<(XmpMeta, Option<Label>)> {
+        let index = self.index.as_ref()?;
+        let meta = index.meta(photo);
+        let xmp = meta.xmp.ready()?;
+        let label = xmp.label.as_deref().and_then(|text| index.label_of(text));
+        Some((xmp.clone(), label))
     }
 
     /// A rating, flag or label key was accepted for `photo`.
@@ -142,6 +166,22 @@ impl MainViewModel {
         self.file_action_controller.set_collection_store(store);
     }
 
+    /// A filter or sort can be asked for: there is an index and a photo. Walks nothing.
+    pub fn library_available(&self) -> bool {
+        self.library.index.is_some() && self.catalog.count() > 0
+    }
+
+    /// The last view matched no photo, so every photo is shown again.
+    pub fn library_no_match(&self) -> bool {
+        self.library.no_match
+    }
+
+    /// Ticks, counts or the reading progress changed: the filter panel reads them again.
+    pub(super) fn note_library_values(&mut self, result: &mut ChangeSet) {
+        self.workspace.library_rev = self.workspace.library_rev.wrapping_add(1);
+        result.workspace |= self.workspace_layout_on();
+    }
+
     /// The filter and sort that are applied or still waiting to be.
     pub fn library_view(&self) -> Option<(&Filter, Option<SortSpec>)> {
         self.library
@@ -189,7 +229,9 @@ impl MainViewModel {
         if self.library.index.is_none() {
             return ChangeSet::default();
         }
+        let before = self.library_collection().map(str::to_owned);
         self.library.dropped = None;
+        self.library.no_match = false;
         self.library.view = Some(ViewRequest {
             filter,
             sort,
@@ -198,11 +240,33 @@ impl MainViewModel {
             restore: None,
         });
         self.request_view_values();
-        self.try_apply_view()
+        let mut result = self.try_apply_view();
+        self.note_shown_collection(before.as_deref(), &mut result);
+        // A request that waits changes no list; its tick must still appear.
+        self.note_library_values(&mut result);
+        result
+    }
+
+    /// Rust-only (W9): the collections panel marks the shown collection, also one that still waits for its view. Such a
+    /// request can be set or dropped with the list of photos unchanged: the panel is read again for it.
+    fn note_shown_collection(&mut self, before: Option<&str>, result: &mut ChangeSet) {
+        if before != self.library_collection() {
+            self.workspace.collections_rev = self.workspace.collections_rev.wrapping_add(1);
+            result.workspace |= self.workspace_layout_on();
+        }
     }
 
     /// Show every photo again in folder order; the photo on screen stays. What was read stays known.
     pub fn clear_library_view(&mut self) -> ChangeSet {
+        let before = self.library_collection().map(str::to_owned);
+        self.library.no_match = false;
+        let mut result = self.drop_library_view();
+        self.note_shown_collection(before.as_deref(), &mut result);
+        self.note_library_values(&mut result);
+        result
+    }
+
+    fn drop_library_view(&mut self) -> ChangeSet {
         self.library.view = None;
         self.library.dropped = None;
         if !self.catalog.clear_view() {
@@ -276,7 +340,9 @@ impl MainViewModel {
                     let entries = self.catalog.base_entries();
                     index.request(entries.iter().map(pr_core::catalog::types::CatalogEntry::path), needs);
                 }
-                return ChangeSet::default();
+                let mut result = ChangeSet::default();
+                self.note_library_values(&mut result);
+                return result;
             }
         }
         self.apply_library_view(filter, sort)
@@ -296,11 +362,23 @@ impl MainViewModel {
 
     /// The index reported one photo.
     pub(super) fn handle_index_event(&mut self, event: IndexEvent) -> ChangeSet {
+        let mut progress = false;
         if let Some(index) = self.library.index.as_mut() {
-            index.complete(event);
+            // The badges of the cells arrive while the index is not busy: they end no reading.
+            let was_busy = index.is_busy();
+            if index.complete(event) {
+                self.library.events = self.library.events.wrapping_add(1);
+                progress = self.library.events % PROGRESS_STEP == 0 || (was_busy && !index.is_busy());
+            }
         }
         self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
-        self.try_apply_view()
+        let mut result = self.try_apply_view();
+        if progress {
+            self.note_library_values(&mut result);
+        }
+        // The cells show what was read.
+        result.workspace |= self.workspace_cells_shown();
+        result
     }
 
     /// Something runs that a change of the visible list must wait for.
@@ -380,6 +458,13 @@ impl MainViewModel {
 
     /// Applies the waiting view if it can be applied now; without one, places what an Undo brought back.
     pub(super) fn try_apply_view(&mut self) -> ChangeSet {
+        let before = self.library_collection().map(str::to_owned);
+        let mut result = self.apply_waiting_view();
+        self.note_shown_collection(before.as_deref(), &mut result);
+        result
+    }
+
+    fn apply_waiting_view(&mut self) -> ChangeSet {
         self.reinstate_dropped_view();
         if !self.is_library_view_pending() {
             return self.place_restored();
@@ -432,9 +517,13 @@ impl MainViewModel {
             self.catalog.set_current(at);
         }
         let mut result = match self.catalog.apply_view(&visible) {
-            ViewOutcome::Applied { .. } => self.present_changed_view(),
+            ViewOutcome::Applied { .. } => {
+                self.library.no_match = false;
+                self.present_changed_view()
+            }
             ViewOutcome::Dropped => {
                 self.library.view = None;
+                self.library.no_match = true;
                 let mut result = self.present_changed_view();
                 result.merge(self.show_filter_dropped());
                 result
@@ -444,6 +533,7 @@ impl MainViewModel {
             self.event_status = status;
             result.main.insert(MainProperty::StatusText);
         }
+        self.note_library_values(&mut result);
         result
     }
 
@@ -467,10 +557,12 @@ impl MainViewModel {
                 let gone = self.catalog.dropped_paths().to_vec();
                 self.library.dropped = request.map(|request| (gone, request));
             }
+            self.library.no_match = true;
             result.merge(self.show_filter_dropped());
         } else if discarded {
             result.merge(self.show_action_not_run());
         }
+        self.note_library_values(&mut result);
         result
     }
 

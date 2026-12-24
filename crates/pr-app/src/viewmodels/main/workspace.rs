@@ -21,6 +21,8 @@ use pr_core::text::eq_ignore_case;
 
 use super::navigation::Deferred;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
+use super::thumbnails::{ThumbnailDelay, ThumbnailState};
+use crate::coordinators::thumbnail_loader::ThumbEvent;
 use crate::coordinators::zoom_detail::{BackgroundRunner, catch_job};
 use crate::input::review_command::{PanelToggle, ReviewCommand, ReviewCommandType};
 use crate::input::shortcut_router::WorkspaceKeys;
@@ -53,6 +55,10 @@ pub enum WorkspaceEvent {
     Histogram(panels::histogram::Event),
     /// A worker of the folders panel answered.
     Folders(panels::folders::Event),
+    /// A thumbnail worker answered.
+    Thumbnail(ThumbEvent),
+    /// A wait of the cells ended.
+    ThumbnailDelay(ThumbnailDelay),
 }
 
 /// Counters a panel compares to know whether its snapshot is out of date (plan section 1.5).
@@ -68,6 +74,8 @@ pub struct Revisions {
     pub edit: u64,
     pub rating: u64,
     pub language: u64,
+    /// Filter and sort values, ticks and reading progress.
+    pub library: u64,
     /// Data of the panels' workers, one counter per [`PanelKind`].
     pub panels: [u64; panels::ALL.len()],
 }
@@ -94,8 +102,12 @@ pub(super) struct WorkspaceState {
     pub(super) edit_rev: u64,
     pub(super) rating_rev: u64,
     pub(super) language_rev: u64,
+    pub(super) library_rev: u64,
+    /// The filter bar of the grid is asked for. For this window only, not in `workspace.json`.
+    filter_bar: bool,
     panels_rev: [u64; panels::ALL.len()],
     panel_states: PanelStates,
+    pub(super) thumbnails: ThumbnailState,
 }
 
 impl MainViewModel {
@@ -195,6 +207,7 @@ impl MainViewModel {
             edit: self.workspace.edit_rev,
             rating: self.workspace.rating_rev,
             language: self.workspace.language_rev,
+            library: self.workspace.library_rev,
             panels: self.workspace.panels_rev,
         }
     }
@@ -389,8 +402,8 @@ impl MainViewModel {
         workspace_change()
     }
 
-    /// One routed workspace command. Nothing happens in Classic. Commands of later steps (filter bar, crop) do nothing
-    /// yet; `ZoomToggleActual` is a viewport command of the shell.
+    /// One routed workspace command. Nothing happens in Classic. Commands of later steps (crop) do nothing yet;
+    /// `ZoomToggleActual` is a viewport command of the shell.
     pub fn apply_workspace_command(&mut self, command: ReviewCommand) -> ChangeSet {
         if self.is_closed || !self.workspace_layout_on() {
             return ChangeSet::default();
@@ -424,8 +437,22 @@ impl MainViewModel {
             ReviewCommandType::PasteEdits => self.apply_edit_action_here(&EditAction::Paste),
             ReviewCommandType::EditUndo => self.edit_undo(),
             ReviewCommandType::ToggleBeforeAfter => self.toggle_before_after(),
+            ReviewCommandType::ToggleFilterBar => self.toggle_filter_bar(),
             _ => ChangeSet::default(),
         }
+    }
+
+    /// The filter bar above the grid is asked for (`\`). It is drawn in the grid only.
+    pub fn library_filter_bar_open(&self) -> bool {
+        self.workspace.filter_bar
+    }
+
+    fn toggle_filter_bar(&mut self) -> ChangeSet {
+        if self.workspace_view() != WorkspaceView::Grid {
+            return ChangeSet::default();
+        }
+        self.workspace.filter_bar = !self.workspace.filter_bar;
+        workspace_change()
     }
 
     /// Esc: Develop to Loupe; Compare and Survey to the previous view; Loupe to Grid; in the grid nothing. Never closes
@@ -585,6 +612,8 @@ impl MainViewModel {
             WorkspaceEvent::Saved { result } => self.on_workspace_saved(result),
             WorkspaceEvent::Histogram(event) => panels::histogram::handle_event(self, event),
             WorkspaceEvent::Folders(event) => panels::folders::handle_event(self, event),
+            WorkspaceEvent::Thumbnail(event) => self.handle_thumbnail(event),
+            WorkspaceEvent::ThumbnailDelay(event) => self.handle_thumbnail_delay(event),
         }
     }
 
@@ -605,7 +634,7 @@ impl MainViewModel {
 }
 
 /// A change set saying only that the workspace changed.
-fn workspace_change() -> ChangeSet {
+pub(super) fn workspace_change() -> ChangeSet {
     ChangeSet {
         workspace: true,
         ..ChangeSet::default()
