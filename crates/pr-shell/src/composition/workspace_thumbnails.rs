@@ -75,7 +75,7 @@ impl WorkspaceThumbnailSource {
         self.deps.scaler.resize(pixels, width, height).ok().map(Arc::new)
     }
 
-    fn from_preview(&self, path: &str, stat: &FileStat) -> Option<Arc<PixelBuffer>> {
+    fn preview_thumb(&self, path: &str, stat: &FileStat) -> Option<Arc<PixelBuffer>> {
         let image = (self.deps.preview)(path, stat)?;
         if i64::from(image.pixel_width()) * i64::from(image.pixel_height()) > MAX_PREVIEW_PIXELS {
             return None;
@@ -84,7 +84,7 @@ impl WorkspaceThumbnailSource {
     }
 
     /// JPEG only. The reader has closed the file when it returns.
-    fn from_embedded(&self, path: &str) -> Option<Arc<PixelBuffer>> {
+    fn embedded_thumb(&self, path: &str) -> Option<Arc<PixelBuffer>> {
         if !extension_in(JPEG_EXTENSIONS, get_extension(path)) {
             return None;
         }
@@ -103,7 +103,7 @@ impl WorkspaceThumbnailSource {
 
     /// `Err` says whether to remember the failure ([`Loaded::Nothing`]) or ask again ([`Loaded::Later`]): only what
     /// preload also calls permanent is remembered.
-    fn from_decode(&self, path: &str, cancel: &CancelToken) -> Result<Arc<PixelBuffer>, Loaded> {
+    fn decoded_thumb(&self, path: &str, cancel: &CancelToken) -> Result<Arc<PixelBuffer>, Loaded> {
         let mut request = DecodeRequest::with_box(path, DecodeBox::new(THUMB_SIDE, THUMB_SIDE))
             .with_priority(SourceReadPriority::Preload);
         request.bytes = (self.deps.source_bytes)(path);
@@ -144,10 +144,10 @@ impl ThumbnailSource for WorkspaceThumbnailSource {
                 origin,
             })
         };
-        if let Some(pixels) = self.from_preview(path, &stat) {
+        if let Some(pixels) = self.preview_thumb(path, &stat) {
             return thumb(pixels, ThumbOrigin::Preview);
         }
-        if let Some(pixels) = self.from_embedded(path) {
+        if let Some(pixels) = self.embedded_thumb(path) {
             return thumb(pixels, ThumbOrigin::Embedded);
         }
         if effort == Effort::Cheap {
@@ -156,7 +156,7 @@ impl ThumbnailSource for WorkspaceThumbnailSource {
         if cancel.is_canceled() {
             return Loaded::Later;
         }
-        match self.from_decode(path, cancel) {
+        match self.decoded_thumb(path, cancel) {
             Ok(pixels) => thumb(pixels, ThumbOrigin::Decoded),
             Err(failure) => failure,
         }
