@@ -7,5 +7,6 @@ pub mod edit_history;
 pub mod format;
 pub mod info_overlay;
 pub mod main;
+pub mod selection;
 pub mod survey;
 pub mod viewer_state;

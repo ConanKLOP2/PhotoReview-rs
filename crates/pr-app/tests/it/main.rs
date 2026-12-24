@@ -155,6 +155,7 @@ mod overlay_panel;
 mod overlay_status_toolbar;
 mod overlay_text;
 mod pan_layout_simplification;
+mod photo_selection;
 mod pointer_click_zoom;
 mod pointer_pan;
 mod pointer_wheel;
