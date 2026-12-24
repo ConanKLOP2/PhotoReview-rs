@@ -22,6 +22,8 @@ const DISABLED_ALPHA: f32 = 0.4;
 const CHECK_SIDE: f64 = 12.0;
 const KNOB_WIDTH: f64 = 6.0;
 const MARK_GAP: f64 = 6.0;
+/// The navigator's picture and its drag area may differ by this much (preview size rounding) and still be one shape.
+const SHAPE_TOLERANCE: f64 = 1.0;
 
 fn rect(x: f64, y: f64, width: f64, height: f64) -> RectD {
     RectD { x, y, width, height }
@@ -90,6 +92,9 @@ pub fn paint(
 
 /// The small image of the navigator, drawn over its drag area from the picture the photo area already uploaded, with the
 /// frame of the visible part on top. Does nothing while the panel is closed or collapsed.
+///
+/// The items come from the panel snapshot, which is read after a photo change has already been painted. The picture keeps
+/// the shape of `pixels` inside the drag area, and the frame is left out while the two shapes differ.
 pub fn paint_navigator(context: &mut dyn DrawContext, scene: &Scene, cache: &dyn GpuImageCache, pixels: &PixelBuffer) {
     let find = |index| {
         let id = WidgetId {
@@ -105,8 +110,12 @@ pub fn paint_navigator(context: &mut dyn DrawContext, scene: &Scene, cache: &dyn
         context.push_clip(clip);
     }
     // A failed upload leaves the area empty; the next frame tries again.
-    let _ = try_draw(cache, context, pixels, picture.rect, ImageInterpolation::Linear, 1.0, 1);
-    if let Some((frame, _)) = find(navigator::FRAME_INDEX) {
+    let size = rect(0.0, 0.0, f64::from(pixels.width()), f64::from(pixels.height()));
+    let shown = navigator::picture_rect(picture.rect, size);
+    let _ = try_draw(cache, context, pixels, shown, ImageInterpolation::Linear, 1.0, 1);
+    let same_shape = (shown.width - picture.rect.width).abs() <= SHAPE_TOLERANCE
+        && (shown.height - picture.rect.height).abs() <= SHAPE_TOLERANCE;
+    if same_shape && let Some((frame, _)) = find(navigator::FRAME_INDEX) {
         context.draw_rectangle(frame.rect, WorkspacePalette::default().text, 1.0);
     }
     if clip.is_some() {

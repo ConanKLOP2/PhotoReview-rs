@@ -298,9 +298,11 @@ fn zoom_buttons_follow_the_viewer() {
     env.vm.zoom_in();
     assert_eq!(marks(&env), (false, false));
 
+    assert!(zoom::read(&env.vm, &shell).enabled);
     env.vm.show_view(WorkspaceView::Survey);
     env.settle();
     assert_eq!(marks(&env), (false, false));
+    assert!(!zoom::read(&env.vm, &shell).enabled, "a survey cell does not zoom");
 
     env.vm.enable_grid_for_tests();
     env.vm.show_view(WorkspaceView::Grid);
@@ -312,6 +314,7 @@ fn zoom_buttons_follow_the_viewer() {
 fn each_zoom_button_asks_for_its_command() {
     let snapshot = zoom::Snapshot {
         shown: true,
+        enabled: true,
         fit: true,
         actual: false,
     };
@@ -350,6 +353,29 @@ fn each_zoom_button_asks_for_its_command() {
             zoom::action(&Outcome::DoubleClick(item.id), Some(item.rect), &snapshot),
             None
         );
+    }
+}
+
+#[test]
+fn disabled_zoom_buttons_take_no_click() {
+    let snapshot = zoom::Snapshot {
+        shown: true,
+        ..zoom::Snapshot::default()
+    };
+    let area = rect(100.0, 600.0, zoom::width(&snapshot), 36.0);
+    let mut builder = PanelBuilder::new(PanelKind::ToolZoom.owner(), area, "en");
+    zoom::build(&snapshot, &mut builder);
+    let built = builder.finish(false);
+
+    assert_eq!(built.items.len(), 4);
+    for item in &built.items {
+        assert!(!item.enabled, "{item:?}");
+        let click = Outcome::Click {
+            id: item.id,
+            at: point(0.0, 0.0),
+            ctrl: false,
+        };
+        assert_eq!(zoom::action(&click, Some(item.rect), &snapshot), None);
     }
 }
 

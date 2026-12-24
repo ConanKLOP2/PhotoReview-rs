@@ -22,6 +22,8 @@ const TOLERANCE: f64 = 0.001;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
     pub shown: bool,
+    /// The buttons do something; false in Survey, whose cells do not zoom.
+    pub enabled: bool,
     /// The photo is fitted.
     pub fit: bool,
     /// The photo is at 100 %.
@@ -44,6 +46,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     let viewer = vm.viewer().borrow();
     Snapshot {
         shown: true,
+        enabled: !vm.survey().is_open(),
         fit: single && viewer.is_fit(),
         actual: single && !viewer.is_fit() && (viewer.zoom() - ACTUAL_SIZE_ZOOM).abs() < TOLERANCE,
     }
@@ -68,7 +71,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             width,
             height: SWITCH_HEIGHT,
         };
-        out.push(index, rect, ItemKind::Button { text, active }, true);
+        out.push(index, rect, ItemKind::Button { text, active }, snapshot.enabled);
         if let Some(tip) = tip {
             let tip = out.text(tip);
             out.tooltip(index, tip);
@@ -77,10 +80,13 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     }
 }
 
-pub fn action(outcome: &Outcome, _item: Option<RectD>, _snapshot: &Snapshot) -> Option<Action> {
+pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
     let Outcome::Click { id, .. } = outcome else {
         return None;
     };
+    if !snapshot.enabled {
+        return None;
+    }
     let command = match id.index {
         0 => ReviewCommand::ZOOM_OUT,
         1 => ReviewCommand::TOGGLE_FIT,
