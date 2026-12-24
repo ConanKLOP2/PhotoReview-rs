@@ -34,7 +34,10 @@ fn tone() -> ToneRecipe {
 }
 
 fn look(tone: ToneRecipe) -> EditLook {
-    EditLook { tone, crop: None }
+    EditLook {
+        tone,
+        ..EditLook::default()
+    }
 }
 
 /// The middle square of the 6000 x 4000 photo.
@@ -46,6 +49,7 @@ fn square() -> EditLook {
             ratio_height: 1,
             ..CropRecipe::default()
         }),
+        ..EditLook::default()
     }
 }
 

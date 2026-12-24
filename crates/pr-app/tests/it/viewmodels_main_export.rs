@@ -237,6 +237,7 @@ fn export_uses_the_saved_tone_and_crop_of_the_current_photo() {
             size: 500,
             ..CropRecipe::default()
         }),
+        ..EditLook::default()
     };
     let mut rig = Rig::with_edit(EditAnswer::Edit(look));
 
@@ -277,7 +278,7 @@ fn export_is_unedited_when_edit_mode_read_that_the_edit_was_removed() {
             exposure: 50,
             ..ToneRecipe::default()
         },
-        crop: None,
+        ..EditLook::default()
     };
     let mut rig = reading(EditAnswer::Edit(cached), EditRecipe::default());
 

@@ -7,7 +7,7 @@
 //! White balance gains: red `2^(temperature / 100 * 0.5)`, blue `2^(-temperature / 100 * 0.5)`, green
 //! `2^(-tint / 100 * 0.3)`. They are a visual scale for a quick edit, not a colour temperature in Kelvin.
 
-use super::ToneRecipe;
+use super::{DevelopTone, ToneRecipe};
 
 /// EV of red (and the opposite of blue) at `temperature = 100`.
 const TEMPERATURE_EV: f64 = 0.5;
@@ -51,11 +51,26 @@ impl ToneLut {
         }
     }
 
+    /// The tables of a whole tone: `tone` and the light and curve values of `develop`, which change nothing yet.
+    pub fn from_look(tone: &ToneRecipe, _develop: &DevelopTone) -> Self {
+        Self::from_recipe(tone)
+    }
+
     /// Every table maps each value to itself.
     pub fn is_identity(&self) -> bool {
         let table = identity_table();
         self.blue == table && self.green == table && self.red == table
     }
+}
+
+/// The tone curve as the tables and the graph use it: the output, `0..=1`, at the input level of each index. The values
+/// of `curve` change nothing yet.
+pub fn curve_points(_curve: [i32; 3]) -> [f32; 256] {
+    let mut points = [0.0f32; 256];
+    for (slot, level) in points.iter_mut().zip(0..=u8::MAX) {
+        *slot = f32::from(level) / 255.0;
+    }
+    points
 }
 
 fn identity_table() -> [u8; 256] {

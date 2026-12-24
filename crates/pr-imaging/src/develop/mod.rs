@@ -3,14 +3,19 @@
 //! [`ToneRecipe`] holds only the four numbers the tone needs. [`CropRecipe`], the five of the crop (E7), is the one the edit
 //! store keeps (`pr_core::edit::recipe`) and is re-exported here. [`lut::ToneLut`] turns a [`ToneRecipe`] into one 256-entry
 //! table per channel. [`Look`] is everything that changes the picture and [`render::render_look`] applies it to a
-//! [`crate::pixels::PixelBuffer`], for the screen and for the export alike.
+//! [`crate::pixels::PixelBuffer`], for the screen and for the export alike: [`geometry`] shapes, the tables of [`lut`] and
+//! [`color`] paint.
 
+pub mod color;
+pub mod geometry;
 pub mod lut;
 pub mod render;
 
 use pr_core::edit::recipe::EditRecipe;
 
-pub use pr_core::edit::recipe::{CROP_OFFSET_LIMIT, CROP_RATIO_LIMIT, CROP_SIZE_FULL, CropRecipe, CropRect};
+pub use pr_core::edit::recipe::{
+    CROP_OFFSET_LIMIT, CROP_RATIO_LIMIT, CROP_SIZE_FULL, CropRecipe, CropRect, DevelopTone, Geometry, STRAIGHTEN_LIMIT,
+};
 
 /// Exposure limit in hundredths of an EV (`+-2 EV`).
 pub const EXPOSURE_LIMIT: i32 = 200;
@@ -49,10 +54,12 @@ impl ToneRecipe {
     }
 }
 
-/// The part of a recipe that changes the picture.
+/// The part of a recipe that changes the picture. The order is: straighten, crop, quarter turn, tone tables, colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Look {
     pub tone: ToneRecipe,
+    pub develop: DevelopTone,
+    pub geometry: Geometry,
     pub crop: Option<CropRecipe>,
 }
 
@@ -65,6 +72,8 @@ impl Look {
             tint,
             contrast,
             crop,
+            develop,
+            geometry,
         } = recipe.clamped();
         Self {
             tone: ToneRecipe {
@@ -73,6 +82,8 @@ impl Look {
                 tint,
                 contrast,
             },
+            develop,
+            geometry,
             crop,
         }
     }
@@ -82,14 +93,22 @@ impl Look {
         *self == Self::default()
     }
 
+    /// The pixels are not only repainted: the photo is cropped, turned or straightened.
+    pub fn reshapes(&self) -> bool {
+        self.crop.is_some() || !self.geometry.is_neutral()
+    }
+
     /// The original size of a `width` x `height` photo shown with this look. An unknown size stays unknown.
     pub fn size(&self, width: i32, height: i32) -> (i32, i32) {
-        match self.crop {
-            Some(crop) if width > 0 && height > 0 => {
-                let rect = crop.rect(width, height);
-                (rect.width, rect.height)
-            }
-            _ => (width, height),
+        if width <= 0 || height <= 0 {
+            return (width, height);
         }
+        let shape = self.geometry.clamped();
+        let (mut across, mut down) = geometry::straightened_size(width, height, shape.straighten);
+        if let Some(crop) = self.crop {
+            let rect = crop.rect(across, down);
+            (across, down) = (rect.width, rect.height);
+        }
+        geometry::turned_size(across, down, shape.turns)
     }
 }

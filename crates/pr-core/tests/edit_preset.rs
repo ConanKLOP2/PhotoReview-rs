@@ -66,6 +66,7 @@ fn recipe(exposure: i32, temperature: i32, tint: i32, contrast: i32, crop: Optio
         tint,
         contrast,
         crop,
+        ..EditRecipe::default()
     }
 }
 

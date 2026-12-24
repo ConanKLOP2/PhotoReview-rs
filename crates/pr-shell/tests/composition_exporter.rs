@@ -250,6 +250,7 @@ fn the_preview_and_the_export_give_equal_bytes_for_the_same_pixels_and_look() {
             size: 500,
             ..CropRecipe::default()
         }),
+        ..Look::default()
     };
     let decoded = picture(16, 8, false).expect("picture");
     let preview = render_platform_image(decoded.platform_image(), &look)

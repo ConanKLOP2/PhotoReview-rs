@@ -170,6 +170,7 @@ fn edited(src: &PixelBuffer, tone: &ToneRecipe, crop: Option<&CropRecipe>) -> Op
     let look = Look {
         tone: *tone,
         crop: crop.copied(),
+        ..Look::default()
     };
     render_look(src, &look).expect("render")
 }

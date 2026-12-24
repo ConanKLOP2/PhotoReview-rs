@@ -57,7 +57,7 @@ fn brighter_tone() -> EditAnswer {
             exposure: 100,
             ..ToneRecipe::default()
         },
-        crop: None,
+        ..EditLook::default()
     })
 }
 
@@ -186,8 +186,8 @@ fn a_crop_alone_is_an_edit() {
     );
 
     let expected = EditLook {
-        tone: ToneRecipe::default(),
         crop: Some(half()),
+        ..EditLook::default()
     };
     assert_eq!(source(&root, no_cache()).lookup(&path), EditAnswer::Edit(expected));
 }
@@ -195,12 +195,12 @@ fn a_crop_alone_is_an_edit() {
 #[test]
 fn a_look_gives_the_cropped_size_of_the_upright_photo_and_keeps_an_unknown_one() {
     let look = EditLook {
-        tone: ToneRecipe::default(),
         crop: Some(CropRecipe {
             ratio_width: 3,
             ratio_height: 2,
             ..CropRecipe::default()
         }),
+        ..EditLook::default()
     };
     // A portrait photo (orientation already applied).
     assert_eq!(look.size(4000, 6000), (4000, 2667));
@@ -223,8 +223,8 @@ fn the_renderer_cuts_the_pixels_and_keeps_a_full_crop_as_the_base() {
     pixels.bytes_mut().expect("bytes").fill(100);
     let base = PlatformImage::Pixels(Arc::new(pixels));
     let look = |crop| EditLook {
-        tone: ToneRecipe::default(),
         crop: Some(crop),
+        ..EditLook::default()
     };
 
     let cut = render_platform_image(&base, &look(half()))
@@ -280,7 +280,7 @@ fn the_renderer_builds_a_new_image_and_leaves_the_base() {
             exposure: 100,
             ..ToneRecipe::default()
         },
-        crop: None,
+        ..EditLook::default()
     };
 
     let edited = render_platform_image(&base, &tone)
