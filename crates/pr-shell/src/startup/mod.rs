@@ -19,3 +19,4 @@ pub mod run;
 pub mod shutdown;
 pub mod smoke;
 pub mod window;
+mod workspace;

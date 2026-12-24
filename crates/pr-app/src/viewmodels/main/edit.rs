@@ -28,9 +28,10 @@ use crate::coordinators::develop::{EditHandle, EditLook, EditSource, is_photo_ch
 use crate::coordinators::zoom_detail::{IndicatorDelay, catch_job, default_indicator_delay};
 use crate::input::review_command::{ReviewCommand, ReviewCommandType};
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::edit::{EditAction, EditMenuState};
 use crate::overlay::model::EditPanelModel;
-use crate::viewmodels::edit::{EDIT_SAVE_DELAY, EditParam, PendingSave, SaveQueue};
+use crate::viewmodels::edit::{EDIT_SAVE_DELAY, EditHistory, EditParam, PendingSave, SaveQueue};
 
 /// Thread names of the three jobs.
 const OPEN_THREAD: &str = "PhotoReviewRs.EditOpen";
@@ -107,6 +108,8 @@ pub(super) struct EditMode {
     presets: Vec<Preset>,
     preset_queue: VecDeque<PresetJob>,
     preset_running: Option<PresetJob>,
+    /// Rust-only (W4): the steps Ctrl+Z takes back in Develop.
+    history: EditHistory,
 }
 
 impl Default for EditMode {
@@ -125,6 +128,7 @@ impl Default for EditMode {
             presets: Vec::new(),
             preset_queue: VecDeque::new(),
             preset_running: None,
+            history: EditHistory::default(),
         }
     }
 }
@@ -341,13 +345,51 @@ impl MainViewModel {
         let Some(handle) = session.handle.as_mut() else {
             return ChangeSet::default();
         };
-        let recipe = change(param, handle.recipe);
-        if recipe == handle.recipe {
+        let before = handle.recipe;
+        let recipe = change(param, before);
+        if recipe == before {
             return self.show_edit_status();
         }
+        let photo = session.photo.clone();
+        self.edit.history.push(&photo, before, recipe);
+        self.apply_recipe(recipe)
+    }
+
+    /// Takes back the last edit step of the photo (Ctrl+Z in Develop). Only edits: the file undo is never reached from
+    /// here. Nothing happens without a recipe on screen.
+    pub fn edit_undo(&mut self) -> ChangeSet {
+        if !self.deferred.is_empty() {
+            return ChangeSet::default();
+        }
+        let Some(session) = self.edit.session.as_ref() else {
+            return ChangeSet::default();
+        };
+        let Some(handle) = session.handle else {
+            return ChangeSet::default();
+        };
+        let photo = session.photo.clone();
+        match self.edit.history.pop(&photo, &handle.recipe) {
+            Some(before) => self.apply_recipe(before),
+            None => {
+                let text =
+                    self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::NothingToUndo));
+                self.set_edit_status(text)
+            }
+        }
+    }
+
+    /// Shows `recipe` on the photo of the session and starts its save delay.
+    fn apply_recipe(&mut self, recipe: EditRecipe) -> ChangeSet {
+        let Some(session) = self.edit.session.as_mut() else {
+            return ChangeSet::default();
+        };
+        let Some(handle) = session.handle.as_mut() else {
+            return ChangeSet::default();
+        };
         handle.recipe = recipe;
         session.dirty = true;
         let photo = session.photo.clone();
+        self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
         let changes = self.presenter.edit_preview(&photo, EditLook::of(&recipe));
         let mut result = self.finish_presenter_call(changes);
         // The panel repaints, also when the status line of the chosen parameter reads the same.
@@ -379,6 +421,8 @@ impl MainViewModel {
 
     /// Edit mode on `photo`: with the recipe still waiting to be saved when there is one, else read on a worker.
     fn open_edit_session(&mut self, photo: String, param: EditParam) -> ChangeSet {
+        // Rust-only (W4): edit mode is the Develop module, not the grid.
+        self.workspace.grid = false;
         let open_id = self.edit.take_id();
         let handle = self.edit.queue.latest(&photo).or_else(|| {
             self.edit
@@ -399,7 +443,7 @@ impl MainViewModel {
             keep_status: false,
             timer: None,
         });
-        if handle.is_some() {
+        let mut result = if handle.is_some() {
             self.show_edit_status()
         } else {
             // The panel of the photo left behind goes away.
@@ -407,7 +451,9 @@ impl MainViewModel {
                 metadata: true,
                 ..ChangeSet::default()
             }
-        }
+        };
+        result.workspace = self.workspace_layout_on();
+        result
     }
 
     fn read_edit(&self, id: u64, photo: String) {
@@ -485,6 +531,8 @@ impl MainViewModel {
         let mut result = self.clear_edit_status();
         // The panel goes away.
         result.metadata = true;
+        result.workspace = self.workspace_layout_on();
+        self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
         result
     }
 
@@ -539,6 +587,7 @@ impl MainViewModel {
         }
         match result {
             Ok(handle) => {
+                self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
                 session.handle = Some(handle);
                 let keep_status = std::mem::take(&mut session.keep_status);
                 let photo = session.photo.clone();
@@ -780,6 +829,8 @@ impl MainViewModel {
 
     /// Another picture is at `photo`: a session on it forgets its values and reads them anew.
     fn reread_edit(&mut self, photo: &str) {
+        // The steps were made on the picture that is gone.
+        self.edit.history.forget(photo);
         let id = self.edit.take_id();
         let Some(session) = self.edit.session.as_mut() else {
             return;
@@ -826,6 +877,7 @@ impl MainViewModel {
     /// The session and the waiting saves follow renamed files.
     pub(super) fn retarget_edit(&mut self, renames: &PathKeyMap) {
         self.edit.queue.rename(renames);
+        self.edit.history.rename(renames);
         for save in &mut self.edit.failed {
             if let Some(renamed) = renames.get(&save.photo) {
                 save.photo.clone_from(renamed);

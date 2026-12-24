@@ -1,0 +1,521 @@
+//! Rust-only, no C# counterpart (ADR-D-2026-12-24, `docs/WORKSPACE-PLAN.md` sections 1.1 and 1.9, step W4): the state of
+//! the workspace layout.
+//!
+//! Only the layout choice, the panel flags, the cell size and three wishes are stored; module and view are derived from
+//! what the window already shows:
+//! - module: Develop while edit mode is open, else Library;
+//! - view: the open survey (`Compare` when it stands in for a two-photo compare), else Compare, else the grid flag, else
+//!   Loupe. The grid flag stays set under Compare and Survey, so closing them returns to the previous view.
+//!
+//! "Go to Develop" is a remembered wish for one photo: edit mode opens when that photo is on screen; any other view or
+//! photo drops it. With the Classic layout the view changes and every workspace command do nothing.
+//!
+//! `workspace.json` is written on a worker, one write at a time; the latest value wins and a window close waits for it.
+
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use pr_core::abstractions::UiAction;
+use pr_core::settings::workspace_settings::{LayoutChoice, MAX_CELL_DIP, MIN_CELL_DIP, WorkspaceSettings};
+use pr_core::text::eq_ignore_case;
+
+use super::navigation::Deferred;
+use super::state::{ChangeSet, MainEvent, MainViewModel};
+use crate::coordinators::zoom_detail::catch_job;
+use crate::input::review_command::{PanelToggle, ReviewCommand, ReviewCommandType};
+use crate::input::shortcut_router::WorkspaceKeys;
+use crate::menus::edit::EditAction;
+use crate::viewmodels::survey::{MIN_SURVEY_CELLS, survey_paths};
+use crate::workspace::layout::{Chrome, WorkspaceModule, WorkspaceView};
+use crate::workspace::strip::GridKey;
+
+/// Thread name of the settings write.
+const SAVE_THREAD: &str = "PhotoReviewRs.Workspace";
+
+/// What `CellSize` adds or takes, DIP.
+const CELL_STEP_DIP: i16 = 20;
+
+/// Where `workspace.json` is written. The file-backed one lives in the shell.
+pub trait WorkspaceStore: Send + Sync {
+    /// Stores `value`. Runs on a worker thread.
+    fn save(&self, value: &WorkspaceSettings) -> std::io::Result<()>;
+}
+
+/// What a worker of the workspace reports.
+#[derive(Debug)]
+pub enum WorkspaceEvent {
+    /// The running write ended.
+    Saved { result: Result<(), String> },
+}
+
+/// Counters a panel compares to know whether its snapshot is out of date (plan section 1.5).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Revisions {
+    /// The folder load.
+    pub folder: i64,
+    /// The visible list.
+    pub list: i32,
+    /// The current index.
+    pub index: i32,
+    pub collections: u64,
+    pub edit: u64,
+    pub rating: u64,
+    pub language: u64,
+}
+
+/// The workspace state of the view model.
+#[derive(Default)]
+pub(super) struct WorkspaceState {
+    settings: WorkspaceSettings,
+    store: Option<Arc<dyn WorkspaceStore>>,
+    /// The Library view is the grid.
+    pub(super) grid: bool,
+    /// The open survey is the two-photo view of Compare.
+    pub(super) compare_by_survey: bool,
+    /// The photo Develop waits for.
+    pub(super) want_develop: Option<String>,
+    saving: bool,
+    /// Changed while a write runs: written again after it.
+    unsaved: bool,
+    /// Window closes that wait for the write.
+    waiters: RefCell<Vec<UiAction>>,
+    pub(super) collections_rev: u64,
+    pub(super) edit_rev: u64,
+    pub(super) rating_rev: u64,
+    pub(super) language_rev: u64,
+}
+
+impl MainViewModel {
+    /// Connects `workspace.json` with what was read from it. Once, before the first photo; nothing is written here.
+    pub fn set_workspace_store(&mut self, store: Arc<dyn WorkspaceStore>, initial: WorkspaceSettings) {
+        self.workspace.store = Some(store);
+        self.workspace.settings = initial;
+    }
+
+    /// What decides the layout besides the window size.
+    pub fn workspace_chrome(&self) -> Chrome {
+        Chrome {
+            settings: self.workspace.settings,
+            module: if self.is_edit_mode() {
+                WorkspaceModule::Develop
+            } else {
+                WorkspaceModule::Library
+            },
+            view: self.workspace_view(),
+            fullscreen: self.viewer.borrow().is_fullscreen(),
+        }
+    }
+
+    fn workspace_view(&self) -> WorkspaceView {
+        if self.presenter.survey().is_open() {
+            if self.workspace.compare_by_survey {
+                WorkspaceView::Compare
+            } else {
+                WorkspaceView::Survey
+            }
+        } else if self.multi_view_visible() {
+            WorkspaceView::Compare
+        } else if self.workspace.grid {
+            WorkspaceView::Grid
+        } else {
+            WorkspaceView::Loupe
+        }
+    }
+
+    /// The layout is the workspace one.
+    pub(super) fn workspace_layout_on(&self) -> bool {
+        self.workspace.settings.layout == LayoutChoice::Workspace
+    }
+
+    /// Which keys the router takes over. Develop counts from the wish on, so that Ctrl+Z never falls through to the
+    /// file undo while the photo is on its way.
+    pub fn workspace_keys(&self) -> WorkspaceKeys {
+        if !self.workspace_layout_on() {
+            return WorkspaceKeys::Off;
+        }
+        if self.is_edit_mode() || self.develop_wished() {
+            return WorkspaceKeys::Develop;
+        }
+        match self.workspace_view() {
+            WorkspaceView::Loupe => WorkspaceKeys::Loupe,
+            WorkspaceView::Grid => WorkspaceKeys::Grid,
+            WorkspaceView::Compare => WorkspaceKeys::Compare,
+            WorkspaceView::Survey => WorkspaceKeys::Survey,
+        }
+    }
+
+    /// The counters of what panels show.
+    pub fn workspace_revisions(&self) -> Revisions {
+        Revisions {
+            folder: self.folder_load_epoch,
+            list: self.catalog.structural_version(),
+            index: self.catalog.current_index(),
+            collections: self.workspace.collections_rev,
+            edit: self.workspace.edit_rev,
+            rating: self.workspace.rating_rev,
+            language: self.workspace.language_rev,
+        }
+    }
+
+    /// Changes between the Classic and the workspace layout. Photo, zoom, filter, Compare, Survey and the edit session
+    /// stay; Classic forgets the grid and a wait for Develop.
+    pub fn switch_layout(&mut self) -> ChangeSet {
+        if self.is_closed {
+            return ChangeSet::default();
+        }
+        let next = if self.workspace_layout_on() {
+            self.workspace.grid = false;
+            self.forget_develop_wish();
+            LayoutChoice::Classic
+        } else {
+            LayoutChoice::Workspace
+        };
+        self.workspace.settings.layout = next;
+        self.queue_workspace_save();
+        workspace_change()
+    }
+
+    /// Shows one of the four views. Grid and Loupe first close Compare or Survey and leave edit mode (which saves the
+    /// edit).
+    pub fn show_view(&mut self, view: WorkspaceView) -> ChangeSet {
+        if self.is_closed || !self.workspace_layout_on() {
+            return ChangeSet::default();
+        }
+        self.forget_develop_wish();
+        let mut result = match view {
+            WorkspaceView::Grid | WorkspaceView::Loupe => {
+                let mut result = self.close_multi_view();
+                result.merge(self.leave_edit_mode());
+                self.workspace.grid = view == WorkspaceView::Grid;
+                result
+            }
+            WorkspaceView::Survey => self.show_survey_view(),
+            WorkspaceView::Compare => self.show_two_photos(),
+        };
+        result.workspace = true;
+        result
+    }
+
+    /// Library, or Develop on the selected photo (from any view).
+    pub fn show_module(&mut self, module: WorkspaceModule) -> ChangeSet {
+        if self.is_closed || !self.workspace_layout_on() {
+            return ChangeSet::default();
+        }
+        let mut result = match module {
+            WorkspaceModule::Library => {
+                self.forget_develop_wish();
+                self.leave_edit_mode()
+            }
+            WorkspaceModule::Develop => {
+                if !self.has_images() || self.edit.source.is_none() {
+                    return ChangeSet::default();
+                }
+                self.forget_develop_wish();
+                if self.deferred.is_empty() {
+                    return self.enter_develop();
+                }
+                // Keys still wait to move on: Develop waits behind them, for the photo they lead to.
+                let folder_epoch = self.folder_load_epoch;
+                self.deferred
+                    .push_back((self.next_ticket, Deferred::ShowDevelop { folder_epoch }));
+                ChangeSet::default()
+            }
+        };
+        result.workspace = true;
+        result
+    }
+
+    /// Develop on the selected photo, now or as soon as it is on screen.
+    pub(super) fn enter_develop(&mut self) -> ChangeSet {
+        self.workspace.want_develop = None;
+        let selected = self.presenter.multi_selected_path().map(str::to_owned);
+        let mut result = self.close_multi_view();
+        // The selected cell stays the photo, also when it is the other file of a pair.
+        if let Some(selected) = selected {
+            let shown = self
+                .presenter
+                .current_presented_path()
+                .is_some_and(|path| eq_ignore_case(path, &selected));
+            if !shown || self.catalog.index_of(&selected) != self.catalog.current_index() {
+                result.merge(self.show_core(&selected, self.folder_load_epoch));
+            }
+        }
+        let Some(photo) = self.action_source() else {
+            return result;
+        };
+        self.workspace.grid = false;
+        self.workspace.want_develop = Some(photo);
+        result.merge(self.sync_develop_intent());
+        result.workspace = true;
+        result
+    }
+
+    /// Develop is asked for and not open yet: it waits for its photo, or behind keys that wait to move on.
+    fn develop_wished(&self) -> bool {
+        self.workspace.want_develop.is_some()
+            || self
+                .deferred
+                .iter()
+                .any(|(_, command)| matches!(command, Deferred::ShowDevelop { .. }))
+    }
+
+    /// Drops a wish for Develop, the parked one included.
+    pub(super) fn forget_develop_wish(&mut self) {
+        self.workspace.want_develop = None;
+        self.deferred
+            .retain(|(_, command)| !matches!(command, Deferred::ShowDevelop { .. }));
+    }
+
+    /// Opens or closes panels and remembers it.
+    pub fn toggle_panels(&mut self, which: PanelToggle) -> ChangeSet {
+        if self.is_closed {
+            return ChangeSet::default();
+        }
+        let panels = &mut self.workspace.settings.panels;
+        match which {
+            PanelToggle::Sides => {
+                let open = !(panels.left || panels.right);
+                panels.left = open;
+                panels.right = open;
+            }
+            PanelToggle::All => {
+                let open = !(panels.top || panels.left || panels.right || panels.film);
+                panels.top = open;
+                panels.left = open;
+                panels.right = open;
+                panels.film = open;
+            }
+            PanelToggle::Film => panels.film = !panels.film,
+            PanelToggle::Left => panels.left = !panels.left,
+            PanelToggle::Right => panels.right = !panels.right,
+            PanelToggle::Top => panels.top = !panels.top,
+        }
+        self.queue_workspace_save();
+        workspace_change()
+    }
+
+    /// The grid's thumbnail size, clamped; written only when it changes.
+    pub fn set_cell_size(&mut self, dip: u16) -> ChangeSet {
+        let dip = dip.clamp(MIN_CELL_DIP, MAX_CELL_DIP);
+        if self.is_closed || dip == self.workspace.settings.cell_dip {
+            return ChangeSet::default();
+        }
+        self.workspace.settings.cell_dip = dip;
+        self.queue_workspace_save();
+        workspace_change()
+    }
+
+    /// One routed workspace command. Nothing happens in Classic. Commands of later steps (filter bar, Before/After,
+    /// crop) do nothing yet; `ZoomToggleActual` is a viewport command of the shell.
+    pub fn apply_workspace_command(&mut self, command: ReviewCommand) -> ChangeSet {
+        if self.is_closed || !self.workspace_layout_on() {
+            return ChangeSet::default();
+        }
+        match command.kind {
+            ReviewCommandType::ShowGrid => self.show_view(WorkspaceView::Grid),
+            ReviewCommandType::ShowLoupe => self.show_view(WorkspaceView::Loupe),
+            ReviewCommandType::ShowDevelop => self.show_module(WorkspaceModule::Develop),
+            ReviewCommandType::TwoPhotoView => self.show_view(WorkspaceView::Compare),
+            ReviewCommandType::TogglePanels => match PanelToggle::from_code(command.action_index) {
+                Some(which) => self.toggle_panels(which),
+                None => ChangeSet::default(),
+            },
+            // Rows and pages need the grid's geometry: the shell asks for them and calls `step_by`.
+            ReviewCommandType::GridMove => match command.grid_key() {
+                Some(GridKey::Left) => self.step_by(-1),
+                Some(GridKey::Right) => self.step_by(1),
+                _ => ChangeSet::default(),
+            },
+            ReviewCommandType::CellSize => {
+                let delta = match command.action_index.signum() {
+                    1 => CELL_STEP_DIP,
+                    -1 => -CELL_STEP_DIP,
+                    _ => 0,
+                };
+                let dip = self.workspace.settings.cell_dip.saturating_add_signed(delta);
+                self.set_cell_size(dip)
+            }
+            ReviewCommandType::WorkspaceEscape => self.workspace_escape(),
+            ReviewCommandType::CopyEdits => self.apply_edit_action_here(&EditAction::Copy),
+            ReviewCommandType::PasteEdits => self.apply_edit_action_here(&EditAction::Paste),
+            ReviewCommandType::EditUndo => self.edit_undo(),
+            _ => ChangeSet::default(),
+        }
+    }
+
+    /// Esc: Develop to Loupe; Compare and Survey to the previous view; Loupe to Grid; in the grid nothing. Never closes
+    /// the window.
+    fn workspace_escape(&mut self) -> ChangeSet {
+        if self.is_edit_mode() || self.develop_wished() {
+            return self.show_view(WorkspaceView::Loupe);
+        }
+        if self.multi_view_visible() {
+            let mut result = self.close_multi_view();
+            result.workspace = true;
+            return result;
+        }
+        if self.workspace.grid {
+            return ChangeSet::default();
+        }
+        self.show_view(WorkspaceView::Grid)
+    }
+
+    fn apply_edit_action_here(&mut self, action: &EditAction) -> ChangeSet {
+        let Some(photo) = self.presenter.current_presented_path().map(str::to_owned) else {
+            return ChangeSet::default();
+        };
+        self.apply_edit_action(&photo, self.folder_load_epoch, action)
+    }
+
+    /// Closes the survey or Compare.
+    fn close_multi_view(&mut self) -> ChangeSet {
+        if self.presenter.survey().is_open() {
+            self.close_survey()
+        } else if self.multi_view_visible() {
+            self.toggle_compare()
+        } else {
+            ChangeSet::default()
+        }
+    }
+
+    fn show_survey_view(&mut self) -> ChangeSet {
+        if self.presenter.survey().is_open() {
+            self.workspace.compare_by_survey = false;
+            return ChangeSet::default();
+        }
+        let paths = survey_paths(&self.catalog, &self.survey_marks, None);
+        if let Some(refused) = self.survey_refusal(&paths) {
+            return refused;
+        }
+        let mut result = self.close_multi_view();
+        result.merge(self.toggle_survey());
+        result
+    }
+
+    /// Compare of a RAW and JPEG or numbered pair; without one a survey of two photos: the marked ones, else the
+    /// current and the next one.
+    fn show_two_photos(&mut self) -> ChangeSet {
+        let survey_open = self.presenter.survey().is_open();
+        if (survey_open && self.workspace.compare_by_survey) || (!survey_open && self.multi_view_visible()) {
+            return ChangeSet::default();
+        }
+        if self.current_has_compare_pair() {
+            let mut result = self.close_multi_view();
+            result.merge(self.toggle_compare());
+            return result;
+        }
+        let presented = self.presented_path_of_current_entry();
+        let mut paths = survey_paths(&self.catalog, &self.survey_marks, presented.as_deref());
+        paths.truncate(MIN_SURVEY_CELLS);
+        if let Some(refused) = self.survey_refusal(&paths) {
+            return refused;
+        }
+        let mut result = self.close_multi_view();
+        result.merge(self.open_survey_with(paths));
+        if self.presenter.survey().is_open() {
+            self.workspace.compare_by_survey = true;
+        }
+        result
+    }
+
+    /// What to answer when a survey of `paths` cannot open now; `None` when it can. Asked before an open view is
+    /// closed for that survey, so that a refusal leaves the view as it is.
+    fn survey_refusal(&mut self, paths: &[String]) -> Option<ChangeSet> {
+        if self.file_action_gate.is_held() || !self.queued_file_commands.is_empty() {
+            return Some(self.show_operation_busy());
+        }
+        if paths.is_empty() {
+            return Some(self.show_survey_needs_two());
+        }
+        // As `open_survey_with`, which says nothing here.
+        (self.folder_coordinator.pending_order() || !self.deferred.is_empty()).then(ChangeSet::default)
+    }
+
+    /// Opens edit mode once the wished photo is on screen; drops the wish when another view or photo came first.
+    pub(super) fn sync_develop_intent(&mut self) -> ChangeSet {
+        let Some(intent) = self.workspace.want_develop.as_deref() else {
+            return ChangeSet::default();
+        };
+        let index = self.catalog.index_of(intent);
+        let stays = !self.is_closed
+            && !self.is_edit_mode()
+            && !self.multi_view_visible()
+            && index >= 0
+            && index == self.catalog.current_index();
+        if !stays {
+            self.workspace.want_develop = None;
+            return workspace_change();
+        }
+        let arrived = self
+            .presenter
+            .current_presented_path()
+            .is_some_and(|path| self.catalog.index_of(path) == index);
+        if !self.deferred.is_empty() || !arrived {
+            return ChangeSet::default();
+        }
+        self.workspace.want_develop = None;
+        let mut result = self.toggle_edit_mode();
+        result.workspace = true;
+        result
+    }
+
+    /// A change of the settings is not written yet.
+    pub(super) fn workspace_outstanding(&self) -> bool {
+        self.workspace.saving || self.workspace.unsaved
+    }
+
+    pub(super) fn hold_for_workspace(&self, waiter: UiAction) {
+        self.workspace.waiters.borrow_mut().push(waiter);
+    }
+
+    pub(super) fn take_workspace_waiters(&self) -> Vec<UiAction> {
+        std::mem::take(&mut *self.workspace.waiters.borrow_mut())
+    }
+
+    fn queue_workspace_save(&mut self) {
+        let Some(store) = self.workspace.store.clone() else {
+            return;
+        };
+        if self.workspace.saving {
+            self.workspace.unsaved = true;
+            return;
+        }
+        self.workspace.saving = true;
+        self.workspace.unsaved = false;
+        let value = self.workspace.settings;
+        let inbox = self.inbox.clone();
+        self.runner.run(
+            SAVE_THREAD,
+            Box::new(move || {
+                let result = catch_job(|| store.save(&value), |text| Err(std::io::Error::other(text)))
+                    .map_err(|error| error.to_string());
+                inbox.send(MainEvent::Workspace(WorkspaceEvent::Saved { result }));
+            }),
+        );
+    }
+
+    /// A failed write is logged only: the choice stays for this window and a close is not held back.
+    pub(super) fn handle_workspace_event(&mut self, event: WorkspaceEvent) -> ChangeSet {
+        let WorkspaceEvent::Saved { result } = event;
+        self.workspace.saving = false;
+        if let Err(error) = result {
+            self.log
+                .error(&format!("Workspace settings could not be saved: {error}"), None);
+        }
+        if self.workspace.unsaved {
+            self.workspace.unsaved = false;
+            self.queue_workspace_save();
+        } else {
+            self.release_idle_waiters();
+        }
+        ChangeSet::default()
+    }
+}
+
+/// A change set saying only that the workspace changed.
+fn workspace_change() -> ChangeSet {
+    ChangeSet {
+        workspace: true,
+        ..ChangeSet::default()
+    }
+}

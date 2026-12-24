@@ -67,6 +67,9 @@ pub struct ShellStartupOptions {
     /// Rust-only: load `appearance.json` and make the resolved theme active before the first window is created (`pr_platform_win::appearance::load_and_apply`).
     /// Default `true`; in-process tests that must keep the classic palette turn it off.
     pub apply_appearance: bool,
+    /// Rust-only (W4): read `workspace.json` next to `config.json` and write it back on changes. Default `true`;
+    /// in-process tests turn it off.
+    pub load_workspace: bool,
     /// The number format published as the ambient culture (`pr_l10n::localizer::set_number_culture`), the twin of C# `CultureInfo.CurrentCulture`; `None` = the
     /// Windows user locale (`shell_startup::locale::user_number_culture`). Tests pin one so their texts do not depend on the machine.
     pub number_culture: Option<NumberCulture>,
@@ -103,6 +106,7 @@ impl ShellStartupOptions {
             install_process_hooks: true,
             start_perf_listener: true,
             apply_appearance: true,
+            load_workspace: true,
             number_culture: None,
             smoke_timeout: pr_app::startup::options::DEFAULT_SMOKE_TIMEOUT,
             set_cloaked: None,

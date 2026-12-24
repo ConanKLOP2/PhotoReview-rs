@@ -422,6 +422,7 @@ impl MainViewModel {
         }
         self.library.note_change(&photo, &change);
         metadata.submit_to(&photo, change, pressed_at, jpeg.as_deref());
+        self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
         true
     }
 
@@ -548,6 +549,7 @@ impl MainViewModel {
         }
         self.library.note_change(&record.photo, &previous);
         metadata.submit_undo(&record, previous);
+        self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
         Some(ChangeSet {
             metadata: true,
             ..ChangeSet::default()
@@ -603,6 +605,7 @@ impl MainViewModel {
         let reread = undone.is_some();
         let rewritten = event.rewritten().cloned();
         let not_saved = metadata.complete(event);
+        self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
         let newest = |(photo, change): &(String, XmpChange)| !metadata.has_newer_write(photo, change);
         let saved = saved.filter(newest);
         let written = written.filter(newest);
@@ -695,7 +698,11 @@ impl MainViewModel {
     /// Hands the waiters of a window close to the gate once nothing is left to write.
     pub(super) fn release_idle_waiters(&mut self) {
         self.release_collection_waiters();
-        if self.metadata_outstanding() || self.collections_outstanding() || self.edit_outstanding() {
+        if self.metadata_outstanding()
+            || self.collections_outstanding()
+            || self.edit_outstanding()
+            || self.workspace_outstanding()
+        {
             return;
         }
         if let Some(metadata) = self.metadata.as_mut() {
@@ -705,6 +712,10 @@ impl MainViewModel {
         }
         for waiter in self.take_edit_waiters() {
             self.file_action_gate.when_released(waiter);
+        }
+        // Rust-only (W4): asked again, an export may have started meanwhile.
+        for waiter in self.take_workspace_waiters() {
+            self.when_file_action_idle(waiter);
         }
     }
 
