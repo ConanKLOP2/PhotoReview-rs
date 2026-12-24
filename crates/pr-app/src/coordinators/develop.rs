@@ -149,6 +149,13 @@ fn handle_of<R: Read + Seek + ?Sized>(
     let recipe = match lookup.found {
         Match::Exact(recipe) | Match::Changed(recipe) | Match::Cloned { recipe, .. } => recipe,
         Match::None | Match::Ambiguous => EditRecipe::default(),
+        // Neither shown nor edited: a save would have to guess what is there.
+        Match::Unreadable => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the edit of this photo is damaged or from a newer version",
+            ));
+        }
     };
     Ok(EditHandle {
         recipe,
@@ -236,6 +243,7 @@ impl EditSource for StoreEditSource {
         };
         match lookup.found {
             Match::None | Match::Ambiguous => EditAnswer::Unchanged,
+            Match::Unreadable => EditAnswer::Unreadable,
             Match::Exact(recipe) => answer_of(&recipe),
             Match::Changed(recipe) => {
                 AppLog::global().info(&format!("Photo changed since it was edited path={photo}"));

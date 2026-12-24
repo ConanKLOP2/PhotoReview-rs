@@ -9,11 +9,20 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use pr_core::edit::recipe::{CropRecipe, EditRecipe};
+use pr_core::edit::recipe::{CropRecipe, DevelopTone, EditRecipe, Geometry};
 use pr_core::edit::store::{EditStore, Fingerprint, Lookup, Match, identify};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
 use pr_test_support::TempRoot;
+use serde_json::{Value, json};
+
+// A whole copy of the older code: not every item of it is called here.
+#[allow(dead_code)]
+#[path = "../edit_store_656/mod.rs"]
+mod old;
+
+use old::recipe::{CropRecipe as OldCrop, EditRecipe as OldRecipe};
+use old::store::{EditStore as OldStore, Match as OldMatch, identify as old_identify};
 
 struct Fixture {
     root: TempRoot,
@@ -838,4 +847,354 @@ fn an_edit_saved_after_a_rename_wins_when_the_photo_is_renamed_back() {
 
     assert_eq!(f.open(&a, &bytes), cloned(80, &b));
     assert_eq!(f.found(&a, &bytes), Match::Exact(exposure(80)));
+}
+
+// ---- the values in `develop` and the older build that shares the file -------------------------------------------------
+
+impl Fixture {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.text()).expect("json")
+    }
+
+    /// The store of the build without the `develop` values, over the same file.
+    fn old(&self) -> OldStore {
+        OldStore::new(Arc::new(PhysicalFileSystem), self.file.clone())
+    }
+
+    fn old_save(&self, path: &str, bytes: &[u8], recipe: OldRecipe) {
+        let print = old_identify(&mut Cursor::new(bytes)).expect("identify").fingerprint;
+        self.old().save(path, print, &recipe).expect("old save");
+    }
+
+    /// What the older build does when it shows a photo: looks up and adopts a clone.
+    fn old_open(&self, path: &str, bytes: &[u8]) {
+        let book = self.old().load().expect("old load");
+        let lookup = book
+            .match_photo(path, &mut Cursor::new(bytes), &|other| Path::new(other).exists())
+            .expect("old match");
+        let OldMatch::Cloned { from, .. } = &lookup.found else {
+            panic!("{:?}", lookup.found);
+        };
+        let identity = lookup.identity.expect("identity");
+        self.old().adopt(path, identity.fingerprint, from).expect("old adopt");
+    }
+}
+
+fn old_exposure(value: i32) -> OldRecipe {
+    OldRecipe {
+        exposure: value,
+        ..OldRecipe::default()
+    }
+}
+
+/// `exposure` with a highlights value, one of the new ones.
+fn developed(exposure_value: i32, highlights: i32) -> EditRecipe {
+    EditRecipe {
+        develop: DevelopTone {
+            highlights,
+            ..DevelopTone::default()
+        },
+        ..exposure(exposure_value)
+    }
+}
+
+#[test]
+fn an_older_save_and_crop_removal_keep_the_new_values() {
+    let f = Fixture::new();
+    let a = f.photo("a.jpg", b"x");
+    let crop = CropRecipe {
+        size: 500,
+        ..CropRecipe::default()
+    };
+    f.save(
+        &a,
+        b"x",
+        EditRecipe {
+            crop: Some(crop),
+            ..developed(50, -40)
+        },
+    );
+
+    let old_crop = OldCrop {
+        size: 500,
+        ..OldCrop::default()
+    };
+    f.old_save(
+        &a,
+        b"x",
+        OldRecipe {
+            crop: Some(old_crop),
+            ..old_exposure(10)
+        },
+    );
+    let kept = EditRecipe {
+        crop: Some(crop),
+        ..developed(10, -40)
+    };
+    assert_eq!(f.found(&a, b"x"), Match::Exact(kept));
+
+    f.old_save(&a, b"x", old_exposure(10));
+    assert_eq!(f.found(&a, b"x"), Match::Exact(developed(10, -40)));
+}
+
+#[test]
+fn an_older_reset_does_not_reset_the_new_values_and_healing_alone_writes_nothing() {
+    let f = Fixture::new();
+    let a = f.photo("a.jpg", b"x");
+    f.save(&a, b"x", developed(50, -40));
+
+    f.old_save(&a, b"x", OldRecipe::default());
+    assert_eq!(f.json()["edits"], json!([]));
+    let before = f.text();
+
+    assert_eq!(f.found(&a, b"x"), Match::Exact(developed(0, -40)));
+    f.save(&a, b"x", developed(0, -40));
+    assert_eq!(f.text(), before);
+
+    f.save(&f.path("other.jpg"), b"yy", exposure(1));
+    assert_eq!(f.json()["edits"][0]["develop"], json!({"highlights": -40}));
+}
+
+#[test]
+fn a_rename_by_the_older_build_keeps_the_new_values() {
+    let f = Fixture::new();
+    let bytes = jpeg(b"", b"picture");
+    let a = f.photo("a.jpg", &bytes);
+    f.save(&a, &bytes, developed(50, -40));
+    let b = f.path("b.jpg");
+    fs::rename(&a, &b).expect("rename");
+
+    f.old_open(&b, &bytes);
+
+    assert_eq!(f.found(&b, &bytes), Match::Exact(developed(50, -40)));
+}
+
+#[test]
+fn new_values_an_older_reset_dropped_follow_a_rename() {
+    let f = Fixture::new();
+    let bytes = jpeg(b"", b"picture");
+    let a = f.photo("a.jpg", &bytes);
+    f.save(&a, &bytes, developed(0, 30));
+    f.old_save(&a, &bytes, OldRecipe::default());
+    let b = f.path("b.jpg");
+    fs::rename(&a, &b).expect("rename");
+
+    let expected = Match::Cloned {
+        recipe: developed(0, 30),
+        from: a,
+    };
+    assert_eq!(f.open(&b, &bytes), expected);
+    assert_eq!(f.found(&b, &bytes), Match::Exact(developed(0, 30)));
+}
+
+#[test]
+fn an_older_adopt_over_a_gone_entry_is_given_nothing_back() {
+    let f = Fixture::new();
+    let (b, away) = (f.photo("b.jpg", b"x"), f.path("away.jpg"));
+    f.save(&b, b"x", developed(0, 20));
+    // Another picture at the path: the first entry is now gone, and so is its backup.
+    f.save(&b, b"yy", exposure(1));
+    f.save(&away, b"x", exposure(5));
+    assert_eq!(f.json()["develop_backup"][0]["gone"], true);
+
+    f.old()
+        .adopt(
+            &b,
+            old_identify(&mut Cursor::new(b"x")).expect("identify").fingerprint,
+            &away,
+        )
+        .expect("adopt");
+
+    assert_eq!(f.found(&b, b"x"), Match::Exact(exposure(5)));
+}
+
+#[test]
+fn an_older_reset_of_a_live_and_a_gone_entry_gives_each_its_own_values_back() {
+    let f = Fixture::new();
+    let a = f.path("a.jpg");
+    let gone = entry(&a, b"x", r#","gone":true,"develop":{"highlights":10}"#);
+    let live = entry(&a, b"x", r#","develop":{"highlights":20}"#);
+    f.put(format!(r#"{{"version":1,"edits":[{gone},{live}]}}"#).as_bytes());
+    f.save(&f.path("other.jpg"), b"yy", exposure(1));
+
+    f.old_save(&a, b"x", OldRecipe::default());
+    assert_eq!(f.json()["edits"].as_array().map(Vec::len), Some(1));
+
+    assert_eq!(f.found(&a, b"x"), Match::Exact(developed(0, 20)));
+    f.save(&f.path("other.jpg"), b"yy", exposure(2));
+    let value = f.json();
+    assert_eq!(value["edits"][0]["gone"], true);
+    assert_eq!(value["edits"][0]["develop"]["highlights"], 10);
+    assert_eq!(value["edits"][1]["develop"]["highlights"], 20);
+    assert_eq!(value["edits"][1].get("gone"), None);
+}
+
+#[test]
+fn an_adopt_writes_a_develop_object_even_without_new_values() {
+    let f = Fixture::new();
+    let (a, b) = (f.photo("a.jpg", b"x"), f.photo("b.jpg", b"x"));
+    f.save(&a, b"x", exposure(5));
+
+    f.store().adopt(&b, print(b"x"), &a).expect("adopt");
+
+    let value = f.json();
+    assert_eq!(value["edits"][1]["develop"], json!({}));
+    assert_eq!(value.get("develop_backup"), None);
+}
+
+#[test]
+fn a_copy_with_only_old_values_never_gets_the_new_ones_of_another() {
+    let f = Fixture::new();
+    let bytes = jpeg(b"", b"picture");
+    let (a, b) = (f.photo("a.jpg", &bytes), f.photo("b.jpg", &bytes));
+    f.save(&a, &bytes, developed(5, 30));
+    f.save(&b, &bytes, exposure(5));
+
+    assert_eq!(f.found(&b, &bytes), Match::Exact(exposure(5)));
+    // The two differ only in the new values.
+    assert_eq!(f.found(&f.path("c.jpg"), &bytes), Match::Ambiguous);
+}
+
+#[test]
+fn new_values_alone_are_written_and_found_by_path_rename_and_copy() {
+    let f = Fixture::new();
+    let bytes = jpeg(b"", b"picture");
+    let a = f.photo("a.jpg", &bytes);
+    let turned = EditRecipe {
+        geometry: Geometry {
+            turns: 1,
+            straighten: 120,
+        },
+        ..developed(0, 10)
+    };
+    f.save(&a, &bytes, developed(0, 10));
+    f.save(&a, &bytes, turned);
+    assert_eq!(f.found(&a, &bytes), Match::Exact(turned));
+
+    let copy = f.photo("copy.jpg", &bytes);
+    let expected = Match::Cloned {
+        recipe: turned,
+        from: a.clone(),
+    };
+    assert_eq!(f.found(&copy, &bytes), expected);
+    let b = f.path("b.jpg");
+    fs::rename(&a, &b).expect("rename");
+    assert_eq!(f.open(&b, &bytes), expected);
+    assert_eq!(f.found(&b, &bytes), Match::Exact(turned));
+}
+
+#[test]
+fn a_rating_written_into_a_jpeg_keeps_the_new_values() {
+    let f = Fixture::new();
+    let plain = jpeg(b"exif", b"picture");
+    let rated = jpeg(&vec![b'x'; 3000], b"picture");
+    let a = f.photo("a.jpg", &plain);
+    f.save(&a, &plain, developed(0, 30));
+
+    assert_eq!(f.found(&a, &rated), Match::Exact(developed(0, 30)));
+}
+
+#[test]
+fn a_reset_leaves_nothing_to_come_back() {
+    let f = Fixture::new();
+    let bytes = jpeg(b"", b"picture");
+    let a = f.photo("a.jpg", &bytes);
+    f.save(&a, &bytes, developed(5, 30));
+    f.save(&a, &bytes, EditRecipe::default());
+    assert!(!f.text().contains("develop"), "{}", f.text());
+
+    // A copy that stays as a reset entry keeps an empty object, which has no backup.
+    let b = f.photo("b.jpg", &bytes);
+    f.save(&a, &bytes, developed(0, 30));
+    f.save(&b, &bytes, developed(0, 40));
+    f.save(&b, &bytes, EditRecipe::default());
+    let value = f.json();
+    assert_eq!(value["edits"][1]["develop"], json!({}));
+    assert_eq!(value["develop_backup"].as_array().map(Vec::len), Some(1));
+    assert_eq!(f.found(&b, &bytes), Match::Exact(EditRecipe::default()));
+}
+
+#[test]
+fn a_photo_without_new_values_gets_no_new_key() {
+    let f = Fixture::new();
+    let crop = CropRecipe {
+        size: 500,
+        ..CropRecipe::default()
+    };
+    f.save(
+        r"C:\a.jpg",
+        b"x",
+        EditRecipe {
+            crop: Some(crop),
+            ..exposure(5)
+        },
+    );
+    f.save(r"C:\a.jpg", b"x", exposure(6));
+
+    assert!(!f.text().contains("develop"), "{}", f.text());
+}
+
+#[test]
+fn unknown_develop_keys_survive_a_reset() {
+    let f = Fixture::new();
+    let mine = entry(
+        r"C:\a.jpg",
+        b"x",
+        r#","exposure":5,"develop":{"grain":7,"highlights":5}"#,
+    );
+    f.put(format!(r#"{{"version":1,"edits":[{mine}]}}"#).as_bytes());
+
+    f.save(r"C:\a.jpg", b"x", EditRecipe::default());
+
+    let value = f.json();
+    assert_eq!(value["edits"][0]["develop"], json!({"grain": 7}));
+    assert_eq!(value["edits"][0]["exposure"], 0);
+    assert_eq!(value["develop_backup"][0]["develop"], json!({"grain": 7}));
+    assert_eq!(f.found(r"C:\a.jpg", b"x"), Match::Exact(EditRecipe::default()));
+}
+
+#[test]
+fn an_adopt_does_not_replace_a_gone_entry_with_unknown_keys() {
+    let f = Fixture::new();
+    let (b, away) = (f.photo("b.jpg", b"x"), f.path("away.jpg"));
+    let gone = entry(&b, b"x", r#","gone":true,"exposure":9,"develop":{"grain":7}"#);
+    let source = entry(&away, b"x", r#","exposure":5"#);
+    f.put(format!(r#"{{"version":1,"edits":[{gone},{source}]}}"#).as_bytes());
+
+    f.store().adopt(&b, print(b"x"), &away).expect("adopt");
+
+    let value = f.json();
+    assert_eq!(value["edits"].as_array().map(Vec::len), Some(3));
+    assert_eq!(value["edits"][0]["develop"], json!({"grain": 7}));
+    assert_eq!(value["edits"][2]["develop"], json!({}));
+    assert_eq!(f.found(&b, b"x"), Match::Exact(exposure(5)));
+
+    // The reset stays as a live entry, so the gone one does not answer.
+    f.save(&b, b"x", EditRecipe::default());
+    assert_eq!(f.found(&b, b"x"), Match::Exact(EditRecipe::default()));
+    assert_eq!(f.json()["edits"][0]["develop"], json!({"grain": 7}));
+}
+
+#[test]
+fn an_unreadable_edit_affects_that_photo_only_and_is_not_overwritten() {
+    for develop in [r#"{"process":2}"#, r#"{"highlights":"5"}"#, r#"{"curve":[1,2]}"#, "7"] {
+        let f = Fixture::new();
+        let bad = entry(r"C:\a.jpg", b"x", &format!(r#","exposure":3,"develop":{develop}"#));
+        let good = entry(r"C:\b.jpg", b"yy", r#","exposure":5"#);
+        f.put(format!(r#"{{"version":1,"edits":[{bad},{good}]}}"#).as_bytes());
+        let before = f.text();
+
+        assert_eq!(f.found(r"C:\a.jpg", b"x"), Match::Unreadable, "{develop}");
+        assert_eq!(f.found(r"C:\copy.jpg", b"x"), Match::Unreadable, "{develop}");
+        assert_eq!(f.found(r"C:\b.jpg", b"yy"), Match::Exact(exposure(5)), "{develop}");
+        for recipe in [exposure(1), EditRecipe::default()] {
+            let saved = f.store().save(r"C:\a.jpg", print(b"x"), &recipe);
+            assert!(matches!(saved, Err(StoreError::Newer)), "{develop}: {saved:?}");
+        }
+        assert_eq!(f.text(), before);
+
+        f.save(r"C:\b.jpg", b"yy", exposure(6));
+        let kept: Value = serde_json::from_str(&bad).expect("json");
+        assert_eq!(f.json()["edits"][0], kept, "{develop}");
+    }
 }

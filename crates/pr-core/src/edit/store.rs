@@ -17,6 +17,17 @@
 //! The crop is a [`CropRecipe`]. The first form of it (plan PR E1, written by no release) was a `left`, `top`, `width`,
 //! `height` rectangle in 100 000 units per side. One as wide as it is high keeps the image's ratio and is read as that;
 //! another cannot be converted without the image's size: it crops nothing and stays in the file.
+//!
+//! The later values are one object `develop` in the entry (ADR-D-2026-12-24). An older build rewrites the same file, and
+//! its reset or adopt can drop an entry with that object, so a copy of every non-empty one is kept beside the entries:
+//!
+//! ```json
+//! "develop_backup": [{"path": "D:\\p\\1.jpg", "hash": "<64 hex>", "length": 123, "develop": {"highlights": -40},
+//!   "stamp": {"exposure": 50, "temperature": 0, "tint": 0, "contrast": 0}}]
+//! ```
+//!
+//! `gone` is stored as the entry has it; `stamp` records the older values at the time of writing. Reading the file puts
+//! a lost object back from its copy; the next change of the entries writes it and rebuilds the copies.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Write as _};
@@ -27,7 +38,8 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
-use super::recipe::{CROP_SIZE_FULL, CropRecipe, EditRecipe};
+use super::develop_json;
+use super::recipe::{CROP_SIZE_FULL, CropRecipe, DevelopTone, EditRecipe, Geometry};
 use crate::abstractions::FileSystem;
 use crate::library::json_store::{JsonStore, StoreError};
 use crate::session::store::Sha256;
@@ -64,6 +76,9 @@ const TOP: &str = "top";
 const WIDTH: &str = "width";
 const HEIGHT: &str = "height";
 const GONE: &str = "gone";
+const DEVELOP: &str = "develop";
+const BACKUP: &str = "develop_backup";
+const STAMP: &str = "stamp";
 
 /// What identifies the picture in a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -200,6 +215,9 @@ pub struct EditEntry {
     pub fingerprint: Fingerprint,
     pub recipe: EditRecipe,
     pub gone: bool,
+    /// `false`: its `develop` object is damaged or from a newer version. `recipe` then lacks those values, and the entry
+    /// is neither used nor changed.
+    pub readable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -216,6 +234,8 @@ pub enum Match {
     },
     /// Entries of other paths with this picture disagree: treated as no edit.
     Ambiguous,
+    /// An entry that would answer is not [`EditEntry::readable`]: the edit of this photo is unknown.
+    Unreadable,
 }
 
 /// What [`EditBook::match_photo`] found. A recipe in it may be neutral, which means no edit.
@@ -279,7 +299,11 @@ impl EditBook {
             .at_path(path)
             .rfind(|entry| !entry.gone && entry.fingerprint == fingerprint)
         {
-            return Match::Exact(entry.recipe);
+            return if entry.readable {
+                Match::Exact(entry.recipe)
+            } else {
+                Match::Unreadable
+            };
         }
         if let Some(own) = self.at_path(path).rfind(same) {
             // A live entry whose file is missing may be this picture before it was moved back, and then it is newer.
@@ -289,7 +313,11 @@ impl EditBook {
                 .iter()
                 .filter(same)
                 .filter(|entry| !entry.gone && !exists(&entry.path));
-            return agreed(moved).unwrap_or(Match::Exact(own.recipe));
+            return agreed(moved).unwrap_or(if own.readable {
+                Match::Exact(own.recipe)
+            } else {
+                Match::Unreadable
+            });
         }
         let live = self.entries.iter().filter(same).any(|entry| !entry.gone);
         let pool: Vec<&EditEntry> = self
@@ -313,6 +341,7 @@ impl EditBook {
         }
         // Other image data in a JPEG is another picture; elsewhere it may be the same one, rewritten.
         match self.at_path(path).rfind(|entry| !entry.gone) {
+            Some(entry) if !identity.jpeg && !entry.readable => Match::Unreadable,
             Some(entry) if !identity.jpeg => Match::Changed(entry.recipe),
             _ => Match::None,
         }
@@ -346,18 +375,18 @@ impl EditBook {
 }
 
 /// A clone of the last of `pool` when all of it has one recipe; `None` when it is empty.
-fn agreed<'a>(mut pool: impl Iterator<Item = &'a EditEntry>) -> Option<Match> {
-    let first = pool.next()?;
-    let mut from = first;
-    for entry in pool {
-        if entry.recipe != first.recipe {
-            return Some(Match::Ambiguous);
+fn agreed<'a>(pool: impl Iterator<Item = &'a EditEntry>) -> Option<Match> {
+    let pool: Vec<&EditEntry> = pool.collect();
+    let (first, last) = (pool.first()?, pool.last()?);
+    Some(if pool.iter().any(|entry| !entry.readable) {
+        Match::Unreadable
+    } else if pool.iter().any(|entry| entry.recipe != first.recipe) {
+        Match::Ambiguous
+    } else {
+        Match::Cloned {
+            recipe: first.recipe,
+            from: last.path.clone(),
         }
-        from = entry;
-    }
-    Some(Match::Cloned {
-        recipe: first.recipe,
-        from: from.path.clone(),
     })
 }
 
@@ -465,13 +494,19 @@ fn parse_entry(item: &Value) -> Option<EditEntry> {
         None => None,
         Some(crop) => parse_crop(crop)?,
     };
+    let (develop, geometry, readable) = match fields.get(DEVELOP).map(develop_json::read) {
+        None => (DevelopTone::default(), Geometry::default(), true),
+        Some(Ok((develop, geometry))) => (develop, geometry, true),
+        Some(Err(_)) => (DevelopTone::default(), Geometry::default(), false),
+    };
     let recipe = EditRecipe {
         exposure: slider(fields, EXPOSURE)?,
         temperature: slider(fields, TEMPERATURE)?,
         tint: slider(fields, TINT)?,
         contrast: slider(fields, CONTRAST)?,
         crop,
-        ..EditRecipe::default()
+        develop,
+        geometry,
     };
     Some(EditEntry {
         path: fields.get(PATH)?.as_str()?.to_owned(),
@@ -484,6 +519,7 @@ fn parse_entry(item: &Value) -> Option<EditEntry> {
             None => false,
             Some(gone) => gone.as_bool()?,
         },
+        readable,
     })
 }
 
@@ -495,6 +531,106 @@ fn parse(fields: &Map<String, Value>) -> Result<Vec<EditEntry>, StoreError> {
     list.as_array()
         .and_then(|list| list.iter().map(parse_entry).collect())
         .ok_or(StoreError::Damaged)
+}
+
+/// One record of `develop_backup`.
+struct Backup<'a> {
+    path: &'a str,
+    fingerprint: Fingerprint,
+    gone: bool,
+    develop: &'a Value,
+}
+
+/// `None` for a record that gives nothing back.
+fn parse_backup(item: &Value) -> Option<Backup<'_>> {
+    let fields = item.as_object()?;
+    Some(Backup {
+        path: fields.get(PATH)?.as_str()?,
+        fingerprint: Fingerprint {
+            hash: unhex(fields.get(HASH)?.as_str()?)?,
+            length: fields.get(LENGTH)?.as_u64()?,
+        },
+        gone: match fields.get(GONE) {
+            None => false,
+            Some(gone) => gone.as_bool()?,
+        },
+        develop: fields
+            .get(DEVELOP)
+            .filter(|develop| develop.as_object().is_some_and(|object| !object.is_empty()))?,
+    })
+}
+
+/// The entries of the file, raw and parsed, in the same order, with what an older build dropped given back:
+///
+/// - an entry of the path, picture and `gone` state of a record that has no `develop` object gets that of the record;
+/// - a record whose path and picture have no entry at all makes one with neutral older values, before the others.
+///
+/// A record never crosses between a live and a `gone` entry, and of several for one place the last counts.
+fn healed(fields: &Map<String, Value>) -> Result<(Vec<Value>, Vec<EditEntry>), StoreError> {
+    let entries = parse(fields)?;
+    let mut list = fields.get(EDITS).and_then(Value::as_array).cloned().unwrap_or_default();
+    let Some(records) = fields.get(BACKUP).and_then(Value::as_array) else {
+        return Ok((list, entries));
+    };
+    let mut places: HashMap<(String, Fingerprint), Vec<(usize, bool)>> = HashMap::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let place = (ignore_case_key(&entry.path), entry.fingerprint);
+        places.entry(place).or_default().push((index, entry.gone));
+    }
+    let mut added = HashSet::new();
+    let mut front = Vec::new();
+    let mut given = false;
+    for record in records.iter().rev().filter_map(parse_backup) {
+        let place = (ignore_case_key(record.path), record.fingerprint);
+        if let Some(at) = places.get(&place) {
+            let last = at.iter().rfind(|(_, gone)| *gone == record.gone);
+            let item = last.and_then(|&(index, _)| list.get_mut(index));
+            if let Some(fields) = item.and_then(Value::as_object_mut)
+                && !fields.contains_key(DEVELOP)
+            {
+                fields.insert(DEVELOP.into(), record.develop.clone());
+                given = true;
+            }
+        } else if added.insert((place, record.gone)) {
+            let mut fields = Map::new();
+            fill(&mut fields, record.path, record.fingerprint, &EditRecipe::default());
+            fields.insert(DEVELOP.into(), record.develop.clone());
+            let mut item = Value::Object(fields);
+            if record.gone {
+                set_gone(&mut item);
+            }
+            front.push(item);
+        }
+    }
+    if front.is_empty() && !given {
+        return Ok((list, entries));
+    }
+    front.reverse();
+    front.append(&mut list);
+    let entries = front.iter().map(parse_entry).collect::<Option<_>>();
+    Ok((front, entries.ok_or(StoreError::Damaged)?))
+}
+
+/// The backup record of an entry; `None` without a non-empty `develop` object.
+fn backup_of(item: &Value) -> Option<Value> {
+    let fields = item.as_object()?;
+    fields.get(DEVELOP)?.as_object().filter(|develop| !develop.is_empty())?;
+    let copy = |keys: &[&str]| -> Map<String, Value> {
+        keys.iter()
+            .filter_map(|&key| Some((key.to_owned(), fields.get(key)?.clone())))
+            .collect()
+    };
+    let mut record = copy(&[PATH, HASH, LENGTH, GONE, DEVELOP]);
+    let stamp = copy(&[EXPOSURE, TEMPERATURE, TINT, CONTRAST, CROP]);
+    record.insert(STAMP.into(), Value::Object(stamp));
+    Some(Value::Object(record))
+}
+
+/// The entry holds `develop` keys this build does not know.
+fn has_unknown(item: &Value) -> bool {
+    item.get(DEVELOP)
+        .and_then(Value::as_object)
+        .is_some_and(develop_json::has_unknown_keys)
 }
 
 fn set_gone(item: &mut Value) {
@@ -513,6 +649,15 @@ fn fill(fields: &mut Map<String, Value>, path: &str, fingerprint: Fingerprint, r
     fields.insert(TINT.into(), recipe.tint.into());
     fields.insert(CONTRAST.into(), recipe.contrast.into());
     fields.remove(GONE);
+    // An entry that has the object keeps it, `{}` for neutral values, so that an older backup cannot come back. One that
+    // never used the new values gets no key.
+    if let Some(Value::Object(develop)) = fields.get_mut(DEVELOP) {
+        develop_json::write(develop, recipe.develop, recipe.geometry);
+    } else if !recipe.develop.is_neutral() || !recipe.geometry.is_neutral() {
+        let mut develop = Map::new();
+        develop_json::write(&mut develop, recipe.develop, recipe.geometry);
+        fields.insert(DEVELOP.into(), Value::Object(develop));
+    }
     let old = fields.remove(CROP);
     let Some(crop) = recipe.crop else {
         if let Some(old) = old.filter(is_unconverted) {
@@ -568,13 +713,16 @@ impl EditStore {
         if !self.store.exists() {
             return Ok(EditBook::default());
         }
-        Ok(EditBook::new(parse(&self.store.read()?)?))
+        let (_, entries) = healed(&self.store.read()?)?;
+        Ok(EditBook::new(entries))
     }
 
     /// The user's recipe for the picture at `path`; a neutral one is a reset. An entry of another picture that was at
     /// this path is kept, marked `gone`. So is an entry of this picture whose file is missing while the one at `path`
     /// is there: it is this photo before a rename, and must give way if the photo is renamed back. Unchanged values
-    /// write nothing. Call it off the UI thread: looking for the files can block on an unreachable share.
+    /// write nothing. An entry with unknown `develop` keys is never removed. Over an entry that is not
+    /// [`EditEntry::readable`] this is [`StoreError::Newer`] and writes nothing. Call it off the UI thread: looking for
+    /// the files can block on an unreachable share.
     pub fn save(&self, path: &str, fingerprint: Fingerprint, recipe: &EditRecipe) -> Result<(), StoreError> {
         let recipe = recipe.clamped();
         if recipe.is_neutral() && !self.store.exists() {
@@ -597,12 +745,29 @@ impl EditStore {
         };
         self.change(|entries, list| {
             let own = |entry: &EditEntry| entry.fingerprint == fingerprint && ignore_case_key(&entry.path) == key;
+            // The entry a lookup of this path answers with is the one to write.
+            let target = entries
+                .iter()
+                .rposition(|entry| !entry.gone && own(entry))
+                .or_else(|| entries.iter().rposition(own));
+            if target
+                .and_then(|index| entries.get(index))
+                .is_some_and(|entry| !entry.readable)
+            {
+                return Err(StoreError::Newer);
+            }
+            // What a reset must not remove: unknown keys, and an older entry this build cannot read.
+            let holds = list
+                .iter()
+                .zip(&entries)
+                .any(|(item, entry)| own(entry) && (!entry.readable || has_unknown(item)));
             // A reset of a picture that is also edited elsewhere stays as an entry: without it the next lookup would
             // take the other recipe again.
             let keep = !recipe.is_neutral()
-                || entries
-                    .iter()
-                    .any(|entry| entry.fingerprint == fingerprint && !own(entry) && !entry.recipe.is_neutral());
+                || holds
+                || entries.iter().any(|entry| {
+                    entry.fingerprint == fingerprint && !own(entry) && (!entry.readable || !entry.recipe.is_neutral())
+                });
             for (item, entry) in list.iter_mut().zip(&entries) {
                 let entry_key = ignore_case_key(&entry.path);
                 let replaced = entry.fingerprint != fingerprint && entry_key == key;
@@ -614,9 +779,9 @@ impl EditStore {
             if !keep {
                 let mut removed = entries.iter().map(own);
                 list.retain(|_| !removed.next().unwrap_or(false));
-                return;
+                return Ok(());
             }
-            let found = match entries.iter().rposition(own) {
+            let found = match target {
                 Some(index) => list.get_mut(index).and_then(Value::as_object_mut),
                 None => None,
             };
@@ -627,12 +792,14 @@ impl EditStore {
                 fill(&mut fields, path, fingerprint, &recipe);
                 list.push(Value::Object(fields));
             }
+            Ok(())
         })
     }
 
     /// Persists a [`Match::Cloned`]: the picture at `path` gets its own copy of the entry of `from`. That entry stays;
     /// it is marked `gone` when its file is missing or its volume is offline, as is every other entry of this picture
-    /// with the same recipe. A `gone` entry at `path` is replaced only by one whose file is missing. Call it off the UI
+    /// with the same recipe. A `gone` entry at `path` is replaced only by one whose file is missing; one with unknown
+    /// `develop` keys, or not readable, stays beside the copy. The copy always has a `develop` object. Call it off the UI
     /// thread: looking for the files can block on an unreachable share.
     pub fn adopt(&self, path: &str, fingerprint: Fingerprint, from: &str) -> Result<(), StoreError> {
         if !self.store.exists() {
@@ -655,21 +822,26 @@ impl EditStore {
                 |entry: &EditEntry, key: &str| entry.fingerprint == fingerprint && ignore_case_key(&entry.path) == key;
             // Another window was first.
             if entries.iter().any(|entry| !entry.gone && at(entry, &key)) {
-                return;
+                return Ok(());
             }
             let Some(source) = entries.iter().rposition(|entry| at(entry, &source_key)) else {
-                return;
+                return Ok(());
             };
             let Some((Value::Object(mut copy), source_entry)) = list.get(source).cloned().zip(entries.get(source))
             else {
-                return;
+                return Ok(());
             };
             let own = entries.iter().rposition(|entry| at(entry, &key));
             if own.is_some() && (source_entry.gone || !missing.contains(&source_key)) {
-                return;
+                return Ok(());
             }
+            let beside = own
+                .and_then(|index| list.get(index).zip(entries.get(index)))
+                .is_some_and(|(item, entry)| !entry.readable || has_unknown(item));
             copy.insert(PATH.into(), path.into());
             copy.remove(GONE);
+            // Also when the source has none: a backup of what was here before must not be given to the copy.
+            copy.entry(DEVELOP).or_insert_with(|| Value::Object(Map::new()));
             for (item, entry) in list.iter_mut().zip(&entries) {
                 if entry.gone {
                     continue;
@@ -677,31 +849,42 @@ impl EditStore {
                 let entry_key = ignore_case_key(&entry.path);
                 let left = entry.fingerprint == fingerprint
                     && missing.contains(&entry_key)
-                    && (entry_key == source_key || entry.recipe == source_entry.recipe);
+                    && (entry_key == source_key
+                        || (entry.readable && source_entry.readable && entry.recipe == source_entry.recipe));
                 if left || entry_key == key {
                     set_gone(item);
                 }
             }
-            match own.and_then(|index| list.get_mut(index)) {
+            match own.filter(|_| !beside).and_then(|index| list.get_mut(index)) {
                 Some(item) => *item = Value::Object(copy),
                 None => list.push(Value::Object(copy)),
             }
+            Ok(())
         })
     }
 
     /// Reloads the file and lets `change` edit the raw entries (`entries` describes them, in the same order). Nothing
-    /// is written when the entries stay the same.
-    fn change(&self, change: impl FnOnce(Vec<EditEntry>, &mut Vec<Value>)) -> Result<(), StoreError> {
+    /// is written when the entries stay the same as they were read, what was given back from the backups included;
+    /// otherwise the backups are rebuilt from the entries.
+    fn change(
+        &self,
+        change: impl FnOnce(Vec<EditEntry>, &mut Vec<Value>) -> Result<(), StoreError>,
+    ) -> Result<(), StoreError> {
         self.store.update(|fields| {
-            let entries = parse(fields)?;
-            let list = fields
-                .entry(EDITS)
-                .or_insert_with(|| Value::Array(Vec::new()))
-                .as_array_mut()
-                .ok_or(StoreError::Damaged)?;
+            let (mut list, entries) = healed(fields)?;
             let before = list.clone();
-            change(entries, list);
-            Ok(*list != before)
+            change(entries, &mut list)?;
+            if list == before {
+                return Ok(false);
+            }
+            let backups: Vec<Value> = list.iter().filter_map(backup_of).collect();
+            if backups.is_empty() {
+                fields.remove(BACKUP);
+            } else {
+                fields.insert(BACKUP.into(), backups.into());
+            }
+            fields.insert(EDITS.into(), list.into());
+            Ok(true)
         })
     }
 }
