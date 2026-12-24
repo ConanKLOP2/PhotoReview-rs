@@ -24,3 +24,26 @@
 - A click on the stars, flag or label that is set takes it off.
 - With rating off the rating panel has one "Turn on ratings" button and the toolbar segment is empty. Nothing else turns rating on.
 - The Quick Collection check of the photo is in the rating panel: the collections panel is cached by revisions and not read again for another photo. A click on a collection row shows only that collection, a second one every photo. Adding the photo to a named collection stays in the right-click menu.
+
+## Filter and sort (step W11)
+- The filter panel is the "Filter and sort" submenu of the right-click menu flattened into rows, so counts, rating gating, ticked values no photo has, the cap of 100 values per group and the texts are the menu's. An item's id is a hash of what it does, so a press on one value never releases as another while values arrive.
+- Nothing is read until a filter, a sort or "Read photo details" asks. While reading, the panel is read again after every 64 photos and at the end, not after each one: every read walks the folder.
+- A filter that matches no photo is dropped as before (L2); the panel says "No photo matches" until the next request, "Clear filters" or a folder load.
+- The toolbar segment cycles through the sort keys (rating only with rating on) and has a button for the direction. A key that needs EXIF or sidecar values reads them for the folder, also when it is only passed on the way to another one.
+- The filter bar of the grid has the exact star values, the pick and reject flags and "Clear filters". `\` opens it in the grid only; this is kept for the window's session, not in `workspace.json`.
+
+## Grid (step W8)
+- The cells are drawn between the photo area and the overlay, so the status line and the centre message stay readable over them. The zoom indicator, badges and edit panel of the overlay are hidden in the grid.
+- The photo is not drawn while the grid is open, but such a frame counts as showing it when there is one: the first-image wait and the thumbnail loader go on after a folder is opened in the grid. A crossfade and a glide end when the grid opens.
+- Every mouse message in the image area belongs to the grid, also between the cells and between the buttons of the filter bar. The open filter bar takes 32 DIP above the cells.
+- The grid scrolls to the current photo when the photo, the list, the area or the cell size changes, and when the grid is entered. A selection made with the pointer does not scroll, so a cell that is only partly visible stays under the second click of a double click.
+- A command on the selected photo runs only when the middle of its cell is on screen; otherwise the key only scrolls to it.
+- A step of more than one photo (row or page) starts its preload after the selection rested for 150 ms; a step to the next photo and every step outside the grid preload at once.
+- The cell size slider stands in the place of the zoom buttons. The grid's cells and the filmstrip share the uploads of a frame and one list for the loader, the grid's first.
+
+## Navigator and zoom buttons (step W14)
+- The navigator paints the picture the photo area already holds, from the window's GPU cache: no decode, no file read. It therefore follows EXIF rotation and the stored crop, and shows the old photo until the next one arrives. The panel snapshot is read after the new photo is first painted, so the picture keeps its own shape inside the old drag area and the frame is left out until the two match.
+- The navigator scales with Linear filtering, although the reduction is large and fine detail can alias. It is redrawn with every frame of the window, and a cubic reduction of a 24 MP photo costs 27 to 45 ms of GPU time (`viewing::scaling_policy`), which photo switching and panning cannot spend on a thumbnail.
+- The frame marks the visible part; there is none when the whole photo is on screen (within 0.5 DIP). A click or a drag then does nothing; otherwise it centres the view on the pointer, kept inside the photo.
+- Compare, Survey and Grid have no navigator. The zoom buttons (out, Fit, 100 %, in) stay in Compare and Survey with neither Fit nor 100 % marked, and are hidden in Grid. While a survey is open (also the two-photo one that stands in for Compare) they are disabled, because its cells do not zoom.
+- A zoom button runs the command of the matching key, so anchor, synced zoom and Fit behave as on the keyboard.

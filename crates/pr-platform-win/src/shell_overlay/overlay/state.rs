@@ -188,6 +188,8 @@ pub(super) struct OverlayState {
     pub(super) workspace: bool,
     /// Rust-only (W6): the workspace's Develop panel shows the edit values, so the edit panel is hidden there.
     pub(super) workspace_values_shown: bool,
+    /// Rust-only (W8): the workspace shows the grid: no zoom indicator, badges or edit panel over it.
+    pub(super) workspace_grid: bool,
     /// Rust-only (W5): DIP the toolbar's hot zone reaches further right (the layout switch button beside it).
     pub(super) toolbar_extra: f64,
     /// The single frame-clock subscription: present while the animator runs or either timer runs.
@@ -381,6 +383,7 @@ impl ShellOverlay {
             disposed: false,
             workspace: false,
             workspace_values_shown: false,
+            workspace_grid: false,
             toolbar_extra: 0.0,
             frame_subscription: None,
         };
@@ -690,6 +693,19 @@ impl ShellOverlay {
         (self.request_render)();
     }
 
+    /// Rust-only (W8): see `OverlayState::workspace_grid`.
+    pub fn set_workspace_grid(&self, grid: bool) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.disposed || state.workspace_grid == grid {
+                return;
+            }
+            state.workspace_grid = grid;
+        }
+        self.apply_model();
+        (self.request_render)();
+    }
+
     /// Rust-only (W5): see `OverlayState::toolbar_extra`.
     pub fn set_toolbar_hot_zone_extra(&self, dip: f64) {
         self.state.borrow_mut().toolbar_extra = dip;
@@ -725,6 +741,7 @@ impl ShellOverlay {
         let state = &mut *guard;
         let workspace = state.workspace;
         let values_shown = state.workspace_values_shown;
+        let grid = state.workspace_grid;
         if let Some(panel) = state.host.root_mut::<ToolbarPanel>(toolbar::PANEL_ID) {
             panel.base_mut().is_visible = !workspace;
         }
@@ -763,6 +780,21 @@ impl ShellOverlay {
             && let Some(panel) = layer.child_mut::<EditPanel>(6)
         {
             panel.base_mut().is_visible = false;
+        }
+        // Over the grid only the status line and the centre message stay.
+        if workspace && grid {
+            if let Some(panel) = layer.child_mut::<ZoomIndicatorPanel>(2) {
+                panel.base_mut().is_visible = false;
+            }
+            if let Some(panel) = layer.child_mut::<CapturePairBadge>(3) {
+                panel.base_mut().is_visible = false;
+            }
+            if let Some(panel) = layer.child_mut::<MetadataBadge>(5) {
+                panel.base_mut().is_visible = false;
+            }
+            if let Some(panel) = layer.child_mut::<EditPanel>(6) {
+                panel.base_mut().is_visible = false;
+            }
         }
     }
 

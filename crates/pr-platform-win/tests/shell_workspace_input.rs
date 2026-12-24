@@ -7,22 +7,27 @@ mod overlay_fakes;
 #[path = "common/viewing_fakes.rs"]
 mod viewing_fakes;
 
+use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 
 use overlay_fakes::{FakeShellWindow, FakeTextRenderer, RecordingDrawContext};
 use pr_app::input::primitives::{PointD, RectD, SizeD};
+use pr_app::services::render::{GpuImage, GpuImageCache, RenderError};
 use pr_app::workspace::frame::{FrameAction, FrameInfo, action, build_scene};
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::{Chrome, WorkspaceModule, WorkspaceView, compute};
+use pr_app::workspace::panels::{PanelKind, navigator};
 use pr_app::workspace::scene::{GroupId, ItemKind, Scene, SceneItem, WidgetId};
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
+use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_platform_win::host::contracts::{ShellWindowApi, WindowMessage, WindowMessageHandler};
 use pr_platform_win::host::frame_clock::base::HostFrameClock;
 use pr_platform_win::shell_input::environment::ShellInputEnvironment;
 use pr_platform_win::shell_workspace::input::{WorkspaceHost, WorkspaceInput};
 use pr_platform_win::shell_workspace::pace::DragPacer;
-use pr_platform_win::shell_workspace::paint::paint;
+use pr_platform_win::shell_workspace::paint::{paint, paint_grid, paint_navigator};
 use pr_platform_win::win32::messages::{
     WM_CAPTURECHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
@@ -64,6 +69,7 @@ struct FakeHost {
     area: Option<RectD>,
     outcomes: RefCell<Vec<(Outcome, Option<RectD>)>>,
     stops: Cell<usize>,
+    grid: Cell<bool>,
 }
 
 impl WorkspaceHost for FakeHost {
@@ -72,6 +78,9 @@ impl WorkspaceHost for FakeHost {
     }
     fn image_area(&self) -> Option<RectD> {
         self.area
+    }
+    fn owns_centre(&self) -> bool {
+        self.grid.get()
     }
     fn stop_glide(&self) {
         self.stops.set(self.stops.get() + 1);
@@ -459,6 +468,83 @@ fn a_slider_drag_ends_or_is_cancelled() {
     assert_eq!(rig.host.outcomes.borrow()[0].1, Some(area(30.0, 100.0, 150.0, 20.0)));
 }
 
+/// An uploaded picture and the cache that always has it.
+struct Uploaded;
+
+impl GpuImage for Uploaded {
+    fn pixel_buffer_id(&self) -> i64 {
+        0
+    }
+    fn pixel_width(&self) -> i32 {
+        0
+    }
+    fn pixel_height(&self) -> i32 {
+        0
+    }
+    fn gpu_bytes(&self) -> i64 {
+        0
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+impl GpuImageCache for Uploaded {
+    fn get_or_upload(&self, _pixels: &PixelBuffer) -> Result<Rc<dyn GpuImage>, RenderError> {
+        Ok(Rc::new(Uploaded))
+    }
+    fn prefetch(&self, _pixels: &Arc<PixelBuffer>) -> Result<(), RenderError> {
+        Ok(())
+    }
+    fn retain(&self, _pixel_buffer_ids: &[i64]) -> Result<(), RenderError> {
+        Ok(())
+    }
+    fn budget_bytes(&self) -> i64 {
+        0
+    }
+    fn set_budget_bytes(&self, _value: i64) -> Result<(), RenderError> {
+        Ok(())
+    }
+    fn clear(&self) {}
+}
+
+#[test]
+fn the_navigator_never_stretches_a_picture_of_another_shape() {
+    // The items of a 3:2 photo.
+    let drag_area = area(10.0, 20.0, 150.0, 100.0);
+    let mut scene = Scene::default();
+    for (index, rect, kind) in [
+        (navigator::FRAME_INDEX, area(20.0, 30.0, 50.0, 40.0), ItemKind::Outline),
+        (navigator::PICTURE_INDEX, drag_area, ItemKind::DragArea),
+    ] {
+        let id = WidgetId {
+            owner: PanelKind::Navigator.owner(),
+            index,
+        };
+        scene.push(SceneItem {
+            id,
+            rect,
+            kind,
+            enabled: true,
+        });
+    }
+    let drawn = |width, height| {
+        let pixels = PixelBuffer::allocate(width, height, PixelLayout::Bgr32).expect("pixels");
+        let mut context = RecordingDrawContext::new();
+        paint_navigator(&mut context, &scene, &Uploaded, &pixels);
+        (context.images, context.strokes.len())
+    };
+
+    // The same shape, off by the rounding of a preview.
+    let (images, frames) = drawn(301, 200);
+    assert_eq!((images.len(), frames), (1, 1));
+
+    // The next photo is upright: kept upright in the middle, without the old frame.
+    let (images, frames) = drawn(200, 400);
+    assert_eq!(images, [area(60.0, 20.0, 50.0, 100.0)]);
+    assert_eq!(frames, 0);
+}
+
 type Taken = Rc<RefCell<Vec<i32>>>;
 
 /// A pacer on a fake clock, and what its frame handler took.
@@ -517,4 +603,62 @@ fn flush_returns_the_waiting_move_and_leaves_the_clock() {
     assert_eq!(pacer.flush(), None);
     clock.tick(0.0);
     assert!(taken.borrow().is_empty());
+}
+
+// ---- the grid (W8) ----------------------------------------------------------------------------------------------------------
+
+#[test]
+fn nothing_in_the_grid_reaches_the_photo_under_it() {
+    let rig = rig(LayoutChoice::Workspace);
+    for (message, _) in OTHER_MESSAGES {
+        assert_eq!(rig.at(message, ON_PHOTO), None, "{message:#x} in the loupe");
+    }
+    assert_eq!(rig.at(WM_LBUTTONUP, ON_PHOTO), None);
+
+    let grid = self::rig(LayoutChoice::Workspace);
+    grid.host.grid.set(true);
+    for (message, answer) in OTHER_MESSAGES {
+        assert_eq!(grid.at(message, ON_PHOTO), Some(answer), "{message:#x}");
+        // Ends a press.
+        let _ = grid.at(WM_LBUTTONUP, ON_PHOTO);
+        let _ = grid.at(WM_RBUTTONUP, ON_PHOTO);
+    }
+    assert_eq!(grid.at(WM_LBUTTONUP, ON_PHOTO), Some(0), "a release without a press");
+    assert!(
+        grid.outcomes()
+            .iter()
+            .all(|outcome| !matches!(outcome, Outcome::Click { .. }))
+    );
+}
+
+#[test]
+fn the_cells_are_painted_apart_from_the_frame() {
+    let owner = PanelKind::Grid.owner();
+    let cell = |owner: u16, index: u32| SceneItem {
+        id: WidgetId { owner, index },
+        rect: area(300.0, 100.0 + 50.0 * f64::from(index), 40.0, 40.0),
+        kind: ItemKind::Thumbnail {
+            path: format!("{index}.jpg"),
+            selected: false,
+            current: true,
+        },
+        enabled: true,
+    };
+    let mut scene = Scene::default();
+    scene.push(cell(owner, 0));
+    scene.push(cell(PanelKind::Filmstrip.owner(), 1));
+
+    // The frame of the current photo tells the cells apart.
+    let drawn = |grid: bool| -> Vec<f64> {
+        let mut context = RecordingDrawContext::new();
+        let text = FakeTextRenderer::new();
+        if grid {
+            paint_grid(&mut context, &scene, None, None, &text);
+        } else {
+            paint(&mut context, None, &scene, None, None, &text);
+        }
+        context.strokes.iter().map(|(rect, ..)| rect.y).collect()
+    };
+    assert_eq!(drawn(true), [100.0]);
+    assert_eq!(drawn(false), [150.0]);
 }

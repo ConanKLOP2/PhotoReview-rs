@@ -8,7 +8,7 @@ use pr_app::services::render::{DrawContext, PresentResult};
 use pr_core::diagnostics::perf::{STOPWATCH_FREQUENCY, ShellPerfMarks, timestamp};
 
 use super::core::{MainWindow, MainWindowInner, canvas_color};
-use super::image_area::draw_layers;
+use super::image_area::{draw_layers, frame_shows_image};
 use crate::host::contracts::{EventHandlerId, ShellWindowApi, ShellWindowEvent, WindowEventHandler};
 use crate::host::shell_window::create::EventList;
 use crate::shell_viewing::frame_stats::{FrameStats, ticks_to_ms};
@@ -330,6 +330,14 @@ impl MainWindowInner {
             result,
             PresentResult::Presented | PresentResult::DeviceRecreated | PresentResult::Occluded
         ) {
+            // The hidden photo of the grid counts as drawn, else the first image would be awaited for ever.
+            if photo_hidden {
+                let drawn = self.frame.image_drawn_in_frame.get();
+                let has_image = self.hub.current_image().is_some();
+                self.frame
+                    .image_drawn_in_frame
+                    .set(frame_shows_image(drawn, photo_hidden, has_image));
+            }
             self.on_frame_presented();
         }
     }

@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-use pr_app::input::primitives::{PointD, SizeD};
+use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::input::surface::{RenderFrameHandler, RenderHookId};
 use pr_app::viewport::layout;
 use pr_app::viewport::state::{LayoutEngine, ViewportState};
@@ -415,6 +415,18 @@ impl ViewportController {
     /// C# `ImageActualHeight`.
     pub fn image_actual_height(&self) -> f64 {
         self.state.borrow().image_actual_height()
+    }
+
+    /// Rust-only (W14): the photo in viewport coordinates, origin and size on screen.
+    pub fn photo_rect(&self) -> RectD {
+        let state = self.state.borrow();
+        let origin = state.image_origin();
+        RectD {
+            x: origin.x,
+            y: origin.y,
+            width: state.image_actual_width(),
+            height: state.image_actual_height(),
+        }
     }
 
     /// C# `SourceSize`: the bitmap size from `content()`, `None` unless both sides are `> 0`.

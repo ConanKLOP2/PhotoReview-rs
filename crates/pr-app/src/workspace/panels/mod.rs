@@ -21,7 +21,7 @@ use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
 use super::builder::PanelBuilder;
 use super::interact::Outcome;
 use super::layout::{Chrome, WorkspaceLayout, WorkspaceModule, WorkspaceView};
-use super::toolbar::{rating as tool_rating, sort as tool_sort, zoom as tool_zoom};
+use super::toolbar::{cell_size as tool_cell, rating as tool_rating, sort as tool_sort, zoom as tool_zoom};
 
 pub mod collections;
 pub mod details;
@@ -44,8 +44,8 @@ pub struct ShellSnapshot {
     pub viewport_offset: PointD,
     /// Size of the photo's viewport (W14).
     pub viewport_extent: SizeD,
-    /// Zoom of the photo, 1 = 100 % (W14).
-    pub zoom: f64,
+    /// The photo in viewport coordinates: origin and size on screen (W14).
+    pub photo: RectD,
     /// Counts the thumbnails that arrived (W7).
     pub thumbnails_ready: u64,
     /// The cells of the filmstrip, under its header; empty while there is none.
@@ -173,6 +173,7 @@ registry! {
     ToolRating => tool_rating, Toolbar;
     ToolSort => tool_sort, Toolbar;
     ToolZoom => tool_zoom, Toolbar;
+    ToolCell => tool_cell, Toolbar;
 }
 
 impl PanelKind {
@@ -198,6 +199,9 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
             let module = match kind {
                 PanelKind::Presets | PanelKind::Develop => !library,
                 PanelKind::Folders | PanelKind::Filters | PanelKind::Details => library,
+                // They share the zoom place of the toolbar.
+                PanelKind::ToolZoom => chrome.view != WorkspaceView::Grid,
+                PanelKind::ToolCell => chrome.view == WorkspaceView::Grid,
                 _ => true,
             };
             module

@@ -184,14 +184,14 @@ fn a_collapsed_top_bar_is_one_handle_and_the_strips_open_their_panels() {
 }
 
 #[test]
-fn there_is_no_grid_button_yet_and_develop_needs_a_photo() {
+fn the_grid_and_develop_need_a_photo() {
     let mut shown = info(LayoutChoice::Workspace);
     shown.has_images = false;
     shown.develop_available = false;
     let scene = build_scene(&shown, size(1024.0, 720.0), 1.0, None);
 
-    assert!(find(&scene, FrameAction::View(WorkspaceView::Grid)).is_none());
     for wanted in [
+        FrameAction::View(WorkspaceView::Grid),
         FrameAction::Module(WorkspaceModule::Develop),
         FrameAction::View(WorkspaceView::Loupe),
     ] {

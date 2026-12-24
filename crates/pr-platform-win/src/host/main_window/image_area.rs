@@ -291,7 +291,13 @@ pub fn draw_in_area(context: &mut dyn DrawContext, area: Option<RectD>, draw: im
     let _ = context.pop_clip();
 }
 
-/// The layers of one frame: the photo (with its scroll bars) in image space, then every feature in registration order, each in its own space
+/// Rust-only (W8): a frame counts as showing the image when it drew it, or when the photo is hidden (the grid) and there
+/// is one: nothing may wait for a frame that will never come.
+pub fn frame_shows_image(drawn: bool, hidden: bool, has_image: bool) -> bool {
+    drawn || (hidden && has_image)
+}
+
+/// The layers of one frame: the photo (with its scroll bars) in image space, then every feature's underlay in client space, then every feature in registration order, each in its own space
 /// (`MainWindowFeature::draws_in_window_space`). `photo` returns `false` when the frame failed: no feature draws then.
 pub fn draw_layers(
     context: &mut dyn DrawContext,
@@ -303,6 +309,9 @@ pub fn draw_layers(
     draw_in_area(context, area, |context| drawn = photo(context));
     if !drawn {
         return;
+    }
+    for feature in features {
+        feature.draw_underlay(context);
     }
     for feature in features {
         if feature.draws_in_window_space() {
@@ -317,6 +326,17 @@ impl MainWindowInner {
     /// The window as the image-space parts see it.
     pub(crate) fn image_window(&self) -> &Rc<ImageAreaWindow> {
         &self.area_window
+    }
+
+    /// The body of [`MainWindow::set_photo_hidden`].
+    pub(crate) fn set_photo_hidden(&self, hidden: bool) {
+        if self.photo_hidden.replace(hidden) == hidden {
+            return;
+        }
+        if hidden && let Some(composer) = self.current_composer() {
+            composer.cancel_crossfade();
+        }
+        self.window.invalidate();
     }
 
     /// Sets or removes the colour behind the photo that replaces the theme's canvas.
@@ -361,9 +381,7 @@ impl MainWindow {
 
     /// Stops (or resumes) drawing the photo and its scroll bars.
     pub fn set_photo_hidden(&self, hidden: bool) {
-        if self.inner.photo_hidden.replace(hidden) != hidden {
-            self.inner.window.invalidate();
-        }
+        self.inner.set_photo_hidden(hidden);
     }
 
     /// The image area moved or changed size: the crossfade ends, Fit and the layout follow the new area and the features are told. The decode box

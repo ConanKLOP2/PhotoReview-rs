@@ -124,6 +124,8 @@ pub struct Fill {
 pub struct RecordingDrawContext {
     pub calls: Vec<&'static str>,
     pub fills: Vec<Fill>,
+    /// `draw_image` destinations.
+    pub images: Vec<RectD>,
     /// `draw_rectangle` calls: rectangle, colour, stroke width.
     pub strokes: Vec<(RectD, ColorF, f64)>,
     /// `draw_text` calls: layout text, origin, colour, opacity in effect.
@@ -160,12 +162,13 @@ impl DrawContext for RecordingDrawContext {
     fn draw_image(
         &mut self,
         _image: &dyn GpuImage,
-        _destination: RectD,
+        destination: RectD,
         _source_pixels: Option<RectD>,
         _interpolation: ImageInterpolation,
         _opacity: f32,
     ) {
         self.calls.push("draw_image");
+        self.images.push(destination);
     }
 
     fn fill_rectangle(&mut self, rect: RectD, color: ColorF) {

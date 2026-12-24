@@ -249,6 +249,8 @@ pub trait MainWindowFeature {
     fn dispose(&self) {}
     /// C# `DrawOverlay(context)` (15j): the HUD, drawn after the scroll bars in the SAME frame.
     fn draw_overlay(&self, _context: &mut dyn pr_app::services::render::DrawContext) {}
+    /// Rust-only (W8): drawn in client coordinates after the photo and under every [`draw_overlay`](Self::draw_overlay).
+    fn draw_underlay(&self, _context: &mut dyn pr_app::services::render::DrawContext) {}
     /// Rust-only: asked before a compare frame is drawn. The DIP the HUD needs below the compare panel; `None` = no opinion.
     fn compare_bottom_margin(&self) -> Option<f64> {
         None
@@ -1078,6 +1080,13 @@ impl MainWindowInner {
     /// Accessor: C# `Viewport`.
     pub(crate) fn viewport(&self) -> &Rc<ViewportController> {
         &self.viewport
+    }
+
+    /// Rust-only (W14): the picture the photo area draws and the GPU cache that holds it.
+    pub(crate) fn shown_picture(&self) -> Option<(Arc<PixelBuffer>, Rc<WindowImageCache>)> {
+        let image = self.image.try_borrow().ok()?.clone()?;
+        let cache = self.cache.try_borrow().ok()?.clone()?;
+        Some((image, cache))
     }
 
     /// Accessor: the poster for non-`Send` UI-thread closures (see [`UiLocalPoster`]).

@@ -150,3 +150,16 @@ fn the_filmstrip_is_one_scrolled_row() {
     assert_eq!(s.step(99, GridKey::Right), 0);
     assert_eq!(StripGeometry::new(size(450.0, 92.0), 0, 100.0).visible(0.0), 0..0);
 }
+
+#[test]
+fn a_photo_is_shown_when_the_middle_of_its_cell_is_on_screen() {
+    let g = grid(40);
+    assert_eq!(g.content_height(), 1000.0);
+    // Row 2 ends below the area of 250: its middle is at the edge, then just inside.
+    assert!(!g.shows(8, 0.0));
+    assert!(g.shows(8, 1.0));
+    assert!(g.shows(0, 50.0), "the middle is on the top edge");
+    assert!(!g.shows(0, 51.0));
+    assert!(!g.shows(40, 750.0), "no such photo");
+    assert!(!grid(0).shows(0, 0.0));
+}

@@ -4,11 +4,16 @@
 use pr_app::input::primitives::{PointD, RectD};
 use pr_app::overlay::look;
 use pr_app::overlay::toolbar::{IOS_OPEN_FOLDER_GLYPH, IOS_SETTINGS_GLYPH};
-use pr_app::services::render::{ColorF, DrawContext, TextRenderer, TextStyle, TextTrimming};
+use pr_app::services::render::{
+    ColorF, DrawContext, GpuImageCache, ImageInterpolation, TextRenderer, TextStyle, TextTrimming,
+};
 use pr_app::theme::Theme;
+use pr_app::viewing::image_layer::try_draw;
 use pr_app::workspace::layout::{FILMSTRIP_HEADER, WorkspaceLayout};
 use pr_app::workspace::palette::WorkspacePalette;
+use pr_app::workspace::panels::{PanelKind, navigator};
 use pr_app::workspace::scene::{HistogramBins, IconKind, ItemKind, SLIDER_KNOB_WIDTH, Scene, SceneItem, WidgetId};
+use pr_imaging::pixels::PixelBuffer;
 
 /// Length and thickness of the grip mark of a handle.
 const GRIP_LENGTH: f64 = 24.0;
@@ -23,6 +28,8 @@ const MARK_GAP: f64 = 6.0;
 const GLYPH_SIZE: f64 = 16.0;
 /// Corner radius of the switch button in Classic, where it lies over the photo beside the toolbar.
 const CLASSIC_RADIUS: f64 = 10.0;
+/// The navigator's picture and its drag area may differ by this much (preview size rounding) and still be one shape.
+const SHAPE_TOLERANCE: f64 = 1.0;
 
 fn rect(x: f64, y: f64, width: f64, height: f64) -> RectD {
     RectD { x, y, width, height }
@@ -38,7 +45,8 @@ fn centred(outer: RectD, width: f64, height: f64) -> RectD {
     )
 }
 
-/// Draws the frame. `layout` is `None` in Classic (only the switch button is in `scene` then).
+/// Draws the frame, without the grid's cells ([`paint_grid`]). `layout` is `None` in Classic (only the switch button is
+/// in `scene` then).
 pub fn paint(
     context: &mut dyn DrawContext,
     layout: Option<&WorkspaceLayout>,
@@ -61,7 +69,45 @@ pub fn paint(
             context.fill_rectangle(line, palette.canvas);
         }
     }
+    let part = if layout.is_none() { Part::Classic } else { Part::Frame };
+    paint_items(context, scene, hover, pressed, text, part);
+}
+
+/// Draws the cells of the grid, which lie under the overlay.
+pub fn paint_grid(
+    context: &mut dyn DrawContext,
+    scene: &Scene,
+    hover: Option<WidgetId>,
+    pressed: Option<WidgetId>,
+    text: &dyn TextRenderer,
+) {
+    paint_items(context, scene, hover, pressed, text, Part::Grid);
+}
+
+/// Which items of the scene are painted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    /// The switch button beside the Classic toolbar.
+    Classic,
+    /// Everything of the workspace but the cells of the grid.
+    Frame,
+    Grid,
+}
+
+fn paint_items(
+    context: &mut dyn DrawContext,
+    scene: &Scene,
+    hover: Option<WidgetId>,
+    pressed: Option<WidgetId>,
+    text: &dyn TextRenderer,
+    part: Part,
+) {
+    let palette = WorkspacePalette::default();
+    let grid_owner = PanelKind::Grid.owner();
     for (item, clip) in scene.items() {
+        if (item.id.owner == grid_owner) != (part == Part::Grid) {
+            continue;
+        }
         if let Some(clip) = clip {
             let r = item.rect;
             if r.right() <= clip.x || r.x >= clip.right() || r.bottom() <= clip.y || r.y >= clip.bottom() {
@@ -73,7 +119,7 @@ pub fn paint(
             context,
             item,
             &palette,
-            layout.is_none(),
+            part == Part::Classic,
             hover == Some(item.id),
             pressed == Some(item.id),
             text,
@@ -82,6 +128,40 @@ pub fn paint(
             // Pushed above; a failure would only surface at `EndDraw`, which reports it.
             let _ = context.pop_clip();
         }
+    }
+}
+
+/// The small image of the navigator, drawn over its drag area from the picture the photo area already uploaded, with the
+/// frame of the visible part on top. Does nothing while the panel is closed or collapsed.
+///
+/// The items come from the panel snapshot, which is read after a photo change has already been painted. The picture keeps
+/// the shape of `pixels` inside the drag area, and the frame is left out while the two shapes differ.
+pub fn paint_navigator(context: &mut dyn DrawContext, scene: &Scene, cache: &dyn GpuImageCache, pixels: &PixelBuffer) {
+    let find = |index| {
+        let id = WidgetId {
+            owner: PanelKind::Navigator.owner(),
+            index,
+        };
+        scene.items().find(|(item, _)| item.id == id)
+    };
+    let Some((picture, clip)) = find(navigator::PICTURE_INDEX).filter(|(item, _)| item.enabled) else {
+        return;
+    };
+    if let Some(clip) = clip {
+        context.push_clip(clip);
+    }
+    // A failed upload leaves the area empty; the next frame tries again.
+    let size = rect(0.0, 0.0, f64::from(pixels.width()), f64::from(pixels.height()));
+    let shown = navigator::picture_rect(picture.rect, size);
+    let _ = try_draw(cache, context, pixels, shown, ImageInterpolation::Linear, 1.0, 1);
+    let same_shape = (shown.width - picture.rect.width).abs() <= SHAPE_TOLERANCE
+        && (shown.height - picture.rect.height).abs() <= SHAPE_TOLERANCE;
+    if same_shape && let Some((frame, _)) = find(navigator::FRAME_INDEX) {
+        context.draw_rectangle(frame.rect, WorkspacePalette::default().text, 1.0);
+    }
+    if clip.is_some() {
+        // Pushed above; a failure would only surface at `EndDraw`, which reports it.
+        let _ = context.pop_clip();
     }
 }
 

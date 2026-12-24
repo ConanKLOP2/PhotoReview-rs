@@ -5,6 +5,7 @@ use crate::input::primitives::RectD;
 
 use super::frame::{SWITCH_GAP, SWITCH_WIDTH};
 
+pub mod cell_size;
 pub mod rating;
 pub mod sort;
 pub mod views;
