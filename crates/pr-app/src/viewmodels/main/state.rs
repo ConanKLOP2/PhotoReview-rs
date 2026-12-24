@@ -30,6 +30,7 @@ use pr_imaging::decode_types::PlatformImage;
 use pr_imaging::service::PreviewImageService;
 use pr_l10n::template::LocArg;
 
+use super::batch::BatchState;
 use super::collections::{CollectionsEvent, CollectionsState};
 use super::commands::{ExternalEditorLauncher, QueuedFileCommand, UndoContext};
 use super::edit::{EditEvent, EditMode};
@@ -39,6 +40,7 @@ use super::navigation::{Deferred, OwnershipRequest, PendingOpen};
 use super::notify_move::SinkLog;
 use super::rating::{AfterWrites, RatingSwitch, RatingSwitchEvent};
 use super::workspace::{WorkspaceEvent, WorkspaceState};
+use crate::coordinators::batch_files::BatchFilesEvent;
 use crate::coordinators::develop::{EditSource, ToneRenderer};
 use crate::coordinators::duplicate_cleanup::{DuplicateCleanupController, DuplicateCleanupEvent};
 use crate::coordinators::export::ExportEvent;
@@ -686,6 +688,8 @@ pub enum MainEvent {
     Edit(EditEvent),
     /// Rust-only (W4): `workspace.json` was written.
     Workspace(WorkspaceEvent),
+    /// Rust-only (multi-select): one step of a batch ended.
+    BatchFiles(BatchFilesEvent),
 }
 
 /// Adapter the composition root uses to build the `WorkerPort<E>` of each coordinator: runs the job on a [`BackgroundRunner`]
@@ -927,6 +931,8 @@ pub struct MainViewModel {
 
     // ---- Rust-only (multi-select): the selected photos ----
     pub(super) selection: PhotoSelection,
+    /// The batch that runs or is undone, and what the last one took out (`batch`).
+    pub(super) batch: BatchState,
 
     // ---- Rust-only (E6): JPEG export (`export`) ----
     pub(super) export: ExportState,
@@ -1046,6 +1052,7 @@ impl MainViewModel {
             collections: CollectionsState::default(),
             survey_marks: SurveyMarks::default(),
             selection: PhotoSelection::default(),
+            batch: BatchState::default(),
             export: ExportState::default(),
             edit: EditMode::default(),
             workspace: WorkspaceState::default(),
@@ -1529,6 +1536,7 @@ impl MainViewModel {
             MainEvent::Export(event) => self.handle_export_event(event),
             MainEvent::Edit(event) => self.handle_edit_event(event),
             MainEvent::Workspace(event) => self.handle_workspace_event(event),
+            MainEvent::BatchFiles(event) => self.handle_batch_event(event),
         }
     }
 

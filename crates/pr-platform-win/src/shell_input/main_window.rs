@@ -305,6 +305,10 @@ impl ShellInputHost for MainWindowInputHost {
         self.query(|vm| vm.cancel_duplicate_check()).unwrap_or(false)
     }
 
+    fn cancel_batch(&self) -> bool {
+        self.query(|vm| vm.cancel_batch()).unwrap_or(false)
+    }
+
     fn cancel_export(&self) -> bool {
         self.query(|vm| vm.cancel_export()).unwrap_or(false)
     }
