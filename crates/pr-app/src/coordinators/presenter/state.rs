@@ -816,6 +816,11 @@ impl ImagePresenter {
         self.develop.display_look()
     }
 
+    /// Rust-only (W15): the size of the photo on screen without its crop.
+    pub fn uncropped_size(&self) -> Option<(i32, i32)> {
+        self.develop.uncropped_size(&self.clock)
+    }
+
     /// Rust-only (E4): the look stopped changing; a full-resolution image on screen is edited too.
     pub fn edit_settled(&mut self) {
         self.develop.settle_full(&self.clock);

@@ -57,6 +57,9 @@ pub enum WorkspaceText {
     ThumbnailSize,
     /// The status line while Before/After shows the unedited photo.
     BeforeShown,
+    /// The button that opens the crop frame.
+    Crop,
+    KeepRatio,
 }
 
 impl WorkspaceText {
@@ -111,6 +114,8 @@ impl WorkspaceText {
         Self::ZoomOut,
         Self::ThumbnailSize,
         Self::BeforeShown,
+        Self::Crop,
+        Self::KeepRatio,
     ];
 }
 
@@ -165,6 +170,8 @@ fn english(text: WorkspaceText) -> String {
         WorkspaceText::ZoomOut => "Zoom out".to_owned(),
         WorkspaceText::ThumbnailSize => "Thumbnail size".to_owned(),
         WorkspaceText::BeforeShown => "Before: the unedited photo".to_owned(),
+        WorkspaceText::Crop => "Crop".to_owned(),
+        WorkspaceText::KeepRatio => "Keep ratio".to_owned(),
     }
 }
 
@@ -219,6 +226,8 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::ZoomOut => "Thu nhỏ".to_owned(),
         WorkspaceText::ThumbnailSize => "Cỡ ảnh thu nhỏ".to_owned(),
         WorkspaceText::BeforeShown => "Trước khi sửa: ảnh gốc".to_owned(),
+        WorkspaceText::Crop => "Cắt ảnh".to_owned(),
+        WorkspaceText::KeepRatio => "Giữ tỉ lệ".to_owned(),
     }
 }
 

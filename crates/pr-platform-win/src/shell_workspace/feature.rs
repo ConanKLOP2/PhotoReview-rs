@@ -20,7 +20,7 @@ use pr_app::workspace::layout::{Chrome, WorkspaceLayout, WorkspaceModule, Worksp
 use pr_app::workspace::palette::WorkspacePalette;
 use pr_app::workspace::panels::filmstrip::Followed;
 use pr_app::workspace::panels::{
-    self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, filmstrip, filter_bar, grid, navigator,
+    self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, crop, filmstrip, filter_bar, grid, navigator,
 };
 use pr_app::workspace::scene::{GroupId, Scene, WidgetId};
 use pr_app::workspace::snapshot::{PanelCache, compose, develop_values_visible, film_area, grid_area};
@@ -33,7 +33,7 @@ use pr_l10n::localizer::Localizer;
 
 use super::input::{WorkspaceHost, WorkspaceInput};
 use super::pace::DragPacer;
-use super::paint::{paint, paint_grid, paint_navigator};
+use super::paint::{paint, paint_crop, paint_grid, paint_navigator};
 use super::thumbs;
 use crate::host::contracts::{ShellWindowApi, WindowMessageHandler};
 use crate::host::main_window::MainWindow;
@@ -350,6 +350,10 @@ impl WorkspaceFeature {
             self.refresh_pending.set(true);
             inner.apply_changes(&changes);
             self.refresh_pending.set(false);
+            if self.info.borrow().as_ref() != Some(&info) {
+                // They changed the frame itself: this refresh is for the old one.
+                self.schedule_refresh();
+            }
         }
         let changed = {
             let Ok(view_model) = inner.view_model().try_borrow() else {
@@ -603,8 +607,8 @@ impl WorkspaceFeature {
         }
     }
 
-    /// Follows the view model: area, overlay and canvas. Does nothing when nothing the frame shows changed.
-    /// Follows the module, the view and the settings; true when one of them changed.
+    /// Follows the view model: area, overlay and canvas. Does nothing and answers false when nothing the frame shows
+    /// changed.
     fn sync(&self) -> bool {
         let Some(inner) = self.inner.upgrade() else {
             return false;
@@ -639,8 +643,9 @@ impl WorkspaceFeature {
             }
             inner.image_area_changing();
         }
-        if hides {
-            // A glide must not move a photo nobody sees.
+        let crop_opens = next.cropping && !self.info.borrow().as_ref().is_some_and(|info| info.cropping);
+        if hides || crop_opens {
+            // A glide must not move a photo nobody sees, nor the one under the crop frame.
             inner.with_feature::<MainWindowInputFeature, _>(|feature| {
                 feature.input().input().stop_kinetic();
             });
@@ -650,6 +655,7 @@ impl WorkspaceFeature {
         let workspace = next.chrome.settings.layout == LayoutChoice::Workspace;
         let switch_available = next.switch_available;
         let fullscreen = next.chrome.fullscreen;
+        let cropping = next.cropping;
         *self.info.borrow_mut() = Some(next);
 
         if workspace != (old.settings.layout == LayoutChoice::Workspace) {
@@ -671,6 +677,9 @@ impl WorkspaceFeature {
                 0.0
             });
         });
+        if !cropping {
+            self.input.leave_crop();
+        }
         if moved {
             inner.image_area_changed();
         } else {
@@ -793,7 +802,8 @@ impl WorkspaceHost for WorkspaceFeature {
 
     fn owns_centre(&self) -> bool {
         let chrome = self.chrome.get();
-        chrome.settings.layout == LayoutChoice::Workspace && chrome.view == WorkspaceView::Grid
+        let cropping = self.info.borrow().as_ref().is_some_and(|info| info.cropping);
+        chrome.settings.layout == LayoutChoice::Workspace && (chrome.view == WorkspaceView::Grid || cropping)
     }
 
     fn stop_glide(&self) {
@@ -897,6 +907,13 @@ impl MainWindowFeature for WorkspaceFeature {
             );
             if !classic && let Some((pixels, cache)) = self.inner.upgrade().and_then(|inner| inner.shown_picture()) {
                 paint_navigator(context, &on_screen.scene, cache.as_ref(), &pixels);
+            }
+            if info.cropping
+                && let Some(layout) = layout.as_ref()
+                && let Some(PanelSnapshot::Crop(crop::Snapshot { frame: Some(frame) })) =
+                    self.cache.borrow().get(PanelKind::Crop)
+            {
+                paint_crop(context, layout.image_area, frame);
             }
             if let Some(PanelSnapshot::Filmstrip(snapshot)) = self.cache.borrow().get(PanelKind::Filmstrip) {
                 self.draw_thumbnails(context, &on_screen.scene, PanelKind::Filmstrip, &snapshot.cells);

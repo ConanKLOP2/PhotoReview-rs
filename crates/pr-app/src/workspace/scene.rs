@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::input::primitives::{PointD, RectD};
 
 use super::covers;
+use super::crop::CropPart;
 
 /// Which builder made the item (`owner`) and which of its items it is (`index`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -70,6 +71,8 @@ pub enum ItemKind {
     Outline,
     /// An invisible area that follows the pointer (the navigator image).
     DragArea,
+    /// An invisible part of the crop frame.
+    CropPart(CropPart),
     Header {
         text: String,
         open: bool,
@@ -104,7 +107,7 @@ impl ItemKind {
 
     /// Follows the pointer while the left button is held.
     pub fn drags(&self) -> bool {
-        matches!(self, Self::Slider { .. } | Self::DragArea)
+        matches!(self, Self::Slider { .. } | Self::DragArea | Self::CropPart(_))
     }
 
     /// The second click of a double click is its own action.

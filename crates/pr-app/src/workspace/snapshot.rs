@@ -9,7 +9,9 @@ use pr_core::settings::workspace_settings::LayoutChoice;
 use crate::input::primitives::{PointD, RectD, SizeD};
 use crate::viewmodels::main::{MainViewModel, Revisions};
 
-use super::builder::{Built, GROUP_FILM, GROUP_GRID, GROUP_LEFT, GROUP_RIGHT, HEADER_INDEX, PanelBuilder, PanelUi};
+use super::builder::{
+    Built, GROUP_CROP, GROUP_FILM, GROUP_GRID, GROUP_LEFT, GROUP_RIGHT, HEADER_INDEX, PanelBuilder, PanelUi,
+};
 use super::frame::{FrameInfo, build_scene_in};
 use super::layout::{FILMSTRIP_HEADER, WorkspaceLayout, WorkspaceView, compute};
 use super::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, Slot};
@@ -301,6 +303,11 @@ pub fn compose(
         ..layout.image_area
     };
     composer.single(ui, PanelKind::FilterBar, filter_bar, None);
+    // Also with an old snapshot, like the grid: a frame that is closed takes no press.
+    if info.cropping {
+        let area = layout.image_area;
+        composer.single(ui, PanelKind::Crop, area, Some((GROUP_CROP, area.height)));
+    }
     if let Some(segments) = segments {
         for (kind, area) in [
             (PanelKind::ToolRating, segments.rating),

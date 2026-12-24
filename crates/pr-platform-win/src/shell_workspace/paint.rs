@@ -9,9 +9,10 @@ use pr_app::services::render::{
 };
 use pr_app::theme::Theme;
 use pr_app::viewing::image_layer::try_draw;
+use pr_app::workspace::crop::CropPart;
 use pr_app::workspace::layout::{FILMSTRIP_HEADER, WorkspaceLayout};
 use pr_app::workspace::palette::WorkspacePalette;
-use pr_app::workspace::panels::{PanelKind, navigator};
+use pr_app::workspace::panels::{PanelKind, crop, navigator};
 use pr_app::workspace::scene::{HistogramBins, IconKind, ItemKind, SLIDER_KNOB_WIDTH, Scene, SceneItem, WidgetId};
 use pr_imaging::pixels::PixelBuffer;
 
@@ -165,6 +166,68 @@ pub fn paint_navigator(context: &mut dyn DrawContext, scene: &Scene, cache: &dyn
     }
 }
 
+/// The crop frame: the rest of the photo darker, the frame, the lines of thirds and a mark at every edge and corner.
+pub fn paint_crop(context: &mut dyn DrawContext, area: RectD, frame: &crop::Frame) {
+    const DIM_ALPHA: f32 = 0.6;
+    const THIRD_ALPHA: f32 = 0.35;
+    const MARK_LENGTH: f64 = 18.0;
+    const MARK_THICKNESS: f64 = 3.0;
+    let palette = WorkspacePalette::default();
+    let (photo, kept) = crop::frame_rects(area, frame);
+    context.push_clip(area);
+    let dim = ColorF {
+        a: DIM_ALPHA,
+        ..palette.bar
+    };
+    for part in [
+        rect(photo.x, photo.y, photo.width, kept.y - photo.y),
+        rect(photo.x, kept.bottom(), photo.width, photo.bottom() - kept.bottom()),
+        rect(photo.x, kept.y, kept.x - photo.x, kept.height),
+        rect(kept.right(), kept.y, photo.right() - kept.right(), kept.height),
+    ] {
+        if part.width > 0.0 && part.height > 0.0 {
+            context.fill_rectangle(part, dim);
+        }
+    }
+    let faint = ColorF {
+        a: THIRD_ALPHA,
+        ..palette.text
+    };
+    for third in [1.0, 2.0] {
+        let (x, y) = (kept.x + kept.width * third / 3.0, kept.y + kept.height * third / 3.0);
+        context.fill_rectangle(rect(x, kept.y, 1.0, kept.height), faint);
+        context.fill_rectangle(rect(kept.x, y, kept.width, 1.0), faint);
+    }
+    context.draw_rectangle(kept, palette.text, 1.0);
+    // Along one axis: from the edge inwards, or around the middle.
+    let along = |start: f64, length: f64, edge: i8| {
+        let mark = MARK_LENGTH.min(length);
+        match edge {
+            -1 => (start, mark),
+            1 => (start + length - mark, mark),
+            _ => (start + (length - mark) / 2.0, mark),
+        }
+    };
+    let edge_line = |start: f64, length: f64, edge: i8| match edge {
+        -1 => start - MARK_THICKNESS / 2.0,
+        _ => start + length - MARK_THICKNESS / 2.0,
+    };
+    for part in CropPart::ALL {
+        if part.horizontal != 0 {
+            let (y, height) = along(kept.y, kept.height, part.vertical);
+            let x = edge_line(kept.x, kept.width, part.horizontal);
+            context.fill_rectangle(rect(x, y, MARK_THICKNESS, height), palette.text);
+        }
+        if part.vertical != 0 {
+            let (x, width) = along(kept.x, kept.width, part.horizontal);
+            let y = edge_line(kept.y, kept.height, part.vertical);
+            context.fill_rectangle(rect(x, y, width, MARK_THICKNESS), palette.text);
+        }
+    }
+    // Pushed above; a failure would only surface at `EndDraw`, which reports it.
+    let _ = context.pop_clip();
+}
+
 fn paint_item(
     context: &mut dyn DrawContext,
     item: &SceneItem,
@@ -273,7 +336,7 @@ fn paint_item(
         }
         ItemKind::Histogram { bins } => paint_histogram(context, bins, item.rect, palette),
         ItemKind::Outline => context.draw_rectangle(item.rect, palette.text, 1.0),
-        ItemKind::DragArea => {}
+        ItemKind::DragArea | ItemKind::CropPart(_) => {}
     }
 }
 

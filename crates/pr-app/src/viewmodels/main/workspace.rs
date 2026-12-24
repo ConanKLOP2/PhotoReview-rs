@@ -132,6 +132,7 @@ impl MainViewModel {
             switch_available: self.workspace.store.is_some(),
             has_images,
             develop_available: has_images && self.edit.source.is_some(),
+            cropping: self.is_cropping(),
             language: self.language_code(),
         }
     }
@@ -199,6 +200,9 @@ impl MainViewModel {
     pub fn workspace_keys(&self) -> WorkspaceKeys {
         if !self.workspace_layout_on() {
             return WorkspaceKeys::Off;
+        }
+        if self.is_cropping() {
+            return WorkspaceKeys::Crop;
         }
         if self.is_edit_mode() || self.develop_wished() {
             return WorkspaceKeys::Develop;
@@ -271,6 +275,7 @@ impl MainViewModel {
         let mut result = workspace_change();
         let next = if self.workspace_layout_on() {
             result.merge(self.set_before_after(false));
+            result.merge(self.close_crop());
             self.workspace.grid = false;
             self.forget_develop_wish();
             LayoutChoice::Classic
@@ -463,6 +468,7 @@ impl MainViewModel {
             ReviewCommandType::EditUndo => self.edit_undo(),
             ReviewCommandType::ToggleBeforeAfter => self.toggle_before_after(),
             ReviewCommandType::ToggleFilterBar => self.toggle_filter_bar(),
+            ReviewCommandType::ToggleCrop => self.toggle_crop(),
             _ => ChangeSet::default(),
         }
     }
@@ -480,9 +486,12 @@ impl MainViewModel {
         workspace_change()
     }
 
-    /// Esc: Develop to Loupe; Compare and Survey to the previous view; Loupe to Grid; in the grid nothing. Never closes
-    /// the window.
+    /// Esc: the crop frame closes and gives the old crop back; Develop to Loupe; Compare and Survey to the previous view;
+    /// Loupe to Grid; in the grid nothing. Never closes the window.
     fn workspace_escape(&mut self) -> ChangeSet {
+        if self.is_cropping() {
+            return self.cancel_crop();
+        }
         if self.is_edit_mode() || self.develop_wished() {
             return self.show_view(WorkspaceView::Loupe);
         }

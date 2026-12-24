@@ -324,6 +324,7 @@ pub struct FakeShellWindow {
     pub release_calls: Cell<usize>,
     pub screen_offset: Cell<PointD>,
     pub on_release: RefCell<Option<Box<dyn Fn()>>>,
+    pub cursor: Cell<Option<ShellCursor>>,
 }
 
 impl Default for FakeShellWindow {
@@ -337,6 +338,7 @@ impl Default for FakeShellWindow {
             release_calls: Cell::new(0),
             screen_offset: Cell::new(PointD::default()),
             on_release: RefCell::new(None),
+            cursor: Cell::new(None),
         }
     }
 }
@@ -376,7 +378,9 @@ impl ShellWindowApi for FakeShellWindow {
     fn set_title(&self, _: &str) -> Result<(), HostError> {
         Ok(())
     }
-    fn set_cursor(&self, _: ShellCursor) {}
+    fn set_cursor(&self, cursor: ShellCursor) {
+        self.cursor.set(Some(cursor));
+    }
     fn capture_pointer(&self) {
         self.capture_calls.set(self.capture_calls.get() + 1);
         self.captured.set(true);
