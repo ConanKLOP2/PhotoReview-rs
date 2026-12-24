@@ -7,7 +7,7 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use pr_core::abstractions::{Log, NullLog, RecycleBin};
+use pr_core::abstractions::{Log, NullLog, RecycleBin, RestoreSession};
 use pr_core::time::DateTimeUtc;
 
 use crate::recycle_bin_capacity::{RecycleBinCapacityGuard, RecycleCapacityVerdict};
@@ -79,6 +79,12 @@ pub trait RecycleBinRestoreBackend: Send + Sync {
     ) -> io::Result<bool> {
         let _ = (original_path, expected_size, expected_last_write_utc);
         Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+
+    /// Several restores over one look into the bin; `None` (default): each goes through
+    /// [`try_restore`](Self::try_restore).
+    fn restore_session(&self) -> Option<Box<dyn RestoreSession>> {
+        None
     }
 }
 
@@ -333,21 +339,20 @@ impl RecycleBin for WindowsRecycleBin {
         expected_size: u64,
         expected_last_write_utc: DateTimeUtc,
     ) -> io::Result<bool> {
-        if Self::path_text(original_path).is_none() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "path cannot be empty or non-Unicode",
-            ));
-        }
-        if (self.file_exists)(original_path) {
-            self.log.warn(&format!(
-                "Recycle Bin restore refused, destination already exists: {}",
-                display_name(original_path)
-            ));
+        if restore_refused(original_path, self.file_exists.as_ref(), self.log.as_ref())? {
             return Ok(false);
         }
         self.restore_backend
             .try_restore(original_path, expected_size, expected_last_write_utc)
+    }
+
+    fn restore_session(&self) -> Option<Box<dyn RestoreSession>> {
+        let backend = self.restore_backend.restore_session()?;
+        Some(Box::new(CheckedRestoreSession {
+            backend,
+            file_exists: Arc::clone(&self.file_exists),
+            log: Arc::clone(&self.log),
+        }))
     }
 
     fn contains_recycled_item(
@@ -364,6 +369,40 @@ impl RecycleBin for WindowsRecycleBin {
         }
         self.restore_backend
             .contains(original_path, expected_size, expected_last_write_utc)
+    }
+}
+
+/// The checks in front of every restore. `Ok(true)`: the original path is occupied again, so nothing is restored.
+fn restore_refused(original_path: &Path, file_exists: &Exists, log: &dyn Log) -> io::Result<bool> {
+    if WindowsRecycleBin::path_text(original_path).is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "path cannot be empty or non-Unicode",
+        ));
+    }
+    let occupied = file_exists(original_path);
+    if occupied {
+        log.warn(&format!(
+            "Recycle Bin restore refused, destination already exists: {}",
+            display_name(original_path)
+        ));
+    }
+    Ok(occupied)
+}
+
+/// A backend session behind the same checks as a single restore.
+struct CheckedRestoreSession {
+    backend: Box<dyn RestoreSession>,
+    file_exists: Arc<Exists>,
+    log: Arc<dyn Log>,
+}
+
+impl RestoreSession for CheckedRestoreSession {
+    fn try_restore(&mut self, path: &Path, size: u64, last_write_utc: DateTimeUtc) -> io::Result<bool> {
+        if restore_refused(path, self.file_exists.as_ref(), self.log.as_ref())? {
+            return Ok(false);
+        }
+        self.backend.try_restore(path, size, last_write_utc)
     }
 }
 
