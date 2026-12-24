@@ -107,6 +107,9 @@ struct Session {
     /// The running save delay.
     timer: Option<(u64, CancelToken)>,
     drag: Option<Drag>,
+    /// A drag begun under another number is stale: another photo, or a drag cancelled or interrupted by a key while
+    /// the button is held.
+    gesture: u64,
 }
 
 /// The state of edit mode in the view model.
@@ -341,6 +344,11 @@ impl MainViewModel {
         self.edit.session.as_ref().map(|session| session.photo.as_str())
     }
 
+    /// The number a panel's drag belongs to; `None` outside edit mode.
+    pub fn edit_gesture(&self) -> Option<u64> {
+        self.edit.session.as_ref().map(|session| session.gesture)
+    }
+
     /// A slider of `param` is dragged to `value`, on the `photo` and folder load the drag began on. The first call
     /// begins the drag; [`Self::edit_drag_end`] ends it. Refused for another photo, while the recipe is read and while
     /// keys that will change the photo wait. A panel sends at most one of these per frame.
@@ -350,6 +358,8 @@ impl MainViewModel {
         }
         // A window that waits to close must not wait for the mouse button too.
         let gesture = if self.close_deferred.get() {
+            // The press stays valid: this is the drag itself, not a key that interrupts it.
+            self.edit_drag_end();
             Gesture::Step
         } else {
             Gesture::Drag
@@ -364,6 +374,31 @@ impl MainViewModel {
             self.restart_edit_timer();
         }
         ChangeSet::default()
+    }
+
+    /// Esc in mid-drag: the recipe from before the drag is back, no history step is added, and the press still held is
+    /// stale. `None` without a drag.
+    pub fn edit_drag_cancel(&mut self) -> Option<ChangeSet> {
+        if self.is_closed || !self.deferred.is_empty() {
+            return None;
+        }
+        let id = self.edit.take_id();
+        let session = self.edit.session.as_mut()?;
+        let drag = session.drag.take()?;
+        session.gesture = id;
+        let current = session.handle?.recipe;
+        if current != drag.start {
+            // Without a drag now: the save delay starts again.
+            return Some(self.apply_recipe(drag.start));
+        }
+        if session.dirty {
+            self.restart_edit_timer();
+        }
+        self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
+        let mut result = self.show_edit_status();
+        result.metadata = true;
+        result.workspace = self.workspace_layout_on();
+        Some(result)
     }
 
     /// Sets `param` to `value` as one step; refused like [`Self::edit_drag`].
@@ -488,6 +523,25 @@ impl MainViewModel {
         true
     }
 
+    /// A key or a button closes an open drag as its own step. The press still held is stale from then on, as after
+    /// [`Self::edit_drag_cancel`]: its next move or its release would undo what the key did. Without a drag nothing
+    /// happens.
+    fn interrupt_drag(&mut self) -> ChangeSet {
+        if self.edit.session.as_ref().is_none_or(|session| session.drag.is_none()) {
+            return ChangeSet::default();
+        }
+        let id = self.edit.take_id();
+        let mut result = self.edit_drag_end();
+        if let Some(session) = self.edit.session.as_mut() {
+            session.gesture = id;
+        }
+        // The panel is rebuilt under the new number, also when the key changes no value.
+        self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
+        result.metadata = true;
+        result.workspace = self.workspace_layout_on();
+        result
+    }
+
     /// Queues a changed recipe for saving now, and the ones whose save failed again.
     pub fn flush_edit(&mut self) {
         // A drag cut short (photo, folder or window left) keeps its last value, on the photo it began on.
@@ -515,30 +569,35 @@ impl MainViewModel {
         if !self.deferred.is_empty() || self.edit_recipe().is_none() {
             return ChangeSet::default();
         }
-        match gesture {
-            // A key or a button in mid-drag: the drag is its own step.
-            Gesture::Step => {
-                self.edit_drag_end();
+        let mut result = match gesture {
+            Gesture::Step => self.interrupt_drag(),
+            Gesture::Drag => {
+                self.begin_drag();
+                ChangeSet::default()
             }
-            Gesture::Drag => self.begin_drag(),
-        }
+        };
         let Some(session) = self.edit.session.as_mut() else {
-            return ChangeSet::default();
+            return result;
         };
         let param = session.param;
         let Some(handle) = session.handle.as_mut() else {
-            return ChangeSet::default();
+            return result;
         };
         let before = handle.recipe;
-        let recipe = change(param, before);
+        // Every move of a drag starts from the recipe it began with: a value passed on the way (a crop that keeps the
+        // whole photo is dropped, its offsets with it) takes nothing along.
+        let from = session.drag.as_ref().map_or(before, |drag| drag.start);
+        let recipe = change(param, from);
         if recipe == before {
-            return self.show_edit_status();
+            result.merge(self.show_edit_status());
+            return result;
         }
         if gesture == Gesture::Step {
             let photo = session.photo.clone();
             self.edit.history.push(&photo, before, recipe);
         }
-        self.apply_recipe(recipe)
+        result.merge(self.apply_recipe(recipe));
+        result
     }
 
     /// Takes back the last edit step of the photo (Ctrl+Z in Develop). Only edits: the file undo is never reached from
@@ -555,8 +614,8 @@ impl MainViewModel {
         };
         let photo = session.photo.clone();
         // Ctrl+Z in mid-drag takes that drag back.
-        self.edit_drag_end();
-        match self.edit.history.pop(&photo, &handle.recipe) {
+        let mut result = self.interrupt_drag();
+        result.merge(match self.edit.history.pop(&photo, &handle.recipe) {
             Some(before) => self.apply_recipe(before),
             // The unedited photo stays on screen, and so does the line that says it.
             None if self.is_before_shown() => self.show_before_status(),
@@ -565,7 +624,8 @@ impl MainViewModel {
                     self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::NothingToUndo));
                 self.set_edit_status(text)
             }
-        }
+        });
+        result
     }
 
     /// Shows `recipe` on the photo of the session and, outside a drag, starts its save delay.
@@ -638,6 +698,7 @@ impl MainViewModel {
             keep_status: false,
             timer: None,
             drag: None,
+            gesture: open_id,
         });
         let mut result = if handle.is_some() {
             self.show_edit_status()

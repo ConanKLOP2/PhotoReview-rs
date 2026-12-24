@@ -168,8 +168,11 @@ fn unreadable_parent_lists_only_the_current_folder() {
 fn bad_path_gives_no_list_and_no_retry() {
     let (lister, calls) = recording(Box::new(|_: &str| Err(PathError::Argument)));
     let mut env = Env::new(lister);
+    assert!(!env.coordinator.is_listing());
     env.coordinator.want(Some(r"C:\bad"));
+    assert!(env.coordinator.is_listing(), "asked and not answered");
     assert!(!env.finish());
+    assert!(!env.coordinator.is_listing(), "a failure is an answer");
     assert!(env.coordinator.current().is_none());
     env.coordinator.want(Some(r"C:\bad"));
     env.finish();

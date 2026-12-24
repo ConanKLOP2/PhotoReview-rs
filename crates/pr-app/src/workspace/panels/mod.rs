@@ -80,6 +80,10 @@ pub struct PanelStates {
 pub(crate) fn want(vm: &mut MainViewModel, visible: &[PanelKind]) -> ChangeSet {
     let mut result = histogram::want(vm, visible.contains(&PanelKind::Histogram));
     result.merge(folders::want(vm, visible.contains(&PanelKind::Folders)));
+    // A drag cannot outlive its slider (the panel is closed or gone in mid-drag).
+    if !visible.contains(&PanelKind::Develop) {
+        result.merge(vm.edit_drag_end());
+    }
     result
 }
 

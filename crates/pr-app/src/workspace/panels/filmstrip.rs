@@ -142,7 +142,7 @@ pub fn follow(last: &mut Option<Followed>, ui: &mut PanelUi, vm: &MainViewModel,
     };
     let count = vm.catalog().count();
     let strip = geometry(cells, count);
-    ui.reveal(GROUP_FILM, content_width(cells, count), cells.width, |scroll| {
+    ui.scroll_to(GROUP_FILM, content_width(cells, count), cells.width, |scroll| {
         strip.reveal(current, scroll)
     });
 }
