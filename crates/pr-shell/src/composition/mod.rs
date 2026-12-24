@@ -16,3 +16,4 @@ pub mod registry;
 pub mod texts;
 #[cfg(windows)]
 pub mod update_http;
+pub mod workspace_thumbnails;

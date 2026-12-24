@@ -454,6 +454,20 @@ pub trait ImageDecoder: Send + Sync {
     fn as_cancellable(&self) -> Option<&dyn CancellableImageDecoder> {
         None
     }
+
+    /// Rust-only (the workspace thumbnails): decodes and hands `token` to whatever decoder in the chain can observe it.
+    /// Unlike [`ImageDecoder::as_cancellable`], which mirrors the C# type test, routers that lead to a cancellable
+    /// decoder override this. The default ignores the token unless this decoder is cancellable itself.
+    fn decode_observing(
+        &self,
+        request: &DecodeRequest,
+        token: &CancelToken,
+    ) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
+        match self.as_cancellable() {
+            Some(cancellable) => cancellable.decode_cancellable(request, token),
+            None => self.decode(request),
+        }
+    }
 }
 
 /// `ICancellableImageDecoder`: can stop an in-progress native decode when its request is superseded.
