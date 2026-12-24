@@ -27,6 +27,10 @@ pub struct HistogramBins {
     pub luma: [f32; 256],
 }
 
+/// Width of the knob of a [`ItemKind::Slider`], DIP. The painter and the panels that turn a position into a value
+/// share it: the knob moves over the item's width less this.
+pub const SLIDER_KNOB_WIDTH: f64 = 6.0;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ItemKind {
     Label {

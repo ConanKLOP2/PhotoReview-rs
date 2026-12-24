@@ -4,4 +4,5 @@
 
 pub mod feature;
 pub mod input;
+pub mod pace;
 pub mod paint;
