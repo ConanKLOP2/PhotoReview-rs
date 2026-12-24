@@ -64,7 +64,7 @@ impl PresetValues {
             temperature: self.temperature,
             tint: self.tint,
             contrast: self.contrast,
-            crop: None,
+            ..EditRecipe::default()
         }
         .clamped();
         Self {
@@ -85,6 +85,7 @@ impl PresetValues {
             tint: values.tint,
             contrast: values.contrast,
             crop: recipe.crop,
+            ..*recipe
         }
     }
 }

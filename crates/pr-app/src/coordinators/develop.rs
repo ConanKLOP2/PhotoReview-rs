@@ -30,8 +30,8 @@ use pr_core::library::json_store::StoreError;
 use pr_core::sync::CancelToken;
 use pr_core::text::ignore_case_key;
 use pr_imaging::decode_types::{PlatformImage, SourceBytes};
-use pr_imaging::develop::render::render_edit;
-use pr_imaging::develop::{CropRecipe, ToneRecipe};
+use pr_imaging::develop::CropRecipe;
+use pr_imaging::develop::render::render_look;
 use pr_imaging::pixels::PixelBufferError;
 use pr_imaging::service::PreviewImageService;
 
@@ -46,47 +46,11 @@ pub const MAX_PREVIEW_EDITS: usize = 4;
 /// stay even above it.
 const MAX_PREVIEW_EDIT_BYTES: i64 = 512 * 1024 * 1024;
 
+/// The part of a recipe that changes the picture.
+pub use pr_imaging::develop::Look as EditLook;
+
 /// Thread name of the lookup and render job.
 const DEVELOP_THREAD: &str = "PhotoReviewRs.Develop";
-
-/// The part of a recipe that changes the picture: its tone and its crop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct EditLook {
-    pub tone: ToneRecipe,
-    pub crop: Option<CropRecipe>,
-}
-
-impl EditLook {
-    /// Of a recipe, with every value inside its range.
-    pub fn of(recipe: &EditRecipe) -> Self {
-        let recipe = recipe.clamped();
-        Self {
-            tone: ToneRecipe {
-                exposure: recipe.exposure,
-                temperature: recipe.temperature,
-                tint: recipe.tint,
-                contrast: recipe.contrast,
-            },
-            crop: recipe.crop,
-        }
-    }
-
-    /// The photo is shown as it is.
-    pub fn is_neutral(&self) -> bool {
-        *self == Self::default()
-    }
-
-    /// The original size of a `width` x `height` photo shown with this look. An unknown size stays unknown.
-    pub fn size(&self, width: i32, height: i32) -> (i32, i32) {
-        match self.crop {
-            Some(crop) if width > 0 && height > 0 => {
-                let rect = crop.rect(width, height);
-                (rect.width, rect.height)
-            }
-            _ => (width, height),
-        }
-    }
-}
 
 /// What [`EditSource::lookup`] knows about one photo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,7 +61,7 @@ pub enum EditAnswer {
     Unchanged,
     /// This photo is shown with this look.
     Edit(EditLook),
-    /// The edits or the photo could not be read now: shown as it is, nothing is remembered.
+    /// The edits or the photo could not be read: shown as it is, nothing is remembered, and it is not exported.
     Unreadable,
 }
 
@@ -153,7 +117,7 @@ pub fn render_platform_image(base: &PlatformImage, look: &EditLook) -> Result<Op
     let Some(pixels) = base.as_pixels() else {
         return Ok(None);
     };
-    Ok(match render_edit(pixels, &look.tone, look.crop.as_ref())? {
+    Ok(match render_look(pixels, look)? {
         Some(buffer) => Some(PlatformImage::Pixels(Arc::new(buffer))),
         // A crop that keeps every pixel still is an answer: it replaces a smaller crop on screen.
         None => look.crop.is_some().then(|| base.clone()),
@@ -195,13 +159,15 @@ fn handle_of<R: Read + Seek + ?Sized>(
 /// The bytes of a photo that are already in RAM; never reads the file.
 pub type CachedBytes = Box<dyn Fn(&str) -> Option<SourceBytes> + Send + Sync>;
 
-/// [`EditSource`] over `edits.json`. The file is read once per folder (until [`EditSource::reset`]).
+/// [`EditSource`] over `edits.json`. The file is read once per folder (until [`EditSource::reset`]); a damaged or newer
+/// file is remembered as that, so no photo of it passes for unedited.
 pub struct StoreEditSource {
     file_system: Arc<dyn FileSystem>,
     store: EditStore,
     cached: CachedBytes,
-    /// Replaced by `reset`, so a lookup that still reads the old file cannot fill the new one.
-    book: Mutex<Arc<OnceLock<EditBook>>>,
+    /// Replaced by `reset`, so a lookup that still reads the old file cannot fill the new one. `None` inside: the file is
+    /// damaged or from a newer version.
+    book: Mutex<Arc<OnceLock<Option<EditBook>>>>,
 }
 
 impl std::fmt::Debug for StoreEditSource {
@@ -223,23 +189,24 @@ impl StoreEditSource {
         }
     }
 
-    /// The entries in `cell`, read on first use. `None` when the file cannot be read now (the next call tries again).
-    fn entries<'a>(&self, cell: &'a OnceLock<EditBook>) -> Option<&'a EditBook> {
+    /// The entries in `cell`, read on first use. `None` when the file cannot be used: damaged or newer (remembered), or
+    /// not readable now (the next call tries again).
+    fn entries<'a>(&self, cell: &'a OnceLock<Option<EditBook>>) -> Option<&'a EditBook> {
         if let Some(book) = cell.get() {
-            return Some(book);
+            return book.as_ref();
         }
         let loaded = match self.store.load() {
-            Ok(book) => book,
+            Ok(book) => Some(book),
             Err(error @ (StoreError::Damaged | StoreError::Newer)) => {
                 AppLog::global().error("Edits are not shown", Some(&error));
-                EditBook::default()
+                None
             }
             Err(error) => {
                 AppLog::global().error("Edits could not be read", Some(&error));
                 return None;
             }
         };
-        Some(cell.get_or_init(|| loaded))
+        cell.get_or_init(|| loaded).as_ref()
     }
 }
 

@@ -14,6 +14,69 @@ pub const CROP_SIZE_FULL: i32 = 1000;
 /// Crop offsets are `-1000..=1000`; 0 is centred.
 pub const CROP_OFFSET_LIMIT: i32 = 1000;
 
+/// Straighten is in hundredths of a degree: ±15°.
+pub const STRAIGHTEN_LIMIT: i32 = 1500;
+
+/// The light, colour and curve values added after the first four sliders, each `-100..=100`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DevelopTone {
+    pub highlights: i32,
+    pub shadows: i32,
+    pub whites: i32,
+    pub blacks: i32,
+    pub vibrance: i32,
+    pub saturation: i32,
+    /// The tone curve at 25, 50 and 75 %.
+    pub curve: [i32; 3],
+}
+
+impl DevelopTone {
+    /// Every value inside its range.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        let clamp = |value: i32| value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
+        Self {
+            highlights: clamp(self.highlights),
+            shadows: clamp(self.shadows),
+            whites: clamp(self.whites),
+            blacks: clamp(self.blacks),
+            vibrance: clamp(self.vibrance),
+            saturation: clamp(self.saturation),
+            curve: self.curve.map(clamp),
+        }
+    }
+
+    /// Changes nothing.
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// How the upright photo is turned and straightened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Geometry {
+    /// Quarter turns clockwise, `0..=3`.
+    pub turns: i32,
+    /// Hundredths of a degree, positive is clockwise.
+    pub straighten: i32,
+}
+
+impl Geometry {
+    /// The turns within one round, the angle inside its range.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        Self {
+            turns: self.turns.rem_euclid(4),
+            straighten: self.straighten.clamp(-STRAIGHTEN_LIMIT, STRAIGHTEN_LIMIT),
+        }
+    }
+
+    /// Neither turned nor straightened.
+    pub fn is_neutral(&self) -> bool {
+        self.clamped() == Self::default()
+    }
+}
+
 /// The crop of one photo, all integers, applied to the upright image (orientation already applied). The values are relative, so a
 /// preview, the full-size image and an export keep the same part (to within a pixel of rounding). A value outside its range is
 /// clamped by [`CropRecipe::clamped`]. The default keeps the whole image.
@@ -173,6 +236,43 @@ impl CropRecipe {
     }
 }
 
+impl CropRecipe {
+    /// The same part of the photo after `turns` quarter turns clockwise. A ratio with a 0 term stays the image's own.
+    #[must_use]
+    pub fn turned(self, turns: i32) -> Self {
+        let mut crop = self.clamped();
+        for _ in 0..turns.rem_euclid(4) {
+            crop = Self {
+                ratio_width: crop.ratio_height,
+                ratio_height: crop.ratio_width,
+                offset_x: -crop.offset_y,
+                offset_y: crop.offset_x,
+                ..crop
+            };
+        }
+        crop
+    }
+}
+
+impl CropRect {
+    /// This rectangle of a `width` x `height` image (before the turns) after `turns` quarter turns clockwise.
+    #[must_use]
+    pub fn turned(self, width: i32, height: i32, turns: i32) -> Self {
+        let mut rect = self;
+        let (mut width, mut height) = (width, height);
+        for _ in 0..turns.rem_euclid(4) {
+            rect = Self {
+                x: height.saturating_sub(rect.y).saturating_sub(rect.height),
+                y: rect.x,
+                width: rect.height,
+                height: rect.width,
+            };
+            (width, height) = (height, width);
+        }
+        rect
+    }
+}
+
 /// `value / by`, rounded; both are positive.
 fn nearest(value: i64, by: i64) -> i64 {
     (value + by / 2) / by
@@ -209,6 +309,8 @@ pub struct EditRecipe {
     pub tint: i32,
     pub contrast: i32,
     pub crop: Option<CropRecipe>,
+    pub develop: DevelopTone,
+    pub geometry: Geometry,
 }
 
 impl EditRecipe {
@@ -221,6 +323,8 @@ impl EditRecipe {
             tint: self.tint.clamp(-SLIDER_LIMIT, SLIDER_LIMIT),
             contrast: self.contrast.clamp(-SLIDER_LIMIT, SLIDER_LIMIT),
             crop: self.crop.and_then(CropRecipe::normalized),
+            develop: self.develop.clamped(),
+            geometry: self.geometry.clamped(),
         }
     }
 
