@@ -15,12 +15,15 @@
 //! - the newest write that changed a file can be undone once ([`MetadataCoordinator::take_undo`], R6): an ordinary
 //!   queued write that is made only while the file still holds what that write left there; one that fails and may
 //!   succeed later is offered once more. Memory only, no journal;
+//! - a batch ([`MetadataCoordinator::submit_batch`]) is one such write per photo, queued in one pass; its records are
+//!   collected and undone together ([`MetadataCoordinator::take_undo_batch`]);
 //! - with the JPEG switch on (R7b) a change goes to two places: the sidecar, when the photo gets one, and the XMP inside
 //!   the JPEG ([`WriteRequest`]). Each place succeeds or fails on its own, and an undo remembers each one's old value.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::io;
+use std::mem::{Discriminant, discriminant};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -557,7 +560,15 @@ struct JpegUndo {
     previous: Option<XmpChange>,
 }
 
-/// The one change that can be undone.
+/// One photo of a batch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchChange {
+    pub photo: String,
+    /// The JPEG the change is also written into, as in [`MetadataCoordinator::submit_to`].
+    pub jpeg: Option<String>,
+}
+
+/// One change that can be undone.
 #[derive(Debug, Clone)]
 pub struct UndoRecord {
     seq: u64,
@@ -618,6 +629,34 @@ impl UndoRecord {
             self.sidecar = true;
             self.previous.clone_from(&other.previous);
         }
+    }
+}
+
+/// What Undo takes back next: one change, or the changes of one batch.
+#[derive(Debug)]
+struct UndoSlot {
+    /// The sequence number of the change, or the first one of the batch: the greater one is newer.
+    id: u64,
+    batch: bool,
+    /// Never empty; one record unless `batch`.
+    records: Vec<UndoRecord>,
+    /// The records this slot took the place of, for [`UndoRecord::absorb`].
+    replaced: Vec<UndoRecord>,
+}
+
+fn retarget_record(record: &mut UndoRecord, renames: &PathKeyMap) {
+    if let Some(jpeg) = record.jpeg.as_mut()
+        && let Some(path) = renames.get(&jpeg.path)
+    {
+        jpeg.path.clone_from(path);
+    }
+    let moved = if record.sidecar {
+        sidecar_moved_to(renames, &record.photo)
+    } else {
+        renames.get(&record.photo).cloned()
+    };
+    if let Some(path) = moved {
+        record.photo = path;
     }
 }
 
@@ -826,9 +865,110 @@ struct Change {
     jpeg: Option<JpegPart>,
     /// An undo leaves this place: its old value cannot be written.
     skipped: Option<Place>,
+    /// The first sequence number of the batch this belongs to.
+    batch: Option<u64>,
+    /// An undo that is a second attempt.
+    retry: bool,
+    /// `metadata_key` of `photo`, kept because every shown photo is compared with every waiting change.
+    key: String,
+    jpeg_key: Option<String>,
 }
 
 impl Change {
+    /// A change asked for by a key, not yet numbered.
+    fn pressed(photo: &str, change: XmpChange, stamp: u64, jpeg: Option<&str>) -> Self {
+        let jpeg = jpeg.map(|path| JpegPart {
+            path: path.to_owned(),
+            value: change.clone(),
+            expected: None,
+        });
+        Self {
+            seq: 0,
+            photo: photo.to_owned(),
+            change,
+            stamp,
+            expected: None,
+            sidecar: true,
+            jpeg,
+            skipped: None,
+            batch: None,
+            retry: false,
+            key: String::new(),
+            jpeg_key: None,
+        }
+    }
+
+    /// The undo of `record` that writes `previous`, not yet numbered.
+    fn undoing(record: &UndoRecord, previous: XmpChange) -> Self {
+        let jpeg = record.jpeg.as_ref().and_then(|jpeg| {
+            // With both places each one gets its own old value back.
+            let value = if record.sidecar {
+                jpeg.previous.clone()?
+            } else {
+                previous.clone()
+            };
+            Some(JpegPart {
+                path: jpeg.path.clone(),
+                value,
+                expected: Some(jpeg.written.clone()),
+            })
+        });
+        Self {
+            seq: 0,
+            photo: record.photo.clone(),
+            change: previous,
+            stamp: record.stamp,
+            expected: record.sidecar.then(|| record.written.clone()),
+            sidecar: record.sidecar,
+            jpeg,
+            skipped: record.skipped,
+            batch: None,
+            retry: record.retry,
+            key: String::new(),
+            jpeg_key: None,
+        }
+    }
+
+    /// The record that offers this undo again for the places chosen; `None` when none of them is part of it.
+    fn record_of_undo(&self, photo: &str, sidecar: bool, jpeg: bool) -> Option<UndoRecord> {
+        let in_sidecar = self.expected.as_ref().filter(|_| sidecar);
+        let in_jpeg = self.jpeg.as_ref().filter(|_| jpeg).and_then(|part| {
+            Some(JpegUndo {
+                path: part.path.clone(),
+                written: part.expected.clone()?,
+                previous: Some(part.value.clone()),
+            })
+        });
+        let has_sidecar = in_sidecar.is_some();
+        let (previous, written) = match in_sidecar {
+            Some(written) => (Some(self.change.clone()), written.clone()),
+            None => in_jpeg
+                .as_ref()
+                .map(|part| (part.previous.clone(), part.written.clone()))?,
+        };
+        Some(UndoRecord {
+            seq: self.seq,
+            stamp: self.stamp,
+            photo: photo.to_owned(),
+            written,
+            previous,
+            sidecar: has_sidecar,
+            jpeg: in_jpeg,
+            skipped: None,
+            retry: self.retry,
+        })
+    }
+
+    fn rekey(&mut self) {
+        self.key = metadata_key(&self.photo);
+        self.jpeg_key = self.jpeg.as_ref().map(|jpeg| metadata_key(&jpeg.path));
+    }
+
+    /// What a newer change replaces: the same field of the same photo.
+    fn slot(&self) -> (String, Discriminant<XmpChange>) {
+        (ignore_case_key(&self.photo), discriminant(&self.change))
+    }
+
     fn same_slot(&self, photo: &str, change: &XmpChange) -> bool {
         field(&self.change) == field(change) && eq_ignore_case(&self.photo, photo)
     }
@@ -844,7 +984,7 @@ impl Change {
 
     /// The photo or its JPEG shows its values under `key`.
     fn has_values_key(&self, key: &str) -> bool {
-        metadata_key(&self.photo) == key || self.jpeg.as_ref().is_some_and(|jpeg| metadata_key(&jpeg.path) == key)
+        self.key == key || self.jpeg_key.as_deref() == Some(key)
     }
 }
 
@@ -907,9 +1047,7 @@ pub struct MetadataCoordinator {
     report: Report,
     queue: Arc<Mutex<Queue>>,
     next_seq: u64,
-    undo: Option<UndoRecord>,
-    /// The sequence number of the newest undo that was a second attempt.
-    retrying: Option<u64>,
+    undo: Option<UndoSlot>,
     /// Accepted, not reported back and not replaced by a newer key, in key order.
     unsaved: Vec<Change>,
     /// What the sidecars held at the last read, plus what this window saved since, by `metadata_key`.
@@ -944,7 +1082,6 @@ impl MetadataCoordinator {
             queue: Arc::new(Mutex::new(Queue::default())),
             next_seq: 0,
             undo: None,
-            retrying: None,
             unsaved: Vec::new(),
             saved: HashMap::new(),
             forgotten: HashMap::new(),
@@ -965,78 +1102,126 @@ impl MetadataCoordinator {
 
     /// [`submit_stamped`](Self::submit_stamped) that also writes into the JPEG `jpeg` (R7b).
     pub fn submit_to(&mut self, photo: &str, change: XmpChange, stamp: u64, jpeg: Option<&str>) {
-        let jpeg = jpeg.map(|path| JpegPart {
-            path: path.to_owned(),
-            value: change.clone(),
-            expected: None,
-        });
-        self.enqueue(Change {
-            seq: 0,
-            photo: photo.to_owned(),
-            change,
-            stamp,
-            expected: None,
-            sidecar: true,
-            jpeg,
-            skipped: None,
-        });
+        self.enqueue(vec![Change::pressed(photo, change, stamp, jpeg)], false);
     }
 
-    /// The `stamp` of the change that can be undone.
+    /// The same `change` for every photo of `photos`, undone as one.
+    pub fn submit_batch(&mut self, photos: &[BatchChange], change: &XmpChange, stamp: u64) {
+        let changes = photos
+            .iter()
+            .map(|one| Change::pressed(&one.photo, change.clone(), stamp, one.jpeg.as_deref()))
+            .collect();
+        self.enqueue(changes, true);
+    }
+
+    /// The `stamp` of the change or batch that can be undone.
     pub fn undo_stamp(&self) -> Option<u64> {
-        self.undo.as_ref().map(|record| record.stamp)
+        self.undo
+            .as_ref()
+            .and_then(|slot| slot.records.first())
+            .map(|record| record.stamp)
     }
 
-    /// Takes the change that can be undone: one level.
+    /// Takes the change that can be undone: one level. `None` when it is a batch, which stays.
     pub fn take_undo(&mut self) -> Option<UndoRecord> {
-        self.undo.take()
+        self.undo
+            .take_if(|slot| !slot.batch)
+            .and_then(|slot| slot.records.into_iter().next())
+    }
+
+    /// [`take_undo`](Self::take_undo) for a batch, each record [`restorable`](UndoRecord::restorable). A record without
+    /// `previous` cannot be undone and is for the caller to report.
+    pub fn take_undo_batch(&mut self) -> Option<Vec<UndoRecord>> {
+        let slot = self.undo.take_if(|slot| slot.batch)?;
+        Some(slot.records.into_iter().map(UndoRecord::restorable).collect())
     }
 
     /// Write `previous` for the photo of `record`, but only while the file still holds what `record` wrote. The first
     /// attempt that fails and may succeed later gives the record back ([`complete`](Self::complete)).
     pub fn submit_undo(&mut self, record: &UndoRecord, previous: XmpChange) {
-        let jpeg = record.jpeg.as_ref().and_then(|jpeg| {
-            // With both places each one gets its own old value back.
-            let value = if record.sidecar {
-                jpeg.previous.clone()?
-            } else {
-                previous.clone()
-            };
-            Some(JpegPart {
-                path: jpeg.path.clone(),
-                value,
-                expected: Some(jpeg.written.clone()),
-            })
-        });
-        self.enqueue(Change {
-            seq: 0,
-            photo: record.photo.clone(),
-            change: previous,
-            stamp: record.stamp,
-            expected: record.sidecar.then(|| record.written.clone()),
-            sidecar: record.sidecar,
-            jpeg,
-            skipped: record.skipped,
-        });
-        if record.retry {
-            self.retrying = Some(self.next_seq);
-        }
+        self.enqueue(vec![Change::undoing(record, previous)], false);
     }
 
-    fn enqueue(&mut self, mut accepted: Change) {
-        self.next_seq = self.next_seq.wrapping_add(1);
-        accepted.seq = self.next_seq;
-        self.unsaved
-            .retain(|other| !other.same_slot(&accepted.photo, &accepted.change));
-        self.unsaved.push(accepted.clone());
+    /// [`submit_undo`](Self::submit_undo) for every record with a `previous`; those that fail come back as one batch.
+    pub fn submit_undo_batch(&mut self, records: &[UndoRecord]) {
+        let changes = records
+            .iter()
+            .filter_map(|record| Some(Change::undoing(record, record.previous.clone()?)))
+            .collect();
+        self.enqueue(changes, true);
+    }
+
+    /// Drop the changes submitted with `stamp` that the worker has not taken, and return their photos. A dropped undo
+    /// stays on offer.
+    pub fn cancel_waiting(&mut self, stamp: u64) -> Vec<String> {
+        let mut cancelled = Vec::new();
+        lock(&self.queue).waiting.retain(|change| {
+            let keep = change.stamp != stamp;
+            if !keep {
+                cancelled.push(change.clone());
+            }
+            keep
+        });
+        let numbers: HashSet<u64> = cancelled.iter().map(|change| change.seq).collect();
+        self.unsaved.retain(|change| !numbers.contains(&change.seq));
+        for change in cancelled.iter().filter(|change| change.is_undo()) {
+            if let Some(mut record) = change.record_of_undo(&change.photo, true, true) {
+                record.skipped = change.skipped;
+                self.offer(record, change.batch);
+            }
+        }
+        cancelled.into_iter().map(|change| change.photo).collect()
+    }
+
+    /// Number `accepted`, let it replace what waits for the same photo and field, and start the worker once.
+    fn enqueue(&mut self, mut accepted: Vec<Change>, batch: bool) {
+        let id = self.next_seq.wrapping_add(1);
+        for change in &mut accepted {
+            self.next_seq = self.next_seq.wrapping_add(1);
+            change.seq = self.next_seq;
+            change.batch = batch.then_some(id);
+            change.rekey();
+        }
+        // A photo named twice: the last one wins.
+        let mut slots = HashSet::new();
+        accepted.reverse();
+        accepted.retain(|change| slots.insert(change.slot()));
+        accepted.reverse();
+        self.unsaved.retain(|other| !slots.contains(&other.slot()));
+        self.unsaved.extend(accepted.iter().cloned());
         {
             let mut queue = lock(&self.queue);
-            queue
-                .waiting
-                .retain(|other| !other.same_slot(&accepted.photo, &accepted.change));
-            queue.waiting.push_back(accepted);
+            queue.waiting.retain(|other| !slots.contains(&other.slot()));
+            queue.waiting.extend(accepted);
         }
         self.start();
+    }
+
+    /// Keep `record` for Undo unless what is on offer is newer.
+    fn offer(&mut self, mut record: UndoRecord, batch: Option<u64>) {
+        let id = batch.unwrap_or(record.seq);
+        let joins = match &self.undo {
+            Some(slot) if batch.is_some() && slot.batch && slot.id == id => true,
+            Some(slot) if slot.id >= id => return,
+            _ => false,
+        };
+        if !joins {
+            let replaced = self.undo.take().map(|slot| slot.records).unwrap_or_default();
+            self.undo = Some(UndoSlot {
+                id,
+                batch: batch.is_some(),
+                records: Vec::new(),
+                replaced,
+            });
+        }
+        if let Some(slot) = self.undo.as_mut() {
+            if !record.retry {
+                for older in &slot.replaced {
+                    record.absorb(older);
+                }
+            }
+            slot.records.push(record);
+        }
     }
 
     /// Read the sidecar of `photo` on the worker. A read that still waits is replaced.
@@ -1071,16 +1256,19 @@ impl MetadataCoordinator {
             }
         };
         let undo = written.is_undo();
+        let asked = *written;
         let Change {
             seq,
-            photo,
-            change,
+            ref photo,
+            ref change,
             stamp,
-            expected,
             sidecar: asked_sidecar,
-            jpeg,
+            ref jpeg,
             skipped,
-        } = *written;
+            batch,
+            retry,
+            ..
+        } = asked;
         self.unsaved.retain(|other| other.seq != seq);
         let WriteReport {
             sidecar,
@@ -1090,12 +1278,12 @@ impl MetadataCoordinator {
         // A JPEG without a sidecar that was renamed while this waited: the write followed the file, so does its name.
         let photo = match jpeg.as_ref() {
             Some(part)
-                if extension_in(JPEG_EXTENSIONS, get_extension(&photo))
+                if extension_in(JPEG_EXTENSIONS, get_extension(photo))
                     && matches!(sidecar, None | Some(Err(MetadataFailure::Refused(_)))) =>
             {
                 part.path.clone()
             }
-            _ => photo,
+            _ => photo.clone(),
         };
         let mut keys = vec![metadata_key(&photo)];
         if let Some(part) = jpeg.as_ref() {
@@ -1106,7 +1294,7 @@ impl MetadataCoordinator {
         }
         // The sidecar is what is shown; the JPEG counts when it is the only place.
         match (&sidecar, &embedded) {
-            (Some(Ok(_)), _) => apply(self.saved.entry(metadata_key(&photo)).or_default(), &change),
+            (Some(Ok(_)), _) => apply(self.saved.entry(metadata_key(&photo)).or_default(), change),
             // An undo of the JPEG alone: a sidecar may hold another value, so only the disk knows what is shown now.
             (None, Some(Ok(_))) if undo && !asked_sidecar => {
                 for key in &keys {
@@ -1114,7 +1302,7 @@ impl MetadataCoordinator {
                 }
             }
             (None, Some(Ok(_))) => {
-                let value = jpeg.as_ref().map_or(&change, |part| &part.value);
+                let value = jpeg.as_ref().map_or(change, |part| &part.value);
                 for key in &keys {
                     apply(self.saved.entry(key.clone()).or_default(), value);
                 }
@@ -1139,9 +1327,8 @@ impl MetadataCoordinator {
                 self.saved.remove(key);
             }
         }
-        let newest = self.undo.as_ref().is_none_or(|record| record.seq < seq);
         if !undo {
-            let in_sidecar = replaced_in(sidecar.as_ref(), &change);
+            let in_sidecar = replaced_in(sidecar.as_ref(), change);
             let in_jpeg = jpeg.as_ref().and_then(|part| {
                 replaced_in(embedded.as_ref(), &part.value).map(|(previous, written)| JpegUndo {
                     path: part.path.clone(),
@@ -1155,8 +1342,8 @@ impl MetadataCoordinator {
                     .as_ref()
                     .map(|part| (part.previous.clone(), part.written.clone()))
             });
-            if newest && let Some((previous, written)) = primary {
-                let mut record = UndoRecord {
+            if let Some((previous, written)) = primary {
+                let record = UndoRecord {
                     seq,
                     stamp,
                     photo: photo.clone(),
@@ -1167,42 +1354,16 @@ impl MetadataCoordinator {
                     skipped: None,
                     retry: false,
                 };
-                if let Some(older) = self.undo.as_ref() {
-                    record.absorb(older);
-                }
-                self.undo = Some(record);
+                self.offer(record, batch);
             }
-        } else if newest && self.retrying != Some(seq) {
+        } else if !retry {
             // Rust-only (R6): an undo that may succeed later stays on offer for one more attempt, so the next Undo
             // does not revert something older instead; after that it must not block the older one. Only the places
             // that failed are offered again.
             let again = |result: &Option<Result<Replaced, MetadataFailure>>| matches!(result, Some(Err(failure)) if !is_final(failure));
-            let in_sidecar = expected.filter(|_| again(&sidecar));
-            let in_jpeg = jpeg.filter(|_| again(&embedded)).and_then(|part| {
-                Some(JpegUndo {
-                    path: part.path,
-                    written: part.expected?,
-                    previous: Some(part.value),
-                })
-            });
-            let has_sidecar = in_sidecar.is_some();
-            let primary = in_sidecar.map(|written| (Some(change.clone()), written)).or_else(|| {
-                in_jpeg
-                    .as_ref()
-                    .map(|part| (part.previous.clone(), part.written.clone()))
-            });
-            if let Some((previous, written)) = primary {
-                self.undo = Some(UndoRecord {
-                    seq,
-                    stamp,
-                    photo: photo.clone(),
-                    written,
-                    previous,
-                    sidecar: has_sidecar,
-                    jpeg: in_jpeg,
-                    skipped: None,
-                    retry: true,
-                });
+            if let Some(mut record) = asked.record_of_undo(&photo, again(&sidecar), again(&embedded)) {
+                record.retry = true;
+                self.offer(record, batch);
             }
         }
         let sidecar_saved = matches!(sidecar, Some(Ok(_)));
@@ -1227,9 +1388,9 @@ impl MetadataCoordinator {
             (Some(cause), _) => Some(cause),
         }?;
         // A failed undo is always told: the next Undo may revert a file action.
-        (undo || !self.unsaved.iter().any(|other| other.same_slot(&photo, &change))).then_some(NotSaved {
+        (undo || !self.unsaved.iter().any(|other| other.same_slot(&photo, change))).then_some(NotSaved {
             photo,
-            change,
+            change: change.clone(),
             failure,
             undo,
         })
@@ -1297,21 +1458,12 @@ impl MetadataCoordinator {
             if let Some(path) = moved {
                 change.photo = path;
             }
+            change.rekey();
         };
         self.unsaved.iter_mut().for_each(renamed);
-        if let Some(record) = self.undo.as_mut() {
-            if let Some(jpeg) = record.jpeg.as_mut()
-                && let Some(path) = renames.get(&jpeg.path)
-            {
-                jpeg.path.clone_from(path);
-            }
-            let moved = if record.sidecar {
-                sidecar_moved_to(renames, &record.photo)
-            } else {
-                renames.get(&record.photo).cloned()
-            };
-            if let Some(path) = moved {
-                record.photo = path;
+        if let Some(slot) = self.undo.as_mut() {
+            for record in slot.records.iter_mut().chain(slot.replaced.iter_mut()) {
+                retarget_record(record, renames);
             }
         }
         lock(&self.queue).waiting.iter_mut().for_each(renamed);
