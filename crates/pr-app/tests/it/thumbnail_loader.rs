@@ -54,7 +54,11 @@ impl ThumbnailSource for FakeSource {
         Loaded::Thumb(Thumb {
             pixels: Arc::new(PixelBuffer::allocate(10, 10, PixelLayout::Bgr32).unwrap()),
             stat: request.stat,
-            origin: ThumbOrigin::Embedded,
+            origin: if effort == Effort::Preview {
+                ThumbOrigin::Preview
+            } else {
+                ThumbOrigin::Embedded
+            },
         })
     }
 }
@@ -315,6 +319,70 @@ fn a_read_ahead_miss_decodes_only_once_the_cell_is_visible() {
     assert_eq!(
         h.source.log(),
         [loaded("a.cr3", Effort::Cheap), loaded("a.cr3", Effort::Full)]
+    );
+}
+
+#[test]
+fn a_soft_picture_on_screen_is_replaced_once_by_a_preview() {
+    let mut h = Harness::new(|_, _| true);
+    let (shown, next) = (requests(&["a.jpg"]), requests(&["b.jpg"]));
+    h.loader.want(&shown, &next);
+    h.settle();
+    let soft = h.loader.get("a.jpg").unwrap().id();
+    h.loader.want(&shown, &next);
+    assert_eq!(h.settle(), 0, "the preload did not move");
+
+    for expected in [1, 0] {
+        h.loader.previews_moved();
+        h.loader.want(&shown, &next);
+        assert_eq!(h.settle(), expected);
+    }
+
+    assert_ne!(h.loader.get("a.jpg").unwrap().id(), soft);
+    assert_eq!(
+        h.source.log(),
+        [
+            loaded("a.jpg", Effort::Cheap),
+            loaded("b.jpg", Effort::Cheap),
+            loaded("a.jpg", Effort::Preview),
+        ]
+    );
+}
+
+#[test]
+fn a_soft_picture_stays_without_a_preview_and_is_asked_once_per_photo_change() {
+    let mut h = Harness::new(|_, effort| effort != Effort::Preview);
+    let shown = requests(&["a.jpg"]);
+    h.loader.want(&shown, &[]);
+    h.settle();
+    h.loader.previews_moved();
+    for _ in 0..3 {
+        h.loader.want(&shown, &[]);
+        assert_eq!(h.settle(), 0);
+        assert!(h.loader.get("a.jpg").is_some());
+    }
+    assert_eq!(
+        h.source.log(),
+        [loaded("a.jpg", Effort::Cheap), loaded("a.jpg", Effort::Preview)]
+    );
+}
+
+#[test]
+fn a_picture_loaded_during_the_preload_is_asked_again_when_it_is_idle() {
+    let mut h = Harness::new(|_, _| true);
+    h.gate.idle.store(false, Ordering::SeqCst);
+    let shown = requests(&["a.jpg"]);
+    h.loader.want(&shown, &[]);
+    assert_eq!(h.settle(), 1);
+
+    let seen = h.open_gate_on_first_wait();
+    h.loader.want(&shown, &[]);
+    assert_eq!(h.settle(), 1);
+
+    assert_eq!(seen.lock().unwrap().as_ref().map(Vec::len), Some(1), "it waited");
+    assert_eq!(
+        h.source.log(),
+        [loaded("a.jpg", Effort::Cheap), loaded("a.jpg", Effort::Preview)]
     );
 }
 

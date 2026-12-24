@@ -22,10 +22,12 @@ use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
 use pr_imaging::develop::ToneRecipe;
-use pr_imaging::pixels::PixelBufferError;
+use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
 use support::main_env::MainEnv;
 use support::preview_fakes::{Gate, lock};
 
+/// Width of a test thumbnail; no photo is this small.
+const THUMBNAIL: i32 = 4;
 const NAMES: [&str; 3] = ["a.jpg", "b.jpg", "c.jpg"];
 const DELAY: &str = "PhotoReviewRs.EditDelay";
 const OPEN: &str = "PhotoReviewRs.EditOpen";
@@ -116,10 +118,15 @@ fn album(recipes: &[(&str, EditRecipe)]) -> (MainEnv, Arc<FakeStore>) {
         lock(&store.recipes).insert((*name).to_owned(), *recipe);
     }
     let gate = Arc::clone(&store.render_gate);
-    let renderer: ToneRenderer = Arc::new(move |_: &PlatformImage, look: &EditLook| {
+    let renderer: ToneRenderer = Arc::new(move |base: &PlatformImage, look: &EditLook| {
         let held = lock(&gate).clone();
         if let Some(held) = held {
             assert!(held.wait(), "the render gate was never opened");
+        }
+        // An edited thumbnail has pixels.
+        if let Some(small) = base.as_pixels().filter(|pixels| pixels.width() == THUMBNAIL) {
+            let drawn = PixelBuffer::allocate(small.width(), small.height(), small.layout())?;
+            return Ok(Some(PlatformImage::Pixels(Arc::new(drawn))));
         }
         Ok::<_, PixelBufferError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
     });
@@ -1367,5 +1374,121 @@ mod crop_frame {
         assert_eq!(stored(&env), None);
         panels::apply(&mut env.vm, &action);
         assert_eq!(stored(&env), None);
+    }
+}
+
+/// The edit in the thumbnails of the cells (W16).
+mod edited_thumbnails {
+    use super::*;
+
+    use pr_app::coordinators::metadata_index::PreloadGate;
+    use pr_app::coordinators::thumbnail_loader::{
+        Effort, Loaded, Thumb, ThumbOrigin, ThumbRequest, ThumbnailLoader, ThumbnailSource,
+    };
+    use pr_imaging::pixels::PixelLayout;
+
+    struct Idle;
+
+    impl PreloadGate for Idle {
+        fn wait_idle(&self, _timeout: Duration) -> bool {
+            true
+        }
+    }
+
+    struct Pictures;
+
+    impl ThumbnailSource for Pictures {
+        fn load(&self, request: &ThumbRequest, _effort: Effort, _cancel: &CancelToken) -> Loaded {
+            Loaded::Thumb(Thumb {
+                pixels: Arc::new(PixelBuffer::allocate(THUMBNAIL, THUMBNAIL, PixelLayout::Bgr32).expect("pixels")),
+                stat: request.stat,
+                origin: ThumbOrigin::Preview,
+            })
+        }
+    }
+
+    /// Develop on the first photo, with the thumbnails of the first two on screen.
+    fn with_cells(recipes: &[(&str, EditRecipe)]) -> (MainEnv, String, String) {
+        let (mut env, _) = editing_with(recipes);
+        let runner = env.runner.clone();
+        env.vm.set_thumbnails(Box::new(move |report| {
+            ThumbnailLoader::new(Arc::new(Pictures), Arc::new(Idle), runner, 1 << 20, report).ok()
+        }));
+        env.vm.set_thumbnail_delay(Arc::new(|_: Duration| {}));
+        let paths = [0, 1].map(|index| env.vm.catalog().path_at(index).to_owned());
+        refresh(&mut env);
+        let [first, second] = paths;
+        (env, first, second)
+    }
+
+    /// What the window does after a change, until nothing is left to do.
+    fn refresh(env: &mut MainEnv) {
+        for _ in 0..4 {
+            let visible = [0, 1]
+                .map(|index| ThumbRequest {
+                    path: env.vm.catalog().path_at(index).to_owned(),
+                    stat: None,
+                })
+                .to_vec();
+            env.vm.want_thumbnails(visible, Vec::new());
+            // Not `settle`: a held slider is never idle.
+            env.runner.run_all();
+            env.pump();
+        }
+    }
+
+    fn picture(env: &MainEnv, path: &str) -> i64 {
+        env.vm.thumbnail_of(path).expect("a thumbnail").id()
+    }
+
+    #[test]
+    fn an_edit_changes_the_picture_and_the_mark_of_its_own_cell_only() {
+        let (mut env, first, second) = with_cells(&[]);
+        let plain = [picture(&env, &first), picture(&env, &second)];
+        assert!(!env.vm.photo_badge(&first).edited);
+
+        env.vm.edit_adjust(1, false);
+        refresh(&mut env);
+
+        let edited = picture(&env, &first);
+        assert_ne!(edited, plain[0]);
+        assert_eq!(picture(&env, &second), plain[1]);
+        assert!(env.vm.photo_badge(&first).edited);
+        assert!(!env.vm.photo_badge(&second).edited);
+        refresh(&mut env);
+        assert_eq!(picture(&env, &first), edited, "drawn once");
+
+        env.vm.edit_undo();
+        refresh(&mut env);
+        assert_eq!(picture(&env, &first), plain[0]);
+        assert!(!env.vm.photo_badge(&first).edited);
+    }
+
+    #[test]
+    fn a_stored_edit_shows_once_its_photo_was_read() {
+        let recipes = [("a.jpg", toned(40)), ("b.jpg", toned(-20))];
+        let (mut env, first, second) = with_cells(&recipes);
+        assert!(env.vm.photo_badge(&first).edited, "read by Develop");
+        assert!(!env.vm.photo_badge(&second).edited, "nothing is read for a cell");
+
+        env.vm.next();
+        settle(&mut env);
+        refresh(&mut env);
+
+        assert!(env.vm.photo_badge(&second).edited);
+    }
+
+    #[test]
+    fn a_held_slider_draws_the_thumbnail_at_its_end() {
+        let (mut env, first, _) = with_cells(&[]);
+        let plain = picture(&env, &first);
+
+        drag(&mut env, 30);
+        refresh(&mut env);
+        assert_eq!(picture(&env, &first), plain);
+
+        assert!(env.vm.edit_drag_end().workspace, "the window refreshes");
+        refresh(&mut env);
+        assert_ne!(picture(&env, &first), plain);
     }
 }

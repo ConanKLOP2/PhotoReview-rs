@@ -7,6 +7,9 @@
 //! [`ThumbnailLoader::complete`] still expects them: a folder change ([`ThumbnailLoader::reset`]) or a file action
 //! ([`ThumbnailLoader::forget`]) drops them. UI thread only, except the workers.
 //!
+//! A soft embedded thumbnail on screen is replaced once by the preview of the photo when the preload has put that into
+//! RAM ([`Effort::Preview`]): asked when the preload is idle, and again only after [`ThumbnailLoader::previews_moved`].
+//!
 //! The existing `ThumbnailCache` is not used here: it starts one thread per miss.
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -48,6 +51,8 @@ pub struct ThumbRequest {
 /// How far a source may go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effort {
+    /// Only a preview in RAM: no file is touched.
+    Preview,
     /// Only what costs little: a preview in RAM, the embedded EXIF thumbnail.
     Cheap,
     /// Also a small-box decode of the file.
@@ -121,6 +126,10 @@ struct State {
     full: VecDeque<Item>,
     /// Read-ahead, cheap sources, only while the preload is idle.
     ahead: VecDeque<Item>,
+    /// Visible cells with a soft picture, only a preview in RAM, only while the preload is idle.
+    soft: VecDeque<Item>,
+    /// Looked for a preview while the preload was idle, since it last moved.
+    asked: HashSet<String>,
     /// Keys of the last visible list.
     wanted_visible: HashSet<String>,
     /// Keys of both lists of the last `want`.
@@ -142,6 +151,7 @@ impl State {
         self.visible.clear();
         self.full.clear();
         self.ahead.clear();
+        self.soft.clear();
     }
 }
 
@@ -201,6 +211,8 @@ impl ThumbnailLoader {
                     visible: VecDeque::new(),
                     full: VecDeque::new(),
                     ahead: VecDeque::new(),
+                    soft: VecDeque::new(),
+                    asked: HashSet::new(),
                     wanted_visible: HashSet::new(),
                     listed: HashSet::new(),
                     busy: HashMap::new(),
@@ -251,6 +263,14 @@ impl ThumbnailLoader {
                 if let Some(thumb) = cached {
                     let changed = matches!((request.stat, thumb.stat), (Some(now), Some(then)) if now != then);
                     if !changed {
+                        let soft = thumb.origin == ThumbOrigin::Embedded
+                            && thumb.pixels.width().max(thumb.pixels.height()) < THUMB_SIDE;
+                        if on_screen && soft && !state.asked.contains(&key) && !state.busy.contains_key(&key) {
+                            state.soft.push_back(Item {
+                                key,
+                                request: request.clone(),
+                            });
+                        }
                         continue;
                     }
                     self.ram.remove(&key);
@@ -278,6 +298,11 @@ impl ThumbnailLoader {
             state.listed = seen;
         }
         self.kick();
+    }
+
+    /// Another photo is current, so the preload puts other previews into RAM: the next [`Self::want`] looks for them.
+    pub fn previews_moved(&mut self) {
+        self.shared.lock().asked.clear();
     }
 
     /// While paused no new item is picked; a load in progress finishes.
@@ -329,7 +354,8 @@ impl ThumbnailLoader {
         state.failed.remove(&key);
         state.wanted_visible.remove(&key);
         state.listed.remove(&key);
-        for queue in [&mut state.visible, &mut state.full, &mut state.ahead] {
+        state.asked.remove(&key);
+        for queue in [&mut state.visible, &mut state.full, &mut state.ahead, &mut state.soft] {
             queue.retain(|item| item.key != key);
         }
     }
@@ -347,6 +373,7 @@ impl ThumbnailLoader {
             state.busy.clear();
             state.missed.clear();
             state.failed.clear();
+            state.asked.clear();
         }
         self.ram.clear();
     }
@@ -359,7 +386,7 @@ impl ThumbnailLoader {
             if state.paused || state.stopped {
                 return;
             }
-            let queued = state.visible.len() + state.full.len() + state.ahead.len();
+            let queued = state.visible.len() + state.full.len() + state.ahead.len() + state.soft.len();
             let start = MAX_JOBS.saturating_sub(state.jobs).min(queued);
             state.jobs += start;
             start
@@ -389,8 +416,14 @@ fn drain(shared: &Shared) {
         if picked.is_none() && idle {
             picked = state.ahead.pop_front().map(|item| (item, Effort::Cheap));
         }
+        if picked.is_none() && idle {
+            picked = state.soft.pop_front().map(|item| (item, Effort::Preview));
+        }
         let Some((item, effort)) = picked else {
-            let gated = !idle && (!state.ahead.is_empty() || (!state.full.is_empty() && !state.full_running));
+            let gated = !idle
+                && (!state.ahead.is_empty()
+                    || !state.soft.is_empty()
+                    || (!state.full.is_empty() && !state.full_running));
             if !gated {
                 state.jobs -= 1;
                 return;
@@ -402,6 +435,10 @@ fn drain(shared: &Shared) {
         let ticket = state.next_ticket;
         state.next_ticket = ticket.wrapping_add(1);
         state.busy.insert(item.key.clone(), ticket);
+        // Every source looks for a preview first. One that the running preload has not made yet is asked for again.
+        if idle {
+            state.asked.insert(item.key.clone());
+        }
         let cancel = state.cancel.clone();
         drop(state);
 
@@ -416,6 +453,11 @@ fn drain(shared: &Shared) {
         }
         if state.busy.get(&item.key) != Some(&ticket) {
             // Forgotten or reset while loading.
+            continue;
+        }
+        if effort == Effort::Preview && !matches!(loaded, Loaded::Thumb(_)) {
+            // The soft picture stays.
+            state.busy.remove(&item.key);
             continue;
         }
         if effort == Effort::Cheap && !matches!(loaded, Loaded::Thumb(_)) {

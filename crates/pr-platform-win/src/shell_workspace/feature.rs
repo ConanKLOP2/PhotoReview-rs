@@ -22,12 +22,13 @@ use pr_app::workspace::panels::filmstrip::Followed;
 use pr_app::workspace::panels::{
     self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, crop, filmstrip, filter_bar, grid, navigator,
 };
-use pr_app::workspace::scene::{GroupId, Scene, WidgetId};
+use pr_app::workspace::scene::{GroupId, ItemKind, Scene, WidgetId};
 use pr_app::workspace::snapshot::{PanelCache, compose, develop_values_visible, film_area, grid_area};
 use pr_app::workspace::strip::GridKey;
 use pr_app::workspace::toolbar::zoom as tool_zoom;
 use pr_core::abstractions::UiPriority;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
+use pr_core::text::dotnet_path::get_file_name;
 use pr_l10n::keys::{MAIN_TOOLBAR_OPEN_FOLDER_TOOL_TIP, MAIN_TOOLBAR_SETTINGS_TOOL_TIP, MAIN_TOOLBAR_TOOLS_TOOL_TIP};
 use pr_l10n::localizer::Localizer;
 
@@ -752,15 +753,22 @@ fn visible_part(rect: RectD, clip: Option<RectD>) -> Option<RectD> {
     (width > 0.0 && height > 0.0).then_some(RectD { x, y, width, height })
 }
 
-/// The hover texts of the items on screen.
-fn tooltips(on_screen: &OnScreen, info: &FrameInfo) -> Vec<OverlayTooltip> {
+/// The hover texts of the items on screen. Of the thumbnails only the `hovered` one has its file name: a grid of them
+/// would register hundreds of tools at every scroll step.
+fn tooltips(on_screen: &OnScreen, info: &FrameInfo, hovered: Option<WidgetId>) -> Vec<OverlayTooltip> {
     on_screen
         .scene
         .items()
         .filter_map(|(item, clip)| {
             // First, because a long list of folders is mostly scrolled away.
             let bounds = visible_part(item.rect, clip)?;
-            let text = frame::tooltip(item.id, info)
+            let file_name = match &item.kind {
+                ItemKind::Thumbnail { .. } if hovered != Some(item.id) => return None,
+                ItemKind::Thumbnail { path, .. } => Some(get_file_name(path).to_owned()),
+                _ => None,
+            };
+            let text = file_name
+                .or_else(|| frame::tooltip(item.id, info))
                 .or_else(|| {
                     let key = match frame::action(item.id)? {
                         FrameAction::OpenFolder => MAIN_TOOLBAR_OPEN_FOLDER_TOOL_TIP,
@@ -922,7 +930,11 @@ impl MainWindowFeature for WorkspaceFeature {
             let _ = context.pop_opacity();
         }
         let live = !classic || toolbar.is_some_and(|toolbar| toolbar.clickable);
-        let regions = if live { tooltips(&on_screen, &info) } else { Vec::new() };
+        let regions = if live {
+            tooltips(&on_screen, &info, self.input.hovered())
+        } else {
+            Vec::new()
+        };
         self.tooltips.sync(&regions, scale);
     }
 

@@ -174,6 +174,9 @@ fn paint_badges(
     if badge.stars > 0 {
         glyph(left, bottom, &"\u{2605}".repeat(usize::from(badge.stars.min(5))));
     }
+    if badge.edited {
+        glyph(right, bottom, "\u{25d1}");
+    }
     if badge.quick {
         glyph(right, bottom - BADGE_HEIGHT, "\u{25c6}");
     }
