@@ -177,3 +177,235 @@ fn a_turned_picture_is_toned() {
     // Not `assert_eq!`: a failure would print megabytes.
     assert!(turned.bytes().expect("bytes") == toned.bytes().expect("bytes"));
 }
+
+/// A picture whose pixel `(x, y)` is `paint(x, y)`.
+fn picture(width: i32, height: i32, layout: PixelLayout, paint: impl Fn(i32, i32) -> [u8; 4]) -> PixelBuffer {
+    let mut buffer = PixelBuffer::allocate(width, height, layout).expect("allocate");
+    for y in 0..height {
+        let row = buffer.get_row_mut(y).expect("row");
+        for (x, pixel) in (0..width).zip(row.chunks_exact_mut(4)) {
+            pixel.copy_from_slice(&paint(x, y));
+        }
+    }
+    buffer
+}
+
+fn pixel(buffer: &PixelBuffer, x: i32, y: i32) -> [u8; 4] {
+    let at = usize::try_from(x).expect("x") * 4;
+    buffer.get_row(y).expect("row")[at..at + 4].try_into().expect("pixel")
+}
+
+fn shaped(source: &PixelBuffer, turns: i32, straighten: i32, crop: Option<CropRecipe>) -> PixelBuffer {
+    let look = Look {
+        geometry: Geometry { turns, straighten },
+        crop,
+        ..Look::default()
+    };
+    render_look(source, &look).expect("render").expect("a new picture")
+}
+
+fn assert_same(actual: &PixelBuffer, expected: &PixelBuffer, case: &str) {
+    assert_eq!(
+        (actual.width(), actual.height()),
+        (expected.width(), expected.height()),
+        "{case}"
+    );
+    // Not `assert_eq!` on the bytes: a failure could print megabytes.
+    assert!(
+        actual.bytes().expect("bytes") == expected.bytes().expect("bytes"),
+        "{case}"
+    );
+}
+
+#[test]
+fn four_turns_of_the_pixels_give_the_original_bytes() {
+    for layout in [PixelLayout::Bgr32, PixelLayout::Pbgra32] {
+        let source = picture(70, 45, layout, |x, y| [x as u8, y as u8, (x * y) as u8, (x + y) as u8]);
+        let mut turned = shaped(&source, 1, 0, None);
+        assert_eq!((turned.width(), turned.height()), (45, 70));
+        for _ in 0..3 {
+            turned = shaped(&turned, 1, 0, None);
+        }
+        assert_same(&turned, &source, "four turns");
+    }
+}
+
+/// Large enough for several threads; EXIF orientations 6, 3 and 8 are one, two and three turns clockwise.
+#[test]
+fn a_quarter_turn_of_a_large_picture_turns_clockwise() {
+    for (turns, orientation) in [(1, 6), (2, 3), (3, 8)] {
+        let expected = apply_orientation(patterned(1200, 900), orientation).expect("turn");
+        assert_same(
+            &shaped(&patterned(1200, 900), turns, 0, None),
+            &expected,
+            "quarter turn",
+        );
+    }
+}
+
+#[test]
+fn a_look_has_the_size_of_the_rendered_picture() {
+    let crop = CropRecipe {
+        ratio_width: 3,
+        ratio_height: 2,
+        size: 700,
+        offset_x: 1000,
+        offset_y: -1000,
+    };
+    for (width, height) in [(64, 48), (3, 50), (50, 1), (1, 1)] {
+        let source = patterned(width, height);
+        for straighten in [-STRAIGHTEN_LIMIT, -700, -1, 0, 1, 250, STRAIGHTEN_LIMIT] {
+            for turns in 0..4 {
+                for crop in [None, Some(crop)] {
+                    let look = Look {
+                        geometry: Geometry { turns, straighten },
+                        crop,
+                        ..Look::default()
+                    };
+                    let actual = render_look(&source, &look)
+                        .expect("render")
+                        .map_or((width, height), |buffer| (buffer.width(), buffer.height()));
+                    assert_eq!(
+                        look.size(width, height),
+                        actual,
+                        "{width}x{height} {turns} {straighten} {crop:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_straightened_picture_is_the_largest_of_the_same_ratio_inside_the_turned_photo() {
+    assert_eq!(straightened_size(6000, 4000, 100), (5847, 3898));
+    assert_eq!(straightened_size(4000, 6000, -STRAIGHTEN_LIMIT), (2953, 4430));
+    assert_eq!(straightened_size(64, 48, i32::MAX), (48, 36));
+    assert_eq!(straightened_size(0, 48, 100), (0, 48));
+}
+
+#[test]
+fn one_colour_stays_one_colour() {
+    for layout in [PixelLayout::Bgr32, PixelLayout::Pbgra32] {
+        let colour = [40, 70, 100, 128];
+        let source = picture(97, 61, layout, |_, _| colour);
+        for straighten in [-STRAIGHTEN_LIMIT, -333, 1, 100, STRAIGHTEN_LIMIT] {
+            for turns in 0..4 {
+                let result = shaped(&source, turns, straighten, None);
+                let bytes = result.bytes().expect("bytes");
+                assert!(bytes.chunks_exact(4).all(|p| p == colour), "{turns} {straighten}");
+            }
+        }
+    }
+}
+
+/// A cubic reproduces a linear ramp, so each pixel tells the position it was sampled at: clockwise by the angle, about the
+/// middle.
+#[test]
+fn a_straightened_pixel_is_taken_from_the_photo_turned_back_about_its_middle() {
+    let (width, height) = (200, 120);
+    let source = picture(width, height, PixelLayout::Bgr32, |x, y| [x as u8, y as u8, 0, 255]);
+    for straighten in [700, -700] {
+        let result = shaped(&source, 0, straighten, None);
+        let (sin, cos) = (f64::from(straighten) / 100.0).to_radians().sin_cos();
+        let mut checked = 0;
+        for y in 0..result.height() {
+            for x in 0..result.width() {
+                let across = f64::from(x) + 0.5 - f64::from(result.width()) / 2.0;
+                let down = f64::from(y) + 0.5 - f64::from(result.height()) / 2.0;
+                let from_x = across * cos + down * sin + f64::from(width) / 2.0 - 0.5;
+                let from_y = down * cos - across * sin + f64::from(height) / 2.0 - 0.5;
+                // Nearer the edge a tap is repeated and the ramp bends.
+                if !(1.0..f64::from(width - 2)).contains(&from_x) || !(1.0..f64::from(height - 2)).contains(&from_y) {
+                    continue;
+                }
+                let [blue, green, ..] = pixel(&result, x, y);
+                assert!(
+                    (f64::from(blue) - from_x).abs() <= 0.51 && (f64::from(green) - from_y).abs() <= 0.51,
+                    "{straighten} ({x}, {y}): {blue}, {green} for {from_x}, {from_y}"
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked > result.width() * result.height() / 2);
+    }
+}
+
+#[test]
+fn a_one_pixel_line_keeps_its_contrast_at_one_degree() {
+    let level = |on: bool| if on { [255, 255, 255, 255] } else { [0, 0, 0, 255] };
+    let flat = picture(300, 200, PixelLayout::Bgr32, |_, y| level(y == 100));
+    let upright = picture(300, 200, PixelLayout::Bgr32, |x, _| level(x == 150));
+    for straighten in [100, -100] {
+        let result = shaped(&flat, 0, straighten, None);
+        for x in 0..result.width() {
+            let most = (0..result.height()).map(|y| pixel(&result, x, y)[0]).max();
+            // 55 % of 255 is 140.25.
+            assert!(most >= Some(141), "{straighten} column {x}: {most:?}");
+        }
+        let result = shaped(&upright, 0, straighten, None);
+        for y in 0..result.height() {
+            let most = (0..result.width()).map(|x| pixel(&result, x, y)[0]).max();
+            assert!(most >= Some(141), "{straighten} row {y}: {most:?}");
+        }
+    }
+}
+
+/// The cubic overshoots colour and alpha by different amounts.
+#[test]
+fn a_straightened_colour_never_exceeds_its_alpha() {
+    let source = picture(40, 30, PixelLayout::Pbgra32, |x, y| {
+        if (x / 3 + y / 3) % 2 == 0 {
+            [0, 0, 0, 255]
+        } else {
+            [128, 128, 128, 128]
+        }
+    });
+    let result = shaped(&source, 0, 700, None);
+    for p in result.bytes().expect("bytes").chunks_exact(4) {
+        assert!(p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3], "{p:?}");
+    }
+}
+
+/// The small crop is made by one thread, the whole picture by several.
+#[test]
+fn a_crop_of_a_straightened_picture_is_that_part_of_it_whatever_the_size() {
+    let source = patterned(1600, 900);
+    let whole = shaped(&source, 0, 250, None);
+    assert!(i64::from(whole.width()) * i64::from(whole.height()) > PARALLEL_MIN_PIXELS);
+    let crop = CropRecipe {
+        size: 300,
+        offset_x: 400,
+        offset_y: -600,
+        ..CropRecipe::default()
+    };
+    let rect = crop.rect(whole.width(), whole.height());
+    assert_same(&shaped(&source, 0, 250, Some(crop)), &cut(&whole, rect), "crop");
+    let turned = apply_orientation(cut(&whole, rect), 6).expect("turn");
+    assert_same(&shaped(&source, 1, 250, Some(crop)), &turned, "turned crop");
+}
+
+#[test]
+fn the_smallest_and_the_largest_sizes_do_not_panic() {
+    for (width, height) in [(i32::MAX, i32::MAX), (i32::MAX, 1), (1, i32::MAX), (1, 1)] {
+        for straighten in [i32::MIN, -1, 1, i32::MAX] {
+            let (across, down) = straightened_size(width, height, straighten);
+            assert!(
+                (1..=width).contains(&across) && (1..=height).contains(&down),
+                "{width}x{height} {straighten}: {across}x{down}"
+            );
+            let look = Look {
+                geometry: Geometry { turns: 1, straighten },
+                ..Look::default()
+            };
+            assert_eq!(look.size(width, height), (down, across));
+        }
+    }
+    for (width, height) in [(1, 1), (1, 500), (500, 1)] {
+        let source = patterned(width, height);
+        for straighten in [-STRAIGHTEN_LIMIT, 0, STRAIGHTEN_LIMIT] {
+            let result = shaped(&source, 1, straighten, None);
+            assert!(result.width() >= 1 && result.height() >= 1);
+        }
+    }
+}
