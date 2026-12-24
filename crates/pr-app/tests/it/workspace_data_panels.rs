@@ -87,7 +87,7 @@ impl EditSource for Edited {
                 exposure: 50,
                 ..ToneRecipe::default()
             },
-            crop: None,
+            ..EditLook::default()
         })
     }
 

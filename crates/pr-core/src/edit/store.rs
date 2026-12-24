@@ -471,6 +471,7 @@ fn parse_entry(item: &Value) -> Option<EditEntry> {
         tint: slider(fields, TINT)?,
         contrast: slider(fields, CONTRAST)?,
         crop,
+        ..EditRecipe::default()
     };
     Some(EditEntry {
         path: fields.get(PATH)?.as_str()?.to_owned(),

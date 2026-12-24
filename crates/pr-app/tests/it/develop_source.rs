@@ -1,19 +1,23 @@
 //! Rust-only (Lightroom E3): `StoreEditSource` over a real `edits.json` under a `TempRoot`, and the CPU renderer.
 
-use std::io::Cursor;
+use std::io::{Cursor, Read};
+use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pr_app::coordinators::develop::{
     CachedBytes, EditAnswer, EditLook, EditSource, StoreEditSource, is_photo_changed, render_platform_image,
 };
+use pr_app::coordinators::export::{ExportFailure, saved_edit};
 use pr_app::coordinators::zoom_detail::same_platform_image;
+use pr_core::abstractions::FileSystem;
 use pr_core::edit::recipe::{CropRecipe, EditRecipe};
 use pr_core::edit::store::{EditStore, identify};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_imaging::decode_types::{PlatformImage, SourceBytes};
 use pr_imaging::develop::ToneRecipe;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
-use pr_test_support::TempRoot;
+use pr_test_support::{FakeFileSystem, HookFileSystem, PathHook, TempRoot};
 
 const BYTES: &[u8] = b"not really a picture, but the same bytes are the same photo";
 
@@ -53,7 +57,7 @@ fn brighter_tone() -> EditAnswer {
             exposure: 100,
             ..ToneRecipe::default()
         },
-        crop: None,
+        ..EditLook::default()
     })
 }
 
@@ -101,15 +105,71 @@ fn a_copy_under_another_name_gets_its_own_entry() {
     assert_eq!(book.entry(&copy).map(|entry| entry.recipe), Some(brighter()));
 }
 
+const DAMAGED: &[u8] = b"damaged";
+const NEWER: &[u8] = br#"{"version": 2, "edits": []}"#;
+
+/// A source over `edits.json` holding `content`, one photo, and the count of the reads of `edits.json`. The files are on
+/// a fake disk; the paths are under `root` for the lock file of the store, which is a real one.
+fn refused(root: &TempRoot, content: &[u8]) -> (StoreEditSource, Arc<FakeFileSystem>, String, Arc<AtomicUsize>) {
+    let disk = Arc::new(FakeFileSystem::new());
+    disk.add_file(root.join("edits.json"), content);
+    let photo = root.join("a.jpg");
+    disk.add_file(&photo, BYTES);
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&reads);
+    let files = Arc::new(HookFileSystem::new(Arc::clone(&disk)));
+    let hook: PathHook = Arc::new(move |path: &Path| {
+        if path.ends_with("edits.json") {
+            counted.fetch_add(1, Ordering::SeqCst);
+        }
+        None
+    });
+    files.set_open_read_hook(Some(hook));
+    let source = StoreEditSource::new(files, root.join("edits.json"), no_cache());
+    (source, disk, photo.to_string_lossy().into_owned(), reads)
+}
+
+fn content_of(disk: &FakeFileSystem, path: &Path) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    disk.open_read_shared(path, 4096)
+        .expect("open")
+        .read_to_end(&mut bytes)
+        .expect("read");
+    bytes
+}
+
 #[test]
-fn a_damaged_file_means_no_edits_and_is_left_as_it_is() {
-    let root = TempRoot::new("develop-source");
-    let path = photo(&root, "a.jpg");
-    std::fs::write(root.join("edits.json"), b"damaged").expect("write");
+fn a_damaged_or_newer_file_is_not_taken_for_no_edits_and_is_left_as_it_is() {
+    for content in [DAMAGED, NEWER] {
+        let root = TempRoot::new("develop-source");
+        let (source, disk, path, reads) = refused(&root, content);
 
-    assert_eq!(source(&root, no_cache()).lookup(&path), EditAnswer::NoEditsAtAll);
+        assert_eq!(source.lookup(&path), EditAnswer::Unreadable);
+        assert_eq!(source.lookup(&path), EditAnswer::Unreadable);
+        assert_eq!(saved_edit(Some(&source), &path), Err(ExportFailure::EditUnreadable));
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
 
-    assert_eq!(std::fs::read(root.join("edits.json")).expect("read"), b"damaged");
+        // Edit mode reads the file itself, and refuses too.
+        assert!(source.open(&path).is_err());
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+        assert_eq!(content_of(&disk, &root.join("edits.json")), content);
+    }
+}
+
+#[test]
+fn a_reset_reads_a_refused_file_again() {
+    for content in [DAMAGED, NEWER] {
+        let root = TempRoot::new("develop-source");
+        let (source, disk, path, reads) = refused(&root, content);
+        assert_eq!(source.lookup(&path), EditAnswer::Unreadable);
+
+        disk.add_file(root.join("edits.json"), br#"{"version": 1, "edits": []}"#);
+        assert_eq!(source.lookup(&path), EditAnswer::Unreadable);
+        source.reset();
+
+        assert_eq!(source.lookup(&path), EditAnswer::NoEditsAtAll);
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+    }
 }
 
 #[test]
@@ -126,8 +186,8 @@ fn a_crop_alone_is_an_edit() {
     );
 
     let expected = EditLook {
-        tone: ToneRecipe::default(),
         crop: Some(half()),
+        ..EditLook::default()
     };
     assert_eq!(source(&root, no_cache()).lookup(&path), EditAnswer::Edit(expected));
 }
@@ -135,12 +195,12 @@ fn a_crop_alone_is_an_edit() {
 #[test]
 fn a_look_gives_the_cropped_size_of_the_upright_photo_and_keeps_an_unknown_one() {
     let look = EditLook {
-        tone: ToneRecipe::default(),
         crop: Some(CropRecipe {
             ratio_width: 3,
             ratio_height: 2,
             ..CropRecipe::default()
         }),
+        ..EditLook::default()
     };
     // A portrait photo (orientation already applied).
     assert_eq!(look.size(4000, 6000), (4000, 2667));
@@ -163,8 +223,8 @@ fn the_renderer_cuts_the_pixels_and_keeps_a_full_crop_as_the_base() {
     pixels.bytes_mut().expect("bytes").fill(100);
     let base = PlatformImage::Pixels(Arc::new(pixels));
     let look = |crop| EditLook {
-        tone: ToneRecipe::default(),
         crop: Some(crop),
+        ..EditLook::default()
     };
 
     let cut = render_platform_image(&base, &look(half()))
@@ -220,7 +280,7 @@ fn the_renderer_builds_a_new_image_and_leaves_the_base() {
             exposure: 100,
             ..ToneRecipe::default()
         },
-        crop: None,
+        ..EditLook::default()
     };
 
     let edited = render_platform_image(&base, &tone)

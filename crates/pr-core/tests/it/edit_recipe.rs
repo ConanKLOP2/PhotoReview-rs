@@ -20,7 +20,7 @@ fn values_outside_the_range_are_clamped() {
             temperature: value,
             tint: value,
             contrast: value,
-            crop: None,
+            ..EditRecipe::default()
         }
         .clamped();
         assert_eq!(recipe.exposure, sign * EXPOSURE_LIMIT);
