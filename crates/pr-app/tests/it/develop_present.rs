@@ -7,6 +7,7 @@ use std::any::Any;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
 
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
 use pr_app::coordinators::presenter::state::{ImagePresenter, PresenterEnv};
@@ -15,12 +16,13 @@ use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
+use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
 use pr_imaging::develop::{CropRecipe, Geometry, ToneRecipe};
 use pr_imaging::pixels::PixelBufferError;
 use support::present_helpers::{GatedDecoder, start};
 use support::presenter_fakes::{FixtureOptions, ImageCall, PresenterFixture, build_thumbnail_cache_with};
-use support::preview_fakes::{EmbeddedRawDecoder, Gate, SizedDecoder, lock, sized_image};
+use support::preview_fakes::{EmbeddedRawDecoder, Gate, ServiceOptions, SizedDecoder, lock, sized_image};
 
 const A: &str = "a.jpg";
 const B: &str = "b.jpg";
@@ -1203,6 +1205,43 @@ fn a_cropped_raw_at_fit_is_shown_from_the_whole_embedded_jpeg() {
     assert_ne!(shown, address(&rig.cached_preview(raw)));
     assert_eq!(size(&rig.last()), (4000, 4000), "the sensor size, cropped");
     assert_eq!(rig.renders.count(), 2, "the preview, then the embedded JPEG");
+}
+
+#[test]
+fn adjusting_an_edited_raw_in_develop_renders_its_full_decode() {
+    let raw = "a.cr2";
+    let options = FixtureOptions {
+        service: ServiceOptions {
+            original_loading_mode: false,
+            raw_full_decoder: Some(SizedDecoder::new()),
+            raw_full_decode_enabled: true,
+        },
+        indicator_delay: Some(Arc::new(|_: Duration, _: &CancelToken| true)),
+        ..FixtureOptions::default()
+    };
+    let decoder = Arc::new(EmbeddedRawDecoder { downscaled: true });
+    let mut rig = Rig::over(PresenterFixture::with_options(decoder, &[raw], options));
+    rig.source.edit(raw);
+    rig.show(0);
+    let preview = address(&rig.cached_preview(raw));
+    rig.f.presenter.set_develop_open(true);
+    rig.settle();
+    let full = edit_of(&rig.last()).expect("the edited full decode").base;
+    assert_ne!(full, preview);
+
+    rig.f.presenter.set_edit_dragging(true);
+    rig.adjust(raw, exposure(10));
+    rig.settle();
+    let dragged = rig.last();
+    rig.f.presenter.set_edit_dragging(false);
+    rig.adjust(raw, exposure(20));
+    rig.settle();
+
+    for (call, tone) in [(dragged, exposure(10)), (rig.last(), exposure(20))] {
+        let edited = edit_of(&call).expect("an edited image");
+        assert_eq!((edited.base, edited.tone), (full, tone));
+        assert_eq!(size(&call), (6000, 4000));
+    }
 }
 
 // ---- the display look (W10) ----

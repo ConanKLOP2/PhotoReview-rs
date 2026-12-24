@@ -9,7 +9,8 @@
 //!
 //! Edit mode (E4): [`EditSource::open`] and [`EditSource::save`] read and write one photo's recipe for the view model,
 //! and the loader keeps the look this window set ("override") so that it wins over what was read. While it is being
-//! adjusted the photo is rendered from the preview, one render at a time, the latest one winning.
+//! adjusted the photo is rendered from the preview (a RAW shown from its full decode: from that), one render at a
+//! time, the latest one winning.
 //!
 //! While a slider is held a large image is rendered from a reduced copy, and nothing made from it is remembered; the end
 //! of the drag renders in full. The sizes reported with an image are those of the photo, so it takes the same place.
@@ -1094,9 +1095,11 @@ impl DevelopLoader {
             return;
         }
         // With the full-resolution image on screen the worker fetches the preview; else the shown image is the preview.
-        let base = (!current.full).then(|| current.base.clone());
+        // The preview of a RAW is another picture than its full decode: that one is rendered itself.
+        let full = current.full && self.service.is_raw_full_decode_request(&current.path);
+        let base = (full || !current.full).then(|| current.base.clone());
         let (path, key) = (current.path.clone(), current.key.clone());
-        self.spawn_job(&path, key, base, false, Some(look), Kind::Live);
+        self.spawn_job(&path, key, base, full, Some(look), Kind::Live);
     }
 
     /// The end of a live render: shown even when the look has moved on, and then the latest one is rendered.
@@ -1117,7 +1120,7 @@ impl DevelopLoader {
             self.remember(Entry {
                 key: job.key.clone(),
                 base,
-                full: false,
+                full: job.full,
                 look,
                 image: image.clone(),
                 stale: false,
@@ -1132,7 +1135,7 @@ impl DevelopLoader {
             .as_ref()
             .filter(|current| current.key == job.key && clock.is_navigation_current(current.token))?;
         // A preview must not replace an up-to-date full-resolution edit.
-        if current.full && self.entry(&job.key, &current.base).is_some() {
+        if !job.full && current.full && self.entry(&job.key, &current.base).is_some() {
             return None;
         }
         let (on_screen, width, height) = (current.base.clone(), current.width, current.height);
