@@ -354,6 +354,120 @@ fn a_one_pixel_line_keeps_its_contrast_at_one_degree() {
     }
 }
 
+/// Pseudo-random bytes, the hardest picture for a cubic: neighbours differ by up to 255.
+fn noise(width: i32, height: i32, layout: PixelLayout) -> PixelBuffer {
+    let mut state = 0x2545_F491u32;
+    let mut buffer = PixelBuffer::allocate(width, height, layout).expect("allocate");
+    for pixel in buffer.bytes_mut().expect("bytes").chunks_exact_mut(4) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        pixel.copy_from_slice(&state.to_le_bytes());
+        if layout == PixelLayout::Pbgra32 {
+            let alpha = pixel[3];
+            for colour in &mut pixel[..3] {
+                *colour = (*colour).min(alpha);
+            }
+        }
+    }
+    buffer
+}
+
+/// The Catmull-Rom sample of `source` at `(x, y)` in `f64`, one tap at a time, edges repeated.
+fn exact_sample(source: &PixelBuffer, x: f64, y: f64) -> [u8; 4] {
+    let weights = |t: f64| {
+        let (t2, t3) = (t * t, t * t * t);
+        [
+            0.5 * (-t3 + 2.0 * t2 - t),
+            0.5 * (3.0 * t3 - 5.0 * t2 + 2.0),
+            0.5 * (-3.0 * t3 + 4.0 * t2 + t),
+            0.5 * (t3 - t2),
+        ]
+    };
+    let mut sum = [0.0f64; 4];
+    for (row, down) in (-1..).zip(weights(y - y.floor())) {
+        for (column, across) in (-1..).zip(weights(x - x.floor())) {
+            let tap = pixel(
+                source,
+                (x.floor() as i32 + column).clamp(0, source.width() - 1),
+                (y.floor() as i32 + row).clamp(0, source.height() - 1),
+            );
+            for (total, value) in sum.iter_mut().zip(tap) {
+                *total += down * across * f64::from(value);
+            }
+        }
+    }
+    let mut result = sum.map(|value| value.round().clamp(0.0, 255.0) as u8);
+    if source.layout() == PixelLayout::Pbgra32 {
+        for channel in 0..3 {
+            result[channel] = result[channel].min(result[3]);
+        }
+    }
+    result
+}
+
+/// The renderer takes its weights from a table: each channel stays within one level of the cubic at the exact position.
+#[test]
+fn a_straightened_channel_is_within_one_level_of_the_exact_cubic() {
+    let (width, height) = (131, 87);
+    for layout in [PixelLayout::Bgr32, PixelLayout::Pbgra32] {
+        let source = noise(width, height, layout);
+        for straighten in [-STRAIGHTEN_LIMIT, -333, -1, 1, 45, 700, STRAIGHTEN_LIMIT] {
+            let result = shaped(&source, 0, straighten, None);
+            let (sin, cos) = (f64::from(straighten) / 100.0).to_radians().sin_cos();
+            for y in 0..result.height() {
+                for x in 0..result.width() {
+                    let across = f64::from(x) + 0.5 - f64::from(result.width()) / 2.0;
+                    let down = f64::from(y) + 0.5 - f64::from(result.height()) / 2.0;
+                    let expected = exact_sample(
+                        &source,
+                        across * cos + down * sin + f64::from(width) / 2.0 - 0.5,
+                        down * cos - across * sin + f64::from(height) / 2.0 - 0.5,
+                    );
+                    let actual = pixel(&result, x, y);
+                    assert!(
+                        actual.iter().zip(expected).all(|(&a, e)| a.abs_diff(e) <= 1),
+                        "{layout:?} {straighten} ({x}, {y}): {actual:?} for {expected:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The paint of a shaped picture is made run by run; it must be the paint of the finished shape.
+#[test]
+fn a_shaped_and_painted_picture_is_the_shaped_picture_painted() {
+    let paint = Look {
+        tone: ToneRecipe {
+            exposure: 50,
+            contrast: 30,
+            ..ToneRecipe::default()
+        },
+        develop: DevelopTone {
+            shadows: 40,
+            vibrance: 30,
+            saturation: 10,
+            ..DevelopTone::default()
+        },
+        ..Look::default()
+    };
+    for layout in [PixelLayout::Bgr32, PixelLayout::Pbgra32] {
+        let source = noise(1600, 1200, layout);
+        for (turns, straighten) in [(1, 0), (0, 120), (3, -700)] {
+            let geometry = Geometry { turns, straighten };
+            let actual = render_look(&source, &Look { geometry, ..paint })
+                .expect("render")
+                .expect("a new picture");
+            let expected = render_look(&shaped(&source, turns, straighten, None), &paint)
+                .expect("render")
+                .expect("a new picture");
+            assert!(i64::from(actual.width()) * i64::from(actual.height()) > PARALLEL_MIN_PIXELS);
+            assert_same(&actual, &expected, "painted shape");
+        }
+    }
+}
+
 /// The cubic overshoots colour and alpha by different amounts.
 #[test]
 fn a_straightened_colour_never_exceeds_its_alpha() {
