@@ -10,6 +10,7 @@ use std::sync::Arc;
 use pr_core::abstractions::UiAction;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
+use pr_core::text::eq_ignore_case;
 
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::EditLook;
@@ -67,13 +68,7 @@ impl MainViewModel {
         if !self.deferred.is_empty() {
             return self.show_action_not_run();
         }
-        // What is on screen: the selected cell, else the shown member of a capture pair (the RAW after a toggle).
-        let shown = self
-            .presenter
-            .multi_selected_path()
-            .map(str::to_owned)
-            .or_else(|| self.presented_path_of_current_entry());
-        let Some(source) = shown.or_else(|| self.action_source()) else {
+        let Some(source) = self.export_source() else {
             return ChangeSet::default();
         };
         self.export.next_id = self.export.next_id.wrapping_add(1);
@@ -115,6 +110,31 @@ impl MainViewModel {
             }),
         );
         self.show_export_progress()
+    }
+
+    /// Rust-only (W9): the photo an export takes now. What is on screen: the selected cell, else the shown member of a
+    /// capture pair (the RAW after a toggle), else the current photo.
+    pub fn export_source(&self) -> Option<String> {
+        self.presenter
+            .multi_selected_path()
+            .map(str::to_owned)
+            .or_else(|| self.presented_path_of_current_entry())
+            .or_else(|| self.action_source())
+    }
+
+    /// Rust-only (W9): [`Self::export_current`] for a button drawn for `photo` of that folder load: nothing is exported
+    /// when another photo is on screen by now or keys wait to move on.
+    pub fn export_photo(&mut self, photo: &str, folder_epoch: i64) -> ChangeSet {
+        if folder_epoch != self.folder_load_epoch || self.is_closed {
+            return ChangeSet::default();
+        }
+        let same = self
+            .export_source()
+            .is_some_and(|source| eq_ignore_case(&source, photo));
+        if !self.deferred.is_empty() || !same {
+            return self.show_action_not_run();
+        }
+        self.export_current()
     }
 
     /// Asks the running export to stop; true only when this call did it.

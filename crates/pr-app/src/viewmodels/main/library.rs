@@ -205,6 +205,7 @@ impl MainViewModel {
         if self.library.index.is_none() {
             return ChangeSet::default();
         }
+        let before = self.library_collection().map(str::to_owned);
         self.library.dropped = None;
         self.library.view = Some(ViewRequest {
             filter,
@@ -214,11 +215,29 @@ impl MainViewModel {
             restore: None,
         });
         self.request_view_values();
-        self.try_apply_view()
+        let mut result = self.try_apply_view();
+        self.note_shown_collection(before.as_deref(), &mut result);
+        result
+    }
+
+    /// Rust-only (W9): the collections panel marks the shown collection, also one that still waits for its view. Such a
+    /// request can be set or dropped with the list of photos unchanged: the panel is read again for it.
+    fn note_shown_collection(&mut self, before: Option<&str>, result: &mut ChangeSet) {
+        if before != self.library_collection() {
+            self.workspace.collections_rev = self.workspace.collections_rev.wrapping_add(1);
+            result.workspace |= self.workspace_layout_on();
+        }
     }
 
     /// Show every photo again in folder order; the photo on screen stays. What was read stays known.
     pub fn clear_library_view(&mut self) -> ChangeSet {
+        let before = self.library_collection().map(str::to_owned);
+        let mut result = self.drop_library_view();
+        self.note_shown_collection(before.as_deref(), &mut result);
+        result
+    }
+
+    fn drop_library_view(&mut self) -> ChangeSet {
         self.library.view = None;
         self.library.dropped = None;
         if !self.catalog.clear_view() {
@@ -399,6 +418,13 @@ impl MainViewModel {
 
     /// Applies the waiting view if it can be applied now; without one, places what an Undo brought back.
     pub(super) fn try_apply_view(&mut self) -> ChangeSet {
+        let before = self.library_collection().map(str::to_owned);
+        let mut result = self.apply_waiting_view();
+        self.note_shown_collection(before.as_deref(), &mut result);
+        result
+    }
+
+    fn apply_waiting_view(&mut self) -> ChangeSet {
         self.reinstate_dropped_view();
         if !self.is_library_view_pending() {
             return self.place_restored();
