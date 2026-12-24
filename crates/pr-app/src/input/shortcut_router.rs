@@ -565,7 +565,7 @@ impl ShortcutRouter {
                 .any(|action| action.key == key && !action.is_default)
     }
 
-    /// Rust-only (E4): `E` opens and closes edit mode; in it Up/Down choose a parameter, `[`/`]` change it (Shift: large
+    /// Rust-only (E4): `E` opens and closes edit mode; in it Up/Down choose a parameter (Shift: group), `[`/`]` change it (Shift: large
     /// step) and Backspace resets it (Shift: all). A key the user bound to a command or an action keeps that meaning.
     fn edit_command(&self, key: KeyId, modifiers: KeyModifiers, editing: bool) -> Option<ReviewCommand> {
         let bare = modifiers == KeyModifiers::NONE;
@@ -582,6 +582,8 @@ impl ShortcutRouter {
         match key {
             KeyId::UP if bare => Some(ReviewCommand::edit_select(-1)),
             KeyId::DOWN if bare => Some(ReviewCommand::edit_select(1)),
+            KeyId::UP => Some(ReviewCommand::edit_select_group(-1)),
+            KeyId::DOWN => Some(ReviewCommand::edit_select_group(1)),
             KeyId::OEM_OPEN_BRACKETS => Some(ReviewCommand::edit_adjust(-1, shift)),
             KeyId::OEM_CLOSE_BRACKETS => Some(ReviewCommand::edit_adjust(1, shift)),
             KeyId::BACK => Some(ReviewCommand::edit_reset(shift)),

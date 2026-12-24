@@ -27,6 +27,7 @@ pub mod collections;
 pub mod crop;
 pub mod details;
 pub mod develop;
+pub mod edit_rows;
 pub mod export;
 pub mod filmstrip;
 pub mod filter_bar;
@@ -85,7 +86,8 @@ pub(crate) fn want(vm: &mut MainViewModel, visible: &[PanelKind]) -> ChangeSet {
     result.merge(folders::want(vm, visible.contains(&PanelKind::Folders)));
     // A drag cannot outlive its slider (the panel is closed or gone in mid-drag).
     // The crop frame is dragged without that panel.
-    if !visible.contains(&PanelKind::Develop) && !vm.is_cropping() {
+    let holder = vm.edit_param().map_or(PanelKind::Develop, edit_rows::panel_of);
+    if !visible.contains(&holder) && !vm.is_cropping() {
         result.merge(vm.edit_drag_end());
     }
     result

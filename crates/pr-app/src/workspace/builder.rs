@@ -311,6 +311,13 @@ impl PanelUi {
         }
     }
 
+    /// Counts the row of `key` as brought into view, so the column stays where it is.
+    pub fn keep_scroll(&mut self, group: GroupId, key: String) {
+        if let Some(index) = slot(group) {
+            self.revealed[index] = Some(key);
+        }
+    }
+
     /// Records the size of the content and of its window. Returns the offset on screen, clamped to them.
     pub fn set_extent(&mut self, group: GroupId, content: f64, view: f64) -> f64 {
         let Some(index) = slot(group) else {

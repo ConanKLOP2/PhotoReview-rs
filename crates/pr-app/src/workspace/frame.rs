@@ -6,6 +6,7 @@ use pr_core::settings::workspace_settings::LayoutChoice;
 use crate::input::primitives::{RectD, SizeD};
 use crate::input::review_command::PanelToggle;
 use crate::localization::workspace_texts::{self, WorkspaceText};
+use crate::viewmodels::edit::EditParam;
 
 use super::layout::{Chrome, WorkspaceLayout, WorkspaceModule, WorkspaceView, compute};
 use super::scene::{IconKind, ItemKind, Scene, SceneItem, WidgetId};
@@ -54,6 +55,8 @@ pub struct FrameInfo {
     pub develop_available: bool,
     /// The crop frame is open: the centre takes every press.
     pub cropping: bool,
+    /// The parameter the edit keys change; `None` outside edit mode.
+    pub edit_param: Option<EditParam>,
     /// UI language code.
     pub language: String,
 }

@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer, photo_changed};
 use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
+use pr_app::input::review_command::ReviewCommand;
 use pr_app::input::shortcut_router::SurveyKeys;
 use pr_app::menus::edit::{EditAction, EditMenuState};
 use pr_app::viewmodels::edit::EditParam;
@@ -835,10 +836,10 @@ fn the_panel_model_follows_the_parameter_and_values_and_is_gone_outside_edit_mod
             "Temperature 0",
             "Tint 0",
             "Contrast 0",
-            "Crop ratio Original",
-            "Crop size 100.0%",
-            "Crop left-right 0",
-            "Crop up-down 0"
+            "Highlights 0",
+            "Shadows 0",
+            "Whites 0",
+            "Blacks 0"
         ]
     );
 
@@ -855,15 +856,37 @@ fn the_panel_model_follows_the_parameter_and_values_and_is_gone_outside_edit_mod
             "▸ Nhiệt độ màu -5",
             "Sắc độ 0",
             "Tương phản 0",
-            "Tỷ lệ cắt Gốc",
-            "Cỡ khung cắt 100.0%",
-            "Vị trí cắt ngang 0",
-            "Vị trí cắt dọc 0"
+            "Vùng sáng 0",
+            "Vùng tối 0",
+            "Điểm trắng 0",
+            "Điểm đen 0"
         ]
     );
 
     env.vm.toggle_edit_mode();
     assert_eq!(env.vm.overlay_model().edit_panel, None);
+}
+
+#[test]
+fn the_panel_model_shows_eight_rows_around_the_chosen_value() {
+    let (mut env, _) = editing();
+    let shown = |env: &MainEnv| {
+        let rows = env.vm.overlay_model().edit_panel.expect("panel").rows;
+        let chosen = rows.iter().find(|row| row.starts_with("▸ ")).cloned();
+        (rows.len(), rows[0].clone(), chosen.expect("a chosen row"))
+    };
+    let expect = |first: &str, chosen: &str| (8, first.to_owned(), chosen.to_owned());
+
+    env.vm.apply_edit_command(ReviewCommand::edit_select_group(1));
+    assert_eq!(shown(&env), expect("Temperature 0", "▸ Highlights 0"));
+    env.vm.apply_edit_command(ReviewCommand::edit_select_group(1));
+    assert_eq!(shown(&env), expect("Shadows 0", "▸ Vibrance 0"));
+    env.vm.apply_edit_command(ReviewCommand::edit_select_group(1));
+    assert_eq!(shown(&env), expect("Whites 0", "▸ Crop ratio Original"));
+    env.vm.apply_edit_command(ReviewCommand::edit_select_group(1));
+    assert_eq!(env.vm.edit_param(), Some(EditParam::CropRatio), "the last group");
+    env.vm.apply_edit_command(ReviewCommand::edit_select_group(-1));
+    assert_eq!(env.vm.edit_param(), Some(EditParam::Vibrance));
 }
 
 #[test]

@@ -29,7 +29,7 @@ A shortcut or action you bound to one of these keys keeps its own meaning. By de
 - **Sidecars**: `.xmp` and `.acr` files follow move, copy, delete, rename and undo.
 - **Filter and sort**, **Collections**: in the right-click menu; `B` adds the photo to the Quick Collection or takes it out.
 - **Compare** zooms and pans both photos together.
-- **Quick edit**: `E` opens it, Up and Down choose a value (exposure, temperature, tint, contrast, crop), `[` and `]` change it (Shift: large step), Backspace resets it (Shift: all). Presets and copy/paste are in the right-click menu. Lightroom does not see these edits.
+- **Quick edit**: `E` opens it, Up and Down choose a value (exposure, temperature, tint, contrast, highlights, shadows, whites, blacks, vibrance, saturation, crop; with Shift: the previous or next group), `[` and `]` change it (Shift: large step), Backspace resets it (Shift: all). Presets and copy/paste are in the right-click menu. Lightroom does not see these edits.
 - **Export**: Ctrl+E writes a JPEG with the edit to the `Export` folder next to the photo and never overwrites a file.
 
 ## Survey view (Rust only)

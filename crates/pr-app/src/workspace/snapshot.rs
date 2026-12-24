@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use pr_core::settings::workspace_settings::LayoutChoice;
 
 use crate::input::primitives::{PointD, RectD, SizeD};
+use crate::viewmodels::edit::EditParam;
 use crate::viewmodels::main::{MainViewModel, Revisions};
 
 use super::builder::{
@@ -14,7 +15,7 @@ use super::builder::{
 };
 use super::frame::{FrameInfo, build_scene_in};
 use super::layout::{FILMSTRIP_HEADER, WorkspaceLayout, WorkspaceView, compute};
-use super::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, Slot};
+use super::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, Slot, edit_rows};
 use super::scene::{GroupId, Scene, WidgetId};
 use super::toolbar::{self, ToolbarRects};
 
@@ -103,6 +104,8 @@ pub struct Composed {
 struct Composer<'a> {
     cache: &'a PanelCache,
     language: &'a str,
+    /// The chosen parameter of [`FrameInfo`], which may be newer than the snapshots.
+    edit_param: Option<EditParam>,
     out: Composed,
 }
 
@@ -114,6 +117,15 @@ impl Composer<'_> {
         let mut builder = PanelBuilder::new(kind.owner(), area, self.language);
         panels::build(snapshot, &mut builder);
         builder.finish(ui.is_collapsed(kind))
+    }
+
+    /// A snapshot from before the latest choice must not bring its row into view: after a pointer choice that would
+    /// move the column under the pointer.
+    fn may_reveal(&self, kind: PanelKind) -> bool {
+        match self.cache.get(kind) {
+            Some(PanelSnapshot::Develop(snapshot)) => snapshot.chosen == self.edit_param,
+            _ => true,
+        }
     }
 
     fn add(&mut self, built: Built) {
@@ -151,7 +163,7 @@ impl Composer<'_> {
                 ..column
             };
             let built = self.build(kind, area, ui);
-            if let Some(row) = &built.reveal {
+            if let Some(row) = built.reveal.as_ref().filter(|_| self.may_reveal(kind)) {
                 reveal = Some((row.clone(), height + row.top));
             }
             height += built.height;
@@ -190,18 +202,23 @@ impl Composer<'_> {
     }
 }
 
-/// Every Develop value of `scene` is wholly on screen, so the overlay need not show them. A row that is cut off,
-/// scrolled away, collapsed or missing answers no: the values being changed must stay visible. While cropping always
+/// The row of the chosen edit parameter is wholly on screen, so the overlay need not show the values. A row that is cut
+/// off, scrolled away, collapsed or missing answers no: the value being changed must stay visible. While cropping always
 /// yes: the overlay would cover the frame, and the frame itself shows the crop.
 pub fn develop_values_visible(info: &FrameInfo, scene: &Scene) -> bool {
     const SLACK: f64 = 1e-9;
     if info.cropping {
         return true;
     }
-    let owner = PanelKind::Develop.owner();
+    let Some(param) = info.edit_param else {
+        return false;
+    };
+    let owner = edit_rows::panel_of(param).owner();
     let mut rows = scene
         .items()
-        .filter(|(item, _)| item.id.owner == owner && item.id.index != HEADER_INDEX)
+        .filter(|(item, _)| {
+            item.id.owner == owner && item.id.index != HEADER_INDEX && edit_rows::is_row_of(item.id.index, param)
+        })
         .peekable();
     rows.peek().is_some()
         && rows.all(|(item, clip)| {
@@ -280,6 +297,7 @@ pub fn compose(
     let mut composer = Composer {
         cache,
         language: &info.language,
+        edit_param: info.edit_param,
         out: Composed {
             scene: build_scene_in(info, client, dpi_scale, classic_toolbar, view_bar),
             tips: Vec::new(),

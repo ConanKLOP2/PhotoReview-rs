@@ -113,7 +113,8 @@ pub enum ReviewCommandType {
     ExportJpeg = 41,
     /// Rust-only (E4): opens or closes edit mode.
     ToggleEdit = 42,
-    /// Rust-only (E4): `action_index` is -1 (the parameter above) or 1 (below).
+    /// Rust-only (E4): `action_index` is -1 (the parameter above) or 1 (below); `force_picker` = Shift, the group
+    /// above or below.
     EditSelect = 43,
     /// Rust-only (E4): `action_index` is -1 (less) or 1 (more); `force_picker` = Shift, the large step.
     EditAdjust = 44,
@@ -330,6 +331,14 @@ impl ReviewCommand {
         Self {
             action_index: delta,
             ..Self::new(ReviewCommandType::EditSelect)
+        }
+    }
+
+    /// Rust-only: chooses the first parameter of the group above (-1) or below (1).
+    pub fn edit_select_group(delta: i32) -> Self {
+        Self {
+            force_picker: true,
+            ..Self::edit_select(delta)
         }
     }
 
