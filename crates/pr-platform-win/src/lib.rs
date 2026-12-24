@@ -140,6 +140,10 @@ pub mod shell_menus;
 #[cfg(windows)]
 pub mod shell_overlay;
 
+/// The workspace layout frame and the layout switch button: see `shell_workspace/mod.rs`.
+#[cfg(windows)]
+pub mod shell_workspace;
+
 /// Native start-up parts (DPI, placement and cloak, warm-ups): see `shell_startup/mod.rs`.
 #[cfg(windows)]
 pub mod shell_startup;

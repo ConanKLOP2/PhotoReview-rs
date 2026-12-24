@@ -8,7 +8,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use pr_app::coordinators::fade_gate::FadeTargetGate;
-use pr_app::input::primitives::{PointD, SizeD};
+use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::overlay::animator::Animator;
 use pr_app::overlay::button::ButtonElement;
 use pr_app::overlay::capture_badge::CapturePairBadge;
@@ -184,6 +184,10 @@ pub(super) struct OverlayState {
     /// C# `_lastDpi` (initially `1`).
     pub(super) last_dpi: f64,
     pub(super) disposed: bool,
+    /// Rust-only (W5): the workspace layout is on: no toolbar or folder info.
+    pub(super) workspace: bool,
+    /// Rust-only (W5): DIP the toolbar's hot zone reaches further right (the layout switch button beside it).
+    pub(super) toolbar_extra: f64,
     /// The single frame-clock subscription: present while the animator runs or either timer runs.
     pub(super) frame_subscription: Option<FrameHandlerId>,
 }
@@ -373,6 +377,8 @@ impl ShellOverlay {
             last_client: SizeD::default(),
             last_dpi: 1.0,
             disposed: false,
+            workspace: false,
+            toolbar_extra: 0.0,
             frame_subscription: None,
         };
         let overlay = Rc::new_cyclic(|weak| ShellOverlay {
@@ -652,6 +658,32 @@ impl ShellOverlay {
         (self.request_render)();
     }
 
+    /// Rust-only (W5): the workspace layout hides the toolbar and folder info and takes Tab back.
+    pub fn set_workspace(&self, workspace: bool) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.disposed || state.workspace == workspace {
+                return;
+            }
+            state.workspace = workspace;
+        }
+        // The hidden toolbar must not keep the keyboard.
+        self.clear_keyboard_focus();
+        self.apply_model();
+        self.apply_toolbar_visibility();
+        (self.request_render)();
+    }
+
+    /// Rust-only (W5): see `OverlayState::toolbar_extra`.
+    pub fn set_toolbar_hot_zone_extra(&self, dip: f64) {
+        self.state.borrow_mut().toolbar_extra = dip;
+    }
+
+    /// Rust-only (W5): the toolbar's box after the last arrange; `None` after dispose.
+    pub fn toolbar_bounds(&self) -> Option<RectD> {
+        self.state.borrow().toolbar().map(|panel| panel.base().bounds())
+    }
+
     /// C# `NoteActivity()` (lines 211 to 217): non-mouse user activity (image change, scroll, key).
     pub fn note_activity(&self) {
         if !self.is_disposed() {
@@ -675,6 +707,10 @@ impl ShellOverlay {
     pub(super) fn apply_model(&self) {
         let mut guard = self.state.borrow_mut();
         let state = &mut *guard;
+        let workspace = state.workspace;
+        if let Some(panel) = state.host.root_mut::<ToolbarPanel>(toolbar::PANEL_ID) {
+            panel.base_mut().is_visible = !workspace;
+        }
         let Some(layer) = state.host.root_mut::<LayerElement>(INFO_LAYER_ID) else {
             return;
         };
@@ -699,6 +735,11 @@ impl ShellOverlay {
         }
         if let Some(panel) = layer.child_mut::<EditPanel>(6) {
             panel.apply(model);
+        }
+        // The workspace panels show the folder info (the apply above sets the visibility anew each time). The edit panel
+        // stays: nothing else shows the edit values yet, and the Develop keys change them.
+        if workspace && let Some(panel) = layer.child_mut::<FolderInfoPanel>(1) {
+            panel.base_mut().is_visible = false;
         }
     }
 

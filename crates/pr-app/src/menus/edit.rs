@@ -9,7 +9,7 @@ use pr_core::settings::app_settings::AppSettings;
 use crate::input::key_id::KeyId;
 use crate::input::primitives::KeyModifiers;
 use crate::input::review_command::ReviewCommand;
-use crate::input::shortcut_router::{RouteState, ShortcutRouter};
+use crate::input::shortcut_router::{RouteState, ShortcutRouter, WorkspaceKeys};
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::menus::builder::{display_key_name, separator};
 use crate::menus::library::{MAX_VALUES, shorten};
@@ -117,12 +117,25 @@ fn apply_menu(menu: &mut EditMenu, state: &EditMenuState) -> Option<MenuItemMode
     Some(submenu)
 }
 
-/// A separator and the submenu. The key is shown only where it still toggles (a key the user bound keeps its meaning).
-pub fn entries(state: &EditMenuState, settings: &AppSettings) -> EditMenu {
+/// The key that does what the "edit mode" entry does: in Classic `E` toggles; in the workspace `D` opens Develop and `E`
+/// goes back to Loupe. `None` when the user bound that key to something else.
+fn mode_key(editing: bool, settings: &AppSettings, workspace: WorkspaceKeys) -> Option<String> {
     let router = ShortcutRouter::from_settings(&settings.shortcuts, &settings.actions);
-    let route = RouteState::new(false, true);
-    let routed = router.try_resolve(KeyId::E, KeyId::NONE, KeyModifiers::NONE, route);
-    let key = (routed == Some(ReviewCommand::TOGGLE_EDIT)).then(|| display_key_name("E"));
+    let mut route = RouteState::new(false, true);
+    route.workspace = workspace;
+    let (key, name, command) = match (workspace, editing) {
+        (WorkspaceKeys::Off, _) => (KeyId::E, "E", ReviewCommand::TOGGLE_EDIT),
+        (_, true) => (KeyId::E, "E", ReviewCommand::SHOW_LOUPE),
+        (_, false) => (KeyId::D, "D", ReviewCommand::SHOW_DEVELOP),
+    };
+    let routed = router.try_resolve(key, KeyId::NONE, KeyModifiers::NONE, route);
+    (routed == Some(command)).then(|| display_key_name(name))
+}
+
+/// A separator and the submenu. The key is shown only where it still toggles (a key the user bound keeps its meaning);
+/// `route` says which layout's keys are on.
+pub fn entries(state: &EditMenuState, settings: &AppSettings, route: RouteState) -> EditMenu {
+    let key = mode_key(state.editing, settings, route.workspace);
 
     let text = |text: FeatureText<'_>| text_for(&state.language, text);
     let mut menu = EditMenu::default();

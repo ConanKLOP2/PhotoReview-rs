@@ -50,3 +50,11 @@ Sections 1.6 and 1.7 of the plan: the workspace owns the mouse outside the image
 - In the grid a command that changes, marks or sends away the selected photo runs only while its cell is on screen; otherwise the key scrolls to it. Zoom and pan commands do nothing there.
 - A failed write of `workspace.json` is logged and does not hold a window close.
 
+
+### Frame and layout switch (step W5)
+
+- Until the grid is painted (step W8) no key, button or Esc enters it (`GRID_AVAILABLE`), and it has no button.
+- The frame is built when it is drawn or hit, from a small `FrameInfo` read after each change, not by a posted refresh: it has a dozen items and no file-wide data. Panel snapshots (step W6) follow the plan.
+- A panel swallows presses, the wheel and the other buttons outside the image area; a release passes unless the frame took the press, so an image pan that ends over a panel ends normally. A pan or compare drag that is active when the area changes is ended first.
+- With the top bar collapsed, and in full screen Loupe, Compare and Survey, there is no switch button; the 8-high strip or F11 brings it back.
+- The "Quick edit" menu entry names the key of the layout in use (`E` in Classic; `D` to open Develop and `E` to leave it in the workspace).

@@ -617,6 +617,19 @@ impl ShellInput {
         self.core.pointer_press_tunnel_impl();
     }
 
+    /// Rust-only (W5): ends the glide, a compare drag and an image pan, so that nothing keeps moving by the coordinates
+    /// of an image area that is about to change. The later release of the button then means nothing.
+    pub fn end_drags(&self) {
+        // Inside a pointer call the state is borrowed: the call ends before any area change it could cause.
+        if self.core.in_pointer_call.get() {
+            return;
+        }
+        self.core.stop_kinetic_impl();
+        self.core.end_compare_drag();
+        self.core
+            .with_pointer_surface(|pointer, surface| pointer.cancel_pan(surface));
+    }
+
     /// C# `ApplyFitAsync()`: `apply_fit_start(.., cancel_pan = Pointer.cancel_pan)`; an `AwaitRender` continuation is posted at Render priority and
     /// resumed with `apply_fit_resume`.
     pub fn apply_fit(&self) {

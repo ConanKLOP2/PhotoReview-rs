@@ -246,7 +246,7 @@ impl ContextMenuController {
         });
         *self.collection_target.borrow_mut() = collection_menu;
         let edit_menu = self.actions.edit_menu().map(|state| {
-            let menu = edit::entries(&state, &settings);
+            let menu = edit::entries(&state, &settings, route);
             items.extend(menu.items.iter().cloned());
             (state.photo, state.folder_epoch, menu)
         });

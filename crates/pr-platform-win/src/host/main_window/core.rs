@@ -265,6 +265,8 @@ pub trait MainWindowFeature {
     }
     /// Rust-only: the image area moved or changed size (`MainWindow::image_area_changed`).
     fn on_image_area_changed(&self) {}
+    /// Rust-only: the image area is about to change; the old one still answers, so an active drag can end in it.
+    fn on_image_area_changing(&self) {}
     /// Down-cast support (the owning unit finds its own object again).
     fn as_any(&self) -> &dyn Any;
 }
@@ -736,6 +738,8 @@ pub struct MainWindowInner {
     pub(super) area_window: Rc<ImageAreaWindow>,
     /// Rust-only: the photo and its scroll bars are not drawn.
     pub(super) photo_hidden: Cell<bool>,
+    /// Rust-only: the colour behind the photo instead of the theme's canvas (the workspace layout).
+    pub(super) canvas_override: Cell<Option<ColorF>>,
     pub(super) dispatcher: Win32UiDispatcher,
     pub(super) poster: UiLocalPoster,
     pub(super) frame_clock: Rc<dyn HostFrameClock>,
@@ -858,6 +862,7 @@ impl MainWindowInner {
             window,
             area_window,
             photo_hidden: Cell::new(false),
+            canvas_override: Cell::new(None),
             dispatcher,
             poster,
             frame_clock,
@@ -1136,6 +1141,11 @@ impl fmt::Debug for MainWindow {
 }
 
 impl MainWindow {
+    /// The shared state, for a feature that holds a `Weak` of it.
+    pub(crate) fn inner(&self) -> &Rc<MainWindowInner> {
+        &self.inner
+    }
+
     /// C# constructor. Builds the inner state with `Rc::new_cyclic` and runs `MainWindowInner::new`.
     pub fn new(deps: MainWindowDeps) -> MainWindow {
         let inner = Rc::new_cyclic(|weak| MainWindowInner::new(deps, weak.clone()));

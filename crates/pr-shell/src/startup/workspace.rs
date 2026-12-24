@@ -3,13 +3,18 @@
 
 use std::io;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use pr_app::viewmodels::main::{MainViewModel, WorkspaceStore};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::settings::workspace_settings::{self, WORKSPACE_FILE_NAME, WorkspaceSettings};
-use pr_platform_win::host::main_window::core::SharedViewModel;
+use pr_platform_win::host::main_window::MainWindow;
+use pr_platform_win::host::main_window::core::{SharedViewModel, UiLocalPoster};
+use pr_platform_win::render::text::renderer::DWriteTextRenderer;
+use pr_platform_win::shell_workspace::feature::WorkspaceDeps;
 
+use super::error::StartupError;
 use super::state::StartupState;
 
 struct FileWorkspaceStore {
@@ -41,6 +46,22 @@ impl StartupState {
         if let Some(path) = path {
             connect(&mut view_model.borrow_mut(), path);
         }
+    }
+
+    /// Adds the layout switch button and the workspace frame, after the overlay. Without connected workspace settings
+    /// (smoke, tests) the window stays as it is.
+    pub(super) fn register_workspace_frame(&self, main: &Rc<MainWindow>) -> Result<(), StartupError> {
+        if main.view_model().borrow().layout_switch_state().is_none() {
+            return Ok(());
+        }
+        let text = DWriteTextRenderer::new(None, &pr_l10n::loader::current_ui_culture().name, 128)
+            .map_err(|error| StartupError::Overlay(error.to_string()))?;
+        main.register_workspace(WorkspaceDeps {
+            text: Rc::new(text),
+            poster: Rc::new(UiLocalPoster::new(self.dispatcher.clone())),
+            tooltip_factory: None,
+        });
+        Ok(())
     }
 }
 
