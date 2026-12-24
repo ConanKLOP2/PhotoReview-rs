@@ -254,6 +254,13 @@ impl MainViewModel {
             .map_or_else(|| vec![photo.to_owned()], |group| group.image_paths().to_vec())
     }
 
+    /// The Quick Collection holds the photo at `path` (a capture pair by either file); for the cell badges.
+    pub(super) fn quick_holds(&self, path: &str) -> bool {
+        self.catalog
+            .find(path)
+            .is_some_and(|entry| self.collections.holds(QUICK_COLLECTION, entry))
+    }
+
     /// For the badge.
     pub(super) fn in_quick_collection(&self) -> bool {
         let Some(keys) = self

@@ -557,3 +557,44 @@ fn a_saved_rating_still_wins_over_a_scan_until_a_reset() {
     f.deliver();
     assert_eq!(f.rating(r"C:\p\a.cr2"), Some(5));
 }
+
+#[test]
+fn badges_arrive_under_a_preload_that_never_rests_and_do_not_count_as_busy() {
+    let mut f = Fixture::new();
+    f.gate.script.lock().expect("script").extend([false; 16]);
+    f.index.request_badges([r"C:\p\a.jpg", r"C:\p\b.jpg"]);
+    assert!(!f.index.is_busy());
+
+    assert_eq!(f.settle(), 2);
+
+    assert_eq!(f.source.reads.take(), [r"xmp:C:\p\a.jpg", r"xmp:C:\p\b.jpg"]);
+    assert_eq!(f.rating(r"C:\p\a.jpg"), Some(2));
+    // One gate slice per photo, and one before the lane ends.
+    assert_eq!(*f.gate.waits.lock().expect("waits"), 3);
+    f.index.request_badges([r"C:\p\a.jpg"]);
+    assert_eq!(f.settle(), 0, "a known value is not read again");
+}
+
+#[test]
+fn a_view_request_takes_over_a_badge_read_that_has_not_started() {
+    let mut f = Fixture::new();
+    f.index.request_badges([r"C:\p\a.jpg"]);
+    f.index.request([r"C:\p\a.jpg"], XMP);
+    assert!(f.index.is_busy());
+
+    assert_eq!(f.settle(), 1);
+
+    assert_eq!(f.source.reads.take(), [r"xmp:C:\p\a.jpg"]);
+    assert!(!f.index.is_busy());
+}
+
+#[test]
+fn a_new_badge_list_replaces_the_one_that_waits() {
+    let mut f = Fixture::new();
+    f.index.request_badges([r"C:\p\a.jpg", r"C:\p\b.jpg"]);
+    f.index.request_badges([r"C:\p\c.jpg"]);
+
+    f.settle();
+
+    assert_eq!(f.source.reads.take(), [r"xmp:C:\p\c.jpg"]);
+}

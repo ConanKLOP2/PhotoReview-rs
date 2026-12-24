@@ -12,7 +12,10 @@
 //!   the worker still holds or reports;
 //! - a rename forgets what was read under the old and the new names ([`MetadataIndex::retarget`]);
 //! - a deleted or moved photo takes what was read and noted with it ([`MetadataIndex::forget_removed`]), so another
-//!   file that gets its name is judged by its own sidecar.
+//!   file that gets its name is judged by its own sidecar;
+//! - [`MetadataIndex::request_badges`] (the workspace cells, step W7) is a second lane with its own worker: it does not
+//!   count as busy, waits at most one gate slice per photo and gives way to a [`MetadataIndex::request`] of the same
+//!   photo, so a view that needs nothing is not held back and badges arrive also while the preload never rests.
 //!
 //! The view model owns the index on the UI thread and hands the worker's [`IndexEvent`] back to
 //! [`MetadataIndex::complete`] (plan PR L5).
@@ -211,6 +214,9 @@ struct Queue {
     waiting: VecDeque<Job>,
     /// A drain job is submitted and has not decided to end.
     draining: bool,
+    /// Sidecar reads for the badges of the cells on screen.
+    badges: VecDeque<Job>,
+    badges_draining: bool,
 }
 
 fn lock(queue: &Mutex<Queue>) -> MutexGuard<'_, Queue> {
@@ -263,6 +269,8 @@ pub struct MetadataIndex {
     queue: Arc<Mutex<Queue>>,
     /// By the path, OrdinalIgnoreCase.
     entries: HashMap<String, Entry>,
+    /// By the path: badge reads queued or running. Not counted by `is_busy`.
+    badge_asked: HashSet<String>,
     /// By `metadata_key`, so a RAW and its JPEG share it. What still waits for its write is kept across folders.
     changed: HashMap<String, Changed>,
     /// By `metadata_key`: counts what made a sidecar value out of date (a written label, a failed write, a rename).
@@ -305,6 +313,7 @@ impl MetadataIndex {
             cancel: CancelToken::new(),
             queue: Arc::new(Mutex::new(Queue::default())),
             entries: HashMap::new(),
+            badge_asked: HashSet::new(),
             changed: HashMap::new(),
             revisions: HashMap::new(),
             moves: HashMap::new(),
@@ -320,6 +329,7 @@ impl MetadataIndex {
         self.generation = self.generation.wrapping_add(1);
         self.queue = Arc::new(Mutex::new(Queue::default()));
         self.entries.clear();
+        self.badge_asked.clear();
         self.revisions.clear();
         self.moves.clear();
         self.changed.retain(|_, changed| {
@@ -356,6 +366,10 @@ impl MetadataIndex {
                 }
                 entry.asked.exif |= wanted.exif;
                 entry.asked.xmp |= wanted.xmp;
+                if wanted.xmp && self.badge_asked.contains(&key) {
+                    // The view's read takes over a badge read that has not started.
+                    queue.badges.retain(|job| ignore_case_key(&job.photo) != key);
+                }
                 let revision = revision_of(&self.revisions, photo);
                 let moves = self.moves.get(&key).copied().unwrap_or(0);
                 if let Some(job) = waiting.get(&key).and_then(|&index| queue.waiting.get_mut(index)) {
@@ -376,6 +390,39 @@ impl MetadataIndex {
         self.start();
     }
 
+    /// The photos whose badges are on screen: reads the sidecar values that are not known. Replaces the badge reads that
+    /// have not started. Not counted by [`is_busy`](Self::is_busy).
+    pub fn request_badges<'a>(&mut self, photos: impl IntoIterator<Item = &'a str>) {
+        {
+            let mut queue = lock(&self.queue);
+            for job in queue.badges.drain(..) {
+                self.badge_asked.remove(&ignore_case_key(&job.photo));
+            }
+            for photo in photos {
+                let key = ignore_case_key(photo);
+                let known = self
+                    .entries
+                    .get(&key)
+                    .is_some_and(|entry| entry.asked.xmp || entry.meta.xmp.ready().is_some());
+                if known || !self.badge_asked.insert(key.clone()) {
+                    continue;
+                }
+                queue.badges.push_back(Job {
+                    photo: photo.to_owned(),
+                    needs: Needs { exif: false, xmp: true },
+                    revision: revision_of(&self.revisions, photo),
+                    moves: self.moves.get(&key).copied().unwrap_or(0),
+                });
+            }
+        }
+        self.start_badges();
+    }
+
+    /// The label a label text of [`meta`](Self::meta) stands for.
+    pub fn label_of(&self, text: &str) -> Option<Label> {
+        self.names.label_of(text)
+    }
+
     /// Apply a worker report. `false` when it belongs to an older folder and was dropped.
     pub fn complete(&mut self, event: IndexEvent) -> bool {
         if event.generation != self.generation {
@@ -385,6 +432,7 @@ impl MetadataIndex {
             self.names = names;
         }
         let key = ignore_case_key(&event.photo);
+        self.badge_asked.remove(&key);
         if event.moves != self.moves.get(&key).copied().unwrap_or(0) {
             return false;
         }
@@ -542,10 +590,13 @@ impl MetadataIndex {
         for path in paths {
             *self.moves.entry(path.clone()).or_default() += 1;
             self.entries.remove(path);
+            self.badge_asked.remove(path);
         }
-        lock(&self.queue)
+        let mut queue = lock(&self.queue);
+        queue
             .waiting
             .retain(|job| !paths.contains(&ignore_case_key(&job.photo)));
+        queue.badges.retain(|job| !paths.contains(&ignore_case_key(&job.photo)));
     }
 
     /// Submit a drain job when something waits and none is running.
@@ -557,15 +608,33 @@ impl MetadataIndex {
             }
             queue.draining = true;
         }
-        let worker = Worker {
+        let worker = self.worker();
+        self.runner.run("metadata-index", Box::new(move || worker.drain()));
+    }
+
+    /// As [`start`](Self::start), for the badge lane.
+    fn start_badges(&self) {
+        {
+            let mut queue = lock(&self.queue);
+            if queue.badges_draining || queue.badges.is_empty() {
+                return;
+            }
+            queue.badges_draining = true;
+        }
+        let worker = self.worker();
+        self.runner
+            .run("metadata-badges", Box::new(move || worker.drain_badges()));
+    }
+
+    fn worker(&self) -> Worker {
+        Worker {
             generation: self.generation,
             cancel: self.cancel.clone(),
             queue: Arc::clone(&self.queue),
             source: Arc::clone(&self.source),
             gate: Arc::clone(&self.gate),
             report: Arc::clone(&self.report),
-        };
-        self.runner.run("metadata-index", Box::new(move || worker.drain()));
+        }
     }
 }
 
@@ -579,6 +648,50 @@ struct Worker {
 }
 
 impl Worker {
+    /// The badge lane: one gate slice per photo at most, so the badges arrive under a preload that never rests.
+    fn drain_badges(&self) {
+        let mut names: Option<LabelNames> = None;
+        loop {
+            if !self.cancel.is_canceled() {
+                // Whether it became idle does not matter: the read goes on after the slice.
+                self.gate.wait_idle(GATE_SLICE);
+            }
+            let next = {
+                let mut queue = lock(&self.queue);
+                let next = if self.cancel.is_canceled() {
+                    None
+                } else {
+                    queue.badges.pop_front()
+                };
+                if next.is_none() {
+                    queue.badges_draining = false;
+                }
+                next
+            };
+            let Some(Job {
+                photo, revision, moves, ..
+            }) = next
+            else {
+                return;
+            };
+            let had_names = names.is_some();
+            let loaded =
+                names.get_or_insert_with(|| catch_job(|| self.source.label_names(), |_| LabelNames::default()));
+            let xmp = catch_job(|| self.source.xmp(&photo, loaded), |_| XmpMeta::default());
+            if self.cancel.is_canceled() {
+                continue;
+            }
+            (self.report)(IndexEvent {
+                generation: self.generation,
+                photo,
+                exif: None,
+                xmp: Some((revision, xmp)),
+                moves,
+                names: names.clone().filter(|_| !had_names),
+            });
+        }
+    }
+
     /// Read until nothing waits or the folder is over.
     fn drain(&self) {
         // The sidecars read by this run: a RAW and its JPEG share one.

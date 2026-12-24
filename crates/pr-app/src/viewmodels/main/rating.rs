@@ -636,6 +636,7 @@ impl MainViewModel {
                 ..
             } => {
                 let restored = self.file_action_controller.undone_paths(result);
+                self.forget_thumbnails(&restored);
                 if let Some(metadata) = self.metadata.as_mut() {
                     metadata.retarget(&restored);
                 }
@@ -670,6 +671,7 @@ impl MainViewModel {
             }
             ExecOutcome::Canceled | ExecOutcome::Panicked(_) => {}
         }
+        self.forget_thumbnails(&renames);
         if let Some(metadata) = self.metadata.as_mut() {
             metadata.retarget(&renames);
         }
@@ -703,6 +705,7 @@ impl MainViewModel {
             .as_ref()
             .is_some_and(|metadata| metadata.has_writes_for(photo));
         self.library.forget_removed(photo, waiting);
+        self.forget_thumbnail(photo);
         if let Some(metadata) = self.metadata.as_mut() {
             metadata.forget_removed(photo);
         }

@@ -5,3 +5,4 @@
 pub mod feature;
 pub mod input;
 pub mod paint;
+pub mod thumbs;

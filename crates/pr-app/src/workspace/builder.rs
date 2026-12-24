@@ -236,6 +236,14 @@ impl PanelUi {
         true
     }
 
+    /// Brings content into view: `offset` turns the offset on screen into the wanted one. For content that was not
+    /// laid out yet, `content` and `view` give the limit.
+    pub fn reveal(&mut self, group: GroupId, content: f64, view: f64, offset: impl FnOnce(f64) -> f64) {
+        let current = self.set_extent(group, content, view);
+        let next = offset(current);
+        self.scroll_by(group, next - current);
+    }
+
     /// Records the size of the content and of its window. Returns the offset on screen, clamped to them.
     pub fn set_extent(&mut self, group: GroupId, content: f64, view: f64) -> f64 {
         let Some(index) = slot(group) else {
