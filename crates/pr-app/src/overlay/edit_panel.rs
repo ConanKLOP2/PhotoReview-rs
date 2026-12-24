@@ -17,16 +17,16 @@ use crate::services::render::text::TextStyle;
 pub const PANEL_ID: &str = "EditPanel";
 /// Element id of its title.
 pub const TITLE_ID: &str = "EditPanelTitle";
-/// Element ids of the value rows, in the order Up and Down walk them.
+/// Element ids of the value rows, from the top. There are more values than rows: the model says which are shown.
 pub const ROW_IDS: [&str; 8] = [
-    "EditPanelExposure",
-    "EditPanelTemperature",
-    "EditPanelTint",
-    "EditPanelContrast",
-    "EditPanelCropRatio",
-    "EditPanelCropSize",
-    "EditPanelCropX",
-    "EditPanelCropY",
+    "EditPanelRow1",
+    "EditPanelRow2",
+    "EditPanelRow3",
+    "EditPanelRow4",
+    "EditPanelRow5",
+    "EditPanelRow6",
+    "EditPanelRow7",
+    "EditPanelRow8",
 ];
 
 /// The panel. `panel` holds the title as child 0 and the rows after it.
@@ -67,7 +67,7 @@ impl EditPanel {
         self.panel.child::<TextElement>(0)
     }
 
-    /// The row number `index` (0 = exposure).
+    /// The row number `index` from the top.
     pub fn row(&self, index: usize) -> Option<&TextElement> {
         self.panel.child::<TextElement>(index.checked_add(1)?)
     }
@@ -83,7 +83,8 @@ impl EditPanel {
             font_size_dip: model.font_size,
             ..TextStyle::default()
         };
-        for (index, value) in std::iter::once(&values.title).chain(&values.rows).enumerate() {
+        let rows = (0..ROW_IDS.len()).map(|at| values.rows.get(at).map_or("", String::as_str));
+        for (index, value) in std::iter::once(values.title.as_str()).chain(rows).enumerate() {
             if let Some(text) = self.panel.child_mut::<TextElement>(index) {
                 text.set_text(value);
                 text.set_style(style.clone());

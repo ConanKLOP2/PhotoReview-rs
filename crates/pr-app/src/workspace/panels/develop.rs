@@ -1,33 +1,24 @@
 //! Rust-only (no C# counterpart): the Develop panel (steps W6 and W10): one value text and one mouse slider per edit
-//! parameter, Reset all and Before/After. While all its items are on screen the overlay's edit panel is hidden
-//! (`develop_values_visible`).
+//! parameter, Reset all and Before/After. While the row of the chosen parameter is on screen the overlay's edit panel
+//! is hidden (`develop_values_visible`). The rows themselves are in [`edit_rows`].
 
-use crate::input::primitives::{PointD, RectD};
+use crate::input::primitives::RectD;
 use crate::localization::feature_texts::{self, FeatureText};
 use crate::localization::workspace_texts::WorkspaceText;
 use crate::viewmodels::edit::EditParam;
 use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
-use crate::workspace::builder::{GAP, PanelBuilder, ROW};
+use crate::workspace::builder::{GAP, GROUP_RIGHT, PanelBuilder, PanelUi, ROW};
 use crate::workspace::interact::Outcome;
 use crate::workspace::panels::ShellSnapshot;
-use crate::workspace::scene::{ItemKind, SLIDER_KNOB_WIDTH};
+use crate::workspace::panels::edit_rows::{self, CODE_BITS, SliderRow};
+use crate::workspace::scene::ItemKind;
 
-/// Heights of one parameter's row: its value text, and its slider under it.
-const LABEL_HEIGHT: f64 = 18.0;
-const SLIDER_HEIGHT: f64 = 14.0;
-
-/// An item id is the gesture (low 24 bits of it) above one of these codes: the sliders are 0 to 7 in the order of
-/// [`EditParam::ALL`], their texts follow from [`LABEL_CODE`].
-const LABEL_CODE: u32 = 8;
-const RESET_CODE: u32 = 16;
-const BEFORE_CODE: u32 = 17;
-const CROP_CODE: u32 = 18;
-const KEEP_RATIO_CODE: u32 = 19;
-const CODE_BITS: u32 = 8;
-
-/// How near (DIP) the knob's neutral position a pointer still means 0 on a slider with values both ways. Without it no
-/// physical pixel gives 0 at some display scales (150%); from 100% up the nearest one is never further than this.
-const NEUTRAL_SNAP: f64 = 0.5;
+/// An item id is the gesture (low 24 bits of it) above a code: the rows have those of
+/// [`edit_rows`], the buttons these.
+const RESET_CODE: u32 = 128;
+const BEFORE_CODE: u32 = 129;
+const CROP_CODE: u32 = 130;
+const KEEP_RATIO_CODE: u32 = 131;
 
 /// What the commands of one scene are for. A press begun under another target does nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,20 +45,14 @@ impl Target {
     }
 }
 
-/// One slider as it is shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SliderRow {
-    pub value: i32,
-    /// An offset has nothing to move without a crop.
-    pub enabled: bool,
-}
-
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
     /// One row per parameter, the chosen one marked; empty without an open recipe.
     pub rows: Vec<String>,
     /// The sliders, in the order of `rows`.
     pub sliders: Vec<SliderRow>,
+    /// The parameter the keys change.
+    pub chosen: Option<EditParam>,
     pub target: Option<Target>,
     /// The unedited photo is on screen.
     pub before: bool,
@@ -138,6 +123,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     Snapshot {
         rows,
         sliders,
+        chosen,
         target: Some(Target {
             photo: photo.to_owned(),
             folder_epoch: vm.workspace_revisions().folder,
@@ -154,32 +140,8 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         return;
     };
     let values = EditParam::ALL.iter().zip(&snapshot.rows).zip(&snapshot.sliders);
-    for (code, ((param, row), slider)) in (0..).zip(values) {
-        let area = out.row(LABEL_HEIGHT + SLIDER_HEIGHT);
-        out.push(
-            target.index(LABEL_CODE + code),
-            RectD {
-                height: LABEL_HEIGHT,
-                ..area
-            },
-            ItemKind::Label { text: row.clone() },
-            true,
-        );
-        let (min, max) = param.range();
-        out.push(
-            target.index(code),
-            RectD {
-                y: area.y + LABEL_HEIGHT,
-                height: SLIDER_HEIGHT,
-                ..area
-            },
-            ItemKind::Slider {
-                value: f64::from(slider.value),
-                min: f64::from(min),
-                max: f64::from(max),
-            },
-            slider.enabled,
-        );
+    for ((&param, row), &slider) in values {
+        edit_rows::push(out, target, param, row, slider, snapshot.chosen == Some(param));
     }
     let area = out.row(ROW);
     let width = ((area.width - GAP) / 2.0).max(0.0);
@@ -233,22 +195,6 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     }
 }
 
-/// The value of a slider of `range` at `at`: the inverse of where the painter puts the knob's middle, with 0 held
-/// within [`NEUTRAL_SNAP`]. `None` for a slider too narrow to move.
-fn value_at(item: RectD, at: PointD, (min, max): (i32, i32)) -> Option<i32> {
-    let span = item.width - SLIDER_KNOB_WIDTH;
-    if !span.is_finite() || span <= 0.0 || !at.x.is_finite() {
-        return None;
-    }
-    let along = at.x - item.x - SLIDER_KNOB_WIDTH / 2.0;
-    if min < 0 && max > 0 && (along - span * f64::from(-min) / f64::from(max - min)).abs() <= NEUTRAL_SNAP {
-        return Some(0);
-    }
-    let share = (along / span).clamp(0.0, 1.0);
-    // `share` is in 0..=1, so the result is within `min..=max`.
-    Some((f64::from(min) + (share * f64::from(max - min)).round()) as i32)
-}
-
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
     let id = match *outcome {
         Outcome::Click { id, .. } | Outcome::Drag { id, .. } | Outcome::DragEnd { id, .. } => id,
@@ -257,15 +203,13 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
     };
     let target = snapshot.target.as_ref()?;
     let code = target.code(id.index)?;
-    let param = usize::try_from(code)
-        .ok()
-        .and_then(|at| EditParam::ALL.get(at).copied());
+    let param = edit_rows::param_of(code);
     let command = match (param, *outcome) {
-        (Some(param), Outcome::Click { at, .. }) => Command::Set(param, value_at(item?, at, param.range())?),
-        (Some(param), Outcome::Drag { at, .. }) => Command::Drag(param, value_at(item?, at, param.range())?),
+        (Some(param), Outcome::Click { at, .. }) => Command::Set(param, edit_rows::value_at(item?, at, param.range())?),
+        (Some(param), Outcome::Drag { at, .. }) => Command::Drag(param, edit_rows::value_at(item?, at, param.range())?),
         // Without the item the drag still ends.
         (Some(param), Outcome::DragEnd { at, .. }) => Command::DragEnd(
-            item.and_then(|item| value_at(item, at, param.range()))
+            item.and_then(|item| edit_rows::value_at(item, at, param.range()))
                 .map(|value| (param, value)),
         ),
         (Some(_), Outcome::DragCancel(_)) => Command::DragEnd(None),
@@ -308,5 +252,16 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         Command::BeforeAfter => vm.toggle_before_after(),
         Command::Crop => vm.toggle_crop(),
         Command::KeepRatio => vm.toggle_crop_ratio(),
+    }
+}
+
+/// Call after [`apply`]. A parameter chosen with the pointer does not scroll the column: the second click of a double
+/// click must find the same row. The crop button does: the row it chooses is not under the pointer.
+pub fn keep_scroll(ui: &mut PanelUi, vm: &MainViewModel, action: &Action) {
+    if action.command == Command::Crop {
+        return;
+    }
+    if let Some(param) = vm.edit_param() {
+        ui.keep_scroll(GROUP_RIGHT, edit_rows::reveal_key(param));
     }
 }

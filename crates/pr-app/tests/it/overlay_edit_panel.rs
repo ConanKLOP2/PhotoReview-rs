@@ -25,7 +25,7 @@ fn model() -> OverlayModel {
     OverlayModel {
         edit_panel: Some(EditPanelModel {
             title: "Quick edit".to_owned(),
-            rows: ROWS.map(str::to_owned),
+            rows: ROWS.map(str::to_owned).to_vec(),
         }),
         metadata_badge_text: "★★★★★  ⚑ Pick  ● Green".to_owned(),
         ..OverlayModel::default()
@@ -51,6 +51,21 @@ fn the_panel_is_hidden_without_values_and_shows_a_title_and_its_rows_with_them()
 
     panel.apply(&OverlayModel::default());
     assert!(!panel.is_visible());
+}
+
+#[test]
+fn a_row_the_model_does_not_fill_is_blank() {
+    let mut panel = EditPanel::new();
+    panel.apply(&model());
+    let mut shorter = model();
+    if let Some(values) = shorter.edit_panel.as_mut() {
+        values.rows.truncate(2);
+    }
+
+    panel.apply(&shorter);
+
+    assert_eq!(panel.row(1).expect("row").text(), ROWS[1]);
+    assert_eq!(panel.row(2).expect("row").text(), "");
 }
 
 #[test]

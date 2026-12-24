@@ -119,6 +119,7 @@ fn info(layout: LayoutChoice) -> FrameInfo {
         has_images: true,
         develop_available: true,
         cropping: false,
+        edit_param: None,
         language: "en".to_owned(),
     }
 }
