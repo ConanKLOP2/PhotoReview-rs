@@ -3,6 +3,7 @@
 pub mod compare;
 pub mod compare_view;
 pub mod edit;
+pub mod edit_history;
 pub mod format;
 pub mod info_overlay;
 pub mod main;

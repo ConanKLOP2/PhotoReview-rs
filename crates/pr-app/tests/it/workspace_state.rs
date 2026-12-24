@@ -14,7 +14,7 @@ use pr_app::coordinators::develop::{
 use pr_app::coordinators::export::{EXPORT_THREAD, ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
 use pr_app::input::review_command::{PanelToggle, ReviewCommand};
 use pr_app::input::shortcut_router::WorkspaceKeys;
-use pr_app::viewmodels::edit::{EDIT_HISTORY_LIMIT, EditHistory};
+use pr_app::viewmodels::edit_history::{EDIT_HISTORY_LIMIT, EditHistory};
 use pr_app::viewmodels::main::WorkspaceStore;
 use pr_app::workspace::layout::{Side, WorkspaceModule, WorkspaceView};
 use pr_core::edit::recipe::EditRecipe;
@@ -320,6 +320,11 @@ fn edit_undo_takes_back_one_step_at_a_time_and_saves_the_result() {
     assert_eq!(lock(&rig.edits.saved).last(), Some(&0));
 }
 
+const PICTURE: Fingerprint = Fingerprint {
+    hash: [0; 32],
+    length: 1,
+};
+
 fn recipe(exposure: i32) -> EditRecipe {
     EditRecipe {
         exposure,
@@ -332,47 +337,51 @@ fn edit_history_is_capped_follows_renames_and_ends_at_a_foreign_recipe() {
     let mut history = EditHistory::default();
     let steps = i32::try_from(EDIT_HISTORY_LIMIT).unwrap() + 1;
     for step in 0..steps {
-        history.push("C:\\p\\a.jpg", recipe(step), recipe(step + 1));
+        history.push("C:\\p\\a.jpg", PICTURE, recipe(step), recipe(step + 1));
     }
     let mut current = recipe(steps);
     let mut undone = 0;
-    while let Some(before) = history.pop("c:\\P\\A.JPG", &current) {
+    while let Some(before) = history.undo("c:\\P\\A.JPG", PICTURE, &current) {
         current = before;
         undone += 1;
     }
     assert_eq!(undone, EDIT_HISTORY_LIMIT);
     assert_eq!(current, recipe(1), "the oldest step was dropped");
 
-    history.push("C:\\p\\a.jpg", recipe(0), recipe(1));
+    history.push("C:\\p\\a.jpg", PICTURE, recipe(0), recipe(1));
     let mut renames = PathKeyMap::new();
     renames.insert("C:\\p\\a.jpg".to_owned(), "C:\\p\\z.jpg".to_owned());
     history.rename(&renames);
-    assert_eq!(history.pop("C:\\p\\a.jpg", &recipe(1)), None);
-    assert_eq!(history.pop("C:\\p\\z.jpg", &recipe(1)), Some(recipe(0)));
+    assert_eq!(history.undo("C:\\p\\a.jpg", PICTURE, &recipe(1)), None);
+    assert_eq!(history.undo("C:\\p\\z.jpg", PICTURE, &recipe(1)), Some(recipe(0)));
 
-    history.push("C:\\p\\a.jpg", recipe(0), recipe(1));
-    assert_eq!(history.pop("C:\\p\\a.jpg", &recipe(7)), None);
-    assert_eq!(history.pop("C:\\p\\a.jpg", &recipe(1)), None, "the history ended");
+    history.push("C:\\p\\a.jpg", PICTURE, recipe(0), recipe(1));
+    assert_eq!(history.undo("C:\\p\\a.jpg", PICTURE, &recipe(7)), None);
+    assert_eq!(
+        history.undo("C:\\p\\a.jpg", PICTURE, &recipe(1)),
+        None,
+        "the history ended"
+    );
 }
 
 #[test]
 fn a_photo_that_takes_the_name_of_a_gone_one_does_not_get_its_edit_history() {
     let mut history = EditHistory::default();
-    history.push("C:\\p\\gone.jpg", recipe(0), recipe(5));
+    history.push("C:\\p\\gone.jpg", PICTURE, recipe(0), recipe(5));
     let mut renames = PathKeyMap::new();
     renames.insert("C:\\p\\b.jpg".to_owned(), "C:\\p\\Gone.jpg".to_owned());
     history.rename(&renames);
-    assert_eq!(history.pop("C:\\p\\gone.jpg", &recipe(5)), None);
+    assert_eq!(history.undo("C:\\p\\gone.jpg", PICTURE, &recipe(5)), None);
 
     // Two photos that swap their names keep their own steps.
-    history.push("C:\\p\\a.jpg", recipe(0), recipe(1));
-    history.push("C:\\p\\b.jpg", recipe(0), recipe(2));
+    history.push("C:\\p\\a.jpg", PICTURE, recipe(0), recipe(1));
+    history.push("C:\\p\\b.jpg", PICTURE, recipe(0), recipe(2));
     let mut renames = PathKeyMap::new();
     renames.insert("C:\\p\\a.jpg".to_owned(), "C:\\p\\b.jpg".to_owned());
     renames.insert("C:\\p\\b.jpg".to_owned(), "C:\\p\\a.jpg".to_owned());
     history.rename(&renames);
-    assert_eq!(history.pop("C:\\p\\b.jpg", &recipe(1)), Some(recipe(0)));
-    assert_eq!(history.pop("C:\\p\\a.jpg", &recipe(2)), Some(recipe(0)));
+    assert_eq!(history.undo("C:\\p\\b.jpg", PICTURE, &recipe(1)), Some(recipe(0)));
+    assert_eq!(history.undo("C:\\p\\a.jpg", PICTURE, &recipe(2)), Some(recipe(0)));
 }
 
 #[test]

@@ -36,7 +36,8 @@ use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::edit::{EditAction, EditMenuState};
 use crate::overlay::model::EditPanelModel;
-use crate::viewmodels::edit::{EDIT_SAVE_DELAY, EditHistory, EditParam, PendingSave, SaveQueue};
+use crate::viewmodels::edit::{EDIT_SAVE_DELAY, EditParam, PendingSave, SaveQueue};
+use crate::viewmodels::edit_history::EditHistory;
 use crate::workspace::crop::{CropPart, dragged};
 
 /// Thread names of the three jobs.
@@ -698,7 +699,9 @@ impl MainViewModel {
             return false;
         };
         if let Some(handle) = session.handle {
-            self.edit.history.push(&session.photo, drag.start, handle.recipe);
+            self.edit
+                .history
+                .push(&session.photo, handle.fingerprint, drag.start, handle.recipe);
         }
         true
     }
@@ -774,7 +777,7 @@ impl MainViewModel {
         }
         if gesture == Gesture::Step {
             let photo = session.photo.clone();
-            self.edit.history.push(&photo, before, recipe);
+            self.edit.history.push(&photo, handle.fingerprint, before, recipe);
         }
         result.merge(self.apply_recipe(recipe));
         result
@@ -795,16 +798,18 @@ impl MainViewModel {
         let photo = session.photo.clone();
         // Ctrl+Z in mid-drag takes that drag back.
         let mut result = self.interrupt_drag();
-        result.merge(match self.edit.history.pop(&photo, &handle.recipe) {
-            Some(before) => self.apply_recipe(before),
-            // The unedited photo stays on screen, and so does the line that says it.
-            None if self.is_before_shown() => self.show_before_status(),
-            None => {
-                let text =
-                    self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::NothingToUndo));
-                self.set_edit_status(text)
-            }
-        });
+        result.merge(
+            match self.edit.history.undo(&photo, handle.fingerprint, &handle.recipe) {
+                Some(before) => self.apply_recipe(before),
+                // The unedited photo stays on screen, and so does the line that says it.
+                None if self.is_before_shown() => self.show_before_status(),
+                None => {
+                    let text =
+                        self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::NothingToUndo));
+                    self.set_edit_status(text)
+                }
+            },
+        );
         result
     }
 

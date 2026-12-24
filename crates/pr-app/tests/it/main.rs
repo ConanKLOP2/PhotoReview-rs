@@ -44,6 +44,7 @@ mod develop_present;
 mod develop_source;
 mod display_name_roots;
 mod duplicate_cleanup;
+mod edit_history;
 mod edit_keys;
 mod explorer_command;
 mod file_action_core;
