@@ -272,6 +272,7 @@ mod windowing_fullscreen;
 mod windowing_placement_store;
 mod windowing_visibility;
 mod workspace_click_zoom;
+mod workspace_frame;
 mod workspace_interact;
 mod workspace_keys;
 mod workspace_layout;

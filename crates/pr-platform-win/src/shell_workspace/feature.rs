@@ -1,0 +1,344 @@
+//! The main-window feature of the workspace frame: keeps the image area, the overlay and the canvas colour in step with
+//! the view model, draws the frame (in Classic only the switch button) and runs what its items are clicked for.
+//! Registered after the overlay, so it draws on top, and its mouse handler is inserted first.
+
+use std::any::Any;
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+
+use pr_app::input::primitives::{PointD, RectD, SizeD};
+use pr_app::services::render::{DrawContext, TextRenderer};
+use pr_app::viewmodels::main::{ChangeSet, MainViewModel};
+use pr_app::workspace::frame::{self, FrameAction, FrameInfo, SWITCH_GAP, SWITCH_WIDTH};
+use pr_app::workspace::layout::{Chrome, WorkspaceModule, WorkspaceView, compute};
+use pr_app::workspace::palette::WorkspacePalette;
+use pr_app::workspace::scene::Scene;
+use pr_core::abstractions::UiPriority;
+use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
+use pr_l10n::keys::{MAIN_TOOLBAR_OPEN_FOLDER_TOOL_TIP, MAIN_TOOLBAR_SETTINGS_TOOL_TIP, MAIN_TOOLBAR_TOOLS_TOOL_TIP};
+use pr_l10n::localizer::Localizer;
+
+use super::input::{WorkspaceHost, WorkspaceInput};
+use super::paint::paint;
+use crate::host::contracts::{ShellWindowApi, WindowMessageHandler};
+use crate::host::main_window::MainWindow;
+use crate::host::main_window::core::{MainWindowFeature, MainWindowInner};
+use crate::host::main_window::image_area::ImageAreaFn;
+use crate::host::shell_window::ShellWindow;
+use crate::shell_input::main_window::MainWindowInputFeature;
+use crate::shell_overlay::main_window::MainWindowOverlay;
+use crate::shell_overlay::overlay::state::OverlayButton;
+use crate::shell_overlay::tooltips::{
+    DeferredTooltips, LocalPoster, NativeTooltipHost, OverlayTooltip, OverlayTooltips, TooltipFactory,
+};
+use crate::win32::structs::{Lparam, Wparam};
+
+/// What [`MainWindow::register_workspace`] needs besides the window.
+pub struct WorkspaceDeps {
+    pub text: Rc<dyn TextRenderer>,
+    pub poster: Rc<dyn LocalPoster>,
+    /// `None` = the system tooltip control.
+    pub tooltip_factory: Option<TooltipFactory>,
+}
+
+impl std::fmt::Debug for WorkspaceDeps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WorkspaceDeps").finish_non_exhaustive()
+    }
+}
+
+/// The Classic toolbar as the switch button follows it.
+#[derive(Clone, Copy)]
+struct Toolbar {
+    bounds: RectD,
+    opacity: f32,
+    clickable: bool,
+}
+
+struct WorkspaceFeature {
+    inner: Weak<MainWindowInner>,
+    window: Rc<ShellWindow>,
+    /// What the image area function answers with; it must not borrow the view model.
+    chrome: Rc<Cell<Chrome>>,
+    info: RefCell<Option<FrameInfo>>,
+    input: Rc<WorkspaceInput>,
+    text: Rc<dyn TextRenderer>,
+    poster: Rc<dyn LocalPoster>,
+    tooltips: DeferredTooltips,
+    weak_self: Weak<WorkspaceFeature>,
+}
+
+impl MainWindow {
+    /// Adds the workspace frame and the layout switch button. Call once, after the overlay is attached (this draws on top
+    /// of it and takes the mouse before it); it applies the stored layout at once.
+    pub fn register_workspace(&self, deps: WorkspaceDeps) {
+        let window = Rc::clone(self.window());
+        let WorkspaceDeps {
+            text,
+            poster,
+            tooltip_factory,
+        } = deps;
+        let factory: TooltipFactory = tooltip_factory.unwrap_or_else(|| {
+            let hwnd = window.hwnd();
+            Box::new(move || NativeTooltipHost::new(hwnd).map(|host| Rc::new(host) as Rc<dyn OverlayTooltips>))
+        });
+        let tooltips = DeferredTooltips::new(factory, poster.as_ref());
+        let feature = Rc::new_cyclic(|weak: &Weak<WorkspaceFeature>| {
+            let host: Weak<dyn WorkspaceHost> = weak.clone();
+            WorkspaceFeature {
+                inner: Rc::downgrade(self.inner()),
+                window: Rc::clone(&window),
+                chrome: Rc::new(Cell::new(Chrome {
+                    settings: WorkspaceSettings::default(),
+                    module: WorkspaceModule::Library,
+                    view: WorkspaceView::Loupe,
+                    fullscreen: false,
+                })),
+                info: RefCell::new(None),
+                input: Rc::new(WorkspaceInput::new(Rc::clone(&window) as Rc<dyn ShellWindowApi>, host)),
+                text,
+                poster,
+                tooltips,
+                weak_self: weak.clone(),
+            }
+        });
+        self.add_feature(Rc::clone(&feature) as Rc<dyn MainWindowFeature>);
+        window.insert_message_handler_first(Rc::clone(&feature.input) as Rc<dyn WindowMessageHandler>);
+        feature.sync();
+    }
+}
+
+impl WorkspaceFeature {
+    fn toolbar(&self) -> Option<Toolbar> {
+        self.inner
+            .upgrade()?
+            .with_feature::<MainWindowOverlay, _>(|overlay| {
+                let overlay = overlay.overlay();
+                Some(Toolbar {
+                    bounds: overlay.toolbar_bounds()?,
+                    opacity: overlay.toolbar_opacity(),
+                    clickable: overlay.toolbar_hit_test_visible(),
+                })
+            })
+            .flatten()
+    }
+
+    fn build(&self, info: &FrameInfo, toolbar: Option<Toolbar>) -> Scene {
+        frame::build_scene(
+            info,
+            self.window.client_size_dip(),
+            self.window.dpi_scale(),
+            toolbar.map(|toolbar| toolbar.bounds),
+        )
+    }
+
+    /// Follows the view model: area, overlay and canvas. Does nothing when nothing the frame shows changed.
+    fn sync(&self) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        if inner.is_disposed() {
+            return;
+        }
+        let next = {
+            // Busy with a modal command: its own change set follows.
+            let Ok(view_model) = inner.view_model().try_borrow() else {
+                return;
+            };
+            view_model.workspace_frame_info()
+        };
+        if self.info.borrow().as_ref() == Some(&next) {
+            return;
+        }
+        let (client, scale) = (self.window.client_size_dip(), self.window.dpi_scale());
+        let area = |chrome: &Chrome| {
+            (chrome.settings.layout == LayoutChoice::Workspace).then(|| compute(client, scale, chrome).image_area)
+        };
+        let old = self.chrome.get();
+        let moved = area(&old) != area(&next.chrome);
+        if moved {
+            // While the old area still answers.
+            self.input.cancel();
+            inner.image_area_changing();
+        }
+        self.chrome.set(next.chrome);
+        let workspace = next.chrome.settings.layout == LayoutChoice::Workspace;
+        let switch_available = next.switch_available;
+        *self.info.borrow_mut() = Some(next);
+
+        if workspace != (old.settings.layout == LayoutChoice::Workspace) {
+            let function: Option<ImageAreaFn> = workspace.then(|| {
+                let chrome = Rc::clone(&self.chrome);
+                Rc::new(move |client: SizeD, scale: f64| compute(client, scale, &chrome.get()).image_area)
+                    as ImageAreaFn
+            });
+            inner.image_window().set_area(function);
+            inner.set_canvas_override(workspace.then(|| WorkspacePalette::default().canvas));
+        }
+        inner.with_feature::<MainWindowOverlay, _>(|overlay| {
+            let overlay = overlay.overlay();
+            overlay.set_workspace(workspace);
+            overlay.set_toolbar_hot_zone_extra(if !workspace && switch_available {
+                SWITCH_WIDTH + SWITCH_GAP
+            } else {
+                0.0
+            });
+        });
+        if moved {
+            inner.image_area_changed();
+        } else {
+            self.window.invalidate();
+        }
+    }
+
+    fn run(&self, action: FrameAction, anchor: PointD) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        match action {
+            FrameAction::SwitchLayout => inner.update_view_model(MainViewModel::switch_layout),
+            FrameAction::Module(module) => inner.update_view_model(|vm| vm.show_module(module)),
+            FrameAction::View(view) => inner.update_view_model(|vm| vm.show_view(view)),
+            FrameAction::Panel(panel) => inner.update_view_model(|vm| vm.toggle_panels(panel)),
+            FrameAction::OpenFolder => {
+                inner.with_feature::<MainWindowOverlay, _>(|o| o.overlay().invoke(OverlayButton::OpenFolder));
+            }
+            FrameAction::Settings => {
+                inner.with_feature::<MainWindowOverlay, _>(|o| o.overlay().invoke(OverlayButton::Settings));
+            }
+            FrameAction::Tools => {
+                inner.with_feature::<MainWindowOverlay, _>(|o| o.show_tools_menu_at_window_point(anchor));
+            }
+        }
+    }
+}
+
+/// The hover texts of the items of `scene`.
+fn tooltips(scene: &Scene, info: &FrameInfo) -> Vec<OverlayTooltip> {
+    scene
+        .items()
+        .filter_map(|(item, _)| {
+            let text = frame::tooltip(item.id, info).or_else(|| {
+                let key = match frame::action(item.id)? {
+                    FrameAction::OpenFolder => MAIN_TOOLBAR_OPEN_FOLDER_TOOL_TIP,
+                    FrameAction::Settings => MAIN_TOOLBAR_SETTINGS_TOOL_TIP,
+                    FrameAction::Tools => MAIN_TOOLBAR_TOOLS_TOOL_TIP,
+                    _ => return None,
+                };
+                Some(Localizer::current().get(key))
+            })?;
+            Some(OverlayTooltip {
+                id: format!("workspace.{}", item.id.index),
+                bounds: item.rect,
+                text,
+            })
+        })
+        .collect()
+}
+
+impl WorkspaceHost for WorkspaceFeature {
+    fn scene(&self) -> Rc<Scene> {
+        let Some(info) = self.info.borrow().clone() else {
+            return Rc::default();
+        };
+        let classic = info.chrome.settings.layout == LayoutChoice::Classic;
+        // A faded-out toolbar takes its switch button with it.
+        let toolbar = classic
+            .then(|| self.toolbar())
+            .flatten()
+            .filter(|toolbar| toolbar.clickable);
+        Rc::new(self.build(&info, toolbar))
+    }
+
+    fn image_area(&self) -> Option<RectD> {
+        let chrome = self.chrome.get();
+        (chrome.settings.layout == LayoutChoice::Workspace)
+            .then(|| compute(self.window.client_size_dip(), self.window.dpi_scale(), &chrome).image_area)
+    }
+
+    fn stop_glide(&self) {
+        if let Some(inner) = self.inner.upgrade() {
+            inner.with_feature::<MainWindowInputFeature, _>(|feature| {
+                feature.input().input().pointer_press_tunnel();
+            });
+        }
+    }
+
+    fn perform(&self, action: FrameAction, anchor: PointD) {
+        let weak = self.weak_self.clone();
+        self.poster.post(
+            UiPriority::Normal,
+            Box::new(move || {
+                if let Some(feature) = weak.upgrade() {
+                    feature.run(action, anchor);
+                }
+            }),
+        );
+    }
+
+    fn hover_changed(&self) {
+        self.window.invalidate();
+    }
+
+    fn relay_mouse(&self, message: u32, wparam: Wparam, lparam: Lparam) {
+        self.tooltips.relay_mouse(message, wparam, lparam);
+    }
+}
+
+impl MainWindowFeature for WorkspaceFeature {
+    fn name(&self) -> &'static str {
+        "workspace"
+    }
+
+    fn dispose(&self) {
+        let handler = Rc::clone(&self.input) as Rc<dyn WindowMessageHandler>;
+        self.window.remove_message_handler(&handler);
+        self.tooltips.dispose();
+    }
+
+    fn draw_overlay(&self, context: &mut dyn DrawContext) {
+        let Some(info) = self.info.borrow().clone() else {
+            return;
+        };
+        let classic = info.chrome.settings.layout == LayoutChoice::Classic;
+        let toolbar = classic.then(|| self.toolbar()).flatten();
+        let scene = self.build(&info, toolbar);
+        let scale = self.window.dpi_scale();
+        let layout = (!classic).then(|| compute(self.window.client_size_dip(), scale, &info.chrome));
+        // The Classic button fades with the toolbar.
+        let opacity = if classic {
+            toolbar.map_or(0.0, |toolbar| toolbar.opacity)
+        } else {
+            1.0
+        };
+        if opacity > 0.0 {
+            context.push_opacity(opacity);
+            paint(
+                context,
+                layout.as_ref(),
+                &scene,
+                self.input.hovered(),
+                self.input.pressed(),
+                self.text.as_ref(),
+            );
+            // Pushed above; a failure would only surface at `EndDraw`, which reports it.
+            let _ = context.pop_opacity();
+        }
+        let live = !classic || toolbar.is_some_and(|toolbar| toolbar.clickable);
+        let regions = if live { tooltips(&scene, &info) } else { Vec::new() };
+        self.tooltips.sync(&regions, scale);
+    }
+
+    fn on_changes(&self, _changes: &ChangeSet) {
+        // Full screen arrives as a viewer change and edit mode as a main one, so every change set is looked at.
+        self.sync();
+    }
+
+    fn draws_in_window_space(&self) -> bool {
+        true
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}

@@ -80,6 +80,8 @@ pub type CommandHook = Option<Rc<dyn Fn(&str)>>;
 pub struct LoggingCommands {
     pub calls: Rc<RefCell<Vec<String>>>,
     pub hook: Rc<RefCell<CommandHook>>,
+    /// `Some(workspace on)`: the Tools menu gets the layout entry.
+    pub layout: Rc<Cell<Option<bool>>>,
 }
 
 impl LoggingCommands {
@@ -120,6 +122,12 @@ impl OverlayCommands for LoggingCommands {
     fn remove_duplicates(&mut self, numbered: bool) {
         self.record(if numbered { "RemoveNumbered" } else { "RemoveOriginal" });
     }
+    fn layout_switch(&mut self) -> Option<(bool, String)> {
+        self.layout.get().map(|on| (on, "en".to_owned()))
+    }
+    fn toggle_layout(&mut self) {
+        self.record("ToggleLayout");
+    }
 }
 
 /// C# `OverlayRig` with menus.
@@ -137,6 +145,8 @@ pub struct InputRig {
     pub command_failures: Rc<RefCell<Vec<(String, String)>>>,
     /// Messages of `on_menu_failed` (only when `with_menu_failed`).
     pub menu_failures: Rc<RefCell<Vec<String>>>,
+    /// See [`LoggingCommands::layout`].
+    pub layout: Rc<Cell<Option<bool>>>,
 }
 
 /// A point far from the toolbar (outside its hot zone) and from every panel.
@@ -172,6 +182,7 @@ impl InputRig {
         let render_requests = Rc::new(Cell::new(0usize));
         let command_failures = Rc::new(RefCell::new(Vec::new()));
         let menu_failures = Rc::new(RefCell::new(Vec::new()));
+        let layout = Rc::new(Cell::new(None));
 
         let overlay = ShellOverlay::new(ShellOverlayOptions {
             text,
@@ -185,6 +196,7 @@ impl InputRig {
             commands: Box::new(LoggingCommands {
                 calls: Rc::clone(&calls),
                 hook: Rc::clone(&command_hook),
+                layout: Rc::clone(&layout),
             }),
             request_render: {
                 let counter = Rc::clone(&render_requests);
@@ -232,6 +244,7 @@ impl InputRig {
             render_requests,
             command_failures,
             menu_failures,
+            layout,
         };
         if images {
             rig.update(|model| model.has_images = true);

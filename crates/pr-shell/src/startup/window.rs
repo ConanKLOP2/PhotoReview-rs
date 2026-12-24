@@ -238,6 +238,7 @@ impl StartupState {
         )));
         main.attach_renderer(None)?;
         self.attach_overlay(&main)?;
+        self.register_workspace_frame(&main)?;
         (self.mark)("mainWindowConstructed");
         main.render_now();
         if smoke {

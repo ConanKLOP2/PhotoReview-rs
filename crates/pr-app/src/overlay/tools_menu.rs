@@ -8,6 +8,7 @@
 //! work and returns, the host reports completion through `UiDispatcher`.
 
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::builder::{build_tools_menu, separator};
 use crate::menus::model::{MenuItemKind, MenuItemModel};
 
@@ -75,6 +76,14 @@ pub trait OverlayCommands {
 
     /// Rust-only (R5b): switch rating on or off.
     fn toggle_rating(&mut self) {}
+
+    /// Rust-only (W5): `(workspace layout on, UI language code)` for the layout entry; `None` shows no entry.
+    fn layout_switch(&mut self) -> Option<(bool, String)> {
+        None
+    }
+
+    /// Rust-only (W5): change between the Classic and the workspace layout.
+    fn toggle_layout(&mut self) {}
 }
 
 /// C# `ToolsMenu.Build(bool hasImages)`: the menu model (`ContextMenuModelBuilder.BuildToolsMenu`). The six
@@ -99,6 +108,33 @@ pub fn rating_entries(enabled: bool, language_code: &str) -> [MenuItemModel; 2] 
             shortcut_text: None,
             is_enabled: true,
             is_checked: enabled,
+            children: Vec::new(),
+            automation_name: Some(text),
+        },
+    ]
+}
+
+/// Rust-only (W5): the layout entry, not one of the C# items.
+pub const TOGGLE_LAYOUT: &str = "Tools.Layout";
+
+/// Rust-only (W5): a separator and the entry that changes the layout, appended to [`build`] when the workspace settings
+/// are connected. The text names the layout the entry leads to.
+pub fn layout_entries(workspace_on: bool, language_code: &str) -> [MenuItemModel; 2] {
+    let target = if workspace_on {
+        WorkspaceText::SwitchToClassic
+    } else {
+        WorkspaceText::SwitchToWorkspace
+    };
+    let text = workspace_texts::text_for(language_code, target);
+    [
+        separator("Separator.Tools.Layout".to_owned()),
+        MenuItemModel {
+            id: TOGGLE_LAYOUT.to_owned(),
+            kind: MenuItemKind::Command,
+            text: text.clone(),
+            shortcut_text: None,
+            is_enabled: true,
+            is_checked: false,
             children: Vec::new(),
             automation_name: Some(text),
         },
@@ -130,6 +166,7 @@ pub fn execute(id: Option<&str>, commands: &mut dyn OverlayCommands, has_images:
             }
         }
         Some(TOGGLE_RATING) => commands.toggle_rating(),
+        Some(TOGGLE_LAYOUT) => commands.toggle_layout(),
         _ => return false,
     }
     true

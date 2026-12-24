@@ -86,6 +86,14 @@ struct Rig {
 impl Rig {
     /// Three photos opened on the first, edits and the settings store connected, the given layout.
     fn new(layout: LayoutChoice) -> Self {
+        let mut rig = Self::as_shipped(layout);
+        // Nothing paints the grid yet (step W8); the state behind it is tested already.
+        rig.env.vm.enable_grid_for_tests();
+        rig
+    }
+
+    /// As `new`, with the grid closed as the app has it.
+    fn as_shipped(layout: LayoutChoice) -> Self {
         let mut env = MainEnv::new();
         let store = Arc::new(FakeWorkspaceStore::default());
         let edits = Arc::new(FakeEdits::default());
@@ -636,4 +644,69 @@ fn a_close_held_by_an_export_still_waits_for_the_settings_write() {
     assert!(rig.env.runner.run_tagged(SAVE));
     rig.env.pump();
     assert!(released.load(Ordering::SeqCst));
+}
+
+#[test]
+fn nothing_enters_the_grid_while_it_cannot_be_painted() {
+    let mut rig = Rig::as_shipped(LayoutChoice::Workspace);
+
+    rig.run(ReviewCommand::SHOW_GRID);
+    assert_eq!(rig.at(), LIBRARY_LOUPE);
+    rig.run(ReviewCommand::WORKSPACE_ESCAPE);
+    assert_eq!(rig.at(), LIBRARY_LOUPE);
+    rig.view(WorkspaceView::Grid);
+    assert_eq!(rig.at(), LIBRARY_LOUPE);
+    assert_eq!(rig.keys(), WorkspaceKeys::Loupe);
+
+    rig.view(WorkspaceView::Survey);
+    rig.view(WorkspaceView::Grid);
+    assert_eq!(rig.at().1, WorkspaceView::Survey, "a refused grid closes nothing");
+}
+
+#[test]
+fn the_layout_switch_needs_a_settings_store() {
+    let env = MainEnv::new();
+    assert_eq!(env.vm.layout_switch_state(), None);
+    assert!(!env.vm.workspace_frame_info().switch_available);
+
+    let mut rig = Rig::as_shipped(LayoutChoice::Classic);
+    assert_eq!(rig.env.vm.layout_switch_state().map(|(on, _)| on), Some(false));
+    rig.env.vm.switch_layout();
+    assert_eq!(rig.env.vm.layout_switch_state().map(|(on, _)| on), Some(true));
+}
+
+#[test]
+fn the_frame_info_follows_the_module_and_the_view() {
+    let mut rig = Rig::as_shipped(LayoutChoice::Workspace);
+    let info = rig.env.vm.workspace_frame_info();
+    assert!(info.switch_available && info.has_images && info.develop_available);
+    assert_eq!(
+        (info.chrome.module, info.chrome.view, info.chrome.fullscreen),
+        (WorkspaceModule::Library, WorkspaceView::Loupe, false)
+    );
+
+    rig.run(ReviewCommand::SHOW_DEVELOP);
+
+    assert_eq!(
+        rig.env.vm.workspace_frame_info().chrome.module,
+        WorkspaceModule::Develop
+    );
+}
+
+#[test]
+fn switching_the_layout_keeps_the_photo_and_the_zoom_and_is_stored() {
+    let mut rig = Rig::as_shipped(LayoutChoice::Classic);
+    rig.env.vm.next();
+    rig.settle();
+    let _ = rig.env.vm.viewer().borrow_mut().set_zoom(2.0);
+    let zoom = rig.env.vm.viewer().borrow().effective_zoom();
+
+    for layout in [LayoutChoice::Workspace, LayoutChoice::Classic] {
+        rig.env.vm.switch_layout();
+        rig.settle();
+
+        assert_eq!(rig.current(), "b.jpg");
+        assert_eq!(rig.env.vm.viewer().borrow().effective_zoom(), zoom);
+        assert_eq!(lock(&rig.store.saved).last().map(|saved| saved.layout), Some(layout));
+    }
 }

@@ -746,3 +746,19 @@ fn flick_starts_a_glide_that_moves_the_image_each_frame_and_a_press_stops_it() {
     rig.mouse(WM_LBUTTONDOWN, 500, 300, 0); // a press stops the glide (and that press is not a click)
     assert_eq!(0, rig.clock.subscriber_count());
 }
+
+// Rust-only (W5): the image area is about to change under a held button.
+#[test]
+fn end_drags_gives_up_the_pan_and_the_release_after_it_does_not_zoom() {
+    let rig = Rig::configured(|s| s.click_to_zoom_enabled = true);
+    rig.fit();
+    assert!(rig.mouse(WM_LBUTTONDOWN, 500, 300, 0).0);
+    assert!(rig.window.captured.get());
+
+    rig.input.end_drags();
+
+    assert!(!rig.window.captured.get());
+    rig.mouse(WM_LBUTTONUP, 500, 300, 0);
+    rig.drain();
+    assert!(rig.viewer.borrow().effective_zoom().is_none(), "still Fit");
+}

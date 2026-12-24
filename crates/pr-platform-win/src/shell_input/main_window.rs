@@ -896,6 +896,10 @@ impl MainWindowFeature for MainWindowInputFeature {
     fn on_scroll_bar_press(&self) {
         self.input.input().pointer_press_tunnel();
     }
+    /// A pan or compare drag holds points of the old area.
+    fn on_image_area_changing(&self) {
+        self.input.input().end_drags();
+    }
     /// The glide moves in the old area's coordinates.
     fn on_image_area_changed(&self) {
         self.input.input().stop_kinetic();

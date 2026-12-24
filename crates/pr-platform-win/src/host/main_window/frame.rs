@@ -248,7 +248,7 @@ impl MainWindowInner {
                     return;
                 }
                 Ok(context) => {
-                    context.clear(canvas_color());
+                    context.clear(self.canvas_override.get().unwrap_or_else(canvas_color));
                     // WP-23: the HUD over the bars, same frame.
                     draw_layers(
                         context,
