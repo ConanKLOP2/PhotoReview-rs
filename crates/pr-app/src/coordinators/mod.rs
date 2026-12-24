@@ -1,6 +1,7 @@
 //! Coordinator seams and small coordinators.
 
 pub mod autohide;
+pub mod batch_files;
 pub(crate) mod collection_paths;
 pub mod develop;
 pub mod duplicate_cleanup;

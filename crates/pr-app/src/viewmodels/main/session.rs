@@ -201,6 +201,8 @@ impl MainViewModel {
         self.library.reset();
         // Rust-only (E6): a closed window wants no export.
         self.cancel_export();
+        // Rust-only (multi-select): nor the rest of a batch.
+        self.close_batch();
         let update = self.folder_coordinator.dispose();
         // C# `Dispose` completes the order gate: the parked commands resume.
         result.merge(self.resume_deferred(update));

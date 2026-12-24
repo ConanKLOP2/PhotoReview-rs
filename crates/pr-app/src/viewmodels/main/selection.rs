@@ -32,8 +32,8 @@ pub(super) enum PhotoCommand {
 
 impl MainViewModel {
     /// Ctrl+click or Shift+click on a grid or filmstrip cell; `path` and `folder_epoch` are those of the cell. Nothing
-    /// happens outside the Library Grid and Loupe, for another folder load or a photo that left, or while keys or the
-    /// Explorer order are pending; a range also waits for a pending filter or sort.
+    /// happens outside the Library Grid and Loupe, for another folder load or a photo that left, or while a folder load,
+    /// keys or the Explorer order are pending; a range also waits for a pending filter or sort.
     pub fn select_photo(&mut self, path: &str, folder_epoch: i64, kind: SelectKind) -> ChangeSet {
         if folder_epoch != self.folder_load_epoch || !self.can_select() {
             return ChangeSet::default();
@@ -91,8 +91,12 @@ impl MainViewModel {
         result
     }
 
-    /// `None`: there is no selection, the command acts on its one photo. `Some`: it was refused.
+    /// `None`: there is no selection, the command acts on its one photo. `Some`: it was refused. A running batch
+    /// refuses them all: a command that waited for it would act on whatever is on screen afterwards.
     pub(super) fn route_photo_command(&mut self, command: PhotoCommand) -> Option<ChangeSet> {
+        if self.batch_running() {
+            return Some(self.show_operation_busy());
+        }
         if self.selected_count() == 0 {
             return None;
         }
@@ -100,6 +104,17 @@ impl MainViewModel {
             .info(&format!("Refused while photos are selected: {command:?}"));
         let text = self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::NotWithSelection));
         Some(self.set_failure_status(&text))
+    }
+
+    /// The photos of a batch that did not go are selected again (nothing when the current photo is not one of them,
+    /// or there is only one).
+    pub(super) fn select_again(&mut self, paths: &[String]) -> ChangeSet {
+        let Some(current) = self.catalog.current().map(|entry| entry.path().to_owned()) else {
+            return ChangeSet::default();
+        };
+        let stamp = self.selection_stamp();
+        self.selection.replace(paths, &current, stamp);
+        selection_change()
     }
 
     /// The current photo was presented: a photo outside the selection ends it for good.
@@ -124,7 +139,10 @@ impl MainViewModel {
     }
 
     fn can_select(&self) -> bool {
-        self.selection_view() && self.deferred.is_empty() && !self.folder_coordinator.pending_order()
+        self.selection_view()
+            && self.pending_open.is_none()
+            && self.deferred.is_empty()
+            && !self.folder_coordinator.pending_order()
     }
 
     /// The stamp of the selection while it is in use: the view shows it and the current photo is one of it.

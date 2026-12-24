@@ -563,7 +563,7 @@ impl FileActionController {
 
 /// Rust-only (L7): `result` with the files that are back although their check failed counted as restored, for what
 /// records where files are. The catalog keeps the C# handling of the failed undo.
-fn with_unverified(result: &UndoResult) -> UndoResult {
+pub(crate) fn with_unverified(result: &UndoResult) -> UndoResult {
     let mut moved = result.clone();
     if moved.returned_unverified.is_empty() {
         return moved;
@@ -582,7 +582,7 @@ fn with_unverified(result: &UndoResult) -> UndoResult {
 
 /// `old path -> restored path` of an undo. `renamed_to` is given for a rename: its files are looked up in the remembered
 /// new names; a Move keeps the file names, so its files were in the folder of `destination`.
-fn restored_from(result: &UndoResult, renamed_to: Option<&PathKeyMap>) -> PathKeyMap {
+pub(crate) fn restored_from(result: &UndoResult, renamed_to: Option<&PathKeyMap>) -> PathKeyMap {
     let mut paths = PathKeyMap::new();
     let destination = result.destination.as_deref().filter(|path| !path.is_empty());
     match result.restored_paths.as_ref().filter(|restored| !restored.is_empty()) {

@@ -114,6 +114,10 @@ pub trait ShellInputHost {
     fn previous(&self);
     /// C# `CancelDuplicateCheck()`: Esc during a duplicate check cancels it and swallows the key (Q-R25); false when none runs.
     fn cancel_duplicate_check(&self) -> bool;
+    /// Rust-only (multi-select): true while a batch or its undo runs; it stops after the running file.
+    fn cancel_batch(&self) -> bool {
+        false
+    }
     /// Rust-only (E6): Esc during a JPEG export cancels it and swallows the key; false when none runs or it is already
     /// cancelled. Default: no export.
     fn cancel_export(&self) -> bool {
@@ -1219,8 +1223,8 @@ impl InputCore {
             return true;
         }
         // Q-R25: Esc during a duplicate check cancels it (before leaving fullscreen or closing); the key is swallowed. Rust-only (E6): the same for
-        // a running export. Its repeats are swallowed too (`escape_used`).
-        if key == KeyId::ESCAPE && (host.cancel_duplicate_check() || host.cancel_export()) {
+        // a running export, and for a running batch (multi-select). Its repeats are swallowed too (`escape_used`).
+        if key == KeyId::ESCAPE && (host.cancel_duplicate_check() || host.cancel_batch() || host.cancel_export()) {
             self.escape_used.set(true);
             return true;
         }
