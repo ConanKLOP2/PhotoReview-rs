@@ -72,3 +72,7 @@ Sections 1.6 and 1.7 of the plan: the workspace owns the mouse outside the image
 - A drag changes the recipe at most once per frame: the newest pointer position is taken on the window's frame clock. Release and capture loss end the drag; so does a panel that leaves the screen.
 - Esc during a drag restores the value from before it, adds no history step and is used up, also in full screen. The button still held does nothing more. A press is likewise dropped when the photo changes under it.
 - The sliders take the mouse only. The slider latency on a 45 MP photo is not measured.
+
+### Look after the first trial build
+
+- The bars and strips are `#1E1E1E`, darker than the panels (`#383838`), so that the parts stand apart. The folder and the gear use the glyphs of the Windows icon font instead of the colour emoji. In Classic the switch button has round corners like the toolbar beside it.

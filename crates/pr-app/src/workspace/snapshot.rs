@@ -129,14 +129,21 @@ impl Composer<'_> {
 
         let mut stacked = Vec::new();
         let mut height = 0.0;
+        let mut reveal = None;
         for &kind in panels::ALL.iter().filter(|kind| kind.slot() == slot) {
             let area = RectD {
                 y: column.y + height,
                 ..column
             };
             let built = self.build(kind, area, ui);
+            if let Some(row) = &built.reveal {
+                reveal = Some((row.clone(), height + row.top));
+            }
             height += built.height;
             stacked.push(built);
+        }
+        if let Some((row, top)) = reveal {
+            ui.reveal(group, &row, top, height, view.height);
         }
         let scroll = ui.set_extent(group, height, view.height);
         self.out.scene.begin_group(group, view, PointD { x: 0.0, y: scroll });
