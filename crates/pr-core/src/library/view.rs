@@ -7,8 +7,9 @@
 //! * Sorting: a missing value (also unrated, and a value not read yet) sorts last in both directions; ties use the
 //!   natural file name ascending, then the input order.
 
+use std::borrow::Borrow;
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::catalog::natural_cmp::{build_natural_key, compare_natural};
 use crate::catalog::types::CatalogEntry;
@@ -260,19 +261,42 @@ pub struct FacetCounts {
     pub xmp_pending: usize,
 }
 
+/// Counts text values that differ only in case as one. A spelling already seen is counted without an allocation.
 #[derive(Default)]
-struct TextCounts(BTreeMap<String, (String, usize)>);
+struct TextCounts {
+    /// Exact spelling to its slot.
+    by_raw: HashMap<String, usize>,
+    /// [`ignore_case_key`] to the slot.
+    by_key: BTreeMap<String, usize>,
+    /// The first spelling seen and the count.
+    slots: Vec<(String, usize)>,
+}
 
 impl TextCounts {
     fn add(&mut self, value: &str) {
-        self.0
-            .entry(ignore_case_key(value))
-            .or_insert_with(|| (value.to_owned(), 0))
-            .1 += 1;
+        let slot = match self.by_raw.get(value) {
+            Some(&slot) => slot,
+            None => {
+                let next = self.slots.len();
+                let slot = *self.by_key.entry(ignore_case_key(value)).or_insert(next);
+                if slot == next {
+                    self.slots.push((value.to_owned(), 0));
+                }
+                self.by_raw.insert(value.to_owned(), slot);
+                slot
+            }
+        };
+        self.slots[slot].1 += 1;
     }
 
     fn into_sorted(self) -> Vec<(String, usize)> {
-        let mut values: Vec<_> = self.0.into_values().collect();
+        let mut slots = self.slots;
+        // Key order first: the stable sort keeps it for names that compare equal.
+        let mut values: Vec<_> = self
+            .by_key
+            .into_values()
+            .map(|slot| std::mem::take(&mut slots[slot]))
+            .collect();
         values.sort_by(|a, b| compare_natural(&a.0, &b.0));
         values
     }
@@ -283,13 +307,18 @@ pub fn facet_counts<'e, 'm>(
     entries: impl IntoIterator<Item = &'e CatalogEntry>,
     meta_of: impl Fn(&CatalogEntry) -> Option<&'m PhotoMeta>,
 ) -> FacetCounts {
+    facet_counts_of(entries.into_iter().map(meta_of))
+}
+
+/// [`facet_counts`] from what was read for each photo (`None` = nothing yet), in the order that decides the spelling.
+pub fn facet_counts_of<M: Borrow<PhotoMeta>>(metas: impl IntoIterator<Item = Option<M>>) -> FacetCounts {
     let mut counts = FacetCounts::default();
     let (mut cameras, mut lenses, mut labels) = (TextCounts::default(), TextCounts::default(), TextCounts::default());
     let mut isos = BTreeMap::<i32, usize>::new();
     let mut days = BTreeMap::<CaptureDay, usize>::new();
     let mut unlabeled = 0;
-    for entry in entries {
-        let meta = meta_of(entry);
+    for meta in metas {
+        let meta = meta.as_ref().map(Borrow::<PhotoMeta>::borrow);
         match meta.and_then(|m| m.exif.ready()) {
             None => counts.exif_pending += 1,
             Some(None) => counts.missing_exif += 1,

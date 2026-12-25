@@ -248,11 +248,27 @@ impl MainViewModel {
         let path = self.catalog.path_at(index).to_owned();
         if !self.survey_marks.contains(&path) && self.survey_marks.paths().len() >= MAX_SURVEY_CELLS {
             // Marks of photos that are gone (not merely filtered out) must not keep new ones out.
-            let entries = self.catalog.base_entries();
+            let gone: Vec<String> = self
+                .survey_marks
+                .paths()
+                .iter()
+                .filter(|marked| !self.is_listed_photo(marked))
+                .cloned()
+                .collect();
             self.survey_marks
-                .retain(|marked| entries.iter().any(|entry| eq_ignore_case(entry.path(), marked)));
+                .retain(|marked| !gone.iter().any(|lost| lost == marked));
         }
         self.survey_marks.toggle(&path)
+    }
+
+    /// `marked` is the path of a photo of the folder, shown or hidden. The other file of a capture pair is not.
+    fn is_listed_photo(&self, marked: &str) -> bool {
+        (0..self.catalog.count()).any(|at| eq_ignore_case(self.catalog.path_at(at), marked))
+            || self
+                .catalog
+                .hidden_entries()
+                .iter()
+                .any(|entry| eq_ignore_case(entry.path(), marked))
     }
 
     /// Rust-only (W4): Ctrl+click on a grid or filmstrip cell. `path` and `folder_epoch` are those of the cell.
@@ -328,22 +344,25 @@ impl MainViewModel {
 
     /// The status line of a mark.
     fn show_mark_outcome(&mut self, outcome: MarkOutcome) -> ChangeSet {
-        let count = self.live_survey_marks();
-        self.show_survey_text(match outcome {
-            MarkOutcome::Marked => FeatureText::SurveyMarked { count },
-            MarkOutcome::Unmarked => FeatureText::SurveyUnmarked { count },
+        let sentence = match outcome {
+            MarkOutcome::Marked => FeatureText::SurveyMarked {
+                count: self.live_survey_marks(),
+            },
+            MarkOutcome::Unmarked => FeatureText::SurveyUnmarked {
+                count: self.live_survey_marks(),
+            },
             MarkOutcome::Full => FeatureText::SurveyMarksFull,
             MarkOutcome::Refused => return ChangeSet::default(),
-        })
+        };
+        self.show_survey_text(sentence)
     }
 
     /// The marks of photos still in the catalog (a filtered-out one counts). The others are kept for an Undo.
     fn live_survey_marks(&self) -> usize {
-        let entries = self.catalog.base_entries();
         self.survey_marks
             .paths()
             .iter()
-            .filter(|marked| entries.iter().any(|entry| eq_ignore_case(entry.path(), marked)))
+            .filter(|marked| self.is_listed_photo(marked))
             .count()
     }
 

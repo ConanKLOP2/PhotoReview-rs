@@ -4,15 +4,19 @@ use crate::support;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
+use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
 use pr_app::coordinators::traits::IFolderLoadSink;
 use pr_app::input::primitives::RectD;
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::localization::feature_texts::{self, FeatureText};
 use pr_app::viewmodels::compare_view::{CompareGesture, CompareRequest};
 use pr_app::viewmodels::survey::MarkOutcome;
-use pr_core::metadata::{Rating, Replaced, XmpChange};
+use pr_core::library::meta::{ExifMeta, XmpMeta};
+use pr_core::library::view::Filter;
+use pr_core::metadata::{LabelNames, Rating, Replaced, XmpChange};
 use pr_core::model::{LoadingMode, RawPairMode};
 use support::main_env::{EnvOptions, MainEnv, update_settings};
 use support::preview_fakes::lock;
@@ -548,5 +552,71 @@ fn an_undo_brings_the_mark_back_into_the_count() {
     assert_eq!(
         env.vm.status_text(),
         feature_texts::english(FeatureText::SurveyMarked { count: 2 })
+    );
+}
+
+/// The camera of a photo is its file name, so a camera filter picks the photos to show.
+struct NameAsCamera;
+
+impl MetadataSource for NameAsCamera {
+    fn exif(&self, photo: &str) -> Option<ExifMeta> {
+        Some(ExifMeta {
+            camera: Some(MainEnv::leaf(photo)),
+            ..ExifMeta::default()
+        })
+    }
+
+    fn label_names(&self) -> LabelNames {
+        LabelNames::default()
+    }
+
+    fn xmp(&self, _photo: &str, _names: &LabelNames) -> XmpMeta {
+        XmpMeta::default()
+    }
+}
+
+impl PreloadGate for NameAsCamera {
+    fn wait_idle(&self, _timeout: Duration) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_filtered_out_mark_counts_and_the_mark_of_a_removed_photo_does_not() {
+    let (mut env, _) = album(&["a.jpg", "b.jpg", "c.jpg", "d.jpg"]);
+    env.vm
+        .set_metadata_index(Arc::new(NameAsCamera), Arc::new(NameAsCamera));
+    mark(&mut env, 0);
+    mark(&mut env, 1);
+    env.vm.apply_library_view(
+        Filter {
+            cameras: ["b.jpg", "c.jpg", "d.jpg"].map(str::to_owned).to_vec(),
+            ..Filter::default()
+        },
+        None,
+    );
+    env.settle();
+    assert_eq!(env.vm.catalog().hidden_count(), 1);
+
+    env.vm.last();
+    env.settle();
+    env.vm.mark_for_survey();
+    assert_eq!(
+        env.vm.status_text(),
+        feature_texts::english(FeatureText::SurveyMarked { count: 3 })
+    );
+
+    env.vm.clear_library_view();
+    env.settle();
+    env.vm.first();
+    env.settle();
+    env.vm.recycle(); // a.jpg
+    env.settle();
+    env.vm.last();
+    env.settle();
+    env.vm.mark_for_survey();
+    assert_eq!(
+        env.vm.status_text(),
+        feature_texts::english(FeatureText::SurveyUnmarked { count: 1 })
     );
 }

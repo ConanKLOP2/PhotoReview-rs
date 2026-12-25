@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use pr_core::catalog::types::CatalogEntry;
 use pr_core::library::meta::{CaptureDay, ExifMeta, FlagValue, Loaded, PhotoMeta, Stars, XmpMeta};
-use pr_core::library::view::{Filter, SortKey, SortSpec, ViewPlan, facet_counts, plan_view};
+use pr_core::library::view::{Filter, SortKey, SortSpec, ViewPlan, facet_counts, facet_counts_of, plan_view};
 use pr_core::time::DateTimeUtc;
 
 /// A folder: entries in input order and what has been read for them.
@@ -436,4 +436,39 @@ fn facet_counts_take_references_and_keep_the_first_spelling_seen() {
     assert_eq!(forward.cameras, [("Canon".to_owned(), 2)]);
     let backward = facet_counts(folder.entries.iter().rev(), meta_of);
     assert_eq!(backward.cameras, [("CANON".to_owned(), 2)]);
+}
+
+#[test]
+fn facet_counts_keep_the_first_spelling_of_repeats_and_list_them_in_natural_order() {
+    let spellings = ["b10", "canon a01", "B2", "CANON A1", "Canon A01", "canon a1", "b10"];
+    let metas = spellings.map(|name| {
+        read(
+            Some(exif(name, "Lens", 100, at(1, 0))),
+            xmp(0, FlagValue::Unflagged, Some(name)),
+        )
+    });
+    let expected = [
+        ("B2".to_owned(), 1),
+        ("b10".to_owned(), 2),
+        ("canon a01".to_owned(), 2),
+        ("CANON A1".to_owned(), 2),
+    ];
+
+    let counts = facet_counts_of(metas);
+
+    assert_eq!(counts.cameras, expected);
+    let labels: Vec<_> = expected.iter().map(|(name, n)| (Some(name.clone()), *n)).collect();
+    assert_eq!(counts.labels, labels);
+    assert_eq!(counts.lenses, [("Lens".to_owned(), 7)]);
+}
+
+#[test]
+fn facet_counts_of_a_photo_without_values_are_pending() {
+    let known = read(Some(exif("Canon", "Lens", 100, at(1, 0))), XmpMeta::default());
+
+    let counts = facet_counts_of([None, known, None]);
+
+    assert_eq!((counts.exif_pending, counts.xmp_pending), (2, 2));
+    assert_eq!(counts.cameras, [("Canon".to_owned(), 1)]);
+    assert_eq!(counts.ratings, [1, 0, 0, 0, 0, 0]);
 }
