@@ -2,7 +2,7 @@
 //! move/copy, deleting a missing file succeeds, listings sorted like NTFS. Faults can be injected per operation and
 //! path, and every operation is counted so tests can assert "no extra disk read" (AGENTS.md priority 1).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{self, Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -50,6 +50,7 @@ struct State {
     files: HashMap<String, Entry>,
     dirs: BTreeMap<String, PathBuf>,
     unreadable: HashMap<String, String>,
+    hidden: HashSet<String>,
     faults: Vec<Fault>,
     counts: HashMap<FsOp, usize>,
     stored_names_override: Option<Vec<String>>,
@@ -108,6 +109,11 @@ impl FakeFileSystem {
     /// Adds a folder and its parents.
     pub fn add_dir(&self, path: impl AsRef<Path>) {
         add_dirs(&mut self.lock(), path.as_ref());
+    }
+
+    /// `is_hidden_or_system` answers `true` for the folder `path`.
+    pub fn set_hidden(&self, path: impl AsRef<Path>) {
+        self.lock().hidden.insert(key(path.as_ref()));
     }
 
     pub fn file_content(&self, path: impl AsRef<Path>) -> Option<Vec<u8>> {
@@ -478,6 +484,10 @@ impl FileSystem for FakeFileSystem {
             Some(reason) => Err(reason.clone()),
             None => Ok(()),
         }
+    }
+
+    fn is_hidden_or_system(&self, path: &Path) -> io::Result<bool> {
+        Ok(self.lock().hidden.contains(&key(path)))
     }
 
     fn enumerate_directories(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {

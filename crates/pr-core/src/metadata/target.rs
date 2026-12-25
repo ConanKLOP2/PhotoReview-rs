@@ -6,6 +6,7 @@
 //!
 //! [`metadata_target`] (R7) also names the JPEG itself, only when its caller asks for embedded XMP.
 
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -160,6 +161,59 @@ pub fn read_jpeg_xmp(fs: &dyn FileSystem, photo: &str, names: &LabelNames) -> io
         .unwrap_or_default())
 }
 
+/// [`read_jpeg_xmp`] for values that are stored: XMP the parser refuses is an `Err` too, not "nothing set".
+pub fn try_read_jpeg_xmp(fs: &dyn FileSystem, photo: &str, names: &LabelNames) -> io::Result<XmpMetadata> {
+    if !is_jpeg(photo) {
+        return Ok(XmpMetadata::default());
+    }
+    let mut stream = fs.open_read_shared(Path::new(photo), 4096)?;
+    match head_packet(stream.as_mut())? {
+        Some(packet) => read(&packet, names)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("XMP refused: {error:?}"))),
+        None => Ok(XmpMetadata::default()),
+    }
+}
+
+/// Which sidecar each photo of one folder shows, decided as [`read_photo_sidecar`] decides it but from the file names
+/// of the folder alone, so a listing needs no further disk access.
+#[derive(Debug)]
+pub struct FolderSidecars<'a> {
+    /// Every file, by `ignore_case_key`.
+    files: HashMap<String, &'a str>,
+    /// Base names that have a RAW other than DNG.
+    raw_bases: HashSet<String>,
+}
+
+impl<'a> FolderSidecars<'a> {
+    /// `names`: the names, without the folder, of ALL files of the folder, not of the photos alone.
+    pub fn new(names: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut files = HashMap::new();
+        let mut raw_bases = HashSet::new();
+        for name in names {
+            if is_sidecar_owning_raw(name) && !is_dng(name) {
+                raw_bases.insert(ignore_case_key(get_file_name_without_extension(name)));
+            }
+            files.insert(ignore_case_key(name), name);
+        }
+        Self { files, raw_bases }
+    }
+
+    /// The listed name of the sidecar that the photo `name` takes its values from.
+    pub fn sidecar_of(&self, name: &str) -> Option<&'a str> {
+        let base = get_file_name_without_extension(name);
+        if base.is_empty() || !may_own_sidecar(name) {
+            return None;
+        }
+        let sidecar = *self.files.get(&ignore_case_key(&format!("{base}.xmp")))?;
+        if is_jpeg(name) && !self.raw_bases.contains(&ignore_case_key(base)) {
+            return None;
+        }
+        let of_another_image = (is_sidecar_owning_raw(base) || is_supported_with(base, false, true))
+            && self.files.contains_key(&ignore_case_key(base));
+        (!of_another_image).then_some(sidecar)
+    }
+}
+
 /// The bytes of the sidecar `photo` shows; `None` when it shows nothing (it has none or gets none). The sidecar is
 /// opened first: without one, the folder is never listed. `Err` when the folder or the sidecar cannot be read.
 pub fn read_photo_sidecar(fs: &dyn FileSystem, photo: &str) -> io::Result<Option<Vec<u8>>> {
@@ -181,6 +235,12 @@ pub fn read_photo_sidecar(fs: &dyn FileSystem, photo: &str) -> io::Result<Option
         Some(stream) => read_limited(stream).map(Some),
         None => read_bytes(fs, &target.sidecar),
     }
+}
+
+/// The bytes of the sidecar a listing named ([`FolderSidecars::sidecar_of`]); the disk is asked nothing else. `Err`
+/// when it cannot be read, also when it is gone since the listing: a vanished drive must not pass for "no sidecar".
+pub fn read_listed_sidecar(fs: &dyn FileSystem, sidecar: &Path) -> io::Result<Vec<u8>> {
+    read_limited(fs.open_read_shared(sidecar, 64 * 1024)?)
 }
 
 /// The values in the sidecar of `photo`, read now. Nothing is set when the photo gets no sidecar, has none or has one
