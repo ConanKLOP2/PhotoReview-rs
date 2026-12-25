@@ -185,9 +185,8 @@ pub(super) struct CompareProgress {
     /// `StatusFormatter.CompareSizeSuffix(..)` or empty (C# `leftSize` / `rightSize`).
     pub(super) left_size: String,
     pub(super) right_size: String,
-    /// The lengths behind the two suffixes; `None` when the size is off or unknown.
-    pub(super) left_bytes: Option<i64>,
-    pub(super) right_bytes: Option<i64>,
+    /// Both lengths were read and they differ, so the contents differ.
+    pub(super) lengths_differ: bool,
     /// C# `currentIndex` argument of `LoadAsync`: the (rebased) index at the moment the load started.
     pub(super) current_index: i32,
     /// C# `totalFiles` argument of `LoadAsync`: the catalog count at the moment the load started.
@@ -294,8 +293,7 @@ impl ImagePresenter {
             },
             left_size: String::new(),
             right_size: String::new(),
-            left_bytes: None,
-            right_bytes: None,
+            lengths_differ: false,
             current_index: nav.request.index,
             total_files: catalog_count(env),
         });
@@ -416,8 +414,8 @@ impl ImagePresenter {
             if let Some(bytes) = right {
                 progress.right_size = status::compare_size_suffix(bytes, &env.format);
             }
-            progress.left_bytes = left;
-            progress.right_bytes = right;
+            // A file symlink reports 0 here, not its target's length, so 0 proves nothing: hash such a pair.
+            progress.lengths_differ = matches!((left, right), (Some(l), Some(r)) if l != r && l.min(r) > 0);
         }
         self.finish_compare_sizes(env, nav);
     }
@@ -429,8 +427,7 @@ impl ImagePresenter {
             Phase::AwaitCompare(progress) => (
                 progress.left_size.clone(),
                 progress.right_size.clone(),
-                // A file symlink reports 0 here, not its target's length, so 0 proves nothing: hash such a pair.
-                matches!((progress.left_bytes, progress.right_bytes), (Some(l), Some(r)) if l != r && l.min(r) > 0),
+                progress.lengths_differ,
                 progress.pair.clone(),
             ),
             _ => return,
