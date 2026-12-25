@@ -42,6 +42,7 @@ use super::navigation::{Deferred, OwnershipRequest, PendingOpen};
 use super::notify_move::SinkLog;
 use super::rating::{AfterWrites, RatingSwitch, RatingSwitchEvent};
 use super::searches::{SearchesEvent, SearchesState};
+use super::versions::{VersionsEvent, VersionsState};
 use super::workspace::{WorkspaceEvent, WorkspaceState};
 use crate::coordinators::batch_files::BatchFilesEvent;
 use crate::coordinators::develop::{EditSource, ToneRenderer};
@@ -723,6 +724,8 @@ pub enum MainEvent {
     Export(ExportEvent),
     /// Rust-only (E4): a recipe was read or stored, or the save delay elapsed.
     Edit(EditEvent),
+    /// Rust-only: the versions of a photo were listed or changed.
+    Versions(VersionsEvent),
     /// Rust-only (W4): `workspace.json` was written.
     Workspace(WorkspaceEvent),
     /// Rust-only (multi-select): one step of a batch ended.
@@ -988,6 +991,8 @@ pub struct MainViewModel {
 
     // ---- Rust-only (E4): edit mode and its delayed saves (`edit`) ----
     pub(super) edit: EditMode,
+    /// Rust-only: the versions of the edits.
+    pub(super) versions: VersionsState,
 
     // ---- Rust-only (W4): the workspace layout (`workspace`) ----
     pub(super) workspace: WorkspaceState,
@@ -1108,6 +1113,7 @@ impl MainViewModel {
             rating_covers: None,
             export: ExportState::default(),
             edit: EditMode::default(),
+            versions: VersionsState::default(),
             workspace: WorkspaceState::default(),
         }
     }
@@ -1562,6 +1568,7 @@ impl MainViewModel {
         result.merge(self.try_apply_view());
         // Rust-only (L8): last, so that the status line of the action does not cover it.
         result.merge(self.report_follow_failures());
+        result.merge(self.report_version_failures());
         // Rust-only (W4): Develop may wait for a photo that is on screen now.
         result.merge(self.sync_develop_intent());
         result
@@ -1590,6 +1597,7 @@ impl MainViewModel {
             MainEvent::Searches(event) => self.handle_searches_event(event),
             MainEvent::Export(event) => self.handle_export_event(event),
             MainEvent::Edit(event) => self.handle_edit_event(event),
+            MainEvent::Versions(event) => self.handle_versions_event(event),
             MainEvent::Workspace(event) => self.handle_workspace_event(event),
             MainEvent::BatchFiles(event) => self.handle_batch_event(event),
             MainEvent::BatchEdit(event) => self.handle_batch_edit_event(event),

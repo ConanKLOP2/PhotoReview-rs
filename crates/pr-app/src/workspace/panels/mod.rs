@@ -46,6 +46,7 @@ pub mod presets;
 pub mod rating;
 pub mod searches;
 pub mod sharpness;
+pub mod versions;
 
 /// What the window knows that the view model does not.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -95,6 +96,7 @@ pub(crate) fn want(vm: &mut MainViewModel, visible: &[PanelKind]) -> ChangeSet {
     result.merge(folders::want(vm, visible.contains(&PanelKind::Folders)));
     result.merge(keywords::want(vm, visible.contains(&PanelKind::Keywords)));
     result.merge(searches::want(vm, visible.contains(&PanelKind::Searches)));
+    result.merge(versions::want(vm, visible.contains(&PanelKind::Versions)));
     // A drag cannot outlive its slider (the panel is closed or gone in mid-drag).
     // The crop frame is dragged without that panel.
     let holder = vm.edit_drag_param().map(edit_rows::panel_of);
@@ -176,6 +178,7 @@ macro_rules! registry {
 registry! {
     Navigator => navigator, Left;
     Presets => presets, Left;
+    Versions => versions, Left;
     Folders => folders, Left;
     Collections => collections, Left;
     Filters => filters, Left;
@@ -224,6 +227,7 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
         .filter(|kind| {
             let module = match kind {
                 PanelKind::Presets
+                | PanelKind::Versions
                 | PanelKind::Develop
                 | PanelKind::Curve
                 | PanelKind::ColourMix
