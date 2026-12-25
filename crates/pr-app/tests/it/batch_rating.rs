@@ -19,10 +19,13 @@ use pr_app::viewmodels::main::WorkspaceStore;
 use pr_app::workspace::layout::WorkspaceView;
 use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::io::physical::PhysicalFileSystem;
+use pr_core::library::collections::CollectionStore;
+use pr_core::library::index::{LibraryFollow, LibraryStore, PhotoRecord, SettingsMarks, Shard, Staleness};
 use pr_core::library::meta::{ExifMeta, Stars, XmpMeta};
 use pr_core::metadata::{LabelNames, Rating, Replaced, XmpChange, patch_jpeg, read_jpeg_xmp, read_photo_xmp};
 use pr_core::model::RawPairMode;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
+use pr_test_support::RecordingLog;
 use support::main_env::{EnvOptions, MainEnv};
 use support::preview_fakes::{Gate, lock};
 
@@ -704,4 +707,117 @@ fn a_window_close_waits_for_every_write_of_the_batch() {
     rig.env.settle();
 
     assert_eq!(lock(&writer.calls).len(), 4);
+}
+
+/// An empty library, connected to the view model.
+fn follow_library(env: &mut MainEnv) -> Arc<LibraryStore> {
+    let data = std::path::PathBuf::from(env.folder("library-data"));
+    let store = Arc::new(LibraryStore::new(
+        Arc::new(PhysicalFileSystem),
+        Arc::new(RecordingLog::new()),
+        data.join("library.json"),
+        data.join("library-index"),
+    ));
+    env.vm
+        .set_library_follow(Arc::new(LibraryFollow::new(Arc::clone(&store))));
+    store
+}
+
+/// `folder` as a root of the library, every photo indexed as unrated.
+fn index_unrated(store: &LibraryStore, folder: &str) {
+    store.add_root(folder).expect("root");
+    let photos = ["0.jpg", "1.jpg", "2.jpg", "3.jpg"]
+        .iter()
+        .map(|name| {
+            let mut record = PhotoRecord::unread((*name).to_owned(), None);
+            record.set_read(None, &XmpMeta::default());
+            record
+        })
+        .collect();
+    let shard = Shard {
+        folder: folder.to_owned(),
+        marks: SettingsMarks::default(),
+        stale: Staleness::default(),
+        changes: 0,
+        photos,
+    };
+    store.write_shard(&shard).expect("shard");
+}
+
+/// [`follow_library`] with the folder of the photos indexed.
+fn connect_library(rig: &mut Rig) -> Arc<LibraryStore> {
+    let store = follow_library(&mut rig.env);
+    index_unrated(&store, &rig.folder);
+    store
+}
+
+fn indexed_stars(store: &LibraryStore, folder: &str) -> Vec<u8> {
+    let shard = store.read_shard(folder).expect("read").expect("indexed");
+    shard
+        .photos
+        .iter()
+        .map(|record| record.meta().xmp.ready().expect("read").rating.value())
+        .collect()
+}
+
+#[test]
+fn without_a_library_a_second_rating_in_a_folder_does_not_hold_a_close() {
+    let mut rig = Rig::scripted(&Arc::new(Scripted::default()));
+    follow_library(&mut rig.env);
+    rig.rate(3);
+    rig.rate(4);
+
+    assert!(!rig.env.vm.defer_close_for_file_action());
+}
+
+#[test]
+fn a_rating_key_reaches_the_library_index_when_another_folder_opens() {
+    let mut rig = Rig::scripted(&Arc::new(Scripted::default()));
+    let store = connect_library(&mut rig);
+    rig.rate(4);
+    assert_eq!(indexed_stars(&store, &rig.folder), [0, 0, 0, 0]);
+
+    let (other, _) = rig.env.images("other", &["x.jpg"]);
+    rig.env.open(&other);
+    rig.env.settle();
+
+    assert_eq!(indexed_stars(&store, &rig.folder), [4, 0, 0, 0]);
+}
+
+#[test]
+fn the_end_of_a_rating_batch_writes_the_library_index() {
+    let mut rig = Rig::scripted(&Arc::new(Scripted::default()));
+    let store = connect_library(&mut rig);
+    rig.select_all();
+
+    rig.rate(4);
+
+    assert_eq!(indexed_stars(&store, &rig.folder), [4, 4, 4, 4]);
+}
+
+/// The follower is connected before the writer, and a list opens without the folder load that also writes.
+#[test]
+fn a_rating_key_reaches_the_library_index_when_a_collection_opens() {
+    let mut library = None;
+    let mut rig = Rig::new(&["0.jpg", "1.jpg", "2.jpg", "3.jpg"], |env| {
+        library = Some(follow_library(env));
+        env.vm.set_metadata_writer(Arc::new(Scripted::default()), true);
+        let file = env.root.join("data").join("collections.json");
+        let collections = Arc::new(CollectionStore::new(Arc::new(PhysicalFileSystem), file));
+        let member = Path::new(&env.folder("album")).join("1.jpg");
+        collections
+            .add("Trip", &[member.to_string_lossy().into_owned()])
+            .expect("collection");
+        env.vm.set_collection_store(collections);
+    });
+    let store = library.expect("connected");
+    index_unrated(&store, &rig.folder);
+    rig.rate(4);
+    assert_eq!(indexed_stars(&store, &rig.folder), [0, 0, 0, 0]);
+
+    rig.env.vm.open_collection_everywhere("Trip");
+    rig.env.settle();
+
+    assert!(rig.env.vm.is_list_view());
+    assert_eq!(indexed_stars(&store, &rig.folder), [4, 0, 0, 0]);
 }

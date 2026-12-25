@@ -553,6 +553,7 @@ impl MainViewModel {
         if required_epoch.is_some_and(|required| required != self.folder_load_epoch) {
             return Ok(self.complete_without_load(folder, purpose));
         }
+        self.flush_library_follow();
         self.open_requests += 1;
         let number = self.open_requests;
         if purpose == OpenPurpose::User {

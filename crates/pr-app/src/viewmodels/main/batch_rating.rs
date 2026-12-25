@@ -401,6 +401,7 @@ impl MainViewModel {
         let Some(mut run) = self.rating_batch.take() else {
             return ChangeSet::default();
         };
+        self.flush_library_follow();
         // Nothing held the value already, every write failed or Esc dropped them all.
         if !run.undo
             && !self

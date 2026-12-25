@@ -7,7 +7,7 @@ use crate::support;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
@@ -18,11 +18,12 @@ use pr_core::file_actions::batch::BatchStop;
 use pr_core::file_actions::companion_texts::{self, CompanionText};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::{CollectionStore, QUICK_COLLECTION};
+use pr_core::library::index::{LibraryFollow, LibraryStore, PhotoRecord, SettingsMarks, Shard, Staleness};
 use pr_core::library::meta::{ExifMeta, XmpMeta};
 use pr_core::metadata::LabelNames;
 use pr_core::model::{FileOperationType, RawPairMode};
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
-use pr_test_support::LogLevel;
+use pr_test_support::{LogLevel, RecordingLog};
 use support::main_env::{EnvOptions, MainEnv};
 use support::preview_fakes::lock;
 
@@ -638,4 +639,100 @@ fn one_photo_is_named_in_the_singular() {
         question(FileOperationType::Copy, 2, "Backup"),
         "Copy 2 photos (2 files) to this folder?\nBackup\n\nCtrl+Z does not undo a copy."
     );
+}
+
+/// The library with the folder of the photos as its root, indexed; connected to the view model.
+fn connect_library(rig: &mut Rig) -> Arc<LibraryStore> {
+    let data = PathBuf::from(rig.env.folder("library-data"));
+    let store = Arc::new(LibraryStore::new(
+        Arc::new(PhysicalFileSystem),
+        Arc::new(RecordingLog::new()),
+        data.join("library.json"),
+        data.join("library-index"),
+    ));
+    store.add_root(&rig.folder).expect("root");
+    let shard = Shard {
+        folder: rig.folder.clone(),
+        marks: SettingsMarks::default(),
+        stale: Staleness::default(),
+        changes: 0,
+        photos: NAMES
+            .iter()
+            .map(|name| PhotoRecord::unread((*name).to_owned(), None))
+            .collect(),
+    };
+    store.write_shard(&shard).expect("shard");
+    rig.env
+        .vm
+        .set_library_follow(Arc::new(LibraryFollow::new(Arc::clone(&store))));
+    store
+}
+
+fn indexed(store: &LibraryStore, folder: &str) -> Vec<String> {
+    let shard = store.read_shard(folder).expect("read").expect("indexed");
+    shard.photos.iter().map(|record| record.name().to_owned()).collect()
+}
+
+#[test]
+fn a_cancelled_move_writes_the_moved_record_into_the_library_index() {
+    let mut rig = Rig::with_three();
+    let store = connect_library(&mut rig);
+    rig.run_to_first_file(MOVE_ACTION);
+
+    assert!(rig.env.vm.cancel_batch());
+    rig.env.settle();
+
+    assert_eq!(indexed(&store, &rig.folder), ["1.jpg", "2.jpg", "3.jpg", "4.jpg"]);
+    let sorted = rig.path("Sorted").to_string_lossy().into_owned();
+    assert_eq!(indexed(&store, &sorted), ["0.jpg"]);
+    let source = store.read_shard(&rig.folder).expect("read").expect("indexed");
+    assert!(!source.needs_update());
+}
+
+#[test]
+fn a_window_close_waits_for_the_library_index() {
+    let mut rig = Rig::new();
+    let store = connect_library(&mut rig);
+    rig.run(MOVE_ACTION);
+    assert_eq!(indexed(&store, &rig.folder).len(), 5, "one action writes no record");
+    assert!(rig.env.vm.defer_close_for_file_action());
+
+    let closed = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&closed);
+    assert!(
+        !rig.env
+            .vm
+            .when_file_action_idle(Box::new(move || flag.store(true, Ordering::SeqCst)))
+    );
+    rig.env.settle();
+
+    assert!(closed.load(Ordering::SeqCst));
+    assert_eq!(indexed(&store, &rig.folder).len(), 4);
+}
+
+#[test]
+fn a_move_and_its_undo_leave_the_library_folder_fresh_after_another_folder_opens() {
+    let mut rig = Rig::new();
+    let store = connect_library(&mut rig);
+    rig.run(MOVE_ACTION);
+    rig.undo();
+    let (other, _) = rig.env.images("other", &["x.jpg"]);
+    rig.env.open(&other);
+    rig.env.settle();
+
+    assert_eq!(indexed(&store, &rig.folder), NAMES);
+    let source = store.read_shard(&rig.folder).expect("read").expect("indexed");
+    assert!(!source.needs_update());
+}
+
+#[test]
+fn the_undo_of_a_batch_move_writes_the_records_back() {
+    let mut rig = Rig::with_three();
+    let store = connect_library(&mut rig);
+    rig.run(MOVE_ACTION);
+    assert_eq!(indexed(&store, &rig.folder), ["3.jpg", "4.jpg"]);
+
+    rig.undo();
+
+    assert_eq!(indexed(&store, &rig.folder), NAMES);
 }

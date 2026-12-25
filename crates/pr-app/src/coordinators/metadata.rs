@@ -19,7 +19,8 @@
 //! - a batch ([`MetadataCoordinator::submit_batch`]) is one such write per photo, queued in one pass; its records are
 //!   collected and undone together ([`MetadataCoordinator::take_undo_batch`]);
 //! - with the JPEG switch on (R7b) a change goes to two places: the sidecar, when the photo gets one, and the XMP inside
-//!   the JPEG ([`WriteRequest`]). Each place succeeds or fails on its own, and an undo remembers each one's old value.
+//!   the JPEG ([`WriteRequest`]). Each place succeeds or fails on its own, and an undo remembers each one's old value;
+//! - what was written is noted for the index of the library folders ([`MetadataCoordinator::set_library_follow`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -32,6 +33,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use pr_core::abstractions::{Clock, FileReplacer, FileStat, FileSystem, UiAction};
 use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension};
 use pr_core::file_actions::rename::PathKeyMap;
+use pr_core::library::index::LibraryFollow;
 use pr_core::metadata::{
     BackupStore, BackupUsage, LabelNames, Replaced, SidecarError, SidecarWriter, TargetRefusal, XmpChange, XmpMetadata,
     metadata_key, read, read_jpeg_xmp, read_photo_sidecar, sidecar_target,
@@ -40,6 +42,7 @@ use pr_core::settings::metadata_settings::{MetadataSettings, MetadataSettingsFil
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 
+use crate::coordinators::collection_paths::mark_library_later;
 use crate::coordinators::zoom_detail::{BackgroundRunner, catch_job};
 pub use crate::localization::feature_texts::Place;
 use crate::localization::feature_texts::{FeatureText, ValueText, text_for};
@@ -1148,6 +1151,8 @@ pub struct MetadataCoordinator {
     reading: Option<u64>,
     /// Waiters of a window close (registered through a shared borrow).
     idle_waiters: Mutex<Vec<UiAction>>,
+    /// The index of the library folders, told what was written.
+    library: Option<Arc<LibraryFollow>>,
 }
 
 impl fmt::Debug for MetadataCoordinator {
@@ -1178,7 +1183,13 @@ impl MetadataCoordinator {
             forgotten: HashMap::new(),
             reading: None,
             idle_waiters: Mutex::new(Vec::new()),
+            library: None,
         }
+    }
+
+    /// What is written from here on is noted for the index of the library folders, which the owner flushes.
+    pub fn set_library_follow(&mut self, follow: Arc<LibraryFollow>) {
+        self.library = Some(follow);
     }
 
     /// Accept one change of `photo`. A waiting change of the same photo and field is replaced.
@@ -1639,9 +1650,19 @@ impl MetadataCoordinator {
         let queue = Arc::clone(&self.queue);
         let writer = Arc::clone(&self.writer);
         let report = Arc::clone(&self.report);
+        let library = self.library.clone();
+        let runner = Arc::clone(&self.runner);
         self.runner.run(
             "metadata-write",
-            Box::new(move || drain(&queue, writer.as_ref(), report.as_ref())),
+            Box::new(move || {
+                drain(
+                    &queue,
+                    writer.as_ref(),
+                    report.as_ref(),
+                    library.as_ref(),
+                    runner.as_ref(),
+                );
+            }),
         );
     }
 }
@@ -1653,7 +1674,13 @@ enum Job {
 }
 
 /// The worker: write, then read, until nothing is runnable.
-fn drain(queue: &Mutex<Queue>, writer: &dyn MetadataWriter, report: &(dyn Fn(MetadataEvent) + Send + Sync)) {
+fn drain(
+    queue: &Mutex<Queue>,
+    writer: &dyn MetadataWriter,
+    report: &(dyn Fn(MetadataEvent) + Send + Sync),
+    library: Option<&Arc<LibraryFollow>>,
+    runner: &dyn BackgroundRunner,
+) {
     loop {
         let next = {
             let mut queue = lock(queue);
@@ -1694,6 +1721,10 @@ fn drain(queue: &Mutex<Queue>, writer: &dyn MetadataWriter, report: &(dyn Fn(Met
                         }
                     },
                 );
+                // Before the report: who hears of the write finds it noted.
+                if let Some(library) = library {
+                    note_written(library, &change, &report);
+                }
                 Done::Write {
                     change,
                     report: Box::new(report),
@@ -1705,5 +1736,41 @@ fn drain(queue: &Mutex<Queue>, writer: &dyn MetadataWriter, report: &(dyn Fn(Met
             }
         };
         report(MetadataEvent(done));
+        // Not here: a mark may wait for the index, and the next write would wait with it.
+        if let Some(library) = library {
+            mark_library_later(library, runner);
+        }
+    }
+}
+
+/// Notes what a write changed in the values the photo shows; nothing after a failure that left the files as they were.
+fn note_written(library: &LibraryFollow, change: &Change, report: &WriteReport) {
+    let panicked =
+        |place: &Option<Result<Replaced, MetadataFailure>>| matches!(place, Some(Err(MetadataFailure::Panicked(_))));
+    // A JPEG that was saved while the sidecar failed is shown only without a sidecar, which the report does not tell.
+    let half = matches!(&report.sidecar, Some(Err(failure)) if !matches!(failure, MetadataFailure::Refused(_)))
+        && matches!(report.jpeg, Some(Ok(_)));
+    // A writer that panicked may have written.
+    let unknown = !matches!(report.sidecar, Some(Ok(_))) && (panicked(&report.sidecar) || panicked(&report.jpeg));
+    if half || unknown {
+        library.doubted(&change.photo);
+        return;
+    }
+    let shown = match (&report.sidecar, &report.jpeg) {
+        (Some(Ok(replaced)), _) => Some((change.photo.as_str(), replaced, &change.change, true)),
+        // The JPEG is shown only when the photo has no sidecar.
+        (None | Some(Err(MetadataFailure::Refused(_))), Some(Ok(replaced))) => change
+            .jpeg
+            .as_ref()
+            .map(|jpeg| (jpeg.path.as_str(), replaced, &jpeg.value, false)),
+        _ => None,
+    };
+    let Some((photo, replaced, asked, in_sidecar)) = shown else {
+        return;
+    };
+    match replaced {
+        Replaced::Value { written, .. } => library.changed(photo, written, in_sidecar),
+        Replaced::Unknown => library.changed(photo, asked, in_sidecar),
+        Replaced::Nothing => {}
     }
 }

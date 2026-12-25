@@ -59,6 +59,8 @@ pub enum SearchText<'a> {
     },
     NeverUpdated,
     FirstScan,
+    /// The index of a folder may not list what is in it now.
+    NeedsUpdate,
     RootOffline,
     RootGone,
     LibraryUnreadable,
@@ -253,6 +255,11 @@ pub fn text(code: &str, sentence: SearchText<'_>) -> String {
             code,
             "The first update reads every photo once and may take minutes on a hard disk.",
             "Lần cập nhật đầu đọc mỗi ảnh một lần và có thể mất vài phút trên ổ cứng.",
+        ),
+        T::NeedsUpdate => pick(
+            code,
+            "Files changed here; update the folder.",
+            "Tệp ở đây đã đổi; hãy cập nhật thư mục.",
         ),
         T::RootOffline => pick(
             code,

@@ -570,7 +570,11 @@ impl MainViewModel {
             self.hold_for_workspace(waiter);
             return false;
         }
-        self.file_action_gate.when_released(waiter)
+        // Rust-only: the index of the library folders is written before the window goes.
+        match self.hold_for_library_follow(waiter) {
+            Ok(()) => false,
+            Err(waiter) => self.file_action_gate.when_released(waiter),
+        }
     }
 
     // ---- undo ----
@@ -1227,6 +1231,7 @@ impl MainViewModel {
                 || self.edit_retry_waiting()
                 // Rust-only (W4).
                 || self.workspace_outstanding()
+                || self.library_follow().is_some_and(|follow| follow.is_outstanding())
         };
         let defer = defer || exporting || merging || library;
         self.close_deferred.set(self.close_deferred.get() || defer);

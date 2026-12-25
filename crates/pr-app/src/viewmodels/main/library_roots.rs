@@ -7,18 +7,21 @@
 //! - A window close stops the scan and waits until the index it holds and the changes asked for are written.
 //! - A search result is shown as a list of photos (`list_view`), in the workspace layout only.
 //! - A running search is canceled when another folder, view or search is asked for.
+//! - The index follows what the app does to photos ([`LibraryFollow`]); a scan and a search write what it holds first.
+//! - Which folders ask for an update is read from their indexes: once, and again after a change of them.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pr_core::abstractions::{Clock, FileSystem, UiAction};
 use pr_core::edit::store::EditStore;
 use pr_core::library::collections::CollectionStore;
-use pr_core::library::index::{LibraryRoot, LibraryStore, is_within};
+use pr_core::library::index::{LibraryFollow, LibraryRoot, LibraryStore, is_within};
 use pr_core::library::json_store::StoreError;
 use pr_core::library::searches::{SavedSearch, Scope, SearchStore};
 use pr_core::library::view::SortSpec;
@@ -83,6 +86,8 @@ pub struct RootRow {
     pub updated: Option<String>,
     /// `None` until it was asked.
     pub state: Option<RootState>,
+    /// The index of it, or of a folder below it, may not list what is there now.
+    pub needs_update: bool,
 }
 
 /// What the library folders panel shows.
@@ -134,6 +139,8 @@ pub enum LibraryEvent {
         roots: Option<Vec<LibraryRoot>>,
     },
     Probed(Vec<(String, RootState)>),
+    /// The roots whose indexes ask for an update.
+    Stale(Vec<String>),
     Scan(ScanEvent),
     /// A search ended.
     Found {
@@ -177,6 +184,13 @@ pub(super) struct LibraryRootsState {
     /// The folder load the list was asked for.
     asked: Option<i64>,
     probes: usize,
+    /// By key, the roots that ask for an update.
+    stale: HashSet<String>,
+    /// The indexes were read for it, or are being read.
+    checked: bool,
+    checking: bool,
+    /// They changed while they were read.
+    check_again: bool,
     /// The root a scan runs on, and its counts so far.
     scanning: Option<(String, ScanSummary)>,
     last: Option<ScanSummary>,
@@ -192,6 +206,7 @@ impl LibraryRootsState {
         self.running.is_none()
             && self.queue.is_empty()
             && self.probes == 0
+            && !self.checking
             && self.scanning.is_none()
             && self.querying.is_none()
     }
@@ -203,6 +218,12 @@ impl LibraryRootsState {
                 .iter()
                 .chain(&self.queue)
                 .any(|job| !matches!(job, RootJob::Load))
+    }
+
+    pub(super) fn set_follow(&mut self, follow: Arc<LibraryFollow>) {
+        if let Some(connected) = self.connected.as_mut() {
+            connected.worker.set_follow(follow);
+        }
     }
 
     fn stop_scan(&self) {
@@ -236,6 +257,27 @@ fn run_job(
     }
 }
 
+/// The roots below which a folder that is there has an index asking for an update. Reads every index.
+fn stale_roots(file_system: &dyn FileSystem, store: &LibraryStore, roots: Vec<String>) -> Vec<String> {
+    let folders: Vec<String> = store
+        .shard_files()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|file| store.read_shard_file(file).ok().flatten())
+        // A folder that is gone, hidden or too deep is in no update, so it would ask for good.
+        .filter(|shard| {
+            shard.needs_update()
+                && file_system.directory_exists(Path::new(&shard.folder))
+                && store.scan_reaches(&roots, &shard.folder)
+        })
+        .map(|shard| shard.folder)
+        .collect();
+    roots
+        .into_iter()
+        .filter(|root| folders.iter().any(|folder| is_within(folder, root)))
+        .collect()
+}
+
 impl MainViewModel {
     /// Connect the library. Once, before the first key. Nothing is read until a panel asks.
     pub fn set_library(&mut self, deps: LibraryDeps) {
@@ -256,6 +298,7 @@ impl MainViewModel {
             Arc::clone(&deps.collections),
             Arc::clone(&self.log),
         ));
+        let follow = Arc::new(LibraryFollow::new(Arc::clone(&deps.store)));
         self.roots.connected = Some(Connected {
             worker: LibraryScanWorker::new(scanner, deps.scan_runner),
             file_system: deps.file_system,
@@ -265,6 +308,8 @@ impl MainViewModel {
             clock: deps.clock,
             query,
         });
+        // Over the same store. Without `library.json` it reads and creates nothing.
+        self.set_library_follow(follow);
     }
 
     pub(super) fn library_connected(&self) -> bool {
@@ -302,6 +347,7 @@ impl MainViewModel {
                 path: root.path.clone(),
                 updated: root.updated.map(|at| self.local_day(at)),
                 state: self.roots.states.get(&ignore_case_key(&root.path)).copied(),
+                needs_update: self.roots.stale.contains(&ignore_case_key(&root.path)),
             })
             .collect();
         let addable = self
@@ -484,6 +530,41 @@ impl MainViewModel {
         );
     }
 
+    /// Reads which roots ask for an update, on a worker of its own.
+    fn check_roots(&mut self) {
+        let Some(connected) = &self.roots.connected else {
+            return;
+        };
+        if self.roots.checking {
+            self.roots.check_again = true;
+            return;
+        }
+        self.roots.checked = true;
+        if self.roots.roots.is_empty() {
+            self.roots.stale.clear();
+            return;
+        }
+        let file_system = Arc::clone(&connected.file_system);
+        let store = Arc::clone(&connected.store);
+        let roots: Vec<String> = self.roots.roots.iter().map(|root| root.path.clone()).collect();
+        self.roots.checking = true;
+        let inbox = self.inbox.clone();
+        self.runner.run(
+            "library-stale",
+            Box::new(move || {
+                let stale = catch_job(|| stale_roots(file_system.as_ref(), &store, roots), |_| Vec::new());
+                inbox.send(MainEvent::Library(LibraryEvent::Stale(stale)));
+            }),
+        );
+    }
+
+    /// The index followed the app: what was read about the folders may be old. Nothing before a panel asked.
+    pub(super) fn check_followed_roots(&mut self) {
+        if self.roots.checked && !self.is_closed && !self.close_deferred.get() {
+            self.check_roots();
+        }
+    }
+
     fn note_roots(&mut self) -> ChangeSet {
         let mut result = self.note_panel_data(PanelKind::LibraryRoots);
         result.workspace &= self.workspace_layout_on();
@@ -499,6 +580,14 @@ impl MainViewModel {
                     .into_iter()
                     .map(|(folder, state)| (ignore_case_key(&folder), state))
                     .collect();
+                self.note_roots()
+            }
+            LibraryEvent::Stale(stale) => {
+                self.roots.checking = false;
+                self.roots.stale = stale.iter().map(|root| ignore_case_key(root)).collect();
+                if std::mem::take(&mut self.roots.check_again) {
+                    self.check_roots();
+                }
                 self.note_roots()
             }
             LibraryEvent::Scan(ScanEvent::Progress(summary)) => {
@@ -532,6 +621,7 @@ impl MainViewModel {
             let at = connected.clock.utc_now();
             self.queue_root_job(RootJob::Stamp(root, at));
         }
+        self.check_followed_roots();
         let result = self.note_roots();
         self.release_library_waiters();
         result
@@ -554,6 +644,17 @@ impl MainViewModel {
         }
         if !matches!(job, RootJob::Stamp(..)) {
             self.probe_roots();
+        }
+        // Not at every folder load: that would read every index again.
+        match job {
+            RootJob::Add(_) | RootJob::Remove(_) | RootJob::Find { .. } => {
+                if let Some(follow) = self.library_follow() {
+                    follow.forget_outside();
+                }
+                self.check_roots();
+            }
+            RootJob::Load if !self.roots.checked => self.check_roots(),
+            RootJob::Load | RootJob::Stamp(..) => {}
         }
         let mut result = self.note_roots();
         // What can be saved for which folders follows the roots.
@@ -652,6 +753,8 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let query = Arc::clone(&connected.query);
+        // Written first, so that a rating just given or a photo just moved is found.
+        let follow = self.library_follow().cloned();
         self.cancel_library_search();
         self.roots.query_cancel = CancelToken::new();
         let cancel = self.roots.query_cancel.clone();
@@ -670,7 +773,12 @@ impl MainViewModel {
             "library-query",
             Box::new(move || {
                 let result = catch_job(
-                    || query.run(&request, &cancel),
+                    || {
+                        if let Some(follow) = &follow {
+                            follow.flush();
+                        }
+                        query.run(&request, &cancel)
+                    },
                     |message| Err(LibraryQueryError::Index(io::Error::other(message))),
                 );
                 inbox.send(MainEvent::Library(LibraryEvent::Found {

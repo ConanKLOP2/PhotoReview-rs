@@ -812,6 +812,7 @@ impl MainViewModel {
                 .remember_destination(operation, folder, run.last_folder.as_deref());
         }
         self.release_active_turn();
+        self.flush_library_follow();
 
         if operation == FileOperationType::Copy && same_folder && listed.is_empty() && set_untouched {
             result.merge(self.clear_selection());
@@ -1105,6 +1106,7 @@ impl MainViewModel {
         let Some(run) = self.batch.undo.take() else {
             return ChangeSet::default();
         };
+        self.flush_library_follow();
         let still_here = !self.is_closed && run.epoch == self.folder_load_epoch;
         // Also true after a newer open that failed or still scans, as for the batch itself.
         let same_list = !self.is_closed
