@@ -107,14 +107,45 @@ pub fn align(
             refine_point(&reference_view, &moving_view, &coarse.homography, pair.from, scale)
         })
         .collect();
-    let refined = ransac(&measured, scale.max(2.0), RANSAC_SEED)
-        .filter(|fit| fit.inliers.len() >= MIN_REFINED && near_rotation(&fit.homography, width, height));
+    let refined = refit(&coarse.homography, &measured, scale, width, height);
     Ok(Alignment {
         homography: refined.as_ref().map_or(coarse.homography, |fit| fit.homography),
         matches,
         inliers,
         refined: refined.map_or(0, |fit| fit.inliers.len()),
     })
+}
+
+/// The model of the full-resolution points, when it may replace `coarse`: at least 12 of them agree, it is
+/// [`near_rotation`], and it puts every corner of the `width x height` reference frame within twice the coarse RANSAC
+/// tolerance of where `coarse` puts it. `scale` is the full-resolution pixels per analysis pixel. Points bunched in one
+/// part of the frame fit well there and drift far away at the corners, which only the last condition sees.
+pub fn refit(
+    coarse: &Homography,
+    measured: &[PointPair],
+    scale: f64,
+    width: usize,
+    height: usize,
+) -> Option<RansacFit> {
+    let limit = 2.0 * TOLERANCE * scale;
+    let stays = |model: &Homography| {
+        frame_corners(width, height).into_iter().all(|(x, y)| {
+            model
+                .map(x, y)
+                .zip(coarse.map(x, y))
+                .is_some_and(|(a, b)| (a.0 - b.0).hypot(a.1 - b.1) <= limit)
+        })
+    };
+    ransac(measured, scale.max(2.0), RANSAC_SEED).filter(|fit| {
+        fit.inliers.len() >= MIN_REFINED && near_rotation(&fit.homography, width, height) && stays(&fit.homography)
+    })
+}
+
+/// Top left, top right, bottom right, bottom left.
+fn frame_corners(width: usize, height: usize) -> [(f64, f64); 4] {
+    let right = width.saturating_sub(1) as f64;
+    let bottom = height.saturating_sub(1) as f64;
+    [(0.0, 0.0), (right, 0.0), (right, bottom), (0.0, bottom)]
 }
 
 /// Whether `inliers` of `matches` are enough: at least 20 and more than `8 + 0.3 * matches`, so a share of 30 % is
@@ -126,9 +157,9 @@ pub fn accepts(inliers: usize, matches: usize) -> bool {
 /// Whether the map of a `width x height` frame looks like a slightly turned camera: not mirrored, and the perspective
 /// depth of the corners, the sides and the diagonals all change by less than a quarter.
 pub fn near_rotation(homography: &Homography, width: usize, height: usize) -> bool {
-    let right = width.saturating_sub(1) as f64;
-    let bottom = height.saturating_sub(1) as f64;
-    let corners = [(0.0, 0.0), (right, 0.0), (right, bottom), (0.0, bottom)];
+    let corners = frame_corners(width, height);
+    // The third corner is the far one.
+    let (right, bottom) = corners[2];
     let h = homography.elements();
     let depth = |(x, y): (f64, f64)| h[6] * x + h[7] * y + h[8];
     let centre = depth((right / 2.0, bottom / 2.0));

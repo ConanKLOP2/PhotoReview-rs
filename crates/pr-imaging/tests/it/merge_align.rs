@@ -2,7 +2,7 @@
 
 use pr_imaging::merge::AlignError;
 use pr_imaging::merge::align::{
-    Alignment, Homography, PointPair, accepts, align, fit_homography, near_rotation, ransac,
+    Alignment, Homography, PointPair, accepts, align, fit_homography, near_rotation, ransac, refit,
 };
 use pr_imaging::merge::features::{FrameFeatures, analyse};
 use pr_imaging::merge::gray::GrayImage;
@@ -173,6 +173,62 @@ fn near_rotation_refuses_scale_mirror_and_strong_perspective() {
     assert!(!check([1.5, 0.0, 0.0, 0.0, 1.5, 0.0, 0.0, 0.0, 1.0]));
     assert!(!check([-1.0, 0.0, 639.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]));
     assert!(!check([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.002, 0.0, 1.0]));
+}
+
+/// A 6 x 5 lattice of points from `(0, 0)`, `step_x` and `step_y` apart, carried by `model`.
+fn lattice(model: &Homography, step_x: f64, step_y: f64) -> Vec<PointPair> {
+    (0..30)
+        .map(|i| {
+            let from = (f64::from(i % 6) * step_x, f64::from(i / 6) * step_y);
+            PointPair {
+                from,
+                to: model.map(from.0, from.1).unwrap(),
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn refit_of_points_in_one_corner_that_drift_far_away_is_refused() {
+    // Scales by 1.05 about (150, 150): at most 7.5 px off among the points, over 100 px off at the far corner.
+    let local = Homography::new([1.05, 0.0, -7.5, 0.0, 1.05, -7.5, 0.0, 0.0, 1.0]);
+    assert!(near_rotation(&local, 4000, 3000));
+    let measured = lattice(&local, 60.0, 75.0);
+    assert_eq!(refit(&Homography::IDENTITY, &measured, 1.0, 4000, 3000), None);
+    // The same points are accepted against a coarse model that agrees at the corners.
+    let fit = refit(&local, &measured, 1.0, 4000, 3000).unwrap();
+    assert_eq!(fit.inliers.len(), 30);
+}
+
+#[test]
+fn refit_allows_twice_the_coarse_tolerance_at_the_corners() {
+    let shift = |x| Homography::new([1.0, 0.0, x, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+    let accepted = |x, scale| {
+        let measured = lattice(&shift(x), 700.0, 700.0);
+        refit(&Homography::IDENTITY, &measured, scale, 4000, 3000).is_some()
+    };
+    assert!(accepted(5.9, 1.0));
+    assert!(!accepted(6.1, 1.0));
+    assert!(accepted(11.9, 2.0));
+    assert!(!accepted(12.1, 2.0));
+}
+
+#[test]
+fn refit_needs_12_agreeing_points() {
+    let measured = lattice(&Homography::IDENTITY, 700.0, 700.0);
+    assert!(refit(&Homography::IDENTITY, &measured[..12], 1.0, 4000, 3000).is_some());
+    assert_eq!(refit(&Homography::IDENTITY, &measured[..11], 1.0, 4000, 3000), None);
+}
+
+#[test]
+fn align_of_a_stretched_frame_is_not_a_rotation() {
+    let scene = scene(720, 560, 700, 6, 50, 7);
+    let at = |x: usize, y: usize| scene.data[y * scene.width + x];
+    let reference = picture(640, 480, |x, y| at(x + 40, y + 40));
+    // 1.3 times as wide, above the limit of 1.25.
+    let moving = picture(640, 480, |x, y| at((x as f64 / 1.3) as usize + 40, y + 40));
+    let result = aligned(&reference, &moving);
+    assert!(matches!(result, Err(AlignError::NotARotation)), "{result:?}");
 }
 
 #[test]
