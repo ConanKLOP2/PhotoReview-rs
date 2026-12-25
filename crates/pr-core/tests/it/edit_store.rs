@@ -1535,6 +1535,84 @@ fn a_photo_named_twice_is_changed_once() {
     assert_eq!(f.found(&a, b"x"), Match::Exact(exposure(1)));
 }
 
+/// Entries of several pictures mixed in the file: each lookup sees only those of its picture, in file order.
+#[test]
+fn a_lookup_among_mixed_pictures_takes_only_its_own_in_file_order() {
+    let f = Fixture::new();
+    let (a, b, c) = (r"C:\a.jpg", r"C:\b.jpg", r"C:\c.jpg");
+    let (other, bad, e, gone) = (r"C:\other.jpg", r"C:\bad.jpg", r"C:\e.jpg", r"C:\gone.jpg");
+    let entries = [
+        entry(a, b"x", r#","exposure":1,"gone":true"#),
+        entry(other, b"yy", r#","exposure":9"#),
+        entry(b, b"x", r#","exposure":2"#),
+        entry(c, b"x", r#","exposure":2"#),
+        entry(bad, b"zzz", r#","develop":{"process":2}"#),
+        entry(e, b"yy", r#","exposure":8"#),
+        entry(gone, b"qq", r#","exposure":3,"gone":true"#),
+    ];
+    f.put(format!(r#"{{"version":1,"edits":[{}]}}"#, entries.join(",")).as_bytes());
+    let book = f.store().load().expect("load");
+    let new = r"C:\new.jpg";
+    let find = |path: &str, bytes: &[u8], missing: &[&str]| {
+        let identity = identify(&mut Cursor::new(bytes)).expect("identify");
+        book.find(path, &identity, &|other| !missing.contains(&other))
+    };
+
+    assert_eq!(find(b, b"x", &[]), Match::Exact(exposure(2)));
+    assert_eq!(find(new, b"x", &[]), cloned(2, c));
+    // Back at a path it had left: its own entry, unless a live one has lost its file.
+    assert_eq!(find(a, b"x", &[]), Match::Exact(exposure(1)));
+    assert_eq!(find(a, b"x", &[b]), cloned(2, b));
+    assert_eq!(find(a, b"x", &[b, c]), cloned(2, c));
+    assert_eq!(find(new, b"yy", &[]), Match::Ambiguous);
+    assert_eq!(find(new, b"yy", &[other]), cloned(9, other));
+    assert_eq!(find(new, b"yy", &[e]), cloned(8, e));
+    assert_eq!(find(new, b"yy", &[other, e]), Match::Ambiguous);
+    assert_eq!(find(bad, b"zzz", &[]), Match::Unreadable);
+    assert_eq!(find(new, b"zzz", &[]), Match::Unreadable);
+    assert_eq!(find(new, b"qq", &[]), cloned(3, gone));
+    assert_eq!(find(new, b"w", &[]), Match::None);
+    assert_eq!(find(b, b"w", &[]), Match::Changed(exposure(2)));
+    assert_eq!(find(a, b"w", &[]), Match::None);
+}
+
+/// Renamed, deleted-twin, copied and edited photos of different pictures in one batch.
+#[test]
+fn a_mixed_batch_writes_what_one_by_one_updates_write() {
+    for recipe in [exposure(7), EditRecipe::default()] {
+        let f = Fixture::new();
+        let a = f.photo("a.jpg", b"x");
+        f.save(&a, b"x", developed(50, -40));
+        let b = f.path("b.jpg");
+        fs::rename(&a, &b).expect("rename");
+        let (c, d) = (f.photo("c.jpg", b"yy"), f.photo("d.jpg", b"yy"));
+        f.save(&d, b"yy", exposure(5));
+        f.save(&c, b"yy", exposure(5));
+        fs::remove_file(&c).expect("delete");
+        let e = f.photo("e.jpg", b"zzz");
+        f.save(&e, b"zzz", exposure(3));
+        let copy = f.photo("f.jpg", b"zzz");
+        let g = f.photo("g.jpg", b"w");
+        f.save(&g, b"w", exposure(2));
+        let photos: [(&str, &[u8]); 4] = [(&b, b"x"), (&d, b"yy"), (&copy, b"zzz"), (&g, b"w")];
+        let before = f.text();
+
+        for (path, bytes) in photos {
+            f.open(path, bytes);
+            f.save(path, bytes, recipe);
+        }
+        let one_by_one = f.text();
+
+        f.put(before.as_bytes());
+        let targets = photos.map(|(path, bytes)| target(path, bytes));
+        let batch = f.store().update_many(&targets, &|_, _| Some(recipe)).expect("update");
+
+        assert!(batch.failed.is_empty(), "{:?}", batch.failed);
+        assert_eq!(batch.updates.len(), 4);
+        assert_eq!(f.text(), one_by_one, "{recipe:?}");
+    }
+}
+
 #[test]
 fn a_damaged_file_takes_no_batch() {
     let f = Fixture::new();

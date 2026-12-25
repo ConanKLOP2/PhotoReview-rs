@@ -140,6 +140,11 @@ fn a_damaged_file_is_never_overwritten() {
         br#"{"version":1,"collections":{}}"#,
         br#"{"version":1,"collections":[{"name":"a","members":[1]}]}"#,
         br#"{"version":1,"collections":[{"members":[]}]}"#,
+        br#"{"version":1,"collections":[1]}"#,
+        br#"{"version":1,"collections":[{"name":1,"members":[]}]}"#,
+        br#"{"version":1,"collections":[{"name":"a"}]}"#,
+        br#"{"version":1,"collections":[{"name":"a","members":{}}]}"#,
+        br#"{"version":1,"collections":[{"name":"a","members":["C:\\1.jpg",null]}]}"#,
         b"{\"version\":1,\"collections\":[{\"name\":\"a\",\"members\":[\"C:\\\\\xff.jpg\"]}]}",
     ] {
         let f = Fixture::new();
@@ -183,6 +188,44 @@ fn unknown_fields_are_kept() {
     assert_eq!(value["extra"], 7);
     assert_eq!(value["collections"][0]["colour"], "red");
     assert_eq!(value["collections"][0]["members"], serde_json::json!([r"C:\2.jpg"]));
+}
+
+#[test]
+fn a_followed_member_rewrites_the_file_with_every_unknown_field() {
+    let f = Fixture::new();
+    f.put(br#"{"version":1,"later":{"b":[1,true,null],"a":"x"},"collections":[{"name":"a","colour":"red","members":["C:\\1.jpg"],"sort":{"by":"date"}},{"name":"b","members":[],"note":""}]}"#);
+
+    f.store().follow(&moves(&[(r"C:\1.jpg", r"C:\2.jpg")])).expect("follow");
+
+    let expected = r#"{
+  "collections": [
+    {
+      "colour": "red",
+      "members": [
+        "C:\\2.jpg"
+      ],
+      "name": "a",
+      "sort": {
+        "by": "date"
+      }
+    },
+    {
+      "members": [],
+      "name": "b",
+      "note": ""
+    }
+  ],
+  "later": {
+    "a": "x",
+    "b": [
+      1,
+      true,
+      null
+    ]
+  },
+  "version": 1
+}"#;
+    assert_eq!(f.text(), expected);
 }
 
 #[test]

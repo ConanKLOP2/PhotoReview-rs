@@ -53,14 +53,20 @@ fn parse(fields: &Map<String, Value>) -> Result<Vec<Stored>, StoreError> {
     let list = list.as_array().ok_or(StoreError::Damaged)?;
     list.iter()
         .map(|item| {
-            let fields = item.as_object()?.clone();
-            let name = fields.get(NAME)?.as_str()?.to_owned();
-            let members = fields
+            let object = item.as_object()?;
+            let name = object.get(NAME)?.as_str()?.to_owned();
+            let members = object
                 .get(MEMBERS)?
                 .as_array()?
                 .iter()
                 .map(|member| member.as_str().map(str::to_owned))
                 .collect::<Option<Vec<_>>>()?;
+            // Without the members, which `put` writes from the collection: no second copy of a long list.
+            let fields = object
+                .iter()
+                .filter(|(key, _)| *key != MEMBERS)
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
             Some(Stored {
                 collection: Collection { name, members },
                 fields,
