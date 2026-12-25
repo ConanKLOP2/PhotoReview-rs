@@ -70,6 +70,7 @@ fn read_attribute_and_element_forms() {
         rating: Rating::new(4),
         flag: Some(Flag::Picked),
         label: Some(Label::Red),
+        ..XmpMetadata::default()
     };
     let attributes = wrap(&format!(
         "<rdf:Description {XMP} {DM} xmp:Rating=\"4\" xmpDM:pick='1' xmp:Label = \"Red\"/>"
