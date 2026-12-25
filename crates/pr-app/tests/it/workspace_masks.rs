@@ -90,7 +90,7 @@ impl WorkspaceStore for NoWorkspaceFile {
     }
 }
 
-fn settle(env: &mut MainEnv) {
+pub(crate) fn settle(env: &mut MainEnv) {
     env.settle();
     env.settle_until("the edit renders", |env| {
         !env.vm.presenter().is_developing() && env.vm.is_idle()
@@ -98,7 +98,7 @@ fn settle(env: &mut MainEnv) {
 }
 
 /// Develop open on the first of three photos in the workspace, its recipe read.
-fn editing() -> MainEnv {
+pub(crate) fn editing() -> MainEnv {
     let mut env = MainEnv::new();
     let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook, _: RenderScale, _: &CancelToken| {
         Ok::<_, LookError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
@@ -122,12 +122,12 @@ fn editing() -> MainEnv {
     env
 }
 
-fn target(env: &MainEnv) -> (String, i64) {
+pub(crate) fn target(env: &MainEnv) -> (String, i64) {
     let photo = env.vm.edit_photo().expect("edit mode").to_owned();
     (photo, env.vm.workspace_revisions().folder)
 }
 
-fn add(env: &mut MainEnv, kind: MaskKind) {
+pub(crate) fn add(env: &mut MainEnv, kind: MaskKind) {
     let (photo, epoch) = target(env);
     env.vm.add_mask(&photo, epoch, kind);
     settle(env);
@@ -140,7 +140,7 @@ fn masking() -> MainEnv {
     env
 }
 
-fn states(env: &MainEnv) -> usize {
+pub(crate) fn states(env: &MainEnv) -> usize {
     env.vm.edit_history().map_or(0, |(states, _)| states.len())
 }
 
@@ -422,7 +422,7 @@ fn the_overlay_key_hides_and_shows_the_red_picture() {
     assert!(!hidden.handles.is_empty());
 }
 
-fn overlay_snapshot(env: &MainEnv) -> PanelSnapshot {
+pub(crate) fn overlay_snapshot(env: &MainEnv) -> PanelSnapshot {
     let shell = ShellSnapshot {
         photo: PHOTO,
         ..ShellSnapshot::default()
@@ -430,14 +430,14 @@ fn overlay_snapshot(env: &MainEnv) -> PanelSnapshot {
     panels::read(PanelKind::MaskOverlay, &env.vm, &shell)
 }
 
-fn overlay_frame(env: &MainEnv) -> Option<mask_overlay::Frame> {
+pub(crate) fn overlay_frame(env: &MainEnv) -> Option<mask_overlay::Frame> {
     match overlay_snapshot(env) {
         PanelSnapshot::MaskOverlay(snapshot) => snapshot.frame,
         _ => None,
     }
 }
 
-fn overlay_items(snapshot: &PanelSnapshot) -> Vec<SceneItem> {
+pub(crate) fn overlay_items(snapshot: &PanelSnapshot) -> Vec<SceneItem> {
     let mut builder = PanelBuilder::new(PanelKind::MaskOverlay.owner(), AREA, "en");
     panels::build(snapshot, &mut builder);
     builder.finish(false).items

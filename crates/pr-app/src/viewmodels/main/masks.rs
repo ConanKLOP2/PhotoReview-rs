@@ -6,16 +6,21 @@
 //! overlay. A click has no source yet, and the view model has no pixels to choose one: a worker searches it on the
 //! unedited picture on screen, and only then the spot is added, under a drag the user holds at that moment. A search
 //! whose photo or list is gone, or whose photo is reset, is dropped.
+//!
+//! A brush mask is painted: a press is one stroke and one history step. While it is held, the stroke is the last one of
+//! the mask, and every new position is added to it from the recipe the press began with. A full photo takes no more
+//! points; nothing is trimmed.
 
 use std::sync::Arc;
 
 use pr_core::edit::local::{
-    LOCAL_FEATHER_MAX, Locals, MAX_MASKS, MAX_SPOTS, Mask, MaskTone, Point, SPOT_RADIUS_MAX, SPOT_RADIUS_MIN, Shape,
-    Spot, SpotMode,
+    BRUSH_RADIUS_MAX, BRUSH_RADIUS_MIN, LOCAL_FEATHER_MAX, Locals, MAX_BRUSH_POINTS, MAX_MASKS, MAX_SPOTS, Mask,
+    MaskTone, Point, SPOT_RADIUS_MAX, SPOT_RADIUS_MIN, Shape, Spot, SpotMode, Stroke,
 };
 use pr_core::edit::recipe::{EditRecipe, SLIDER_LIMIT};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
+use pr_imaging::develop::mask::keeps_point;
 use pr_imaging::develop::render::healed_base;
 use pr_imaging::develop::spot::{FEATHER_DEFAULT, OPACITY_MAX, RADIUS_DEFAULT, SpotPoint, find_source};
 
@@ -28,6 +33,7 @@ use crate::input::review_command::ReviewCommand;
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::misc::app_log::AppLog;
 use crate::viewmodels::edit::EditParam;
+use crate::workspace::layout::WorkspaceView;
 use crate::workspace::panels::mask_overlay::{
     Picture, dragged_shape, moved_spot_point, spot_at, spot_covers, spot_point,
 };
@@ -126,6 +132,56 @@ pub fn mask_param_range(param: EditParam) -> (i32, i32) {
 pub enum MaskKind {
     Linear,
     Radial,
+    /// Painted on the photo.
+    Brush,
+}
+
+/// Most brush strokes of one photo, over all masks: with [`MAX_BRUSH_POINTS`] they always fit the stored form.
+pub const MAX_BRUSH_STROKES: usize = 1000;
+
+/// What the next brush stroke is like. Kept while the window lives; not part of any recipe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BrushSettings {
+    /// As [`Stroke::radius`].
+    pub radius: i32,
+    /// `0..=100`: 100 less the [`Stroke::hardness`].
+    pub softness: i32,
+    /// `1..=100`.
+    pub flow: i32,
+    pub erase: bool,
+}
+
+impl Default for BrushSettings {
+    fn default() -> Self {
+        Self {
+            radius: 5_000,
+            softness: 50,
+            flow: 100,
+            erase: false,
+        }
+    }
+}
+
+/// A value of the brush that has a slider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrushValue {
+    Size,
+    Softness,
+    Flow,
+}
+
+/// The strokes and the points of all brush masks of `masks`.
+fn brush_load(masks: &[Arc<Mask>]) -> (usize, usize) {
+    masks
+        .iter()
+        .filter_map(|mask| match &mask.shape {
+            Shape::Brush { strokes } => Some(strokes),
+            Shape::Linear { .. } | Shape::Radial { .. } => None,
+        })
+        .flatten()
+        .fold((0, 0), |(strokes, points), stroke| {
+            (strokes + 1, points + stroke.points.len())
+        })
 }
 
 /// The open mask tool.
@@ -209,6 +265,7 @@ fn new_mask(kind: MaskKind) -> Mask {
             angle: 0,
             feather: DEFAULT_FEATHER,
         },
+        MaskKind::Brush => Shape::Brush { strokes: Vec::new() },
     };
     Mask {
         on: true,
@@ -293,7 +350,8 @@ impl MainViewModel {
             locals.masks.push(Arc::new(new_mask(kind)));
         }));
         if self.masks().len() > count {
-            result.merge(self.open_mask_tool(count, true, false));
+            // A brush is painted, not placed.
+            result.merge(self.open_mask_tool(count, kind != MaskKind::Brush, false));
             // A press on a row of the shorter list must not be released as one of this list.
             self.retire_press();
         }
@@ -410,6 +468,130 @@ impl MainViewModel {
         })
     }
 
+    /// The settings of the brush, while the selected mask of the open tool is a brush mask.
+    pub fn brush(&self) -> Option<BrushSettings> {
+        let (_, mask) = self.selected_mask()?;
+        matches!(mask.shape, Shape::Brush { .. }).then_some(self.edit.brush)
+    }
+
+    /// The brush is held on the selected brush mask: it was pressed at `from` and was at each of `to` since the last
+    /// call, as fractions of the picture on screen. The first call of a press begins its stroke, the further ones add to
+    /// it; a point closer to the one before it than the renderer draws is left out. Refused like a mask drag. Ended by
+    /// [`Self::mask_drag_end`].
+    pub fn paint_brush(&mut self, photo: &str, folder_epoch: i64, from: PointD, to: &[PointD]) -> ChangeSet {
+        let Some((look, upright)) = self.mask_frame() else {
+            return ChangeSet::default();
+        };
+        let Some((index, mask)) = self.selected_mask() else {
+            return ChangeSet::default();
+        };
+        let Shape::Brush { strokes } = &mask.shape else {
+            return ChangeSet::default();
+        };
+        if !self.takes_mask_commands(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        if self.close_deferred.get() {
+            return self.interrupt_drag();
+        }
+        // The stroke of this press, when it has begun.
+        let current = strokes.last().filter(|_| self.held_by_drag() == Some(Held::MaskShape));
+        let settings = self.edit.brush;
+        let mut stroke = current.map_or_else(
+            || Stroke {
+                radius: settings.radius,
+                hardness: 100 - settings.softness,
+                flow: settings.flow,
+                erase: settings.erase,
+                points: Vec::new(),
+            },
+            |stroke| stroke.as_ref().clone(),
+        );
+        let (stroke_count, point_count) = brush_load(&self.masks());
+        let mut room = if current.is_none() && stroke_count >= MAX_BRUSH_STROKES {
+            0
+        } else {
+            MAX_BRUSH_POINTS.saturating_sub(point_count)
+        };
+        let drawn = stroke.points.len();
+        let mut full = false;
+        for &at in std::iter::once(&from).filter(|_| current.is_none()).chain(to) {
+            let next = spot_point(&look, upright, at);
+            if stroke
+                .points
+                .last()
+                .is_some_and(|&last| !keeps_point(last, next, stroke.radius, upright))
+            {
+                continue;
+            }
+            if room == 0 {
+                full = true;
+                break;
+            }
+            stroke.points.push(next);
+            room -= 1;
+        }
+        let mut result = ChangeSet::default();
+        if stroke.points.len() > drawn {
+            let stroke = Arc::new(stroke);
+            // The recipe the press began with has no stroke of it yet.
+            result = self.change_masks(Gesture::Drag, Held::MaskShape, |locals| {
+                if let Some(mask) = locals.masks.get_mut(index)
+                    && let Shape::Brush { strokes } = &mut Arc::make_mut(mask).shape
+                {
+                    strokes.push(stroke);
+                }
+            });
+        }
+        if full {
+            let text = self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::BrushFull));
+            result.merge(self.set_edit_status(text));
+        }
+        result
+    }
+
+    /// A click with the brush: a stroke of one point.
+    pub fn dab_brush(&mut self, photo: &str, folder_epoch: i64, at: PointD) -> ChangeSet {
+        let mut result = self.paint_brush(photo, folder_epoch, at, &[]);
+        result.merge(self.mask_drag_end());
+        result
+    }
+
+    /// Sets a value of the brush, for the strokes painted from now on.
+    pub fn set_brush_value(&mut self, value: BrushValue, to: i32) -> ChangeSet {
+        if self.brush().is_none() {
+            return ChangeSet::default();
+        }
+        let brush = &mut self.edit.brush;
+        match value {
+            BrushValue::Size => brush.radius = to.clamp(BRUSH_RADIUS_MIN, BRUSH_RADIUS_MAX),
+            BrushValue::Softness => brush.softness = to.clamp(0, 100),
+            BrushValue::Flow => brush.flow = to.clamp(1, 100),
+        }
+        self.crop_changed()
+    }
+
+    /// The brush `steps` sizes larger (below zero: smaller), each about an eighth.
+    pub fn resize_brush(&mut self, steps: i32) -> ChangeSet {
+        let mut radius = self.edit.brush.radius;
+        for _ in 0..steps.unsigned_abs().min(100) {
+            let step = (radius / 8).max(50);
+            radius = radius
+                .saturating_add(step * steps.signum())
+                .clamp(BRUSH_RADIUS_MIN, BRUSH_RADIUS_MAX);
+        }
+        self.set_brush_value(BrushValue::Size, radius)
+    }
+
+    /// Changes between painting and erasing (E).
+    pub fn toggle_brush_erase(&mut self) -> ChangeSet {
+        if self.brush().is_none() {
+            return ChangeSet::default();
+        }
+        self.edit.brush.erase = !self.edit.brush.erase;
+        self.crop_changed()
+    }
+
     /// The drag on the photo ended.
     pub fn mask_drag_end(&mut self) -> ChangeSet {
         self.settle_placed_mask();
@@ -478,8 +660,13 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         match command {
-            ReviewCommand::MASK_SMALLER => self.resize_spot(-1),
-            ReviewCommand::MASK_LARGER => self.resize_spot(1),
+            ReviewCommand::MASK_SMALLER if self.is_spotting() => self.resize_spot(-1),
+            ReviewCommand::MASK_LARGER if self.is_spotting() => self.resize_spot(1),
+            ReviewCommand::MASK_SMALLER => self.resize_brush(-1),
+            ReviewCommand::MASK_LARGER => self.resize_brush(1),
+            ReviewCommand::MASK_ERASE if self.brush().is_some() => self.toggle_brush_erase(),
+            // Without a brush E keeps what it does in the workspace.
+            ReviewCommand::MASK_ERASE => self.show_view(WorkspaceView::Loupe),
             ReviewCommand::MASK_DELETE if self.is_spotting() => self.delete_current_spot(),
             ReviewCommand::MASK_DELETE => {
                 let (Some(photo), Some((index, _))) = (self.edit_photo().map(str::to_owned), self.selected_mask())

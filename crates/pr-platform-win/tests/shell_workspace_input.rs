@@ -438,6 +438,45 @@ fn the_wheel_scrolls_a_group_and_ctrl_resizes_it() {
 }
 
 #[test]
+fn over_a_painted_area_the_ring_follows_the_pointer_and_the_wheel_sizes_the_brush() {
+    let id = WidgetId {
+        owner: PanelKind::MaskOverlay.owner(),
+        index: 0,
+    };
+    let mut scene = Scene::default();
+    scene.push(SceneItem {
+        id,
+        rect: area(250.0, 0.0, 550.0, 600.0),
+        kind: ItemKind::PaintArea,
+        enabled: true,
+    });
+    let rig = rig_over(scene, Some(area(250.0, 0.0, 550.0, 600.0)));
+    // The tool owns the photo.
+    rig.host.grid.set(true);
+
+    rig.at(WM_MOUSEMOVE, ON_PHOTO);
+    assert_eq!(rig.input.brush_pointer(), Some(PointD { x: 500.0, y: 200.0 }));
+    assert_eq!(wheel(&rig, ON_PHOTO, 120, 0), Some(0), "no zoom of the photo");
+    assert_eq!(rig.outcomes(), [Outcome::BrushSize { id, steps: 1 }]);
+
+    rig.at(WM_LBUTTONDOWN, ON_PHOTO);
+    // A press keeps the ring where the pointer has left the area.
+    rig.at(WM_MOUSEMOVE, ON_PANEL);
+    assert_eq!(rig.input.brush_pointer(), Some(PointD { x: 100.0, y: 200.0 }));
+    assert_eq!(wheel(&rig, ON_PHOTO, 120, 0), Some(0), "swallowed while painting");
+    rig.at(WM_LBUTTONUP, ON_PANEL);
+    assert_eq!(
+        rig.outcomes()
+            .iter()
+            .filter(|outcome| matches!(outcome, Outcome::BrushSize { .. }))
+            .count(),
+        1
+    );
+    rig.at(WM_MOUSEMOVE, ON_PANEL);
+    assert_eq!(rig.input.brush_pointer(), None);
+}
+
+#[test]
 fn the_wheel_point_is_in_screen_pixels() {
     let rig = panel_rig();
     rig.window.dpi.set(1.5);

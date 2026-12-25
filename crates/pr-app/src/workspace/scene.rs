@@ -78,6 +78,8 @@ pub enum ItemKind {
     Outline,
     /// An invisible area that follows the pointer (the navigator image).
     DragArea,
+    /// A [`Self::DragArea`] that is painted on: every position of a drag counts, and the wheel over it sizes the brush.
+    PaintArea,
     /// An invisible part of the crop frame.
     CropPart(CropPart),
     Header {
@@ -117,7 +119,10 @@ impl ItemKind {
 
     /// Follows the pointer while the left button is held.
     pub fn drags(&self) -> bool {
-        matches!(self, Self::Slider { .. } | Self::DragArea | Self::CropPart(_))
+        matches!(
+            self,
+            Self::Slider { .. } | Self::DragArea | Self::PaintArea | Self::CropPart(_)
+        )
     }
 
     /// The second click of a double click is its own action.
@@ -226,6 +231,13 @@ impl Scene {
     /// The innermost group at `p` (the last one begun).
     pub fn scroll_group_at(&self, p: PointD) -> Option<GroupId> {
         self.groups.iter().rev().find(|g| covers(g.clip, p)).map(|g| g.id)
+    }
+
+    /// The item of `id` is painted on.
+    pub fn paints(&self, id: WidgetId) -> bool {
+        self.items
+            .iter()
+            .any(|(item, _)| item.id == id && matches!(item.kind, ItemKind::PaintArea))
     }
 
     /// Items in paint order, each with the area it is clipped to.

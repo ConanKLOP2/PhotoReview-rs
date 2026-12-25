@@ -1,15 +1,17 @@
-//! Rust-only (no C# counterpart): the Masks panel of Develop: the buttons that add a gradient or a radial mask, the list
-//! of the masks with on/off and delete, and, while the tool is open, the values of the selected one. The button of the
-//! spot tool is here too, with the switches of the selected spot. The handles on the photo are [`super::mask_overlay`].
+//! Rust-only (no C# counterpart): the Masks panel of Develop: the buttons that add a gradient, a radial or a brush mask,
+//! the list of the masks with on/off and delete, and, while the tool is open, the values of the selected one, for a brush
+//! those of the next stroke too. The button of the spot tool is here too, with the switches of the selected spot. The
+//! handles and the painting on the photo are [`super::mask_overlay`].
 
-use pr_core::edit::local::{LOCAL_FEATHER_MAX, Shape, SpotMode};
+use pr_core::edit::local::{BRUSH_RADIUS_MAX, BRUSH_RADIUS_MIN, LOCAL_FEATHER_MAX, Shape, SpotMode};
 use pr_imaging::develop::spot::{FEATHER_DEFAULT, OPACITY_MAX};
 
 use crate::input::primitives::RectD;
 use crate::localization::feature_texts::{self, FeatureText};
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::viewmodels::main::{
-    ChangeSet, MASK_PARAMS, MainViewModel, MaskKind, MaskValue, Revisions, SpotValue, mask_param_range, mask_tone_value,
+    BrushSettings, BrushValue, ChangeSet, MASK_PARAMS, MainViewModel, MaskKind, MaskValue, Revisions, SpotValue,
+    mask_param_range, mask_tone_value,
 };
 use crate::workspace::builder::{GAP, PanelBuilder, ROW};
 use crate::workspace::interact::Outcome;
@@ -39,6 +41,14 @@ const SPOT_FEATHER_CODE: u32 = 105;
 const SPOT_FEATHER_LABEL_CODE: u32 = 106;
 const SPOT_OPACITY_CODE: u32 = 107;
 const SPOT_OPACITY_LABEL_CODE: u32 = 108;
+const ADD_BRUSH_CODE: u32 = 120;
+const BRUSH_ERASE_CODE: u32 = 121;
+const BRUSH_SIZE_CODE: u32 = 122;
+const BRUSH_SIZE_LABEL_CODE: u32 = 123;
+const BRUSH_SOFTNESS_CODE: u32 = 124;
+const BRUSH_SOFTNESS_LABEL_CODE: u32 = 125;
+const BRUSH_FLOW_CODE: u32 = 126;
+const BRUSH_FLOW_LABEL_CODE: u32 = 127;
 
 const LABEL_HEIGHT: f64 = 18.0;
 const SLIDER_HEIGHT: f64 = 14.0;
@@ -51,13 +61,24 @@ pub struct Row {
     pub selected: bool,
 }
 
+/// The brush of a selected brush mask: the text and the value of each slider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Brush {
+    pub erase: bool,
+    pub size: (String, i32),
+    pub softness: (String, i32),
+    pub flow: (String, i32),
+}
+
 /// The values of the selected mask, while the tool is open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Selected {
     pub index: usize,
     pub invert: bool,
-    /// The text and the value; `None` for a gradient.
+    /// The text and the value; `None` but for a radial mask.
     pub feather: Option<(String, i32)>,
+    /// `None` but for a brush mask.
+    pub brush: Option<Brush>,
     /// The text and the value of each of [`MASK_PARAMS`].
     pub tones: Vec<(String, i32)>,
 }
@@ -109,6 +130,9 @@ pub enum Command {
     Drag(usize, MaskValue, i32),
     /// The drag ended at the value; `None` when there is no release position.
     DragEnd(Option<(usize, MaskValue, i32)>),
+    /// A value of the brush. No edit, so a drag of its slider has no step and no end.
+    BrushSet(BrushValue, i32),
+    BrushErase,
     Overlay,
     Done,
     /// Opens or closes the spot tool.
@@ -133,6 +157,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     let tool = vm.mask_tool();
     let spot_count = vm.spots().len();
     let spot = vm.selected_spot();
+    let brush = vm.brush();
     let spotting = tool.filter(|tool| tool.spots).map(|_| {
         vm.with_ctx(|ctx| {
             let code = ctx.texts.code();
@@ -159,7 +184,11 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
             .iter()
             .enumerate()
             .map(|(at, mask)| Row {
-                name: workspace_texts::mask_name(code, matches!(mask.shape, Shape::Radial { .. }), at + 1),
+                name: match mask.shape {
+                    Shape::Brush { .. } => workspace_texts::brush_name(code, at + 1),
+                    Shape::Radial { .. } => workspace_texts::mask_name(code, true, at + 1),
+                    Shape::Linear { .. } => workspace_texts::mask_name(code, false, at + 1),
+                },
                 on: mask.on,
                 selected: mask_tool.is_some_and(|tool| tool.selected == at),
             })
@@ -186,6 +215,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
                 index: tool.selected,
                 invert: mask.invert,
                 feather,
+                brush: brush.map(|brush| brush_values(code, brush)),
                 tones,
             })
         });
@@ -197,6 +227,22 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
         selected,
         spotting,
         overlay: tool.map(|tool| tool.overlay),
+    }
+}
+
+fn brush_values(code: &str, brush: BrushSettings) -> Brush {
+    let named = |text, value: i32| {
+        let name = workspace_texts::text_for(code, text);
+        (format!("{name} {value}"), value)
+    };
+    // The size in percent of the long side of the photo.
+    let size = f64::from(brush.radius) / 1000.0;
+    let name = workspace_texts::text_for(code, WorkspaceText::BrushSize);
+    Brush {
+        erase: brush.erase,
+        size: (format!("{name}: {size:.1} %"), brush.radius),
+        softness: named(WorkspaceText::BrushSoftness, brush.softness),
+        flow: named(WorkspaceText::BrushFlow, brush.flow),
     }
 }
 
@@ -248,6 +294,9 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     button(out, target.index(ADD_LINEAR_CODE), left, text, false);
     let text = out.text(WorkspaceText::AddRadial);
     button(out, target.index(ADD_RADIAL_CODE), right, text, false);
+    let area = out.row(ROW);
+    let text = out.text(WorkspaceText::AddBrush);
+    button(out, target.index(ADD_BRUSH_CODE), area, text, false);
     let area = out.row(ROW);
     let text = out.text(WorkspaceText::SpotTool);
     button(out, target.index(SPOT_CODE), area, text, snapshot.spotting.is_some());
@@ -302,6 +351,9 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             let ids = (target.index(FEATHER_LABEL_CODE), target.index(FEATHER_CODE));
             slider(out, ids, text, *value, (0, LOCAL_FEATHER_MAX));
         }
+        if let Some(brush) = &selected.brush {
+            build_brush(brush, target, out);
+        }
         for ((at, (text, value)), param) in (0..).zip(&selected.tones).zip(MASK_PARAMS) {
             let ids = (target.index(TONE_LABEL_CODE + at), target.index(TONE_CODE + at));
             slider(out, ids, text, *value, mask_param_range(param));
@@ -326,6 +378,42 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         let area = out.row(ROW);
         let text = out.text(WorkspaceText::MaskDone);
         button(out, target.index(DONE_CODE), area, text, false);
+    }
+}
+
+fn build_brush(brush: &Brush, target: &Target, out: &mut PanelBuilder<'_>) {
+    let area = out.row(ROW);
+    let text = out.text(WorkspaceText::BrushErase);
+    out.push(
+        target.index(BRUSH_ERASE_CODE),
+        area,
+        ItemKind::Check {
+            text,
+            checked: brush.erase,
+        },
+        true,
+    );
+    let sliders = [
+        (BRUSH_SIZE_LABEL_CODE, BRUSH_SIZE_CODE, &brush.size),
+        (BRUSH_SOFTNESS_LABEL_CODE, BRUSH_SOFTNESS_CODE, &brush.softness),
+        (BRUSH_FLOW_LABEL_CODE, BRUSH_FLOW_CODE, &brush.flow),
+    ];
+    for (label, code, (text, value)) in sliders {
+        if let Some((_, range, _)) = brush_slider_of(code) {
+            let ids = (target.index(label), target.index(code));
+            slider(out, ids, text, *value, range);
+        }
+    }
+}
+
+/// As [`slider_of`], for the sliders of the brush.
+fn brush_slider_of(code: u32) -> Option<(BrushValue, (i32, i32), i32)> {
+    let neutral = BrushSettings::default();
+    match code {
+        BRUSH_SIZE_CODE => Some((BrushValue::Size, (BRUSH_RADIUS_MIN, BRUSH_RADIUS_MAX), neutral.radius)),
+        BRUSH_SOFTNESS_CODE => Some((BrushValue::Softness, (0, 100), neutral.softness)),
+        BRUSH_FLOW_CODE => Some((BrushValue::Flow, (1, 100), neutral.flow)),
+        _ => None,
     }
 }
 
@@ -407,6 +495,17 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
             Outcome::DoubleClick(_) => Command::SpotSet(index, value, neutral),
             _ => return None,
         }
+    } else if let Some((value, range, neutral)) = brush_slider_of(code) {
+        // Refused when the list on screen has no brush.
+        snapshot.selected.as_ref()?.brush.as_ref()?;
+        let at = |position| item.and_then(|item| edit_rows::value_at(item, position, range));
+        match *outcome {
+            Outcome::Click { at: position, .. }
+            | Outcome::Drag { at: position, .. }
+            | Outcome::DragEnd { at: position, .. } => Command::BrushSet(value, at(position)?),
+            Outcome::DoubleClick(_) => Command::BrushSet(value, neutral),
+            _ => return None,
+        }
     } else {
         if !matches!(outcome, Outcome::Click { .. }) {
             return None;
@@ -423,6 +522,8 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
             SPOT_DELETE_CODE => Command::SpotDelete(spot()?),
             ADD_LINEAR_CODE => Command::Add(MaskKind::Linear),
             ADD_RADIAL_CODE => Command::Add(MaskKind::Radial),
+            ADD_BRUSH_CODE => Command::Add(MaskKind::Brush),
+            BRUSH_ERASE_CODE => Command::BrushErase,
             INVERT_CODE => Command::Invert(snapshot.selected.as_ref()?.index),
             OVERLAY_CODE => Command::Overlay,
             DONE_CODE => Command::Done,
@@ -464,6 +565,8 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
             changes.merge(vm.edit_drag_end());
             changes
         }
+        Command::BrushSet(value, to) => vm.set_brush_value(value, to),
+        Command::BrushErase => vm.toggle_brush_erase(),
         Command::Overlay => vm.toggle_mask_overlay(),
         Command::Done => vm.close_masks(),
         Command::Spot => vm.toggle_spot_tool(photo, epoch),

@@ -594,7 +594,8 @@ impl ShortcutRouter {
     /// The keys the open mask tool takes from every binding of the user, in the form of
     /// [`workspace_command`](Self::workspace_command). Enter and Backspace are the tool's own; the recycle key is
     /// refused; a key that would rate, flag or label does nothing, and neither do the keys that choose and change a value
-    /// of the whole photo. `[` and `]` are the size of a spot. Actions, move and rename keep their keys.
+    /// of the whole photo. `[` and `]` are the size of a spot or of the brush, `E` paints or erases with it. Actions, move
+    /// and rename keep their keys.
     fn mask_command(&self, key: KeyId, modifiers: KeyModifiers) -> Option<Option<ReviewCommand>> {
         let bare = modifiers == KeyModifiers::NONE;
         let shift = modifiers == KeyModifiers::SHIFT;
@@ -606,7 +607,7 @@ impl ShortcutRouter {
             KeyId::BACK if shift => Some(None),
             _ if bare && self.bindings.recycle == Some(key) => Some(Some(ReviewCommand::MASK_NO_RECYCLE)),
             _ if self.rating_command(key, modifiers).is_some() => Some(None),
-            // The size of the selected spot; the mask tool ignores them.
+            // The size of the selected spot or of the brush; a gradient and a radial mask ignore them.
             KeyId::OEM_OPEN_BRACKETS if bare && self.is_free(key) => Some(Some(ReviewCommand::MASK_SMALLER)),
             KeyId::OEM_CLOSE_BRACKETS if bare && self.is_free(key) => Some(Some(ReviewCommand::MASK_LARGER)),
             // Would change the whole photo while the panel shows the mask.
@@ -616,6 +617,7 @@ impl ShortcutRouter {
                 Some(None)
             }
             KeyId::O if bare && self.over_default(key) => Some(Some(ReviewCommand::MASK_OVERLAY)),
+            KeyId::E if bare && self.is_free(key) => Some(Some(ReviewCommand::MASK_ERASE)),
             _ => None,
         }
     }

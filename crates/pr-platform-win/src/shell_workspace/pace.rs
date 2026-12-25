@@ -1,6 +1,7 @@
 //! Rust-only (no C# counterpart): how much work follows a change. At most one slider change per frame (step W10) and
 //! one refresh per frame for arriving thumbnails: the newest value replaces the older one until the window's frame clock
-//! ticks. And a pan reads only the panels that show the scroll position again.
+//! ticks. A painting brush is the exception: a frame takes all its positions. And a pan reads only the panels that show
+//! the scroll position again.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -65,6 +66,24 @@ impl<T> DragPacer<T> {
     fn leave(&self) {
         if let Some(id) = self.tick.take() {
             self.clock.unsubscribe(id);
+        }
+    }
+}
+
+impl<T> DragPacer<Vec<T>> {
+    /// As [`DragPacer::push`], but nothing is replaced: the frame hands over every item since the last one, in order.
+    pub fn collect(&self, item: T) {
+        let mut waiting = self.waiting.take().unwrap_or_default();
+        waiting.push(item);
+        self.push(waiting);
+    }
+
+    /// A move of a drag: over a painted area it is collected, elsewhere it replaces the waiting one.
+    pub fn hold(&self, item: T, painted: bool) {
+        if painted {
+            self.collect(item);
+        } else {
+            self.push(vec![item]);
         }
     }
 }
@@ -333,6 +352,44 @@ mod tests {
 
         clock.tick();
         assert_eq!((clock.subscribers(), delivered.get()), (0, 1));
+    }
+
+    #[test]
+    fn all_points_of_a_frame_arrive_together_and_in_order() {
+        let clock = Rc::new(Clock::default());
+        let taken = Rc::new(RefCell::new(Vec::new()));
+        let pacer = Rc::new_cyclic(|weak: &Weak<DragPacer<Vec<u32>>>| {
+            let weak = weak.clone();
+            let taken = Rc::clone(&taken);
+            let on_frame: Rc<dyn Fn()> = Rc::new(move || {
+                if let Some(points) = weak.upgrade().and_then(|pacer| pacer.frame()) {
+                    taken.borrow_mut().push(points);
+                }
+            });
+            DragPacer::new(Rc::clone(&clock) as Rc<dyn HostFrameClock>, on_frame)
+        });
+        for point in 1..=3 {
+            pacer.collect(point);
+        }
+        clock.tick();
+        pacer.collect(4);
+        pacer.collect(5);
+
+        assert_eq!(pacer.flush(), Some(vec![4, 5]));
+        assert_eq!(*taken.borrow(), [vec![1, 2, 3]]);
+        assert_eq!(clock.subscribers(), 0);
+    }
+
+    #[test]
+    fn a_painted_area_keeps_every_move_and_anything_else_the_newest() {
+        let clock = Rc::new(Clock::default());
+        let pacer: DragPacer<Vec<u32>> = DragPacer::new(clock as Rc<dyn HostFrameClock>, Rc::new(|| {}));
+        pacer.hold(1, true);
+        pacer.hold(2, true);
+        assert_eq!(pacer.flush(), Some(vec![1, 2]));
+        pacer.hold(3, false);
+        pacer.hold(4, false);
+        assert_eq!(pacer.flush(), Some(vec![4]));
     }
 
     #[test]

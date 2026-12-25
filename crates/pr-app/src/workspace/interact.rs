@@ -68,6 +68,11 @@ pub enum Outcome {
         group: GroupId,
         steps: i32,
     },
+    /// The wheel over a [`ItemKind::PaintArea`]: whole notches, positive away from the user.
+    BrushSize {
+        id: WidgetId,
+        steps: i32,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -89,6 +94,8 @@ pub struct PointerMachine {
     last_click: Option<(WidgetId, Option<String>)>,
     /// Ctrl+wheel delta not yet worth a notch, and the group it was turned over.
     resize_rest: Option<(GroupId, i32)>,
+    /// Wheel delta over a painted area not yet worth a notch.
+    brush_rest: i32,
 }
 
 /// What must still match on the second press. A rebuilt scene may give an id to another photo, so a thumbnail also
@@ -211,6 +218,21 @@ impl PointerMachine {
     fn wheel(&mut self, scene: &Scene, delta: i32, ctrl: bool, at: PointD) -> Outcome {
         if self.press.is_some() {
             return Outcome::None;
+        }
+        let painted = |item: &&SceneItem| item.enabled && matches!(item.kind, ItemKind::PaintArea);
+        if let Some(item) = scene.hit(at).filter(painted) {
+            // A rest from the other direction is dropped.
+            let rest = if self.brush_rest.signum() == -delta.signum() {
+                0
+            } else {
+                self.brush_rest
+            };
+            let total = rest.saturating_add(delta);
+            self.brush_rest = total % WHEEL_NOTCH;
+            return match total / WHEEL_NOTCH {
+                0 => Outcome::None,
+                steps => Outcome::BrushSize { id: item.id, steps },
+            };
         }
         let Some(group) = scene.scroll_group_at(at) else {
             return Outcome::None;

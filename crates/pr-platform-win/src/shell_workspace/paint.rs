@@ -251,13 +251,14 @@ pub fn paint_crop(context: &mut dyn DrawContext, area: RectD, frame: &crop::Fram
     let _ = context.pop_clip();
 }
 
-/// The selected mask over the photo: its red picture, its lines as dots and its handles. Without `uploads` there is no
-/// picture.
+/// The selected mask over the photo: its red picture, its lines as dots and its handles, and the ring of the brush
+/// around `pointer`. Without `uploads` there is no picture.
 pub fn paint_mask(
     context: &mut dyn DrawContext,
     area: RectD,
     frame: &mask_overlay::Frame,
     uploads: Option<&dyn ThumbnailUploads>,
+    pointer: Option<PointD>,
 ) {
     /// Between two dots of a line, DIP.
     const DOT_STEP: f64 = 3.0;
@@ -290,6 +291,16 @@ pub fn paint_mask(
         let square = rect(centre.x - HANDLE / 2.0, centre.y - HANDLE / 2.0, HANDLE, HANDLE);
         context.fill_rectangle(square, palette.accent);
         context.draw_rectangle(square, palette.text, 1.0);
+    }
+    if let (Some(brush), Some(at)) = (frame.brush, pointer) {
+        let radius = brush * photo.width;
+        // Between 8 and `MOST_DOTS` (a NaN becomes 0).
+        let steps = (std::f64::consts::TAU * radius / DOT_STEP).ceil().clamp(8.0, MOST_DOTS) as u32;
+        for step in 0..steps {
+            let (sin, cos) = (f64::from(step) / f64::from(steps) * std::f64::consts::TAU).sin_cos();
+            let (x, y) = (at.x + radius * cos, at.y + radius * sin);
+            context.fill_rectangle(rect(x - DOT / 2.0, y - DOT / 2.0, DOT, DOT), palette.text);
+        }
     }
     // Pushed above; a failure would only surface at `EndDraw`, which reports it.
     let _ = context.pop_clip();
@@ -404,7 +415,7 @@ fn paint_item(
         ItemKind::Histogram { bins } => paint_histogram(context, bins, item.rect, palette),
         ItemKind::Curve { points } => paint_curve(context, points, item.rect, palette),
         ItemKind::Outline => context.draw_rectangle(item.rect, palette.text, 1.0),
-        ItemKind::DragArea | ItemKind::CropPart(_) => {}
+        ItemKind::DragArea | ItemKind::PaintArea | ItemKind::CropPart(_) => {}
     }
 }
 
