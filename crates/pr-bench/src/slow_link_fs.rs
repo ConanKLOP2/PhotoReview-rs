@@ -357,6 +357,10 @@ impl FileSystem for SlowLinkFileSystem {
         self.inner.enumerate_files(directory, pattern)
     }
 
+    fn any_file(&self, directory: &Path, accept: &dyn Fn(&Path) -> bool) -> io::Result<bool> {
+        self.inner.any_file(directory, accept)
+    }
+
     fn enumerate_files_with_stat(
         &self,
         directory: &Path,
