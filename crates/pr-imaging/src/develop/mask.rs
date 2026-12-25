@@ -25,7 +25,7 @@ use pr_core::edit::local::{
 };
 
 use super::lut::{brighten, darken, inverse, linear_to_srgb, srgb_to_linear, white_balance_stops};
-use super::wide::{LocalStage, WIDE_MAX, WIDE_WHITE};
+use super::wide::{LocalStage, RUN_PIXELS, WIDE_MAX, WIDE_WHITE, WideRun, change_each};
 use super::{EXPOSURE_LIMIT, SLIDER_LIMIT};
 
 /// Strengths of a table, `0` and `1` among them.
@@ -510,6 +510,19 @@ impl LocalStage for MaskStage {
             Some(table) => table.apply(mask.weight.at(x, y), bgr),
             None => bgr,
         })
+    }
+
+    fn apply_run(&self, x: &[f64], y: &[f64], bgr: &mut WideRun) {
+        for mask in &self.masks {
+            let Some(table) = &mask.table else {
+                continue;
+            };
+            let mut weights = [0.0; RUN_PIXELS];
+            for ((weight, &x), &y) in weights.iter_mut().zip(x).zip(y) {
+                *weight = mask.weight.at(x, y);
+            }
+            change_each(bgr, &weights[..x.len()], |bgr, &weight| table.apply(weight, bgr));
+        }
     }
 }
 
