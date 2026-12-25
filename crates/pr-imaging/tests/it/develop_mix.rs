@@ -248,7 +248,7 @@ fn the_copying_owned_and_turned_renders_agree_on_a_large_picture() {
                 turns: 1,
                 ..Geometry::default()
             },
-            ..look
+            ..look.clone()
         };
         let turned = render_look(&source, &turned).expect("render").expect("an image");
         assert_eq!((turned.width(), turned.height()), (height, width));

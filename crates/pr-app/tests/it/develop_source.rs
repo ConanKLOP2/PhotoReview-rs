@@ -6,13 +6,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pr_app::coordinators::develop::{
-    CachedBytes, EditAnswer, EditHandle, EditLook, EditSource, StoreEditSource, is_photo_changed, render_platform_image,
+    CachedBytes, EditAnswer, EditHandle, EditLook, EditSource, LOCALS_LOST, StoreEditSource, is_photo_changed,
+    render_platform_image,
 };
 use pr_app::coordinators::export::{ExportFailure, saved_edit};
 use pr_app::coordinators::zoom_detail::same_platform_image;
 use pr_core::abstractions::FileSystem;
+use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
+use pr_core::edit::preset::PresetValues;
 use pr_core::edit::recipe::{CropRecipe, DevelopTone, EditRecipe};
-use pr_core::edit::store::{EditStore, identify};
+use pr_core::edit::store::{EditFailure, EditStore, EditTarget, identify};
+use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::session::sha256_stream::{PortableSha256Provider, Sha256Provider, Sha256Stream};
 use pr_core::sync::CancelToken;
@@ -199,7 +203,7 @@ fn an_edit_of_a_newer_process_is_neither_shown_nor_opened() {
     save(&root, &path, EditRecipe { develop, ..brighter() });
     let file = root.join("edits.json");
     let text = std::fs::read_to_string(&file).expect("read");
-    std::fs::write(&file, text.replace(r#""highlights": 5"#, r#""process": 2"#)).expect("write");
+    std::fs::write(&file, text.replace(r#""highlights": 5"#, r#""process": 3"#)).expect("write");
     let source = source(&root, no_cache());
 
     assert_eq!(source.lookup(&path), EditAnswer::Unreadable);
@@ -566,4 +570,196 @@ fn open_save_and_identity_each_hash_the_photo_once_with_the_given_provider() {
     assert_eq!(count(), 1);
     source.identity(&path).expect("identity");
     assert_eq!(count(), 1);
+}
+
+// ---- local adjustments ----
+
+fn masked() -> EditRecipe {
+    let mask = Mask {
+        on: true,
+        invert: false,
+        shape: Shape::Linear {
+            from: Point { x: 0, y: 0 },
+            to: Point { x: 0, y: 50_000 },
+        },
+        tone: MaskTone {
+            exposure: -50,
+            ..MaskTone::default()
+        },
+    };
+    EditRecipe {
+        locals: Some(Arc::new(Locals {
+            masks: vec![Arc::new(mask)],
+            spots: Vec::new(),
+        })),
+        ..brighter()
+    }
+}
+
+/// Saves `masked()` for the photo and returns the path of the file of its masks.
+fn save_masked(root: &TempRoot, path: &str) -> std::path::PathBuf {
+    let source = source(root, no_cache());
+    let mut handle = source.open(path).expect("open");
+    handle.recipe = masked();
+    source.save(path, &handle).expect("save");
+    let mut files = std::fs::read_dir(root.join("edit-locals")).expect("folder");
+    let file = files.next().expect("one file").expect("entry").path();
+    assert!(files.next().is_none());
+    file
+}
+
+#[test]
+fn masks_are_saved_in_their_file_and_shown_opened_and_exported_with_the_photo() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+
+    let file = save_masked(&root, &path);
+
+    let text = std::fs::read_to_string(root.join("edits.json")).expect("read");
+    let name = file.file_stem().expect("name").to_string_lossy().into_owned();
+    assert!(text.contains(&name), "{text}");
+    let look = EditLook::of(&masked());
+    assert!(look.locals.is_some());
+    let source = source(&root, no_cache());
+    assert_eq!(source.lookup(&path), EditAnswer::Edit(look.clone()));
+    assert_eq!(saved_edit(Some(&source), &path), Ok(look));
+    assert_eq!(source.open(&path).expect("open").recipe, masked());
+}
+
+#[test]
+fn a_missing_file_of_masks_fails_the_export_is_remembered_and_is_read_again_to_edit() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    let file = save_masked(&root, &path);
+    let kept = std::fs::read(&file).expect("read");
+    std::fs::remove_file(&file).expect("remove");
+    let source = source(&root, no_cache());
+
+    assert_eq!(source.lookup(&path), EditAnswer::Unreadable);
+    assert_eq!(saved_edit(Some(&source), &path), Err(ExportFailure::EditUnreadable));
+    assert_eq!(source.open(&path), Err(LOCALS_LOST.to_owned()));
+
+    std::fs::write(&file, kept).expect("restore");
+    source.reset();
+    assert_eq!(source.lookup(&path), EditAnswer::Unreadable, "not read at each showing");
+    assert_eq!(source.open(&path).expect("open").recipe, masked());
+    assert_eq!(source.lookup(&path), EditAnswer::Edit(EditLook::of(&masked())));
+}
+
+#[test]
+fn dropping_lost_masks_keeps_the_other_values_and_leaves_present_masks_alone() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    let file = save_masked(&root, &path);
+    let source = source(&root, no_cache());
+    let before = std::fs::read_to_string(root.join("edits.json")).expect("read");
+
+    source.drop_locals(&path).expect("drop");
+    assert_eq!(std::fs::read_to_string(root.join("edits.json")).expect("read"), before);
+
+    std::fs::remove_file(&file).expect("remove");
+    source.drop_locals(&path).expect("drop");
+
+    assert_eq!(source.lookup(&path), brighter_tone());
+    assert_eq!(source.open(&path).expect("open").recipe, brighter());
+}
+
+#[test]
+fn a_save_removes_only_the_masks_this_source_gave_to_edit_mode() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    save(&root, &path, brighter());
+    let first = source(&root, no_cache());
+    let mut stale = first.open(&path).expect("open");
+    // Stored by another window after this one read the photo.
+    save_masked(&root, &path);
+
+    stale.recipe.exposure = 10;
+    first.save(&path, &stale).expect("save");
+
+    let other = source(&root, no_cache());
+    let mut handle = other.open(&path).expect("open");
+    assert_eq!(handle.recipe.locals, masked().locals);
+    assert_eq!(handle.recipe.exposure, 10);
+    handle.recipe.locals = None;
+    other.save(&path, &handle).expect("save");
+    assert_eq!(other.open(&path).expect("open").recipe.locals, None);
+}
+
+#[test]
+fn a_save_after_a_rename_still_removes_the_masks_edit_mode_was_given() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    save_masked(&root, &path);
+    let first = source(&root, no_cache());
+    let mut handle = first.open(&path).expect("open");
+    let renamed = root.join("b.jpg").to_string_lossy().into_owned();
+    std::fs::rename(&path, &renamed).expect("rename");
+    let mut renames = PathKeyMap::new();
+    renames.insert(path, renamed.clone());
+    first.retarget(&renames);
+    // Gives the new name its own entry, masks included.
+    assert_eq!(first.lookup(&renamed), EditAnswer::Edit(EditLook::of(&masked())));
+
+    handle.recipe.locals = None;
+    first.save(&renamed, &handle).expect("save");
+
+    assert_eq!(
+        source(&root, no_cache()).open(&renamed).expect("open").recipe,
+        brighter()
+    );
+}
+
+#[test]
+fn a_file_of_masks_that_cannot_be_written_leaves_the_edit_as_it_was() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    save(&root, &path, brighter());
+    // A file where the folder belongs.
+    std::fs::write(root.join("edit-locals"), b"in the way").expect("write");
+    let before = std::fs::read_to_string(root.join("edits.json")).expect("read");
+    let source = source(&root, no_cache());
+    let mut handle = source.open(&path).expect("open");
+    handle.recipe = masked();
+
+    assert!(source.save(&path, &handle).is_err());
+
+    assert_eq!(std::fs::read_to_string(root.join("edits.json")).expect("read"), before);
+}
+
+#[test]
+fn values_for_many_photos_keep_the_masks_and_skip_a_photo_that_lost_them() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    let file = save_masked(&root, &path);
+    let targets = [EditTarget {
+        path: path.clone(),
+        identity: identify(&mut Cursor::new(BYTES)).expect("identity"),
+    }];
+    let values = PresetValues {
+        exposure: 30,
+        ..PresetValues::default()
+    };
+
+    let batch = source(&root, no_cache())
+        .update_many(&targets, &|_, before| Some(values.apply_to(before)))
+        .expect("update");
+    assert_eq!(batch.updates.len(), 1);
+    assert_eq!(batch.updates[0].after.locals, masked().locals);
+    assert_eq!(batch.updates[0].after.exposure, 30);
+
+    std::fs::remove_file(&file).expect("remove");
+    let before = std::fs::read_to_string(root.join("edits.json")).expect("read");
+    let batch = source(&root, no_cache())
+        .update_many(&targets, &|_, before| {
+            Some(EditRecipe {
+                exposure: 60,
+                ..before.clone()
+            })
+        })
+        .expect("update");
+
+    assert!(batch.updates.is_empty());
+    assert_eq!(batch.failed, [(path, EditFailure::Unreadable)]);
+    assert_eq!(std::fs::read_to_string(root.join("edits.json")).expect("read"), before);
 }

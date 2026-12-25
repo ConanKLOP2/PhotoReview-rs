@@ -29,7 +29,7 @@ use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::eq_ignore_case;
 
 use super::state::{ChangeSet, MainEvent, MainViewModel};
-use crate::coordinators::develop::{EditHandle, EditLook, EditSource, is_photo_changed};
+use crate::coordinators::develop::{EditHandle, EditLook, EditSource, LOCALS_LOST, is_photo_changed};
 use crate::coordinators::latest_job::LatestJob;
 use crate::coordinators::zoom_detail::{IndicatorDelay, catch_job, default_indicator_delay};
 use crate::input::primitives::PointD;
@@ -231,6 +231,14 @@ impl Session {
         if let Some((_, cancel)) = self.timer.take() {
             cancel.cancel();
         }
+    }
+}
+
+/// Every value back to nothing. The Classic layout has no way to show or make masks, so there they stay.
+fn reset_recipe(recipe: EditRecipe, keeps_masks: bool) -> EditRecipe {
+    EditRecipe {
+        locals: recipe.locals.filter(|_| keeps_masks),
+        ..EditRecipe::default()
     }
 }
 
@@ -496,9 +504,10 @@ impl MainViewModel {
 
     /// Resets the chosen parameter, or all of them, the crop included.
     pub fn edit_reset(&mut self, all: bool) -> ChangeSet {
-        self.change_edit(Gesture::Step, |param, recipe| {
+        let keeps_masks = !self.workspace_layout_on();
+        self.change_edit(Gesture::Step, move |param, recipe| {
             if all {
-                EditRecipe::default()
+                reset_recipe(recipe, keeps_masks)
             } else {
                 param.cleared(recipe)
             }
@@ -608,7 +617,8 @@ impl MainViewModel {
         if !self.choose_param(photo, folder_epoch, param) {
             return ChangeSet::default();
         }
-        self.change_edit(Gesture::Step, |_, _| EditRecipe::default())
+        let keeps_masks = !self.workspace_layout_on();
+        self.change_edit(Gesture::Step, move |_, recipe| reset_recipe(recipe, keeps_masks))
     }
 
     /// Turns the photo by `turns` quarter turns clockwise, as one step; refused like [`Self::edit_drag`]. The chosen
@@ -1483,6 +1493,9 @@ impl MainViewModel {
             }
             Err(detail) => {
                 let photo = session.photo.clone();
+                if detail == LOCALS_LOST && self.offer_to_drop_locals(id, &photo) {
+                    return ChangeSet::default();
+                }
                 self.edit.session = None;
                 // Rust-only (W9): edit mode closed, so the panels of the session are read again.
                 self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
@@ -1502,6 +1515,50 @@ impl MainViewModel {
                 result
             }
         }
+    }
+
+    /// The masks of `photo` are lost, so it cannot be edited: asks to drop them and then reads the recipe again for the
+    /// session `id`. `false`: the failed read is to be reported.
+    fn offer_to_drop_locals(&mut self, id: u64, photo: &str) -> bool {
+        if self.is_closed || self.close_deferred.get() {
+            return false;
+        }
+        let Some(source) = self.edit.source.clone() else {
+            return false;
+        };
+        let file = get_file_name(photo);
+        let (title, question) = self.with_ctx(|ctx| {
+            let code = ctx.texts.code();
+            (
+                workspace_texts::drop_locals_title(code),
+                workspace_texts::drop_locals_question(code, file),
+            )
+        });
+        let agreed = self.dialog_service.show_confirmation(&title, &question);
+        // The dialog ran a nested loop.
+        let waiting = self
+            .edit
+            .session
+            .as_ref()
+            .is_some_and(|session| session.open_id == id && session.handle.is_none());
+        if !waiting || !agreed {
+            return !waiting;
+        }
+        let (inbox, photo) = (self.inbox.clone(), photo.to_owned());
+        self.runner.run(
+            OPEN_THREAD,
+            Box::new(move || {
+                let read = || {
+                    source
+                        .drop_locals(&photo)
+                        .map_err(|error| error.to_string())
+                        .and_then(|()| source.open(&photo))
+                };
+                let result = catch_job(read, Err);
+                inbox.send(MainEvent::Edit(EditEvent::Opened { id, result }));
+            }),
+        );
+        true
     }
 
     fn on_edit_saved(&mut self, result: Result<(), StoreError>) -> ChangeSet {
@@ -1792,7 +1849,11 @@ impl MainViewModel {
     /// Esc would put the old crop into the version.
     pub(super) fn apply_stored_recipe(&mut self, recipe: EditRecipe) -> ChangeSet {
         let mut result = self.close_crop();
-        result.merge(self.change_edit(Gesture::Step, move |_, _| recipe));
+        // A version holds no masks: the photo keeps its own.
+        result.merge(self.change_edit(Gesture::Step, move |_, current| EditRecipe {
+            locals: current.locals,
+            ..recipe
+        }));
         result
     }
 
@@ -1801,6 +1862,9 @@ impl MainViewModel {
         self.edit.queue.rename(renames);
         self.edit.history.rename(renames);
         self.retarget_versions(renames);
+        if let Some(source) = &self.edit.source {
+            source.retarget(renames);
+        }
         for save in &mut self.edit.failed {
             if let Some(renamed) = renames.get(&save.photo) {
                 save.photo.clone_from(renamed);

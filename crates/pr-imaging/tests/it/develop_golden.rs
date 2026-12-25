@@ -368,14 +368,14 @@ fn a_crop_or_a_new_shape_of_an_owned_picture_equals_the_copying_render() {
             size: 500,
             ..CropRecipe::default()
         }),
-        ..base
+        ..base.clone()
     };
     let straighten = Look {
         geometry: Geometry {
             straighten: 300,
             ..Geometry::default()
         },
-        ..base
+        ..base.clone()
     };
     let turn = Look {
         geometry: Geometry {

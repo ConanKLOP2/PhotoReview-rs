@@ -11,6 +11,7 @@ use pr_app::coordinators::export::{
     ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter,
 };
 use pr_core::abstractions::FileSystem;
+use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{
@@ -323,6 +324,106 @@ fn the_preview_and_the_export_give_equal_bytes_for_the_same_pixels_and_look() {
         .expect("an edited preview");
     let preview = preview.as_pixels().expect("pixels");
     let (exporter, encoded) = exporter(disk(), Arc::default());
+    let mut edited = request(SOURCE);
+    edited.edit = look;
+
+    let exported = run(&exporter, &edited).expect("export");
+
+    assert_eq!((exported.width, exported.height), (preview.width(), preview.height()));
+    assert_eq!(*lock(&encoded), [preview.bytes().expect("bytes").to_vec()]);
+}
+
+#[test]
+fn an_export_of_a_photo_with_only_a_mask_equals_the_screen_render() {
+    let mask = Mask {
+        on: true,
+        invert: false,
+        shape: Shape::Linear {
+            from: Point { x: 0, y: 0 },
+            to: Point { x: 100_000, y: 0 },
+        },
+        tone: MaskTone {
+            exposure: 100,
+            saturation: 40,
+            ..MaskTone::default()
+        },
+    };
+    let recipe = EditRecipe {
+        locals: Some(Arc::new(Locals {
+            masks: vec![Arc::new(mask)],
+            spots: Vec::new(),
+        })),
+        ..EditRecipe::default()
+    };
+    let look = Look::of(&recipe);
+    let decoded = textured().expect("picture");
+    let preview = render_platform_image(decoded.platform_image(), &look, RenderScale::FULL, &CancelToken::new())
+        .expect("render")
+        .expect("an edited preview");
+    let preview = preview.as_pixels().expect("pixels");
+    let (exporter, encoded) = exporter(
+        disk(),
+        Arc::new(Decoder {
+            textured: true,
+            ..Decoder::default()
+        }),
+    );
+    let mut edited = request(SOURCE);
+    edited.edit = look;
+
+    run(&exporter, &edited).expect("export");
+
+    let unedited = decoded.platform_image().as_pixels().expect("pixels");
+    assert_ne!(preview.bytes().expect("bytes"), unedited.bytes().expect("bytes"));
+    assert_eq!(*lock(&encoded), [preview.bytes().expect("bytes").to_vec()]);
+}
+
+#[test]
+fn an_export_with_lens_mask_presence_tone_crop_and_turn_equals_the_screen_render() {
+    let mask = Mask {
+        on: true,
+        invert: false,
+        shape: Shape::Linear {
+            from: Point { x: 0, y: 0 },
+            to: Point { x: 100_000, y: 0 },
+        },
+        tone: MaskTone {
+            exposure: 100,
+            saturation: 40,
+            ..MaskTone::default()
+        },
+    };
+    let mut recipe = EditRecipe {
+        exposure: -30,
+        contrast: 20,
+        crop: Some(CropRecipe {
+            size: 750,
+            ..CropRecipe::default()
+        }),
+        locals: Some(Arc::new(Locals {
+            masks: vec![Arc::new(mask)],
+            spots: Vec::new(),
+        })),
+        ..EditRecipe::default()
+    };
+    recipe.lens.distortion = 80;
+    recipe.lens.falloff = 60;
+    recipe.develop.presence.clarity = 50;
+    recipe.develop.presence.dehaze = 40;
+    recipe.geometry.turns = 1;
+    let look = Look::of(&recipe);
+    let decoded = textured().expect("picture");
+    let preview = render_platform_image(decoded.platform_image(), &look, RenderScale::FULL, &CancelToken::new())
+        .expect("render")
+        .expect("an edited preview");
+    let preview = preview.as_pixels().expect("pixels");
+    let (exporter, encoded) = exporter(
+        disk(),
+        Arc::new(Decoder {
+            textured: true,
+            ..Decoder::default()
+        }),
+    );
     let mut edited = request(SOURCE);
     edited.edit = look;
 

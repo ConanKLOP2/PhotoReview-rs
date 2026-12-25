@@ -115,7 +115,8 @@ fn write_back(
         .update_many(&targets, &|photo, now| {
             written
                 .get(photo.path.as_str())
-                .filter(|update| update.after == *now)
+                // The store compares its values only: it never holds the masks.
+                .filter(|update| update.after.without_locals() == *now)
                 .map(|update| update.before.clone())
         })
         .map(Some)

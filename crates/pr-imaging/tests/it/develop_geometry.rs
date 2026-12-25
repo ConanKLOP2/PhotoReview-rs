@@ -458,9 +458,15 @@ fn a_shaped_and_painted_picture_is_the_shaped_picture_painted() {
         let source = noise(1600, 1200, layout);
         for (turns, straighten) in [(1, 0), (0, 120), (3, -700)] {
             let geometry = Geometry { turns, straighten };
-            let actual = render_look(&source, &Look { geometry, ..paint })
-                .expect("render")
-                .expect("a new picture");
+            let actual = render_look(
+                &source,
+                &Look {
+                    geometry,
+                    ..paint.clone()
+                },
+            )
+            .expect("render")
+            .expect("a new picture");
             let expected = render_look(&shaped(&source, turns, straighten, None), &paint)
                 .expect("render")
                 .expect("a new picture");
