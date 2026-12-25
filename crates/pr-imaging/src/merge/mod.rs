@@ -3,11 +3,10 @@
 //!
 //! Alignment: [`gray`] makes the luma planes, [`features`] finds and matches corners, [`align`] fits the homography that
 //! carries a point of the reference frame to the same point of another frame (single-threaded). Blending: [`warp`] finds
-//! what all frames cover and resamples them, [`fusion`] blends them. [`plan`] says how large a result fits the memory.
+//! what all frames cover and resamples them, [`fusion`] blends them, leaving out on request what [`deghost`] finds
+//! moving. [`plan`] says how large a result fits the memory.
 //!
 //! Panorama: [`pano_geometry`] places the photos of one row on a cylinder, [`gain`] matches their brightness.
-//! what all frames cover and resamples them, [`fusion`] blends them, leaving out on request what
-//! [`deghost`] finds moving. [`plan`] says how large a result fits the memory.
 
 pub mod align;
 pub mod deghost;
