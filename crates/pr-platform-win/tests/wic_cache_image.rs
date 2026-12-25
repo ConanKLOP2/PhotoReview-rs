@@ -1150,6 +1150,7 @@ mod export {
     use pr_imaging::pixels::{PixelBuffer, PixelLayout};
     use pr_platform_win::wic::cache_image::{EncodeError, decode};
     use pr_platform_win::wic::export::{ExportError, encode_export_jpeg};
+    use pr_platform_win::wic::export_exif::ExportExif;
     use pr_test_support::raw;
 
     fn gradient() -> PixelBuffer {
@@ -1161,7 +1162,7 @@ mod export {
     fn export_jpeg_decodes_at_the_same_size_with_camera_exif_and_orientation_1() {
         let source = raw::jpeg_with_exif(&[0xFF, 0xD8, 0xFF, 0xD9], &raw::camera_exif_tiff());
 
-        let out = encode_export_jpeg(&gradient(), 90, &source).expect("encode");
+        let out = encode_export_jpeg(&gradient(), 90, &ExportExif::of(&source)).expect("encode");
 
         let (pixels, _) = decode(&out, None, DecodeBox::UNBOUNDED, 64, 48).expect("decode");
         assert_eq!((pixels.width(), pixels.height()), (64, 48));
@@ -1172,11 +1173,12 @@ mod export {
     #[test]
     #[ignore = "native: needs WIC"]
     fn export_quality_changes_the_size_and_out_of_range_quality_is_an_error() {
-        let low = encode_export_jpeg(&gradient(), 10, &[]).expect("low");
-        let high = encode_export_jpeg(&gradient(), 100, &[]).expect("high");
+        let none = ExportExif::of(&[]);
+        let low = encode_export_jpeg(&gradient(), 10, &none).expect("low");
+        let high = encode_export_jpeg(&gradient(), 100, &none).expect("high");
         assert!(low.len() < high.len(), "{} {}", low.len(), high.len());
         assert!(matches!(
-            encode_export_jpeg(&gradient(), 0, &[]),
+            encode_export_jpeg(&gradient(), 0, &none),
             Err(ExportError::Encode(EncodeError::QualityOutOfRange { quality: 0 }))
         ));
     }

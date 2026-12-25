@@ -13,7 +13,7 @@ use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::sync::CancelToken;
 use pr_imaging::exif_parser;
 use pr_platform_win::wic::export::{ExportError, publish_export};
-use pr_platform_win::wic::export_exif::{build_export_exif, insert_exif, source_exif_block};
+use pr_platform_win::wic::export_exif::{ExportExif, build_export_exif, insert_exif, source_exif_block};
 use pr_test_support::raw::{self, TiffBytes, at, long, short};
 use pr_test_support::{FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan, HookFileSystem, TempRoot};
 
@@ -173,6 +173,32 @@ fn damaged_exif_still_gives_a_valid_minimal_block() {
         assert_eq!(build_export_exif(&block, 7, 8), minimal, "{block:?}");
     }
     assert_eq!(tags(&minimal, 8).0, BTreeSet::from([0x0112, 0x8769]));
+}
+
+#[test]
+fn the_kept_exif_gives_the_block_of_the_source_after_the_source_is_gone() {
+    let loops = TiffBytes::new(true, 40)
+        .header(8)
+        .ifd(8, 0, &[long(0x8769, 8)])
+        .into_vec();
+    let sources = [
+        source_jpeg(&raw::camera_exif_tiff()),
+        raw::camera_exif_tiff(),
+        source_jpeg(&loops),
+        raw::camera_exif_tiff()[..20].to_vec(),
+        b"II".to_vec(),
+        Vec::new(),
+    ];
+    for source in sources {
+        let kept = ExportExif::of(&source);
+        let large = build_export_exif(&source, 4000, 3000);
+        let small = build_export_exif(&source, 7, 8);
+        drop(source);
+
+        // One reading serves any size: writing a block changes nothing that is kept.
+        assert_eq!(kept.block(4000, 3000), large);
+        assert_eq!(kept.block(7, 8), small);
+    }
 }
 
 #[test]

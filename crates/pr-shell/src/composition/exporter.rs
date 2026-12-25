@@ -18,10 +18,11 @@ use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest, PlatformImage, SourceBytes};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::Look;
-use pr_imaging::develop::render::{LookError, render_look_cancellable};
+use pr_imaging::develop::render::{LookError, render_look_owned};
 use pr_imaging::pixels::PixelBuffer;
 use pr_imaging::service::{PreviewImage, PreviewImageService};
 use pr_platform_win::wic::export::{ExportError, encode_export_jpeg, publish_export};
+use pr_platform_win::wic::export_exif::ExportExif;
 use pr_platform_win::wic::scaler::resize;
 
 /// Buffer of the source read.
@@ -30,13 +31,14 @@ const READ_BUFFER: usize = 1024 * 1024;
 /// The full decode of a RAW; `None` when the photo is to be decoded like any other (the switch is off).
 pub type FullRawDecode = Box<dyn Fn(&str, &CancelToken) -> Option<Result<PreviewImage, ExportFailure>> + Send + Sync>;
 
-/// Pixels, quality and the bytes of the source (for its EXIF) to a complete JPEG.
-pub type ExportEncoder = Box<dyn Fn(&PixelBuffer, i32, &[u8]) -> Result<Vec<u8>, ExportError> + Send + Sync>;
+/// Pixels, quality and what is kept of the source's EXIF to a complete JPEG.
+pub type ExportEncoder = Box<dyn Fn(&PixelBuffer, i32, &ExportExif) -> Result<Vec<u8>, ExportError> + Send + Sync>;
 
-/// The edit of the full-size picture; `None` when nothing changes. It takes the whole [`Look`], so that a new stage
-/// cannot be left out of the export. The token is that of the export.
+/// The edit of the full-size picture; the picture itself when nothing changes. It owns the picture, so that it may paint
+/// over one that nothing else holds. It takes the whole [`Look`], so that a new stage cannot be left out of the export.
+/// The token is that of the export.
 pub type ExportRenderer =
-    Box<dyn Fn(&PixelBuffer, &Look, &CancelToken) -> Result<Option<PixelBuffer>, LookError> + Send + Sync>;
+    Box<dyn Fn(Arc<PixelBuffer>, &Look, &CancelToken) -> Result<Arc<PixelBuffer>, LookError> + Send + Sync>;
 
 /// The full RAW decode of the preview service: one at a time, and only when the setting and LibRaw allow it.
 pub fn full_raw_decode(previews: Arc<PreviewImageService>) -> FullRawDecode {
@@ -116,7 +118,7 @@ impl WicJpegExporter {
             decoder,
             full_raw,
             cached,
-            renderer: Box::new(render_look_cancellable),
+            renderer: Box::new(render_look_owned),
             encoder: Box::new(encode_export_jpeg),
         }
     }
@@ -225,23 +227,19 @@ impl JpegExporter for WicJpegExporter {
         // Each full-size buffer is released as soon as the next one replaces it.
         let decoded = Arc::clone(decoded);
         drop(image);
+        // Only a few tags of the file are needed from here on.
+        let exif = ExportExif::of(&source);
+        drop(source);
 
         stage(ExportStage::Processing);
         check(cancel)?;
-        let edited = (self.renderer)(&decoded, &request.edit, cancel);
+        let rendered = (self.renderer)(decoded, &request.edit, cancel);
         // A cancel wins: nothing is resized for an export that is over.
         check(cancel)?;
-        let edited = edited.map_err(|error| match error {
+        let current = rendered.map_err(|error| match error {
             LookError::Canceled => ExportFailure::Canceled,
             LookError::Pixels(error) => ExportFailure::Process(error.to_string()),
         })?;
-        let current = match edited {
-            Some(edited) => {
-                drop(decoded);
-                Arc::new(edited)
-            }
-            None => decoded,
-        };
         let output = match fit_longest_side(current.width(), current.height(), request.options.longest_side) {
             Some((width, height)) => {
                 let resized =
@@ -252,15 +250,18 @@ impl JpegExporter for WicJpegExporter {
             None => current,
         };
         check(cancel)?;
-        let jpeg = (self.encoder)(&output, request.options.quality, &source).map_err(export_failure)?;
+        let jpeg = (self.encoder)(&output, request.options.quality, &exif).map_err(export_failure)?;
+        let (width, height) = (output.width(), output.height());
+        // The pixels are not needed while the file is written, flushed and read back.
+        drop(output);
         check(cancel)?;
 
         stage(ExportStage::Writing);
         let target = publish_export(&*self.file_system, Path::new(path), &jpeg, cancel).map_err(export_failure)?;
         Ok(Exported {
             path: target,
-            width: output.width(),
-            height: output.height(),
+            width,
+            height,
             bytes: i64::try_from(jpeg.len()).unwrap_or(i64::MAX),
             preview_only,
         })

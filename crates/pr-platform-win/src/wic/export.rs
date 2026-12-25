@@ -17,7 +17,7 @@ use pr_core::sync::{CancelToken, Canceled};
 use pr_imaging::pixels::PixelBuffer;
 
 use crate::wic::cache_image::{self, EncodeError};
-use crate::wic::export_exif::{build_export_exif, insert_exif};
+use crate::wic::export_exif::{ExportExif, insert_exif};
 
 /// The temp file is written in blocks of this size, checking for a cancel before each.
 const WRITE_BLOCK: usize = 64 * 1024;
@@ -76,10 +76,10 @@ fn is_complete_jpeg(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0xFF, 0xD8]) && bytes.ends_with(&[0xFF, 0xD9])
 }
 
-/// Encodes upright sRGB `pixels` as a JPEG in memory and adds the capture date and camera EXIF of `source` (the bytes
-/// of the original file), with orientation 1 and no GPS. Encoding to memory matters: [`cache_image::encode_jpeg`]
+/// Encodes upright sRGB `pixels` as a JPEG in memory and adds the capture date and camera EXIF of `exif` (read from the
+/// original file), with orientation 1 and no GPS. Encoding to memory matters: [`cache_image::encode_jpeg`]
 /// hides the failures of its output stream, and a `Vec` cannot fail.
-pub fn encode_export_jpeg(pixels: &PixelBuffer, quality: i32, source: &[u8]) -> Result<Vec<u8>, ExportError> {
+pub fn encode_export_jpeg(pixels: &PixelBuffer, quality: i32, exif: &ExportExif) -> Result<Vec<u8>, ExportError> {
     let mut encoded = Vec::new();
     cache_image::encode_jpeg(pixels, &mut encoded, quality)?;
     if !is_complete_jpeg(&encoded) {
@@ -88,8 +88,7 @@ pub fn encode_export_jpeg(pixels: &PixelBuffer, quality: i32, source: &[u8]) -> 
     // A successful encode means both dimensions are positive.
     let width = u32::try_from(pixels.width()).map_err(|_| ExportError::BadJpeg)?;
     let height = u32::try_from(pixels.height()).map_err(|_| ExportError::BadJpeg)?;
-    let exif = build_export_exif(source, width, height);
-    insert_exif(&encoded, &exif).ok_or(ExportError::BadJpeg)
+    insert_exif(&encoded, &exif.block(width, height)).ok_or(ExportError::BadJpeg)
 }
 
 /// Publishes `jpeg` as a new file in the `Export` folder beside `source` and returns its path. An existing file or
