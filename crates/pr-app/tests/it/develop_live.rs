@@ -17,8 +17,8 @@ use pr_imaging::decode_types::{
     DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage,
 };
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
-use pr_imaging::develop::ToneRecipe;
 use pr_imaging::develop::render::LookError;
+use pr_imaging::develop::{RenderScale, ToneRecipe};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
 use support::main_env::{EnvOptions, MainEnv};
 use support::present_helpers::start;
@@ -102,6 +102,8 @@ struct Rendered {
 struct Renders {
     /// The size of every image the renderer was given.
     sizes: Mutex<Vec<(i32, i32)>>,
+    /// The scale of every render.
+    scales: Mutex<Vec<RenderScale>>,
     bases: Mutex<Vec<Weak<PixelBuffer>>>,
     gate: Mutex<Option<Arc<Gate>>>,
     /// The token of every render.
@@ -122,28 +124,31 @@ impl Renders {
 
 fn renderer(renders: &Arc<Renders>) -> ToneRenderer {
     let renders = Arc::clone(renders);
-    Arc::new(move |base: &PlatformImage, look: &EditLook, cancel: &CancelToken| {
-        let pixels = base.as_pixels();
-        let size = pixels.map_or(ORIGINAL, |pixels| (pixels.width(), pixels.height()));
-        lock(&renders.bases).push(pixels.map_or_else(Weak::new, Arc::downgrade));
-        lock(&renders.tokens).push(cancel.clone());
-        lock(&renders.sizes).push(size);
-        let gate = lock(&renders.gate).clone();
-        if let Some(gate) = gate {
-            assert!(gate.wait(), "the render gate was never opened");
-        }
-        if cancel.is_canceled() {
-            return Err(LookError::Canceled);
-        }
-        if *lock(&renders.refused) == Some(size) {
-            return Err(PixelBufferError::OutOfMemory { byte_count: 1 }.into());
-        }
-        let rendered = Rendered {
-            size,
-            exposure: look.tone.exposure,
-        };
-        Ok(Some(PlatformImage::Opaque(Arc::new(rendered))))
-    })
+    Arc::new(
+        move |base: &PlatformImage, look: &EditLook, scale: RenderScale, cancel: &CancelToken| {
+            lock(&renders.scales).push(scale);
+            let pixels = base.as_pixels();
+            let size = pixels.map_or(ORIGINAL, |pixels| (pixels.width(), pixels.height()));
+            lock(&renders.bases).push(pixels.map_or_else(Weak::new, Arc::downgrade));
+            lock(&renders.tokens).push(cancel.clone());
+            lock(&renders.sizes).push(size);
+            let gate = lock(&renders.gate).clone();
+            if let Some(gate) = gate {
+                assert!(gate.wait(), "the render gate was never opened");
+            }
+            if cancel.is_canceled() {
+                return Err(LookError::Canceled);
+            }
+            if *lock(&renders.refused) == Some(size) {
+                return Err(PixelBufferError::OutOfMemory { byte_count: 1 }.into());
+            }
+            let rendered = Rendered {
+                size,
+                exposure: look.tone.exposure,
+            };
+            Ok(Some(PlatformImage::Opaque(Arc::new(rendered))))
+        },
+    )
 }
 
 /// No photo has a stored edit.
@@ -284,6 +289,49 @@ fn a_drag_renders_the_reduced_copy_and_its_end_renders_in_full() {
 
     assert_eq!(rig.shown(), full(20));
     assert_eq!(rig.renders.sizes(), [SMALL, SMALL, FULL]);
+}
+
+/// Only the second photo has a stored edit.
+struct EditedSecond;
+
+impl EditSource for EditedSecond {
+    fn lookup(&self, photo: &str) -> EditAnswer {
+        if photo.ends_with(B) {
+            EditAnswer::Edit(look(10))
+        } else {
+            EditAnswer::Unchanged
+        }
+    }
+
+    fn reset(&self) {}
+
+    fn open(&self, photo: &str) -> Result<EditHandle, String> {
+        NoEdits.open(photo)
+    }
+
+    fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError> {
+        NoEdits.save(photo, handle)
+    }
+}
+
+#[test]
+fn the_scale_is_that_of_the_buffer_really_rendered() {
+    let mut f = PresenterFixture::new(Arc::new(LargeDecoder::default()), &[A, B]);
+    let renders = Arc::new(Renders::default());
+    f.presenter.set_develop(Arc::new(EditedSecond), renderer(&renders));
+    let mut rig = Rig { f, renders };
+    // The next photo is prefetched: its preview is fetched and measured by the job itself.
+    rig.show(0);
+
+    rig.drag(20);
+    rig.settle();
+    rig.drag_end();
+    rig.settle();
+
+    let preview = RenderScale::of(FULL, (6000, 4000));
+    let reduced = RenderScale::of(SMALL, (6000, 4000));
+    assert_eq!(rig.renders.sizes(), [FULL, SMALL, FULL]);
+    assert_eq!(*lock(&rig.renders.scales), [preview, reduced, preview]);
 }
 
 #[test]
