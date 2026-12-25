@@ -495,7 +495,7 @@ fn the_open_editor_follows_a_renamed_collection() {
     rig.collect(&CollectionAction::Rename("Trip".to_owned()));
 
     let journey = Rule::Collection("Journey".to_owned());
-    assert_eq!(rig.view().draft.expect("draft").rules, [journey.clone()]);
+    assert_eq!(rig.view().draft.expect("draft").rules, std::slice::from_ref(&journey));
     rig.run(SearchAction::SaveDraft);
 
     assert!(lock(&rig.env.dialog.confirmations).is_empty());
