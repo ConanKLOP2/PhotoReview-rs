@@ -26,4 +26,8 @@ Rust-only, workspace layout only.
 
 ## Limits
 
-Never tried on network drives or with a large library; no speed was measured.
+Never tried on network drives or with a real large library.
+
+Clean-up: an update ends by deleting the indexes nothing needs: those of folders in no library folder, and those of folders that are gone below the updated one, the latter only when every folder was listed, every index was written and the library folders holding them are there. A stopped update deletes nothing. "Find folder again" writes its indexes a second time after it changed `library.json`, because another window may clean up in between.
+
+Measured on one PC with synthetic records and a warm file cache (`library_measure` in `pr-shell`, release): an index takes about 190 bytes per photo (19 MB for 100,000). A search up to the point where the hit folders are listed again takes 0.12 s for 10,000 photos in 100 folders and 0.4 to 1.2 s for 100,000 photos in 100 or 1,000 folders; the number of folders counts more than the number of photos. Peak working set of the process: 18 MB. For a header 128 KiB of a RAW and 64 KiB of a TIFF are read; HEIC was not measured.

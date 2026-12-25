@@ -71,7 +71,9 @@ pub struct MergeMemory {
     /// The decoded frames, plus the largest full decode (one runs at a time).
     pub decode: u64,
     /// The decoded frames, the output, the fusion buffers of one strip, one warped strip (the fusion warps one frame at
-    /// a time) and the blended low levels of the whole picture.
+    /// a time) and the blended low levels of the whole picture. Not counted: the masks of "reduce moving things", a
+    /// sixteenth of a byte per pixel and further photo (9 MiB for seven photos of 24 megapixels), which
+    /// [`RESERVE_BYTES`] covers.
     pub fusion: u64,
     /// The output and the copies of the JPEG (encode, EXIF insertion, read-back).
     pub encode: u64,
