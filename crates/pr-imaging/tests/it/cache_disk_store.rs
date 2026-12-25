@@ -1695,3 +1695,115 @@ fn run_prune_pass_single_file_with_access_time_past_datetime_max_succeeds() {
     assert!(survivors(&dir).is_empty());
     assert!(log.entries().is_empty());
 }
+
+// ---- prune headroom (Rust only) ----------------------------------------------------------------------------------
+
+/// `a.png` (the oldest) to `e.png`, one file per entry of `lengths`.
+#[cfg(windows)]
+fn aged_files(dir: &Path, lengths: &[usize]) {
+    for ((age, name), &length) in (1..=5).rev().zip(["a", "b", "c", "d", "e"]).zip(lengths) {
+        write_file(dir, &format!("{name}.png"), length, mins(age * 10));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn prune_headroom_over_quota_trims_to_the_target_and_stops_rescanning() {
+    let root = TempRoot::new("disk-cache-headroom");
+    let dir = dir_of(&root, "trim");
+    aged_files(&dir, &[100; 5]);
+    let store = DiskCacheStore::new(dir.clone(), "*.png", 400, None, None)
+        .expect("store")
+        .with_prune_headroom(100);
+
+    store.run_prune_pass().expect("pass"); // 500 > 400: down to 300
+
+    assert_eq!(survivors(&dir), ["c.png", "d.png", "e.png"]);
+
+    let below = write_file(&dir, "f.png", 100, mins(2));
+    store.note_written(&below); // 400 tracked, not over the quota
+    store.run_prune_pass().expect("pass");
+    assert_eq!(store.full_scan_count(), 1);
+    assert_eq!(survivors(&dir), ["c.png", "d.png", "e.png", "f.png"]);
+
+    let over = write_file(&dir, "g.png", 100, mins(1));
+    store.note_written(&over); // 500 tracked
+    store.run_prune_pass().expect("pass");
+    assert_eq!(store.full_scan_count(), 2);
+    assert_eq!(survivors(&dir), ["e.png", "f.png", "g.png"]);
+}
+
+#[cfg(windows)]
+#[test]
+fn prune_headroom_total_between_target_and_quota_deletes_nothing() {
+    let root = TempRoot::new("disk-cache-headroom");
+    let dir = dir_of(&root, "between");
+    aged_files(&dir, &[100, 100, 100, 100]);
+    let store = DiskCacheStore::new(dir.clone(), "*.png", 400, None, None)
+        .expect("store")
+        .with_prune_headroom(100);
+
+    store.run_prune_pass().expect("pass"); // exactly the quota, above the target of 300
+    store.run_prune_pass().expect("pass");
+
+    assert_eq!(survivors(&dir), ["a.png", "b.png", "c.png", "d.png"]);
+    assert_eq!(store.full_scan_count(), 1);
+}
+
+#[cfg(windows)]
+#[test]
+fn prune_headroom_zero_or_negative_keeps_the_quota_as_the_target() {
+    let root = TempRoot::new("disk-cache-headroom");
+    for (index, headroom) in [0, -1, i64::MIN].into_iter().enumerate() {
+        let dir = dir_of(&root, &format!("none-{index}"));
+        aged_files(&dir, &[100; 4]);
+        let store = DiskCacheStore::new(dir.clone(), "*.png", 250, None, None)
+            .expect("store")
+            .with_prune_headroom(headroom);
+
+        store.run_prune_pass().expect("pass");
+
+        assert_eq!(store.prune_headroom(), 0, "headroom {headroom}");
+        assert_eq!(survivors(&dir), ["c.png", "d.png"], "headroom {headroom}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn prune_headroom_is_clamped_below_the_quota() {
+    let root = TempRoot::new("disk-cache-headroom");
+    let dir = dir_of(&root, "clamped");
+    aged_files(&dir, &[100, 1]);
+    let store = DiskCacheStore::new(dir.clone(), "*.png", 100, None, None)
+        .expect("store")
+        .with_prune_headroom(i64::MAX);
+
+    store.run_prune_pass().expect("pass"); // 101 > 100: down to 1, not below
+
+    assert_eq!(store.prune_headroom(), 99);
+    assert_eq!(survivors(&dir), ["b.png"]);
+
+    let no_quota = DiskCacheStore::new(dir, "*.png", 0, None, None)
+        .expect("store")
+        .with_prune_headroom(10);
+    assert_eq!(no_quota.prune_headroom(), 0);
+}
+
+#[cfg(windows)]
+#[test]
+fn prune_headroom_failed_delete_does_not_loop() {
+    let root = TempRoot::new("disk-cache-headroom");
+    let dir = dir_of(&root, "locked");
+    aged_files(&dir, &[100; 3]);
+    let store = DiskCacheStore::new(dir.clone(), "*.png", 250, None, None)
+        .expect("store")
+        .with_prune_headroom(100);
+    let _exclusive = lock_exclusive(&dir.join("a.png"));
+
+    store.schedule_prune();
+
+    assert!(store.wait_for_prune(WAIT));
+    assert_eq!(store.full_scan_count(), 1);
+    // The locked file stays counted, so the newer ones go until the target of 150 is met.
+    assert_eq!(survivors(&dir), ["a.png"]);
+}

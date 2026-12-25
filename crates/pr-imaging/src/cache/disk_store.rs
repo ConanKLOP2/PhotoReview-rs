@@ -10,7 +10,7 @@ use std::fs::{self, Metadata};
 use std::io::{self, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -106,6 +106,8 @@ struct StoreInner {
     search_pattern: String,
     /// `max(0, maxBytes)`.
     max_bytes: i64,
+    /// Rust only: an over-quota prune pass trims to `max_bytes - prune_headroom` (`0..max_bytes`, or 0).
+    prune_headroom: AtomicI64,
     log: Arc<dyn Log>,
     clock: Arc<dyn Clock>,
     /// C# `ConcurrentDictionary<string, DateTime>(OrdinalIgnoreCase)`: key = `pr_core::text::path_key(path)`.
@@ -182,6 +184,7 @@ impl DiskCacheStore {
             directory,
             search_pattern: search_pattern.to_owned(),
             max_bytes: max_bytes.max(0),
+            prune_headroom: AtomicI64::new(0),
             log: log.unwrap_or_else(|| Arc::new(NullLog)),
             clock: clock.unwrap_or_else(|| Arc::new(SystemClock)),
             last_touched: Mutex::new(HashMap::new()),
@@ -198,6 +201,22 @@ impl DiskCacheStore {
             idle: Condvar::new(),
         };
         Ok(Self { inner: Arc::new(inner) })
+    }
+
+    /// Rust only (C# prunes to the quota itself): once over quota, a prune pass deletes down to `max_bytes - bytes`,
+    /// so a full cache is not listed again for every new entry. Negative = 0; at most `max_bytes - 1`.
+    #[must_use]
+    pub fn with_prune_headroom(self, bytes: i64) -> Self {
+        let largest = self.inner.max_bytes.saturating_sub(1);
+        self.inner
+            .prune_headroom
+            .store(bytes.min(largest).max(0), Ordering::SeqCst);
+        self
+    }
+
+    /// The effective headroom of [`DiskCacheStore::with_prune_headroom`] (test/diagnostic).
+    pub fn prune_headroom(&self) -> i64 {
+        self.inner.prune_headroom.load(Ordering::SeqCst)
     }
 
     pub fn directory(&self) -> &Path {
@@ -301,7 +320,8 @@ impl DiskCacheStore {
 
     /// C# private `RunPrunePass()`, public as a test seam (the C# tests call it through reflection so no test depends
     /// on background timing). Skips (no listing) when the size is known, at or under quota, and this is not the
-    /// [`FULL_SCAN_EVERY`]th pass; otherwise counts a full scan, runs [`prune_directory`] and stores
+    /// [`FULL_SCAN_EVERY`]th pass; otherwise counts a full scan, prunes like [`prune_directory`] (but, over quota, down
+    /// to `max_bytes` minus the [`DiskCacheStore::with_prune_headroom`] headroom) and stores
     /// `remaining + noted_during_scan` (or `-1` when the directory is missing). `Err` = the listing failed (the loop
     /// logs it as `Prune failed: {directory}`); the size state is then left as the start of the pass set it.
     #[doc(hidden)]
@@ -353,10 +373,11 @@ impl StoreInner {
 
         // Counted before the scan, so a failing scan still counts.
         self.full_scan_count.fetch_add(1, Ordering::SeqCst);
-        let remaining = prune_directory(
+        let remaining = prune_to_target(
             &self.directory,
             &self.search_pattern,
             self.max_bytes,
+            self.max_bytes - self.prune_headroom.load(Ordering::SeqCst),
             Some(self.log.as_ref()),
         )?;
         let mut size = self.size.lock().unwrap_or_else(PoisonError::into_inner);
@@ -457,6 +478,18 @@ pub fn prune_directory(
     max_bytes: i64,
     log: Option<&dyn Log>,
 ) -> io::Result<i64> {
+    prune_to_target(directory, search_pattern, max_bytes, max_bytes, log)
+}
+
+/// [`prune_directory`] with two marks: nothing is deleted while the total is at or under `limit`; above it, files go
+/// until the total is at or under `target` (`target <= limit`).
+fn prune_to_target(
+    directory: &Path,
+    search_pattern: &str,
+    limit: i64,
+    target: i64,
+    log: Option<&dyn Log>,
+) -> io::Result<i64> {
     if !PhysicalFileSystem.directory_exists(directory) {
         return Ok(-1);
     }
@@ -511,8 +544,11 @@ pub fn prune_directory(
     let mut total = files
         .iter()
         .fold(0i64, |sum, candidate| sum.saturating_add(candidate.length));
+    if total <= limit {
+        return Ok(total);
+    }
     for candidate in &files {
-        if total <= max_bytes {
+        if total <= target {
             break;
         }
         if try_delete(&candidate.full_name, log) {
