@@ -11,8 +11,8 @@ pub use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 pub use std::sync::{Arc, Mutex, PoisonError};
 
 pub use pr_app::coordinators::folder_load::state::{
-    FolderLoadCoordinator, FolderLoadCx, FolderLoadDeps, FolderLoadError, FolderLoadEvent, FolderLoadStep,
-    FolderLoadUpdate, FolderPerf, LoadPhase, WorkerLane, WorkerPort,
+    CatalogSource, FolderLoadCoordinator, FolderLoadCx, FolderLoadDeps, FolderLoadError, FolderLoadEvent,
+    FolderLoadStep, FolderLoadUpdate, FolderPerf, ListReport, LoadPhase, ScanFailure, WorkerLane, WorkerPort,
 };
 pub use pr_app::coordinators::traits::IFolderLoadSink;
 pub use pr_core::abstractions::{
@@ -108,6 +108,9 @@ pub struct ScanFs {
     pub accepted: AtomicUsize,
     pub directory_calls: AtomicUsize,
     pub file_exists_calls: AtomicUsize,
+    /// Every path given to `directory_exists`, and every folder listed.
+    pub existence_log: Mutex<Vec<String>>,
+    pub listing_log: Mutex<Vec<String>>,
     pub probe_log: Mutex<Vec<String>>,
     /// Runs on the probe worker thread before each probe (used to hold a probe back).
     pub probe_hook: Mutex<Option<ProbeHook>>,
@@ -132,6 +135,8 @@ impl ScanFs {
             accepted: AtomicUsize::new(0),
             directory_calls: AtomicUsize::new(0),
             file_exists_calls: AtomicUsize::new(0),
+            existence_log: Mutex::new(Vec::new()),
+            listing_log: Mutex::new(Vec::new()),
             probe_log: Mutex::new(Vec::new()),
             probe_hook: Mutex::new(None),
         }
@@ -163,6 +168,10 @@ impl FileSystem for ScanFs {
         self.inner.file_exists(path)
     }
     fn directory_exists(&self, path: &Path) -> bool {
+        self.existence_log
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(path.to_string_lossy().into_owned());
         self.inner.directory_exists(path)
     }
     fn get_file_stat(&self, path: &Path) -> Option<FileStat> {
@@ -213,6 +222,10 @@ impl FileSystem for ScanFs {
         {
             on_skipped(entry.clone());
         }
+        self.listing_log
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(directory.to_string_lossy().into_owned());
         let order = self.order.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let mut listed = Vec::new();
         for path in order {
@@ -376,6 +389,11 @@ pub enum Call {
         folder: String,
         count: i32,
     },
+    ListReady {
+        title: String,
+        count: i32,
+        report: ListReport,
+    },
     Present {
         index: i32,
         generation: i64,
@@ -495,6 +513,13 @@ impl IFolderLoadSink for RecordingSink {
         self.calls.push(Call::CatalogReady {
             folder: folder.to_owned(),
             count,
+        });
+    }
+    fn on_list_ready(&mut self, title: &str, count: i32, report: &ListReport) {
+        self.calls.push(Call::ListReady {
+            title: title.to_owned(),
+            count,
+            report: *report,
         });
     }
     fn present(&mut self, index: i32, presentation_generation: i64) {
@@ -677,6 +702,22 @@ impl Env {
     /// `load` for a call that must succeed.
     pub fn open(&mut self, folder: &str, initial: Option<&str>) -> FolderLoadUpdate {
         match self.load(folder, initial) {
+            Ok(update) => update,
+            Err(error) => panic!("load failed: {error}"),
+        }
+    }
+
+    /// `load_source` of a list titled "picked"; it must succeed.
+    pub fn open_list(&mut self, paths: &[&str], initial: Option<&str>) -> FolderLoadUpdate {
+        let source = CatalogSource::List {
+            title: "picked".to_owned(),
+            paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+        };
+        let mut cx = FolderLoadCx {
+            catalog: &mut self.catalog,
+            sink: &mut self.sink,
+        };
+        match self.coordinator.load_source(&mut cx, &source, initial) {
             Ok(update) => update,
             Err(error) => panic!("load failed: {error}"),
         }
