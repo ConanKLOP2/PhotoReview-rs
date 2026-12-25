@@ -345,7 +345,8 @@ impl MainViewModel {
     ///
     /// Rust-only (R5a): while a rating of that photo (or of a file with its base name) is being written, the command keeps
     /// its turn and waits (`AfterWrites::FileTurn`); once it runs, later writes of that base name wait for it. It waits
-    /// the same way for a running collection toggle (L8), which would else write the path the photo had.
+    /// the same way for a running collection toggle (L8), which would else write the path the photo had, and for a
+    /// change of the versions.
     pub(super) fn run_queued_command(&mut self, ticket: u64, turn: GateTurn) -> ChangeSet {
         // Rust-only: a list is on its way now.
         if self.files_are_refused() {
@@ -372,6 +373,7 @@ impl MainViewModel {
         }
         if let Some(source) = source.as_ref()
             && (self.collections.toggle_running()
+                || self.versions_writing()
                 || self
                     .metadata
                     .as_ref()
@@ -644,7 +646,7 @@ impl MainViewModel {
             return self.show_not_in_list();
         }
         // Rust-only (L8): the undo moves files back; a running collection toggle is over first.
-        if self.collections.toggle_running() {
+        if self.collections.toggle_running() || self.versions_writing() {
             self.after_writes = Some(AfterWrites::Undo { undo_epoch });
             return ChangeSet::default();
         }

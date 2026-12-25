@@ -242,19 +242,22 @@ fn answer_of(recipe: &EditRecipe) -> EditAnswer {
 }
 
 /// The recipe of the picture `reader` holds (neutral when it has none) and the fingerprint to save it under, with the
-/// key of its local adjustments, which are not loaded yet.
+/// key of its local adjustments, which are not loaded yet, and the identity of a file that may have been rewritten since
+/// its versions were saved.
 fn handle_of<R: Read + Seek + ?Sized>(
     book: &EditBook,
     photo: &str,
     reader: &mut R,
     exists: &dyn Fn(&str) -> bool,
     sha256: &dyn Sha256Provider,
-) -> io::Result<(EditHandle, Option<LocalsKey>)> {
+) -> io::Result<(EditHandle, Option<LocalsKey>, Option<PhotoIdentity>)> {
     let lookup = book.match_photo_with(photo, reader, exists, sha256)?;
     let identity = match lookup.identity {
         Some(identity) => identity,
         None => identify_with(reader, sha256)?,
     };
+    // `None` too: a reset edit leaves no entry, and its versions still have to follow.
+    let rewritten = matches!(lookup.found, Match::Changed(_) | Match::None).then_some(identity);
     let recipe = match lookup.found {
         Match::Exact(recipe) | Match::Changed(recipe) | Match::Cloned { recipe, .. } => recipe,
         Match::None | Match::Ambiguous => EditRecipe::default(),
@@ -270,7 +273,7 @@ fn handle_of<R: Read + Seek + ?Sized>(
         recipe,
         fingerprint: identity.fingerprint,
     };
-    Ok((handle, lookup.locals))
+    Ok((handle, lookup.locals, rewritten))
 }
 
 /// The bytes of a photo that are already in RAM; never reads the file.
@@ -329,6 +332,19 @@ impl StoreEditSource {
     pub fn with_sha256(mut self, provider: Arc<dyn Sha256Provider>) -> Self {
         self.sha256 = provider;
         self
+    }
+
+    /// The versions of a file that was rewritten in place follow it. A failure is only logged: it must not keep the
+    /// photo from being edited.
+    fn carry_versions(&self, book: &EditBook, photo: &str, identity: &PhotoIdentity) {
+        if book.has_versions(photo)
+            && let Err(error) = self.store.carry_versions(photo, identity)
+        {
+            AppLog::global().error(
+                &format!("Versions did not follow the changed photo={photo}"),
+                Some(&error),
+            );
+        }
     }
 
     /// Notes whether the recipe of `photo` that edit mode holds has local adjustments.
@@ -455,11 +471,14 @@ impl EditSource for StoreEditSource {
         let book = self.store.load().map_err(|error| error.to_string())?;
         let exists = |path: &str| self.file_system.file_exists(Path::new(path));
         // From the file, not from bytes in RAM: those may still be the picture that was there before.
-        let (mut handle, key) = self
+        let (mut handle, key, rewritten) = self
             .file_system
             .open_read_shared(Path::new(photo), 64 * 1024)
             .and_then(|mut stream| handle_of(&book, photo, &mut *stream, &exists, self.sha256.as_ref()))
             .map_err(|error| error.to_string())?;
+        if let Some(identity) = rewritten {
+            self.carry_versions(&book, photo, &identity);
+        }
         if let Some(key) = key {
             // Read again, not from memory: the user asked, and the file may be back.
             let locals = self.read_locals(key).map_err(|fault| fault.message().to_owned())?;
@@ -560,6 +579,9 @@ impl EditSource for StoreEditSource {
         if self.read_locals(key) != Err(LocalsFault::Lost) {
             return Ok(());
         }
+        if matches!(lookup.found, Match::Changed(_)) {
+            self.carry_versions(&book, photo, &identity);
+        }
         let (Match::Exact(recipe) | Match::Changed(recipe) | Match::Cloned { recipe, .. }) = lookup.found else {
             return Ok(());
         };
@@ -586,10 +608,14 @@ impl EditSource for StoreEditSource {
         // A photo whose local adjustments cannot be loaded could not be shown with its new values.
         let (mut sound, mut lost) = (Vec::new(), Vec::new());
         for target in targets {
-            let key = book.find_with_locals(&target.path, &target.identity, &exists).1;
+            let (found, key) = book.find_with_locals(&target.path, &target.identity, &exists);
             if key.is_some_and(|key| self.locals_of(key).is_err()) {
                 lost.push((target.path.clone(), EditFailure::Unreadable));
             } else {
+                // Before the write: the versions must be there under the fingerprint it stores.
+                if matches!(found, Match::Changed(_) | Match::None) {
+                    self.carry_versions(&book, &target.path, &target.identity);
+                }
                 sound.push(target.clone());
             }
         }

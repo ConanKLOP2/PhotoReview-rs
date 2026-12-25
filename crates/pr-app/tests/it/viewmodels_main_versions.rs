@@ -380,6 +380,62 @@ fn versions_follow_a_move_and_its_undo() {
 }
 
 #[test]
+fn a_move_waits_for_the_version_being_written() {
+    let mut rig = Rig::new();
+    rig.list();
+    rig.brighten();
+    rig.command(VersionCommand::Save);
+    let source = rig.paths[0].clone();
+    let moved = PathBuf::from(&source)
+        .with_file_name("Sorted")
+        .join("a.jpg")
+        .to_string_lossy()
+        .into_owned();
+    let view = rig.env.vm.versions_view().expect("view");
+
+    rig.env
+        .vm
+        .apply_version_command(&view.photo, view.folder_epoch, VersionCommand::Save);
+    rig.env.vm.run_action(0);
+    // Everything but the write of the version runs.
+    rig.env
+        .settle_holding("the move", &["PhotoReviewRs.Versions"], |_| false);
+    settle(&mut rig.env);
+
+    assert_eq!(listed_at(&rig.file, &moved).len(), 2);
+    assert!(!rig.has_versions(&source));
+}
+
+#[test]
+fn an_undo_waits_for_the_version_being_written() {
+    let mut rig = Rig::new();
+    let source = rig.paths[0].clone();
+    let next = rig.paths[1].clone();
+    let moved = PathBuf::from(&source)
+        .with_file_name("Sorted")
+        .join("a.jpg")
+        .to_string_lossy()
+        .into_owned();
+    rig.env.vm.run_action(0);
+    settle(&mut rig.env);
+    rig.list();
+    let view = rig.env.vm.versions_view().expect("view");
+
+    rig.env
+        .vm
+        .apply_version_command(&view.photo, view.folder_epoch, VersionCommand::Save);
+    rig.env.vm.undo();
+    rig.env
+        .settle_holding("everything but the version", &["PhotoReviewRs.Versions"], |_| false);
+    assert!(Path::new(&moved).exists(), "the undo waits");
+    settle(&mut rig.env);
+
+    assert!(Path::new(&source).exists());
+    assert!(!Path::new(&moved).exists());
+    assert_eq!(listed_at(&rig.file, &next).len(), 1);
+}
+
+#[test]
 fn a_copy_gives_both_files_their_versions_and_its_undo_leaves_the_source_its_own() {
     let mut rig = Rig::new();
     rig.list();

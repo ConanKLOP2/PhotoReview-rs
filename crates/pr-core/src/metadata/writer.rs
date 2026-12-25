@@ -23,7 +23,7 @@ use crate::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension};
 use super::jpeg_writer::MAX_JPEG_FILE_BYTES;
 use super::jpeg_xmp::JpegXmpError;
 use super::keywords::{KeywordEdit, KeywordLists};
-use super::model::{Flag, Label, LabelNames, Rating, XmpChange, XmpError};
+use super::model::{Flag, Label, LabelNames, Rating, XmpChange, XmpError, XmpMetadata};
 use super::sidecar::{BackupStore, TEMPLATE, discard, is_sidecar_path, read_bytes, read_up_to, side_path, write_new};
 use super::xmp_patch::{is_writable, patch};
 use super::xmp_read::{self, LABEL, MAX_XMP_BYTES, PICK, RATING, text_value};
@@ -138,21 +138,27 @@ impl Held {
     }
 }
 
-/// `change` for a sidecar that is about to be created, with the words `seed` that another place already shows added
-/// first, so that the new sidecar does not hide them. `None`: nothing to add to `change`.
-fn seeded(change: &XmpChange, seed: &[String]) -> Option<XmpChange> {
-    match change {
-        XmpChange::Keywords(edit) if !edit.exact && !edit.add.is_empty() && !seed.is_empty() => {
-            let add = seed
-                .iter()
-                .filter(|word| is_writable(word))
-                .chain(&edit.add)
-                .cloned()
-                .collect();
-            Some(XmpChange::Keywords(KeywordEdit { add, ..edit.clone() }))
+/// The document a sidecar that is about to be created starts from: the values of `seed`, which another place shows until
+/// now and the new sidecar would hide. `None`: nothing to take over. A value that cannot be written is left out.
+fn seeded(seed: &XmpMetadata, names: &LabelNames, date: &str) -> Result<Option<Vec<u8>>, XmpError> {
+    let words: Vec<String> = seed.keywords.iter().filter(|word| is_writable(word)).cloned().collect();
+    let changes = [
+        seed.rating.map(XmpChange::Rating),
+        seed.flag.map(XmpChange::Flag),
+        seed.label.clone().map(|label| XmpChange::Label(Some(label))),
+        Some(XmpChange::Keywords(KeywordEdit::adding(words))),
+    ];
+    let mut document = None;
+    for change in changes.into_iter().flatten().filter(|change| !change.clears()) {
+        let base = document.as_deref().unwrap_or(TEMPLATE.as_bytes());
+        match patch(base, &change, names, date) {
+            Ok(Some(new)) => document = Some(new),
+            Ok(None) => {}
+            Err(_) if matches!(change, XmpChange::Label(_)) => {}
+            Err(error) => return Err(error),
         }
-        _ => None,
     }
+    Ok(document)
 }
 
 /// `change` with the label text it writes under `names`, so that it says the same after the names change.
@@ -346,11 +352,11 @@ impl SidecarWriter {
         names: &LabelNames,
         expected: Option<&XmpChange>,
     ) -> Result<(WriteOutcome, Replaced), SidecarError> {
-        self.write_seeded(image, sidecar, change, names, expected, &[])
+        self.write_seeded(image, sidecar, change, names, expected, &XmpMetadata::default())
     }
 
-    /// [`write_replacing`](Self::write_replacing) where a sidecar this call creates for added keywords also gets `seed`,
-    /// the words shown until now from elsewhere; they count as added, so an undo takes them back too.
+    /// [`write_replacing`](Self::write_replacing) where a sidecar this call creates starts with the values of `seed`,
+    /// shown until now from elsewhere. An undo goes back to them.
     pub fn write_seeded(
         &self,
         image: &Path,
@@ -358,7 +364,7 @@ impl SidecarWriter {
         change: &XmpChange,
         names: &LabelNames,
         expected: Option<&XmpChange>,
-        seed: &[String],
+        seed: &XmpMetadata,
     ) -> Result<(WriteOutcome, Replaced), SidecarError> {
         if !is_sidecar_path(sidecar) || is_sidecar_path(image) {
             return Err(SidecarError::NotASidecar);
@@ -371,9 +377,12 @@ impl SidecarWriter {
             let date = self.clock.utc_now().to_json();
             let old = read_bytes(self.file_system.as_ref(), &target)?;
             // Decided for each attempt: a sidecar that appeared meanwhile gets only what was asked.
-            let with_seed = if old.is_none() { seeded(change, seed) } else { None };
-            let change = with_seed.as_ref().unwrap_or(change);
-            let before = held(old.as_deref(), change)?;
+            let start = if old.is_none() {
+                seeded(seed, names, &date)?
+            } else {
+                None
+            };
+            let before = held(old.as_deref().or(start.as_deref()), change)?;
             if let Some(expected) = expected
                 && (old.is_none() || !before.is(expected, names))
             {
@@ -381,7 +390,7 @@ impl SidecarWriter {
             }
             let done = match old {
                 Some(old) => self.update(image, &target, &old, change, names, &date)?,
-                None => self.create(image, &target, change, names, &date)?,
+                None => self.create(image, &target, change, names, &date, start.as_deref())?,
             };
             if let Some(outcome) = done {
                 let replaced = match outcome {
@@ -407,7 +416,7 @@ impl SidecarWriter {
         })
     }
 
-    /// `None`: a sidecar appeared meanwhile, try again.
+    /// `None`: a sidecar appeared meanwhile, try again. `start`: the document it begins from, else the empty one.
     fn create(
         &self,
         image: &Path,
@@ -415,12 +424,16 @@ impl SidecarWriter {
         change: &XmpChange,
         names: &LabelNames,
         date: &str,
+        start: Option<&[u8]>,
     ) -> Result<Option<WriteOutcome>, SidecarError> {
         if change.clears() {
             return Ok(Some(WriteOutcome::Unchanged));
         }
-        let Some(new) = patch(TEMPLATE.as_bytes(), change, names, date)? else {
-            return Ok(Some(WriteOutcome::Unchanged));
+        // Unchanged by `change`, a document with values from elsewhere is still written: it is what the user asked for.
+        let new = match (patch(start.unwrap_or(TEMPLATE.as_bytes()), change, names, date)?, start) {
+            (Some(new), _) => new,
+            (None, Some(start)) => start.to_vec(),
+            (None, None) => return Ok(Some(WriteOutcome::Unchanged)),
         };
         let file_system = self.file_system.as_ref();
         let temp = side_path(target, "tmp");

@@ -140,7 +140,7 @@ pub enum XmpChange {
 
 impl XmpChange {
     /// True when the change only removes: nothing is created for it.
-    pub(super) fn clears(&self) -> bool {
+    pub fn clears(&self) -> bool {
         match self {
             XmpChange::Keywords(edit) => edit.add.is_empty() && edit.add_paths.is_empty(),
             other => matches!(
