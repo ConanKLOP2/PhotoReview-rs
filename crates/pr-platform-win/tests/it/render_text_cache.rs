@@ -195,6 +195,23 @@ fn a_hit_makes_the_entry_the_most_recent() {
     assert!(Rc::ptr_eq(&a, &a3));
 }
 
+// The second hit on "a" must start from the stamp its first hit gave it.
+#[test]
+fn a_second_hit_on_the_same_key_moves_it_again() {
+    let drops = Rc::new(Cell::new(0));
+    let cache = new_cache(2);
+    let a = acquire(&cache, key("a"), &drops);
+    cache.release(&a);
+    let b = acquire(&cache, key("b"), &drops);
+    cache.release(&b);
+    for name in ["a", "b", "a", "c"] {
+        let entry = acquire(&cache, key(name), &drops);
+        cache.release(&entry);
+    }
+    assert!(b.is_evicted());
+    assert!(!a.is_evicted());
+}
+
 // Each round hits the oldest entry and adds a new one, so every entry is hit and later evicted in its turn.
 #[test]
 fn repeated_hits_keep_the_eviction_order_least_recently_used() {
