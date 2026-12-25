@@ -35,8 +35,7 @@ use pr_core::sync::CancelToken;
 use pr_core::text::ignore_case_key;
 use pr_imaging::decode_types::{PlatformImage, SourceBytes};
 use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
-use pr_imaging::develop::render::render_look;
-use pr_imaging::pixels::PixelBufferError;
+use pr_imaging::develop::render::{LookError, render_look_cancellable};
 use pr_imaging::service::PreviewImageService;
 
 use super::zoom_detail::{BackgroundRunner, CompletionInbox, WakeFn, catch_job, same_platform_image};
@@ -126,16 +125,20 @@ pub fn is_photo_changed(error: &StoreError) -> bool {
 }
 
 /// Builds the edited image (tone and crop); `Ok(None)` when there is nothing to build it from or no edit. Runs on a
-/// worker.
+/// worker; [`LookError::Canceled`] when it stopped because the token was canceled.
 pub type ToneRenderer =
-    Arc<dyn Fn(&PlatformImage, &EditLook) -> Result<Option<PlatformImage>, PixelBufferError> + Send + Sync>;
+    Arc<dyn Fn(&PlatformImage, &EditLook, &CancelToken) -> Result<Option<PlatformImage>, LookError> + Send + Sync>;
 
 /// The production [`ToneRenderer`]: the CPU renderer over the pixels. An image without pixels stays as it is.
-pub fn render_platform_image(base: &PlatformImage, look: &EditLook) -> Result<Option<PlatformImage>, PixelBufferError> {
+pub fn render_platform_image(
+    base: &PlatformImage,
+    look: &EditLook,
+    cancel: &CancelToken,
+) -> Result<Option<PlatformImage>, LookError> {
     let Some(pixels) = base.as_pixels() else {
         return Ok(None);
     };
-    Ok(match render_look(pixels, look)? {
+    Ok(match render_look_cancellable(pixels, look, cancel)? {
         Some(buffer) => Some(PlatformImage::Pixels(Arc::new(buffer))),
         // A look that changes no pixel (a crop that keeps them all, a curve point that rounds away) still is an
         // answer: it replaces the render of an earlier look on screen.
@@ -618,7 +621,10 @@ impl DevelopLoader {
             };
         }
         let look = self.look_of_key(&key);
-        if !pending {
+        // A full render now would only slow the live ones and be canceled by the next move; the end of the drag
+        // renders in full.
+        let held_back = self.dragging && full && self.overrides.get(&key).is_some_and(|set| set.set_here);
+        if !pending && !held_back {
             let known = self.known_look(&key);
             self.spawn(path, key, Some(base.clone()), full, known);
         }
@@ -815,7 +821,7 @@ impl DevelopLoader {
             return None;
         }
         // One render of the display look runs at a time, for a drag and for a held key alike; its end starts the latest
-        // one. A started render cannot be stopped, so a canceled one would only run beside its successor.
+        // one. A canceled render would show nothing, so the running one is left to finish.
         let follows = wanted.as_ref().is_some_and(|(key, look)| {
             !look.is_neutral() && self.jobs.iter().any(|job| job.kind == Kind::Display && &job.key == key)
         });
@@ -1661,9 +1667,10 @@ fn develop(
         return None;
     }
     let reduced = reduce.and_then(|kept| reduced_of(&base, kept));
-    let outcome = match renderer(reduced.as_ref().map_or(&base, |reduced| &reduced.copy), &look) {
+    let outcome = match renderer(reduced.as_ref().map_or(&base, |reduced| &reduced.copy), &look, cancel) {
         Ok(Some(image)) => Outcome::Edited { look, image },
         Ok(None) => Outcome::Unchanged,
+        Err(LookError::Canceled) => return None,
         Err(error) => {
             AppLog::global().error(&format!("Edit render failed path={path}"), Some(&error));
             Outcome::RenderFailed { look }

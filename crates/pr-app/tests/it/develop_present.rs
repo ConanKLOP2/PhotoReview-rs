@@ -155,14 +155,14 @@ fn address(image: &PlatformImage) -> usize {
 
 fn renderer(renders: &Arc<Renders>) -> ToneRenderer {
     let renders = Arc::clone(renders);
-    Arc::new(move |base: &PlatformImage, look: &EditLook| {
+    Arc::new(move |base: &PlatformImage, look: &EditLook, _: &CancelToken| {
         renders.count.fetch_add(1, Ordering::SeqCst);
         let gate = lock(&renders.gate).clone();
         if let Some(gate) = gate {
             assert!(gate.wait(), "the render gate was never opened");
         }
         if renders.fail.load(Ordering::SeqCst) {
-            return Err(PixelBufferError::Disposed);
+            return Err(PixelBufferError::Disposed.into());
         }
         let edited = Edited {
             base: address(base),

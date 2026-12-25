@@ -18,6 +18,7 @@ use pr_imaging::decode_types::{
 };
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::ToneRecipe;
+use pr_imaging::develop::render::LookError;
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
 use support::main_env::{EnvOptions, MainEnv};
 use support::present_helpers::start;
@@ -32,22 +33,44 @@ const FULL: (i32, i32) = (2500, 1700);
 const SMALL: (i32, i32) = (1250, 850);
 const DELAY: &str = "PhotoReviewRs.EditDelay";
 
-/// A 6000 x 4000 photo whose preview is a pixel buffer of [`FULL`] size.
+/// A preview below the limit: rendered as it is also while a slider is held.
+const BELOW: (i32, i32) = (1000, 700);
+/// The original: no pixel buffer, the fake renderer only notes its size.
+const ORIGINAL: (i32, i32) = (6000, 4000);
+
+/// A 6000 x 4000 photo whose preview is a pixel buffer of `preview` size.
 #[derive(Debug)]
-struct LargeDecoder;
+struct LargeDecoder {
+    preview: (i32, i32),
+    /// Holds the decode of the original.
+    original: Option<Arc<Gate>>,
+}
+
+impl Default for LargeDecoder {
+    fn default() -> Self {
+        Self {
+            preview: FULL,
+            original: None,
+        }
+    }
+}
 
 impl ImageDecoder for LargeDecoder {
     fn decode(&self, request: &DecodeRequest) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
         if request.decode_box().is_unbounded() {
+            if let Some(gate) = &self.original {
+                assert!(gate.wait(), "the original gate was never opened");
+            }
             return Ok(sized_image(6000, 4000, 6000, 4000, false));
         }
-        let mut pixels = PixelBuffer::allocate(FULL.0, FULL.1, PixelLayout::Bgr32).expect("allocate");
+        let (width, height) = self.preview;
+        let mut pixels = PixelBuffer::allocate(width, height, PixelLayout::Bgr32).expect("allocate");
         pixels.bytes_mut().expect("bytes").fill(0);
         let bytes = pixels.byte_count();
         let image = DecodedImage::new(
             PlatformImage::Pixels(Arc::new(pixels)),
-            FULL.0,
-            FULL.1,
+            width,
+            height,
             bytes,
             DecodedImageOptions {
                 downscaled: true,
@@ -81,6 +104,8 @@ struct Renders {
     sizes: Mutex<Vec<(i32, i32)>>,
     bases: Mutex<Vec<Weak<PixelBuffer>>>,
     gate: Mutex<Option<Arc<Gate>>>,
+    /// The token of every render.
+    tokens: Mutex<Vec<CancelToken>>,
     /// The size the renderer fails for.
     refused: Mutex<Option<(i32, i32)>>,
 }
@@ -97,17 +122,21 @@ impl Renders {
 
 fn renderer(renders: &Arc<Renders>) -> ToneRenderer {
     let renders = Arc::clone(renders);
-    Arc::new(move |base: &PlatformImage, look: &EditLook| {
-        let pixels = base.as_pixels().expect("a pixel buffer");
-        let size = (pixels.width(), pixels.height());
-        lock(&renders.bases).push(Arc::downgrade(pixels));
+    Arc::new(move |base: &PlatformImage, look: &EditLook, cancel: &CancelToken| {
+        let pixels = base.as_pixels();
+        let size = pixels.map_or(ORIGINAL, |pixels| (pixels.width(), pixels.height()));
+        lock(&renders.bases).push(pixels.map_or_else(Weak::new, Arc::downgrade));
+        lock(&renders.tokens).push(cancel.clone());
         lock(&renders.sizes).push(size);
         let gate = lock(&renders.gate).clone();
         if let Some(gate) = gate {
             assert!(gate.wait(), "the render gate was never opened");
         }
+        if cancel.is_canceled() {
+            return Err(LookError::Canceled);
+        }
         if *lock(&renders.refused) == Some(size) {
-            return Err(PixelBufferError::OutOfMemory { byte_count: 1 });
+            return Err(PixelBufferError::OutOfMemory { byte_count: 1 }.into());
         }
         let rendered = Rendered {
             size,
@@ -177,7 +206,7 @@ struct Rig {
 impl Rig {
     /// The first photo on screen, nothing rendered yet.
     fn new() -> Self {
-        let mut f = PresenterFixture::new(Arc::new(LargeDecoder), &[A, B]);
+        let mut f = PresenterFixture::new(Arc::new(LargeDecoder::default()), &[A, B]);
         let renders = Arc::new(Renders::default());
         f.presenter.set_develop(Arc::new(NoEdits), renderer(&renders));
         let mut rig = Self { f, renders };
@@ -354,6 +383,25 @@ fn a_stored_look_of_a_large_photo_is_rendered_in_full() {
 }
 
 #[test]
+fn leaving_a_photo_during_a_render_cancels_it_and_shows_the_next() {
+    let mut rig = Rig::new();
+    let gate = rig.hold_renders();
+    rig.drag(10);
+    rig.wait_renders(1);
+
+    start(&mut rig.f, 1);
+    let token = lock(&rig.renders.tokens)[0].clone();
+    assert!(token.is_canceled());
+    gate.open();
+    rig.settle();
+
+    assert_eq!(rig.renders.sizes(), [SMALL]);
+    let last = rig.images().pop().and_then(|call| call.image).expect("an image");
+    let size = last.as_pixels().map(|pixels| (pixels.width(), pixels.height()));
+    assert_eq!(size, Some(FULL), "the next photo, unedited");
+}
+
+#[test]
 fn a_drag_with_a_display_look_shows_the_earlier_look_then_the_latest_and_ends_in_full() {
     // As with the crop frame open: the screen shows a display look, the recipe goes on behind it.
     let mut rig = Rig::new();
@@ -382,8 +430,12 @@ fn a_drag_with_a_display_look_shows_the_earlier_look_then_the_latest_and_ends_in
 
 /// Develop open on a large photo, its recipe read; the save delay is run by the test.
 fn editing() -> (MainEnv, Arc<Renders>) {
+    editing_with(LargeDecoder::default())
+}
+
+fn editing_with(decoder: LargeDecoder) -> (MainEnv, Arc<Renders>) {
     let mut env = MainEnv::with_options(EnvOptions {
-        decoder: Arc::new(LargeDecoder),
+        decoder: Arc::new(decoder),
         ..EnvOptions::default()
     });
     let renders = Arc::new(Renders::default());
@@ -460,4 +512,94 @@ fn a_drag_over_the_zoomed_original_renders_a_reduced_copy_of_the_preview() {
 
     assert_eq!(rendered(env.vm.current_image()), full(40));
     assert_eq!(renders.sizes(), [SMALL, FULL]);
+}
+
+// ---- the original arrives in mid-drag --------------------------------------------------------------------------------
+
+/// Develop open, the original asked for and held back, then a drag to `value` whose render is on screen.
+fn dragging_before_the_original(preview: (i32, i32), stepped: bool, value: i32) -> (MainEnv, Arc<Renders>, Arc<Gate>) {
+    let gate = Gate::new();
+    let (mut env, renders) = editing_with(LargeDecoder {
+        preview,
+        original: Some(Arc::clone(&gate)),
+    });
+    if stepped {
+        env.vm.edit_adjust(1, false);
+        settle_without_delay(&mut env);
+    }
+    env.viewer.borrow_mut().zoom_to_actual_size();
+    env.vm.on_viewer_zoom_mode_changed();
+    drag(&mut env, value);
+    env.settle_holding("the drag render", &[DELAY], |env| {
+        rendered(env.vm.current_image()).is_some_and(|shown| shown.exposure == value)
+            && !env.vm.presenter().is_developing()
+    });
+    (env, renders, gate)
+}
+
+fn let_the_original_arrive(env: &mut MainEnv, gate: &Gate) {
+    gate.open();
+    env.settle_holding("the original", &[DELAY], |env| {
+        env.vm.presenter().zoom_detail().is_showing_original()
+            && env.vm.presenter().is_idle()
+            && !env.vm.presenter().is_developing()
+    });
+}
+
+fn original(exposure: i32) -> Option<Rendered> {
+    Some(Rendered {
+        size: ORIGINAL,
+        exposure,
+    })
+}
+
+#[test]
+fn an_original_arriving_in_mid_drag_is_rendered_only_after_the_release() {
+    for (preview, held) in [(FULL, SMALL), (BELOW, BELOW)] {
+        let (mut env, renders, gate) = dragging_before_the_original(preview, false, 40);
+
+        let_the_original_arrive(&mut env, &gate);
+        assert_eq!(renders.sizes(), [held], "no full render while the slider is held");
+        assert_eq!(
+            rendered(env.vm.current_image()),
+            Some(Rendered {
+                size: held,
+                exposure: 40
+            })
+        );
+        env.vm.edit_drag_end();
+        env.settle();
+
+        assert_eq!(rendered(env.vm.current_image()), original(40), "preview {preview:?}");
+        assert_eq!(renders.sizes().iter().filter(|size| **size == ORIGINAL).count(), 1);
+    }
+}
+
+#[test]
+fn esc_after_the_original_arrived_in_mid_drag_ends_in_full() {
+    for preview in [FULL, BELOW] {
+        let (mut env, renders, gate) = dragging_before_the_original(preview, true, 40);
+
+        let_the_original_arrive(&mut env, &gate);
+        assert!(!renders.sizes().contains(&ORIGINAL));
+        env.vm.edit_drag_cancel();
+        env.settle();
+
+        assert_eq!(rendered(env.vm.current_image()), original(10), "preview {preview:?}");
+    }
+}
+
+#[test]
+fn a_drag_cut_short_by_a_flush_after_the_original_arrived_ends_in_full() {
+    // A paste or a preset on a selection flushes the edit while the slider is still held.
+    for preview in [FULL, BELOW] {
+        let (mut env, renders, gate) = dragging_before_the_original(preview, false, 40);
+
+        let_the_original_arrive(&mut env, &gate);
+        env.vm.flush_edit();
+        env.settle();
+
+        assert_eq!(rendered(env.vm.current_image()), original(40), "preview {preview:?}");
+        assert_eq!(renders.sizes().iter().filter(|size| **size == ORIGINAL).count(), 1);
+    }
 }

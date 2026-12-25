@@ -919,7 +919,8 @@ impl MainViewModel {
     pub fn flush_edit(&mut self) {
         // A drag cut short (photo, folder or window left) keeps its last value, on the photo it began on.
         // The crop frame moves by the way from the press: what is left of that press would add it again.
-        if self.end_drag() && self.is_cropping() {
+        let drag_ended = self.end_drag();
+        if drag_ended && self.is_cropping() {
             self.retire_press();
         }
         // Before the change of the session: a newer recipe of the same photo replaces the failed one.
@@ -939,6 +940,10 @@ impl MainViewModel {
             }
         }
         self.start_next_save();
+        // No save delay is left to end in the full render that the drag held back.
+        if drag_ended {
+            self.presenter.edit_settled();
+        }
     }
 
     fn change_edit(&mut self, gesture: Gesture, change: impl FnOnce(EditParam, EditRecipe) -> EditRecipe) -> ChangeSet {

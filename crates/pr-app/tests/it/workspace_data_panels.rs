@@ -19,12 +19,14 @@ use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
 use pr_core::library::json_store::StoreError;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
+use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{
     DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage,
 };
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::ToneRecipe;
-use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
+use pr_imaging::develop::render::LookError;
+use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use support::main_env::{EnvOptions, MainEnv, RecordingOwnership};
 
 const HISTOGRAM_JOB: &str = "PhotoReviewRs.Histogram";
@@ -125,7 +127,7 @@ fn workspace(decoder: PixelsDecoder, edits: bool) -> MainEnv {
     });
     if edits {
         let renderer: ToneRenderer =
-            Arc::new(|_: &PlatformImage, _: &EditLook| Ok::<_, PixelBufferError>(Some(picture(RED_EDITED))));
+            Arc::new(|_: &PlatformImage, _: &EditLook, _: &CancelToken| Ok::<_, LookError>(Some(picture(RED_EDITED))));
         env.vm.set_develop(Arc::new(Edited), renderer);
     }
     env.vm.set_workspace_store(

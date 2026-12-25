@@ -24,7 +24,7 @@ use pr_core::library::json_store::StoreError;
 use pr_core::settings::workspace_settings::{LayoutChoice, MAX_CELL_DIP, MIN_CELL_DIP, WorkspaceSettings};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
-use pr_imaging::pixels::PixelBufferError;
+use pr_imaging::develop::render::LookError;
 use support::main_env::MainEnv;
 use support::preview_fakes::lock;
 
@@ -89,8 +89,8 @@ impl Rig {
         let mut env = MainEnv::new();
         let store = Arc::new(FakeWorkspaceStore::default());
         let edits = Arc::new(FakeEdits::default());
-        let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook| {
-            Ok::<_, PixelBufferError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
+        let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook, _: &CancelToken| {
+            Ok::<_, LookError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
         });
         env.vm.set_develop(Arc::clone(&edits) as Arc<dyn EditSource>, renderer);
         env.vm

@@ -16,6 +16,7 @@ use pr_imaging::decode_types::{
     DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage,
 };
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
+use pr_imaging::develop::render::render_look_cancellable;
 use pr_imaging::develop::{CropRecipe, Look, ToneRecipe};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_shell::composition::exporter::{FullRawDecode, WicJpegExporter};
@@ -204,7 +205,7 @@ fn a_cancel_during_processing_resizes_nothing() {
     let during = cancel.clone();
     let (exporter, encoded) = exporter(disk.clone(), Arc::default());
     // A disposed picture: resizing it fails, so only a cancel seen before the resize gives `Canceled`.
-    let exporter = exporter.with_renderer(Box::new(move |_: &PixelBuffer, _: &Look| {
+    let exporter = exporter.with_renderer(Box::new(move |_: &PixelBuffer, _: &Look, _: &CancelToken| {
         during.cancel();
         let mut pixels = PixelBuffer::allocate(16, 8, PixelLayout::Bgr32).expect("allocate");
         pixels.dispose();
@@ -214,6 +215,33 @@ fn a_cancel_during_processing_resizes_nothing() {
     small.options.longest_side = Some(8);
 
     let result = exporter.export(&small, &cancel, &|_| {});
+
+    assert_eq!(result, Err(ExportFailure::Canceled));
+    assert!(lock(&encoded).is_empty());
+    assert_eq!(disk.all_files(), vec![PathBuf::from(SOURCE)]);
+}
+
+#[test]
+fn a_cancel_during_the_render_leaves_no_file() {
+    let disk = disk();
+    let cancel = CancelToken::new();
+    let during = cancel.clone();
+    let (exporter, encoded) = exporter(disk.clone(), Arc::default());
+    // The token the renderer is given is the export's: cancelling the export stops it.
+    let exporter = exporter.with_renderer(Box::new(
+        move |pixels: &PixelBuffer, look: &Look, cancel: &CancelToken| {
+            during.cancel();
+            assert!(cancel.is_canceled());
+            render_look_cancellable(pixels, look, cancel)
+        },
+    ));
+    let mut edited = request(SOURCE);
+    edited.edit.tone = ToneRecipe {
+        exposure: 100,
+        ..ToneRecipe::default()
+    };
+
+    let result = exporter.export(&edited, &cancel, &|_| {});
 
     assert_eq!(result, Err(ExportFailure::Canceled));
     assert!(lock(&encoded).is_empty());
@@ -253,7 +281,7 @@ fn the_preview_and_the_export_give_equal_bytes_for_the_same_pixels_and_look() {
         ..Look::default()
     };
     let decoded = picture(16, 8, false).expect("picture");
-    let preview = render_platform_image(decoded.platform_image(), &look)
+    let preview = render_platform_image(decoded.platform_image(), &look, &CancelToken::new())
         .expect("render")
         .expect("an edited preview");
     let preview = preview.as_pixels().expect("pixels");

@@ -23,7 +23,7 @@ use pr_core::library::json_store::StoreError;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
-use pr_imaging::pixels::PixelBufferError;
+use pr_imaging::develop::render::LookError;
 use support::main_env::MainEnv;
 use support::preview_fakes::lock;
 
@@ -75,8 +75,8 @@ fn settle(env: &mut MainEnv) {
 fn editing() -> (MainEnv, Arc<FakeStore>) {
     let mut env = MainEnv::new();
     let store = Arc::new(FakeStore::default());
-    let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook| {
-        Ok::<_, PixelBufferError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
+    let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook, _: &CancelToken| {
+        Ok::<_, LookError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
     });
     env.vm.set_develop(Arc::clone(&store) as Arc<dyn EditSource>, renderer);
     env.vm
