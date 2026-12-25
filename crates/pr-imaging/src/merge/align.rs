@@ -7,9 +7,9 @@ use super::{AlignError, Rng};
 use crate::pixels::PixelBuffer;
 
 /// RANSAC inlier distance in pixels of the analysis image.
-const TOLERANCE: f64 = 3.0;
+pub(super) const TOLERANCE: f64 = 3.0;
 const ITERATIONS: usize = 1000;
-const RANSAC_SEED: u64 = 0x5052_5261_6e73_6163;
+pub(super) const RANSAC_SEED: u64 = 0x5052_5261_6e73_6163;
 /// Fewest inliers of an accepted alignment.
 const MIN_INLIERS: usize = 20;
 /// Smallest share of the reference frame that the box around the inliers may cover.
@@ -17,9 +17,9 @@ const MIN_SPREAD: f64 = 0.15;
 /// Scale, length and perspective limits of [`near_rotation`].
 const LIMITS: std::ops::RangeInclusive<f64> = 0.8..=1.25;
 /// Inliers refined at full resolution.
-const REFINE_POINTS: usize = 60;
+pub(super) const REFINE_POINTS: usize = 60;
 /// Fewest refined points that must agree for the refined model to replace the coarse one.
-const MIN_REFINED: usize = 12;
+pub(super) const MIN_REFINED: usize = 12;
 /// Weakest patch correlation of a refined point.
 const MIN_CORRELATION: f64 = 0.7;
 
@@ -353,7 +353,7 @@ fn solve(mut system: [[f64; 9]; 8]) -> Option<[f64; 8]> {
 
 /// Finds the patch around `from` in the moving frame, searching around where `model` puts it. The patch is compared
 /// through the model, so a small turn does not blur the match, and by correlation, so brightness does not matter.
-fn refine_point(
+pub(super) fn refine_point(
     reference: &LumaView<'_>,
     moving: &LumaView<'_>,
     model: &Homography,

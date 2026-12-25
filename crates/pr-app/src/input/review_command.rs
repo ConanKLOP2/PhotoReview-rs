@@ -156,6 +156,8 @@ pub enum ReviewCommandType {
     EditRedo = 62,
     /// Rust-only: turns the photo by `action_index` quarter turns, -1 left or 1 right.
     EditTurn = 63,
+    /// Rust-only: asks for keywords to add to the photo or the selection.
+    AddKeywords = 64,
 }
 
 impl ReviewCommandType {
@@ -163,8 +165,8 @@ impl ReviewCommandType {
     /// Recycle, RunAction, Undo, MoveToFolder, CopyToFolder, ToggleInfoOverlay, Fullscreen, ToggleCompare, ClickZoom,
     /// ToggleKeepZoom, OpenFolder, CustomZoom, ToggleCaptureMember, Refresh, OpenInDefaultEditor, RenameFile; and for the
     /// Rust-only SetRating, SetFlag, SetLabel, ToggleQuickCollection, MarkForSurvey, ToggleSurvey, SurveyPrevious,
-    /// SurveyNext, SurveyDrop, ExportJpeg, ToggleEdit, EditSelect, EditReset, EditTurn, and every workspace command except
-    /// GridMove and CellSize. Every other kind is false, EditAdjust included (`[` and `]` repeat).
+    /// SurveyNext, SurveyDrop, ExportJpeg, ToggleEdit, EditSelect, EditReset, EditTurn, AddKeywords, and every workspace
+    /// command except GridMove and CellSize. Every other kind is false, EditAdjust included (`[` and `]` repeat).
     pub fn ignores_auto_repeat(self) -> bool {
         matches!(
             self,
@@ -213,6 +215,7 @@ impl ReviewCommandType {
                 | Self::SelectAll
                 | Self::EditRedo
                 | Self::EditTurn
+                | Self::AddKeywords
         )
     }
 
@@ -234,6 +237,7 @@ impl ReviewCommandType {
                 | Self::ExportJpeg
                 | Self::OpenInDefaultEditor
                 | Self::ToggleCaptureMember
+                | Self::AddKeywords
         )
     }
 
@@ -483,4 +487,6 @@ impl ReviewCommand {
     pub const EDIT_UNDO: Self = Self::new(ReviewCommandType::EditUndo);
     pub const SELECT_ALL: Self = Self::new(ReviewCommandType::SelectAll);
     pub const EDIT_REDO: Self = Self::new(ReviewCommandType::EditRedo);
+    /// Rust-only: Ctrl+K.
+    pub const ADD_KEYWORDS: Self = Self::new(ReviewCommandType::AddKeywords);
 }
