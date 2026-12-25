@@ -129,20 +129,20 @@ fn threads() -> usize {
         .max(1)
 }
 
-/// Prints how long a stage took and the peak above `baseline` so far.
-fn stage(name: &str, took: Duration, baseline: u64) {
-    println!(
-        "    {name:34} {:8.0} ms   peak so far {:7.1} MiB",
-        took.as_secs_f64() * 1000.0,
-        mib(peak().saturating_sub(baseline))
-    );
+/// Prints how long a stage took and, above `baseline`, the peak read when it ended; `None` for a stage whose end was
+/// not seen on its own.
+fn stage(name: &str, took: Duration, peak: Option<u64>, baseline: u64) {
+    let peak = peak.map_or_else(String::new, |peak| {
+        format!("   peak so far {:7.1} MiB", mib(peak.saturating_sub(baseline)))
+    });
+    println!("    {name:34} {:8.0} ms{peak}", took.as_secs_f64() * 1000.0);
 }
 
-/// The estimate of the planner beside what was measured.
-fn verdict(estimate: u64, baseline: u64) {
-    let measured = peak().saturating_sub(baseline);
+/// The estimate of the planner for the phases that ran, beside the `peak` read when they ended.
+fn verdict(phases: &str, estimate: u64, peak: u64, baseline: u64) {
+    let measured = peak.saturating_sub(baseline);
     println!(
-        "    estimate {:.1} MiB, measured {:.1} MiB above the {:.1} MiB of the empty process: {}",
+        "    {phases}: estimate {:.1} MiB, measured {:.1} MiB above the {:.1} MiB of the empty process: {}",
         mib(estimate),
         mib(measured),
         mib(baseline),
@@ -152,6 +152,10 @@ fn verdict(estimate: u64, baseline: u64) {
             "MEASURED ABOVE THE ESTIMATE"
         }
     );
+}
+
+/// The app plans every phase, the ones not run here too, into its budget.
+fn budget_warning(estimate: u64) {
     if estimate > MAX_BUDGET_BYTES {
         println!(
             "    the estimate is over the largest budget ({:.0} MiB): the app makes this one smaller",
@@ -228,7 +232,12 @@ fn blend(photos: usize, width: usize, height: usize) {
         .take(photos)
         .map(|(&(dx, dy), gain)| picture((width, height), gain, |x, y| (x as f64 - dx, y as f64 - dy)))
         .collect();
-    stage("make the pictures (not the app's)", start.elapsed(), baseline);
+    stage(
+        "make the pictures (not the app's)",
+        start.elapsed(),
+        Some(peak()),
+        baseline,
+    );
 
     let all = Instant::now();
     let reference = &frames[0];
@@ -245,7 +254,7 @@ fn blend(photos: usize, width: usize, height: usize) {
             homography: aligned.homography,
         });
     }
-    stage("alignment", all.elapsed(), baseline);
+    stage("alignment", all.elapsed(), Some(peak()), baseline);
 
     let options = FuseOptions {
         threads: threads(),
@@ -253,15 +262,23 @@ fn blend(photos: usize, width: usize, height: usize) {
     };
     let start = Instant::now();
     let mut half = Duration::ZERO;
+    let mut half_peak = 0;
     let fusion = fuse(&fuse_frames, &options, &CancelToken::new(), &mut |done, total| {
         if done * 2 == total {
             half = start.elapsed();
+            half_peak = peak();
         }
     })
     .expect("fuse");
     let fused = start.elapsed();
-    stage("weights and low levels (1st pass)", half, baseline);
-    stage("composition (2nd pass)", fused.saturating_sub(half), baseline);
+    let fused_peak = peak();
+    stage("weights and low levels (1st pass)", half, Some(half_peak), baseline);
+    stage(
+        "composition (2nd pass)",
+        fused.saturating_sub(half),
+        Some(fused_peak),
+        baseline,
+    );
     println!(
         "    in all {:.0} ms, result {} x {}",
         all.elapsed().as_secs_f64() * 1000.0,
@@ -278,7 +295,13 @@ fn blend(photos: usize, width: usize, height: usize) {
         mib(estimate.fusion),
         mib(estimate.encode)
     );
-    verdict(estimate.peak(), baseline);
+    verdict(
+        "decode and fusion",
+        estimate.decode.max(estimate.fusion),
+        fused_peak,
+        baseline,
+    );
+    budget_warning(estimate.peak());
 }
 
 /// Photos of a camera that turns about one point, over a scene painted on the cylinder around it.
@@ -307,7 +330,12 @@ fn panorama(photos: usize) {
     let small: Vec<PixelBuffer> = (0..photos)
         .map(|index| view(index, PANO_ANALYSIS_SIZE, reduction))
         .collect();
-    stage("make the small pictures (not app's)", start.elapsed(), baseline);
+    stage(
+        "make the small pictures (not app's)",
+        start.elapsed(),
+        Some(peak()),
+        baseline,
+    );
 
     let start = Instant::now();
     let names = vec!["photo"; photos];
@@ -322,7 +350,7 @@ fn panorama(photos: usize) {
         .collect();
     let layout = arrange(&pictures).expect("arrange");
     let arranging = start.elapsed();
-    stage("alignment (layout)", arranging, baseline);
+    stage("alignment (layout)", arranging, Some(peak()), baseline);
 
     let start = Instant::now();
     let pixels: Vec<&PixelBuffer> = small.iter().collect();
@@ -332,7 +360,7 @@ fn panorama(photos: usize) {
     let scale = width as f64 / analysis_width;
     let canvas = full_canvas_size(&layout, scale).expect("canvas");
     let gaining = start.elapsed();
-    stage("brightness gains", gaining, baseline);
+    stage("brightness gains", gaining, Some(peak()), baseline);
     drop(pictures);
     drop(pixels);
     drop(small);
@@ -350,8 +378,10 @@ fn panorama(photos: usize) {
         composer.add(&frame, &CancelToken::new()).expect("add");
         composing += start.elapsed();
     }
-    stage("make the full photos (not app's)", making, baseline);
-    stage("warp, seams and blend", composing, baseline);
+    let composed_peak = peak();
+    // Made between the steps of the composer, so it has no peak of its own.
+    stage("make the full photos (not app's)", making, None, baseline);
+    stage("warp, seams and blend", composing, Some(composed_peak), baseline);
 
     let start = Instant::now();
     let composed = composer.finish().expect("finish");
@@ -364,7 +394,8 @@ fn panorama(photos: usize) {
         target.copy_from_slice(view.row(y).expect("row"));
     }
     let trimming = start.elapsed();
-    stage("trim", trimming, baseline);
+    let trimmed_peak = peak();
+    stage("trim", trimming, Some(trimmed_peak), baseline);
     println!(
         "    in all {:.0} ms, canvas {} x {}, result {} x {}",
         (arranging + gaining + composing + trimming).as_secs_f64() * 1000.0,
@@ -387,5 +418,17 @@ fn panorama(photos: usize) {
     if u64::from(canvas.0) * u64::from(canvas.1) > output {
         println!("    the canvas is over the largest output ({output} pixels): the app makes this one smaller");
     }
-    verdict(estimate.peak(), baseline);
+    verdict(
+        "analysis and composing",
+        estimate.decode.max(estimate.compose),
+        composed_peak,
+        baseline,
+    );
+    // The counter never falls: trimming shows only where it goes higher than composing did.
+    if trimmed_peak > composed_peak {
+        verdict("trim, without the JPEG", estimate.encode, trimmed_peak, baseline);
+    } else {
+        println!("    trim: no higher than composing, so not measured on its own");
+    }
+    budget_warning(estimate.peak());
 }
