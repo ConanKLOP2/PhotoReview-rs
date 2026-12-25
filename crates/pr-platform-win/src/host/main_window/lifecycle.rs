@@ -526,15 +526,19 @@ impl MainWindowInner {
     }
 
     /// C# `OnClientSizeChanged` (316-325): unless disposed, `viewport.invalidate_layout()` and `window.invalidate()`. Rust-only: when the
-    /// client area becomes empty (minimised) the GPU memory is released first; the frames after the restore upload it again.
+    /// client area becomes empty (minimised) the GPU memory is released first; the frames after the restore upload it again, and the
+    /// neighbours are prefetched again (`apply_prefetch_lookup` uploads none meanwhile).
     pub(super) fn on_client_size_changed(&self) {
         if self.disposed.get() {
             return;
         }
         let (width, height) = self.window.client_size_pixels();
         let hidden = width <= 0 || height <= 0;
-        if !self.viewing.client_hidden.replace(hidden) && hidden {
+        let was_hidden = self.viewing.client_hidden.replace(hidden);
+        if hidden && !was_hidden {
             self.release_gpu_memory();
+        } else if was_hidden && !hidden {
+            self.on_navigation_changed();
         }
         self.invalidate_layout_and_window();
     }

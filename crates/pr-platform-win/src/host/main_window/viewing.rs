@@ -297,7 +297,11 @@ impl MainWindowInner {
     }
 
     /// The job of a finished prefetch lookup, on the UI thread: `prefetcher.apply_lookup(generation, &found)`; an `Err` is logged.
+    /// Rust-only: dropped while the window is minimised, or a late retry would fill the GPU memory that was just released.
     fn apply_prefetch_lookup(&self, generation: u64, found: &[Option<Arc<PixelBuffer>>]) {
+        if self.viewing.client_hidden.get() {
+            return;
+        }
         let Some(prefetcher) = self.current_prefetcher() else {
             return;
         };

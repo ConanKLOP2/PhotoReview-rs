@@ -431,6 +431,29 @@ fn a_minimised_window_draws_nothing_and_restore_brings_the_frame_back() {
     finish(ui);
 }
 
+// Rust-only: lookups that end while the window is minimised upload nothing, so the restore has to start the prefetch again. The catalog of the fixture
+// is empty: being told clears the last index, and only then 3 -> 4 leaves the direction at -1.
+#[test]
+#[ignore = "native: needs desktop"]
+fn a_restore_tells_the_prefetcher_again() {
+    let ui = start_ui();
+    run(&ui, || {
+        let b = built_with_renderer();
+        let prefetcher = b.window.prefetcher().expect("prefetcher");
+        prefetcher.navigated(5, 10);
+        prefetcher.navigated(3, 10);
+        assert_eq!(prefetcher.direction(), -1);
+
+        user32::show_window(b.shell.hwnd(), SW_SHOWMINNOACTIVE);
+        assert!(b.window.is_minimized());
+        b.window.restore();
+
+        prefetcher.navigated(4, 10);
+        assert_eq!(prefetcher.direction(), -1, "the restore told the prefetcher");
+    });
+    finish(ui);
+}
+
 // ---- update_retained / on_compare_changed / on_navigation_changed -------------------------------------------------------------------------------
 
 /// Uploads X (kept), Z (neither retained nor protected) and Y (the last upload) into the window's GPU cache. Y is the cache's most recent image; only X's and
