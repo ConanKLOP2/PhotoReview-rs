@@ -12,6 +12,7 @@ mod full_decode_gate;
 mod full_decode_gate_watchdog;
 mod linear_decode;
 mod m5_resampler_footprint_killers;
+mod measure_linear;
 mod memory_guard;
 mod mut2_n4_decoder_proofs;
 mod mut3_end_finder_proofs;
