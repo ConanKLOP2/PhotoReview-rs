@@ -359,14 +359,14 @@ fn an_export_with_sharpening_noise_reduction_and_a_vignette_equals_the_screen_re
     };
     let expected = screen(&recipe);
     // Each of the filters changes this picture, so equal bytes below mean the export ran it.
-    let mut without = recipe;
+    let mut without = recipe.clone();
     without.develop.detail.sharpen = 0;
     assert_ne!(screen(&without), expected, "sharpening");
-    let mut without = recipe;
+    let mut without = recipe.clone();
     without.develop.detail.noise_luminance = 0;
     without.develop.detail.noise_color = 0;
     assert_ne!(screen(&without), expected, "noise reduction");
-    let mut without = recipe;
+    let mut without = recipe.clone();
     without.develop.vignette.amount = 0;
     assert_ne!(screen(&without), expected, "vignette");
 

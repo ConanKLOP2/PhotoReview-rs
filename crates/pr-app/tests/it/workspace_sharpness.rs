@@ -49,7 +49,7 @@ impl EditSource for FakeStore {
         Ok(EditHandle {
             recipe: lock(&self.recipes)
                 .get(&MainEnv::leaf(photo))
-                .copied()
+                .cloned()
                 .unwrap_or_default(),
             fingerprint: Fingerprint {
                 hash: [0; 32],
@@ -59,7 +59,7 @@ impl EditSource for FakeStore {
     }
 
     fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError> {
-        lock(&self.recipes).insert(MainEnv::leaf(photo), handle.recipe);
+        lock(&self.recipes).insert(MainEnv::leaf(photo), handle.recipe.clone());
         Ok(())
     }
 }
@@ -85,7 +85,7 @@ fn editing_with(recipe: EditRecipe) -> MainEnv {
     let store = Arc::new(FakeStore::default());
     lock(&store.recipes).insert("a.jpg".to_owned(), recipe);
     let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook, _: RenderScale, _: &CancelToken| {
-        Ok::<_, LookError>(Some(PlatformImage::Opaque(Arc::new(*look))))
+        Ok::<_, LookError>(Some(PlatformImage::Opaque(Arc::new(look.clone()))))
     });
     env.vm.set_develop(store as Arc<dyn EditSource>, renderer);
     env.vm
@@ -186,7 +186,7 @@ fn send(env: &mut MainEnv, snapshot: &PanelSnapshot, outcome: Outcome, rect: Rec
 /// The look of the rendered picture on screen; `None` for the unedited one.
 fn shown_look(env: &MainEnv) -> Option<EditLook> {
     match env.vm.current_image()? {
-        PlatformImage::Opaque(any) => any.downcast_ref::<EditLook>().copied(),
+        PlatformImage::Opaque(any) => any.downcast_ref::<EditLook>().cloned(),
         PlatformImage::Pixels(_) => None,
     }
 }
