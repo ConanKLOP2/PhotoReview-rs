@@ -156,7 +156,7 @@ fn every_pixel_of_a_used_canvas_is_written_and_empty_places_are_trimmed() {
     let grey = picture(200, 100, |_, _| 100);
     let composed = join(&layout, [&grey, &grey], Some(canvas));
     for y in 0..140 {
-        let row = composed.pixels.get_row(y as i32).unwrap();
+        let row = composed.pixels.get_row(y).unwrap();
         for (x, pixel) in row.chunks_exact(4).enumerate() {
             let covered = (x < 200 && y < 100) || (x >= 30 && y >= 40);
             let value = if covered { 100 } else { 0 };
