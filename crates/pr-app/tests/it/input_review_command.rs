@@ -171,7 +171,7 @@ fn navigation_commands_keep_auto_repeat() {
 // ExitFullscreen, so every kind is checked here against the full list.
 #[test]
 fn ignore_auto_repeat_is_exactly_the_sixteen_listed_commands() {
-    assert_eq!(IGNORE_AUTO_REPEAT.len(), 45);
+    assert_eq!(IGNORE_AUTO_REPEAT.len(), 46);
     for kind in ALL_KINDS {
         let expected = IGNORE_AUTO_REPEAT.contains(&kind);
         assert_eq!(kind.ignores_auto_repeat(), expected, "{kind:?}");
