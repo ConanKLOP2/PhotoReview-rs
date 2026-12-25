@@ -6,9 +6,11 @@
 //! what all frames cover and resamples them, [`fusion`] blends them, leaving out on request what [`deghost`] finds
 //! moving. [`plan`] says how large a result fits the memory.
 //!
-//! Panorama: [`pano_geometry`] places the photos of one row on a cylinder, [`gain`] matches their brightness.
+//! Panorama: [`pano_geometry`] places the photos of one row on a cylinder, [`gain`] matches their brightness,
+//! [`compose`] puts them on one canvas and trims it, cutting each against the others along [`seam`].
 
 pub mod align;
+pub mod compose;
 pub mod deghost;
 pub mod features;
 pub mod fusion;
@@ -17,6 +19,7 @@ pub mod gray;
 pub mod pano_geometry;
 pub mod plan;
 mod pyramid;
+pub mod seam;
 pub mod warp;
 
 use std::fmt;
