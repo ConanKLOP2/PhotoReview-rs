@@ -1,0 +1,444 @@
+//! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E1): the values of one quick edit. All integers, so that a
+//! recipe compares exactly and survives a round trip through its file.
+
+/// Exposure is in hundredths of an EV: ±2 EV.
+pub const EXPOSURE_LIMIT: i32 = 200;
+/// Limit of temperature, tint and contrast, either way.
+pub const SLIDER_LIMIT: i32 = 100;
+/// Largest crop ratio term.
+pub const CROP_RATIO_LIMIT: i32 = 10_000;
+
+/// Crop size that fills the image, in thousandths; the smallest size is 1.
+pub const CROP_SIZE_FULL: i32 = 1000;
+
+/// Crop offsets are `-1000..=1000`; 0 is centred.
+pub const CROP_OFFSET_LIMIT: i32 = 1000;
+
+/// Straighten is in hundredths of a degree: ±15°.
+pub const STRAIGHTEN_LIMIT: i32 = 1500;
+
+/// Sharpening amount, percent: `0..=150`.
+pub const SHARPEN_LIMIT: i32 = 150;
+
+/// Sharpening radius offsets: the radius is `(10 + offset) / 10` pixels.
+pub const SHARPEN_RADIUS_MIN: i32 = -5;
+pub const SHARPEN_RADIUS_MAX: i32 = 20;
+
+/// The colour ranges of [`ColorMix`].
+pub const COLOR_BANDS: usize = 8;
+
+/// Sharpening and noise reduction, in pixels of the full photo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Detail {
+    /// `0..=150` percent.
+    pub sharpen: i32,
+    /// `-5..=20`: the radius is `(10 + radius) / 10` px, so 0 is 1.0 px.
+    pub radius: i32,
+    /// `0..=100`.
+    pub threshold: i32,
+    /// `0..=100`.
+    pub noise_luminance: i32,
+    /// `0..=100`.
+    pub noise_color: i32,
+}
+
+impl Detail {
+    /// Every value inside its range.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        let share = |value: i32| value.clamp(0, SLIDER_LIMIT);
+        Self {
+            sharpen: self.sharpen.clamp(0, SHARPEN_LIMIT),
+            radius: self.radius.clamp(SHARPEN_RADIUS_MIN, SHARPEN_RADIUS_MAX),
+            threshold: share(self.threshold),
+            noise_luminance: share(self.noise_luminance),
+            noise_color: share(self.noise_color),
+        }
+    }
+
+    /// Changes nothing.
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Hue, saturation and luminance per colour range, each `-100..=100`. Order of each array: red, orange, yellow, green,
+/// aqua, blue, purple, magenta. `i8` keeps [`EditRecipe`] small (it is held by value in several enums).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ColorMix {
+    pub hue: [i8; COLOR_BANDS],
+    pub saturation: [i8; COLOR_BANDS],
+    pub luminance: [i8; COLOR_BANDS],
+}
+
+impl ColorMix {
+    /// `value` as one entry: clamped to `-100..=100` before it is narrowed.
+    pub fn level(value: i32) -> i8 {
+        i8::try_from(value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT)).unwrap_or(0)
+    }
+
+    /// Every value inside its range.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        let clamp = |value: i8| Self::level(i32::from(value));
+        Self {
+            hue: self.hue.map(clamp),
+            saturation: self.saturation.map(clamp),
+            luminance: self.luminance.map(clamp),
+        }
+    }
+
+    /// Changes nothing.
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Darkening or brightening towards the corners, each `-100..=100`; `amount` below 0 darkens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Vignette {
+    pub amount: i32,
+    pub midpoint: i32,
+    pub feather: i32,
+}
+
+impl Vignette {
+    /// Every value inside its range.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        let clamp = |value: i32| value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
+        Self {
+            amount: clamp(self.amount),
+            midpoint: clamp(self.midpoint),
+            feather: clamp(self.feather),
+        }
+    }
+
+    /// Changes nothing.
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// The light, colour and curve values added after the first four sliders, each `-100..=100`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DevelopTone {
+    pub highlights: i32,
+    pub shadows: i32,
+    pub whites: i32,
+    pub blacks: i32,
+    pub vibrance: i32,
+    pub saturation: i32,
+    /// The tone curve at 25, 50 and 75 %.
+    pub curve: [i32; 3],
+    pub mix: ColorMix,
+    pub detail: Detail,
+    pub vignette: Vignette,
+}
+
+impl DevelopTone {
+    /// Every value inside its range.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        let clamp = |value: i32| value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
+        Self {
+            highlights: clamp(self.highlights),
+            shadows: clamp(self.shadows),
+            whites: clamp(self.whites),
+            blacks: clamp(self.blacks),
+            vibrance: clamp(self.vibrance),
+            saturation: clamp(self.saturation),
+            curve: self.curve.map(clamp),
+            mix: self.mix.clamped(),
+            detail: self.detail.clamped(),
+            vignette: self.vignette.clamped(),
+        }
+    }
+
+    /// Changes nothing.
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// How the upright photo is turned and straightened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Geometry {
+    /// Quarter turns clockwise, `0..=3`.
+    pub turns: i32,
+    /// Hundredths of a degree, positive is clockwise.
+    pub straighten: i32,
+}
+
+impl Geometry {
+    /// The turns within one round, the angle inside its range.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        Self {
+            turns: self.turns.rem_euclid(4),
+            straighten: self.straighten.clamp(-STRAIGHTEN_LIMIT, STRAIGHTEN_LIMIT),
+        }
+    }
+
+    /// Neither turned nor straightened.
+    pub fn is_neutral(&self) -> bool {
+        self.clamped() == Self::default()
+    }
+}
+
+/// The crop of one photo, all integers, applied to the upright image (orientation already applied). The values are relative, so a
+/// preview, the full-size image and an export keep the same part (to within a pixel of rounding). A value outside its range is
+/// clamped by [`CropRecipe::clamped`]. The default keeps the whole image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CropRecipe {
+    /// Width term of the aspect ratio, `0..=10000`. If either term is 0 the image keeps its own ratio.
+    pub ratio_width: i32,
+    /// Height term of the aspect ratio, `0..=10000`.
+    pub ratio_height: i32,
+    /// `1..=1000`: thousandths of the largest rectangle of that ratio that fits in the image.
+    pub size: i32,
+    /// Position in the free horizontal space: `-1000` left edge, 0 centre, `1000` right edge.
+    pub offset_x: i32,
+    /// Position in the free vertical space: `-1000` top, 0 centre, `1000` bottom.
+    pub offset_y: i32,
+}
+
+/// A rectangle inside an image, in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CropRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl CropRect {
+    /// The rectangle is the whole `width` x `height` image.
+    pub fn is_full(&self, width: i32, height: i32) -> bool {
+        *self
+            == Self {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            }
+    }
+}
+
+impl Default for CropRecipe {
+    fn default() -> Self {
+        Self {
+            ratio_width: 0,
+            ratio_height: 0,
+            size: CROP_SIZE_FULL,
+            offset_x: 0,
+            offset_y: 0,
+        }
+    }
+}
+
+impl CropRecipe {
+    /// The form an [`EditRecipe`] keeps: clamped, a ratio with a 0 term written as `0:0`, and `None` when that leaves the
+    /// image's own ratio at full size (the offsets then move nothing).
+    pub fn normalized(self) -> Option<Self> {
+        let mut crop = self.clamped();
+        if crop.ratio_width == 0 || crop.ratio_height == 0 {
+            crop.ratio_width = 0;
+            crop.ratio_height = 0;
+            if crop.size == CROP_SIZE_FULL {
+                return None;
+            }
+        }
+        Some(crop)
+    }
+
+    /// Every value brought into its range.
+    pub fn clamped(self) -> Self {
+        Self {
+            ratio_width: self.ratio_width.clamp(0, CROP_RATIO_LIMIT),
+            ratio_height: self.ratio_height.clamp(0, CROP_RATIO_LIMIT),
+            size: self.size.clamp(1, CROP_SIZE_FULL),
+            offset_x: self.offset_x.clamp(-CROP_OFFSET_LIMIT, CROP_OFFSET_LIMIT),
+            offset_y: self.offset_y.clamp(-CROP_OFFSET_LIMIT, CROP_OFFSET_LIMIT),
+        }
+    }
+
+    /// The pixels this crop keeps of a `width` x `height` image (a dimension below 1 counts as 1): at least 1x1 and always inside
+    /// the image. The work is done in `i64`, where no product of the clamped values and `i32` dimensions overflows.
+    pub fn rect(&self, width: i32, height: i32) -> CropRect {
+        let crop = self.clamped();
+        let w = i64::from(width.max(1));
+        let h = i64::from(height.max(1));
+        let (ratio_w, ratio_h) = if crop.ratio_width == 0 || crop.ratio_height == 0 {
+            (w, h)
+        } else {
+            (i64::from(crop.ratio_width), i64::from(crop.ratio_height))
+        };
+        // The largest rectangle of the ratio: the full width if its height fits, else the full height.
+        let (max_w, max_h) = if w * ratio_h <= h * ratio_w {
+            (w, ((w * ratio_h + ratio_w / 2) / ratio_w).clamp(1, h))
+        } else {
+            (((h * ratio_w + ratio_h / 2) / ratio_h).clamp(1, w), h)
+        };
+        let size = i64::from(crop.size);
+        let full = i64::from(CROP_SIZE_FULL);
+        let crop_w = ((max_w * size + full / 2) / full).clamp(1, max_w);
+        let crop_h = ((max_h * size + full / 2) / full).clamp(1, max_h);
+        let limit = i64::from(CROP_OFFSET_LIMIT);
+        let x = (w - crop_w) * (i64::from(crop.offset_x) + limit) / (2 * limit);
+        let y = (h - crop_h) * (i64::from(crop.offset_y) + limit) / (2 * limit);
+        CropRect {
+            x: to_i32(x),
+            y: to_i32(y),
+            width: to_i32(crop_w),
+            height: to_i32(crop_h),
+        }
+    }
+}
+
+impl CropRecipe {
+    /// The crop that keeps `rect` of a `width` x `height` image, as near as thousandths can say it: each edge is off by at
+    /// most a thousandth of the side, plus a pixel of rounding. `ratio`: the terms to store (a 0 term: the image's own);
+    /// `None` stores the shape of `rect`. A crop of the whole image is the default.
+    #[must_use]
+    pub fn from_rect(rect: CropRect, width: i32, height: i32, ratio: Option<(i32, i32)>) -> Self {
+        let (w, h) = (width.max(1), height.max(1));
+        let (rect_w, rect_h) = (rect.width.clamp(1, w), rect.height.clamp(1, h));
+        let (x, y) = (rect.x.clamp(0, w - rect_w), rect.y.clamp(0, h - rect_h));
+        let (ratio_width, ratio_height) = ratio.unwrap_or_else(|| ratio_terms(rect_w, rect_h));
+        let shape = Self {
+            ratio_width,
+            ratio_height,
+            ..Self::default()
+        }
+        .clamped();
+        // The longer side of the largest rectangle has the finer thousandths.
+        let largest = shape.rect(w, h);
+        let size = if largest.width >= largest.height {
+            nearest(i64::from(rect_w) * i64::from(CROP_SIZE_FULL), i64::from(largest.width))
+        } else {
+            nearest(i64::from(rect_h) * i64::from(CROP_SIZE_FULL), i64::from(largest.height))
+        };
+        let sized = Self {
+            size: to_i32(size).clamp(1, CROP_SIZE_FULL),
+            ..shape
+        };
+        let kept = sized.rect(w, h);
+        if kept.width == w && kept.height == h {
+            return Self::default();
+        }
+        // The middle stays where it was when the thousandths change the size a little.
+        let offset = |start: i32, length: i32, kept: i32, full: i32| {
+            let space = i64::from(full - kept);
+            if space <= 0 {
+                return 0;
+            }
+            // Twice the start of the kept part: half pixels are kept.
+            let twice = (2 * i64::from(start) + i64::from(length) - i64::from(kept)).clamp(0, 2 * space);
+            to_i32(nearest(twice * i64::from(CROP_OFFSET_LIMIT), space)) - CROP_OFFSET_LIMIT
+        };
+        Self {
+            offset_x: offset(x, rect_w, kept.width, w),
+            offset_y: offset(y, rect_h, kept.height, h),
+            ..sized
+        }
+    }
+}
+
+impl CropRecipe {
+    /// The same part of the photo after `turns` quarter turns clockwise. A ratio with a 0 term stays the image's own.
+    #[must_use]
+    pub fn turned(self, turns: i32) -> Self {
+        let mut crop = self.clamped();
+        for _ in 0..turns.rem_euclid(4) {
+            crop = Self {
+                ratio_width: crop.ratio_height,
+                ratio_height: crop.ratio_width,
+                offset_x: -crop.offset_y,
+                offset_y: crop.offset_x,
+                ..crop
+            };
+        }
+        crop
+    }
+}
+
+impl CropRect {
+    /// This rectangle of a `width` x `height` image (before the turns) after `turns` quarter turns clockwise.
+    #[must_use]
+    pub fn turned(self, width: i32, height: i32, turns: i32) -> Self {
+        let mut rect = self;
+        let (mut width, mut height) = (width, height);
+        for _ in 0..turns.rem_euclid(4) {
+            rect = Self {
+                x: height.saturating_sub(rect.y).saturating_sub(rect.height),
+                y: rect.x,
+                width: rect.height,
+                height: rect.width,
+            };
+            (width, height) = (height, width);
+        }
+        rect
+    }
+}
+
+/// `value / by`, rounded; both are positive.
+fn nearest(value: i64, by: i64) -> i64 {
+    (value + by / 2) / by
+}
+
+/// The shape of a `width` x `height` rectangle in terms of at most [`CROP_RATIO_LIMIT`].
+fn ratio_terms(width: i32, height: i32) -> (i32, i32) {
+    let (mut a, mut b) = (width, height);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    let divisor = a.max(1);
+    let (across, down) = (i64::from(width / divisor), i64::from(height / divisor));
+    let longest = across.max(down);
+    let limit = i64::from(CROP_RATIO_LIMIT);
+    if longest <= limit {
+        return (to_i32(across), to_i32(down));
+    }
+    let term = |value: i64| to_i32(nearest(value * limit, longest).max(1));
+    (term(across), term(down))
+}
+
+/// Every value passed here is between 0 and an `i32` dimension, so the fallback is never taken.
+fn to_i32(value: i64) -> i32 {
+    i32::try_from(value).unwrap_or(i32::MAX)
+}
+
+/// One quick edit; the default changes nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct EditRecipe {
+    /// Hundredths of an EV.
+    pub exposure: i32,
+    pub temperature: i32,
+    pub tint: i32,
+    pub contrast: i32,
+    pub crop: Option<CropRecipe>,
+    pub develop: DevelopTone,
+    pub geometry: Geometry,
+}
+
+impl EditRecipe {
+    /// Every value inside its range.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        Self {
+            exposure: self.exposure.clamp(-EXPOSURE_LIMIT, EXPOSURE_LIMIT),
+            temperature: self.temperature.clamp(-SLIDER_LIMIT, SLIDER_LIMIT),
+            tint: self.tint.clamp(-SLIDER_LIMIT, SLIDER_LIMIT),
+            contrast: self.contrast.clamp(-SLIDER_LIMIT, SLIDER_LIMIT),
+            crop: self.crop.and_then(CropRecipe::normalized),
+            develop: self.develop.clamped(),
+            geometry: self.geometry.clamped(),
+        }
+    }
+
+    /// Whether showing the photo with this recipe is showing the photo.
+    pub fn is_neutral(&self) -> bool {
+        self.clamped() == Self::default()
+    }
+}

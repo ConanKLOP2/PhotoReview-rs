@@ -156,7 +156,7 @@ pub fn measure_overlaps(layout: &PanoLayout, frames: &[&PixelBuffer]) -> Result<
 }
 
 /// sRGB byte to linear light on the 0..=255 scale.
-fn linear_table() -> [f64; 256] {
+pub(super) fn linear_table() -> [f64; 256] {
     let mut table = [0.0_f64; 256];
     for (slot, value) in table.iter_mut().zip(0..=u8::MAX) {
         let encoded = f64::from(value) / 255.0;

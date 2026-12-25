@@ -9,7 +9,7 @@
 //! are removed by [`spot`].
 //! [`color`] paint. While a slider is dragged a large image is first reduced by [`proxy`].
 //! Local contrast ([`presence`], from the planes of [`analysis`]) is not yet part of a [`Look`].
-//! Round spots are removed by [`spot`].
+//! Round spots are removed by [`spot`]. [`raw_base`] makes the 8-bit base of a RAW photo from its linear sensor data.
 
 pub mod analysis;
 pub mod color;
@@ -19,6 +19,7 @@ pub mod lut;
 pub mod mix;
 pub mod presence;
 pub mod proxy;
+pub mod raw_base;
 pub mod render;
 pub mod spot;
 pub mod vignette;
@@ -103,7 +104,7 @@ impl ToneRecipe {
 
 /// The part of a recipe that changes the picture. The order is: straighten, crop, quarter turn, tone tables, colour
 /// mix, vibrance and saturation, noise reduction, sharpening, vignette.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Look {
     pub tone: ToneRecipe,
     pub develop: DevelopTone,
@@ -159,13 +160,42 @@ impl Look {
         if width <= 0 || height <= 0 {
             return (width, height);
         }
-        let shape = self.geometry.clamped();
-        let (mut across, mut down) = geometry::straightened_size(width, height, shape.straighten);
-        if let Some(crop) = self.crop {
-            let rect = crop.rect(across, down);
-            (across, down) = (rect.width, rect.height);
+        let (_, rect) = self.kept(width, height);
+        geometry::turned_size(rect.width, rect.height, self.geometry.clamped().turns)
+    }
+
+    /// The position in the upright `width` x `height` photo shown at the position `(x, y)` of its rendered picture. A whole
+    /// number is the centre of a pixel. A position outside either picture is not moved into it; an unknown size gives
+    /// `(x, y)` back.
+    pub fn source_point(&self, x: f64, y: f64, width: i32, height: i32) -> (f64, f64) {
+        self.positions(width, height)
+            .map_or((x, y), |positions| positions.source(x, y))
+    }
+
+    /// The inverse of [`Look::source_point`]: where the position `(x, y)` of the photo appears in the rendered picture.
+    pub fn shown_point(&self, x: f64, y: f64, width: i32, height: i32) -> (f64, f64) {
+        self.positions(width, height)
+            .map_or((x, y), |positions| positions.shown(x, y))
+    }
+
+    fn positions(&self, width: i32, height: i32) -> Option<geometry::Positions> {
+        if width <= 0 || height <= 0 {
+            return None;
         }
-        geometry::turned_size(across, down, shape.turns)
+        let (_, rect) = self.kept(width, height);
+        Some(geometry::Positions::of(width, height, rect, self.geometry))
+    }
+
+    /// The whole straightened picture of a `width` x `height` photo, and the part of it that the crop keeps.
+    fn kept(&self, width: i32, height: i32) -> (CropRect, CropRect) {
+        let (width, height) = geometry::straightened_size(width, height, self.geometry.clamped().straighten);
+        let full = CropRect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        (full, self.crop.map_or(full, |crop| crop.rect(width, height)))
     }
 }
 

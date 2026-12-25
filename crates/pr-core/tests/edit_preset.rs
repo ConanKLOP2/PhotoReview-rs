@@ -635,13 +635,13 @@ fn an_applied_preset_saved_to_the_recipe_store_keeps_the_crop() {
     edits
         .save(&path, fingerprint, &recipe(5, 0, 0, 0, Some(CROP)))
         .expect("crop");
-    let current = edits.load().expect("load").entry(&path).expect("entry").recipe;
+    let current = edits.load().expect("load").entry(&path).expect("entry").recipe.clone();
 
     edits
         .save(&path, fingerprint, &values(1, 2, 3, 4).apply_to(&current))
         .expect("apply");
 
-    let stored = edits.load().expect("load").entry(&path).expect("entry").recipe;
+    let stored = edits.load().expect("load").entry(&path).expect("entry").recipe.clone();
     assert_eq!(stored, recipe(1, 2, 3, 4, Some(CROP)));
 }
 

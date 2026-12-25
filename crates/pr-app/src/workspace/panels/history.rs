@@ -64,7 +64,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
             .rev()
             .map(|(state, recipe)| Row {
                 state,
-                recipe: *recipe,
+                recipe: recipe.clone(),
                 text: label(
                     language,
                     state.checked_sub(1).and_then(|before| states.get(before)),
@@ -94,7 +94,7 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
             turns: after.geometry.turns,
             ..before.geometry
         },
-        ..*before
+        ..before.clone()
     };
     if turned == *after {
         match (after.geometry.turns - before.geometry.turns).rem_euclid(4) {
@@ -167,10 +167,15 @@ pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> O
         photo: snapshot.photo.clone(),
         folder_epoch: snapshot.folder_epoch,
         state: row.state,
-        expected: row.recipe,
+        expected: row.recipe.clone(),
     })
 }
 
 pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
-    vm.edit_jump(&action.photo, action.folder_epoch, action.state, action.expected)
+    vm.edit_jump(
+        &action.photo,
+        action.folder_epoch,
+        action.state,
+        action.expected.clone(),
+    )
 }

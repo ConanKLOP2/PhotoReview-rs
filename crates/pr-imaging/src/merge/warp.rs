@@ -59,7 +59,8 @@ impl<'a> Source<'a> {
         });
     }
 
-    fn sample(&self, u: f64, v: f64) -> [u8; 4] {
+    /// The pixel at `(u, v)` of this frame; outside it the edge repeats.
+    pub(super) fn sample(&self, u: f64, v: f64) -> [u8; 4] {
         let (left, above) = (u.floor(), v.floor());
         // The casts saturate, and the taps are clamped to the frame below.
         let column = (left as i64).saturating_sub(1);

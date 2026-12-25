@@ -12,7 +12,7 @@
 
 use serde_json::{Map, Value};
 
-use super::recipe::{COLOR_BANDS, ColorMix, Detail, DevelopTone, Geometry, Vignette};
+use super::recipe::{COLOR_BANDS, ColorMix, Detail, DevelopSet, DevelopTone, Geometry, Vignette};
 
 /// The newest `process` this build renders.
 const NEWEST_PROCESS: u64 = 1;
@@ -67,7 +67,7 @@ const KNOWN: [&str; 21] = [
 pub(super) struct Unreadable;
 
 /// The values of `develop`, inside their ranges.
-pub(super) fn read(develop: &Value) -> Result<(DevelopTone, Geometry), Unreadable> {
+pub(super) fn read(develop: &Value) -> Result<DevelopSet, Unreadable> {
     let fields = develop.as_object().ok_or(Unreadable)?;
     let newer = fields
         .get(PROCESS)
@@ -106,14 +106,13 @@ pub(super) fn read(develop: &Value) -> Result<(DevelopTone, Geometry), Unreadabl
         turns: value(TURNS)?,
         straighten: value(STRAIGHTEN)?,
     };
-    Ok((tone.clamped(), geometry.clamped()))
+    Ok(DevelopSet { tone, geometry }.clamped())
 }
 
 /// Writes the values into a readable `develop` object. A value of 0 is removed, so an object with no unknown keys is `{}`
 /// for neutral values.
-pub(super) fn write(fields: &mut Map<String, Value>, tone: DevelopTone, geometry: Geometry) {
-    let tone = tone.clamped();
-    let geometry = geometry.clamped();
+pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
+    let DevelopSet { tone, geometry } = set.clamped();
     for (key, value) in [
         (HIGHLIGHTS, tone.highlights),
         (SHADOWS, tone.shadows),
@@ -154,8 +153,22 @@ pub(super) fn write(fields: &mut Map<String, Value>, tone: DevelopTone, geometry
             fields.insert(key.into(), bands.to_vec().into());
         }
     }
-    // Absent means the first process, the only one there is.
-    fields.remove(PROCESS);
+    // Absent means the first process.
+    match needed_process(set) {
+        1 => {
+            fields.remove(PROCESS);
+        }
+        process => {
+            fields.insert(PROCESS.into(), process.into());
+        }
+    }
+}
+
+/// The smallest `process` whose builds show `set` as the user saw it; a build reads nothing above its own. A value whose
+/// loss gives a less finished version of the same picture stays at 1. One whose loss would bring back something removed,
+/// drop a local edit or need another decode needs a higher number. No value does yet.
+fn needed_process(_set: &DevelopSet) -> u64 {
+    1
 }
 
 /// Whether the object holds something this build must not lose.
@@ -196,7 +209,7 @@ mod tests {
 
     use super::*;
 
-    fn all_values() -> (DevelopTone, Geometry) {
+    fn all_values() -> DevelopSet {
         let tone = DevelopTone {
             highlights: -40,
             shadows: 30,
@@ -227,21 +240,21 @@ mod tests {
             turns: 3,
             straighten: -120,
         };
-        (tone, geometry)
+        DevelopSet { tone, geometry }
     }
 
-    fn written(tone: DevelopTone, geometry: Geometry) -> Map<String, Value> {
+    fn written(set: &DevelopSet) -> Map<String, Value> {
         let mut fields = Map::new();
-        write(&mut fields, tone, geometry);
+        write(&mut fields, set);
         fields
     }
 
     #[test]
     fn written_values_are_read_back() {
-        let (tone, geometry) = all_values();
-        let object = Value::Object(written(tone, geometry));
+        let set = all_values();
+        let object = Value::Object(written(&set));
 
-        assert_eq!(read(&object), Ok((tone, geometry)));
+        assert_eq!(read(&object), Ok(set));
         assert_eq!(
             object,
             json!({"highlights": -40, "shadows": 30, "whites": 20, "blacks": -10, "vibrance": 50,
@@ -256,16 +269,12 @@ mod tests {
 
     #[test]
     fn neutral_values_write_an_empty_object_that_reads_as_neutral() {
-        let (tone, geometry) = all_values();
-        let mut fields = written(tone, geometry);
+        let mut fields = written(&all_values());
 
-        write(&mut fields, DevelopTone::default(), Geometry::default());
+        write(&mut fields, &DevelopSet::default());
 
         assert!(fields.is_empty(), "{fields:?}");
-        assert_eq!(
-            read(&Value::Object(fields)),
-            Ok((DevelopTone::default(), Geometry::default()))
-        );
+        assert_eq!(read(&Value::Object(fields)), Ok(DevelopSet::default()));
     }
 
     #[test]
@@ -274,13 +283,13 @@ mod tests {
         fields.insert("grain".into(), 7.into());
         fields.insert("process".into(), 1.into());
         assert!(has_unknown_keys(&fields));
-        let (tone, geometry) = all_values();
+        let set = all_values();
 
-        write(&mut fields, tone, geometry);
-        write(&mut fields, DevelopTone::default(), Geometry::default());
+        write(&mut fields, &set);
+        write(&mut fields, &DevelopSet::default());
 
         assert_eq!(Value::Object(fields), json!({"grain": 7}));
-        assert!(!has_unknown_keys(&written(tone, geometry)));
+        assert!(!has_unknown_keys(&written(&set)));
     }
 
     #[test]
@@ -288,7 +297,7 @@ mod tests {
         let object = json!({"highlights": i64::MIN, "shadows": u64::MAX, "curve": [1000, -1000, 0],
             "turns": -1, "straighten": 100_000});
 
-        let (tone, geometry) = read(&object).expect("readable");
+        let DevelopSet { tone, geometry } = read(&object).expect("readable");
 
         assert_eq!((tone.highlights, tone.shadows), (-100, 100));
         assert_eq!(tone.curve, [100, -100, 0]);
@@ -301,13 +310,13 @@ mod tests {
             "noise_luminance": 101, "vignette": u64::MAX,
             "hsl_hue": [i64::MIN, u64::MAX, 0, 0, 0, 0, 0, 0]});
 
-        let (tone, _) = read(&object).expect("readable");
+        let tone = read(&object).expect("readable").tone;
 
         assert_eq!((tone.detail.sharpen, tone.detail.radius), (150, -5));
         assert_eq!((tone.detail.threshold, tone.detail.noise_luminance), (0, 100));
         assert_eq!(tone.vignette.amount, 100);
         assert_eq!(tone.mix.hue, [-100, 100, 0, 0, 0, 0, 0, 0]);
-        let negative = read(&json!({"sharpen": -5})).expect("readable").0;
+        let negative = read(&json!({"sharpen": -5})).expect("readable").tone;
         assert_eq!(negative.detail.sharpen, 0);
     }
 
