@@ -86,6 +86,57 @@ impl PreloadFailureMemory {
     }
 }
 
+/// The window to build the order with and how many of its photos in the direction of travel to keep. Both are uncut
+/// (`i32::MAX` kept) while the previews the window and the lead queue around `center` (cut at the ends of the folder),
+/// plus the current one, fit `capacity_bytes`; otherwise they are as many as [`fit_window`] keeps below the fill limit.
+/// The lead is not cut: see [`keep_ahead`].
+fn fit_to_cache(
+    window: PreloadWindow,
+    shape: Shape,
+    center: i32,
+    count: i32,
+    mean_bytes: f64,
+    capacity_bytes: i64,
+) -> (PreloadWindow, i32) {
+    let after = count.saturating_sub(center).saturating_sub(1);
+    let (ahead_room, behind_room) = if shape.direction < 0 {
+        (center, after)
+    } else {
+        (after, center)
+    };
+    let ahead = window.forward.saturating_add(shape.lead.max(0)).min(ahead_room);
+    let behind = window.backward.min(behind_room);
+    let photos = i64::from(ahead) + i64::from(behind) + 1;
+    if photos as f64 * mean_bytes <= capacity_bytes as f64 {
+        return (window, i32::MAX);
+    }
+    let (fitted, fitted_lead) = fit_window(
+        window,
+        shape.lead,
+        mean_bytes,
+        capacity_bytes as f64 * WHOLE_FOLDER_CACHE_FILL_LIMIT,
+    );
+    (
+        PreloadWindow::new(window.forward, fitted.backward),
+        fitted.forward.saturating_add(fitted_lead),
+    )
+}
+
+/// Keeps the first `limit` photos of `order` in the direction of travel, and every photo behind. The order starts after
+/// a burst's lead, so the photos the burst passes before their decodes end are the first to be dropped.
+fn keep_ahead(order: &mut Vec<i32>, center: i32, direction: i32, limit: i32) {
+    let mut left = limit;
+    order.retain(|&index| {
+        let ahead = if direction < 0 { index < center } else { index > center };
+        if !ahead {
+            return true;
+        }
+        let keep = left > 0;
+        left = left.saturating_sub(1);
+        keep
+    });
+}
+
 /// What the loop reads at the top of every pass (C# `Interlocked.Read(ref _preloadPriorityVersion)`,
 /// `Volatile.Read(ref _preloadCenter)` and `CurrentShape()`), passed in by the shell. Read order matters: the wake
 /// sequence first, then `version`, then `shape`, then `center` (C# reads the centre only inside the rebuild, i.e. after
@@ -284,6 +335,11 @@ impl RunQueue {
     /// then `seen_version`, `seen_shape`, `seen_box = box`, `seen_calibrated = measured.is_some()`,
     /// `seen_whole_folder`, `order_center = center`. A pending caller-thread candidate is dropped with the old order.
     /// Returns `Ok(true)` when rebuilt.
+    ///
+    /// Rust-only (C# has no such check): without a whole-folder pass, an order that does not fit the preview cache at
+    /// the measured size is cut ([`fit_window`]), so that a pass does not evict what it just decoded. The size
+    /// is the mean of every preview sampled at this decode box, so that holds only while the folder's previews are of
+    /// similar size: after many small ones, the mean lags behind much larger ones and the cut comes late.
     pub fn refresh(&mut self, ctx: &QueueContext<'_>, inputs: PassInputs) -> Result<bool, QueueError> {
         let calibrated = ctx.sizes.mean_bytes(self.seen_box).is_some();
         if inputs.version == self.seen_version && inputs.shape == self.seen_shape && calibrated == self.seen_calibrated
@@ -323,8 +379,25 @@ impl RunQueue {
             ));
         }
         let count = i32::try_from(self.entries.len()).unwrap_or(i32::MAX);
-        let (window, lead) = match self.low_resource_budget {
-            None => (ctx.options.window, shape.lead),
+        let (window, lead, ahead_limit) = match self.low_resource_budget {
+            None => {
+                let window = ctx.options.window;
+                let capacity = ctx.options.full_folder_threshold_bytes;
+                match measured {
+                    // Measured sizes only: the estimate before calibration is far too high to shrink anything.
+                    Some(mean)
+                        if !whole_folder
+                            && mean > 0.0
+                            && capacity > 0
+                            && window.forward >= 0
+                            && window.backward >= 0 =>
+                    {
+                        let (fitted, ahead_limit) = fit_to_cache(window, shape, center, count, mean, capacity);
+                        (fitted, shape.lead, ahead_limit)
+                    }
+                    _ => (window, shape.lead, i32::MAX),
+                }
+            }
             Some(budget) => {
                 let mean = measured
                     .filter(|value| *value > 0.0)
@@ -333,15 +406,17 @@ impl RunQueue {
                     ctx.options.window.forward.min(LOW_RESOURCE_WINDOW.forward),
                     ctx.options.window.backward.min(LOW_RESOURCE_WINDOW.backward),
                 );
-                fit_window(
+                let (window, lead) = fit_window(
                     window,
                     shape.lead.min(LOW_RESOURCE_MAX_LEAD),
                     mean,
                     budget as f64 * WHOLE_FOLDER_CACHE_FILL_LIMIT,
-                )
+                );
+                (window, lead, i32::MAX)
             }
         };
-        let order = build_preload_order(center, count, whole_folder, shape.direction, lead, window);
+        let mut order = build_preload_order(center, count, whole_folder, shape.direction, lead, window);
+        keep_ahead(&mut order, center, shape.direction, ahead_limit);
         self.order = Some(order.into_iter());
         self.seen_version = inputs.version;
         self.seen_shape = shape;
