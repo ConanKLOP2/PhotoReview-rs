@@ -15,6 +15,7 @@ pub mod fallback;
 pub mod histogram;
 pub mod jpeg_coefficients;
 pub mod memory_headroom;
+pub mod merge;
 pub mod metadata_reader;
 pub mod navigation_pace;
 pub mod orientation;
