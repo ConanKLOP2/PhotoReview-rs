@@ -4,7 +4,7 @@ Status: Proposed, acted on (2026-12-25; the goal was asked for by the owner, the
 
 ## Context
 
-The owner asked to lower CPU and RAM use and to skip work whose result nobody sees. Every saving below comes from reading the code and counting calls (tests count the calls and reads), **not from measurements**: no CPU, RAM or time figure was measured on the app. One idea was timed and dropped (rotation, below).
+The owner asked to lower CPU and RAM use and to skip work whose result nobody sees. Every saving below comes from reading the code and counting calls (tests count the calls and reads), not from measurements, except where [Measured](#measured) gives a number. One idea was timed and dropped (rotation, below).
 
 ## Decisions a user or a later developer can notice
 
@@ -13,7 +13,7 @@ The owner asked to lower CPU and RAM use and to skip work whose result nobody se
 - **Preview disk cache:** once over its quota it is trimmed to 5 % under it, not to the quota, so a full cache is not listed again for every new preview. `prune_directory` and the thumbnail store are unchanged.
 - **Compare:** with the size display on, two files whose lengths differ and are both above zero say "different" without being hashed; an unreadable one among them says "different", not "unknown". A zero length proves nothing (a file symlink reports 0), so that pair is hashed. With the size display off both are hashed as before. The hashes of a pair that was left are canceled.
 - **Minimise:** the GPU bitmaps are released and the D3D device flushed and trimmed. The render target and swap chain stay, the preview RAM cache stays (P-521), and the decode box is kept so that preload does not fill the cache under another key. A restore uploads from RAM again.
-- **Second launch:** Explorer is asked for the folder order only after the instance lock is owned, so a launch that only forwards its file asks nothing. C# asks before the lock.
+- **Second launch:** Explorer is asked for the folder order only after the instance lock is owned, so a launch that only forwards its file asks nothing. C# asks before the lock. Since round two the launch also asks only when the sort mode uses Explorer's order (Name, SizeDescending, SizeAscending).
 - **Sidecar lookups:** Windows matches `<name>.*` by name (`FindFirstFileExW`); nothing is cached. The whole folder is read, as before, unless the name part is ASCII, the path is on a fixed or removable drive (also behind links) and the file system is NTFS or ReFS without a case-sensitive folder, or FAT, FAT32 or exFAT. A failed first call falls back; a later error fails the listing, never a partial one. The lister is installed by `ShellStartup::run` only.
 - **Superseded renders stop** (Develop and export): a canceled render gives no picture, no full render starts while a slider is held, and the recipe is read for one photo at a time.
 
@@ -25,6 +25,17 @@ Smaller ones:
 - A pan of a zoomed photo re-reads only the Navigator and Crop panels. A panel that starts to use the scroll position must be added there.
 - Local dev builds keep line tables only and no debug info for dependencies (P-19). The exhaustive `pr-turbojpeg` orientation sweep is `#[ignore]`: `ci.yml` no longer runs it, the release workflow still does.
 
+### Round two (same day)
+
+- **"Save CPU and RAM"** (Tools menu, off by default, takes effect at once; P-525): no whole-folder preload; at most 8 photos ahead (up to 16 while a key is held) and 2 behind, cut to what fits 0.9 of the cap; at most 2 preload decodes at a time; preview RAM cache at most 1 GiB. Kept in `workspace.json` as `saveCpuAndRam`, written only when on; an older build that rewrites the file drops it. Not covered: the source-bytes cache, thumbnails and GPU caches. Other open windows keep their own state and "Reset settings" does not change it. The price: a far jump is decoded on arrival, and photos beyond the cap come from the disk cache or are decoded again.
+- **A preload window that does not fit the preview cache** is cut to 90 % of it once the preview size is measured, dropping first the photos a held key has already passed. C# decodes them and evicts them again. The size is a running mean, so in a folder that turns from small to very large previews the cut comes late.
+- **Settings:** a folder reload after a change of sort mode, RAW pairing, RAW support or WebP/HEIC keeps the previews in RAM; C# clears them. A change of decoder still clears them.
+- **Sidecar backups:** the folder is listed at the first save of a process, after 64 more saves, after a failed listing and when the cap may be reached, and is then trimmed to 5 % under the cap. Several windows writing at once can exceed the cap until the next listing.
+- **Thumbnails that arrive on screen** refresh the workspace panels once per frame instead of once each.
+- **Export:** a tone or color edit without a crop or turn is painted into the decoded picture when nothing else holds it, and the source bytes are dropped before the render. The output bytes are the same.
+- **Edit fingerprints** are hashed with Windows CNG instead of the portable SHA-256; the digests are the same.
+- **Ratings:** the filter panel counts once per key; a successful write counts again only when the index reported something in between.
+
 ## Deliberately not done
 
 - Trimming the preview RAM cache after a long minimise: an owner decision (P-521).
@@ -32,15 +43,34 @@ Smaller ones:
 - Rotating outside WIC instead of with its flip rotator: written, measured and dropped. On a GitHub runner (release build, generated JPEGs, two rounds) it was slower: a 24 MP baseline JPEG with EXIF orientation 6 at full size took 169 ms with the rotator and 286 to 296 ms without, 45 MP 328 against 527 to 534 ms; at screen size it was 2 to 8 % slower.
 - Releasing the swap chain or render target on minimise; stopping GPU prefetch while the grid is shown (it would delay the photo when the grid is left).
 - Reusing Compare originals or an unfinished Develop render: risk of stale or unedited pixels.
+- Reducing a preview by blocks before the WIC thumbnail scaler: written, measured and dropped. On a GitHub runner (release build, median of 20) it was slower: 15.6 against 14.4 ms from 3840 x 2560, 7.2 against 4.5 ms from 2208 x 1160.
+- Counting the filter panel by differences: the counts could drift on an undo, a failed write or a shared sidecar.
+- Renaming preview disk-cache files after a rating is written into a JPEG: a second writer for these files, to save one background decode per photo of an opt-in feature.
+- Smaller embedded previews for portrait RAW photos (P-526) and less preload behind the grid (P-527): owner decisions.
 - Small gains in code where a mistake costs more: preload threads and the scheduler's rescan, the worker pool wake-ups, the metadata write queue, the Recycle Bin item reads and safety checks, extra start-up listings, the graphics warm-up (needs the measurement below), the CI gate.
 
 ## Seen while measuring
 
 The same run showed that the WIC high-quality scaler costs more than the decode: 24 MP to a 3840 x 2160 box took about 248 ms, the full-size decode alone 128 ms (P-524).
 
-## To measure (none measured)
+## Measured
 
-Startup with and without the warm-up and for the first instance after the later Explorer query; GPU memory and private bytes before, during and after a minimise; full decodes started while an arrow key is held zoomed; 4 against 8 preload workers on a 2 to 4 thread machine; one `<name>.*` listing in a folder of about 15 000 files; CPU time of a canceled 45 MP render; CPU time while scrolling and at rest on a 5 000-photo grid on a 4K screen.
+One Windows 11 PC, release builds, generated JPEGs, three rounds each, window 1500 x 900, other programs running (2026-12-25). "Before" is round one, "after" is round two. CPU time covers opening the folder, stepping through photos and a rest of 4 s.
+
+| Folder | Build | CPU time | Working set |
+|---|---|---|---|
+| 3,000 photos of 900 x 600 (60 steps) | before | 20.7 to 24.2 s | 6.4 GB |
+| | after, switch off | 20.8 to 23.5 s | 6.4 GB |
+| | after, "Save CPU and RAM" on | 1.5 to 2.1 s | 0.29 GB |
+| 24 photos of 24 MP (23 steps) | before | 3.8 to 4.2 s | 264 to 291 MB |
+| | after, switch off | 4.1 to 4.7 s | 264 to 287 MB |
+| | after, switch on | 2.7 to 3.3 s | 267 to 268 MB |
+
+With the switch off round two changes neither folder beyond the noise. With it on, stepping through the 24 MP photos cost more CPU time while moving (1.6 to 2.0 s against 0.3 to 1.1 s), because less was decoded ahead; the delay a user sees was not measured.
+
+## To measure (not measured yet)
+
+Startup with and without the warm-up and for the first instance after the later Explorer query; full decodes started while an arrow key is held zoomed; 4 against 8 preload workers on a 2 to 4 thread machine; one `<name>.*` listing in a folder of about 15 000 files; CPU time of a canceled 45 MP render; CPU time while scrolling and at rest on a 5 000-photo grid on a 4K screen.
 
 ## Consequences
 
