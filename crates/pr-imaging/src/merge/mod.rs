@@ -4,11 +4,15 @@
 //! Alignment: [`gray`] makes the luma planes, [`features`] finds and matches corners, [`align`] fits the homography that
 //! carries a point of the reference frame to the same point of another frame (single-threaded). Blending: [`warp`] finds
 //! what all frames cover and resamples them, [`fusion`] blends them. [`plan`] says how large a result fits the memory.
+//!
+//! Panorama: [`pano_geometry`] places the photos of one row on a cylinder, [`gain`] matches their brightness.
 
 pub mod align;
 pub mod features;
 pub mod fusion;
+pub mod gain;
 pub mod gray;
+pub mod pano_geometry;
 pub mod plan;
 mod pyramid;
 pub mod warp;

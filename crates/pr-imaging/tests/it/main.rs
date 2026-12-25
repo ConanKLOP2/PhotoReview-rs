@@ -40,6 +40,7 @@ mod jpeg_coefficients;
 mod memory_headroom;
 mod merge_align;
 mod merge_fusion;
+mod merge_pano;
 mod merge_plan;
 mod metadata_reader;
 mod mut3_pixels_step_proof;
