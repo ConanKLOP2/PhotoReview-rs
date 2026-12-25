@@ -29,6 +29,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -46,6 +47,7 @@ use pr_core::library::json_store::StoreError;
 use pr_core::session::sha256_stream::{PortableSha256Provider, Sha256Provider};
 use pr_core::sync::CancelToken;
 use pr_core::text::ignore_case_key;
+use pr_core::time::DateTimeUtc;
 use pr_imaging::decode_types::{PlatformImage, SourceBytes};
 use pr_imaging::develop::RenderScale;
 use pr_imaging::develop::plane_cache::{PlaneCache, PlaneLease};
@@ -126,6 +128,9 @@ pub trait EditSource: Send + Sync {
     fn lookup(&self, photo: &str) -> EditAnswer;
     /// Forgets what was read, so that the next lookup reads again. Called on the UI thread: it must not block.
     fn reset(&self);
+    /// Removes files of local adjustments that nothing names any more
+    /// ([`LocalStore::remove_unused`]), the first time it is called. Call it on a worker only, after its job.
+    fn remove_unused_locals(&self) {}
     /// The recipe of the photo at `photo` as the edits hold it now, for edit mode. `Err` says why it cannot be edited
     /// (nothing may then be saved over it). Reads files: call it on a worker only.
     fn open(&self, photo: &str) -> Result<EditHandle, String>;
@@ -266,6 +271,8 @@ pub struct StoreEditSource {
     /// The photos (path key, fingerprint) whose local adjustments this source gave to edit mode or stored for it.
     /// Only their removal is written: a recipe without them otherwise says nothing, another window may have stored some.
     held: Mutex<HashSet<(String, Fingerprint)>>,
+    /// [`EditSource::remove_unused_locals`] ran.
+    swept: AtomicBool,
 }
 
 impl std::fmt::Debug for StoreEditSource {
@@ -284,6 +291,7 @@ impl StoreEditSource {
             locals: LocalStore::new(Arc::clone(&file_system), folder),
             loaded: Mutex::default(),
             held: Mutex::default(),
+            swept: AtomicBool::new(false),
             store: EditStore::new(Arc::clone(&file_system), edits_file),
             file_system,
             cached,
@@ -451,6 +459,7 @@ impl EditSource for StoreEditSource {
         }
         let mark = (ignore_case_key(photo), handle.fingerprint);
         // The file first: `edits.json` never names one that was not written.
+        let mut stored = None;
         let change = match handle.recipe.locals.as_ref().filter(|locals| !locals.is_empty()) {
             Some(locals) => {
                 let key = self
@@ -461,17 +470,34 @@ impl EditSource for StoreEditSource {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .insert(key, Ok(Arc::clone(locals)));
+                stored = Some((key, locals));
                 LocalsChange::Set(key)
             }
             None if self.held.lock().unwrap_or_else(PoisonError::into_inner).contains(&mark) => LocalsChange::Clear,
             None => LocalsChange::Keep,
         };
+        // Another window may have removed the file as unused before this reference is written.
+        let check = || match stored {
+            Some((key, locals)) => self.locals.restore(key, locals),
+            None => Ok(()),
+        };
         self.store
-            .save_with(photo, handle.fingerprint, &handle.recipe, change)?;
+            .save_with_check(photo, handle.fingerprint, &handle.recipe, change, &check)?;
         if change != LocalsChange::Keep {
             self.hold(mark, matches!(change, LocalsChange::Set(_)));
         }
         Ok(())
+    }
+
+    fn remove_unused_locals(&self) {
+        if self.swept.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        match self.locals.remove_unused(&self.store, DateTimeUtc::now()) {
+            Ok(0) => {}
+            Ok(count) => AppLog::global().info(&format!("Unused local edit files removed count={count}")),
+            Err(error) => AppLog::global().error("Unused local edit files were not removed", Some(&error)),
+        }
     }
 
     fn retarget(&self, renames: &PathKeyMap) {
@@ -1806,6 +1832,8 @@ impl DevelopLoader {
                 if let Some(done) = done {
                     inbox.send(done);
                 }
+                // Behind the answer, so that nothing shown waits for it.
+                source.remove_unused_locals();
             }),
         );
     }

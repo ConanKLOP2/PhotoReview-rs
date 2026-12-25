@@ -4,6 +4,7 @@ use std::io::{self, Cursor, Read};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime};
 
 use pr_app::coordinators::develop::{
     CachedBytes, EditAnswer, EditHandle, EditLook, EditSource, LOCALS_LOST, StoreEditSource, is_photo_changed,
@@ -13,6 +14,7 @@ use pr_app::coordinators::export::{ExportFailure, saved_edit};
 use pr_app::coordinators::zoom_detail::same_platform_image;
 use pr_core::abstractions::FileSystem;
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
+use pr_core::edit::local_store::{LocalStore, LocalsKey};
 use pr_core::edit::preset::PresetValues;
 use pr_core::edit::recipe::{CropRecipe, DevelopTone, EditRecipe};
 use pr_core::edit::store::{EditFailure, EditStore, EditTarget, identify};
@@ -624,6 +626,78 @@ fn masks_are_saved_in_their_file_and_shown_opened_and_exported_with_the_photo() 
     assert_eq!(source.lookup(&path), EditAnswer::Edit(look.clone()));
     assert_eq!(saved_edit(Some(&source), &path), Ok(look));
     assert_eq!(source.open(&path).expect("open").recipe, masked());
+}
+
+/// Sets the write time of `file` to 31 days ago.
+fn age(file: &Path) {
+    let then = SystemTime::now()
+        .checked_sub(Duration::from_secs(31 * 86_400))
+        .expect("a time");
+    let file = std::fs::File::options().write(true).open(file).expect("open");
+    file.set_modified(then).expect("set the write time");
+}
+
+#[test]
+fn an_old_file_of_masks_that_nothing_names_is_removed_once_a_session() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    let file = save_masked(&root, &path);
+    let kept = std::fs::read(&file).expect("read");
+    let source = source(&root, no_cache());
+    let mut handle = source.open(&path).expect("open");
+    handle.recipe.locals = None;
+    source.save(&path, &handle).expect("save");
+    age(&file);
+
+    source.remove_unused_locals();
+    assert!(!file.exists());
+
+    std::fs::write(&file, kept).expect("write it again");
+    age(&file);
+    source.remove_unused_locals();
+    assert!(file.exists(), "only the first call removes");
+}
+
+#[test]
+fn a_file_of_masks_removed_before_the_save_names_it_is_written_again() {
+    let root = TempRoot::new("develop-source");
+    let disk = Arc::new(FakeFileSystem::new());
+    let photo = root.join("a.jpg");
+    disk.add_file(&photo, BYTES);
+    let photo = photo.to_string_lossy().into_owned();
+    let files = Arc::new(HookFileSystem::new(Arc::clone(&disk)));
+    let identity = identify(&mut Cursor::new(BYTES)).expect("identity");
+    EditStore::new(Arc::clone(&files) as Arc<dyn FileSystem>, root.join("edits.json"))
+        .save(&photo, identity.fingerprint, &brighter())
+        .expect("an edits file to read");
+    let text = masked().locals.expect("masks").encode().expect("encode");
+    let file = LocalStore::new(Arc::clone(&files) as Arc<dyn FileSystem>, root.join("edit-locals"))
+        .path(LocalsKey::of(text.as_bytes()));
+    let source = StoreEditSource::new(
+        Arc::clone(&files) as Arc<dyn FileSystem>,
+        root.join("edits.json"),
+        no_cache(),
+    );
+    let mut handle = source.open(&photo).expect("open");
+    handle.recipe = masked();
+
+    // As another window would: the file goes when the save reads `edits.json`, after it was put.
+    let removed = Arc::new(AtomicUsize::new(0));
+    let (count, other, gone) = (Arc::clone(&removed), Arc::clone(&disk), file.clone());
+    let hook: PathHook = Arc::new(move |path: &Path| {
+        if path.ends_with("edits.json") && other.file_exists(&gone) {
+            other.delete(&gone).expect("remove");
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+        None
+    });
+    files.set_open_read_hook(Some(hook));
+    source.save(&photo, &handle).expect("save");
+    files.set_open_read_hook(None);
+
+    assert!(removed.load(Ordering::SeqCst) > 0);
+    assert!(disk.file_exists(&file));
+    assert_eq!(source.open(&photo).expect("open").recipe, masked());
 }
 
 #[test]

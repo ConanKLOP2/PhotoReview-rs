@@ -63,6 +63,7 @@ struct FakeSource {
     empty: AtomicBool,
     lookups: Mutex<Vec<String>>,
     resets: AtomicUsize,
+    removals: AtomicUsize,
     gates: Mutex<HashMap<String, Arc<Gate>>>,
 }
 
@@ -109,6 +110,10 @@ impl EditSource for FakeSource {
 
     fn reset(&self) {
         self.resets.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn remove_unused_locals(&self) {
+        self.removals.fetch_add(1, Ordering::SeqCst);
     }
 
     fn open(&self, _photo: &str) -> Result<EditHandle, String> {
@@ -296,6 +301,17 @@ fn the_preview_shows_first_and_the_edit_swaps_in_as_the_same_source() {
     assert!(!swap.is_file_change);
     assert!(swap.is_same_source_swap);
     assert_eq!((swap.original_width, swap.original_height), (6000, 4000));
+}
+
+#[test]
+fn the_edit_job_asks_to_remove_unused_local_files() {
+    let mut rig = Rig::new(&[A]);
+    rig.source.edit(A);
+    rig.show(0);
+
+    // Behind the answer of the job, so it may come after the presenter is idle.
+    let source = Arc::clone(&rig.source);
+    rig.f.pump_until(|_| source.removals.load(Ordering::SeqCst) > 0);
 }
 
 #[test]

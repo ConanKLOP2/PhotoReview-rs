@@ -7,8 +7,11 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 
 use pr_core::edit::local::{EncodeError, Locals, Mask, MaskTone, Point, Shape};
-use pr_core::edit::local_store::{GetError, LocalStore, LocalsKey, PutError};
+use pr_core::edit::local_store::{GetError, LocalStore, LocalsKey, MAX_REMOVED_PER_RUN, PutError};
+use pr_core::edit::recipe::EditRecipe;
+use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange};
 use pr_core::io::physical::PhysicalFileSystem;
+use pr_core::time::{DateTimeUtc, TICKS_PER_SECOND};
 use pr_test_support::{FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan, FsOp, TempRoot};
 
 fn locals(exposure: i32) -> Locals {
@@ -101,7 +104,7 @@ fn a_damaged_file_is_told_and_put_replaces_it() {
 fn intact_bytes_of_a_later_version_are_unreadable() {
     let fake = Arc::new(FakeFileSystem::new());
     let store = LocalStore::new(Arc::clone(&fake) as _, folder());
-    let bytes = br#"{"v":3}"#;
+    let bytes = br#"{"v":4}"#;
     let key = LocalsKey::of(bytes);
     fake.add_file(store.path(key), bytes);
     assert!(matches!(store.get(key), Err(GetError::Unreadable)));
@@ -183,4 +186,198 @@ fn two_writers_of_the_same_content_both_succeed() {
     let store = real(&root);
     assert_eq!(store.get(key).expect("get"), content);
     assert_eq!(files(&store), 1);
+}
+
+// ---- removing unused files ----
+
+/// A time `days` after now, so that the files just written are that old.
+fn in_days(days: i64) -> DateTimeUtc {
+    DateTimeUtc::now()
+        .checked_add_ticks(days * 86_400 * TICKS_PER_SECOND)
+        .expect("in range")
+}
+
+fn edits(root: &TempRoot) -> EditStore {
+    EditStore::new(Arc::new(PhysicalFileSystem), root.path().join("edits.json"))
+}
+
+fn write_edits(root: &TempRoot, content: &str) {
+    fs::write(root.path().join("edits.json"), content).expect("edits.json");
+}
+
+/// A file for each content, stored as a save stores it.
+fn put_all<const N: usize>(store: &LocalStore, exposures: [i32; N]) -> [LocalsKey; N] {
+    exposures.map(|exposure| store.put(&locals(exposure)).expect("put"))
+}
+
+fn present<const N: usize>(store: &LocalStore, keys: [LocalsKey; N]) -> [bool; N] {
+    keys.map(|key| store.path(key).exists())
+}
+
+#[test]
+fn only_files_named_nowhere_in_edits_are_removed() {
+    let root = TempRoot::new("locals-unused");
+    let store = real(&root);
+    let keys = put_all(&store, [1, 2, 3, 4, 5]);
+    let [edited, backed_up, versioned, unknown, unused] = keys.map(LocalsKey::to_hex);
+    let print = "a".repeat(64);
+    let entry = |name: &str, rest: &str| format!(r#"{{"path":"{name}","hash":"{print}","length":1,{rest}}}"#);
+    write_edits(
+        &root,
+        &format!(
+            r#"{{"version":1,"edits":[{}],"develop_backup":[{}],"versions":[{}],"later":{{"keys":["{unknown}"]}}}}"#,
+            entry("1.jpg", &format!(r#""develop":{{"locals":"{edited}","process":2}}"#)),
+            entry("2.jpg", &format!(r#""develop":{{"locals":"{backed_up}","process":2}}"#)),
+            // Of a newer process, and removed: it can still be brought back.
+            entry(
+                "3.jpg",
+                &format!(r#""id":2,"removed":true,"develop":{{"locals":"{versioned}","process":9}}"#)
+            ),
+        ),
+    );
+    let folder = root.path().join("edit-locals");
+    let others = [
+        "notes.txt".to_owned(),
+        format!("{}.json", "F".repeat(64)),
+        format!("{unused}.json.tmp"),
+        "0f.json".to_owned(),
+    ];
+    for name in &others {
+        fs::write(folder.join(name), b"kept").expect("other");
+    }
+
+    assert_eq!(store.remove_unused(&edits(&root), in_days(31)).expect("remove"), 1);
+
+    assert_eq!(present(&store, keys), [true, true, true, true, false]);
+    for name in &others {
+        assert!(folder.join(name).exists(), "{name}");
+    }
+}
+
+#[test]
+fn an_unused_file_stays_for_thirty_days() {
+    let root = TempRoot::new("locals-age");
+    let store = real(&root);
+    let keys = put_all(&store, [1]);
+    write_edits(&root, r#"{"version":1,"edits":[]}"#);
+
+    for now in [in_days(0), in_days(29)] {
+        assert_eq!(store.remove_unused(&edits(&root), now).expect("remove"), 0);
+        assert_eq!(present(&store, keys), [true]);
+    }
+    assert_eq!(store.remove_unused(&edits(&root), in_days(31)).expect("remove"), 1);
+    assert_eq!(present(&store, keys), [false]);
+}
+
+#[test]
+fn nothing_is_removed_without_an_edits_file_that_is_read_completely() {
+    let root = TempRoot::new("locals-unread");
+    let store = real(&root);
+    let keys = put_all(&store, [1]);
+
+    assert_eq!(store.remove_unused(&edits(&root), in_days(31)).expect("no file"), 0);
+    for content in [
+        "",
+        r#"{"version":1,"edits":["#,
+        r#"{"version":2,"edits":[]}"#,
+        r#"{"version":1,"edits":{}}"#,
+        r#"{"version":1,"edits":[{"path":"1.jpg"}]}"#,
+    ] {
+        write_edits(&root, content);
+        assert!(store.remove_unused(&edits(&root), in_days(31)).is_err(), "{content}");
+    }
+
+    assert_eq!(present(&store, keys), [true]);
+}
+
+#[test]
+fn one_run_removes_at_most_two_hundred_files() {
+    let root = TempRoot::new("locals-many");
+    let store = real(&root);
+    fs::create_dir_all(root.path().join("edit-locals")).expect("folder");
+    for index in 0..=MAX_REMOVED_PER_RUN {
+        let key = LocalsKey::of(&index.to_le_bytes());
+        fs::write(store.path(key), b"unused").expect("file");
+    }
+    write_edits(&root, r#"{"version":1,"edits":[]}"#);
+
+    assert_eq!(store.remove_unused(&edits(&root), in_days(31)).expect("first"), 200);
+    assert_eq!(store.remove_unused(&edits(&root), in_days(31)).expect("second"), 1);
+}
+
+#[test]
+fn a_save_that_the_removal_comes_between_loses_nothing() {
+    let root = TempRoot::new("locals-window");
+    let store = real(&root);
+    let content = locals(7);
+    write_edits(&root, r#"{"version":1,"edits":[]}"#);
+    // One window has stored the content and not yet named it; another one finds it unused.
+    let key = store.put(&content).expect("put");
+    assert_eq!(store.remove_unused(&edits(&root), in_days(31)).expect("remove"), 1);
+
+    let print = Fingerprint {
+        hash: [1; 32],
+        length: 1,
+    };
+    edits(&root)
+        .save_with_check(
+            "D:\\p\\1.jpg",
+            print,
+            &EditRecipe::default(),
+            LocalsChange::Set(key),
+            &|| store.restore(key, &content),
+        )
+        .expect("save");
+
+    assert_eq!(store.get(key).expect("get"), content);
+    assert_eq!(store.remove_unused(&edits(&root), in_days(31)).expect("again"), 0);
+    assert_eq!(store.get(key).expect("get"), content);
+}
+
+#[test]
+fn a_failed_check_writes_nothing() {
+    let root = TempRoot::new("locals-check");
+    let print = Fingerprint {
+        hash: [1; 32],
+        length: 1,
+    };
+
+    let saved = edits(&root).save_with_check(
+        "D:\\p\\1.jpg",
+        print,
+        &EditRecipe::default(),
+        LocalsChange::Set(LocalsKey::of(b"content")),
+        &|| Err(io::Error::from(io::ErrorKind::StorageFull)),
+    );
+
+    assert!(saved.is_err());
+    assert!(!root.path().join("edits.json").exists());
+}
+
+#[test]
+fn a_link_is_neither_removed_nor_followed() {
+    let root = TempRoot::new("locals-links");
+    let disk = Arc::new(FakeFileSystem::new());
+    let folder = root.path().join("edit-locals");
+    let store = LocalStore::new(Arc::clone(&disk) as _, folder.clone());
+    // The lock file of the store is a real one, under `root`.
+    let edits = EditStore::new(Arc::clone(&disk) as _, root.path().join("edits.json"));
+    disk.add_file(root.path().join("edits.json"), br#"{"version":1,"edits":[]}"#);
+    let keys = put_all(&store, [1, 2]);
+    let [linked, plain] = keys;
+    disk.set_real_path(store.path(linked), root.path().join("elsewhere.json"));
+    let later = disk
+        .peek_stat(store.path(plain))
+        .expect("stat")
+        .last_write_utc
+        .checked_add_ticks(31 * 86_400 * TICKS_PER_SECOND)
+        .expect("in range");
+
+    disk.set_real_path(&folder, root.path().join("elsewhere"));
+    assert_eq!(store.remove_unused(&edits, later).expect("linked folder"), 0);
+    disk.set_real_path(&folder, &folder);
+
+    assert_eq!(store.remove_unused(&edits, later).expect("remove"), 1);
+    assert!(disk.peek_stat(store.path(linked)).is_some());
+    assert!(disk.peek_stat(store.path(plain)).is_none());
 }

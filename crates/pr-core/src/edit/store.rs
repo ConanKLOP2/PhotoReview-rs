@@ -1149,6 +1149,20 @@ impl EditStore {
         recipe: &EditRecipe,
         locals: LocalsChange,
     ) -> Result<(), StoreError> {
+        self.save_with_check(path, fingerprint, recipe, locals, &|| Ok(()))
+    }
+
+    /// [`Self::save_with`] that runs `check` under the lock of the file, before the change; its error writes nothing.
+    /// What a new reference needs is made sure of there, where
+    /// [`LocalStore::remove_unused`](super::local_store::LocalStore::remove_unused) cannot come in between.
+    pub fn save_with_check(
+        &self,
+        path: &str,
+        fingerprint: Fingerprint,
+        recipe: &EditRecipe,
+        locals: LocalsChange,
+        check: &dyn Fn() -> io::Result<()>,
+    ) -> Result<(), StoreError> {
         let recipe = recipe.clamped().without_locals();
         if recipe.is_neutral() && !matches!(locals, LocalsChange::Set(_)) && !self.store.exists() {
             return Ok(());
@@ -1169,6 +1183,7 @@ impl EditStore {
             HashSet::new()
         };
         self.change(|entries, list| {
+            check()?;
             let mut draft = Draft::new(entries, list);
             draft.write(path, fingerprint, &recipe, &left, locals)?;
             draft.finish();
