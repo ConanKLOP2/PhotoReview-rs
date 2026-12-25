@@ -1,0 +1,898 @@
+//! The masks of one photo (Rust-only: no C# counterpart): where each one acts, what it does to a pixel, and the raster of
+//! a brush mask. [`MaskStage`] is the [`LocalStage`] of them.
+//!
+//! **Where.** Positions are those of the upright source, a whole number being the centre of a pixel, so a stored position
+//! `f` (in parts of the width) is the position `f * width - 0.5`. With `S(t) = t^2 (3 - 2t)`:
+//!
+//! - Linear: `t` is how far the pixel lies from `from` towards `to`, `0..=1`; the weight is `1 - S(t)`, and `0` when the
+//!   two are the same point.
+//! - Radial: `d` is the distance from the centre in the radii of the turned ellipse; a positive angle turns it from the
+//!   `x` axis towards the `y` axis (clockwise on screen). The weight is `1` up to `i = 1 - feather / 100`, `0` from `1`,
+//!   and `1 - S((d - i) / (1 - i))` between.
+//! - Brush: see [`BrushRaster`].
+//! - An inverted mask has `1 - weight`.
+//!
+//! **What.** Each mask has one [`LocalTable`], made from its own values only, never from the global ones. The masks change a
+//! pixel one after another in list order, in the wide range, before the global tone. Saturation is not per channel: the
+//! masks add to the global value ([`MaskStage::saturation_at`]) and the colour stage applies the sum.
+
+use std::collections::TryReserveError;
+use std::sync::Arc;
+
+use pr_core::edit::local::{
+    BRUSH_RADIUS_MAX, BRUSH_RADIUS_MIN, LOCAL_FEATHER_MAX, LOCALS_SCALE, MASK_ANGLE_LIMIT, MASK_RADIUS_MAX, Mask,
+    MaskTone, Point, Shape, Stroke,
+};
+
+use super::lut::{brighten, darken, inverse, linear_to_srgb, srgb_to_linear, white_balance_stops};
+use super::wide::{LocalStage, WIDE_MAX, WIDE_WHITE};
+use super::{EXPOSURE_LIMIT, SLIDER_LIMIT};
+
+/// Strengths of a table, `0` and `1` among them.
+const STRENGTHS: usize = 17;
+/// Wide levels from one node of a table to the next: every 8-bit value lands on a node.
+const NODE_STEP: u16 = 64;
+const NODES: usize = (WIDE_MAX / NODE_STEP) as usize + 1;
+/// Full strength in the fixed point of [`LocalTable::apply`]: 256 steps from one table strength to the next.
+const STRENGTH_ONE: u32 = (STRENGTHS as u32 - 1) * 256;
+
+/// The shortest long side of a brush raster.
+pub const RASTER_MIN_SIDE: i32 = 512;
+/// The longest long side of a brush raster.
+pub const RASTER_MAX_SIDE: i32 = 2048;
+
+/// A box of a raster this small is computed pixel by pixel.
+const LEAF_SIDE: usize = 4;
+/// A segment this far, in parts of the soft fall of its stroke, from an earlier one adds nothing that shows: at most 3
+/// levels of 255.
+const SAME_WITHIN: f64 = 1.0 / 128.0;
+/// The same in raster pixels, for a hard stroke.
+const SAME_WITHIN_PIXELS: f64 = 0.25;
+
+fn smooth(t: f64) -> f64 {
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// `value` in parts of [`LOCALS_SCALE`] of `side` pixels, in pixels.
+fn pixels(value: i32, side: f64) -> f64 {
+    f64::from(value) * side / f64::from(LOCALS_SCALE)
+}
+
+/// A side of a picture, at least one pixel.
+fn side(value: i32) -> f64 {
+    f64::from(value.max(1))
+}
+
+/// The table of one mask: what a wide value becomes at every strength of the mask.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalTable {
+    /// Blue, green, red; in each [`STRENGTHS`] rows of [`NODES`] wide values.
+    rows: Vec<u16>,
+}
+
+impl LocalTable {
+    /// The table of `tone` (clamped first), or `None` when it changes no channel: saturation is not part of it.
+    pub fn of(tone: MaskTone) -> Result<Option<Self>, TryReserveError> {
+        let slider = |value: i32| value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
+        let exposure = tone.exposure.clamp(-EXPOSURE_LIMIT, EXPOSURE_LIMIT);
+        let [temperature, tint] = [slider(tone.temperature), slider(tone.tint)];
+        let shape = [tone.contrast, tone.highlights, tone.shadows, tone.whites, tone.blacks].map(slider);
+        if exposure == 0 && temperature == 0 && tint == 0 && shape == [0; 5] {
+            return Ok(None);
+        }
+        let [contrast, highlights, shadows, whites, blacks] = shape.map(|value| f64::from(value) / 100.0);
+        let exposure = f64::from(exposure) / 100.0;
+        let mut rows = Vec::new();
+        rows.try_reserve_exact(3 * STRENGTHS * NODES)?;
+        for balance in white_balance_stops(temperature, tint) {
+            for step in 0..STRENGTHS {
+                let strength = step as f64 / (STRENGTHS - 1) as f64;
+                let curve = LocalCurve {
+                    gain: ((exposure + balance) * strength).exp2(),
+                    white: linear_to_srgb((exposure * strength).exp2()).max(1.0),
+                    highlights: highlights * strength,
+                    shadows: shadows * strength,
+                    whites: whites * strength,
+                    blacks: blacks * strength,
+                    slope: 1.0 + contrast * strength,
+                };
+                rows.extend((0..=WIDE_MAX).step_by(usize::from(NODE_STEP)).map(|input| {
+                    let value = curve.at(f64::from(input) / f64::from(WIDE_WHITE));
+                    // Not negative, and clipped to the wide range first.
+                    (value * f64::from(WIDE_WHITE)).round().min(f64::from(WIDE_MAX)) as u16
+                }));
+            }
+        }
+        Ok(Some(Self { rows }))
+    }
+
+    /// The wide values, blue first, of `bgr` at `strength` (`0..=1`) of the mask: linear between two strengths and two
+    /// nodes. Never falls when a value rises.
+    pub fn apply(&self, strength: f64, bgr: [u16; 3]) -> [u16; 3] {
+        // In `0..=STRENGTH_ONE` (a NaN becomes 0).
+        let weight = (strength.clamp(0.0, 1.0) * f64::from(STRENGTH_ONE)).round() as u32;
+        if weight == 0 {
+            return bgr;
+        }
+        let row = (weight >> 8) as usize;
+        let next_row = (row + 1).min(STRENGTHS - 1);
+        let between_rows = weight & 255;
+        let mut out = bgr;
+        for (channel, value) in out.iter_mut().enumerate() {
+            let input = (*value).min(WIDE_MAX);
+            let node = usize::from(input / NODE_STEP);
+            let next_node = (node + 1).min(NODES - 1);
+            let rest = u32::from(input % NODE_STEP);
+            let along = |row: usize| {
+                let start = (channel * STRENGTHS + row) * NODES;
+                u32::from(self.rows[start + node]) * (u32::from(NODE_STEP) - rest)
+                    + u32::from(self.rows[start + next_node]) * rest
+            };
+            // At most 65280 * 64 * 256, inside `u32`.
+            let sum = along(row) * (256 - between_rows) + along(next_row) * between_rows;
+            let unit = u32::from(NODE_STEP) * 256;
+            *value = u16::try_from((sum + unit / 2) / unit).unwrap_or(WIDE_MAX);
+        }
+        out
+    }
+}
+
+/// One channel of a mask at one strength, over the whole wide range. The steps and their order are those of
+/// [`super::lut`] without its tone curve, but nothing is clipped at white.
+struct LocalCurve {
+    gain: f64,
+    /// The encoded value that the exposure alone gives white, at least 1.
+    white: f64,
+    highlights: f64,
+    shadows: f64,
+    whites: f64,
+    blacks: f64,
+    slope: f64,
+}
+
+impl LocalCurve {
+    /// The encoded value (1 is white) of the encoded value `input`. Never falls when `input` rises.
+    fn at(&self, input: f64) -> f64 {
+        let mut s = linear_to_srgb(srgb_to_linear(input) * self.gain);
+        if self.highlights < 0.0 && s > 0.5 {
+            let reach = 2.0 - 1.0 / (self.white - 0.5);
+            let over = s - 0.5;
+            s = 0.5 + over / (1.0 - reach * self.highlights * over);
+        }
+        let t = self.shadows.abs();
+        if self.shadows > 0.0 {
+            s = over_white(s, |s| 1.0 - darken(1.0 - s, t));
+        } else if self.shadows < 0.0 {
+            s = over_white(s, |s| 1.0 - inverse(darken, 1.0 - s, t));
+        }
+        let t = self.highlights.abs();
+        if self.highlights < 0.0 {
+            s = over_white(s, |s| darken(s, t));
+        } else if self.highlights > 0.0 {
+            s = over_white(s, |s| inverse(darken, s, t));
+        }
+        let t = self.blacks.abs();
+        if self.blacks < 0.0 {
+            s = over_white(s, |s| 1.0 - brighten(1.0 - s, t)).max(0.0);
+        } else if self.blacks > 0.0 {
+            s = over_white(s, |s| 1.0 - inverse(brighten, 1.0 - s, t)).max(0.0);
+        }
+        let t = self.whites.abs();
+        if self.whites > 0.0 {
+            s = over_white(s, |s| brighten(s, t));
+        } else if self.whites < 0.0 {
+            s = over_white(s, |s| inverse(brighten, s, t));
+        }
+        ((s - 0.5) * self.slope + 0.5).max(0.0)
+    }
+}
+
+/// `step`, a curve on `0..=1`, continued above white by the same distance from white.
+fn over_white(s: f64, step: impl Fn(f64) -> f64) -> f64 {
+    if s <= 1.0 { step(s) } else { step(1.0) + (s - 1.0) }
+}
+
+/// Where one mask acts on a picture.
+#[derive(Debug, Clone)]
+pub struct MaskWeight {
+    /// Shared with the stages built from this one.
+    area: Arc<WeightArea>,
+    invert: bool,
+}
+
+#[derive(Debug, Clone)]
+enum WeightArea {
+    Linear {
+        from: (f64, f64),
+        along: (f64, f64),
+    },
+    Radial {
+        center: (f64, f64),
+        sin: f64,
+        cos: f64,
+        radii: (f64, f64),
+        inner: f64,
+    },
+    /// Only the weights of a brush: 1 byte a pixel.
+    Brush {
+        source: (i32, i32),
+        size: (usize, usize),
+        mask: Vec<u8>,
+    },
+    /// A brush that changed from one stage to the next keeps what drawing on needs: 3 bytes a pixel.
+    Painting(Box<BrushRaster>),
+}
+
+impl MaskWeight {
+    /// Of a mask of `shape` on an upright source of `width` x `height` pixels. `Err` when a brush raster cannot be
+    /// allocated.
+    pub fn of(shape: &Shape, invert: bool, width: i32, height: i32) -> Result<Self, TryReserveError> {
+        let (w, h) = (side(width), side(height));
+        let place = |point: Point| (pixels(point.x, w) - 0.5, pixels(point.y, h) - 0.5);
+        let area = match shape {
+            Shape::Linear { from, to } => {
+                let (from, to) = (place(*from), place(*to));
+                WeightArea::Linear {
+                    from,
+                    along: (to.0 - from.0, to.1 - from.1),
+                }
+            }
+            Shape::Radial {
+                center,
+                rx,
+                ry,
+                angle,
+                feather,
+            } => {
+                let long = w.max(h);
+                let radius = |value: i32| pixels(value.clamp(1, MASK_RADIUS_MAX), long);
+                let angle = (f64::from((*angle).clamp(-MASK_ANGLE_LIMIT, MASK_ANGLE_LIMIT)) / 100.0).to_radians();
+                let (sin, cos) = angle.sin_cos();
+                WeightArea::Radial {
+                    center: place(*center),
+                    sin,
+                    cos,
+                    radii: (radius(*rx), radius(*ry)),
+                    inner: 1.0 - f64::from((*feather).clamp(0, LOCAL_FEATHER_MAX)) / 100.0,
+                }
+            }
+            Shape::Brush { strokes } => {
+                let mut raster = BrushRaster::new(width, height)?;
+                raster.update(strokes);
+                WeightArea::Brush {
+                    source: raster.source,
+                    size: raster.size(),
+                    mask: raster.mask,
+                }
+            }
+        };
+        Ok(Self {
+            area: Arc::new(area),
+            invert,
+        })
+    }
+
+    /// The weight, `0..=1`, at the position `(x, y)` of the source.
+    pub fn at(&self, x: f64, y: f64) -> f64 {
+        let weight = match &*self.area {
+            WeightArea::Linear { from, along } => {
+                let length = along.0 * along.0 + along.1 * along.1;
+                if length > 0.0 {
+                    let t = ((x - from.0) * along.0 + (y - from.1) * along.1) / length;
+                    1.0 - smooth(t.clamp(0.0, 1.0))
+                } else {
+                    0.0
+                }
+            }
+            WeightArea::Radial {
+                center,
+                sin,
+                cos,
+                radii,
+                inner,
+            } => {
+                let (dx, dy) = (x - center.0, y - center.1);
+                let d = ((dx * cos + dy * sin) / radii.0).hypot((dy * cos - dx * sin) / radii.1);
+                // In this order a feather of 0 (`inner` 1) never divides by zero.
+                if d >= 1.0 {
+                    0.0
+                } else if d <= *inner {
+                    1.0
+                } else {
+                    1.0 - smooth((d - inner) / (1.0 - inner))
+                }
+            }
+            WeightArea::Brush { source, size, mask } => sample_plane(mask, *size, *source, x, y),
+            WeightArea::Painting(raster) => raster.sample(x, y),
+        };
+        if self.invert { 1.0 - weight } else { weight }
+    }
+}
+
+/// The masks of one photo that change something, placed on a source of one size.
+#[derive(Debug, Clone, Default)]
+pub struct MaskStage {
+    size: (i32, i32),
+    masks: Vec<PlacedMask>,
+    cost: BuildCost,
+}
+
+#[derive(Debug, Clone)]
+struct PlacedMask {
+    source: Arc<Mask>,
+    weight: MaskWeight,
+    table: Option<Arc<LocalTable>>,
+    saturation: i32,
+}
+
+/// What building a [`MaskStage`] had to compute; what it took over from the stage before is not counted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BuildCost {
+    /// Tables built.
+    pub tables: usize,
+    /// Weights placed or drawn.
+    pub weights: usize,
+    /// [`BrushRaster::work`] of the brushes drawn or drawn on.
+    pub drawing: u64,
+}
+
+impl MaskStage {
+    /// The masks that are on and have a value, for an upright source of `width` x `height` pixels. `Err` when a table or a
+    /// brush raster cannot be allocated.
+    pub fn new(masks: &[Arc<Mask>], width: i32, height: i32) -> Result<Self, TryReserveError> {
+        Self::default().update(masks, width, height)
+    }
+
+    /// [`Self::new`] of `masks`, taking over from this stage what did not change: the table of a mask with the same values,
+    /// the weight of a mask with the same shape on the same size, and, of a brush that gained a point or a stroke, the
+    /// raster to draw on.
+    pub fn update(&self, masks: &[Arc<Mask>], width: i32, height: i32) -> Result<Self, TryReserveError> {
+        let size = (width, height);
+        let mut placed = Vec::new();
+        let mut cost = BuildCost::default();
+        for mask in masks {
+            if !mask.on {
+                continue;
+            }
+            // Saturation is not part of a table.
+            let values = |tone: MaskTone| MaskTone { saturation: 0, ..tone };
+            let same = self
+                .masks
+                .iter()
+                .find(|old| values(old.source.tone) == values(mask.tone));
+            let table = match same {
+                Some(old) => old.table.clone(),
+                None => {
+                    let table = LocalTable::of(mask.tone)?.map(Arc::new);
+                    cost.tables += usize::from(table.is_some());
+                    table
+                }
+            };
+            let saturation = mask.tone.saturation.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
+            if table.is_none() && saturation == 0 {
+                continue;
+            }
+            placed.push(PlacedMask {
+                source: Arc::clone(mask),
+                weight: self.weight_of(mask, size, &mut cost)?,
+                table,
+                saturation,
+            });
+        }
+        Ok(Self {
+            size,
+            masks: placed,
+            cost,
+        })
+    }
+
+    fn weight_of(&self, mask: &Mask, size: (i32, i32), cost: &mut BuildCost) -> Result<MaskWeight, TryReserveError> {
+        // Weights of another size cannot be used.
+        let old: &[PlacedMask] = if self.size == size { &self.masks } else { &[] };
+        let invert = mask.invert;
+        if let Some(old) = old.iter().find(|old| old.source.shape == mask.shape) {
+            let area = Arc::clone(&old.weight.area);
+            return Ok(MaskWeight { area, invert });
+        }
+        cost.weights += 1;
+        let (width, height) = size;
+        let Shape::Brush { strokes } = &mask.shape else {
+            return MaskWeight::of(&mask.shape, invert, width, height);
+        };
+        let painted = old.iter().find(|old| repaints(&old.source.shape, strokes));
+        let mut raster = match painted.map(|old| &*old.weight.area) {
+            Some(WeightArea::Painting(raster)) => raster.try_clone()?,
+            _ => BrushRaster::new(width, height)?,
+        };
+        let before = raster.work();
+        raster.update(strokes);
+        cost.drawing = cost.drawing.saturating_add(raster.work() - before);
+        let area = if painted.is_some() {
+            WeightArea::Painting(Box::new(raster))
+        } else {
+            WeightArea::Brush {
+                source: raster.source,
+                size: raster.size(),
+                mask: raster.mask,
+            }
+        };
+        Ok(MaskWeight {
+            area: Arc::new(area),
+            invert,
+        })
+    }
+
+    /// What [`Self::new`] or [`Self::update`] computed for this stage.
+    pub fn cost(&self) -> BuildCost {
+        self.cost
+    }
+
+    /// No mask changes anything.
+    pub fn is_empty(&self) -> bool {
+        self.masks.is_empty()
+    }
+
+    /// The saturation at the position `(x, y)` of the source: `global` plus every mask's value by its weight, inside
+    /// `-100..=100`.
+    pub fn saturation_at(&self, global: i32, x: f64, y: f64) -> i32 {
+        let local: f64 = self
+            .masks
+            .iter()
+            .filter(|mask| mask.saturation != 0)
+            .map(|mask| mask.weight.at(x, y) * f64::from(mask.saturation))
+            .sum();
+        let limit = f64::from(SLIDER_LIMIT);
+        // Inside the limits, so the conversion cannot truncate.
+        (f64::from(global) + local).round().clamp(-limit, limit) as i32
+    }
+}
+
+impl LocalStage for MaskStage {
+    fn apply(&self, x: f64, y: f64, bgr: [u16; 3]) -> [u16; 3] {
+        self.masks.iter().fold(bgr, |bgr, mask| match &mask.table {
+            Some(table) => table.apply(mask.weight.at(x, y), bgr),
+            None => bgr,
+        })
+    }
+}
+
+/// `strokes` begin with the first stroke of the brush `shape`, grown or shortened.
+fn repaints(shape: &Shape, strokes: &[Arc<Stroke>]) -> bool {
+    let Shape::Brush { strokes: before } = shape else {
+        return false;
+    };
+    before
+        .first()
+        .zip(strokes.first())
+        .is_some_and(|(before, first)| continues(before, first) || continues(first, before))
+}
+
+/// Whether a point of a stroke of `radius` lies far enough, a quarter of the radius, from the point kept before it on a
+/// source of `source` (width, height) pixels. Points nearer than that are neither drawn nor worth storing.
+pub fn keeps_point(last: Point, next: Point, radius: i32, source: (i32, i32)) -> bool {
+    let (w, h) = (side(source.0), side(source.1));
+    let dx = pixels(next.x, w) - pixels(last.x, w);
+    let dy = pixels(next.y, h) - pixels(last.y, h);
+    dx.hypot(dy) >= pixels(radius.clamp(BRUSH_RADIUS_MIN, BRUSH_RADIUS_MAX), w.max(h)) / 4.0
+}
+
+/// The weights of a brush mask on a grid over the whole source, its long side that of the source inside
+/// [`RASTER_MIN_SIDE`]`..=`[`RASTER_MAX_SIDE`].
+///
+/// A stroke is the line through its points (those [`keeps_point`] keeps). At the distance `x` in radii from it the stroke
+/// has `1` up to its hardness, `0` from `1` and a smooth fall between, all times its flow; the flow therefore does not
+/// build up inside one stroke. The strokes are applied in order: painting `m += s (1 - m)`, erasing `m *= 1 - s`.
+///
+/// A piece of a stroke whose two ends lie within 1/128 of the soft fall (at least a quarter of a pixel) of an
+/// earlier piece of the same stroke is not drawn: a brush scrubbed to and fro would otherwise cost every pass at every
+/// pixel.
+#[derive(Debug, Clone)]
+pub struct BrushRaster {
+    source: (i32, i32),
+    width: usize,
+    height: usize,
+    /// All strokes.
+    mask: Vec<u8>,
+    /// All strokes but the last.
+    under: Vec<u8>,
+    /// The last stroke alone.
+    top: Vec<u8>,
+    drawn: Vec<Arc<Stroke>>,
+    /// The last point of the last stroke that was drawn.
+    tip: Option<Point>,
+    /// The pieces of the last stroke that were drawn.
+    kept: Vec<Segment>,
+    /// Holds every pixel of the last stroke.
+    touched: PixelBox,
+    work: u64,
+}
+
+/// The pixels `left..right` x `top..bottom` of a raster.
+#[derive(Debug, Clone, Copy, Default)]
+struct PixelBox {
+    left: usize,
+    top: usize,
+    right: usize,
+    bottom: usize,
+}
+
+impl PixelBox {
+    fn is_empty(self) -> bool {
+        self.left >= self.right || self.top >= self.bottom
+    }
+
+    fn joined(self, other: Self) -> Self {
+        if self.is_empty() {
+            return other;
+        }
+        if other.is_empty() {
+            return self;
+        }
+        Self {
+            left: self.left.min(other.left),
+            top: self.top.min(other.top),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+        }
+    }
+
+    /// The place of each of its rows in a raster `width` pixels wide.
+    fn rows(self, width: usize) -> impl Iterator<Item = std::ops::Range<usize>> {
+        let columns = if self.is_empty() { 0..0 } else { self.left..self.right };
+        let rows = if self.is_empty() { 0..0 } else { self.top..self.bottom };
+        rows.map(move |row| row * width + columns.start..row * width + columns.end)
+    }
+}
+
+/// A piece of a stroke, in raster pixels; the two ends may be the same.
+#[derive(Debug, Clone, Copy)]
+struct Segment {
+    from: (f64, f64),
+    to: (f64, f64),
+}
+
+impl Segment {
+    fn distance(&self, x: f64, y: f64) -> f64 {
+        let along = (self.to.0 - self.from.0, self.to.1 - self.from.1);
+        let length = along.0 * along.0 + along.1 * along.1;
+        let t = if length > 0.0 {
+            (((x - self.from.0) * along.0 + (y - self.from.1) * along.1) / length).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (x - self.from.0 - t * along.0).hypot(y - self.from.1 - t * along.1)
+    }
+}
+
+/// The round end of a stroke.
+#[derive(Debug, Clone, Copy)]
+struct Tip {
+    /// In raster pixels.
+    radius: f64,
+    /// `0..=1`.
+    hardness: f64,
+    /// `0..=1`.
+    flow: f64,
+}
+
+impl Tip {
+    fn is_full_at(&self, distance: f64) -> bool {
+        let x = distance / self.radius;
+        x < 1.0 && x <= self.hardness
+    }
+
+    /// The share of a pixel at `distance` from the stroke, `0..=255`.
+    fn value(&self, distance: f64) -> u8 {
+        let x = distance / self.radius;
+        let share = if x >= 1.0 {
+            0.0
+        } else if x <= self.hardness {
+            1.0
+        } else {
+            1.0 - smooth((x - self.hardness) / (1.0 - self.hardness))
+        };
+        // In `0..=255`.
+        (share * self.flow * 255.0).round() as u8
+    }
+}
+
+impl BrushRaster {
+    /// An empty raster for an upright source of `width` x `height` pixels.
+    pub fn new(width: i32, height: i32) -> Result<Self, TryReserveError> {
+        let source = (width.max(1), height.max(1));
+        let long = source.0.max(source.1);
+        let target = long.clamp(RASTER_MIN_SIDE, RASTER_MAX_SIDE);
+        let scaled = |side: i32| {
+            let rounded = (i64::from(side) * i64::from(target) + i64::from(long) / 2) / i64::from(long);
+            // At most `target`, as `side` is at most `long`.
+            usize::try_from(rounded.max(1)).unwrap_or(1)
+        };
+        let (width, height) = (scaled(source.0), scaled(source.1));
+        let plane = || -> Result<Vec<u8>, TryReserveError> {
+            let mut plane = Vec::new();
+            plane.try_reserve_exact(width * height)?;
+            plane.resize(width * height, 0);
+            Ok(plane)
+        };
+        Ok(Self {
+            source,
+            width,
+            height,
+            mask: plane()?,
+            under: plane()?,
+            top: plane()?,
+            drawn: Vec::new(),
+            tip: None,
+            kept: Vec::new(),
+            touched: PixelBox::default(),
+            work: 0,
+        })
+    }
+
+    /// A copy; `Err` instead of an abort when a plane cannot be allocated.
+    fn try_clone(&self) -> Result<Self, TryReserveError> {
+        let copy = |plane: &[u8]| -> Result<Vec<u8>, TryReserveError> {
+            let mut copy = Vec::new();
+            copy.try_reserve_exact(plane.len())?;
+            copy.extend_from_slice(plane);
+            Ok(copy)
+        };
+        Ok(Self {
+            source: self.source,
+            width: self.width,
+            height: self.height,
+            mask: copy(&self.mask)?,
+            under: copy(&self.under)?,
+            top: copy(&self.top)?,
+            drawn: self.drawn.clone(),
+            tip: self.tip,
+            kept: self.kept.clone(),
+            touched: self.touched,
+            work: self.work,
+        })
+    }
+
+    /// Width and height of the raster.
+    pub fn size(&self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+
+    /// The weights, `0..=255`, row by row.
+    pub fn bytes(&self) -> &[u8] {
+        &self.mask
+    }
+
+    /// Segments measured against since [`Self::new`]: the measure of what drawing costs.
+    pub fn work(&self) -> u64 {
+        self.work
+    }
+
+    /// Draws `strokes`. Strokes already drawn (the same [`Arc`]) are kept; a last stroke that only gained points is drawn
+    /// from its new points; anything else starts again. The bytes are those of a new raster of `strokes`.
+    pub fn update(&mut self, strokes: &[Arc<Stroke>]) {
+        let same = self
+            .drawn
+            .iter()
+            .zip(strokes)
+            .take_while(|(drawn, stroke)| Arc::ptr_eq(drawn, stroke))
+            .count();
+        let mut next = same;
+        if same < self.drawn.len() {
+            let grown = same + 1 == self.drawn.len()
+                && strokes
+                    .get(same)
+                    .is_some_and(|stroke| continues(&self.drawn[same], stroke));
+            if grown {
+                let from = self.drawn[same].points.len();
+                self.drawn[same] = Arc::clone(&strokes[same]);
+                self.draw(&strokes[same], from);
+                next = same + 1;
+            } else {
+                self.clear();
+                next = 0;
+            }
+        }
+        for stroke in strokes.iter().skip(next) {
+            self.begin();
+            self.drawn.push(Arc::clone(stroke));
+            self.draw(stroke, 0);
+        }
+    }
+
+    /// The weight, `0..=1`, at the position `(x, y)` of the source, linear between the four pixels around it.
+    pub fn sample(&self, x: f64, y: f64) -> f64 {
+        sample_plane(&self.mask, self.size(), self.source, x, y)
+    }
+
+    fn clear(&mut self) {
+        self.mask.fill(0);
+        self.under.fill(0);
+        self.top.fill(0);
+        self.drawn.clear();
+        self.tip = None;
+        self.kept.clear();
+        self.touched = PixelBox::default();
+    }
+
+    /// Puts the last stroke under the next one.
+    fn begin(&mut self) {
+        for row in self.touched.rows(self.width) {
+            self.under[row.clone()].copy_from_slice(&self.mask[row.clone()]);
+            self.top[row].fill(0);
+        }
+        self.tip = None;
+        self.kept.clear();
+        self.touched = PixelBox::default();
+    }
+
+    /// Adds the points of `stroke`, the last one, from index `from`.
+    fn draw(&mut self, stroke: &Stroke, from: usize) {
+        let radius = stroke.radius.clamp(BRUSH_RADIUS_MIN, BRUSH_RADIUS_MAX);
+        let tip = Tip {
+            radius: pixels(radius, self.width.max(self.height) as f64),
+            hardness: f64::from(stroke.hardness.clamp(0, 100)) / 100.0,
+            flow: f64::from(stroke.flow.clamp(1, 100)) / 100.0,
+        };
+        let (width, height) = (self.width as f64, self.height as f64);
+        let place = |point: Point| (pixels(point.x, width), pixels(point.y, height));
+        let same_within = (tip.radius * (1.0 - tip.hardness) * SAME_WITHIN).max(SAME_WITHIN_PIXELS);
+        let mut segments = Vec::new();
+        for &point in stroke.points.iter().skip(from) {
+            let start = match self.tip {
+                None => point,
+                Some(last) if keeps_point(last, point, radius, self.source) => last,
+                Some(_) => continue,
+            };
+            self.tip = Some(point);
+            let segment = Segment {
+                from: place(start),
+                to: place(point),
+            };
+            if !self.is_drawn(&segment, same_within) {
+                self.kept.push(segment);
+                segments.push(segment);
+            }
+        }
+        let changed = segments.iter().fold(PixelBox::default(), |changed, segment| {
+            changed.joined(self.reach_of(segment, tip.radius))
+        });
+        if changed.is_empty() {
+            return;
+        }
+        self.cover(changed, &segments, tip);
+        self.touched = self.touched.joined(changed);
+        for row in changed.rows(self.width) {
+            let under = self.under[row.clone()].iter().zip(&self.top[row.clone()]);
+            for (mask, (&under, &top)) in self.mask[row].iter_mut().zip(under) {
+                *mask = composed(under, top, stroke.erase);
+            }
+        }
+    }
+
+    /// Both ends of `segment` lie within `distance` of one kept piece, so all of it does.
+    fn is_drawn(&mut self, segment: &Segment, distance: f64) -> bool {
+        // The newest first: a scrubbing brush comes back to them.
+        let found = self.kept.iter().rev().position(|kept| {
+            kept.distance(segment.from.0, segment.from.1) <= distance
+                && kept.distance(segment.to.0, segment.to.1) <= distance
+        });
+        let looked = found.map_or(self.kept.len(), |at| at + 1);
+        self.work = self.work.saturating_add(looked as u64);
+        found.is_some()
+    }
+
+    /// The pixels whose centres may lie within `radius` of `segment`.
+    fn reach_of(&self, segment: &Segment, radius: f64) -> PixelBox {
+        // Clipped to the raster first, so the conversions cannot truncate.
+        let inside = |value: f64, side: usize| value.clamp(0.0, side as f64) as usize;
+        let low = |a: f64, b: f64, side: usize| inside((a.min(b) - radius).floor(), side);
+        let high = |a: f64, b: f64, side: usize| inside((a.max(b) + radius).ceil(), side);
+        PixelBox {
+            left: low(segment.from.0, segment.to.0, self.width),
+            top: low(segment.from.1, segment.to.1, self.height),
+            right: high(segment.from.0, segment.to.0, self.width),
+            bottom: high(segment.from.1, segment.to.1, self.height),
+        }
+    }
+
+    /// Raises `top` in `area` (not empty) to what the stroke of `segments` gives. A box is quartered until few segments
+    /// can be the nearest of any of its pixels, so thousands of wide segments do not each visit every pixel.
+    fn cover(&mut self, area: PixelBox, segments: &[Segment], tip: Tip) {
+        let (columns, rows) = (area.right - area.left, area.bottom - area.top);
+        // The middle of the pixel centres, and how far the furthest of them lies from it.
+        let x = (area.left + area.right) as f64 / 2.0;
+        let y = (area.top + area.bottom) as f64 / 2.0;
+        let reach = ((columns - 1) as f64 / 2.0).hypot((rows - 1) as f64 / 2.0) + 1e-6;
+        let distances: Vec<f64> = segments.iter().map(|segment| segment.distance(x, y)).collect();
+        self.work = self.work.saturating_add(segments.len() as u64);
+        let nearest = distances.iter().copied().fold(f64::INFINITY, f64::min);
+        if nearest - reach >= tip.radius {
+            return;
+        }
+        if tip.is_full_at(nearest + reach) {
+            let full = tip.value(0.0);
+            for row in area.rows(self.width) {
+                for pixel in &mut self.top[row] {
+                    *pixel = (*pixel).max(full);
+                }
+            }
+            return;
+        }
+        // A pixel's nearest segment is at most this far from the middle, and no segment beyond it reaches a pixel.
+        let limit = (nearest + 2.0 * reach).min(tip.radius + reach);
+        let near: Vec<Segment> = segments
+            .iter()
+            .zip(&distances)
+            .filter(|&(_, &distance)| distance <= limit)
+            .map(|(&segment, _)| segment)
+            .collect();
+        if columns <= LEAF_SIDE && rows <= LEAF_SIDE {
+            for row in area.top..area.bottom {
+                for column in area.left..area.right {
+                    let (x, y) = (column as f64 + 0.5, row as f64 + 0.5);
+                    let distance = near
+                        .iter()
+                        .map(|segment| segment.distance(x, y))
+                        .fold(f64::INFINITY, f64::min);
+                    let pixel = &mut self.top[row * self.width + column];
+                    *pixel = (*pixel).max(tip.value(distance));
+                }
+            }
+            self.work = self.work.saturating_add((near.len() * columns * rows) as u64);
+            return;
+        }
+        let middle_column = area.left + columns.div_ceil(2);
+        let middle_row = area.top + rows.div_ceil(2);
+        for (top, bottom) in [(area.top, middle_row), (middle_row, area.bottom)] {
+            for (left, right) in [(area.left, middle_column), (middle_column, area.right)] {
+                let part = PixelBox {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                };
+                if !part.is_empty() {
+                    self.cover(part, &near, tip);
+                }
+            }
+        }
+    }
+}
+
+/// The weight, `0..=1`, of a raster of `width` x `height` weights at the position `(x, y)` of its `source`.
+fn sample_plane(mask: &[u8], (width, height): (usize, usize), source: (i32, i32), x: f64, y: f64) -> f64 {
+    let place = |position: f64, source: i32, raster: usize| {
+        let at = (position + 0.5) * raster as f64 / f64::from(source) - 0.5;
+        let at = at.clamp(0.0, (raster - 1) as f64);
+        // Not negative and below `raster`.
+        let first = at as usize;
+        (first, (first + 1).min(raster - 1), at - first as f64)
+    };
+    let (left, right, across) = place(x, source.0, width);
+    let (top, bottom, down) = place(y, source.1, height);
+    let row = |row: usize| {
+        let at = |column: usize| f64::from(mask[row * width + column]);
+        at(left) + (at(right) - at(left)) * across
+    };
+    (row(top) + (row(bottom) - row(top)) * down) / 255.0
+}
+
+/// `stroke` is `drawn` with more points.
+fn continues(drawn: &Stroke, stroke: &Stroke) -> bool {
+    drawn.radius == stroke.radius
+        && drawn.hardness == stroke.hardness
+        && drawn.flow == stroke.flow
+        && drawn.erase == stroke.erase
+        && stroke.points.starts_with(&drawn.points)
+}
+
+/// A stroke's share `top` painted over, or erased from, `under`.
+fn composed(under: u8, top: u8, erase: bool) -> u8 {
+    let (under, top) = (u32::from(under), u32::from(top));
+    let value = if erase {
+        (under * (255 - top) + 127) / 255
+    } else {
+        under + (top * (255 - under) + 127) / 255
+    };
+    u8::try_from(value).unwrap_or(u8::MAX)
+}

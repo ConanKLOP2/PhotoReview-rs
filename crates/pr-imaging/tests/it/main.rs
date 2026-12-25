@@ -24,6 +24,7 @@ mod develop_curve;
 mod develop_detail;
 mod develop_geometry;
 mod develop_golden;
+mod develop_mask;
 mod develop_mix;
 mod develop_positions;
 mod develop_presence;

@@ -258,17 +258,17 @@ impl Shape {
 }
 
 /// `D` of the module text: `0` and `1` stay, what lies between goes down.
-fn darken(s: f64, t: f64) -> f64 {
+pub(super) fn darken(s: f64, t: f64) -> f64 {
     s - 2.0 * t * s * s * s * (1.0 - s)
 }
 
 /// `W` of the module text: `0` stays, the rest goes up, `1` to above 1.
-fn brighten(s: f64, t: f64) -> f64 {
+pub(super) fn brighten(s: f64, t: f64) -> f64 {
     s + t * s * s * s * s / 4.0
 }
 
 /// The `x` in `0..=1` with `rising(x, t) = y`, by bisection. `rising` rises on `0..=1` and reaches every `y` there.
-fn inverse(rising: fn(f64, f64) -> f64, y: f64, t: f64) -> f64 {
+pub(super) fn inverse(rising: fn(f64, f64) -> f64, y: f64, t: f64) -> f64 {
     let (mut low, mut high) = (0.0f64, 1.0f64);
     for _ in 0..BISECTIONS {
         let middle = (low + high) / 2.0;
@@ -313,7 +313,7 @@ pub(super) fn curve_value(shape: &Shape, gain: f64, input: f64) -> f64 {
     shape.tone(encoded)
 }
 
-fn srgb_to_linear(value: f64) -> f64 {
+pub(super) fn srgb_to_linear(value: f64) -> f64 {
     if value <= 0.040_45 {
         value / 12.92
     } else {
@@ -321,7 +321,7 @@ fn srgb_to_linear(value: f64) -> f64 {
     }
 }
 
-fn linear_to_srgb(value: f64) -> f64 {
+pub(super) fn linear_to_srgb(value: f64) -> f64 {
     if value <= 0.003_130_8 {
         value * 12.92
     } else {
