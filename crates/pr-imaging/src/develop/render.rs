@@ -6,6 +6,8 @@
 //! Every run that is painted comes with its position in the result and in the source ([`SourceRun`]). A detail stage needs
 //! the neighbours of a pixel, so it runs over the finished buffer, and the vignette then follows it in one more pass.
 //!
+//! With a [`LocalStage`] a pixel goes through it and the [`WideLut`] of the global tone instead of the tone tables.
+//!
 //! `Bgr32`: the fourth byte is copied. `Pbgra32`: a pixel with alpha 0 or 255 is handled directly; any other alpha is
 //! un-premultiplied, mapped through the tables and premultiplied again, so the colour never exceeds the alpha, which is copied.
 //! Big images are split into bands of rows, which several threads take one after another.
@@ -23,6 +25,7 @@ use super::geometry::{Positions, SourceRun};
 use super::lut::ToneLut;
 use super::mix::MixTable;
 use super::vignette::VignetteMap;
+use super::wide::{LocalStage, WideLut, wide_of};
 use super::{CropRecipe, CropRect, Geometry, Look, RenderScale, ToneRecipe, geometry};
 
 /// An image of at least this many pixels is split between threads.
@@ -34,10 +37,27 @@ pub const MAX_THREADS: usize = 16;
 /// Bands per thread: a thread that is slowed down takes fewer of them.
 const BANDS_PER_THREAD: usize = 4;
 
-/// What is done to every pixel by itself: the tone tables, the mix, the colour, then the vignette.
+/// What takes the place of the tone tables when pixels also change by their place.
+struct Wide<'a> {
+    lut: WideLut,
+    local: &'a dyn LocalStage,
+}
+
+/// Where a painted pixel is: `(x, y)` in the result, in a run that starts at `left` and lies at `at` in the source.
+#[derive(Clone, Copy)]
+struct Place {
+    x: usize,
+    y: usize,
+    left: usize,
+    at: SourceRun,
+}
+
+/// What is done to every pixel by itself: the tone tables (or the wide stage), the mix, the colour, then the vignette.
 #[derive(Clone, Copy)]
 struct Painter<'a> {
     lut: &'a ToneLut,
+    /// Replaces `lut`.
+    wide: Option<&'a Wide<'a>>,
     mix: Option<&'a MixTable>,
     color: Option<&'a ColorTable>,
     vignette: Option<&'a VignetteMap>,
@@ -48,13 +68,29 @@ struct Painter<'a> {
 
 impl Painter<'_> {
     /// Called once before the pixels of a run are painted: the run starts at the pixel `(left, y)` of the result and lies
-    /// at `at` in the source. No stage reads the source position yet.
+    /// at `at` in the source.
     fn begin_run(&self, _left: usize, _y: usize, _at: SourceRun) {
         #[cfg(test)]
         if let Some(probe) = self.probe {
             probe(_left, _y, _at);
         }
     }
+}
+
+/// [`render_look`] with `local` changing each pixel, by its place in `src`, before the global tone: in the wide range,
+/// so that what it lifts over white can still be brought back. A pixel it returns unchanged looks as in [`render_look`].
+/// The stage always paints, so there is a new buffer even for a neutral look. `Err` as [`render_tone`].
+pub fn render_look_local(
+    src: &PixelBuffer,
+    look: &Look,
+    local: &dyn LocalStage,
+) -> Result<Option<PixelBuffer>, PixelBufferError> {
+    let mut plan = Plan::of(src, look, RenderScale::FULL);
+    plan.wide = Some(Wide {
+        lut: WideLut::from_look(&look.tone, &look.develop),
+        local,
+    });
+    render_plan(src, &plan, &CancelToken::none())
 }
 
 /// Why [`render_look_cancellable`] gave no picture.
@@ -210,6 +246,7 @@ fn finish(buffer: &mut PixelBuffer, plan: &Plan, cancel: &CancelToken) -> Result
     let lut = ToneLut::identity();
     let painter = Painter {
         lut: &lut,
+        wide: None,
         mix: None,
         color: None,
         vignette: Some(vignette),
@@ -220,8 +257,10 @@ fn finish(buffer: &mut PixelBuffer, plan: &Plan, cancel: &CancelToken) -> Result
 }
 
 /// What a [`Look`] asks of one picture.
-struct Plan {
+struct Plan<'a> {
     table: ToneLut,
+    /// Set only by [`render_look_local`].
+    wide: Option<Wide<'a>>,
     mix: Option<MixTable>,
     color: Option<ColorTable>,
     detail: Option<DetailPlan>,
@@ -246,7 +285,7 @@ enum Work {
     NewBuffer,
 }
 
-impl Plan {
+impl Plan<'_> {
     fn of(src: &PixelBuffer, look: &Look, scale: RenderScale) -> Self {
         let table = ToneLut::from_look(&look.tone, &look.develop);
         let mix = MixTable::of(&look.develop.mix);
@@ -259,6 +298,7 @@ impl Plan {
         let vignette = VignetteMap::of(&look.develop.vignette, across, down);
         Self {
             table,
+            wide: None,
             mix,
             color,
             detail,
@@ -285,9 +325,14 @@ impl Plan {
     /// after it, so it is left to [`finish`].
     fn painter(&self) -> Option<Painter<'_>> {
         let vignette = self.vignette.as_ref().filter(|_| self.detail.is_none());
-        let paints = !self.table.is_identity() || self.mix.is_some() || self.color.is_some() || vignette.is_some();
+        let paints = !self.table.is_identity()
+            || self.wide.is_some()
+            || self.mix.is_some()
+            || self.color.is_some()
+            || vignette.is_some();
         paints.then_some(Painter {
             lut: &self.table,
+            wide: self.wide.as_ref(),
             mix: self.mix.as_ref(),
             color: self.color.as_ref(),
             vignette,
@@ -346,6 +391,7 @@ pub fn render_edit(
 pub fn render_with_lut(src: &PixelBuffer, lut: &ToneLut) -> Result<PixelBuffer, PixelBufferError> {
     let painter = Painter {
         lut,
+        wide: None,
         mix: None,
         color: None,
         vignette: None,
@@ -438,10 +484,11 @@ pub(super) fn for_each_band(
 fn paint_run(layout: PixelLayout, painter: Painter<'_>, left: usize, y: usize, at: SourceRun, run: &mut [u8]) {
     painter.begin_run(left, y, at);
     let pixels = (left..).zip(run.chunks_exact_mut(BYTES_PER_PIXEL as usize));
+    let place = |x| Place { x, y, left, at };
     match layout {
         PixelLayout::Bgr32 => {
             for (x, pixel) in pixels {
-                let [blue, green, red] = painted(painter, x, y, [pixel[0], pixel[1], pixel[2]]);
+                let [blue, green, red] = painted(painter, place(x), [pixel[0], pixel[1], pixel[2]]);
                 pixel[0] = blue;
                 pixel[1] = green;
                 pixel[2] = red;
@@ -450,7 +497,7 @@ fn paint_run(layout: PixelLayout, painter: Painter<'_>, left: usize, y: usize, a
         PixelLayout::Pbgra32 => {
             for (x, pixel) in pixels {
                 let from = [pixel[0], pixel[1], pixel[2], pixel[3]];
-                paint_premultiplied(painter, x, y, &from, pixel);
+                paint_premultiplied(painter, place(x), &from, pixel);
             }
         }
     }
@@ -503,10 +550,11 @@ fn paint_rows(layout: PixelLayout, painter: Painter<'_>, y: usize, at: SourceRun
         .chunks_exact(BYTES_PER_PIXEL as usize)
         .zip(target.chunks_exact_mut(BYTES_PER_PIXEL as usize))
         .enumerate();
+    let place = |x| Place { x, y, left: 0, at };
     match layout {
         PixelLayout::Bgr32 => {
             for (x, (from, to)) in pixels {
-                let [blue, green, red] = painted(painter, x, y, [from[0], from[1], from[2]]);
+                let [blue, green, red] = painted(painter, place(x), [from[0], from[1], from[2]]);
                 to[0] = blue;
                 to[1] = green;
                 to[2] = red;
@@ -515,19 +563,25 @@ fn paint_rows(layout: PixelLayout, painter: Painter<'_>, y: usize, at: SourceRun
         }
         PixelLayout::Pbgra32 => {
             for (x, (from, to)) in pixels {
-                paint_premultiplied(painter, x, y, from, to);
+                paint_premultiplied(painter, place(x), from, to);
             }
         }
     }
 }
 
-/// The opaque pixel at `(x, y)` of the result, blue first: the tables, the mix, the colour, the vignette.
-fn painted(painter: Painter<'_>, x: usize, y: usize, bgr: [u8; 3]) -> [u8; 3] {
-    let mut pixel = [
-        painter.lut.blue[usize::from(bgr[0])],
-        painter.lut.green[usize::from(bgr[1])],
-        painter.lut.red[usize::from(bgr[2])],
-    ];
+/// The opaque pixel at `place`, blue first: the tables or the wide stage, the mix, the colour, the vignette.
+fn painted(painter: Painter<'_>, place: Place, bgr: [u8; 3]) -> [u8; 3] {
+    let mut pixel = match painter.wide {
+        Some(wide) => {
+            let (x, y) = place.at.at(place.x - place.left);
+            wide.lut.apply(wide.local.apply(x, y, bgr.map(wide_of)))
+        }
+        None => [
+            painter.lut.blue[usize::from(bgr[0])],
+            painter.lut.green[usize::from(bgr[1])],
+            painter.lut.red[usize::from(bgr[2])],
+        ],
+    };
     if let Some(mix) = painter.mix {
         pixel = mix.apply(pixel);
     }
@@ -535,12 +589,12 @@ fn painted(painter: Painter<'_>, x: usize, y: usize, bgr: [u8; 3]) -> [u8; 3] {
         pixel = color.apply(pixel);
     }
     if let Some(vignette) = painter.vignette {
-        pixel = vignette.apply(x, y, pixel);
+        pixel = vignette.apply(place.x, place.y, pixel);
     }
     pixel
 }
 
-fn paint_premultiplied(painter: Painter<'_>, x: usize, y: usize, from: &[u8], to: &mut [u8]) {
+fn paint_premultiplied(painter: Painter<'_>, place: Place, from: &[u8], to: &mut [u8]) {
     let alpha = from[3];
     to[3] = alpha;
     match alpha {
@@ -550,7 +604,7 @@ fn paint_premultiplied(painter: Painter<'_>, x: usize, y: usize, from: &[u8], to
             to[2] = from[2];
         }
         255 => {
-            let [blue, green, red] = painted(painter, x, y, [from[0], from[1], from[2]]);
+            let [blue, green, red] = painted(painter, place, [from[0], from[1], from[2]]);
             to[0] = blue;
             to[1] = green;
             to[2] = red;
@@ -561,7 +615,7 @@ fn paint_premultiplied(painter: Painter<'_>, x: usize, y: usize, from: &[u8], to
                 unpremultiply(from[1], alpha),
                 unpremultiply(from[2], alpha),
             ];
-            let [blue, green, red] = painted(painter, x, y, straight);
+            let [blue, green, red] = painted(painter, place, straight);
             to[0] = premultiply(blue, alpha);
             to[1] = premultiply(green, alpha);
             to[2] = premultiply(red, alpha);
@@ -715,6 +769,7 @@ mod tests {
         let lut = ToneLut::identity();
         let painter = Painter {
             lut: &lut,
+            wide: None,
             mix: None,
             color: None,
             vignette: None,
