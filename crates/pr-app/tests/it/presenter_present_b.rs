@@ -1788,6 +1788,31 @@ fn present_compare_with_one_unknown_size_still_hashes_both_files() {
     assert_eq!(hasher.calls(), 2);
 }
 
+// Rust-only: a file symlink is listed with length 0, so a length of 0 does not prove the pair different.
+#[test]
+fn present_compare_with_a_zero_length_still_hashes_both_files() {
+    let hasher = ScriptHasher::new(|_| Ok("SAME".to_owned()));
+    let (mut f, runner) = held_compare_fixture(&["PhotoReviewRs.CompareSizes"], Some(Arc::clone(&hasher) as _));
+
+    start(&mut f, 0);
+    f.pump_until(|_| runner.held_count("PhotoReviewRs.CompareSizes") == 1);
+    let partner = f.path("photo (1).jpg");
+    std::fs::write(&partner, []).unwrap_or_else(|error| panic!("truncate: {error}"));
+    assert_eq!(runner.release("PhotoReviewRs.CompareSizes"), 1);
+    f.pump_until_idle();
+
+    let ctx = f.format.ctx();
+    assert_eq!(
+        f.presenter.compare().right_size_text(),
+        status::compare_size_suffix(0, &ctx)
+    );
+    assert_eq!(hasher.calls(), 2);
+    assert_eq!(
+        f.presenter.compare().hash_text(),
+        status::compare_hash_text(Some(true), &ctx)
+    );
+}
+
 // Rust-only: a superseded present cancels the hashes of its pair, and their late results are silent.
 #[test]
 fn present_superseding_a_compare_cancels_its_hashes_without_an_error() {

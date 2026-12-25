@@ -429,7 +429,8 @@ impl ImagePresenter {
             Phase::AwaitCompare(progress) => (
                 progress.left_size.clone(),
                 progress.right_size.clone(),
-                matches!((progress.left_bytes, progress.right_bytes), (Some(left), Some(right)) if left != right),
+                // A file symlink reports 0 here, not its target's length, so 0 proves nothing: hash such a pair.
+                matches!((progress.left_bytes, progress.right_bytes), (Some(l), Some(r)) if l != r && l.min(r) > 0),
                 progress.pair.clone(),
             ),
             _ => return,
