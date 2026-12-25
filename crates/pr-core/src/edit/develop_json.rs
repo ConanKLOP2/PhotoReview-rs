@@ -12,7 +12,7 @@
 
 use serde_json::{Map, Value};
 
-use super::recipe::{COLOR_BANDS, ColorMix, Detail, DevelopSet, DevelopTone, Geometry, Vignette};
+use super::recipe::{COLOR_BANDS, ColorMix, Detail, DevelopSet, DevelopTone, Geometry, Presence, Vignette};
 
 /// The newest `process` this build renders.
 const NEWEST_PROCESS: u64 = 1;
@@ -37,8 +37,9 @@ const NOISE_COLOR: &str = "noise_color";
 const VIGNETTE: &str = "vignette";
 const VIGNETTE_MIDPOINT: &str = "vignette_midpoint";
 const VIGNETTE_FEATHER: &str = "vignette_feather";
+const CLARITY: &str = "clarity";
 const PROCESS: &str = "process";
-const KNOWN: [&str; 21] = [
+const KNOWN: [&str; 22] = [
     HIGHLIGHTS,
     SHADOWS,
     WHITES,
@@ -59,6 +60,7 @@ const KNOWN: [&str; 21] = [
     VIGNETTE,
     VIGNETTE_MIDPOINT,
     VIGNETTE_FEATHER,
+    CLARITY,
     PROCESS,
 ];
 
@@ -101,6 +103,9 @@ pub(super) fn read(develop: &Value) -> Result<DevelopSet, Unreadable> {
             midpoint: value(VIGNETTE_MIDPOINT)?,
             feather: value(VIGNETTE_FEATHER)?,
         },
+        presence: Presence {
+            clarity: value(CLARITY)?,
+        },
     };
     let geometry = Geometry {
         turns: value(TURNS)?,
@@ -130,6 +135,7 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
         (VIGNETTE, tone.vignette.amount),
         (VIGNETTE_MIDPOINT, tone.vignette.midpoint),
         (VIGNETTE_FEATHER, tone.vignette.feather),
+        (CLARITY, tone.presence.clarity),
     ] {
         if value == 0 {
             fields.remove(key);
@@ -235,6 +241,7 @@ mod tests {
                 midpoint: 31,
                 feather: -32,
             },
+            presence: Presence { clarity: -33 },
         };
         let geometry = Geometry {
             turns: 3,
@@ -263,7 +270,7 @@ mod tests {
                 "hsl_saturation": [-9, -10, -11, -12, -13, -14, -15, -16],
                 "hsl_luminance": [17, 18, 19, 20, 21, 22, 23, 24],
                 "sharpen": 25, "sharpen_radius": -3, "sharpen_threshold": 26, "noise_luminance": 27,
-                "noise_color": 28, "vignette": -29, "vignette_midpoint": 31, "vignette_feather": -32})
+                "noise_color": 28, "vignette": -29, "vignette_midpoint": 31, "vignette_feather": -32, "clarity": -33})
         );
     }
 
@@ -307,7 +314,7 @@ mod tests {
     #[test]
     fn the_pixel_values_are_clamped() {
         let object = json!({"sharpen": 1000, "sharpen_radius": -100, "sharpen_threshold": -1,
-            "noise_luminance": 101, "vignette": u64::MAX,
+            "noise_luminance": 101, "vignette": u64::MAX, "clarity": -1000,
             "hsl_hue": [i64::MIN, u64::MAX, 0, 0, 0, 0, 0, 0]});
 
         let tone = read(&object).expect("readable").tone;
@@ -315,6 +322,7 @@ mod tests {
         assert_eq!((tone.detail.sharpen, tone.detail.radius), (150, -5));
         assert_eq!((tone.detail.threshold, tone.detail.noise_luminance), (0, 100));
         assert_eq!(tone.vignette.amount, 100);
+        assert_eq!(tone.presence.clarity, -100);
         assert_eq!(tone.mix.hue, [-100, 100, 0, 0, 0, 0, 0, 0]);
         let negative = read(&json!({"sharpen": -5})).expect("readable").tone;
         assert_eq!(negative.detail.sharpen, 0);

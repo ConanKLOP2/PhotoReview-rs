@@ -1,13 +1,15 @@
 //! Timing of the renderer (Rust-only, `docs/LIGHTROOM-PLAN.md` E2; Develop D11). Prints the times; asserts nothing about speed.
 //! Run by hand in release: `cargo test --release -p pr-imaging --test develop_tone_perf -- --ignored --nocapture`.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use pr_imaging::develop::lut::ToneLut;
+use pr_imaging::develop::plane_cache::PlaneCache;
 use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
 use pr_imaging::develop::render::{render_look, render_tone};
 use pr_imaging::develop::{
-    COLOR_BANDS, ColorMix, CropRecipe, Detail, DevelopTone, Geometry, Look, ToneRecipe, Vignette,
+    COLOR_BANDS, ColorMix, CropRecipe, Detail, DevelopTone, Geometry, Look, Presence, ToneRecipe, Vignette,
 };
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
@@ -264,6 +266,43 @@ fn render_time_of_the_detail_mix_and_vignette_stages_at_4_and_45_megapixels() {
                 std::hint::black_box(render_look(&source, &look).expect("render"));
             });
             println!("    {name:15} {time}");
+        }
+    }
+}
+
+/// Local contrast alone, straightened, and with every other stage: `cold` analyses at each render, `cached` finds the
+/// planes, as a move of another slider does.
+#[test]
+#[ignore = "slow: timing for the PR text, allocates about 360 MB"]
+fn render_time_of_local_contrast_cold_and_cached() {
+    let clarity = |mut look: Look| {
+        look.develop.presence = Presence { clarity: 50 };
+        look
+    };
+    let straightened = Look {
+        geometry: Geometry {
+            turns: 0,
+            straighten: 120,
+        },
+        ..Look::default()
+    };
+    let looks = [
+        ("clarity", clarity(Look::default())),
+        ("straightened", clarity(straightened)),
+        ("every stage", clarity(every_stage())),
+    ];
+    for (width, height) in [(2048, 1365), (2449, 1633), (8256, 5504)] {
+        let source = varied(width, height, PixelLayout::Bgr32);
+        println!("{width}x{height}:");
+        for (name, look) in &looks {
+            let render = || {
+                std::hint::black_box(render_look(&source, look).expect("render"));
+            };
+            println!("    {name:15} cold   {}", measure(render));
+            let cache = Arc::new(PlaneCache::default());
+            let lease = cache.lease();
+            lease.run(render);
+            println!("    {name:15} cached {}", measure(|| lease.run(render)));
         }
     }
 }
