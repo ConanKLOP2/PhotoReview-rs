@@ -10,6 +10,7 @@ mod decoder_golden;
 mod decoder_repair;
 mod full_decode_gate;
 mod full_decode_gate_watchdog;
+mod linear_decode;
 mod m5_resampler_footprint_killers;
 mod memory_guard;
 mod mut2_n4_decoder_proofs;
