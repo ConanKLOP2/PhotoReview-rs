@@ -1,4 +1,5 @@
-//! A collection shown across folders (Rust-only): no session and no file action. Temporary photos and fakes only.
+//! A collection shown across folders (Rust-only): no session, and no file action while it is read. File actions in the
+//! shown list are in `viewmodels_main_list_files`. Temporary photos and fakes only.
 
 use crate::support;
 
@@ -14,7 +15,6 @@ use pr_app::menus::collections::{CollectionAction, display_name};
 use pr_app::viewmodels::main::{MAX_LIST_PHOTOS, WorkspaceStore, list_view_allows};
 use pr_app::workspace::builder::PanelBuilder;
 use pr_app::workspace::interact::Outcome;
-use pr_app::workspace::layout::WorkspaceView;
 use pr_app::workspace::panels::{self, PanelKind, ShellSnapshot};
 use pr_app::workspace::scene::{ItemKind, WidgetId};
 use pr_core::instance::ownership::FolderOpenDecision;
@@ -119,7 +119,7 @@ impl Rig {
 type Attempt = (&'static str, fn(&mut MainEnv));
 
 #[test]
-fn a_list_refuses_exactly_the_commands_for_files_and_folders() {
+fn a_list_refuses_exactly_the_commands_for_sibling_folders() {
     use ReviewCommandType as C;
     let all = [
         C::Fullscreen,
@@ -191,16 +191,7 @@ fn a_list_refuses_exactly_the_commands_for_files_and_folders() {
     for (value, kind) in all.into_iter().enumerate() {
         // The table is complete: the values are contiguous and in order.
         assert_eq!(kind as usize, value, "{kind:?}");
-        let refused = matches!(
-            kind,
-            C::NextFolder
-                | C::PreviousFolder
-                | C::RunAction
-                | C::Recycle
-                | C::MoveToFolder
-                | C::CopyToFolder
-                | C::RenameFile
-        );
+        let refused = matches!(kind, C::NextFolder | C::PreviousFolder);
         assert_eq!(list_view_allows(kind), !refused, "{kind:?}");
     }
 }
@@ -230,42 +221,15 @@ fn a_collection_of_two_folders_is_shown_under_its_name() {
 }
 
 #[test]
-fn every_file_command_is_refused_in_a_list_and_no_file_changes() {
+fn duplicate_cleanup_and_sibling_folders_stay_refused_in_a_list() {
     let mut rig = Rig::with(&[0, 2]);
     rig.show();
-    let refused: [Attempt; 11] = [
-        ("action move", |env| {
-            env.vm.run_action(0);
-        }),
-        ("action copy", |env| {
-            env.vm.run_action(1);
-        }),
-        ("action recycle", |env| {
-            env.vm.run_action(2);
-        }),
-        ("delete", |env| {
-            env.vm.recycle();
-        }),
-        ("move to", |env| {
-            env.vm.move_to_folder(true);
-        }),
-        ("copy to", |env| {
-            env.vm.copy_to_folder(false);
-        }),
-        ("rename", |env| {
-            env.vm.rename_current("z");
-        }),
-        ("rename box", |env| {
-            env.vm.prompt_rename_current();
-        }),
+    let refused: [Attempt; 2] = [
         ("duplicates", |env| {
             env.vm.remove_duplicates(true);
         }),
         ("next folder", |env| {
             env.vm.navigate_sibling_folder(1).expect("refused, not an error");
-        }),
-        ("undo", |env| {
-            env.vm.undo();
         }),
     ];
 
@@ -275,18 +239,7 @@ fn every_file_command_is_refused_in_a_list_and_no_file_changes() {
         assert_eq!(rig.env.vm.status_text(), Rig::refusal(), "{name}");
         rig.env.settle();
     }
-    // With photos selected the batch refuses.
-    rig.env.vm.show_view(WorkspaceView::Grid);
-    rig.env.vm.select_all_shown();
-    assert_eq!(rig.env.vm.selected_count(), 2);
-    for (name, command) in &refused[..6] {
-        rig.env.vm.set_status_text("");
-        command(&mut rig.env);
-        assert_eq!(rig.env.vm.status_text(), Rig::refusal(), "{name} of a selection");
-        rig.env.settle();
-    }
 
-    assert!(rig.env.vm.take_rename_prompt().is_none());
     assert_eq!(rig.env.names(), ["a.jpg", "c.jpg"]);
     assert!(lock(&rig.env.dialog.confirmations).is_empty());
     rig.files_are_untouched();
@@ -311,29 +264,17 @@ fn a_list_writes_no_session() {
 }
 
 #[test]
-fn a_file_undo_waits_for_the_folder_and_leaving_returns_to_it() {
+fn leaving_a_list_returns_to_the_folder_shown_before_it() {
     let mut rig = Rig::with(&[1, 2]);
-    rig.env.vm.run_action(0);
-    rig.env.settle();
-    let moved = Path::new(&rig.one).join("Sorted").join("a.jpg");
-    assert!(moved.is_file());
     rig.show();
-
-    rig.env.vm.undo();
-    rig.env.settle();
-    assert_eq!(rig.env.vm.status_text(), Rig::refusal());
-    assert!(moved.is_file());
 
     rig.env.preload.clear_events();
     rig.env.vm.leave_list_view();
     rig.env.settle();
+
     assert!(!rig.env.vm.is_list_view());
-    assert_eq!(rig.env.names(), ["b.jpg"]);
-    assert_eq!(rig.env.preload.count_of("window:false"), 1);
-    rig.env.vm.undo();
-    rig.env.settle();
-    assert!(Path::new(&rig.paths[0]).is_file());
     assert_eq!(rig.env.names(), ["a.jpg", "b.jpg"]);
+    assert_eq!(rig.env.preload.count_of("window:false"), 1);
 }
 
 #[test]

@@ -1,11 +1,15 @@
 //! Rust-only, no C# counterpart: a list of photos from several folders, which is a collection ("Open all (every
 //! folder)") or the result of a search over the library (`library_roots`). The window has no
-//! folder then, so no session, sibling folder, Explorer order or file action; what reads, rates and edits photos works
-//! as in a folder.
+//! folder then, so no session, sibling folder, Explorer order or duplicate cleanup; what reads, rates, edits, renames,
+//! moves, copies, deletes and undoes photos works as in a folder, with relative destinations taken per photo folder.
 //!
-//! Every file action is refused, from the moment a list is asked for, at the place all of its kind pass
-//! (`submit_queued`, `begin_file_batch`, the file Undo, the duplicate cleanup), and [`list_view_allows`] refuses a
-//! command that nothing has decided about.
+//! Every file action is refused while the scan of a list runs, at the place all of its kind pass (`submit_queued`,
+//! `begin_file_batch`, the file Undo, the duplicate cleanup), and [`list_view_allows`] refuses a command that nothing
+//! has decided about. There is no folder lock: another window may act on the same photo, which the check of the source
+//! before each action has to catch.
+//!
+//! A moved or renamed photo stays a member of the list under its new path, so the list read again shows it. An Undo of
+//! an action on a photo the list does not hold opens the folder of that photo.
 //!
 //! A photo taken out of a collection leaves its list. A search result is what the search found then: nothing leaves it
 //! until the search is run again.
@@ -14,6 +18,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use pr_core::catalog::types::CatalogEntry;
+use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::view::SortSpec;
 use pr_core::text::dotnet_path::get_directory_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
@@ -23,6 +28,7 @@ use super::collections::{entry_keys, is_quick_name};
 use super::library_roots::FoundView;
 use super::navigation::OpenPurpose;
 use super::state::{ChangeSet, EventStatus, MainViewModel};
+use crate::coordinators::file_actions::undo::ViewScope;
 use crate::coordinators::folder_load::state::{CatalogSource, ListReport};
 use crate::coordinators::library_query::MAX_RESULTS;
 use crate::input::review_command::ReviewCommandType;
@@ -96,6 +102,11 @@ pub fn list_view_allows(kind: ReviewCommandType) -> bool {
             | C::EditRedo
             | C::EditTurn
             | C::AddKeywords
+            | C::RunAction
+            | C::Recycle
+            | C::MoveToFolder
+            | C::CopyToFolder
+            | C::RenameFile
     )
 }
 
@@ -143,6 +154,8 @@ pub(super) struct ListState {
     pub shown: Option<PhotoList>,
     /// The list whose scan runs.
     pub loading: Option<PhotoList>,
+    /// The paths listed photos had before they were moved or renamed, for an Undo of that. Forgotten with the list.
+    left: HashSet<String>,
     /// What the load has to say; the first present would else clear it.
     notice: Option<String>,
     /// Classic asked for the folder of the current photo and the list is still there.
@@ -199,14 +212,75 @@ impl MainViewModel {
         self.list.asked().is_some_and(|list| list.of() == ListOf::Search)
     }
 
-    fn language(&self) -> String {
+    pub(super) fn language(&self) -> String {
         self.with_ctx(|ctx| ctx.texts.code().to_owned())
     }
 
-    /// No file action runs while a list is shown, or while its scan runs: the photos of the folder left behind are
-    /// still on screen then, and the list replaces them before the action ends.
+    /// No file action runs while the scan of a list runs: the photos of the view left behind are still on screen then,
+    /// and the list replaces them before the action ends.
     pub(super) fn files_are_refused(&self) -> bool {
-        self.list.shown.is_some() || self.list.loading.is_some()
+        self.list.loading.is_some()
+    }
+
+    /// What an Undo takes as shown: the list on screen, else the folder.
+    pub(super) fn view_scope(&self) -> Option<ViewScope> {
+        match &self.list.shown {
+            Some(list) => Some(ViewScope::list(list.paths.iter().chain(&self.list.left))),
+            None => self
+                .current_session
+                .as_ref()
+                .map(|session| ViewScope::Folder(session.folder.clone())),
+        }
+    }
+
+    /// The members of the shown and coming list follow moved and renamed files.
+    pub(super) fn retarget_list(&mut self, moves: &PathKeyMap) {
+        if moves.is_empty() {
+            return;
+        }
+        if let Some(shown) = &self.list.shown {
+            let left = shown.paths.iter().filter(|path| moves.contains_key(path));
+            self.list.left.extend(left.cloned());
+        }
+        for list in [self.list.shown.as_mut(), self.list.loading.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            if list.paths.iter().any(|path| moves.contains_key(path)) {
+                list.paths = list
+                    .paths
+                    .iter()
+                    .map(|path| moves.get(path).unwrap_or(path).clone())
+                    .collect();
+            }
+        }
+    }
+
+    /// Whether the list on screen has one of `paths`. Its members already follow what an Undo moved back.
+    pub(super) fn shown_list_holds(&self, paths: &[String]) -> bool {
+        self.list.shown.as_ref().is_some_and(|list| {
+            let listed = ViewScope::list(list.paths.iter());
+            paths.iter().any(|path| listed.contains(path))
+        })
+    }
+
+    /// Which list is on screen, for [`Self::shows_list`].
+    pub(super) fn shown_list_id(&self) -> Option<(ListOf, String)> {
+        self.list.shown.as_ref().map(|list| (list.of(), list.name.clone()))
+    }
+
+    /// The list `id` is the one on screen, perhaps read again since.
+    pub(super) fn shows_list(&self, id: Option<&(ListOf, String)>) -> bool {
+        id.is_some_and(|(of, name)| self.list.shown.as_ref().is_some_and(|list| list.is(*of, name)))
+    }
+
+    /// Reads the files of the shown list from disk again; the photo on screen stays.
+    pub(super) fn read_shown_list_again(&mut self) -> ChangeSet {
+        let Some(list) = self.list.shown.clone() else {
+            return ChangeSet::default();
+        };
+        let current = self.catalog.current().map(|entry| entry.path().to_owned());
+        self.load_photo_list(list, current.as_deref())
     }
 
     /// The refusal of what would act on files, or on the folder a list does not have.
@@ -389,6 +463,7 @@ impl MainViewModel {
         self.list.notice = None;
         self.list.classic_exit = false;
         self.list.classic_reason = None;
+        self.list.left.clear();
         if self.list.shown.take().is_some()
             && let Some(preload) = &self.preload_controller
         {
@@ -419,6 +494,9 @@ impl MainViewModel {
         // No folder, no session: nothing of the list is saved between runs.
         self.current_session = None;
         let sort = list.found.as_ref().and_then(|found| found.sort);
+        if !self.shows_list(Some(&(list.of(), list.name.clone()))) {
+            self.list.left.clear();
+        }
         self.list.shown = Some(list);
         if let Some(sort) = sort {
             self.sort_opened_list(sort);

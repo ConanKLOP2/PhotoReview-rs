@@ -907,11 +907,14 @@ impl MainViewModel {
                 }
                 self.library.retarget(&restored);
                 self.collections.retarget(&restored);
+                self.retarget_list(&restored);
                 self.retarget_pasted_undo(&restored);
                 return;
             }
             FileActionEvent::Executed { outcome, .. } => {
-                self.collections.retarget(&moved_paths(outcome));
+                let moved = moved_paths(outcome);
+                self.collections.retarget(&moved);
+                self.retarget_list(&moved);
                 return self.forget_removed_by(outcome);
             }
             _ => return,
@@ -943,6 +946,7 @@ impl MainViewModel {
         }
         self.library.retarget(&renames);
         self.collections.retarget(&renames);
+        self.retarget_list(&renames);
         // The sink callback does not run once another folder is open.
         self.retarget_pasted_undo(&renames);
     }

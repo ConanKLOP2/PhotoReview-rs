@@ -114,6 +114,15 @@ pub fn confirm_delete(
     text
 }
 
+/// Added to the question of a batch in a list from several folders.
+pub fn folders_line(code: &str, folders: usize) -> String {
+    pick(
+        code,
+        || format!("\nFolders involved: {folders}."),
+        || format!("\nSố thư mục liên quan: {folders}."),
+    )
+}
+
 pub fn nothing_to_delete(code: &str, missing: usize, no_bin: usize) -> String {
     let head = pick(
         code,

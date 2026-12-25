@@ -696,18 +696,10 @@ fn a_result_list_is_named_and_no_file_of_it_is_touched() {
     );
     let refused = workspace_texts::text_for("en", WorkspaceText::NotInList);
 
-    for action in ["recycle", "duplicates", "rename", "undo"] {
-        match action {
-            "recycle" => rig.env.vm.recycle(),
-            "duplicates" => rig.env.vm.remove_duplicates(false),
-            "rename" => rig.env.vm.prompt_rename_current(),
-            _ => rig.env.vm.undo(),
-        };
-        rig.env.settle();
-        assert_eq!(rig.env.vm.status_text(), refused, "{action}");
-    }
+    rig.env.vm.remove_duplicates(false);
+    rig.env.settle();
+    assert_eq!(rig.env.vm.status_text(), refused);
 
-    assert!(rig.env.vm.take_rename_prompt().is_none());
     assert_eq!(rig.env.bin.recycled().len(), 1);
     assert_eq!(rig.env.names(), ["1.jpg", "3.jpg"]);
     for name in ["1.jpg", "3.jpg"] {
@@ -757,7 +749,7 @@ fn a_search_result_is_a_list_that_runs_again_and_leads_back() {
     assert_eq!(rig.env.vm.status_text(), shown_two());
     assert_eq!(rig.env.preload.count_of("window:true"), 1);
 
-    rig.env.vm.move_to_folder(true);
+    rig.env.vm.remove_duplicates(false);
     rig.env.settle();
     assert_eq!(
         rig.env.vm.status_text(),

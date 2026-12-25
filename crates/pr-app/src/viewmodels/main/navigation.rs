@@ -39,6 +39,7 @@ use crate::input::primitives::KeyModifiers;
 use crate::input::review_command::ReviewCommand;
 use crate::input::shortcut_router::{ShortcutRouter, WorkspaceKeys};
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::viewmodels::survey::{MAX_SURVEY_CELLS, MIN_SURVEY_CELLS, MarkOutcome, survey_paths};
 use crate::workspace::layout::WorkspaceView;
 
@@ -72,7 +73,11 @@ pub enum OpenPurpose {
     Automatic,
     /// Undo reopening the source folder (`UndoCoreAsync`): when the open loaded and no other load started since, a non-empty
     /// `error_message` of the undo is put back as the status (the reload wrote its own).
-    UndoReopen { error_message: Option<String> },
+    UndoReopen {
+        error_message: Option<String>,
+        /// Rust-only: the folder takes the place of a list, which the status says while it is read.
+        leaves_list: bool,
+    },
     /// `IDuplicateCleanupSink.ReloadFolderAsync`: when the open finishes, `duplicate_controller.on_reload_finished(.., still_current)`
     /// with `still_current = epoch.is_none() || epoch == folder_load_epoch`.
     DuplicateReload,
@@ -764,6 +769,11 @@ impl MainViewModel {
                 }
                 result.merge(self.apply_sink_actions());
                 result.merge(self.resume_deferred(update));
+                // Rust-only: said here, after any ownership negotiation and before the folder replaces the list.
+                if !finished && matches!(open.purpose, OpenPurpose::UndoReopen { leaves_list: true, .. }) {
+                    let text = workspace_texts::text_for(&self.language(), WorkspaceText::UndoLeavesList);
+                    result.merge(self.set_status_text(&text));
+                }
                 finished
             }
             Err(error) => {
@@ -847,7 +857,7 @@ impl MainViewModel {
                     result.merge(self.fall_back_from_classic_list());
                 }
             }
-            OpenPurpose::UndoReopen { error_message } => {
+            OpenPurpose::UndoReopen { error_message, .. } => {
                 result.merge(self.on_undo_reopen_finished(epoch, error_message));
             }
             OpenPurpose::DuplicateReload => {
