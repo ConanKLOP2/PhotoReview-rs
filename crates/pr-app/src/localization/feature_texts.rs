@@ -1452,6 +1452,64 @@ mod tests {
     }
 
     #[test]
+    fn every_detail_colour_mix_and_vignette_value_has_its_own_name() {
+        let expected = [
+            ("Red hue", "Tông màu đỏ"),
+            ("Orange hue", "Tông màu cam"),
+            ("Yellow hue", "Tông màu vàng"),
+            ("Green hue", "Tông màu xanh lá"),
+            ("Aqua hue", "Tông màu xanh lơ"),
+            ("Blue hue", "Tông màu xanh dương"),
+            ("Purple hue", "Tông màu tím"),
+            ("Magenta hue", "Tông màu hồng sen"),
+            ("Red saturation", "Bão hoà đỏ"),
+            ("Orange saturation", "Bão hoà cam"),
+            ("Yellow saturation", "Bão hoà vàng"),
+            ("Green saturation", "Bão hoà xanh lá"),
+            ("Aqua saturation", "Bão hoà xanh lơ"),
+            ("Blue saturation", "Bão hoà xanh dương"),
+            ("Purple saturation", "Bão hoà tím"),
+            ("Magenta saturation", "Bão hoà hồng sen"),
+            ("Red luminance", "Độ sáng đỏ"),
+            ("Orange luminance", "Độ sáng cam"),
+            ("Yellow luminance", "Độ sáng vàng"),
+            ("Green luminance", "Độ sáng xanh lá"),
+            ("Aqua luminance", "Độ sáng xanh lơ"),
+            ("Blue luminance", "Độ sáng xanh dương"),
+            ("Purple luminance", "Độ sáng tím"),
+            ("Magenta luminance", "Độ sáng hồng sen"),
+            ("Sharpening", "Làm nét"),
+            ("Sharpening radius", "Bán kính làm nét"),
+            ("Sharpening threshold", "Ngưỡng làm nét"),
+            ("Noise reduction", "Khử nhiễu độ sáng"),
+            ("Colour noise reduction", "Khử nhiễu màu"),
+            ("Vignette", "Tối góc"),
+            ("Vignette midpoint", "Điểm giữa tối góc"),
+            ("Vignette softness", "Độ mềm tối góc"),
+        ];
+        let mix = MixAxis::ALL
+            .into_iter()
+            .flat_map(|axis| MixBand::ALL.into_iter().map(move |band| EditParam::Mix(axis, band)));
+        let params: Vec<EditParam> = mix
+            .chain([
+                EditParam::Sharpen,
+                EditParam::SharpenRadius,
+                EditParam::SharpenThreshold,
+                EditParam::NoiseLuminance,
+                EditParam::NoiseColor,
+                EditParam::VignetteAmount,
+                EditParam::VignetteMidpoint,
+                EditParam::VignetteFeather,
+            ])
+            .collect();
+        assert_eq!(params.len(), expected.len());
+        for (param, (english_name, vietnamese_name)) in params.into_iter().zip(expected) {
+            assert_eq!(english_param(param), english_name, "{param:?}");
+            assert_eq!(vietnamese_param(param), vietnamese_name, "{param:?}");
+        }
+    }
+
+    #[test]
     fn vietnamese_is_picked_by_the_primary_language_code() {
         for code in ["vi", "VI-vn", " vi_VN "] {
             assert_eq!(

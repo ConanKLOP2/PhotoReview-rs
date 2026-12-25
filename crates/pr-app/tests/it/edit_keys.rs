@@ -254,13 +254,15 @@ fn every_curve_point_has_its_own_field_steps_and_range() {
     }
 }
 
+/// The parameter, its range, its small and large step, the value it is given.
+type ValueCase = (EditParam, (i32, i32), (i32, i32), i32);
+
 #[test]
 fn every_detail_mix_and_vignette_value_has_its_own_field_steps_and_range() {
     let mix = MixAxis::ALL
         .into_iter()
         .flat_map(|axis| MixBand::ALL.into_iter().map(move |band| EditParam::Mix(axis, band)));
-    // The parameter, its range, its small and large step, the value it is given here.
-    let mut values: Vec<(EditParam, (i32, i32), (i32, i32), i32)> = (1..)
+    let mut values: Vec<ValueCase> = (1..)
         .zip(mix)
         .map(|(value, param)| (param, (-100, 100), (5, 20), value))
         .collect();
