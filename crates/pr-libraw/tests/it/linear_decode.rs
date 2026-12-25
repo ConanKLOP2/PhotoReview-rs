@@ -182,6 +182,48 @@ fn decode_is_refused_before_the_open_when_an_output_setting_cannot_be_applied() 
 }
 
 #[test]
+fn a_native_error_code_stops_the_decode_before_the_next_step_and_closes_the_handle() {
+    let failed_open = Script {
+        open_codes: [-2].into(),
+        ..script()
+    };
+    let failed_unpack = Script {
+        unpack_code: -2,
+        ..script()
+    };
+    let failed_process = Script {
+        process_code: -2,
+        ..script()
+    };
+    let cases: [(Script, &str, &[&str]); 3] = [
+        (
+            failed_open,
+            "open RAW file",
+            &["unpack", "dcraw_process", "make_mem_image"],
+        ),
+        (failed_unpack, "unpack RAW data", &["dcraw_process", "make_mem_image"]),
+        (failed_process, "process RAW data", &["make_mem_image"]),
+    ];
+    for (failing, operation, not_reached) in cases {
+        let log = Log::default();
+
+        let error = decode(failing, &log, HighlightMode::Blend).expect_err(operation);
+
+        assert!(matches!(error, DecodeError::InvalidData { .. }), "{error:?}");
+        assert_eq!(
+            error.message(),
+            format!("LibRaw could not {operation}: LibRaw error -2")
+        );
+        let lines = log.lines();
+        assert!(
+            !lines.iter().any(|line| not_reached.contains(&line.as_str())),
+            "{lines:?}"
+        );
+        assert_eq!(lines.last().map(String::as_str), Some("libraw_close"));
+    }
+}
+
+#[test]
 fn a_canceled_token_starts_no_handle() {
     let log = Log::default();
     let token = CancelToken::new();
