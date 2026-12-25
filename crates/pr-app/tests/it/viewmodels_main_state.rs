@@ -104,6 +104,65 @@ fn change_set_is_empty_checks_each_component_independently() {
 }
 
 #[test]
+fn change_set_is_only_thumbnails_until_any_other_part_is_set() {
+    let only = || ChangeSet {
+        thumbnails: true,
+        ..ChangeSet::default()
+    };
+    assert!(only().is_only_thumbnails());
+    assert!(!only().is_empty());
+    assert!(!ChangeSet::default().is_only_thumbnails());
+
+    let mut viewer = ChangeSet::default();
+    viewer.viewer.insert(ViewerProperty::Zoom);
+    let mut overlay = ChangeSet::default();
+    overlay.overlay.insert(InfoOverlayProperty::FontSize);
+    let mut compare = ChangeSet::default();
+    compare.compare.insert(CompareProperty::LeftPath);
+    let others = [
+        ChangeSet::of(MainProperty::StatusText),
+        viewer,
+        overlay,
+        compare,
+        ChangeSet {
+            presenter: PresenterChanges::STATUS,
+            ..ChangeSet::default()
+        },
+        ChangeSet {
+            image_changing: Some(ImageChangingEventArgs { is_file_change: true }),
+            ..ChangeSet::default()
+        },
+        ChangeSet {
+            catalog_changed: true,
+            ..ChangeSet::default()
+        },
+        ChangeSet {
+            metadata: true,
+            ..ChangeSet::default()
+        },
+        ChangeSet {
+            workspace: true,
+            ..ChangeSet::default()
+        },
+    ];
+    for (index, other) in others.into_iter().enumerate() {
+        assert!(!other.is_only_thumbnails(), "part {index} without a thumbnail");
+        let mut after = only();
+        after.merge(other.clone());
+        assert!(
+            after.thumbnails && !after.is_only_thumbnails(),
+            "part {index} merged in"
+        );
+        let mut before = other;
+        before.merge(only());
+        assert!(
+            before.thumbnails && !before.is_only_thumbnails(),
+            "part {index} merged into"
+        );
+    }
+}
+
+#[test]
 fn bridge_viewer_returns_the_shared_live_handle() {
     let (bridge, viewer) = main_vm::bridge();
     viewer.borrow_mut().set_source_size(1234, 567, true);

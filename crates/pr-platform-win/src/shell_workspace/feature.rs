@@ -188,6 +188,8 @@ pub(crate) struct WorkspaceFeature {
     pending_menu: RefCell<Option<(String, i64)>>,
     /// The newest slider position not handled yet; taken once per frame.
     drag: DragPacer<(Outcome, Option<RectD>)>,
+    /// Thumbnails arrived since the last full refresh: one refresh per frame for them.
+    thumbs: DragPacer<()>,
     input: Rc<WorkspaceInput>,
     text: Rc<dyn TextRenderer>,
     poster: Rc<dyn LocalPoster>,
@@ -219,6 +221,12 @@ impl MainWindow {
                     feature.drag_frame();
                 }
             });
+            let paced = weak.clone();
+            let on_thumbnail_frame: Rc<dyn Fn()> = Rc::new(move || {
+                if let Some(feature) = paced.upgrade() {
+                    feature.thumbnail_frame();
+                }
+            });
             WorkspaceFeature {
                 inner: Rc::downgrade(self.inner()),
                 window: Rc::clone(&window),
@@ -244,7 +252,8 @@ impl MainWindow {
                 grid_followed: Cell::new(None),
                 uploads_left: Cell::new(0),
                 pending_menu: RefCell::new(None),
-                drag: DragPacer::new(clock, on_frame),
+                drag: DragPacer::new(Rc::clone(&clock), on_frame),
+                thumbs: DragPacer::new(clock, on_thumbnail_frame),
                 input: Rc::new(WorkspaceInput::new(Rc::clone(&window) as Rc<dyn ShellWindowApi>, host)),
                 text,
                 poster,
@@ -429,6 +438,8 @@ impl WorkspaceFeature {
             }
             self.need.borrow_mut().begin_full();
         }
+        // This refresh covers the thumbnails that wait for a frame.
+        let _ = self.thumbs.flush();
         let (client, scale) = (self.window.client_size_dip(), self.window.dpi_scale());
         let layout =
             (info.chrome.settings.layout == LayoutChoice::Workspace).then(|| compute(client, scale, &info.chrome));
@@ -749,6 +760,13 @@ impl WorkspaceFeature {
         }
     }
 
+    /// A frame after thumbnails arrived.
+    fn thumbnail_frame(&self) {
+        if self.thumbs.frame().is_some() {
+            self.schedule_refresh();
+        }
+    }
+
     /// Follows the view model: area, overlay and canvas. Does nothing and answers false when nothing the frame shows
     /// changed.
     fn sync(&self) -> bool {
@@ -1034,6 +1052,7 @@ impl MainWindowFeature for WorkspaceFeature {
         }
         // Leaves the frame clock.
         let _ = self.drag.flush();
+        let _ = self.thumbs.flush();
         self.tooltips_for.borrow_mut().take();
         self.tooltips.dispose();
     }
@@ -1133,6 +1152,11 @@ impl MainWindowFeature for WorkspaceFeature {
         let missed = self.refresh_missed.take();
         // Once more after leaving the workspace, so that its panels drop what they hold.
         let workspace = self.chrome.get().settings.layout == LayoutChoice::Workspace;
+        if changes.is_only_thumbnails() && !frame_changed && !missed && workspace {
+            // A screenful arrives one by one: one refresh per frame.
+            self.thumbs.push(());
+            return;
+        }
         if (frame_changed || missed || !changes.is_empty()) && (workspace || was_workspace) {
             self.schedule_refresh();
         }

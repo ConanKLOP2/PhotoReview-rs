@@ -224,6 +224,8 @@ pub struct ChangeSet {
     pub metadata: bool,
     /// Rust-only (W4): the workspace layout, module, view or panels may have changed. Never set in Classic.
     pub workspace: bool,
+    /// Rust-only: a thumbnail of a cell on screen was stored. The shell may let these wait for the next frame.
+    pub thumbnails: bool,
 }
 
 impl ChangeSet {
@@ -238,6 +240,34 @@ impl ChangeSet {
             && !self.catalog_changed
             && !self.metadata
             && !self.workspace
+            && !self.thumbnails
+    }
+
+    /// True when a stored thumbnail is all that changed.
+    pub fn is_only_thumbnails(&self) -> bool {
+        // No `..`: a new field must be decided here.
+        let ChangeSet {
+            main,
+            viewer,
+            overlay,
+            compare,
+            presenter,
+            image_changing,
+            catalog_changed,
+            metadata,
+            workspace,
+            thumbnails,
+        } = self;
+        *thumbnails
+            && main.is_empty()
+            && viewer.is_empty()
+            && overlay.is_empty()
+            && compare.is_empty()
+            && presenter.is_empty()
+            && image_changing.is_none()
+            && !*catalog_changed
+            && !*metadata
+            && !*workspace
     }
 
     /// Adds `other` to `self` (set unions; `image_changing` keeps the first `Some`; `catalog_changed` is or-ed).
@@ -251,6 +281,7 @@ impl ChangeSet {
         self.presenter.0 |= other.presenter.0;
         self.metadata |= other.metadata;
         self.workspace |= other.workspace;
+        self.thumbnails |= other.thumbnails;
         if self.image_changing.is_none() {
             self.image_changing = other.image_changing;
         }

@@ -1941,6 +1941,28 @@ mod edited_thumbnails {
     }
 
     #[test]
+    fn a_batch_of_edited_thumbnails_changes_the_workspace_at_once() {
+        let (mut env, first, second) = with_cells(&[]);
+        let plain = picture(&env, &first);
+        env.vm.edit_adjust(1, false);
+        // What the edit started ends first; the cells are not listed again, so no thumbnail is drawn yet.
+        for _ in 0..4 {
+            env.runner.run_all();
+            env.pump();
+        }
+
+        let visible = [first.clone(), second]
+            .map(|path| ThumbRequest { path, stat: None })
+            .to_vec();
+        env.vm.want_thumbnails(visible, Vec::new());
+        env.runner.run_all();
+        let changes = env.pump();
+
+        assert!(changes.workspace);
+        assert_ne!(picture(&env, &first), plain);
+    }
+
+    #[test]
     fn a_held_slider_draws_the_thumbnail_at_its_end() {
         let (mut env, first, _) = with_cells(&[]);
         let plain = picture(&env, &first);
