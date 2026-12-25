@@ -23,6 +23,8 @@ type FileHook = Arc<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
 struct HookedFileSystem {
     inner: PhysicalFileSystem,
     on_enumerate_files: FileHook,
+    /// Files `any_file` was asked about.
+    probed: Arc<AtomicUsize>,
 }
 
 impl HookedFileSystem {
@@ -30,6 +32,7 @@ impl HookedFileSystem {
         Self {
             inner: PhysicalFileSystem,
             on_enumerate_files: Arc::new(hook),
+            probed: Arc::new(AtomicUsize::new(0)),
         }
     }
 }
@@ -68,6 +71,13 @@ impl FileSystem for HookedFileSystem {
     fn enumerate_files(&self, directory: &Path, pattern: &str) -> io::Result<Vec<PathBuf>> {
         (self.on_enumerate_files)(directory)?;
         self.inner.enumerate_files(directory, pattern)
+    }
+    fn any_file(&self, directory: &Path, accept: &dyn Fn(&Path) -> bool) -> io::Result<bool> {
+        (self.on_enumerate_files)(directory)?;
+        self.inner.any_file(directory, &|path| {
+            self.probed.fetch_add(1, Ordering::SeqCst);
+            accept(path)
+        })
     }
     fn enumerate_directories(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
         self.inner.enumerate_directories(directory)
@@ -556,4 +566,21 @@ fn find_next_image_folder_rejects_direction_zero() {
         d.navigator().find_next_image_folder(&search),
         Err(SiblingNavError::InvalidDirection(0))
     );
+}
+
+// Rust-only: a sibling is probed up to its first supported file, not listed whole
+#[test]
+fn find_next_image_folder_stops_at_the_first_supported_file() {
+    let mut d = Driver::new("sib-first-file");
+    let a = d.folder("a", Some("1.jpg"));
+    let b = d.folder("b", Some("1.jpg"));
+    for name in ["2.jpg", "3.jpg"] {
+        std::fs::write(Path::new(&b).join(name), b"x").unwrap();
+    }
+    let fs = Arc::new(HookedFileSystem::new(|_| Ok(())));
+    let probed = fs.probed.clone();
+    d.fs = fs;
+    let search = d.navigator().begin_navigate(1, Some(&a), None).unwrap().unwrap();
+    assert_eq!(d.navigator().find_next_image_folder(&search), Ok(Some(b)));
+    assert_eq!(probed.load(Ordering::SeqCst), 1);
 }

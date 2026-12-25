@@ -15,7 +15,7 @@ use crate::catalog::types::get_extension;
 use crate::file_actions::case_only_rename::CaseOnlyRename;
 use crate::file_actions::companion_texts::{self, CompanionText};
 use crate::file_actions::companions::{
-    find_companions, has_other_raw, is_companion_path, is_sidecar_owning_raw, would_own_base,
+    find_companions, find_companions_with_other_raw, is_companion_path, is_sidecar_owning_raw, would_own_base,
 };
 use crate::file_actions::destination_policy::{self, ActionDestinationCheck};
 use crate::file_actions::errors::{self, JournalCodedError};
@@ -1261,7 +1261,7 @@ impl FileActionService {
     /// moved): files already there that the photo will share or take over, and its own `travelling` sidecars that a RAW
     /// there will share. It never refuses: a folder that cannot be listed (or does not exist yet) says nothing.
     fn note_arrival(&self, photo: &str, target: &str, travelling: &[JournalGroupMember], report: &mut CompanionReport) {
-        let (Ok(found), Ok(other_raw)) = (find_companions(&*self.fs, target), has_other_raw(&*self.fs, target)) else {
+        let Ok((found, other_raw)) = find_companions_with_other_raw(&*self.fs, target) else {
             return;
         };
         let base = get_file_name_without_extension(photo);

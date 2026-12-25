@@ -2272,3 +2272,109 @@ fn create_directory_creates_missing_levels_and_rejects_a_file() {
     assert_eq!(on_file.unwrap_err().raw_os_error(), Some(183));
     assert_eq!(under_file.unwrap_err().raw_os_error(), Some(183));
 }
+
+// Rust-only: the literal-prefix prefilter of `<literal>.*` drops nothing the matcher accepts
+#[test]
+fn enumerate_files_with_a_literal_prefix_equals_the_matcher_alone() {
+    let root = TempRoot::new("physical-prefix");
+    let names = [
+        "shot",
+        "shot.jpg",
+        "SHOT.xmp",
+        "Shot.a.b.cr2",
+        "shot .jpg",
+        "shot..jpg",
+        "shot1.jpg",
+        "shots",
+        "sho.jpg",
+        "a.b.c.jpg",
+        "A.B.C.xmp",
+        "a.b.cd.jpg",
+        "a.b",
+        "photo .xmp",
+        "photo..xmp",
+        "photo.xmp",
+        "\u{e4}x.jpg",
+        "\u{c4}x.xmp",
+        "ax.jpg",
+        "\u{10400}.jpg",
+        "\u{10428}.xmp",
+        "\u{1f600}a.jpg",
+        "\u{1f601}a.jpg",
+    ];
+    for name in names {
+        file_in(root.path(), name, b"x");
+    }
+    dir_in(root.path(), "shot.dir");
+    let listed = |pattern: &str| {
+        let mut found: Vec<String> = phys()
+            .enumerate_files(root.path(), pattern)
+            .unwrap()
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        found.sort();
+        found
+    };
+    let bases = [
+        "shot",
+        "sHoT",
+        "shot ",
+        "shot.",
+        "a.b",
+        "a.b.c",
+        "photo ",
+        "photo.",
+        "\u{e4}x",
+        "\u{c4}X",
+        "\u{10400}",
+        "\u{10428}",
+        "\u{1f600}a",
+        "missing",
+        "sh?t",
+        "s*",
+        "",
+    ];
+    for base in bases {
+        let pattern = format!("{base}.*");
+        let mut expected: Vec<String> = names
+            .iter()
+            .filter(|name| matches_win32_expression(&pattern, name))
+            .map(|name| (*name).to_owned())
+            .collect();
+        expected.sort();
+        assert_eq!(listed(&pattern), expected, "pattern {pattern:?}");
+    }
+    // The name equal to the literal (no extension) passes; longer names that only share the prefix do not.
+    let shot = listed("shot.*");
+    assert!(shot.contains(&"shot".to_owned()) && shot.contains(&"SHOT.xmp".to_owned()));
+    assert!(!shot.contains(&"shot1.jpg".to_owned()) && !shot.contains(&"shots".to_owned()));
+}
+
+// Rust-only: `any_file`
+#[test]
+fn any_file_asks_about_files_only_and_stops_at_the_first_match() {
+    let root = TempRoot::new("physical-any-file");
+    let folder = dir_in(root.path(), "folder");
+    dir_in(&folder, "sub.jpg");
+    let jpg = |path: &Path| path.extension().is_some_and(|extension| extension == "jpg");
+    assert!(!phys().any_file(&folder, &jpg).unwrap(), "only a directory");
+
+    for name in ["a.jpg", "b.jpg", "c.jpg"] {
+        file_in(&folder, name, b"x");
+    }
+    assert!(phys().any_file(&folder, &jpg).unwrap());
+    assert!(!phys().any_file(&folder, &|_: &Path| false).unwrap());
+
+    let asked = Cell::new(0);
+    let found = phys().any_file(&folder, &|path: &Path| {
+        asked.set(asked.get() + 1);
+        assert_eq!(path.parent(), Some(folder.as_path()));
+        true
+    });
+    assert!(found.unwrap());
+    assert_eq!(asked.get(), 1);
+
+    let missing = phys().any_file(&root.path().join("missing"), &jpg).unwrap_err();
+    assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+}

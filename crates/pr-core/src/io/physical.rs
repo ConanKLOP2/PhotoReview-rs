@@ -174,6 +174,19 @@ fn upper_unit(unit: u16) -> u16 {
     }
 }
 
+/// The literal of a `<literal>.*` search pattern with no other wildcard: every name [`match_pattern`] accepts for it
+/// starts with that literal.
+fn literal_prefix(pattern: &str) -> Option<&str> {
+    pattern
+        .strip_suffix(".*")
+        .filter(|literal| !literal.contains(['*', '?', '<', '>', '"']))
+}
+
+/// Whether `name` starts with `prefix`, unit by unit as [`match_pattern`] compares a literal.
+fn starts_with_ignore_case(name: &[u16], prefix: &[u16]) -> bool {
+    name.len() >= prefix.len() && prefix.iter().zip(name).all(|(&p, &n)| upper_unit(p) == upper_unit(n))
+}
+
 /// `MemoryExtensions.EndsWith(name, end, StringComparison.OrdinalIgnoreCase)` over UTF-16 units: a well-formed
 /// surrogate pair is compared by the upper case of its scalar value, anything else unit by unit.
 fn units_eq_ignore_case(a: &[u16], b: &[u16]) -> bool {
@@ -1456,7 +1469,26 @@ impl FileSystem for PhysicalFileSystem {
         }
         let expression: Vec<u16> = pattern.encode_utf16().collect();
         let translated = translate_search_expression(&expression);
-        list_entries(directory, false, |name| match_pattern(&translated, name))
+        // Most names of a large folder end here, before the matcher allocates its states.
+        let prefix: Vec<u16> = literal_prefix(pattern).unwrap_or_default().encode_utf16().collect();
+        list_entries(directory, false, |name| {
+            starts_with_ignore_case(name, &prefix) && match_pattern(&translated, name)
+        })
+    }
+
+    fn any_file(&self, directory: &Path, accept: &dyn Fn(&Path) -> bool) -> io::Result<bool> {
+        if is_blank(directory) {
+            return Err(blank_path_error());
+        }
+        for entry in fs::read_dir(listing_root(directory)?)? {
+            let entry = entry?;
+            if attributes_of(&entry.metadata()?) & FILE_ATTRIBUTE_DIRECTORY == 0
+                && accept(&join_as_spelled(directory, &entry.file_name()))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn enumerate_files_with_stat(

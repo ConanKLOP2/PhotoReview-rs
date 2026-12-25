@@ -136,6 +136,7 @@ fn forwarded_operations_reach_the_inner_file_system_without_counting() {
         vec![p(r"C:\photos\a.jpg")]
     );
     assert!(skipped.is_empty());
+    assert!(fs.any_file(&p(r"C:\photos"), &ends_with_a).unwrap());
     let resolved = fs.resolve_real_path(&p(r"C:\photos\a.jpg")).unwrap();
     assert!(resolved.to_string_lossy().eq_ignore_ascii_case(r"C:\photos\a.jpg"));
     assert_eq!(count.load(Ordering::SeqCst), 0);
@@ -258,6 +259,10 @@ impl FileSystem for RecordingFs {
         self.record("enumerate_files");
         Ok(Vec::new())
     }
+    fn any_file(&self, _: &Path, _: &dyn Fn(&Path) -> bool) -> io::Result<bool> {
+        self.record("any_file");
+        Ok(false)
+    }
     fn enumerate_files_with_stat(
         &self,
         _: &Path,
@@ -349,6 +354,9 @@ fn counting_file_system_forwards_every_method_to_the_inner_file_system() {
     });
     check("enumerate_files", &|| {
         fs.enumerate_files(&a, "*").unwrap();
+    });
+    check("any_file", &|| {
+        fs.any_file(&a, &all).unwrap();
     });
     check("try_probe_readable", &|| fs.try_probe_readable(&a).unwrap());
     check("enumerate_directories", &|| {

@@ -320,6 +320,11 @@ impl FileSystem for RecordingFs {
         Ok(Vec::new())
     }
 
+    fn any_file(&self, directory: &Path, _accept: &dyn Fn(&Path) -> bool) -> io::Result<bool> {
+        self.note("any_file", name_of(directory));
+        Ok(false)
+    }
+
     fn enumerate_files_with_stat(
         &self,
         directory: &Path,
@@ -449,6 +454,9 @@ fn drive(method: &str, fs: &dyn FileSystem, dir: &Path) {
         }
         "enumerate_files" => {
             let _ = fs.enumerate_files(dir, "*.jpg");
+        }
+        "any_file" => {
+            let _ = fs.any_file(dir, &|_: &Path| true);
         }
         "enumerate_files_with_stat" => {
             let _ = fs.enumerate_files_with_stat(dir, &|_: &Path| true, &mut |_: SkippedEntry| {});
@@ -1068,7 +1076,7 @@ fn zero_latency_never_sleeps() {
     assert!(!events(&log).iter().any(|event| event == "sleep"));
 }
 
-const FORWARDING_TABLE: [(&str, &str); 21] = [
+const FORWARDING_TABLE: [(&str, &str); 22] = [
     ("file_exists", "a.jpg"),
     ("directory_exists", "a.jpg"),
     ("get_file_stat", "a.jpg"),
@@ -1083,6 +1091,7 @@ const FORWARDING_TABLE: [(&str, &str); 21] = [
     ("write_all_text_atomic", "a.jpg,durable=false"),
     ("read_all_text", "a.jpg"),
     ("enumerate_files", "folder,*.jpg"),
+    ("any_file", "folder"),
     ("enumerate_files_with_stat", "folder"),
     ("try_probe_readable", "a.jpg"),
     ("enumerate_readable_files_with_stat", "folder"),
