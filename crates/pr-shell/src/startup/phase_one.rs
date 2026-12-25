@@ -45,7 +45,7 @@ impl StartupState {
     /// C# lines 253-299, then (through the hop) 300-359. In order, on the UI thread unless said otherwise:
     ///
     /// 1. Services (255-260): build `ShellServices`, then the graph (an `Err` is `StartupError::Graph`); bind the dialog services (the first bind wins); `mark("servicesBuilt")`.
-    /// 2. Error log (262-264), Explorer-order prefetch (266-271, non-blocking), placement prefetch (273-277; none for smoke).
+    /// 2. Error log (262-264), placement prefetch (273-277; none for smoke).
     /// 3. Log switch (281) and localization mode (282-283).
     /// 4. Settings worker (284-299, `Task.Run`): a named thread loads settings and language (Rust-only: with a source, a first run imports the C# `config.json` read-only) and sends the result through `ui_hop`. `after_file_loaded` (C# 291-294) starts the early-decode preparation when `launch.initial_file` is `Some`; the task is stored in the `early_decode` slot so the UI thread finds it after the hop. Every continuation captures a `Weak<StartupState>` (upgrade failure = the run is over).
     /// 5. The continuation (`on_settings_loaded`) runs on the UI thread when the worker sent its result.
@@ -93,7 +93,6 @@ impl StartupState {
             let config_file = graph.config_file.clone();
             let csharp_config = graph.csharp_config.clone();
             let placement_file = graph.window_placement_file.clone();
-            let explorer = graph.explorer_order.clone();
             *self.graph.borrow_mut() = Some(graph);
             (self.mark)("servicesBuilt");
             error_log::configure(Some(
@@ -102,9 +101,6 @@ impl StartupState {
                     .unwrap_or_else(|| Path::new(""))
                     .join(error_log::FILE_NAME),
             ));
-            if let Some(folder) = self.launch.launch_folder.as_deref().filter(|f| !f.is_empty()) {
-                explorer.prefetch(Path::new(folder), pr_app::startup::options::EXPLORER_PREFETCH_TIMEOUT);
-            }
             if !self.launch.smoke {
                 let handle = self.placement_store.prefetch(&placement_file.to_string_lossy());
                 *self.placement_load.lock().unwrap_or_else(PoisonError::into_inner) = Some(handle);
@@ -183,7 +179,8 @@ impl StartupState {
     /// 1. Apply the loaded settings (mark `settingsLoaded`); keep the held-back import entries for phase two.
     /// 2. Logging (307-316; the C# `Context` of 300-303 has no reader and is not built) and the forward coalescer (329-330, also for smoke).
     /// 3. Instance lock (331-354): smoke takes none. The mode comes from the settings just read, BEFORE any lock. `Ok(true)` -> step 4; `Ok(false)` -> the hand-off: a worker forwards the request to the owner (blocks up to 1.5 s), then `done(Ok(SecondInstanceExit))`, with a message box when `handoff_decision` says so. The scope stays in the state (the shutdown disposes it).
-    /// 4. `mark("instanceLock")` when a lock is held, then `done(Ok(Proceed))`.
+    /// 4. `mark("instanceLock")` when a lock is held.
+    /// 5. Explorer-order prefetch (C# 266-271, non-blocking), also for smoke, then `done(Ok(Proceed))`. C# starts it before the settings load; here a launch that only forwards its file, or fails, never queries Explorer. It stays before `done`: phase two's `open_initial` consumes it.
     ///
     /// Panics in any step are `StartupError::Panicked` through `catch_step`.
     pub(super) fn on_settings_loaded(
@@ -193,12 +190,16 @@ impl StartupState {
     ) {
         let step = catch_step(|| {
             let loaded = result.map_err(|e| StartupError::Worker(e.to_string()))??;
-            let (localization, log) = {
+            let (localization, log, explorer) = {
                 let graph = self.graph.borrow();
                 let graph = graph
                     .as_ref()
                     .ok_or_else(|| StartupError::Graph("Startup graph is unavailable.".into()))?;
-                (graph.localization.clone(), graph.log.clone())
+                (
+                    graph.localization.clone(),
+                    graph.log.clone(),
+                    graph.explorer_order.clone(),
+                )
             };
             settings_load::apply_loaded_settings(&localization, &loaded, &*self.mark);
             *self.settings.borrow_mut() = Some(loaded.settings.clone());
@@ -223,6 +224,9 @@ impl StartupState {
                     return Ok(Some(gate));
                 }
                 (self.mark)("instanceLock");
+            }
+            if let Some(folder) = self.launch.launch_folder.as_deref().filter(|f| !f.is_empty()) {
+                explorer.prefetch(Path::new(folder), pr_app::startup::options::EXPLORER_PREFETCH_TIMEOUT);
             }
             Ok(None)
         });
