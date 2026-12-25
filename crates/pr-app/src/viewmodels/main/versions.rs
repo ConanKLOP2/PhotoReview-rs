@@ -22,6 +22,7 @@ use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
 use pr_core::text::eq_ignore_case;
 
+use super::rating::AfterWrites;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::EditSource;
 use crate::coordinators::zoom_detail::catch_job;
@@ -521,6 +522,14 @@ impl MainViewModel {
         self.start_version_job();
         // Before anything can release a gate: a waiting close must not run under the dialog.
         self.show_close_failures();
+        // A file action or an Undo may have waited for this change.
+        if matches!(
+            self.after_writes,
+            Some(AfterWrites::FileTurn { .. } | AfterWrites::Undo { .. })
+        ) {
+            changes.merge(self.resume_after_writes());
+            changes.merge(self.run_parked());
+        }
         self.release_idle_waiters();
         changes
     }

@@ -216,18 +216,31 @@ impl MetadataWriter for SidecarMetadataWriter {
             .then(|| sidecar_target(self.file_system.as_ref(), photo))
         {
             Some(Ok(Ok(target))) => {
-                // A new sidecar is what gets shown, so it starts with the words the JPEG showed until now. Read
+                // A new sidecar is what gets shown, so it starts with the values the JPEG showed until now. Read
                 // before the JPEG is written.
                 let adds = matches!(request.change, XmpChange::Keywords(edit) if !edit.exact && !edit.add.is_empty());
-                let shown = if adds && !self.file_system.file_exists(&target.sidecar) {
-                    read_jpeg_xmp(self.file_system.as_ref(), jpeg.path, &names)
+                let creates = match request.change {
+                    XmpChange::Keywords(_) => adds,
+                    // An undo (`expected`) never creates a sidecar.
+                    change => !change.clears() && request.expected.is_none(),
+                };
+                let shown = if creates && !self.file_system.file_exists(&target.sidecar) {
+                    read_jpeg_xmp(self.file_system.as_ref(), jpeg.path, &names).or_else(|error| {
+                        // A JPEG that is gone shows no word: the RAW still gets its rating, flag or label.
+                        if !adds && error.kind() == io::ErrorKind::NotFound {
+                            Ok(XmpMetadata::default())
+                        } else {
+                            Err(error)
+                        }
+                    })
                 } else {
                     Ok(XmpMetadata::default())
                 };
                 match shown {
                     // No sidecar: it would hide the words that could not be taken over. The JPEG write refuses such
-                    // lists too and says why.
-                    Ok(values) if values.keywords_refused => None,
+                    // lists too and says why. A rating, flag or label still gets its sidecar: a refused list shows no
+                    // word that it could hide.
+                    Ok(values) if adds && values.keywords_refused => None,
                     Ok(values) => Some(
                         self.writer
                             .write_seeded(
@@ -236,7 +249,7 @@ impl MetadataWriter for SidecarMetadataWriter {
                                 request.change,
                                 &names,
                                 request.expected,
-                                &values.keywords,
+                                &values,
                             )
                             .map(|(_, replaced)| replaced)
                             .map_err(MetadataFailure::Sidecar),

@@ -10,7 +10,10 @@ use pr_app::coordinators::develop::{
     CachedBytes, EditAnswer, EditHandle, EditLook, EditSource, LOCALS_LOST, StoreEditSource, is_photo_changed,
     render_platform_image,
 };
-use pr_app::coordinators::export::{ExportFailure, saved_edit};
+use pr_app::coordinators::export::{
+    ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter, VersionExportJob,
+    run_version_export, saved_edit,
+};
 use pr_app::coordinators::zoom_detail::same_platform_image;
 use pr_core::abstractions::FileSystem;
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
@@ -854,4 +857,124 @@ fn the_masks_of_a_version_are_stored_loaded_and_written_again() {
     assert_eq!(source.load_locals(key), Err(LOCALS_LOST.to_owned()));
     source.restore_locals(key, &locals).expect("restore");
     assert_eq!(source.load_locals(key), Ok(locals));
+}
+
+/// Writes nothing and reports success.
+struct NoExporter;
+
+impl JpegExporter for NoExporter {
+    fn export(
+        &self,
+        _request: &ExportRequest,
+        _cancel: &CancelToken,
+        _stage: &dyn Fn(ExportStage),
+    ) -> Result<Exported, ExportFailure> {
+        Ok(Exported {
+            path: std::path::PathBuf::from("a.jpg"),
+            width: 1,
+            height: 1,
+            bytes: 1,
+            preview_only: false,
+        })
+    }
+}
+
+/// A TIFF with an edit and two versions, which another program then writes again. With `reset` the edit is taken back
+/// first, so only the versions are left.
+fn rewritten_tiff(root: &TempRoot, reset: bool) -> String {
+    let path = root.join("a.tif");
+    std::fs::write(&path, b"II*\0 the first writing").expect("write the photo");
+    let identity = identify(&mut Cursor::new(b"II*\0 the first writing")).expect("identity");
+    let path = path.to_string_lossy().into_owned();
+    let store = store(root);
+    store.save(&path, identity.fingerprint, &brighter()).expect("save");
+    for name in ["one", "two"] {
+        store
+            .add_version(&path, identity.fingerprint, name, &brighter())
+            .expect("add");
+    }
+    if reset {
+        store
+            .save(&path, identity.fingerprint, &EditRecipe::default())
+            .expect("reset");
+    }
+    std::fs::write(&path, b"II*\0 written again by another program").expect("rewrite the photo");
+    path
+}
+
+fn names(root: &TempRoot, path: &str, handle: &EditHandle) -> Vec<String> {
+    let versions = store(root).versions(path, handle.fingerprint).expect("list");
+    versions.into_iter().map(|version| version.name).collect()
+}
+
+#[test]
+fn a_rewritten_tiff_opens_with_its_versions_and_exports_each_one() {
+    let root = TempRoot::new("develop-source");
+    let path = rewritten_tiff(&root, false);
+    let source = source(&root, no_cache());
+
+    let handle = source.open(&path).expect("open");
+
+    assert_eq!(handle.recipe, brighter());
+    assert_eq!(names(&root, &path, &handle), ["one", "two"]);
+    let job = VersionExportJob {
+        source: path,
+        picture: handle.fingerprint,
+        only: None,
+        unsaved: None,
+        options: ExportOptions::default(),
+    };
+    let results = run_version_export(
+        &NoExporter,
+        &store(&root),
+        Some(&source),
+        job,
+        &CancelToken::new(),
+        &|_| {},
+    );
+    assert_eq!(results.len(), 3, "the current edit and two versions");
+    assert!(results.iter().all(|file| file.result.is_ok()), "{results:?}");
+}
+
+#[test]
+fn a_rewritten_tiff_whose_edit_was_reset_opens_with_its_versions() {
+    let root = TempRoot::new("develop-source");
+    let path = rewritten_tiff(&root, true);
+    let source = source(&root, no_cache());
+
+    let handle = source.open(&path).expect("open");
+
+    assert_eq!(handle.recipe, EditRecipe::default());
+    assert_eq!(names(&root, &path, &handle), ["one", "two"]);
+}
+
+#[test]
+fn a_paste_on_a_rewritten_tiff_keeps_its_versions() {
+    for reset in [false, true] {
+        paste_on_a_rewritten_tiff(reset);
+    }
+}
+
+fn paste_on_a_rewritten_tiff(reset: bool) {
+    let root = TempRoot::new("develop-source");
+    let path = rewritten_tiff(&root, reset);
+    let source = source(&root, no_cache());
+    let target = EditTarget {
+        identity: source.identity(&path).expect("identity"),
+        path: path.clone(),
+    };
+
+    let batch = source
+        .update_many(&[target], &|_, before| {
+            Some(EditRecipe {
+                exposure: 20,
+                ..before.clone()
+            })
+        })
+        .expect("paste");
+
+    assert_eq!(batch.updates.len(), 1);
+    let handle = source.open(&path).expect("open");
+    assert_eq!(handle.recipe.exposure, 20);
+    assert_eq!(names(&root, &path, &handle), ["one", "two"]);
 }

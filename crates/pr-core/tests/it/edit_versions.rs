@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use pr_core::edit::local_store::LocalsKey;
 use pr_core::edit::recipe::EditRecipe;
-use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange, Match, identify};
+use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange, Match, PhotoIdentity, identify};
 use pr_core::edit::versions::{MAX_NAME_CHARS, MAX_VERSIONED_BYTES, MAX_VERSIONS, Version, VersionError};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
@@ -607,4 +607,63 @@ fn a_move_a_copy_and_a_removal_keep_what_a_version_says_about_masks() {
         .rename_version(A, print(PICTURE), id, "other")
         .expect("rename");
     assert_eq!(said(&f, A), expected);
+}
+
+#[test]
+fn the_versions_of_a_rewritten_file_are_copied_to_its_new_fingerprint() {
+    let f = Fixture::new();
+    f.add(A, "one", 10);
+    f.add(A, "two", 20);
+    let identity = |jpeg| PhotoIdentity {
+        fingerprint: print(OTHER),
+        jpeg,
+    };
+    let before = f.json();
+
+    f.store().carry_versions(A, &identity(true)).expect("a JPEG");
+    assert_eq!(f.json(), before, "other image data in a JPEG is another picture");
+    f.store().carry_versions(B, &identity(false)).expect("another path");
+    assert_eq!(f.json(), before);
+
+    f.store().carry_versions(A, &identity(false)).expect("carry");
+    f.store().carry_versions(A, &identity(false)).expect("again");
+
+    assert_eq!(f.records().len(), 4);
+    let carried: Vec<(u64, String, i32)> = f
+        .store()
+        .versions(A, print(OTHER))
+        .expect("list")
+        .into_iter()
+        .map(|version| (version.id, version.name, version.recipe.exposure))
+        .collect();
+    assert_eq!(carried, [(2, "one".to_owned(), 10), (3, "two".to_owned(), 20)]);
+    assert_eq!(
+        f.store()
+            .add_version(A, print(OTHER), "three", &brighter(30))
+            .expect("add"),
+        4
+    );
+    assert_eq!(f.ids(A), [2, 3], "the file that is put back still has its own");
+}
+
+#[test]
+fn a_picture_with_versions_at_another_path_is_not_given_those_of_the_file_it_replaced() {
+    let f = Fixture::new();
+    f.add(A, "one", 10);
+    f.store()
+        .add_version(B, print(OTHER), "of b", &brighter(40))
+        .expect("add");
+    let before = f.json();
+
+    f.store()
+        .carry_versions(
+            A,
+            &PhotoIdentity {
+                fingerprint: print(OTHER),
+                jpeg: false,
+            },
+        )
+        .expect("a known picture");
+
+    assert_eq!(f.json(), before);
 }

@@ -247,6 +247,7 @@ impl MainViewModel {
             || self.metadata_outstanding()
             || self.collections_outstanding()
             || self.edit_outstanding()
+            || self.versions_writing()
             || self.is_exporting()
             || self.is_merging()
         {

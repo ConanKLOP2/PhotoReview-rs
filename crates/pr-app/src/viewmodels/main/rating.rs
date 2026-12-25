@@ -841,6 +841,7 @@ impl MainViewModel {
         match waiting {
             AfterWrites::FileTurn { ticket, source } => {
                 if self.collections.toggle_running()
+                    || self.versions_writing()
                     || self
                         .metadata
                         .as_ref()
