@@ -190,6 +190,65 @@ fn spots_in_the_corners_heal_flat() {
 }
 
 #[test]
+fn a_large_spot_averages_boxes_of_border_pixels() {
+    // A radius of 48 pixels, so every border sample is the mean of a box of 3 x 3. The source is flat, the target sloped.
+    let scene = |x: i32, _: i32| grey(if x < 800 { 90 } else { x - 1040 });
+    let mut photo = image_of(1600, 1200, PixelLayout::Bgr32, scene);
+    let heal = spot(&photo, SpotMode::Heal, (1200, 600), (400, 600));
+
+    apply(&mut photo, &[heal]);
+
+    assert_near(&photo, 1, scene);
+}
+
+#[test]
+fn a_border_box_at_the_edge_of_the_photo_reads_target_and_source_at_the_same_places() {
+    // Left of the source column, below the target, the photo is bright. No pixel of the target disc has its source there,
+    // so only a box that reaches over the left edge could see it.
+    let scene = |x: i32, y: i32| grey(if x < 200 && y >= 600 { 250 } else { 100 });
+    let mut photo = image_of(1600, 1200, PixelLayout::Bgr32, scene);
+    let heal = spot(&photo, SpotMode::Heal, (0, 300), (200, 900));
+
+    apply(&mut photo, &[heal]);
+
+    assert_near(&photo, 1, scene);
+}
+
+#[test]
+fn values_outside_their_range_are_clamped_before_use() {
+    let photo = || image(noise);
+    let points = photo();
+    let base = spot(&points, SpotMode::Clone, (100, 100), (250, 180));
+    for (feather, opacity, kept_feather, kept_opacity) in [(-5, 1000, 0, 100), (500, -7, 100, 1)] {
+        let wild = Spot {
+            radius: i32::MAX,
+            feather,
+            opacity,
+            ..base
+        };
+        let kept = Spot {
+            radius: RADIUS_MAX,
+            feather: kept_feather,
+            opacity: kept_opacity,
+            ..base
+        };
+        assert_eq!(wild.clamped(), kept);
+
+        let (mut raw, mut clamped) = (photo(), photo());
+        apply(&mut raw, &[wild]);
+        apply(&mut clamped, &[kept]);
+
+        assert_near(&raw, 0, |x, y| pixel(&clamped, x, y));
+    }
+
+    let across = image(|x, _| grey(x / 2));
+    assert_eq!(
+        find_source(&across, point(&across, (200, 150)), i32::MAX),
+        Ok(Some(point(&across, (200, 180))))
+    );
+}
+
+#[test]
 fn a_later_spot_reads_the_result_of_an_earlier_one() {
     let mut photo = image(noise);
     let first = spot(&photo, SpotMode::Clone, (100, 100), (300, 200));
