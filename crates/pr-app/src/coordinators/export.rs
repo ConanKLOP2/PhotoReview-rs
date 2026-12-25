@@ -236,6 +236,9 @@ pub struct VersionExportJob {
     pub options: ExportOptions,
 }
 
+/// The id and name of the version a file holds (`None`: the current edit), and why it cannot be asked for.
+type VersionFile = (Option<(u64, String)>, Option<ExportFailure>);
+
 /// The job of a version export: reads the versions from `store` (not from a list the window holds, which another window
 /// may have changed), then lets `exporter` write one file for each. Every file of it has a result, also one that could
 /// not be asked for.
@@ -279,7 +282,7 @@ pub fn run_version_export(
         version,
     };
     // Each file: its version, and `Some` when it has no request.
-    let mut files: Vec<(Option<(u64, String)>, Option<ExportFailure>)> = Vec::new();
+    let mut files: Vec<VersionFile> = Vec::new();
     let mut requests = Vec::new();
     if only.is_none() {
         let current = match unsaved {
