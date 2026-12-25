@@ -293,6 +293,23 @@ fn every_document_shape_takes_both_new_lists() {
 }
 
 #[test]
+fn a_new_list_follows_the_line_breaks_and_the_indent_of_the_document() {
+    let wrap = |description: &str| {
+        format!(
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\r\n <rdf:RDF xmlns:rdf=\"{RDF_NS}\">\r\n  {description}\r\n \
+             </rdf:RDF>\r\n</x:xmpmeta>\r\n"
+        )
+    };
+    let dc = "xmlns:dc=\"http://purl.org/dc/elements/1.1/\"";
+    let old = wrap(&format!("<rdf:Description {dc}/>"));
+    let new = wrap(&format!(
+        "<rdf:Description {dc}>{}\r\n  </rdf:Description>",
+        subject(&["a"])
+    ));
+    assert_eq!(patched(&old, &add(&["a"])), new);
+}
+
+#[test]
 fn a_property_without_items_is_replaced_and_an_emptied_one_removed() {
     for empty in [
         "<dc:subject/>",
@@ -375,6 +392,47 @@ fn a_new_sidecar_starts_with_the_seed_words_and_undo_takes_them_back() {
     // An existing sidecar gets only what was asked.
     seeded(&add(&["q"])).unwrap();
     assert_eq!(rig.words(), ["q"]);
+}
+
+#[test]
+fn only_removing_makes_no_sidecar_even_with_seed_words() {
+    let rig = Rig::new();
+    let (outcome, _) = rig
+        .writer()
+        .write_seeded(
+            Path::new(IMAGE),
+            Path::new(SIDECAR),
+            &remove(&["a"]),
+            &LabelNames::default(),
+            None,
+            &strings(&["x"]),
+        )
+        .unwrap();
+    assert_eq!(outcome, WriteOutcome::Unchanged);
+    assert_eq!(rig.photo_files(), alone());
+}
+
+#[test]
+fn a_replaced_sidecar_that_cannot_be_read_back_is_kept_and_the_write_succeeds() {
+    let old = lightroom("", &subject(&["A"]));
+    let rig = Rig::with_sidecar(&old);
+    let faults = Arc::new(HookFileSystem::new(rig.disk.clone()));
+    faults.set_open_read_hook(Some(Arc::new(|path: &Path| {
+        path.extension()
+            .is_some_and(|e| e == "old")
+            .then(|| io::Error::other("locked"))
+    })));
+    let (outcome, _) = write(&rig.writer_on(faults), &add(&["C"]), None).unwrap();
+    assert_eq!(outcome, WriteOutcome::Updated);
+    assert_eq!(rig.words(), ["A", "C"]);
+    let kept: Vec<PathBuf> = rig
+        .disk
+        .all_files()
+        .into_iter()
+        .filter(|path| path.extension().is_some_and(|e| e == "old"))
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(rig.disk.file_content(&kept[0]).unwrap(), old.into_bytes());
 }
 
 #[test]
