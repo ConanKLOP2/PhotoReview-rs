@@ -10,9 +10,11 @@
 //!   the photo of the old view.
 //! - A collection (L8) is one more condition of the view, together with the filter; it is not part of `Filter`.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use pr_core::catalog::types::CatalogEntry;
 use pr_core::catalog::view_state::ViewOutcome;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::collections::CollectionStore;
@@ -131,7 +133,7 @@ impl LibraryState {
     /// What the index knows of `photo`, with the label its text stands for; `None` until its sidecar was read.
     pub(super) fn badge_values(&self, photo: &str) -> Option<(XmpMeta, Option<Label>)> {
         let index = self.index.as_ref()?;
-        let meta = index.meta(photo);
+        let meta = index.meta_cow(photo);
         let xmp = meta.xmp.ready()?;
         let label = xmp.label.as_deref().and_then(|text| index.label_of(text));
         Some((xmp.clone(), label))
@@ -316,10 +318,11 @@ impl MainViewModel {
         if self.catalog.count() == 0 {
             return None;
         }
-        let entries = self.catalog.base_entries();
-        let values: HashMap<&str, PhotoMeta> = entries
+        // Base order: it decides which spelling of a camera, lens or label is shown.
+        let entries = self.catalog.base_entry_refs();
+        let values: HashMap<&str, Cow<'_, PhotoMeta>> = entries
             .iter()
-            .map(|entry| (entry.path(), index.meta(entry.path())))
+            .map(|entry| (entry.path(), index.meta_cow(entry.path())))
             .collect();
         let (filter, sort) = self
             .library_view()
@@ -331,7 +334,9 @@ impl MainViewModel {
             reading: index.pending_count(),
             filter,
             sort,
-            counts: facet_counts(&entries, |entry| values.get(entry.path())),
+            counts: facet_counts(entries.iter().copied(), |entry| {
+                values.get(entry.path()).map(Cow::as_ref)
+            }),
             rating: self.rating_enabled(),
             language: self.with_ctx(|ctx| ctx.texts.code().to_owned()),
             folder_epoch: self.folder_load_epoch,
@@ -367,8 +372,8 @@ impl MainViewModel {
                     xmp: self.rating_enabled(),
                 };
                 if let Some(index) = self.library.index.as_mut() {
-                    let entries = self.catalog.base_entries();
-                    index.request(entries.iter().map(pr_core::catalog::types::CatalogEntry::path), needs);
+                    let entries = self.catalog.base_entry_refs();
+                    index.request(entries.into_iter().map(CatalogEntry::path), needs);
                 }
                 let mut result = ChangeSet::default();
                 self.note_library_values(&mut result);
@@ -383,11 +388,8 @@ impl MainViewModel {
         let (Some(index), Some(request)) = (self.library.index.as_mut(), self.library.view.as_ref()) else {
             return;
         };
-        let entries = self.catalog.base_entries();
-        index.request(
-            entries.iter().map(pr_core::catalog::types::CatalogEntry::path),
-            request.needs(),
-        );
+        let entries = self.catalog.base_entry_refs();
+        index.request(entries.into_iter().map(CatalogEntry::path), request.needs());
     }
 
     /// Rust-only (R7b): where the sidecar values are read from changed: read what a view and the cells on screen need again.
@@ -637,7 +639,7 @@ impl MainViewModel {
         index.request(
             entries
                 .iter()
-                .map(pr_core::catalog::types::CatalogEntry::path)
+                .map(CatalogEntry::path)
                 .filter(|path| keys.contains(&metadata_key(path))),
             needs,
         );

@@ -41,6 +41,8 @@ struct Source {
     name_loads: Mutex<usize>,
     /// The configured name of red, when a test changed it.
     red: Mutex<Option<String>>,
+    /// Camera by file name; no EXIF when not listed.
+    cameras: Mutex<HashMap<String, String>>,
 }
 
 impl Source {
@@ -50,8 +52,12 @@ impl Source {
 }
 
 impl MetadataSource for Source {
-    fn exif(&self, _photo: &str) -> Option<ExifMeta> {
-        None
+    fn exif(&self, photo: &str) -> Option<ExifMeta> {
+        let camera = lock(&self.cameras).get(&MainEnv::leaf(photo)).cloned()?;
+        Some(ExifMeta {
+            camera: Some(camera),
+            ..ExifMeta::default()
+        })
     }
 
     fn label_names(&self) -> LabelNames {
@@ -521,6 +527,34 @@ fn the_menu_reads_on_request_counts_filters_sorts_and_clears() {
 }
 
 #[test]
+fn the_menu_counts_the_whole_folder_in_folder_order_under_a_sorted_filter() {
+    let mut rig = Rig::new();
+    lock(&rig.source.cameras).extend([
+        ("1.jpg".to_owned(), "Canon R5".to_owned()),
+        ("3.jpg".to_owned(), "CANON R5".to_owned()),
+    ]);
+    let epoch = rig.env.vm.library_menu_state().expect("menu state").folder_epoch;
+    rig.env.vm.apply_library_action(epoch, &LibraryAction::Read);
+    assert_eq!(rig.env.vm.library_menu_state().expect("menu state").reading, 4);
+    rig.env.settle();
+
+    let by_name_down = SortSpec {
+        key: SortKey::Name,
+        descending: true,
+    };
+    rig.env.vm.apply_library_view(stars_filter(5), Some(by_name_down));
+    rig.env.settle();
+    assert_eq!(rig.listed(), ["3.jpg", "1.jpg"]);
+
+    let state = rig.env.vm.library_menu_state().expect("menu state");
+    assert_eq!((state.shown, state.total, state.reading), (2, 4, 0));
+    // The spelling of the first photo of the folder, not of the first one shown.
+    assert_eq!(state.counts.cameras, [("Canon R5".to_owned(), 2)]);
+    assert_eq!(state.counts.missing_exif, 2);
+    assert_eq!(state.counts.ratings, [1, 1, 0, 0, 0, 2]);
+}
+
+#[test]
 fn a_choice_of_a_menu_of_another_folder_does_nothing() {
     let mut rig = Rig::new();
     let state = rig.env.vm.library_menu_state().unwrap();
@@ -762,6 +796,30 @@ fn a_collection_without_a_photo_here_is_dropped_and_another_folder_forgets_it() 
     rig.env.open(&rig.folder.clone());
     assert_eq!(rig.listed().len(), 4);
     assert_eq!(rig.env.vm.library_collection(), None);
+}
+
+#[test]
+fn hidden_photos_count_for_their_collections() {
+    let mut rig = Rig::new();
+    let store = collect(&mut rig, &["2.jpg", "3.jpg"]);
+    let all: Vec<String> = ["1.jpg", "2.jpg", "3.jpg", "4.jpg"]
+        .iter()
+        .map(|name| path_of(&rig, name))
+        .collect();
+    store.add("all", &all).expect("add");
+    rig.env.open(&rig.folder.clone());
+
+    rig.env.vm.show_collection(Some("trip".to_owned()));
+    rig.env.settle();
+    assert_eq!(rig.listed(), ["2.jpg", "3.jpg"]);
+
+    let list = rig.env.vm.collection_list().expect("a list");
+    let counts: Vec<(&str, usize)> = list
+        .items
+        .iter()
+        .map(|item| (item.name.as_str(), item.in_folder))
+        .collect();
+    assert_eq!(counts, [("Quick Collection", 0), ("trip", 2), ("all", 4)]);
 }
 
 #[test]
