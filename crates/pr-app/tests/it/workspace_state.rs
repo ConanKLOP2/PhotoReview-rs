@@ -25,6 +25,7 @@ use pr_core::settings::workspace_settings::{LayoutChoice, MAX_CELL_DIP, MIN_CELL
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
 use pr_imaging::develop::render::LookError;
+use pr_imaging::preload::policy::LOW_RESOURCE_CACHE_BYTES;
 use support::main_env::MainEnv;
 use support::preview_fakes::lock;
 
@@ -793,6 +794,7 @@ fn the_low_resource_switch_narrows_the_preload_before_it_kicks_and_is_stored() {
 
         assert_eq!(changes.workspace, layout == LayoutChoice::Workspace);
         assert_eq!(rig.env.preload.events(), ["low:true", "preload:0"]);
+        assert_eq!(rig.env.preview_service.ram_limit(), LOW_RESOURCE_CACHE_BYTES);
         rig.settle();
         assert_eq!(rig.env.vm.low_resource_state().map(|(on, _)| on), Some(true));
         assert_eq!(
@@ -840,6 +842,9 @@ fn a_quick_on_and_off_ends_off_and_saves_the_last_value() {
         rig.env.preload.events(),
         ["low:true", "preload:0", "low:false", "preload:0"]
     );
+    let service = &rig.env.preview_service;
+    assert!(service.capacity_bytes() > LOW_RESOURCE_CACHE_BYTES);
+    assert_eq!(service.ram_limit(), service.capacity_bytes());
     rig.settle();
     assert_eq!(rig.env.vm.low_resource_state().map(|(on, _)| on), Some(false));
     assert_eq!(
@@ -860,6 +865,7 @@ fn a_stored_low_resource_switch_applies_before_the_first_open() {
         },
     );
     assert_eq!(env.preload.events(), ["low:true"]);
+    assert_eq!(env.preview_service.ram_limit(), LOW_RESOURCE_CACHE_BYTES);
 
     let (folder, _) = env.images("low_resource", &NAMES);
     env.open(&folder);

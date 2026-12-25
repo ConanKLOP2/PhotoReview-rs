@@ -102,6 +102,11 @@ impl<K: Eq + Hash + Clone, V: Clone> BoundedLruCache<K, V> {
         self.lock().items.len()
     }
 
+    /// The capacity in force ([`Self::set_capacity`] changes it).
+    pub fn capacity(&self) -> i64 {
+        self.capacity.load(Ordering::Relaxed)
+    }
+
     /// Sum of the entry sizes (always `<= capacity`).
     pub fn current_size(&self) -> i64 {
         self.lock().size
