@@ -11,7 +11,7 @@ use windows::Win32::Graphics::Direct3D::{
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_FLAG, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
 };
-use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIDevice, IDXGIFactory1};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIDevice, IDXGIDevice3, IDXGIFactory1};
 use windows::core::Interface;
 
 use super::com::{GfxError, ResultExt};
@@ -157,6 +157,16 @@ pub fn flush(device: &ID3D11Device) {
     };
     // SAFETY: `context` is the live immediate context obtained above; no pointers are passed.
     unsafe { context.Flush() };
+}
+
+/// NEW (no C# twin): [`flush`], then `IDXGIDevice3::Trim`, so that the driver gives back its internal buffers while the window shows
+/// nothing. Bitmaps, the render target and the swap chain stay. A device without `IDXGIDevice3` is a silent no-op.
+pub fn trim(device: &ID3D11Device) {
+    flush(device);
+    if let Ok(dxgi) = device.cast::<IDXGIDevice3>() {
+        // SAFETY: `dxgi` is a live owned interface of `device`, used on the calling (owner) thread only; no pointers are passed.
+        unsafe { dxgi.Trim() };
+    }
 }
 
 /// C# `ID3D11Device.GetDeviceRemovedReason()` as an HRESULT: `0` while the device is alive, else `DXGI_ERROR_DEVICE_REMOVED` /

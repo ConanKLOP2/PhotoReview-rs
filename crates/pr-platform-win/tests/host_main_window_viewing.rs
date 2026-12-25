@@ -35,7 +35,8 @@ use pr_app::viewport::render_geometry::ImageInterpolation;
 use pr_core::abstractions::{UiDispatcher, UiPriority};
 use pr_core::model::enums::ImageTransition;
 use pr_core::settings::app_settings::{AppSettings, MAX_IMAGE_TRANSITION_MS, MIN_IMAGE_TRANSITION_MS};
-use pr_imaging::decode_types::PlatformImage;
+use pr_imaging::decode_types::{DecodeBox, PlatformImage};
+use pr_platform_win::host::main_window::lifecycle::keeps_decode_box;
 use pr_platform_win::host::main_window::viewing::{
     DEFER_UPLOAD_BYTES, compare_retained_ids, crossfade_duration, frame_contains_assigned_image,
 };
@@ -44,6 +45,26 @@ use pr_platform_win::shell_viewing::composer::ComposedFrame;
 use pr_platform_win::win32::messages::{WM_LBUTTONDOWN, WM_LBUTTONUP};
 
 // ---- pure ---------------------------------------------------------------------------------------------------------------------------------------
+
+// Rust-only: a minimised window (empty client) keeps the decode box it has.
+#[test]
+fn a_minimised_window_keeps_its_decode_box() {
+    let current = DecodeBox::new(1920, 1080);
+    assert!(keeps_decode_box(false, 0.0, 0.0, current));
+    assert!(keeps_decode_box(false, 0.0, 480.0, current));
+    assert!(keeps_decode_box(false, 640.0, 0.0, current));
+    assert!(keeps_decode_box(false, 1.0, 1.0, current));
+}
+
+// Rust-only: the never measured viewport still gets the fallback, a real client or an explicit size still updates the box.
+#[test]
+fn a_measured_or_first_viewport_updates_the_decode_box() {
+    let current = DecodeBox::new(1920, 1080);
+    assert!(!keeps_decode_box(false, 0.0, 0.0, DecodeBox::UNBOUNDED));
+    assert!(!keeps_decode_box(false, 640.0, 480.0, current));
+    assert!(!keeps_decode_box(false, 1.5, 1.5, current));
+    assert!(!keeps_decode_box(true, 0.0, 0.0, current));
+}
 
 #[test]
 fn defer_upload_threshold_is_16_mib() {

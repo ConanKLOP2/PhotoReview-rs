@@ -228,12 +228,14 @@ impl Inner {
         }
     }
 
-    fn on_settle_tick(&self) {
+    fn on_settle_tick(self: &Rc<Self>) {
         if self.now().saturating_sub(self.last_motion_ticks.get()) < self.settle_ticks {
             self.clock.request_frame();
             return;
         }
-        // Still long enough: one more frame (`draw` chooses the requested filter again and unarms).
+        // Still long enough: one more frame. Unarm first: that frame may never draw the photo (grid, minimised window) and the clock
+        // must not ask for it on every tick. A later draw that is still degraded arms again.
+        self.set_settle_armed(false);
         (self.invalidate)();
     }
 

@@ -831,6 +831,33 @@ fn heavy_downscale_while_moving_uses_linear_then_high_quality_once_settled() {
     assert_eq!(rig.clock.subscribers(), 0);
 }
 
+// Rust-only: the settle tick asks once and lets go of the clock, also when no frame draws the photo afterwards (grid, minimised window).
+#[test]
+fn settle_tick_after_settle_ms_unarms_and_asks_once_without_a_draw() {
+    let rig = Rig::new();
+    rig.composer.set(Some(buffer(1000, 667)));
+    rig.draw(&inputs(rect(10.0, 10.0, 100.0, 66.7)));
+    rig.draw(&inputs(rect(40.0, 10.0, 100.0, 66.7)));
+    assert!(rig.composer.is_settle_armed());
+    let before = rig.invalidations.get();
+
+    rig.advance(120);
+    rig.clock.tick(rig.now.get());
+
+    assert!(!rig.composer.is_settle_armed());
+    assert_eq!(rig.clock.subscribers(), 0);
+    assert_eq!(rig.invalidations.get(), before + 1);
+    let requests = rig.clock.requests.get();
+
+    rig.advance(16);
+    rig.clock.tick(rig.now.get());
+    rig.advance(1_000);
+    rig.clock.tick(rig.now.get());
+
+    assert_eq!(rig.invalidations.get(), before + 1);
+    assert_eq!(rig.clock.requests.get(), requests);
+}
+
 // C#: PresentationComposerTests.SettleClock_AsksForTheHighQualityFrame_ExactlyWhenSettleMsHaveElapsed (119 ms no, 120 ms yes)
 #[test]
 fn settle_clock_asks_for_the_high_quality_frame_exactly_when_settle_ms_have_elapsed() {
