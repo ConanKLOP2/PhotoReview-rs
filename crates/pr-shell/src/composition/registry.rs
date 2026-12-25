@@ -37,7 +37,7 @@ use pr_imaging::preload::scheduler::{EntriesSnapshotFn, PreloadScheduler, Snapsh
 use pr_imaging::service::PreviewImageService;
 
 use super::contracts::SharedServiceOptions;
-use super::decoders::DecoderDeps;
+use super::decoders::{DecoderDeps, linear_decoder};
 use super::exporter::{WicJpegExporter, full_raw_decode};
 use super::merger::{WicMerger, trim_previews};
 use super::platform::PlatformServices;
@@ -794,12 +794,15 @@ impl SharedServices {
         let cached = Box::new(move |photo: &str| -> Option<SourceBytes> {
             source_bytes.as_ref()?.peek_file(std::path::Path::new(photo))
         });
-        Ok(Arc::new(WicJpegExporter::new(
-            self.file_system(),
-            decoder,
-            full_raw_decode(self.preview_service()?),
-            cached,
-        )))
+        Ok(Arc::new(
+            WicJpegExporter::new(
+                self.file_system(),
+                decoder,
+                full_raw_decode(self.preview_service()?),
+                cached,
+            )
+            .with_linear(linear_decoder(&self.decoder_deps())),
+        ))
     }
 
     /// Rust-only: the exposure blend. It decodes like [`Self::jpeg_exporter`] and lowers the RAM preview cache while it

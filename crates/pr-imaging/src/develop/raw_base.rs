@@ -19,15 +19,10 @@ use std::fmt;
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout};
 use crate::raw_linear::LinearImage;
 
-use super::SLIDER_LIMIT;
 use super::lut::{Shape, white_balance_stops};
 use super::render::worker_count;
 
-/// Exposure limit of a [`RawRecipe`] in hundredths of an EV (`+-3 EV`).
-pub const RAW_EXPOSURE_LIMIT: i32 = 300;
-
-/// Largest recovery of a [`RawRecipe`].
-pub const RAW_RECOVERY_LIMIT: i32 = 100;
+pub use pr_core::edit::recipe::{RAW_EXPOSURE_LIMIT, RAW_RECOVERY_LIMIT, RawRecipe};
 
 const PIXEL: usize = BYTES_PER_PIXEL as usize;
 
@@ -35,39 +30,6 @@ const PIXEL: usize = BYTES_PER_PIXEL as usize;
 const SAMPLES: usize = 3;
 
 const ENTRIES: usize = 4096;
-
-/// The settings of "develop from sensor data", all integers. [`make_base`] always works on [`RawRecipe::clamped`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct RawRecipe {
-    /// 0: the photo is not developed from sensor data and the other values mean nothing; 1: it is.
-    pub source: i32,
-    /// Exposure in hundredths of an EV, `-300..=300`; positive is brighter.
-    pub exposure: i32,
-    /// `-100..=100`, positive is warmer; relative to the white balance of the camera.
-    pub temperature: i32,
-    /// `-100..=100`, positive is more magenta.
-    pub tint: i32,
-    /// Highlight recovery, `0..=100`.
-    pub recovery: i32,
-}
-
-impl RawRecipe {
-    /// Every value inside its range; everything zero when `source` is 0.
-    #[must_use]
-    pub fn clamped(self) -> Self {
-        let source = self.source.clamp(0, 1);
-        if source == 0 {
-            return Self::default();
-        }
-        Self {
-            source,
-            exposure: self.exposure.clamp(-RAW_EXPOSURE_LIMIT, RAW_EXPOSURE_LIMIT),
-            temperature: self.temperature.clamp(-SLIDER_LIMIT, SLIDER_LIMIT),
-            tint: self.tint.clamp(-SLIDER_LIMIT, SLIDER_LIMIT),
-            recovery: self.recovery.clamp(0, RAW_RECOVERY_LIMIT),
-        }
-    }
-}
 
 /// Why [`make_base`] gave no picture.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,22 +60,9 @@ impl From<PixelBufferError> for RawBaseError {
 /// image is reduced by the smallest whole factor that gets there, the blocks of the last column and row being smaller if
 /// needed. A recipe with `source` 0 gives the neutral picture. The only large allocation is the result.
 pub fn make_base(image: &LinearImage, recipe: &RawRecipe, max_pixels: i64) -> Result<PixelBuffer, RawBaseError> {
-    let width = usize::try_from(image.width).map_err(|_| RawBaseError::InvalidImage)?;
-    let height = usize::try_from(image.height).map_err(|_| RawBaseError::InvalidImage)?;
-    let samples = width.checked_mul(height).and_then(|pixels| pixels.checked_mul(SAMPLES));
-    let scale_is_valid = image.scale.is_finite() && image.scale > 0.0;
-    if width == 0 || height == 0 || samples != Some(image.rgb.len()) || !scale_is_valid {
-        return Err(RawBaseError::InvalidImage);
-    }
-
-    let limit = u64::try_from(max_pixels).unwrap_or(0).max(1);
-    let count = |factor: usize| (width.div_ceil(factor) as u64) * (height.div_ceil(factor) as u64);
-    let pixels = count(1);
-    // The square root never overshoots the factor; the blocks at the edges may ask for one or two more.
-    let mut factor = usize::try_from((pixels / limit).isqrt()).unwrap_or(1).max(1);
-    while count(factor) > limit {
-        factor += 1;
-    }
+    let (width, height) = checked_sides(image)?;
+    let pixels = (width as u64) * (height as u64);
+    let factor = reduction_factor(width, height, max_pixels);
     // Neither side is longer than the image's, so both fit an `i32`.
     let side = |length: usize| i32::try_from(length.div_ceil(factor)).unwrap_or(i32::MAX);
     let mut base = PixelBuffer::allocate(side(width), side(height), PixelLayout::Bgr32)?;
@@ -142,6 +91,76 @@ pub fn make_base(image: &LinearImage, recipe: &RawRecipe, max_pixels: i64) -> Re
         });
     }
     Ok(base)
+}
+
+/// The sides of a sound image.
+fn checked_sides(image: &LinearImage) -> Result<(usize, usize), RawBaseError> {
+    let width = usize::try_from(image.width).map_err(|_| RawBaseError::InvalidImage)?;
+    let height = usize::try_from(image.height).map_err(|_| RawBaseError::InvalidImage)?;
+    let samples = width.checked_mul(height).and_then(|pixels| pixels.checked_mul(SAMPLES));
+    let scale_is_valid = image.scale.is_finite() && image.scale > 0.0;
+    if width == 0 || height == 0 || samples != Some(image.rgb.len()) || !scale_is_valid {
+        return Err(RawBaseError::InvalidImage);
+    }
+    Ok((width, height))
+}
+
+/// The smallest whole factor by which a `width` x `height` image has at most `max_pixels` pixels (at least one).
+fn reduction_factor(width: usize, height: usize, max_pixels: i64) -> usize {
+    let limit = u64::try_from(max_pixels).unwrap_or(0).max(1);
+    let count = |factor: usize| (width.div_ceil(factor) as u64) * (height.div_ceil(factor) as u64);
+    // The square root never overshoots the factor; the blocks at the edges may ask for one or two more.
+    let mut factor = usize::try_from((count(1) / limit).isqrt()).unwrap_or(1).max(1);
+    while count(factor) > limit {
+        factor += 1;
+    }
+    factor
+}
+
+/// `image` reduced to at most `max_pixels` pixels, averaged in linear light as [`make_base`] does; `None` when it
+/// fits as it is. The sensor data kept for a photo is held in this form when the full size is too large to keep.
+pub fn reduce_linear(image: &LinearImage, max_pixels: i64) -> Result<Option<LinearImage>, RawBaseError> {
+    let (width, height) = checked_sides(image)?;
+    let factor = reduction_factor(width, height, max_pixels);
+    if factor == 1 {
+        return Ok(None);
+    }
+    let (across, down) = (width.div_ceil(factor), height.div_ceil(factor));
+    // Both are below the sides of the image.
+    let length = across * down * SAMPLES;
+    let mut rgb: Vec<u16> = Vec::new();
+    rgb.try_reserve_exact(length).map_err(|_| {
+        RawBaseError::Pixels(PixelBufferError::OutOfMemory {
+            byte_count: i64::try_from(length.saturating_mul(2)).unwrap_or(i64::MAX),
+        })
+    })?;
+    let mut sums = vec![[0u64; SAMPLES]; across];
+    for top in (0..height).step_by(factor) {
+        sums.fill([0; SAMPLES]);
+        let mut rows = 0u64;
+        for line in image.rgb.chunks_exact(width * SAMPLES).skip(top).take(factor) {
+            rows += 1;
+            for (sum, block) in sums.iter_mut().zip(line.chunks(factor * SAMPLES)) {
+                for pixel in block.chunks_exact(SAMPLES) {
+                    for (total, &sample) in sum.iter_mut().zip(pixel) {
+                        *total += u64::from(sample);
+                    }
+                }
+            }
+        }
+        for (column, sum) in sums.iter().enumerate() {
+            let columns = width.saturating_sub(column * factor).min(factor) as u64;
+            let count = (rows * columns).max(1);
+            // The mean of `u16` samples fits a `u16`.
+            rgb.extend(sum.map(|total| u16::try_from((total + count / 2) / count).unwrap_or(u16::MAX)));
+        }
+    }
+    Ok(Some(LinearImage {
+        width: i32::try_from(across).unwrap_or(i32::MAX),
+        height: i32::try_from(down).unwrap_or(i32::MAX),
+        rgb,
+        scale: image.scale,
+    }))
 }
 
 /// One table per channel in the order blue, green, red, indexed by the square root of a sample.

@@ -16,12 +16,16 @@
 use serde_json::{Map, Value};
 
 use super::local_store::LocalsKey;
-use super::recipe::{COLOR_BANDS, ColorMix, Detail, DevelopSet, DevelopTone, Geometry, LensRecipe, Presence, Vignette};
+use super::recipe::{
+    COLOR_BANDS, ColorMix, Detail, DevelopSet, DevelopTone, Geometry, LensRecipe, Presence, RawRecipe, Vignette,
+};
 
 /// The newest `process` this build renders.
-const NEWEST_PROCESS: u64 = 2;
+const NEWEST_PROCESS: u64 = 3;
 /// A build without local adjustments would show and export the photo without them.
 const LOCALS_PROCESS: u64 = 2;
+/// A build without sensor development would show and export the camera preview instead.
+const RAW_PROCESS: u64 = 3;
 
 const HIGHLIGHTS: &str = "highlights";
 const SHADOWS: &str = "shadows";
@@ -52,9 +56,14 @@ const LENS_CA_BLUE: &str = "lens_ca_blue";
 const LENS_FALLOFF: &str = "lens_falloff";
 const LENS_FALLOFF_MID: &str = "lens_falloff_mid";
 const LENS_DEFRINGE: &str = "lens_defringe";
+const RAW_SOURCE: &str = "raw_source";
+const RAW_EXPOSURE: &str = "raw_exposure";
+const RAW_TEMPERATURE: &str = "raw_temperature";
+const RAW_TINT: &str = "raw_tint";
+const RAW_RECOVERY: &str = "raw_recovery";
 const PROCESS: &str = "process";
 const LOCALS: &str = "locals";
-const KNOWN: [&str; 31] = [
+const KNOWN: [&str; 36] = [
     HIGHLIGHTS,
     SHADOWS,
     WHITES,
@@ -84,6 +93,11 @@ const KNOWN: [&str; 31] = [
     LENS_FALLOFF,
     LENS_FALLOFF_MID,
     LENS_DEFRINGE,
+    RAW_SOURCE,
+    RAW_EXPOSURE,
+    RAW_TEMPERATURE,
+    RAW_TINT,
+    RAW_RECOVERY,
     PROCESS,
     LOCALS,
 ];
@@ -147,7 +161,20 @@ pub(super) fn read(develop: &Value) -> Result<DevelopSet, Unreadable> {
         falloff_mid: level(LENS_FALLOFF_MID)?,
         defringe: level(LENS_DEFRINGE)?,
     };
-    Ok(DevelopSet { tone, geometry, lens }.clamped())
+    let raw = RawRecipe {
+        source: value(RAW_SOURCE)?,
+        exposure: value(RAW_EXPOSURE)?,
+        temperature: value(RAW_TEMPERATURE)?,
+        tint: value(RAW_TINT)?,
+        recovery: value(RAW_RECOVERY)?,
+    };
+    Ok(DevelopSet {
+        tone,
+        geometry,
+        lens,
+        raw,
+    }
+    .clamped())
 }
 
 /// The key of the local adjustments of `develop`; anything else than a key is unreadable.
@@ -177,7 +204,12 @@ fn locals_process(fields: &Map<String, Value>) -> u64 {
 /// Writes the values into a readable `develop` object. A value of 0 is removed, so an object with no unknown keys is `{}`
 /// for neutral values.
 pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
-    let DevelopSet { tone, geometry, lens } = set.clamped();
+    let DevelopSet {
+        tone,
+        geometry,
+        lens,
+        raw,
+    } = set.clamped();
     for (key, value) in [
         (HIGHLIGHTS, tone.highlights),
         (SHADOWS, tone.shadows),
@@ -204,6 +236,11 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
         (LENS_FALLOFF, i32::from(lens.falloff)),
         (LENS_FALLOFF_MID, i32::from(lens.falloff_mid)),
         (LENS_DEFRINGE, i32::from(lens.defringe)),
+        (RAW_SOURCE, raw.source),
+        (RAW_EXPOSURE, raw.exposure),
+        (RAW_TEMPERATURE, raw.temperature),
+        (RAW_TINT, raw.tint),
+        (RAW_RECOVERY, raw.recovery),
     ] {
         if value == 0 {
             fields.remove(key);
@@ -240,10 +277,10 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
 
 /// The smallest `process` whose builds show `set` as the user saw it; a build reads nothing above its own. A value whose
 /// loss gives a less finished version of the same picture stays at 1. One whose loss would bring back something removed,
-/// drop a local edit or need another decode needs a higher number. No value of the set does yet; the local adjustments
-/// do ([`locals_process`]).
-fn needed_process(_set: &DevelopSet) -> u64 {
-    1
+/// drop a local edit or need another decode needs a higher number: developing from sensor data does, and so do the
+/// local adjustments ([`locals_process`]).
+fn needed_process(set: &DevelopSet) -> u64 {
+    if set.raw.clamped().is_on() { RAW_PROCESS } else { 1 }
 }
 
 /// Whether the object holds something this build must not lose.
@@ -328,7 +365,19 @@ mod tests {
             falloff_mid: -38,
             defringe: 39,
         };
-        DevelopSet { tone, geometry, lens }
+        let raw = RawRecipe {
+            source: 1,
+            exposure: -150,
+            temperature: 12,
+            tint: -13,
+            recovery: 60,
+        };
+        DevelopSet {
+            tone,
+            geometry,
+            lens,
+            raw,
+        }
     }
 
     fn written(set: &DevelopSet) -> Map<String, Value> {
@@ -353,7 +402,8 @@ mod tests {
                 "sharpen": 25, "sharpen_radius": -3, "sharpen_threshold": 26, "noise_luminance": 27,
                 "noise_color": 28, "vignette": -29, "vignette_midpoint": 31, "vignette_feather": -32, "clarity": -33,
                 "dehaze": 34, "texture": -35, "lens_distortion": -34, "lens_ca_red": 35, "lens_ca_blue": -36,
-                "lens_falloff": 37, "lens_falloff_mid": -38, "lens_defringe": 39})
+                "lens_falloff": 37, "lens_falloff_mid": -38, "lens_defringe": 39, "raw_source": 1,
+                "raw_exposure": -150, "raw_temperature": 12, "raw_tint": -13, "raw_recovery": 60, "process": 3})
         );
     }
 
@@ -458,14 +508,40 @@ mod tests {
             json!({"curve": [1, 2, 3, 4]}),
             json!({"curve": [1, "2", 3]}),
             json!({"curve": 3}),
-            json!({"process": 3}),
+            json!({"process": 4}),
             json!({"process": "1"}),
+            json!({"raw_source": "1"}),
             json!({"process": -1}),
         ] {
             assert_eq!(read(&object), Err(Unreadable), "{object}");
         }
         assert!(read(&json!({"process": 1})).is_ok());
         assert!(read(&json!({"process": 2})).is_ok());
+        assert!(read(&json!({"process": 3})).is_ok());
+    }
+
+    #[test]
+    fn a_sensor_development_needs_process_three_and_nothing_is_kept_of_one_that_is_off() {
+        let mut set = DevelopSet::default();
+        set.raw.source = 1;
+        assert_eq!(Value::Object(written(&set)), json!({"raw_source": 1, "process": 3}));
+
+        let off = DevelopSet {
+            raw: RawRecipe {
+                source: 0,
+                exposure: 100,
+                ..RawRecipe::default()
+            },
+            ..DevelopSet::default()
+        };
+        assert!(written(&off).is_empty());
+
+        let wild = json!({"raw_source": 7, "raw_exposure": -1000, "raw_temperature": 1000, "raw_recovery": -1});
+        let raw = read(&wild).expect("readable").raw;
+        assert_eq!(
+            (raw.source, raw.exposure, raw.temperature, raw.recovery),
+            (1, -300, 100, 0)
+        );
     }
 
     #[test]
@@ -480,6 +556,14 @@ mod tests {
         assert_eq!(object, json!({"locals": key.to_hex(), "process": 2}));
         assert_eq!(read_locals_key(&object), Ok(Some(key)));
         assert!(!has_unknown_keys(&fields));
+
+        // With a sensor development the higher one is needed.
+        let mut set = DevelopSet::default();
+        set.raw.source = 1;
+        write(&mut fields, &set);
+        assert_eq!(fields[PROCESS], json!(3));
+        write(&mut fields, &DevelopSet::default());
+        assert_eq!(fields[PROCESS], json!(2));
 
         write_locals(&mut fields, None);
         write(&mut fields, &DevelopSet::default());

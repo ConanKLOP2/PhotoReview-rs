@@ -49,6 +49,7 @@ mod coordinators_traits_q1_killers;
 mod coordinators_transition;
 mod develop_live;
 mod develop_present;
+mod develop_raw;
 mod develop_source;
 mod display_name_roots;
 mod duplicate_cleanup;

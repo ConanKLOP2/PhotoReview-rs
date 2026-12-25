@@ -4,6 +4,9 @@
 //! decoder when that is switched on), then tone and crop (E2/E7a), then the longest side, then encode and publish (E6a).
 //! The source photo is only read.
 //!
+//! A RAW developed from its sensor data is decoded in full here and never exported from its preview: without the decoder,
+//! or when it fails, the export is refused.
+//!
 //! Several requests of one photo (the versions of its edits) are rendered from one decoded picture; when there is no
 //! memory for a second full-size buffer, the photo is read again for each.
 
@@ -17,13 +20,16 @@ use pr_app::coordinators::export::{
 };
 use pr_core::abstractions::{FileSystem, SourceReadPriority};
 use pr_core::catalog::types::is_raw_path;
+use pr_core::edit::recipe::RawRecipe;
 use pr_core::edit::store::identify;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest, PlatformImage, SourceBytes};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
+use pr_imaging::develop::raw_base::make_base;
 use pr_imaging::develop::render::{LookError, render_look_owned};
 use pr_imaging::develop::{Look, RenderScale};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
+use pr_imaging::raw_linear::{HighlightMode, LinearRawDecoder};
 use pr_imaging::service::{PreviewImage, PreviewImageService};
 use pr_platform_win::wic::export::{ExportError, encode_export_jpeg, publish_export, publish_version_export};
 use pr_platform_win::wic::export_exif::ExportExif;
@@ -108,6 +114,7 @@ pub struct WicJpegExporter {
     decoder: Arc<dyn ImageDecoder>,
     full_raw: FullRawDecode,
     cached: CachedBytes,
+    linear: Option<Arc<dyn LinearRawDecoder>>,
     renderer: ExportRenderer,
     encoder: ExportEncoder,
 }
@@ -157,8 +164,18 @@ impl WicJpegExporter {
             decoder,
             full_raw,
             cached,
+            linear: None,
             renderer: Box::new(render_look_owned),
             encoder: Box::new(encode_export_jpeg),
+        }
+    }
+
+    /// The decoder of sensor data, for a RAW developed from it.
+    #[must_use]
+    pub fn with_linear(self, linear: Arc<dyn LinearRawDecoder>) -> Self {
+        Self {
+            linear: Some(linear),
+            ..self
         }
     }
 
@@ -247,6 +264,59 @@ impl WicJpegExporter {
         Ok((image, bytes, preview_only))
     }
 
+    /// The full-size base of a RAW developed with `recipe` from its sensor data, and the bytes of the file.
+    fn read_sensor(
+        &self,
+        path: &str,
+        recipe: &RawRecipe,
+        fresh: bool,
+        cancel: &CancelToken,
+    ) -> Result<(PixelBuffer, SourceBytes), ExportFailure> {
+        let linear = self
+            .linear
+            .as_ref()
+            .filter(|_| is_raw_path(path))
+            .ok_or_else(|| ExportFailure::Decode("no decoder for the sensor data of this photo".to_owned()))?;
+        let request = DecodeRequest::with_box(path, DecodeBox::UNBOUNDED).with_priority(SourceReadPriority::Viewer);
+        let decoded = linear.decode_linear(&request, HighlightMode::Blend, cancel);
+        // A cancel wins over whatever the decode ended with.
+        check(cancel)?;
+        let image = decoded.map_err(decode_failure).map_err(|failure| {
+            if matches!(failure, ExportFailure::Decode(_)) && !self.file_system.file_exists(Path::new(path)) {
+                ExportFailure::PhotoMissing
+            } else {
+                failure
+            }
+        })?;
+        let base = make_base(&image, recipe, i64::MAX).map_err(|error| ExportFailure::Process(error.to_string()))?;
+        drop(image);
+        check(cancel)?;
+        let bytes = if fresh {
+            self.file_bytes(path)?
+        } else {
+            self.source_bytes(path)?
+        };
+        Ok((base, bytes))
+    }
+
+    /// The bytes the pixels and the EXIF come from must be the picture every requested version was made for.
+    fn check_picture(source: &SourceBytes, requests: &[ExportRequest]) -> Result<(), ExportFailure> {
+        if requests.iter().all(|request| request.version.is_none()) {
+            return Ok(());
+        }
+        let found = identify(&mut Cursor::new(&source[..]))
+            .map_err(|error| ExportFailure::Decode(error.to_string()))?
+            .fingerprint;
+        if requests
+            .iter()
+            .filter_map(|request| request.version)
+            .any(|version| version.picture != found)
+        {
+            return Err(ExportFailure::OtherPicture);
+        }
+        Ok(())
+    }
+
     /// The photo of `requests`, decoded. Refused when it is not the picture a requested version was made for.
     fn load(
         &self,
@@ -258,20 +328,20 @@ impl WicJpegExporter {
         stage(ExportStage::Reading);
         check(cancel)?;
         let versioned = requests.iter().any(|request| request.version.is_some());
-        let (image, source, preview_only) = self.read(path, versioned, cancel)?;
-        if versioned {
-            // The bytes the pixels and the EXIF come from; a RAW decoder read the same file just before.
-            let found = identify(&mut Cursor::new(&source[..]))
-                .map_err(|error| ExportFailure::Decode(error.to_string()))?
-                .fingerprint;
-            if requests
-                .iter()
-                .filter_map(|request| request.version)
-                .any(|version| version.picture != found)
-            {
-                return Err(ExportFailure::OtherPicture);
-            }
+        // A request with sensor values is loaded alone (`export_each`).
+        if let Some(raw) = requests.iter().map(|request| request.edit.raw).find(RawRecipe::is_on) {
+            let (base, source) = self.read_sensor(path, &raw, versioned, cancel)?;
+            Self::check_picture(&source, requests)?;
+            return Ok(Loaded {
+                pixels: Arc::new(base),
+                scale: RenderScale::FULL,
+                exif: ExportExif::of(&source),
+                preview_only: false,
+            });
         }
+        let (image, source, preview_only) = self.read(path, versioned, cancel)?;
+        // The bytes the pixels and the EXIF come from; a RAW decoder read the same file just before.
+        Self::check_picture(&source, requests)?;
         if image.is_degraded_fallback() {
             return Err(ExportFailure::ReducedOnly);
         }
@@ -403,8 +473,11 @@ impl JpegExporter for WicJpegExporter {
         let Some(path) = requests.first().map(|request| request.source.as_str()) else {
             return Vec::new();
         };
-        // One decode serves one photo only.
-        if requests.iter().any(|request| request.source != path) {
+        // One decode serves one photo only, and a base from sensor data one set of sensor values only.
+        if requests
+            .iter()
+            .any(|request| request.source != path || request.edit.raw.is_on())
+        {
             return requests
                 .iter()
                 .map(|request| self.export(request, cancel, stage))

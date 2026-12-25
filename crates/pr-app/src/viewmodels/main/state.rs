@@ -15,6 +15,7 @@ use std::fmt;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
+use crate::coordinators::raw_sensor::RawSensorBackend;
 use pr_core::abstractions::{DialogService, FileSystem, Log, SkippedEntry};
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::catalog::review_catalog::ReviewCatalog;
@@ -1160,6 +1161,11 @@ impl MainViewModel {
         self.presenter.set_develop(source, renderer);
     }
 
+    /// Rust-only: connects the decoder of "develop from sensor data". Once, before the first photo.
+    pub fn set_raw_sensor(&mut self, backend: RawSensorBackend) {
+        self.presenter.set_raw_sensor(backend);
+    }
+
     /// C# `Compare` (the instance lives in the presenter).
     pub fn compare(&self) -> &CompareViewModel {
         self.presenter.compare()
@@ -1702,6 +1708,8 @@ impl MainViewModel {
         }
         // Rust-only (E4): edit mode follows the photo on screen. Every presentation passes here.
         result.merge(self.sync_edit_mode());
+        // Rust-only: after it, so that the line about sensor data is the one that stays.
+        result.merge(self.sync_raw_notice());
         // Rust-only (W4): a wait for Develop ends here when the photo arrived or another one is selected.
         result.merge(self.sync_develop_intent());
         result

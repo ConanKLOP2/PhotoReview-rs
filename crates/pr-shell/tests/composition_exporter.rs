@@ -19,9 +19,11 @@ use pr_imaging::decode_types::{
     DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage, SourceBytes,
 };
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
-use pr_imaging::develop::render::render_look_owned;
-use pr_imaging::develop::{CropRecipe, Look, RenderScale, ToneRecipe};
+use pr_imaging::develop::raw_base::make_base;
+use pr_imaging::develop::render::{render_look, render_look_owned};
+use pr_imaging::develop::{CropRecipe, LensRecipe, Look, RawRecipe, RenderScale, ToneRecipe};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
+use pr_imaging::raw_linear::{HighlightMode, LinearImage, LinearRawDecoder};
 use pr_platform_win::wic::export_exif::ExportExif;
 use pr_shell::composition::exporter::{FullRawDecode, WicJpegExporter};
 use pr_test_support::{FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan};
@@ -946,4 +948,154 @@ fn an_existing_version_file_is_kept_and_the_next_name_is_used() {
 
     assert_eq!(results, [written("a v2 (2).jpg")]);
     assert_eq!(read(&disk, r"C:\photos\Export\a v2.jpg"), b"keep");
+}
+
+const RAW_SOURCE: &str = r"C:\photos\a.cr3";
+
+/// The sensor data; `None`: the decode fails.
+struct Linear(Option<LinearImage>);
+
+/// A 6 x 4 mid grey.
+fn sensor_data() -> LinearImage {
+    LinearImage {
+        width: 6,
+        height: 4,
+        rgb: vec![32_768; 6 * 4 * 3],
+        scale: 1.0,
+    }
+}
+
+impl LinearRawDecoder for Linear {
+    fn decode_linear(
+        &self,
+        _request: &DecodeRequest,
+        _highlight: HighlightMode,
+        _cancel: &CancelToken,
+    ) -> Result<LinearImage, DecodeError> {
+        self.0.clone().ok_or_else(|| DecodeError::InvalidData {
+            message: "broken".to_owned(),
+        })
+    }
+}
+
+fn from_sensor() -> ExportRequest {
+    let mut request = request(RAW_SOURCE);
+    request.edit = Look {
+        raw: RawRecipe {
+            source: 1,
+            exposure: 50,
+            ..RawRecipe::default()
+        },
+        ..Look::default()
+    };
+    request
+}
+
+#[test]
+fn a_raw_from_sensor_data_is_exported_at_full_size_and_never_from_its_preview() {
+    let disk = disk();
+    disk.add_file(RAW_SOURCE, b"sensor");
+    let preview = Arc::new(Decoder::default());
+    let (exporter, encoded) = exporter(disk, Arc::clone(&preview));
+    let exporter = exporter.with_linear(Arc::new(Linear(Some(sensor_data()))));
+    let request = from_sensor();
+
+    let exported = run(&exporter, &request).expect("export");
+
+    assert_eq!((exported.width, exported.height, exported.preview_only), (6, 4, false));
+    assert_eq!(*lock(&preview.calls), 0);
+    let base = make_base(&sensor_data(), &request.edit.raw, i64::MAX).expect("base");
+    assert_eq!(*lock(&encoded), [base.bytes().expect("bytes").to_vec()]);
+}
+
+#[test]
+fn a_raw_whose_sensor_data_cannot_be_decoded_is_not_exported() {
+    let disk = disk();
+    disk.add_file(RAW_SOURCE, b"sensor");
+    let preview = Arc::new(Decoder::default());
+    let (without, encoded_without) = exporter(disk.clone(), Arc::clone(&preview));
+    let (failing, encoded_failing) = exporter(disk, Arc::clone(&preview));
+    let failing = failing.with_linear(Arc::new(Linear(None)));
+
+    assert!(matches!(run(&without, &from_sensor()), Err(ExportFailure::Decode(_))));
+    assert_eq!(
+        run(&failing, &from_sensor()),
+        Err(ExportFailure::Decode("broken".to_owned()))
+    );
+
+    assert_eq!(*lock(&preview.calls), 0);
+    assert!(lock(&encoded_without).is_empty() && lock(&encoded_failing).is_empty());
+}
+
+#[test]
+fn spots_masks_and_lens_values_are_exported_on_the_sensor_picture() {
+    // Columns of changing grey, so that a copied spot shows.
+    let sensor = LinearImage {
+        width: 640,
+        height: 320,
+        rgb: (0..320)
+            .flat_map(|_| (0..640_u16).flat_map(|x| [5_000 + (x % 64) * 800; 3]))
+            .collect(),
+        scale: 1.0,
+    };
+    let mask = Mask {
+        on: true,
+        invert: false,
+        shape: Shape::Linear {
+            from: Point { x: 50_000, y: 0 },
+            to: Point { x: 50_000, y: 60_000 },
+        },
+        tone: MaskTone {
+            exposure: 100,
+            ..MaskTone::default()
+        },
+    };
+    let spot = Spot {
+        mode: SpotMode::Clone,
+        target: Point { x: 25_000, y: 50_000 },
+        source: Point { x: 72_000, y: 50_000 },
+        radius: 3_000,
+        feather: 25,
+        opacity: 100,
+    };
+    let recipe = EditRecipe {
+        lens: LensRecipe {
+            distortion: 40,
+            falloff: 30,
+            ..LensRecipe::default()
+        },
+        raw: RawRecipe {
+            source: 1,
+            exposure: 50,
+            ..RawRecipe::default()
+        },
+        locals: Some(Arc::new(Locals {
+            masks: vec![Arc::new(mask)],
+            spots: vec![spot],
+        })),
+        ..EditRecipe::default()
+    };
+    let disk = disk();
+    disk.add_file(RAW_SOURCE, b"sensor");
+    let preview = Arc::new(Decoder::default());
+    let (exporter, encoded) = exporter(disk, Arc::clone(&preview));
+    let exporter = exporter.with_linear(Arc::new(Linear(Some(sensor.clone()))));
+    let mut request = request(RAW_SOURCE);
+    request.edit = Look::of(&recipe);
+
+    let exported = run(&exporter, &request).expect("export");
+
+    assert_eq!((exported.width, exported.height), (640, 320));
+    assert_eq!(*lock(&preview.calls), 0);
+    let base = make_base(&sensor, &recipe.raw, i64::MAX).expect("base");
+    let whole = render_look(&base, &request.edit).expect("render").expect("edited");
+    let without_spot = render_look(&base, &request.edit.without_spots())
+        .expect("render")
+        .expect("edited");
+    let encoded = lock(&encoded);
+    assert!(
+        encoded[0] == whole.bytes().expect("bytes"),
+        "every edit is in the export"
+    );
+    assert!(encoded[0] != without_spot.bytes().expect("bytes"), "the spot too");
 }

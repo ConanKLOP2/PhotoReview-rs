@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use pr_core::edit::recipe::{
     CROP_OFFSET_LIMIT, CROP_SIZE_FULL, ColorMix, CropRecipe, EXPOSURE_LIMIT, EditRecipe, LENS_MIDPOINT_LIMIT,
-    SHARPEN_LIMIT, SHARPEN_RADIUS_MAX, SHARPEN_RADIUS_MIN, SLIDER_LIMIT, STRAIGHTEN_LIMIT,
+    RAW_EXPOSURE_LIMIT, RAW_RECOVERY_LIMIT, RawRecipe, SHARPEN_LIMIT, SHARPEN_RADIUS_MAX, SHARPEN_RADIUS_MIN,
+    SLIDER_LIMIT, STRAIGHTEN_LIMIT,
 };
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::text::eq_ignore_case;
@@ -552,6 +553,51 @@ impl EditParam {
             Self::CropSize => (1, CROP_SIZE_FULL),
             Self::CropX | Self::CropY => (-CROP_OFFSET_LIMIT, CROP_OFFSET_LIMIT),
             Self::Straighten => (-STRAIGHTEN_LIMIT, STRAIGHTEN_LIMIT),
+        }
+    }
+}
+
+/// A value of "develop from sensor data". Not an [`EditParam`]: the keys do not walk these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RawField {
+    Exposure,
+    Temperature,
+    Tint,
+    Recovery,
+}
+
+impl RawField {
+    /// Every value, in the order of the panel's rows.
+    pub const ALL: [Self; 4] = [Self::Exposure, Self::Temperature, Self::Tint, Self::Recovery];
+
+    pub fn value(self, raw: &RawRecipe) -> i32 {
+        match self {
+            Self::Exposure => raw.exposure,
+            Self::Temperature => raw.temperature,
+            Self::Tint => raw.tint,
+            Self::Recovery => raw.recovery,
+        }
+    }
+
+    /// `recipe` with this value at `value`, inside its range. Without sensor development nothing changes.
+    #[must_use]
+    pub fn set_to(self, mut recipe: EditRecipe, value: i32) -> EditRecipe {
+        match self {
+            Self::Exposure => recipe.raw.exposure = value,
+            Self::Temperature => recipe.raw.temperature = value,
+            Self::Tint => recipe.raw.tint = value,
+            Self::Recovery => recipe.raw.recovery = value,
+        }
+        recipe.clamped()
+    }
+
+    /// The lowest and highest value a slider offers.
+    #[must_use]
+    pub fn range(self) -> (i32, i32) {
+        match self {
+            Self::Exposure => (-RAW_EXPOSURE_LIMIT, RAW_EXPOSURE_LIMIT),
+            Self::Temperature | Self::Tint => (-SLIDER_LIMIT, SLIDER_LIMIT),
+            Self::Recovery => (0, RAW_RECOVERY_LIMIT),
         }
     }
 }

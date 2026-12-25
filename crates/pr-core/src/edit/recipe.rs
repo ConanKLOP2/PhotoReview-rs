@@ -31,6 +31,11 @@ pub const SHARPEN_RADIUS_MAX: i32 = 20;
 /// Limit of the corner light midpoint, either way.
 pub const LENS_MIDPOINT_LIMIT: i32 = 50;
 
+/// Exposure of a sensor development is in hundredths of an EV: ±3 EV.
+pub const RAW_EXPOSURE_LIMIT: i32 = 300;
+/// Largest highlight recovery of a sensor development.
+pub const RAW_RECOVERY_LIMIT: i32 = 100;
+
 /// The colour ranges of [`ColorMix`].
 pub const COLOR_BANDS: usize = 8;
 
@@ -270,6 +275,45 @@ impl LensRecipe {
     }
 }
 
+/// The settings of "develop from sensor data" (RAW only), all integers. They choose what the 8-bit base of the photo
+/// is made from; every other value of a recipe then works on that base.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RawRecipe {
+    /// 0: the photo is not developed from sensor data and the other values mean nothing; 1: it is.
+    pub source: i32,
+    /// Exposure in hundredths of an EV, `-300..=300`; positive is brighter.
+    pub exposure: i32,
+    /// `-100..=100`, positive is warmer; relative to the white balance of the camera.
+    pub temperature: i32,
+    /// `-100..=100`, positive is more magenta.
+    pub tint: i32,
+    /// Highlight recovery, `0..=100`.
+    pub recovery: i32,
+}
+
+impl RawRecipe {
+    /// Every value inside its range; everything zero when `source` is 0.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        let source = self.source.clamp(0, 1);
+        if source == 0 {
+            return Self::default();
+        }
+        Self {
+            source,
+            exposure: self.exposure.clamp(-RAW_EXPOSURE_LIMIT, RAW_EXPOSURE_LIMIT),
+            temperature: self.temperature.clamp(-SLIDER_LIMIT, SLIDER_LIMIT),
+            tint: self.tint.clamp(-SLIDER_LIMIT, SLIDER_LIMIT),
+            recovery: self.recovery.clamp(0, RAW_RECOVERY_LIMIT),
+        }
+    }
+
+    /// The photo is developed from its sensor data.
+    pub fn is_on(&self) -> bool {
+        self.source > 0
+    }
+}
+
 /// The crop of one photo, all integers, applied to the upright image (orientation already applied). The values are relative, so a
 /// preview, the full-size image and an export keep the same part (to within a pixel of rounding). A value outside its range is
 /// clamped by [`CropRecipe::clamped`]. The default keeps the whole image.
@@ -501,6 +545,7 @@ pub struct DevelopSet {
     pub tone: DevelopTone,
     pub geometry: Geometry,
     pub lens: LensRecipe,
+    pub raw: RawRecipe,
 }
 
 impl DevelopSet {
@@ -511,6 +556,7 @@ impl DevelopSet {
             tone: self.tone.clamped(),
             geometry: self.geometry.clamped(),
             lens: self.lens.clamped(),
+            raw: self.raw.clamped(),
         }
     }
 
@@ -532,6 +578,8 @@ pub struct EditRecipe {
     pub develop: DevelopTone,
     pub geometry: Geometry,
     pub lens: LensRecipe,
+    /// Develop from the sensor data of a RAW.
+    pub raw: RawRecipe,
     /// The masks; `None` when there are none. `edits.json` holds only the key of their file, so a recipe read from it
     /// has `None` until somebody loads that file.
     pub locals: Option<Arc<Locals>>,
@@ -551,12 +599,14 @@ impl EditRecipe {
             develop,
             geometry,
             lens,
+            raw,
             locals: _,
         } = self;
         DevelopSet {
             tone: *develop,
             geometry: *geometry,
             lens: *lens,
+            raw: *raw,
         }
     }
 
@@ -572,6 +622,7 @@ impl EditRecipe {
             develop: self.develop.clamped(),
             geometry: self.geometry.clamped(),
             lens: self.lens.clamped(),
+            raw: self.raw.clamped(),
             locals: self.locals.clone().filter(|locals| !locals.is_empty()),
         }
     }

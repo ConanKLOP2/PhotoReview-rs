@@ -39,7 +39,7 @@ use pr_core::edit::recipe::EditRecipe;
 
 pub use pr_core::edit::recipe::{
     COLOR_BANDS, CROP_OFFSET_LIMIT, CROP_RATIO_LIMIT, CROP_SIZE_FULL, ColorMix, CropRecipe, CropRect, Detail,
-    DevelopTone, Geometry, LENS_MIDPOINT_LIMIT, LensRecipe, Presence, STRAIGHTEN_LIMIT, Vignette,
+    DevelopTone, Geometry, LENS_MIDPOINT_LIMIT, LensRecipe, Presence, RawRecipe, STRAIGHTEN_LIMIT, Vignette,
 };
 
 /// Exposure limit in hundredths of an EV (`+-2 EV`).
@@ -128,6 +128,9 @@ pub struct Look {
     pub geometry: Geometry,
     pub crop: Option<CropRecipe>,
     pub lens: LensRecipe,
+    /// Of a RAW: the base that all of the above is applied to is made from the sensor data with these. The renderer
+    /// does not read it: whoever renders gives it that base.
+    pub raw: RawRecipe,
     pub locals: Option<Arc<Locals>>,
 }
 
@@ -145,6 +148,7 @@ impl Look {
             mut develop,
             geometry,
             lens,
+            raw,
             locals,
         } = recipe.clamped();
         let locals = locals.filter(|locals| !locals.spots.is_empty() || locals.masks.iter().any(changes));
@@ -166,6 +170,7 @@ impl Look {
             geometry,
             crop,
             lens,
+            raw,
             locals,
         }
     }

@@ -12,6 +12,8 @@
 //! - A photo with an edit this window knows (made here, or read when the photo was shown) gets it drawn into its
 //!   thumbnail on a worker, one batch at a time, not while a slider is held. An edit stored earlier and not read yet is
 //!   not shown: nothing is read for it.
+//! - A RAW developed from its sensor data is drawn from the developed picture made in this session. Without one its
+//!   cell keeps the preview and says "RAW pending": decoding for every thumbnail costs too much.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -80,6 +82,8 @@ pub struct PhotoBadge {
     pub marked: bool,
     /// Has an edit this window knows.
     pub edited: bool,
+    /// Developed from sensor data, but the cell still shows the preview.
+    pub raw_pending: bool,
 }
 
 /// A thumbnail with the edit of its photo.
@@ -196,7 +200,16 @@ impl MainViewModel {
         let mut shown = HashMap::new();
         for request in &state.visible {
             if let Some(look) = self.presenter.edit_of(&request.path) {
-                shown.insert(ignore_case_key(&request.path), (look, loader.get(&request.path)));
+                let pixels = if look.raw.is_on() {
+                    // Never the preview: it would pass for the developed photo.
+                    let Some(made) = self.presenter.raw_thumbnail(&request.path, &look.raw) else {
+                        continue;
+                    };
+                    Some(made)
+                } else {
+                    loader.get(&request.path)
+                };
+                shown.insert(ignore_case_key(&request.path), (look, pixels));
             }
         }
         self.workspace
@@ -279,7 +292,10 @@ impl MainViewModel {
     pub fn thumbnail_of(&self, path: &str) -> Option<Arc<PixelBuffer>> {
         let state = &self.workspace.thumbnails;
         let pixels = state.loader.as_ref()?.get(path)?;
-        if self.presenter.edit_of(path).is_none() {
+        let Some(look) = self.presenter.edit_of(path) else {
+            return Some(pixels);
+        };
+        if look.raw.is_on() && self.presenter.raw_thumbnail(path, &look.raw).is_none() {
             return Some(pixels);
         }
         let drawn = state.edited.get(&ignore_case_key(path));
@@ -288,10 +304,13 @@ impl MainViewModel {
 
     /// What the cell of `path` shows besides the picture.
     pub fn photo_badge(&self, path: &str) -> PhotoBadge {
+        let look = self.presenter.edit_of(path);
         let mut badge = PhotoBadge {
             quick: self.quick_holds(path),
             marked: self.survey_marks.contains(path),
-            edited: self.presenter.edit_of(path).is_some(),
+            edited: look.is_some(),
+            raw_pending: look
+                .is_some_and(|look| look.raw.is_on() && self.presenter.raw_thumbnail(path, &look.raw).is_none()),
             ..PhotoBadge::default()
         };
         if !self.rating_enabled() {

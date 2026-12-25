@@ -10,7 +10,8 @@ use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
 use pr_core::edit::local_store::{LocalStore, LocalsKey};
 use pr_core::edit::preset::{PresetStore, PresetValues};
 use pr_core::edit::recipe::{
-    ColorMix, CropRecipe, Detail, DevelopSet, DevelopTone, EditRecipe, Geometry, LensRecipe, Presence, Vignette,
+    ColorMix, CropRecipe, Detail, DevelopSet, DevelopTone, EditRecipe, Geometry, LensRecipe, Presence, RawRecipe,
+    Vignette,
 };
 use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange, identify};
 use pr_core::io::physical::PhysicalFileSystem;
@@ -151,6 +152,7 @@ fn everything() -> EditRecipe {
             straighten: -120,
         },
         lens: LensRecipe::default(),
+        raw: RawRecipe::default(),
         locals: None,
     }
 }
@@ -452,6 +454,37 @@ fn a_reader_without_local_adjustments_refuses_them_and_keeps_their_key() {
 
     let entry = json_of(&file)["edits"][0].clone();
     assert_eq!(entry["develop"], json!({"locals": key.to_hex(), "process": 2}));
+}
+
+#[test]
+fn a_reader_without_sensor_development_refuses_a_photo_that_uses_it() {
+    let root = TempRoot::new("edit-previous-raw");
+    let file = root.path().join("edits.json");
+    let recipe = EditRecipe {
+        raw: RawRecipe {
+            source: 1,
+            exposure: 50,
+            ..RawRecipe::default()
+        },
+        ..EditRecipe::default()
+    };
+    store(&file).save(PHOTO, print(b"one"), &recipe).expect("save");
+    let before = text(&file);
+    assert_eq!(
+        json_of(&file)["edits"][0]["develop"],
+        json!({"raw_source": 1, "raw_exposure": 50, "process": 3})
+    );
+    let older = previous_store(&file);
+
+    let book = older.load().expect("previous load");
+    let identity = previous::store::identify(&mut Cursor::new(b"one")).expect("identity");
+    assert_eq!(
+        book.find(PHOTO, &identity, &|_| true),
+        previous::store::Match::Unreadable
+    );
+    let reset = older.save(PHOTO, previous_print(b"one"), &old::EditRecipe::default());
+    assert!(reset.is_err(), "{reset:?}");
+    assert_eq!(text(&file), before);
 }
 
 /// Local adjustments, lens corrections and presence values on top of [`everything`].

@@ -3,8 +3,8 @@
 //! of the same values between photos.
 //!
 //! A preset and a copy hold every tone, colour and curve value: applying or pasting never changes the crop, the turns,
-//! the straighten angle, the lens corrections or the local adjustments. A copy also keeps the lens corrections of its
-//! photo, which only a paste of their own gives to another ([`EditClipboard::lens`]).
+//! the straighten angle, the lens corrections, the sensor development of a RAW or the local adjustments. A copy also
+//! keeps the lens corrections of its photo, which only a paste of their own gives to another ([`EditClipboard::lens`]).
 //!
 //! ```json
 //! {"version": 1, "presets": [{"name": "Warm", "exposure": 20, "temperature": 15, "tint": 0, "contrast": 5,
@@ -102,8 +102,8 @@ impl PresetValues {
         }
     }
 
-    /// `recipe` with these values; its crop, turns, straighten angle, lens corrections and local adjustments are
-    /// returned as they are.
+    /// `recipe` with these values; its crop, turns, straighten angle, lens corrections, sensor development and local
+    /// adjustments are returned as they are.
     #[must_use]
     pub fn apply_to(self, recipe: &EditRecipe) -> EditRecipe {
         let values = self.clamped();
@@ -116,6 +116,7 @@ impl PresetValues {
             develop: values.develop,
             geometry: recipe.geometry,
             lens: recipe.lens,
+            raw: recipe.raw,
             locals: recipe.locals.clone(),
         }
     }
@@ -144,8 +145,8 @@ impl EditClipboard {
         self.copied.is_none()
     }
 
-    /// `target` with the copied values and its own crop, geometry, lens corrections and local adjustments; `None` when
-    /// nothing has been copied.
+    /// `target` with the copied values and its own crop, geometry, lens corrections, sensor development and local
+    /// adjustments; `None` when nothing has been copied.
     #[must_use]
     pub fn paste(&self, target: &EditRecipe) -> Option<EditRecipe> {
         self.copied.map(|(values, _)| values.apply_to(target))

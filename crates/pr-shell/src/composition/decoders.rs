@@ -11,11 +11,13 @@ use pr_core::sync::CancelToken;
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder, PlatformImageCodec};
 use pr_imaging::factory::DecoderProvider;
 use pr_imaging::memory_headroom::MemoryInfoSource;
+use pr_imaging::raw_linear::LinearRawDecoder;
 use pr_imaging_raw::{RawFormat, RawPreviewFallback};
 use pr_libraw::decoder::{LibRawApi, LibRawDecoder};
 use pr_platform_win::wic::decoder::WicDirectDecoder;
 use pr_turbojpeg::decoder::{FineScaler, TurboJpegDecoder, TurboJpegTexts};
 
+use pr_app::coordinators::raw_sensor::RawSensorBackend;
 use pr_app::misc::app_log::AppLog;
 
 /// C# `(bool Available, string? Reason)` of a probe. Invariant (both real probes): `available == reason.is_none()`.
@@ -148,6 +150,28 @@ impl fmt::Debug for DecoderDeps {
         f.debug_struct("DecoderDeps")
             .field("codec", &self.codec.name())
             .finish_non_exhaustive()
+    }
+}
+
+/// Rust-only: the LibRaw decoder of 16-bit linear sensor data.
+pub fn linear_decoder(deps: &DecoderDeps) -> Arc<dyn LinearRawDecoder> {
+    Arc::new(
+        LibRawDecoder::new(
+            Arc::clone(&deps.codec),
+            Arc::clone(&deps.libraw_api),
+            Arc::clone(&deps.memory_info),
+        )
+        .with_shared_file_read(),
+    )
+}
+
+/// Rust-only: what "develop from sensor data" needs; without LibRaw it carries the reason of the probe.
+pub fn raw_sensor_backend(deps: &DecoderDeps, libraw: &ProbeFn) -> RawSensorBackend {
+    let probed = libraw();
+    RawSensorBackend {
+        decoder: linear_decoder(deps),
+        memory: Arc::clone(&deps.memory_info),
+        unavailable: (!probed.available).then(|| probed.reason.unwrap_or_default()),
     }
 }
 

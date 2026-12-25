@@ -1181,7 +1181,7 @@ fn an_adopt_does_not_replace_a_gone_entry_with_unknown_keys() {
 
 #[test]
 fn an_unreadable_edit_affects_that_photo_only_and_is_not_overwritten() {
-    for develop in [r#"{"process":3}"#, r#"{"highlights":"5"}"#, r#"{"curve":[1,2]}"#, "7"] {
+    for develop in [r#"{"process":4}"#, r#"{"highlights":"5"}"#, r#"{"curve":[1,2]}"#, "7"] {
         let f = Fixture::new();
         let bad = entry(r"C:\a.jpg", b"x", &format!(r#","exposure":3,"develop":{develop}"#));
         let good = entry(r"C:\b.jpg", b"yy", r#","exposure":5"#);
@@ -1237,8 +1237,8 @@ fn a_live_record_goes_to_the_copy_an_older_adopt_put_in_place_of_its_gone_entry(
 #[test]
 fn an_unreadable_edit_is_reported_for_a_rewritten_file_and_a_gone_entry() {
     let f = Fixture::new();
-    let rewritten = entry(r"C:\a.tif", b"x", r#","develop":{"process":3}"#);
-    let gone = entry(r"C:\b.jpg", b"zzz", r#","gone":true,"develop":{"process":3}"#);
+    let rewritten = entry(r"C:\a.tif", b"x", r#","develop":{"process":4}"#);
+    let gone = entry(r"C:\b.jpg", b"zzz", r#","gone":true,"develop":{"process":4}"#);
     f.put(format!(r#"{{"version":1,"edits":[{rewritten},{gone}]}}"#).as_bytes());
 
     assert_eq!(f.found(r"C:\a.tif", b"yy"), Match::Unreadable);
@@ -1248,7 +1248,7 @@ fn an_unreadable_edit_is_reported_for_a_rewritten_file_and_a_gone_entry() {
 #[test]
 fn a_reset_of_a_copy_stays_reset_beside_an_unreadable_edit() {
     let f = Fixture::new();
-    let bad = entry(r"C:\a.jpg", b"x", r#","develop":{"process":3}"#);
+    let bad = entry(r"C:\a.jpg", b"x", r#","develop":{"process":4}"#);
     let mine = entry(r"C:\b.jpg", b"x", r#","exposure":5"#);
     f.put(format!(r#"{{"version":1,"edits":[{bad},{mine}]}}"#).as_bytes());
 
@@ -1437,7 +1437,7 @@ fn every_photo_is_matched_against_the_file_as_it_was() {
 #[test]
 fn an_earlier_copy_of_a_batch_does_not_change_what_a_later_one_takes() {
     // The old entry of `b.jpg`: unreadable, and with a key this build does not know.
-    for develop in [r#"{"process":3}"#, r#"{"halo":1}"#] {
+    for develop in [r#"{"process":4}"#, r#"{"halo":1}"#] {
         for b_first in [false, true] {
             let f = Fixture::new();
             let c = f.path("c.jpg");
@@ -1500,7 +1500,7 @@ fn an_ambiguous_and_an_unreadable_photo_are_reported_and_the_others_written() {
     let entries = [
         entry(&a, b"x", r#","exposure":1"#),
         entry(&b, b"x", r#","exposure":2"#),
-        entry(&bad, b"yy", r#","develop":{"process":3}"#),
+        entry(&bad, b"yy", r#","develop":{"process":4}"#),
     ];
     f.put(format!(r#"{{"version":1,"edits":[{}]}}"#, entries.join(",")).as_bytes());
 
@@ -1549,7 +1549,7 @@ fn a_lookup_among_mixed_pictures_takes_only_its_own_in_file_order() {
         entry(other, b"yy", r#","exposure":9"#),
         entry(b, b"x", r#","exposure":2"#),
         entry(c, b"x", r#","exposure":2"#),
-        entry(bad, b"zzz", r#","develop":{"process":3}"#),
+        entry(bad, b"zzz", r#","develop":{"process":4}"#),
         entry(e, b"yy", r#","exposure":8"#),
         entry(gone, b"qq", r#","exposure":3,"gone":true"#),
     ];

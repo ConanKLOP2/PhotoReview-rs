@@ -10,7 +10,9 @@ use std::time::Duration;
 use pr_core::edit::preset::{
     EditClipboard, MAX_NAME_CHARS, Preset, PresetStore, PresetValues, SaveOutcome, preset_name,
 };
-use pr_core::edit::recipe::{ColorMix, CropRecipe, Detail, DevelopTone, EditRecipe, Geometry, Presence, Vignette};
+use pr_core::edit::recipe::{
+    ColorMix, CropRecipe, Detail, DevelopTone, EditRecipe, Geometry, Presence, RawRecipe, Vignette,
+};
 use pr_core::edit::store::{EditStore, Fingerprint};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
@@ -318,7 +320,7 @@ fn unknown_keys_inside_develop_survive_a_replacement() {
 fn a_preset_of_a_newer_process_is_not_offered_and_not_replaced() {
     let f = Fixture::new();
     f.put(
-        br#"{"version":1,"presets":[{"name":"new","develop":{"process":3,"stamp":{}}},
+        br#"{"version":1,"presets":[{"name":"new","develop":{"process":4,"stamp":{}}},
           {"name":"NEW","exposure":1},{"name":"b"}]}"#,
     );
     let before = f.text();
@@ -332,7 +334,7 @@ fn a_preset_of_a_newer_process_is_not_offered_and_not_replaced() {
     assert_eq!(f.text(), before);
     // The other presets can still be saved, and it stays.
     save(&store, "c", values(1, 0, 0, 0));
-    assert_eq!(json(&f.text())["presets"][0]["develop"]["process"], 3);
+    assert_eq!(json(&f.text())["presets"][0]["develop"]["process"], 4);
 }
 
 #[test]
@@ -899,4 +901,24 @@ fn an_old_preset_applied_over_a_recipe_sets_the_pixel_values_to_zero() {
     let target = pixel_values(3).apply_to(&EditRecipe::default());
     let applied = developed(5).apply_to(&target);
     assert_eq!(applied.develop, DEVELOP);
+}
+
+#[test]
+fn a_preset_and_a_copy_leave_the_sensor_development_of_the_photo() {
+    let developed = EditRecipe {
+        exposure: 10,
+        raw: RawRecipe {
+            source: 1,
+            exposure: 50,
+            ..RawRecipe::default()
+        },
+        ..EditRecipe::default()
+    };
+    let plain = EditRecipe {
+        exposure: 20,
+        ..EditRecipe::default()
+    };
+
+    assert_eq!(PresetValues::of(&developed).apply_to(&plain).raw, RawRecipe::default());
+    assert_eq!(PresetValues::of(&plain).apply_to(&developed).raw, developed.raw);
 }

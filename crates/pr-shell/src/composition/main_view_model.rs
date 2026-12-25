@@ -24,6 +24,7 @@ use pr_core::library::searches::SearchStore;
 use pr_imaging::cache_key::ImageCacheKey;
 use pr_imaging::preload::scheduler::{EntriesSnapshotFn, RunHandle, SnapshotVersionFn};
 
+use super::decoders::{libraw_probe, raw_sensor_backend};
 use super::registry::{RegistryError, SharedServices};
 use super::workspace_thumbnails::create_thumbnail_loader;
 
@@ -412,6 +413,8 @@ pub fn create_main_view_model(
     view_model.set_search_store(Arc::clone(&searches));
     // Rust-only (E3): edited photos are shown with their edit. Without `edits.json` this costs one stat per folder.
     view_model.set_develop(services.edit_source()?, Arc::new(render_platform_image));
+    // Rust-only: nothing is decoded until a RAW is developed from its sensor data.
+    view_model.set_raw_sensor(raw_sensor_backend(&services.decoder_deps(), &libraw_probe()));
     // Rust-only (E5): read when edit mode opens, not here.
     view_model.set_preset_store(Arc::new(PresetStore::new(
         services.file_system(),
