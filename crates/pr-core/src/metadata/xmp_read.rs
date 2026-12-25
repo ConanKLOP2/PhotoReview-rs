@@ -3,6 +3,7 @@
 
 use roxmltree::{Attribute, Document, Node, ParsingOptions};
 
+use super::keywords::{self, KeywordLists};
 use super::model::{Flag, LabelNames, Rating, XmpError, XmpMetadata};
 
 /// Larger documents are refused.
@@ -17,6 +18,8 @@ const MAX_NODES: u32 = 200_000;
 pub(super) const NS_RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 pub(super) const NS_XMP: &str = "http://ns.adobe.com/xap/1.0/";
 pub(super) const NS_XMP_DM: &str = "http://ns.adobe.com/xmp/1.0/DynamicMedia/";
+pub(super) const NS_DC: &str = "http://purl.org/dc/elements/1.1/";
+pub(super) const NS_LR: &str = "http://ns.adobe.com/lightroom/1.0/";
 
 #[derive(Clone, Copy)]
 pub(super) struct Property {
@@ -41,6 +44,8 @@ property!(LABEL, NS_XMP, "xmp", "Label");
 property!(METADATA_DATE, NS_XMP, "xmp", "MetadataDate");
 property!(PICK, NS_XMP_DM, "xmpDM", "pick");
 property!(GOOD, NS_XMP_DM, "xmpDM", "good");
+property!(SUBJECT, NS_DC, "dc", "subject");
+property!(HIERARCHY, NS_LR, "lr", "hierarchicalSubject");
 
 /// One occurrence of a property: an attribute of a Description or a child element of it.
 pub(super) enum Found<'a, 'input> {
@@ -161,8 +166,61 @@ pub(super) fn single_value(found: &[Found<'_, '_>], property: Property) -> Resul
     Ok(single)
 }
 
+/// Both keyword lists. An error concerns the keywords only, never the rating, flag or label.
+pub(super) fn keyword_lists(descriptions: &[Node<'_, '_>]) -> Result<KeywordLists, XmpError> {
+    Ok(KeywordLists {
+        words: keyword_list(descriptions, SUBJECT)?,
+        paths: keyword_list(descriptions, HIERARCHY)?,
+    })
+}
+
+fn keyword_list(descriptions: &[Node<'_, '_>], property: Property) -> Result<Vec<String>, XmpError> {
+    let refused = XmpError::UnsupportedValue(property.name);
+    match find(descriptions, property).as_slice() {
+        [] => Ok(Vec::new()),
+        [Found::Element(_, element)] => array_items(*element).ok_or(refused),
+        [Found::Attribute(..)] => Err(refused),
+        _ => Err(XmpError::Contradictory(property.name)),
+    }
+}
+
+/// The items of the one `rdf:Bag` or `rdf:Seq` of a list property; `None` for any other shape.
+fn array_items(element: Node<'_, '_>) -> Option<Vec<String>> {
+    // `rdf:resource`, `rdf:parseType` and the like change what the content means.
+    let plain = |node: Node<'_, '_>| !node.attributes().any(|a| a.namespace() == Some(NS_RDF));
+    let blank = |node: &Node<'_, '_>| node.is_text() && node.text().is_none_or(|text| text.trim().is_empty());
+    if !plain(element) {
+        return None;
+    }
+    let mut children = element.children().filter(|child| !blank(child));
+    let Some(array) = children.next() else {
+        return Some(Vec::new());
+    };
+    let is_array = array.has_tag_name((NS_RDF, "Bag")) || array.has_tag_name((NS_RDF, "Seq"));
+    if children.next().is_some() || !is_array || !plain(array) {
+        return None;
+    }
+    let mut items = Vec::new();
+    for item in array.children().filter(|child| !blank(child)) {
+        if !item.has_tag_name((NS_RDF, "li")) || !plain(item) || item.children().any(|child| !child.is_text()) {
+            return None;
+        }
+        let text: String = item.children().filter_map(|child| child.text()).collect();
+        let text = text.trim();
+        if !text.is_empty() {
+            items.push(text.to_owned());
+        }
+    }
+    Some(items)
+}
+
 pub(super) fn metadata(descriptions: &[Node<'_, '_>], names: &LabelNames) -> Result<XmpMetadata, XmpError> {
     let value = |property| single_value(&find(descriptions, property), property);
+    // A keyword problem must never stop a rating from being read or written.
+    let (keywords, keywords_refused) = match keyword_lists(descriptions) {
+        Ok(lists) => (keywords::shown(lists.words), false),
+        Err(_) => (Default::default(), true),
+    };
     Ok(XmpMetadata {
         rating: value(RATING)?.and_then(|text| match text.as_bytes() {
             [digit @ b'0'..=b'5'] => Rating::new(digit - b'0'),
@@ -170,6 +228,8 @@ pub(super) fn metadata(descriptions: &[Node<'_, '_>], names: &LabelNames) -> Res
         }),
         flag: value(PICK)?.and_then(|text| Flag::from_pick_text(&text)),
         label: value(LABEL)?.and_then(|text| names.label_of(&text)),
+        keywords,
+        keywords_refused,
     })
 }
 
@@ -179,7 +239,7 @@ pub(super) fn text_value(bytes: &[u8], property: Property) -> Result<Option<Stri
     single_value(&find(&descriptions(&document)?, property), property)
 }
 
-/// Read rating, flag and label. `xmpDM:good` is ignored.
+/// Read rating, flag, label and keywords. `xmpDM:good` is ignored.
 pub fn read(bytes: &[u8], names: &LabelNames) -> Result<XmpMetadata, XmpError> {
     let document = parse(bytes)?;
     metadata(&descriptions(&document)?, names)
