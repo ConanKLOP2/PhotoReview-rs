@@ -592,6 +592,20 @@ fn a_group_undo_of_several_files_shares_one_restore_session() {
 }
 
 #[test]
+fn a_group_undo_of_a_pair_shares_one_restore_session() {
+    let f = Fixture::new();
+    let (counter, mut undo) = session_bin(&f, true);
+    undo.register_group(&deleted_group(&f, &counter.bin, &["a.jpg", "a.cr2"], false));
+
+    let result = undo.undo_last();
+
+    assert!(result.succeeded, "{result:?}");
+    assert_eq!((counter.bin.sessions_opened(), counter.bin.sessions_open()), (1, 0));
+    assert_eq!(counter.direct(), 0);
+    assert_eq!(counter.bin.restore_calls().len(), 2);
+}
+
+#[test]
 fn a_group_undo_without_sessions_restores_file_by_file() {
     let f = Fixture::new();
     let (counter, mut undo) = session_bin(&f, false);
