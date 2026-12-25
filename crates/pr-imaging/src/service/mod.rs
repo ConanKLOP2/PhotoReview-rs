@@ -671,6 +671,11 @@ impl PreviewImageService {
             .set_capacity(limit.map_or(capacity, |limit| limit.min(capacity)))
     }
 
+    /// The capacity of the RAM preview cache in force: [`Self::capacity_bytes`] unless [`Self::set_ram_limit`] lowered it.
+    pub fn ram_limit(&self) -> i64 {
+        self.inner.cache.capacity()
+    }
+
     /// C# `DiskDirectory`.
     pub fn disk_directory(&self) -> &Path {
         &self.inner.disk_directory

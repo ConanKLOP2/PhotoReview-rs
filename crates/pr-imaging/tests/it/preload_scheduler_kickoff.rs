@@ -164,12 +164,18 @@ fn low_resource_runs_at_most_two_decodes_at_once() {
     let entries = entries(&fs, 40, "low-workers");
     let target = FakeTarget::new(&fs);
     let gate = Arc::new(Gate::default());
+    let two_run = Arc::new(Gate::default());
     let running = Arc::new(AtomicUsize::new(0));
     let most = Arc::new(AtomicUsize::new(0));
     {
         let (held, running, most) = (Arc::clone(&gate), Arc::clone(&running), Arc::clone(&most));
+        let two_run = Arc::clone(&two_run);
         target.set_on_preload(move |_, cancel| {
-            most.fetch_max(running.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+            most.fetch_max(now, Ordering::SeqCst);
+            if now == 2 {
+                two_run.open();
+            }
             assert!(held.wait(Some(cancel)), "the gate opens");
             running.fetch_sub(1, Ordering::SeqCst);
             Ok(())
@@ -190,7 +196,7 @@ fn low_resource_runs_at_most_two_decodes_at_once() {
     scheduler.set_low_resource(true);
 
     let run = scheduler.preload_around(20);
-    assert!(target.wait_started_count(2));
+    assert!(two_run.wait(None), "two decodes run together");
     assert_eq!(dispatched.load(Ordering::SeqCst), 2);
     gate.open();
     assert!(finished(&run));

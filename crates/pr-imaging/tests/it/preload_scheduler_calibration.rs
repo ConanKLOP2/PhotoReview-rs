@@ -195,6 +195,19 @@ fn large_measured_previews_keep_window() {
 }
 
 #[test]
+fn low_resource_window_fits_its_own_cache_cap_not_the_startup_budget() {
+    // Rust-only: 8000 x 8000 is 256 MB per picture, so 0.9 GiB holds three: the current one, one ahead and one behind.
+    let target = InMemoryTarget::new(DecodeBox::new(8000, 8000), None, 0);
+    let scheduler = calibration_scheduler(
+        &target,
+        Setup::new(4, PreloadWindow::DEFAULT).full_folder_threshold(1 << 40),
+    );
+    scheduler.set_low_resource(true);
+    assert!(finished(&scheduler.preload_around(100)));
+    assert_eq!(2, target.preloaded_count());
+}
+
+#[test]
 fn no_measurement_uses_box_bound() {
     // C#: PreloadEstimateCalibrationTests.NoMeasurement_UsesBoxBound
     // No measured sizes: the box bound alone decides (window here).
