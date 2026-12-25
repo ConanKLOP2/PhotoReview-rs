@@ -1,4 +1,5 @@
 //! Exposure fusion of several shots of one scene (Rust-only: no C# counterpart). This part is the alignment:
+//! ([`plan`] says how large a result fits the memory.)
 //! [`gray`] makes the luma planes, [`features`] finds and matches corners, [`align`] fits the homography that carries a
 //! point of the reference frame to the same point of another frame. Pure CPU work, single-threaded and deterministic:
 //! the same pixels give the same bytes. It reads the sources only.
@@ -6,6 +7,7 @@
 pub mod align;
 pub mod features;
 pub mod gray;
+pub mod plan;
 
 use std::fmt;
 
