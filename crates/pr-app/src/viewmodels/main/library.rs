@@ -402,7 +402,11 @@ impl MainViewModel {
     /// The index reported one photo.
     pub(super) fn handle_index_event(&mut self, event: IndexEvent) -> ChangeSet {
         let mut progress = false;
+        // Asked before the report is consumed.
+        let shown = self.is_cell_on_screen(event.photo());
+        let mut new_names = false;
         if let Some(index) = self.library.index.as_mut() {
+            new_names = index.changes_label_names(&event);
             // The badges of the cells arrive while the index is not busy: they end no reading.
             let was_busy = index.is_busy();
             if index.complete(event) {
@@ -415,8 +419,8 @@ impl MainViewModel {
         if progress {
             self.note_library_values(&mut result);
         }
-        // The cells show what was read.
-        result.workspace |= self.workspace_cells_shown();
+        // The cells show what was read; label names colour all of them.
+        result.workspace |= (shown || new_names) && self.workspace_cells_shown();
         result
     }
 

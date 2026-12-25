@@ -14,15 +14,18 @@ use std::time::Duration;
 
 use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
 use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
+use pr_app::coordinators::thumbnail_loader::ThumbRequest;
 use pr_app::localization::feature_texts::{self, FeatureText};
 use pr_app::menus::collections::CollectionAction;
 use pr_app::menus::library::{self, LibraryAction};
+use pr_app::viewmodels::main::{ChangeSet, WorkspaceStore};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::meta::{ExifMeta, FlagValue, Stars, XmpMeta};
 use pr_core::library::view::{Filter, SortKey, SortSpec};
 use pr_core::metadata::{Label, LabelNames, Rating, Replaced, XmpChange};
 use pr_core::model::RawPairMode;
+use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use support::main_env::{EnvOptions, MainEnv};
 use support::preview_fakes::lock;
 
@@ -36,6 +39,8 @@ struct Source {
     /// Label by file name, as the sidecar has it.
     labels: Mutex<HashMap<String, String>>,
     name_loads: Mutex<usize>,
+    /// The configured name of red, when a test changed it.
+    red: Mutex<Option<String>>,
 }
 
 impl Source {
@@ -51,7 +56,11 @@ impl MetadataSource for Source {
 
     fn label_names(&self) -> LabelNames {
         *lock(&self.name_loads) += 1;
-        LabelNames::default()
+        let mut names = LabelNames::default();
+        if let Some(red) = lock(&self.red).clone() {
+            names.red = red;
+        }
+        names
     }
 
     fn xmp(&self, photo: &str, _names: &LabelNames) -> XmpMeta {
@@ -1104,4 +1113,80 @@ fn a_photo_an_undo_brings_back_is_placed_by_its_rating_once_it_is_read() {
 
     rig.env.settle();
     assert_eq!(rig.listed(), ["2.jpg", "1.jpg", "3.jpg", "4.jpg"]);
+}
+
+struct NoStore;
+
+impl WorkspaceStore for NoStore {
+    fn save(&self, _value: &WorkspaceSettings) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The workspace layout with one cell on screen, the one of 2.jpg; no thumbnail is loaded.
+fn with_a_cell_on_2() -> Rig {
+    let mut rig = Rig::new();
+    rig.env.vm.set_workspace_store(
+        Arc::new(NoStore),
+        WorkspaceSettings {
+            layout: LayoutChoice::Workspace,
+            ..WorkspaceSettings::default()
+        },
+    );
+    rig.env.vm.set_thumbnails(Box::new(|_| None));
+    rig.env.vm.set_thumbnail_delay(Arc::new(|_: Duration| {}));
+    let cell = ThumbRequest {
+        path: rig.env.vm.catalog().path_at(1).to_owned(),
+        stat: None,
+    };
+    rig.env.vm.want_thumbnails(vec![cell], Vec::new());
+    rig
+}
+
+/// Runs the scan and hands its reports over one by one; returns what each changed.
+fn reports(rig: &mut Rig) -> Vec<ChangeSet> {
+    assert!(rig.env.runner.run_tagged(INDEX));
+    let events = rig.env.inbox.drain();
+    events
+        .into_iter()
+        .map(|event| {
+            rig.env.inbox.send(event);
+            rig.env.vm.pump()
+        })
+        .collect()
+}
+
+fn workspace_flags(changes: &[ChangeSet]) -> Vec<bool> {
+    changes.iter().map(|change| change.workspace).collect()
+}
+
+#[test]
+fn only_the_report_of_a_cell_on_screen_or_the_last_one_refreshes_the_workspace() {
+    let mut rig = with_a_cell_on_2();
+    let epoch = rig.env.vm.folder_load_epoch();
+    rig.env.vm.apply_library_action(epoch, &LibraryAction::Read);
+
+    assert_eq!(workspace_flags(&reports(&mut rig)), [false, true, false, true]);
+}
+
+#[test]
+fn a_report_that_brings_new_label_names_refreshes_the_workspace() {
+    let mut rig = with_a_cell_on_2();
+    *lock(&rig.source.red) = Some("Rouge".to_owned());
+    let epoch = rig.env.vm.folder_load_epoch();
+    rig.env.vm.apply_library_action(epoch, &LibraryAction::Read);
+
+    assert_eq!(workspace_flags(&reports(&mut rig)), [true, true, false, true]);
+}
+
+#[test]
+fn the_last_report_of_a_reading_applies_the_view_and_refreshes() {
+    let mut rig = with_a_cell_on_2();
+    rig.apply_stars(5);
+
+    let changes = reports(&mut rig);
+
+    assert_eq!(workspace_flags(&changes), [false, true, false, true]);
+    assert!(changes[3].catalog_changed);
+    assert_eq!(rig.listed(), ["1.jpg", "3.jpg"]);
 }

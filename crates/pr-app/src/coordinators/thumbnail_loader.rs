@@ -318,6 +318,11 @@ impl ThumbnailLoader {
         self.ram.peek(&ignore_case_key(path)).map(|thumb| thumb.pixels)
     }
 
+    /// The answer is for a cell of the last visible list, not only read-ahead or a cell that scrolled away.
+    pub fn is_on_screen(&self, event: &ThumbEvent) -> bool {
+        self.shared.lock().wanted_visible.contains(&event.key)
+    }
+
     /// Takes a worker's answer. True when a thumbnail was stored (something to repaint).
     pub fn complete(&mut self, event: ThumbEvent) -> bool {
         let ThumbEvent { key, ticket, loaded } = event;

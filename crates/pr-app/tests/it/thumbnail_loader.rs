@@ -594,3 +594,23 @@ fn crop_pixels_copies_the_rect_and_refuses_one_outside() {
         assert!(crop_pixels(&source, outside).is_none(), "{outside:?}");
     }
 }
+
+#[test]
+fn is_on_screen_is_true_only_for_a_cell_of_the_last_visible_list() {
+    let mut h = Harness::new(|_, _| true);
+    h.loader.want(&requests(&["a.jpg"]), &requests(&["b.jpg"]));
+    h.run_jobs();
+    let events: Vec<ThumbEvent> = h.events.lock().unwrap().drain(..).collect();
+    let on_screen = |h: &Harness| -> Vec<bool> { events.iter().map(|event| h.loader.is_on_screen(event)).collect() };
+    assert_eq!(on_screen(&h), [true, false], "visible, then read-ahead");
+
+    // The read-ahead one is wanted on screen before its answer is taken.
+    h.loader.want(&requests(&["B.JPG"]), &[]);
+    assert_eq!(on_screen(&h), [false, true]);
+
+    h.loader.forget("b.jpg");
+    assert_eq!(on_screen(&h), [false, false], "forgotten");
+
+    h.loader.want(&requests(&["c.jpg"]), &[]);
+    assert_eq!(on_screen(&h), [false, false], "not listed");
+}

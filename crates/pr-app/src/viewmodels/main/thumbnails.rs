@@ -323,6 +323,12 @@ impl MainViewModel {
         self.workspace_layout_on() && !self.workspace.thumbnails.visible.is_empty()
     }
 
+    /// One of the cells on screen shows `photo`.
+    pub(super) fn is_cell_on_screen(&self, photo: &str) -> bool {
+        let visible = &self.workspace.thumbnails.visible;
+        visible.iter().any(|request| eq_ignore_case(&request.path, photo))
+    }
+
     pub(super) fn forget_thumbnail(&mut self, path: &str) {
         if let Some(loader) = self.workspace.thumbnails.loader.as_mut() {
             loader.forget(path);
@@ -391,11 +397,13 @@ impl MainViewModel {
     pub(super) fn handle_thumbnail(&mut self, event: ThumbEvent) -> ChangeSet {
         let later = event.is_later();
         let state = &mut self.workspace.thumbnails;
+        // Read-ahead changes nothing on screen: a refresh for it would also ask again for what its stores evicted.
+        let on_screen = state.loader.as_ref().is_some_and(|loader| loader.is_on_screen(&event));
         let stored = state.loader.as_mut().is_some_and(|loader| loader.complete(event));
         if later && !self.is_closed {
             self.retry_later();
         }
-        if stored {
+        if stored && on_screen {
             workspace_change()
         } else {
             ChangeSet::default()
