@@ -837,3 +837,21 @@ fn values_for_many_photos_keep_the_masks_and_skip_a_photo_that_lost_them() {
     assert_eq!(batch.failed, [(path, EditFailure::Unreadable)]);
     assert_eq!(std::fs::read_to_string(root.join("edits.json")).expect("read"), before);
 }
+
+#[test]
+fn the_masks_of_a_version_are_stored_loaded_and_written_again() {
+    let root = TempRoot::new("develop-source");
+    let locals = masked().locals.expect("masks");
+    let source = source(&root, no_cache());
+
+    let key = source.store_locals(&locals).expect("store");
+
+    let file = LocalStore::new(Arc::new(PhysicalFileSystem), root.join("edit-locals")).path(key);
+    assert!(file.exists());
+    assert_eq!(source.load_locals(key), Ok(Arc::clone(&locals)));
+    std::fs::remove_file(&file).expect("remove");
+    // Read from the file, not from what this session held.
+    assert_eq!(source.load_locals(key), Err(LOCALS_LOST.to_owned()));
+    source.restore_locals(key, &locals).expect("restore");
+    assert_eq!(source.load_locals(key), Ok(locals));
+}

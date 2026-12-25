@@ -141,6 +141,19 @@ pub trait EditSource: Send + Sync {
     /// Removes files of local adjustments that nothing names any more
     /// ([`LocalStore::remove_unused`]), the first time it is called. Call it on a worker only, after its job.
     fn remove_unused_locals(&self) {}
+    /// Writes the file of `locals`, if it is not there, and returns its key, which `edits.json` may then name. Call it
+    /// on a worker only.
+    fn store_locals(&self, _locals: &Arc<Locals>) -> Result<LocalsKey, StoreError> {
+        Err(StoreError::Io(io::Error::from(io::ErrorKind::Unsupported)))
+    }
+    /// [`LocalStore::restore`]: call it under the lock of `edits.json` before `key` is written there.
+    fn restore_locals(&self, _key: LocalsKey, _locals: &Locals) -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+    /// The local adjustments of `key` as their file holds them now. Call it on a worker only.
+    fn load_locals(&self, _key: LocalsKey) -> Result<Arc<Locals>, String> {
+        Err("the local edits of this photo could not be read".to_owned())
+    }
     /// The recipe of the photo at `photo` as the edits hold it now, for edit mode. `Err` says why it cannot be edited
     /// (nothing may then be saved over it). Reads files: call it on a worker only.
     fn open(&self, photo: &str) -> Result<EditHandle, String>;
@@ -472,14 +485,7 @@ impl EditSource for StoreEditSource {
         let mut stored = None;
         let change = match handle.recipe.locals.as_ref().filter(|locals| !locals.is_empty()) {
             Some(locals) => {
-                let key = self
-                    .locals
-                    .put(locals)
-                    .map_err(|error| StoreError::Io(io::Error::other(error)))?;
-                self.loaded
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(key, Ok(Arc::clone(locals)));
+                let key = self.store_locals(locals)?;
                 stored = Some((key, locals));
                 LocalsChange::Set(key)
             }
@@ -508,6 +514,26 @@ impl EditSource for StoreEditSource {
             Ok(count) => AppLog::global().info(&format!("Unused local edit files removed count={count}")),
             Err(error) => AppLog::global().error("Unused local edit files were not removed", Some(&error)),
         }
+    }
+
+    fn store_locals(&self, locals: &Arc<Locals>) -> Result<LocalsKey, StoreError> {
+        let key = self
+            .locals
+            .put(locals)
+            .map_err(|error| StoreError::Io(io::Error::other(error)))?;
+        self.loaded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, Ok(Arc::clone(locals)));
+        Ok(key)
+    }
+
+    fn restore_locals(&self, key: LocalsKey, locals: &Locals) -> io::Result<()> {
+        self.locals.restore(key, locals)
+    }
+
+    fn load_locals(&self, key: LocalsKey) -> Result<Arc<Locals>, String> {
+        self.read_locals(key).map_err(|fault| fault.message().to_owned())
     }
 
     fn retarget(&self, renames: &PathKeyMap) {

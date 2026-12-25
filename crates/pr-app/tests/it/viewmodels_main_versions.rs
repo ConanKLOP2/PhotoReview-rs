@@ -7,7 +7,7 @@ use crate::support;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -24,8 +24,10 @@ use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::WorkspaceView;
 use pr_app::workspace::panels::{self, PanelAction, PanelKind, ShellSnapshot};
 use pr_app::workspace::scene::{ItemKind, SceneItem};
+use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
+use pr_core::edit::local_store::{LocalStore, LocalsKey};
 use pr_core::edit::recipe::{CropRecipe, EditRecipe};
-use pr_core::edit::store::{EditStore, Fingerprint};
+use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange};
 use pr_core::edit::versions::{MAX_VERSIONS, Version};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
@@ -46,10 +48,18 @@ fn picture(photo: &str) -> Fingerprint {
     }
 }
 
-/// The current edits in memory, by file name.
+/// The current edits in memory, by file name; the files of masks are real ones.
 #[derive(Default)]
 struct FakeEdits {
     recipes: Mutex<HashMap<String, EditRecipe>>,
+    files: Option<LocalStore>,
+    load_panics: AtomicBool,
+}
+
+impl FakeEdits {
+    fn files(&self) -> &LocalStore {
+        self.files.as_ref().expect("a folder of masks")
+    }
 }
 
 impl EditSource for FakeEdits {
@@ -70,6 +80,21 @@ impl EditSource for FakeEdits {
     fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError> {
         lock(&self.recipes).insert(MainEnv::leaf(photo), handle.recipe.clone());
         Ok(())
+    }
+
+    fn store_locals(&self, locals: &Arc<Locals>) -> Result<LocalsKey, StoreError> {
+        let stored = self.files().put(locals);
+        stored.map_err(|error| StoreError::Io(io::Error::other(error)))
+    }
+
+    fn restore_locals(&self, key: LocalsKey, locals: &Locals) -> io::Result<()> {
+        self.files().restore(key, locals)
+    }
+
+    fn load_locals(&self, key: LocalsKey) -> Result<Arc<Locals>, String> {
+        assert!(!self.load_panics.load(Ordering::SeqCst), "reading the masks panics");
+        let read = self.files().get(key);
+        read.map(Arc::new).map_err(|error| error.to_string())
     }
 }
 
@@ -134,7 +159,11 @@ impl Rig {
         let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook, _: RenderScale, _: &CancelToken| {
             Ok::<_, LookError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
         });
-        let edits = Arc::new(FakeEdits::default());
+        let folder = env.root.join("data").join("edit-locals");
+        let edits = Arc::new(FakeEdits {
+            files: Some(LocalStore::new(Arc::new(PhysicalFileSystem), folder)),
+            ..FakeEdits::default()
+        });
         env.vm.set_develop(Arc::clone(&edits) as Arc<dyn EditSource>, renderer);
         env.vm
             .set_edit_delay(Arc::new(|_: Duration, cancel: &CancelToken| !cancel.is_canceled()));
@@ -870,4 +899,226 @@ fn the_panel_has_no_export_buttons_without_an_exporter() {
 
     assert!(export_enabled(&rig).is_empty());
     assert_eq!(rig.buttons("Warm").len(), 1);
+}
+
+fn masks(exposure: i32) -> Arc<Locals> {
+    let mask = Mask {
+        on: true,
+        invert: false,
+        shape: Shape::Linear {
+            from: Point { x: 0, y: 0 },
+            to: Point { x: 0, y: 50_000 },
+        },
+        tone: MaskTone {
+            exposure,
+            ..MaskTone::default()
+        },
+    };
+    Arc::new(Locals {
+        masks: vec![Arc::new(mask)],
+        spots: Vec::new(),
+    })
+}
+
+/// A version of the first photo that says `locals` about its masks.
+fn seed_saying(rig: &Rig, name: &str, values: &EditRecipe, locals: LocalsChange) {
+    let photo = &rig.paths[0];
+    store_at(&rig.file)
+        .add_version_with(photo, picture(photo), name, values, locals, &|| Ok(()))
+        .expect("add");
+}
+
+/// A version of the first photo with these masks, and the key of their file.
+fn seed_masked(rig: &Rig, name: &str, values: &EditRecipe, locals: &Arc<Locals>) -> LocalsKey {
+    let key = rig.edits.store_locals(locals).expect("masks");
+    seed_saying(rig, name, values, LocalsChange::Set(key));
+    key
+}
+
+fn with_masks(values: EditRecipe, locals: &Arc<Locals>) -> EditRecipe {
+    EditRecipe {
+        locals: Some(Arc::clone(locals)),
+        ..values
+    }
+}
+
+fn said(rig: &Rig) -> Vec<LocalsChange> {
+    rig.listed().iter().map(|version| version.locals).collect()
+}
+
+#[test]
+fn applying_a_version_applies_its_masks_and_the_version_kept_first_has_the_replaced_ones() {
+    let mut rig = Rig::new();
+    let key = seed_masked(&rig, "Masked", &warm(3), &masks(-50));
+    seed_saying(&rig, "Plain", &warm(-3), LocalsChange::Clear);
+    rig.list();
+
+    rig.command(VersionCommand::Apply(2));
+
+    assert_eq!(rig.recipe(), with_masks(warm(3), &masks(-50)));
+    assert_eq!(rig.names(), ["Masked", "Plain"], "a neutral edit is not kept");
+    let current = rig.brighten();
+
+    rig.command(VersionCommand::Apply(3));
+
+    assert_eq!(rig.recipe(), warm(-3));
+    let before = workspace_texts::before_applying("en", "Plain");
+    assert_eq!(rig.names(), ["Masked".to_owned(), "Plain".to_owned(), before]);
+    assert_eq!(rig.listed()[2].recipe, current.without_locals());
+    assert_eq!(said(&rig)[2], LocalsChange::Set(key));
+    rig.env.vm.edit_undo();
+    settle(&mut rig.env);
+    assert_eq!(rig.recipe(), current);
+    assert_eq!(lock(&rig.edits.recipes).get("a.jpg"), Some(&current));
+}
+
+#[test]
+fn a_version_that_says_nothing_about_masks_leaves_those_of_the_photo() {
+    let mut rig = Rig::new();
+    seed_masked(&rig, "Masked", &warm(3), &masks(-50));
+    seed(&rig.file, &rig.paths[0], "Old", &warm(-3));
+    rig.list();
+    rig.command(VersionCommand::Apply(2));
+
+    rig.command(VersionCommand::Apply(3));
+
+    assert_eq!(rig.recipe(), with_masks(warm(-3), &masks(-50)));
+    assert_eq!(rig.names(), ["Masked", "Old"]);
+}
+
+#[test]
+fn a_version_with_the_same_values_but_no_masks_does_not_hold_the_edit() {
+    let mut rig = Rig::new();
+    let key = seed_masked(&rig, "Masked", &warm(3), &masks(-50));
+    seed_saying(&rig, "Plain", &warm(3), LocalsChange::Clear);
+    rig.list();
+    rig.command(VersionCommand::Apply(2));
+    rig.command(VersionCommand::Delete(2));
+
+    rig.command(VersionCommand::Apply(3));
+
+    assert_eq!(rig.recipe(), warm(3));
+    let before = workspace_texts::before_applying("en", "Plain");
+    assert_eq!(rig.names(), ["Plain".to_owned(), before]);
+    assert_eq!(said(&rig), [LocalsChange::Clear, LocalsChange::Set(key)]);
+}
+
+#[test]
+fn saving_and_replacing_a_version_store_the_masks_of_the_edit() {
+    let mut rig = Rig::new();
+    let key = seed_masked(&rig, "Masked", &warm(3), &masks(-50));
+    seed(&rig.file, &rig.paths[0], "Old", &warm(1));
+    seed_saying(&rig, "Plain", &warm(-3), LocalsChange::Clear);
+    rig.list();
+    rig.command(VersionCommand::Apply(2));
+
+    rig.command(VersionCommand::Save);
+    rig.command(VersionCommand::Replace(3));
+
+    let set = LocalsChange::Set(key);
+    assert_eq!(said(&rig), [set, set, LocalsChange::Clear, set]);
+
+    rig.command(VersionCommand::Apply(4));
+    rig.command(VersionCommand::Replace(3));
+    rig.command(VersionCommand::Save);
+
+    assert_eq!(
+        said(&rig),
+        [set, LocalsChange::Clear, LocalsChange::Clear, set, LocalsChange::Clear]
+    );
+}
+
+#[test]
+fn a_version_whose_file_of_masks_is_lost_is_not_applied() {
+    let mut rig = Rig::new();
+    let key = seed_masked(&rig, "Masked", &warm(3), &masks(-50));
+    std::fs::remove_file(rig.edits.files().path(key)).expect("remove");
+    rig.list();
+    let current = rig.brighten();
+
+    rig.command(VersionCommand::Apply(2));
+
+    assert_eq!(rig.recipe(), current);
+    assert_eq!(rig.names(), ["Masked"]);
+    let text = workspace_texts::text_for("en", WorkspaceText::VersionMasksUnreadable);
+    let status = rig.env.vm.status_text();
+    assert!(status.contains(&text), "{status}");
+}
+
+#[test]
+fn a_version_with_masks_is_not_applied_when_the_worker_panics() {
+    let mut rig = Rig::new();
+    seed_masked(&rig, "Masked", &warm(3), &masks(-50));
+    rig.list();
+    let current = rig.brighten();
+    rig.edits.load_panics.store(true, Ordering::SeqCst);
+
+    rig.command(VersionCommand::Apply(2));
+
+    assert_eq!(rig.recipe(), current);
+    assert!(lock(&rig.env.dialog.confirmations).is_empty(), "nothing to ask");
+    let text = workspace_texts::text_for("en", WorkspaceText::VersionMasksUnreadable);
+    let status = rig.env.vm.status_text();
+    assert!(status.contains(&text), "{status}");
+    // The job that panicked brought no list: it is read again.
+    rig.list();
+    assert_eq!(rig.names(), ["Masked"]);
+}
+
+#[test]
+fn a_version_that_says_nothing_about_masks_does_not_hold_an_edit_without_them() {
+    let mut rig = Rig::new();
+    seed(&rig.file, &rig.paths[0], "Old", &warm(3));
+    seed_masked(&rig, "Masked", &warm(-3), &masks(-50));
+    rig.list();
+    rig.command(VersionCommand::Apply(2));
+
+    rig.command(VersionCommand::Apply(3));
+
+    let before = workspace_texts::before_applying("en", "Masked");
+    assert_eq!(rig.names(), ["Old".to_owned(), "Masked".to_owned(), before]);
+    assert_eq!(said(&rig)[2], LocalsChange::Clear);
+    rig.command(VersionCommand::Apply(4));
+    assert_eq!(rig.recipe(), warm(3));
+}
+
+#[test]
+fn each_version_is_exported_with_its_own_masks_and_one_with_a_lost_file_is_named() {
+    let mut rig = Rig::new();
+    seed_masked(&rig, "Masked", &warm(3), &masks(-50));
+    seed_saying(&rig, "Plain", &warm(-3), LocalsChange::Clear);
+    let lost = seed_masked(&rig, "Lost", &warm(5), &masks(40));
+    seed(&rig.file, &rig.paths[0], "Old", &warm(1));
+    std::fs::remove_file(rig.edits.files().path(lost)).expect("remove");
+    rig.list();
+    rig.command(VersionCommand::Apply(2));
+    let exporter = Arc::new(VersionExporter::default());
+    rig.env.vm.set_exporter(exporter.clone());
+    let view = rig.env.vm.versions_view().expect("view");
+
+    rig.env.vm.export_all_versions(&view.photo, view.folder_epoch);
+    settle(&mut rig.env);
+
+    let sent: Vec<_> = lock(&exporter.requests)
+        .iter()
+        .map(|request| (request.edit.clone(), request.version))
+        .collect();
+    let masked = EditLook::of(&with_masks(warm(3), &masks(-50)));
+    assert!(masked.locals.is_some());
+    assert_eq!(
+        sent,
+        [
+            (masked.clone(), None),
+            (masked, version_of(&rig, 2)),
+            (EditLook::of(&warm(-3)), version_of(&rig, 3)),
+            (EditLook::of(&warm(1)), version_of(&rig, 5)),
+        ]
+    );
+    let summary = batch_export_texts::summary("en", 4, 1, 0);
+    assert_eq!(rig.env.vm.status_text(), summary);
+    let reason = text_for("en", FeatureText::Export(ExportText::EditUnreadable));
+    assert_eq!(
+        *lock(&rig.env.dialog.errors),
+        [(batch_export_texts::title("en"), format!("{summary}\n\nLost: {reason}"))]
+    );
 }

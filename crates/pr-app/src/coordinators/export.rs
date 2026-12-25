@@ -10,7 +10,8 @@
 use std::path::PathBuf;
 
 use pr_core::abstractions::FileStat;
-use pr_core::edit::store::{EditStore, Fingerprint};
+use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange};
+use pr_core::edit::versions::Version;
 use pr_core::sync::CancelToken;
 
 use super::develop::{EditAnswer, EditLook, EditSource};
@@ -236,6 +237,19 @@ pub struct VersionExportJob {
     pub options: ExportOptions,
 }
 
+/// The look of a version, with its own local adjustments. One that says nothing about them is exported without any.
+fn version_look(edits: Option<&dyn EditSource>, version: &Version) -> Result<ExportEdit, ExportFailure> {
+    if !version.readable {
+        return Err(ExportFailure::EditUnreadable);
+    }
+    let mut recipe = version.recipe.clone();
+    if let LocalsChange::Set(key) = version.locals {
+        let locals = edits.and_then(|edits| edits.load_locals(key).ok());
+        recipe.locals = Some(locals.ok_or(ExportFailure::EditUnreadable)?);
+    }
+    Ok(EditLook::of(&recipe))
+}
+
 /// The id and name of the version a file holds (`None`: the current edit), and why it cannot be asked for.
 type VersionFile = (Option<(u64, String)>, Option<ExportFailure>);
 
@@ -298,15 +312,16 @@ pub fn run_version_export(
         }
     }
     for version in versions {
-        let refused = if version.readable {
-            let asked = ExportVersion {
-                id: version.id,
-                picture,
-            };
-            requests.push(request(EditLook::of(&version.recipe), Some(asked)));
-            None
-        } else {
-            Some(ExportFailure::EditUnreadable)
+        let refused = match version_look(edits, &version) {
+            Ok(look) => {
+                let asked = ExportVersion {
+                    id: version.id,
+                    picture,
+                };
+                requests.push(request(look, Some(asked)));
+                None
+            }
+            Err(failure) => Some(failure),
         };
         files.push((Some((version.id, version.name)), refused));
     }

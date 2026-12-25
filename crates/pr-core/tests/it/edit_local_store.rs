@@ -381,3 +381,28 @@ fn a_link_is_neither_removed_nor_followed() {
     assert!(disk.peek_stat(store.path(linked)).is_some());
     assert!(disk.peek_stat(store.path(plain)).is_none());
 }
+
+#[test]
+fn the_file_a_saved_version_names_is_not_removed() {
+    let root = TempRoot::new("locals-version");
+    let store = real(&root);
+    let [kept, unused] = put_all(&store, [1, 2]);
+    let print = Fingerprint {
+        hash: [1; 32],
+        length: 1,
+    };
+    edits(&root)
+        .add_version_with(
+            r"C:\p\1.jpg",
+            print,
+            "kept",
+            &EditRecipe::default(),
+            LocalsChange::Set(kept),
+            &|| Ok(()),
+        )
+        .expect("add");
+
+    assert_eq!(store.remove_unused(&edits(&root), in_days(31)).expect("remove"), 1);
+
+    assert_eq!(present(&store, [kept, unused]), [true, false]);
+}

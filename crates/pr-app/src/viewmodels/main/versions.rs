@@ -4,20 +4,26 @@
 //! version of its own unless the store holds it already, and when that fails the user is asked. The store decides, not
 //! the list of this window: another window may have changed it.
 //!
+//! A version holds the local adjustments of its edit, and applying it applies them; one that says nothing about them
+//! leaves those of the photo. A version whose file of them cannot be read is not applied.
+//!
 //! Every read and write of the store runs on a worker, one at a time. A list waits for a pending save of its photo. A
 //! window close waits for a write. A photo file is never touched.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+use pr_core::edit::local::Locals;
+use pr_core::edit::local_store::LocalsKey;
 use pr_core::edit::recipe::EditRecipe;
-use pr_core::edit::store::{EditStore, Fingerprint};
+use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange};
 use pr_core::edit::versions::{Version, VersionError};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
 use pr_core::text::eq_ignore_case;
 
 use super::state::{ChangeSet, MainEvent, MainViewModel};
+use crate::coordinators::develop::EditSource;
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::workspace_texts::{self, WorkspaceText, text_for};
 
@@ -54,6 +60,8 @@ pub struct VersionsView {
 #[derive(Debug)]
 pub struct VersionsEvent {
     written: Result<(), VersionError>,
+    /// The local adjustments of the version to apply, read before anything is written; `Ok(None)` when it has no key.
+    masks: Result<Option<Arc<Locals>>, String>,
     /// The versions after it.
     list: Result<Vec<Version>, VersionError>,
 }
@@ -78,11 +86,13 @@ enum VersionOp {
         name: String,
         recipe: EditRecipe,
     },
-    /// Keeps `current` as a version, then makes `apply` the edit of the photo.
-    Keep {
-        name: String,
+    /// Makes `apply` with `masks` the edit of the photo, which `current` was; `keep` names the version `current` is
+    /// first kept as.
+    Apply {
+        keep: Option<String>,
         current: EditRecipe,
         apply: Box<EditRecipe>,
+        masks: LocalsChange,
         folder_epoch: i64,
     },
     Replace {
@@ -102,24 +112,98 @@ enum VersionOp {
     },
 }
 
-fn write(store: &EditStore, photo: &str, of: Fingerprint, op: &VersionOp) -> Result<(), VersionError> {
+/// The local adjustments of a recipe as a version stores them.
+struct StoredMasks<'a> {
+    change: LocalsChange,
+    source: Option<&'a dyn EditSource>,
+    file: Option<(LocalsKey, Arc<Locals>)>,
+}
+
+impl<'a> StoredMasks<'a> {
+    /// Writes their file first: `edits.json` never names one that was not written.
+    fn of(source: Option<&'a dyn EditSource>, recipe: &EditRecipe) -> Result<Self, VersionError> {
+        let Some(locals) = recipe.locals.as_ref().filter(|locals| !locals.is_empty()) else {
+            return Ok(Self {
+                change: LocalsChange::Clear,
+                source,
+                file: None,
+            });
+        };
+        let unsupported = || StoreError::Io(std::io::Error::from(std::io::ErrorKind::Unsupported));
+        let key = source.ok_or_else(unsupported)?.store_locals(locals)?;
+        Ok(Self {
+            change: LocalsChange::Set(key),
+            source,
+            file: Some((key, Arc::clone(locals))),
+        })
+    }
+
+    /// Run under the lock of `edits.json`: another window may have removed the file as unused meanwhile.
+    fn restore(&self) -> std::io::Result<()> {
+        match (self.source, &self.file) {
+            (Some(source), Some((key, locals))) => source.restore_locals(*key, locals),
+            _ => Ok(()),
+        }
+    }
+}
+
+fn write(
+    store: &EditStore,
+    source: Option<&dyn EditSource>,
+    photo: &str,
+    of: Fingerprint,
+    op: &VersionOp,
+) -> Result<(), VersionError> {
     match op {
-        VersionOp::List => Ok(()),
-        VersionOp::Add { name, recipe } => store.add_version(photo, of, name, recipe).map(|_| ()),
-        VersionOp::Keep { name, current, .. } => {
-            // A version holds no masks: they stay with the photo.
+        VersionOp::List | VersionOp::Apply { keep: None, .. } => Ok(()),
+        VersionOp::Add { name, recipe } => {
+            let stored = StoredMasks::of(source, recipe)?;
+            store
+                .add_version_with(photo, of, name, recipe, stored.change, &|| stored.restore())
+                .map(|_| ())
+        }
+        VersionOp::Apply {
+            keep: Some(name),
+            current,
+            masks,
+            ..
+        } => {
+            let stored = StoredMasks::of(source, current)?;
             let wanted = current.clamped().without_locals();
             let versions = store.versions(photo, of)?;
-            if versions.iter().any(|kept| kept.readable && kept.recipe == wanted) {
+            // A version that leaves the masks of the photo replaces only the values. Otherwise the kept one has to
+            // bring them back, or their absence: one that says nothing about them does not.
+            let held = |kept: &Version| {
+                kept.readable && kept.recipe == wanted && (*masks == LocalsChange::Keep || kept.locals == stored.change)
+            };
+            if versions.iter().any(held) {
                 return Ok(());
             }
-            store.add_version(photo, of, name, current).map(|_| ())
+            store
+                .add_version_with(photo, of, name, current, stored.change, &|| stored.restore())
+                .map(|_| ())
         }
-        VersionOp::Replace { id, recipe } => store.replace_version(photo, of, *id, recipe),
+        VersionOp::Replace { id, recipe } => {
+            let stored = StoredMasks::of(source, recipe)?;
+            store.replace_version_with(photo, of, *id, recipe, stored.change, &|| stored.restore())
+        }
         VersionOp::Rename { id, name } => store.rename_version(photo, of, *id, name),
         VersionOp::Remove { id, .. } => store.set_version_removed(photo, of, *id, true),
         VersionOp::Restore { id } => store.set_version_removed(photo, of, *id, false),
     }
+}
+
+/// The local adjustments the version to apply names.
+fn masks_to_apply(source: Option<&dyn EditSource>, op: &VersionOp) -> Result<Option<Arc<Locals>>, String> {
+    let VersionOp::Apply {
+        masks: LocalsChange::Set(key),
+        ..
+    } = op
+    else {
+        return Ok(None);
+    };
+    let source = source.ok_or_else(|| "there is nowhere to read them from".to_owned())?;
+    source.load_locals(*key).map(Some)
 }
 
 #[derive(Debug)]
@@ -249,16 +333,26 @@ impl MainViewModel {
                     return ChangeSet::default();
                 };
                 let apply = version.recipe.clone();
-                if current.without_locals().is_neutral() {
-                    return self.apply_stored_recipe(apply);
+                let masks = version.locals;
+                let keeps_masks = masks == LocalsChange::Keep;
+                // Nothing is lost when what the version replaces is neutral.
+                let nothing_to_keep = if keeps_masks {
+                    current.without_locals().is_neutral()
+                } else {
+                    current.is_neutral()
+                };
+                // A file of masks is read on the worker.
+                if nothing_to_keep && !matches!(masks, LocalsChange::Set(_)) {
+                    return self.apply_stored_recipe(apply, keeps_masks);
                 }
-                let name = workspace_texts::before_applying(&code, &version.name);
+                let keep = (!nothing_to_keep).then(|| workspace_texts::before_applying(&code, &version.name));
                 self.queue_version_job(
                     subject,
-                    VersionOp::Keep {
-                        name,
+                    VersionOp::Apply {
+                        keep,
                         current,
                         apply: Box::new(apply),
+                        masks,
                         folder_epoch,
                     },
                 );
@@ -338,21 +432,36 @@ impl MainViewModel {
         };
         let (subject, op) = (job.subject.clone(), job.op.clone());
         self.versions.running = Some(job);
+        let source = self.edit.source.clone();
         let inbox = self.inbox.clone();
         self.runner.run(
             VERSIONS_THREAD,
             Box::new(move || {
-                let (written, list) = catch_job(
+                let (written, masks, list) = catch_job(
                     || {
-                        let written = write(&store, &subject.photo, subject.of, &op);
-                        (written, store.versions(&subject.photo, subject.of))
+                        let source = source.as_deref();
+                        let masks = masks_to_apply(source, &op);
+                        // A version that cannot be applied leaves everything as it is.
+                        let written = match masks {
+                            Ok(_) => write(&store, source, &subject.photo, subject.of, &op),
+                            Err(_) => Ok(()),
+                        };
+                        (written, masks, store.versions(&subject.photo, subject.of))
                     },
                     |text| {
                         let error = || VersionError::Store(StoreError::Io(std::io::Error::other(text.clone())));
-                        (Err(error()), Err(error()))
+                        // A version that brings masks is never applied without them.
+                        let masks = match &op {
+                            VersionOp::Apply {
+                                masks: LocalsChange::Set(_),
+                                ..
+                            } => Err(text.clone()),
+                            _ => Ok(None),
+                        };
+                        (Err(error()), masks, Err(error()))
                     },
                 );
-                inbox.send(MainEvent::Versions(VersionsEvent { written, list }));
+                inbox.send(MainEvent::Versions(VersionsEvent { written, masks, list }));
             }),
         );
     }
@@ -376,17 +485,29 @@ impl MainViewModel {
         match (op, event.written) {
             (VersionOp::List, _) => {}
             (
-                VersionOp::Keep {
+                VersionOp::Apply {
                     current,
                     apply,
+                    masks,
                     folder_epoch,
                     ..
                 },
                 written,
             ) => {
-                changes.merge(match written {
-                    Ok(()) => self.apply_version(&subject, folder_epoch, &current, *apply),
-                    Err(error) => self.ask_to_apply(&subject, folder_epoch, &current, *apply, &error),
+                changes.merge(match event.masks {
+                    Err(detail) => self.version_masks_unreadable(&detail),
+                    Ok(loaded) => {
+                        let mut apply = *apply;
+                        apply.locals = if masks == LocalsChange::Keep {
+                            current.locals.clone()
+                        } else {
+                            loaded
+                        };
+                        match written {
+                            Ok(()) => self.apply_version(&subject, folder_epoch, &current, apply),
+                            Err(error) => self.ask_to_apply(&subject, folder_epoch, &current, apply, &error),
+                        }
+                    }
                 });
             }
             (VersionOp::Remove { id, name }, Ok(())) => self.versions.deleted.push((subject, id, name)),
@@ -424,7 +545,8 @@ impl MainViewModel {
         if !self.still_applies(subject, folder_epoch, current) {
             return ChangeSet::default();
         }
-        self.apply_stored_recipe(recipe)
+        // `recipe` has the masks it is to be applied with.
+        self.apply_stored_recipe(recipe, false)
     }
 
     /// The current edit could not be kept: it is replaced only when the user says so.
@@ -463,6 +585,12 @@ impl MainViewModel {
             VersionError::Store(error) => return error.to_string(),
         };
         self.with_ctx(|ctx| text_for(ctx.texts.code(), text))
+    }
+
+    fn version_masks_unreadable(&mut self, detail: &str) -> ChangeSet {
+        self.log.error(&format!("The version was not applied: {detail}"), None);
+        let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), WorkspaceText::VersionMasksUnreadable));
+        self.report_version_failure(text)
     }
 
     fn version_not_saved(&mut self, error: &VersionError) -> ChangeSet {
