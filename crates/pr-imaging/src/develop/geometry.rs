@@ -4,6 +4,8 @@
 //! the number of threads, nor the crop, nor the turns can change a byte. The weights of the cubic come from a table over
 //! 1024 fractions of a pixel, which moves a channel by at most one level from the cubic at the exact position.
 
+use pr_core::sync::CancelToken;
+
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout};
 
 use super::render::for_each_band;
@@ -51,12 +53,13 @@ pub(super) fn turned_size(width: i32, height: i32, turns: i32) -> (i32, i32) {
 }
 
 /// A new buffer of the pixels of `rect` (inside the straightened photo), turned. `finish` gets every run of pixels of the
-/// result once, after it is filled, on the thread that filled it.
+/// result once, after it is filled, on the thread that filled it. After `cancel` the buffer is incomplete.
 pub(super) fn reshape(
     src: &PixelBuffer,
     rect: CropRect,
     geometry: Geometry,
     finish: &(impl Fn(&mut [u8]) + Sync),
+    cancel: &CancelToken,
 ) -> Result<PixelBuffer, PixelBufferError> {
     let geometry = geometry.clamped();
     let (width, height) = turned_size(rect.width, rect.height, geometry.turns);
@@ -114,8 +117,8 @@ pub(super) fn reshape(
     let stride = usize::try_from(dst.stride()).unwrap_or(0);
     let pixels = i64::from(width) * i64::from(height);
     let target = dst.bytes_mut()?;
-    for_each_band(target, stride, pixels, |first_row, band| {
-        map.fill(first_row, band, stride, finish);
+    for_each_band(target, stride, pixels, cancel, |first_row, band| {
+        map.fill(first_row, band, stride, finish, cancel);
     });
     Ok(dst)
 }
@@ -158,12 +161,22 @@ struct Map<'a> {
 
 impl Map<'_> {
     /// Fills `band`, whole rows of `stride` bytes of the result starting at row `first_row`.
-    fn fill(&self, first_row: usize, band: &mut [u8], stride: usize, finish: &impl Fn(&mut [u8])) {
+    fn fill(
+        &self,
+        first_row: usize,
+        band: &mut [u8],
+        stride: usize,
+        finish: &impl Fn(&mut [u8]),
+        cancel: &CancelToken,
+    ) {
         if stride == 0 {
             return;
         }
         let (width, rows) = (stride / PIXEL, band.len() / stride);
         for top in (0..rows).step_by(TILE) {
+            if cancel.is_canceled() {
+                return;
+            }
             for left in (0..width).step_by(TILE) {
                 let right = left.saturating_add(TILE).min(width);
                 for y in top..top.saturating_add(TILE).min(rows) {

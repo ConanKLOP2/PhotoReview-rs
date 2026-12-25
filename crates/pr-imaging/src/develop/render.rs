@@ -6,7 +6,10 @@
 //! un-premultiplied, mapped through the tables and premultiplied again, so the colour never exceeds the alpha, which is copied.
 //! Big images are split into bands of rows, which several threads take one after another.
 
+use std::fmt;
 use std::sync::{Mutex, PoisonError};
+
+use pr_core::sync::CancelToken;
 
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout};
 
@@ -25,6 +28,30 @@ const BANDS_PER_THREAD: usize = 4;
 
 /// What is done to every pixel: the tone tables, then the colour. `None` copies.
 type Paint<'a> = Option<(&'a ToneLut, Option<&'a ColorTable>)>;
+
+/// Why [`render_look_cancellable`] gave no picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LookError {
+    Pixels(PixelBufferError),
+    Canceled,
+}
+
+impl fmt::Display for LookError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Pixels(error) => fmt::Display::fmt(error, f),
+            Self::Canceled => f.write_str("the render was canceled"),
+        }
+    }
+}
+
+impl std::error::Error for LookError {}
+
+impl From<PixelBufferError> for LookError {
+    fn from(error: PixelBufferError) -> Self {
+        Self::Pixels(error)
+    }
+}
 
 /// A new buffer holding `src` adjusted by `recipe`, or `None` when the recipe changes nothing (the caller keeps using `src`:
 /// no copy, same object). `Err` only for a disposed source or when the new buffer cannot be allocated.
@@ -45,6 +72,30 @@ pub fn render_crop(src: &PixelBuffer, crop: &CropRecipe) -> Result<Option<PixelB
 /// Everything a [`Look`] does, the one entry point of the screen and the export. `None` when nothing changes. `src` must
 /// already be upright. `Err` as [`render_tone`].
 pub fn render_look(src: &PixelBuffer, look: &Look) -> Result<Option<PixelBuffer>, PixelBufferError> {
+    shape_and_paint(src, look, &CancelToken::none())
+}
+
+/// [`render_look`] that stops soon after `cancel`. A canceled token always gives [`LookError::Canceled`], never a
+/// picture: it may be filled only in part.
+pub fn render_look_cancellable(
+    src: &PixelBuffer,
+    look: &Look,
+    cancel: &CancelToken,
+) -> Result<Option<PixelBuffer>, LookError> {
+    let rendered = shape_and_paint(src, look, cancel);
+    // Asked after every thread joined.
+    if cancel.is_canceled() {
+        return Err(LookError::Canceled);
+    }
+    Ok(rendered?)
+}
+
+/// The work of [`render_look`]. After a cancel the buffer is incomplete, so only a caller that asks the token may have one.
+fn shape_and_paint(
+    src: &PixelBuffer,
+    look: &Look,
+    cancel: &CancelToken,
+) -> Result<Option<PixelBuffer>, PixelBufferError> {
     let table = ToneLut::from_look(&look.tone, &look.develop);
     let color = ColorTable::of(&look.develop);
     let paint: Paint<'_> = (!table.is_identity() || color.is_some()).then_some((&table, color.as_ref()));
@@ -64,12 +115,12 @@ pub fn render_look(src: &PixelBuffer, look: &Look) -> Result<Option<PixelBuffer>
                 paint_run(layout, paint, run);
             }
         };
-        return geometry::reshape(src, rect, shape, &finish).map(Some);
+        return geometry::reshape(src, rect, shape, &finish, cancel).map(Some);
     }
     if paint.is_none() && rect == full {
         return Ok(None);
     }
-    render_region(src, rect, paint).map(Some)
+    render_region(src, rect, paint, cancel).map(Some)
 }
 
 /// Crop, then tone: [`render_look`] with nothing else set.
@@ -88,7 +139,7 @@ pub fn render_edit(
 
 /// A new buffer holding `src` mapped through `lut`, even when `lut` is the identity.
 pub fn render_with_lut(src: &PixelBuffer, lut: &ToneLut) -> Result<PixelBuffer, PixelBufferError> {
-    render_region(src, whole(src), Some((lut, None)))
+    render_region(src, whole(src), Some((lut, None)), &CancelToken::none())
 }
 
 fn whole(src: &PixelBuffer) -> CropRect {
@@ -101,7 +152,12 @@ fn whole(src: &PixelBuffer) -> CropRect {
 }
 
 /// A new `rect.width` x `rect.height` buffer of the pixels of `rect` (inside `src`), painted if there is a `paint`.
-fn render_region(src: &PixelBuffer, rect: CropRect, paint: Paint<'_>) -> Result<PixelBuffer, PixelBufferError> {
+fn render_region(
+    src: &PixelBuffer,
+    rect: CropRect,
+    paint: Paint<'_>,
+    cancel: &CancelToken,
+) -> Result<PixelBuffer, PixelBufferError> {
     let source = src.bytes()?;
     let layout = src.layout();
     let mut dst = PixelBuffer::allocate(rect.width, rect.height, layout)?;
@@ -115,7 +171,7 @@ fn render_region(src: &PixelBuffer, rect: CropRect, paint: Paint<'_>) -> Result<
     let source = source.get(top..).unwrap_or(&[]);
     let pixels = i64::from(rect.width) * i64::from(rect.height);
     let target = dst.bytes_mut()?;
-    for_each_band(target, stride, pixels, |first_row, band| {
+    for_each_band(target, stride, pixels, cancel, |first_row, band| {
         let from = source.get(first_row.saturating_mul(src_stride)..).unwrap_or(&[]);
         region_rows(layout, paint, from, src_stride, left, band, stride);
     });
@@ -123,8 +179,15 @@ fn render_region(src: &PixelBuffer, rect: CropRect, paint: Paint<'_>) -> Result<
 }
 
 /// Calls `work(first_row, band)` until every row of `target` (rows of `stride` bytes, `pixels` pixels in all) is done. A
-/// large image is cut into more bands than there are threads and each thread, this one too, takes the next one.
-pub(super) fn for_each_band(target: &mut [u8], stride: usize, pixels: i64, work: impl Fn(usize, &mut [u8]) + Sync) {
+/// large image is cut into more bands than there are threads and each thread, this one too, takes the next one, until
+/// `cancel`: then rows are left undone.
+pub(super) fn for_each_band(
+    target: &mut [u8],
+    stride: usize,
+    pixels: i64,
+    cancel: &CancelToken,
+    work: impl Fn(usize, &mut [u8]) + Sync,
+) {
     let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
     let threads = worker_count(pixels, stride, available);
     if threads <= 1 {
@@ -137,7 +200,7 @@ pub(super) fn for_each_band(target: &mut [u8], stride: usize, pixels: i64, work:
         .max(1);
     let bands = Mutex::new(target.chunks_mut(stride.saturating_mul(band_rows)).enumerate());
     let take = || {
-        loop {
+        while !cancel.is_canceled() {
             // The lock is held only to take a band.
             let next = bands.lock().unwrap_or_else(PoisonError::into_inner).next();
             let Some((index, band)) = next else {
@@ -285,4 +348,57 @@ pub fn unpremultiply(colour: u8, alpha: u8) -> u8 {
 pub fn premultiply(colour: u8, alpha: u8) -> u8 {
     let value = (u32::from(colour) * u32::from(alpha) + 127) / 255;
     u8::try_from(value).unwrap_or(alpha)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::super::{Geometry, geometry};
+    use super::*;
+
+    #[test]
+    fn a_cancel_from_inside_a_band_stops_the_threads_taking_more() {
+        let stride = 4096;
+        let rows = 1024;
+        let mut target = vec![0_u8; stride * rows];
+        let cancel = CancelToken::new();
+        let calls = AtomicUsize::new(0);
+        let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        let threads = worker_count(PARALLEL_MIN_PIXELS, stride, available);
+
+        for_each_band(&mut target, stride, PARALLEL_MIN_PIXELS, &cancel, |_, _| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            cancel.cancel();
+        });
+
+        // Each thread has at most the band it was taking when the first one canceled; there are four times as many.
+        let calls = calls.load(Ordering::SeqCst);
+        assert!((1..=threads).contains(&calls), "{calls} bands, {threads} threads");
+    }
+
+    #[test]
+    fn a_cancel_stops_a_turned_picture_after_its_row_of_tiles() {
+        // Turned: 64 x 96, so 2 tiles across and 3 down, on one thread.
+        let source = PixelBuffer::allocate(96, 64, PixelLayout::Bgr32).expect("allocate");
+        let shape = Geometry {
+            turns: 1,
+            ..Geometry::default()
+        };
+        let rect = whole(&source);
+        for (canceled, expected) in [(false, 192), (true, 64)] {
+            let cancel = CancelToken::new();
+            let runs = AtomicUsize::new(0);
+            let finish = |_: &mut [u8]| {
+                runs.fetch_add(1, Ordering::SeqCst);
+                if canceled {
+                    cancel.cancel();
+                }
+            };
+
+            geometry::reshape(&source, rect, shape, &finish, &cancel).expect("reshape");
+
+            assert_eq!(runs.load(Ordering::SeqCst), expected, "canceled: {canceled}");
+        }
+    }
 }

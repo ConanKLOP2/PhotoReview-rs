@@ -14,6 +14,7 @@ use pr_core::abstractions::FileSystem;
 use pr_core::edit::recipe::{CropRecipe, DevelopTone, EditRecipe};
 use pr_core::edit::store::{EditStore, identify};
 use pr_core::io::physical::PhysicalFileSystem;
+use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{PlatformImage, SourceBytes};
 use pr_imaging::develop::ToneRecipe;
 use pr_imaging::develop::render::render_look;
@@ -247,7 +248,7 @@ fn the_renderer_cuts_the_pixels_and_keeps_a_full_crop_as_the_base() {
         ..EditLook::default()
     };
 
-    let cut = render_platform_image(&base, &look(half()))
+    let cut = render_platform_image(&base, &look(half()), &CancelToken::none())
         .expect("render")
         .expect("a new image");
     let cut = cut.as_pixels().expect("pixels");
@@ -259,7 +260,7 @@ fn the_renderer_cuts_the_pixels_and_keeps_a_full_crop_as_the_base() {
         ratio_height: 1,
         ..CropRecipe::default()
     };
-    let full = render_platform_image(&base, &look(same))
+    let full = render_platform_image(&base, &look(same), &CancelToken::none())
         .expect("render")
         .expect("the base");
     assert!(same_platform_image(&full, &base));
@@ -283,7 +284,9 @@ fn a_look_that_changes_no_pixel_still_answers_with_the_base() {
             "point {point} at {value} changes a pixel"
         );
 
-        let shown = render_platform_image(&base, &look).expect("render").expect("the base");
+        let shown = render_platform_image(&base, &look, &CancelToken::none())
+            .expect("render")
+            .expect("the base");
 
         assert!(same_platform_image(&shown, &base));
     }
@@ -327,7 +330,7 @@ fn the_renderer_builds_a_new_image_and_leaves_the_base() {
         ..EditLook::default()
     };
 
-    let edited = render_platform_image(&base, &tone)
+    let edited = render_platform_image(&base, &tone, &CancelToken::none())
         .expect("render")
         .expect("a new image");
 
@@ -336,12 +339,16 @@ fn the_renderer_builds_a_new_image_and_leaves_the_base() {
     let base_bytes = base.as_pixels().expect("pixels").bytes().expect("bytes");
     assert!(base_bytes.iter().all(|byte| *byte == 100));
     assert!(
-        render_platform_image(&base, &EditLook::default())
+        render_platform_image(&base, &EditLook::default(), &CancelToken::none())
             .expect("render")
             .is_none()
     );
     let opaque = PlatformImage::Opaque(Arc::new(0_u8));
-    assert!(render_platform_image(&opaque, &tone).expect("render").is_none());
+    assert!(
+        render_platform_image(&opaque, &tone, &CancelToken::none())
+            .expect("render")
+            .is_none()
+    );
 }
 
 #[test]

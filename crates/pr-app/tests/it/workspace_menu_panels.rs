@@ -38,7 +38,7 @@ use pr_core::metadata::{BackupStore, Flag, Label, LabelNames, Rating, SidecarWri
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
-use pr_imaging::pixels::PixelBufferError;
+use pr_imaging::develop::render::LookError;
 use support::main_env::{EnvOptions, MainEnv};
 use support::preview_fakes::lock;
 
@@ -229,8 +229,8 @@ impl Rig {
         }
         env.vm.set_preset_store(presets);
 
-        let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook| {
-            Ok::<_, PixelBufferError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
+        let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook, _: &CancelToken| {
+            Ok::<_, LookError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
         });
         let edits = Arc::new(Edits::default());
         env.vm.set_develop(edits.clone(), renderer);

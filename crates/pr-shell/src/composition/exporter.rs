@@ -18,8 +18,8 @@ use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest, PlatformImage, SourceBytes};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::Look;
-use pr_imaging::develop::render::render_look;
-use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
+use pr_imaging::develop::render::{LookError, render_look_cancellable};
+use pr_imaging::pixels::PixelBuffer;
 use pr_imaging::service::{PreviewImage, PreviewImageService};
 use pr_platform_win::wic::export::{ExportError, encode_export_jpeg, publish_export};
 use pr_platform_win::wic::scaler::resize;
@@ -34,9 +34,9 @@ pub type FullRawDecode = Box<dyn Fn(&str, &CancelToken) -> Option<Result<Preview
 pub type ExportEncoder = Box<dyn Fn(&PixelBuffer, i32, &[u8]) -> Result<Vec<u8>, ExportError> + Send + Sync>;
 
 /// The edit of the full-size picture; `None` when nothing changes. It takes the whole [`Look`], so that a new stage
-/// cannot be left out of the export.
+/// cannot be left out of the export. The token is that of the export.
 pub type ExportRenderer =
-    Box<dyn Fn(&PixelBuffer, &Look) -> Result<Option<PixelBuffer>, PixelBufferError> + Send + Sync>;
+    Box<dyn Fn(&PixelBuffer, &Look, &CancelToken) -> Result<Option<PixelBuffer>, LookError> + Send + Sync>;
 
 /// The full RAW decode of the preview service: one at a time, and only when the setting and LibRaw allow it.
 pub fn full_raw_decode(previews: Arc<PreviewImageService>) -> FullRawDecode {
@@ -116,7 +116,7 @@ impl WicJpegExporter {
             decoder,
             full_raw,
             cached,
-            renderer: Box::new(render_look),
+            renderer: Box::new(render_look_cancellable),
             encoder: Box::new(encode_export_jpeg),
         }
     }
@@ -228,10 +228,13 @@ impl JpegExporter for WicJpegExporter {
 
         stage(ExportStage::Processing);
         check(cancel)?;
-        let edited = (self.renderer)(&decoded, &request.edit);
+        let edited = (self.renderer)(&decoded, &request.edit, cancel);
         // A cancel wins: nothing is resized for an export that is over.
         check(cancel)?;
-        let edited = edited.map_err(|error| ExportFailure::Process(error.to_string()))?;
+        let edited = edited.map_err(|error| match error {
+            LookError::Canceled => ExportFailure::Canceled,
+            LookError::Pixels(error) => ExportFailure::Process(error.to_string()),
+        })?;
         let current = match edited {
             Some(edited) => {
                 drop(decoded);

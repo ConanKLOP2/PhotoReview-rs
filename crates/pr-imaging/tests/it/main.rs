@@ -16,6 +16,7 @@ mod cache_key;
 mod cache_source_bytes;
 mod decode_types;
 mod decoder_traits;
+mod develop_cancel;
 mod develop_color;
 mod develop_crop;
 mod develop_curve;

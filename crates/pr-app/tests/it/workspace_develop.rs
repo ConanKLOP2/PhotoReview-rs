@@ -22,7 +22,8 @@ use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
 use pr_imaging::develop::ToneRecipe;
-use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
+use pr_imaging::develop::render::LookError;
+use pr_imaging::pixels::PixelBuffer;
 use support::main_env::MainEnv;
 use support::preview_fakes::{Gate, lock};
 
@@ -123,7 +124,7 @@ fn album(recipes: &[(&str, EditRecipe)]) -> (MainEnv, Arc<FakeStore>) {
         lock(&store.recipes).insert((*name).to_owned(), *recipe);
     }
     let gate = Arc::clone(&store.render_gate);
-    let renderer: ToneRenderer = Arc::new(move |base: &PlatformImage, look: &EditLook| {
+    let renderer: ToneRenderer = Arc::new(move |base: &PlatformImage, look: &EditLook, _: &CancelToken| {
         let held = lock(&gate).clone();
         if let Some(held) = held {
             assert!(held.wait(), "the render gate was never opened");
@@ -133,7 +134,7 @@ fn album(recipes: &[(&str, EditRecipe)]) -> (MainEnv, Arc<FakeStore>) {
             let drawn = PixelBuffer::allocate(small.width(), small.height(), small.layout())?;
             return Ok(Some(PlatformImage::Pixels(Arc::new(drawn))));
         }
-        Ok::<_, PixelBufferError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
+        Ok::<_, LookError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
     });
     env.vm.set_develop(Arc::clone(&store) as Arc<dyn EditSource>, renderer);
     env.vm
@@ -2179,8 +2180,8 @@ mod raw_full_decode {
         for (name, recipe) in recipes {
             lock(&store.recipes).insert((*name).to_owned(), *recipe);
         }
-        let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook| {
-            Ok::<_, PixelBufferError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
+        let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook, _: &CancelToken| {
+            Ok::<_, LookError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
         });
         env.vm.set_develop(Arc::clone(&store) as Arc<dyn EditSource>, renderer);
         env.vm
