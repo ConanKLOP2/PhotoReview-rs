@@ -3,7 +3,8 @@
 use pr_imaging::memory_headroom::MemoryInfo;
 use pr_imaging::merge::plan::{
     MAX_BUDGET_BYTES, MIN_BUDGET_BYTES, MIN_OUTPUT_LONG_EDGE, MergeMemory, MergePlan, MergePlanError, MergeRequest,
-    MergeSource, OutputSize, RESERVE_BYTES, UNKNOWN_MEMORY_BUDGET_BYTES, merge_budget, plan_scale,
+    MergeSource, OutputSize, PanoMemory, PanoPlan, PanoRequest, RESERVE_BYTES, UNKNOWN_MEMORY_BUDGET_BYTES,
+    merge_budget, plan_panorama, plan_scale,
 };
 
 const MIB: i64 = 1024 * 1024;
@@ -199,4 +200,116 @@ fn one_photo_or_an_empty_size_has_no_plan() {
         let empty = plan(width, height, &[jpeg(0); 2], OutputSize::default(), &plenty());
         assert_eq!(empty, Err(MergePlanError::EmptySize));
     }
+}
+
+fn pano(
+    (width, height): (u32, u32),
+    (canvas_width, canvas_height): (u32, u32),
+    sources: &[MergeSource],
+    output: OutputSize,
+    memory: &(impl Fn() -> MemoryInfo + Send + Sync),
+) -> Result<PanoPlan, MergePlanError> {
+    let request = PanoRequest {
+        width,
+        height,
+        canvas_width,
+        canvas_height,
+        sources,
+        output,
+    };
+    plan_panorama(&request, memory)
+}
+
+fn sizes(result: Result<PanoPlan, MergePlanError>) -> ((u32, u32), (u32, u32)) {
+    let plan = result.expect("a plan");
+    ((plan.width, plan.height), (plan.canvas_width, plan.canvas_height))
+}
+
+#[test]
+fn each_panorama_phase_counts_its_own_buffers() {
+    let sources = [
+        MergeSource {
+            held_bytes: 1000,
+            full_decode_bytes: 500,
+        },
+        MergeSource {
+            held_bytes: 2000,
+            full_decode_bytes: 900,
+        },
+    ];
+    let expected = PanoMemory {
+        decode: 3_483_900,
+        compose: 6_846_360,
+        encode: 6_312_843,
+    };
+    assert_eq!(PanoMemory::estimate((600, 400), (1500, 420), &sources), expected);
+    assert_eq!(expected.peak(), 6_846_360);
+}
+
+#[test]
+fn the_output_choice_limits_the_panorama_canvas() {
+    let sources = [jpeg(6_000_000); 6];
+    let large = plan_of_row(&sources, OutputSize::Megapixels40);
+    assert_eq!((large.width, large.height), (3779, 2519));
+    assert_eq!((large.canvas_width, large.canvas_height), (15116, 2646));
+    assert!((large.scale - 3779.0 / 6000.0).abs() < 1e-9, "{}", large.scale);
+    assert_eq!(
+        large.memory,
+        PanoMemory::estimate((3779, 2519), (15116, 2646), &sources)
+    );
+    let small = plan_of_row(&sources, OutputSize::Megapixels16);
+    assert_eq!((small.width, small.height), (2390, 1593));
+    assert_eq!((small.canvas_width, small.canvas_height), (9560, 1673));
+}
+
+/// Six 24 MP photos in a row.
+fn plan_of_row(sources: &[MergeSource], output: OutputSize) -> PanoPlan {
+    pano((6000, 4000), (24_000, 4200), sources, output, &plenty()).expect("a plan")
+}
+
+#[test]
+fn panorama_memory_and_side_limits_reduce_or_refuse() {
+    let memory = free(GIB + 256 * MIB);
+    let reduced = pano(
+        (6000, 4000),
+        (13_000, 4000),
+        &[jpeg(6_000_000); 3],
+        OutputSize::default(),
+        &memory,
+    );
+    assert_eq!(sizes(reduced), ((3954, 2636), (8567, 2636)));
+    // A canvas side stays within 65535.
+    let long = pano(
+        (6000, 100),
+        (200_000, 100),
+        &[jpeg(6_000_000); 2],
+        OutputSize::default(),
+        &plenty(),
+    );
+    assert_eq!(sizes(long), ((1966, 33), (65_534, 33)));
+    // A small row is not enlarged, and not refused for being small.
+    let tiny = pano(
+        (600, 400),
+        (1500, 420),
+        &[jpeg(6_000_000); 2],
+        OutputSize::default(),
+        &plenty(),
+    );
+    assert_eq!(sizes(tiny), ((600, 400), (1500, 420)));
+    let raw = MergeSource {
+        held_bytes: 6_000_000,
+        full_decode_bytes: 120 * 1024 * 1024,
+    };
+    let refused = pano(
+        (6000, 4000),
+        (13_000, 4000),
+        &[raw; 3],
+        OutputSize::default(),
+        &free(GIB + 128 * MIB),
+    );
+    assert_eq!(refused, Err(MergePlanError::NotEnoughMemory));
+    let one = pano((600, 400), (900, 400), &[jpeg(0)], OutputSize::default(), &plenty());
+    assert_eq!(one, Err(MergePlanError::TooFewPhotos));
+    let empty = pano((600, 400), (0, 400), &[jpeg(0); 2], OutputSize::default(), &plenty());
+    assert_eq!(empty, Err(MergePlanError::EmptySize));
 }

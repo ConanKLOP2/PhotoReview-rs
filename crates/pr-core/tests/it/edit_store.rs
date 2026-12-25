@@ -533,7 +533,7 @@ fn a_crop_is_stored_and_removed() {
         }),
         ..exposure(4)
     };
-    f.save(&a, b"x", cropped);
+    f.save(&a, b"x", cropped.clone());
     assert_eq!(f.found(&a, b"x"), Match::Exact(cropped));
 
     f.save(&a, b"x", exposure(4));
@@ -1072,12 +1072,12 @@ fn new_values_alone_are_written_and_found_by_path_rename_and_copy() {
         ..developed(0, 10)
     };
     f.save(&a, &bytes, developed(0, 10));
-    f.save(&a, &bytes, turned);
-    assert_eq!(f.found(&a, &bytes), Match::Exact(turned));
+    f.save(&a, &bytes, turned.clone());
+    assert_eq!(f.found(&a, &bytes), Match::Exact(turned.clone()));
 
     let copy = f.photo("copy.jpg", &bytes);
     let expected = Match::Cloned {
-        recipe: turned,
+        recipe: turned.clone(),
         from: a.clone(),
     };
     assert_eq!(f.found(&copy, &bytes), expected);
@@ -1315,7 +1315,7 @@ fn many_photos_are_written_at_once_and_reported_with_both_recipes() {
             // Left alone, and given the values it has.
             match photo.path.chars().last() {
                 Some('c') => None,
-                Some('d') => Some(*before),
+                Some('d') => Some(before.clone()),
                 _ => Some(exposure(250)),
             }
         })
@@ -1341,7 +1341,7 @@ fn nothing_to_change_creates_no_file_and_no_folder() {
     let a = f.photo("a.jpg", b"x");
     let targets = [target(&a, b"x")];
     for change in [None, Some(EditRecipe::default())] {
-        let batch = f.store().update_many(&targets, &|_, _| change).expect("update");
+        let batch = f.store().update_many(&targets, &|_, _| change.clone()).expect("update");
         assert!(batch.updates.is_empty() && batch.failed.is_empty());
     }
     f.store().update_many(&[], &brighter).expect("no photos");
@@ -1398,13 +1398,13 @@ fn a_photo_in_a_batch_is_written_as_a_lookup_and_a_save_write_it() {
             let before = f.text();
 
             f.open(&path, &bytes);
-            f.save(&path, &bytes, recipe);
+            f.save(&path, &bytes, recipe.clone());
             let one_by_one = f.text();
 
             f.put(before.as_bytes());
             let batch = f
                 .store()
-                .update_many(&[target(&path, &bytes)], &|_, _| Some(recipe))
+                .update_many(&[target(&path, &bytes)], &|_, _| Some(recipe.clone()))
                 .expect("update");
 
             assert_eq!(batch.updates.len(), 1, "{path}");
@@ -1426,7 +1426,7 @@ fn every_photo_is_matched_against_the_file_as_it_was() {
         .update_many(&[target(&b, b"x"), target(&c, b"x")], &brighter)
         .expect("update");
 
-    let befores: Vec<EditRecipe> = batch.updates.iter().map(|update| update.before).collect();
+    let befores: Vec<EditRecipe> = batch.updates.iter().map(|update| update.before.clone()).collect();
     assert_eq!(befores, [exposure(5), exposure(5)]);
     assert_eq!(f.found(&b, b"x"), Match::Exact(exposure(6)));
     assert_eq!(f.found(&c, b"x"), Match::Exact(exposure(6)));
@@ -1481,7 +1481,7 @@ fn a_copy_left_alone_is_not_adopted() {
     for change in [None, Some(exposure(5))] {
         let batch = f
             .store()
-            .update_many(&[target(&b, b"x")], &|_, _| change)
+            .update_many(&[target(&b, b"x")], &|_, _| change.clone())
             .expect("update");
         assert!(batch.updates.is_empty());
         assert_eq!(f.text(), before);
@@ -1602,13 +1602,16 @@ fn a_mixed_batch_writes_what_one_by_one_updates_write() {
 
         for (path, bytes) in photos {
             f.open(path, bytes);
-            f.save(path, bytes, recipe);
+            f.save(path, bytes, recipe.clone());
         }
         let one_by_one = f.text();
 
         f.put(before.as_bytes());
         let targets = photos.map(|(path, bytes)| target(path, bytes));
-        let batch = f.store().update_many(&targets, &|_, _| Some(recipe)).expect("update");
+        let batch = f
+            .store()
+            .update_many(&targets, &|_, _| Some(recipe.clone()))
+            .expect("update");
 
         assert!(batch.failed.is_empty(), "{:?}", batch.failed);
         assert_eq!(batch.updates.len(), 4);
@@ -1777,7 +1780,7 @@ fn an_older_change_and_reset_keep_the_pixel_values() {
         develop: pixel_values(),
         ..exposure(50)
     };
-    f.save(&a, b"x", saved);
+    f.save(&a, b"x", saved.clone());
 
     f.old_save(&a, b"x", old_exposure(10));
     assert_eq!(f.found(&a, b"x"), Match::Exact(EditRecipe { exposure: 10, ..saved }));
@@ -1801,7 +1804,7 @@ fn a_batch_paste_carries_the_pixel_values_and_leaves_crop_and_geometry() {
         },
         ..exposure(1)
     };
-    f.save(&a, b"x", own);
+    f.save(&a, b"x", own.clone());
     let mut clipboard = EditClipboard::default();
     clipboard.copy(&EditRecipe {
         develop: pixel_values(),

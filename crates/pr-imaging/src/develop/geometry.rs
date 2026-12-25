@@ -28,6 +28,124 @@ const PHASES: usize = 1 << PHASE_BITS;
 /// Bytes of the four taps of one source row.
 const TAPS: usize = 4 * PIXEL;
 
+/// One source pixel in the fixed-point positions.
+const ONE_PIXEL: f64 = (1_u64 << FRACTION) as f64;
+
+/// Where the pixels of a run of the result lie in the whole upright source. A whole number is the centre of a source
+/// pixel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceRun {
+    x: i64,
+    y: i64,
+    dx: i64,
+    dy: i64,
+    last_x: i64,
+    last_y: i64,
+}
+
+impl SourceRun {
+    /// The position `(x, y)` of the pixel `index` of the run, inside the source: a position outside is moved to its edge.
+    pub fn at(&self, index: usize) -> (f64, f64) {
+        let index = i64::try_from(index).unwrap_or(i64::MAX);
+        let along = |start: i64, step: i64, last: i64| {
+            start.saturating_add(step.saturating_mul(index)).clamp(0, last) as f64 / ONE_PIXEL
+        };
+        (along(self.x, self.dx, self.last_x), along(self.y, self.dy, self.last_y))
+    }
+}
+
+/// The inverse map of a shape: where each pixel of the result lies in the source.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Positions {
+    steps: Steps,
+    /// The last pixel of the source, across and down.
+    last: (i64, i64),
+}
+
+impl Positions {
+    /// Of the pixels of `rect` (inside the straightened photo), turned, of a `width` x `height` source.
+    pub(super) fn of(width: i32, height: i32, rect: CropRect, geometry: Geometry) -> Self {
+        let geometry = geometry.clamped();
+        let (origin, right, down) = pixel_steps(rect, geometry.turns);
+        let (across, deep) = straightened_size(width, height, geometry.straighten);
+        // Without an angle these are exactly 0 and 1, and every position is a whole pixel.
+        let (sin, cos) = (f64::from(geometry.straighten) / 100.0).to_radians().sin_cos();
+        // Turned back by the angle, about the middle of the source; the straightened pixel (0, 0) first.
+        let first_across = 0.5 - f64::from(across) / 2.0;
+        let first_down = 0.5 - f64::from(deep) / 2.0;
+        let x = first_across * cos + first_down * sin + f64::from(width) / 2.0 - 0.5;
+        let y = first_down * cos - first_across * sin + f64::from(height) / 2.0 - 0.5;
+        // A position is within a few pixels of the source, so it fits an `i64` with its fraction.
+        let fixed = |value: f64| (value * ONE_PIXEL).round() as i64;
+        let (sin, cos) = (fixed(sin), fixed(cos));
+        let turned = |(x, y): (i64, i64)| (x * cos + y * sin, y * cos - x * sin);
+        let (from_x, from_y) = turned(origin);
+        let last = |length: i32| i64::from(length.max(1) - 1) << FRACTION;
+        Self {
+            steps: Steps {
+                origin: (fixed(x) + from_x, fixed(y) + from_y),
+                right: turned(right),
+                down: turned(down),
+            },
+            last: (last(width), last(height)),
+        }
+    }
+
+    /// The run that starts at the pixel `(left, y)` of the result.
+    pub(super) fn run(&self, left: usize, y: usize) -> SourceRun {
+        let (x, y) = self.steps.at(left, y);
+        SourceRun {
+            x,
+            y,
+            dx: self.steps.right.0,
+            dy: self.steps.right.1,
+            last_x: self.last.0,
+            last_y: self.last.1,
+        }
+    }
+
+    /// The position in the source under the position `(x, y)` of the result, not limited to either picture.
+    pub(super) fn source(&self, x: f64, y: f64) -> (f64, f64) {
+        let ((left, top), (right_x, right_y), (down_x, down_y)) = self.pixels();
+        (left + x * right_x + y * down_x, top + x * right_y + y * down_y)
+    }
+
+    /// The inverse of [`Positions::source`].
+    pub(super) fn shown(&self, x: f64, y: f64) -> (f64, f64) {
+        let ((left, top), (right_x, right_y), (down_x, down_y)) = self.pixels();
+        // A turned and perhaps straightened unit square: the determinant is 1 or -1 but for rounding.
+        let determinant = right_x * down_y - down_x * right_y;
+        let (across, down) = (x - left, y - top);
+        (
+            (across * down_y - down_x * down) / determinant,
+            (right_x * down - across * right_y) / determinant,
+        )
+    }
+
+    /// Origin, step to the right and step down, in source pixels.
+    fn pixels(&self) -> ((f64, f64), (f64, f64), (f64, f64)) {
+        let pixels = |(x, y): (i64, i64)| (x as f64 / ONE_PIXEL, y as f64 / ONE_PIXEL);
+        (
+            pixels(self.steps.origin),
+            pixels(self.steps.right),
+            pixels(self.steps.down),
+        )
+    }
+}
+
+/// The pixel of the straightened photo under the pixel `(x, y)` of the result: `origin + x * right + y * down`, given as
+/// `(origin, right, down)`.
+fn pixel_steps(rect: CropRect, turns: i32) -> ((i64, i64), (i64, i64), (i64, i64)) {
+    let (width, height) = (i64::from(rect.width), i64::from(rect.height));
+    let (left, top) = (i64::from(rect.x), i64::from(rect.y));
+    match turns {
+        1 => ((left, top + height - 1), (0, -1), (1, 0)),
+        2 => ((left + width - 1, top + height - 1), (-1, 0), (0, -1)),
+        3 => ((left + width - 1, top), (0, 1), (-1, 0)),
+        _ => ((left, top), (1, 0), (0, 1)),
+    }
+}
+
 /// The size of the largest upright rectangle of the photo's own ratio inside a `width` x `height` photo turned by
 /// `hundredths` of a degree, at least 1x1. An unknown size (`<= 0`) is returned as it is.
 pub fn straightened_size(width: i32, height: i32, hundredths: i32) -> (i32, i32) {
@@ -53,28 +171,21 @@ pub(super) fn turned_size(width: i32, height: i32, turns: i32) -> (i32, i32) {
 }
 
 /// A new buffer of the pixels of `rect` (inside the straightened photo), turned. `finish` gets every run of pixels of the
-/// result once, with the column and row of its first pixel, after it is filled, on the thread that filled it. After
-/// `cancel` the buffer is incomplete.
+/// result once, with the column and row of its first pixel and where the run lies in the source, after it is filled, on
+/// the thread that filled it. After `cancel` the buffer is incomplete.
 pub(super) fn reshape(
     src: &PixelBuffer,
     rect: CropRect,
     geometry: Geometry,
-    finish: &(impl Fn(usize, usize, &mut [u8]) + Sync),
+    finish: &(impl Fn(usize, usize, &mut [u8], SourceRun) + Sync),
     cancel: &CancelToken,
 ) -> Result<PixelBuffer, PixelBufferError> {
     let geometry = geometry.clamped();
     let (width, height) = turned_size(rect.width, rect.height, geometry.turns);
-    let (rect_width, rect_height) = (i64::from(rect.width), i64::from(rect.height));
-    let (left, top) = (i64::from(rect.x), i64::from(rect.y));
-    // The pixel of the straightened photo under the pixel `(x, y)` of the result: `origin + x * right + y * down`.
-    let (origin, right, down) = match geometry.turns {
-        1 => ((left, top + rect_height - 1), (0, -1), (1, 0)),
-        2 => ((left + rect_width - 1, top + rect_height - 1), (-1, 0), (0, -1)),
-        3 => ((left + rect_width - 1, top), (0, 1), (-1, 0)),
-        _ => ((left, top), (1, 0), (0, 1)),
-    };
+    let (origin, right, down) = pixel_steps(rect, geometry.turns);
     let source = src.bytes()?;
     let stride = usize::try_from(src.stride()).unwrap_or(0);
+    let positions = Positions::of(src.width(), src.height(), rect, geometry);
     let from = if geometry.straighten == 0 {
         let bytes = |(x, y): (i64, i64)| x * i64::from(BYTES_PER_PIXEL) + y * i64::from(src.stride());
         Origin::Copy(Steps {
@@ -83,25 +194,13 @@ pub(super) fn reshape(
             down: (bytes(down), 0),
         })
     } else {
-        let (across, deep) = straightened_size(src.width(), src.height(), geometry.straighten);
-        let (sin, cos) = (f64::from(geometry.straighten) / 100.0).to_radians().sin_cos();
-        // Turned back by the angle, about the middle of the source; the straightened pixel (0, 0) first.
-        let first_across = 0.5 - f64::from(across) / 2.0;
-        let first_down = 0.5 - f64::from(deep) / 2.0;
-        let x = first_across * cos + first_down * sin + f64::from(src.width()) / 2.0 - 0.5;
-        let y = first_down * cos - first_across * sin + f64::from(src.height()) / 2.0 - 0.5;
-        // A position is within a few pixels of the source, so it fits an `i64` with its fraction.
-        let fixed = |value: f64| (value * (1_u64 << FRACTION) as f64).round() as i64;
-        let (sin, cos) = (fixed(sin), fixed(cos));
         // Half a phase more, so that cutting the fraction off rounds it to the nearest phase.
         let half = 1_i64 << (FRACTION - PHASE_BITS - 1);
-        let turned = |(x, y): (i64, i64)| (x * cos + y * sin, y * cos - x * sin);
-        let (from_x, from_y) = turned(origin);
+        let steps = positions.steps;
         Origin::Sample(
             Steps {
-                origin: (fixed(x) + half + from_x, fixed(y) + half + from_y),
-                right: turned(right),
-                down: turned(down),
+                origin: (steps.origin.0 + half, steps.origin.1 + half),
+                ..steps
             },
             weights(),
         )
@@ -113,6 +212,7 @@ pub(super) fn reshape(
         width: src.width(),
         height: src.height(),
         from,
+        positions,
     };
     let mut dst = PixelBuffer::allocate(width, height, src.layout())?;
     let stride = usize::try_from(dst.stride()).unwrap_or(0);
@@ -125,6 +225,7 @@ pub(super) fn reshape(
 }
 
 /// A position that moves by a fixed step with each pixel of the result.
+#[derive(Debug, Clone, Copy)]
 struct Steps {
     origin: (i64, i64),
     right: (i64, i64),
@@ -158,6 +259,7 @@ struct Map<'a> {
     width: i32,
     height: i32,
     from: Origin,
+    positions: Positions,
 }
 
 impl Map<'_> {
@@ -167,7 +269,7 @@ impl Map<'_> {
         first_row: usize,
         band: &mut [u8],
         stride: usize,
-        finish: &impl Fn(usize, usize, &mut [u8]),
+        finish: &impl Fn(usize, usize, &mut [u8], SourceRun),
         cancel: &CancelToken,
     ) {
         if stride == 0 {
@@ -189,7 +291,7 @@ impl Map<'_> {
                         Origin::Copy(steps) => self.copy(steps, left, first_row + y, run),
                         Origin::Sample(steps, weights) => self.sample(steps, weights, left, first_row + y, run),
                     }
-                    finish(left, first_row + y, run);
+                    finish(left, first_row + y, run, self.positions.run(left, first_row + y));
                 }
             }
         }

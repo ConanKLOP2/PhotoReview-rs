@@ -25,7 +25,7 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 
 use super::develop_json;
-use super::recipe::{ColorMix, Detail, DevelopTone, EditRecipe, Geometry, Vignette};
+use super::recipe::{ColorMix, Detail, DevelopSet, DevelopTone, EditRecipe, Vignette};
 use super::store::slider;
 use crate::abstractions::FileSystem;
 use crate::library::json_store::{JsonStore, StoreError};
@@ -43,10 +43,11 @@ const TINT: &str = "tint";
 const CONTRAST: &str = "contrast";
 const DEVELOP: &str = "develop";
 const STAMP: &str = "stamp";
-/// In the stamp: which `develop` values were written with it. Raise [`FIELDS_NOW`] by one with every release that adds
-/// `develop` values; a build must drop values newer than the marker of the stamp.
+/// In the stamp: which `develop` values were written with it. A release that adds `develop` values takes the next
+/// number; a build drops the values newer than the marker of the stamp, group by group.
 const FIELDS: &str = "fields";
-const FIELDS_NOW: u64 = 2;
+/// The marker of colour mix, sharpening, noise reduction and vignette.
+const FIELDS_DETAIL: u64 = 2;
 
 /// The values a preset or a copy carries. Applying them sets all of them; nothing is added to what was there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -185,9 +186,9 @@ fn read_develop(item: &Map<String, Value>, first: PresetValues) -> Option<Develo
     if stamp.and_then(first_values) != Some(first) {
         return Some(DevelopTone::default());
     }
-    let (mut tone, _) = develop_json::read(develop).ok()?;
+    let mut tone = develop_json::read(develop).ok()?.tone;
     let marker = stamp.and_then(|stamp| stamp.get(FIELDS)).and_then(Value::as_u64);
-    if marker.is_none_or(|marker| marker < FIELDS_NOW) {
+    if marker.is_none_or(|marker| marker < FIELDS_DETAIL) {
         // Left over from before an older build replaced the preset.
         tone.mix = ColorMix::default();
         tone.detail = Detail::default();
@@ -263,7 +264,11 @@ fn fill_develop(item: &mut Map<String, Value>, values: PresetValues) {
         return;
     };
     develop.remove(STAMP);
-    develop_json::write(develop, values.develop, Geometry::default());
+    let set = DevelopSet {
+        tone: values.develop,
+        ..DevelopSet::default()
+    };
+    develop_json::write(develop, &set);
     if develop.is_empty() {
         item.remove(DEVELOP);
     } else {
@@ -271,7 +276,7 @@ fn fill_develop(item: &mut Map<String, Value>, values: PresetValues) {
         fill_first(&mut stamp, values);
         let tone = values.develop;
         if !tone.mix.is_neutral() || !tone.detail.is_neutral() || !tone.vignette.is_neutral() {
-            stamp.insert(FIELDS.into(), FIELDS_NOW.into());
+            stamp.insert(FIELDS.into(), FIELDS_DETAIL.into());
         }
         develop.insert(STAMP.into(), Value::Object(stamp));
     }

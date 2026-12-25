@@ -233,11 +233,14 @@ impl MainViewModel {
                 };
                 let drawn = work
                     .into_iter()
-                    .map(|(key, look, pixels)| EditedThumbnail {
-                        key,
-                        source: pixels.id(),
-                        look,
-                        pixels: catch_job(|| draw(&pixels, &look), |_| None),
+                    .map(|(key, look, pixels)| {
+                        let drawn = catch_job(|| draw(&pixels, &look), |_| None);
+                        EditedThumbnail {
+                            key,
+                            source: pixels.id(),
+                            look,
+                            pixels: drawn,
+                        }
                     })
                     .collect();
                 send(WorkspaceEvent::EditedThumbnails(drawn));

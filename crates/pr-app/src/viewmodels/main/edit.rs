@@ -199,7 +199,7 @@ impl EditMode {
             return;
         }
         let from = self.history.view(&session.photo, of, &before).map_or(0, |(_, at)| at);
-        self.history.push(&session.photo, of, before, after);
+        self.history.push(&session.photo, of, before.clone(), after.clone());
         let to = self.history.view(&session.photo, of, &after).map_or(0, |(_, at)| at);
         let Some(open) = session.cropping.as_mut() else {
             return;
@@ -258,8 +258,8 @@ impl MainViewModel {
         self.edit
             .session
             .as_ref()
-            .and_then(|session| session.handle)
-            .map(|handle| handle.recipe)
+            .and_then(|session| session.handle.as_ref())
+            .map(|handle| handle.recipe.clone())
     }
 
     /// Test seam: replaces the wait before a save.
@@ -367,7 +367,7 @@ impl MainViewModel {
     /// What the panel shows; `None` outside edit mode and while the recipe is read.
     pub(super) fn edit_panel_model(&self) -> Option<EditPanelModel> {
         let session = self.edit.session.as_ref()?;
-        let recipe = session.handle?.recipe;
+        let recipe = &session.handle.as_ref()?.recipe;
         let chosen = session.param;
         let start = first_overlay_row(chosen);
         Some(self.with_ctx(|ctx| {
@@ -379,7 +379,7 @@ impl MainViewModel {
                     .skip(start)
                     .take(ROW_IDS.len())
                     .map(|param| {
-                        let value = param.value(&recipe);
+                        let value = param.value(recipe);
                         let row = text_for(code, FeatureText::EditPanelRow { param, value });
                         if param == chosen { format!("▸ {row}") } else { row }
                     })
@@ -525,8 +525,8 @@ impl MainViewModel {
         let session = self.edit.session.as_mut()?;
         let drag = session.drag.take()?;
         session.gesture = id;
-        let current = session.handle?.recipe;
-        if current != drag.start {
+        let moved = session.handle.as_ref()?.recipe != drag.start;
+        if moved {
             // Without a drag now: the save delay starts again.
             return Some(self.apply_recipe(drag.start));
         }
@@ -871,11 +871,11 @@ impl MainViewModel {
             return;
         };
         if session.drag.is_none()
-            && let Some(handle) = session.handle
+            && let Some(handle) = &session.handle
         {
             session.drag = Some(Drag {
                 param: session.param,
-                start: handle.recipe,
+                start: handle.recipe.clone(),
             });
             session.stop_timer();
         }
@@ -889,7 +889,7 @@ impl MainViewModel {
         let Some(drag) = session.drag.take() else {
             return false;
         };
-        if let Some(handle) = session.handle {
+        if let Some(handle) = session.handle.clone() {
             self.edit.push_step(handle.fingerprint, drag.start, handle.recipe);
         }
         self.presenter.set_edit_dragging(false);
@@ -934,8 +934,8 @@ impl MainViewModel {
         }
         if let Some(session) = self.edit.session.as_mut() {
             session.stop_timer();
-            if let Some(handle) = session.handle
-                && session.dirty
+            if session.dirty
+                && let Some(handle) = session.handle.clone()
             {
                 session.dirty = false;
                 self.edit.queue.push(PendingSave {
@@ -973,10 +973,13 @@ impl MainViewModel {
         let Some(handle) = session.handle.as_mut() else {
             return result;
         };
-        let before = handle.recipe;
+        let before = handle.recipe.clone();
         // Every move of a drag starts from the recipe it began with: a value passed on the way (a crop that keeps the
         // whole photo is dropped, its offsets with it) takes nothing along.
-        let from = session.drag.as_ref().map_or(before, |drag| drag.start);
+        let from = session
+            .drag
+            .as_ref()
+            .map_or_else(|| before.clone(), |drag| drag.start.clone());
         let recipe = change(param, from);
         if recipe == before {
             result.merge(self.show_edit_status());
@@ -984,7 +987,7 @@ impl MainViewModel {
         }
         if gesture == Gesture::Step {
             let of = handle.fingerprint;
-            self.edit.push_step(of, before, recipe);
+            self.edit.push_step(of, before, recipe.clone());
         }
         result.merge(self.apply_recipe(recipe));
         result
@@ -999,7 +1002,7 @@ impl MainViewModel {
         let Some(session) = self.edit.session.as_ref() else {
             return ChangeSet::default();
         };
-        let Some(handle) = session.handle else {
+        let Some(handle) = session.handle.clone() else {
             return ChangeSet::default();
         };
         let photo = session.photo.clone();
@@ -1024,9 +1027,9 @@ impl MainViewModel {
     /// drag is no step until it ends: during one these are the states from before it.
     pub fn edit_history(&self) -> Option<(&[EditRecipe], usize)> {
         let session = self.edit.session.as_ref()?;
-        let handle = session.handle?;
-        let current = session.drag.as_ref().map_or(handle.recipe, |drag| drag.start);
-        self.edit.history.view(&session.photo, handle.fingerprint, &current)
+        let handle = session.handle.as_ref()?;
+        let current = session.drag.as_ref().map_or(&handle.recipe, |drag| &drag.start);
+        self.edit.history.view(&session.photo, handle.fingerprint, current)
     }
 
     /// Brings back the step the last undo or jump left (Ctrl+Y in Develop). Like [`Self::edit_undo`] it changes edits
@@ -1038,7 +1041,7 @@ impl MainViewModel {
         let Some(session) = self.edit.session.as_ref() else {
             return ChangeSet::default();
         };
-        let Some(handle) = session.handle else {
+        let Some(handle) = session.handle.clone() else {
             return ChangeSet::default();
         };
         let photo = session.photo.clone();
@@ -1068,7 +1071,7 @@ impl MainViewModel {
             .session
             .as_ref()
             .filter(|session| eq_ignore_case(&session.photo, photo))
-            .and_then(|session| session.handle.map(|handle| (session.photo.clone(), handle)))
+            .and_then(|session| session.handle.clone().map(|handle| (session.photo.clone(), handle)))
         else {
             return ChangeSet::default();
         };
@@ -1144,7 +1147,7 @@ impl MainViewModel {
         let Some(handle) = session.handle.as_mut() else {
             return ChangeSet::default();
         };
-        handle.recipe = recipe;
+        handle.recipe = recipe.clone();
         session.dirty = true;
         let dragging = session.drag.is_some();
         let photo = session.photo.clone();
@@ -1215,9 +1218,10 @@ impl MainViewModel {
                 .failed
                 .iter()
                 .find(|save| eq_ignore_case(&save.photo, &photo))
-                .map(|save| save.handle)
+                .map(|save| save.handle.clone())
         });
-        if handle.is_none() {
+        let known = handle.is_some();
+        if !known {
             self.read_edit(open_id, photo.clone());
         }
         self.edit.session = Some(Session {
@@ -1233,7 +1237,7 @@ impl MainViewModel {
             frame: Cell::new(None),
             gesture: open_id,
         });
-        let mut result = if handle.is_some() {
+        let mut result = if known {
             self.show_edit_status()
         } else {
             // The panel of the photo left behind goes away.
@@ -1301,7 +1305,7 @@ impl MainViewModel {
         let Some(session) = self.edit.session.as_ref() else {
             return ChangeSet::default();
         };
-        let Some(handle) = session.handle else {
+        let Some(handle) = &session.handle else {
             return ChangeSet::default();
         };
         if self.is_before_shown() {
@@ -1410,7 +1414,7 @@ impl MainViewModel {
         match result {
             Ok(handle) => {
                 self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
-                session.handle = Some(handle);
+                session.handle = Some(handle.clone());
                 let keep_status = std::mem::take(&mut session.keep_status);
                 let photo = session.photo.clone();
                 // The recipe may be newer than what is shown (saved by another window, or for a copy of the picture).
@@ -1759,7 +1763,7 @@ impl MainViewModel {
             .session
             .as_ref()
             .filter(|session| session.dirty && eq_ignore_case(&session.photo, photo))
-            .and_then(|session| session.handle);
+            .and_then(|session| session.handle.clone());
         let failed = || {
             let save = self
                 .edit
@@ -1767,7 +1771,7 @@ impl MainViewModel {
                 .iter()
                 .rev()
                 .find(|save| eq_ignore_case(&save.photo, photo));
-            save.map(|save| save.handle)
+            save.map(|save| save.handle.clone())
         };
         session
             .or_else(|| self.edit.queue.latest(photo))

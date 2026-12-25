@@ -55,7 +55,7 @@ struct Edits {
 
 impl Edits {
     fn recipe(&self, name: &str) -> EditRecipe {
-        lock(&self.recipes).get(name).copied().unwrap_or_default()
+        lock(&self.recipes).get(name).cloned().unwrap_or_default()
     }
 
     fn set(&self, name: &str, recipe: EditRecipe) {
@@ -92,7 +92,7 @@ impl EditSource for Edits {
     }
 
     fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError> {
-        self.set(&MainEnv::leaf(photo), handle.recipe);
+        self.set(&MainEnv::leaf(photo), handle.recipe.clone());
         Ok(())
     }
 
@@ -126,7 +126,7 @@ impl EditSource for Edits {
             if let Some(after) = change(target, &before)
                 && after != before
             {
-                self.set(&name, after);
+                self.set(&name, after.clone());
                 batch.updates.push(EditUpdate {
                     target: target.clone(),
                     before,
@@ -294,7 +294,7 @@ impl Rig {
         self.env.settle();
         lock(&self.exporter.requests)
             .iter()
-            .map(|request| request.edit)
+            .map(|request| request.edit.clone())
             .collect()
     }
 }
@@ -327,7 +327,10 @@ fn the_pasted_look_is_exported_and_the_old_one_after_undo() {
     let before = [copied(), second(), EditRecipe::default()];
 
     rig.apply(&EditAction::Paste);
-    assert_eq!(rig.exported_looks(), before.map(|recipe| EditLook::of(&pasted(recipe))));
+    assert_eq!(
+        rig.exported_looks(),
+        before.clone().map(|recipe| EditLook::of(&pasted(recipe)))
+    );
 
     // The export has its own place in the order of Ctrl+Z.
     rig.undo();
@@ -353,7 +356,7 @@ fn undo_leaves_a_photo_edited_since() {
         tint: 7,
         ..EditRecipe::default()
     };
-    rig.edits.set("2.jpg", later);
+    rig.edits.set("2.jpg", later.clone());
 
     rig.undo();
 
@@ -825,7 +828,7 @@ fn the_real_source_identifies_and_writes_many_in_one_go() {
         .update_many(&[target], &|_, before| {
             Some(EditRecipe {
                 exposure: 20,
-                ..*before
+                ..before.clone()
             })
         })
         .expect("write");

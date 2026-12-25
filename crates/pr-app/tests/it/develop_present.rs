@@ -104,7 +104,7 @@ impl EditSource for FakeSource {
         if self.empty.load(Ordering::SeqCst) {
             return EditAnswer::NoEditsAtAll;
         }
-        lock(&self.answers).get(&name).copied().unwrap_or(EditAnswer::Unchanged)
+        lock(&self.answers).get(&name).cloned().unwrap_or(EditAnswer::Unchanged)
     }
 
     fn reset(&self) {
