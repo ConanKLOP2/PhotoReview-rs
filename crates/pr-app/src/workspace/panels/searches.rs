@@ -1,10 +1,13 @@
 //! Rust-only (no C# counterpart): the saved filters of the Library. One row each with rename, edit and delete beside
 //! it, a click shows its photos and a second one leaves it; below, saving the current filter and the rule editor.
 
+use pr_core::library::searches::Scope;
+
 use crate::input::primitives::RectD;
 use crate::localization::search_texts::{self, SearchText};
+use crate::localization::workspace_texts::WorkspaceText;
 use crate::viewmodels::main::{
-    ChangeSet, DraftView, MainViewModel, Revisions, RuleField, SearchAction, SearchRow, SearchesView,
+    ChangeSet, DraftView, FoundRow, MainViewModel, Revisions, RuleField, SearchAction, SearchRow, SearchesView,
 };
 use crate::workspace::builder::{GAP, PanelBuilder, ROW, hashed_index};
 use crate::workspace::interact::Outcome;
@@ -25,6 +28,14 @@ const MATCH: u32 = 0x6000_0004;
 const ADD: u32 = 0x6000_0005;
 const SAVE: u32 = 0x6000_0006;
 const CANCEL: u32 = 0x6000_0007;
+const RUN_AGAIN: u32 = 0x6000_0008;
+const SCOPE: u32 = 0x6000_0009;
+const SCOPE_ADD: u32 = 0x6000_000A;
+const BACK: u32 = 0x6000_000B;
+/// Plus the place in the result's notes.
+const FOUND: u32 = 0x6000_0010;
+/// Plus the place of the folder of the draft.
+const SCOPE_FOLDER: u32 = 0x6000_0100;
 
 /// The items of one rule; the first is the name of its field.
 const PARTS: u32 = 4;
@@ -149,6 +160,9 @@ fn build_draft(draft: &DraftView, out: &mut PanelBuilder<'_>) {
     out.label(TITLE, title.clone());
     out.tooltip(TITLE, title);
     wide(out, MATCH, search_texts::match_mode(&language, draft.match_mode), true);
+    if let Some(scope) = &draft.scope {
+        build_scope(scope, &language, out);
+    }
     for (place, rule) in (0_u32..).zip(&draft.rules) {
         let first = RULE.saturating_add(place.saturating_mul(PARTS));
         let name = RuleField::of(rule).map(|field| search_texts::field(&language, field));
@@ -201,6 +215,58 @@ fn build_draft(draft: &DraftView, out: &mut PanelBuilder<'_>) {
     }
 }
 
+/// Where the draft looks: a button that changes it, then its folders, each removed by a click.
+fn build_scope(scope: &Scope, language: &str, out: &mut PanelBuilder<'_>) {
+    let kind = match scope {
+        Scope::View => SearchText::ScopeView,
+        Scope::Library => SearchText::ScopeLibrary,
+        Scope::Folders(_) => SearchText::ScopeFolders,
+    };
+    wide(out, SCOPE, search_texts::text(language, kind), true);
+    let Scope::Folders(folders) = scope else {
+        return;
+    };
+    for (place, folder) in (0_u32..).zip(folders) {
+        wide(out, SCOPE_FOLDER + place, format!("\u{2715} {folder}"), true);
+    }
+    let add = search_texts::text(language, SearchText::AddScopeFolder);
+    wide(out, SCOPE_ADD, add, true);
+}
+
+/// What the result list on screen is missing, and the buttons that run its search once more and lead back.
+fn build_found(found: &FoundRow, language: &str, out: &mut PanelBuilder<'_>) {
+    let view = &found.view;
+    let mut notes = vec![match &view.updated {
+        Some(day) => search_texts::text(language, SearchText::Updated { day }),
+        None => search_texts::text(language, SearchText::NeverUpdated),
+    }];
+    for (count, note) in [
+        (view.not_read, SearchText::NotRead { count: view.not_read }),
+        (view.missing, SearchText::Missing { count: view.missing }),
+        (view.offline, SearchText::Offline { count: view.offline }),
+        (view.unsearched, SearchText::Unsearched { count: view.unsearched }),
+        (view.undecided, SearchText::Undecided { count: view.undecided }),
+        (found.changed, SearchText::Changed { count: found.changed }),
+    ] {
+        if count > 0 {
+            notes.push(search_texts::text(language, note));
+        }
+    }
+    let left_out = view.left_out.iter();
+    notes.extend(left_out.map(|folder| search_texts::text(language, SearchText::NotInLibrary { folder })));
+    for (place, note) in (0_u32..).zip(notes) {
+        out.label(FOUND + place, note.clone());
+        out.tooltip(FOUND + place, note);
+    }
+    for (index, label) in [
+        (RUN_AGAIN, WorkspaceText::RunAgain),
+        (BACK, WorkspaceText::BackToFolder),
+    ] {
+        let text = out.text(label);
+        wide(out, index, text, true);
+    }
+}
+
 pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     let Some(view) = &snapshot.view else {
         return;
@@ -214,6 +280,9 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     }
     for row in &view.rows {
         build_row(row, out);
+    }
+    if let Some(found) = &view.found {
+        build_found(found, &language, out);
     }
     let save = search_texts::text(&language, SearchText::SaveCurrent);
     wide(out, SAVE_CURRENT, save, view.can_save);
@@ -246,6 +315,9 @@ fn draft_action(draft: &DraftView, index: u32) -> Option<SearchAction> {
         ADD => SearchAction::ChooseField,
         SAVE => SearchAction::SaveDraft,
         CANCEL => SearchAction::CancelDraft,
+        SCOPE => SearchAction::CycleScope,
+        SCOPE_ADD => SearchAction::AddScopeFolder,
+        index if index >= SCOPE_FOLDER => SearchAction::RemoveScopeFolder(usize::try_from(index - SCOPE_FOLDER).ok()?),
         index if (FIELD..SAVE_CURRENT).contains(&index) => {
             SearchAction::Add(*RuleField::ALL.get(usize::try_from(index - FIELD).ok()?)?)
         }
@@ -273,6 +345,8 @@ pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> O
     let action = match id.index {
         SAVE_CURRENT => view.can_save.then_some(SearchAction::SaveCurrent),
         NEW => Some(SearchAction::New),
+        RUN_AGAIN => Some(SearchAction::RunAgain),
+        BACK => Some(SearchAction::LeaveList),
         index if index < NAMED => row_action(view, index),
         index => view.draft.as_ref().and_then(|draft| draft_action(draft, index)),
     }?;

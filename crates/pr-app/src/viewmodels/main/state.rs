@@ -38,6 +38,7 @@ use super::commands::{ExternalEditorLauncher, QueuedFileCommand, UndoContext};
 use super::edit::{EditEvent, EditMode};
 use super::export::ExportState;
 use super::library::LibraryState;
+use super::library_roots::{LibraryEvent, LibraryRootsState};
 use super::list_view::ListState;
 use super::merge::MergeState;
 use super::navigation::{Deferred, OwnershipRequest, PendingOpen};
@@ -723,6 +724,8 @@ pub enum MainEvent {
     Collections(CollectionsEvent),
     /// Rust-only: a saved filter job finished.
     Searches(SearchesEvent),
+    /// Rust-only: a worker of the library folders answered.
+    Library(LibraryEvent),
     /// Rust-only (E6): the running JPEG export moved on or ended.
     Export(ExportEvent),
     /// Rust-only: the blend was planned, moved on or ended.
@@ -919,7 +922,7 @@ pub struct MainViewModel {
     pub(super) open_notice: Option<(u64, EventStatus)>,
     /// C# `_shownFolder`. While a list is shown: the folder to go back to.
     pub(super) shown_folder: Option<String>,
-    /// Rust-only: the collection shown across folders (`list_view`).
+    /// Rust-only: the collection or search result shown across folders (`list_view`).
     pub(super) list: ListState,
     /// C# `FolderOwnership` property.
     pub(super) folder_ownership: Option<Arc<dyn FolderOwnership>>,
@@ -978,6 +981,8 @@ pub struct MainViewModel {
     pub(super) collections: CollectionsState,
     // ---- Rust-only: saved filters (`searches`) ----
     pub(super) searches: SearchesState,
+    // ---- Rust-only: library folders and their searches (`library_roots`) ----
+    pub(super) roots: LibraryRootsState,
 
     // ---- Rust-only (C6): the photos marked for a survey (the survey itself lives in the presenter) ----
     pub(super) survey_marks: SurveyMarks,
@@ -1115,6 +1120,7 @@ impl MainViewModel {
             library: LibraryState::default(),
             collections: CollectionsState::default(),
             searches: SearchesState::default(),
+            roots: LibraryRootsState::default(),
             survey_marks: SurveyMarks::default(),
             selection: PhotoSelection::default(),
             batch: BatchState::default(),
@@ -1542,6 +1548,7 @@ impl MainViewModel {
             && !self.library.index_busy()
             && self.collections.idle()
             && self.searches.idle()
+            && self.roots.idle()
             && !self.is_exporting()
             && !self.is_merging()
             && !self.edit_busy()
@@ -1591,7 +1598,7 @@ impl MainViewModel {
     /// `navigation::on_sibling_found`, `OverlaySiblings` -> `on_overlay_siblings` (this file), `Ownership` ->
     /// `navigation::on_ownership_decided`, `GateTurn` -> `commands::on_gate_turn`, `GateReleased` -> `commands::on_gate_released`, `Metadata` ->
     /// `rating::handle_metadata_event`, `Index` -> `library::handle_index_event`, `Collections` ->
-    /// `collections::handle_collections_event`, `Searches` -> `searches::handle_searches_event`, `Export` -> `export::handle_export_event`, `Merge` -> `merge::handle_merge_event`.
+    /// `collections::handle_collections_event`, `Searches` -> `searches::handle_searches_event`, `Library` -> `library_roots::handle_library_event`, `Export` -> `export::handle_export_event`, `Merge` -> `merge::handle_merge_event`.
     pub(super) fn dispatch(&mut self, event: MainEvent) -> ChangeSet {
         match event {
             MainEvent::FolderLoad(event) => self.handle_folder_event(event),
@@ -1607,6 +1614,7 @@ impl MainViewModel {
             MainEvent::Index(event) => self.handle_index_event(event),
             MainEvent::Collections(event) => self.handle_collections_event(event),
             MainEvent::Searches(event) => self.handle_searches_event(event),
+            MainEvent::Library(event) => self.handle_library_event(event),
             MainEvent::Export(event) => self.handle_export_event(event),
             MainEvent::Merge(event) => self.handle_merge_event(event),
             MainEvent::Edit(event) => self.handle_edit_event(event),

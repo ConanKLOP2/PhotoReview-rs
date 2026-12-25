@@ -1,29 +1,36 @@
-//! Rust-only, no C# counterpart: a collection shown across folders ("Open all (every folder)"). The window has no
+//! Rust-only, no C# counterpart: a list of photos from several folders, which is a collection ("Open all (every
+//! folder)") or the result of a search over the library (`library_roots`). The window has no
 //! folder then, so no session, sibling folder, Explorer order or file action; what reads, rates and edits photos works
 //! as in a folder.
 //!
 //! Every file action is refused, from the moment a list is asked for, at the place all of its kind pass
 //! (`submit_queued`, `begin_file_batch`, the file Undo, the duplicate cleanup), and [`list_view_allows`] refuses a
 //! command that nothing has decided about.
+//!
+//! A photo taken out of a collection leaves its list. A search result is what the search found then: nothing leaves it
+//! until the search is run again.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use pr_core::catalog::types::CatalogEntry;
+use pr_core::library::view::SortSpec;
 use pr_core::text::dotnet_path::get_directory_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 
 use super::batch::image_paths;
 use super::collections::{entry_keys, is_quick_name};
+use super::library_roots::FoundView;
 use super::navigation::OpenPurpose;
 use super::state::{ChangeSet, EventStatus, MainViewModel};
 use crate::coordinators::folder_load::state::{CatalogSource, ListReport};
+use crate::coordinators::library_query::MAX_RESULTS;
 use crate::input::review_command::ReviewCommandType;
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::collections::display_name;
 
-/// A longer collection is not opened.
-pub const MAX_LIST_PHOTOS: usize = 20_000;
+/// A longer collection is not opened. A search has the same limit.
+pub const MAX_LIST_PHOTOS: usize = MAX_RESULTS;
 
 /// Whether the dispatcher runs `kind` while a list is shown. An allow-list: a new command is refused until it is named
 /// here. Undo is let through, and the view model refuses one that would act on files.
@@ -92,11 +99,42 @@ pub fn list_view_allows(kind: ReviewCommandType) -> bool {
     )
 }
 
-/// A collection and the photos it held when it was asked for.
+/// What a list was made from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ListOf {
+    Collection,
+    Search,
+}
+
+/// What a search over the library adds to its list.
+#[derive(Debug, Clone)]
+pub(super) struct FoundList {
+    pub view: FoundView,
+    /// The order the saved filter keeps.
+    pub sort: Option<SortSpec>,
+}
+
+/// A collection and the photos it held when it was asked for, or a saved filter and the photos its search found.
 #[derive(Debug, Clone)]
 pub(super) struct PhotoList {
     pub name: String,
     pub paths: Arc<[String]>,
+    /// `Some` for a search result.
+    pub found: Option<FoundList>,
+}
+
+impl PhotoList {
+    fn of(&self) -> ListOf {
+        if self.found.is_some() {
+            ListOf::Search
+        } else {
+            ListOf::Collection
+        }
+    }
+
+    pub(super) fn is(&self, of: ListOf, name: &str) -> bool {
+        self.of() == of && eq_ignore_case(&self.name, name)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -117,6 +155,11 @@ impl ListState {
     pub(super) fn take_notice(&mut self) -> Option<String> {
         self.notice.take()
     }
+
+    /// The coming list, else the one on screen.
+    fn asked(&self) -> Option<&PhotoList> {
+        self.loading.as_ref().or(self.shown.as_ref())
+    }
 }
 
 impl MainViewModel {
@@ -125,13 +168,35 @@ impl MainViewModel {
         self.list.shown.is_some()
     }
 
-    /// The name of the collection shown across folders, as the header has it.
+    /// The name of the collection or saved filter whose list is on screen, as the header has it.
     pub fn list_title(&self) -> Option<String> {
-        self.list.shown.as_ref().map(|list| self.collection_title(&list.name))
+        self.list.shown.as_ref().map(|list| self.title_of(list))
     }
 
-    fn collection_title(&self, name: &str) -> String {
-        self.with_ctx(|ctx| display_name(name, ctx.texts.code()))
+    fn title_of(&self, list: &PhotoList) -> String {
+        match list.of() {
+            ListOf::Collection => self.with_ctx(|ctx| display_name(&list.name, ctx.texts.code())),
+            ListOf::Search => list.name.clone(),
+        }
+    }
+
+    /// The name of the saved filter whose result is on screen.
+    pub fn found_search_name(&self) -> Option<&str> {
+        self.list
+            .shown
+            .as_ref()
+            .filter(|list| list.of() == ListOf::Search)
+            .map(|list| list.name.as_str())
+    }
+
+    /// What is known about the search result on screen.
+    pub(super) fn found_view(&self) -> Option<&FoundView> {
+        self.list.shown.as_ref()?.found.as_ref().map(|found| &found.view)
+    }
+
+    /// The shown, or coming, list is a search result.
+    pub(super) fn search_list_asked(&self) -> bool {
+        self.list.asked().is_some_and(|list| list.of() == ListOf::Search)
     }
 
     fn language(&self) -> String {
@@ -165,11 +230,12 @@ impl MainViewModel {
         let list = PhotoList {
             name: name.to_owned(),
             paths,
+            found: None,
         };
         self.load_photo_list(list, None)
     }
 
-    /// Reads the shown list again, with the members the collection has now.
+    /// Reads the shown list again: with the members the collection has now, or by its search.
     pub fn run_list_again(&mut self) -> ChangeSet {
         if self.is_closed {
             return ChangeSet::default();
@@ -177,6 +243,9 @@ impl MainViewModel {
         let Some(mut list) = self.list.shown.clone() else {
             return ChangeSet::default();
         };
+        if list.of() == ListOf::Search {
+            return self.run_search_again(&list.name);
+        }
         if let Some(paths) = self.collections.paths_of(&list.name) {
             list.paths = paths;
         }
@@ -186,9 +255,21 @@ impl MainViewModel {
 
     /// Opens `list`, or says why not.
     pub(super) fn load_photo_list(&mut self, list: PhotoList, initial_path: Option<&str>) -> ChangeSet {
+        self.open_requests += 1;
+        self.load_requested_list(list, initial_path, self.open_requests)
+    }
+
+    /// The same for a list asked for as the open request `number`: a folder asked for later still replaces it.
+    pub(super) fn load_requested_list(
+        &mut self,
+        list: PhotoList,
+        initial_path: Option<&str>,
+        number: u64,
+    ) -> ChangeSet {
         let count = list.paths.len();
-        if count == 0 || count > MAX_LIST_PHOTOS {
-            let title = self.collection_title(&list.name);
+        // The files of a search result may be more than its photos, which its search has counted.
+        if count == 0 || (list.of() == ListOf::Collection && count > MAX_LIST_PHOTOS) {
+            let title = self.title_of(&list);
             let code = self.language();
             let text = if count == 0 {
                 workspace_texts::list_empty(&code, &title, &ListReport::default())
@@ -197,26 +278,55 @@ impl MainViewModel {
             };
             return self.set_failure_status(&text);
         }
+        // The action would end on a list, which allows none.
+        if self.is_file_action_in_progress() {
+            return self.show_operation_busy();
+        }
         let source = CatalogSource::List {
-            title: self.collection_title(&list.name),
+            title: self.title_of(&list),
             paths: Arc::clone(&list.paths),
         };
-        self.open_requests += 1;
-        let result = self.start_source_load(&source, initial_path, OpenPurpose::List, self.open_requests);
+        let result = self.start_source_load(&source, initial_path, OpenPurpose::List, number);
         // After the load started: a load forgets the list that was on its way.
         self.list.loading = Some(list);
         result
     }
 
-    /// Back to the folder shown before the list.
+    /// Back to the folder shown before the list. A search over the library can be run with no folder open: then the
+    /// folder of the current photo is opened, and a list that is not on screen yet is given up.
     pub fn leave_list_view(&mut self) -> ChangeSet {
-        if self.list.shown.is_none() && self.list.loading.is_none() {
+        self.cancel_library_search();
+        if self.list.asked().is_none() {
             return ChangeSet::default();
         }
-        let Some(folder) = self.shown_folder.clone() else {
+        if let Some(folder) = self.shown_folder.clone() {
+            return self.open_folder_of_list(&folder, None);
+        }
+        let current = self
+            .list
+            .shown
+            .as_ref()
+            .and_then(|_| self.catalog.current())
+            .map(|entry| entry.path().to_owned());
+        match current.as_deref().and_then(get_directory_name) {
+            Some(folder) => self.open_folder_of_list(&folder, current.as_deref()),
+            None => self.abandon_list_load(),
+        }
+    }
+
+    /// Ends the scan of a list that is still read; what is on screen stays.
+    fn abandon_list_load(&mut self) -> ChangeSet {
+        if self.list.loading.take().is_none() {
             return ChangeSet::default();
-        };
-        self.open_folder_of_list(&folder, None)
+        }
+        self.folder_coordinator.abandon_list();
+        let mut result = ChangeSet::default();
+        if let Some(open) = self.pending_open.take() {
+            let epoch = open.epoch;
+            result.merge(self.finish_open(open, Some(epoch)));
+        }
+        result.merge(self.note_searches());
+        result
     }
 
     /// Classic has no list: the folder of the photo on screen is opened on it.
@@ -291,10 +401,15 @@ impl MainViewModel {
         let Some(list) = self.list.loading.take() else {
             return ChangeSet::default();
         };
-        let title = self.collection_title(&list.name);
+        let title = self.title_of(&list);
         let code = self.language();
         if count == 0 {
-            return self.set_failure_status(&workspace_texts::list_empty(&code, &title, report));
+            let mut status = workspace_texts::list_empty(&code, &title, report);
+            // What a search did not look at is said here: its list, which would have it in the panel, never comes.
+            if let Some(found) = &list.found {
+                status = self.with_found_notes(status, &found.view);
+            }
+            return self.set_failure_status(&status);
         }
         self.cancel_preload();
         // Before the first present, whose preload kick must not take the whole list.
@@ -303,7 +418,11 @@ impl MainViewModel {
         }
         // No folder, no session: nothing of the list is saved between runs.
         self.current_session = None;
+        let sort = list.found.as_ref().and_then(|found| found.sort);
         self.list.shown = Some(list);
+        if let Some(sort) = sort {
+            self.sort_opened_list(sort);
+        }
         let notice = workspace_texts::list_loaded(&code, count, report);
         self.list.notice = Some(notice.clone());
         let mut result = ChangeSet::default();
@@ -315,13 +434,14 @@ impl MainViewModel {
         result.merge(self.set_overlay_folder(""));
         self.event_status = EventStatus::info(notice);
         result.catalog_changed = true;
+        result.merge(self.note_searches());
         result.merge(self.notify_navigation_state_changed());
         result
     }
 
     /// A photo taken out of the shown collection leaves the list; the position stays.
     pub(super) fn drop_left_members(&mut self) -> ChangeSet {
-        let Some(list) = &self.list.shown else {
+        let Some(list) = self.list.shown.as_ref().filter(|list| list.of() == ListOf::Collection) else {
             return ChangeSet::default();
         };
         // A collection that is gone as a whole leaves the list as it is.
@@ -358,30 +478,26 @@ impl MainViewModel {
         result
     }
 
-    /// The header follows a renamed collection.
-    pub(super) fn follow_list_rename(&mut self, from: &str, to: &str) -> ChangeSet {
+    /// The header follows a renamed collection or saved filter.
+    pub(super) fn follow_list_rename(&mut self, of: ListOf, from: &str, to: &str) -> ChangeSet {
         if let Some(list) = self.list.loading.as_mut()
-            && eq_ignore_case(&list.name, from)
+            && list.is(of, from)
         {
             to.clone_into(&mut list.name);
         }
-        let Some(list) = self.list.shown.as_mut().filter(|list| eq_ignore_case(&list.name, from)) else {
+        let Some(list) = self.list.shown.as_mut().filter(|list| list.is(of, from)) else {
             return ChangeSet::default();
         };
         to.clone_into(&mut list.name);
-        let title = self.collection_title(to);
+        let title = self.list_title().unwrap_or_default();
         let count = i32::try_from(self.catalog.count()).unwrap_or(i32::MAX);
         let mut result = self.set_folder_text(&title, count, false);
         result.merge(self.update_folder_title(None));
         result
     }
 
-    /// The shown, or coming, list is the one of the collection `name`.
-    pub(super) fn list_is_of(&self, name: &str) -> bool {
-        self.list
-            .loading
-            .as_ref()
-            .or(self.list.shown.as_ref())
-            .is_some_and(|list| eq_ignore_case(&list.name, name))
+    /// The shown, or coming, list is the one of the collection or saved filter `name`.
+    pub(super) fn list_is_of(&self, of: ListOf, name: &str) -> bool {
+        self.list.asked().is_some_and(|list| list.is(of, name))
     }
 }

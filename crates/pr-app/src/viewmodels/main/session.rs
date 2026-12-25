@@ -214,6 +214,8 @@ impl MainViewModel {
         self.cancel_merge();
         // Rust-only (multi-select): nor the rest of a batch.
         self.close_batch();
+        // Rust-only: nor a library search or scan.
+        self.close_library();
         let update = self.folder_coordinator.dispose();
         // C# `Dispose` completes the order gate: the parked commands resume.
         result.merge(self.resume_deferred(update));
@@ -247,7 +249,8 @@ impl MainViewModel {
         }
     }
 
-    /// C# `UpdateFolderTitle(folder = null)` (line 1023): `folder = session folder, else the empty string, when none is given`; a blank folder -> `app.title`;
+    /// C# `UpdateFolderTitle(folder = null)` (line 1023): `folder = session folder, else the empty string, when none is given` (Rust-only: a list
+    /// has no session, so its name is used while it is on screen); a blank folder -> `app.title`;
     /// else `content = build_title_bar_content(folder, settings().title_bar_fields)` and the title is `main.title.withFolderLogging`
     /// when `settings().logging_enabled`, else `main.title.withFolder` (placeholder `{folder}` = content); then `apply_instance_label`.
     /// `main.FolderTitle` is reported only when the text changed.

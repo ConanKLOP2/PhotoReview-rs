@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
+use super::index::moved_path;
 use super::json_store::{JsonStore, StoreError};
 use super::meta::{CaptureDay, FlagValue, Stars};
 use super::query::{CapturedRule, IsoRule, LastDays, MatchMode, PhotoKind, Query, RatingRule, Rule};
@@ -312,6 +313,43 @@ impl SearchStore {
                         rule.insert(VALUE.into(), new.into());
                         followed = true;
                     }
+                }
+            }
+            followed
+        })?;
+        Ok(followed)
+    }
+
+    /// The folder `old` is now `new`: folder scopes and folder rules under it follow. A search made by a newer version
+    /// is left as it is. `false`: none named it.
+    pub fn move_folder(&self, old: &str, new: &str) -> Result<bool, StoreError> {
+        if !self.store.exists() {
+            return Ok(false);
+        }
+        let mut followed = false;
+        self.change(|list| {
+            for item in list {
+                let Some(mut search) = parse_search(item) else {
+                    continue;
+                };
+                let folders = match &mut search.scope {
+                    Scope::Folders(folders) => folders.as_mut_slice(),
+                    Scope::View | Scope::Library => &mut [],
+                };
+                let rules = search.query.rules.iter_mut().filter_map(|rule| match rule {
+                    Rule::FolderUnder(folder) => Some(folder),
+                    _ => None,
+                });
+                let mut changed = false;
+                for folder in folders.iter_mut().chain(rules) {
+                    if let Some(moved) = moved_path(folder, old, new) {
+                        *folder = moved;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    *item = search_json(&search);
+                    followed = true;
                 }
             }
             followed
