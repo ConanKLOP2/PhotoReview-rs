@@ -63,8 +63,8 @@ pub struct MergeSource {
 pub struct MergeMemory {
     /// The decoded frames, plus the largest full decode (one runs at a time).
     pub decode: u64,
-    /// The decoded frames, the output, the fusion buffers of one strip and one warped strip: the fusion must warp one
-    /// frame at a time.
+    /// The decoded frames, the output, the fusion buffers of one strip, one warped strip (the fusion warps one frame at
+    /// a time) and the blended low levels of the whole picture.
     pub fusion: u64,
     /// The output and the copies of the JPEG (encode, EXIF insertion, read-back).
     pub encode: u64,
@@ -80,6 +80,9 @@ impl MergeMemory {
         let full = sources.iter().map(|s| s.full_decode_bytes).max().unwrap_or(0);
         let jpeg = u128::from(width) * u128::from(height) * u128::from(JPEG_BYTES_PER_PIXEL) * u128::from(JPEG_COPIES);
         let strip_bytes = strip.saturating_mul(u128::from(FUSION_STRIP_BYTES_PER_PIXEL + PIXEL_BYTES));
+        // Three f32 planes at an eighth of each side. What the fusion keeps per frame at that size is freed before the
+        // output is allocated, and is smaller than the output below 16 photos.
+        let low = u128::from(width) * u128::from(height) * 3 / 16;
         let saturate = |bytes: u128| u64::try_from(bytes).unwrap_or(u64::MAX);
         Self {
             decode: saturate(
@@ -92,6 +95,7 @@ impl MergeMemory {
                 frame
                     .saturating_mul(count.saturating_add(1))
                     .saturating_add(strip_bytes)
+                    .saturating_add(low)
                     .saturating_add(held),
             ),
             encode: saturate(frame.saturating_add(jpeg).saturating_add(held)),
