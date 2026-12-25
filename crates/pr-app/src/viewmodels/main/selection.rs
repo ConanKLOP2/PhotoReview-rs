@@ -97,6 +97,7 @@ impl MainViewModel {
     /// `None`: there is no selection, the command acts on its one photo. `Some`: a batch took it or it was refused. A
     /// running file batch refuses them all: a command that waited for it would act on whatever is on screen afterwards.
     pub(super) fn route_photo_command(&mut self, command: PhotoCommand) -> Option<ChangeSet> {
+        self.touch_library_search();
         if self.batch_running() {
             return Some(self.show_operation_busy());
         }

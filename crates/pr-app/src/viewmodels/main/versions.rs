@@ -609,29 +609,27 @@ impl MainViewModel {
     }
 
     fn report_version_failure(&mut self, text: String) -> ChangeSet {
-        self.log.error(&text, None);
-        if self.close_deferred.get() {
-            self.close_failures.push(text.clone());
-        }
+        self.note_version_failure(&text);
         self.set_failure_status(&text)
     }
 
-    /// The versions a file action could not take along, told once the action is over.
-    pub(super) fn report_version_failures(&mut self) -> ChangeSet {
-        let mut result = ChangeSet::default();
-        if self.active_gate_turn.is_some() {
-            return result;
+    /// Logs the failure and keeps it for a deferred close; the status line is left to the caller.
+    fn note_version_failure(&mut self, text: &str) {
+        self.log.error(text, None);
+        if self.close_deferred.get() {
+            self.close_failures.push(text.to_owned());
         }
-        let failures = self.file_action_controller.take_version_failures();
-        if failures.is_empty() {
-            return result;
-        }
-        for detail in failures {
+    }
+
+    /// Logs the versions a file action could not take along; the last sentence is for the status line.
+    pub(super) fn note_version_follow_failures(&mut self) -> Option<String> {
+        let mut last = None;
+        for detail in self.file_action_controller.take_version_failures() {
             let text = self.with_ctx(|ctx| workspace_texts::versions_not_followed(ctx.texts.code(), &detail));
-            result.merge(self.report_version_failure(text));
+            self.note_version_failure(&text);
+            last = Some(text);
         }
-        self.show_close_failures();
-        result
+        last
     }
 
     /// A change of the versions waits or runs.

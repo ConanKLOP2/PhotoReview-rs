@@ -1773,6 +1773,21 @@ fn a_rating_choice_names_the_photo_the_menu_was_opened_on() {
 }
 
 #[test]
+fn add_keywords_of_the_rating_submenu_runs_the_key_command_unless_the_photo_changed() {
+    let env = create_with(default_settings(), None);
+    *env.actions.rated_photo.borrow_mut() = Some("a.cr3");
+    *env.actions.target.borrow_mut() = Some("a.cr3");
+    env.host.choose("Rating.AddKeywords");
+    env.controller.show(PointD::default());
+    assert_eq!(env.actions.log(), ["Execute:AddKeywords"]);
+
+    env.host
+        .set(Behavior::Retarget(Some("b.cr3"), "Rating.AddKeywords".to_owned()));
+    env.controller.show(PointD::default());
+    assert_eq!(env.actions.log(), ["Execute:AddKeywords", "not-run"]);
+}
+
+#[test]
 fn the_collections_submenu_is_appended_and_runs_for_the_photo_it_was_opened_on() {
     let env = create(nothing_hidden());
     let plain = env.controller.build_model().expect("model");

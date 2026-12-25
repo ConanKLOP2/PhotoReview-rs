@@ -519,28 +519,37 @@ impl MainViewModel {
     }
 
     pub(super) fn report_collection_failure(&mut self, detail: &str) -> ChangeSet {
+        let text = self.note_collection_failure(detail);
+        self.set_failure_status(&text)
+    }
+
+    /// Logs the failure and keeps it for a deferred close; the status line is left to the caller.
+    fn note_collection_failure(&mut self, detail: &str) -> String {
         let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::CollectionsNotSaved { detail }));
         self.log.error(&text, None);
         if self.close_deferred.get() {
             self.close_failures.push(text.clone());
         }
-        self.set_failure_status(&text)
+        text
     }
 
-    /// What a file action could not write to the store, told once the action is over so that its own status line
-    /// does not cover it.
+    /// What a file action could not write to the stores (collections and versions), told once the action is over so
+    /// that its own status line does not cover it. One status line holds both kinds: the last of one must not hide
+    /// the other.
     pub(super) fn report_follow_failures(&mut self) -> ChangeSet {
-        let mut result = ChangeSet::default();
         if self.active_gate_turn.is_some() {
-            return result;
+            return ChangeSet::default();
         }
-        let failures = self.file_action_controller.take_collection_failures();
-        if failures.is_empty() {
-            return result;
+        let mut collections = None;
+        for detail in self.file_action_controller.take_collection_failures() {
+            collections = Some(self.note_collection_failure(&detail));
         }
-        for detail in failures {
-            result.merge(self.report_collection_failure(&detail));
+        let versions = self.note_version_follow_failures();
+        let told: Vec<String> = [collections, versions].into_iter().flatten().collect();
+        if told.is_empty() {
+            return ChangeSet::default();
         }
+        let result = self.set_failure_status(&told.join("\n"));
         self.show_close_failures();
         result
     }

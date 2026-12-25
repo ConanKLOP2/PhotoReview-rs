@@ -352,6 +352,7 @@ impl ContextMenuController {
         match id {
             "Undo" => actions.execute(ReviewCommand::UNDO),
             "MoveToRecycleBin" => actions.execute(ReviewCommand::RECYCLE),
+            rating::ADD_KEYWORDS_ID => actions.execute(ReviewCommand::ADD_KEYWORDS),
             "Fit" => actions.fit(),
             "ZoomToLevel" => self.guard_zoom(|| actions.zoom_to_configured_level()),
             "ZoomFitWidth" => self.guard_zoom(|| actions.execute(ReviewCommand::FIT_WIDTH)),
@@ -426,7 +427,13 @@ impl ContextMenuController {
 fn acts_on_a_file(id: &str) -> bool {
     matches!(
         id,
-        "MoveToRecycleBin" | "RenameFile" | "CopyFileName" | "CopyFullPath" | "ExternalEditor" | export::RUN_ID
+        "MoveToRecycleBin"
+            | "RenameFile"
+            | "CopyFileName"
+            | "CopyFullPath"
+            | "ExternalEditor"
+            | export::RUN_ID
+            | rating::ADD_KEYWORDS_ID
     ) || id.starts_with(EXTERNAL_EDITOR_OPEN_PREFIX)
 }
 

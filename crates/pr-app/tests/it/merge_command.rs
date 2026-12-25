@@ -612,6 +612,37 @@ fn a_photo_gone_before_the_question_stops_the_blend() {
 }
 
 #[test]
+fn a_failure_reported_while_a_blend_runs_stays_beside_its_result() {
+    let mut rig = Rig::with_three();
+    rig.blend_to_the_job();
+    rig.env.vm.set_failure_status("A rating was not saved.");
+
+    // The stage and the end of the job.
+    rig.env.settle();
+
+    let status = rig.env.vm.status_text();
+    assert!(status.starts_with("A rating was not saved.\n"), "{status}");
+    assert!(status.contains("0-blend.jpg"), "{status}");
+}
+
+#[test]
+fn a_failure_reported_while_a_blend_runs_stays_when_it_is_canceled() {
+    let mut rig = Rig::with_three();
+    rig.blend_to_the_job();
+    rig.env.vm.set_failure_status("A rating was not saved.");
+    assert!(rig.env.vm.cancel_merge());
+
+    rig.env.settle();
+
+    assert_eq!(
+        rig.env.vm.status_text(),
+        format!("A rating was not saved.\n{}", merge_texts::canceled("en"))
+    );
+    assert!(rig.env.vm.status_needs_attention());
+    assert!(!rig.env.vm.is_merging());
+}
+
+#[test]
 fn a_failure_is_shown_on_the_status_line() {
     let mut rig = Rig::with_three();
     *lock(&rig.blender.failing) = Some(MergeFailure::SizesDiffer);

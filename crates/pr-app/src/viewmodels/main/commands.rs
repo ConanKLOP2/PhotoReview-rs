@@ -586,6 +586,7 @@ impl MainViewModel {
     /// With the turn: `current_folder = session.folder`, `undo_epoch = folder_load_epoch`, `file_action_controller.undo_last(cx, current_folder)`,
     /// `handle_step`.
     pub fn undo(&mut self) -> ChangeSet {
+        self.touch_library_search();
         // Rust-only (R6): a rating key that still waits for its photo is the newest operation and is not there yet.
         if self
             .deferred

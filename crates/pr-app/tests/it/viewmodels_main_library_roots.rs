@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditSource, render_platform_image};
 use pr_app::coordinators::folder_load::state::ListReport;
 use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
 use pr_app::coordinators::metadata_index::{CheckedMetadataSource, MetadataSource, PreloadGate};
@@ -17,16 +18,18 @@ use pr_app::localization::search_texts::{self, SearchText};
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
 use pr_app::menus::collections::CollectionAction;
 use pr_app::viewmodels::main::{
-    LibraryDeps, RootAction, RootsView, RuleField, SearchAction, SearchesView, WorkspaceStore,
+    LibraryDeps, RootAction, RootsView, RuleField, SearchAction, SearchesView, SelectKind, WorkspaceStore,
 };
 use pr_app::workspace::builder::{Built, PanelBuilder};
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::panels::{self, PanelKind, ShellSnapshot};
 use pr_app::workspace::scene::{ItemKind, WidgetId};
-use pr_core::edit::store::EditStore;
+use pr_core::edit::recipe::EditRecipe;
+use pr_core::edit::store::{EditStore, Fingerprint};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::index::LibraryStore;
+use pr_core::library::json_store::StoreError;
 use pr_core::library::meta::{ExifMeta, Stars, XmpMeta};
 use pr_core::library::query::{MatchMode, Query, RatingRule, Rule};
 use pr_core::library::searches::{SavedSearch, Scope, SearchEntry, SearchStore};
@@ -569,6 +572,8 @@ fn counts_are_grouped_and_every_text_is_in_both_languages() {
         SearchText::NotAllUpdated,
         SearchText::NoRoots,
         SearchText::OutsideLibrary,
+        SearchText::Searching,
+        SearchText::SearchDone,
     ] {
         let english = search_texts::text("en", sentence);
         let vietnamese = search_texts::text("vi", sentence);
@@ -868,6 +873,130 @@ fn ask_best(rig: &mut Rig) {
         .vm
         .apply_search_action(epoch, &SearchAction::Show(Some("Best".to_owned())));
     assert_eq!(rig.env.runner.count_of("library-query"), 1);
+    assert_eq!(
+        rig.env.vm.status_text(),
+        search_texts::text("en", SearchText::Searching)
+    );
+}
+
+/// The album is still on screen, on `current`, and the status says that the search finished.
+fn assert_result_held_back(rig: &Rig, current: &str) {
+    assert_eq!(rig.env.vm.found_search_name(), None);
+    assert_eq!(rig.env.vm.list_title(), None);
+    assert_eq!(rig.env.names(), ["1.jpg", "2.jpg", "3.jpg"]);
+    let shown = rig.env.vm.catalog().current().map(|entry| MainEnv::leaf(entry.path()));
+    assert_eq!(shown.as_deref(), Some(current));
+    assert_eq!(
+        rig.env.vm.status_text(),
+        search_texts::text("en", SearchText::SearchDone)
+    );
+}
+
+/// The indexed album with the library filter `Best` asked for and its search still queued.
+fn searching_album(mut rig: Rig) -> Rig {
+    let album = rig.album.clone();
+    rig.index(&album);
+    rig.refresh();
+    ask_best(&mut rig);
+    rig
+}
+
+#[test]
+fn a_search_result_opens_when_the_user_did_nothing() {
+    let mut rig = searching_album(Rig::new(&[best()]));
+
+    rig.env.settle();
+
+    assert_eq!(rig.env.vm.found_search_name(), Some("Best"));
+    assert_eq!(rig.env.names(), ["1.jpg", "3.jpg"]);
+}
+
+#[test]
+fn a_search_result_does_not_replace_the_view_on_another_photo() {
+    let mut rig = searching_album(Rig::new(&[best()]));
+
+    rig.env.vm.next();
+    rig.env.settle();
+
+    assert_result_held_back(&rig, "2.jpg");
+}
+
+#[test]
+fn a_held_back_search_result_leaves_a_later_failure_on_the_status_line() {
+    let mut rig = searching_album(Rig::new(&[best()]));
+    rig.env.vm.next();
+    rig.env
+        .settle_holding("the next photo to be presented", &["library-query"], |_| false);
+    rig.env.vm.set_failure_status("A rating was not saved.");
+
+    rig.env.settle();
+
+    assert_eq!(
+        rig.env.vm.status_text(),
+        format!(
+            "A rating was not saved.\n{}",
+            search_texts::text("en", SearchText::SearchDone)
+        )
+    );
+    assert!(rig.env.vm.status_needs_attention());
+}
+
+#[test]
+fn a_search_result_does_not_replace_the_view_after_a_rating() {
+    let mut rig = Rig::new(&[best()]);
+    rig.env.vm.set_metadata_writer(Arc::new(Writes), true);
+    rig.env.settle();
+    let mut rig = searching_album(rig);
+
+    let four = XmpChange::Rating(Rating::new(4).expect("stars"));
+    rig.env.vm.apply_metadata(four, false);
+    rig.env.settle();
+
+    assert_result_held_back(&rig, "1.jpg");
+}
+
+/// Every photo opens with a default recipe.
+struct PlainEdits;
+
+impl EditSource for PlainEdits {
+    fn lookup(&self, _photo: &str) -> EditAnswer {
+        EditAnswer::Unchanged
+    }
+
+    fn reset(&self) {}
+
+    fn open(&self, _photo: &str) -> Result<EditHandle, String> {
+        Ok(EditHandle {
+            recipe: EditRecipe::default(),
+            fingerprint: Fingerprint {
+                hash: [0; 32],
+                length: 1,
+            },
+        })
+    }
+
+    fn save(&self, _photo: &str, _handle: &EditHandle) -> Result<(), StoreError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_search_result_does_not_close_develop() {
+    let mut rig = Rig::unopened(&[best()]);
+    rig.env
+        .vm
+        .set_develop(Arc::new(PlainEdits), Arc::new(render_platform_image));
+    rig.env.open(&rig.album);
+    let mut rig = searching_album(rig);
+
+    rig.env.vm.toggle_edit_mode();
+    assert!(rig.env.vm.is_edit_mode());
+    rig.env
+        .settle_holding("the edit on screen", &["library-query"], |_| false);
+    rig.env.settle();
+
+    assert!(rig.env.vm.is_edit_mode());
+    assert_result_held_back(&rig, "1.jpg");
 }
 
 #[test]
@@ -880,6 +1009,11 @@ fn a_search_still_running_does_not_replace_what_was_asked_for_later() {
     ask_best(&mut rig);
     let epoch = rig.env.vm.folder_load_epoch();
     rig.env.vm.apply_search_action(epoch, &SearchAction::Show(None));
+    assert_ne!(
+        rig.env.vm.status_text(),
+        search_texts::text("en", SearchText::Searching),
+        "a canceled search no longer says that it runs"
+    );
     rig.env.settle();
 
     assert_eq!(rig.env.vm.found_search_name(), None);
@@ -1013,6 +1147,33 @@ fn back_from_a_result_with_no_folder_open_goes_to_the_folder_of_the_photo() {
     assert!(!rig.env.vm.is_list_view());
     assert_eq!(rig.env.names(), ["1.jpg", "2.jpg", "3.jpg"]);
     assert_eq!(rig.env.vm.current_index(), 2, "the photo on screen stays");
+}
+
+#[test]
+fn an_undo_after_the_search_ran_again_opens_the_folder_of_the_restored_photos() {
+    let mut rig = Rig::new(&[best()]);
+    lock(&rig.source.stars).insert("2.jpg".to_owned(), 5);
+    let album = rig.album.clone();
+    rig.index(&album);
+    rig.refresh();
+    rig.show("Best");
+    assert_eq!(rig.env.names(), ["1.jpg", "2.jpg", "3.jpg"]);
+    let epoch = rig.env.vm.folder_load_epoch();
+    let third = rig.env.vm.catalog().path_at(2).to_owned();
+    rig.env.vm.select_photo(&third, epoch, SelectKind::Toggle);
+    rig.env.settle();
+    assert_eq!(rig.env.vm.selected_count(), 2);
+    rig.env.vm.recycle();
+    rig.env.settle();
+    assert_eq!(rig.env.bin.recycled().len(), 2);
+    rig.search(SearchAction::RunAgain);
+    assert_eq!(rig.env.names(), ["2.jpg"]);
+
+    rig.env.vm.undo();
+    rig.env.settle();
+
+    assert!(!rig.env.vm.is_list_view());
+    assert_eq!(rig.env.names(), ["1.jpg", "2.jpg", "3.jpg"]);
 }
 
 /// Writes nothing and reports every change as written.

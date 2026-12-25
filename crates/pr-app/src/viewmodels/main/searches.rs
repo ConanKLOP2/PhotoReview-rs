@@ -1070,7 +1070,7 @@ impl MainViewModel {
                 // A search that still runs looks for the old definition: its result must not arrive.
                 let running = self.search_is_running(&search.name);
                 if running {
-                    self.cancel_library_search();
+                    result.merge(self.cancel_library_search());
                 }
                 if running
                     || self
@@ -1117,14 +1117,13 @@ impl MainViewModel {
             (_, SearchDone::Renamed(RenameOutcome::NameTaken)) => self.tell_search(SearchText::NameTaken),
             (_, SearchDone::Renamed(RenameOutcome::NotFound)) => self.tell_search(SearchText::Gone),
             (SearchJob::Delete { name }, _) => {
-                self.cancel_search_named(&name);
+                let mut result = self.cancel_search_named(&name);
                 if self.library_search().is_some_and(|shown| eq_ignore_case(shown, &name)) {
-                    self.apply_saved_search(None)
+                    result.merge(self.apply_saved_search(None));
                 } else if self.list_is_of(ListOf::Search, &name) {
-                    self.leave_list_view()
-                } else {
-                    ChangeSet::default()
+                    result.merge(self.leave_list_view());
                 }
+                result
             }
             _ => ChangeSet::default(),
         }

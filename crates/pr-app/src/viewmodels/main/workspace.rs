@@ -383,7 +383,7 @@ impl MainViewModel {
             // Classic never has a selection.
             result.merge(self.clear_selection());
             // Classic has no list for the result.
-            self.cancel_library_search();
+            result.merge(self.cancel_library_search());
             result.merge(self.leave_unlisted_param());
             LayoutChoice::Classic
         } else {

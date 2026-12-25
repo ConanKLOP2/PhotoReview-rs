@@ -28,7 +28,6 @@ use pr_core::text::dotnet_path::{get_directory_name, get_file_name};
 use pr_core::text::ignore_case_key;
 
 use super::collections::CollectionOp;
-use super::list_view::ListOf;
 use super::navigation::OpenPurpose;
 use super::notify_move::SinkAction;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
@@ -82,8 +81,6 @@ struct Progress {
     shown: Option<String>,
     /// `ReviewCatalog::reset_count` of the list the photos were taken out of.
     resets: u64,
-    /// The list from several folders they were taken out of; `None` for a folder.
-    view: Option<(ListOf, String)>,
 }
 
 /// How one photo ended; `None`: its job panicked.
@@ -121,7 +118,6 @@ struct TakenBatch {
     operation: FileOperationType,
     /// `ReviewCatalog::reset_count` of the list it was taken out of.
     resets: u64,
-    view: Option<(ListOf, String)>,
     entries: Vec<TakenOut>,
 }
 
@@ -529,7 +525,6 @@ impl MainViewModel {
             result.merge(self.notify_navigation_state_changed());
         }
         let shown = self.current_path();
-        let view = self.shown_list_id();
         if let Some(run) = self.batch.files.as_mut() {
             run.progress = Some(Progress {
                 items: plan.items,
@@ -538,7 +533,6 @@ impl MainViewModel {
                 stop: None,
                 shown,
                 resets: self.catalog.reset_count(),
-                view,
             });
         }
         result.merge(self.submit_batch_item());
@@ -742,7 +736,6 @@ impl MainViewModel {
             stop,
             shown,
             resets,
-            view,
         } = progress;
         // Read before anything returns to the list: what the user did while the files ran.
         let stayed = self.current_path() == shown;
@@ -822,7 +815,6 @@ impl MainViewModel {
             self.batch.taken = Some(TakenBatch {
                 operation,
                 resets,
-                view,
                 entries: gone,
             });
         }
@@ -1138,13 +1130,9 @@ impl MainViewModel {
                 .as_ref()
                 .is_some_and(|taken| taken.resets == self.catalog.reset_count());
         let summary = self.language_text(|code| batch_texts::undo_summary(code, run.restored, run.total));
-        // The same list read again since the batch, or one that holds a returned photo: its files are read once more
-        // instead of opening a folder.
-        let read_again = still_here
-            && !same_list
-            && !run.back.is_empty()
-            && (self.shows_list(self.batch.taken.as_ref().and_then(|taken| taken.view.as_ref()))
-                || self.shown_list_holds(&run.back));
+        // A list that holds a returned photo has its files read once more instead of opening a folder. A search run
+        // again since the batch does not hold them, although it has the same name.
+        let read_again = still_here && !same_list && self.shown_list_holds(&run.back);
         let mut result = ChangeSet::default();
         if same_list && let Some(taken) = self.batch.taken.take() {
             let keys: HashSet<String> = run.back.iter().map(|path| ignore_case_key(path)).collect();
@@ -1159,7 +1147,6 @@ impl MainViewModel {
             self.batch.taken = Some(TakenBatch {
                 operation: taken.operation,
                 resets: taken.resets,
-                view: taken.view,
                 entries: kept,
             });
             if !listed.is_empty() {
