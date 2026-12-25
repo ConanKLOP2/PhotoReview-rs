@@ -106,6 +106,7 @@ mod kinetic_pan_golden;
 mod kinetic_pan_velocity;
 mod kinetic_scroller;
 mod library_f916_mutants;
+mod library_query;
 mod library_scan;
 mod localization_export;
 mod localization_export_verify_1;

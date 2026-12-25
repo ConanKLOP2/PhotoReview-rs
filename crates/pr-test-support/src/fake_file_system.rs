@@ -51,6 +51,7 @@ struct State {
     dirs: BTreeMap<String, PathBuf>,
     unreadable: HashMap<String, String>,
     hidden: HashSet<String>,
+    real_paths: HashMap<String, PathBuf>,
     faults: Vec<Fault>,
     counts: HashMap<FsOp, usize>,
     stored_names_override: Option<Vec<String>>,
@@ -114,6 +115,14 @@ impl FakeFileSystem {
     /// `is_hidden_or_system` answers `true` for the folder `path`.
     pub fn set_hidden(&self, path: impl AsRef<Path>) {
         self.lock().hidden.insert(key(path.as_ref()));
+    }
+
+    /// `resolve_real_path` of `path` answers `real`, as for a junction. The files under the two paths are separate
+    /// entries: add both.
+    pub fn set_real_path(&self, path: impl AsRef<Path>, real: impl AsRef<Path>) {
+        self.lock()
+            .real_paths
+            .insert(key(path.as_ref()), real.as_ref().to_path_buf());
     }
 
     pub fn file_content(&self, path: impl AsRef<Path>) -> Option<Vec<u8>> {
@@ -488,6 +497,13 @@ impl FileSystem for FakeFileSystem {
 
     fn is_hidden_or_system(&self, path: &Path) -> io::Result<bool> {
         Ok(self.lock().hidden.contains(&key(path)))
+    }
+
+    fn resolve_real_path(&self, path: &Path) -> io::Result<PathBuf> {
+        match self.lock().real_paths.get(&key(path)) {
+            Some(real) => Ok(real.clone()),
+            None => std::path::absolute(path),
+        }
     }
 
     fn enumerate_directories(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {

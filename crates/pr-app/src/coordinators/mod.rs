@@ -13,6 +13,7 @@ pub mod folder_list;
 pub mod folder_load;
 pub mod histogram;
 pub(crate) mod latest_job;
+pub mod library_query;
 pub mod library_scan;
 pub mod merge;
 pub mod metadata;
