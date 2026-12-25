@@ -251,20 +251,24 @@ pub struct Lookup {
 pub struct EditBook {
     entries: Vec<EditEntry>,
     by_path: HashMap<String, Vec<usize>>,
+    by_print: HashMap<Fingerprint, Vec<usize>>,
     lengths: HashSet<u64>,
 }
 
 impl EditBook {
     fn new(entries: Vec<EditEntry>) -> Self {
         let mut by_path: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut by_print: HashMap<Fingerprint, Vec<usize>> = HashMap::new();
         let mut lengths = HashSet::new();
         for (index, entry) in entries.iter().enumerate() {
             by_path.entry(ignore_case_key(&entry.path)).or_default().push(index);
+            by_print.entry(entry.fingerprint).or_default().push(index);
             lengths.insert(entry.fingerprint.length);
         }
         Self {
             entries,
             by_path,
+            by_print,
             lengths,
         }
     }
@@ -277,6 +281,15 @@ impl EditBook {
     fn at_path(&self, path: &str) -> impl DoubleEndedIterator<Item = &EditEntry> {
         self.by_path
             .get(&ignore_case_key(path))
+            .into_iter()
+            .flatten()
+            .filter_map(|&index| self.entries.get(index))
+    }
+
+    /// The entries of one picture, oldest first.
+    fn of_print(&self, fingerprint: Fingerprint) -> impl Iterator<Item = &EditEntry> {
+        self.by_print
+            .get(&fingerprint)
             .into_iter()
             .flatten()
             .filter_map(|&index| self.entries.get(index))
@@ -309,9 +322,7 @@ impl EditBook {
             // A live entry whose file is missing may be this picture before it was moved back, and then it is newer.
             // One whose file is there is another copy (a volume that was offline keeps its own recipe).
             let moved = self
-                .entries
-                .iter()
-                .filter(same)
+                .of_print(fingerprint)
                 .filter(|entry| !entry.gone && !exists(&entry.path));
             return agreed(moved).unwrap_or(if own.readable {
                 Match::Exact(own.recipe)
@@ -319,11 +330,9 @@ impl EditBook {
                 Match::Unreadable
             });
         }
-        let live = self.entries.iter().filter(same).any(|entry| !entry.gone);
+        let live = self.of_print(fingerprint).any(|entry| !entry.gone);
         let pool: Vec<&EditEntry> = self
-            .entries
-            .iter()
-            .filter(same)
+            .of_print(fingerprint)
             .filter(|entry| !(live && entry.gone))
             .collect();
         match agreed(pool.iter().copied()) {
@@ -1134,9 +1143,8 @@ impl EditStore {
                 let left: HashSet<String> = if missing.contains(key) {
                     HashSet::new()
                 } else {
-                    book.entries
-                        .iter()
-                        .filter(|entry| !entry.gone && entry.fingerprint == fingerprint)
+                    book.of_print(fingerprint)
+                        .filter(|entry| !entry.gone)
                         .map(|entry| ignore_case_key(&entry.path))
                         .filter(|other| other != key && missing.contains(other))
                         .collect()
