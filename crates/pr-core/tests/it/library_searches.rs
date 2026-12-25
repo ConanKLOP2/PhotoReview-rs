@@ -95,7 +95,6 @@ fn every_rule_scope_and_sort_reads_back_as_saved() {
         Rule::Rating(RatingRule::In(vec![Stars::MAX, stars])),
         Rule::Flag(FlagValue::ALL.to_vec()),
         Rule::Label(vec![None, Some("Red".to_owned())]),
-        Rule::Keyword(vec![None, Some("Sea".to_owned())]),
         Rule::Camera(vec!["Canon R5".to_owned()]),
         Rule::Lens(vec!["RF50".to_owned()]),
         Rule::Iso(IsoRule::AtLeast(100)),
@@ -130,6 +129,7 @@ fn every_rule_scope_and_sort_reads_back_as_saved() {
             Rule::Kind(PhotoKind::Jpeg),
             Rule::Kind(PhotoKind::Raw),
             Rule::Kind(PhotoKind::Other),
+            Rule::Keyword(vec![None, Some("Sea".to_owned())]),
         ],
     );
     second.scope = Scope::Library;
@@ -167,7 +167,7 @@ fn an_item_with_anything_unknown_is_listed_as_newer() {
     };
     let rule = |rule: Value| item("x", rule);
     let unknown = [
-        rule(json!({"field": "keyword", "op": "in", "values": ["a"]})),
+        rule(json!({"field": "gps", "op": "in", "values": ["a"]})),
         rule(json!({"field": "rating", "op": "not", "value": 4})),
         rule(json!({"field": "rating", "op": "atLeast", "value": 4, "exclude": true})),
         rule(json!({"field": "rating", "op": "in", "values": [4], "value": 4})),
