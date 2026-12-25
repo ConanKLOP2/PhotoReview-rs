@@ -9,10 +9,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pr_core::abstractions::FileSystem;
+use pr_core::edit::export_name::{MergeKind, merged_file_name, merged_folder};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::sync::CancelToken;
 use pr_imaging::exif_parser;
-use pr_platform_win::wic::export::{ExportError, publish_export};
+use pr_platform_win::wic::export::{ExportError, publish_export, publish_new_file};
 use pr_platform_win::wic::export_exif::{ExportExif, build_export_exif, insert_exif, source_exif_block};
 use pr_test_support::raw::{self, TiffBytes, at, long, short};
 use pr_test_support::{FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan, HookFileSystem, TempRoot};
@@ -278,8 +279,21 @@ fn cancel_before_start_creates_nothing() {
     assert!(!disk.directory_exists(Path::new(FOLDER)));
 }
 
-/// Publishes over a fault injector with one fault at the first mutating call of `kind`.
+type Publication = dyn Fn(&dyn FileSystem, &CancelToken) -> Result<PathBuf, ExportError>;
+
 fn publish_with_fault(disk: &Arc<FakeFileSystem>, kind: &str, fault: FaultKind) -> Result<PathBuf, ExportError> {
+    run_with_fault(disk, kind, fault, &|file_system, cancel| {
+        publish_export(file_system, Path::new(SOURCE), &jpeg(), cancel)
+    })
+}
+
+/// Runs `publication` over a fault injector with one fault at the first mutating call of `kind`.
+fn run_with_fault(
+    disk: &Arc<FakeFileSystem>,
+    kind: &str,
+    fault: FaultKind,
+    publication: &Publication,
+) -> Result<PathBuf, ExportError> {
     // A healthy run on a twin disk finds the number of the call to fail.
     let twin = self::disk();
     if disk.directory_exists(Path::new(FOLDER)) {
@@ -287,7 +301,7 @@ fn publish_with_fault(disk: &Arc<FakeFileSystem>, kind: &str, fault: FaultKind) 
     }
     let counter = FaultInjectionFileSystem::new(twin);
     counter.arm(None);
-    publish(&counter).expect("healthy run");
+    publication(&counter, &CancelToken::new()).expect("healthy run");
     let at = 1 + counter
         .kinds()
         .iter()
@@ -299,7 +313,7 @@ fn publish_with_fault(disk: &Arc<FakeFileSystem>, kind: &str, fault: FaultKind) 
     let hook = cancel.clone();
     faulty.set_cancel_hook(Some(Arc::new(move || hook.cancel())));
     faulty.arm(Some(FaultPlan { at, kind: fault }));
-    publish_export(&faulty, Path::new(SOURCE), &jpeg(), &cancel)
+    publication(&faulty, &cancel)
 }
 
 fn assert_only_the_source_is_left(disk: &FakeFileSystem) {
@@ -420,4 +434,157 @@ fn real_file_system_never_overwrites() {
     assert_eq!(std::fs::read(&second).expect("second"), [0xFF, 0xD8, 2, 0xFF, 0xD9]);
     assert_eq!(std::fs::read(&source).expect("source"), b"original");
     assert_eq!(std::fs::read_dir(root.join("Export")).expect("folder").count(), 2);
+}
+
+const MERGED: &str = r"C:\photos\Merged";
+const MERGED_TARGET: &str = r"C:\photos\Merged\a-blend.jpg";
+
+fn publish_merged(
+    file_system: &dyn FileSystem,
+    reference: &Path,
+    cancel: &CancelToken,
+) -> Result<PathBuf, ExportError> {
+    let folder = merged_folder(reference).expect("folder");
+    let names = |attempt| merged_file_name(reference, MergeKind::Blend, attempt);
+    publish_new_file(file_system, &folder, &names, &jpeg(), cancel)
+}
+
+fn merge_with_fault(disk: &Arc<FakeFileSystem>, kind: &str, fault: FaultKind) -> Result<PathBuf, ExportError> {
+    run_with_fault(disk, kind, fault, &|file_system, cancel| {
+        publish_merged(file_system, Path::new(SOURCE), cancel)
+    })
+}
+
+fn assert_no_merged_output(disk: &FakeFileSystem) {
+    assert_eq!(disk.all_files(), vec![PathBuf::from(SOURCE)]);
+    assert!(
+        !disk.directory_exists(Path::new(MERGED)),
+        "the folder this call created is removed"
+    );
+}
+
+#[test]
+fn merged_picture_never_replaces_an_existing_name() {
+    let disk = disk();
+    disk.add_file(MERGED_TARGET, b"first");
+    disk.add_dir(r"C:\photos\Merged\a-blend (2).jpg");
+
+    let written = publish_merged(disk.as_ref(), Path::new(SOURCE), &CancelToken::new()).expect("published");
+
+    assert_eq!(written, PathBuf::from(r"C:\photos\Merged\a-blend (3).jpg"));
+    assert_eq!(disk.file_content(&written), Some(jpeg()));
+    assert_eq!(disk.file_content(MERGED_TARGET).as_deref(), Some(&b"first"[..]));
+    assert_eq!(disk.file_content(SOURCE).as_deref(), Some(&b"original"[..]));
+}
+
+#[test]
+fn merged_picture_disk_full_leaves_nothing() {
+    let disk = disk();
+
+    let result = merge_with_fault(&disk, "append", FaultKind::FailPartial);
+
+    assert!(matches!(result, Err(ExportError::Io(_))), "{result:?}");
+    assert_no_merged_output(&disk);
+}
+
+#[test]
+fn merged_picture_cancelled_during_the_write_leaves_nothing() {
+    let disk = disk();
+
+    let result = merge_with_fault(&disk, "append", FaultKind::CancelAfter);
+
+    assert!(matches!(result, Err(ExportError::Canceled)), "{result:?}");
+    assert_no_merged_output(&disk);
+}
+
+#[test]
+fn no_name_to_give_is_refused_before_any_write() {
+    let disk = disk();
+
+    let result = publish_new_file(
+        disk.as_ref(),
+        Path::new(MERGED),
+        &|_| None,
+        &jpeg(),
+        &CancelToken::new(),
+    );
+
+    assert!(matches!(result, Err(ExportError::SourcePath)), "{result:?}");
+    assert_no_merged_output(&disk);
+}
+
+#[test]
+fn merged_picture_is_published_into_a_long_path() {
+    let root = TempRoot::new("merge-long");
+    let folder = (0..6).fold(root.path().to_path_buf(), |path, _| path.join("d".repeat(50)));
+    std::fs::create_dir_all(&folder).expect("deep folder");
+    let reference = folder.join("a.jpg");
+    std::fs::write(&reference, b"original").expect("reference");
+    let publish = || publish_merged(&PhysicalFileSystem, &reference, &CancelToken::new());
+
+    let first = publish().expect("first");
+    let second = publish().expect("second");
+
+    assert!(first.as_os_str().len() > 300, "{first:?}");
+    assert!(first.ends_with(r"Merged\a-blend.jpg"), "{first:?}");
+    assert!(second.ends_with(r"Merged\a-blend (2).jpg"), "{second:?}");
+    assert_eq!(std::fs::read(&first).expect("first"), jpeg());
+    assert_eq!(std::fs::read(&second).expect("second"), jpeg());
+    assert_eq!(std::fs::read(&reference).expect("reference"), b"original");
+    assert_eq!(std::fs::read_dir(folder.join("Merged")).expect("folder").count(), 2);
+}
+
+#[test]
+fn merged_exif_drops_the_shot_values_and_keeps_date_camera_and_lens() {
+    let source = TiffBytes::new(true, 480)
+        .header(8)
+        .ifd(
+            8,
+            0,
+            &[
+                at(0x010F, 2, 6, 400),
+                at(0x0110, 2, 6, 410),
+                short(0x0112, 6),
+                at(0x0132, 2, 20, 420),
+                long(0x8769, 100),
+                long(0x8825, 460),
+            ],
+        )
+        .ifd(
+            100,
+            0,
+            &[
+                at(0x829A, 5, 1, 300),
+                at(0x829D, 5, 1, 308),
+                short(0x8827, 400),
+                at(0x9003, 2, 20, 420),
+                at(0x9204, 10, 1, 316),
+                short(0x9209, 1),
+                at(0x920A, 5, 1, 324),
+                short(0xA402, 2),
+                short(0xA405, 50),
+                at(0xA434, 2, 6, 440),
+            ],
+        )
+        .put(400, b"Canon\0")
+        .put(410, b"Model\0")
+        .put(420, b"2026:01:02 03:04:05\0")
+        .put(440, b"RF 50\0")
+        .into_vec();
+    let (full_exif, _) = {
+        let full = build_export_exif(&source, 10, 10);
+        tags(&full, exif_ifd(&full))
+    };
+    assert!(full_exif.is_superset(&BTreeSet::from([0x829A, 0x829D, 0x8827, 0x920A, 0xA405])));
+
+    let tiff = ExportExif::of(&source).without_shot_values().block(10, 10);
+
+    let (main, _) = tags(&tiff, 8);
+    assert_eq!(main, BTreeSet::from([0x010F, 0x0110, 0x0112, 0x0132, 0x8769]));
+    let (exif, _) = tags(&tiff, exif_ifd(&tiff));
+    assert_eq!(exif, BTreeSet::from([0x9000, 0x9003, 0xA001, 0xA002, 0xA003, 0xA434]));
+    assert_eq!(value_of(&tiff, 8, 0x0112), 1);
+    for kept in [b"Canon".as_slice(), b"Model", b"2026:01:02 03:04:05", b"RF 50"] {
+        assert!(contains(&tiff, kept));
+    }
 }

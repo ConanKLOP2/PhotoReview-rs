@@ -1,8 +1,10 @@
 //! Rust-only JPEG export (docs/LIGHTROOM-PLAN.md, E6): encode to memory, then publish without ever overwriting.
 //!
-//! Publishing writes a temp file in the `Export` folder, reads it back, and renames it to the first free name. The
-//! source photo is never opened, written or moved: its bytes come from the caller, and the destination is always in the
-//! `Export` sub-folder beside it. Any failure or cancel removes the temp file and a folder this call created.
+//! Publishing writes a temp file in the destination folder, reads it back, and renames it to the first free name. The
+//! source photo is never opened, written or moved: its bytes come from the caller, and an export's destination is
+//! always in the `Export` sub-folder beside it. Any failure or cancel removes the temp file and a folder this call
+//! created.
+//! [`publish_new_file`] is that routine for any folder and naming, so merged pictures are published the same way.
 
 use std::fmt;
 use std::io;
@@ -100,27 +102,48 @@ pub fn publish_export(
     jpeg: &[u8],
     cancel: &CancelToken,
 ) -> Result<PathBuf, ExportError> {
+    let folder = export_folder(source).ok_or(ExportError::SourcePath)?;
+    publish_new_file(
+        file_system,
+        &folder,
+        &|attempt| export_file_name(source, attempt),
+        jpeg,
+        cancel,
+    )
+}
+
+/// Publishes `jpeg` as a new file in `folder` and returns its path. `names` gives the file name of each attempt, from
+/// 1; the first free one is used, and an existing file or folder is never replaced. `folder` is created when missing,
+/// but never its parent. Any failure or cancel removes the temp file and a folder this call created.
+///
+/// [`ExportError::SourcePath`] when `names` has no name to give.
+pub fn publish_new_file(
+    file_system: &dyn FileSystem,
+    folder: &Path,
+    names: &dyn Fn(u32) -> Option<String>,
+    jpeg: &[u8],
+    cancel: &CancelToken,
+) -> Result<PathBuf, ExportError> {
     if !is_complete_jpeg(jpeg) {
         return Err(ExportError::BadJpeg);
     }
-    let folder = export_folder(source).ok_or(ExportError::SourcePath)?;
-    if export_file_name(source, 1).is_none() {
+    if names(1).is_none() {
         return Err(ExportError::SourcePath);
     }
     cancel.check()?;
-    let mut created = !file_system.directory_exists(&folder);
-    create_export_folder(file_system, &folder)?;
-    let result = publish_in(file_system, source, &folder, jpeg, cancel, &mut created);
+    let mut created = !file_system.directory_exists(folder);
+    create_output_folder(file_system, folder)?;
+    let result = publish_in(file_system, folder, names, jpeg, cancel, &mut created);
     if result.is_err() && created {
         // Only removes an empty folder; best effort.
-        file_system.try_delete_empty_directory(&folder);
+        file_system.try_delete_empty_directory(folder);
     }
     result
 }
 
-/// Creates the `Export` folder but never its parent: when the photo's folder is gone (renamed or deleted), fail instead
-/// of rebuilding it.
-fn create_export_folder(file_system: &dyn FileSystem, folder: &Path) -> io::Result<()> {
+/// Creates the destination folder but never its parent: when the photo's folder is gone (renamed or deleted), fail
+/// instead of rebuilding it.
+fn create_output_folder(file_system: &dyn FileSystem, folder: &Path) -> io::Result<()> {
     if !folder
         .parent()
         .is_some_and(|parent| file_system.directory_exists(parent))
@@ -145,8 +168,8 @@ fn temp_name() -> String {
 
 fn publish_in(
     file_system: &dyn FileSystem,
-    source: &Path,
     folder: &Path,
+    names: &dyn Fn(u32) -> Option<String>,
     jpeg: &[u8],
     cancel: &CancelToken,
     created: &mut bool,
@@ -159,7 +182,7 @@ fn publish_in(
     let result = open_temp(file_system, folder, &temp, created)
         .map_err(ExportError::from)
         .and_then(|stream| write_temp(file_system, stream, &temp, jpeg, cancel))
-        .and_then(|()| rename_to_free_name(file_system, source, folder, &temp, cancel));
+        .and_then(|()| rename_to_free_name(file_system, folder, names, &temp, cancel));
     if result.is_err() {
         // Best effort: the original error is the one to report.
         let _ = file_system.delete(&temp);
@@ -167,7 +190,7 @@ fn publish_in(
     result
 }
 
-/// Opens the temp file. Another export that created the `Export` folder and then failed removes it while it is still
+/// Opens the temp file. Another export or merge that created the folder and then failed removes it while it is still
 /// empty, possibly right before this open: make it again, once. `created` then records that this call owns it.
 fn open_temp(
     file_system: &dyn FileSystem,
@@ -177,7 +200,7 @@ fn open_temp(
 ) -> io::Result<Box<dyn AppendStream>> {
     match file_system.open_append(temp, true) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            create_export_folder(file_system, folder)?;
+            create_output_folder(file_system, folder)?;
             *created = true;
             file_system.open_append(temp, true)
         }
@@ -212,18 +235,18 @@ fn write_temp(
     Ok(())
 }
 
-/// Renames the temp file to the first free export name. [`FileSystem::move_file`] never overwrites, so a name taken
+/// Renames the temp file to the first free name. [`FileSystem::move_file`] never overwrites, so a name taken
 /// between the check and the rename moves on to the next one.
 fn rename_to_free_name(
     file_system: &dyn FileSystem,
-    source: &Path,
     folder: &Path,
+    names: &dyn Fn(u32) -> Option<String>,
     temp: &Path,
     cancel: &CancelToken,
 ) -> Result<PathBuf, ExportError> {
     for attempt in 1..=MAX_EXPORT_ATTEMPTS {
         cancel.check()?;
-        let name = export_file_name(source, attempt).ok_or(ExportError::SourcePath)?;
+        let name = names(attempt).ok_or(ExportError::SourcePath)?;
         let target = folder.join(name);
         if file_system.file_exists(&target) || file_system.directory_exists(&target) {
             continue;
