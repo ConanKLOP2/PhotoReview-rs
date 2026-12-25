@@ -257,6 +257,10 @@ impl RawSensor {
             return Err(SensorError::Failed(reason.clone()));
         }
         if let Some(made) = self.kept_base(key, recipe, max_pixels) {
+            // It may be the base of a drag, which left no thumbnail.
+            if !drag {
+                self.remember_thumbnail(key, *recipe, &made.pixels);
+            }
             return Ok(made);
         }
         let held = self.held(path, key, cancel)?;
@@ -274,7 +278,10 @@ impl RawSensor {
             pixels: Arc::new(pixels),
             sensor: held.sensor,
         };
-        self.remember_thumbnail(key, *recipe, &made.pixels);
+        // Values of a drag may be taken back: the thumbnail is that of the latest base at rest.
+        if !drag {
+            self.remember_thumbnail(key, *recipe, &made.pixels);
+        }
         let mut slot = self.slot();
         if slot.key == key && slot.held.as_ref().is_some_and(|now| Arc::ptr_eq(now, &held)) {
             slot.bases[usize::from(drag)] = Some(MadeBase {
@@ -370,6 +377,9 @@ impl RawSensor {
     }
 
     fn remember_thumbnail(&self, key: &str, recipe: RawRecipe, pixels: &Arc<PixelBuffer>) {
+        if self.thumbnail(key, &recipe).is_some() {
+            return;
+        }
         let small = match shrink(pixels, THUMBNAIL_PIXELS) {
             Ok(small) => small.map_or_else(|| Arc::clone(pixels), Arc::new),
             // The cell shows the preview with its badge.
@@ -490,6 +500,31 @@ mod tests {
         assert!(sensor.thumbnail("a", &neutral()).is_some(), "the thumbnail stays");
         sensor.forget("a");
         assert!(sensor.thumbnail("a", &neutral()).is_none());
+    }
+
+    #[test]
+    fn a_drag_does_not_take_the_thumbnail_of_the_base_at_rest() {
+        let (sensor, _linear) = sensor(4, 2);
+        sensor.focus("a");
+        let made = |recipe: &RawRecipe, drag| {
+            assert!(
+                sensor
+                    .base("a", "a", recipe, i64::MAX, drag, &CancelToken::new())
+                    .is_ok()
+            );
+        };
+        let warmer = RawRecipe {
+            temperature: 50,
+            ..neutral()
+        };
+        made(&neutral(), false);
+        made(&warmer, true);
+        assert!(sensor.thumbnail("a", &neutral()).is_some());
+        assert!(sensor.thumbnail("a", &warmer).is_none());
+
+        // The drag ends on these values, and its base answers the render at rest.
+        made(&warmer, false);
+        assert!(sensor.thumbnail("a", &warmer).is_some());
     }
 
     #[test]

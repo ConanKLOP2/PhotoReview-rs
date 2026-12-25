@@ -819,6 +819,11 @@ impl ImagePresenter {
         self.develop.raw_sensor()?.thumbnail(&ignore_case_key(path), recipe)
     }
 
+    /// Rust-only: what reads the sensor base of the photo on screen on a worker.
+    pub(crate) fn sensor_source(&self) -> Option<crate::coordinators::develop::SensorSource> {
+        self.develop.sensor_source(&self.clock)
+    }
+
     /// Rust-only: frees the sensor data; an export decodes its own.
     pub(crate) fn release_raw_sensor(&self) {
         self.develop.release_sensor();
