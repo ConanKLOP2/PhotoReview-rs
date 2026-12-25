@@ -303,7 +303,7 @@ Written 2026-12-26. "On `master`" means merged with that PR number. Decisions: t
 | Haze removal and surface detail | DH1, T1 | on `master` (#1064, speed #1074); patent check open |
 | Lens corrections | LN1 to LN3 and LN5, LN4 | on `master` (#1066, #1072) |
 | [Masks](adr/ADR-D-2026-12-26-local-adjustments.md) | M1, M2, M3, M4 and M5 | on `master` (#1034, #1058, #1066, #1073) |
-| | M6 speed and wording | perf cases added; not measured |
+| | M6 speed and wording | on `master` (#1074); brush and spots not measured |
 | Spots | SP1, SP2, SP3 | on `master` (#1023, #1071, #1076) |
 | Brush | B1, B2 | on `master` (#1058, #1075) |
 | | B3 tool | on `master` (#1082) |
@@ -311,11 +311,11 @@ Written 2026-12-26. "On `master`" means merged with that PR number. Decisions: t
 | [Versions](adr/ADR-D-2026-12-26-versions.md) | V1, V2, V3 | on `master` (#1051, #1059, #1068; masks in versions #1080) |
 | Collections across folders | CV1, CV2 and CV3, CV4 and CV5 | on `master` (#1035, #1062, #1069) |
 | Library index | LI1, LI2, LI5, LI3 with LI6 and LI7, LI4 | on `master` (#1026, #1044, #1053, #1063, #1067) |
-| | LI8 clean-up and measurement | not done |
+| | LI8 clean-up and measurement | done; numbers in the ADR |
 | [RAW from sensor data](adr/ADR-D-2026-12-26-raw-sensor-develop.md) | R0, R1, R2, R5 | on `master` (#1070, #1025, #1045, #1077) |
 | | R3, R4 stored values and panel | on `master` (#1079) |
 | [Exposure blend](adr/ADR-D-2026-12-26-blend-and-panorama.md) | H1 to H7 | on `master` (#1024, #1031, #1027, #1029, #1052, #1060, #1036) |
-| Panorama | P1, P2, P3 | on `master` (#1037, #1046, #1065); time and memory not measured |
+| Panorama | P1, P2, P3 | on `master` (#1037, #1046, #1065); numbers in the ADR |
 | Lens profile of DNG files | DP1 | not built (held) |
 | Develop settings written to XMP | SX1, SX2 | not built (held, against P-506) |
 

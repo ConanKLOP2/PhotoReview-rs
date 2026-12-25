@@ -32,4 +32,4 @@ Rust-only: C# has no Develop.
 - A hard brush edge is softened by about 4 px on a 45 MP export. No edge detection or pen pressure; the brush paints at Fit.
 - A healed copy of the photo on screen is kept: about 33 MB for a 3840 x 2160 preview, about 180 MB when the 45 MP original is shown.
 - The clean-up cannot protect a file that an older running build references during the removal, when that file is over 30 days old and was unreferenced.
-- The speed of masked and spotted photos is not measured.
+- Speed: a drag at 2 MP with one gradient or radial mask takes about 21 ms per frame on one PC since #1074 (32 to 43 ms before). Brush masks and spots are not measured.

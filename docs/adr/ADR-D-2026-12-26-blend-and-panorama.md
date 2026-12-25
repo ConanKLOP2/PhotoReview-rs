@@ -26,4 +26,16 @@ Rust-only, workspace Library. Pure Rust in `pr_imaging::merge`, no new dependenc
 
 ## Limits
 
-Tried on synthetic pictures only. Time and peak memory are not measured.
+Tried on synthetic pictures only.
+
+Measured on one PC with 10 threads (`merge_perf` in `pr-platform-win`, release; pictures made in memory, without decoding and without writing the JPEG):
+
+| Case | Time | Peak | Estimate of the planner |
+|---|---|---|---|
+| Blend, 3 photos of 12 MP | 3.5 s | 270 MiB | 271 MiB |
+| Blend, 7 photos of 12 MP | 8.0 s | 453 MiB | 454 MiB |
+| Blend, 3 photos of 24 MP | 6.8 s | 497 MiB | 499 MiB |
+| Panorama, 3 photos of 12 MP | 1.7 s | 194 MiB | 278 MiB |
+| Panorama, 8 photos of 12 MP | 5.6 s | 477 MiB | 628 MiB (the app makes this one smaller) |
+
+The estimate of a blend has no margin of its own: the reserve of the budget is the margin.
