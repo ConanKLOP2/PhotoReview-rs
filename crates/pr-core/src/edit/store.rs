@@ -42,7 +42,7 @@ use super::develop_json;
 use super::recipe::{CROP_SIZE_FULL, CropRecipe, DevelopTone, EditRecipe, Geometry};
 use crate::abstractions::FileSystem;
 use crate::library::json_store::{JsonStore, StoreError};
-use crate::session::store::Sha256;
+use crate::session::sha256_stream::{PortableSha256Provider, Sha256Provider};
 use crate::text::ignore_case_key;
 
 /// How much of the image data the fingerprint hashes. BMP and TIFF are hashed whole: uncompressed, pictures of one
@@ -179,22 +179,26 @@ fn image_span<R: Read + Seek + ?Sized>(reader: &mut R) -> io::Result<ImageSpan> 
     })
 }
 
-fn identity_of<R: Read + Seek + ?Sized>(reader: &mut R, span: &ImageSpan) -> io::Result<PhotoIdentity> {
+fn identity_of<R: Read + Seek + ?Sized>(
+    reader: &mut R,
+    span: &ImageSpan,
+    provider: &dyn Sha256Provider,
+) -> io::Result<PhotoIdentity> {
     reader.seek(SeekFrom::Start(span.start))?;
     let mut rest = (&mut *reader).take(if span.whole { u64::MAX } else { HASHED_BYTES });
     let mut chunk = vec![0; 64 * 1024];
-    let mut hasher = Sha256::new();
+    let mut hasher = provider.start()?;
     loop {
         match rest.read(&mut chunk) {
             Ok(0) => break,
-            Ok(count) => hasher.update(chunk.get(..count).unwrap_or_default()),
+            Ok(count) => hasher.update(chunk.get(..count).unwrap_or_default())?,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(error) => return Err(error),
         }
     }
     Ok(PhotoIdentity {
         fingerprint: Fingerprint {
-            hash: hasher.finalize(),
+            hash: hasher.finish()?,
             length: span.length,
         },
         jpeg: span.jpeg,
@@ -204,8 +208,16 @@ fn identity_of<R: Read + Seek + ?Sized>(reader: &mut R, span: &ImageSpan) -> io:
 /// The identity of the photo `reader` holds. Takes any seekable source, so bytes already in RAM serve as well as a
 /// file.
 pub fn identify<R: Read + Seek + ?Sized>(reader: &mut R) -> io::Result<PhotoIdentity> {
+    identify_with(reader, &PortableSha256Provider)
+}
+
+/// [`identify`] hashing with `provider`. Its error is returned: there is no identity then.
+pub fn identify_with<R: Read + Seek + ?Sized>(
+    reader: &mut R,
+    provider: &dyn Sha256Provider,
+) -> io::Result<PhotoIdentity> {
     let span = image_span(reader)?;
-    identity_of(reader, &span)
+    identity_of(reader, &span, provider)
 }
 
 /// One entry of the file.
@@ -364,6 +376,17 @@ impl EditBook {
         reader: &mut R,
         exists: &dyn Fn(&str) -> bool,
     ) -> io::Result<Lookup> {
+        self.match_photo_with(path, reader, exists, &PortableSha256Provider)
+    }
+
+    /// [`Self::match_photo`] hashing with `provider`.
+    pub fn match_photo_with<R: Read + Seek + ?Sized>(
+        &self,
+        path: &str,
+        reader: &mut R,
+        exists: &dyn Fn(&str) -> bool,
+        provider: &dyn Sha256Provider,
+    ) -> io::Result<Lookup> {
         let unknown = Lookup {
             identity: None,
             found: Match::None,
@@ -375,7 +398,7 @@ impl EditBook {
         if !self.lengths.contains(&span.length) && !self.by_path.contains_key(&ignore_case_key(path)) {
             return Ok(unknown);
         }
-        let identity = identity_of(reader, &span)?;
+        let identity = identity_of(reader, &span, provider)?;
         Ok(Lookup {
             identity: Some(identity),
             found: self.find(path, &identity, exists),

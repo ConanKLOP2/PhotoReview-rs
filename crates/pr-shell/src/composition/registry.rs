@@ -775,11 +775,11 @@ impl SharedServices {
         let cached = Box::new(move |photo: &str| -> Option<SourceBytes> {
             source_bytes.as_ref()?.peek_file(std::path::Path::new(photo))
         });
-        Ok(Arc::new(StoreEditSource::new(
-            self.file_system(),
-            self.paths().edits_file(),
-            cached,
-        )))
+        let source = StoreEditSource::new(self.file_system(), self.paths().edits_file(), cached);
+        // Windows CNG, as in `file_hash_service`.
+        Ok(Arc::new(
+            source.with_sha256(Arc::new(pr_platform_win::cng_sha256::CngSha256Provider)),
+        ))
     }
 
     /// Rust-only (plan PR E6): the JPEG exporter. It decodes with `WicDirect` (which converts to sRGB) and, for a RAW

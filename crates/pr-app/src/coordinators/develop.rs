@@ -28,9 +28,12 @@ use std::time::Duration;
 use pr_core::abstractions::FileSystem;
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::edit::recipe::EditRecipe;
-use pr_core::edit::store::{EditBatch, EditBook, EditStore, EditTarget, Fingerprint, Match, PhotoIdentity, identify};
+use pr_core::edit::store::{
+    EditBatch, EditBook, EditStore, EditTarget, Fingerprint, Match, PhotoIdentity, identify_with,
+};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
+use pr_core::session::sha256_stream::{PortableSha256Provider, Sha256Provider};
 use pr_core::sync::CancelToken;
 use pr_core::text::ignore_case_key;
 use pr_imaging::decode_types::{PlatformImage, SourceBytes};
@@ -162,11 +165,12 @@ fn handle_of<R: Read + Seek + ?Sized>(
     photo: &str,
     reader: &mut R,
     exists: &dyn Fn(&str) -> bool,
+    sha256: &dyn Sha256Provider,
 ) -> io::Result<EditHandle> {
-    let lookup = book.match_photo(photo, reader, exists)?;
+    let lookup = book.match_photo_with(photo, reader, exists, sha256)?;
     let identity = match lookup.identity {
         Some(identity) => identity,
-        None => identify(reader)?,
+        None => identify_with(reader, sha256)?,
     };
     let recipe = match lookup.found {
         Match::Exact(recipe) | Match::Changed(recipe) | Match::Cloned { recipe, .. } => recipe,
@@ -194,6 +198,8 @@ pub struct StoreEditSource {
     file_system: Arc<dyn FileSystem>,
     store: EditStore,
     cached: CachedBytes,
+    /// Computes the fingerprints (see [`StoreEditSource::with_sha256`]).
+    sha256: Arc<dyn Sha256Provider>,
     /// Replaced by `reset`, so a lookup that still reads the old file cannot fill the new one. `None` inside: the file is
     /// damaged or from a newer version.
     book: Mutex<Arc<OnceLock<Option<EditBook>>>>,
@@ -214,8 +220,17 @@ impl StoreEditSource {
             store: EditStore::new(Arc::clone(&file_system), edits_file),
             file_system,
             cached,
+            sha256: Arc::new(PortableSha256Provider),
             book: Mutex::new(Arc::default()),
         }
+    }
+
+    /// Replaces the SHA-256 implementation of the fingerprints (default: [`PortableSha256Provider`]). A provider error
+    /// is a failed lookup, open, save or identity.
+    #[must_use]
+    pub fn with_sha256(mut self, provider: Arc<dyn Sha256Provider>) -> Self {
+        self.sha256 = provider;
+        self
     }
 
     /// The entries in `cell`, read on first use. `None` when the file cannot be used: damaged or newer (remembered), or
@@ -250,11 +265,11 @@ impl EditSource for StoreEditSource {
         }
         let exists = |path: &str| self.file_system.file_exists(Path::new(path));
         let looked = match (self.cached)(photo) {
-            Some(bytes) => book.match_photo(photo, &mut Cursor::new(&bytes[..]), &exists),
+            Some(bytes) => book.match_photo_with(photo, &mut Cursor::new(&bytes[..]), &exists, self.sha256.as_ref()),
             None => self
                 .file_system
                 .open_read_shared(Path::new(photo), 64 * 1024)
-                .and_then(|mut stream| book.match_photo(photo, &mut *stream, &exists)),
+                .and_then(|mut stream| book.match_photo_with(photo, &mut *stream, &exists, self.sha256.as_ref())),
         };
         let lookup = match looked {
             Ok(lookup) => lookup,
@@ -294,14 +309,14 @@ impl EditSource for StoreEditSource {
         let handle = self
             .file_system
             .open_read_shared(Path::new(photo), 64 * 1024)
-            .and_then(|mut stream| handle_of(&book, photo, &mut *stream, &exists));
+            .and_then(|mut stream| handle_of(&book, photo, &mut *stream, &exists, self.sha256.as_ref()));
         handle.map_err(|error| error.to_string())
     }
 
     fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError> {
         match self.file_system.open_read_shared(Path::new(photo), 64 * 1024) {
             Ok(mut stream) => {
-                if identify(&mut *stream)?.fingerprint != handle.fingerprint {
+                if identify_with(&mut *stream, self.sha256.as_ref())?.fingerprint != handle.fingerprint {
                     return Err(photo_changed());
                 }
             }
@@ -316,7 +331,7 @@ impl EditSource for StoreEditSource {
         // From the file, as in `open`.
         self.file_system
             .open_read_shared(Path::new(photo), 64 * 1024)
-            .and_then(|mut stream| identify(&mut *stream))
+            .and_then(|mut stream| identify_with(&mut *stream, self.sha256.as_ref()))
     }
 
     fn update_many(
