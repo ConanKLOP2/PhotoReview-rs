@@ -480,3 +480,24 @@ fn damaged_or_newer_library_json_is_never_overwritten() {
         assert_eq!(fs::read_to_string(&fixture.roots_file).expect("library.json"), content);
     }
 }
+
+#[test]
+fn a_shard_is_deleted_only_when_what_it_holds_is_unwanted() {
+    let fixture = Fixture::new();
+    fixture.store.write_shard(&scanned(three(), OFF)).expect("write");
+    let file = fixture.shard_file(FOLDER);
+
+    let kept = fixture.store.delete_shard_file_if(&file, |held| held.photos.is_empty());
+    assert!(matches!(kept, Ok(false)));
+    assert!(file.exists());
+
+    let gone = fixture.store.delete_shard_file_if(&file, |held| held.folder == FOLDER);
+    assert!(matches!(gone, Ok(true)));
+    assert!(!file.exists());
+    assert!(matches!(fixture.store.delete_shard_file_if(&file, |_| true), Ok(false)));
+
+    fixture.put_shard(r#"{"version":2,"anything":[]}"#);
+    let newer = fixture.store.delete_shard_file_if(&file, |_| true);
+    assert!(matches!(newer, Err(StoreError::Newer)));
+    assert!(file.exists());
+}

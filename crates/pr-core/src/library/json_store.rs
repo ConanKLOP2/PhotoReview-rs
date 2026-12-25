@@ -169,6 +169,19 @@ impl JsonStore {
         self.write_typed(value)
     }
 
+    /// Deletes the file when `unwanted` says so about what it holds now, read and deleted under one lock. `false`
+    /// when it stays or there is none. A damaged or newer file is an error and stays.
+    pub fn delete_typed_if<T: DeserializeOwned>(&self, unwanted: impl FnOnce(&T) -> bool) -> Result<bool, StoreError> {
+        let _lock = self.lock()?;
+        match self.load_typed::<T>()? {
+            Some(document) if unwanted(&document) => {
+                self.file_system.delete(&self.path)?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
     fn write_typed<T: Serialize>(&self, value: &T) -> Result<(), StoreError> {
         #[derive(Serialize)]
         struct Document<'a, B: Serialize> {

@@ -681,6 +681,16 @@ impl LibraryStore {
         self.file_system.delete(path)
     }
 
+    /// Deletes one of [`shard_files`](Self::shard_files) when `unwanted` says so about the index it holds under its
+    /// lock, so that one another window has just written is judged as it is now. `false` when it stays.
+    pub fn delete_shard_file_if(&self, path: &Path, unwanted: impl FnOnce(&Shard) -> bool) -> Result<bool, StoreError> {
+        self.file_store(path).delete_typed_if(unwanted)
+    }
+
+    fn file_store(&self, path: &Path) -> JsonStore {
+        JsonStore::new(Arc::clone(&self.file_system), path.to_path_buf(), VERSION).with_max_bytes(MAX_SHARD_BYTES)
+    }
+
     /// The stored index of `folder`. `None` when there is none to use: no file, a damaged one, or one of another
     /// folder with the same file name; the last two are logged. A file of a newer version is an error.
     pub fn read_shard(&self, folder: &str) -> Result<Option<Shard>, StoreError> {
@@ -717,9 +727,7 @@ impl LibraryStore {
     /// damaged, or its name is not the one of the folder it holds; the last two are logged. A file of a newer version
     /// is an error.
     pub fn read_shard_file(&self, path: &Path) -> Result<Option<Shard>, StoreError> {
-        let store =
-            JsonStore::new(Arc::clone(&self.file_system), path.to_path_buf(), VERSION).with_max_bytes(MAX_SHARD_BYTES);
-        match store.read_typed::<Shard>() {
+        match self.file_store(path).read_typed::<Shard>() {
             Ok(Some(shard)) => {
                 let name = shard_file_name(&shard.folder);
                 if path.file_name().and_then(|file| file.to_str()) == Some(name.as_str()) {
