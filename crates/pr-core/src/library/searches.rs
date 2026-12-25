@@ -279,10 +279,13 @@ impl SearchStore {
         let key = ignore_case_key(name.trim());
         let mut deleted = false;
         self.change(|list| {
-            let before = list.len();
-            list.retain(|item| !is_called(item, &key));
-            deleted = list.len() != before;
-            deleted
+            // Only the one that is listed: a second of the same name (another program wrote it) shows up afterwards.
+            let Some(at) = position(list, &key) else {
+                return false;
+            };
+            list.remove(at);
+            deleted = true;
+            true
         })?;
         Ok(deleted)
     }
