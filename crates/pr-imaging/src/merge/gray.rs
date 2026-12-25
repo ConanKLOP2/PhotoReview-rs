@@ -117,10 +117,10 @@ impl GrayImage {
         let mut below = 0_u64;
         for (entry, &count) in table.iter_mut().zip(&counts) {
             below += count;
-            if range > 0 {
-                // `below - lowest <= range`, so the quotient is at most 255.
-                *entry = ((below.saturating_sub(lowest) * 255 + range / 2) / range) as u8;
-            }
+            // `below - lowest <= range`, so the quotient is at most 255; a single value has the range 0.
+            *entry = (below.saturating_sub(lowest) * 255 + range / 2)
+                .checked_div(range)
+                .unwrap_or(0) as u8;
         }
         for value in &mut self.data {
             *value = table[usize::from(*value)];
