@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
+use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape, Stroke};
 use pr_core::edit::recipe::{CropRecipe, EditRecipe};
 use pr_core::sync::CancelToken;
 use pr_imaging::develop::color::{ColorTable, apply_color};
@@ -160,4 +160,45 @@ fn the_colour_of_one_pixel_is_that_of_the_table() {
             );
         }
     }
+}
+
+#[test]
+fn a_brush_mask_read_from_its_stored_form_is_rendered_where_it_was_painted() {
+    let stroke = Stroke {
+        radius: 10_000,
+        hardness: 100,
+        flow: 100,
+        erase: false,
+        points: vec![Point { x: 25_000, y: 50_000 }],
+    };
+    let painted = Mask {
+        shape: Shape::Brush {
+            strokes: vec![Arc::new(stroke)],
+        },
+        ..left_mask(brighter())
+    };
+    let stored = Locals {
+        masks: vec![Arc::new(painted)],
+        spots: Vec::new(),
+    }
+    .encode()
+    .expect("encode");
+    let look = Look::of(&EditRecipe {
+        locals: Some(Arc::new(Locals::decode(stored.as_bytes()).expect("decode"))),
+        ..EditRecipe::default()
+    });
+
+    let rendered = render_look(&source(), &look).expect("render").expect("painted");
+
+    let full = render_look(&source(), &Look::of(&recipe(left_mask(brighter()))))
+        .expect("render")
+        .expect("painted");
+    let pixel = |buffer: &PixelBuffer, x: usize| {
+        let at = (16 * 64 + x) * 4;
+        buffer.bytes().expect("bytes")[at..at + 4].to_vec()
+    };
+    // The dot is at (15.5, 15.5) with a radius of 6.4 pixels.
+    assert_eq!(pixel(&rendered, 16), pixel(&full, 4));
+    assert_eq!(pixel(&rendered, 60), [40, 120, 200, 255]);
+    assert_ne!(pixel(&rendered, 16), [40, 120, 200, 255]);
 }

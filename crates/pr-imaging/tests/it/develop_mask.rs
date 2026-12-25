@@ -5,7 +5,7 @@ use std::sync::Arc;
 use pr_core::edit::local::{Mask, MaskTone, Point, Shape, Stroke};
 use pr_imaging::develop::color::ColorTable;
 use pr_imaging::develop::lut::ToneLut;
-use pr_imaging::develop::mask::{BrushRaster, LocalTable, MaskStage, MaskWeight, keeps_point};
+use pr_imaging::develop::mask::{BrushRaster, LocalTable, MaskStage, MaskWeight, RASTER_CACHE_BYTES, keeps_point};
 use pr_imaging::develop::render::{render_look, render_look_local};
 use pr_imaging::develop::wide::{LocalStage, WIDE_MAX, WIDE_WHITE, WideLut, wide_of};
 use pr_imaging::develop::{DevelopTone, Look, ToneRecipe};
@@ -585,4 +585,56 @@ fn an_updated_stage_computes_only_what_changed() {
 
     let resized = fourth.update(&painted, 500, 500).expect("allocate");
     assert_eq!((resized.cost().tables, resized.cost().weights), (0, 2));
+}
+
+#[test]
+fn a_stage_holds_no_more_raster_bytes_than_the_cache_may_keep() {
+    const PLANE: usize = 2048 * 2048;
+    // Four brush masks of one point each. They are drawn on from the last to the first, so the one being painted stands
+    // before those painted earlier; `more` points are added to the first mask at the end.
+    let masks = |grown: usize, more: usize| -> Vec<Arc<Mask>> {
+        (0..4_usize)
+            .map(|index| {
+                let x = 10_000 + 20_000 * i32::try_from(index).expect("index");
+                let points = [point(x, 50_000), point(x + 5_000, 50_000), point(x + 10_000, 50_000)];
+                let count = if index + grown >= 4 { 2 } else { 1 };
+                let count = count + if index == 0 { more } else { 0 };
+                Arc::new(Mask {
+                    shape: Shape::Brush {
+                        strokes: vec![stroke(1000, 50, 100, false, &points[..count])],
+                    },
+                    invert: false,
+                    ..Mask::clone(&everywhere(exposure(50 + x / 1000)))
+                })
+            })
+            .collect()
+    };
+    let same = |stage: &MaskStage, masks: &[Arc<Mask>]| {
+        let fresh = MaskStage::new(masks, 2048, 2048).expect("allocate");
+        [204.0, 307.0, 614.0, 716.0, 1024.0, 1126.0, 1434.0, 1900.0]
+            .iter()
+            .all(|&x| stage.apply(x, 1024.0, [8000; 3]) == fresh.apply(x, 1024.0, [8000; 3]))
+    };
+
+    let mut stage = MaskStage::new(&masks(0, 0), 2048, 2048).expect("allocate");
+    assert_eq!(stage.raster_bytes(), 4 * PLANE);
+    // Each mask drawn on keeps three planes until there is no room: then the oldest gives two back.
+    for (grown, planes) in [(1, 6), (2, 8), (3, 8), (4, 8)] {
+        stage = stage.update(&masks(grown, 0), 2048, 2048).expect("allocate");
+        assert_eq!(stage.raster_bytes(), planes * PLANE, "{grown}");
+        assert!(stage.raster_bytes() <= RASTER_CACHE_BYTES);
+        assert!(same(&stage, &masks(grown, 0)), "{grown}");
+    }
+
+    // The brush painted last kept what it draws on: its next point is drawn alone.
+    let painted = masks(4, 1);
+    let next = stage.update(&painted, 2048, 2048).expect("allocate");
+    let whole = MaskStage::new(&painted[..1], 2048, 2048)
+        .expect("allocate")
+        .cost()
+        .drawing;
+    assert!(next.cost().drawing > 0);
+    assert!(next.cost().drawing < whole, "{} of {whole}", next.cost().drawing);
+    assert!(next.raster_bytes() <= RASTER_CACHE_BYTES);
+    assert!(same(&next, &painted));
 }

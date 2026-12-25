@@ -8,7 +8,7 @@ use pr_core::edit::local::{
 };
 use serde_json::{Value, json};
 
-/// The newest version the format has, past what this build draws.
+/// The newest version the format has.
 const ALL: u32 = 3;
 
 fn at(x: i32, y: i32) -> Point {
@@ -153,11 +153,14 @@ fn spots_and_brush_round_trip_for_a_build_that_draws_them() {
 }
 
 #[test]
-fn this_build_neither_reads_nor_writes_what_it_does_not_draw() {
-    assert_eq!(NEWEST_LOCALS_VERSION, 2);
-    assert_eq!(everything().encode(), Err(EncodeError::Unsupported(3)));
-    let text = everything().encode_for(ALL).expect("encode");
-    assert_eq!(Locals::decode(text.as_bytes()), Err(Unreadable));
+fn brush_masks_are_stored_as_version_3_and_nothing_newer_is_read() {
+    assert_eq!(NEWEST_LOCALS_VERSION, 3);
+    let text = everything().encode().expect("encode");
+    assert_eq!(document(&everything())["v"], 3);
+    assert_eq!(Locals::decode(text.as_bytes()), Ok(everything()));
+    assert_eq!(Locals::decode_for(text.as_bytes(), 2), Err(Unreadable));
+    assert_eq!(everything().encode_for(2), Err(EncodeError::Unsupported(3)));
+    assert_eq!(Locals::decode(br#"{"v":4}"#), Err(Unreadable));
 }
 
 #[test]

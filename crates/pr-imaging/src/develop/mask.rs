@@ -41,6 +41,10 @@ pub const RASTER_MIN_SIDE: i32 = 512;
 /// The longest long side of a brush raster.
 pub const RASTER_MAX_SIDE: i32 = 2048;
 
+/// Most bytes of brush rasters a [`MaskStage`] holds, and so the plane cache keeps: eight masks of the largest raster.
+/// What drawing on needs (two more bytes a pixel) is given up to stay inside.
+pub const RASTER_CACHE_BYTES: usize = 32 << 20;
+
 /// A box of a raster this small is computed pixel by pixel.
 const LEAF_SIDE: usize = 4;
 /// A segment this far, in parts of the soft fall of its stroke, from an earlier one adds nothing that shows: at most 3
@@ -223,6 +227,17 @@ enum WeightArea {
     Painting(Box<BrushRaster>),
 }
 
+impl WeightArea {
+    /// Bytes of the raster planes it holds.
+    fn raster_bytes(&self) -> usize {
+        match self {
+            Self::Linear { .. } | Self::Radial { .. } => 0,
+            Self::Brush { mask, .. } => mask.len(),
+            Self::Painting(raster) => raster.mask.len() + raster.under.len() + raster.top.len(),
+        }
+    }
+}
+
 impl MaskWeight {
     /// Of a mask of `shape` on an upright source of `width` x `height` pixels. `Err` when a brush raster cannot be
     /// allocated.
@@ -379,6 +394,7 @@ impl MaskStage {
                 saturation,
             });
         }
+        self.keep_within_budget(&mut placed)?;
         Ok(Self {
             size,
             masks: placed,
@@ -420,6 +436,47 @@ impl MaskStage {
             area: Arc::new(area),
             invert,
         })
+    }
+
+    /// Turns painted rasters of `placed` into their weights alone until they hold at most [`RASTER_CACHE_BYTES`]:
+    /// those taken over from this stage first, so the brush being painted keeps what it draws on.
+    fn keep_within_budget(&self, placed: &mut [PlacedMask]) -> Result<(), TryReserveError> {
+        let mut held: usize = placed.iter().map(|mask| mask.weight.area.raster_bytes()).sum();
+        for drawn_too in [false, true] {
+            for mask in placed.iter_mut() {
+                if held <= RASTER_CACHE_BYTES {
+                    return Ok(());
+                }
+                let WeightArea::Painting(raster) = &*mask.weight.area else {
+                    continue;
+                };
+                let taken_over = || {
+                    self.masks
+                        .iter()
+                        .any(|old| Arc::ptr_eq(&old.weight.area, &mask.weight.area))
+                };
+                if !drawn_too && !taken_over() {
+                    continue;
+                }
+                let mut weights = Vec::new();
+                weights.try_reserve_exact(raster.mask.len())?;
+                weights.extend_from_slice(&raster.mask);
+                let given_up = raster.under.len() + raster.top.len();
+                let area = WeightArea::Brush {
+                    source: raster.source,
+                    size: raster.size(),
+                    mask: weights,
+                };
+                mask.weight.area = Arc::new(area);
+                held = held.saturating_sub(given_up);
+            }
+        }
+        Ok(())
+    }
+
+    /// Bytes of the brush rasters this stage holds.
+    pub fn raster_bytes(&self) -> usize {
+        self.masks.iter().map(|mask| mask.weight.area.raster_bytes()).sum()
     }
 
     /// What [`Self::new`] or [`Self::update`] computed for this stage.
