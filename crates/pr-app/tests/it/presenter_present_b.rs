@@ -5,8 +5,8 @@ use crate::support;
 
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use pr_app::coordinators::presenter::state::{PresentRequest, PresenterChanges};
@@ -30,7 +30,7 @@ use pr_test_support::TempRoot;
 use support::present_helpers::{
     FaultingGatedDecoder, GatedDecoder, GatedInfoDecoder, HoldFirstFailureDecoder, HoldRunner, MemberScriptDecoder,
     NamedScriptDecoder, NeverFiringTimer, RecordingSpawner, RewritingDecoder, ScriptedFs, ThrowingInfoDecoder,
-    images_shown, present, present_with, presented_paths, pump_one, start, statuses,
+    captured_log, images_shown, present, present_with, presented_paths, pump_one, start, statuses,
 };
 use support::presenter_fakes::{FixtureOptions, FormatFixture, GatedScheduler, PresenterFixture};
 use support::preview_fakes::{ServiceOptions, SizedDecoder, build_service_full, lock, sized_image};
@@ -1702,6 +1702,148 @@ fn present_compare_superseded_while_the_hashes_are_computed_shows_nothing() {
         "the hash text was not applied"
     );
     assert_eq!(f.metrics.snapshot().presented_images, 0);
+}
+
+// ---- the hash of the pair: skipped on different lengths, cancelled with its present -------------------------------------
+
+/// A hasher that keeps the cancel token of every call and answers like the real one: cancelled, or a hash.
+#[derive(Debug, Default)]
+struct TokenHasher {
+    tokens: Mutex<Vec<CancelToken>>,
+}
+
+impl FileHasher for TokenHasher {
+    fn get(&self, _path: &Path, cancel: &CancelToken) -> Result<String, FileHashError> {
+        lock(&self.tokens).push(cancel.clone());
+        if cancel.is_canceled() {
+            return Err(FileHashError::Canceled);
+        }
+        Ok("SAME".to_owned())
+    }
+}
+
+/// A compare pair whose two files have different lengths, with a hasher that would call them the same.
+fn unequal_length_fixture() -> (PresenterFixture, Arc<ScriptHasher>) {
+    let hasher = ScriptHasher::new(|_| Ok("SAME".to_owned()));
+    let mut f = PresenterFixture::with_options(
+        SizedDecoder::new(),
+        &["photo.jpg", "photo (1).jpg"],
+        FixtureOptions {
+            hasher: Some(Arc::clone(&hasher) as _),
+            ..FixtureOptions::default()
+        },
+    );
+    let partner = f.path("photo (1).jpg");
+    std::fs::write(&partner, [0xFF, 0xD8, 0x00, 0x00, 0xFF, 0xD9]).unwrap_or_else(|error| panic!("write: {error}"));
+    f.settings.compare_hash_enabled = true;
+    (f, hasher)
+}
+
+// Rust-only: files of different length cannot have equal hashes, so neither is read.
+#[test]
+fn present_compare_with_different_lengths_hashes_neither_file() {
+    let (mut f, hasher) = unequal_length_fixture();
+    f.settings.compare_size_enabled = true;
+
+    present(&mut f, 0);
+
+    assert_eq!(hasher.calls(), 0);
+    let ctx = f.format.ctx();
+    let different = status::compare_hash_text(Some(false), &ctx);
+    assert_eq!(f.presenter.compare().hash_text(), different);
+    assert!(f.presenter.status_text().contains(&different));
+    assert_eq!(f.metrics.snapshot().presented_images, 1);
+}
+
+// Rust-only: with the size display off no size is read, so the hash runs whatever the lengths are.
+#[test]
+fn present_compare_without_sizes_hashes_both_files_of_different_length() {
+    let (mut f, hasher) = unequal_length_fixture();
+    f.settings.compare_size_enabled = false;
+
+    present(&mut f, 0);
+
+    assert_eq!(hasher.calls(), 2);
+    let ctx = f.format.ctx();
+    assert_eq!(
+        f.presenter.compare().hash_text(),
+        status::compare_hash_text(Some(true), &ctx)
+    );
+}
+
+// Rust-only: an unknown size is not a different size.
+#[test]
+fn present_compare_with_one_unknown_size_still_hashes_both_files() {
+    let hasher = ScriptHasher::new(|_| Ok("SAME".to_owned()));
+    let (mut f, runner) = held_compare_fixture(&["PhotoReviewRs.CompareSizes"], Some(Arc::clone(&hasher) as _));
+
+    start(&mut f, 0);
+    f.pump_until(|_| runner.held_count("PhotoReviewRs.CompareSizes") == 1);
+    let partner = f.path("photo (1).jpg");
+    std::fs::remove_file(&partner).unwrap_or_else(|error| panic!("remove: {error}"));
+    assert_eq!(runner.release("PhotoReviewRs.CompareSizes"), 1);
+    f.pump_until_idle();
+
+    assert_eq!(f.presenter.compare().right_size_text(), "", "the size is unknown");
+    assert_eq!(hasher.calls(), 2);
+}
+
+// Rust-only: a superseded present cancels the hashes of its pair, and their late results are silent.
+#[test]
+fn present_superseding_a_compare_cancels_its_hashes_without_an_error() {
+    let log = captured_log();
+    let hasher = Arc::new(TokenHasher::default());
+    let runner = HoldRunner::new(&["PhotoReviewRs.CompareHash"]);
+    let mut f = PresenterFixture::with_options(
+        SizedDecoder::new(),
+        &["photo.jpg", "photo (1).jpg", "other.jpg"],
+        FixtureOptions {
+            runner: Some(Arc::clone(&runner) as _),
+            hasher: Some(Arc::clone(&hasher) as _),
+            ..FixtureOptions::default()
+        },
+    );
+    f.settings.compare_hash_enabled = true;
+    start(&mut f, 0);
+    f.pump_until(|_| runner.held_count("PhotoReviewRs.CompareHash") == 2);
+
+    start(&mut f, 2);
+    assert_eq!(runner.release("PhotoReviewRs.CompareHash"), 2);
+    f.pump_until(|f| !f.presenter.is_present_in_flight());
+
+    let tokens = lock(&hasher.tokens);
+    assert_eq!(tokens.len(), 2);
+    assert!(tokens.iter().all(CancelToken::is_canceled));
+    assert!(no_error_status(&f));
+    let root = f.root.path().to_string_lossy().into_owned();
+    let lines = log.lines_with(&root);
+    assert!(
+        lines
+            .iter()
+            .all(|line| !line.starts_with("ERROR") && !line.contains("superseded")),
+        "{lines:?}"
+    );
+}
+
+// Rust-only: the hashes of the pair on screen are not cancelled.
+#[test]
+fn present_compare_leaves_the_hash_token_of_the_current_pair_alone() {
+    let hasher = Arc::new(TokenHasher::default());
+    let mut f = PresenterFixture::with_options(
+        SizedDecoder::new(),
+        &["photo.jpg", "photo (1).jpg"],
+        FixtureOptions {
+            hasher: Some(Arc::clone(&hasher) as _),
+            ..FixtureOptions::default()
+        },
+    );
+    f.settings.compare_hash_enabled = true;
+
+    present(&mut f, 0);
+
+    let tokens = lock(&hasher.tokens);
+    assert_eq!(tokens.len(), 2);
+    assert!(!tokens.iter().any(CancelToken::is_canceled));
 }
 
 // New test (contract note 6 (2), T6): a recheck stat that is superseded ends quietly: the file is neither re-presented nor removed.
