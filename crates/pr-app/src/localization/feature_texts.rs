@@ -4,6 +4,7 @@
 //! `pr_core::file_actions::companion_texts` ("sidecar" / "tệp đi kèm").
 
 use crate::viewmodels::edit::{CROP_RATIOS, EditParam, MixAxis, MixBand};
+use pr_core::edit::recipe::LENS_MIDPOINT_LIMIT;
 
 /// Which value a key changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -275,6 +276,8 @@ pub enum FeatureText<'a> {
     EditModeEntry,
     CopyEdit,
     PasteEdit,
+    /// Menu entry that pastes only the lens correction.
+    PasteLens,
     SavePreset,
     /// The title of the name box of [`SavePreset`](Self::SavePreset) and of the replace question.
     SavePresetTitle,
@@ -436,7 +439,7 @@ fn export_vietnamese(text: ExportText<'_>) -> String {
 /// `+0.50` for exposure (stored in hundredths of an EV), `+5` for the other tone values and the crop offsets, `90.0%`
 /// for the crop size, `+1.20°` for the straighten angle (stored in hundredths of a degree), `3:2` for a crop ratio
 /// (`original` and `custom` name the two without numbers). Sharpening and noise values have no sign; the radius is
-/// shown in pixels.
+/// shown in pixels, the midpoint of the corner light as `0..=100`.
 fn edit_number(param: EditParam, value: i32, original: &str, custom: &str) -> String {
     let sign = match value {
         0 => "",
@@ -465,13 +468,20 @@ fn edit_number(param: EditParam, value: i32, original: &str, custom: &str) -> St
         | EditParam::VignetteAmount
         | EditParam::VignetteMidpoint
         | EditParam::VignetteFeather
+        | EditParam::Distortion
+        | EditParam::RedFringe
+        | EditParam::BlueFringe
+        | EditParam::CornerLight
         | EditParam::CropX
         | EditParam::CropY => {
             format!("{sign}{magnitude}")
         }
-        EditParam::Sharpen | EditParam::SharpenThreshold | EditParam::NoiseLuminance | EditParam::NoiseColor => {
-            magnitude.to_string()
-        }
+        EditParam::Sharpen
+        | EditParam::SharpenThreshold
+        | EditParam::NoiseLuminance
+        | EditParam::NoiseColor
+        | EditParam::Defringe => magnitude.to_string(),
+        EditParam::CornerMidpoint => value.saturating_add(LENS_MIDPOINT_LIMIT).to_string(),
         EditParam::SharpenRadius => {
             let tenths = value.saturating_add(10).max(0);
             format!("{}.{} px", tenths / 10, tenths % 10)
@@ -582,6 +592,12 @@ fn english_param(param: EditParam) -> &'static str {
         EditParam::VignetteAmount => "Vignette",
         EditParam::VignetteMidpoint => "Vignette midpoint",
         EditParam::VignetteFeather => "Vignette softness",
+        EditParam::Distortion => "Distortion",
+        EditParam::RedFringe => "Red/cyan edges",
+        EditParam::BlueFringe => "Blue/yellow edges",
+        EditParam::CornerLight => "Corner brightness",
+        EditParam::CornerMidpoint => "Midpoint",
+        EditParam::Defringe => "Purple fringe",
         EditParam::Exposure => "Exposure",
         EditParam::Temperature => "Temperature",
         EditParam::Tint => "Tint",
@@ -617,6 +633,12 @@ fn vietnamese_param(param: EditParam) -> &'static str {
         EditParam::VignetteAmount => "Tối góc",
         EditParam::VignetteMidpoint => "Điểm giữa tối góc",
         EditParam::VignetteFeather => "Độ mềm tối góc",
+        EditParam::Distortion => "Méo hình",
+        EditParam::RedFringe => "Viền đỏ/lục lam",
+        EditParam::BlueFringe => "Viền xanh dương/vàng",
+        EditParam::CornerLight => "Độ sáng góc",
+        EditParam::CornerMidpoint => "Điểm giữa",
+        EditParam::Defringe => "Viền tím",
         EditParam::Exposure => "Phơi sáng",
         EditParam::Temperature => "Nhiệt độ màu",
         EditParam::Tint => "Sắc độ",
@@ -833,6 +855,7 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::EditModeEntry => "Edit mode".to_owned(),
         FeatureText::CopyEdit => "Copy edit settings".to_owned(),
         FeatureText::PasteEdit => "Paste edit settings".to_owned(),
+        FeatureText::PasteLens => "Paste lens correction".to_owned(),
         FeatureText::SavePreset => "Save as preset…".to_owned(),
         FeatureText::SavePresetTitle => "Save preset".to_owned(),
         FeatureText::ApplyPreset => "Apply preset".to_owned(),
@@ -999,6 +1022,7 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::EditModeEntry => "Chế độ chỉnh sửa".to_owned(),
         FeatureText::CopyEdit => "Sao chép thông số chỉnh".to_owned(),
         FeatureText::PasteEdit => "Dán thông số chỉnh".to_owned(),
+        FeatureText::PasteLens => "Dán hiệu chỉnh ống kính".to_owned(),
         FeatureText::SavePreset => "Lưu thành mẫu…".to_owned(),
         FeatureText::SavePresetTitle => "Lưu mẫu".to_owned(),
         FeatureText::ApplyPreset => "Áp dụng mẫu".to_owned(),
@@ -1324,6 +1348,7 @@ mod tests {
             FeatureText::EditModeEntry,
             FeatureText::CopyEdit,
             FeatureText::PasteEdit,
+            FeatureText::PasteLens,
             FeatureText::SavePreset,
             FeatureText::SavePresetTitle,
             FeatureText::ApplyPreset,
@@ -1548,6 +1573,12 @@ mod tests {
             ("Vignette", "Tối góc"),
             ("Vignette midpoint", "Điểm giữa tối góc"),
             ("Vignette softness", "Độ mềm tối góc"),
+            ("Distortion", "Méo hình"),
+            ("Red/cyan edges", "Viền đỏ/lục lam"),
+            ("Blue/yellow edges", "Viền xanh dương/vàng"),
+            ("Corner brightness", "Độ sáng góc"),
+            ("Midpoint", "Điểm giữa"),
+            ("Purple fringe", "Viền tím"),
         ];
         let mix = MixAxis::ALL
             .into_iter()
@@ -1562,6 +1593,12 @@ mod tests {
                 EditParam::VignetteAmount,
                 EditParam::VignetteMidpoint,
                 EditParam::VignetteFeather,
+                EditParam::Distortion,
+                EditParam::RedFringe,
+                EditParam::BlueFringe,
+                EditParam::CornerLight,
+                EditParam::CornerMidpoint,
+                EditParam::Defringe,
             ])
             .collect();
         assert_eq!(params.len(), expected.len());

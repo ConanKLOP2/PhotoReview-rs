@@ -3,7 +3,8 @@
 //! of the same values between photos.
 //!
 //! A preset and a copy hold every tone, colour and curve value: applying or pasting never changes the crop, the turns,
-//! the straighten angle, the lens corrections or the local adjustments.
+//! the straighten angle, the lens corrections or the local adjustments. A copy also keeps the lens corrections of its
+//! photo, which only a paste of their own gives to another ([`EditClipboard::lens`]).
 //!
 //! ```json
 //! {"version": 1, "presets": [{"name": "Warm", "exposure": 20, "temperature": 15, "tint": 0, "contrast": 5,
@@ -26,7 +27,7 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 
 use super::develop_json;
-use super::recipe::{ColorMix, Detail, DevelopSet, DevelopTone, EditRecipe, Presence, Vignette};
+use super::recipe::{ColorMix, Detail, DevelopSet, DevelopTone, EditRecipe, LensRecipe, Presence, Vignette};
 use super::store::slider;
 use crate::abstractions::FileSystem;
 use crate::library::json_store::{JsonStore, StoreError};
@@ -123,25 +124,31 @@ impl PresetValues {
 /// What was copied from a photo, kept in memory by its owner; neither the Windows clipboard nor a file.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct EditClipboard {
-    values: Option<PresetValues>,
+    copied: Option<(PresetValues, LensRecipe)>,
 }
 
 impl EditClipboard {
     /// Replaces what was copied. An unedited photo is copied too: pasting it resets tone and colour.
     pub fn copy(&mut self, recipe: &EditRecipe) {
-        self.values = Some(PresetValues::of(recipe));
+        self.copied = Some((PresetValues::of(recipe), recipe.lens.clamped()));
+    }
+
+    /// The lens corrections of the copied photo, which [`Self::paste`] leaves out: they fit a lens, not a picture.
+    #[must_use]
+    pub fn lens(&self) -> Option<LensRecipe> {
+        self.copied.map(|(_, lens)| lens)
     }
 
     /// Whether nothing has been copied yet.
     pub fn is_empty(&self) -> bool {
-        self.values.is_none()
+        self.copied.is_none()
     }
 
     /// `target` with the copied values and its own crop, geometry, lens corrections and local adjustments; `None` when
     /// nothing has been copied.
     #[must_use]
     pub fn paste(&self, target: &EditRecipe) -> Option<EditRecipe> {
-        self.values.map(|values| values.apply_to(target))
+        self.copied.map(|(values, _)| values.apply_to(target))
     }
 }
 

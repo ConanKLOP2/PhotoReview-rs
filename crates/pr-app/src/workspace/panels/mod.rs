@@ -41,6 +41,7 @@ pub mod grid;
 pub mod histogram;
 pub mod history;
 pub mod keywords;
+pub mod lens;
 pub mod library_roots;
 pub mod navigator;
 pub mod presets;
@@ -195,6 +196,7 @@ registry! {
     ColourMix => colour_mix, Right;
     Sharpness => sharpness, Right;
     Effects => effects, Right;
+    Lens => lens, Right;
     Geometry => geometry, Right;
     History => history, Right;
     Keywords => keywords, Right;
@@ -236,6 +238,7 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
                 | PanelKind::ColourMix
                 | PanelKind::Sharpness
                 | PanelKind::Effects
+                | PanelKind::Lens
                 | PanelKind::Geometry
                 | PanelKind::History
                 | PanelKind::Crop => !library,

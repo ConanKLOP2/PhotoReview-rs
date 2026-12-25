@@ -192,6 +192,12 @@ fn every_value_is_listed_once_in_the_order_of_the_panels() {
         EditParam::VignetteAmount,
         EditParam::VignetteMidpoint,
         EditParam::VignetteFeather,
+        EditParam::Distortion,
+        EditParam::RedFringe,
+        EditParam::BlueFringe,
+        EditParam::CornerLight,
+        EditParam::CornerMidpoint,
+        EditParam::Defringe,
         EditParam::CropRatio,
         EditParam::CropSize,
         EditParam::CropX,
@@ -199,7 +205,7 @@ fn every_value_is_listed_once_in_the_order_of_the_panels() {
         EditParam::Straighten,
     ];
     let expected: Vec<EditParam> = before.into_iter().chain(mix_params()).chain(after).collect();
-    assert_eq!(expected.len(), 53);
+    assert_eq!(expected.len(), 59);
     assert_eq!(EditParam::ALL.to_vec(), expected);
 
     // Every group is one run: group steps from the first value visit each start once, in the order of the list.
@@ -222,6 +228,7 @@ fn every_value_is_listed_once_in_the_order_of_the_panels() {
             mix(MixAxis::Luminance, MixBand::Red),
             EditParam::Sharpen,
             EditParam::VignetteAmount,
+            EditParam::Distortion,
             EditParam::CropRatio,
         ]
     );
@@ -270,6 +277,12 @@ fn the_selection_stops_at_both_ends() {
         EditParam::VignetteAmount,
         EditParam::VignetteMidpoint,
         EditParam::VignetteFeather,
+        EditParam::Distortion,
+        EditParam::RedFringe,
+        EditParam::BlueFringe,
+        EditParam::CornerLight,
+        EditParam::CornerMidpoint,
+        EditParam::Defringe,
         EditParam::CropRatio,
     ]);
     let mut param = EditParam::Contrast;
@@ -294,7 +307,8 @@ fn up_and_down_walk_through_the_detail_and_vignette_values_both_ways() {
         ),
         (mix(MixAxis::Luminance, MixBand::Magenta), EditParam::Sharpen),
         (EditParam::NoiseColor, EditParam::VignetteAmount),
-        (EditParam::VignetteFeather, EditParam::CropRatio),
+        (EditParam::VignetteFeather, EditParam::Distortion),
+        (EditParam::Defringe, EditParam::CropRatio),
     ] {
         assert_eq!((above.neighbour(1), below.neighbour(-1)), (below, above));
     }
@@ -339,8 +353,9 @@ fn a_group_step_goes_to_the_first_value_of_the_next_group_and_stops_at_both_ends
             mix(MixAxis::Luminance, MixBand::Red),
             EditParam::VignetteAmount,
         ),
-        (EditParam::VignetteFeather, EditParam::Sharpen, EditParam::CropRatio),
-        (EditParam::CropY, EditParam::VignetteAmount, EditParam::CropY),
+        (EditParam::VignetteFeather, EditParam::Sharpen, EditParam::Distortion),
+        (EditParam::Defringe, EditParam::VignetteAmount, EditParam::CropRatio),
+        (EditParam::CropY, EditParam::Distortion, EditParam::CropY),
     ] {
         assert_eq!(
             (from.neighbour_group(-1), from.neighbour_group(1)),
@@ -651,4 +666,75 @@ fn a_rename_moves_the_waiting_and_the_running_save() {
 
     assert!(queue.has("c.jpg") && queue.has("d.jpg"));
     assert!(!queue.has("a.jpg") && !queue.has("b.jpg"));
+}
+
+#[test]
+fn the_lens_values_step_by_one_and_ten_and_stay_in_their_ranges() {
+    for (param, range) in [
+        (EditParam::Distortion, (-100, 100)),
+        (EditParam::RedFringe, (-100, 100)),
+        (EditParam::BlueFringe, (-100, 100)),
+        (EditParam::CornerLight, (-100, 100)),
+        (EditParam::CornerMidpoint, (-50, 50)),
+        (EditParam::Defringe, (0, 100)),
+    ] {
+        // Corner light is set, so that the midpoint has something to move.
+        let mut start = EditRecipe::default();
+        start.lens.falloff = 20;
+        let at = param.value(&start);
+        assert_eq!(param.range(), range, "{param:?}");
+        assert_eq!(
+            param.value(&param.stepped(start.clone(), 1, false)),
+            at + 1,
+            "{param:?}"
+        );
+        assert_eq!(
+            param.value(&param.stepped(start.clone(), 1, true)),
+            at + 10,
+            "{param:?}"
+        );
+        assert_eq!(param.value(&param.set_to(start.clone(), 1000)), range.1, "{param:?}");
+        assert_eq!(param.value(&param.set_to(start.clone(), -1000)), range.0, "{param:?}");
+        assert_eq!(param.value(&param.cleared(param.set_to(start, 1000))), 0, "{param:?}");
+    }
+    let flat = EditRecipe::default();
+    assert_eq!(
+        EditParam::CornerMidpoint.set_to(flat.clone(), 30),
+        flat,
+        "no corner light"
+    );
+}
+
+#[test]
+fn the_classic_walk_passes_the_lens_values() {
+    let walk = |classic| {
+        let mut param = EditParam::Exposure;
+        let mut seen = vec![param];
+        while param.neighbour_listed(1, classic) != param {
+            param = param.neighbour_listed(1, classic);
+            seen.push(param);
+        }
+        seen
+    };
+    let listed: Vec<EditParam> = EditParam::ALL.into_iter().filter(|param| param.in_classic()).collect();
+    assert_eq!(listed.len(), 53);
+    assert_eq!(walk(true), listed);
+    assert_eq!(walk(false), EditParam::ALL.to_vec());
+
+    assert_eq!(
+        EditParam::CropRatio.neighbour_listed(-1, true),
+        EditParam::VignetteFeather
+    );
+    assert_eq!(
+        EditParam::VignetteAmount.neighbour_group_listed(1, true),
+        EditParam::CropRatio
+    );
+    assert_eq!(
+        EditParam::CropSize.neighbour_group_listed(-1, true),
+        EditParam::VignetteAmount
+    );
+    assert_eq!(
+        EditParam::VignetteAmount.neighbour_group_listed(1, false),
+        EditParam::Distortion
+    );
 }

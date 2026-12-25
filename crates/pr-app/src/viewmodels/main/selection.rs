@@ -107,7 +107,7 @@ impl MainViewModel {
             PhotoCommand::Metadata(change) => return Some(self.rate_selection(change)),
             PhotoCommand::Collection { name } => return Some(self.add_selection_to_collection(name)),
             PhotoCommand::Export => return Some(self.export_selection()),
-            PhotoCommand::Edit(edit @ (EditAction::Paste | EditAction::ApplyPreset(_))) => {
+            PhotoCommand::Edit(edit @ (EditAction::Paste | EditAction::PasteLens | EditAction::ApplyPreset(_))) => {
                 return Some(self.edit_selection(&edit));
             }
             refused => refused,

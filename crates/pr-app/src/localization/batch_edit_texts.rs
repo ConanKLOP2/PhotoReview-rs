@@ -22,6 +22,14 @@ pub fn preset_title(code: &str) -> String {
     pick(code, || "Apply preset".to_owned(), || "Áp dụng mẫu".to_owned())
 }
 
+pub fn paste_lens_title(code: &str) -> String {
+    pick(
+        code,
+        || "Paste lens correction".to_owned(),
+        || "Dán hiệu chỉnh ống kính".to_owned(),
+    )
+}
+
 pub fn undo_title(code: &str) -> String {
     pick(code, || "Undo edits".to_owned(), || "Hoàn tác chỉnh sửa".to_owned())
 }
@@ -54,6 +62,22 @@ pub fn confirm_preset(code: &str, photos: usize) -> String {
         || format!("Áp dụng sắc độ, màu và đường cong của mẫu cho {photos} ảnh?"),
     );
     question + &kept_and_undo(code)
+}
+
+pub fn confirm_paste_lens(code: &str, photos: usize) -> String {
+    pick(
+        code,
+        || {
+            format!(
+                "Paste the copied lens correction onto {photos} photos?\nTone, colour, crop and rotation stay as they are.\n\nCtrl+Z takes it back while the app stays open."
+            )
+        },
+        || {
+            format!(
+                "Dán hiệu chỉnh ống kính đã sao chép cho {photos} ảnh?\nSắc độ, màu, phần cắt và xoay được giữ nguyên.\n\nCtrl+Z hoàn tác được khi ứng dụng còn mở."
+            )
+        },
+    )
 }
 
 pub fn confirm_undo(code: &str, photos: usize) -> String {

@@ -5,8 +5,8 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use pr_core::edit::recipe::{
-    CROP_OFFSET_LIMIT, CROP_SIZE_FULL, ColorMix, CropRecipe, EXPOSURE_LIMIT, EditRecipe, SHARPEN_LIMIT,
-    SHARPEN_RADIUS_MAX, SHARPEN_RADIUS_MIN, SLIDER_LIMIT, STRAIGHTEN_LIMIT,
+    CROP_OFFSET_LIMIT, CROP_SIZE_FULL, ColorMix, CropRecipe, EXPOSURE_LIMIT, EditRecipe, LENS_MIDPOINT_LIMIT,
+    SHARPEN_LIMIT, SHARPEN_RADIUS_MAX, SHARPEN_RADIUS_MIN, SLIDER_LIMIT, STRAIGHTEN_LIMIT,
 };
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::text::eq_ignore_case;
@@ -117,6 +117,18 @@ pub enum EditParam {
     VignetteAmount,
     VignetteMidpoint,
     VignetteFeather,
+    /// Positive corrects barrel distortion. This and the other lens values are offered in the workspace only.
+    Distortion,
+    /// Against red/cyan edges.
+    RedFringe,
+    /// Against blue/yellow edges.
+    BlueFringe,
+    /// Above zero brightens the corners.
+    CornerLight,
+    /// Stored around 0, shown `0..=100`; nothing to move without corner light.
+    CornerMidpoint,
+    /// How much of a purple fringe is greyed.
+    Defringe,
     /// The value is the index in [`CROP_RATIOS`], -1 for another ratio (only a file edited by hand has one).
     CropRatio,
     /// Thousandths of the largest rectangle of the ratio.
@@ -131,7 +143,7 @@ pub enum EditParam {
 
 impl EditParam {
     /// Every value, in the order of the panel's rows and of Up and Down.
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 59] = [
         Self::Exposure,
         Self::Temperature,
         Self::Tint,
@@ -180,6 +192,12 @@ impl EditParam {
         Self::VignetteAmount,
         Self::VignetteMidpoint,
         Self::VignetteFeather,
+        Self::Distortion,
+        Self::RedFringe,
+        Self::BlueFringe,
+        Self::CornerLight,
+        Self::CornerMidpoint,
+        Self::Defringe,
         Self::CropRatio,
         Self::CropSize,
         Self::CropX,
@@ -199,8 +217,41 @@ impl EditParam {
         Self::ALL.get(to).copied().unwrap_or(self)
     }
 
+    /// Whether the Classic layout lists the value: the lens correction is offered in the workspace only.
+    pub fn in_classic(self) -> bool {
+        !matches!(
+            self,
+            Self::Distortion
+                | Self::RedFringe
+                | Self::BlueFringe
+                | Self::CornerLight
+                | Self::CornerMidpoint
+                | Self::Defringe
+        )
+    }
+
+    /// [`Self::neighbour`], past the values the Classic layout does not list when `classic`.
+    #[must_use]
+    pub fn neighbour_listed(self, delta: i32, classic: bool) -> Self {
+        let mut to = self.neighbour(delta);
+        while classic && !to.in_classic() && to.neighbour(delta) != to {
+            to = to.neighbour(delta);
+        }
+        to
+    }
+
+    /// [`Self::neighbour_group`], past the groups the Classic layout does not list when `classic`.
+    #[must_use]
+    pub fn neighbour_group_listed(self, delta: i32, classic: bool) -> Self {
+        let mut to = self.neighbour_group(delta);
+        while classic && !to.in_classic() && to.neighbour_group(delta) != to {
+            to = to.neighbour_group(delta);
+        }
+        to
+    }
+
     /// The group Shift+Up and Shift+Down walk: first values, light, colour, presence, curve, the three mix axes,
-    /// sharpness and noise, vignette, geometry. Each is a run of [`Self::ALL`].
+    /// sharpness and noise, vignette, lens, geometry. Each is a run of [`Self::ALL`].
     fn group(self) -> u8 {
         match self {
             Self::Exposure | Self::Temperature | Self::Tint | Self::Contrast => 0,
@@ -213,7 +264,13 @@ impl EditParam {
             Self::Mix(MixAxis::Luminance, _) => 7,
             Self::Sharpen | Self::SharpenRadius | Self::SharpenThreshold | Self::NoiseLuminance | Self::NoiseColor => 8,
             Self::VignetteAmount | Self::VignetteMidpoint | Self::VignetteFeather => 9,
-            Self::CropRatio | Self::CropSize | Self::CropX | Self::CropY | Self::Straighten => 10,
+            Self::Distortion
+            | Self::RedFringe
+            | Self::BlueFringe
+            | Self::CornerLight
+            | Self::CornerMidpoint
+            | Self::Defringe => 10,
+            Self::CropRatio | Self::CropSize | Self::CropX | Self::CropY | Self::Straighten => 11,
         }
     }
 
@@ -272,6 +329,12 @@ impl EditParam {
             Self::VignetteAmount => recipe.develop.vignette.amount,
             Self::VignetteMidpoint => recipe.develop.vignette.midpoint,
             Self::VignetteFeather => recipe.develop.vignette.feather,
+            Self::Distortion => i32::from(recipe.lens.distortion),
+            Self::RedFringe => i32::from(recipe.lens.ca_red),
+            Self::BlueFringe => i32::from(recipe.lens.ca_blue),
+            Self::CornerLight => i32::from(recipe.lens.falloff),
+            Self::CornerMidpoint => i32::from(recipe.lens.falloff_mid),
+            Self::Defringe => i32::from(recipe.lens.defringe),
             Self::CropRatio => CROP_RATIOS
                 .iter()
                 .position(|&ratio| ratio == (crop.ratio_width, crop.ratio_height))
@@ -319,6 +382,12 @@ impl EditParam {
             Self::VignetteAmount => recipe.develop.vignette.amount = value,
             Self::VignetteMidpoint => recipe.develop.vignette.midpoint = value,
             Self::VignetteFeather => recipe.develop.vignette.feather = value,
+            Self::Distortion => recipe.lens.distortion = ColorMix::level(value),
+            Self::RedFringe => recipe.lens.ca_red = ColorMix::level(value),
+            Self::BlueFringe => recipe.lens.ca_blue = ColorMix::level(value),
+            Self::CornerLight => recipe.lens.falloff = ColorMix::level(value),
+            Self::CornerMidpoint => recipe.lens.falloff_mid = ColorMix::level(value),
+            Self::Defringe => recipe.lens.defringe = ColorMix::level(value),
             Self::Straighten => recipe.geometry.straighten = value,
             Self::CropRatio | Self::CropSize | Self::CropX | Self::CropY => {
                 let turns = recipe.geometry.turns.rem_euclid(4);
@@ -367,6 +436,12 @@ impl EditParam {
             | Self::VignetteAmount
             | Self::VignetteMidpoint
             | Self::VignetteFeather
+            | Self::Distortion
+            | Self::RedFringe
+            | Self::BlueFringe
+            | Self::CornerLight
+            | Self::CornerMidpoint
+            | Self::Defringe
             | Self::Straighten => {}
         }
         crop
@@ -375,7 +450,7 @@ impl EditParam {
     /// One step in the direction of `delta`. Exposure 0.10 EV (`large`: 0.50), the sharpening radius 0.1 px
     /// (`large`: 0.5), the other tone, colour, detail and vignette values 5 (`large`: 20),
     /// the crop ratio one entry, the crop size 1 % (`large`: 10 %), an offset 50 (`large`: 250), the straighten angle
-    /// 0.10 degrees (`large`: 1.00).
+    /// 0.10 degrees (`large`: 1.00), a lens value 1 (`large`: 10).
     #[must_use]
     pub fn stepped(self, recipe: EditRecipe, delta: i32, large: bool) -> EditRecipe {
         let (small_step, large_step): (i32, i32) = match self {
@@ -404,6 +479,12 @@ impl EditParam {
             | Self::VignetteMidpoint
             | Self::VignetteFeather => (5, 20),
             Self::SharpenRadius => (1, 5),
+            Self::Distortion
+            | Self::RedFringe
+            | Self::BlueFringe
+            | Self::CornerLight
+            | Self::CornerMidpoint
+            | Self::Defringe => (1, 10),
             Self::CropRatio => (1, 1),
             Self::CropSize => (10, 100),
             Self::CropX | Self::CropY => (50, 250),
@@ -458,10 +539,15 @@ impl EditParam {
             | Self::Mix(..)
             | Self::VignetteAmount
             | Self::VignetteMidpoint
-            | Self::VignetteFeather => (-SLIDER_LIMIT, SLIDER_LIMIT),
+            | Self::VignetteFeather
+            | Self::Distortion
+            | Self::RedFringe
+            | Self::BlueFringe
+            | Self::CornerLight => (-SLIDER_LIMIT, SLIDER_LIMIT),
+            Self::CornerMidpoint => (-LENS_MIDPOINT_LIMIT, LENS_MIDPOINT_LIMIT),
             Self::Sharpen => (0, SHARPEN_LIMIT),
             Self::SharpenRadius => (SHARPEN_RADIUS_MIN, SHARPEN_RADIUS_MAX),
-            Self::SharpenThreshold | Self::NoiseLuminance | Self::NoiseColor => (0, SLIDER_LIMIT),
+            Self::SharpenThreshold | Self::NoiseLuminance | Self::NoiseColor | Self::Defringe => (0, SLIDER_LIMIT),
             Self::CropRatio => (0, i32::try_from(CROP_RATIOS.len() - 1).unwrap_or(0)),
             Self::CropSize => (1, CROP_SIZE_FULL),
             Self::CropX | Self::CropY => (-CROP_OFFSET_LIMIT, CROP_OFFSET_LIMIT),

@@ -1,7 +1,8 @@
-//! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): the copied edit or a preset on the selected photos,
-//! and its Undo.
+//! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): the copied edit, its lens correction alone or a preset
+//! on the selected photos, and its Undo.
 //!
-//! Tone, colour and curve change; the crop, the turns and the straighten angle of each photo stay. A batch never queues:
+//! Tone, colour and curve change, or only the lens correction; the crop, the turns and the straighten angle of each
+//! photo stay. A batch never queues:
 //! with anything else under way it is refused. It asks once, then one job reads the identity of every photo and writes
 //! `edits.json` once, holding the file-action turn, so a window close waits for it. Esc stops before the write. The Undo
 //! puts back the recipe from before, only where the photo still has the recipe that was written.
@@ -9,6 +10,7 @@
 use std::collections::{HashMap, HashSet};
 
 use pr_core::edit::preset::PresetValues;
+use pr_core::edit::recipe::{EditRecipe, LensRecipe};
 use pr_core::edit::store::{EditBatch, EditFailure, EditTarget, EditUpdate};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::sync::CancelToken;
@@ -66,11 +68,44 @@ pub struct BatchEditEvent {
     outcome: Result<Option<EditBatch>, String>,
 }
 
-/// Gives the values to the edits of `photos`; `None` when stopped before the write.
-fn write_values(
+/// What a batch gives to each photo.
+#[derive(Debug, Clone, Copy)]
+enum Change {
+    Preset(PresetValues),
+    Paste(PresetValues),
+    Lens(LensRecipe),
+}
+
+impl Change {
+    fn apply_to(self, recipe: &EditRecipe) -> EditRecipe {
+        match self {
+            Self::Preset(values) | Self::Paste(values) => values.apply_to(recipe),
+            Self::Lens(lens) => EditRecipe { lens, ..recipe.clone() },
+        }
+    }
+
+    fn title(self, code: &str) -> String {
+        match self {
+            Self::Preset(_) => batch_edit_texts::preset_title(code),
+            Self::Paste(_) => batch_edit_texts::paste_title(code),
+            Self::Lens(_) => batch_edit_texts::paste_lens_title(code),
+        }
+    }
+
+    fn question(self, code: &str, photos: usize) -> String {
+        match self {
+            Self::Preset(_) => batch_edit_texts::confirm_preset(code, photos),
+            Self::Paste(_) => batch_edit_texts::confirm_paste(code, photos),
+            Self::Lens(_) => batch_edit_texts::confirm_paste_lens(code, photos),
+        }
+    }
+}
+
+/// Gives the change to the edits of `photos`; `None` when stopped before the write.
+fn write_change(
     source: &dyn EditSource,
     photos: &[String],
-    values: PresetValues,
+    change: Change,
     cancel: &CancelToken,
 ) -> Result<Option<EditBatch>, String> {
     let mut targets = Vec::new();
@@ -91,7 +126,7 @@ fn write_values(
         return Ok(None);
     }
     let mut batch = source
-        .update_many(&targets, &|_, before| Some(values.apply_to(before)))
+        .update_many(&targets, &|_, before| Some(change.apply_to(before)))
         .map_err(|error| error.to_string())?;
     batch.failed.extend(unread);
     Ok(Some(batch))
@@ -174,7 +209,7 @@ impl MainViewModel {
             || self.is_merging()
     }
 
-    /// Paste or a preset with photos selected.
+    /// Paste, its lens part or a preset with photos selected.
     pub(super) fn edit_selection(&mut self, action: &EditAction) -> ChangeSet {
         if self.is_closed {
             return ChangeSet::default();
@@ -182,15 +217,10 @@ impl MainViewModel {
         let Some(source) = self.edit.source.clone() else {
             return ChangeSet::default();
         };
-        let (values, preset) = match action {
-            EditAction::ApplyPreset(values) => (*values, true),
-            EditAction::Paste => match self.copied_values() {
-                Some(values) => (values, false),
-                None => {
-                    let text = self.edit_text(batch_edit_texts::nothing_copied);
-                    return self.set_status_text(&text);
-                }
-            },
+        let change = match action {
+            EditAction::ApplyPreset(values) => Some(Change::Preset(*values)),
+            EditAction::Paste => self.copied_values().map(Change::Paste),
+            EditAction::PasteLens => self.copied_lens().map(Change::Lens),
             EditAction::Toggle
             | EditAction::Turn(_)
             | EditAction::Copy
@@ -198,6 +228,10 @@ impl MainViewModel {
             | EditAction::Merge(_) => {
                 return ChangeSet::default();
             }
+        };
+        let Some(change) = change else {
+            let text = self.edit_text(batch_edit_texts::nothing_copied);
+            return self.set_status_text(&text);
         };
         // A change of this window goes to the store first.
         self.flush_edit();
@@ -221,18 +255,8 @@ impl MainViewModel {
             })
             .collect();
         let count = photos.len();
-        let title = self.edit_text(if preset {
-            batch_edit_texts::preset_title
-        } else {
-            batch_edit_texts::paste_title
-        });
-        let question = self.edit_text(|code| {
-            if preset {
-                batch_edit_texts::confirm_preset(code, count)
-            } else {
-                batch_edit_texts::confirm_paste(code, count)
-            }
-        });
+        let title = self.edit_text(|code| change.title(code));
+        let question = self.edit_text(|code| change.question(code, count));
         let folder_before = self.clock.current_folder();
         if !self.dialog_service.show_confirmation(&title, &question) {
             return self.set_status_text("");
@@ -256,7 +280,7 @@ impl MainViewModel {
         self.active_gate_turn = turn;
         let files: Vec<String> = photos.iter().map(|(_, file)| file.clone()).collect();
         self.start_edit_job(RunKind::Apply(photos), move |cancel| {
-            write_values(source.as_ref(), &files, values, cancel)
+            write_change(source.as_ref(), &files, change, cancel)
         })
     }
 

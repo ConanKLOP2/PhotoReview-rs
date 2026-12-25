@@ -212,6 +212,7 @@ fn both_panels_are_in_develop_between_the_curve_and_the_geometry_only() {
         PanelKind::ColourMix,
         PanelKind::Sharpness,
         PanelKind::Effects,
+        PanelKind::Lens,
         PanelKind::Geometry,
     ];
     assert!(shown(&env).windows(order.len()).any(|run| run == order));
