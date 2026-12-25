@@ -205,7 +205,9 @@ fn the_blend_entries_follow_their_state_and_options() {
     let menu = build(&EditMenuState {
         merge: Some(MergeMenuState {
             can_run: true,
+            can_join: true,
             running: false,
+            joining: false,
             options: MergeOptions::default(),
         }),
         ..state("en", false)
@@ -220,6 +222,11 @@ fn the_blend_entries_follow_their_state_and_options() {
     assert!(checked("QuickEdit.Merge.Size.40"));
     assert!(!checked("QuickEdit.Merge.Size.16"));
     assert!(checked("QuickEdit.Merge.Quality.92"));
+    assert!(enabled("QuickEdit.Pano.Run"));
+    assert!(!enabled("QuickEdit.Pano.Cancel"));
+    assert!(checked("QuickEdit.Pano.Trim"));
+    assert!(checked("QuickEdit.Pano.Size.40"));
+    assert!(checked("QuickEdit.Pano.Quality.92"));
     for (id, action) in [
         ("QuickEdit.Merge.Run", MergeAction::Run),
         ("QuickEdit.Merge.Cancel", MergeAction::Cancel),
@@ -227,6 +234,11 @@ fn the_blend_entries_follow_their_state_and_options() {
         ("QuickEdit.Merge.ReduceMoving", MergeAction::ReduceMoving),
         ("QuickEdit.Merge.Size.16", MergeAction::Size(OutputSize::Megapixels16)),
         ("QuickEdit.Merge.Quality.75", MergeAction::Quality(75)),
+        ("QuickEdit.Pano.Run", MergeAction::Panorama),
+        ("QuickEdit.Pano.Cancel", MergeAction::Cancel),
+        ("QuickEdit.Pano.Trim", MergeAction::Trim),
+        ("QuickEdit.Pano.Size.16", MergeAction::Size(OutputSize::Megapixels16)),
+        ("QuickEdit.Pano.Quality.75", MergeAction::Quality(75)),
     ] {
         assert_eq!(menu.action(id), Some(&EditAction::Merge(action)), "{id}");
     }

@@ -11,10 +11,11 @@ use std::sync::{Arc, Mutex};
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, render_platform_image};
 use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
 use pr_app::coordinators::merge::{
-    MERGE_THREAD, MergeFailure, MergeOptions, MergeRequest, MergeStage, Merged, Merger, OutputSize,
+    MERGE_THREAD, MergeFailure, MergeKind, MergeOptions, MergeRequest, MergeStage, Merged, Merger, OutputSize,
 };
 use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
 use pr_app::input::review_command::ReviewCommand;
+use pr_app::localization::merge_texts::panorama;
 use pr_app::localization::{batch_texts, merge_texts};
 use pr_app::menus::edit::{EditAction, MergeAction};
 use pr_app::viewmodels::main::{SelectKind, WorkspaceStore};
@@ -429,6 +430,7 @@ fn the_options_of_the_menu_are_kept_for_the_next_blend() {
         reduce_moving: true,
         quality: 85,
         size: OutputSize::Megapixels16,
+        ..MergeOptions::default()
     };
 
     rig.choose(MergeAction::Run);
@@ -661,4 +663,84 @@ fn ctrl_z_after_a_blend_does_not_reach_an_older_file_action() {
 
     assert_eq!(rig.env.vm.status_text(), batch_texts::nothing_to_undo("en"));
     assert_eq!(rig.env.bin.restore_calls(), 0);
+}
+
+#[test]
+fn a_panorama_asks_its_own_question_and_takes_more_photos_than_a_blend() {
+    let mut rig = Rig::with(&[]);
+    rig.select_to(7);
+    let menu = rig
+        .env
+        .vm
+        .edit_menu_state()
+        .and_then(|state| state.merge)
+        .expect("offered");
+    assert!(menu.can_join && !menu.can_run, "eight photos");
+    rig.choose(MergeAction::Trim);
+
+    rig.choose(MergeAction::Panorama);
+    rig.env.settle();
+
+    let options = MergeOptions {
+        kind: MergeKind::Panorama,
+        trim: false,
+        ..MergeOptions::default()
+    };
+    let files: Vec<String> = NAMES.iter().map(|&name| name.to_owned()).collect();
+    let folder = Path::new(&rig.paths[0]).parent().expect("a folder").join("Merged");
+    let question = panorama::confirm(
+        "en",
+        &merge_texts::Question {
+            files: &files,
+            folder: Some(&folder),
+            options,
+            range: None,
+        },
+    );
+    assert_eq!(rig.confirmations(), [(panorama::title("en"), question)]);
+    assert_eq!(rig.requests()[0].options, options);
+    assert_eq!(rig.requests()[0].photos.len(), 8);
+    let status = rig.env.vm.status_text();
+    assert!(status.starts_with("Panorama: 0-blend.jpg (60 × 40, "), "{status}");
+
+    // The blend that follows is a blend again.
+    rig.select_to(2);
+    rig.blend();
+    assert_eq!(rig.requests()[1].options.kind, MergeKind::Blend);
+}
+
+#[test]
+fn a_running_panorama_refuses_what_a_blend_refuses_in_its_own_words() {
+    let mut rig = Rig::with_three();
+    rig.env.vm.panorama_selection();
+    assert!(rig.env.runner.run_tagged(MERGE_THREAD), "the planning");
+    rig.env.pump();
+
+    let menu = rig
+        .env
+        .vm
+        .edit_menu_state()
+        .and_then(|state| state.merge)
+        .expect("offered");
+    assert!(menu.running && menu.joining && !menu.can_join && !menu.can_run);
+    rig.env.vm.export_current();
+    assert_eq!(rig.env.vm.status_text(), panorama::export_waits("en"));
+    rig.env.vm.merge_selection();
+    assert_eq!(rig.env.vm.status_text(), panorama::busy("en"));
+
+    assert!(rig.env.vm.cancel_merge());
+    rig.env.settle();
+
+    assert_eq!(rig.requests(), Vec::new());
+    assert_eq!(rig.env.vm.status_text(), panorama::canceled("en"));
+}
+
+#[test]
+fn one_photo_is_no_panorama() {
+    let mut rig = Rig::with(&[]);
+
+    rig.env.vm.panorama_selection();
+
+    assert_eq!(rig.env.vm.status_text(), panorama::limits("en"));
+    assert!(!rig.env.vm.is_merging());
 }

@@ -40,8 +40,8 @@ use crate::coordinators::file_actions::recycle::{
     FileActionController, FileActionCx, FileActionDone, FileActionEvent, FileActionStep,
 };
 use crate::coordinators::rename::FileRenameStatus;
+use crate::localization::batch_texts;
 use crate::localization::feature_texts::ExportText;
-use crate::localization::{batch_texts, merge_texts};
 use crate::services::contracts::ClipboardService;
 use crate::viewmodels::viewer_state::{ViewerChanges, ViewerProperty, ViewerUpdate};
 use crate::viewport::fit::{ViewRefreshOutcome, ZoomDetailRefreshResult};
@@ -688,7 +688,7 @@ impl MainViewModel {
         let text = if !only_job {
             self.with_ctx(crate::viewmodels::format::status::file_action_still_running)
         } else if self.is_merging() {
-            self.with_ctx(|ctx| merge_texts::closing(ctx.texts.code()))
+            self.merge_closing_text()
         } else {
             self.export_sentence(ExportText::Closing)
         };

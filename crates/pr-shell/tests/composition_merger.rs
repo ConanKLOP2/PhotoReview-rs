@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pr_app::coordinators::export::ExportFailure;
-use pr_app::coordinators::merge::{MergeFailure, MergeOptions, MergePhoto, MergeRequest, MergeStage, Merged, Merger};
+use pr_app::coordinators::merge::{
+    MergeFailure, MergeKind, MergeOptions, MergePhoto, MergeRequest, MergeStage, Merged, Merger,
+};
 use pr_core::abstractions::{FileStat, FileSystem, SourceReader};
 use pr_core::diagnostics::metrics::ReviewMetrics;
 use pr_core::io::physical::PhysicalFileSystem;
@@ -20,13 +22,14 @@ use pr_imaging::decode_types::{
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::exif_summary::{ExifRational, ExifSummary};
 use pr_imaging::memory_headroom::{MemoryInfo, MemoryInfoSource};
+use pr_imaging::merge::pano_geometry::{focal_from_35mm, to_cylinder};
 use pr_imaging::pixel_memory::PixelBufferImageCodec;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_imaging::service::{PreviewImage, PreviewImageService, PreviewServiceConfig};
 use pr_platform_win::wic::cache_adapters::WicPreviewPayloadCodec;
 use pr_platform_win::wic::cache_image::encode_jpeg;
 use pr_platform_win::wic::decoder::WicDirectDecoder;
-use pr_platform_win::wic::export_exif::ExportExif;
+use pr_platform_win::wic::export_exif::{ExportExif, insert_exif};
 use pr_shell::composition::exporter::FullRawDecode;
 use pr_shell::composition::merger::{MERGE_CACHE_BYTES, Restore, WicMerger, trim_previews};
 use pr_test_support::{FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan, FsOp, TempRoot};
@@ -698,7 +701,11 @@ impl Random {
 
 /// Grey rectangles on a mid grey canvas, which give the alignment its corners.
 fn scene(width: usize, height: usize, rectangles: usize) -> Vec<u8> {
-    let mut random = Random(7);
+    seeded_scene(7, width, height, rectangles)
+}
+
+fn seeded_scene(seed: u64, width: usize, height: usize, rectangles: usize) -> Vec<u8> {
+    let mut random = Random(seed);
     let mut data = vec![128_u8; width * height];
     for _ in 0..rectangles {
         let left = random.below(width as u64);
@@ -803,6 +810,335 @@ fn timing_of_three_24_megapixel_photos() {
     println!(
         "{} photos written and blended to {}x{} in {:?}; reduced: {}",
         paths.len(),
+        merged.width,
+        merged.height,
+        started.elapsed(),
+        merged.reduced
+    );
+}
+
+const SCENE: (usize, usize) = (1280, 520);
+
+/// A 640 x 480 photo of `scene`, taken with a 54 mm (35 mm film) lens by a camera turned so that its centre is `shift`
+/// cylinder pixels right of the middle of the scene. The EXIF carries the focal length.
+fn write_view(path: &Path, scene: &[u8], shift: f64) {
+    let focal = focal_from_35mm(54, 640, 480).expect("a focal length");
+    let mut pixels = PixelBuffer::allocate(640, 480, PixelLayout::Bgr32).expect("allocate");
+    for (index, pixel) in pixels.bytes_mut().expect("bytes").chunks_exact_mut(4).enumerate() {
+        let (px, py) = (index % 640, index / 640);
+        let (cx, cy) = to_cylinder(focal, px as f64 - 319.5, py as f64 - 239.5);
+        let x = cx + shift + (SCENE.0 - 1) as f64 / 2.0;
+        let y = cy + (SCENE.1 - 1) as f64 / 2.0;
+        let (left, top) = (x as usize, y as usize);
+        let (fx, fy) = (x - left as f64, y - top as f64);
+        let mix = |row: usize| {
+            let at = row * SCENE.0 + left;
+            f64::from(scene[at]) * (1.0 - fx) + f64::from(scene[at + 1]) * fx
+        };
+        let grey = (mix(top) * (1.0 - fy) + mix(top + 1) * fy + 0.5) as u8;
+        pixel.copy_from_slice(&[grey, grey, grey, 255]);
+    }
+    let mut jpeg = Vec::new();
+    encode_jpeg(&pixels, &mut jpeg, 95).expect("encode");
+    // IFD0 at 8 points to the Exif IFD at 26, which holds FocalLengthIn35mmFilm.
+    let mut tiff = b"II\x2A\0\x08\0\0\0".to_vec();
+    for (tag, field_type, value) in [(0x8769_u16, 4_u16, 26_u32), (0xA405, 3, 54)] {
+        tiff.extend(1_u16.to_le_bytes());
+        tiff.extend(tag.to_le_bytes());
+        tiff.extend(field_type.to_le_bytes());
+        tiff.extend(1_u32.to_le_bytes());
+        tiff.extend(value.to_le_bytes());
+        tiff.extend(0_u32.to_le_bytes());
+    }
+    std::fs::write(path, insert_exif(&jpeg, &tiff).expect("EXIF")).expect("write the view");
+}
+
+/// Three views of one scene, not in their order from left to right, and the request for their panorama.
+fn three_views(root: &TempRoot) -> (Vec<PathBuf>, MergeRequest) {
+    views_named(root, "jpg")
+}
+
+fn views_named(root: &TempRoot, extension: &str) -> (Vec<PathBuf>, MergeRequest) {
+    let wide = scene(SCENE.0, SCENE.1, 1200);
+    let paths: Vec<PathBuf> = [("right", 300.0), ("left", -300.0), ("middle", 0.0)]
+        .into_iter()
+        .map(|(name, shift)| {
+            let path = root.join(format!("{name}.{extension}"));
+            write_view(&path, &wide, shift);
+            path
+        })
+        .collect();
+    let names: Vec<&str> = paths.iter().map(|path| path.to_str().expect("unicode path")).collect();
+    let mut join = request(&PhysicalFileSystem, &names);
+    join.options.kind = MergeKind::Panorama;
+    (paths, join)
+}
+
+fn wic_merger(available: i64) -> WicMerger {
+    WicMerger::new(
+        Arc::new(PhysicalFileSystem),
+        wic_decoder(),
+        Box::new(|_: &str, _: &CancelToken| None),
+        Box::new(|_: &str| None),
+        memory(available),
+    )
+}
+
+fn names_in(folder: &Path) -> Vec<std::ffi::OsString> {
+    let mut names: Vec<_> = std::fs::read_dir(folder)
+        .expect("list")
+        .map(|entry| entry.expect("entry").file_name())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn turned_views_join_into_a_panorama_that_shows_the_scene() {
+    let root = TempRoot::new("merger-pano");
+    let (paths, mut join) = three_views(&root);
+    join.options.trim = false;
+    let length = |path: &PathBuf| std::fs::metadata(path).expect("metadata").len();
+    let lengths: u64 = paths.iter().map(length).sum();
+    let stages = Mutex::new(Vec::new());
+
+    let merged = wic_merger(16 * GIB)
+        .merge(&join, &CancelToken::new(), &|stage| lock(&stages).push(stage))
+        .expect("panorama");
+
+    assert!(merged.path.ends_with(r"Merged\middle-pano.jpg"), "{:?}", merged.path);
+    // The views reach 309.2 pixels to each side of their centres, which lie 300 apart.
+    assert!((1215..=1223).contains(&merged.width), "{}", merged.width);
+    assert!((477..=483).contains(&merged.height), "{}", merged.height);
+    assert!(!merged.reduced);
+    // Every file was read once: its bytes stayed in RAM between the two passes.
+    assert_eq!(merged.source_bytes_read, lengths);
+    let total = 3;
+    let expected: Vec<MergeStage> = (0..total).map(|done| MergeStage::Reading { done, total }).collect();
+    let stages = lock(&stages).clone();
+    assert_eq!(stages.first(), Some(&MergeStage::Reading { done: 0, total }));
+    assert!(expected.iter().all(|stage| stages.contains(stage)), "{stages:?}");
+    assert!(stages.contains(&MergeStage::Aligning), "{stages:?}");
+    assert!(stages.contains(&MergeStage::Blending { done: 2, total }), "{stages:?}");
+    assert_eq!(stages.last(), Some(&MergeStage::Writing));
+
+    let decode = DecodeRequest::new(&merged.path, 0);
+    let image = wic_decoder().decode(&decode).expect("decode");
+    let PlatformImage::Pixels(pixels) = image.platform_image() else {
+        panic!("no pixels");
+    };
+    let bytes = pixels.bytes().expect("bytes");
+    let (width, height) = (merged.width as usize, merged.height as usize);
+    let wide = scene(SCENE.0, SCENE.1, 1200);
+    // Where pixel (0, 0) of an exact join lies in the scene: the left edge of the left view, the top of the middle one.
+    let focal = focal_from_35mm(54, 640, 480).expect("a focal length");
+    let left = (SCENE.0 - 1) as f64 / 2.0 - 300.0 - to_cylinder(focal, 319.5, 0.0).0;
+    let top = (SCENE.1 - 1) as f64 / 2.0 - 239.5;
+    let (mut difference, mut count) = (0_u64, 0_u64);
+    for y in 60..height - 60 {
+        for x in 100..width - 100 {
+            let (at_x, at_y) = (left + x as f64, top + y as f64);
+            let (column, row) = (at_x as usize, at_y as usize);
+            let (fx, fy) = (at_x - column as f64, at_y - row as f64);
+            let mix = |row: usize| {
+                let at = row * SCENE.0 + column;
+                f64::from(wide[at]) * (1.0 - fx) + f64::from(wide[at + 1]) * fx
+            };
+            let grey = (mix(row) * (1.0 - fy) + mix(row + 1) * fy + 0.5) as u8;
+            difference += u64::from(bytes[(y * width + x) * 4 + 1].abs_diff(grey));
+            count += 1;
+        }
+    }
+    // A simulation of the resampling gives about 1.2 for an exact join, 4.5 at one pixel out of place and 8 at two.
+    let mean = difference as f64 / count as f64;
+    assert!(mean < 6.0, "{mean}");
+    assert_eq!(names_in(root.path()), ["Merged", "left.jpg", "middle.jpg", "right.jpg"]);
+}
+
+/// A RAW stand-in: the file holds its embedded preview, a 640 x 480 JPEG, and the header declares a sensor four times as
+/// wide.
+struct RawViews {
+    wic: Arc<dyn ImageDecoder>,
+    /// The box of every decode.
+    boxes: Mutex<Vec<DecodeBox>>,
+}
+
+impl ImageDecoder for RawViews {
+    fn decode(&self, request: &DecodeRequest) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
+        lock(&self.boxes).push(request.decode_box());
+        let bytes = std::fs::read(&request.path).map_err(DecodeError::Io)?;
+        let preview = self.wic.decode(&request.clone().with_bytes(Arc::from(bytes)))?;
+        let options = DecodedImageOptions {
+            original_width: 2560,
+            original_height: 1920,
+            ..DecodedImageOptions::default()
+        };
+        let image = DecodedImage::new(
+            preview.platform_image().clone(),
+            preview.pixel_width(),
+            preview.pixel_height(),
+            preview.estimated_bytes(),
+            options,
+        )
+        .expect("decoded image");
+        Ok(Arc::new(image))
+    }
+
+    fn read_info(&self, _path: &str) -> Result<ImageInfo, DecodeError> {
+        Ok(ImageInfo::new(2560, 1920))
+    }
+}
+
+#[test]
+fn a_raw_panorama_is_joined_from_the_previews_at_their_size() {
+    let root = TempRoot::new("merger-pano-raw");
+    let (_, join) = views_named(&root, "cr3");
+    let decoder = Arc::new(RawViews {
+        wic: wic_decoder(),
+        boxes: Mutex::new(Vec::new()),
+    });
+    let merger = WicMerger::new(
+        Arc::new(PhysicalFileSystem),
+        decoder.clone(),
+        // The full decode is on, and is not to be asked for.
+        Box::new(|_: &str, _: &CancelToken| Some(Err(ExportFailure::Decode("full decode".to_owned())))),
+        Box::new(|_: &str| None),
+        memory(16 * GIB),
+    );
+
+    let merged = run(&merger, &join).expect("panorama");
+
+    assert!(merged.preview_only);
+    // Neither the size limit nor the memory made it smaller: the previews are all there is.
+    assert!(!merged.reduced);
+    // At the size of the sensor it would be four times as large.
+    assert!((900..=1400).contains(&merged.width), "{}", merged.width);
+    assert!((380..=600).contains(&merged.height), "{}", merged.height);
+    // First the largest preview, though the layout is found within 2000 pixels; then within the size it has.
+    let mut boxes = vec![DecodeBox::UNBOUNDED; 3];
+    boxes.extend([DecodeBox::new(640, 480); 3]);
+    assert_eq!(*lock(&decoder.boxes), boxes);
+}
+
+#[test]
+fn a_trimmed_panorama_loses_the_empty_edges() {
+    let root = TempRoot::new("merger-pano-trim");
+    let (_, join) = three_views(&root);
+
+    let merged = run(&wic_merger(16 * GIB), &join).expect("panorama");
+
+    // The top and bottom of the outer corners are 228 pixels from the middle row, not 240.
+    assert!((1180..=1219).contains(&merged.width), "{}", merged.width);
+    assert!((416..=456).contains(&merged.height), "{}", merged.height);
+}
+
+#[test]
+fn a_photo_that_overlaps_nothing_is_named_and_nothing_is_written() {
+    let root = TempRoot::new("merger-pano-stray");
+    let (_, mut join) = three_views(&root);
+    let other = root.join("other.jpg");
+    write_view(&other, &seeded_scene(99, SCENE.0, SCENE.1, 1200), 0.0);
+    let other = other.to_str().expect("unicode path");
+    join.photos.extend(request(&PhysicalFileSystem, &[other]).photos);
+
+    let result = run(&wic_merger(16 * GIB), &join);
+
+    assert_eq!(
+        result,
+        Err(MergeFailure::NoOverlap {
+            name: "other.jpg".to_owned()
+        })
+    );
+    assert_eq!(
+        names_in(root.path()),
+        ["left.jpg", "middle.jpg", "other.jpg", "right.jpg"]
+    );
+}
+
+#[test]
+fn a_source_changed_between_the_two_passes_stops_the_panorama() {
+    let root = TempRoot::new("merger-pano-changed");
+    let (paths, join) = three_views(&root);
+
+    let result = wic_merger(16 * GIB).merge(&join, &CancelToken::new(), &|stage| {
+        if stage == (MergeStage::Blending { done: 0, total: 3 }) {
+            std::fs::write(&paths[0], JPEG).expect("change");
+        }
+    });
+
+    assert_eq!(result, Err(MergeFailure::Changed));
+    assert_eq!(names_in(root.path()), ["left.jpg", "middle.jpg", "right.jpg"]);
+}
+
+#[test]
+fn a_cancel_in_any_stage_of_a_panorama_writes_nothing() {
+    let root = TempRoot::new("merger-pano-cancel");
+    let (_, join) = three_views(&root);
+    let stops: [fn(MergeStage) -> bool; 4] = [
+        |stage| matches!(stage, MergeStage::Reading { done: 1, .. }),
+        |stage| stage == MergeStage::Aligning,
+        |stage| matches!(stage, MergeStage::Blending { done: 1, .. }),
+        |stage| stage == MergeStage::Writing,
+    ];
+    for stop in stops {
+        let cancel = CancelToken::new();
+
+        let result = wic_merger(16 * GIB).merge(&join, &cancel, &|stage| {
+            if stop(stage) {
+                cancel.cancel();
+            }
+        });
+
+        assert_eq!(result, Err(MergeFailure::Canceled));
+        assert_eq!(names_in(root.path()), ["left.jpg", "middle.jpg", "right.jpg"]);
+    }
+}
+
+#[test]
+fn a_panorama_takes_two_to_twelve_photos_and_needs_memory() {
+    let disk = disk(&[A, B]);
+    let (merger, encoded) = merger(disk.clone(), three_greys());
+    let panorama = |paths: &[&str]| {
+        let mut join = request(&*disk, paths);
+        join.options.kind = MergeKind::Panorama;
+        join
+    };
+
+    assert_eq!(run(&merger, &panorama(&[A])), Err(MergeFailure::TooFewPhotos));
+    assert_eq!(run(&merger, &panorama(&[A; 13])), Err(MergeFailure::TooLarge));
+    assert!(lock(&encoded).is_empty());
+
+    let (short, _) = merger_with(disk.clone(), Arc::new(three_greys()), memory(GIB));
+    assert_eq!(run(&short, &panorama(&[A, B])), Err(MergeFailure::NotEnoughMemory));
+    assert_eq!(disk.all_files().len(), 2);
+}
+
+#[test]
+#[ignore = "slow: timing of a panorama of 6 x 24 MP, run by hand in a release build"]
+fn timing_of_a_panorama_of_six_24_megapixel_photos() {
+    let root = TempRoot::new("merger-pano-timing");
+    // One flat scene cut into windows that overlap by half: a camera with a very long lens.
+    let wide = scene(21_000, 4000, 200_000);
+    let paths: Vec<PathBuf> = (0..6)
+        .map(|index| {
+            let path = root.join(format!("{index}.jpg"));
+            let window: Vec<u8> = wide
+                .chunks_exact(21_000)
+                .flat_map(|row| row[index * 3000..index * 3000 + 6000].iter().copied())
+                .collect();
+            write_shot(&path, &window, (6000, 4000), 100);
+            path
+        })
+        .collect();
+    let names: Vec<&str> = paths.iter().map(|path| path.to_str().expect("unicode path")).collect();
+    let mut join = request(&PhysicalFileSystem, &names);
+    join.options.kind = MergeKind::Panorama;
+    let started = std::time::Instant::now();
+
+    let merged = run(&wic_merger(16 * GIB), &join).expect("panorama");
+
+    println!(
+        "6 photos joined to {}x{} in {:?}; reduced: {}",
         merged.width,
         merged.height,
         started.elapsed(),

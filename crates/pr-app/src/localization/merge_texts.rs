@@ -1,8 +1,12 @@
-//! Rust-only, no C# counterpart: the texts of "Blend exposures", in English and Vietnamese.
+//! Rust-only, no C# counterpart: the texts of "Blend exposures" and, in [`panorama`], of "Make panorama", in English
+//! and Vietnamese.
 
 use std::path::Path;
 
 use crate::coordinators::merge::{MAX_MERGE_PHOTOS, MIN_MERGE_PHOTOS, MergeFailure, MergeOptions, MergeStage};
+
+/// The texts of "Make panorama" that differ from those of a blend.
+pub mod panorama;
 
 /// A smaller exposure range (in stops) is said to change little.
 pub const LITTLE_RANGE_EV: f64 = 0.7;
