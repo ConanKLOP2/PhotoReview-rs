@@ -12,17 +12,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
+use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter, Rewritten, WriteReport, WriteRequest};
 use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
 use pr_app::coordinators::thumbnail_loader::ThumbRequest;
 use pr_app::localization::feature_texts::{self, FeatureText};
 use pr_app::menus::collections::CollectionAction;
 use pr_app::menus::library::{self, LibraryAction};
 use pr_app::viewmodels::main::{ChangeSet, WorkspaceStore};
+use pr_core::abstractions::FileStat;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::meta::{ExifMeta, FlagValue, Stars, XmpMeta};
-use pr_core::library::view::{Filter, SortKey, SortSpec};
+use pr_core::library::view::{FacetCounts, Filter, SortKey, SortSpec};
 use pr_core::metadata::{Label, LabelNames, Rating, Replaced, XmpChange};
 use pr_core::model::RawPairMode;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
@@ -93,6 +94,8 @@ impl PreloadGate for IdleGate {
 #[derive(Default)]
 struct Writer {
     fail: AtomicBool,
+    /// Set: the write also changes the photo file, from the first stat to the second.
+    rewrite: Mutex<Option<(FileStat, FileStat)>>,
 }
 
 impl MetadataWriter for Writer {
@@ -106,6 +109,18 @@ impl MetadataWriter for Writer {
             return Err(MetadataFailure::Folder(io::Error::other("scripted failure")));
         }
         Ok(Replaced::Nothing)
+    }
+
+    fn write_places(&self, photo: &str, request: &WriteRequest<'_>) -> WriteReport {
+        WriteReport {
+            sidecar: Some(self.write(photo, request.change, request.expected)),
+            jpeg: None,
+            rewritten: lock(&self.rewrite).map(|(before, after)| Rewritten {
+                path: photo.to_owned(),
+                before,
+                after,
+            }),
+        }
     }
 }
 
@@ -1247,4 +1262,134 @@ fn the_last_report_of_a_reading_applies_the_view_and_refreshes() {
     assert_eq!(workspace_flags(&changes), [false, true, false, true]);
     assert!(changes[3].catalog_changed);
     assert_eq!(rig.listed(), ["1.jpg", "3.jpg"]);
+}
+
+// ---- counting once ------------------------------------------------------------------------------------------------------
+
+/// What the filter panel counts, and the revision that makes it count again.
+fn counted(rig: &Rig) -> (u64, FacetCounts) {
+    (
+        rig.env.vm.workspace_revisions().library,
+        rig.env.vm.library_menu_state().expect("menu state").counts,
+    )
+}
+
+#[test]
+fn a_rating_key_counts_once_and_the_finished_write_does_not_count_again() {
+    let mut rig = Rig::new();
+    choose(&mut rig, "Library.Read");
+    let before = counted(&rig);
+
+    rig.rate(2); // 1.jpg
+    let at_key = counted(&rig);
+    rig.env.settle();
+
+    assert_eq!(at_key.0, before.0 + 1);
+    assert_eq!((at_key.1.ratings[2], at_key.1.ratings[5]), (1, 1));
+    assert_eq!(counted(&rig), at_key);
+}
+
+#[test]
+fn a_failed_write_a_label_write_and_an_undo_are_counted_again() {
+    let mut rig = Rig::new();
+    choose(&mut rig, "Library.Read");
+
+    rig.writer.fail.store(true, Ordering::SeqCst);
+    rig.rate(2);
+    let at_key = counted(&rig);
+    rig.env.settle();
+    let failed = counted(&rig);
+    assert!(failed.0 > at_key.0);
+    assert_ne!(failed.1, at_key.1, "the value is not known any more");
+
+    rig.writer.fail.store(false, Ordering::SeqCst);
+    rig.env.vm.apply_metadata(XmpChange::Label(Some(Label::Red)), false);
+    let at_key = counted(&rig);
+    rig.env.settle();
+    assert!(counted(&rig).0 > at_key.0);
+
+    rig.rate(4);
+    rig.env.settle();
+    rig.env.vm.undo();
+    let at_key = counted(&rig);
+    rig.env.settle();
+    assert!(counted(&rig).0 > at_key.0);
+}
+
+#[test]
+fn a_hidden_photo_the_write_changed_gets_its_new_stat_without_another_count() {
+    let mut rig = Rig::new();
+    choose(&mut rig, "Library.Read");
+    let entry = rig.env.vm.catalog().current().expect("1.jpg").clone();
+    let before = FileStat {
+        length: u64::try_from(entry.length.expect("length")).expect("not negative"),
+        last_write_utc: entry.last_write_utc.expect("time"),
+    };
+    let after = FileStat {
+        length: before.length + 1,
+        ..before
+    };
+    *lock(&rig.writer.rewrite) = Some((before, after));
+
+    rig.rate(2);
+    // The view is applied while the write waits: it hides the photo.
+    rig.env
+        .settle_holding("everything but the write", &["metadata-write"], |_| false);
+    rig.apply_stars(5);
+    rig.env
+        .settle_holding("everything but the write", &["metadata-write"], |_| false);
+    assert_eq!(rig.listed(), ["3.jpg"]);
+    let applied = counted(&rig);
+    rig.env.settle();
+
+    let hidden = rig
+        .env
+        .vm
+        .catalog()
+        .hidden_entries()
+        .iter()
+        .find(|hidden| MainEnv::leaf(hidden.path()) == "1.jpg")
+        .expect("hidden");
+    assert_eq!(hidden.length, i64::try_from(after.length).ok());
+    assert_eq!(counted(&rig), applied);
+}
+
+#[test]
+fn a_label_write_under_a_view_reads_the_photos_of_that_sidecar_again_shown_and_hidden() {
+    let options = EnvOptions {
+        settings: Box::new(|settings| {
+            settings.raw_support_enabled = true;
+            settings.raw_pair_mode = RawPairMode::Separate;
+        }),
+        ..EnvOptions::default()
+    };
+    let mut rig = Rig::with_options(options, &[("1.cr3", 0), ("1.jpg", 0), ("2.jpg", 0)]);
+    lock(&rig.source.cameras).extend(["1.cr3", "2.jpg"].map(|name| (name.to_owned(), "A".to_owned())));
+    rig.env.vm.apply_library_view(
+        Filter {
+            cameras: vec!["A".to_owned()],
+            ..Filter::default()
+        },
+        Some(SortSpec {
+            key: SortKey::Rating,
+            descending: false,
+        }),
+    );
+    rig.env.settle();
+    assert_eq!(rig.listed(), ["1.cr3", "2.jpg"]);
+    assert_eq!(rig.current(), "1.cr3");
+    let reads = rig.source.reads();
+
+    rig.env.vm.apply_metadata(XmpChange::Label(Some(Label::Red)), false);
+    rig.env.settle_holding("everything but the index", &[INDEX], |_| false);
+    assert_eq!(
+        rig.env.vm.library_menu_state().expect("menu state").reading,
+        2,
+        "1.cr3 and 1.jpg"
+    );
+    rig.env.settle();
+
+    let again = lock(&rig.source.reads)[reads..].to_vec();
+    assert!(!again.is_empty());
+    assert!(again.iter().all(|name| name.starts_with("1.")), "{again:?}");
 }
