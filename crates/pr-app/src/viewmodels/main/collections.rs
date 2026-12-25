@@ -581,9 +581,10 @@ impl MainViewModel {
 
     /// Every collection, the Quick Collection first; `mine` are the keys of the files of the photo asked about.
     fn collection_items(&self, mine: &[String]) -> Vec<CollectionItem> {
-        // Without any member every count is zero, whatever the folder holds.
-        let folder: Vec<Vec<String>> = if self.collections.any_member() {
-            self.catalog.base_entry_refs().into_iter().map(entry_keys).collect()
+        // Shown photos are found by their position; only the hidden ones need their keys. Without any member every
+        // count is zero.
+        let hidden: Vec<Vec<String>> = if self.collections.any_member() {
+            self.catalog.hidden_entries().iter().map(entry_keys).collect()
         } else {
             Vec::new()
         };
@@ -591,10 +592,17 @@ impl MainViewModel {
         let item = |name: &str| {
             let members = self.collections.members(name);
             let has = |keys: &[String]| members.is_some_and(|members| keys.iter().any(|key| members.contains(key)));
+            // A capture pair is one photo, whichever of its files are members.
+            let visible: HashSet<i32> = members
+                .into_iter()
+                .flatten()
+                .map(|key| self.catalog.index_of(key))
+                .filter(|&at| at >= 0)
+                .collect();
             CollectionItem {
                 name: name.to_owned(),
                 member: has(mine),
-                in_folder: folder.iter().filter(|keys| has(keys)).count(),
+                in_folder: visible.len() + hidden.iter().filter(|keys| has(keys)).count(),
                 shown: shown.is_some_and(|shown| eq_ignore_case(shown, name)),
             }
         };

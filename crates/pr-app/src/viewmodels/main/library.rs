@@ -10,7 +10,6 @@
 //!   the photo of the old view.
 //! - A collection (L8) is one more condition of the view, together with the filter; it is not part of `Filter`.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -19,7 +18,7 @@ use pr_core::catalog::view_state::ViewOutcome;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::meta::{PhotoMeta, XmpMeta};
-use pr_core::library::view::{Filter, SortKey, SortSpec, facet_counts, plan_view};
+use pr_core::library::view::{Filter, SortKey, SortSpec, facet_counts_of, plan_view};
 use pr_core::metadata::{Label, XmpChange, metadata_key};
 use pr_core::text::eq_ignore_case;
 
@@ -320,10 +319,6 @@ impl MainViewModel {
         }
         // Base order: it decides which spelling of a camera, lens or label is shown.
         let entries = self.catalog.base_entry_refs();
-        let values: HashMap<&str, Cow<'_, PhotoMeta>> = entries
-            .iter()
-            .map(|entry| (entry.path(), index.meta_cow(entry.path())))
-            .collect();
         let (filter, sort) = self
             .library_view()
             .map(|(filter, sort)| (filter.clone(), sort))
@@ -334,9 +329,7 @@ impl MainViewModel {
             reading: index.pending_count(),
             filter,
             sort,
-            counts: facet_counts(entries.iter().copied(), |entry| {
-                values.get(entry.path()).map(Cow::as_ref)
-            }),
+            counts: facet_counts_of(entries.iter().map(|entry| Some(index.meta_cow(entry.path())))),
             rating: self.rating_enabled(),
             language: self.with_ctx(|ctx| ctx.texts.code().to_owned()),
             folder_epoch: self.folder_load_epoch,
@@ -635,11 +628,11 @@ impl MainViewModel {
             return;
         };
         let keys: std::collections::HashSet<String> = changes.iter().map(|(photo, _)| metadata_key(photo)).collect();
-        let entries = self.catalog.base_entries();
+        let catalog = &self.catalog;
         index.request(
-            entries
-                .iter()
-                .map(CatalogEntry::path)
+            (0..catalog.count())
+                .map(|at| catalog.path_at(at))
+                .chain(catalog.hidden_entries().iter().map(CatalogEntry::path))
                 .filter(|path| keys.contains(&metadata_key(path))),
             needs,
         );
