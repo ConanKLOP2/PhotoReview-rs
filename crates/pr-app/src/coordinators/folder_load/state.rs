@@ -135,6 +135,47 @@ pub struct ScanOutput {
     pub raw_pair_mode: RawPairMode,
 }
 
+/// What the catalog of a load shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CatalogSource {
+    /// The images of one folder, with its session and the Explorer order.
+    Folder(String),
+    /// Photos picked from any number of folders. No session, Explorer order or readability probe.
+    List {
+        /// Shown in place of the folder name and passed to the sink as the `folder` of this load.
+        title: String,
+        /// Full paths of the photos.
+        paths: Arc<[String]>,
+    },
+}
+
+/// What a list load could not show (all zero when every listed photo is in the catalog).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ListReport {
+    /// Listed photos that are not in their folder any more (or whose path is not usable).
+    pub missing_files: usize,
+    /// Folders that could not be listed (offline share, unplugged drive, deleted or unreadable folder).
+    pub unreachable_folders: usize,
+    /// Listed photos in those folders, and photos not reached because a listing broke off part-way.
+    pub unreachable_files: usize,
+    /// Listed paths of a type that the current settings do not show.
+    pub unsupported_files: usize,
+}
+
+/// What the scan job of a list returns.
+#[derive(Debug)]
+pub struct ListScanOutput {
+    /// Sorted entries, each with its own stat metadata; both members of a RAW+JPEG pair when one of them is listed.
+    pub entries: Vec<CatalogEntry>,
+    /// `.xmp` paths of the listed folders while RAW support is on.
+    pub sidecar_paths: Vec<String>,
+    /// Entries the listings could not read.
+    pub skipped: Vec<SkippedEntry>,
+    pub report: ListReport,
+    /// The RAW pair mode of the snapshot taken at load start (`Separate` when RAW is off).
+    pub raw_pair_mode: RawPairMode,
+}
+
 /// Why a scan job ended without output.
 #[derive(Debug)]
 pub enum ScanFailure {
@@ -152,6 +193,11 @@ pub enum FolderLoadEvent {
     ScanFinished {
         load_id: u64,
         outcome: Result<ScanOutput, ScanFailure>,
+    },
+    /// The scan + sort job of a list finished.
+    ListScanFinished {
+        load_id: u64,
+        outcome: Result<ListScanOutput, ScanFailure>,
     },
     /// The Explorer query finished. `None` = it failed or was canceled (C# faulted/canceled task).
     ExplorerFinished {

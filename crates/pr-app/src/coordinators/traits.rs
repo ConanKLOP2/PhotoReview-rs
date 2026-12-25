@@ -23,6 +23,7 @@ use pr_core::sync::CancelToken;
 use pr_imaging::cache_key::ImageCacheKey;
 use pr_imaging::decode_types::PlatformImage;
 
+use crate::coordinators::folder_load::state::ListReport;
 use crate::coordinators::presenter::state::ImageChange;
 use pr_imaging::preload::scheduler::{PreloadScheduler, RunHandle};
 
@@ -262,6 +263,11 @@ pub trait IFolderLoadSink {
     /// C# `OnCatalogReady(folder, count, session)`: the preliminary catalog is ready. `session` was loaded exactly once by
     /// the coordinator and is passed on, not read again.
     fn on_catalog_ready(&mut self, folder: &str, count: i32, session: &SessionState);
+
+    /// Rust-only: the catalog of a list of photos (`CatalogSource::List`) is ready. There is no session. `count` may be
+    /// 0; `report` says what is not in the catalog. A view that can load a list must override this; the default does
+    /// nothing.
+    fn on_list_ready(&mut self, _title: &str, _count: i32, _report: &ListReport) {}
 
     /// C# `PresentAsync(int index, long presentationGeneration)`: show `index`. Returns once the request is posted.
     /// `presentation_generation` is the INV-9 token the completion must still match.

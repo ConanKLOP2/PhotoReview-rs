@@ -6,8 +6,11 @@
 //! what all frames cover and resamples them, [`fusion`] blends them. [`plan`] says how large a result fits the memory.
 //!
 //! Panorama: [`pano_geometry`] places the photos of one row on a cylinder, [`gain`] matches their brightness.
+//! what all frames cover and resamples them, [`fusion`] blends them, leaving out on request what
+//! [`deghost`] finds moving. [`plan`] says how large a result fits the memory.
 
 pub mod align;
+pub mod deghost;
 pub mod features;
 pub mod fusion;
 pub mod gain;

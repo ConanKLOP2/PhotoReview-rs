@@ -91,6 +91,11 @@ impl AppPaths {
         self.user_root().join("edits.json")
     }
 
+    /// Rust-only: the local adjustments of edited photos, one file per content.
+    pub fn edit_locals_dir(&self) -> PathBuf {
+        self.user_root().join("edit-locals")
+    }
+
     /// Rust-only: the named edit presets, shared by every window.
     pub fn presets_file(&self) -> PathBuf {
         self.user_root().join("presets.json")
@@ -269,6 +274,7 @@ mod tests {
         assert_eq!(p.library_file(), app.join("library.json"));
         assert_eq!(p.library_index_dir(), app.join("library-index"));
         assert_eq!(p.edits_file(), app.join("edits.json"));
+        assert_eq!(p.edit_locals_dir(), app.join("edit-locals"));
         assert_eq!(p.presets_file(), app.join("presets.json"));
         assert_eq!(p.workspace_file(), app.join("workspace.json"));
         let isolated = AppPaths::new(&local(), Some(r"D:\data"), true);
@@ -277,6 +283,7 @@ mod tests {
         assert_eq!(isolated.library_file(), PathBuf::from(r"D:\data\library.json"));
         assert_eq!(isolated.library_index_dir(), PathBuf::from(r"D:\data\library-index"));
         assert_eq!(isolated.edits_file(), PathBuf::from(r"D:\data\edits.json"));
+        assert_eq!(isolated.edit_locals_dir(), PathBuf::from(r"D:\data\edit-locals"));
         assert_eq!(isolated.presets_file(), PathBuf::from(r"D:\data\presets.json"));
         assert_eq!(isolated.workspace_file(), PathBuf::from(r"D:\data\workspace.json"));
     }
