@@ -20,7 +20,7 @@ use pr_app::menus::edit::EditAction;
 use pr_app::viewmodels::main::{SelectKind, WorkspaceStore};
 use pr_app::workspace::layout::WorkspaceView;
 use pr_core::edit::preset::PresetValues;
-use pr_core::edit::recipe::{EditRecipe, Geometry};
+use pr_core::edit::recipe::{EditRecipe, Geometry, LensRecipe};
 use pr_core::edit::store::{EditBatch, EditFailure, EditTarget, EditUpdate, Fingerprint, PhotoIdentity};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
@@ -835,4 +835,104 @@ fn the_real_source_identifies_and_writes_many_in_one_go() {
 
     assert_eq!(batch.updates.len(), 1);
     assert_eq!(source.open(&photo).expect("open").recipe.exposure, 20);
+}
+
+/// A lens value of each kind.
+fn lens() -> LensRecipe {
+    LensRecipe {
+        distortion: 20,
+        falloff: 30,
+        falloff_mid: -10,
+        defringe: 40,
+        ..LensRecipe::default()
+    }
+}
+
+/// The copy is taken from a photo with tone and lens values.
+fn copied_with_lens(rig: &mut Rig) {
+    rig.edits.set(
+        "0.jpg",
+        EditRecipe {
+            lens: lens(),
+            ..copied()
+        },
+    );
+    rig.env.vm.toggle_edit_mode();
+    rig.env.settle();
+    rig.apply(&EditAction::Copy);
+    rig.env.vm.show_view(WorkspaceView::Grid);
+    rig.env.settle();
+    rig.select_three();
+}
+
+#[test]
+fn paste_lens_correction_changes_only_the_lens_part_and_is_taken_back() {
+    let mut rig = Rig::uncopied();
+    copied_with_lens(&mut rig);
+    let writes = rig.edits.writes();
+
+    rig.apply(&EditAction::PasteLens);
+
+    assert_eq!(
+        rig.questions().last(),
+        Some(&(
+            batch_edit_texts::paste_lens_title("en"),
+            batch_edit_texts::confirm_paste_lens("en", 3)
+        ))
+    );
+    assert_eq!(rig.edits.writes(), writes + 1);
+    assert_eq!(
+        rig.edits.recipe("1.jpg"),
+        EditRecipe {
+            lens: lens(),
+            ..second()
+        }
+    );
+    assert_eq!(
+        rig.edits.recipe("2.jpg"),
+        EditRecipe {
+            lens: lens(),
+            ..EditRecipe::default()
+        }
+    );
+    assert_eq!(rig.edits.recipe("3.jpg"), EditRecipe::default(), "not selected");
+    assert_eq!(rig.env.vm.status_text(), batch_edit_texts::summary("en", 2, 1, 0));
+
+    rig.undo();
+
+    assert_eq!(rig.edits.recipe("1.jpg"), second());
+    assert_eq!(rig.edits.recipe("2.jpg"), EditRecipe::default());
+}
+
+#[test]
+fn paste_and_a_preset_keep_the_lens_correction_of_each_photo() {
+    let mut rig = Rig::uncopied();
+    copied_with_lens(&mut rig);
+    let own = LensRecipe {
+        ca_red: 15,
+        ..LensRecipe::default()
+    };
+    rig.edits.set("1.jpg", EditRecipe { lens: own, ..second() });
+
+    rig.apply(&EditAction::Paste);
+
+    assert_eq!(rig.edits.recipe("1.jpg").lens, own);
+    assert_eq!(rig.edits.recipe("1.jpg").exposure, 50);
+    assert_eq!(rig.edits.recipe("2.jpg").lens, LensRecipe::default());
+
+    rig.apply(&EditAction::ApplyPreset(PresetValues::default()));
+
+    assert_eq!(rig.edits.recipe("1.jpg").lens, own);
+    assert_eq!(rig.edits.recipe("2.jpg").lens, LensRecipe::default());
+}
+
+#[test]
+fn paste_lens_correction_without_a_copy_says_so_and_writes_nothing() {
+    let mut rig = Rig::uncopied();
+    rig.select_three();
+
+    rig.apply(&EditAction::PasteLens);
+
+    assert_eq!(rig.edits.writes(), 0);
+    assert_eq!(rig.env.vm.status_text(), batch_edit_texts::nothing_copied("en"));
 }

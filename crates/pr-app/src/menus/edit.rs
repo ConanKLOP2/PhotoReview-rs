@@ -36,6 +36,8 @@ pub struct EditMenuState {
     pub ready: bool,
     /// The recipe can be changed and something was copied.
     pub can_paste: bool,
+    /// "Paste lens correction" is offered (the workspace layout), enabled as paste is.
+    pub lens_paste: bool,
     /// A preset store is connected.
     pub presets_enabled: bool,
     pub presets: Vec<Preset>,
@@ -79,6 +81,8 @@ pub enum EditAction {
     Turn(i32),
     Copy,
     Paste,
+    /// Only the lens corrections of the copied photo.
+    PasteLens,
     SavePreset,
     /// The values as the menu showed them.
     ApplyPreset(PresetValues),
@@ -124,6 +128,21 @@ fn command(
     let id = format!("{SUBMENU_ID}.{name}");
     menu.actions.push((id.clone(), action));
     item(id, kind, text, enabled)
+}
+
+/// "Paste lens correction"; `None` where it is not offered.
+fn paste_lens(menu: &mut EditMenu, state: &EditMenuState) -> Option<MenuItemModel> {
+    state.lens_paste.then(|| {
+        let text = text_for(&state.language, FeatureText::PasteLens);
+        command(
+            menu,
+            "PasteLens",
+            MenuItemKind::Command,
+            text,
+            state.can_paste,
+            EditAction::PasteLens,
+        )
+    })
 }
 
 /// The presets, at most [`MAX_VALUES`] of them; `None` without one.
@@ -341,6 +360,7 @@ pub fn entries(state: &EditMenuState, settings: &AppSettings, route: RouteState)
             state.can_paste,
             EditAction::Paste,
         ));
+        children.extend(paste_lens(&mut menu, state));
         if state.presets_enabled {
             children.push(command(
                 &mut menu,
@@ -363,6 +383,7 @@ pub fn entries(state: &EditMenuState, settings: &AppSettings, route: RouteState)
             state.can_paste,
             EditAction::Paste,
         ));
+        children.extend(paste_lens(&mut menu, state));
         if state.presets_enabled {
             children.extend(apply_menu(&mut menu, state));
         }

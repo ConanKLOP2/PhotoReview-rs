@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use pr_core::abstractions::UiAction;
 use pr_core::edit::preset::{EditClipboard, Preset, PresetStore, PresetValues, SaveOutcome, preset_name};
-use pr_core::edit::recipe::{CropRecipe, CropRect, EditRecipe, Geometry, Vignette};
+use pr_core::edit::recipe::{CropRecipe, CropRect, EditRecipe, Geometry, LensRecipe, Vignette};
 use pr_core::edit::store::Fingerprint;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
@@ -260,7 +260,8 @@ fn reset_recipe(recipe: EditRecipe, keeps_masks: bool) -> EditRecipe {
     }
 }
 
-/// What Before shows: the unedited photo, in the same quarter turn.
+/// What Before shows: the unedited photo, in the same quarter turn. It has no lens correction; that keeps the size of
+/// the picture, so Before and After share their frame and only what the correction moves differs.
 fn before_look(recipe: &EditRecipe) -> EditLook {
     EditLook {
         geometry: Geometry {
@@ -271,11 +272,11 @@ fn before_look(recipe: &EditRecipe) -> EditLook {
     }
 }
 
-/// The first parameter the overlay shows: a window of its rows with the chosen one near the middle.
-fn first_overlay_row(chosen: EditParam) -> usize {
-    let at = EditParam::ALL.iter().position(|&param| param == chosen).unwrap_or(0);
+/// The first of the `listed` parameters the overlay shows: a window of its rows with the chosen one near the middle.
+fn first_overlay_row(listed: &[EditParam], chosen: EditParam) -> usize {
+    let at = listed.iter().position(|&param| param == chosen).unwrap_or(0);
     at.saturating_sub(ROW_IDS.len() / 2 - 1)
-        .min(EditParam::ALL.len().saturating_sub(ROW_IDS.len()))
+        .min(listed.len().saturating_sub(ROW_IDS.len()))
 }
 
 impl MainViewModel {
@@ -331,6 +332,7 @@ impl MainViewModel {
             editing: self.is_edit_mode(),
             ready,
             can_paste: ready && !self.edit.clipboard.is_empty(),
+            lens_paste: self.workspace_layout_on(),
             presets_enabled: self.edit.preset_store.is_some(),
             presets: self.edit.presets.clone(),
             merge: self.merge_menu_state(),
@@ -352,7 +354,7 @@ impl MainViewModel {
         // Rust-only (multi-select): what would change one photo of a selection.
         if matches!(
             action,
-            EditAction::Paste | EditAction::ApplyPreset(_) | EditAction::Turn(_)
+            EditAction::Paste | EditAction::PasteLens | EditAction::ApplyPreset(_) | EditAction::Turn(_)
         ) && let Some(refused) = self.route_photo_command(super::selection::PhotoCommand::Edit(action.clone()))
         {
             return refused;
@@ -378,6 +380,12 @@ impl MainViewModel {
                     clipboard.paste(&recipe).unwrap_or(recipe)
                 })
             }
+            EditAction::PasteLens => {
+                let Some(lens) = self.edit.clipboard.lens() else {
+                    return ChangeSet::default();
+                };
+                self.change_edit(Gesture::Step, move |_, recipe| EditRecipe { lens, ..recipe })
+            }
             EditAction::ApplyPreset(values) => {
                 let values = *values;
                 self.change_edit(Gesture::Step, move |_, recipe| values.apply_to(&recipe))
@@ -395,6 +403,11 @@ impl MainViewModel {
     pub(super) fn copied_values(&self) -> Option<PresetValues> {
         let pasted = self.edit.clipboard.paste(&EditRecipe::default())?;
         Some(PresetValues::of(&pasted))
+    }
+
+    /// What "Paste lens correction" would give now; `None` when nothing was copied.
+    pub(super) fn copied_lens(&self) -> Option<LensRecipe> {
+        self.edit.clipboard.lens()
     }
 
     /// Reads the preset file again, on a worker.
@@ -415,12 +428,17 @@ impl MainViewModel {
         let session = self.edit.session.as_ref()?;
         let recipe = &session.handle.as_ref()?.recipe;
         let chosen = session.param;
-        let start = first_overlay_row(chosen);
+        let classic = !self.workspace_layout_on();
+        let listed: Vec<EditParam> = EditParam::ALL
+            .into_iter()
+            .filter(|param| !classic || param.in_classic())
+            .collect();
+        let start = first_overlay_row(&listed, chosen);
         Some(self.with_ctx(|ctx| {
             let code = ctx.texts.code();
             EditPanelModel {
                 title: text_for(code, FeatureText::QuickEdit),
-                rows: EditParam::ALL
+                rows: listed
                     .into_iter()
                     .skip(start)
                     .take(ROW_IDS.len())
@@ -474,12 +492,14 @@ impl MainViewModel {
 
     /// Chooses the parameter above (`delta` below zero) or below.
     pub fn edit_select(&mut self, delta: i32) -> ChangeSet {
-        self.select_param(|param| param.neighbour(delta))
+        let classic = !self.workspace_layout_on();
+        self.select_param(|param| param.neighbour_listed(delta, classic))
     }
 
     /// Chooses the first parameter of the group above (`delta` below zero) or below.
     pub fn edit_select_group(&mut self, delta: i32) -> ChangeSet {
-        self.select_param(|param| param.neighbour_group(delta))
+        let classic = !self.workspace_layout_on();
+        self.select_param(|param| param.neighbour_group_listed(delta, classic))
     }
 
     fn select_param(&mut self, to: impl FnOnce(EditParam) -> EditParam) -> ChangeSet {
@@ -518,6 +538,21 @@ impl MainViewModel {
     /// One step of the chosen parameter.
     pub fn edit_adjust(&mut self, delta: i32, large: bool) -> ChangeSet {
         self.change_edit(Gesture::Step, |param, recipe| param.stepped(recipe, delta, large))
+    }
+
+    /// The Classic layout does not list every value. Called on the change to it, so that the value the keys act on is
+    /// the one marked before the first of them.
+    pub(super) fn leave_unlisted_param(&mut self) -> ChangeSet {
+        let Some(session) = self.edit.session.as_mut().filter(|session| !session.param.in_classic()) else {
+            return ChangeSet::default();
+        };
+        session.set_param(EditParam::Exposure);
+        self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
+        // A status line that names the old value is written again.
+        if self.edit.shown_status.is_empty() || self.event_status.text != self.edit.shown_status {
+            return ChangeSet::default();
+        }
+        self.show_edit_status()
     }
 
     /// Resets the chosen parameter, or all of them, the crop included.

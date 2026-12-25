@@ -41,6 +41,7 @@ pub mod grid;
 pub mod histogram;
 pub mod history;
 pub mod keywords;
+pub mod lens;
 pub mod library_roots;
 pub mod mask_overlay;
 pub mod masks;
@@ -201,6 +202,7 @@ registry! {
     ColourMix => colour_mix, Right;
     Sharpness => sharpness, Right;
     Effects => effects, Right;
+    Lens => lens, Right;
     Geometry => geometry, Right;
     Masks => masks, Right;
     History => history, Right;
@@ -244,6 +246,7 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
                 | PanelKind::ColourMix
                 | PanelKind::Sharpness
                 | PanelKind::Effects
+                | PanelKind::Lens
                 | PanelKind::Geometry
                 | PanelKind::History
                 | PanelKind::Masks

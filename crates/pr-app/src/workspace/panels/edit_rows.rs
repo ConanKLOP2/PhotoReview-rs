@@ -31,7 +31,7 @@ const NEUTRAL_SNAP: f64 = 0.5;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SliderRow {
     pub value: i32,
-    /// An offset has nothing to move without a crop.
+    /// An offset has nothing to move without a crop, the midpoint nothing without corner light.
     pub enabled: bool,
 }
 
@@ -59,6 +59,12 @@ pub fn panel_of(param: EditParam) -> PanelKind {
         | EditParam::NoiseLuminance
         | EditParam::NoiseColor => PanelKind::Sharpness,
         EditParam::VignetteAmount | EditParam::VignetteMidpoint | EditParam::VignetteFeather => PanelKind::Effects,
+        EditParam::Distortion
+        | EditParam::RedFringe
+        | EditParam::BlueFringe
+        | EditParam::CornerLight
+        | EditParam::CornerMidpoint
+        | EditParam::Defringe => PanelKind::Lens,
         EditParam::CropRatio | EditParam::CropSize | EditParam::CropX | EditParam::CropY | EditParam::Straighten => {
             PanelKind::Geometry
         }
@@ -92,7 +98,11 @@ pub(super) fn rows_of(
                 } else {
                     row
                 };
-                let enabled = !matches!(param, EditParam::CropX | EditParam::CropY) || recipe.crop.is_some();
+                let enabled = match param {
+                    EditParam::CropX | EditParam::CropY => recipe.crop.is_some(),
+                    EditParam::CornerMidpoint => recipe.lens.falloff != 0,
+                    _ => true,
+                };
                 (text, SliderRow { value, enabled })
             })
             .unzip()

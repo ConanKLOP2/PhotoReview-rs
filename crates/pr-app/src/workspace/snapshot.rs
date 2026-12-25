@@ -149,6 +149,7 @@ impl Composer<'_> {
             Some(PanelSnapshot::ColourMix(snapshot)) => snapshot.chosen == self.edit_param,
             Some(PanelSnapshot::Sharpness(snapshot)) => snapshot.chosen == self.edit_param,
             Some(PanelSnapshot::Effects(snapshot)) => snapshot.chosen == self.edit_param,
+            Some(PanelSnapshot::Lens(snapshot)) => snapshot.chosen == self.edit_param,
             Some(PanelSnapshot::Geometry(snapshot)) => snapshot.chosen == self.edit_param,
             _ => true,
         }

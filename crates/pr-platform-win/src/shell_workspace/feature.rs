@@ -660,6 +660,7 @@ impl WorkspaceFeature {
             | PanelAction::ColourMix(pressed)
             | PanelAction::Sharpness(pressed)
             | PanelAction::Effects(pressed)
+            | PanelAction::Lens(pressed)
             | PanelAction::Geometry(pressed) => {
                 inner.update_view_model(|vm| panels::apply(vm, &action));
                 if let Ok(view_model) = inner.view_model().try_borrow() {

@@ -312,6 +312,7 @@ mod workspace_interact;
 mod workspace_keys;
 mod workspace_keywords;
 mod workspace_layout;
+mod workspace_lens;
 mod workspace_masks;
 mod workspace_menu_panels;
 mod workspace_navigator;

@@ -26,6 +26,7 @@ fn state(language: &str, editing: bool) -> EditMenuState {
         editing,
         ready: editing,
         can_paste: false,
+        lens_paste: false,
         presets_enabled: true,
         presets: vec![preset("Warm", 20), preset("Dark", -30)],
         merge: None,
@@ -242,4 +243,23 @@ fn the_blend_entries_follow_their_state_and_options() {
     ] {
         assert_eq!(menu.action(id), Some(&EditAction::Merge(action)), "{id}");
     }
+}
+
+#[test]
+fn paste_lens_correction_follows_paste_where_it_is_offered() {
+    for (language, text) in [("en", "Paste lens correction"), ("vi", "Dán hiệu chỉnh ống kính")] {
+        for (editing, can_paste) in [(true, true), (true, false), (false, true)] {
+            let menu = build(&EditMenuState {
+                ready: true,
+                can_paste,
+                lens_paste: true,
+                ..state(language, editing)
+            });
+            let entry = find(&menu, "QuickEdit.PasteLens").expect("entry");
+            assert_eq!((entry.text.as_str(), entry.is_enabled), (text, can_paste), "{editing}");
+            assert_eq!(menu.action("QuickEdit.PasteLens"), Some(&EditAction::PasteLens));
+        }
+    }
+    // The Classic layout.
+    assert_eq!(find(&build(&state("en", true)), "QuickEdit.PasteLens"), None);
 }

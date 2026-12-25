@@ -353,6 +353,7 @@ impl MainViewModel {
             result.merge(self.clear_selection());
             // Classic has no list for the result.
             self.cancel_library_search();
+            result.merge(self.leave_unlisted_param());
             LayoutChoice::Classic
         } else {
             LayoutChoice::Workspace

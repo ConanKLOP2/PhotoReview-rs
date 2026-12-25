@@ -111,9 +111,12 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
             _ => {}
         }
     }
+    // Without corner light there is no midpoint: taking the light away is one change.
+    let midpoint_dropped = before.lens.falloff != 0 && after.lens.falloff == 0;
     let (crop, values): (Vec<EditParam>, Vec<EditParam>) = EditParam::ALL
         .into_iter()
         .filter(|param| param.value(before) != param.value(after))
+        .filter(|&param| !(midpoint_dropped && param == EditParam::CornerMidpoint))
         .partition(|param| {
             matches!(
                 param,
