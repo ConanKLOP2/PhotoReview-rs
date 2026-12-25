@@ -82,6 +82,19 @@ fn resolving_keeps_only_what_really_changes() {
 }
 
 #[test]
+fn an_exact_edit_touches_only_the_listed_paths() {
+    let edit = KeywordEdit {
+        remove_paths: strings(&["a|b"]),
+        add_paths: strings(&["c|d", "e|f"]),
+        exact: true,
+        ..KeywordEdit::default()
+    };
+    let done = edit.resolved(&lists(&[], &["a|b", "A|b", "c|d"]));
+    assert_eq!(done.remove_paths, ["a|b"]);
+    assert_eq!(done.add_paths, ["e|f"]);
+}
+
+#[test]
 fn undoing_an_added_word_keeps_the_path_that_was_there_before() {
     let before = lists(&[], &["Animal|Dog"]);
     let edit = KeywordEdit::adding(strings(&["Dog"])).resolved(&before);

@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::text::{eq_ignore_case, ignore_case_key};
+use crate::text::ignore_case_key;
 
 /// The longest typed keyword, in characters. A file may hold longer ones.
 pub const MAX_KEYWORD_CHARS: usize = 64;
@@ -183,11 +183,15 @@ impl KeywordEdit {
 
     /// True when `lists` shows this edit as done. Entries the edit does not name do not matter.
     pub fn holds(&self, lists: &KeywordLists) -> bool {
-        let has_word = |word: &String| lists.words.iter().any(|other| eq_ignore_case(other, word));
+        // Sets: a resolved edit can name as many entries as the file holds.
+        let words = keys(&lists.words);
+        let has_word = |word: &String| words.contains(&ignore_case_key(word));
+        let paths: HashSet<&str> = lists.paths.iter().map(String::as_str).collect();
+        let has_path = |path: &String| paths.contains(path.as_str());
         self.add.iter().all(has_word)
             && !self.remove.iter().any(has_word)
-            && self.add_paths.iter().all(|path| lists.paths.contains(path))
-            && !self.remove_paths.iter().any(|path| lists.paths.contains(path))
+            && self.add_paths.iter().all(has_path)
+            && !self.remove_paths.iter().any(has_path)
     }
 }
 
