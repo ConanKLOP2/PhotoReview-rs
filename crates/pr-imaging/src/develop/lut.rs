@@ -61,30 +61,14 @@ impl ToneLut {
     /// The tables of a whole tone: `tone` and the light and curve values of `develop` (both clamped first). Vibrance and
     /// saturation are not per channel and are left to [`super::color::ColorTable`].
     pub fn from_look(tone: &ToneRecipe, develop: &DevelopTone) -> Self {
-        let tone = tone.clamped();
-        let light = DevelopTone {
-            vibrance: 0,
-            saturation: 0,
-            mix: ColorMix::default(),
-            detail: Detail::default(),
-            vignette: Vignette::default(),
-            ..develop.clamped()
-        };
-        if tone.is_neutral() && light.is_neutral() {
+        if tone.clamped().is_neutral() && per_channel(develop).is_neutral() {
             return Self::identity();
         }
-        let exposure = f64::from(tone.exposure) / 100.0;
-        let [blue, green, red] = white_balance_stops(tone.temperature, tone.tint);
-        let shape = Shape {
-            white: linear_to_srgb(exposure.exp2()).max(1.0),
-            slope: 1.0 + f64::from(tone.contrast) / 100.0,
-            curve: (light.curve != [0; 3]).then(|| Curve::through(light.curve)),
-            light,
-        };
+        let ([blue, green, red], shape) = look_curves(tone, develop);
         Self {
-            blue: channel_table(exposure + blue, &shape),
-            green: channel_table(exposure + green, &shape),
-            red: channel_table(exposure + red, &shape),
+            blue: channel_table(blue, &shape),
+            green: channel_table(green, &shape),
+            red: channel_table(red, &shape),
         }
     }
 
@@ -93,6 +77,33 @@ impl ToneLut {
         let table = identity_table();
         self.blue == table && self.green == table && self.red == table
     }
+}
+
+/// The values of `develop` that act on one channel at a time, clamped.
+fn per_channel(develop: &DevelopTone) -> DevelopTone {
+    DevelopTone {
+        vibrance: 0,
+        saturation: 0,
+        mix: ColorMix::default(),
+        detail: Detail::default(),
+        vignette: Vignette::default(),
+        ..develop.clamped()
+    }
+}
+
+/// The curves of a whole tone (clamped first): the total gain in EV of blue, green and red, and what they share.
+pub(super) fn look_curves(tone: &ToneRecipe, develop: &DevelopTone) -> ([f64; 3], Shape) {
+    let tone = tone.clamped();
+    let light = per_channel(develop);
+    let exposure = f64::from(tone.exposure) / 100.0;
+    let stops = white_balance_stops(tone.temperature, tone.tint).map(|balance| exposure + balance);
+    let shape = Shape {
+        white: linear_to_srgb(exposure.exp2()).max(1.0),
+        slope: 1.0 + f64::from(tone.contrast) / 100.0,
+        curve: (light.curve != [0; 3]).then(|| Curve::through(light.curve)),
+        light,
+    };
+    (stops, shape)
 }
 
 /// The tone curve as the tables and the graph use it: the output, `0..=1`, at the input level of each index. `curve` moves
@@ -282,18 +293,23 @@ fn channel_table(stops: f64, shape: &Shape) -> [u8; 256] {
     let gain = stops.exp2();
     let mut table = [0u8; 256];
     for (slot, input) in table.iter_mut().zip(0..=u8::MAX) {
-        let linear = srgb_to_linear(f64::from(input) / 255.0) * gain;
-        // Only the compression of step 1 has a use for what lies above white. Clipping first otherwise keeps the old
-        // tables bit for bit.
-        let encoded = if shape.light.highlights < 0 {
-            linear_to_srgb(linear)
-        } else {
-            linear_to_srgb(linear.clamp(0.0, 1.0))
-        };
         // The toned value is in 0..=1, so the rounded value is in 0..=255 and the conversion cannot truncate.
-        *slot = (shape.tone(encoded) * 255.0).round() as u8;
+        *slot = (curve_value(shape, gain, f64::from(input) / 255.0) * 255.0).round() as u8;
     }
     table
+}
+
+/// The toned value, `0..=1`, of the encoded value `input` (1 is white, more is allowed) under the linear gain `gain`.
+pub(super) fn curve_value(shape: &Shape, gain: f64, input: f64) -> f64 {
+    let linear = srgb_to_linear(input) * gain;
+    // Only the compression of step 1 has a use for what lies above white. Clipping first otherwise keeps the old
+    // tables bit for bit.
+    let encoded = if shape.light.highlights < 0 {
+        linear_to_srgb(linear)
+    } else {
+        linear_to_srgb(linear.clamp(0.0, 1.0))
+    };
+    shape.tone(encoded)
 }
 
 fn srgb_to_linear(value: f64) -> f64 {
