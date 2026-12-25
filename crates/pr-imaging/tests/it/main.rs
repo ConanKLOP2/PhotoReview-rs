@@ -39,6 +39,7 @@ mod imaging_mutation_killers;
 mod jpeg_coefficients;
 mod memory_headroom;
 mod merge_align;
+mod merge_deghost;
 mod merge_fusion;
 mod merge_plan;
 mod metadata_reader;

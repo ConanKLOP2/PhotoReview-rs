@@ -11,6 +11,7 @@ use std::fmt;
 use pr_core::sync::CancelToken;
 
 use super::align::Homography;
+use super::deghost::{self, QUARTER};
 use super::filled;
 use super::plan::STRIP_ROWS;
 use super::pyramid::{Size, Workers, add_expanded, add_laplacian, reduce};
@@ -36,14 +37,17 @@ pub struct FuseFrame<'a> {
     pub homography: Homography,
 }
 
-/// How the work is cut up. No value changes the result.
+/// What is blended and how the work is cut up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FuseOptions {
     /// Rows of the result made per strip, without the margins; rounded up to a multiple of 8. The memory plan of
-    /// [`super::plan`] counts on the default or less.
+    /// [`super::plan`] counts on the default or less. It does not change the result.
     pub strip_rows: usize,
-    /// Threads; 0 takes one per processor.
+    /// Threads; 0 takes one per processor. It does not change the result.
     pub threads: usize,
+    /// Reduces moving things: where [`deghost`] finds that a frame differs from the first one, that frame gets no
+    /// weight. Movement inside areas clipped in the first frame is not found.
+    pub deghost: bool,
 }
 
 impl Default for FuseOptions {
@@ -51,6 +55,7 @@ impl Default for FuseOptions {
         Self {
             strip_rows: STRIP_ROWS as usize - 2 * MARGIN_ROWS,
             threads: 0,
+            deghost: false,
         }
     }
 }
@@ -98,8 +103,8 @@ impl From<PixelBufferError> for FuseError {
 }
 
 /// Blends `frames` over the part of the first one that all of them cover. `progress` gets the number of strips done and
-/// their total after each one; the picture is gone through twice. `cancel` is looked at before every frame of every
-/// strip.
+/// their total after each one; the picture is gone through twice, and once more before that with
+/// [`FuseOptions::deghost`]. `cancel` is looked at before every frame of every strip.
 ///
 /// # Errors
 /// See [`FuseError`].
@@ -149,18 +154,29 @@ pub fn fuse(
         .and_then(|len| len.checked_mul(sources.len()))
         .ok_or(FuseError::OutOfMemory)?;
     let mut low = zeroed::<f32>(low_total)?;
-    let total = layout.count * 2;
+    let passes = if options.deghost { 3 } else { 2 };
+    let total = layout.count * passes;
+    let masks = if options.deghost {
+        strips.motion_masks(&sources, area, layout, cancel, &mut workers, &mut |done| {
+            progress(done, total);
+        })?
+    } else {
+        Vec::new()
+    };
+    // Steps the mask pass took.
+    let before = total - layout.count * 2;
 
     // First pass: what each frame and its weight look like at the low level.
     for index in 0..layout.count {
         let strip = layout.strip(index);
-        strips.add_weights(&sources, area, strip, cancel, &mut workers)?;
-        for (frame, planes) in sources.iter().zip(low.chunks_exact_mut(low_len * LOW_PLANES)) {
+        strips.add_weights(&sources, &masks, area, strip, cancel, &mut workers)?;
+        let planes = low.chunks_exact_mut(low_len * LOW_PLANES);
+        for (number, (frame, planes)) in sources.iter().zip(planes).enumerate() {
             check(cancel)?;
-            strips.weigh(frame, area, strip, &mut workers);
+            strips.weigh(frame, mask_of(&masks, number), area, strip, &mut workers);
             strips.keep_low(strip, low_len, planes, &mut workers);
         }
-        progress(index + 1, total);
+        progress(before + index + 1, total);
     }
     check(cancel)?;
     let base = blend_low(&low, low_size, &mut workers)?;
@@ -173,11 +189,11 @@ pub fn fuse(
     strips.reserve_sums()?;
     for index in 0..layout.count {
         let strip = layout.strip(index);
-        strips.add_weights(&sources, area, strip, cancel, &mut workers)?;
+        strips.add_weights(&sources, &masks, area, strip, cancel, &mut workers)?;
         strips.clear_sums(strip);
-        for frame in &sources {
+        for (number, frame) in sources.iter().enumerate() {
             check(cancel)?;
-            strips.weigh(frame, area, strip, &mut workers);
+            strips.weigh(frame, mask_of(&masks, number), area, strip, &mut workers);
             strips.add_details(strip, &mut workers);
         }
         let target = pixels.bytes_mut()?;
@@ -186,7 +202,7 @@ pub fn fuse(
             .get_mut(strip.core_top * row..strip.core_end * row)
             .ok_or(FuseError::Pixels(PixelBufferError::Disposed))?;
         strips.collapse(strip, &base, low_size, rows, &mut workers);
-        progress(layout.count + index + 1, total);
+        progress(before + layout.count + index + 1, total);
     }
     check(cancel)?;
     Ok(Fusion { pixels, area })
@@ -198,6 +214,11 @@ fn check(cancel: &CancelToken) -> Result<(), FuseError> {
     } else {
         Ok(())
     }
+}
+
+/// The marks of frame `number` among those of the frames after the first, which is never left out.
+fn mask_of(masks: &[Vec<bool>], number: usize) -> Option<&[bool]> {
+    number.checked_sub(1).and_then(|at| masks.get(at)).map(Vec::as_slice)
 }
 
 /// `len` default values; an allocation failure is an error, not an abort.
@@ -335,8 +356,54 @@ impl StripBuffers {
         source.warp(homography, area, strip.top, &mut self.warped[..len], workers);
     }
 
-    /// The weight of every pixel of the warped frame, into level 0 of the weight pyramid.
-    fn raw_weights(&mut self, strip: Strip, workers: &mut Workers) {
+    /// Where every frame after the first one moved against it, in blocks of the whole picture; `step` gets the number
+    /// of strips done.
+    fn motion_masks(
+        &mut self,
+        frames: &[(Source<'_>, Homography)],
+        area: CoveredArea,
+        layout: Layout,
+        cancel: &CancelToken,
+        workers: &mut Workers,
+        step: &mut dyn FnMut(usize),
+    ) -> Result<Vec<Vec<bool>>, FuseError> {
+        let width = area.width.div_ceil(QUARTER);
+        let len = width * area.height.div_ceil(QUARTER);
+        let mut means = Vec::new();
+        means
+            .try_reserve_exact(frames.len())
+            .map_err(|_| FuseError::OutOfMemory)?;
+        for _ in frames {
+            means.push(zeroed::<[u8; 3]>(len)?);
+        }
+        for index in 0..layout.count {
+            let strip = layout.strip(index);
+            // Strips start on multiples of `ALIGN`, so on whole blocks.
+            let bytes = area.width * 4 * (strip.core_end - strip.core_top);
+            let from = strip.core_top / QUARTER * width;
+            for ((source, homography), plane) in frames.iter().zip(&mut means) {
+                check(cancel)?;
+                source.warp(homography, area, strip.core_top, &mut self.warped[..bytes], workers);
+                deghost::block_means(&self.warped[..bytes], area.width, &mut plane[from..]);
+            }
+            step(index + 1);
+        }
+        let mut masks = Vec::new();
+        masks
+            .try_reserve_exact(frames.len())
+            .map_err(|_| FuseError::OutOfMemory)?;
+        if let Some((reference, others)) = means.split_first() {
+            for other in others {
+                check(cancel)?;
+                masks.push(deghost::moving(reference, other, width)?);
+            }
+        }
+        Ok(masks)
+    }
+
+    /// The weight of every pixel of the warped frame, into level 0 of the weight pyramid; 0 where `mask` marks the
+    /// block of the pixel.
+    fn raw_weights(&mut self, strip: Strip, mask: Option<&[bool]>, workers: &mut Workers) {
         let size = strip.sizes()[0];
         let warped = &self.warped[..size.len() * 4];
         let exposedness = &self.exposedness;
@@ -360,6 +427,15 @@ impl StripBuffers {
                 let [eb, eg, er] = colour.map(|channel| exposedness[usize::from(channel)]);
                 *value = (contrast + 0.01) * (saturation + 0.01) * (eb * eg * er) + 1e-6;
             }
+            if let Some(mask) = mask {
+                let blocks = size.width.div_ceil(QUARTER);
+                let marks = &mask[(strip.top + y) / QUARTER * blocks..][..blocks];
+                for (x, value) in out.iter_mut().enumerate() {
+                    if marks[x / QUARTER] {
+                        *value = 0.0;
+                    }
+                }
+            }
         });
     }
 
@@ -367,6 +443,7 @@ impl StripBuffers {
     fn add_weights(
         &mut self,
         frames: &[(Source<'_>, Homography)],
+        masks: &[Vec<bool>],
         area: CoveredArea,
         strip: Strip,
         cancel: &CancelToken,
@@ -374,10 +451,10 @@ impl StripBuffers {
     ) -> Result<(), FuseError> {
         let size = strip.sizes()[0];
         self.total[..size.len()].fill(0.0);
-        for frame in frames {
+        for (number, frame) in frames.iter().enumerate() {
             check(cancel)?;
             self.warp(frame, area, strip, workers);
-            self.raw_weights(strip, workers);
+            self.raw_weights(strip, mask_of(masks, number), workers);
             let weight = &self.weight[0];
             workers.rows(&mut self.total[..size.len()], size.width, |y, out, _| {
                 for (total, value) in out.iter_mut().zip(&weight[y * size.width..]) {
@@ -389,9 +466,16 @@ impl StripBuffers {
     }
 
     /// The warped frame and the pyramid of its share of the weight.
-    fn weigh(&mut self, frame: &(Source<'_>, Homography), area: CoveredArea, strip: Strip, workers: &mut Workers) {
+    fn weigh(
+        &mut self,
+        frame: &(Source<'_>, Homography),
+        mask: Option<&[bool]>,
+        area: CoveredArea,
+        strip: Strip,
+        workers: &mut Workers,
+    ) {
         self.warp(frame, area, strip, workers);
-        self.raw_weights(strip, workers);
+        self.raw_weights(strip, mask, workers);
         let sizes = strip.sizes();
         let total = &self.total;
         workers.rows(&mut self.weight[0][..sizes[0].len()], sizes[0].width, |y, out, _| {
