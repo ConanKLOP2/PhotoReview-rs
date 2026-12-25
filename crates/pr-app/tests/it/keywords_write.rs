@@ -1,0 +1,523 @@
+//! Keyword changes through the write queue, the writer, Undo and the view model. Rust-only, no C# counterpart. The
+//! coordinator tests run on an in-memory disk, the view model tests on files under a `TempRoot`; all are synthetic.
+
+use std::collections::HashSet;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use pr_app::coordinators::metadata::{
+    BatchChange, MetadataCoordinator, MetadataEvent, MetadataFailure, MetadataWriter, NotSaved, Place,
+    SettingsMetadataWriter,
+};
+use pr_app::coordinators::metadata_index::{MetadataIndex, MetadataSource, Needs, PreloadGate};
+use pr_app::localization::batch_rating_texts;
+use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
+use pr_core::io::physical::PhysicalFileSystem;
+use pr_core::library::meta::{ExifMeta, XmpMeta};
+use pr_core::metadata::{
+    KeywordEdit, LabelNames, Replaced, SidecarError, XmpChange, XmpMetadata, patch, patch_jpeg, read, read_jpeg_xmp,
+};
+use pr_core::model::RawPairMode;
+use pr_test_support::{FakeFileSystem, FsOp};
+
+use crate::support;
+use support::main_env::{EnvOptions, MainEnv, ManualRunner};
+use support::preview_fakes::lock;
+
+const RAW: &str = r"C:\photos\a.cr3";
+const PAIR_JPEG: &str = r"C:\photos\a.jpg";
+const SIDECAR: &str = r"C:\photos\a.xmp";
+const SETTINGS: &str = r"C:\data\metadata-settings.json";
+const DATE: &str = "2030-01-01T00:00:00Z";
+
+fn strings(words: &[&str]) -> Vec<String> {
+    words.iter().map(|word| (*word).to_owned()).collect()
+}
+
+fn add(words: &[&str]) -> XmpChange {
+    XmpChange::Keywords(KeywordEdit::adding(strings(words)))
+}
+
+fn jpeg() -> Vec<u8> {
+    let segment = |code: u8, payload: &[u8]| {
+        let length = u16::try_from(payload.len() + 2).expect("short segment");
+        [&[0xFF, code][..], &length.to_be_bytes(), payload].concat()
+    };
+    [
+        vec![0xFF, 0xD8],
+        segment(0xC0, &[8, 0, 1, 0, 1, 1, 1, 0x11, 0]),
+        segment(0xDA, &[1, 1, 0, 0, 63, 0]),
+        vec![7, 0xFF, 0xD9],
+    ]
+    .concat()
+}
+
+fn jpeg_holding(words: &[&str]) -> Vec<u8> {
+    patch_jpeg(&jpeg(), &add(words), &LabelNames::default(), DATE)
+        .expect("patch")
+        .expect("a change")
+}
+
+fn sidecar_holding(words: &[&str]) -> Vec<u8> {
+    let empty = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
+                 xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description \
+                 xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:Rating=\"1\"></rdf:Description></rdf:RDF></x:xmpmeta>";
+    patch(empty.as_bytes(), &add(words), &LabelNames::default(), DATE)
+        .expect("patch")
+        .expect("a change")
+}
+
+/// `ReplaceFileW` on the in-memory disk, with files that can be read-only.
+struct Replacer {
+    disk: Arc<FakeFileSystem>,
+    read_only: Mutex<HashSet<PathBuf>>,
+}
+
+impl FileReplacer for Replacer {
+    fn is_read_only(&self, path: &Path) -> io::Result<bool> {
+        Ok(lock(&self.read_only).contains(path))
+    }
+
+    fn replace(&self, target: &Path, replacement: &Path, displaced: &Path) -> io::Result<()> {
+        self.disk.move_file(target, displaced)?;
+        self.disk.move_file(replacement, target)
+    }
+}
+
+struct Rig {
+    disk: Arc<FakeFileSystem>,
+    replacer: Arc<Replacer>,
+    coordinator: MetadataCoordinator,
+    runner: Arc<ManualRunner>,
+    events: Arc<Mutex<Vec<MetadataEvent>>>,
+}
+
+impl Rig {
+    fn new(jpeg_on: bool) -> Self {
+        let disk = Arc::new(FakeFileSystem::new());
+        disk.add_file(RAW, b"raw");
+        disk.add_file(PAIR_JPEG, &jpeg());
+        let settings = format!(r#"{{"ratingEnabled":true,"jpegXmp":{jpeg_on}}}"#);
+        disk.add_file(SETTINGS, settings.as_bytes());
+        let replacer = Arc::new(Replacer {
+            disk: disk.clone(),
+            read_only: Mutex::new(HashSet::new()),
+        });
+        let writer = Arc::new(SettingsMetadataWriter::new(
+            disk.clone(),
+            replacer.clone(),
+            Arc::new(SystemClock),
+            SETTINGS.into(),
+            r"C:\data\xmp-backup".into(),
+        ));
+        let runner = ManualRunner::new();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&events);
+        let coordinator = MetadataCoordinator::new(writer, runner.clone(), move |event| lock(&sink).push(event));
+        Self {
+            disk,
+            replacer,
+            coordinator,
+            runner,
+            events,
+        }
+    }
+
+    /// Runs the worker; returns the number of reports and what has to be told.
+    fn settle(&mut self) -> (usize, Vec<NotSaved>) {
+        self.runner.run_all();
+        let events: Vec<MetadataEvent> = lock(&self.events).drain(..).collect();
+        let reports = events.len();
+        let failed = events
+            .into_iter()
+            .filter_map(|event| self.coordinator.complete(event))
+            .collect();
+        (reports, failed)
+    }
+
+    fn undo(&mut self) {
+        let record = self.coordinator.take_undo().expect("record").restorable();
+        let previous = record.previous.clone().expect("previous");
+        self.coordinator.submit_undo(&record, previous);
+        let (_, failed) = self.settle();
+        assert!(failed.is_empty(), "{failed:?}");
+    }
+
+    fn words(&self, path: &str) -> Vec<String> {
+        let bytes = self.disk.file_content(path).expect("sidecar");
+        read(&bytes, &LabelNames::default()).expect("xmp").keywords.to_vec()
+    }
+
+    fn jpeg_words(&self) -> Vec<String> {
+        read_jpeg_xmp(self.disk.as_ref(), PAIR_JPEG, &LabelNames::default())
+            .expect("jpeg")
+            .keywords
+            .to_vec()
+    }
+}
+
+#[test]
+fn a_second_keyword_does_not_replace_the_one_that_still_waits() {
+    let mut rig = Rig::new(false);
+    rig.coordinator.submit(RAW, add(&["a"]));
+    rig.coordinator.submit(RAW, add(&["b"]));
+    let (reports, failed) = rig.settle();
+    assert_eq!((reports, failed.len()), (2, 0));
+    assert_eq!(rig.words(SIDECAR), ["a", "b"]);
+}
+
+#[test]
+fn one_undo_of_a_batch_leaves_the_word_a_photo_had_before() {
+    let mut rig = Rig::new(false);
+    let photos = [r"C:\photos\1.cr3", r"C:\photos\2.cr3", r"C:\photos\3.cr3"];
+    for photo in photos {
+        rig.disk.add_file(photo, b"raw");
+    }
+    rig.disk.add_file(r"C:\photos\2.xmp", &sidecar_holding(&["k"]));
+    let batch: Vec<BatchChange> = photos
+        .iter()
+        .map(|photo| BatchChange {
+            photo: (*photo).to_owned(),
+            jpeg: None,
+        })
+        .collect();
+    rig.coordinator.submit_batch(&batch, &add(&["k"]), 1);
+    assert!(rig.settle().1.is_empty());
+
+    let records = rig.coordinator.take_undo_batch().expect("a batch");
+    rig.coordinator.submit_undo_batch(&records);
+    assert!(rig.settle().1.is_empty());
+
+    assert!(rig.words(r"C:\photos\1.xmp").is_empty());
+    assert_eq!(rig.words(r"C:\photos\2.xmp"), ["k"]);
+    assert!(rig.words(r"C:\photos\3.xmp").is_empty());
+}
+
+#[test]
+fn each_place_of_a_pair_keeps_its_own_words_through_undo() {
+    let mut rig = Rig::new(true);
+    rig.disk.add_file(SIDECAR, &sidecar_holding(&["s"]));
+    rig.disk.add_file(PAIR_JPEG, &jpeg_holding(&["j"]));
+    rig.coordinator.submit_to(RAW, add(&["k"]), 0, Some(PAIR_JPEG));
+    assert!(rig.settle().1.is_empty());
+    assert_eq!(rig.words(SIDECAR), ["s", "k"]);
+    assert_eq!(rig.jpeg_words(), ["j", "k"]);
+
+    rig.undo();
+    assert_eq!(rig.words(SIDECAR), ["s"]);
+    assert_eq!(rig.jpeg_words(), ["j"]);
+}
+
+#[test]
+fn with_the_jpeg_switch_off_the_photo_file_is_not_touched() {
+    let mut rig = Rig::new(false);
+    let old = jpeg_holding(&["j"]);
+    rig.disk.add_file(PAIR_JPEG, &old);
+    rig.coordinator.submit_to(RAW, add(&["k"]), 0, Some(PAIR_JPEG));
+    let (_, failed) = rig.settle();
+    assert!(
+        matches!(
+            &failed[..],
+            [NotSaved {
+                failure: MetadataFailure::Partly {
+                    saved: Place::Sidecar,
+                    ..
+                },
+                ..
+            }]
+        ),
+        "{failed:?}"
+    );
+    assert_eq!(rig.disk.file_content(PAIR_JPEG).expect("jpeg"), old);
+    assert_eq!(rig.words(SIDECAR), ["k"]);
+}
+
+#[test]
+fn a_new_sidecar_of_a_pair_keeps_the_words_the_jpeg_showed() {
+    let mut rig = Rig::new(true);
+    rig.disk.add_file(PAIR_JPEG, &jpeg_holding(&["x", "y"]));
+    rig.coordinator.submit_to(RAW, add(&["z"]), 0, Some(PAIR_JPEG));
+    assert!(rig.settle().1.is_empty());
+    assert_eq!(rig.words(SIDECAR), ["x", "y", "z"]);
+    assert_eq!(rig.jpeg_words(), ["x", "y", "z"]);
+
+    rig.undo();
+    assert!(rig.words(SIDECAR).is_empty());
+    assert_eq!(rig.jpeg_words(), ["x", "y"]);
+}
+
+#[test]
+fn a_keyword_pressed_again_after_the_jpeg_failed_is_one_undo() {
+    let mut rig = Rig::new(true);
+    // The word of the JPEG goes into the new sidecar, so the two places record different changes.
+    rig.disk.add_file(PAIR_JPEG, &jpeg_holding(&["x"]));
+    lock(&rig.replacer.read_only).insert(PAIR_JPEG.into());
+    rig.coordinator.submit_to(RAW, add(&["k"]), 0, Some(PAIR_JPEG));
+    assert_eq!(rig.settle().1.len(), 1);
+    lock(&rig.replacer.read_only).clear();
+    rig.coordinator.submit_to(RAW, add(&["k"]), 0, Some(PAIR_JPEG));
+    assert!(rig.settle().1.is_empty());
+
+    rig.undo();
+    assert!(rig.words(SIDECAR).is_empty());
+    assert_eq!(rig.jpeg_words(), ["x"]);
+}
+
+#[test]
+fn no_sidecar_is_made_while_the_jpeg_words_cannot_be_read() {
+    let mut rig = Rig::new(true);
+    rig.disk.add_file(PAIR_JPEG, &jpeg_holding(&["x", "y"]));
+    // Only the first read fails: the JPEG write that follows goes through.
+    rig.disk
+        .fail_times(FsOp::OpenRead, PAIR_JPEG, io::ErrorKind::PermissionDenied, 1);
+    rig.coordinator.submit_to(RAW, add(&["z"]), 0, Some(PAIR_JPEG));
+    let (_, failed) = rig.settle();
+    assert!(
+        matches!(
+            &failed[..],
+            [NotSaved {
+                failure: MetadataFailure::Partly {
+                    saved: Place::Jpeg,
+                    cause,
+                },
+                ..
+            }] if matches!(**cause, MetadataFailure::Sidecar(SidecarError::Io(_)))
+        ),
+        "{failed:?}"
+    );
+    assert!(rig.disk.file_content(SIDECAR).is_none());
+    assert_eq!(rig.jpeg_words(), ["x", "y", "z"]);
+}
+
+#[test]
+fn no_sidecar_is_made_over_jpeg_keywords_that_are_refused() {
+    let mut rig = Rig::new(true);
+    // `rdf:Alt` is not a keyword list; same length as `rdf:Bag`, so the segment length stays right.
+    let mut odd = jpeg_holding(&["x"]);
+    let mut replaced = 0;
+    for at in 0..odd.len() - 7 {
+        if &odd[at..at + 7] == b"rdf:Bag" {
+            odd[at..at + 7].copy_from_slice(b"rdf:Alt");
+            replaced += 1;
+        }
+    }
+    assert_eq!(replaced, 2);
+    rig.disk.add_file(PAIR_JPEG, &odd);
+    rig.coordinator.submit_to(RAW, add(&["z"]), 0, Some(PAIR_JPEG));
+    let (_, failed) = rig.settle();
+    assert!(
+        matches!(
+            &failed[..],
+            [NotSaved {
+                failure: MetadataFailure::InJpeg(cause),
+                ..
+            }] if matches!(**cause, MetadataFailure::Sidecar(SidecarError::Xmp(_)))
+        ),
+        "{failed:?}"
+    );
+    assert!(rig.disk.file_content(SIDECAR).is_none());
+    assert_eq!(rig.disk.file_content(PAIR_JPEG).expect("jpeg"), odd);
+}
+
+#[test]
+fn a_photo_not_read_yet_never_shows_a_list_with_only_the_new_word() {
+    let mut rig = Rig::new(false);
+    rig.disk.add_file(SIDECAR, &sidecar_holding(&["x"]));
+    rig.coordinator.submit(RAW, add(&["k"]));
+    assert!(rig.coordinator.value(RAW).keywords.is_empty());
+    assert!(rig.settle().1.is_empty());
+    assert!(rig.coordinator.value(RAW).keywords.is_empty());
+
+    rig.coordinator.request_read(RAW);
+    rig.settle();
+    assert_eq!(rig.coordinator.value(RAW).keywords.to_vec(), ["x", "k"]);
+}
+
+// ---- view model -------------------------------------------------------------------------------------------------------------
+
+/// `ReplaceFileW` in miniature (two renames), on files of the test root only.
+struct RenameReplacer;
+
+impl FileReplacer for RenameReplacer {
+    fn is_read_only(&self, path: &Path) -> io::Result<bool> {
+        Ok(std::fs::metadata(path)?.permissions().readonly())
+    }
+
+    fn replace(&self, target: &Path, replacement: &Path, displaced: &Path) -> io::Result<()> {
+        std::fs::rename(target, displaced)?;
+        std::fs::rename(replacement, target)
+    }
+}
+
+fn shown_words(env: &MainEnv, photo: &str) -> Vec<String> {
+    env.vm.metadata_value(photo).keywords.to_vec()
+}
+
+#[test]
+fn a_keyword_write_reads_the_file_again_and_shows_what_it_holds() {
+    let mut env = MainEnv::with_options(EnvOptions {
+        settings: Box::new(|settings| {
+            settings.raw_support_enabled = true;
+            settings.raw_pair_mode = RawPairMode::PreferJpeg;
+        }),
+        ..EnvOptions::default()
+    });
+    let settings_file = env.paths.metadata_settings_file();
+    std::fs::create_dir_all(settings_file.parent().expect("data folder")).expect("data folder");
+    std::fs::write(&settings_file, r#"{"ratingEnabled":true,"jpegXmp":true}"#).expect("settings");
+    let file_system: Arc<dyn FileSystem> = Arc::new(PhysicalFileSystem);
+    let writer = Arc::new(SettingsMetadataWriter::new(
+        file_system,
+        Arc::new(RenameReplacer),
+        Arc::new(SystemClock),
+        settings_file,
+        env.root.join("xmp-backup"),
+    ));
+    env.vm.set_metadata_writer(writer.clone(), true);
+    env.vm.set_rating_store(writer);
+    env.settle();
+    let (folder, _) = env.images("album", &["1.jpg", "1.cr3"]);
+    std::fs::write(Path::new(&folder).join("1.jpg"), jpeg_holding(&["x", "y"])).expect("photo");
+    env.open(&folder);
+    let shown = env.vm.catalog().current().expect("photo").path().to_owned();
+    assert_eq!(shown_words(&env, &shown), ["x", "y"]);
+
+    env.vm.apply_metadata(add(&["z"]), false);
+    env.settle();
+    assert_eq!(shown_words(&env, &shown), ["x", "y", "z"]);
+
+    // Another program saves the sidecar.
+    let sidecar = Path::new(&folder).join("1.xmp");
+    let bytes = std::fs::read(&sidecar).expect("sidecar");
+    let saved = patch(&bytes, &add(&["other"]), &LabelNames::default(), DATE)
+        .expect("patch")
+        .expect("a change");
+    std::fs::write(&sidecar, saved).expect("sidecar");
+
+    env.vm.apply_metadata(add(&["w"]), false);
+    env.settle();
+    assert_eq!(shown_words(&env, &shown), ["x", "y", "z", "other", "w"]);
+}
+
+/// Reads one word and refuses every write.
+struct Refusing;
+
+impl MetadataWriter for Refusing {
+    fn write(
+        &self,
+        _photo: &str,
+        _change: &XmpChange,
+        _expected: Option<&XmpChange>,
+    ) -> Result<Replaced, MetadataFailure> {
+        Err(MetadataFailure::Folder(io::Error::other("boom")))
+    }
+
+    fn read(&self, _photo: &str) -> Option<XmpMetadata> {
+        Some(XmpMetadata {
+            keywords: strings(&["x"]).into(),
+            ..XmpMetadata::default()
+        })
+    }
+}
+
+#[test]
+fn a_failed_keyword_write_is_told_and_the_saved_words_show_again() {
+    let mut env = MainEnv::with_options(EnvOptions {
+        settings: Box::new(|settings| settings.raw_support_enabled = false),
+        ..EnvOptions::default()
+    });
+    env.vm.set_metadata_writer(Arc::new(Refusing), true);
+    let (folder, _) = env.images("album", &["1.jpg", "1.cr3"]);
+    env.open(&folder);
+    let shown = env.vm.catalog().current().expect("photo").path().to_owned();
+
+    env.vm.apply_metadata(add(&["k"]), false);
+    assert_eq!(shown_words(&env, &shown), ["x", "k"]);
+    env.settle();
+
+    assert_eq!(shown_words(&env, &shown), ["x"]);
+    assert_eq!(env.vm.status_text(), "Keywords of 1.jpg was not saved: boom.");
+}
+
+// ---- index and texts --------------------------------------------------------------------------------------------------------
+
+#[derive(Default)]
+struct Disk(Mutex<Vec<String>>);
+
+impl MetadataSource for Disk {
+    fn exif(&self, _photo: &str) -> Option<ExifMeta> {
+        None
+    }
+
+    fn label_names(&self) -> LabelNames {
+        LabelNames::default()
+    }
+
+    fn xmp(&self, _photo: &str, _names: &LabelNames) -> XmpMeta {
+        XmpMeta {
+            keywords: lock(&self.0).clone().into(),
+            ..XmpMeta::default()
+        }
+    }
+}
+
+struct Idle;
+
+impl PreloadGate for Idle {
+    fn wait_idle(&self, _timeout: Duration) -> bool {
+        true
+    }
+}
+
+#[test]
+fn the_index_does_not_guess_keywords_and_reads_them_again_after_the_write() {
+    const PHOTO: &str = r"C:\p\a.jpg";
+    const XMP: Needs = Needs { exif: false, xmp: true };
+    let disk = Arc::new(Disk::default());
+    lock(&disk.0).push("x".to_owned());
+    let runner = ManualRunner::new();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&events);
+    let mut index = MetadataIndex::new(disk.clone(), Arc::new(Idle), runner.clone(), move |event| {
+        lock(&sink).push(event);
+    });
+    let settle = |index: &mut MetadataIndex| {
+        runner.run_all();
+        for event in lock(&events).drain(..) {
+            index.complete(event);
+        }
+    };
+    let words = |index: &MetadataIndex| index.meta(PHOTO).xmp.ready().map(|xmp| xmp.keywords.to_vec());
+
+    index.request([PHOTO], XMP);
+    settle(&mut index);
+    index.note_change(PHOTO, &add(&["k"]));
+    assert_eq!(words(&index), Some(strings(&["x"])));
+
+    lock(&disk.0).push("k".to_owned());
+    index.forget_change(PHOTO, &add(&["k"]));
+    assert_eq!(words(&index), None);
+    index.request([PHOTO], XMP);
+    settle(&mut index);
+    assert_eq!(words(&index), Some(strings(&["x", "k"])));
+}
+
+#[test]
+fn the_batch_question_names_the_words() {
+    let many = add(&["a", "b", "c", "d", "e", "f"]);
+    assert_eq!(batch_rating_texts::title("en", &many), "Change keywords");
+    assert_eq!(batch_rating_texts::undo_title("vi", &many), "Hoàn tác từ khoá");
+    assert_eq!(
+        batch_rating_texts::confirm("en", &many, 3, 0, true),
+        "Add \"a\", \"b\", \"c\", \"d\", \"e\", … to 3 photos?\n\
+         Keywords cannot be written into JPEG files without a RAW.\n\n\
+         Ctrl+Z takes it back while the app stays open."
+    );
+    let remove = XmpChange::Keywords(KeywordEdit::removing(strings(&["a"])));
+    assert_eq!(
+        batch_rating_texts::confirm("vi", &remove, 2, 0, false),
+        "Bỏ \"a\" khỏi 2 ảnh?\n\nCtrl+Z hoàn tác được khi ứng dụng còn mở."
+    );
+}

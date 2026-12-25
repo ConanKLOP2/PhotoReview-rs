@@ -612,8 +612,9 @@ impl MainViewModel {
             .undone()
             .map(|(photo, change)| (get_file_name(photo).to_owned(), field(change)));
         // After an undo the disk says what is shown: a sidecar may differ from what went back into the JPEG, and a
-        // label comes back as the text it was.
-        let reread = undone.is_some();
+        // label comes back as the text it was. After keywords too: what was laid over the known list is a guess, the
+        // file may hold another one (a new sidecar, another program's save).
+        let reread = undone.is_some() || matches!(written, Some((_, XmpChange::Keywords(_))));
         let rewritten = event.rewritten().cloned();
         // A sidecar read, done for every photo shown, changes nothing the workspace shows; a write does.
         let wrote = saved.is_some() || written.is_some() || undone.is_some() || rewritten.is_some();

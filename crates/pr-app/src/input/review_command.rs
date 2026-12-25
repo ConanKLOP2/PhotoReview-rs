@@ -294,7 +294,7 @@ impl ReviewCommand {
     }
 
     /// Rust-only (R5a): a rating, flag or colour-label key; `advance` = show the next photo afterwards. `None` for a
-    /// custom label, which no key sets.
+    /// custom label and for keywords, which no such key sets.
     pub fn metadata(change: &XmpChange, advance: bool) -> Option<Self> {
         let (kind, action_index) = match change {
             XmpChange::Rating(rating) => (ReviewCommandType::SetRating, i32::from(rating.stars())),
@@ -316,6 +316,7 @@ impl ReviewCommand {
                     Some(Label::Custom(_)) | None => return None,
                 },
             ),
+            XmpChange::Keywords(_) => return None,
         };
         Some(Self {
             kind,
