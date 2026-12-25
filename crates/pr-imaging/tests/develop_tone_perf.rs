@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape, Spot, SpotMode};
+use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape, Spot, SpotMode, Stroke};
 use pr_imaging::develop::lut::ToneLut;
 use pr_imaging::develop::plane_cache::PlaneCache;
 use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
@@ -505,5 +505,87 @@ fn render_time_of_detail_masks() {
         }
         look.locals = Some(Arc::new(locals));
         println!("{count} masks alone  {}", measure(|| render(&look)));
+    }
+}
+
+/// Stroke `index` of `strokes`, with `points` points.
+fn stroke(index: i32, strokes: i32, points: i32) -> Arc<Stroke> {
+    let points = (0..points)
+        .map(|step| Point {
+            x: 2_000 + 950 * step,
+            y: 3_000 + 94_000 * index / strokes + 500 * (step % 2),
+        })
+        .collect();
+    Arc::new(Stroke {
+        radius: 3_000,
+        hardness: 50,
+        flow: 80,
+        erase: index % 5 == 4,
+        points,
+    })
+}
+
+/// A brush mask of `strokes`.
+fn painted(strokes: &[Arc<Stroke>], exposure: i32) -> Look {
+    let mask = Mask {
+        on: true,
+        invert: false,
+        shape: Shape::Brush {
+            strokes: strokes.to_vec(),
+        },
+        tone: MaskTone {
+            exposure,
+            shadows: 30,
+            ..MaskTone::default()
+        },
+    };
+    Look {
+        locals: Some(Arc::new(Locals {
+            masks: vec![Arc::new(mask)],
+            spots: Vec::new(),
+        })),
+        ..Look::default()
+    }
+}
+
+/// A brush mask of 500 points and one of the most points a photo may have: `first`, `cached`, `moving` as for the other
+/// masks, and `painting` while the last stroke gets a point a render and the others stay the same objects, as in the app.
+#[test]
+#[ignore = "slow: timing for the ADR, allocates about 600 MB"]
+fn render_time_of_a_brush_mask() {
+    for (width, height) in [(1732, 1155), (2449, 1633), (8256, 5504)] {
+        let source = varied(width, height, PixelLayout::Bgr32);
+        println!("{width}x{height}:");
+        let render = |look: &Look| {
+            std::hint::black_box(render_look(&source, look).expect("render"));
+        };
+        for count in [5, 80] {
+            let mut strokes: Vec<Arc<Stroke>> = (0..count).map(|index| stroke(index, count, 100)).collect();
+            strokes.pop();
+            strokes.push(stroke(count - 1, count, 50));
+            let look = painted(&strokes, 20);
+            println!("    {count} strokes first    {}", measure(|| render(&look)));
+            let cache = Arc::new(PlaneCache::default());
+            let lease = cache.lease();
+            lease.run(|| render(&look));
+            println!(
+                "    {count} strokes cached   {}",
+                measure(|| lease.run(|| render(&look)))
+            );
+            let mut exposure = 20;
+            let moving = measure(|| {
+                exposure += 1;
+                lease.run(|| render(&painted(&strokes, exposure)));
+            });
+            println!("    {count} strokes moving   {moving}");
+            let mut last = 50;
+            let painting = measure(|| {
+                last += 1;
+                strokes.pop();
+                strokes.push(stroke(count - 1, count, last));
+                lease.run(|| render(&painted(&strokes, 20)));
+            });
+            println!("    {count} strokes painting {painting}");
+        }
     }
 }

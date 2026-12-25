@@ -303,7 +303,7 @@ Written 2026-12-26. "On `master`" means merged with that PR number. Decisions: t
 | Haze removal and surface detail | DH1, T1 | on `master` (#1064, speed #1074); patent check open |
 | Lens corrections | LN1 to LN3 and LN5, LN4 | on `master` (#1066, #1072) |
 | [Masks](adr/ADR-D-2026-12-26-local-adjustments.md) | M1, M2, M3, M4 and M5 | on `master` (#1034, #1058, #1066, #1073) |
-| | M6 speed and wording | on `master` (#1074); brush and spots not measured |
+| | M6 speed and wording | on `master` (#1074); numbers in the ADR |
 | Spots | SP1, SP2, SP3 | on `master` (#1023, #1071, #1076) |
 | Brush | B1, B2 | on `master` (#1058, #1075) |
 | | B3 tool | on `master` (#1082) |
