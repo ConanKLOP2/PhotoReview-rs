@@ -219,6 +219,18 @@ fn name_folder_and_kind_rules_read_only_the_paths() {
         assert_eq!(check(rule.clone(), &pair), expected, "{rule:?}");
     }
     assert_eq!(PhotoKind::of("a.png"), PhotoKind::Other);
+
+    // A UNC path starts with a separator, which an empty folder must not match.
+    let share = ["\\\\server\\share\\a.jpg"];
+    let share = facts(&share, None);
+    for (folder, expected) in [
+        ("", NoMatch),
+        ("\\", NoMatch),
+        ("/", NoMatch),
+        ("\\\\server\\share", Match),
+    ] {
+        assert_eq!(check(under(folder), &share), expected, "{folder:?}");
+    }
 }
 
 #[test]
@@ -252,6 +264,8 @@ fn edit_book() -> EditBook {
         entry("D:\\p\\neutral.jpg", ""),
         entry("D:\\p\\gone.jpg", r#","exposure":10,"gone":true"#),
         entry("D:\\p\\newer.jpg", r#","develop":{"process":99}"#),
+        entry("D:\\p\\gone-neutral.jpg", r#","gone":true"#),
+        entry("D:\\p\\gone-newer.jpg", r#","develop":{"process":99},"gone":true"#),
     ];
     let root = TempRoot::new("query-edits");
     let file = root.path().join("edits.json");
@@ -260,7 +274,7 @@ fn edit_book() -> EditBook {
 }
 
 #[test]
-fn edited_rule_ignores_neutral_and_gone_entries() {
+fn edited_rule_ignores_neutral_entries_and_cannot_tell_from_a_gone_or_unreadable_one() {
     let book = edit_book();
     let found = |wanted: bool, members: &[&str]| {
         let facts = PhotoFacts {
@@ -273,7 +287,9 @@ fn edited_rule_ignores_neutral_and_gone_entries() {
         ("D:\\p\\edited.jpg", Match),
         ("D:\\P\\DEVELOPED.JPG", Match),
         ("D:\\p\\neutral.jpg", NoMatch),
-        ("D:\\p\\gone.jpg", NoMatch),
+        ("D:\\p\\gone.jpg", Pending),
+        ("D:\\p\\gone-neutral.jpg", NoMatch),
+        ("D:\\p\\gone-newer.jpg", Pending),
         ("D:\\p\\none.jpg", NoMatch),
         ("D:\\p\\newer.jpg", Pending),
     ] {
@@ -282,6 +298,8 @@ fn edited_rule_ignores_neutral_and_gone_entries() {
     assert_eq!(found(false, &["D:\\p\\neutral.jpg"]), Match);
     assert_eq!(found(false, &["D:\\p\\edited.jpg"]), NoMatch);
     assert_eq!(found(false, &["D:\\p\\newer.jpg"]), Pending);
+    assert_eq!(found(false, &["D:\\p\\gone.jpg"]), Pending);
+    assert_eq!(found(true, &["D:\\p\\gone.jpg", "D:\\p\\edited.jpg"]), Match);
     assert_eq!(found(true, &["D:\\p\\newer.jpg", "D:\\p\\edited.jpg"]), Match);
 }
 

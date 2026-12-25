@@ -53,7 +53,8 @@ pub enum Rule {
     FolderUnder(String),
     /// Either file of a RAW+JPEG pair counts.
     Kind(PhotoKind),
-    /// Has an edit (`true`) or has none (`false`), by the live entries of `edits.json` at the paths of the photo.
+    /// Has an edit (`true`) or has none (`false`), by the entries of `edits.json` at the paths of the photo. Pending
+    /// when only an entry marked `gone` or one this build cannot read says it might have one.
     Edited(bool),
     /// The photo, or either file of a pair, is in the collection of this name.
     Collection(String),
@@ -181,16 +182,13 @@ pub struct Needs {
     pub collections: bool,
 }
 
-/// Whether a live entry at one of `paths` changes the picture; `None` when that cannot be told because the only
-/// candidates are entries this build cannot read. Entries marked `gone` belong to another picture or a left path.
+/// Whether a live entry at one of `paths` changes the picture; `None` when that cannot be told: an entry this build
+/// cannot read, or only a `gone` one that changes it. [`EditBook::find`] still applies a `gone` entry to its picture
+/// when that was moved back, and only the file's content tells that from another picture at the path.
 fn edited(book: &EditBook, paths: &[&str]) -> Option<bool> {
     let mut unknown = false;
-    for entry in paths
-        .iter()
-        .filter_map(|path| book.entry(path))
-        .filter(|entry| !entry.gone)
-    {
-        if !entry.readable {
+    for entry in paths.iter().filter_map(|path| book.entry(path)) {
+        if !entry.readable || (entry.gone && !entry.recipe.is_neutral()) {
             unknown = true;
         } else if !entry.recipe.is_neutral() {
             return Some(true);
