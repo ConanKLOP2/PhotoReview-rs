@@ -385,6 +385,33 @@ fn feed_preload_controller_forwards_every_method() {
     assert!(cancelled_run.wait_timeout(Duration::from_secs(10)));
     assert!(was_running);
     assert!(cancelled, "cancel reached the active scheduler token");
+    // A folder larger than the low-resource window: the whole of it is preloaded unless the switch reached the scheduler.
+    let folder: Vec<_> = (0..40)
+        .map(|i| {
+            root.path()
+                .join(format!("low-{i:02}.jpg"))
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    for path in &folder {
+        target.fs.add_file(path, &[1]);
+    }
+    catalog.reset(
+        folder
+            .iter()
+            .map(|path| pr_core::catalog::types::CatalogEntry::new(path).unwrap())
+            .collect(),
+        RawPairMode::default(),
+        None,
+    );
+    controller.catalog_changed(&catalog);
+    controller.set_low_resource(true);
+    target.cached.lock().unwrap().clear();
+    assert!(controller.preload_around(0).wait_timeout(Duration::from_secs(10)));
+    // Eight ahead of the first photo; there is nothing behind it.
+    assert_eq!(target.cached.lock().unwrap().len(), 8);
+    controller.set_low_resource(false);
     // Empty catalog keeps pace checks independent of background decode timing.
     catalog.reset(Vec::new(), RawPairMode::default(), None);
     controller.catalog_changed(&catalog);
