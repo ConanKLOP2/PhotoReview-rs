@@ -39,6 +39,7 @@ use crate::coordinators::file_action_gate::{GateTurn, QueuedOutcome};
 use crate::coordinators::file_actions::recycle::{
     FileActionController, FileActionCx, FileActionDone, FileActionEvent, FileActionStep,
 };
+use crate::coordinators::file_actions::undo::ViewScope;
 use crate::coordinators::rename::FileRenameStatus;
 use crate::localization::batch_texts;
 use crate::localization::feature_texts::ExportText;
@@ -174,7 +175,7 @@ pub(super) struct QueuedFileCommand {
 #[derive(Debug, Clone)]
 pub(super) struct UndoContext {
     pub undo_epoch: i64,
-    pub current_folder: Option<String>,
+    pub scope: Option<ViewScope>,
 }
 
 impl MainViewModel {
@@ -200,7 +201,7 @@ impl MainViewModel {
     /// sent the event inside the call, so the inbox is drained at once (the confirmation dialog of the C# prefix appears without a
     /// dispatcher hop); `Queued` waits for the successor post.
     pub(super) fn submit_queued(&mut self, kind: QueuedKind) -> ChangeSet {
-        // Rust-only: every kind here acts on files, and a list allows none.
+        // Rust-only: every kind here acts on files, and none may while a list is being read.
         if self.files_are_refused() {
             return self.show_not_in_list();
         }
@@ -346,7 +347,7 @@ impl MainViewModel {
     /// its turn and waits (`AfterWrites::FileTurn`); once it runs, later writes of that base name wait for it. It waits
     /// the same way for a running collection toggle (L8), which would else write the path the photo had.
     pub(super) fn run_queued_command(&mut self, ticket: u64, turn: GateTurn) -> ChangeSet {
-        // Rust-only: pressed in a folder, but a list is shown, or on its way, now.
+        // Rust-only: a list is on its way now.
         if self.files_are_refused() {
             self.queued_file_commands.remove(&ticket);
             turn.finish();
@@ -661,18 +662,17 @@ impl MainViewModel {
         }
         self.sink
             .prepare_rename_keep(!self.presenter.is_compare_visible() && !self.presenter.is_present_in_flight());
-        let current_folder = self.current_session.as_ref().map(|session| session.folder.clone());
+        let scope = self.view_scope();
         self.undo_context = Some(UndoContext {
             undo_epoch,
-            current_folder: current_folder.clone(),
+            scope: scope.clone(),
         });
         let step = {
             let mut cx = FileActionCx {
                 catalog: &mut self.catalog,
                 sink: &mut self.sink,
             };
-            self.file_action_controller
-                .undo_last(&mut cx, current_folder.as_deref())
+            self.file_action_controller.undo_last_in(&mut cx, scope)
         };
         self.handle_step(step)
     }
@@ -716,14 +716,11 @@ impl MainViewModel {
     /// C# `UndoCoreAsync` lines 647 to 663, run when the controller reports `Done(Undone(result))`: when
     /// `FileActionController::restores_outside_folder(result, current_folder)`: `reload_path = reload_path_after_undo(result)`,
     /// `folder = parent directory of reload_path` (non-empty), then `open_folder_core(folder, Some(reload_path), Some(undo_epoch),
-    /// OpenPurpose::UndoReopen { error_message })` and the gate turn stays held until that open finishes (`finish_open` releases it);
+    /// OpenPurpose::UndoReopen { .. })` and the gate turn stays held until that open finishes (`finish_open` releases it);
     /// otherwise the turn finishes now.
     pub(super) fn finish_undo(&mut self, ctx: UndoContext, result: Option<UndoResult>) -> ChangeSet {
-        let UndoContext {
-            undo_epoch,
-            current_folder,
-        } = ctx;
-        if FileActionController::restores_outside_folder(result.as_ref(), current_folder.as_deref()) {
+        let UndoContext { undo_epoch, scope } = ctx;
+        if FileActionController::restores_outside_view(result.as_ref(), scope.as_ref()) {
             // Open at a member that really came back: `source` (first manifest member) may be a permanently deleted one.
             let reload_path = result.as_ref().and_then(FileActionController::reload_path_after_undo);
             let folder = reload_path
@@ -735,11 +732,15 @@ impl MainViewModel {
                 // R09: the undo awaited; a folder the user opened meanwhile must not be replaced by the undo's source folder (the file
                 // is restored on disk either way), nor get this undo's status.
                 let error_message = result.and_then(|undone| undone.error_message);
+                let leaves_list = matches!(scope, Some(ViewScope::List(_)));
                 match self.open_folder_core(
                     &folder,
                     Some(&reload_path),
                     Some(undo_epoch),
-                    OpenPurpose::UndoReopen { error_message },
+                    OpenPurpose::UndoReopen {
+                        error_message,
+                        leaves_list,
+                    },
                 ) {
                     Ok(changes) => return changes,
                     Err(error) => self.log.error("The folder reopen after an undo failed", Some(&error)),
@@ -1113,7 +1114,7 @@ impl MainViewModel {
     /// controller reports `Done` / `Canceled`. No-op while anything holds the gate.
     pub fn remove_duplicates(&mut self, remove_numbered: bool) -> ChangeSet {
         // Rust-only: duplicates are looked for in one folder.
-        if self.files_are_refused() {
+        if self.files_are_refused() || self.is_list_view() {
             return self.show_not_in_list();
         }
         let gate = self.file_action_gate.clone();
@@ -1137,7 +1138,7 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         // Rust-only: a list was asked for while the rating writes ran.
-        if self.files_are_refused() {
+        if self.files_are_refused() || self.is_list_view() {
             if let Some(turn) = self.duplicate_gate_turn.take() {
                 turn.finish();
             }

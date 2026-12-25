@@ -12,7 +12,7 @@
 //! | `keywords` | Rust-only: adding and removing keywords |
 //! | `library` | Rust-only (L5): the filtered or sorted view and its metadata index |
 //! | `collections` | Rust-only (L8): collections and the Quick Collection |
-//! | `list_view` | Rust-only: a collection or a search result shown across folders, without a session or file actions |
+//! | `list_view` | Rust-only: a collection or a search result shown across folders, without a session |
 //! | `library_roots` | Rust-only: the library folders, their updates and the searches over them |
 //! | `searches` | Rust-only: saved filters and their rule editor |
 //! | `export` | Rust-only (E6): the JPEG export |

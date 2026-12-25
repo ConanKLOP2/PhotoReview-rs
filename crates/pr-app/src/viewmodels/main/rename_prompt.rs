@@ -17,7 +17,7 @@ impl MainViewModel {
             self.pending_rename_prompt = None;
             return ChangeSet::default();
         }
-        // Rust-only: a list allows no file action.
+        // Rust-only: no file action while a list is being read.
         if self.files_are_refused() {
             return self.show_not_in_list();
         }

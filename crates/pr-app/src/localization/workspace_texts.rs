@@ -105,6 +105,8 @@ pub enum WorkspaceText {
     BackToFolder,
     /// A command for files or a folder while a list is shown.
     NotInList,
+    /// An Undo in a list brought back a photo the list does not hold.
+    UndoLeavesList,
 }
 
 impl WorkspaceText {
@@ -193,6 +195,7 @@ impl WorkspaceText {
         Self::RunAgain,
         Self::BackToFolder,
         Self::NotInList,
+        Self::UndoLeavesList,
     ];
 }
 
@@ -281,6 +284,7 @@ fn english(text: WorkspaceText) -> String {
         WorkspaceText::RunAgain => "Run again".to_owned(),
         WorkspaceText::BackToFolder => "Back to folder".to_owned(),
         WorkspaceText::NotInList => "Not available for a list from several folders: open a folder first".to_owned(),
+        WorkspaceText::UndoLeavesList => "Undo: the photo is not in this list, opening its folder".to_owned(),
     }
 }
 
@@ -369,6 +373,7 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::RunAgain => "Chạy lại".to_owned(),
         WorkspaceText::BackToFolder => "Trở về thư mục".to_owned(),
         WorkspaceText::NotInList => "Không dùng được với danh sách từ nhiều thư mục: hãy mở một thư mục".to_owned(),
+        WorkspaceText::UndoLeavesList => "Hoàn tác: ảnh không thuộc danh sách này, đang mở thư mục của ảnh".to_owned(),
     }
 }
 

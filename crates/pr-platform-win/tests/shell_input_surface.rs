@@ -396,6 +396,11 @@ fn index(rig: &FeatureRig) -> i32 {
     rig.env.borrow().vm.current_index()
 }
 
+/// One view-model call, after the question whether a list is shown for a command that a list refuses.
+fn calls_of(kind: ReviewCommandType) -> u32 {
+    1 + u32::from(!list_view_allows(kind))
+}
+
 // new (C# ExecuteAsync switch): each arm reaches the view model exactly once; the arms that have an observable effect assert it.
 #[test]
 fn execute_table_maps_each_command_to_one_view_model_call() {
@@ -442,8 +447,7 @@ fn execute_table_maps_each_command_to_one_view_model_call() {
     ] {
         let before = rig.vm_calls();
         execute(&rig, kind);
-        let asked = u32::from(!list_view_allows(kind));
-        assert_eq!(before + 1 + asked, rig.vm_calls(), "{kind:?}");
+        assert_eq!(before + calls_of(kind), rig.vm_calls(), "{kind:?}");
     }
     let before = rig.vm_calls();
     rig.input
@@ -454,13 +458,18 @@ fn execute_table_maps_each_command_to_one_view_model_call() {
         .input_host()
         .execute(ReviewCommand::copy_to_folder(false))
         .expect("copy");
-    assert_eq!(before + 4, rig.vm_calls(), "MoveToFolder, CopyToFolder");
+    let expected = calls_of(ReviewCommandType::MoveToFolder) + calls_of(ReviewCommandType::CopyToFolder);
+    assert_eq!(before + expected, rig.vm_calls(), "MoveToFolder, CopyToFolder");
     let before = rig.vm_calls();
     rig.input
         .input_host()
         .execute(ReviewCommand::action(0))
         .expect("run action");
-    assert_eq!(before + 2, rig.vm_calls(), "RunAction");
+    assert_eq!(
+        before + calls_of(ReviewCommandType::RunAction),
+        rig.vm_calls(),
+        "RunAction"
+    );
     assert!(
         rig.statuses().is_empty(),
         "no arm reported a failure: {:?}",
@@ -554,7 +563,7 @@ fn run_action_with_an_index_outside_the_list_is_one_view_model_call() {
     host.execute(ReviewCommand::action(99)).expect("out of range");
     host.execute(ReviewCommand::action(-1)).expect("negative");
 
-    assert_eq!(before + 4, rig.vm_calls());
+    assert_eq!(before + 2 * calls_of(ReviewCommandType::RunAction), rig.vm_calls());
     assert!(host.has_images());
     assert!(!host.is_compare_visible());
     assert!(!host.current_has_capture_pair());

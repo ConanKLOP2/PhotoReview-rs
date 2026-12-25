@@ -28,6 +28,7 @@ use pr_core::text::dotnet_path::{get_directory_name, get_file_name};
 use pr_core::text::ignore_case_key;
 
 use super::collections::CollectionOp;
+use super::list_view::ListOf;
 use super::navigation::OpenPurpose;
 use super::notify_move::SinkAction;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
@@ -81,6 +82,8 @@ struct Progress {
     shown: Option<String>,
     /// `ReviewCatalog::reset_count` of the list the photos were taken out of.
     resets: u64,
+    /// The list from several folders they were taken out of; `None` for a folder.
+    view: Option<(ListOf, String)>,
 }
 
 /// How one photo ended; `None`: its job panicked.
@@ -118,6 +121,7 @@ struct TakenBatch {
     operation: FileOperationType,
     /// `ReviewCatalog::reset_count` of the list it was taken out of.
     resets: u64,
+    view: Option<(ListOf, String)>,
     entries: Vec<TakenOut>,
 }
 
@@ -130,6 +134,15 @@ enum BatchTo {
     Picked { force_picker: bool },
     /// The destination of a configured action, maybe relative to the photo folder.
     Folder(String),
+}
+
+/// How many folders the photos of `items` are in.
+fn folder_count(items: &[BatchItem]) -> usize {
+    items
+        .iter()
+        .map(|item| ignore_case_key(get_directory_name(&item.target.source).as_deref().unwrap_or_default()))
+        .collect::<HashSet<_>>()
+        .len()
 }
 
 /// The image files an entry stands for.
@@ -220,7 +233,7 @@ impl MainViewModel {
         if self.is_closed {
             return ChangeSet::default();
         }
-        // Rust-only: a list allows no file action.
+        // Rust-only: no file action while a list is being read.
         if self.files_are_refused() {
             return self.show_not_in_list();
         }
@@ -439,7 +452,7 @@ impl MainViewModel {
             self.dialog_service.show_error(&title, &text);
             return self.set_failure_status(&text);
         }
-        let question = self.language_text(|code| match operation {
+        let mut question = self.language_text(|code| match operation {
             FileOperationType::Recycle => batch_texts::confirm_delete(
                 code,
                 plan.items.len(),
@@ -450,6 +463,10 @@ impl MainViewModel {
             ),
             FileOperationType::Move | FileOperationType::Copy => batch_texts::confirm_transfer(code, &transfer),
         });
+        if self.is_list_view() {
+            let folders = folder_count(&plan.items);
+            question.push_str(&self.language_text(|code| batch_texts::folders_line(code, folders)));
+        }
         let folder_before = self.clock.current_folder();
         if !self.dialog_service.show_confirmation(&title, &question) {
             self.drop_batch();
@@ -511,6 +528,7 @@ impl MainViewModel {
             result.merge(self.notify_navigation_state_changed());
         }
         let shown = self.current_path();
+        let view = self.shown_list_id();
         if let Some(run) = self.batch.files.as_mut() {
             run.progress = Some(Progress {
                 items: plan.items,
@@ -519,6 +537,7 @@ impl MainViewModel {
                 stop: None,
                 shown,
                 resets: self.catalog.reset_count(),
+                view,
             });
         }
         result.merge(self.submit_batch_item());
@@ -722,6 +741,7 @@ impl MainViewModel {
             stop,
             shown,
             resets,
+            view,
         } = progress;
         // Read before anything returns to the list: what the user did while the files ran.
         let stayed = self.current_path() == shown;
@@ -801,6 +821,7 @@ impl MainViewModel {
             self.batch.taken = Some(TakenBatch {
                 operation,
                 resets,
+                view,
                 entries: gone,
             });
         }
@@ -1116,6 +1137,13 @@ impl MainViewModel {
                 .as_ref()
                 .is_some_and(|taken| taken.resets == self.catalog.reset_count());
         let summary = self.language_text(|code| batch_texts::undo_summary(code, run.restored, run.total));
+        // The same list read again since the batch, or one that holds a returned photo: its files are read once more
+        // instead of opening a folder.
+        let read_again = still_here
+            && !same_list
+            && !run.back.is_empty()
+            && (self.shows_list(self.batch.taken.as_ref().and_then(|taken| taken.view.as_ref()))
+                || self.shown_list_holds(&run.back));
         let mut result = ChangeSet::default();
         if same_list && let Some(taken) = self.batch.taken.take() {
             let keys: HashSet<String> = run.back.iter().map(|path| ignore_case_key(path)).collect();
@@ -1130,6 +1158,7 @@ impl MainViewModel {
             self.batch.taken = Some(TakenBatch {
                 operation: taken.operation,
                 resets: taken.resets,
+                view: taken.view,
                 entries: kept,
             });
             if !listed.is_empty() {
@@ -1159,15 +1188,20 @@ impl MainViewModel {
         // The photos belong to another folder load: open their folder once; the turn is held until that is over.
         if still_here
             && !same_list
+            && !read_again
             && let Some(path) = run.back.first()
             && let Some(folder) = get_directory_name(path).filter(|folder| !folder.is_empty())
         {
             let error_message = (!complete).then(|| summary.clone());
+            let leaves_list = self.is_list_view();
             match self.open_folder_core(
                 &folder,
                 Some(path),
                 Some(run.epoch),
-                OpenPurpose::UndoReopen { error_message },
+                OpenPurpose::UndoReopen {
+                    error_message,
+                    leaves_list,
+                },
             ) {
                 Ok(changes) => {
                     result.merge(changes);
@@ -1181,6 +1215,9 @@ impl MainViewModel {
             self.queue_collection_op(CollectionOp::Load);
         }
         result.merge(self.try_apply_view());
+        if read_again {
+            result.merge(self.read_shown_list_again());
+        }
         if still_here {
             result.merge(if complete {
                 self.set_status_text(&summary)

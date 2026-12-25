@@ -8,16 +8,19 @@
 #![allow(clippy::enum_variant_names)]
 
 use std::cmp::{Ordering, max};
+use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::Arc;
 
-use pr_core::catalog::types::CaptureGroup;
+use pr_core::catalog::sorting::sort_entries;
+use pr_core::catalog::types::{CaptureGroup, CatalogEntry};
 use pr_core::file_actions::companions::is_companion_path;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::file_actions::types::UndoResult;
-use pr_core::model::FileOperationType;
+use pr_core::model::{FileOperationType, ImageSortMode};
 use pr_core::text::dotnet_path::{get_directory_name, get_file_name};
-use pr_core::text::{eq_ignore_case, ignore_case_key};
+use pr_core::text::{cmp_ignore_case, eq_ignore_case, ignore_case_key};
 use pr_l10n::keys;
 
 use super::actions::{ParkedTail, describe_panic};
@@ -36,14 +39,57 @@ pub struct MovePosition {
     pub group: Option<CaptureGroup>,
 }
 
+/// Rust-only: the photos the window shows, as an undo asks about them.
+#[derive(Debug, Clone)]
+pub enum ViewScope {
+    /// The files of one folder.
+    Folder(String),
+    /// A list from several folders: `ignore_case_key` of its photos, also of the paths a listed photo left.
+    List(Arc<HashSet<String>>),
+}
+
+impl ViewScope {
+    pub fn list<'a>(paths: impl IntoIterator<Item = &'a String>) -> Self {
+        Self::List(Arc::new(paths.into_iter().map(|path| ignore_case_key(path)).collect()))
+    }
+
+    /// Whether the file at `path` is in the view by itself.
+    pub fn contains(&self, path: &str) -> bool {
+        match self {
+            Self::Folder(folder) => FileActionController::is_in_folder(path, Some(folder)),
+            Self::List(keys) => keys.contains(&ignore_case_key(path)),
+        }
+    }
+
+    /// Whether `path`, a file of the undone action, belongs to the view. The files of one action are one photo of a
+    /// list, so there one listed file (a capture partner or a sidecar is not listed by itself) brings the others.
+    /// A list read after the action has the photo where the Undo takes it from.
+    fn holds(&self, result: &UndoResult, path: &str) -> bool {
+        match self {
+            Self::Folder(_) => self.contains(path),
+            Self::List(_) => {
+                self.contains(path)
+                    || self.contains(&result.source)
+                    || result.destination.as_deref().is_some_and(|at| self.contains(at))
+                    || restored_from(result, None).iter().any(|(was, _)| self.contains(was))
+                    || result
+                        .restored_paths
+                        .iter()
+                        .flatten()
+                        .any(|restored| self.contains(restored))
+            }
+        }
+    }
+}
+
 /// What an undo remembers while the worker runs it.
 #[derive(Debug)]
 pub(super) struct InFlightUndo {
     pub ticket: u64,
     /// C# `folderGen`, read BEFORE `undo_last` started.
     pub folder_gen: i64,
-    /// The `currentFolder` argument.
-    pub current_folder: Option<String>,
+    /// The `currentFolder` argument, or the list on screen.
+    pub scope: Option<ViewScope>,
     pub rename_identity: Option<pr_core::file_actions::undo::UndoActionIdentity>,
 }
 
@@ -73,7 +119,13 @@ impl FileActionController {
     /// C# `UndoLastAsync(currentFolder)`. `None` undo service -> `Done(Undone(None))`. Otherwise `folder_gen =
     /// clock.current_folder()`, submit `undo_service.lock().undo_last()` on `WorkerLane::FileAction`, return `Pending`
     /// (a poisoned lock is recovered with `PoisonError::into_inner`).
-    pub fn undo_last(&mut self, _cx: &mut FileActionCx<'_>, current_folder: Option<&str>) -> FileActionStep {
+    pub fn undo_last(&mut self, cx: &mut FileActionCx<'_>, current_folder: Option<&str>) -> FileActionStep {
+        let scope = current_folder.map(|folder| ViewScope::Folder(folder.to_owned()));
+        self.undo_last_in(cx, scope)
+    }
+
+    /// [`Self::undo_last`] for what the window shows: a folder or a list from several folders.
+    pub fn undo_last_in(&mut self, _cx: &mut FileActionCx<'_>, scope: Option<ViewScope>) -> FileActionStep {
         let Some(undo) = self.deps.undo_service.clone() else {
             return FileActionStep::Done(FileActionDone::Undone(None));
         };
@@ -102,7 +154,7 @@ impl FileActionController {
         self.undo_in_flight = Some(InFlightUndo {
             ticket,
             folder_gen,
-            current_folder: current_folder.map(str::to_string),
+            scope,
             rename_identity,
         });
         // Rust-only (L7): the names a rename undo goes back from are known here only.
@@ -164,7 +216,8 @@ impl FileActionController {
             cx.sink.note_journal_not_saved();
         }
         let folder_gen = flight.folder_gen;
-        let current_folder = flight.current_folder.as_deref();
+        let scope = flight.scope.as_ref();
+        let holds = |result: &UndoResult, path: &str| scope.is_some_and(|scope| scope.holds(result, path));
         // A panicked undo has no source, so it needs its own flag.
         let failed = panicked || undo_is_failure(&result);
 
@@ -172,7 +225,7 @@ impl FileActionController {
         if rename_undo && !self.deps.clock.is_folder_current(folder_gen) {
             return undone(result);
         }
-        let in_folder = !result.source.is_empty() && Self::is_in_folder(&result.source, current_folder);
+        let in_folder = !result.source.is_empty() && holds(&result, &result.source);
         // C# TryHandleRenameUndoAsync returns false for a successful restore outside this folder;
         // continue through the generic path below so its move-position/session handling still runs.
         if rename_undo && (in_folder || !result.succeeded) {
@@ -240,18 +293,15 @@ impl FileActionController {
             if self.deps.clock.is_folder_current(folder_gen)
                 && let Some(partial) = result.restored_paths.as_ref().filter(|p| !p.is_empty())
                 && !result.source.is_empty()
-                && Self::is_in_folder(&result.source, current_folder)
+                && holds(&result, &result.source)
             {
-                let in_folder: Vec<String> = partial
-                    .iter()
-                    .filter(|p| Self::is_in_folder(p, current_folder))
-                    .cloned()
-                    .collect();
+                let in_folder: Vec<String> = partial.iter().filter(|p| holds(&result, p)).cloned().collect();
                 if !in_folder.is_empty() {
                     // Move and Recycle both go back to their remembered review position. When the catalog was empty nothing is
                     // on screen: present the restored entry, otherwise keep showing the current photo.
+                    Self::drop_left_places(cx, scope, &result);
                     let was_empty = cx.catalog.count() == 0;
-                    self.insert_restored_move(cx, &result.source, Some(&in_folder), true);
+                    self.insert_restored_move(cx, scope, &result.source, Some(&in_folder), true);
                     cx.sink.on_catalog_changed(None);
                     if was_empty && cx.catalog.count() > 0 {
                         cx.sink.present(max(cx.catalog.current_index(), 0));
@@ -274,22 +324,22 @@ impl FileActionController {
 
         // a Move/Recycle made in another folder is restored there, not into this folder's catalog; the caller opens that
         // folder at the restored file (see `restores_outside_folder`).
-        if Self::restores_outside_folder(Some(&result), current_folder) {
+        if Self::restores_outside_view(Some(&result), scope) {
             // The caller reloads the folder, which rebuilds the catalog from disk and presents the restored photo once.
             self.take_move_position(&result.source);
-            if Self::is_in_folder(&result.source, current_folder) {
+            if holds(&result, &result.source) {
                 cx.sink.on_catalog_changed(None);
                 cx.sink.update_session_path(&result.source);
             }
         } else if result.operation == Some(FileOperationType::Recycle)
             && !result.source.is_empty()
-            && Self::is_in_folder(&result.source, current_folder)
+            && holds(&result, &result.source)
         {
             // A Recycle undone in the folder it was made in: the photo goes back to its remembered review position without
             // reloading, and the photo on screen stays the one the user is reviewing. Only an empty catalog presents.
-            let restored = Self::in_folder_paths(&result, current_folder);
+            let restored = Self::in_view_paths(&result, scope);
             let was_empty = cx.catalog.count() == 0;
-            self.insert_restored_move(cx, &result.source, restored.as_deref(), false);
+            self.insert_restored_move(cx, scope, &result.source, restored.as_deref(), false);
             cx.sink.on_catalog_changed(None);
             if was_empty && cx.catalog.count() > 0 {
                 let reload = Self::reload_path_after_undo(&result).unwrap_or_else(|| result.source.clone());
@@ -315,10 +365,11 @@ impl FileActionController {
             cx.sink.update_session_path(&session);
         } else if result.operation == Some(FileOperationType::Move)
             && !result.source.is_empty()
-            && Self::is_in_folder(&result.source, current_folder)
+            && holds(&result, &result.source)
         {
-            let restored = Self::in_folder_paths(&result, current_folder);
-            self.insert_restored_move(cx, &result.source, restored.as_deref(), false);
+            let restored = Self::in_view_paths(&result, scope);
+            Self::drop_left_places(cx, scope, &result);
+            self.insert_restored_move(cx, scope, &result.source, restored.as_deref(), false);
             cx.sink.on_catalog_changed(None);
             let index = cx.catalog.index_of(&result.source);
             if index >= 0 {
@@ -343,15 +394,48 @@ impl FileActionController {
         restored_from(result, rename.then_some(&self.renamed_to))
     }
 
-    /// The restored paths of a capture undo that are in the current folder (`None` when the result lists none).
-    fn in_folder_paths(result: &UndoResult, current_folder: Option<&str>) -> Option<Vec<String>> {
+    /// The restored paths of a capture undo that belong to the view (`None` when the result lists none).
+    fn in_view_paths(result: &UndoResult, scope: Option<&ViewScope>) -> Option<Vec<String>> {
         result.restored_paths.as_ref().filter(|p| !p.is_empty()).map(|paths| {
             paths
                 .iter()
-                .filter(|p| Self::is_in_folder(p, current_folder))
+                .filter(|p| scope.is_some_and(|scope| scope.holds(result, p)))
                 .cloned()
                 .collect()
         })
+    }
+
+    /// Rust-only: [`Self::restores_outside_folder`] for what the window shows. A list holds a photo of any folder.
+    pub fn restores_outside_view(result: Option<&UndoResult>, scope: Option<&ViewScope>) -> bool {
+        let Some(result) = result else {
+            return false;
+        };
+        match scope {
+            Some(ViewScope::Folder(folder)) => Self::restores_outside_folder(Some(result), Some(folder)),
+            Some(scope @ ViewScope::List(_)) => {
+                Self::restores_outside_folder(Some(result), None) && !scope.holds(result, &result.source)
+            }
+            None => Self::restores_outside_folder(Some(result), None),
+        }
+    }
+
+    /// Rust-only: a list read again after a Move shows the photo at the destination. The Undo took the file from
+    /// there, so that entry goes before the photo is listed at its old path. A folder never lists both.
+    fn drop_left_places(cx: &mut FileActionCx<'_>, scope: Option<&ViewScope>, result: &UndoResult) {
+        if !matches!(scope, Some(ViewScope::List(_))) {
+            return;
+        }
+        for (left, restored) in restored_from(result, None).iter() {
+            if eq_ignore_case(left, restored) {
+                continue;
+            }
+            // Also an entry a filter hides.
+            let listed = (cx.catalog.count(), cx.catalog.hidden_count());
+            cx.catalog.remove(left);
+            if (cx.catalog.count(), cx.catalog.hidden_count()) != listed {
+                cx.sink.on_catalog_changed(Some(left));
+            }
+        }
     }
 
     /// `UpdateSessionPath(current ?? source)` + `NotifyNavigationStateChanged` of the failed-undo branch.
@@ -448,13 +532,16 @@ impl FileActionController {
         }
     }
 
-    /// C# `InsertRestoredMove(source, restoredPaths, keepPosition)`: index 0 when the remembered predecessor is `None`; the index
-    /// after the predecessor when it is still listed; else `sorted_insert_index(source)`. `restored_paths` non-empty ->
-    /// `catalog.restore_members(paths, index, position.group, settings.raw_support_enabled)`, else `catalog.restore(source, index)`.
-    /// `keep_position` peeks instead of taking the remembered position (a partly failed undo is retried).
+    /// C# `InsertRestoredMove(source, restoredPaths, keepPosition)`: index 0 when the remembered predecessor is `None`;
+    /// the index after the predecessor when it is still listed; else `sorted_insert_index(source)` (a list from several
+    /// folders always takes `list_sorted_index`). `restored_paths` non-empty ->
+    /// `catalog.restore_members(paths, index, position.group, settings.raw_support_enabled)`, else
+    /// `catalog.restore(source, index)`. `keep_position` peeks instead of taking the remembered position (a partly failed
+    /// undo is retried).
     pub(super) fn insert_restored_move(
         &mut self,
         cx: &mut FileActionCx<'_>,
+        scope: Option<&ViewScope>,
         source: &str,
         restored_paths: Option<&[String]>,
         keep_position: bool,
@@ -464,7 +551,9 @@ impl FileActionController {
         } else {
             self.take_move_position(source)
         };
+        // Rust-only: a list may have been sorted anew since the photo left it, so its place comes from the whole order.
         let index = match &position {
+            _ if matches!(scope, Some(ViewScope::List(_))) => self.list_sorted_index(cx, source),
             Some(p) if p.previous_path.is_none() => 0,
             Some(MovePosition {
                 previous_path: Some(previous),
@@ -495,6 +584,34 @@ impl FileActionController {
                 cx.catalog.restore(source, index);
             }
         }
+    }
+
+    /// Rust-only: where `path` sits in a list ordered as a list is read: by the sort mode, ties in full-path order.
+    /// A view that was applied keeps its own order and ignores this index.
+    fn list_sorted_index(&self, cx: &FileActionCx<'_>, path: &str) -> i32 {
+        let Ok(mut restored) = CatalogEntry::new(path) else {
+            return 0;
+        };
+        if let Some(stat) = self
+            .deps
+            .file_system
+            .as_ref()
+            .and_then(|file_system| file_system.get_file_stat(Path::new(path)))
+        {
+            restored.length = Some(i64::try_from(stat.length).unwrap_or(i64::MAX));
+        }
+        let mut entries = cx.catalog.entries_snapshot();
+        entries.push(restored);
+        entries.sort_by(|a, b| cmp_ignore_case(a.path(), b.path()).then_with(|| a.path().cmp(b.path())));
+        let mode = match (self.deps.get_settings)().image_sort_mode_or_default() {
+            ImageSortMode::Default => ImageSortMode::Name,
+            mode => mode,
+        };
+        let index = sort_entries(&entries, mode, None)
+            .iter()
+            .position(|entry| entry.path() == path)
+            .unwrap_or(0);
+        i32::try_from(index).unwrap_or(i32::MAX)
     }
 
     /// Rust-only (a view was applied, docs/LIGHTROOM-PLAN.md L2): the catalog puts a restored photo at its place in the
