@@ -223,6 +223,38 @@ fn diff_takes_the_listed_spelling_without_reading_again() {
 }
 
 #[test]
+fn diff_prefers_the_record_with_the_same_spelling() {
+    let old = scanned(vec![photo("a.jpg", 10, 1), photo("A.JPG", 20, 2)], OFF);
+    let plan = diff(Some(&old), &complete(vec![photo("a.jpg", 10, 1)]), OFF);
+    assert!(plan.read.is_empty());
+    assert_eq!(plan.dropped, ["A.JPG"]);
+}
+
+#[test]
+fn diff_reads_a_second_spelling_that_has_no_record() {
+    let old = scanned(vec![photo("a.jpg", 10, 1)], OFF);
+    let listing = complete(vec![photo("a.jpg", 10, 1), photo("A.JPG", 20, 2)]);
+    let plan = diff(Some(&old), &listing, OFF);
+    assert_eq!(names(&plan), ["A.JPG", "a.jpg"]);
+    assert_eq!(read_names(&plan), ["A.JPG"]);
+}
+
+#[test]
+fn set_unread_keeps_name_and_stamps() {
+    let sidecar = Some(stat(100, 5));
+    let mut record = scanned(vec![with_sidecar(photo("a.cr2", 10, 1), sidecar)], OFF)
+        .photos
+        .remove(0);
+    record.set_unread();
+    assert!(record.is_unread());
+    assert_eq!(record.name(), "a.cr2");
+    assert!(record.matches(&PhotoStamps {
+        file: stat(10, 1),
+        sidecar,
+    }));
+}
+
+#[test]
 fn diff_holds_at_most_the_limit_and_keeps_what_it_has() {
     assert_eq!(MAX_PHOTOS_PER_FOLDER, 50_000);
     let all: Vec<ListedPhoto> = (0..=MAX_PHOTOS_PER_FOLDER)
