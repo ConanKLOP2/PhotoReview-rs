@@ -3,15 +3,21 @@
 //! so that `a * Y + b` is the picture around a pixel with its strong edges kept. [`super::presence`] pushes a pixel away
 //! from or towards that base.
 //!
+//! Haze removal ([`Haze`]) follows the dark channel method of He, Sun and Tang ("Single image haze removal using dark
+//! channel prior"): a small colour copy of the picture gives the colour of the air light and how much of the scene comes
+//! through at each place, smoothed by the guided filter of the same authors. Surface detail ([`TextureBand`]) is the
+//! difference of two blurs of the luma, a band of fine structure.
+//!
 //! The result depends on the pixels only, never on the number of threads.
 
 use std::fmt;
+use std::sync::{Mutex, PoisonError};
 
 use pr_core::sync::CancelToken;
 
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelLayout};
 
-use super::render::{for_each_band, unpremultiply};
+use super::render::{for_each_band, unpremultiply, worker_count};
 
 /// Long side of the planes; a smaller picture is analysed at its own size.
 pub const PLANE_LONG_SIDE: usize = 1024;
@@ -25,6 +31,41 @@ const EPSILON: f64 = 0.01 * 255.0 * 255.0;
 /// Fixed-point one of the stored `a` (0..1) and `b` (levels).
 const A_SCALE: u16 = u16::MAX;
 const B_SCALE: u16 = 256;
+
+/// Long side of the planes of haze removal; a smaller picture is analysed at its own size.
+const HAZE_LONG_SIDE: usize = 512;
+
+/// A line at an edge whose samples never exceed this in any channel is a frame around the picture, such as the black bars
+/// of a letterboxed thumbnail.
+const FRAME_LEVEL: u8 = 6;
+
+/// Most samples by which the two bars of a frame differ in width.
+const BAR_SKEW: usize = 2;
+
+/// Share of the haze that the transmission accounts for: a little is left, so that distance still reads.
+const HAZE_SHARE: f32 = 0.95;
+
+/// The least air light of a channel, of white: a dark picture does not count as lit by dark haze.
+const AIR_FLOOR: f32 = 0.5;
+
+/// Edge threshold of the guided filter of the transmission, for values in 0..1.
+const HAZE_EPSILON: f64 = 0.001;
+
+/// Surface detail is left out of a picture whose long side is shorter.
+pub const TEXTURE_MIN_LONG_SIDE: i32 = 312;
+
+/// The two blurs of the texture band, as shares of the long side.
+const FINE_SIGMA: f64 = 0.000_25;
+const COARSE_SIGMA: f64 = 0.001_6;
+
+/// Rows of the texture band made in one piece.
+const BAND_ROWS: usize = 128;
+
+/// Most threads of the texture band: each needs three strips of the picture's width.
+const MAX_BAND_THREADS: usize = 6;
+
+/// Fixed-point one of the weights of a box filter.
+const ONE: u64 = 1 << 16;
 
 const PIXEL: usize = BYTES_PER_PIXEL as usize;
 
@@ -71,13 +112,7 @@ impl Analysis {
     /// Analyses `src`, which must be the whole upright picture (never a crop), with the colour of `Pbgra32` pixels
     /// un-premultiplied and a fully transparent pixel taken as black. `cancel` is asked between the passes.
     pub fn of(src: &PixelBuffer, cancel: &CancelToken) -> Result<Self, AnalysisError> {
-        let source = Source {
-            bytes: src.bytes().map_err(|_| AnalysisError::Disposed)?,
-            stride: usize::try_from(src.stride()).unwrap_or(0),
-            width: usize::try_from(src.width()).unwrap_or(0),
-            height: usize::try_from(src.height()).unwrap_or(0),
-            layout: src.layout(),
-        };
+        let source = Source::of(src)?;
         check(cancel)?;
         let (width, height) = plane_dimensions(source.width, source.height);
         let radius = ((RADIUS * width.max(height) + PLANE_LONG_SIDE / 2) / PLANE_LONG_SIDE).max(1);
@@ -159,6 +194,531 @@ impl Analysis {
     }
 }
 
+/// What haze removal needs of one picture: the colour of the air light and the transmission of the scene.
+#[derive(Debug, Clone)]
+pub struct Haze {
+    /// Of the whole plane.
+    plane: (usize, usize),
+    /// The part inside a black frame, the only part analysed: its first sample and its size.
+    start: (usize, usize),
+    inside: (usize, usize),
+    source_width: i32,
+    source_height: i32,
+    /// Blue, green, red, `AIR_FLOOR..=1`.
+    air: [f32; 3],
+    /// The transmission is `a * Y + b`, with `Y` in 0..1; both over the part inside the frame.
+    a: Vec<f32>,
+    b: Vec<f32>,
+}
+
+impl Haze {
+    /// Analyses `src` as [`Analysis::of`] does.
+    pub fn of(src: &PixelBuffer, cancel: &CancelToken) -> Result<Self, AnalysisError> {
+        let source = Source::of(src)?;
+        check(cancel)?;
+        let (width, height) = plane_dimensions_within(source.width, source.height, HAZE_LONG_SIDE);
+        let layout = source.layout;
+        let channel = |channel: usize| {
+            value_plane(&source, width, height, cancel, |pixel| {
+                pixel_channel(layout, pixel, channel)
+            })
+        };
+        let colours = [channel(0)?, channel(1)?, channel(2)?];
+        // The window of the dark channel grows with the plane: 8 samples each way at the full long side.
+        let patch = ((8 * width.max(height) + HAZE_LONG_SIDE / 2) / HAZE_LONG_SIDE).max(1);
+
+        let (left, top, across, down) = inside_frame(&colours, width, height);
+        let samples = across * down;
+        let mut inner = [zeroed::<u8>(samples)?, zeroed::<u8>(samples)?, zeroed::<u8>(samples)?];
+        for (to, from) in inner.iter_mut().zip(&colours) {
+            for (row, line) in to.chunks_exact_mut(across).enumerate() {
+                line.copy_from_slice(&from[(top + row) * width + left..][..across]);
+            }
+        }
+
+        let mut least = zeroed::<u8>(samples)?;
+        for (i, least) in least.iter_mut().enumerate() {
+            *least = inner[0][i].min(inner[1][i]).min(inner[2][i]);
+        }
+        let dark = min_filter(&least, across, down, patch)?;
+        let air = air_light(&inner, &dark);
+        check(cancel)?;
+
+        let mut hazy = zeroed::<f32>(samples)?;
+        for (i, hazy) in hazy.iter_mut().enumerate() {
+            let share = |c: usize| f32::from(inner[c][i]) / 255.0 / air[c];
+            *hazy = share(0).min(share(1)).min(share(2)).min(1.0);
+        }
+        let hazy = min_filter(&hazy, across, down, patch)?;
+
+        let mut guide = zeroed::<f64>(samples)?;
+        for (i, guide) in guide.iter_mut().enumerate() {
+            *guide = f64::from(luma(inner[0][i], inner[1][i], inner[2][i])) / 255.0;
+        }
+        let mut raw = zeroed::<f64>(samples)?;
+        for (raw, &hazy) in raw.iter_mut().zip(&hazy) {
+            *raw = f64::from(1.0 - HAZE_SHARE * hazy);
+        }
+        check(cancel)?;
+        let (a, b) = guided_coefficients(&guide, &raw, across, down, 4 * patch)?;
+        check(cancel)?;
+
+        Ok(Self {
+            plane: (width, height),
+            start: (left, top),
+            inside: (across, down),
+            source_width: src.width(),
+            source_height: src.height(),
+            air,
+            a,
+            b,
+        })
+    }
+
+    /// The colour of the air light, blue first, `0.5..=1` of white.
+    pub fn air(&self) -> [f32; 3] {
+        self.air
+    }
+
+    /// Bytes held by the planes.
+    pub fn byte_size(&self) -> usize {
+        (self.a.len() + self.b.len()) * size_of::<f32>()
+    }
+
+    /// How much of the scene comes through, `0..=1`, at pixel `(x, y)` of the analysed picture whose [`luma`] is `luma`.
+    pub(super) fn transmission(&self, x: f32, y: f32, luma: u8) -> f32 {
+        let place = |at: f32, plane: usize, pixels: i32, start: usize, inside: usize| {
+            between((at + 0.5) * plane as f32 / pixels as f32 - 0.5 - start as f32, inside)
+        };
+        let across = place(x, self.plane.0, self.source_width, self.start.0, self.inside.0);
+        let down = place(y, self.plane.1, self.source_height, self.start.1, self.inside.1);
+        let read = |plane: &[f32]| bilinear(self.inside.0, across, down, |at| plane[at]);
+        (read(&self.a) * (f32::from(luma) / 255.0) + read(&self.b)).clamp(0.0, 1.0)
+    }
+}
+
+/// The two samples around the position `at` of a line of `samples`, moved inside it, and the weight of the second.
+fn between(at: f32, samples: usize) -> (usize, usize, f32) {
+    let last = samples.saturating_sub(1);
+    let at = at.clamp(0.0, last as f32);
+    let low = at as usize;
+    (low, (low + 1).min(last), at - low as f32)
+}
+
+/// The value between four samples of a plane with rows of `width`.
+fn bilinear(
+    width: usize,
+    (left, right, across): (usize, usize, f32),
+    (top, bottom, down): (usize, usize, f32),
+    sample: impl Fn(usize) -> f32,
+) -> f32 {
+    let row = |start: usize| {
+        let first = sample(start + left);
+        first + (sample(start + right) - first) * across
+    };
+    let upper = row(top * width);
+    upper + (row(bottom * width) - upper) * down
+}
+
+/// The part of the colour planes inside a black frame: left, top, width and height. A frame is what a letterboxed or
+/// pillarboxed thumbnail has: two bars on one axis only, about equally wide and each a third of the side at most. Any
+/// other black is part of a dark picture (a night sky, a lamp) and all of it is returned. A sample next to a frame mixes
+/// it with the picture, so it is left out too.
+fn inside_frame(colours: &[Vec<u8>; 3], width: usize, height: usize) -> (usize, usize, usize, usize) {
+    let black = |x: usize, y: usize| colours.iter().all(|plane| plane[y * width + x] <= FRAME_LEVEL);
+    let row = |y: usize| (0..width).all(|x| black(x, y));
+    let mut top = 0;
+    while top < height && row(top) {
+        top += 1;
+    }
+    let mut bottom = height;
+    while bottom > top && row(bottom - 1) {
+        bottom -= 1;
+    }
+    let column = |x: usize| (top..bottom).all(|y| black(x, y));
+    let mut left = 0;
+    while left < width && column(left) {
+        left += 1;
+    }
+    let mut right = width;
+    while right > left && column(right - 1) {
+        right -= 1;
+    }
+    let bars = |before: usize, after: usize, side: usize| {
+        before > 0 && after > 0 && before.abs_diff(after) <= BAR_SKEW && before.max(after) <= side / 3
+    };
+    let letterbox = bars(top, height - bottom, height);
+    // Bars on both axes surround a subject. A picture that is black all over has none.
+    if letterbox == bars(left, width - right, width) {
+        return (0, 0, width, height);
+    }
+    if letterbox {
+        (left, right) = (0, width);
+    } else {
+        (top, bottom) = (0, height);
+    }
+    if top > 0 && bottom - top > 1 {
+        top += 1;
+    }
+    if bottom < height && bottom - top > 1 {
+        bottom -= 1;
+    }
+    if left > 0 && right - left > 1 {
+        left += 1;
+    }
+    if right < width && right - left > 1 {
+        right -= 1;
+    }
+    (left, top, right - left, bottom - top)
+}
+
+/// The least value of the square of `radius` around each sample, cut at the edges.
+fn min_filter<T: Copy + Default + PartialOrd>(
+    values: &[T],
+    width: usize,
+    height: usize,
+    radius: usize,
+) -> Result<Vec<T>, AnalysisError> {
+    let smaller = |a: T, b: T| if b < a { b } else { a };
+    let mut across = zeroed::<T>(width * height)?;
+    for (line, to) in values.chunks_exact(width).zip(across.chunks_exact_mut(width)) {
+        for (x, to) in to.iter_mut().enumerate() {
+            let window = &line[x.saturating_sub(radius)..(x + radius + 1).min(width)];
+            *to = window.iter().copied().fold(line[x], smaller);
+        }
+    }
+    let mut out = zeroed::<T>(width * height)?;
+    for (y, to) in out.chunks_exact_mut(width).enumerate() {
+        to.copy_from_slice(&across[y * width..][..width]);
+        for row in y.saturating_sub(radius)..(y + radius + 1).min(height) {
+            for (to, &value) in to.iter_mut().zip(&across[row * width..][..width]) {
+                *to = smaller(*to, value);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Per channel the mean colour of the samples with the brightest 0.1 % of the dark channel (all that share the lowest of
+/// these levels count), `AIR_FLOOR` at least.
+fn air_light(colours: &[Vec<u8>; 3], dark: &[u8]) -> [f32; 3] {
+    let mut histogram = [0_usize; 256];
+    for &level in dark {
+        histogram[usize::from(level)] += 1;
+    }
+    let wanted = (dark.len() / 1000).max(1);
+    let (mut threshold, mut counted) = (u8::MAX, 0);
+    loop {
+        counted += histogram[usize::from(threshold)];
+        if counted >= wanted || threshold == 0 {
+            break;
+        }
+        threshold -= 1;
+    }
+    let mut sums = [0_u64; 3];
+    let mut count = 0_u64;
+    for (i, &level) in dark.iter().enumerate() {
+        if level >= threshold {
+            for (sum, plane) in sums.iter_mut().zip(colours) {
+                *sum += u64::from(plane[i]);
+            }
+            count += 1;
+        }
+    }
+    sums.map(|sum| ((sum as f64 / count.max(1) as f64 / 255.0) as f32).max(AIR_FLOOR))
+}
+
+/// The mean over the square of `radius` around each sample, cut at the edges, from a table of running sums.
+fn box_mean(values: &[f64], width: usize, height: usize, radius: usize) -> Result<Vec<f64>, AnalysisError> {
+    let stride = width + 1;
+    let mut table = zeroed::<f64>(stride * (height + 1))?;
+    for y in 0..height {
+        let mut row = 0.0;
+        for x in 0..width {
+            row += values[y * width + x];
+            table[(y + 1) * stride + x + 1] = table[y * stride + x + 1] + row;
+        }
+    }
+    let mut out = zeroed::<f64>(width * height)?;
+    for y in 0..height {
+        let (top, bottom) = (y.saturating_sub(radius), (y + radius + 1).min(height));
+        for x in 0..width {
+            let (left, right) = (x.saturating_sub(radius), (x + radius + 1).min(width));
+            let sum = table[bottom * stride + right] - table[top * stride + right] - table[bottom * stride + left]
+                + table[top * stride + left];
+            out[y * width + x] = sum / ((bottom - top) * (right - left)) as f64;
+        }
+    }
+    Ok(out)
+}
+
+/// The guided filter of `input` by `guide`: the mean `a` and `b` of `a * guide + b` around each sample.
+fn guided_coefficients(
+    guide: &[f64],
+    input: &[f64],
+    width: usize,
+    height: usize,
+    radius: usize,
+) -> Result<(Vec<f32>, Vec<f32>), AnalysisError> {
+    let samples = width * height;
+    let mut product = zeroed::<f64>(samples)?;
+    let mut square = zeroed::<f64>(samples)?;
+    for ((product, &guide), &input) in product.iter_mut().zip(guide).zip(input) {
+        *product = guide * input;
+    }
+    for (square, &guide) in square.iter_mut().zip(guide) {
+        *square = guide * guide;
+    }
+    let mean_guide = box_mean(guide, width, height, radius)?;
+    let mean_input = box_mean(input, width, height, radius)?;
+    let mean_product = box_mean(&product, width, height, radius)?;
+    let mean_square = box_mean(&square, width, height, radius)?;
+    let mut a = zeroed::<f64>(samples)?;
+    let mut b = zeroed::<f64>(samples)?;
+    for i in 0..samples {
+        let variance = (mean_square[i] - mean_guide[i] * mean_guide[i]).max(0.0);
+        a[i] = (mean_product[i] - mean_guide[i] * mean_input[i]) / (variance + HAZE_EPSILON);
+        b[i] = mean_input[i] - a[i] * mean_guide[i];
+    }
+    let single = |values: Vec<f64>| -> Result<Vec<f32>, AnalysisError> {
+        let mut out = zeroed::<f32>(samples)?;
+        for (out, value) in out.iter_mut().zip(values) {
+            *out = value as f32;
+        }
+        Ok(out)
+    };
+    Ok((
+        single(box_mean(&a, width, height, radius)?)?,
+        single(box_mean(&b, width, height, radius)?)?,
+    ))
+}
+
+/// One pass of an extended box filter (Gwosdek and others): the `2 * radius + 1` values around a place, and one more at
+/// each end with a smaller weight, so that any variance can be had exactly.
+#[derive(Debug, Clone, Copy)]
+struct Blur {
+    radius: usize,
+    /// The weight of the two end values, in 1/[`ONE`].
+    edge: u64,
+}
+
+impl Blur {
+    /// Half of a Gaussian of `sigma`: two passes give its variance.
+    fn half_of(sigma: f64) -> Self {
+        let variance = sigma * sigma / 2.0;
+        let radius = (0.5 * (12.0 * variance + 1.0).sqrt() - 0.5).floor().max(0.0);
+        let width = 2.0 * radius + 1.0;
+        let edge = width * (variance - radius * (radius + 1.0) / 3.0) / (2.0 * ((radius + 1.0).powi(2) - variance));
+        Self {
+            radius: radius as usize,
+            edge: (edge.max(0.0) * ONE as f64).round() as u64,
+        }
+    }
+
+    /// How far one pass reads to each side.
+    fn reach(self) -> usize {
+        self.radius + 1
+    }
+
+    fn inverse(self) -> f64 {
+        1.0 / ((2 * self.radius as u64 + 1) * ONE + 2 * self.edge) as f64
+    }
+
+    /// One pass along a line, its end values repeated.
+    fn line(self, from: &[u32], to: &mut [u32]) {
+        let Some(last) = from.len().checked_sub(1) else {
+            return;
+        };
+        let at = |i: usize| u64::from(from[i.min(last)]);
+        let (radius, inverse) = (self.radius, self.inverse());
+        let mut sum = radius as u64 * at(0) + (0..=radius).map(at).sum::<u64>();
+        for (x, to) in to.iter_mut().enumerate() {
+            let before = at(x.saturating_sub(radius + 1));
+            let after = at(x + radius + 1);
+            *to = ((sum * ONE + self.edge * (before + after)) as f64 * inverse + 0.5) as u32;
+            sum = sum + after - at(x.saturating_sub(radius));
+        }
+    }
+
+    /// One pass down the columns of the rows of `width`, the first and last row repeated. `sums` has `width` entries.
+    fn columns(self, from: &[u32], to: &mut [u32], width: usize, sums: &mut [u64]) {
+        let Some(last) = (from.len() / width).checked_sub(1) else {
+            return;
+        };
+        let row = |y: usize| &from[y.min(last) * width..][..width];
+        let (radius, inverse) = (self.radius, self.inverse());
+        for (sum, &value) in sums.iter_mut().zip(row(0)) {
+            *sum = radius as u64 * u64::from(value);
+        }
+        for y in 0..=radius {
+            for (sum, &value) in sums.iter_mut().zip(row(y)) {
+                *sum += u64::from(value);
+            }
+        }
+        for (y, to) in to.chunks_exact_mut(width).enumerate() {
+            let before = row(y.saturating_sub(radius + 1));
+            let after = row(y + radius + 1);
+            let leaving = row(y.saturating_sub(radius));
+            for (x, (to, sum)) in to.iter_mut().zip(sums.iter_mut()).enumerate() {
+                let ends = u64::from(before[x]) + u64::from(after[x]);
+                *to = ((*sum * ONE + self.edge * ends) as f64 * inverse + 0.5) as u32;
+                *sum = *sum + u64::from(after[x]) - u64::from(leaving[x]);
+            }
+        }
+    }
+
+    /// Two passes along each axis over `plane`, rows of `width`, in place; `other` is as long.
+    fn gaussian(self, plane: &mut [u32], other: &mut [u32], width: usize, sums: &mut [u64]) {
+        for (line, other) in plane.chunks_exact_mut(width).zip(other.chunks_exact_mut(width)) {
+            self.line(line, other);
+            self.line(other, line);
+        }
+        self.columns(plane, other, width, sums);
+        self.columns(other, plane, width, sums);
+    }
+}
+
+/// The working memory of one thread: two blurred strips, a spare one and the column sums.
+struct Strips {
+    fine: Vec<u32>,
+    coarse: Vec<u32>,
+    spare: Vec<u32>,
+    sums: Vec<u64>,
+}
+
+/// The fine structure of the luma of one picture, 2 bytes a pixel: a narrow blur less a wide one.
+#[derive(Debug, Clone)]
+pub struct TextureBand {
+    width: usize,
+    height: usize,
+    /// In 1/64 of a level.
+    values: Vec<i16>,
+}
+
+impl TextureBand {
+    /// The band of `src`, which must be the whole upright picture, its pixels read as [`Analysis::of`] reads them.
+    pub fn of(src: &PixelBuffer, cancel: &CancelToken) -> Result<Self, AnalysisError> {
+        let source = Source::of(src)?;
+        check(cancel)?;
+        let pixels = i64::from(src.width()) * i64::from(src.height());
+        let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        let threads = worker_count(pixels, source.stride, available).min(MAX_BAND_THREADS);
+        let values = band_values(&source, BAND_ROWS, threads, cancel)?;
+        Ok(Self {
+            width: source.width,
+            height: source.height,
+            values,
+        })
+    }
+
+    /// Bytes held by the band.
+    pub fn byte_size(&self) -> usize {
+        self.values.len() * size_of::<i16>()
+    }
+
+    /// The band, in 8-bit levels, at pixel `(x, y)` of the analysed picture; a position outside is moved to the edge.
+    pub(super) fn level(&self, x: f32, y: f32) -> f32 {
+        let across = between(x, self.width);
+        let down = between(y, self.height);
+        bilinear(self.width, across, down, |at| {
+            self.values.get(at).map_or(0.0, |&value| f32::from(value))
+        }) / 64.0
+    }
+}
+
+/// The band of every pixel, made in pieces of `band_rows` rows on at most `threads` threads; neither changes a value.
+fn band_values(
+    source: &Source<'_>,
+    band_rows: usize,
+    threads: usize,
+    cancel: &CancelToken,
+) -> Result<Vec<i16>, AnalysisError> {
+    let (width, height) = (source.width, source.height);
+    let mut values = zeroed::<i16>(width.saturating_mul(height))?;
+    if values.is_empty() || band_rows == 0 {
+        return Ok(values);
+    }
+    let long = width.max(height) as f64;
+    let fine = Blur::half_of(FINE_SIGMA * long);
+    let coarse = Blur::half_of(COARSE_SIGMA * long);
+    // Rows beyond a band that its two passes down the columns read.
+    let margin = 2 * coarse.reach().max(fine.reach());
+    let strip = width.saturating_mul(band_rows.saturating_add(2 * margin).min(height));
+    let mut strips = Vec::new();
+    for _ in 0..threads.clamp(1, height.div_ceil(band_rows)) {
+        strips.push(Strips {
+            fine: zeroed(strip)?,
+            coarse: zeroed(strip)?,
+            spare: zeroed(strip)?,
+            sums: zeroed(width)?,
+        });
+    }
+    {
+        let bands = Mutex::new(values.chunks_mut(width.saturating_mul(band_rows)).enumerate());
+        let take = |strips: &mut Strips| {
+            while !cancel.is_canceled() {
+                // The lock is held only to take a band.
+                let next = bands.lock().unwrap_or_else(PoisonError::into_inner).next();
+                let Some((index, band)) = next else {
+                    break;
+                };
+                let first = index * band_rows;
+                let top = first.saturating_sub(margin);
+                let bottom = (first + band.len() / width + margin).min(height);
+                let length = (bottom - top) * width;
+                let Strips {
+                    fine: narrow,
+                    coarse: wide,
+                    spare,
+                    sums,
+                } = strips;
+                let (narrow, wide, spare) = (&mut narrow[..length], &mut wide[..length], &mut spare[..length]);
+                for (row, to) in narrow.chunks_exact_mut(width).enumerate() {
+                    let start = (top + row).saturating_mul(source.stride);
+                    let Some(pixels) = source.bytes.get(start..start.saturating_add(width * PIXEL)) else {
+                        return;
+                    };
+                    for (to, pixel) in to.iter_mut().zip(pixels.chunks_exact(PIXEL)) {
+                        // 1/64 of a level, and 8 more bits for the blurs to round in.
+                        *to = u32::from(pixel_luma(source.layout, pixel)) << 14;
+                    }
+                }
+                wide.copy_from_slice(narrow);
+                fine.gaussian(narrow, spare, width, sums);
+                coarse.gaussian(wide, spare, width, sums);
+                let skip = (first - top) * width;
+                for ((value, &near), &far) in band.iter_mut().zip(&narrow[skip..]).zip(&wide[skip..]) {
+                    // Both are at most 255 << 14, so the difference fits an `i16` after the shift.
+                    *value = ((i64::from(near) - i64::from(far) + 128) >> 8) as i16;
+                }
+            }
+        };
+        let take = &take;
+        std::thread::scope(|scope| {
+            let mut strips = strips.iter_mut();
+            // This thread works too.
+            let own = strips.next();
+            for strips in strips {
+                scope.spawn(move || take(strips));
+            }
+            if let Some(strips) = own {
+                take(strips);
+            }
+        });
+    }
+    check(cancel)?;
+    Ok(values)
+}
+
+/// One colour channel of a stored pixel of `layout`, not premultiplied; a fully transparent pixel is black.
+fn pixel_channel(layout: PixelLayout, pixel: &[u8], channel: usize) -> u8 {
+    match (layout, pixel[3]) {
+        (PixelLayout::Bgr32, _) | (PixelLayout::Pbgra32, 255) => pixel[channel],
+        (PixelLayout::Pbgra32, 0) => 0,
+        (PixelLayout::Pbgra32, alpha) => unpremultiply(pixel[channel], alpha),
+    }
+}
+
 /// The luma of one stored pixel of `layout`.
 pub(super) fn pixel_luma(layout: PixelLayout, pixel: &[u8]) -> u8 {
     let (blue, green, red) = (pixel[0], pixel[1], pixel[2]);
@@ -190,8 +750,13 @@ fn zeroed<T: Clone + Default>(length: usize) -> Result<Vec<T>, AnalysisError> {
 
 /// The long side becomes [`PLANE_LONG_SIDE`] at most, the other one keeps the shape (rounded, 1 at least).
 fn plane_dimensions(width: usize, height: usize) -> (usize, usize) {
+    plane_dimensions_within(width, height, PLANE_LONG_SIDE)
+}
+
+/// [`plane_dimensions`] with another longest side.
+fn plane_dimensions_within(width: usize, height: usize, limit: usize) -> (usize, usize) {
     let long = width.max(height).max(1) as u64;
-    let target = long.min(PLANE_LONG_SIDE as u64);
+    let target = long.min(limit as u64);
     let side = |length: usize| ((length as u64 * target + long / 2) / long).max(1) as usize;
     (side(width), side(height))
 }
@@ -205,6 +770,18 @@ struct Source<'a> {
     layout: PixelLayout,
 }
 
+impl<'a> Source<'a> {
+    fn of(src: &'a PixelBuffer) -> Result<Self, AnalysisError> {
+        Ok(Self {
+            bytes: src.bytes().map_err(|_| AnalysisError::Disposed)?,
+            stride: usize::try_from(src.stride()).unwrap_or(0),
+            width: usize::try_from(src.width()).unwrap_or(0),
+            height: usize::try_from(src.height()).unwrap_or(0),
+            layout: src.layout(),
+        })
+    }
+}
+
 /// The `width` x `height` area average of the luma of `source`, by several threads for a large picture.
 fn luma_plane(
     source: &Source<'_>,
@@ -212,10 +789,22 @@ fn luma_plane(
     height: usize,
     cancel: &CancelToken,
 ) -> Result<Vec<u8>, AnalysisError> {
+    let layout = source.layout;
+    value_plane(source, width, height, cancel, |pixel| pixel_luma(layout, pixel))
+}
+
+/// [`luma_plane`] of whatever `value` reads from a pixel.
+fn value_plane(
+    source: &Source<'_>,
+    width: usize,
+    height: usize,
+    cancel: &CancelToken,
+    value: impl Fn(&[u8]) -> u8 + Sync,
+) -> Result<Vec<u8>, AnalysisError> {
     let mut plane = zeroed::<u8>(width * height)?;
     let pixels = i64::try_from(source.width as u64 * source.height as u64).unwrap_or(i64::MAX);
     for_each_band(&mut plane, width, pixels, cancel, |first_row, band| {
-        average_rows(source, width, height, first_row, band);
+        average_rows(source, width, height, first_row, band, &value);
     });
     // Rows may be missing after a cancel.
     check(cancel)?;
@@ -225,7 +814,14 @@ fn luma_plane(
 /// Fills `band`, whole rows of the `width` x `height` plane starting at `first_row`. Every source pixel counts in proportion
 /// to the area it shares with a sample, in integers: in units of `1 / width` of a source pixel across, a pixel is `width`
 /// long and a sample `source.width`; the same down.
-fn average_rows(source: &Source<'_>, width: usize, height: usize, first_row: usize, band: &mut [u8]) {
+fn average_rows(
+    source: &Source<'_>,
+    width: usize,
+    height: usize,
+    first_row: usize,
+    band: &mut [u8],
+    value: &impl Fn(&[u8]) -> u8,
+) {
     // `chunks_exact_mut(0)` panics.
     if width == 0 || width > PLANE_LONG_SIDE || height == 0 {
         return;
@@ -248,7 +844,7 @@ fn average_rows(source: &Source<'_>, width: usize, height: usize, first_row: usi
             // The sample being filled and how much of it is left.
             let (mut sample, mut room) = (0, across);
             for pixel in pixels.chunks_exact(PIXEL) {
-                let value = u64::from(pixel_luma(source.layout, pixel)) * weight;
+                let value = u64::from(value(pixel)) * weight;
                 if columns < room {
                     sums[sample] += value * columns;
                     room -= columns;
@@ -334,7 +930,8 @@ mod tests {
             layout: PixelLayout::Bgr32,
         };
         let mut across = [0u8; 2];
-        average_rows(&source, 2, 1, 0, &mut across);
+        let grey_level = |pixel: &[u8]| pixel_luma(PixelLayout::Bgr32, pixel);
+        average_rows(&source, 2, 1, 0, &mut across, &grey_level);
         assert_eq!(across, [30, 200]);
 
         let source = Source {
@@ -345,7 +942,7 @@ mod tests {
             layout: PixelLayout::Bgr32,
         };
         let mut down = [0u8; 2];
-        average_rows(&source, 1, 2, 0, &mut down);
+        average_rows(&source, 1, 2, 0, &mut down, &grey_level);
         assert_eq!(down, [30, 200]);
     }
 
@@ -366,7 +963,9 @@ mod tests {
 
         let shared = luma_plane(&source, across, down, &CancelToken::none()).expect("plane");
         let mut alone = vec![0u8; across * down];
-        average_rows(&source, across, down, 0, &mut alone);
+        average_rows(&source, across, down, 0, &mut alone, &|pixel: &[u8]| {
+            pixel_luma(PixelLayout::Bgr32, pixel)
+        });
 
         assert_eq!(shared, alone);
     }
@@ -391,5 +990,126 @@ mod tests {
             });
             assert_eq!(seen, width * height);
         }
+    }
+
+    /// The variance of an impulse after the two passes of `blur` along a line.
+    fn impulse_variance(blur: Blur) -> f64 {
+        let mut line = vec![0_u32; 401];
+        line[200] = 255 << 14;
+        let mut other = vec![0_u32; 401];
+        blur.line(&line, &mut other);
+        blur.line(&other, &mut line);
+        let weight: f64 = line.iter().map(|&v| f64::from(v)).sum();
+        let spread: f64 = line
+            .iter()
+            .enumerate()
+            .map(|(x, &v)| (x as f64 - 200.0).powi(2) * f64::from(v))
+            .sum();
+        spread / weight
+    }
+
+    #[test]
+    fn two_box_passes_have_the_variance_of_the_gaussian() {
+        // A variance of 1 per pass: radius 1 and end weights of a sixth.
+        let one = Blur::half_of(2.0_f64.sqrt());
+        assert_eq!((one.radius, one.edge), (1, 10_923));
+        // The two blurs of a picture 2048 and 8256 pixels long.
+        for sigma in [0.512, 3.2768, 2.064, 13.2096] {
+            let variance = impulse_variance(Blur::half_of(sigma));
+            let expected = sigma * sigma;
+            assert!((variance - expected).abs() <= expected * 0.02, "{sigma}: {variance}");
+        }
+        assert_eq!(2 * Blur::half_of(COARSE_SIGMA * 8256.0).reach(), 32);
+    }
+
+    #[test]
+    fn the_band_made_in_pieces_is_the_band_of_the_whole_picture() {
+        let (width, height) = (2000, 90);
+        let values: Vec<u8> = (0..width * height).map(|i| (i * 7919 % 251) as u8).collect();
+        let bytes = grey(&values);
+        let source = Source {
+            bytes: &bytes,
+            stride: width * PIXEL,
+            width,
+            height,
+            layout: PixelLayout::Bgr32,
+        };
+        let cancel = CancelToken::none();
+        let whole = band_values(&source, height, 1, &cancel).expect("band");
+
+        assert!(whole.iter().any(|&value| value != 0));
+        for (band_rows, threads) in [(7, 3), (32, 2), (1, 6)] {
+            let pieces = band_values(&source, band_rows, threads, &cancel).expect("band");
+            assert!(pieces == whole, "{band_rows} rows, {threads} threads");
+        }
+    }
+
+    #[test]
+    fn the_box_mean_is_that_of_the_cut_square() {
+        let (width, height, radius) = (7, 5, 2);
+        let values: Vec<f64> = (0..width * height).map(|i| (i * i % 23) as f64).collect();
+
+        let means = box_mean(&values, width, height, radius).expect("means");
+
+        for (i, &mean) in means.iter().enumerate() {
+            let (x, y) = (i % width, i / width);
+            let mut window = Vec::new();
+            for row in y.saturating_sub(radius)..(y + radius + 1).min(height) {
+                for column in x.saturating_sub(radius)..(x + radius + 1).min(width) {
+                    window.push(values[row * width + column]);
+                }
+            }
+            let expected = window.iter().sum::<f64>() / window.len() as f64;
+            assert!((mean - expected).abs() < 1e-9, "{x},{y}: {mean}, not {expected}");
+        }
+    }
+
+    #[test]
+    fn the_guided_filter_keeps_the_edge_of_the_guide_and_drops_the_grain() {
+        let (width, height) = (8, 4);
+        // A step in both, and a checkerboard of 0.05 in the input only. A plain mean would give 0.66 and 0.54 at
+        // the step, the input itself 0.85 or 0.95 and 0.25 or 0.35.
+        let guide: Vec<f64> = (0..width * height)
+            .map(|i| if i % width < 4 { 0.2 } else { 0.8 })
+            .collect();
+        let input: Vec<f64> = (0..width * height)
+            .map(|i| {
+                let step = if i % width < 4 { 0.9 } else { 0.3 };
+                let grain = if (i % width + i / width) % 2 == 0 { 0.05 } else { -0.05 };
+                step + grain
+            })
+            .collect();
+
+        let (a, b) = guided_coefficients(&guide, &input, width, height, 2).expect("filter");
+
+        let expected = [
+            (0, [0.8999, 0.8988, 0.8982, 0.8951, 0.3049, 0.3018, 0.3012, 0.3001]),
+            (3, [0.8987, 0.8988, 0.8982, 0.8980, 0.3020, 0.3018, 0.3012, 0.3013]),
+        ];
+        for (y, row) in expected {
+            for (x, expected) in row.into_iter().enumerate() {
+                let i = y * width + x;
+                let out = f64::from(a[i]) * guide[i] + f64::from(b[i]);
+                assert!((out - expected).abs() < 2e-4, "{x},{y}: {out}, not {expected}");
+            }
+        }
+        assert!((a[3] + 0.783_736).abs() < 1e-4, "{}", a[3]);
+        assert!((b[3] - 1.051_868).abs() < 1e-4, "{}", b[3]);
+    }
+
+    #[test]
+    fn a_uniform_picture_has_no_band() {
+        let bytes = grey(&[137; 700 * 40]);
+        let source = Source {
+            bytes: &bytes,
+            stride: 700 * PIXEL,
+            width: 700,
+            height: 40,
+            layout: PixelLayout::Bgr32,
+        };
+
+        let band = band_values(&source, 16, 2, &CancelToken::none()).expect("band");
+
+        assert!(band.iter().all(|&value| value == 0));
     }
 }

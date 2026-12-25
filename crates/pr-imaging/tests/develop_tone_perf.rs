@@ -276,7 +276,10 @@ fn render_time_of_the_detail_mix_and_vignette_stages_at_4_and_45_megapixels() {
 #[ignore = "slow: timing for the PR text, allocates about 360 MB"]
 fn render_time_of_local_contrast_cold_and_cached() {
     let clarity = |mut look: Look| {
-        look.develop.presence = Presence { clarity: 50 };
+        look.develop.presence = Presence {
+            clarity: 50,
+            ..Presence::default()
+        };
         look
     };
     let straightened = Look {
@@ -292,6 +295,46 @@ fn render_time_of_local_contrast_cold_and_cached() {
         ("every stage", clarity(every_stage())),
     ];
     for (width, height) in [(2048, 1365), (2449, 1633), (8256, 5504)] {
+        let source = varied(width, height, PixelLayout::Bgr32);
+        println!("{width}x{height}:");
+        for (name, look) in &looks {
+            let render = || {
+                std::hint::black_box(render_look(&source, look).expect("render"));
+            };
+            println!("    {name:15} cold   {}", measure(render));
+            let cache = Arc::new(PlaneCache::default());
+            let lease = cache.lease();
+            lease.run(render);
+            println!("    {name:15} cached {}", measure(|| lease.run(render)));
+        }
+    }
+}
+
+/// Haze removal and surface detail on a drag copy of about 2 megapixels and on a whole 45-megapixel picture: the tone
+/// alone, then each value analysed at every render (`cold`) and found in the cache (`cached`). The stop rule of surface
+/// detail: it is not shipped if it adds more than 15 ms to a drag at 2 megapixels.
+#[test]
+#[ignore = "slow: timing for the ADR, allocates about 600 MB"]
+fn render_time_of_haze_removal_and_surface_detail_cold_and_cached() {
+    let with = |dehaze, texture| {
+        let mut look = Look {
+            tone: every_stage().tone,
+            ..Look::default()
+        };
+        look.develop.presence = Presence {
+            dehaze,
+            texture,
+            ..Presence::default()
+        };
+        look
+    };
+    let looks = [
+        ("tone only", with(0, 0)),
+        ("haze removal", with(50, 0)),
+        ("surface detail", with(0, 50)),
+        ("both", with(50, 50)),
+    ];
+    for (width, height) in [(1732, 1155), (2449, 1633), (8256, 5504)] {
         let source = varied(width, height, PixelLayout::Bgr32);
         println!("{width}x{height}:");
         for (name, look) in &looks {

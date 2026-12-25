@@ -289,7 +289,11 @@ fn the_previous_build_keeps_local_contrast_through_save_reset_and_adopt() {
     let ours = EditRecipe {
         exposure: 3,
         develop: DevelopTone {
-            presence: Presence { clarity: 40 },
+            presence: Presence {
+                clarity: 40,
+                dehaze: -25,
+                texture: 60,
+            },
             ..DevelopTone::default()
         },
         ..EditRecipe::default()
@@ -313,6 +317,8 @@ fn the_previous_build_keeps_local_contrast_through_save_reset_and_adopt() {
     assert_eq!(entries.len(), 2);
     for entry in entries {
         assert_eq!(entry["develop"]["clarity"], 40, "{entry}");
+        assert_eq!(entry["develop"]["dehaze"], -25, "{entry}");
+        assert_eq!(entry["develop"]["texture"], 60, "{entry}");
     }
     let book = store(&file).load().expect("load");
     let reset = book.entry(OTHER).map(|entry| entry.recipe.clone());

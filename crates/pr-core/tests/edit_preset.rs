@@ -85,7 +85,11 @@ const DEVELOP: DevelopTone = DevelopTone {
         midpoint: 0,
         feather: 0,
     },
-    presence: Presence { clarity: 0 },
+    presence: Presence {
+        clarity: 0,
+        dehaze: 0,
+        texture: 0,
+    },
 };
 
 const GEOMETRY: Geometry = Geometry {
@@ -768,7 +772,10 @@ fn local_contrast_is_saved_under_its_own_marker_and_loaded_again() {
     let f = Fixture::new();
     let values = PresetValues {
         develop: DevelopTone {
-            presence: Presence { clarity: 35 },
+            presence: Presence {
+                clarity: 35,
+                ..Presence::default()
+            },
             ..DevelopTone::default()
         },
         ..PresetValues::default()
@@ -798,6 +805,46 @@ fn local_contrast_left_under_a_stamp_of_an_earlier_marker_counts_as_zero() {
 
         assert_eq!(loaded[0].values.develop.presence, Presence::default(), "{marker}");
     }
+}
+
+#[test]
+fn haze_removal_and_surface_detail_are_saved_under_their_own_marker_and_loaded_again() {
+    for (dehaze, texture) in [(20, 0), (0, -15)] {
+        let f = Fixture::new();
+        let values = PresetValues {
+            develop: DevelopTone {
+                presence: Presence {
+                    clarity: 5,
+                    dehaze,
+                    texture,
+                },
+                ..DevelopTone::default()
+            },
+            ..PresetValues::default()
+        };
+
+        save(&f.store(), "a", values);
+
+        assert_eq!(json(&f.text())["presets"][0]["develop"]["stamp"]["fields"], 4);
+        assert_eq!(f.store().load().expect("load"), [preset("a", values)]);
+    }
+}
+
+#[test]
+fn haze_removal_left_under_a_stamp_of_the_local_contrast_marker_counts_as_zero() {
+    let f = Fixture::new();
+    f.put(
+        br#"{"version":1,"presets":[{"name":"a","exposure":1,"develop":{"clarity":50,"dehaze":40,"texture":30,
+            "stamp":{"exposure":1,"temperature":0,"tint":0,"contrast":0,"fields":3}}}]}"#,
+    );
+
+    let loaded = f.store().load().expect("load");
+
+    let expected = Presence {
+        clarity: 50,
+        ..Presence::default()
+    };
+    assert_eq!(loaded[0].values.develop.presence, expected);
 }
 
 /// The exact text the released build wrote for this preset.

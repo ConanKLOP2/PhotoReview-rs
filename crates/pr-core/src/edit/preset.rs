@@ -15,7 +15,8 @@
 //!
 //! The released build replaces a preset by writing a new stamp of the four values and keeps the `develop` keys it does
 //! not know. So a stamp of a preset with colour mix, sharpening, noise reduction or vignette also holds `"fields": 2`,
-//! and without it those values count as 0. Local contrast came later and needs `"fields": 3` in the same way.
+//! and without it those values count as 0. Local contrast came later and needs `"fields": 3` in the same way, haze removal
+//! and surface detail `"fields": 4`.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -50,6 +51,8 @@ const FIELDS: &str = "fields";
 const FIELDS_DETAIL: u64 = 2;
 /// The marker of local contrast; it covers the values of the earlier ones.
 const FIELDS_PRESENCE: u64 = 3;
+/// The marker of haze removal and surface detail; it covers the values of the earlier ones.
+const FIELDS_HAZE_TEXTURE: u64 = 4;
 
 /// The values a preset or a copy carries. Applying them sets all of them; nothing is added to what was there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -199,6 +202,10 @@ fn read_develop(item: &Map<String, Value>, first: PresetValues) -> Option<Develo
     if marker.is_none_or(|marker| marker < FIELDS_PRESENCE) {
         tone.presence = Presence::default();
     }
+    if marker.is_none_or(|marker| marker < FIELDS_HAZE_TEXTURE) {
+        tone.presence.dehaze = 0;
+        tone.presence.texture = 0;
+    }
     Some(tone)
 }
 
@@ -280,7 +287,9 @@ fn fill_develop(item: &mut Map<String, Value>, values: PresetValues) {
         let mut stamp = Map::new();
         fill_first(&mut stamp, values);
         let tone = values.develop;
-        let marker = if !tone.presence.is_neutral() {
+        let marker = if tone.presence.dehaze != 0 || tone.presence.texture != 0 {
+            Some(FIELDS_HAZE_TEXTURE)
+        } else if !tone.presence.is_neutral() {
             Some(FIELDS_PRESENCE)
         } else if !tone.mix.is_neutral() || !tone.detail.is_neutral() || !tone.vignette.is_neutral() {
             Some(FIELDS_DETAIL)

@@ -125,14 +125,21 @@ impl Vignette {
 pub struct Presence {
     /// Local contrast, `-100..=100`.
     pub clarity: i32,
+    /// Haze removal, `-100..=100`; above 0 takes haze away.
+    pub dehaze: i32,
+    /// Surface detail, `-100..=100`.
+    pub texture: i32,
 }
 
 impl Presence {
     /// Every value inside its range.
     #[must_use]
     pub fn clamped(self) -> Self {
+        let clamp = |value: i32| value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
         Self {
-            clarity: self.clarity.clamp(-SLIDER_LIMIT, SLIDER_LIMIT),
+            clarity: clamp(self.clarity),
+            dehaze: clamp(self.dehaze),
+            texture: clamp(self.texture),
         }
     }
 

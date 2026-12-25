@@ -5,15 +5,23 @@
 //!
 //! [`Clarity::correction`] gives it unrounded; as a [`LocalStage`] a [`Clarity`] adds it in the wide range, which is how
 //! [`super::render`] draws a look, and [`apply_clarity`] adds it to an 8-bit picture.
+//!
+//! Surface detail ([`Texture`]) does the same with the band `D` of [`TextureBand`], as a share of white:
+//! `delta = k * w * D / (1 + |D| / 0.08)`, `k = 1.5 s` for a positive strength, `s` for a negative one. Its `delta` and
+//! that of clarity are both taken from the pixel as it was before haze removal.
+//!
+//! Haze removal ([`Dehaze`]) changes each channel `I` towards or away from the air light `A` of [`Haze`], with the
+//! transmission `t`. For a positive strength `s`, `J = A + (I - A) / max(1 - s (1 - t), 0.2)`; for a negative one the
+//! pixel is mixed towards `A` by `|s| (0.3 + 0.3 (1 - t))`. It works on encoded values, not on linear light.
 
 use pr_core::sync::CancelToken;
 
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelLayout};
 
 use super::SLIDER_LIMIT;
-use super::analysis::{Analysis, AnalysisError, luma, pixel_luma};
+use super::analysis::{Analysis, AnalysisError, Haze, TextureBand, luma, pixel_luma};
 use super::render::{for_each_band, premultiply, unpremultiply};
-use super::wide::{LocalStage, WIDE_MAX, wide_of};
+use super::wide::{LocalStage, WIDE_MAX, WIDE_WHITE, wide_of};
 
 const PIXEL: usize = BYTES_PER_PIXEL as usize;
 
@@ -51,12 +59,104 @@ impl<'a> Clarity<'a> {
 
 impl LocalStage for Clarity<'_> {
     fn apply(&self, x: f64, y: f64, bgr: [u16; 3]) -> [u16; 3] {
-        let level = wide_of(1);
-        // `bgr` comes from `wide_of`, so the division gives the pixel's own values back.
-        let [blue, green, red] = bgr.map(|value| u8::try_from(value / level).unwrap_or(u8::MAX));
-        let delta = self.correction(x as f32, y as f32, luma(blue, green, red)) * f32::from(level);
-        // The cast is of `0..=WIDE_MAX`.
-        bgr.map(|value| (f32::from(value) + delta).round().clamp(0.0, f32::from(WIDE_MAX)) as u16)
+        add_detail(Some(*self), None, x, y, bgr, bgr)
+    }
+}
+
+/// One strength of surface detail over the band of one picture.
+#[derive(Debug, Clone, Copy)]
+pub struct Texture<'a> {
+    band: &'a TextureBand,
+    gain: f32,
+}
+
+impl<'a> Texture<'a> {
+    /// `value` is the slider, clamped to `-100..=100`. `None` at 0: nothing changes.
+    pub fn new(band: &'a TextureBand, value: i32) -> Option<Self> {
+        let value = value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
+        if value == 0 {
+            return None;
+        }
+        let strength = value as f32 / SLIDER_LIMIT as f32;
+        let factor = if value > 0 { 1.5 } else { 1.0 };
+        Some(Self {
+            band,
+            gain: factor * strength,
+        })
+    }
+
+    /// As [`Clarity::correction`].
+    pub fn correction(&self, x: f32, y: f32, luma: u8) -> f32 {
+        let detail = self.band.level(x, y) / 255.0;
+        // Strong edges are left alone more than fine structure.
+        let held = detail / (1.0 + detail.abs() / 0.08);
+        let unit = f32::from(luma) / 255.0;
+        self.gain * 4.0 * unit * (1.0 - unit) * held * 255.0
+    }
+}
+
+/// The 8-bit luma of a pixel whose values come from [`wide_of`], so that the division gives them back.
+fn source_luma(bgr: [u16; 3]) -> u8 {
+    let level = wide_of(1);
+    let [blue, green, red] = bgr.map(|value| u8::try_from(value / level).unwrap_or(u8::MAX));
+    luma(blue, green, red)
+}
+
+/// `onto` with what clarity and texture find at the pixel whose unchanged wide values are `source`.
+pub(super) fn add_detail(
+    clarity: Option<Clarity<'_>>,
+    texture: Option<Texture<'_>>,
+    x: f64,
+    y: f64,
+    source: [u16; 3],
+    onto: [u16; 3],
+) -> [u16; 3] {
+    let (x, y) = (x as f32, y as f32);
+    let luma = source_luma(source);
+    let levels = clarity.map_or(0.0, |clarity| clarity.correction(x, y, luma))
+        + texture.map_or(0.0, |texture| texture.correction(x, y, luma));
+    let delta = levels * f32::from(wide_of(1));
+    onto.map(|value| to_wide(f32::from(value) + delta))
+}
+
+fn to_wide(value: f32) -> u16 {
+    // The cast is of `0..=WIDE_MAX`.
+    value.round().clamp(0.0, f32::from(WIDE_MAX)) as u16
+}
+
+/// One strength of haze removal over one analysed picture.
+#[derive(Debug, Clone, Copy)]
+pub struct Dehaze<'a> {
+    haze: &'a Haze,
+    /// `-1..=1`, not 0.
+    strength: f32,
+}
+
+impl<'a> Dehaze<'a> {
+    /// `value` is the slider, clamped to `-100..=100`. `None` at 0: nothing changes.
+    pub fn new(haze: &'a Haze, value: i32) -> Option<Self> {
+        let value = value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
+        (value != 0).then(|| Self {
+            haze,
+            strength: value as f32 / SLIDER_LIMIT as f32,
+        })
+    }
+}
+
+impl LocalStage for Dehaze<'_> {
+    fn apply(&self, x: f64, y: f64, bgr: [u16; 3]) -> [u16; 3] {
+        let through = self.haze.transmission(x as f32, y as f32, source_luma(bgr));
+        let air = self.haze.air().map(|air| air * f32::from(WIDE_WHITE));
+        let mut out = bgr;
+        for (out, air) in out.iter_mut().zip(air) {
+            let value = f32::from(*out);
+            *out = to_wide(if self.strength > 0.0 {
+                air + (value - air) / (1.0 - self.strength * (1.0 - through)).max(0.2)
+            } else {
+                value + (air - value) * -self.strength * (0.3 + 0.3 * (1.0 - through))
+            });
+        }
+        out
     }
 }
 

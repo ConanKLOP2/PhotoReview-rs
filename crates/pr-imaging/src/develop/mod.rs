@@ -106,8 +106,9 @@ impl ToneRecipe {
 }
 
 /// The part of a recipe that changes the picture. The order is: straighten, crop, quarter turn, tone tables, colour
-/// mix, vibrance and saturation, noise reduction, sharpening, vignette. With local contrast, noise reduction comes
-/// first of all and local contrast next, before the tone; its planes are those of the whole upright photo.
+/// mix, vibrance and saturation, noise reduction, sharpening, vignette. With haze removal, local contrast or surface
+/// detail, noise reduction comes first of all and these next, before the tone; their planes are those of the whole
+/// upright photo.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Look {
     pub tone: ToneRecipe,

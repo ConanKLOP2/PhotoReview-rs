@@ -8,14 +8,17 @@
 //!
 //! With a [`LocalStage`] a pixel goes through it and the [`WideLut`] of the global tone instead of the tone tables.
 //!
-//! Local contrast ([`Clarity`]) is such a stage. Its planes are analysed from the whole source before the first pixel is
-//! written, after noise reduction, which therefore moves in front of the painting when there is clarity: it does not
-//! bring removed noise back. Planes that cannot be made give an error, never a picture without the effect.
+//! Haze removal ([`Dehaze`]), then local contrast ([`Clarity`]) and surface detail ([`Texture`]) are such a stage. Their
+//! planes are analysed from the whole source before the first pixel is written, after noise reduction, which therefore
+//! moves in front of the painting when there is one of them: they do not bring removed noise back. Planes that cannot be
+//! made give an error, never a picture without the effect. Surface detail is left out of a source whose long side is
+//! below [`TEXTURE_MIN_LONG_SIDE`].
 //!
 //! `Bgr32`: the fourth byte is copied. `Pbgra32`: a pixel with alpha 0 or 255 is handled directly; any other alpha is
 //! un-premultiplied, mapped through the tables and premultiplied again, so the colour never exceeds the alpha, which is copied.
 //! Big images are split into bands of rows, which several threads take one after another.
 
+use std::any::Any;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -23,17 +26,17 @@ use pr_core::sync::CancelToken;
 
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout};
 
-use super::analysis::{Analysis, AnalysisError, PLANE_LONG_SIDE};
+use super::analysis::{Analysis, AnalysisError, Haze, PLANE_LONG_SIDE, TEXTURE_MIN_LONG_SIDE, TextureBand};
 use super::color::ColorTable;
 use super::detail::DetailPlan;
 use super::geometry::{Positions, SourceRun};
 use super::lut::ToneLut;
 use super::mix::MixTable;
 use super::plane_cache::{self, PlaneKey};
-use super::presence::Clarity;
+use super::presence::{Clarity, Dehaze, Texture, add_detail};
 use super::vignette::VignetteMap;
 use super::wide::{LocalStage, WideLut, wide_of};
-use super::{CropRecipe, CropRect, Detail, Geometry, Look, RenderScale, ToneRecipe, geometry};
+use super::{CropRecipe, CropRect, Detail, Geometry, Look, Presence, RenderScale, ToneRecipe, geometry};
 
 /// An image of at least this many pixels is split between threads.
 pub const PARALLEL_MIN_PIXELS: i64 = 1 << 20;
@@ -44,6 +47,9 @@ pub const MAX_THREADS: usize = 16;
 /// Bands per thread: a thread that is slowed down takes fewer of them.
 const BANDS_PER_THREAD: usize = 4;
 
+/// The largest texture band the plane cache keeps: that of a picture on screen or of a drag.
+const CACHED_BAND_BYTES: i64 = 8 << 20;
+
 /// What takes the place of the tone tables when pixels also change by their place.
 #[derive(Clone, Copy)]
 struct Wide<'a> {
@@ -51,16 +57,46 @@ struct Wide<'a> {
     local: &'a dyn LocalStage,
 }
 
-/// Clarity, then the stage the caller brought.
+/// Haze removal, then clarity and texture, then the stage the caller brought.
 struct Stages<'a> {
+    haze: Option<Dehaze<'a>>,
     clarity: Option<Clarity<'a>>,
+    texture: Option<Texture<'a>>,
     local: Option<&'a dyn LocalStage>,
 }
 
 impl LocalStage for Stages<'_> {
     fn apply(&self, x: f64, y: f64, bgr: [u16; 3]) -> [u16; 3] {
-        let bgr = self.clarity.map_or(bgr, |clarity| clarity.apply(x, y, bgr));
-        self.local.map_or(bgr, |local| local.apply(x, y, bgr))
+        let mut out = self.haze.map_or(bgr, |haze| haze.apply(x, y, bgr));
+        if self.clarity.is_some() || self.texture.is_some() {
+            out = add_detail(self.clarity, self.texture, x, y, bgr, out);
+        }
+        self.local.map_or(out, |local| local.apply(x, y, out))
+    }
+}
+
+/// The analyses a plan asked for.
+#[derive(Default)]
+struct Planes {
+    haze: Option<Arc<Haze>>,
+    clarity: Option<Arc<Analysis>>,
+    texture: Option<Arc<TextureBand>>,
+}
+
+impl Planes {
+    fn stages<'a>(&'a self, presence: Presence, local: Option<&'a dyn LocalStage>) -> Stages<'a> {
+        Stages {
+            haze: self.haze.as_deref().and_then(|haze| Dehaze::new(haze, presence.dehaze)),
+            clarity: self
+                .clarity
+                .as_deref()
+                .and_then(|analysis| Clarity::new(analysis, presence.clarity)),
+            texture: self
+                .texture
+                .as_deref()
+                .and_then(|band| Texture::new(band, presence.texture)),
+            local,
+        }
     }
 }
 
@@ -221,13 +257,8 @@ fn render_in_place(
         noise.apply(&mut buffer, cancel)?;
     }
     // Not from the cache: this buffer is about to change under its id.
-    let analysis = plan.analysis(&buffer, false, cancel)?;
-    let stages = Stages {
-        clarity: analysis
-            .as_deref()
-            .and_then(|analysis| Clarity::new(analysis, plan.clarity)),
-        local: None,
-    };
+    let planes = plan.analyses(&buffer, false, cancel)?;
+    let stages = planes.stages(plan.presence, None);
     paint_over(buffer, plan, &stages, cancel)
 }
 
@@ -298,10 +329,11 @@ fn finish(buffer: &mut PixelBuffer, plan: &Plan, cancel: &CancelToken) -> Result
 /// What a [`Look`] asks of one picture.
 struct Plan {
     table: ToneLut,
-    /// With clarity or a local stage: every pixel is painted through the stages and these curves.
+    /// With a presence value or a local stage: every pixel is painted through the stages and these curves.
     wide: Option<WideLut>,
-    clarity: i32,
-    /// Noise reduction that runs before clarity; without clarity it is part of `detail`.
+    /// The values that are drawn.
+    presence: Presence,
+    /// Noise reduction that runs before the analyses; without a presence value it is part of `detail`.
     noise_first: Option<DetailPlan>,
     planes: PlaneKey,
     mix: Option<MixTable>,
@@ -333,9 +365,12 @@ impl Plan {
         let table = ToneLut::from_look(&look.tone, &look.develop);
         let mix = MixTable::of(&look.develop.mix);
         let color = ColorTable::of(&look.develop);
-        let clarity = look.develop.presence.clamped().clarity;
+        let mut presence = look.develop.presence.clamped();
+        if src.width().max(src.height()) < TEXTURE_MIN_LONG_SIDE {
+            presence.texture = 0;
+        }
         let wanted = look.develop.detail.clamped();
-        let (noise_first, detail) = if clarity == 0 {
+        let (noise_first, detail) = if presence.is_neutral() {
             (None, DetailPlan::of(&wanted, scale))
         } else {
             let noise = Detail { sharpen: 0, ..wanted };
@@ -356,7 +391,7 @@ impl Plan {
             noise,
             scale: noise_scale,
         };
-        let wide = (clarity != 0).then(|| WideLut::from_look(&look.tone, &look.develop));
+        let wide = (!presence.is_neutral()).then(|| WideLut::from_look(&look.tone, &look.develop));
         let shape = look.geometry.clamped();
         let (full, rect) = look.kept(src.width(), src.height());
         let positions = Positions::of(src.width(), src.height(), rect, shape);
@@ -365,7 +400,7 @@ impl Plan {
         Self {
             table,
             wide,
-            clarity,
+            presence,
             noise_first,
             planes,
             mix,
@@ -411,31 +446,46 @@ impl Plan {
         })
     }
 
-    /// The planes of `base`, the source after `noise_first`; `None` without clarity, and after a cancel, when the
-    /// caller drops the picture anyway. `cached`: `base` stands for an unchanged source, see [`plane_cache`].
-    fn analysis(
+    /// The analyses of `base`, the source after `noise_first`; one is `None` without its value, and after a cancel,
+    /// when the caller drops the picture anyway. `cached`: `base` stands for an unchanged source, see [`plane_cache`].
+    fn analyses(&self, base: &PixelBuffer, cached: bool, cancel: &CancelToken) -> Result<Planes, PixelBufferError> {
+        let Presence {
+            clarity,
+            dehaze,
+            texture,
+        } = self.presence;
+        // The most each analysis can ask for.
+        let band_bytes = 2 * i64::from(base.width()) * i64::from(base.height());
+        let plane_bytes = 4 * (PLANE_LONG_SIDE * PLANE_LONG_SIDE) as i64;
+        Ok(Planes {
+            haze: self.analysis(dehaze, cached, plane_bytes, || Haze::of(base, cancel))?,
+            clarity: self.analysis(clarity, cached, plane_bytes, || Analysis::of(base, cancel))?,
+            texture: self.analysis(texture, cached && band_bytes <= CACHED_BAND_BYTES, band_bytes, || {
+                TextureBand::of(base, cancel)
+            })?,
+        })
+    }
+
+    fn analysis<T: Any + Send + Sync>(
         &self,
-        base: &PixelBuffer,
+        value: i32,
         cached: bool,
-        cancel: &CancelToken,
-    ) -> Result<Option<Arc<Analysis>>, PixelBufferError> {
-        if self.clarity == 0 {
+        byte_count: i64,
+        make: impl FnOnce() -> Result<T, AnalysisError>,
+    ) -> Result<Option<Arc<T>>, PixelBufferError> {
+        if value == 0 {
             return Ok(None);
         }
-        let make = || Analysis::of(base, cancel);
         let made = if cached {
             plane_cache::planes(self.planes, make)
         } else {
             make().map(Arc::new)
         };
         match made {
-            Ok(analysis) => Ok(Some(analysis)),
+            Ok(made) => Ok(Some(made)),
             Err(AnalysisError::Canceled) => Ok(None),
             Err(AnalysisError::Disposed) => Err(PixelBufferError::Disposed),
-            // The most the planes can ask for.
-            Err(AnalysisError::Memory) => Err(PixelBufferError::OutOfMemory {
-                byte_count: 4 * (PLANE_LONG_SIDE * PLANE_LONG_SIDE) as i64,
-            }),
+            Err(AnalysisError::Memory) => Err(PixelBufferError::OutOfMemory { byte_count }),
         }
     }
 }
@@ -468,13 +518,8 @@ fn render_plan(
         }
         None => None,
     };
-    let analysis = plan.analysis(denoised.as_ref().unwrap_or(src), true, cancel)?;
-    let stages = Stages {
-        clarity: analysis
-            .as_deref()
-            .and_then(|analysis| Clarity::new(analysis, plan.clarity)),
-        local,
-    };
+    let planes = plan.analyses(denoised.as_ref().unwrap_or(src), true, cancel)?;
+    let stages = planes.stages(plan.presence, local);
     let denoised = match denoised {
         // The copy is this render's own: no further buffer.
         Some(copy) if plan.work() == Work::InPlace => return paint_over(copy, plan, &stages, cancel).map(Some),
