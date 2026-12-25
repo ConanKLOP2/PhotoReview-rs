@@ -55,6 +55,8 @@ pub struct FrameInfo {
     pub develop_available: bool,
     /// The crop frame is open: the centre takes every press.
     pub cropping: bool,
+    /// The mask tool is open: the centre takes every press, too.
+    pub masking: bool,
     /// The parameter the edit keys change; `None` outside edit mode.
     pub edit_param: Option<EditParam>,
     /// The photo edit mode is on.

@@ -42,6 +42,8 @@ pub mod histogram;
 pub mod history;
 pub mod keywords;
 pub mod library_roots;
+pub mod mask_overlay;
+pub mod masks;
 pub mod navigator;
 pub mod presets;
 pub mod rating;
@@ -103,6 +105,10 @@ pub(crate) fn want(vm: &mut MainViewModel, visible: &[PanelKind]) -> ChangeSet {
     // The crop frame is dragged without that panel.
     let holder = vm.edit_drag_param().map(edit_rows::panel_of);
     if holder.is_some_and(|holder| !visible.contains(&holder)) && !vm.is_cropping() {
+        result.merge(vm.edit_drag_end());
+    }
+    // The handles on the photo are dragged without the panel of the masks, its sliders are not.
+    if vm.is_mask_slider_dragged() && !visible.contains(&PanelKind::Masks) {
         result.merge(vm.edit_drag_end());
     }
     result
@@ -196,12 +202,14 @@ registry! {
     Sharpness => sharpness, Right;
     Effects => effects, Right;
     Geometry => geometry, Right;
+    Masks => masks, Right;
     History => history, Right;
     Keywords => keywords, Right;
     Filmstrip => filmstrip, Film;
     Grid => grid, Grid;
     FilterBar => filter_bar, FilterBar;
     Crop => crop, Photo;
+    MaskOverlay => mask_overlay, Photo;
     ToolRating => tool_rating, Toolbar;
     ToolSort => tool_sort, Toolbar;
     ToolZoom => tool_zoom, Toolbar;
@@ -238,7 +246,9 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
                 | PanelKind::Effects
                 | PanelKind::Geometry
                 | PanelKind::History
-                | PanelKind::Crop => !library,
+                | PanelKind::Masks
+                | PanelKind::Crop
+                | PanelKind::MaskOverlay => !library,
                 PanelKind::Folders
                 | PanelKind::LibraryRoots
                 | PanelKind::Filters
