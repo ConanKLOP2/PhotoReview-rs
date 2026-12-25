@@ -24,12 +24,23 @@ pub const INSET: f64 = 3.0;
 const BADGE_HEIGHT: f64 = 14.0;
 /// Side of the label and survey marks.
 const MARK: f64 = 8.0;
+/// The star badge of 0 to 5 stars.
+const STARS: [&str; 6] = [
+    "",
+    "\u{2605}",
+    "\u{2605}\u{2605}",
+    "\u{2605}\u{2605}\u{2605}",
+    "\u{2605}\u{2605}\u{2605}\u{2605}",
+    "\u{2605}\u{2605}\u{2605}\u{2605}\u{2605}",
+];
 
 /// The GPU side of the thumbnails (tests use a fake).
 pub trait ThumbnailUploads {
     fn is_uploaded(&self, pixel_buffer_id: i64) -> bool;
     /// The image of `pixels`, uploaded now if it is not; `None` when it cannot be.
     fn image(&self, pixels: &PixelBuffer) -> Option<Rc<dyn GpuImage>>;
+    /// Replaces the set of pictures that stay uploaded even over the budget. Ids not uploaded yet may be among them.
+    fn retain(&self, ids: &[i64]);
 }
 
 impl<D: BitmapDevice + 'static> ThumbnailUploads for D2dGpuImageCache<D> {
@@ -41,6 +52,30 @@ impl<D: BitmapDevice + 'static> ThumbnailUploads for D2dGpuImageCache<D> {
         // A failed upload leaves the cell empty; the next frame tries again.
         self.get_or_upload(pixels).ok()
     }
+
+    fn retain(&self, ids: &[i64]) {
+        // Only a disposed cache refuses, and then there is nothing left to keep.
+        let _ = self.inner().retain(ids);
+    }
+}
+
+/// The pictures of the cells on screen, of the grid and the filmstrip together: what one `retain` has to name. Without
+/// it a cache smaller than the screen evicts pictures that the same frame still draws, and never stops uploading.
+pub fn visible_pixel_ids(grid: &[Cell], film: &[Cell]) -> Vec<i64> {
+    grid.iter()
+        .chain(film)
+        .filter_map(|cell| cell.pixels.as_ref().map(|pixels| pixels.id()))
+        .collect()
+}
+
+/// The cell of photo `index`. The cells of a panel are a run of the list, so its place is tried first.
+fn cell_at(cells: &[Cell], index: u32) -> Option<&Cell> {
+    let first = cells.first()?.index;
+    index
+        .checked_sub(first)
+        .and_then(|offset| cells.get(usize::try_from(offset).ok()?))
+        .filter(|cell| cell.index == index)
+        .or_else(|| cells.iter().find(|cell| cell.index == index))
 }
 
 /// Where a picture of `width` x `height` pixels lies in `cell`: inside the inset, centred, with its aspect.
@@ -118,7 +153,7 @@ pub fn paint(
         if item.id.owner != owner || !matches!(item.kind, ItemKind::Thumbnail { .. }) {
             continue;
         }
-        let Some(cell) = cells.iter().find(|cell| cell.index == item.id.index) else {
+        let Some(cell) = cell_at(cells, item.id.index) else {
             continue;
         };
         if let Some(clip) = clip {
@@ -192,7 +227,7 @@ fn paint_badges(
         Some(Flag::Unflagged) | None => {}
     }
     if badge.stars > 0 {
-        glyph(left, bottom, &"\u{2605}".repeat(usize::from(badge.stars.min(5))));
+        glyph(left, bottom, STARS[usize::from(badge.stars.min(5))]);
     }
     if badge.edited {
         glyph(right, bottom, "\u{25d1}");

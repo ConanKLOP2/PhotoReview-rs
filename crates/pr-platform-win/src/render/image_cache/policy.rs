@@ -599,6 +599,10 @@ impl<B: GpuImageBackend> BudgetedImageCache<B> {
 
     /// C# `EvictOverBudget`: oldest first until the total fits, skipping the protected id, `also_keep` and the retained ids.
     fn evict_over_budget(&self, state: &mut State<B::Image>, also_keep: Option<i64>) {
+        // Every add and retain ends here; most of them fit, and then the ids need not be listed.
+        if state.total_gpu_bytes <= state.budget_bytes {
+            return;
+        }
         let ids: Vec<i64> = state.order.values().copied().collect();
         for id in ids {
             if state.total_gpu_bytes <= state.budget_bytes {

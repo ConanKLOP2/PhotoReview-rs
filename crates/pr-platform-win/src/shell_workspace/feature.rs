@@ -35,10 +35,10 @@ use pr_l10n::localizer::Localizer;
 use super::input::{WorkspaceHost, WorkspaceInput};
 use super::pace::DragPacer;
 use super::paint::{paint, paint_crop, paint_grid, paint_navigator, paint_straighten_grid};
-use super::thumbs;
+use super::thumbs::{self, ThumbnailUploads};
 use crate::host::contracts::{ShellWindowApi, WindowMessageHandler};
 use crate::host::main_window::MainWindow;
-use crate::host::main_window::core::{MainWindowFeature, MainWindowInner};
+use crate::host::main_window::core::{MainWindowFeature, MainWindowInner, WindowImageCache};
 use crate::host::main_window::image_area::ImageAreaFn;
 use crate::host::shell_window::ShellWindow;
 use crate::shell_input::main_window::MainWindowInputFeature;
@@ -74,7 +74,6 @@ struct Toolbar {
 }
 
 /// What a composed scene was made from.
-#[derive(PartialEq)]
 struct ComposeKey {
     client: SizeD,
     scale: f64,
@@ -82,6 +81,72 @@ struct ComposeKey {
     toolbar: Option<RectD>,
     generation: u64,
     ui: u64,
+}
+
+/// What a scene would be composed from now, borrowed: a [`ComposeKey`] is only built when the stored one differs.
+#[derive(Clone, Copy)]
+struct ComposeInputs<'a> {
+    client: SizeD,
+    scale: f64,
+    info: &'a FrameInfo,
+    toolbar: Option<RectD>,
+    generation: u64,
+    ui: u64,
+}
+
+impl ComposeKey {
+    fn new(now: ComposeInputs<'_>) -> Self {
+        Self {
+            client: now.client,
+            scale: now.scale,
+            info: now.info.clone(),
+            toolbar: now.toolbar,
+            generation: now.generation,
+            ui: now.ui,
+        }
+    }
+
+    fn matches(&self, now: ComposeInputs<'_>) -> bool {
+        self.client == now.client
+            && self.scale == now.scale
+            && self.info == *now.info
+            && self.toolbar == now.toolbar
+            && self.generation == now.generation
+            && self.ui == now.ui
+    }
+}
+
+/// What the registered tooltips were built from.
+struct TooltipKey {
+    /// Held, so that no later scene can get its address.
+    scene: Rc<Scene>,
+    /// The hovered item, only if it is a thumbnail: no other one changes the list.
+    hovered: Option<WidgetId>,
+    live: bool,
+    scale: f64,
+}
+
+impl TooltipKey {
+    fn new(scene: &Rc<Scene>, hovered: Option<WidgetId>, live: bool, scale: f64) -> Self {
+        let hovered = hovered.filter(|&id| {
+            scene
+                .items()
+                .any(|(item, _)| item.id == id && matches!(item.kind, ItemKind::Thumbnail { .. }))
+        });
+        Self {
+            scene: Rc::clone(scene),
+            hovered,
+            live,
+            scale,
+        }
+    }
+
+    fn matches(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.scene, &other.scene)
+            && self.hovered == other.hovered
+            && self.live == other.live
+            && self.scale == other.scale
+    }
 }
 
 /// The scene on screen and its hover texts.
@@ -100,6 +165,10 @@ pub(crate) struct WorkspaceFeature {
     cache: RefCell<PanelCache>,
     ui: RefCell<PanelUi>,
     composed: RefCell<Option<(ComposeKey, OnScreen)>>,
+    /// The panel generation and thumbnail cache of the last `retain`.
+    retained_for: RefCell<Option<(u64, Weak<WindowImageCache>)>>,
+    /// `None` = the tooltips are built by the next frame.
+    tooltips_for: RefCell<Option<TooltipKey>>,
     refresh_pending: Cell<bool>,
     /// A refresh found the view model busy (a modal command): the next change set does it, also an empty one.
     refresh_missed: Cell<bool>,
@@ -162,6 +231,8 @@ impl MainWindow {
                 cache: RefCell::default(),
                 ui: RefCell::default(),
                 composed: RefCell::new(None),
+                retained_for: RefCell::new(None),
+                tooltips_for: RefCell::new(None),
                 refresh_pending: Cell::new(false),
                 refresh_missed: Cell::new(false),
                 refreshed_for: Cell::new((SizeD::default(), 0.0)),
@@ -214,19 +285,20 @@ impl WorkspaceFeature {
     /// The scene of `info` and the panel snapshots. Reads no view model.
     fn composed(&self, info: &FrameInfo, toolbar: Option<Toolbar>) -> OnScreen {
         let (client, scale) = (self.window.client_size_dip(), self.window.dpi_scale());
-        let key = ComposeKey {
+        let now = ComposeInputs {
             client,
             scale,
-            info: info.clone(),
+            info,
             toolbar: toolbar.map(|toolbar| toolbar.bounds),
             generation: self.cache.borrow().generation(),
             ui: self.ui.borrow().version(),
         };
         if let Some((old, on_screen)) = self.composed.borrow().as_ref()
-            && *old == key
+            && old.matches(now)
         {
             return on_screen.clone();
         }
+        let key = ComposeKey::new(now);
         let composed = compose(
             info,
             &self.cache.borrow(),
@@ -718,6 +790,35 @@ impl WorkspaceFeature {
 }
 
 impl WorkspaceFeature {
+    /// Keeps the pictures of the cells on screen uploaded. One call for both panels, since `retain` replaces the set and
+    /// the filmstrip is drawn later than the grid.
+    fn retain_thumbnails(&self) {
+        let Some(cache) = self.inner.upgrade().and_then(|inner| inner.thumbnail_cache()) else {
+            return;
+        };
+        let ids = {
+            let panels = self.cache.borrow();
+            let generation = panels.generation();
+            let done = self.retained_for.borrow().as_ref().is_some_and(|(old, kept)| {
+                *old == generation && kept.upgrade().is_some_and(|kept| Rc::ptr_eq(&kept, &cache))
+            });
+            if done {
+                return;
+            }
+            *self.retained_for.borrow_mut() = Some((generation, Rc::downgrade(&cache)));
+            let grid = match panels.get(PanelKind::Grid) {
+                Some(PanelSnapshot::Grid(snapshot)) => snapshot.cells.as_slice(),
+                _ => &[],
+            };
+            let film = match panels.get(PanelKind::Filmstrip) {
+                Some(PanelSnapshot::Filmstrip(snapshot)) => snapshot.cells.as_slice(),
+                _ => &[],
+            };
+            thumbs::visible_pixel_ids(grid, film)
+        };
+        cache.retain(&ids);
+    }
+
     /// The pictures of the cells of `panel`, within the uploads left in this frame.
     fn draw_thumbnails(
         &self,
@@ -796,7 +897,9 @@ fn tooltips(on_screen: &OnScreen, info: &FrameInfo, hovered: Option<WidgetId>) -
 
 impl WorkspaceHost for WorkspaceFeature {
     fn scene(&self) -> Rc<Scene> {
-        let Some(info) = self.info.borrow().clone() else {
+        // Borrowed, not cloned: every mouse move comes here. Only `sync` writes, and nothing below reaches it.
+        let info = self.info.borrow();
+        let Some(info) = info.as_ref() else {
             return Rc::default();
         };
         let classic = info.chrome.settings.layout == LayoutChoice::Classic;
@@ -805,7 +908,7 @@ impl WorkspaceHost for WorkspaceFeature {
             .then(|| self.toolbar())
             .flatten()
             .filter(|toolbar| toolbar.clickable);
-        self.composed(&info, toolbar).scene
+        self.composed(info, toolbar).scene
     }
 
     fn image_area(&self) -> Option<RectD> {
@@ -866,12 +969,15 @@ impl MainWindowFeature for WorkspaceFeature {
         }
         // Leaves the frame clock.
         let _ = self.drag.flush();
+        self.tooltips_for.borrow_mut().take();
         self.tooltips.dispose();
     }
 
     /// The grid lies under the overlay, so that the status line and the centre message stay on top of it.
     fn draw_underlay(&self, context: &mut dyn DrawContext) {
         self.uploads_left.set(thumbs::MAX_UPLOADS_PER_FRAME);
+        // Before the return below: the filmstrip of the other views has pictures too.
+        self.retain_thumbnails();
         let Some(info) = self.info.borrow().clone() else {
             return;
         };
@@ -942,12 +1048,17 @@ impl MainWindowFeature for WorkspaceFeature {
             let _ = context.pop_opacity();
         }
         let live = !classic || toolbar.is_some_and(|toolbar| toolbar.clickable);
-        let regions = if live {
-            tooltips(&on_screen, &info, self.input.hovered())
-        } else {
-            Vec::new()
-        };
-        self.tooltips.sync(&regions, scale);
+        let key = TooltipKey::new(&on_screen.scene, self.input.hovered(), live, scale);
+        let unchanged = self.tooltips_for.borrow().as_ref().is_some_and(|old| old.matches(&key));
+        if !unchanged {
+            let regions = if live {
+                tooltips(&on_screen, &info, key.hovered)
+            } else {
+                Vec::new()
+            };
+            *self.tooltips_for.borrow_mut() = Some(key);
+            self.tooltips.sync(&regions, scale);
+        }
     }
 
     fn on_changes(&self, changes: &ChangeSet) {
@@ -972,5 +1083,106 @@ impl MainWindowFeature for WorkspaceFeature {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pr_app::workspace::scene::SceneItem;
+
+    use super::*;
+
+    fn info() -> FrameInfo {
+        FrameInfo {
+            chrome: Chrome {
+                settings: WorkspaceSettings::default(),
+                module: WorkspaceModule::Library,
+                view: WorkspaceView::Loupe,
+                fullscreen: false,
+                wanted_side: None,
+            },
+            switch_available: true,
+            has_images: true,
+            develop_available: false,
+            cropping: false,
+            edit_param: None,
+            edit_photo: None,
+            language: "en".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_composed_scene_is_reused_only_while_every_input_is_the_same() {
+        let (info, mut other) = (info(), info());
+        other.language = "vi".to_owned();
+        let now = ComposeInputs {
+            client: SizeD {
+                width: 800.0,
+                height: 600.0,
+            },
+            scale: 1.0,
+            info: &info,
+            toolbar: None,
+            generation: 3,
+            ui: 4,
+        };
+        let key = ComposeKey::new(now);
+
+        assert!(key.matches(now));
+        let changed = [
+            ComposeInputs {
+                client: SizeD {
+                    width: 801.0,
+                    height: 600.0,
+                },
+                ..now
+            },
+            ComposeInputs { scale: 1.5, ..now },
+            ComposeInputs { info: &other, ..now },
+            ComposeInputs {
+                toolbar: Some(RectD::default()),
+                ..now
+            },
+            ComposeInputs { generation: 4, ..now },
+            ComposeInputs { ui: 5, ..now },
+        ];
+        for (field, inputs) in changed.into_iter().enumerate() {
+            assert!(!key.matches(inputs), "field {field}");
+        }
+    }
+
+    #[test]
+    fn the_tooltips_are_rebuilt_when_what_they_show_can_differ() {
+        let thumbnail = WidgetId { owner: 1, index: 0 };
+        let label = WidgetId { owner: 1, index: 1 };
+        let mut scene = Scene::default();
+        scene.push(SceneItem {
+            id: thumbnail,
+            rect: RectD::default(),
+            kind: ItemKind::Thumbnail {
+                path: String::new(),
+                selected: false,
+                current: false,
+                marked: false,
+            },
+            enabled: true,
+        });
+        scene.push(SceneItem {
+            id: label,
+            rect: RectD::default(),
+            kind: ItemKind::Label { text: String::new() },
+            enabled: true,
+        });
+        let scene = Rc::new(scene);
+        let key = TooltipKey::new(&scene, None, true, 1.0);
+
+        assert!(key.matches(&TooltipKey::new(&scene, None, true, 1.0)));
+        // Only a hovered thumbnail has an entry of its own.
+        assert!(key.matches(&TooltipKey::new(&scene, Some(label), true, 1.0)));
+        assert!(!key.matches(&TooltipKey::new(&scene, Some(thumbnail), true, 1.0)));
+        assert!(!key.matches(&TooltipKey::new(&scene, None, false, 1.0)));
+        assert!(!key.matches(&TooltipKey::new(&scene, None, true, 1.5)));
+        let same_content = Rc::new(Scene::clone(&scene));
+        assert!(!key.matches(&TooltipKey::new(&same_content, None, true, 1.0)));
     }
 }
