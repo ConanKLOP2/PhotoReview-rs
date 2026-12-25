@@ -2,7 +2,8 @@
 //! beside the four first values.
 //!
 //! ```json
-//! {"highlights": -40, "curve": [0, 0, 10], "turns": 1, "straighten": 120}
+//! {"highlights": -40, "curve": [0, 0, 10], "turns": 1, "straighten": 120, "hsl_hue": [0, 20, 0, 0, 0, 0, 0, 0],
+//!  "sharpen": 40, "vignette": -30}
 //! ```
 //!
 //! An absent key is 0, and `process` absent is 1, so a neutral value writes nothing. A wrong type, or a `process` this
@@ -11,7 +12,7 @@
 
 use serde_json::{Map, Value};
 
-use super::recipe::{DevelopTone, Geometry};
+use super::recipe::{COLOR_BANDS, ColorMix, Detail, DevelopTone, Geometry, Vignette};
 
 /// The newest `process` this build renders.
 const NEWEST_PROCESS: u64 = 1;
@@ -25,9 +26,40 @@ const SATURATION: &str = "saturation";
 const CURVE: &str = "curve";
 const TURNS: &str = "turns";
 const STRAIGHTEN: &str = "straighten";
+const HSL_HUE: &str = "hsl_hue";
+const HSL_SATURATION: &str = "hsl_saturation";
+const HSL_LUMINANCE: &str = "hsl_luminance";
+const SHARPEN: &str = "sharpen";
+const SHARPEN_RADIUS: &str = "sharpen_radius";
+const SHARPEN_THRESHOLD: &str = "sharpen_threshold";
+const NOISE_LUMINANCE: &str = "noise_luminance";
+const NOISE_COLOR: &str = "noise_color";
+const VIGNETTE: &str = "vignette";
+const VIGNETTE_MIDPOINT: &str = "vignette_midpoint";
+const VIGNETTE_FEATHER: &str = "vignette_feather";
 const PROCESS: &str = "process";
-const KNOWN: [&str; 10] = [
-    HIGHLIGHTS, SHADOWS, WHITES, BLACKS, VIBRANCE, SATURATION, CURVE, TURNS, STRAIGHTEN, PROCESS,
+const KNOWN: [&str; 21] = [
+    HIGHLIGHTS,
+    SHADOWS,
+    WHITES,
+    BLACKS,
+    VIBRANCE,
+    SATURATION,
+    CURVE,
+    TURNS,
+    STRAIGHTEN,
+    HSL_HUE,
+    HSL_SATURATION,
+    HSL_LUMINANCE,
+    SHARPEN,
+    SHARPEN_RADIUS,
+    SHARPEN_THRESHOLD,
+    NOISE_LUMINANCE,
+    NOISE_COLOR,
+    VIGNETTE,
+    VIGNETTE_MIDPOINT,
+    VIGNETTE_FEATHER,
+    PROCESS,
 ];
 
 /// The object cannot be used by this build.
@@ -44,17 +76,6 @@ pub(super) fn read(develop: &Value) -> Result<(DevelopTone, Geometry), Unreadabl
         return Err(Unreadable);
     }
     let value = |key: &str| fields.get(key).map_or(Ok(0), integer);
-    let curve = match fields.get(CURVE) {
-        None => [0; 3],
-        Some(Value::Array(points)) if points.len() == 3 => {
-            let mut curve = [0; 3];
-            for (slot, point) in curve.iter_mut().zip(points) {
-                *slot = integer(point)?;
-            }
-            curve
-        }
-        Some(_) => return Err(Unreadable),
-    };
     let tone = DevelopTone {
         highlights: value(HIGHLIGHTS)?,
         shadows: value(SHADOWS)?,
@@ -62,7 +83,24 @@ pub(super) fn read(develop: &Value) -> Result<(DevelopTone, Geometry), Unreadabl
         blacks: value(BLACKS)?,
         vibrance: value(VIBRANCE)?,
         saturation: value(SATURATION)?,
-        curve,
+        curve: numbers(fields, CURVE)?,
+        mix: ColorMix {
+            hue: numbers::<COLOR_BANDS>(fields, HSL_HUE)?.map(ColorMix::level),
+            saturation: numbers::<COLOR_BANDS>(fields, HSL_SATURATION)?.map(ColorMix::level),
+            luminance: numbers::<COLOR_BANDS>(fields, HSL_LUMINANCE)?.map(ColorMix::level),
+        },
+        detail: Detail {
+            sharpen: value(SHARPEN)?,
+            radius: value(SHARPEN_RADIUS)?,
+            threshold: value(SHARPEN_THRESHOLD)?,
+            noise_luminance: value(NOISE_LUMINANCE)?,
+            noise_color: value(NOISE_COLOR)?,
+        },
+        vignette: Vignette {
+            amount: value(VIGNETTE)?,
+            midpoint: value(VIGNETTE_MIDPOINT)?,
+            feather: value(VIGNETTE_FEATHER)?,
+        },
     };
     let geometry = Geometry {
         turns: value(TURNS)?,
@@ -85,6 +123,14 @@ pub(super) fn write(fields: &mut Map<String, Value>, tone: DevelopTone, geometry
         (SATURATION, tone.saturation),
         (TURNS, geometry.turns),
         (STRAIGHTEN, geometry.straighten),
+        (SHARPEN, tone.detail.sharpen),
+        (SHARPEN_RADIUS, tone.detail.radius),
+        (SHARPEN_THRESHOLD, tone.detail.threshold),
+        (NOISE_LUMINANCE, tone.detail.noise_luminance),
+        (NOISE_COLOR, tone.detail.noise_color),
+        (VIGNETTE, tone.vignette.amount),
+        (VIGNETTE_MIDPOINT, tone.vignette.midpoint),
+        (VIGNETTE_FEATHER, tone.vignette.feather),
     ] {
         if value == 0 {
             fields.remove(key);
@@ -97,6 +143,17 @@ pub(super) fn write(fields: &mut Map<String, Value>, tone: DevelopTone, geometry
     } else {
         fields.insert(CURVE.into(), tone.curve.to_vec().into());
     }
+    for (key, bands) in [
+        (HSL_HUE, tone.mix.hue),
+        (HSL_SATURATION, tone.mix.saturation),
+        (HSL_LUMINANCE, tone.mix.luminance),
+    ] {
+        if bands == [0; COLOR_BANDS] {
+            fields.remove(key);
+        } else {
+            fields.insert(key.into(), bands.to_vec().into());
+        }
+    }
     // Absent means the first process, the only one there is.
     fields.remove(PROCESS);
 }
@@ -104,6 +161,21 @@ pub(super) fn write(fields: &mut Map<String, Value>, tone: DevelopTone, geometry
 /// Whether the object holds something this build must not lose.
 pub(super) fn has_unknown_keys(fields: &Map<String, Value>) -> bool {
     fields.keys().any(|key| !KNOWN.contains(&key.as_str()))
+}
+
+/// An array of exactly `N` integers; absent is all zeros.
+fn numbers<const N: usize>(fields: &Map<String, Value>, key: &str) -> Result<[i32; N], Unreadable> {
+    let mut numbers = [0; N];
+    match fields.get(key) {
+        None => {}
+        Some(Value::Array(items)) if items.len() == N => {
+            for (slot, item) in numbers.iter_mut().zip(items) {
+                *slot = integer(item)?;
+            }
+        }
+        Some(_) => return Err(Unreadable),
+    }
+    Ok(numbers)
 }
 
 /// An integer; one outside `i32` saturates, anything else is unreadable.
@@ -133,6 +205,23 @@ mod tests {
             vibrance: 50,
             saturation: -60,
             curve: [1, -2, 3],
+            mix: ColorMix {
+                hue: [1, 2, 3, 4, 5, 6, 7, 8],
+                saturation: [-9, -10, -11, -12, -13, -14, -15, -16],
+                luminance: [17, 18, 19, 20, 21, 22, 23, 24],
+            },
+            detail: Detail {
+                sharpen: 25,
+                radius: -3,
+                threshold: 26,
+                noise_luminance: 27,
+                noise_color: 28,
+            },
+            vignette: Vignette {
+                amount: -29,
+                midpoint: 31,
+                feather: -32,
+            },
         };
         let geometry = Geometry {
             turns: 3,
@@ -156,7 +245,12 @@ mod tests {
         assert_eq!(
             object,
             json!({"highlights": -40, "shadows": 30, "whites": 20, "blacks": -10, "vibrance": 50,
-                "saturation": -60, "curve": [1, -2, 3], "turns": 3, "straighten": -120})
+                "saturation": -60, "curve": [1, -2, 3], "turns": 3, "straighten": -120,
+                "hsl_hue": [1, 2, 3, 4, 5, 6, 7, 8],
+                "hsl_saturation": [-9, -10, -11, -12, -13, -14, -15, -16],
+                "hsl_luminance": [17, 18, 19, 20, 21, 22, 23, 24],
+                "sharpen": 25, "sharpen_radius": -3, "sharpen_threshold": 26, "noise_luminance": 27,
+                "noise_color": 28, "vignette": -29, "vignette_midpoint": 31, "vignette_feather": -32})
         );
     }
 
@@ -199,6 +293,39 @@ mod tests {
         assert_eq!((tone.highlights, tone.shadows), (-100, 100));
         assert_eq!(tone.curve, [100, -100, 0]);
         assert_eq!((geometry.turns, geometry.straighten), (3, 1500));
+    }
+
+    #[test]
+    fn the_pixel_values_are_clamped() {
+        let object = json!({"sharpen": 1000, "sharpen_radius": -100, "sharpen_threshold": -1,
+            "noise_luminance": 101, "vignette": u64::MAX,
+            "hsl_hue": [i64::MIN, u64::MAX, 0, 0, 0, 0, 0, 0]});
+
+        let (tone, _) = read(&object).expect("readable");
+
+        assert_eq!((tone.detail.sharpen, tone.detail.radius), (150, -5));
+        assert_eq!((tone.detail.threshold, tone.detail.noise_luminance), (0, 100));
+        assert_eq!(tone.vignette.amount, 100);
+        assert_eq!(tone.mix.hue, [-100, 100, 0, 0, 0, 0, 0, 0]);
+        let negative = read(&json!({"sharpen": -5})).expect("readable").0;
+        assert_eq!(negative.detail.sharpen, 0);
+    }
+
+    #[test]
+    fn a_colour_array_of_another_length_or_type_is_unreadable() {
+        for key in [HSL_HUE, HSL_SATURATION, HSL_LUMINANCE] {
+            for value in [
+                json!([0, 0, 0, 0, 0, 0, 0]),
+                json!([0, 0, 0, 0, 0, 0, 0, 0, 0]),
+                json!([0, 0, 0, "1", 0, 0, 0, 0]),
+                json!(3),
+                json!(null),
+            ] {
+                let mut fields = Map::new();
+                fields.insert(key.into(), value);
+                assert_eq!(read(&Value::Object(fields.clone())), Err(Unreadable), "{fields:?}");
+            }
+        }
     }
 
     #[test]

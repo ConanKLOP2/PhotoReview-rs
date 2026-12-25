@@ -36,6 +36,7 @@ fn light_colour_and_geometry_values_are_clamped_at_the_ends_of_i32() {
             vibrance: value,
             saturation: value,
             curve: [value; 3],
+            ..DevelopTone::default()
         }
         .clamped();
         let expected = DevelopTone {
@@ -46,6 +47,7 @@ fn light_colour_and_geometry_values_are_clamped_at_the_ends_of_i32() {
             vibrance: limit,
             saturation: limit,
             curve: [limit; 3],
+            ..DevelopTone::default()
         };
         assert_eq!(tone, expected);
     }

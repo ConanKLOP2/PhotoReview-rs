@@ -36,6 +36,7 @@ impl MetadataSource for Source {
             rating: Stars::from_value(i64::from(stars)),
             flag: FlagValue::Unflagged,
             label: None,
+            ..Default::default()
         }
     }
 }
