@@ -11,9 +11,11 @@ use std::thread;
 use std::time::Duration;
 
 use pr_core::edit::recipe::{CropRecipe, DevelopTone, EditRecipe, Geometry};
-use pr_core::edit::store::{EditFailure, EditStore, EditTarget, Fingerprint, Lookup, Match, identify};
+use pr_core::edit::store::{EditFailure, EditStore, EditTarget, Fingerprint, Lookup, Match, identify, identify_with};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
+use pr_core::session::sha256_stream::{PortableSha256Provider, Sha256Provider, Sha256Stream};
+use pr_core::session::store::sha256;
 use pr_test_support::{FakeFileSystem, HookFileSystem, PathHook, TempRoot};
 use serde_json::{Value, json};
 
@@ -1623,4 +1625,121 @@ fn a_damaged_file_takes_no_batch() {
 
     assert!(matches!(result, Err(StoreError::Damaged)), "{result:?}");
     assert_eq!(f.text(), "not json");
+}
+
+// ---- the injected SHA-256 --------------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    Start,
+    Update,
+    Finish,
+}
+
+/// Fails at one step of a computation.
+struct FailingSha256(Step);
+
+struct FailingStream(Step);
+
+impl Sha256Provider for FailingSha256 {
+    fn start(&self) -> io::Result<Box<dyn Sha256Stream>> {
+        if self.0 == Step::Start {
+            return Err(io::Error::other("start"));
+        }
+        Ok(Box::new(FailingStream(self.0)))
+    }
+}
+
+impl Sha256Stream for FailingStream {
+    fn update(&mut self, _data: &[u8]) -> io::Result<()> {
+        if self.0 == Step::Update {
+            return Err(io::Error::other("update"));
+        }
+        Ok(())
+    }
+
+    fn finish(self: Box<Self>) -> io::Result<[u8; 32]> {
+        if self.0 == Step::Finish {
+            return Err(io::Error::other("finish"));
+        }
+        Ok([0; 32])
+    }
+}
+
+/// The portable implementation, counting its computations.
+#[derive(Default)]
+struct CountingSha256(AtomicUsize);
+
+impl Sha256Provider for CountingSha256 {
+    fn start(&self) -> io::Result<Box<dyn Sha256Stream>> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        PortableSha256Provider.start()
+    }
+}
+
+#[test]
+fn identify_with_the_portable_provider_gives_the_identity_of_identify() {
+    let picture: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    let jpeg_file = jpeg(b"meta", &picture);
+    // SOI, then the APP1 marker, its length and four bytes of metadata.
+    let jpeg_start = 10;
+    let head = usize::try_from(pr_core::edit::store::HASHED_BYTES).expect("size");
+    let tagged = |magic: &[u8]| [magic, picture.as_slice()].concat();
+    let (ii, mm, bm) = (tagged(b"II*\0"), tagged(b"MM\0*"), tagged(b"BM"));
+    let cr3 = tagged(b"\0\0\0\x18ftypcrx ");
+    let cases: [(&[u8], &[u8]); 6] = [
+        (&jpeg_file, &jpeg_file[jpeg_start..jpeg_start + head]),
+        (&ii, &ii),
+        (&mm, &mm),
+        (&bm, &bm),
+        (&cr3, &cr3[..head]),
+        (&[], &[]),
+    ];
+
+    for (file, hashed) in cases {
+        let identity = identify_with(&mut Cursor::new(file), &PortableSha256Provider).expect("identify");
+
+        assert_eq!(identity, identify(&mut Cursor::new(file)).expect("identify"));
+        assert_eq!(identity.fingerprint.hash, sha256(hashed), "{} bytes", file.len());
+    }
+}
+
+#[test]
+fn a_provider_error_at_any_step_gives_no_identity() {
+    for (step, message) in [
+        (Step::Start, "start"),
+        (Step::Update, "update"),
+        (Step::Finish, "finish"),
+    ] {
+        let error = identify_with(&mut Cursor::new(b"II picture"), &FailingSha256(step)).expect_err("refused");
+
+        assert_eq!(error.to_string(), message);
+    }
+}
+
+#[test]
+fn match_photo_with_hashes_only_when_the_path_or_the_length_matches() {
+    let f = Fixture::new();
+    let bytes = jpeg(b"", &[1; 10_000]);
+    let other = jpeg(b"", b"short");
+    assert_ne!(image_length(&other), image_length(&bytes));
+    f.save(&f.path("other.jpg"), &other, exposure(1));
+    let book = f.store().load().expect("load");
+    let counting = CountingSha256::default();
+    let look = |path: &str, bytes: &[u8]| {
+        book.match_photo_with(path, &mut Cursor::new(bytes), &|_| true, &counting)
+            .expect("match")
+    };
+
+    assert_eq!(look("x.jpg", &bytes).identity, None);
+    assert_eq!(counting.0.load(Ordering::SeqCst), 0);
+
+    assert_eq!(look("x.jpg", &other).found, cloned(1, &f.path("other.jpg")));
+    assert_eq!(counting.0.load(Ordering::SeqCst), 1);
+
+    let failing = FailingSha256(Step::Finish);
+    assert!(
+        book.match_photo_with("x.jpg", &mut Cursor::new(&other[..]), &|_| true, &failing)
+            .is_err()
+    );
 }

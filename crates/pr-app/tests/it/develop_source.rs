@@ -1,12 +1,12 @@
 //! Rust-only (Lightroom E3): `StoreEditSource` over a real `edits.json` under a `TempRoot`, and the CPU renderer.
 
-use std::io::{Cursor, Read};
+use std::io::{self, Cursor, Read};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pr_app::coordinators::develop::{
-    CachedBytes, EditAnswer, EditLook, EditSource, StoreEditSource, is_photo_changed, render_platform_image,
+    CachedBytes, EditAnswer, EditHandle, EditLook, EditSource, StoreEditSource, is_photo_changed, render_platform_image,
 };
 use pr_app::coordinators::export::{ExportFailure, saved_edit};
 use pr_app::coordinators::zoom_detail::same_platform_image;
@@ -14,6 +14,7 @@ use pr_core::abstractions::FileSystem;
 use pr_core::edit::recipe::{CropRecipe, DevelopTone, EditRecipe};
 use pr_core::edit::store::{EditStore, identify};
 use pr_core::io::physical::PhysicalFileSystem;
+use pr_core::session::sha256_stream::{PortableSha256Provider, Sha256Provider, Sha256Stream};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{PlatformImage, SourceBytes};
 use pr_imaging::develop::ToneRecipe;
@@ -472,4 +473,79 @@ fn open_reads_the_file_and_not_the_bytes_in_ram() {
         handle.fingerprint,
         identify(&mut Cursor::new(BYTES)).expect("identity").fingerprint
     );
+}
+
+// ---- the injected SHA-256 --------------------------------------------------------------------------------------------
+
+/// Starts a computation whose digest cannot be had.
+struct FailingSha256;
+
+struct FailingStream;
+
+impl Sha256Provider for FailingSha256 {
+    fn start(&self) -> io::Result<Box<dyn Sha256Stream>> {
+        Ok(Box::new(FailingStream))
+    }
+}
+
+impl Sha256Stream for FailingStream {
+    fn update(&mut self, _data: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn finish(self: Box<Self>) -> io::Result<[u8; 32]> {
+        Err(io::Error::other("no digest"))
+    }
+}
+
+/// The portable implementation, counting its computations.
+#[derive(Default)]
+struct CountingSha256(AtomicUsize);
+
+impl Sha256Provider for CountingSha256 {
+    fn start(&self) -> io::Result<Box<dyn Sha256Stream>> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        PortableSha256Provider.start()
+    }
+}
+
+#[test]
+fn a_hash_that_fails_gives_no_answer_and_writes_nothing() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    save(&root, &path, brighter());
+    let stored = std::fs::read(root.join("edits.json")).expect("read");
+    let source = source(&root, no_cache()).with_sha256(Arc::new(FailingSha256));
+    let handle = EditHandle {
+        recipe: EditRecipe::default(),
+        fingerprint: identify(&mut Cursor::new(BYTES)).expect("identity").fingerprint,
+    };
+
+    assert_eq!(source.lookup(&path), EditAnswer::Unreadable);
+    assert!(source.open(&path).is_err());
+    let error = source.save(&path, &handle).expect_err("refused");
+    assert!(!is_photo_changed(&error), "{error}");
+    assert!(source.identity(&path).is_err());
+
+    assert_eq!(std::fs::read(root.join("edits.json")).expect("read"), stored);
+}
+
+#[test]
+fn open_save_and_identity_each_hash_the_photo_once_with_the_given_provider() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    let counting = Arc::new(CountingSha256::default());
+    let source = source(&root, no_cache()).with_sha256(Arc::clone(&counting) as Arc<dyn Sha256Provider>);
+    let count = || counting.0.swap(0, Ordering::SeqCst);
+
+    // Without an entry, and then with one.
+    let mut handle = source.open(&path).expect("open");
+    assert_eq!(count(), 1);
+    handle.recipe = brighter();
+    source.save(&path, &handle).expect("save");
+    assert_eq!(count(), 1);
+    assert_eq!(source.open(&path).expect("open again"), handle);
+    assert_eq!(count(), 1);
+    source.identity(&path).expect("identity");
+    assert_eq!(count(), 1);
 }
