@@ -24,6 +24,7 @@ mod develop_geometry;
 mod develop_golden;
 mod develop_proxy;
 mod develop_regions;
+mod develop_spot;
 mod develop_tone;
 mod embedded_thumbnail;
 mod exif_parser;
