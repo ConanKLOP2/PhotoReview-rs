@@ -3,7 +3,7 @@
 //! and the navigation stat thread (`NavigationStatWorker.cs:74`). The current image then wins the CPU against the
 //! normal-priority preload decodes.
 //!
-//! Rust-only: [`LowPriorityRunner`] runs background work, such as the library scan, below normal priority.
+//! Rust-only: `LowPriorityRunner` runs background work, such as the library scan, below normal priority.
 
 use std::io;
 use std::sync::OnceLock;
