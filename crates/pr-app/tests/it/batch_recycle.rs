@@ -791,6 +791,7 @@ impl MetadataSource for FiveStars {
             rating: Stars::from_value(stars),
             flag: FlagValue::Unflagged,
             label: None,
+            ..Default::default()
         }
     }
 }

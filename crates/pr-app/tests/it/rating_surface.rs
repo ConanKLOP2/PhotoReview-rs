@@ -26,6 +26,7 @@ fn values(stars: Option<u8>, flag: Option<Flag>, label: Option<Label>) -> XmpMet
         rating: stars.and_then(Rating::new),
         flag,
         label,
+        ..Default::default()
     }
 }
 

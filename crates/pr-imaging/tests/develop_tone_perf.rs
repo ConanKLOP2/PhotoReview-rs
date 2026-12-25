@@ -62,6 +62,7 @@ fn every_stage() -> Look {
             vibrance: 30,
             saturation: 10,
             curve: [-10, 0, 10],
+            ..DevelopTone::default()
         },
         geometry: Geometry {
             turns: 1,

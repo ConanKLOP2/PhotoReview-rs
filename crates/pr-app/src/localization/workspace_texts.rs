@@ -76,6 +76,14 @@ pub enum WorkspaceText {
     KeepRatio,
     /// The status line when a command for one photo is refused.
     NotWithSelection,
+    PanelColourMix,
+    MixHue,
+    MixSaturation,
+    MixLuminance,
+    PanelSharpness,
+    /// The note of the sharpness panel.
+    JudgeAtActualSize,
+    PanelEffects,
 }
 
 impl WorkspaceText {
@@ -142,6 +150,13 @@ impl WorkspaceText {
         Self::Crop,
         Self::KeepRatio,
         Self::NotWithSelection,
+        Self::PanelColourMix,
+        Self::MixHue,
+        Self::MixSaturation,
+        Self::MixLuminance,
+        Self::PanelSharpness,
+        Self::JudgeAtActualSize,
+        Self::PanelEffects,
     ];
 }
 
@@ -208,6 +223,13 @@ fn english(text: WorkspaceText) -> String {
         WorkspaceText::Crop => "Crop".to_owned(),
         WorkspaceText::KeepRatio => "Keep ratio".to_owned(),
         WorkspaceText::NotWithSelection => "Not available while several photos are selected".to_owned(),
+        WorkspaceText::PanelColourMix => "Colour mix".to_owned(),
+        WorkspaceText::MixHue => "Hue".to_owned(),
+        WorkspaceText::MixSaturation => "Saturation".to_owned(),
+        WorkspaceText::MixLuminance => "Luminance".to_owned(),
+        WorkspaceText::PanelSharpness => "Sharpness and noise".to_owned(),
+        WorkspaceText::JudgeAtActualSize => "Best judged at 100%".to_owned(),
+        WorkspaceText::PanelEffects => "Effects".to_owned(),
     }
 }
 
@@ -274,6 +296,13 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::Crop => "Cắt ảnh".to_owned(),
         WorkspaceText::KeepRatio => "Giữ tỉ lệ".to_owned(),
         WorkspaceText::NotWithSelection => "Không dùng được khi đang chọn nhiều ảnh".to_owned(),
+        WorkspaceText::PanelColourMix => "Trộn màu".to_owned(),
+        WorkspaceText::MixHue => "Tông màu".to_owned(),
+        WorkspaceText::MixSaturation => "Bão hoà".to_owned(),
+        WorkspaceText::MixLuminance => "Độ sáng".to_owned(),
+        WorkspaceText::PanelSharpness => "Độ nét và nhiễu".to_owned(),
+        WorkspaceText::JudgeAtActualSize => "Nên xem ở mức 100%".to_owned(),
+        WorkspaceText::PanelEffects => "Hiệu ứng".to_owned(),
     }
 }
 

@@ -10,7 +10,7 @@ use std::time::Duration;
 use pr_core::edit::preset::{
     EditClipboard, MAX_NAME_CHARS, Preset, PresetStore, PresetValues, SaveOutcome, preset_name,
 };
-use pr_core::edit::recipe::{CropRecipe, DevelopTone, EditRecipe, Geometry};
+use pr_core::edit::recipe::{ColorMix, CropRecipe, Detail, DevelopTone, EditRecipe, Geometry, Vignette};
 use pr_core::edit::store::{EditStore, Fingerprint};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
@@ -68,6 +68,23 @@ const DEVELOP: DevelopTone = DevelopTone {
     vibrance: 50,
     saturation: -60,
     curve: [1, -2, 3],
+    mix: ColorMix {
+        hue: [0; 8],
+        saturation: [0; 8],
+        luminance: [0; 8],
+    },
+    detail: Detail {
+        sharpen: 0,
+        radius: 0,
+        threshold: 0,
+        noise_luminance: 0,
+        noise_color: 0,
+    },
+    vignette: Vignette {
+        amount: 0,
+        midpoint: 0,
+        feather: 0,
+    },
 };
 
 const GEOMETRY: Geometry = Geometry {
@@ -626,4 +643,175 @@ fn an_applied_preset_saved_to_the_recipe_store_keeps_the_crop() {
 
     let stored = edits.load().expect("load").entry(&path).expect("entry").recipe;
     assert_eq!(stored, recipe(1, 2, 3, 4, Some(CROP)));
+}
+
+/// Every colour mix, sharpening, noise and vignette value set, over the older new values.
+fn pixel_values(exposure: i32) -> PresetValues {
+    PresetValues {
+        develop: DevelopTone {
+            mix: ColorMix {
+                hue: [1, 2, 3, 4, 5, 6, 7, 8],
+                saturation: [-1, -2, -3, -4, -5, -6, -7, -8],
+                luminance: [9, 10, 11, 12, 13, 14, 15, 16],
+            },
+            detail: Detail {
+                sharpen: 40,
+                radius: 5,
+                threshold: 10,
+                noise_luminance: 20,
+                noise_color: 30,
+            },
+            vignette: Vignette {
+                amount: -30,
+                midpoint: 15,
+                feather: -5,
+            },
+            ..DEVELOP
+        },
+        ..values(exposure, 0, 0, 0)
+    }
+}
+
+/// What the released build's `fill_develop` does when it replaces a preset: the four values, the old `develop` keys and
+/// a stamp of four values; keys it does not know stay.
+fn replaced_by_released_build(item: &mut serde_json::Value, first: PresetValues, old_tone: DevelopTone) {
+    let four = [
+        ("exposure", first.exposure),
+        ("temperature", first.temperature),
+        ("tint", first.tint),
+        ("contrast", first.contrast),
+    ];
+    let mut stamp = serde_json::Map::new();
+    for (key, value) in four {
+        item[key] = value.into();
+        stamp.insert(key.into(), value.into());
+    }
+    let develop = item["develop"].as_object_mut().expect("develop");
+    develop.remove("stamp");
+    for (key, value) in [
+        ("highlights", old_tone.highlights),
+        ("shadows", old_tone.shadows),
+        ("whites", old_tone.whites),
+        ("blacks", old_tone.blacks),
+        ("vibrance", old_tone.vibrance),
+        ("saturation", old_tone.saturation),
+        ("turns", 0),
+        ("straighten", 0),
+        ("process", 0),
+    ] {
+        if value == 0 {
+            develop.remove(key);
+        } else {
+            develop.insert(key.into(), value.into());
+        }
+    }
+    if old_tone.curve == [0; 3] {
+        develop.remove("curve");
+    } else {
+        develop.insert("curve".into(), old_tone.curve.to_vec().into());
+    }
+    develop.insert("stamp".into(), stamp.into());
+}
+
+#[test]
+fn pixel_values_are_saved_with_the_marker_and_loaded_again() {
+    let f = Fixture::new();
+    let store = f.store();
+    save(&store, "a", pixel_values(7));
+
+    assert_eq!(
+        json(&f.text())["presets"][0]["develop"]["stamp"],
+        json(r#"{"exposure":7,"temperature":0,"tint":0,"contrast":0,"fields":2}"#)
+    );
+    assert_eq!(f.store().load().expect("load"), [preset("a", pixel_values(7))]);
+    assert_eq!(save(&store, "a", pixel_values(7)), SaveOutcome::Unchanged);
+}
+
+#[test]
+fn each_group_of_pixel_values_alone_writes_the_marker() {
+    let tones = [
+        DevelopTone {
+            mix: pixel_values(0).develop.mix,
+            ..DevelopTone::default()
+        },
+        DevelopTone {
+            detail: Detail {
+                noise_color: 1,
+                ..Detail::default()
+            },
+            ..DevelopTone::default()
+        },
+        DevelopTone {
+            vignette: Vignette {
+                midpoint: 1,
+                ..Vignette::default()
+            },
+            ..DevelopTone::default()
+        },
+    ];
+    for develop in tones {
+        let f = Fixture::new();
+        let values = PresetValues {
+            develop,
+            ..PresetValues::default()
+        };
+        save(&f.store(), "a", values);
+
+        assert_eq!(json(&f.text())["presets"][0]["develop"]["stamp"]["fields"], 2);
+        assert_eq!(f.store().load().expect("load"), [preset("a", values)]);
+    }
+}
+
+/// The exact text the released build wrote for this preset.
+#[test]
+fn a_preset_without_pixel_values_is_written_without_the_marker() {
+    let f = Fixture::new();
+    save(&f.store(), "a", developed(7));
+
+    let stamp = json(&f.text())["presets"][0]["develop"]["stamp"].clone();
+    assert_eq!(stamp, json(r#"{"exposure":7,"temperature":0,"tint":0,"contrast":0}"#));
+    assert!(!f.text().contains("fields"));
+}
+
+#[test]
+fn a_preset_replaced_by_the_released_build_drops_the_stale_pixel_values() {
+    let f = Fixture::new();
+    let store = f.store();
+    save(&store, "a", pixel_values(7));
+    let old_tone = DevelopTone {
+        highlights: 12,
+        curve: [4, 5, 6],
+        ..DevelopTone::default()
+    };
+    let mut value = json(&f.text());
+    replaced_by_released_build(&mut value["presets"][0], values(8, 0, 0, 0), old_tone);
+    f.put(value.to_string().as_bytes());
+
+    let loaded = PresetValues {
+        develop: old_tone,
+        ..values(8, 0, 0, 0)
+    };
+    let old = preset("a", loaded);
+    assert_eq!(store.load().expect("load"), std::slice::from_ref(&old));
+
+    store.save("a", developed(9), Some(&old)).expect("replace");
+    let develop = json(&f.text())["presets"][0]["develop"].clone();
+    for key in [
+        "hsl_hue",
+        "hsl_saturation",
+        "hsl_luminance",
+        "sharpen",
+        "noise_color",
+        "vignette",
+    ] {
+        assert!(develop.get(key).is_none(), "{key}: {develop}");
+    }
+    assert_eq!(store.load().expect("load"), [preset("a", developed(9))]);
+}
+
+#[test]
+fn an_old_preset_applied_over_a_recipe_sets_the_pixel_values_to_zero() {
+    let target = pixel_values(3).apply_to(&EditRecipe::default());
+    let applied = developed(5).apply_to(&target);
+    assert_eq!(applied.develop, DEVELOP);
 }
