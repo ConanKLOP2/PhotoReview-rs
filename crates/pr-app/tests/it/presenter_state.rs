@@ -4,6 +4,7 @@
 use crate::support;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use pr_app::coordinators::presenter::state::{PresentRequest, PresenterChanges};
 use pr_app::coordinators::zoom_detail::{IndicatorDelay, ZoomDetailRefreshResult};
@@ -350,4 +351,32 @@ fn the_zoom_of_apply_initial_view_mode_reaches_the_loader_before_the_target_is_a
     f.pump_until(|f| f.presenter.zoom_detail().is_showing_original());
 
     assert!(f.presenter.zoom_detail().is_showing_original());
+}
+
+// Rust only: the presenter gives the loader the viewer's burst delay, so a held key starts no full decode.
+#[test]
+fn a_present_hands_the_viewer_decode_delay_to_the_zoom_loader() {
+    // A start delay no test waits out.
+    const NEVER: Duration = Duration::from_secs(3600);
+    let mut f = fixture(&["a.jpg", "b.jpg"]);
+    present_index(&mut f, 0);
+    f.presenter.set_viewer_zoom(Some(2.0));
+    present_index(&mut f, 1);
+
+    // a.jpg is in RAM now, so its viewer preview does not sit out the delay.
+    f.preload.set_viewer_decode_delay(NEVER);
+    let mut env = support::presenter_fakes::env(&mut f.catalog, &f.settings, &f.format);
+    f.presenter
+        .present(&mut env, PresentRequest::new(0))
+        .unwrap_or_else(|error| panic!("present: {error}"));
+    f.pump_until(|f| f.presenter.zoom_detail().pending_load());
+
+    assert!(
+        f.presenter
+            .zoom_detail()
+            .pending_start_delay()
+            .is_some_and(|delay| delay > NEVER / 2)
+    );
+    f.presenter.reset_zoom_detail(); // cancels the waiting decode
+    f.pump_until_idle();
 }
