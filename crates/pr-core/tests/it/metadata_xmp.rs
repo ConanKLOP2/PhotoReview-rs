@@ -212,6 +212,7 @@ fn patch_twice_changes_nothing_more() {
                 XmpChange::Rating(rating) => assert_eq!(got.rating, Some(*rating)),
                 XmpChange::Flag(flag) => assert_eq!(got.flag, Some(*flag)),
                 XmpChange::Label(label) => assert_eq!(&got.label, label),
+                XmpChange::Keywords(_) => {}
             }
         }
     }

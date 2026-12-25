@@ -30,6 +30,8 @@ pub(super) struct RatingRun {
     /// The folder load it was started in.
     epoch: i64,
     undo: bool,
+    /// The change asked for, or what one record of an Undo wrote: it names the dialog of the failures.
+    change: XmpChange,
     /// The selected photos at the key; empty for an Undo.
     selected: Vec<String>,
     /// One entry per photo counted; for a batch in the order of `selected`.
@@ -182,7 +184,7 @@ impl MainViewModel {
         }
         let rewrites = targets.iter().filter(|one| one.jpeg.is_some()).count();
         let lone_jpeg = !self.jpeg_xmp && self.holds_jpeg_without_raw(&selected);
-        let title = self.rating_text(batch_rating_texts::title);
+        let title = self.rating_text(|code| batch_rating_texts::title(code, &change));
         let question =
             self.rating_text(|code| batch_rating_texts::confirm(code, &change, selected.len(), rewrites, lone_jpeg));
         let folder_before = self.clock.current_folder();
@@ -225,6 +227,7 @@ impl MainViewModel {
             stamp,
             epoch,
             undo: false,
+            change,
             selected,
             covers,
             noted,
@@ -278,7 +281,11 @@ impl MainViewModel {
             .map(|record| record.clone().restorable())
             .filter(|record| record.previous.is_some() && record.jpeg_path().is_some())
             .count();
-        let title = self.rating_text(batch_rating_texts::undo_title);
+        // A batch wrote one kind of value: any record names it.
+        let Some(written) = records.first().map(|record| record.written.clone()) else {
+            return ChangeSet::default();
+        };
+        let title = self.rating_text(|code| batch_rating_texts::undo_title(code, &written));
         let question = self.rating_text(|code| batch_rating_texts::confirm_undo(code, photos, rewrites));
         if self.is_closed
             || !self.dialog_service.show_confirmation(&title, &question)
@@ -312,6 +319,7 @@ impl MainViewModel {
             stamp,
             epoch: self.folder_load_epoch,
             undo: true,
+            change: written,
             selected: Vec::new(),
             covers,
             noted,
@@ -443,10 +451,12 @@ impl MainViewModel {
             (false, false) => self.apply_sink_action(SinkAction::LateStatus(summary.clone())),
         });
         if any_failed && !closing {
-            let title = self.rating_text(if run.undo {
-                batch_rating_texts::undo_title
-            } else {
-                batch_rating_texts::title
+            let title = self.rating_text(|code| {
+                if run.undo {
+                    batch_rating_texts::undo_title(code, &run.change)
+                } else {
+                    batch_rating_texts::title(code, &run.change)
+                }
             });
             let message = self.rating_text(|code| format!("{summary}\n\n{}", batch_texts::listed(code, &run.failures)));
             self.dialog_service.show_error(&title, &message);

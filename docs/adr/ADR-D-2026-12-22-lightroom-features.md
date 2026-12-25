@@ -331,7 +331,7 @@ The keys and the queue are in `pr-app`; plan PR R5b connects the writer to the w
 
 - Quick edit works on an 8-bit sRGB image (exposure ±2 EV, white balance, contrast, crop), is stored by the app only and never writes `crs:` data; LrC does not see it (P-506).
 - A file action in survey targets the cell selected at key press and is refused if that cell is gone; no batch reject (P-505). Compare keeps its C# behaviour.
-- Not planned: grid or filmstrip, smart or cross-folder collections, saved filters, batch reject, GPS or keyword filters, sliders and mouse crop, rotation, histogram, 16-bit RAW editing, `crs:` or batch export, file watching.
+- Not planned: grid or filmstrip, smart or cross-folder collections, saved filters, batch reject, GPS filters, sliders and mouse crop, rotation, histogram, 16-bit RAW editing, `crs:` or batch export, file watching.
 - New `unsafe` only in `pr-platform-win`. Code may be adapted, with attribution, from MIT OR Apache-2.0 sources only; AGPL, GPL and proprietary projects are for ideas only.
 - XMP is read with `roxmltree`, or `quick-xml` if its licence or byte ranges do not fit (P-508, licences not checked yet).
 - UI text of these features comes from one shared Rust-only en/vi table, not from `assets/languages`.
