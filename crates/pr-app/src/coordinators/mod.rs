@@ -14,6 +14,7 @@ pub mod folder_load;
 pub mod histogram;
 pub(crate) mod latest_job;
 pub mod library_scan;
+pub mod merge;
 pub mod metadata;
 pub mod metadata_index;
 pub mod multi_detail;

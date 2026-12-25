@@ -11,6 +11,7 @@ pub mod adapters;
 #[cfg(windows)]
 pub mod graph;
 pub mod main_view_model;
+pub mod merger;
 pub mod platform;
 pub mod registry;
 pub mod texts;
