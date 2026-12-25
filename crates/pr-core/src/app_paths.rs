@@ -71,6 +71,16 @@ impl AppPaths {
         self.user_root().join("collections.json")
     }
 
+    /// Rust-only: the folders of the library, shared by every window.
+    pub fn library_file(&self) -> PathBuf {
+        self.user_root().join("library.json")
+    }
+
+    /// Rust-only: one index file per library folder; every one of them can be built again.
+    pub fn library_index_dir(&self) -> PathBuf {
+        self.user_root().join("library-index")
+    }
+
     /// Rust-only: the quick-edit recipes, shared by every window.
     pub fn edits_file(&self) -> PathBuf {
         self.user_root().join("edits.json")
@@ -250,11 +260,15 @@ mod tests {
         assert_eq!(p.metadata_settings_file(), app.join("metadata-settings.json"));
         assert_eq!(p.xmp_backup_dir(), app.join("xmp-backup"));
         assert_eq!(p.collections_file(), app.join("collections.json"));
+        assert_eq!(p.library_file(), app.join("library.json"));
+        assert_eq!(p.library_index_dir(), app.join("library-index"));
         assert_eq!(p.edits_file(), app.join("edits.json"));
         assert_eq!(p.presets_file(), app.join("presets.json"));
         assert_eq!(p.workspace_file(), app.join("workspace.json"));
         let isolated = AppPaths::new(&local(), Some(r"D:\data"), true);
         assert_eq!(isolated.xmp_backup_dir(), PathBuf::from(r"D:\data\xmp-backup"));
+        assert_eq!(isolated.library_file(), PathBuf::from(r"D:\data\library.json"));
+        assert_eq!(isolated.library_index_dir(), PathBuf::from(r"D:\data\library-index"));
         assert_eq!(isolated.edits_file(), PathBuf::from(r"D:\data\edits.json"));
         assert_eq!(isolated.presets_file(), PathBuf::from(r"D:\data\presets.json"));
         assert_eq!(isolated.workspace_file(), PathBuf::from(r"D:\data\workspace.json"));
