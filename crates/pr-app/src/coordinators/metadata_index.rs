@@ -222,6 +222,13 @@ pub struct IndexEvent {
     badge: bool,
 }
 
+impl IndexEvent {
+    /// The photo this report is about.
+    pub(crate) fn photo(&self) -> &str {
+        &self.photo
+    }
+}
+
 #[derive(Debug)]
 struct Job {
     photo: String,
@@ -251,6 +258,15 @@ struct Entry {
     meta: PhotoMeta,
     /// Queued or being read.
     asked: Needs,
+}
+
+/// Keeps `MetadataIndex::pending` in step with one entry whose `asked` went from `was` to `is`.
+fn count_pending(pending: &mut usize, was: bool, is: bool) {
+    match (was, is) {
+        (false, true) => *pending += 1,
+        (true, false) => *pending = pending.saturating_sub(1),
+        _ => {}
+    }
 }
 
 /// A value this window noted. `saved`: its write succeeded, so the next reset may forget it.
@@ -292,6 +308,8 @@ pub struct MetadataIndex {
     queue: Arc<Mutex<Queue>>,
     /// By the path, OrdinalIgnoreCase. Ordered, so that the photos of one `metadata_key` are found without a search.
     entries: BTreeMap<String, Entry>,
+    /// How many `entries` have something `asked`: every change of that goes through `count_pending`.
+    pending: usize,
     /// Entries looked at to outdate sidecar values; a test holds this against the size of the folder.
     examined: u64,
     /// By the path: badge reads queued or running. Not counted by `is_busy`.
@@ -340,6 +358,7 @@ impl MetadataIndex {
             cancel: CancelToken::new(),
             queue: Arc::new(Mutex::new(Queue::default())),
             entries: BTreeMap::new(),
+            pending: 0,
             examined: 0,
             badge_asked: HashSet::new(),
             changed: HashMap::new(),
@@ -358,6 +377,7 @@ impl MetadataIndex {
         self.generation = self.generation.wrapping_add(1);
         self.queue = Arc::new(Mutex::new(Queue::default()));
         self.entries.clear();
+        self.pending = 0;
         self.badge_asked.clear();
         self.revisions.clear();
         self.moves.clear();
@@ -370,6 +390,7 @@ impl MetadataIndex {
             }
             changed.rating.is_some() || changed.flag.is_some() || changed.label.is_some()
         });
+        self.debug_check_pending();
     }
 
     /// Read what `needs` names and is neither known nor already asked for, in the order of `photos`.
@@ -393,6 +414,7 @@ impl MetadataIndex {
                 if !wanted.any() {
                     continue;
                 }
+                count_pending(&mut self.pending, entry.asked.any(), true);
                 entry.asked.exif |= wanted.exif;
                 entry.asked.xmp |= wanted.xmp;
                 let revision = revision_of(&self.revisions, photo);
@@ -449,6 +471,11 @@ impl MetadataIndex {
         self.names.label_of(text)
     }
 
+    /// `event` brings label names that differ from the held ones: the label of any photo may show differently.
+    pub(crate) fn changes_label_names(&self, event: &IndexEvent) -> bool {
+        event.generation == self.generation && event.names.as_ref().is_some_and(|names| *names != self.names)
+    }
+
     /// Apply a worker report. `false` when it belongs to an older folder and was dropped.
     pub fn complete(&mut self, event: IndexEvent) -> bool {
         if event.generation != self.generation {
@@ -463,18 +490,22 @@ impl MetadataIndex {
             return false;
         }
         let entry = self.entries.entry(key).or_default();
+        let was_pending = entry.asked.any();
         if let Some(exif) = event.exif {
             entry.meta.exif = Loaded::Ready(exif);
             entry.asked.exif = false;
         }
+        let mut read_for_view = false;
         if let Some((revision, xmp)) = event.xmp
             && revision == revision_of(&self.revisions, &event.photo)
         {
             entry.meta.xmp = Loaded::Ready(xmp);
             let queued_by_view = std::mem::take(&mut entry.asked.xmp);
-            if event.badge && queued_by_view {
-                self.drop_waiting_sidecar(&event.photo);
-            }
+            read_for_view = event.badge && queued_by_view;
+        }
+        count_pending(&mut self.pending, was_pending, entry.asked.any());
+        if read_for_view {
+            self.drop_waiting_sidecar(&event.photo);
         }
         true
     }
@@ -516,12 +547,20 @@ impl MetadataIndex {
 
     /// True while a requested value is not reported yet.
     pub fn is_busy(&self) -> bool {
-        self.entries.values().any(|entry| entry.asked.any())
+        self.pending > 0
     }
 
     /// How many photos still wait for a requested value.
     pub fn pending_count(&self) -> usize {
-        self.entries.values().filter(|entry| entry.asked.any()).count()
+        self.pending
+    }
+
+    /// The counter against a scan of all entries; debug builds only, after the rare changes.
+    fn debug_check_pending(&self) {
+        debug_assert_eq!(
+            self.pending,
+            self.entries.values().filter(|entry| entry.asked.any()).count()
+        );
     }
 
     /// A rating, flag or label key was accepted for `photo`.
@@ -619,8 +658,11 @@ impl MetadataIndex {
         }
         for (path, entry) in &mut self.entries {
             entry.meta.xmp = Loaded::Pending;
+            let was_pending = entry.asked.any();
             entry.asked.xmp = waiting.contains(path);
+            count_pending(&mut self.pending, was_pending, entry.asked.any());
         }
+        self.debug_check_pending();
     }
 
     /// Forget the sidecar values of `key`, also those the worker still holds or reports.
@@ -655,11 +697,14 @@ impl MetadataIndex {
                     self.examined += 1;
                     if metadata_key(path) == *key {
                         entry.meta.xmp = Loaded::Pending;
+                        let was_pending = entry.asked.any();
                         entry.asked.xmp = waiting.contains(path);
+                        count_pending(&mut self.pending, was_pending, entry.asked.any());
                     }
                 }
             }
         }
+        self.debug_check_pending();
     }
 
     /// How many entries were looked at to outdate sidecar values since the index was made.
@@ -709,14 +754,19 @@ impl MetadataIndex {
     fn forget_paths(&mut self, paths: &HashSet<String>) {
         for path in paths {
             *self.moves.entry(path.clone()).or_default() += 1;
-            self.entries.remove(path);
+            if let Some(entry) = self.entries.remove(path) {
+                count_pending(&mut self.pending, entry.asked.any(), false);
+            }
             self.badge_asked.remove(path);
         }
-        let mut queue = lock(&self.queue);
-        queue
-            .waiting
-            .retain(|job| !paths.contains(&ignore_case_key(&job.photo)));
-        queue.badges.retain(|job| !paths.contains(&ignore_case_key(&job.photo)));
+        {
+            let mut queue = lock(&self.queue);
+            queue
+                .waiting
+                .retain(|job| !paths.contains(&ignore_case_key(&job.photo)));
+            queue.badges.retain(|job| !paths.contains(&ignore_case_key(&job.photo)));
+        }
+        self.debug_check_pending();
     }
 
     /// Submit a drain job when something waits and none is running.

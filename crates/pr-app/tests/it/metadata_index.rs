@@ -722,3 +722,79 @@ fn a_new_badge_list_replaces_the_one_that_waits() {
 
     assert_eq!(f.source.reads.take(), [r"xmp:C:\p\c.jpg"]);
 }
+
+#[track_caller]
+fn assert_pending(index: &MetadataIndex, expected: usize) {
+    assert_eq!(index.pending_count(), expected);
+    assert_eq!(index.is_busy(), expected > 0);
+}
+
+#[test]
+fn the_pending_count_follows_every_change_of_an_entry() {
+    let mut f = Fixture::new();
+    assert_pending(&f.index, 0);
+    f.index.request([r"C:\p\a.cr2", r"C:\p\b.cr2"], EXIF);
+    assert_pending(&f.index, 2);
+    f.index.request([r"C:\P\A.CR2"], EXIF);
+    assert_pending(&f.index, 2);
+    // The sidecar of `a` is asked before its EXIF report: that report completes only half of it.
+    f.runner.run_all();
+    f.index.request([r"C:\p\a.cr2"], XMP);
+    assert_pending(&f.index, 2);
+    f.deliver();
+    assert_pending(&f.index, 1);
+    f.settle();
+    assert_pending(&f.index, 0);
+
+    // A report that a failed write outdated leaves the newer request waiting.
+    f.index.request([r"C:\p\c.cr2"], XMP);
+    f.runner.run_all();
+    f.index.forget_change(r"C:\p\c.cr2", &stars(5));
+    assert_pending(&f.index, 0);
+    f.index.request([r"C:\p\c.cr2"], XMP);
+    f.deliver();
+    assert_pending(&f.index, 1);
+    f.settle();
+    assert_pending(&f.index, 0);
+
+    // A badge report serves the view's request too.
+    f.index.request_badges([r"C:\p\d.cr2"]);
+    assert_pending(&f.index, 0);
+    f.index.request([r"C:\p\d.cr2"], XMP);
+    assert_pending(&f.index, 1);
+    f.runner.run_all();
+    let events: Vec<IndexEvent> = f.events.lock().expect("events").drain(..).collect();
+    assert_eq!(events.len(), 2, "the badge lane, then the view's");
+    for event in events {
+        assert!(f.index.complete(event));
+        assert_pending(&f.index, 0);
+    }
+
+    f.index.request([r"C:\p\e.cr2", r"C:\p\g.cr2"], XMP);
+    f.index.forget_changes(&[(r"C:\p\e.cr2".to_owned(), stars(5))]);
+    assert_pending(&f.index, 2);
+    f.settle();
+    assert_pending(&f.index, 0);
+
+    f.index.request([r"C:\p\h.cr2"], XMP);
+    f.index.set_embedded(true);
+    assert_pending(&f.index, 1);
+    f.runner.run_all();
+    f.index.set_embedded(false);
+    assert_pending(&f.index, 0);
+    f.deliver();
+    assert_pending(&f.index, 0);
+
+    f.index.request([r"C:\p\k.cr2"], BOTH);
+    let mut renames = PathKeyMap::new();
+    renames.insert(r"C:\p\k.cr2".to_owned(), r"C:\p\z.cr2".to_owned());
+    f.index.retarget(&renames);
+    assert_pending(&f.index, 0);
+
+    f.index.request([r"C:\p\m.cr2", r"C:\p\m.jpg"], BOTH);
+    assert_pending(&f.index, 2);
+    f.index.forget_removed(r"C:\p\m.cr2", false);
+    assert_pending(&f.index, 1);
+    f.index.reset();
+    assert_pending(&f.index, 0);
+}

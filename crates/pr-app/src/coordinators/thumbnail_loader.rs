@@ -173,6 +173,7 @@ pub struct ThumbnailLoader {
     shared: Arc<Shared>,
     runner: Arc<dyn BackgroundRunner>,
     ram: BoundedLruCache<String, Thumb>,
+    budget_bytes: i64,
 }
 
 impl fmt::Debug for ThumbnailLoader {
@@ -229,6 +230,7 @@ impl ThumbnailLoader {
             }),
             runner,
             ram,
+            budget_bytes,
         })
     }
 
@@ -318,7 +320,13 @@ impl ThumbnailLoader {
         self.ram.peek(&ignore_case_key(path)).map(|thumb| thumb.pixels)
     }
 
-    /// Takes a worker's answer. True when a thumbnail was stored (something to repaint).
+    /// The answer is for a cell of the last visible list, not only read-ahead or a cell that scrolled away.
+    pub fn is_on_screen(&self, event: &ThumbEvent) -> bool {
+        self.shared.lock().wanted_visible.contains(&event.key)
+    }
+
+    /// Takes a worker's answer. True when a thumbnail was stored (something to repaint). One that is not on screen is
+    /// dropped when the cache cannot hold it beside the cells on screen.
     pub fn complete(&mut self, event: ThumbEvent) -> bool {
         let ThumbEvent { key, ticket, loaded } = event;
         let mut state = self.shared.lock();
@@ -329,6 +337,19 @@ impl ThumbnailLoader {
         match loaded {
             Loaded::Thumb(thumb) => {
                 state.missed.remove(&key);
+                if !state.wanted_visible.contains(&key) {
+                    // Its answer brings no refresh, so nothing would ask again for a cell on screen that it evicted.
+                    // `try_get` also makes those cells the last to be evicted.
+                    let on_screen: i64 = state
+                        .wanted_visible
+                        .iter()
+                        .filter_map(|visible| self.ram.try_get(visible))
+                        .map(|shown| shown.pixels.byte_count())
+                        .sum();
+                    if thumb.pixels.byte_count() > self.budget_bytes - on_screen {
+                        return false;
+                    }
+                }
                 self.ram.set(key, thumb);
                 true
             }

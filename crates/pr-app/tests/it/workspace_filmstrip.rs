@@ -12,7 +12,7 @@ use pr_app::coordinators::thumbnail_loader::{
     Effort, Loaded, Thumb, ThumbOrigin, ThumbRequest, ThumbnailLoader, ThumbnailSource,
 };
 use pr_app::input::primitives::{PointD, RectD};
-use pr_app::viewmodels::main::WorkspaceStore;
+use pr_app::viewmodels::main::{ChangeSet, WorkspaceStore};
 use pr_app::workspace::builder::{GROUP_FILM, PanelUi};
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::panels::filmstrip::{self, Action, Snapshot};
@@ -75,6 +75,11 @@ struct Rig {
 impl Rig {
     /// `count` photos opened in the workspace layout.
     fn new(count: usize, busy: bool) -> Self {
+        Self::with_budget(count, busy, 1 << 20)
+    }
+
+    /// `budget`: bytes of the thumbnails in RAM.
+    fn with_budget(count: usize, busy: bool, budget: i64) -> Self {
         let mut env = MainEnv::new();
         env.vm.set_workspace_store(
             Arc::new(NoStore),
@@ -92,7 +97,7 @@ impl Rig {
         let (load_from, run_on, count_made) = (Arc::clone(&source), Arc::clone(&workers), Arc::clone(&made));
         env.vm.set_thumbnails(Box::new(move |report| {
             count_made.fetch_add(1, Ordering::SeqCst);
-            ThumbnailLoader::new(load_from, Arc::new(IdleGate), run_on, 1 << 20, report).ok()
+            ThumbnailLoader::new(load_from, Arc::new(IdleGate), run_on, budget, report).ok()
         }));
         env.vm.set_thumbnail_delay(Arc::new(|_: Duration| {}));
         let names: Vec<String> = (0..count).map(|i| format!("{i:02}.jpg")).collect();
@@ -127,6 +132,30 @@ impl Rig {
     fn want(&mut self) {
         let (visible, ahead) = self.snapshot(0.0).requests();
         self.env.vm.want_thumbnails(visible, ahead);
+    }
+
+    fn cell(&self, index: usize) -> ThumbRequest {
+        ThumbRequest {
+            path: self.paths[index].clone(),
+            stat: None,
+        }
+    }
+
+    /// Runs the loader's workers and takes their answers one by one; returns what each changed.
+    fn answers(&mut self) -> Vec<ChangeSet> {
+        self.workers.run_all();
+        self.take_answers()
+    }
+
+    fn take_answers(&mut self) -> Vec<ChangeSet> {
+        let events = self.env.inbox.drain();
+        events
+            .into_iter()
+            .map(|event| {
+                self.env.inbox.send(event);
+                self.env.vm.pump()
+            })
+            .collect()
     }
 
     /// Runs the loader's workers and everything their answers start, until nothing is left.
@@ -350,4 +379,73 @@ fn no_thumbnail_is_loaded_before_the_current_photo_is_on_screen() {
     rig.want();
     rig.drain();
     assert!(!rig.source.loads.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_read_ahead_thumbnail_is_kept_without_a_refresh() {
+    let mut rig = Rig::new(2, false);
+    let (visible, ahead) = (rig.cell(0), rig.cell(1));
+    rig.env.vm.want_thumbnails(vec![visible], vec![ahead]);
+
+    let changes = rig.answers();
+
+    assert_eq!(changes.len(), 2);
+    assert!(changes[0].workspace, "the cell on screen");
+    assert_eq!(changes[1], ChangeSet::default(), "the read-ahead");
+    assert!(rig.env.vm.thumbnail_of(&rig.paths[1]).is_some());
+}
+
+#[test]
+fn a_read_ahead_that_comes_on_screen_before_its_answer_refreshes() {
+    let mut rig = Rig::new(2, false);
+    let (first, second) = (rig.cell(0), rig.cell(1));
+    rig.env.vm.want_thumbnails(vec![first.clone()], vec![second.clone()]);
+    rig.workers.run_all();
+    rig.env.vm.want_thumbnails(vec![first, second], Vec::new());
+
+    let changes = rig.take_answers();
+
+    assert_eq!(changes.len(), 2);
+    assert!(changes.iter().all(|change| change.workspace));
+    assert_eq!(rig.source.loads.lock().unwrap().len(), 2, "no second read");
+}
+
+#[test]
+fn a_full_thumbnail_cache_does_not_keep_the_read_ahead_loading() {
+    // Room for two of the 4 x 4 pictures, four cells listed.
+    let mut rig = Rig::with_budget(4, false, 128);
+    let visible = vec![rig.cell(0)];
+    let ahead = vec![rig.cell(1), rig.cell(2), rig.cell(3)];
+    rig.env.vm.want_thumbnails(visible.clone(), ahead.clone());
+    // As the shell does: a changed workspace lists the cells again.
+    let rounds = |rig: &mut Rig| {
+        for _ in 0..8 {
+            if rig.answers().iter().any(|change| change.workspace) {
+                rig.env.vm.want_thumbnails(visible.clone(), ahead.clone());
+            }
+        }
+        rig.source.loads.lock().unwrap().len()
+    };
+
+    let settled = rounds(&mut rig);
+
+    assert!(settled > 4, "nothing was evicted");
+    assert_eq!(rounds(&mut rig), settled);
+    assert!(rig.env.vm.thumbnail_of(&rig.paths[0]).is_some(), "the cell on screen");
+}
+
+#[test]
+fn a_read_ahead_does_not_evict_the_cells_on_screen() {
+    // Room for two of the 4 x 4 pictures, both taken by the cells on screen.
+    let mut rig = Rig::with_budget(3, false, 128);
+    let visible = vec![rig.cell(0), rig.cell(1)];
+    let ahead = vec![rig.cell(2)];
+    rig.env.vm.want_thumbnails(visible, ahead);
+
+    rig.answers();
+
+    assert_eq!(rig.source.loads.lock().unwrap().len(), 3);
+    assert!(rig.env.vm.thumbnail_of(&rig.paths[0]).is_some());
+    assert!(rig.env.vm.thumbnail_of(&rig.paths[1]).is_some());
+    assert!(rig.env.vm.thumbnail_of(&rig.paths[2]).is_none());
 }
