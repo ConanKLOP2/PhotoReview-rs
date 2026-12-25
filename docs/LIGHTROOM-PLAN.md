@@ -2,7 +2,7 @@
 
 Rating, filtering, multi-photo compare and quick edits, built as Rust-only additions to the port. Written 2026-12-22 on
 `master` 4aa71a8f from a code read; **status 2026-12-24: every step is merged**, R7 (ratings inside a JPEG, #929) last, after the owner approved it. Open choices are rows P-495 to P-508 of
-[`PROPOSED-DECISIONS.md`](PROPOSED-DECISIONS.md).
+[`PROPOSED-DECISIONS.md`](PROPOSED-DECISIONS.md). A [second round](#second-round) followed on 2026-12-25 and 2026-12-26.
 
 Order: foundation (F) -> rating (R) -> library (L) -> compare (C) -> edit (E). Source paths below omit `crates/<crate>/src/`
 where the crate is named.
@@ -290,9 +290,40 @@ Quick adjustments of an 8-bit sRGB image, stored by the app only. LrC does not s
 After R6, on a real LrC with test photos: import RAW + `.xmp`; Read Metadata on an imported photo; rating, label, pick and reject in both directions; clearing each; a `.acr` file.
 Before R7 merges: JPEG with embedded XMP, and a RAW+JPEG pair under both LrC import options. Results go into the ADR; exported XMP that may be published becomes R1 fixtures. If flags fail, keep them app-to-file only and say so in the UI text.
 
+## Second round
+
+Written 2026-12-26. "On `master`" means merged with that PR number; "written" means the code exists and was not merged when this was written. Decisions: the ADRs of 2026-12-26 and P-528 onwards.
+
+| Feature | Step | State |
+|---|---|---|
+| Foundations | F1 recipe frame, F2 source positions, F3 wide tone | on `master` (#1042, #1043, #1050) |
+| | F4 split of the slider list | done inside LN4 (#1072) |
+| [Saved filters](adr/ADR-D-2026-12-26-library.md) | SF1, SF2, SF3 | on `master` (#1022, #1030, #1056) |
+| [Local contrast](adr/ADR-D-2026-12-26-presence-and-lens.md) | C1, C2 and C3 | on `master` (#1028, #1057) |
+| Haze removal and surface detail | DH1, T1 | on `master` (#1064, speed #1074); patent check open |
+| Lens corrections | LN1 to LN3 and LN5, LN4 | on `master` (#1066, #1072) |
+| [Masks](adr/ADR-D-2026-12-26-local-adjustments.md) | M1, M2, M3, M4 and M5 | on `master` (#1034, #1058, #1066, #1073) |
+| | M6 speed and wording | perf cases added; not measured |
+| Spots | SP1, SP2, SP3 | on `master` (#1023, #1071, #1076) |
+| Brush | B1, B2 | on `master` (#1058, #1075) |
+| | B3 tool | written |
+| Sharpness, noise and local contrast in masks | MD1 | written |
+| [Versions](adr/ADR-D-2026-12-26-versions.md) | V1, V2, V3 | on `master` (#1051, #1059, #1068); masks in versions written |
+| Collections across folders | CV1, CV2 and CV3, CV4 and CV5 | on `master` (#1035, #1062, #1069) |
+| Library index | LI1, LI2, LI5, LI3 with LI6 and LI7, LI4 | on `master` (#1026, #1044, #1053, #1063, #1067) |
+| | LI8 clean-up and measurement | not done |
+| [RAW from sensor data](adr/ADR-D-2026-12-26-raw-sensor-develop.md) | R0, R1, R2, R5 | on `master` (#1070, #1025, #1045, #1077) |
+| | R3, R4 stored values and panel | written |
+| [Exposure blend](adr/ADR-D-2026-12-26-blend-and-panorama.md) | H1 to H7 | on `master` (#1024, #1031, #1027, #1029, #1052, #1060, #1036) |
+| Panorama | P1, P2, P3 | on `master` (#1037, #1046, #1065); time and memory not measured |
+| Lens profile of DNG files | DP1 | not built (held) |
+| Develop settings written to XMP | SX1, SX2 | not built (held, against P-506) |
+
 ## Not planned
 
-Smart collections, collections across folders, saved filters, batch "keep one, reject the rest", GPS filters, 16-bit RAW editing, `crs:` export, file watching.
+Batch "keep one, reject the rest", GPS filters, a 16-bit RAW editing pipeline (the sensor data is turned into an 8-bit base), file watching.
+Not built, waiting for the owner: `crs:` export, an external lens profile database, lens profiles embedded in DNG files.
+Smart collections, collections across folders and saved filters were on this list; the second round has them.
 Grid, filmstrip, sliders, mouse crop and histogram were on this list; the [workspace layout](WORKSPACE-PLAN.md) has them.
 Batch commands and rotation were on this list too; see [`MULTISELECT-PLAN.md`](MULTISELECT-PLAN.md) and [`DEVELOP-PLAN.md`](DEVELOP-PLAN.md). `rawler` (LGPL-2.1) would need an owner decision and is not used.
 

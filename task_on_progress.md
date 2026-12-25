@@ -29,6 +29,9 @@ Keep this file under about 10 KB; cut old status lines (git history keeps them).
 - Keywords: Workspace panel, Ctrl+K and the keyword filter (K3, branch `feat/p5-k3`): code and tests written, not compiled or run locally (CI), not visually verified.
 - Sharpness and noise, and Effects (vignette) panels (U1, branch `feat/p5-u1`): code and tests written, not compiled or run locally (CI), not visually verified; `develop_tone_perf` not run in release (speed not measured); filter constants not tuned on real photos.
 - Colour mix panel (U2, branch `feat/p5-u2`): code and tests written, not compiled or run locally (CI), not visually verified; time of the mix at 4 MP not measured.
+- 2026-12-26 second Lightroom round (masks, spots, brush, clarity, haze, texture, lens, RAW from sensor data, library, versions, blend, panorama): state per step in [`docs/LIGHTROOM-PLAN.md`](docs/LIGHTROOM-PLAN.md#second-round); decisions P-528..P-545. Not yet merged when written: RAW panel, brush tool, mask detail, masks in versions.
+- Never verified by a person, for all of it: real camera RAW files, network drives, 150 % and 200 % scaling, real photos for the slider strengths.
+- Owner: check US patent 8,340,461 before a commercial release (haze removal); P-543..P-545 are not built.
 
 ## Open (details in the PR bodies and `docs/reviews/BACKLOG.md`)
 
