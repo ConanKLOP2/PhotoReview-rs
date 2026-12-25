@@ -289,7 +289,7 @@ fn weights() -> Box<[[f32; 4]; PHASES]> {
 /// One pixel from its 4 x 4 taps. The loops have fixed lengths and work on four channels at once, for the vectoriser. Not
 /// inlined: inside the loop over a run the compiler takes the channels apart and works on the bytes one by one.
 #[inline(never)]
-fn cubic(taps: &[[u8; TAPS]; 4], across: &[f32; 4], down: &[f32; 4]) -> [u8; PIXEL] {
+pub(crate) fn cubic(taps: &[[u8; TAPS]; 4], across: &[f32; 4], down: &[f32; 4]) -> [u8; PIXEL] {
     let mut sum = [0.0f32; PIXEL];
     for (line, &down) in taps.iter().zip(down) {
         let mut row = [0.0f32; PIXEL];

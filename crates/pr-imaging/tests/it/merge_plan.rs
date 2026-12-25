@@ -50,12 +50,12 @@ fn size(result: Result<MergePlan, MergePlanError>) -> (u32, u32) {
 }
 
 #[test]
-fn three_24_mp_photos_are_blended_at_full_size() {
+fn three_24_mp_photos_are_blended_at_nearly_full_size() {
     let sources = [jpeg(6_000_000); 3];
     let planned = plan(6000, 4000, &sources, OutputSize::default(), &plenty()).expect("a plan");
-    assert_eq!((planned.width, planned.height), (6000, 4000));
-    assert!((planned.scale - 1.0).abs() < f64::EPSILON);
-    assert_eq!(planned.memory, MergeMemory::estimate(6000, 4000, &sources));
+    assert_eq!((planned.width, planned.height), (5973, 3982));
+    assert!((planned.scale - 0.9955).abs() < 1e-9, "{}", planned.scale);
+    assert_eq!(planned.memory, MergeMemory::estimate(5973, 3982, &sources));
     assert!(planned.memory.peak() <= MAX_BUDGET_BYTES);
 }
 
@@ -63,10 +63,10 @@ fn three_24_mp_photos_are_blended_at_full_size() {
 fn five_24_mp_photos_are_reduced() {
     let sources = [jpeg(6_000_000); 5];
     let planned = plan(6000, 4000, &sources, OutputSize::default(), &plenty()).expect("a plan");
-    assert_eq!((planned.width, planned.height), (4971, 3314));
-    assert!((planned.scale - 0.8285).abs() < 1e-9, "{}", planned.scale);
+    assert_eq!((planned.width, planned.height), (4955, 3303));
+    assert!((planned.scale - 4955.0 / 6000.0).abs() < 1e-9, "{}", planned.scale);
     assert!(planned.memory.peak() <= MAX_BUDGET_BYTES);
-    assert!(MergeMemory::estimate(4972, 3315, &sources).peak() > MAX_BUDGET_BYTES);
+    assert!(MergeMemory::estimate(4956, 3304, &sources).peak() > MAX_BUDGET_BYTES);
 }
 
 #[test]
@@ -82,14 +82,14 @@ fn each_phase_counts_its_own_buffers() {
         },
         jpeg(3000),
     ];
-    // Frame 600 x 400 x 4 = 960 000 bytes; the strip is as high as the picture: 240 000 x (31 + 4).
+    // Frame 600 x 400 x 4 = 960 000 bytes; the strip is as high as the picture: 240 000 x (31 + 4); low levels 600 x 400 x 3 / 16 = 45 000.
     let expected = MergeMemory {
         decode: 2_886_900,
-        fusion: 12_246_000,
+        fusion: 12_291_000,
         encode: 2_406_000,
     };
     assert_eq!(MergeMemory::estimate(600, 400, &sources), expected);
-    assert_eq!(expected.peak(), 12_246_000);
+    assert_eq!(expected.peak(), 12_291_000);
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn a_full_raw_decode_is_counted_and_reduces_the_picture() {
     let full = plan(6000, 4000, &[raw; 3], OutputSize::default(), &plenty());
     assert_eq!(size(full), (2570, 1713));
     let preview = plan(6000, 4000, &[jpeg(25_000_000); 3], OutputSize::default(), &plenty());
-    assert_eq!(size(preview), (5613, 3742));
+    assert_eq!(size(preview), (5586, 3724));
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn unknown_memory_uses_the_fixed_budget() {
     };
     assert_eq!(merge_budget(&unknown), Some(UNKNOWN_MEMORY_BUDGET_BYTES));
     let planned = plan(6000, 4000, &[jpeg(6_000_000); 3], OutputSize::default(), &unknown);
-    assert_eq!(size(planned), (3908, 2605));
+    assert_eq!(size(planned), (3890, 2593));
 }
 
 #[test]
@@ -152,7 +152,7 @@ fn a_larger_budget_never_gives_a_smaller_picture() {
         assert!(width >= last, "{megabytes} MiB gave {width} after {last}");
         last = width;
     }
-    assert_eq!(last, 4971);
+    assert_eq!(last, 4955);
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn huge_inputs_saturate_instead_of_wrapping() {
     let refused = plan(u32::MAX, u32::MAX, &[most; 2], OutputSize::default(), &plenty());
     assert_eq!(refused, Err(MergePlanError::NotEnoughMemory));
     let reduced = plan(u32::MAX, u32::MAX, &[jpeg(0); 2], OutputSize::default(), &plenty());
-    assert_eq!(size(reduced), (5820, 5820));
+    assert_eq!(size(reduced), (5781, 5781));
 }
 
 #[test]
