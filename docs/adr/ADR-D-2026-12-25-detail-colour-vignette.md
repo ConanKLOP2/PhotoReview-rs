@@ -2,7 +2,7 @@
 
 Status: Proposed, acted on (2026-12-25; the owner approved the five features, the choices below are not confirmed).
 
-Rust-only: C# has no quick edit. This record covers the shared values; no control shows them yet and the renderer ignores them until the later steps (renderer, one step per filter, panels).
+Rust-only: C# has no quick edit. This record covers the shared values. The renderer applies them all; sharpening, noise reduction and the vignette have their panels, the colour mix has no control yet. The speed of the filters is not measured.
 
 ## Values
 

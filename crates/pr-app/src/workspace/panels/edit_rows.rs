@@ -47,17 +47,15 @@ pub fn panel_of(param: EditParam) -> PanelKind {
         | EditParam::Blacks
         | EditParam::Vibrance
         | EditParam::Saturation => PanelKind::Develop,
-        // Not in `EditParam::ALL` yet, so no row is drawn; lanes U1 and U2 give them their own panel.
-        EditParam::Mix(..)
-        | EditParam::Sharpen
+        // Not in `EditParam::ALL` yet, so no row is drawn.
+        EditParam::Mix(..) => PanelKind::Develop,
+        EditParam::CurveLow | EditParam::CurveMiddle | EditParam::CurveHigh => PanelKind::Curve,
+        EditParam::Sharpen
         | EditParam::SharpenRadius
         | EditParam::SharpenThreshold
         | EditParam::NoiseLuminance
-        | EditParam::NoiseColor
-        | EditParam::VignetteAmount
-        | EditParam::VignetteMidpoint
-        | EditParam::VignetteFeather => PanelKind::Develop,
-        EditParam::CurveLow | EditParam::CurveMiddle | EditParam::CurveHigh => PanelKind::Curve,
+        | EditParam::NoiseColor => PanelKind::Sharpness,
+        EditParam::VignetteAmount | EditParam::VignetteMidpoint | EditParam::VignetteFeather => PanelKind::Effects,
         EditParam::CropRatio | EditParam::CropSize | EditParam::CropX | EditParam::CropY | EditParam::Straighten => {
             PanelKind::Geometry
         }

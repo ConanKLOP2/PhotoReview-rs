@@ -157,7 +157,8 @@ fn the_selection_stops_at_both_ends() {
     assert_eq!(EditParam::Exposure.neighbour(-1), EditParam::Exposure);
     assert_eq!(EditParam::Exposure.neighbour(1), EditParam::Temperature);
     assert_eq!(EditParam::Contrast.neighbour(-1), EditParam::Tint);
-    // Light, colour, the tone curve, then the geometry: crop ratio, size, the two offsets and the straighten angle.
+    // Light, colour, the tone curve, sharpness and noise, the vignette, then the geometry: crop ratio, size, the two
+    // offsets and the straighten angle.
     let after_contrast = [
         EditParam::Highlights,
         EditParam::Shadows,
@@ -168,6 +169,14 @@ fn the_selection_stops_at_both_ends() {
         EditParam::CurveLow,
         EditParam::CurveMiddle,
         EditParam::CurveHigh,
+        EditParam::Sharpen,
+        EditParam::SharpenRadius,
+        EditParam::SharpenThreshold,
+        EditParam::NoiseLuminance,
+        EditParam::NoiseColor,
+        EditParam::VignetteAmount,
+        EditParam::VignetteMidpoint,
+        EditParam::VignetteFeather,
         EditParam::CropRatio,
     ];
     let mut param = EditParam::Contrast;
@@ -183,14 +192,28 @@ fn the_selection_stops_at_both_ends() {
 }
 
 #[test]
+fn up_and_down_walk_through_the_detail_and_vignette_values_both_ways() {
+    for (above, below) in [
+        (EditParam::CurveHigh, EditParam::Sharpen),
+        (EditParam::NoiseColor, EditParam::VignetteAmount),
+        (EditParam::VignetteFeather, EditParam::CropRatio),
+    ] {
+        assert_eq!((above.neighbour(1), below.neighbour(-1)), (below, above));
+    }
+}
+
+#[test]
 fn a_group_step_goes_to_the_first_value_of_the_next_group_and_stops_at_both_ends() {
     for (from, up, down) in [
         (EditParam::Exposure, EditParam::Exposure, EditParam::Highlights),
         (EditParam::Contrast, EditParam::Contrast, EditParam::Highlights),
         (EditParam::Whites, EditParam::Exposure, EditParam::Vibrance),
         (EditParam::Saturation, EditParam::Highlights, EditParam::CurveLow),
-        (EditParam::CurveHigh, EditParam::Vibrance, EditParam::CropRatio),
-        (EditParam::CropY, EditParam::CurveLow, EditParam::CropY),
+        (EditParam::CurveHigh, EditParam::Vibrance, EditParam::Sharpen),
+        (EditParam::Sharpen, EditParam::CurveLow, EditParam::VignetteAmount),
+        (EditParam::NoiseColor, EditParam::CurveLow, EditParam::VignetteAmount),
+        (EditParam::VignetteFeather, EditParam::Sharpen, EditParam::CropRatio),
+        (EditParam::CropY, EditParam::VignetteAmount, EditParam::CropY),
     ] {
         assert_eq!(
             (from.neighbour_group(-1), from.neighbour_group(1)),

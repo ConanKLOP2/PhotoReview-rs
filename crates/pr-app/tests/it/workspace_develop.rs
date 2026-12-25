@@ -702,6 +702,14 @@ mod panel {
     const EXPOSURE: u32 = 0;
     const HIGHLIGHTS: u32 = 4;
 
+    /// The code of the slider of `param`: its place in `EditParam::ALL`.
+    fn code_of(param: EditParam) -> u32 {
+        (0..)
+            .zip(EditParam::ALL)
+            .find_map(|(code, other)| (other == param).then_some(code))
+            .expect("a parameter")
+    }
+
     fn snapshot(env: &MainEnv) -> PanelSnapshot {
         panels::read(PanelKind::Develop, &env.vm, &ShellSnapshot::default())
     }
@@ -888,7 +896,9 @@ mod panel {
     #[test]
     fn the_offset_sliders_are_disabled_without_a_crop() {
         let (env, _) = editing();
-        let enabled = |env: &MainEnv| [15, 16].map(|code| geometry_item(&geometry(env), code).enabled);
+        let enabled = |env: &MainEnv| {
+            [EditParam::CropX, EditParam::CropY].map(|param| geometry_item(&geometry(env), code_of(param)).enabled)
+        };
         assert_eq!(enabled(&env), [false, false]);
 
         let (env, _) = editing_with(&[("a.jpg", cropped(0))]);
@@ -1093,7 +1103,8 @@ mod panel {
         let shown = snapshot(&env);
         // At 150 % the two physical pixels next to the middle of the panel's slider are a third of a DIP off it.
         let crop_shown = geometry(&env);
-        for (code, param) in [(0, EditParam::Exposure), (15, EditParam::CropX), (16, EditParam::CropY)] {
+        for param in [EditParam::Exposure, EditParam::CropX, EditParam::CropY] {
+            let code = code_of(param);
             let in_develop = param == EditParam::Exposure;
             let shown = if in_develop { &shown } else { &crop_shown };
             let slider = if in_develop {
