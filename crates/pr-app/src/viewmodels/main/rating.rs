@@ -320,6 +320,11 @@ impl MainViewModel {
             move |event| inbox.send(MainEvent::Metadata(event)),
         ));
         self.rating_enabled = rating_enabled;
+        if let Some(follow) = self.library_follow().cloned()
+            && let Some(metadata) = self.metadata.as_mut()
+        {
+            metadata.set_library_follow(follow);
+        }
         self.rewrites = Some(
             self.undo_service
                 .lock()

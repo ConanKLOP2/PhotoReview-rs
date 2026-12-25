@@ -9,7 +9,7 @@ use pr_core::abstractions::{Clock, FileStat};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::index::{
-    LibraryStore, PhotoRecord, PhotoStamps, SettingsMarks, Shard, moved_path, shard_file_name,
+    LibraryStore, PhotoRecord, PhotoStamps, SettingsMarks, Shard, Staleness, moved_path, shard_file_name,
 };
 use pr_core::library::query::{MatchMode, Query, Rule};
 use pr_core::library::searches::{SavedSearch, Scope, SearchEntry, SearchStore};
@@ -72,6 +72,8 @@ impl Rig {
             .write_shard(&Shard {
                 folder: old.clone(),
                 marks: SettingsMarks::default(),
+                stale: Staleness::default(),
+                changes: 0,
                 photos,
             })
             .expect("shard");

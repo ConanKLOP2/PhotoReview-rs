@@ -12,7 +12,11 @@ use pr_app::coordinators::metadata::{
 };
 use pr_app::coordinators::zoom_detail::{BackgroundJob, BackgroundRunner};
 use pr_core::file_actions::rename::PathKeyMap;
+use pr_core::io::physical::PhysicalFileSystem;
+use pr_core::library::index::{LibraryFollow, LibraryStore, PhotoRecord, SettingsMarks, Shard, Staleness};
+use pr_core::library::meta::XmpMeta;
 use pr_core::metadata::{Flag, Rating, Replaced, XmpChange};
+use pr_test_support::{RecordingLog, TempRoot};
 
 // ---- fixture ----------------------------------------------------------------------------------------------------------------
 
@@ -23,6 +27,11 @@ struct QueuedRunner {
 }
 
 impl QueuedRunner {
+    fn run_first(&self) {
+        let job = self.jobs.lock().expect("jobs").remove(0);
+        job();
+    }
+
     fn queued(&self) -> usize {
         self.jobs.lock().expect("jobs").len()
     }
@@ -556,4 +565,115 @@ fn a_cancelled_undo_stays_on_offer() {
     assert_eq!(again[0].jpeg_path(), Some(ONE_JPEG));
     assert_eq!(again[0].written, stars(4));
     assert_eq!(again[0].previous, Some(stars(0)));
+}
+
+#[test]
+fn a_failed_rating_leaves_the_library_record_and_a_written_one_patches_it() {
+    let temp = TempRoot::new("rating-library");
+    let folder = temp.join("photos").to_string_lossy().into_owned();
+    let photo = temp.join("photos").join("a.jpg").to_string_lossy().into_owned();
+    let store = Arc::new(LibraryStore::new(
+        Arc::new(PhysicalFileSystem),
+        Arc::new(RecordingLog::new()),
+        temp.join("library.json"),
+        temp.join("library-index"),
+    ));
+    store.add_root(&folder).expect("root");
+    let mut record = PhotoRecord::unread("a.jpg".to_owned(), None);
+    record.set_read(None, &XmpMeta::default());
+    let shard = Shard {
+        folder: folder.clone(),
+        marks: SettingsMarks::default(),
+        stale: Staleness::default(),
+        changes: 0,
+        photos: vec![record],
+    };
+    store.write_shard(&shard).expect("shard");
+    let follow = Arc::new(LibraryFollow::new(Arc::clone(&store)));
+    let mut rig = Rig::new();
+    rig.coordinator.set_library_follow(Arc::clone(&follow));
+    let rating = || {
+        let shard = store.read_shard(&folder).expect("read").expect("shard");
+        shard.photos[0].meta().xmp.ready().expect("read").rating.value()
+    };
+
+    rig.push(Err(failure()));
+    rig.coordinator.submit(&photo, stars(4));
+    rig.settle();
+    assert!(!follow.is_outstanding());
+    follow.flush();
+    assert_eq!(rating(), 0);
+
+    rig.coordinator.submit(&photo, stars(4));
+    rig.settle();
+    assert_eq!(rating(), 0, "written at the next flush");
+    follow.flush();
+    assert_eq!(rating(), 4);
+}
+
+/// The index of the folder `photos` of a fresh root, holding `names` as read, and the library that follows it.
+fn library_of(temp: &TempRoot, names: &[&str]) -> (Arc<LibraryStore>, Arc<LibraryFollow>, String) {
+    let folder = temp.join("photos").to_string_lossy().into_owned();
+    let store = Arc::new(LibraryStore::new(
+        Arc::new(PhysicalFileSystem),
+        Arc::new(RecordingLog::new()),
+        temp.join("library.json"),
+        temp.join("library-index"),
+    ));
+    store.add_root(&folder).expect("root");
+    let photos = names
+        .iter()
+        .map(|name| {
+            let mut record = PhotoRecord::unread((*name).to_owned(), None);
+            record.set_read(None, &XmpMeta::default());
+            record
+        })
+        .collect();
+    let shard = Shard {
+        folder: folder.clone(),
+        marks: SettingsMarks::default(),
+        stale: Staleness::default(),
+        changes: 0,
+        photos,
+    };
+    store.write_shard(&shard).expect("shard");
+    let follow = Arc::new(LibraryFollow::new(Arc::clone(&store)));
+    (store, follow, folder)
+}
+
+#[test]
+fn the_write_job_leaves_the_mark_to_a_job_of_its_own() {
+    let temp = TempRoot::new("rating-mark-job");
+    let (store, follow, folder) = library_of(&temp, &["a.jpg"]);
+    let photo = temp.join("photos").join("a.jpg").to_string_lossy().into_owned();
+    let mut rig = Rig::new();
+    rig.coordinator.set_library_follow(follow);
+    let pending = || store.read_shard(&folder).expect("read").expect("shard").stale.pending;
+
+    rig.coordinator.submit(&photo, stars(4));
+    rig.runner.run_first();
+    assert_eq!(pending(), 0, "the write job touched no index file");
+    assert_eq!(rig.runner.queued(), 1);
+
+    rig.settle();
+    assert_eq!(pending(), 1);
+}
+
+#[test]
+fn a_write_of_unknown_outcome_makes_the_library_record_unread() {
+    let temp = TempRoot::new("rating-doubted");
+    let (store, follow, folder) = library_of(&temp, &["a.cr3", "a.jpg"]);
+    let raw = temp.join("photos").join("a.cr3").to_string_lossy().into_owned();
+    let jpeg = temp.join("photos").join("a.jpg").to_string_lossy().into_owned();
+    let mut rig = Rig::new();
+    rig.coordinator.set_library_follow(Arc::clone(&follow));
+
+    // The sidecar fails, the JPEG is saved.
+    rig.push(Err(failure()));
+    rig.coordinator.submit_batch(&[pair(&raw, &jpeg)], &stars(4), 1);
+    rig.settle();
+    follow.flush();
+
+    let shard = store.read_shard(&folder).expect("read").expect("shard");
+    assert!(shard.photos.iter().all(PhotoRecord::is_unread));
 }

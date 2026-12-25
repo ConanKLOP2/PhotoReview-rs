@@ -15,9 +15,9 @@ use pr_core::abstractions::{
     AppendStream, FileStat, FileSystem, ReadSeek, SkippedEntry, SkippedKind, SourceReadPriority,
 };
 use pr_core::io::physical::PhysicalFileSystem;
-use pr_core::library::index::{LibraryStore, Shard};
+use pr_core::library::index::{LibraryFollow, LibraryStore, Shard, Staleness};
 use pr_core::library::meta::{ExifMeta, Stars, XmpMeta};
-use pr_core::metadata::LabelNames;
+use pr_core::metadata::{LabelNames, Rating, XmpChange};
 use pr_core::sync::CancelToken;
 use pr_imaging::metadata_reader::{ExifRead, ExifReader};
 use pr_test_support::{FakeClock, FakeFileSystem, FsOp, HookFileSystem, RecordingLog, TempRoot};
@@ -712,4 +712,53 @@ fn the_jpeg_switch_reaches_the_source_and_reads_the_jpeg_files_again() {
     assert_eq!(*fixture.source.embedded.lock().expect("embedded"), [true]);
     assert!(fixture.shard().expect("stored").marks.jpeg_xmp);
     assert_eq!(fixture.scan_with(on, &CancelToken::new()).read, 0);
+}
+
+#[test]
+fn a_complete_scan_clears_the_needs_update_mark() {
+    let fixture = Fixture::new("scan-stale");
+    fixture.add("a.jpg", b"a");
+    fixture.scan();
+    let mut shard = fixture.shard().expect("stored");
+    shard.stale = Staleness {
+        pending: 1,
+        reread: true,
+    };
+    fixture.store.write_shard(&shard).expect("write");
+
+    fixture.scan();
+
+    assert!(!fixture.shard().expect("stored").needs_update());
+}
+
+#[test]
+fn a_change_the_app_makes_while_a_folder_is_listed_leaves_it_asking_for_an_update() {
+    let fixture = Fixture::new("scan-followed");
+    fixture.add("a.jpg", b"a");
+    fixture.add("b.jpg", b"b");
+    fixture.store.add_root(ROOT).expect("root");
+    fixture.scan();
+    // Something to write.
+    fixture.add("b.jpg", b"bigger");
+
+    let follow = LibraryFollow::new(Arc::clone(&fixture.store));
+    let photo = PathBuf::from(ROOT).join("a.jpg").to_string_lossy().into_owned();
+    let hooked = Arc::new(HookFileSystem::new(fixture.disk.clone()));
+    hooked.set_enumerate_files_hook(Some(Arc::new(move |_: &Path| {
+        let change = XmpChange::Rating(Rating::new(5).expect("stars"));
+        follow.changed(&photo, &change, false);
+        follow.mark();
+        follow.flush();
+        None
+    })));
+
+    let summary = fixture.scanner_over(hooked, Arc::new(FakeGate::default())).scan(
+        &[ROOT.to_owned()],
+        OPTIONS,
+        &CancelToken::new(),
+        &mut |_| {},
+    );
+
+    assert_eq!((summary.read, summary.unsaved_folders), (1, 0));
+    assert!(fixture.shard().expect("stored").needs_update());
 }

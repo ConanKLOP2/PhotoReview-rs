@@ -742,6 +742,8 @@ pub enum MainEvent {
     BatchEdit(BatchEditEvent),
     /// Rust-only (multi-select): a rating batch was stopped with no write left that would report.
     RatingBatchStopped,
+    /// Rust-only: the library index was written, or the gate a close waited for before that became free.
+    LibraryFollowed,
 }
 
 /// Adapter the composition root uses to build the `WorkerPort<E>` of each coordinator: runs the job on a [`BackgroundRunner`]
@@ -1623,6 +1625,7 @@ impl MainViewModel {
             MainEvent::BatchFiles(event) => self.handle_batch_event(event),
             MainEvent::BatchEdit(event) => self.handle_batch_edit_event(event),
             MainEvent::RatingBatchStopped => self.on_rating_batch_stopped(),
+            MainEvent::LibraryFollowed => self.on_library_followed(),
         }
     }
 

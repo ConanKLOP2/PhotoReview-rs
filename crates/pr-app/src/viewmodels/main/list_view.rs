@@ -286,6 +286,7 @@ impl MainViewModel {
             title: self.title_of(&list),
             paths: Arc::clone(&list.paths),
         };
+        self.flush_library_follow();
         let result = self.start_source_load(&source, initial_path, OpenPurpose::List, number);
         // After the load started: a load forgets the list that was on its way.
         self.list.loading = Some(list);

@@ -27,8 +27,8 @@ use pr_core::file_actions::errors::get_path_root;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::index::{
-    FolderListing, LibraryStore, ListedPhoto, PhotoRecord, PhotoStamps, SettingsMarks, Shard, diff, is_within,
-    moved_path,
+    FolderListing, LibraryFollow, LibraryStore, ListedPhoto, PhotoRecord, PhotoStamps, SettingsMarks, Shard, Staleness,
+    diff, is_within, moved_path,
 };
 use pr_core::library::json_store::StoreError;
 use pr_core::library::meta::{ExifMeta, XmpMeta};
@@ -41,8 +41,8 @@ use pr_core::time::TICKS_PER_SECOND;
 use crate::coordinators::metadata_index::{CheckedMetadataSource, GATE_SLICE, PreloadGate};
 use crate::coordinators::zoom_detail::{BackgroundRunner, catch_job};
 
-/// How deep below a root the scan goes.
-pub const MAX_DEPTH: usize = 16;
+/// How deep below a root the scan goes; the index asks the same when it follows the files.
+pub use pr_core::library::index::MAX_DEPTH;
 /// How many folders one scan walks.
 pub const MAX_FOLDERS: usize = 20_000;
 /// A folder that takes longer to read is also written in between.
@@ -235,6 +235,8 @@ impl LibraryScanner {
         let Some(name) = folder.to_str() else {
             return false;
         };
+        // Before the listing, so that what the app changes from here on is noticed when the index is written.
+        let old = self.store.read_shard(name);
         let (listing, sidecars) = match list_folder(self.file_system.as_ref(), folder, run.options) {
             Ok(listed) => listed,
             Err(error) => {
@@ -247,7 +249,7 @@ impl LibraryScanner {
         if run.cancel.is_canceled() {
             return complete;
         }
-        let old = match self.store.read_shard(name) {
+        let old = match old {
             Ok(old) => old,
             Err(error) => {
                 self.log
@@ -263,14 +265,22 @@ impl LibraryScanner {
         run.summary.photos += listing.photos.len();
         run.summary.over_limit += plan.over_limit;
         run.summary.to_read += plan.read.len();
+        // A complete listing has seen whatever the app moved.
+        let stale = match &old {
+            Some(old) if !complete => old.stale,
+            _ => Staleness::default(),
+        };
         let mut dirty = match &old {
-            Some(old) => old.marks != marks || old.photos != plan.records,
+            Some(old) => old.marks != marks || old.stale != stale || old.photos != plan.records,
             None => !plan.records.is_empty(),
         };
+        let seen = old.as_ref().map_or(0, |old| old.changes);
         drop(old);
         let mut shard = Shard {
             folder: name.to_owned(),
             marks,
+            stale,
+            changes: seen,
             photos: plan.records,
         };
         let mut saved_at = self.clock.utc_now().ticks();
@@ -299,18 +309,18 @@ impl LibraryScanner {
             let now = self.clock.utc_now().ticks();
             if dirty && now.saturating_sub(saved_at) >= SAVE_EVERY_SECONDS * TICKS_PER_SECOND {
                 // A failed write is tried again, and counted, at the end of the folder.
-                dirty = !self.save(&shard);
+                dirty = !self.save(&shard, seen);
                 saved_at = now;
             }
         }
-        if dirty && !self.save(&shard) {
+        if dirty && !self.save(&shard, seen) {
             run.summary.unsaved_folders += 1;
         }
         complete
     }
 
-    fn save(&self, shard: &Shard) -> bool {
-        match self.store.write_shard(shard) {
+    fn save(&self, shard: &Shard, seen: u32) -> bool {
+        match self.store.write_scan(shard, seen) {
             Ok(()) => true,
             Err(error) => {
                 self.log.warn(&format!(
@@ -434,6 +444,8 @@ pub struct LibraryScanWorker {
     runner: Arc<dyn BackgroundRunner>,
     busy: Arc<AtomicBool>,
     cancel: CancelToken,
+    /// What the app changed and the index does not hold yet.
+    follow: Option<Arc<LibraryFollow>>,
 }
 
 impl fmt::Debug for LibraryScanWorker {
@@ -459,7 +471,14 @@ impl LibraryScanWorker {
             runner,
             busy: Arc::default(),
             cancel: CancelToken::new(),
+            follow: None,
         }
+    }
+
+    /// From here on a scan first writes what `follow` still holds: written after it, a moved photo would make the
+    /// record the scan has just read unread again.
+    pub fn set_follow(&mut self, follow: Arc<LibraryFollow>) {
+        self.follow = Some(follow);
     }
 
     /// Scans `roots` in the background; `report` is called on the worker thread. `false`, and nothing happens, while a
@@ -477,11 +496,15 @@ impl LibraryScanWorker {
         let cancel = self.cancel.clone();
         let scanner = Arc::clone(&self.scanner);
         let busy = Arc::clone(&self.busy);
+        let follow = self.follow.clone();
         self.runner.run(
             "library-scan",
             Box::new(move || {
                 let summary = catch_job(
                     || {
+                        if let Some(follow) = &follow {
+                            follow.flush();
+                        }
                         scanner.scan(&roots, options, &cancel, &mut |summary| {
                             report(ScanEvent::Progress(*summary));
                         })

@@ -12,13 +12,16 @@
 //! - A saved filter is another such condition. One that matches no photo leaves the view as it was.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use pr_core::abstractions::UiAction;
 use pr_core::catalog::types::CatalogEntry;
 use pr_core::catalog::view_state::ViewOutcome;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::collections::CollectionStore;
+use pr_core::library::index::LibraryFollow;
 use pr_core::library::meta::{PhotoMeta, XmpMeta};
 use pr_core::library::query::{CollectionIndex, Query, Rule};
 use pr_core::library::view::{Filter, MatchState, SortKey, SortSpec, facet_counts_of, plan_view};
@@ -30,6 +33,7 @@ use super::searches::{ActiveSearch, match_entry};
 use super::state::{ChangeSet, EventStatus, MainEvent, MainProperty, MainViewModel};
 use crate::coordinators::metadata_index::{IndexEvent, MetadataIndex, MetadataSource, Needs, PreloadGate};
 use crate::coordinators::presenter::state::PresentRequest;
+use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::search_texts::{self, SearchText};
 use crate::menus::library::{LibraryAction, LibraryMenuState};
@@ -127,6 +131,10 @@ pub(super) struct LibraryState {
     /// Changes when the keywords of the folder may be others. Not for a rating, flag or label key: counting them walks
     /// the whole folder.
     keywords_rev: u64,
+    /// What the index of the library folders does not hold yet.
+    follow: Option<Arc<LibraryFollow>>,
+    /// Window-close waiters kept until it is written.
+    close_waiters: RefCell<Vec<UiAction>>,
 }
 
 fn has_keywords(index: &MetadataIndex, photo: &str) -> bool {
@@ -299,6 +307,85 @@ impl MainViewModel {
     pub fn set_collection_store(&mut self, store: Arc<CollectionStore>) {
         self.collections.connect(Arc::clone(&store));
         self.file_action_controller.set_collection_store(store);
+    }
+
+    /// Connect the index of the library folders: it follows moves, renames, their undo and written values. It is
+    /// written at the end of a batch, when another folder or list opens and before a window close. Once, before the
+    /// first key.
+    pub fn set_library_follow(&mut self, follow: Arc<LibraryFollow>) {
+        self.file_action_controller
+            .set_library_follow(Arc::clone(&follow), Arc::clone(&self.runner));
+        if let Some(metadata) = self.metadata.as_mut() {
+            metadata.set_library_follow(Arc::clone(&follow));
+        }
+        self.roots.set_follow(Arc::clone(&follow));
+        self.library.follow = Some(follow);
+    }
+
+    pub(super) fn library_follow(&self) -> Option<&Arc<LibraryFollow>> {
+        self.library.follow.as_ref()
+    }
+
+    /// Writes what the index does not hold yet, on a worker.
+    pub(super) fn flush_library_follow(&self) {
+        let Some(follow) = self.library_follow() else {
+            return;
+        };
+        // Another window may have added a folder to the library.
+        follow.forget_outside();
+        if follow.is_outstanding() {
+            self.spawn_library_flush();
+        }
+    }
+
+    /// One flush job, which reports [`MainEvent::LibraryFollowed`] also when nothing is left to write: a mark on another
+    /// job may forget the last noted change at any moment.
+    fn spawn_library_flush(&self) {
+        let Some(follow) = self.library.follow.clone() else {
+            return;
+        };
+        let inbox = self.inbox.clone();
+        let log = Arc::clone(&self.log);
+        self.runner.run(
+            "library-follow",
+            Box::new(move || {
+                catch_job(
+                    || follow.flush(),
+                    |text| log.error(&format!("The library index was not written: {text}"), None),
+                );
+                inbox.send(MainEvent::LibraryFollowed);
+            }),
+        );
+    }
+
+    /// Keeps a window-close waiter until the index is written; `Err` gives it back when there is nothing to wait for.
+    /// Under a held gate the action may still add to it, so the question is asked again once the gate is free.
+    pub(super) fn hold_for_library_follow(&self, waiter: UiAction) -> Result<(), UiAction> {
+        let Some(follow) = &self.library.follow else {
+            return Err(waiter);
+        };
+        let held = self.file_action_gate.is_held();
+        if !held && !follow.is_outstanding() {
+            return Err(waiter);
+        }
+        self.library.close_waiters.borrow_mut().push(waiter);
+        if held {
+            let inbox = self.inbox.clone();
+            self.file_action_gate
+                .when_released(Box::new(move || inbox.send(MainEvent::LibraryFollowed)));
+        } else {
+            self.spawn_library_flush();
+        }
+        Ok(())
+    }
+
+    pub(super) fn on_library_followed(&mut self) -> ChangeSet {
+        let waiters = std::mem::take(&mut *self.library.close_waiters.borrow_mut());
+        for waiter in waiters {
+            self.when_file_action_idle(waiter);
+        }
+        self.check_followed_roots();
+        ChangeSet::default()
     }
 
     /// A filter or sort can be asked for: there is an index and a photo. Walks nothing.

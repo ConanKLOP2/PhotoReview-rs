@@ -9,7 +9,7 @@ use pr_core::abstractions::FileStat;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::index::{
     FolderListing, LibraryStore, ListedPhoto, MAX_PHOTOS_PER_FOLDER, PhotoRecord, PhotoStamps, ScanPlan, SettingsMarks,
-    Shard, diff, shard_file_name,
+    Shard, Staleness, diff, shard_file_name,
 };
 use pr_core::library::json_store::{JsonStore, StoreError};
 use pr_core::library::meta::{ExifMeta, FlagValue, Loaded, PhotoMeta, Stars, XmpMeta};
@@ -85,6 +85,8 @@ fn scanned(photos: Vec<ListedPhoto>, marks: SettingsMarks) -> Shard {
     Shard {
         folder: FOLDER.to_owned(),
         marks,
+        stale: Staleness::default(),
+        changes: 0,
         photos: records,
     }
 }
