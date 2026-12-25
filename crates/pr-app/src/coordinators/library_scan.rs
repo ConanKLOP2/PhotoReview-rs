@@ -1,0 +1,478 @@
+//! The scan of the library folders into their index ([`pr_core::library::index`]). Rust-only, no C# counterpart.
+//!
+//! - a scan runs only when asked, on one worker ([`LibraryScanWorker`]), and waits while the preload is busy;
+//! - the files of a folder are listed once, and that listing names the sidecar of each photo; only photos that
+//!   [`diff`] calls new or changed are read;
+//! - a photo whose EXIF or XMP could not be read stays unread, so no search takes it for unrated, and the next scan
+//!   tries again; so does one that is gone once it was read, and none is read after an interrupted listing, which
+//!   may have missed its sidecar;
+//! - the index of a folder is written when the folder is done, every [`SAVE_EVERY_SECONDS`] within a larger one and
+//!   when the scan is stopped, and only if it differs from the stored one;
+//! - `Export` and `Merged` folders, hidden and system folders and folders already walked under another path (a
+//!   junction) are left out; a folder the user added is walked whatever it is.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use pr_core::abstractions::{Clock, FileStat, FileSystem, Log, SkippedKind};
+use pr_core::catalog::types::is_supported_with;
+use pr_core::edit::export_name::{EXPORT_FOLDER, MERGED_FOLDER};
+use pr_core::library::index::{
+    FolderListing, LibraryStore, ListedPhoto, PhotoRecord, PhotoStamps, SettingsMarks, Shard, diff,
+};
+use pr_core::library::meta::{ExifMeta, XmpMeta};
+use pr_core::metadata::{FolderSidecars, LabelNames};
+use pr_core::sync::CancelToken;
+use pr_core::text::{eq_ignore_case, ignore_case_key};
+use pr_core::time::TICKS_PER_SECOND;
+
+use crate::coordinators::metadata_index::{CheckedMetadataSource, GATE_SLICE, PreloadGate};
+use crate::coordinators::zoom_detail::{BackgroundRunner, catch_job};
+
+/// How deep below a root the scan goes.
+pub const MAX_DEPTH: usize = 16;
+/// How many folders one scan walks.
+pub const MAX_FOLDERS: usize = 20_000;
+/// A folder that takes longer to read is also written in between.
+pub const SAVE_EVERY_SECONDS: i64 = 60;
+
+/// The settings a scan follows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScanOptions {
+    pub raw_enabled: bool,
+    pub webp_heic_enabled: bool,
+    /// XMP inside JPEG files is read.
+    pub jpeg_xmp: bool,
+}
+
+/// What a scan did, so far or in all.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScanSummary {
+    /// Folders walked.
+    pub folders: usize,
+    /// Supported photos listed in them.
+    pub photos: usize,
+    /// Photos found new or changed in the folders walked so far.
+    pub to_read: usize,
+    /// Of those, read.
+    pub read: usize,
+    /// Of those, left unread because a read or the listing of their folder failed.
+    pub failed: usize,
+    /// Photos beyond the limit of one folder.
+    pub over_limit: usize,
+    /// Folders left out: export or merge output, hidden, system, too deep or walked before.
+    pub skipped_folders: usize,
+    /// Folders that are missing or could not be listed completely.
+    pub unreadable_folders: usize,
+    /// Folders whose index could not be read or written.
+    pub unsaved_folders: usize,
+    /// The scan ended at [`MAX_FOLDERS`].
+    pub folder_limit_reached: bool,
+    /// The scan was stopped on request.
+    pub canceled: bool,
+    /// The scan ended on an internal error.
+    pub aborted: bool,
+}
+
+/// One run over the roots.
+struct Run<'a> {
+    options: ScanOptions,
+    cancel: &'a CancelToken,
+    report: &'a mut dyn FnMut(&ScanSummary),
+    summary: ScanSummary,
+    /// Asked at the first photo that is read.
+    names: Option<LabelNames>,
+}
+
+/// Walks folders and brings their index up to date.
+pub struct LibraryScanner {
+    file_system: Arc<dyn FileSystem>,
+    source: Arc<dyn CheckedMetadataSource>,
+    gate: Arc<dyn PreloadGate>,
+    store: Arc<LibraryStore>,
+    clock: Arc<dyn Clock>,
+    log: Arc<dyn Log>,
+}
+
+impl fmt::Debug for LibraryScanner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LibraryScanner").finish_non_exhaustive()
+    }
+}
+
+impl LibraryScanner {
+    pub fn new(
+        file_system: Arc<dyn FileSystem>,
+        source: Arc<dyn CheckedMetadataSource>,
+        gate: Arc<dyn PreloadGate>,
+        store: Arc<LibraryStore>,
+        clock: Arc<dyn Clock>,
+        log: Arc<dyn Log>,
+    ) -> Self {
+        Self {
+            file_system,
+            source,
+            gate,
+            store,
+            clock,
+            log,
+        }
+    }
+
+    /// Scans `roots` and the folders below them on the calling thread. `report` hears the counts after each folder and
+    /// each photo read.
+    pub fn scan(
+        &self,
+        roots: &[String],
+        options: ScanOptions,
+        cancel: &CancelToken,
+        report: &mut dyn FnMut(&ScanSummary),
+    ) -> ScanSummary {
+        let mut run = Run {
+            options,
+            cancel,
+            report,
+            summary: ScanSummary::default(),
+            names: None,
+        };
+        let mut waiting: VecDeque<(PathBuf, usize)> = roots.iter().map(|root| (PathBuf::from(root), 0)).collect();
+        // The real paths walked, so that a junction cannot make a loop.
+        let mut visited: HashSet<String> = HashSet::new();
+        while let Some((folder, depth)) = waiting.pop_front() {
+            if !self.wait_for_preload(cancel) {
+                break;
+            }
+            let real = match self.file_system.resolve_real_path(&folder) {
+                Ok(real) if self.file_system.directory_exists(&folder) => real,
+                _ => {
+                    run.summary.unreadable_folders += 1;
+                    continue;
+                }
+            };
+            if !visited.insert(ignore_case_key(&real.to_string_lossy())) {
+                run.summary.skipped_folders += 1;
+                continue;
+            }
+            if run.summary.folders >= MAX_FOLDERS {
+                run.summary.folder_limit_reached = true;
+                break;
+            }
+            run.summary.folders += 1;
+            let listed = self.scan_folder(&folder, &mut run);
+            if cancel.is_canceled() {
+                break;
+            }
+            let walked = self.queue_subfolders(&folder, depth, &mut waiting, &mut run.summary);
+            if !(listed && walked) {
+                run.summary.unreadable_folders += 1;
+            }
+            (run.report)(&run.summary);
+        }
+        run.summary.canceled = cancel.is_canceled();
+        run.summary
+    }
+
+    /// `false` when the scan was stopped.
+    fn wait_for_preload(&self, cancel: &CancelToken) -> bool {
+        while !cancel.is_canceled() {
+            if self.gate.wait_idle(GATE_SLICE) {
+                return !cancel.is_canceled();
+            }
+        }
+        false
+    }
+
+    /// `false` when the folders in `folder` could not be listed.
+    fn queue_subfolders(
+        &self,
+        folder: &Path,
+        depth: usize,
+        waiting: &mut VecDeque<(PathBuf, usize)>,
+        summary: &mut ScanSummary,
+    ) -> bool {
+        let mut children = match self.file_system.enumerate_directories(folder) {
+            Ok(children) => children,
+            Err(error) => {
+                self.log
+                    .warn(&format!("library scan: cannot list {}: {error}", folder.display()));
+                return false;
+            }
+        };
+        children.sort();
+        for child in children {
+            let output = child
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| eq_ignore_case(name, EXPORT_FOLDER) || eq_ignore_case(name, MERGED_FOLDER));
+            if output || depth >= MAX_DEPTH {
+                summary.skipped_folders += 1;
+                continue;
+            }
+            match self.file_system.is_hidden_or_system(&child) {
+                Ok(false) => waiting.push_back((child, depth + 1)),
+                Ok(true) => summary.skipped_folders += 1,
+                Err(_) => summary.unreadable_folders += 1,
+            }
+        }
+        true
+    }
+
+    /// Brings the index of one folder up to date. `false` when its files could not be listed completely.
+    fn scan_folder(&self, folder: &Path, run: &mut Run<'_>) -> bool {
+        // A path that is no `String` cannot be stored, and its lossy form may name another folder.
+        let Some(name) = folder.to_str() else {
+            return false;
+        };
+        let (listing, sidecars) = match self.list(folder, run.options) {
+            Ok(listed) => listed,
+            Err(error) => {
+                self.log.warn(&format!("library scan: cannot list {name}: {error}"));
+                return false;
+            }
+        };
+        let complete = !listing.interrupted;
+        // Stopped while listing: nothing was read, the stored index stays.
+        if run.cancel.is_canceled() {
+            return complete;
+        }
+        let old = match self.store.read_shard(name) {
+            Ok(old) => old,
+            Err(error) => {
+                self.log
+                    .warn(&format!("library scan: cannot read the index of {name}: {error}"));
+                run.summary.unsaved_folders += 1;
+                return complete;
+            }
+        };
+        let marks = SettingsMarks {
+            jpeg_xmp: run.options.jpeg_xmp,
+        };
+        let plan = diff(old.as_ref(), &listing, marks);
+        run.summary.photos += listing.photos.len();
+        run.summary.over_limit += plan.over_limit;
+        run.summary.to_read += plan.read.len();
+        let mut dirty = match &old {
+            Some(old) => old.marks != marks || old.photos != plan.records,
+            None => !plan.records.is_empty(),
+        };
+        drop(old);
+        let mut shard = Shard {
+            folder: name.to_owned(),
+            marks,
+            photos: plan.records,
+        };
+        let mut saved_at = self.clock.utc_now().ticks();
+        // A sidecar the listing missed would be taken for none, and its photo for unrated.
+        let reads = if complete {
+            plan.read
+        } else {
+            run.summary.failed += plan.read.len();
+            Vec::new()
+        };
+        for index in reads {
+            if !self.wait_for_preload(run.cancel) {
+                break;
+            }
+            let Some(record) = shard.photos.get_mut(index) else {
+                continue;
+            };
+            let sidecar = sidecars.get(record.name()).map(PathBuf::as_path);
+            if self.read_photo(folder, record, sidecar, run) {
+                run.summary.read += 1;
+                dirty = true;
+            } else {
+                run.summary.failed += 1;
+            }
+            (run.report)(&run.summary);
+            let now = self.clock.utc_now().ticks();
+            if dirty && now.saturating_sub(saved_at) >= SAVE_EVERY_SECONDS * TICKS_PER_SECOND {
+                // A failed write is tried again, and counted, at the end of the folder.
+                dirty = !self.save(&shard);
+                saved_at = now;
+            }
+        }
+        if dirty && !self.save(&shard) {
+            run.summary.unsaved_folders += 1;
+        }
+        complete
+    }
+
+    fn save(&self, shard: &Shard) -> bool {
+        match self.store.write_shard(shard) {
+            Ok(()) => true,
+            Err(error) => {
+                self.log.warn(&format!(
+                    "library scan: cannot write the index of {}: {error}",
+                    shard.folder
+                ));
+                false
+            }
+        }
+    }
+
+    /// The photos of `folder` with their stamps, and the sidecar of each that shows one, by name. Opens no file.
+    fn list(&self, folder: &Path, options: ScanOptions) -> std::io::Result<(FolderListing, HashMap<String, PathBuf>)> {
+        let mut interrupted = false;
+        // Every file: which sidecar a photo shows depends on names that are no photos.
+        let files = self
+            .file_system
+            .enumerate_files_with_stat(folder, &|_| true, &mut |entry| {
+                interrupted |= entry.kind == SkippedKind::ListingInterrupted;
+            })?;
+        let stats: HashMap<&str, Option<FileStat>> = files
+            .iter()
+            .filter_map(|(path, stat)| Some((path.file_name()?.to_str()?, *stat)))
+            .collect();
+        let folder_sidecars = FolderSidecars::new(stats.keys().copied());
+        let mut photos = Vec::new();
+        let mut sidecars = HashMap::new();
+        for (name, stat) in &stats {
+            if !is_supported_with(name, options.raw_enabled, options.webp_heic_enabled) {
+                continue;
+            }
+            let sidecar = folder_sidecars.sidecar_of(name);
+            if let Some(sidecar) = sidecar {
+                sidecars.insert((*name).to_owned(), folder.join(sidecar));
+            }
+            let stamps = match (*stat, sidecar.map(|side| stats.get(side).copied().flatten())) {
+                (Some(file), None) => Some(PhotoStamps { file, sidecar: None }),
+                (Some(file), Some(Some(side))) => Some(PhotoStamps {
+                    file,
+                    sidecar: Some(side),
+                }),
+                _ => None,
+            };
+            photos.push(ListedPhoto {
+                name: (*name).to_owned(),
+                stamps,
+            });
+        }
+        Ok((FolderListing { photos, interrupted }, sidecars))
+    }
+
+    /// Fills `record` when both reads succeed and the photo is still there; otherwise it stays unread.
+    fn read_photo(&self, folder: &Path, record: &mut PhotoRecord, sidecar: Option<&Path>, run: &mut Run<'_>) -> bool {
+        let path = folder.join(record.name());
+        let Some(photo) = path.to_str() else {
+            return false;
+        };
+        let names = run.names.get_or_insert_with(|| self.source.stored_label_names());
+        let embedded = run.options.jpeg_xmp;
+        let read = catch_job(
+            || -> std::io::Result<(Option<ExifMeta>, XmpMeta)> {
+                let exif = self.source.try_exif(photo)?;
+                let xmp = self.source.try_xmp(photo, sidecar, names, embedded)?;
+                // A drive that went away in between may read as "no EXIF", and stamps would keep that for good.
+                if !self.file_system.file_exists(&path) {
+                    return Err(std::io::ErrorKind::NotFound.into());
+                }
+                Ok((exif, xmp))
+            },
+            |message| Err(std::io::Error::other(message)),
+        );
+        match read {
+            Ok((exif, xmp)) => {
+                record.set_read(exif.as_ref(), &xmp);
+                true
+            }
+            Err(error) => {
+                self.log.warn(&format!("library scan: cannot read {photo}: {error}"));
+                false
+            }
+        }
+    }
+}
+
+/// What the worker reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanEvent {
+    Progress(ScanSummary),
+    /// The last report of a scan; another one may be started from here on.
+    Finished(ScanSummary),
+}
+
+/// The one scan that may run. Owned by the UI thread; dropping it stops the scan.
+pub struct LibraryScanWorker {
+    scanner: Arc<LibraryScanner>,
+    runner: Arc<dyn BackgroundRunner>,
+    busy: Arc<AtomicBool>,
+    cancel: CancelToken,
+}
+
+impl fmt::Debug for LibraryScanWorker {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LibraryScanWorker")
+            .field("running", &self.is_running())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for LibraryScanWorker {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+impl LibraryScanWorker {
+    /// `runner` decides the priority of the scan: give it one that runs below normal
+    /// (`pr_platform_win::thread_priority::LowPriorityRunner`), so that it does not compete with the viewer.
+    pub fn new(scanner: Arc<LibraryScanner>, runner: Arc<dyn BackgroundRunner>) -> Self {
+        Self {
+            scanner,
+            runner,
+            busy: Arc::default(),
+            cancel: CancelToken::new(),
+        }
+    }
+
+    /// Scans `roots` in the background; `report` is called on the worker thread. `false`, and nothing happens, while a
+    /// scan runs, also a stopped one that has not ended: two would write the same files.
+    pub fn start(
+        &mut self,
+        roots: Vec<String>,
+        options: ScanOptions,
+        report: impl Fn(ScanEvent) + Send + 'static,
+    ) -> bool {
+        if self.busy.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        self.cancel = CancelToken::new();
+        let cancel = self.cancel.clone();
+        let scanner = Arc::clone(&self.scanner);
+        let busy = Arc::clone(&self.busy);
+        self.runner.run(
+            "library-scan",
+            Box::new(move || {
+                let summary = catch_job(
+                    || {
+                        scanner.scan(&roots, options, &cancel, &mut |summary| {
+                            report(ScanEvent::Progress(*summary));
+                        })
+                    },
+                    |message| {
+                        scanner.log.warn(&format!("library scan ended: {message}"));
+                        ScanSummary {
+                            aborted: true,
+                            ..ScanSummary::default()
+                        }
+                    },
+                );
+                busy.store(false, Ordering::SeqCst);
+                report(ScanEvent::Finished(summary));
+            }),
+        );
+        true
+    }
+
+    /// Asks the scan to stop: it reads no further photo and writes what it has.
+    pub fn stop(&self) {
+        self.cancel.cancel();
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.busy.load(Ordering::SeqCst)
+    }
+}

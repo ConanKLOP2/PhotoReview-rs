@@ -24,6 +24,8 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::io;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -33,8 +35,8 @@ use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_r
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::meta::{ExifMeta, FlagValue, Loaded, PhotoMeta, Stars, XmpMeta};
 use pr_core::metadata::{
-    Flag, Label, LabelNames, XmpChange, XmpMetadata, metadata_key, read, read_jpeg_xmp, read_photo_sidecar,
-    read_photo_xmp,
+    Flag, Label, LabelNames, XmpChange, XmpMetadata, metadata_key, read, read_jpeg_xmp, read_listed_sidecar,
+    read_photo_sidecar, read_photo_xmp, try_read_jpeg_xmp,
 };
 use pr_core::sync::CancelToken;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
@@ -46,7 +48,7 @@ use crate::coordinators::zoom_detail::{BackgroundRunner, catch_job};
 use crate::viewmodels::format::exif::camera_text;
 
 /// How long one wait for the preload lasts before the worker looks at its cancel token again.
-const GATE_SLICE: Duration = Duration::from_millis(100);
+pub(crate) const GATE_SLICE: Duration = Duration::from_millis(100);
 
 /// Reads the values of one photo. Called on the worker thread only.
 pub trait MetadataSource: Send + Sync {
@@ -61,6 +63,19 @@ pub trait MetadataSource: Send + Sync {
     fn xmp_embedded(&self, photo: &str, names: &LabelNames) -> XmpMeta {
         self.xmp(photo, names)
     }
+}
+
+/// The reads of [`MetadataSource`] for values that are stored (the library index): a read that failed is an `Err`,
+/// never "no EXIF" or "nothing set", and nothing comes from a cache, which may describe an older file. Called on the
+/// worker thread only.
+pub trait CheckedMetadataSource: Send + Sync {
+    /// The label names of the other program, asked once per scan.
+    fn stored_label_names(&self) -> LabelNames;
+    /// `Ok(None)`: the file was read and has no usable EXIF.
+    fn try_exif(&self, photo: &str) -> io::Result<Option<ExifMeta>>;
+    /// `sidecar`: the one the listing says `photo` shows; no other is looked for, and it has to be readable.
+    /// `embedded`: the JPEG switch, so a JPEG without a sidecar shows the XMP inside itself.
+    fn try_xmp(&self, photo: &str, sidecar: Option<&Path>, names: &LabelNames, embedded: bool) -> io::Result<XmpMeta>;
 }
 
 /// Lets the preload go first.
@@ -153,6 +168,41 @@ impl PhotoMetadataSource {
             readers,
         }
     }
+
+    fn reader(&self, photo: &str) -> &Arc<dyn ExifReader> {
+        if extension_in(JPEG_EXTENSIONS, get_extension(photo)) {
+            &self.readers.jpeg
+        } else if is_raw_path(photo) {
+            &self.readers.raw
+        } else {
+            &self.readers.other
+        }
+    }
+}
+
+impl CheckedMetadataSource for PhotoMetadataSource {
+    fn stored_label_names(&self) -> LabelNames {
+        (self.label_names)()
+    }
+
+    fn try_exif(&self, photo: &str) -> io::Result<Option<ExifMeta>> {
+        match self.reader(photo).read_exif(photo, SourceReadPriority::Preload) {
+            ExifRead::Found(summary) => Ok(Some(exif_meta(&summary))),
+            ExifRead::Absent => Ok(None),
+            ExifRead::Failed => Err(io::Error::other("the EXIF could not be read")),
+        }
+    }
+
+    fn try_xmp(&self, photo: &str, sidecar: Option<&Path>, names: &LabelNames, embedded: bool) -> io::Result<XmpMeta> {
+        let file_system = self.file_system.as_ref();
+        let values = match sidecar {
+            Some(sidecar) => read(&read_listed_sidecar(file_system, sidecar)?, names)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("XMP refused: {error:?}")))?,
+            None if embedded => try_read_jpeg_xmp(file_system, photo, names)?,
+            None => XmpMetadata::default(),
+        };
+        Ok(xmp_meta(&values, names))
+    }
 }
 
 impl MetadataSource for PhotoMetadataSource {
@@ -160,14 +210,7 @@ impl MetadataSource for PhotoMetadataSource {
         if let Some(known @ (ExifRead::Found(_) | ExifRead::Absent)) = (self.cached)(photo) {
             return known.summary().map(exif_meta);
         }
-        let reader = if extension_in(JPEG_EXTENSIONS, get_extension(photo)) {
-            &self.readers.jpeg
-        } else if is_raw_path(photo) {
-            &self.readers.raw
-        } else {
-            &self.readers.other
-        };
-        reader
+        self.reader(photo)
             .read_exif(photo, SourceReadPriority::Preload)
             .summary()
             .map(exif_meta)
