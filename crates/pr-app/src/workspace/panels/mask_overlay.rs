@@ -5,12 +5,15 @@
 //!
 //! In the spot tool it shows the rings of the spots instead: a click places or selects one, also on a handle, and a drag
 //! of the handles of the selected one moves its target and its source.
+//!
+//! A brush mask has no handles: the photo is painted on. Every position of a drag counts, so the moves of one frame are
+//! handed over together ([`Action::absorb`]).
 
 use std::cell::RefCell;
 use std::sync::Arc;
 
 use pr_core::edit::local::{LOCALS_SCALE, MASK_RADIUS_MAX, Mask, POINT_MAX, POINT_MIN, Point, Shape, Spot};
-use pr_imaging::develop::mask::MaskWeight;
+use pr_imaging::develop::mask::{BrushRaster, MaskWeight};
 use pr_imaging::develop::spot::RADIUS_DEFAULT;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
@@ -408,9 +411,13 @@ impl PartialEq for Picture {
     }
 }
 
-/// The picture of the look, size and mask it was made for.
+/// The picture of the look, size and mask it was made for, and the raster of a painted brush with the size of its
+/// source: a growing stroke is drawn on it instead of all of them anew.
 #[derive(Debug, Default)]
-pub struct PictureCache(RefCell<Option<(PictureKey, Picture)>>);
+pub struct PictureCache {
+    picture: RefCell<Option<(PictureKey, Picture)>>,
+    brush: RefCell<Option<((i32, i32), BrushRaster)>>,
+}
 
 #[derive(Debug, PartialEq)]
 struct PictureKey {
@@ -423,7 +430,8 @@ struct PictureKey {
 impl PictureCache {
     /// Frees the picture.
     pub(crate) fn clear(&self) {
-        self.0.borrow_mut().take();
+        self.picture.borrow_mut().take();
+        self.brush.borrow_mut().take();
     }
 
     /// The picture of `mask`; `None` when it cannot be made.
@@ -440,18 +448,34 @@ impl PictureCache {
             shape: mask.shape.clone(),
             invert: mask.invert,
         };
-        if let Some((old, picture)) = self.0.borrow().as_ref()
+        if let Some((old, picture)) = self.picture.borrow().as_ref()
             && *old == key
         {
             return Some(picture.clone());
         }
-        let picture = Picture(Arc::new(red_picture(&key)?));
-        *self.0.borrow_mut() = Some((key, picture.clone()));
+        let picture = Picture(Arc::new(red_picture(&key, &mut self.brush.borrow_mut())?));
+        *self.picture.borrow_mut() = Some((key, picture.clone()));
         Some(picture)
     }
 }
 
-fn red_picture(key: &PictureKey) -> Option<PixelBuffer> {
+/// Where the mask of a picture acts.
+enum Weighed<'a> {
+    Shape(MaskWeight),
+    Painted { raster: &'a BrushRaster, invert: bool },
+}
+
+impl Weighed<'_> {
+    fn at(&self, x: f64, y: f64) -> f64 {
+        match self {
+            Self::Shape(weight) => weight.at(x, y),
+            Self::Painted { raster, invert: false } => raster.sample(x, y),
+            Self::Painted { raster, invert: true } => 1.0 - raster.sample(x, y),
+        }
+    }
+}
+
+fn red_picture(key: &PictureKey, brush: &mut Option<((i32, i32), BrushRaster)>) -> Option<PixelBuffer> {
     let (upright, look) = (key.upright, &key.look);
     let (shown_width, shown_height) = look.size(upright.0, upright.1);
     if shown_width <= 0 || shown_height <= 0 {
@@ -461,7 +485,20 @@ fn red_picture(key: &PictureKey) -> Option<PixelBuffer> {
     // Between 1 and `PICTURE_SIDE`.
     let side = |length: i32| (f64::from(length) * scale).round().max(1.0) as i32;
     let (width, height) = (side(shown_width), side(shown_height));
-    let weight = MaskWeight::of(&key.shape, key.invert, upright.0, upright.1).ok()?;
+    let weight = if let Shape::Brush { strokes } = &key.shape {
+        let mut raster = match brush.take() {
+            Some((size, raster)) if size == upright => raster,
+            _ => BrushRaster::new(upright.0, upright.1).ok()?,
+        };
+        raster.update(strokes);
+        let (_, raster) = brush.insert((upright, raster));
+        Weighed::Painted {
+            raster,
+            invert: key.invert,
+        }
+    } else {
+        Weighed::Shape(MaskWeight::of(&key.shape, key.invert, upright.0, upright.1).ok()?)
+    };
     let (wide, high) = (usize::try_from(width).ok()?, usize::try_from(height).ok()?);
     let (columns, lines) = (wide.div_ceil(MAP_STEP) + 1, high.div_ceil(MAP_STEP) + 1);
     let node =
@@ -544,6 +581,8 @@ pub struct Frame {
     pub handles: Vec<(MaskHandle, PointD)>,
     /// The spot tool: a click on the photo places a spot.
     pub spots: bool,
+    /// The photo is painted on: the radius of the brush as a fraction of the photo's width on screen.
+    pub brush: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -558,7 +597,21 @@ pub struct Action {
     pub command: Command,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+impl Action {
+    /// Takes in `next`, a later move of the same frame: the positions of a painting press are all kept, of anything
+    /// else the newer one counts.
+    pub fn absorb(&mut self, next: Self) {
+        if self.target == next.target
+            && let (Command::Paint { to, .. }, Command::Paint { to: more, .. }) = (&mut self.command, &next.command)
+        {
+            to.extend_from_slice(more);
+        } else {
+            *self = next;
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Drag(MaskDrag),
     DragEnd,
@@ -569,6 +622,15 @@ pub enum Command {
         source: bool,
         by: PointD,
     },
+    /// The brush was pressed at this fraction of the photo and moved to each of `to`.
+    Paint {
+        from: PointD,
+        to: Vec<PointD>,
+    },
+    /// A click with the brush.
+    Dab(PointD),
+    /// The wheel over the painted photo, in brush sizes.
+    Resize(i32),
 }
 
 pub fn key(_revisions: &Revisions) -> Option<Revisions> {
@@ -603,6 +665,7 @@ pub fn read(vm: &MainViewModel, shell: &ShellSnapshot) -> Snapshot {
                 lines,
                 handles,
                 spots: true,
+                brush: None,
             });
         }
         let (_, mask) = vm.selected_mask()?;
@@ -611,6 +674,10 @@ pub fn read(vm: &MainViewModel, shell: &ShellSnapshot) -> Snapshot {
             .filter_map(|&handle| Some((handle, handle_on_screen(&mask.shape, handle, &look, upright)?)))
             .collect();
         let picture = tool.overlay.then(|| vm.mask_picture(&look, upright, &mask)).flatten();
+        let brush = vm.brush().map(|brush| {
+            let pixels = f64::from(brush.radius) * long_side(upright) / f64::from(LOCALS_SCALE);
+            pixels / f64::from(look.size(upright.0, upright.1).0.max(1))
+        });
         Some(Frame {
             area: target.clone(),
             target,
@@ -619,6 +686,7 @@ pub fn read(vm: &MainViewModel, shell: &ShellSnapshot) -> Snapshot {
             lines: lines_of(&mask.shape, &look, upright),
             handles,
             spots: false,
+            brush,
         })
     };
     Snapshot { frame: frame() }
@@ -646,7 +714,12 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         return;
     };
     let photo = photo_rect(out.area(), frame);
-    out.push(frame.area.index(AREA_CODE), photo, ItemKind::DragArea, true);
+    let kind = if frame.brush.is_some() {
+        ItemKind::PaintArea
+    } else {
+        ItemKind::DragArea
+    };
+    out.push(frame.area.index(AREA_CODE), photo, kind, true);
     for &(handle, at) in &frame.handles {
         let centre = point_on(photo, at);
         out.push(
@@ -679,6 +752,14 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
         _ => frame.target.code(index).map(|code| (code, &frame.target)),
     };
     let (command, target) = match *outcome {
+        Outcome::Click { id, at, .. } if frame.brush.is_some() => {
+            let (_, target) = of(id.index)?;
+            (Command::Dab(share_of(item?, at)), target)
+        }
+        Outcome::BrushSize { id, steps } if frame.brush.is_some() => {
+            let (_, target) = of(id.index)?;
+            (Command::Resize(steps), target)
+        }
         Outcome::Click { id, at, .. } if frame.spots => {
             let (code, target) = of(id.index)?;
             let item = item?;
@@ -704,10 +785,17 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
                 // The item of the photo is the photo on screen.
                 let photo = item?;
                 let share = |position: PointD| share_of(photo, position);
-                Command::Drag(MaskDrag::Place {
-                    from: share(from),
-                    to: share(at),
-                })
+                if frame.brush.is_some() {
+                    Command::Paint {
+                        from: share(from),
+                        to: vec![share(at)],
+                    }
+                } else {
+                    Command::Drag(MaskDrag::Place {
+                        from: share(from),
+                        to: share(at),
+                    })
+                }
             } else {
                 let handle = MaskHandle::ALL.into_iter().find(|handle| handle.code() == code)?;
                 let by = PointD {
@@ -743,10 +831,14 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
     if vm.edit_gesture() != gesture && !on_area {
         return ChangeSet::default();
     }
-    match action.command {
-        Command::Drag(drag) => vm.drag_mask(&action.target.photo, action.target.folder_epoch, drag),
+    let (photo, epoch) = (&action.target.photo, action.target.folder_epoch);
+    match &action.command {
+        Command::Drag(drag) => vm.drag_mask(photo, epoch, *drag),
         Command::DragEnd => vm.mask_drag_end(),
-        Command::Spot(at) => vm.place_spot(&action.target.photo, action.target.folder_epoch, at),
-        Command::MoveSpot { source, by } => vm.drag_spot(&action.target.photo, action.target.folder_epoch, source, by),
+        Command::Spot(at) => vm.place_spot(photo, epoch, *at),
+        Command::MoveSpot { source, by } => vm.drag_spot(photo, epoch, *source, *by),
+        Command::Paint { from, to } => vm.paint_brush(photo, epoch, *from, to),
+        Command::Dab(at) => vm.dab_brush(photo, epoch, *at),
+        Command::Resize(steps) => vm.resize_brush(*steps),
     }
 }

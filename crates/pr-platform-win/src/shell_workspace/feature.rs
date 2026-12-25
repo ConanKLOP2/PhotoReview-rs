@@ -187,8 +187,8 @@ pub(crate) struct WorkspaceFeature {
     uploads_left: Cell<usize>,
     /// A cell was right-clicked: its menu opens once the photo is the target of the commands.
     pending_menu: RefCell<Option<(String, i64)>>,
-    /// The newest slider position not handled yet; taken once per frame.
-    drag: DragPacer<(Outcome, Option<RectD>)>,
+    /// The drag positions not handled yet; taken once per frame. Only the newest one, but all of a painting brush.
+    drag: DragPacer<Vec<(Outcome, Option<RectD>)>>,
     /// Thumbnails arrived since the last full refresh: one refresh per frame for them.
     thumbs: DragPacer<()>,
     input: Rc<WorkspaceInput>,
@@ -599,7 +599,8 @@ impl WorkspaceFeature {
             Outcome::Click { id, .. }
             | Outcome::Context { id, .. }
             | Outcome::Drag { id, .. }
-            | Outcome::DragEnd { id, .. } => id,
+            | Outcome::DragEnd { id, .. }
+            | Outcome::BrushSize { id, .. } => id,
             Outcome::DoubleClick(id) | Outcome::DragCancel(id) => id,
             Outcome::None | Outcome::Pressed(_) => return,
         };
@@ -767,10 +768,28 @@ impl WorkspaceFeature {
         );
     }
 
-    /// A frame while a slider is dragged: the newest position, if the pointer moved since the last one.
+    /// A frame while something is dragged: what arrived since the last one, if anything did.
     fn drag_frame(&self) {
-        if let Some((outcome, item)) = self.drag.frame() {
-            self.post(move |feature| feature.handle(outcome, item, PointD::default()));
+        if let Some(moves) = self.drag.frame() {
+            self.post(move |feature| feature.handle_moves(moves));
+        }
+    }
+
+    /// The positions of one frame; several only of a painting brush, which makes one change of them.
+    fn handle_moves(&self, moves: Vec<(Outcome, Option<RectD>)>) {
+        if let [(outcome, item)] = moves[..] {
+            self.handle(outcome, item, PointD::default());
+            return;
+        }
+        // Any other input cancels a menu that still waits.
+        self.pending_menu.borrow_mut().take();
+        let all = self
+            .cache
+            .borrow()
+            .get(PanelKind::MaskOverlay)
+            .and_then(|snapshot| panels::frame_action(&moves, snapshot));
+        if let (Some(action), Some(inner)) = (all, self.inner.upgrade()) {
+            inner.update_view_model(|vm| panels::apply(vm, &action));
         }
     }
 
@@ -1035,14 +1054,14 @@ impl WorkspaceHost for WorkspaceFeature {
     }
 
     fn outcome(&self, outcome: Outcome, item: Option<RectD>, anchor: PointD) {
-        if matches!(outcome, Outcome::Drag { .. }) {
-            // Moves arrive faster than frames: one change per frame.
-            self.drag.push((outcome, item));
+        if let Outcome::Drag { id, .. } = outcome {
+            // Moves arrive faster than frames: one change per frame, of a brush one with all of them.
+            self.drag.hold((outcome, item), self.scene().paints(id));
             return;
         }
         // The last move comes before whatever ends the drag: posted jobs keep their order.
-        if let Some((outcome, item)) = self.drag.flush() {
-            self.post(move |feature| feature.handle(outcome, item, PointD::default()));
+        if let Some(moves) = self.drag.flush() {
+            self.post(move |feature| feature.handle_moves(moves));
         }
         self.post(move |feature| feature.handle(outcome, item, anchor));
     }
@@ -1158,7 +1177,7 @@ impl MainWindowFeature for WorkspaceFeature {
             {
                 let uploads = self.inner.upgrade().and_then(|inner| inner.thumbnail_cache());
                 let uploads = uploads.as_deref().map(|cache| cache as &dyn ThumbnailUploads);
-                paint_mask(context, layout.image_area, frame, uploads);
+                paint_mask(context, layout.image_area, frame, uploads, self.input.brush_pointer());
             }
             if let Some(PanelSnapshot::Filmstrip(snapshot)) = self.cache.borrow().get(PanelKind::Filmstrip) {
                 self.draw_thumbnails(context, &on_screen.scene, PanelKind::Filmstrip, &snapshot.cells);

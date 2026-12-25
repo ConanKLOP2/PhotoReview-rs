@@ -62,8 +62,8 @@ pub use keywords::{KeywordPrompt, KeywordTarget};
 pub use library_roots::{FoundView, LibraryDeps, LibraryEvent, RootAction, RootRow, RootsView};
 pub use list_view::{MAX_LIST_PHOTOS, list_view_allows};
 pub use masks::{
-    DEFAULT_FEATHER, MASK_PARAMS, MaskDrag, MaskKind, MaskTool, MaskValue, SpotFinder, SpotValue, find_spot_source,
-    mask_param_range, mask_tone_value,
+    BrushSettings, BrushValue, DEFAULT_FEATHER, MASK_PARAMS, MAX_BRUSH_STROKES, MaskDrag, MaskKind, MaskTool,
+    MaskValue, SpotFinder, SpotValue, find_spot_source, mask_param_range, mask_tone_value,
 };
 pub use navigation::{OpenFolderError, OpenPurpose, OwnershipRequest};
 pub use notify_move::{SinkLog, remember_move_copy_folder};

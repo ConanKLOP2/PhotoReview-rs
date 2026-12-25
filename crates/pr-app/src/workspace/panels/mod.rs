@@ -54,6 +54,21 @@ pub mod searches;
 pub mod sharpness;
 pub mod versions;
 
+/// What the drag moves of one frame ask of the panel of `snapshot`, as one action: a painting press keeps every
+/// position ([`mask_overlay::Action::absorb`]), of anything else the newest counts.
+pub fn frame_action(moves: &[(Outcome, Option<RectD>)], snapshot: &PanelSnapshot) -> Option<PanelAction> {
+    moves
+        .iter()
+        .filter_map(|(outcome, item)| action(outcome, *item, snapshot))
+        .reduce(|mut all, next| {
+            match (&mut all, next) {
+                (PanelAction::MaskOverlay(held), PanelAction::MaskOverlay(next)) => held.absorb(next),
+                (_, next) => all = next,
+            }
+            all
+        })
+}
+
 /// What the window knows that the view model does not.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ShellSnapshot {

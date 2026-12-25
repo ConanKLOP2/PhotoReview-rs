@@ -9,6 +9,8 @@
 //!
 //! Panels (W6): a press on an item is ours with either of the two main buttons, and the pointer machine says what it
 //! meant; the wheel over a scroll group is taken also inside the image area (the grid).
+//!
+//! Over a painted area the position of the pointer is kept for the ring of the brush, and each move repaints.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -78,6 +80,8 @@ pub struct WorkspaceInput {
     /// Our own `release_pointer` is running: the `WM_CAPTURECHANGED` it causes is not a stolen capture.
     releasing: Cell<bool>,
     hover: Cell<Option<WidgetId>>,
+    /// Where the pointer is while it is over a painted area or paints.
+    brush: Cell<Option<PointD>>,
     /// The cursor a part of the crop frame set.
     cursor: Cell<Option<ShellCursor>>,
     /// `LOOP_*` bits of the loops that run now and are not the app's own.
@@ -124,6 +128,7 @@ fn deliver(host: &dyn WorkspaceHost, scene: &Scene, outcome: Outcome, at: PointD
         | Outcome::DragEnd { id, .. }
         | Outcome::Click { id, .. }
         | Outcome::Context { id, .. }
+        | Outcome::BrushSize { id, .. }
         | Outcome::DragCancel(id)
         | Outcome::DoubleClick(id) => Some(id),
         Outcome::Scroll { .. } | Outcome::Resize { .. } => None,
@@ -148,6 +153,7 @@ impl WorkspaceInput {
             right_swallowed: Cell::new(false),
             releasing: Cell::new(false),
             hover: Cell::new(None),
+            brush: Cell::new(None),
             cursor: Cell::new(None),
             foreign_loops: Cell::new(0),
         }
@@ -186,6 +192,18 @@ impl WorkspaceInput {
         self.hover.get()
     }
 
+    /// Where the ring of the brush belongs, client DIP.
+    pub fn brush_pointer(&self) -> Option<PointD> {
+        self.brush.get()
+    }
+
+    /// Moves the ring of the brush, or takes it away.
+    fn show_brush(&self, at: Option<PointD>) {
+        if self.brush.replace(at) != at {
+            self.window.invalidate();
+        }
+    }
+
     /// The item held down.
     pub fn pressed(&self) -> Option<WidgetId> {
         self.machine.try_borrow().ok().and_then(|machine| machine.pressed())
@@ -197,6 +215,7 @@ impl WorkspaceInput {
             self.release();
         }
         self.hover.set(None);
+        self.show_brush(None);
         self.show_cursor(None);
     }
 
@@ -315,6 +334,18 @@ impl WorkspaceInput {
         if self.hover.replace(hover) != hover {
             host.hover_changed();
         }
+        // A press keeps to its item, also where the pointer has left it.
+        let under = if self.holding.get().is_some() {
+            self.pressed()
+        } else {
+            hover
+        };
+        let painted = under.is_some_and(|id| {
+            scene
+                .items()
+                .any(|(item, _)| item.id == id && matches!(item.kind, ItemKind::PaintArea))
+        });
+        self.show_brush(painted.then_some(at));
         host.relay_mouse(message.msg, message.wparam, message.lparam);
         self.holding.get()?;
         let outcome = self.machine.borrow_mut().handle(&scene, PointerEvent::Move, at);
@@ -361,6 +392,7 @@ impl WindowMessageHandler for WorkspaceInput {
                 return None;
             }
             WM_MOUSELEAVE => {
+                self.show_brush(None);
                 if self.hover.take().is_some() {
                     host.hover_changed();
                 }

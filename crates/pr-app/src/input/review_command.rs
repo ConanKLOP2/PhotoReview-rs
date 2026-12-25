@@ -499,6 +499,7 @@ impl ReviewCommand {
     pub const MASK_NO_RECYCLE: Self = Self::mask_key(2);
     pub const MASK_SMALLER: Self = Self::mask_key(3);
     pub const MASK_LARGER: Self = Self::mask_key(4);
+    pub const MASK_ERASE: Self = Self::mask_key(5);
 
     const fn mask_key(action_index: i32) -> Self {
         Self {

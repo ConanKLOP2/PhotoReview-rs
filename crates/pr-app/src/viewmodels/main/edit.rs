@@ -34,7 +34,7 @@ use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::eq_ignore_case;
 use pr_imaging::develop::neutral::{NeutralError, WhiteBalance, pick_white_balance};
 
-use super::masks::{MaskTool, SpotFinder, SpotSearch, find_spot_source};
+use super::masks::{BrushSettings, MaskTool, SpotFinder, SpotSearch, find_spot_source};
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::{EditHandle, EditLook, EditSource, LOCALS_LOST, is_photo_changed};
 use crate::coordinators::latest_job::LatestJob;
@@ -221,6 +221,7 @@ pub(super) struct EditMode {
     crop_free: bool,
     /// The red picture of the selected mask, as last made.
     pub(super) mask_picture: PictureCache,
+    pub(super) brush: BrushSettings,
     pub(super) spot_finder: SpotFinder,
     /// The sensor development notice last shown.
     shown_raw: Option<RawState>,
@@ -246,6 +247,7 @@ impl Default for EditMode {
             history: EditHistory::default(),
             crop_free: false,
             mask_picture: PictureCache::default(),
+            brush: BrushSettings::default(),
             spot_finder: Arc::new(find_spot_source),
             shown_raw: None,
         }

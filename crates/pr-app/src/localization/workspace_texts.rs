@@ -117,6 +117,14 @@ pub enum WorkspaceText {
     PanelMasks,
     AddLinear,
     AddRadial,
+    /// The button that adds a brush mask.
+    AddBrush,
+    BrushErase,
+    BrushSize,
+    BrushSoftness,
+    BrushFlow,
+    /// The status line when the photo takes no more painting.
+    BrushFull,
     /// The check of a mask that is applied.
     MaskOn,
     MaskDelete,
@@ -245,6 +253,12 @@ impl WorkspaceText {
         Self::PanelMasks,
         Self::AddLinear,
         Self::AddRadial,
+        Self::AddBrush,
+        Self::BrushErase,
+        Self::BrushSize,
+        Self::BrushSoftness,
+        Self::BrushFlow,
+        Self::BrushFull,
         Self::MaskOn,
         Self::MaskDelete,
         Self::MaskInvert,
@@ -366,6 +380,12 @@ fn english(text: WorkspaceText) -> String {
         WorkspaceText::PanelMasks => "Masks".to_owned(),
         WorkspaceText::AddLinear => "Add gradient".to_owned(),
         WorkspaceText::AddRadial => "Add radial".to_owned(),
+        WorkspaceText::AddBrush => "Add brush".to_owned(),
+        WorkspaceText::BrushErase => "Erase (E)".to_owned(),
+        WorkspaceText::BrushSize => "Size ([ ], wheel)".to_owned(),
+        WorkspaceText::BrushSoftness => "Softness".to_owned(),
+        WorkspaceText::BrushFlow => "Flow".to_owned(),
+        WorkspaceText::BrushFull => "The brush is full: a photo holds up to 8000 points and 1000 strokes".to_owned(),
         WorkspaceText::MaskOn => "On".to_owned(),
         WorkspaceText::MaskDelete => "Delete".to_owned(),
         WorkspaceText::MaskInvert => "Invert".to_owned(),
@@ -489,6 +509,12 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::PanelMasks => "Vùng chỉnh".to_owned(),
         WorkspaceText::AddLinear => "Thêm dải chuyển".to_owned(),
         WorkspaceText::AddRadial => "Thêm vùng tròn".to_owned(),
+        WorkspaceText::AddBrush => "Thêm vùng cọ".to_owned(),
+        WorkspaceText::BrushErase => "Tẩy (E)".to_owned(),
+        WorkspaceText::BrushSize => "Cỡ cọ ([ ], cuộn chuột)".to_owned(),
+        WorkspaceText::BrushSoftness => "Độ mềm".to_owned(),
+        WorkspaceText::BrushFlow => "Độ đậm".to_owned(),
+        WorkspaceText::BrushFull => "Cọ đã đầy: mỗi ảnh chỉ có tối đa 8000 điểm và 1000 nét".to_owned(),
         WorkspaceText::MaskOn => "Bật".to_owned(),
         WorkspaceText::MaskDelete => "Xoá".to_owned(),
         WorkspaceText::MaskInvert => "Đảo vùng".to_owned(),
@@ -540,7 +566,13 @@ pub fn selected_count(language_code: &str, count: usize) -> String {
     }
 }
 
-/// The name of a mask in its list; `number` counts from 1.
+/// The name of a brush mask in its list; `number` counts from 1.
+pub fn brush_name(language_code: &str, number: usize) -> String {
+    let kind = if is_vietnamese(language_code) { "Cọ" } else { "Brush" };
+    format!("{kind} {number}")
+}
+
+/// The name of a gradient or a radial mask in its list; `number` counts from 1.
 pub fn mask_name(language_code: &str, radial: bool, number: usize) -> String {
     let kind = match (is_vietnamese(language_code), radial) {
         (true, true) => "Vùng tròn",
