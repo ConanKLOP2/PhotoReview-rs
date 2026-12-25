@@ -26,12 +26,13 @@ use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_platform_win::host::contracts::{ShellCursor, ShellWindowApi, WindowMessage, WindowMessageHandler};
 use pr_platform_win::host::frame_clock::base::HostFrameClock;
 use pr_platform_win::shell_input::environment::ShellInputEnvironment;
-use pr_platform_win::shell_workspace::input::{WorkspaceHost, WorkspaceInput};
+use pr_platform_win::shell_workspace::input::{WM_ENTERMENULOOP, WM_EXITMENULOOP, WorkspaceHost, WorkspaceInput};
 use pr_platform_win::shell_workspace::pace::DragPacer;
 use pr_platform_win::shell_workspace::paint::{paint, paint_crop, paint_grid, paint_navigator};
 use pr_platform_win::win32::messages::{
-    WM_CAPTURECHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
+    WM_CAPTURECHANGED, WM_ENABLE, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
 };
 use viewing_fakes::FakeHostClock;
 
@@ -71,6 +72,7 @@ struct FakeHost {
     outcomes: RefCell<Vec<(Outcome, Option<RectD>)>>,
     stops: Cell<usize>,
     grid: Cell<bool>,
+    loops_entered: Cell<usize>,
 }
 
 impl WorkspaceHost for FakeHost {
@@ -91,6 +93,9 @@ impl WorkspaceHost for FakeHost {
     }
     fn hover_changed(&self) {}
     fn relay_mouse(&self, _message: u32, _wparam: usize, _lparam: isize) {}
+    fn foreign_loop_entered(&self) {
+        self.loops_entered.set(self.loops_entered.get() + 1);
+    }
 }
 
 fn packed((x, y): (i16, i16)) -> isize {
@@ -229,6 +234,33 @@ fn a_panel_press_never_reaches_the_photo() {
     }
     assert!(!rig.window.captured.get(), "a press on bare panel holds nothing");
     assert!(rig.performed().is_empty());
+}
+
+#[test]
+fn a_menu_a_resize_and_a_dialog_are_foreign_loops_until_each_ends() {
+    let rig = rig(LayoutChoice::Workspace);
+    let loops = [
+        ((WM_ENTERMENULOOP, 1), (WM_EXITMENULOOP, 1)),
+        ((WM_ENTERSIZEMOVE, 0), (WM_EXITSIZEMOVE, 0)),
+        // WM_ENABLE: wparam 0 disables the window, 1 enables it again.
+        ((WM_ENABLE, 0), (WM_ENABLE, 1)),
+    ];
+    for (index, ((enter, entering), (exit, leaving))) in loops.into_iter().enumerate() {
+        assert!(!rig.input.in_foreign_loop(), "{enter:#x}");
+        assert_eq!(rig.send_with(enter, entering, 0), None, "{enter:#x}");
+        assert!(rig.input.in_foreign_loop(), "{enter:#x}");
+        assert_eq!(rig.host.loops_entered.get(), index + 1, "{enter:#x}");
+        assert_eq!(rig.send_with(exit, leaving, 0), None, "{exit:#x}");
+        assert!(!rig.input.in_foreign_loop(), "{exit:#x}");
+    }
+
+    // The system menu starts a move: the end of one loop leaves the other.
+    rig.send(WM_ENTERMENULOOP, 0);
+    rig.send(WM_ENTERSIZEMOVE, 0);
+    rig.send(WM_EXITMENULOOP, 0);
+    assert!(rig.input.in_foreign_loop());
+    rig.send(WM_EXITSIZEMOVE, 0);
+    assert!(!rig.input.in_foreign_loop());
 }
 
 #[test]

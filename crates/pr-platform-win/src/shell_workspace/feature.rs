@@ -1035,6 +1035,13 @@ impl WorkspaceHost for WorkspaceFeature {
     fn relay_mouse(&self, message: u32, wparam: Wparam, lparam: Lparam) {
         self.tooltips.relay_mouse(message, wparam, lparam);
     }
+
+    fn foreign_loop_entered(&self) {
+        // The waiting thumbnails would get no tick: a posted refresh still runs in such a loop.
+        if self.thumbs.flush().is_some() {
+            self.schedule_refresh();
+        }
+    }
 }
 
 impl MainWindowFeature for WorkspaceFeature {
@@ -1152,7 +1159,7 @@ impl MainWindowFeature for WorkspaceFeature {
         let missed = self.refresh_missed.take();
         // Once more after leaving the workspace, so that its panels drop what they hold.
         let workspace = self.chrome.get().settings.layout == LayoutChoice::Workspace;
-        if changes.is_only_thumbnails() && !frame_changed && !missed && workspace {
+        if changes.is_only_thumbnails() && !frame_changed && !missed && workspace && !self.input.in_foreign_loop() {
             // A screenful arrives one by one: one refresh per frame.
             self.thumbs.push(());
             return;
