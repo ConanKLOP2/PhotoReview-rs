@@ -18,7 +18,7 @@ use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout}
 
 use super::analysis::pixel_luma;
 use super::render::{for_each_band, premultiply, unpremultiply};
-use super::wide::{LocalStage, WIDE_MAX, WIDE_WHITE};
+use super::wide::{LocalStage, WIDE_WHITE, to_wide};
 
 const PIXEL: usize = BYTES_PER_PIXEL as usize;
 
@@ -125,8 +125,7 @@ impl Falloff {
                 self.feet[(raised.round().max(0.0) as usize).min(usize::from(TOE))]
             }
         };
-        // The cast is of `0..=WIDE_MAX`.
-        lifted.round().clamp(0.0, f32::from(WIDE_MAX)) as u16
+        to_wide(lifted)
     }
 }
 

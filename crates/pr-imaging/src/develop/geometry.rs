@@ -63,6 +63,20 @@ impl SourceRun {
         let inside = |value: f64, last: i64| value.clamp(0.0, last as f64 / ONE_PIXEL);
         (inside(x, self.last_x), inside(y, self.last_y))
     }
+
+    /// [`SourceRun::at`] of the pixels from `first` on, as many as `x` and `y` hold.
+    pub(super) fn fill(&self, first: usize, x: &mut [f64], y: &mut [f64]) {
+        if self.dy == 0 && self.warp.is_none() {
+            y.fill(self.at(first).1);
+            for (x, index) in x.iter_mut().zip(first..) {
+                *x = self.at(index).0;
+            }
+        } else {
+            for ((x, y), index) in x.iter_mut().zip(y).zip(first..) {
+                (*x, *y) = self.at(index);
+            }
+        }
+    }
 }
 
 /// The inverse map of a shape: where each pixel of the result lies in the source.

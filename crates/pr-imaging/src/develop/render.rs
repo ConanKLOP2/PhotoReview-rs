@@ -44,10 +44,10 @@ use super::lut::ToneLut;
 use super::mask::MaskStage;
 use super::mix::MixTable;
 use super::plane_cache::{self, PlaneKey};
-use super::presence::{Clarity, Dehaze, Texture, add_detail};
+use super::presence::{self, Clarity, Dehaze, Texture, add_detail};
 use super::spot::{Spot, apply_spots};
 use super::vignette::VignetteMap;
-use super::wide::{LocalStage, WideLut, wide_of};
+use super::wide::{LocalStage, RUN_PIXELS, WideLut, WideRun, wide_of};
 use super::{CropRecipe, CropRect, Detail, Geometry, Look, Presence, RenderScale, ToneRecipe, geometry};
 
 /// An image of at least this many pixels is split between threads.
@@ -59,8 +59,19 @@ pub const MAX_THREADS: usize = 16;
 /// Bands per thread: a thread that is slowed down takes fewer of them.
 const BANDS_PER_THREAD: usize = 4;
 
-/// The largest texture band the plane cache keeps: that of a picture on screen or of a drag.
-const CACHED_BAND_BYTES: i64 = 8 << 20;
+/// The largest texture band the plane cache keeps: that of a 67-megapixel photo. Making the band of a 45-megapixel photo
+/// takes twice as long as drawing the photo with it.
+const CACHED_BAND_BYTES: i64 = 128 << 20;
+
+/// The size of the texture band of a picture.
+fn band_bytes(width: i32, height: i32) -> i64 {
+    2 * i64::from(width) * i64::from(height)
+}
+
+/// The plane cache may hold a texture band of `band_bytes`.
+fn keeps_band(band_bytes: i64) -> bool {
+    band_bytes <= CACHED_BAND_BYTES
+}
 
 /// What takes the place of the tone tables when pixels also change by their place.
 #[derive(Clone, Copy)]
@@ -108,6 +119,19 @@ impl LocalStage for Stages<'_> {
             out = masks.apply(x, y, out);
         }
         self.local.map_or(out, |local| local.apply(x, y, out))
+    }
+
+    fn apply_run(&self, x: &[f64], y: &[f64], bgr: &mut WideRun) {
+        presence::apply_run(self.haze, self.clarity, self.texture, x, y, bgr);
+        if let Some(falloff) = self.falloff {
+            falloff.apply_run(x, y, bgr);
+        }
+        if let Some(masks) = self.masks {
+            masks.apply_run(x, y, bgr);
+        }
+        if let Some(local) = self.local {
+            local.apply_run(x, y, bgr);
+        }
     }
 }
 
@@ -174,6 +198,11 @@ impl Painter<'_> {
         if let Some(probe) = self.probe {
             probe(_left, _y, _at);
         }
+    }
+
+    /// [`finished`] changes something.
+    fn finishes(&self) -> bool {
+        self.mix.is_some() || self.color.is_some() || self.local_color.is_some() || self.vignette.is_some()
     }
 }
 
@@ -602,12 +631,12 @@ impl Plan {
             texture,
         } = self.presence;
         // The most each analysis can ask for.
-        let band_bytes = 2 * i64::from(base.width()) * i64::from(base.height());
+        let band_bytes = band_bytes(base.width(), base.height());
         let plane_bytes = 4 * (PLANE_LONG_SIDE * PLANE_LONG_SIDE) as i64;
         Ok(Planes {
             haze: self.analysis(dehaze, cached, plane_bytes, || Haze::of(base, cancel))?,
             clarity: self.analysis(clarity, cached, plane_bytes, || Analysis::of(base, cancel))?,
-            texture: self.analysis(texture, cached && band_bytes <= CACHED_BAND_BYTES, band_bytes, || {
+            texture: self.analysis(texture, cached && keeps_band(band_bytes), band_bytes, || {
                 TextureBand::of(base, cancel)
             })?,
         })
@@ -821,6 +850,9 @@ pub(super) fn for_each_band(
 /// `at` in the source.
 fn paint_run(layout: PixelLayout, painter: Painter<'_>, left: usize, y: usize, at: SourceRun, run: &mut [u8]) {
     painter.begin_run(left, y, at);
+    if let Some(wide) = painter.wide {
+        return paint_wide(layout, painter, wide, left, y, at, run);
+    }
     let pixels = (left..).zip(run.chunks_exact_mut(BYTES_PER_PIXEL as usize));
     let place = |x| Place { x, y, left, at: &at };
     match layout {
@@ -871,6 +903,91 @@ fn region_rows(
     }
 }
 
+/// [`paint_run`] through the wide stage, [`RUN_PIXELS`] pixels at a time.
+fn paint_wide(
+    layout: PixelLayout,
+    painter: Painter<'_>,
+    wide: Wide<'_>,
+    left: usize,
+    y: usize,
+    at: SourceRun,
+    run: &mut [u8],
+) {
+    let (mut across, mut down) = ([0.0; RUN_PIXELS], [0.0; RUN_PIXELS]);
+    let mut values: WideRun = [[0; RUN_PIXELS]; 3];
+    let mut colours = [[0; 3]; RUN_PIXELS];
+    let finishes = painter.finishes();
+    for (part, pixels) in run.chunks_mut(RUN_PIXELS * BYTES_PER_PIXEL as usize).enumerate() {
+        let first = part * RUN_PIXELS;
+        let count = pixels.len() / BYTES_PER_PIXEL as usize;
+        let (across, down) = (&mut across[..count], &mut down[..count]);
+        let colours = &mut colours[..count];
+        at.fill(first, across, down);
+        read_colours(layout, pixels, colours);
+        spread(colours, &mut values);
+        wide.local.apply_run(across, down, &mut values);
+        wide.lut.apply_run(&values, colours);
+        if finishes {
+            for (x, colour) in (left + first..).zip(colours.iter_mut()) {
+                *colour = finished(painter, Place { x, y, left, at: &at }, *colour);
+            }
+        }
+        write_colours(layout, colours, pixels);
+    }
+}
+
+/// The colours of `pixels`, not premultiplied; that of a fully transparent one has no meaning.
+fn read_colours(layout: PixelLayout, pixels: &[u8], colours: &mut [[u8; 3]]) {
+    let pixels = pixels.chunks_exact(BYTES_PER_PIXEL as usize);
+    match layout {
+        PixelLayout::Bgr32 => {
+            for (colour, pixel) in colours.iter_mut().zip(pixels) {
+                *colour = [pixel[0], pixel[1], pixel[2]];
+            }
+        }
+        PixelLayout::Pbgra32 => {
+            for (colour, pixel) in colours.iter_mut().zip(pixels) {
+                *colour = [pixel[0], pixel[1], pixel[2]];
+                if !matches!(pixel[3], 0 | 255) {
+                    *colour = colour.map(|value| unpremultiply(value, pixel[3]));
+                }
+            }
+        }
+    }
+}
+
+/// The wide values of `colours`, channel by channel.
+fn spread(colours: &[[u8; 3]], values: &mut WideRun) {
+    let [blue, green, red] = values;
+    let to = blue.iter_mut().zip(green).zip(red);
+    for (((blue, green), red), colour) in to.zip(colours) {
+        *blue = wide_of(colour[0]);
+        *green = wide_of(colour[1]);
+        *red = wide_of(colour[2]);
+    }
+}
+
+/// The inverse of [`read_colours`]; a fully transparent pixel is left as it is.
+fn write_colours(layout: PixelLayout, colours: &[[u8; 3]], pixels: &mut [u8]) {
+    let pixels = pixels.chunks_exact_mut(BYTES_PER_PIXEL as usize);
+    match layout {
+        PixelLayout::Bgr32 => {
+            for (pixel, colour) in pixels.zip(colours) {
+                pixel[..3].copy_from_slice(colour);
+            }
+        }
+        PixelLayout::Pbgra32 => {
+            for (pixel, colour) in pixels.zip(colours) {
+                match pixel[3] {
+                    0 => {}
+                    255 => pixel[..3].copy_from_slice(colour),
+                    alpha => pixel[..3].copy_from_slice(&colour.map(|value| premultiply(value, alpha))),
+                }
+            }
+        }
+    }
+}
+
 /// Threads for an image of `pixels` pixels whose rows are `stride` bytes, on a machine with `available` hardware threads: 1 below
 /// [`PARALLEL_MIN_PIXELS`] or without a stride, else `available` limited to `1..=`[`MAX_THREADS`].
 pub fn worker_count(pixels: i64, stride: usize, available: usize) -> usize {
@@ -883,6 +1000,10 @@ pub fn worker_count(pixels: i64, stride: usize, available: usize) -> usize {
 
 /// Fills row `y` of the result, `target`, from `source`. The row lies at `at` in the source picture.
 fn paint_rows(layout: PixelLayout, painter: Painter<'_>, y: usize, at: SourceRun, source: &[u8], target: &mut [u8]) {
+    if painter.wide.is_some() {
+        target.copy_from_slice(source);
+        return paint_run(layout, painter, 0, y, at, target);
+    }
     painter.begin_run(0, y, at);
     let pixels = source
         .chunks_exact(BYTES_PER_PIXEL as usize)
@@ -907,19 +1028,18 @@ fn paint_rows(layout: PixelLayout, painter: Painter<'_>, y: usize, at: SourceRun
     }
 }
 
-/// The opaque pixel at `place`, blue first: the tables or the wide stage, the mix, the colour, the vignette.
+/// The opaque pixel at `place`, blue first, without a wide stage: the tables, then [`finished`].
 fn painted(painter: Painter<'_>, place: Place<'_>, bgr: [u8; 3]) -> [u8; 3] {
-    let mut pixel = match painter.wide {
-        Some(wide) => {
-            let (x, y) = place.at.at(place.x - place.left);
-            wide.lut.apply(wide.local.apply(x, y, bgr.map(wide_of)))
-        }
-        None => [
-            painter.lut.blue[usize::from(bgr[0])],
-            painter.lut.green[usize::from(bgr[1])],
-            painter.lut.red[usize::from(bgr[2])],
-        ],
-    };
+    let toned = [
+        painter.lut.blue[usize::from(bgr[0])],
+        painter.lut.green[usize::from(bgr[1])],
+        painter.lut.red[usize::from(bgr[2])],
+    ];
+    finished(painter, place, toned)
+}
+
+/// What follows the tone of the opaque pixel at `place`: the mix, the colour, the vignette.
+fn finished(painter: Painter<'_>, place: Place<'_>, mut pixel: [u8; 3]) -> [u8; 3] {
     if let Some(mix) = painter.mix {
         pixel = mix.apply(pixel);
     }
@@ -979,11 +1099,28 @@ pub fn premultiply(colour: u8, alpha: u8) -> u8 {
 }
 
 #[cfg(test)]
+mod run_tests;
+
+#[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::super::{Geometry, geometry};
     use super::*;
+
+    #[test]
+    fn the_texture_band_of_a_45_megapixel_photo_is_kept_and_one_above_67_is_not() {
+        for (width, height, kept) in [
+            (8256, 5504, true),
+            (5504, 8256, true),
+            (8192, 8192, true),
+            (8192, 8193, false),
+            (11_648, 8736, false),
+            (i32::MAX, i32::MAX, false),
+        ] {
+            assert_eq!(keeps_band(band_bytes(width, height)), kept, "{width}x{height}");
+        }
+    }
 
     #[test]
     fn a_cancel_from_inside_a_band_stops_the_threads_taking_more() {
