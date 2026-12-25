@@ -9,7 +9,9 @@
 //! - File commands and held keys that waited when the view was cleared or dropped are discarded: they were meant for
 //!   the photo of the old view.
 //! - A collection (L8) is one more condition of the view, together with the filter; it is not part of `Filter`.
+//! - A saved filter is another such condition. One that matches no photo leaves the view as it was.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -18,15 +20,18 @@ use pr_core::catalog::view_state::ViewOutcome;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::meta::{PhotoMeta, XmpMeta};
-use pr_core::library::view::{Filter, SortKey, SortSpec, facet_counts_of, plan_view};
+use pr_core::library::query::{CollectionIndex, Query, Rule};
+use pr_core::library::view::{Filter, MatchState, SortKey, SortSpec, facet_counts_of, plan_view};
 use pr_core::metadata::{Label, XmpChange, metadata_key};
 use pr_core::text::eq_ignore_case;
 
 use super::rating::AfterWrites;
+use super::searches::{ActiveSearch, match_entry};
 use super::state::{ChangeSet, EventStatus, MainEvent, MainProperty, MainViewModel};
 use crate::coordinators::metadata_index::{IndexEvent, MetadataIndex, MetadataSource, Needs, PreloadGate};
 use crate::coordinators::presenter::state::PresentRequest;
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::localization::search_texts::{self, SearchText};
 use crate::menus::library::{LibraryAction, LibraryMenuState};
 
 #[derive(Debug)]
@@ -35,6 +40,10 @@ struct ViewRequest {
     sort: Option<SortSpec>,
     /// Only the photos of this collection.
     collection: Option<String>,
+    /// Only the photos this saved filter matches.
+    search: Option<ActiveSearch>,
+    /// While a request waits: the view on screen, which stays when a saved filter matches no photo.
+    previous: Option<Box<ViewRequest>>,
     applied: bool,
     /// Set when the view comes back after a failed action: the photo to stand on when it is applied. The status
     /// line, which tells the failure, is then kept.
@@ -44,13 +53,56 @@ struct ViewRequest {
 impl ViewRequest {
     fn needs(&self) -> Needs {
         let sort = self.sort.map(|sort| sort.key);
+        let search = self
+            .search
+            .as_ref()
+            .map(|search| search.query.needs())
+            .unwrap_or_default();
         Needs {
-            exif: self.filter.needs_exif()
+            exif: search.exif
+                || self.filter.needs_exif()
                 || matches!(
                     sort,
                     Some(SortKey::CaptureDate | SortKey::Iso | SortKey::Camera | SortKey::Lens)
                 ),
-            xmp: self.filter.needs_xmp() || sort == Some(SortKey::Rating),
+            xmp: search.xmp || self.filter.needs_xmp() || sort == Some(SortKey::Rating),
+        }
+    }
+
+    fn needs_collections(&self) -> bool {
+        self.collection.is_some()
+            || self
+                .search
+                .as_ref()
+                .is_some_and(|search| search.query.needs().collections)
+    }
+
+    fn follow_collection(&mut self, from: &str, to: &str) {
+        if let Some(name) = self.collection.as_mut()
+            && eq_ignore_case(name, from)
+        {
+            to.clone_into(name);
+        }
+        for rule in self.search.iter_mut().flat_map(|search| &mut search.query.rules) {
+            if let Rule::Collection(name) = rule
+                && eq_ignore_case(name, from)
+            {
+                to.clone_into(name);
+            }
+        }
+        if let Some(previous) = self.previous.as_mut() {
+            previous.follow_collection(from, to);
+        }
+    }
+
+    fn follow_search(&mut self, from: &str, to: &str) {
+        if let Some(search) = self.search.as_mut()
+            && eq_ignore_case(&search.name, from)
+        {
+            to.clone_into(&mut search.name);
+        }
+        if let Some(previous) = self.previous.as_mut() {
+            previous.follow_search(from, to);
         }
     }
 }
@@ -138,15 +190,20 @@ impl LibraryState {
 
     /// The shown collection was renamed: the view keeps showing it.
     pub(super) fn rename_shown_collection(&mut self, from: &str, to: &str) {
+        self.requests_mut()
+            .for_each(|request| request.follow_collection(from, to));
+    }
+
+    /// The same for a renamed saved filter.
+    pub(super) fn rename_shown_search(&mut self, from: &str, to: &str) {
+        self.requests_mut().for_each(|request| request.follow_search(from, to));
+    }
+
+    /// The view asked for and those that wait to come back.
+    fn requests_mut(&mut self) -> impl Iterator<Item = &mut ViewRequest> {
         let shown = self.view.as_mut();
         let waiting = self.dropped.iter_mut().chain(self.parked.iter_mut());
-        for request in shown.into_iter().chain(waiting.map(|(_, request)| request)) {
-            if let Some(name) = request.collection.as_mut()
-                && eq_ignore_case(name, from)
-            {
-                to.clone_into(name);
-            }
-        }
+        shown.into_iter().chain(waiting.map(|(_, request)| request))
     }
 
     /// The sidecar values of the workspace cells (W7), on the badge lane.
@@ -270,7 +327,37 @@ impl MainViewModel {
     /// sort is [`Self::clear_library_view`].
     pub fn apply_library_view(&mut self, filter: Filter, sort: Option<SortSpec>) -> ChangeSet {
         let collection = self.library_collection().map(str::to_owned);
-        self.request_view(filter, sort, collection)
+        let search = self.active_search().cloned();
+        self.request_view(filter, sort, collection, search)
+    }
+
+    /// The saved filter the view shows, or waits to show.
+    pub fn library_search(&self) -> Option<&str> {
+        self.active_search().map(|search| search.name.as_str())
+    }
+
+    pub(super) fn active_search(&self) -> Option<&ActiveSearch> {
+        self.library
+            .view
+            .as_ref()
+            .filter(|request| !request.applied || self.catalog.view_active())
+            .and_then(|request| request.search.as_ref())
+    }
+
+    /// Shows only the photos of a saved filter, in its order or else the one of now; the ticks and the collection of
+    /// the view are taken back, as it was saved with them. `None` leaves the shown one and keeps everything else.
+    pub(super) fn show_search(&mut self, search: Option<(ActiveSearch, Option<SortSpec>)>) -> ChangeSet {
+        let (filter, sort) = self
+            .library_view()
+            .map(|(filter, sort)| (filter.clone(), sort))
+            .unwrap_or_default();
+        match search {
+            Some((search, own)) => self.request_view(Filter::default(), own.or(sort), None, Some(search)),
+            None => {
+                let collection = self.library_collection().map(str::to_owned);
+                self.request_view(filter, sort, collection, None)
+            }
+        }
     }
 
     /// Show only the photos of the collection `name` (`None`: of any), under the filter and sort of now.
@@ -279,11 +366,18 @@ impl MainViewModel {
             .library_view()
             .map(|(filter, sort)| (filter.clone(), sort))
             .unwrap_or_default();
-        self.request_view(filter, sort, name)
+        let search = self.active_search().cloned();
+        self.request_view(filter, sort, name, search)
     }
 
-    fn request_view(&mut self, filter: Filter, sort: Option<SortSpec>, collection: Option<String>) -> ChangeSet {
-        if filter.is_empty() && sort.is_none() && collection.is_none() {
+    fn request_view(
+        &mut self,
+        filter: Filter,
+        sort: Option<SortSpec>,
+        collection: Option<String>,
+        search: Option<ActiveSearch>,
+    ) -> ChangeSet {
+        if filter.is_empty() && sort.is_none() && collection.is_none() && search.is_none() {
             return self.clear_library_view();
         }
         if self.library.index.is_none() {
@@ -294,10 +388,17 @@ impl MainViewModel {
         let before = self.library_collection().map(str::to_owned);
         self.library.dropped = None;
         self.library.no_match = false;
+        let previous = match self.library.view.take() {
+            Some(view) if view.applied => Some(Box::new(view)),
+            Some(view) => view.previous,
+            None => None,
+        };
         self.library.view = Some(ViewRequest {
             filter,
             sort,
             collection,
+            previous,
+            search,
             applied: false,
             restore: None,
         });
@@ -365,7 +466,7 @@ impl MainViewModel {
             rating: self.rating_enabled(),
             language: self.with_ctx(|ctx| ctx.texts.code().to_owned()),
             folder_epoch: self.folder_load_epoch,
-            collection_active: self.library_collection().is_some(),
+            collection_active: self.library_collection().is_some() || self.library_search().is_some(),
         })
     }
 
@@ -420,6 +521,39 @@ impl MainViewModel {
             .keywords
             .into_iter()
             .filter_map(|(word, photos)| word.map(|word| (word, photos)))
+            .collect()
+    }
+
+    /// For each query the photos of the folder it matches, by what is in memory; nothing is read. `None` for no query,
+    /// for one that needs a value not read yet, and for those past `budget` pairs of photo and query.
+    pub(super) fn count_matches(
+        &self,
+        queries: &[Option<&Query>],
+        collections: Option<&CollectionIndex>,
+        budget: usize,
+    ) -> Vec<Option<usize>> {
+        let Some(index) = self.library.index.as_ref().filter(|_| !queries.is_empty()) else {
+            return vec![None; queries.len()];
+        };
+        let entries = self.catalog.base_entry_refs();
+        let metas: Vec<Cow<'_, PhotoMeta>> = entries.iter().map(|entry| index.meta_cow(entry.path())).collect();
+        let today = self.today();
+        let mut left = budget;
+        queries
+            .iter()
+            .map(|query| {
+                let query = (*query)?;
+                left = left.checked_sub(entries.len())?;
+                let mut count = 0;
+                for (entry, meta) in entries.iter().zip(&metas) {
+                    match match_entry(query, entry, Some(meta.as_ref()), collections, today) {
+                        MatchState::Match => count += 1,
+                        MatchState::NoMatch => {}
+                        MatchState::Pending => return None,
+                    }
+                }
+                Some(count)
+            })
             .collect()
     }
 
@@ -581,12 +715,7 @@ impl MainViewModel {
             return self.place_restored();
         }
         if self.view_blocked()
-            || (self
-                .library
-                .view
-                .as_ref()
-                .is_some_and(|request| request.collection.is_some())
-                && !self.collections.idle())
+            || (self.library.view.as_ref().is_some_and(ViewRequest::needs_collections) && !self.collections.idle())
         {
             return ChangeSet::default();
         }
@@ -595,6 +724,7 @@ impl MainViewModel {
         if self.library.index_busy() {
             return ChangeSet::default();
         }
+        let today = self.today();
         let (Some(index), Some(request)) = (self.library.index.as_ref(), self.library.view.as_mut()) else {
             return ChangeSet::default();
         };
@@ -609,6 +739,11 @@ impl MainViewModel {
             &request.filter,
             request.sort,
         );
+        let search = request.search.as_ref().map(|search| &search.query);
+        let collections = search
+            .is_some_and(|query| query.needs().collections)
+            .then(|| self.collections.index())
+            .flatten();
         let visible: Vec<String> = plan
             .visible
             .iter()
@@ -618,8 +753,23 @@ impl MainViewModel {
                     .as_deref()
                     .is_none_or(|name| self.collections.holds(name, &entries[at]))
             })
+            .filter(|&&at| {
+                search.is_none_or(|query| {
+                    let entry = &entries[at];
+                    let meta = values.get(entry.path());
+                    match_entry(query, entry, meta, collections.as_ref(), today) == MatchState::Match
+                })
+            })
             .map(|&at| entries[at].path().to_owned())
             .collect();
+        let previous = request.previous.take();
+        if visible.is_empty() && request.search.is_some() {
+            self.library.view = previous.map(|previous| *previous);
+            let text = self.with_ctx(|ctx| search_texts::text(ctx.texts.code(), SearchText::NoMatch));
+            let mut result = self.set_status_text(&text);
+            self.note_library_values(&mut result);
+            return result;
+        }
         request.applied = true;
         let restore = request.restore.take();
         let status = restore.is_some().then(|| self.event_status.clone());

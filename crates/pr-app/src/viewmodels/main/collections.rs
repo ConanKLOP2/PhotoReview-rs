@@ -19,6 +19,7 @@ use pr_core::catalog::types::CatalogEntry;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::collections::{Collection, CollectionStore, QUICK_COLLECTION};
 use pr_core::library::json_store::StoreError;
+use pr_core::library::query::CollectionIndex;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 
@@ -91,6 +92,8 @@ pub(super) struct CollectionsState {
     store: Option<Arc<CollectionStore>>,
     /// Each collection with the keys of its members.
     list: Vec<(Collection, HashSet<String>)>,
+    /// `list` was read at least once.
+    loaded: bool,
     queue: VecDeque<CollectionOp>,
     running: Option<CollectionOp>,
     waiting_gate: bool,
@@ -130,6 +133,19 @@ impl CollectionsState {
             .iter()
             .chain(&self.queue)
             .any(|op| *op != CollectionOp::Load)
+    }
+
+    /// Whether there is a collection `name`; `None` until the list was read.
+    pub(super) fn known(&self, name: &str) -> Option<bool> {
+        self.loaded.then(|| self.members(name).is_some())
+    }
+
+    /// The members for a saved filter; `None` until the list was read.
+    pub(super) fn index(&self) -> Option<CollectionIndex> {
+        self.loaded.then(|| {
+            let list: Vec<Collection> = self.list.iter().map(|(collection, _)| collection.clone()).collect();
+            CollectionIndex::new(&list)
+        })
     }
 
     fn members(&self, name: &str) -> Option<&HashSet<String>> {
@@ -173,6 +189,7 @@ impl CollectionsState {
     }
 
     fn replace(&mut self, list: Vec<Collection>) {
+        self.loaded = true;
         self.list = list
             .into_iter()
             .map(|collection| {
@@ -256,7 +273,7 @@ fn clean_name(typed: &str) -> Option<String> {
 }
 
 /// The Quick Collection under any of its names: it cannot be made, renamed or deleted.
-fn is_quick_name(name: &str) -> bool {
+pub(super) fn is_quick_name(name: &str) -> bool {
     [
         QUICK_COLLECTION.to_owned(),
         feature_texts::english(FeatureText::QuickCollection),
@@ -465,6 +482,7 @@ impl MainViewModel {
             }
             (CollectionOp::Rename { from, to }, _) => {
                 self.library.rename_shown_collection(from, to);
+                self.follow_collection_in_searches(from, to);
                 self.collections.undo.rename(from, to);
                 ChangeSet::default()
             }

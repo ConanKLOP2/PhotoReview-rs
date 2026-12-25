@@ -619,6 +619,7 @@ fn visible_panels_follow_module_layout_and_flags() {
             P::Folders,
             P::Collections,
             P::Filters,
+            P::Searches,
             P::Export,
             P::Histogram,
             P::Rating,

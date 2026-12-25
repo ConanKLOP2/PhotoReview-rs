@@ -259,6 +259,7 @@ mod viewmodels_main_r5a_rating_mutants;
 mod viewmodels_main_r5a_run_parked_mutants;
 mod viewmodels_main_r6_undo_mutants;
 mod viewmodels_main_rating;
+mod viewmodels_main_searches;
 mod viewmodels_main_session;
 mod viewmodels_main_state;
 mod viewmodels_main_survey;

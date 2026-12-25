@@ -18,6 +18,7 @@ use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::catalog::types::CatalogEntry;
 use pr_core::edit::preset::PresetStore;
 use pr_core::library::collections::CollectionStore;
+use pr_core::library::searches::SearchStore;
 use pr_imaging::cache_key::ImageCacheKey;
 use pr_imaging::preload::scheduler::{EntriesSnapshotFn, RunHandle, SnapshotVersionFn};
 
@@ -396,6 +397,11 @@ pub fn create_main_view_model(
     view_model.set_collection_store(Arc::new(CollectionStore::new(
         services.file_system(),
         services.paths().collections_file(),
+    )));
+    // Rust-only: read when the saved filters panel is first shown, not here.
+    view_model.set_search_store(Arc::new(SearchStore::new(
+        services.file_system(),
+        services.paths().searches_file(),
     )));
     // Rust-only (E3): edited photos are shown with their edit. Without `edits.json` this costs one stat per folder.
     view_model.set_develop(services.edit_source()?, Arc::new(render_platform_image));
