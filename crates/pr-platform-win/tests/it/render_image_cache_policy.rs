@@ -1324,3 +1324,25 @@ fn four_retained_originals_are_pinned_over_budget_and_released_after() {
     fx.cache.retain(&[]).expect("release");
     assert!(fx.cache.total_gpu_bytes() <= fx.cache.budget_bytes().max(20 * 20 * 4));
 }
+
+#[test]
+fn over_budget_the_unretained_leave_oldest_first_and_under_budget_nothing_does() {
+    let fx = cache(2_000); // five images of 400 bytes
+    let images: Vec<_> = (0..7).map(|_| image()).collect();
+    let ids: Vec<i64> = images.iter().map(|image| image.id()).collect();
+    for px in &images[..5] {
+        fx.cache.get_or_upload(px).unwrap();
+    }
+    fx.cache.retain(&[ids[0], ids[2]]).unwrap();
+    assert!(fx.backend.released().is_empty());
+
+    for px in &images[5..] {
+        fx.cache.get_or_upload(px).unwrap();
+    }
+
+    assert_eq!(fx.backend.released(), vec![ids[1], ids[3]]);
+    // Over budget, the retained ones stay.
+    fx.cache.set_budget_bytes(400).unwrap();
+    assert_eq!(fx.backend.released(), vec![ids[1], ids[3], ids[4], ids[5]]);
+    assert!(fx.cache.contains(ids[0]) && fx.cache.contains(ids[2]));
+}

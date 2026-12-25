@@ -40,6 +40,21 @@ pub struct Cell {
 }
 
 impl Cell {
+    /// A cell made without a view model, for the tests of the painters.
+    #[doc(hidden)]
+    pub fn detached(index: u32, rect: RectD, pixels: Option<Arc<PixelBuffer>>) -> Self {
+        Self {
+            index,
+            path: String::new(),
+            rect,
+            current: false,
+            selected: false,
+            pixels,
+            badge: PhotoBadge::default(),
+            stat: None,
+        }
+    }
+
     /// What the thumbnail loader is asked for.
     pub(super) fn request(&self) -> ThumbRequest {
         ThumbRequest {
