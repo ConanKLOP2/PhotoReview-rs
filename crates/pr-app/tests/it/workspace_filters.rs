@@ -120,6 +120,7 @@ impl MetadataSource for Source {
                 FlagValue::Unflagged
             },
             label: None,
+            ..Default::default()
         }
     }
 }

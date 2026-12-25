@@ -70,6 +70,7 @@ fn xmp(rating: i64, flag: FlagValue, label: Option<&str>) -> XmpMeta {
         rating: Stars::from_value(rating),
         flag,
         label: label.map(str::to_owned),
+        ..XmpMeta::default()
     }
 }
 
@@ -471,4 +472,53 @@ fn facet_counts_of_a_photo_without_values_are_pending() {
     assert_eq!((counts.exif_pending, counts.xmp_pending), (2, 2));
     assert_eq!(counts.cameras, [("Canon".to_owned(), 1)]);
     assert_eq!(counts.ratings, [1, 0, 0, 0, 0, 0]);
+}
+
+fn tagged(words: &[&str]) -> Option<PhotoMeta> {
+    let keywords = words.iter().map(|word| (*word).to_owned()).collect();
+    read(
+        None,
+        XmpMeta {
+            keywords,
+            ..XmpMeta::default()
+        },
+    )
+}
+
+#[test]
+fn keyword_filter_matches_any_selected_word_or_the_photos_without_one() {
+    let mut folder = Folder::new(vec![
+        ("dog.jpg", tagged(&["dog"])),
+        ("cat.jpg", tagged(&["cat", "Zoo"])),
+        ("none.jpg", tagged(&[])),
+    ]);
+    folder.entries.push(CatalogEntry::new("C:\\p\\unread.jpg").unwrap());
+    let selecting = |keywords: &[Option<&str>]| Filter {
+        keywords: keywords.iter().map(|word| word.map(str::to_owned)).collect(),
+        ..Filter::default()
+    };
+
+    assert_eq!(folder.visible(&selecting(&[Some("DOG")])), ["dog.jpg"]);
+    assert_eq!(folder.visible(&selecting(&[None])), ["none.jpg"]);
+    assert_eq!(
+        folder.visible(&selecting(&[Some("zoo"), None])),
+        ["cat.jpg", "none.jpg"]
+    );
+    let plan = folder.plan(&selecting(&[Some("dog")]), None);
+    assert_eq!(folder.names(&plan.pending), ["unread.jpg"]);
+    assert!(selecting(&[None]).needs_xmp());
+    assert!(!selecting(&[None]).needs_exif());
+}
+
+#[test]
+fn keyword_counts_merge_case_and_list_the_photos_without_a_word_first() {
+    let metas = [tagged(&["a"]), tagged(&["A", "b"]), tagged(&[]), None];
+
+    let counts = facet_counts_of(metas);
+
+    assert_eq!(
+        counts.keywords,
+        [(None, 1), (Some("a".to_owned()), 2), (Some("b".to_owned()), 1)]
+    );
+    assert_eq!(counts.xmp_pending, 1);
 }

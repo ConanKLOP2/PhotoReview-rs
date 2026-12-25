@@ -19,6 +19,7 @@ use pr_imaging::decode_types::{
 use pr_imaging::decoder_traits::{CancellableImageDecoder, DecodeError, ImageDecoder, PlatformImageCodec};
 use pr_imaging::memory_headroom::{self, MemoryInfoSource};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
+use pr_imaging::raw_linear::{HighlightMode, LinearImage, LinearRawDecoder};
 
 use crate::full_decode_gate::{FullDecodeGate, FullDecodeLease};
 use crate::memory_guard::{self, RawStructure};
@@ -77,6 +78,12 @@ pub const UNSUPPORTED_PROCESSED_IMAGE_MESSAGE: &str = "LibRaw returned an unsupp
 pub const EMPTY_OR_WHITE_SPACE_MESSAGE: &str =
     "The value cannot be an empty string or composed entirely of whitespace.";
 
+/// The linear decode needs a runtime whose output settings it can set completely (Rust only).
+pub const LINEAR_UNAVAILABLE_MESSAGE: &str =
+    "This LibRaw runtime cannot be set up for a 16-bit linear decode with the camera white balance.";
+/// `InvalidData` of a blended decode that reports no positive white balance multiplier (Rust only).
+pub const NO_MULTIPLIERS_MESSAGE: &str = "LibRaw returned no usable white balance multipliers.";
+
 /// Stage names reported to the [`StageObserver`] (C# string literals), in decode order.
 pub const STAGE_CONFIGURED: &str = "configured";
 pub const STAGE_OPENED: &str = "opened";
@@ -118,6 +125,12 @@ pub trait LibRawSession {
     /// C# `LibRawNativeMethods.TrySetUseCameraWb(raw, outputColor, outputBps, noAutoBright)` (production overload: exact-version
     /// gate + pinned layout). The three output settings are applied whatever the result.
     fn try_set_use_camera_wb(&mut self, output_color: i32, output_bps: i32, no_auto_bright: i32) -> bool;
+    /// `libraw_set_gamma` (linear decode only). `false` when it could not be set.
+    fn set_gamma(&mut self, index: i32, value: f32) -> bool;
+    /// `libraw_set_highlight` (linear decode only). `false` when it could not be set.
+    fn set_highlight(&mut self, value: i32) -> bool;
+    /// `libraw_get_pre_mul` (linear decode only). `None` when it could not be read.
+    fn pre_mul(&self, index: i32) -> Option<f32>;
     /// `libraw_open_wfile` with `path` as a NUL-terminated UTF-16 string. LibRaw error code, `0` = success.
     fn open_wfile(&mut self, path: &OsStr) -> i32;
     /// `libraw_open_buffer(raw, bytes.as_ptr(), bytes.len())`. LibRaw keeps a pointer into the buffer (no copy) that
@@ -343,6 +356,17 @@ impl LibRawDecoder {
         request: &DecodeRequest,
         cancel: &CancelToken,
     ) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
+        // The lease is released on every exit of this function (`Drop`), also when the body panics.
+        let lease = self.enter_full_decode(request, cancel)?;
+        let result = match &self.core_override {
+            Some(core) => core(request, &lease, cancel),
+            None => self.decode_core(request, &lease, cancel),
+        };
+        map_out_of_memory(result)
+    }
+
+    /// Steps 1 to 4 of [`Self::decode_with_cancel`], shared with the linear decode.
+    fn enter_full_decode(&self, request: &DecodeRequest, cancel: &CancelToken) -> Result<FullDecodeLease, DecodeError> {
         if is_blank_path(request.path.as_os_str()) {
             return Err(blank_argument_error("request.Path"));
         }
@@ -354,16 +378,7 @@ impl LibRawDecoder {
             });
         }
         canceled_check(cancel)?;
-        // The lease is released on every exit of this function (`Drop`), also when the body panics.
-        let lease = self.gate.enter(request.priority, cancel)?;
-        let result = match &self.core_override {
-            Some(core) => core(request, &lease, cancel),
-            None => self.decode_core(request, &lease, cancel),
-        };
-        match result {
-            Err(error) if matches!(error.kind(), DecodeError::OutOfMemory { .. }) => Err(not_enough_memory()),
-            other => other,
-        }
+        Ok(self.gate.enter(request.priority, cancel)?)
     }
 
     /// C# `DecodeCore`: the native pipeline under the lease (contract semantics 3; stage order is pinned by tests):
@@ -381,22 +396,7 @@ impl LibRawDecoder {
         session.set_progress_handler(cancel.clone());
         // The output parameters must be set BEFORE the open (trap T3): identify() adopts the embedded camera matrix only then.
         self.configure_output(&mut *session)?;
-        match &request.bytes {
-            // The session keeps the bytes alive until after `libraw_close` (trap T5).
-            Some(bytes) => {
-                let code = session.open_buffer(Arc::clone(bytes));
-                check_result(code, "open RAW buffer", cancel, &format_error)?;
-            }
-            None if self.shared_file_read => {
-                self.open_shared(&mut *session, request, cancel, &format_error)?;
-            }
-            None => open_file_with(
-                &mut |path: &OsStr| session.open_wfile(path),
-                request.path.as_os_str(),
-                cancel,
-                &format_error,
-            )?,
-        }
+        self.open_source(&mut *session, request, cancel, &format_error)?;
         self.stage(STAGE_OPENED)?;
         self.admit_decode(&SessionProbe { session: &*session }, request, lease)?;
         check_result(session.unpack(), "unpack RAW data", cancel, &format_error)?;
@@ -441,6 +441,126 @@ impl LibRawDecoder {
         drop(image);
         let downscaled = is_downscaled(target_width, target_height, width, height);
         self.hand_off(&mut pixels, downscaled, width, height, &|| true)
+    }
+
+    /// The open step of both decodes: the request's bytes, else the file (shared read or `libraw_open_wfile`).
+    fn open_source(
+        &self,
+        session: &mut dyn LibRawSession,
+        request: &DecodeRequest,
+        cancel: &CancelToken,
+        format_error: &dyn Fn(i32) -> String,
+    ) -> Result<(), DecodeError> {
+        match &request.bytes {
+            // The session keeps the bytes alive until after `libraw_close` (trap T5).
+            Some(bytes) => {
+                let code = session.open_buffer(Arc::clone(bytes));
+                check_result(code, "open RAW buffer", cancel, format_error)
+            }
+            None if self.shared_file_read => self.open_shared(session, request, cancel, format_error),
+            None => open_file_with(
+                &mut |path: &OsStr| session.open_wfile(path),
+                request.path.as_os_str(),
+                cancel,
+                format_error,
+            ),
+        }
+    }
+
+    /// [`Self::decode_core`] for 16-bit linear output: the same order, handle life cycle and cancel checks, but no
+    /// fitting, resampling or codec.
+    fn decode_linear_core(
+        &self,
+        request: &DecodeRequest,
+        highlight: HighlightMode,
+        lease: &FullDecodeLease,
+        cancel: &CancelToken,
+    ) -> Result<LinearImage, DecodeError> {
+        let format_error = |code: i32| self.api.format_error(code);
+        let mut session = self.api.init()?;
+        session.set_progress_handler(cancel.clone());
+        self.configure_linear_output(&mut *session, highlight)?;
+        self.open_source(&mut *session, request, cancel, &format_error)?;
+        self.stage(STAGE_OPENED)?;
+        self.admit_linear_decode(&SessionProbe { session: &*session }, lease)?;
+        check_result(session.unpack(), "unpack RAW data", cancel, &format_error)?;
+        self.stage(STAGE_UNPACKED)?;
+        canceled_check(cancel)?;
+        check_result(session.dcraw_process(), "process RAW data", cancel, &format_error)?;
+        self.stage(STAGE_PROCESSED)?;
+        canceled_check(cancel)?;
+        // Read after the processing, which is what normalises the multipliers.
+        let scale = match highlight {
+            HighlightMode::Clip => 1.0,
+            HighlightMode::Blend => {
+                let pre_mul = [0, 1, 2, 3].map(|channel| session.pre_mul(channel).unwrap_or(0.0));
+                blend_scale(pre_mul).ok_or_else(|| DecodeError::InvalidData {
+                    message: NO_MULTIPLIERS_MESSAGE.to_owned(),
+                })?
+            }
+        };
+
+        let image = match session.make_mem_image() {
+            Ok(image) => image,
+            Err(code) => {
+                canceled_check(cancel)?;
+                return Err(create_failure(code, "create decoded image", &format_error));
+            }
+        };
+        // libraw_close frees the working image before the samples are copied out.
+        drop(session);
+        self.stage(STAGE_HANDLE_CLOSED)?;
+        canceled_check(cancel)?;
+        let linear = to_linear_image(&image.header(), image.data(), scale)?;
+        canceled_check(cancel)?;
+        Ok(linear)
+    }
+
+    /// The output settings of the linear decode (before the open, like [`Self::configure_output`]): sRGB primaries,
+    /// 16 bit, no auto brightness, gamma 1/1, the highlight mode, then the camera white balance. The layout proof of
+    /// the last step writes the three output values again, so it gets the 16-bit ones. Anything not set refuses the
+    /// decode: it would silently give other data.
+    fn configure_linear_output(
+        &self,
+        session: &mut dyn LibRawSession,
+        highlight: HighlightMode,
+    ) -> Result<(), DecodeError> {
+        session.set_output_color(1); // sRGB
+        session.set_output_bps(16);
+        session.set_no_auto_bright(1);
+        let highlight = match highlight {
+            HighlightMode::Clip => 0,
+            HighlightMode::Blend => 2,
+        };
+        let configured = session.set_gamma(0, 1.0)
+            && session.set_gamma(1, 1.0)
+            && session.set_highlight(highlight)
+            && session.try_set_use_camera_wb(1, 16, 1);
+        if !configured {
+            return Err(DecodeError::NotSupported {
+                message: LINEAR_UNAVAILABLE_MESSAGE.to_owned(),
+                user_text: None,
+                inner_hresult: None,
+            });
+        }
+        self.stage(STAGE_CONFIGURED)
+    }
+
+    /// [`Self::admit_decode`] with the estimate of the linear decode (`memory_guard::estimate_linear_peak_bytes`).
+    fn admit_linear_decode(&self, probe: &dyn LibRawProbe, lease: &FullDecodeLease) -> Result<(), DecodeError> {
+        let width = probe.width();
+        let height = probe.height();
+        if width > 0 && height > 0 {
+            let info = self.memory_info.read();
+            let family = memory_guard::classify(probe.decoder_name().as_deref(), probe.structure());
+            let estimate =
+                memory_guard::estimate_linear_peak_bytes(width, height, probe.raw_width(), probe.raw_height(), family);
+            if !memory_headroom::has_headroom(estimate, info.total_available, info.load) {
+                return Err(not_enough_memory());
+            }
+        }
+        lease.mark_worked();
+        Ok(())
     }
 
     /// DV-24: the shared-read open of [`Self::decode_core`]. Reads the file with [`read_file_shared`] (same long-path retry,
@@ -634,6 +754,69 @@ impl CancellableImageDecoder for LibRawDecoder {
     ) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
         self.decode_with_cancel(request, token)
     }
+}
+
+impl LinearRawDecoder for LibRawDecoder {
+    /// The same gate, memory admission, cancellation and file access as [`LibRawDecoder::decode_with_cancel`].
+    fn decode_linear(
+        &self,
+        request: &DecodeRequest,
+        highlight: HighlightMode,
+        cancel: &CancelToken,
+    ) -> Result<LinearImage, DecodeError> {
+        let lease = self.enter_full_decode(request, cancel)?;
+        map_out_of_memory(self.decode_linear_core(request, highlight, &lease, cancel))
+    }
+}
+
+/// The brightness factor of a blended decode: `1 / min` over the positive, finite multipliers (LibRaw scales them so the
+/// largest is 1, which darkens the picture by the smallest). `None` when there is none.
+pub fn blend_scale(pre_mul: [f32; 4]) -> Option<f32> {
+    let smallest = pre_mul
+        .into_iter()
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .fold(f32::INFINITY, f32::min);
+    let scale = 1.0 / smallest;
+    (scale.is_finite() && scale > 0.0).then_some(scale)
+}
+
+/// The 16-bit bitmap of LibRaw (native byte order, 1 or 3 colours) as RGB samples; gray is repeated into R, G and B.
+fn to_linear_image(header: &ProcessedImageHeader, data: &[u8], scale: f32) -> Result<LinearImage, DecodeError> {
+    let supported = header.image_type == LIBRAW_IMAGE_BITMAP
+        && header.width != 0
+        && header.height != 0
+        && resampler::is_supported_channel_count(i32::from(header.colors))
+        && header.bits == 16;
+    if !supported {
+        return Err(DecodeError::InvalidData {
+            message: UNSUPPORTED_PROCESSED_IMAGE_MESSAGE.to_owned(),
+        });
+    }
+    let colors = usize::from(header.colors);
+    let pixels = usize::from(header.width)
+        .checked_mul(usize::from(header.height))
+        .ok_or_else(invalid_buffer_length)?;
+    let source = pixels
+        .checked_mul(colors * 2)
+        .and_then(|length| data.get(..length))
+        .ok_or_else(invalid_buffer_length)?;
+    let samples = pixels.checked_mul(3).ok_or_else(not_enough_memory)?;
+    let mut rgb: Vec<u16> = Vec::new();
+    rgb.try_reserve_exact(samples).map_err(|_| not_enough_memory())?;
+    let values = source
+        .chunks_exact(2)
+        .map(|sample| u16::from_ne_bytes([sample[0], sample[1]]));
+    if colors == 1 {
+        rgb.extend(values.flat_map(|value| [value; 3]));
+    } else {
+        rgb.extend(values);
+    }
+    Ok(LinearImage {
+        width: i32::from(header.width),
+        height: i32::from(header.height),
+        rgb,
+        scale,
+    })
 }
 
 // ------------------------------------------------------------------------------------------------ thumbnail
@@ -1185,6 +1368,18 @@ impl LibRawSession for NativeSession {
         }
     }
 
+    fn set_gamma(&mut self, index: i32, value: f32) -> bool {
+        self.handle.set_gamma(index, value)
+    }
+
+    fn set_highlight(&mut self, value: i32) -> bool {
+        self.handle.set_highlight(value)
+    }
+
+    fn pre_mul(&self, index: i32) -> Option<f32> {
+        self.handle.pre_mul(index)
+    }
+
     fn open_wfile(&mut self, path: &OsStr) -> i32 {
         self.handle.open_wfile(path)
     }
@@ -1262,6 +1457,14 @@ impl ProcessedImage for NativeImage {
 }
 
 // ------------------------------------------------------------------------------------------------ private helpers
+
+/// Step 6 of [`LibRawDecoder::decode_with_cancel`].
+fn map_out_of_memory<T>(result: Result<T, DecodeError>) -> Result<T, DecodeError> {
+    match result {
+        Err(error) if matches!(error.kind(), DecodeError::OutOfMemory { .. }) => Err(not_enough_memory()),
+        other => other,
+    }
+}
 
 /// `cancel.check()` as a `DecodeError` (C# `ThrowIfCancellationRequested`; there is no `From<Canceled>`).
 fn canceled_check(cancel: &CancelToken) -> Result<(), DecodeError> {

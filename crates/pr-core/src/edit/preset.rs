@@ -12,6 +12,10 @@
 //!
 //! An older build replaces only the first four values and keeps `develop`. The `stamp` there is a copy of the four
 //! values the object was written with; when it differs, the object belongs to other values and counts as absent.
+//!
+//! The released build replaces a preset by writing a new stamp of the four values and keeps the `develop` keys it does
+//! not know. So a stamp of a preset with colour mix, sharpening, noise reduction or vignette also holds `"fields": 2`,
+//! and without it those values count as 0.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -21,7 +25,7 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 
 use super::develop_json;
-use super::recipe::{DevelopTone, EditRecipe, Geometry};
+use super::recipe::{ColorMix, Detail, DevelopTone, EditRecipe, Geometry, Vignette};
 use super::store::slider;
 use crate::abstractions::FileSystem;
 use crate::library::json_store::{JsonStore, StoreError};
@@ -39,6 +43,10 @@ const TINT: &str = "tint";
 const CONTRAST: &str = "contrast";
 const DEVELOP: &str = "develop";
 const STAMP: &str = "stamp";
+/// In the stamp: which `develop` values were written with it. Raise [`FIELDS_NOW`] by one with every release that adds
+/// `develop` values; a build must drop values newer than the marker of the stamp.
+const FIELDS: &str = "fields";
+const FIELDS_NOW: u64 = 2;
 
 /// The values a preset or a copy carries. Applying them sets all of them; nothing is added to what was there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -173,11 +181,19 @@ fn read_develop(item: &Map<String, Value>, first: PresetValues) -> Option<Develo
     let Some(develop) = item.get(DEVELOP) else {
         return Some(DevelopTone::default());
     };
-    let stamp = develop.get(STAMP).and_then(Value::as_object).and_then(first_values);
-    if stamp != Some(first) {
+    let stamp = develop.get(STAMP).and_then(Value::as_object);
+    if stamp.and_then(first_values) != Some(first) {
         return Some(DevelopTone::default());
     }
-    develop_json::read(develop).ok().map(|(tone, _)| tone)
+    let (mut tone, _) = develop_json::read(develop).ok()?;
+    let marker = stamp.and_then(|stamp| stamp.get(FIELDS)).and_then(Value::as_u64);
+    if marker.is_none_or(|marker| marker < FIELDS_NOW) {
+        // Left over from before an older build replaced the preset.
+        tone.mix = ColorMix::default();
+        tone.detail = Detail::default();
+        tone.vignette = Vignette::default();
+    }
+    Some(tone)
 }
 
 /// A preset of the file.
@@ -253,6 +269,10 @@ fn fill_develop(item: &mut Map<String, Value>, values: PresetValues) {
     } else {
         let mut stamp = Map::new();
         fill_first(&mut stamp, values);
+        let tone = values.develop;
+        if !tone.mix.is_neutral() || !tone.detail.is_neutral() || !tone.vignette.is_neutral() {
+            stamp.insert(FIELDS.into(), FIELDS_NOW.into());
+        }
         develop.insert(STAMP.into(), Value::Object(stamp));
     }
 }
