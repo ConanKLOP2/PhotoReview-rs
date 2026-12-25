@@ -68,6 +68,12 @@ enum Role {
 /// The `.xmp` and `.acr` companions of `photo`, probed on `fs` now. `Err` when the folder cannot be listed (the caller must then
 /// not move the photo alone: it cannot tell what would be left behind).
 pub fn find_companions(fs: &dyn FileSystem, photo: &str) -> io::Result<PhotoCompanions> {
+    find_companions_with_other_raw(fs, photo).map(|(found, _)| found)
+}
+
+/// [`find_companions`] and, from the same listing, whether a RAW with the base name of `photo`, other than `photo`
+/// itself, is in its folder (`photo` need not be there yet).
+pub(crate) fn find_companions_with_other_raw(fs: &dyn FileSystem, photo: &str) -> io::Result<(PhotoCompanions, bool)> {
     let directory = match get_directory_name(photo) {
         Some(directory) if !directory.is_empty() => directory,
         _ => {
@@ -99,6 +105,7 @@ pub fn find_companions(fs: &dyn FileSystem, photo: &str) -> io::Result<PhotoComp
     let mut raws: Vec<String> = Vec::new();
     let mut images: Vec<String> = Vec::new();
     let mut own_seen = false;
+    let mut other_raw = false;
 
     for entry in &listing {
         let Some(path) = entry.to_str() else {
@@ -113,7 +120,9 @@ pub fn find_companions(fs: &dyn FileSystem, photo: &str) -> io::Result<PhotoComp
             Role::Base(CompanionKind::Acr) => base_acr.push(path.to_owned()),
             Role::Qualified => qualified.push(path.to_owned()),
             Role::Raw => {
-                own_seen |= eq_ignore_case(get_file_name(path), file_name);
+                let own = eq_ignore_case(get_file_name(path), file_name);
+                own_seen |= own;
+                other_raw |= !own && !(is_orf(photo) && is_orf_by_product(path));
                 raws.push(path.to_owned());
             }
             Role::Image => {
@@ -162,7 +171,7 @@ pub fn find_companions(fs: &dyn FileSystem, photo: &str) -> io::Result<PhotoComp
         push_resolved(&mut result, base_acr, CompanionKind::Acr, shared, photo);
     }
     push_resolved(&mut result, qualified, CompanionKind::Xmp, false, photo);
-    Ok(result)
+    Ok((result, other_raw))
 }
 
 /// Rust-only (R4c): whether `<base>.xmp` / `<base>.acr` of `photo`, a name about to be taken, would be that photo's
@@ -197,20 +206,6 @@ pub fn would_own_base(fs: &dyn FileSystem, photo: &str, leaving: &[String]) -> i
         }
     }
     Ok(true)
-}
-
-/// Rust-only: whether a RAW with the base name of `photo`, other than `photo` itself, is in its folder (`photo` need
-/// not be there yet).
-pub(crate) fn has_other_raw(fs: &dyn FileSystem, photo: &str) -> io::Result<bool> {
-    let directory = get_directory_name(photo).unwrap_or_default();
-    let file_name = get_file_name(photo);
-    let base = get_file_name_without_extension(photo);
-    let listing = fs.enumerate_files(Path::new(&directory), &format!("{base}.*"))?;
-    Ok(listing.iter().filter_map(|entry| entry.to_str()).any(|path| {
-        matches!(classify(path, base, file_name), Some(Role::Raw))
-            && !eq_ignore_case(get_file_name(path), file_name)
-            && !(is_orf(photo) && is_orf_by_product(path))
-    }))
 }
 
 /// Adds the one file of a kind; two spellings of the same name are ambiguous and go to `unresolved`.
@@ -251,7 +246,62 @@ fn classify(path: &str, base: &str, file_name: &str) -> Option<Role> {
 
 #[cfg(test)]
 mod tests {
+    use pr_test_support::TempRoot;
+
     use super::*;
+    use crate::io::physical::PhysicalFileSystem;
+
+    /// The rule of the former separate `has_other_raw`, which listed the folder a second time.
+    fn other_raw_by_its_own_listing(fs: &dyn FileSystem, photo: &str) -> bool {
+        let directory = get_directory_name(photo).unwrap_or_default();
+        let file_name = get_file_name(photo);
+        let base = get_file_name_without_extension(photo);
+        let listing = fs.enumerate_files(Path::new(&directory), &format!("{base}.*")).unwrap();
+        listing.iter().filter_map(|entry| entry.to_str()).any(|path| {
+            matches!(classify(path, base, file_name), Some(Role::Raw))
+                && !eq_ignore_case(get_file_name(path), file_name)
+                && !(is_orf(photo) && is_orf_by_product(path))
+        })
+    }
+
+    #[test]
+    fn find_companions_with_other_raw_answers_as_the_two_separate_listings_did() {
+        let cases: &[(&[&str], &str, bool)] = &[
+            (&["a.jpg", "a.xmp"], "a.jpg", false),
+            (&["a.cr2", "a.xmp"], "a.cr2", false),
+            (&["a.cr2", "a.jpg", "a.xmp"], "a.jpg", true),
+            (&["a.cr2", "a.jpg", "a.xmp"], "a.cr2", false),
+            (&["a.orf", "a.ori", "a.xmp"], "a.orf", false),
+            (&["a.orf", "a.ori", "a.xmp"], "a.ori", true),
+            (&["a.orf", "a.ori", "a.cr2", "a.xmp"], "a.orf", true),
+            (&["a.cr2", "a.dng", "a.jpg", "a.xmp", "a.acr"], "a.cr2", true),
+            (&["a.jpg", "a.jpg.xmp", "a.nef"], "a.jpg", true),
+            (&["a.pef", "a.jpg", "a.xmp"], "a.jpg", true),
+            (&["a.nef"], "a.jpg", true),
+            (&["a.xmp"], "a.cr2", false),
+            (&["A.CR2"], "a.cr2", false),
+            (&["a.ori"], "a.orf", false),
+            (&["a.ori"], "a.jpg", true),
+            (&["ab.cr2", "a.b.cr2"], "a.jpg", false),
+        ];
+        for &(files, photo, expected) in cases {
+            let root = TempRoot::new("companions-other-raw");
+            for file in files {
+                std::fs::write(root.path().join(file), b"x").unwrap();
+            }
+            let photo = root.path().join(photo).to_string_lossy().into_owned();
+
+            let (found, other_raw) = find_companions_with_other_raw(&PhysicalFileSystem, &photo).unwrap();
+
+            assert_eq!(other_raw, expected, "{files:?} {photo}");
+            assert_eq!(
+                other_raw,
+                other_raw_by_its_own_listing(&PhysicalFileSystem, &photo),
+                "{files:?} {photo}"
+            );
+            assert_eq!(found, find_companions(&PhysicalFileSystem, &photo).unwrap());
+        }
+    }
 
     // A case-sensitive folder can hold `a.xmp` and `A.XMP`; the in-memory file system cannot, so the resolver is tested directly.
     #[test]

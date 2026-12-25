@@ -2,7 +2,10 @@
 //! Rust-only feature (`docs/LIGHTROOM-PLAN.md` R3): there is no C# test to port.
 
 use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::common_file_actions::{Fixture, single};
 use pr_core::file_actions::companions::{find_companions, would_own_base};
 use pr_core::file_actions::types::{
     Companion, CompanionActionRequest, CompanionKind, FileActionRequest, PhotoCompanions,
@@ -440,4 +443,34 @@ fn the_qualified_sidecar_of_an_unopenable_raw_is_not_the_base_sidecar_of_its_nam
         r"C:\shots\IMG_1.pef.jpg",
     ]);
     assert!(found(&fs, r"C:\shots\IMG_1.pef.jpg").companions.is_empty());
+}
+
+#[test]
+fn a_carried_move_or_copy_lists_the_source_and_the_destination_once_each() {
+    for operation in [FileOperationType::Move, FileOperationType::Copy] {
+        let mut fx = Fixture::new();
+        fx.service = fx.service.with_carry_sidecars(Arc::new(|| true));
+        fx.add_file(r"C:\photos\IMG_0001.JPG", 40);
+        fx.add_file(r"C:\photos\IMG_0001.xmp", 5);
+        let listed = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+        let seen = Arc::clone(&listed);
+        fx.hooks
+            .set_enumerate_files_hook(Some(Arc::new(move |directory: &Path| {
+                if directory.starts_with(r"C:\photos") {
+                    seen.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(directory.to_path_buf());
+                }
+                None
+            })));
+
+        let result = fx.run(&single(r"C:\photos\IMG_0001.JPG", operation, Some("sel")));
+
+        assert!(result.succeeded, "{operation:?}: {:?}", result.error);
+        assert_eq!(
+            *listed.lock().unwrap_or_else(PoisonError::into_inner),
+            [PathBuf::from(r"C:\photos"), PathBuf::from(r"C:\photos\sel")],
+            "{operation:?}"
+        );
+    }
 }
