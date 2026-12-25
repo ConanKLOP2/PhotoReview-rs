@@ -30,7 +30,7 @@ impl Timeline {
     }
 
     fn move_to(&mut self, state: usize) -> Option<EditRecipe> {
-        let recipe = *self.states.get(state)?;
+        let recipe = self.states.get(state)?.clone();
         self.at = state;
         Some(recipe)
     }
@@ -52,7 +52,7 @@ impl EditHistory {
         let entry = self.photos.entry(ignore_case_key(photo)).or_insert_with(|| Timeline {
             photo: photo.to_owned(),
             of,
-            states: vec![before],
+            states: vec![before.clone()],
             at: 0,
         });
         if !entry.leads_to(of, &before) {

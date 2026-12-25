@@ -103,7 +103,7 @@ impl ToneRecipe {
 
 /// The part of a recipe that changes the picture. The order is: straighten, crop, quarter turn, tone tables, colour
 /// mix, vibrance and saturation, noise reduction, sharpening, vignette.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Look {
     pub tone: ToneRecipe,
     pub develop: DevelopTone,

@@ -60,7 +60,7 @@ pub use pr_imaging::develop::Look as EditLook;
 const DEVELOP_THREAD: &str = "PhotoReviewRs.Develop";
 
 /// What [`EditSource::lookup`] knows about one photo.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditAnswer {
     /// No photo has an edit: nothing needs to be asked again in this folder.
     NoEditsAtAll,
@@ -73,7 +73,7 @@ pub enum EditAnswer {
 }
 
 /// What edit mode needs of one photo to change and save its recipe.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditHandle {
     pub recipe: EditRecipe,
     /// Of the picture the recipe belongs to.
@@ -417,7 +417,7 @@ struct Job {
 }
 
 /// The look this window set for a photo.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Override {
     look: EditLook,
     /// It is in the store; kept until the next folder so that nothing read earlier can win over it.
@@ -628,7 +628,7 @@ impl DevelopLoader {
                     .map_or(job.kind != Kind::Live, |other| same_platform_image(other, base))
         });
         if let Some(entry) = self.entry(&key, base) {
-            let (look, image) = (entry.look, entry.image.clone());
+            let (look, image) = (entry.look.clone(), entry.image.clone());
             if self.is_stale(entry) {
                 // Held: the lookup may end without an edit, and then `base` belongs on screen.
                 if let Some(current) = self.current.as_mut() {
@@ -730,9 +730,9 @@ impl DevelopLoader {
                     }
                     respawn = false;
                 }
-                Outcome::Confirmed { look } => self.confirm(&job.key, look),
+                Outcome::Confirmed { look } => self.confirm(&job.key, &look),
                 Outcome::Edited { look, image } => {
-                    self.confirm(&job.key, look);
+                    self.confirm(&job.key, &look);
                     if let Some(base) = base {
                         self.remember(Entry {
                             key: job.key.clone(),
@@ -745,7 +745,7 @@ impl DevelopLoader {
                     }
                 }
                 Outcome::RenderFailed { look } => {
-                    self.confirm(&job.key, look);
+                    self.confirm(&job.key, &look);
                     if let Some(base) = base {
                         self.remember(Entry {
                             key: job.key.clone(),
@@ -786,7 +786,7 @@ impl DevelopLoader {
         if !base.is_some_and(|base| same_platform_image(&base, &current.base)) {
             return None;
         }
-        let behind = job.look != Some(wanted);
+        let behind = job.look.as_ref() != Some(&wanted);
         let (path, on_screen, full) = (current.path.clone(), current.base.clone(), current.full);
         let (width, height) = (current.width, current.height);
         let was_reduced = current.reduced;
@@ -812,12 +812,12 @@ impl DevelopLoader {
         self.display
             .as_ref()
             .filter(|(shown, _)| shown == key)
-            .map(|(_, look)| *look)
+            .map(|(_, look)| look.clone())
     }
 
     /// The display look that is set.
     pub(crate) fn display_look(&self) -> Option<EditLook> {
-        self.display.as_ref().map(|(_, look)| *look)
+        self.display.as_ref().map(|(_, look)| look.clone())
     }
 
     /// The size of the upright photo on screen, before its look.
@@ -833,11 +833,11 @@ impl DevelopLoader {
     /// screen at once, if there is one. Without a photo on screen nothing is set.
     pub(crate) fn set_display_look(&mut self, look: Option<EditLook>, clock: &GenerationClock) -> Option<Developed> {
         self.backend.as_ref()?;
-        let wanted = look.and_then(|look| {
+        let wanted = look.as_ref().and_then(|look| {
             self.current
                 .as_ref()
                 .filter(|current| clock.is_navigation_current(current.token))
-                .map(|current| (current.key.clone(), look))
+                .map(|current| (current.key.clone(), look.clone()))
         });
         // Without a change nothing is canceled: a live render must go on while a slider is dragged.
         if wanted == self.display {
@@ -859,7 +859,7 @@ impl DevelopLoader {
             .filter(|current| clock.is_navigation_current(current.token))?;
         current.held = false;
         // A neutral look puts the photo itself on screen at once.
-        current.reduced &= !look.is_some_and(|look| look.is_neutral());
+        current.reduced &= !look.as_ref().is_some_and(EditLook::is_neutral);
         let (path, key) = (current.path.clone(), current.key.clone());
         let (base, full, token) = (current.base.clone(), current.full, current.token);
         let (width, height) = (current.width, current.height);
@@ -934,19 +934,20 @@ impl DevelopLoader {
         // A stored look is shown in full.
         self.set_dragging(false, clock);
         let key = ignore_case_key(path);
-        let existing = self.overrides.get(&key).copied();
+        let existing = self.overrides.get(&key);
         // A look of this window that is not stored yet wins.
         if existing.is_some_and(|set| !set.saved) {
             return None;
         }
+        let set_here = existing.is_some_and(|set| set.set_here && set.look == look);
         let set = Override {
             look,
             saved: true,
-            set_here: existing.is_some_and(|set| set.set_here && set.look == look),
+            set_here,
         };
         // Nothing edited is shown or known: an unedited photo does not turn the lookups on. The read is still remembered:
         // an export takes what is on screen, and the book it would look up in may be older.
-        if look.is_neutral() && self.look_of_key(&key).is_none() {
+        if set.look.is_neutral() && self.look_of_key(&key).is_none() {
             if self.is_active() {
                 self.cancel_jobs_where(|job| job.key == key);
                 self.overrides.insert(key, set);
@@ -968,11 +969,11 @@ impl DevelopLoader {
 
     /// The look this window read or set for the photo at `path`.
     pub(crate) fn window_look(&self, path: &str) -> Option<EditLook> {
-        self.overrides.get(&ignore_case_key(path)).map(|set| set.look)
+        self.overrides.get(&ignore_case_key(path)).map(|set| set.look.clone())
     }
 
     fn apply_override(&mut self, key: String, set: Override, clock: &GenerationClock) -> Option<Developed> {
-        let look = set.look;
+        let (look, saved) = (set.look.clone(), set.saved);
         self.overrides.insert(key.clone(), set);
         self.unchanged.remove(&key);
         self.no_edits = false;
@@ -1004,7 +1005,7 @@ impl DevelopLoader {
             return Some(Developed::of(look, image, base, width, height));
         }
         // A look that is not being adjusted needs no preview first: the image on screen is edited.
-        if set.saved && full {
+        if saved && full {
             self.settle_full(clock);
         } else {
             self.spawn_live();
@@ -1023,7 +1024,7 @@ impl DevelopLoader {
         };
         let (path, key) = (current.path.clone(), current.key.clone());
         let (base, full) = (current.base.clone(), current.full);
-        let Some(look) = self.overrides.get(&key).map(|set| set.look) else {
+        let Some(look) = self.overrides.get(&key).map(|set| set.look.clone()) else {
             return;
         };
         let covered = look.is_neutral()
@@ -1050,7 +1051,7 @@ impl DevelopLoader {
         let mut shown = None;
         for (path, look) in looks {
             let set = Override {
-                look: *look,
+                look: look.clone(),
                 saved: true,
                 set_here: true,
             };
@@ -1089,7 +1090,7 @@ impl DevelopLoader {
             .overrides
             .iter()
             .filter(|(key, set)| set.saved && !set.set_here && key.as_str() != saved)
-            .map(|(key, set)| (key.clone(), set.look))
+            .map(|(key, set)| (key.clone(), set.look.clone()))
             .collect();
         self.overrides.retain(|key, _| !read.contains_key(key));
         // Images of older looks must not come back once the override no longer hides them.
@@ -1150,9 +1151,9 @@ impl DevelopLoader {
     }
 
     /// A lookup (or a render) says the photo `key` has `look` now: stale entries of another look go.
-    fn confirm(&mut self, key: &str, look: EditLook) {
+    fn confirm(&mut self, key: &str, look: &EditLook) {
         self.edits
-            .retain(|entry| entry.key != key || !entry.stale || entry.look == look);
+            .retain(|entry| entry.key != key || !entry.stale || entry.look == *look);
         for entry in self.edits.iter_mut().filter(|entry| entry.key == key) {
             entry.stale = false;
         }
@@ -1173,7 +1174,7 @@ impl DevelopLoader {
         let Some(current) = self.current.as_ref() else {
             return;
         };
-        let Some(look) = self.overrides.get(&current.key).map(|set| set.look) else {
+        let Some(look) = self.overrides.get(&current.key).map(|set| set.look.clone()) else {
             return;
         };
         if look.is_neutral()
@@ -1211,13 +1212,13 @@ impl DevelopLoader {
                 key: job.key.clone(),
                 base,
                 full: job.full,
-                look,
+                look: look.clone(),
                 image: image.clone(),
                 stale: false,
             });
         }
-        let wanted = self.overrides.get(&job.key).map(|set| set.look);
-        if wanted.is_some_and(|wanted| wanted.is_neutral()) {
+        let wanted = self.overrides.get(&job.key).map(|set| set.look.clone());
+        if wanted.as_ref().is_some_and(EditLook::is_neutral) {
             return None;
         }
         let current = self
@@ -1230,6 +1231,7 @@ impl DevelopLoader {
         }
         let (on_screen, width, height) = (current.base.clone(), current.width, current.height);
         let shows_reduced = current.reduced;
+        let behind = wanted.is_some_and(|wanted| wanted != look);
         let developed = match image {
             Some(image) => {
                 if let Some(current) = self.current.as_mut() {
@@ -1243,7 +1245,7 @@ impl DevelopLoader {
             None if job.reduced && shows_reduced => None,
             None => self.release_held(clock),
         };
-        if wanted.is_some_and(|wanted| wanted != look) {
+        if behind {
             self.spawn_live();
         }
         developed
@@ -1263,7 +1265,9 @@ impl DevelopLoader {
             .filter(|current| current.key == key && clock.is_navigation_current(current.token))?;
         let entry = self.entry(key, &current.base);
         if is_current_base || !respawn {
-            if let Some((look, image)) = entry.and_then(|entry| entry.image.clone().map(|image| (entry.look, image))) {
+            if let Some((look, image)) =
+                entry.and_then(|entry| entry.image.clone().map(|image| (entry.look.clone(), image)))
+            {
                 let developed = Developed::of(look, Some(image), current.base.clone(), current.width, current.height);
                 if let Some(current) = self.current.as_mut() {
                     current.held = false;
@@ -1469,19 +1473,21 @@ impl DevelopLoader {
 
     /// The look this photo was edited with before, at any size.
     fn look_of_key(&self, key: &str) -> Option<EditLook> {
-        self.overrides
-            .get(key)
-            .map(|set| set.look)
-            .or_else(|| self.edits.iter().find(|entry| entry.key == key).map(|entry| entry.look))
+        self.overrides.get(key).map(|set| set.look.clone()).or_else(|| {
+            self.edits
+                .iter()
+                .find(|entry| entry.key == key)
+                .map(|entry| entry.look.clone())
+        })
     }
 
     /// The look that needs no lookup: set by this window, or confirmed since the last save.
     fn known_look(&self, key: &str) -> Option<EditLook> {
-        self.overrides.get(key).map(|set| set.look).or_else(|| {
+        self.overrides.get(key).map(|set| set.look.clone()).or_else(|| {
             self.edits
                 .iter()
                 .find(|entry| entry.key == key && !entry.stale)
-                .map(|entry| entry.look)
+                .map(|entry| entry.look.clone())
         })
     }
 
@@ -1517,7 +1523,7 @@ impl DevelopLoader {
         let id = self.next_id;
         let cancel = CancelToken::new();
         // A prefetch must not read a recipe this window has since changed.
-        let look = look.or_else(|| self.overrides.get(&key).map(|set| set.look));
+        let look = look.or_else(|| self.overrides.get(&key).map(|set| set.look.clone()));
         // The look of the stale image the lookup may confirm: of `base`, or of any size for a prefetch.
         let stale = self
             .edits
@@ -1527,7 +1533,7 @@ impl DevelopLoader {
                     && entry.stale
                     && base.as_ref().is_none_or(|base| same_platform_image(&entry.base, base))
             })
-            .map(|entry| entry.look);
+            .map(|entry| entry.look.clone());
         // The photo's size, for the render scale: given by a restart, else known here only for the image on screen. A
         // base not known yet is measured on the worker; for any other one the size counts as unknown.
         let original = original.or_else(|| {
@@ -1551,7 +1557,7 @@ impl DevelopLoader {
             original,
             cancel: cancel.clone(),
             kind,
-            look,
+            look: look.clone(),
             reduced: reduce,
         });
         let service = Arc::clone(&self.service);
@@ -1683,7 +1689,7 @@ fn develop(
         None => match source.lookup(path) {
             EditAnswer::NoEditsAtAll => return done(base, Outcome::NoEditsAtAll),
             EditAnswer::Unchanged => return done(base, Outcome::Unchanged),
-            EditAnswer::Edit(look) if stale == Some(look) => return done(base, Outcome::Confirmed { look }),
+            EditAnswer::Edit(look) if stale.as_ref() == Some(&look) => return done(base, Outcome::Confirmed { look }),
             EditAnswer::Edit(look) => look,
             EditAnswer::Unreadable => return done(base, Outcome::Failed),
         },

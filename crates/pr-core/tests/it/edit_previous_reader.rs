@@ -1,0 +1,346 @@
+//! `edits.json` and `presets.json` shared with the last build before `DevelopSet`, on real files under a `TempRoot`.
+//! Rust-only, no C# counterpart.
+
+use std::fs;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use pr_core::edit::preset::{PresetStore, PresetValues};
+use pr_core::edit::recipe::{ColorMix, CropRecipe, Detail, DevelopSet, DevelopTone, EditRecipe, Geometry, Vignette};
+use pr_core::edit::store::{EditStore, Fingerprint, identify};
+use pr_core::io::physical::PhysicalFileSystem;
+use pr_test_support::TempRoot;
+use serde_json::{Value, json};
+
+// A whole copy of the previous code: not every item of it is called here.
+#[allow(dead_code)]
+#[path = "../edit_reader_a551/mod.rs"]
+mod previous;
+
+use previous::preset::{PresetStore as PreviousPresets, PresetValues as PreviousValues};
+use previous::recipe as old;
+use previous::store::{EditStore as PreviousStore, Fingerprint as PreviousPrint};
+
+const PHOTO: &str = r"C:\p\a.jpg";
+const OTHER: &str = r"C:\p\b.jpg";
+
+fn print(bytes: &[u8]) -> Fingerprint {
+    identify(&mut Cursor::new(bytes)).expect("identity").fingerprint
+}
+
+fn previous_print(bytes: &[u8]) -> PreviousPrint {
+    previous::store::identify(&mut Cursor::new(bytes))
+        .expect("identity")
+        .fingerprint
+}
+
+fn store(file: &Path) -> EditStore {
+    EditStore::new(Arc::new(PhysicalFileSystem), file.to_path_buf())
+}
+
+fn previous_store(file: &Path) -> PreviousStore {
+    PreviousStore::new(Arc::new(PhysicalFileSystem), file.to_path_buf())
+}
+
+fn presets(file: &Path) -> PresetStore {
+    PresetStore::new(Arc::new(PhysicalFileSystem), file.to_path_buf())
+}
+
+fn previous_presets(file: &Path) -> PreviousPresets {
+    PreviousPresets::new(Arc::new(PhysicalFileSystem), file.to_path_buf())
+}
+
+fn text(file: &Path) -> String {
+    fs::read_to_string(file).expect("file")
+}
+
+fn json_of(file: &Path) -> Value {
+    serde_json::from_str(&text(file)).expect("json")
+}
+
+fn files(root: &TempRoot) -> (PathBuf, PathBuf) {
+    (
+        root.path().join("previous").join("file.json"),
+        root.path().join("now").join("file.json"),
+    )
+}
+
+fn previous_recipe(recipe: &EditRecipe) -> old::EditRecipe {
+    let tone = recipe.develop;
+    old::EditRecipe {
+        exposure: recipe.exposure,
+        temperature: recipe.temperature,
+        tint: recipe.tint,
+        contrast: recipe.contrast,
+        crop: recipe.crop.map(|crop| old::CropRecipe {
+            ratio_width: crop.ratio_width,
+            ratio_height: crop.ratio_height,
+            size: crop.size,
+            offset_x: crop.offset_x,
+            offset_y: crop.offset_y,
+        }),
+        develop: old::DevelopTone {
+            highlights: tone.highlights,
+            shadows: tone.shadows,
+            whites: tone.whites,
+            blacks: tone.blacks,
+            vibrance: tone.vibrance,
+            saturation: tone.saturation,
+            curve: tone.curve,
+            mix: old::ColorMix {
+                hue: tone.mix.hue,
+                saturation: tone.mix.saturation,
+                luminance: tone.mix.luminance,
+            },
+            detail: old::Detail {
+                sharpen: tone.detail.sharpen,
+                radius: tone.detail.radius,
+                threshold: tone.detail.threshold,
+                noise_luminance: tone.detail.noise_luminance,
+                noise_color: tone.detail.noise_color,
+            },
+            vignette: old::Vignette {
+                amount: tone.vignette.amount,
+                midpoint: tone.vignette.midpoint,
+                feather: tone.vignette.feather,
+            },
+        },
+        geometry: old::Geometry {
+            turns: recipe.geometry.turns,
+            straighten: recipe.geometry.straighten,
+        },
+    }
+}
+
+fn everything() -> EditRecipe {
+    EditRecipe {
+        exposure: 40,
+        temperature: -5,
+        tint: 6,
+        contrast: 7,
+        crop: Some(CropRecipe {
+            size: 500,
+            offset_x: -100,
+            ..CropRecipe::default()
+        }),
+        develop: DevelopTone {
+            highlights: -40,
+            curve: [1, -2, 3],
+            mix: ColorMix {
+                hue: [1, 2, 3, 4, 5, 6, 7, 8],
+                ..ColorMix::default()
+            },
+            detail: Detail {
+                sharpen: 25,
+                radius: -3,
+                ..Detail::default()
+            },
+            vignette: Vignette {
+                amount: -29,
+                ..Vignette::default()
+            },
+            ..DevelopTone::default()
+        },
+        geometry: Geometry {
+            turns: 3,
+            straighten: -120,
+        },
+    }
+}
+
+/// One value of the `develop` object each, and nothing else.
+fn single_values() -> [EditRecipe; 5] {
+    let only = |develop| EditRecipe {
+        develop,
+        ..EditRecipe::default()
+    };
+    [
+        only(DevelopTone {
+            shadows: 1,
+            ..DevelopTone::default()
+        }),
+        only(DevelopTone {
+            mix: everything().develop.mix,
+            ..DevelopTone::default()
+        }),
+        only(DevelopTone {
+            vignette: everything().develop.vignette,
+            ..DevelopTone::default()
+        }),
+        EditRecipe {
+            geometry: Geometry {
+                turns: 1,
+                straighten: 0,
+            },
+            ..EditRecipe::default()
+        },
+        EditRecipe {
+            geometry: Geometry {
+                turns: 0,
+                straighten: 1,
+            },
+            ..EditRecipe::default()
+        },
+    ]
+}
+
+#[test]
+fn a_develop_set_is_neutral_only_when_nothing_in_it_changes_the_picture() {
+    assert!(DevelopSet::default().is_neutral());
+    let whole_turn = DevelopSet {
+        geometry: Geometry {
+            turns: 4,
+            straighten: 0,
+        },
+        ..DevelopSet::default()
+    };
+    assert!(whole_turn.is_neutral());
+    for recipe in single_values() {
+        assert!(!recipe.develop_set().is_neutral(), "{recipe:?}");
+    }
+}
+
+#[test]
+fn a_recipe_holding_only_one_develop_value_survives_save_and_load() {
+    for recipe in single_values() {
+        let root = TempRoot::new("edit-previous");
+        let file = root.path().join("edits.json");
+
+        store(&file).save(PHOTO, print(b"a"), &recipe).expect("save");
+
+        let book = store(&file).load().expect("load");
+        assert_eq!(book.entry(PHOTO).map(|entry| entry.recipe.clone()), Some(recipe));
+    }
+}
+
+#[test]
+fn the_recipes_of_today_are_written_byte_for_byte_as_before() {
+    let root = TempRoot::new("edit-previous");
+    let (before, now) = files(&root);
+    let mut steps = vec![
+        (PHOTO, b"a".as_slice(), everything()),
+        (
+            OTHER,
+            b"bb".as_slice(),
+            EditRecipe {
+                exposure: 10,
+                ..EditRecipe::default()
+            },
+        ),
+    ];
+    steps.extend(single_values().map(|recipe| (OTHER, b"bb".as_slice(), recipe)));
+    steps.push((PHOTO, b"a".as_slice(), EditRecipe::default()));
+
+    for (path, bytes, recipe) in steps {
+        previous_store(&before)
+            .save(path, previous_print(bytes), &previous_recipe(&recipe))
+            .expect("previous save");
+        store(&now).save(path, print(bytes), &recipe).expect("save");
+
+        assert_eq!(text(&now), text(&before), "{recipe:?}");
+    }
+}
+
+#[test]
+fn unknown_keys_survive_save_adopt_and_reset_and_the_previous_build_reads_the_result() {
+    let root = TempRoot::new("edit-previous");
+    let file = root.path().join("edits.json");
+    store(&file).save(PHOTO, print(b"a"), &everything()).expect("save");
+    let mut value = json_of(&file);
+    value["extra"] = json!(1);
+    value["edits"][0]["note"] = json!(2);
+    value["edits"][0]["develop"]["grain"] = json!(3);
+    fs::write(&file, value.to_string()).expect("write");
+
+    let changed = EditRecipe {
+        exposure: 1,
+        ..everything()
+    };
+    store(&file).save(PHOTO, print(b"a"), &changed).expect("change");
+    // No file is at either path: this is the photo after a rename.
+    store(&file).adopt(OTHER, print(b"a"), PHOTO).expect("adopt");
+
+    let book = previous_store(&file).load().expect("previous load");
+    let read = book.entry(OTHER).expect("copy");
+    assert_eq!(read.recipe, previous_recipe(&changed));
+    assert!(read.readable);
+
+    store(&file)
+        .save(OTHER, print(b"a"), &EditRecipe::default())
+        .expect("reset");
+
+    let value = json_of(&file);
+    assert_eq!(value["extra"], 1);
+    let entries = value["edits"].as_array().expect("edits");
+    assert_eq!(entries.len(), 2);
+    for entry in entries {
+        assert_eq!(entry["note"], 2, "{entry}");
+        assert_eq!(entry["develop"]["grain"], 3, "{entry}");
+    }
+}
+
+#[test]
+fn the_presets_of_today_are_written_byte_for_byte_as_before() {
+    let root = TempRoot::new("edit-previous");
+    let (before, now) = files(&root);
+    let mut recipes = vec![everything()];
+    recipes.extend(single_values());
+    recipes.push(EditRecipe::default());
+
+    for (index, recipe) in recipes.iter().enumerate() {
+        // Every second one replaces the first preset, so that replacing is compared too.
+        let name = if index % 2 == 0 {
+            "Warm".to_owned()
+        } else {
+            format!("Look {index}")
+        };
+        let stored = previous_presets(&before).load().expect("previous load");
+        let replacing = stored.iter().find(|preset| preset.name == name);
+        previous_presets(&before)
+            .save(&name, PreviousValues::of(&previous_recipe(recipe)), replacing)
+            .expect("previous save");
+        let stored = presets(&now).load().expect("load");
+        let replacing = stored.iter().find(|preset| preset.name == name);
+        presets(&now)
+            .save(&name, PresetValues::of(recipe), replacing)
+            .expect("save");
+
+        assert_eq!(text(&now), text(&before), "{recipe:?}");
+    }
+}
+
+#[test]
+fn a_preset_replaced_by_the_previous_build_keeps_unknown_keys_and_loses_the_newer_marker() {
+    let root = TempRoot::new("edit-previous");
+    let file = root.path().join("presets.json");
+    // As a later build would write it: a value this one does not know, under the next marker.
+    let stored = json!({"version": 1, "presets": [{"name": "Warm", "exposure": 5, "temperature": 0, "tint": 0,
+        "contrast": 0, "develop": {"sharpen": 40, "grain": 9,
+            "stamp": {"exposure": 5, "temperature": 0, "tint": 0, "contrast": 0, "fields": 3}}}]});
+    fs::write(&file, stored.to_string()).expect("write");
+
+    let older = previous_presets(&file);
+    let loaded = older.load().expect("previous load");
+    let replacement = PreviousValues {
+        exposure: 8,
+        ..PreviousValues::default()
+    };
+    older.save("Warm", replacement, loaded.first()).expect("replace");
+
+    let develop = json_of(&file)["presets"][0]["develop"].clone();
+    assert_eq!(develop["grain"], 9);
+    // Without the marker a later build drops what it left over.
+    assert_eq!(
+        develop["stamp"],
+        json!({"exposure": 8, "temperature": 0, "tint": 0, "contrast": 0})
+    );
+    let values = presets(&file).load().expect("load")[0].values;
+    assert_eq!(
+        values,
+        PresetValues {
+            exposure: 8,
+            ..PresetValues::default()
+        }
+    );
+}

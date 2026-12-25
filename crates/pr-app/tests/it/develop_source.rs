@@ -106,7 +106,7 @@ fn a_copy_under_another_name_gets_its_own_entry() {
     assert_eq!(source(&root, no_cache()).lookup(&copy), brighter_tone());
 
     let book = store(&root).load().expect("load");
-    assert_eq!(book.entry(&copy).map(|entry| entry.recipe), Some(brighter()));
+    assert_eq!(book.entry(&copy).map(|entry| entry.recipe.clone()), Some(brighter()));
 }
 
 const DAMAGED: &[u8] = b"damaged";
@@ -458,7 +458,7 @@ fn a_save_for_a_photo_that_is_gone_is_kept() {
     source.save(&path, &handle).expect("save");
 
     let book = store(&root).load().expect("load");
-    assert_eq!(book.entry(&path).map(|entry| entry.recipe), Some(brighter()));
+    assert_eq!(book.entry(&path).map(|entry| entry.recipe.clone()), Some(brighter()));
 }
 
 #[test]

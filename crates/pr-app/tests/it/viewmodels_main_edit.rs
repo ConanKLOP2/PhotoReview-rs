@@ -67,7 +67,7 @@ impl FakeStore {
 
 impl EditSource for FakeStore {
     fn lookup(&self, photo: &str) -> EditAnswer {
-        let recipe = lock(&self.recipes).get(&MainEnv::leaf(photo)).copied();
+        let recipe = lock(&self.recipes).get(&MainEnv::leaf(photo)).cloned();
         match recipe {
             Some(recipe) if self.copies.load(Ordering::SeqCst) => EditAnswer::Edit(EditLook::of(&recipe)),
             _ => EditAnswer::Unchanged,
@@ -89,7 +89,7 @@ impl EditSource for FakeStore {
             recipe: stale.unwrap_or_else(|| {
                 lock(&self.recipes)
                     .get(&MainEnv::leaf(photo))
-                    .copied()
+                    .cloned()
                     .unwrap_or_default()
             }),
             fingerprint: Fingerprint {
@@ -109,9 +109,9 @@ impl EditSource for FakeStore {
             return Err(photo_changed());
         }
         if name == "a.jpg" && self.copies.load(Ordering::SeqCst) {
-            lock(&self.recipes).insert("b.jpg".to_owned(), handle.recipe);
+            lock(&self.recipes).insert("b.jpg".to_owned(), handle.recipe.clone());
         }
-        lock(&self.recipes).insert(name, handle.recipe);
+        lock(&self.recipes).insert(name, handle.recipe.clone());
         Ok(())
     }
 }
@@ -647,7 +647,7 @@ fn copy_on_one_photo_and_paste_on_the_next_saves_the_four_values_and_keeps_the_c
         crop: Some(crop()),
         ..EditRecipe::default()
     };
-    assert_eq!(lock(&store.recipes).get("b.jpg").copied(), Some(pasted));
+    assert_eq!(lock(&store.recipes).get("b.jpg").cloned(), Some(pasted));
     assert_eq!(store.saves(), [saved("a.jpg", 10), saved("b.jpg", 10)]);
 }
 
@@ -691,8 +691,8 @@ fn applying_a_preset_sets_all_four_values_and_never_the_crop() {
         crop: Some(crop()),
         ..EditRecipe::default()
     };
-    assert_eq!(env.vm.edit_recipe(), Some(applied));
-    assert_eq!(lock(&store.recipes).get("a.jpg").copied(), Some(applied));
+    assert_eq!(env.vm.edit_recipe(), Some(applied.clone()));
+    assert_eq!(lock(&store.recipes).get("a.jpg").cloned(), Some(applied));
 }
 
 #[test]
@@ -1187,7 +1187,7 @@ fn the_crop_keys_resize_what_the_viewer_and_the_photo_information_see_and_save_i
     assert_eq!(viewer_size(&env), expected);
     let info = env.vm.presenter().shown_photo_info().expect("photo info");
     assert_eq!((info.width, info.height), expected);
-    let stored = lock(&store.recipes).get("a.jpg").copied().expect("saved");
+    let stored = lock(&store.recipes).get("a.jpg").cloned().expect("saved");
     assert_eq!(stored.crop.map(|crop| crop.size), Some(800));
 
     env.vm.edit_reset(false);

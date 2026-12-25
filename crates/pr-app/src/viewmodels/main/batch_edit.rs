@@ -116,7 +116,7 @@ fn write_back(
             written
                 .get(photo.path.as_str())
                 .filter(|update| update.after == *now)
-                .map(|update| update.before)
+                .map(|update| update.before.clone())
         })
         .map(Some)
         .map_err(|error| error.to_string())

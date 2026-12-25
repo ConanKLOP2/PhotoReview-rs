@@ -382,7 +382,7 @@ fn a_click_that_cuts_the_history_leaves_the_column_under_the_pointer() {
     }
     // Back to an old state: the states after it stay listed until the next change.
     let (states, _) = env.vm.edit_history().expect("steps");
-    let (count, old) = (states.len(), states[1]);
+    let (count, old) = (states.len(), states[1].clone());
     let photo = env.vm.edit_photo().expect("edit mode").to_owned();
     let folder = env.vm.workspace_revisions().folder;
     env.vm.edit_jump(&photo, folder, 1, old);
@@ -461,7 +461,7 @@ fn a_held_column_is_let_go_when_the_photo_the_window_or_the_module_changes() {
     ui.hold_scroll(GROUP_RIGHT);
 
     let (states, _) = env.vm.edit_history().expect("steps");
-    let old = states[1];
+    let old = states[1].clone();
     let photo = env.vm.edit_photo().expect("edit mode").to_owned();
     let folder = env.vm.workspace_revisions().folder;
     env.vm.edit_jump(&photo, folder, 1, old);

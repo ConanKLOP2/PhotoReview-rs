@@ -70,7 +70,7 @@ struct Edits(EditAnswer);
 
 impl EditSource for Edits {
     fn lookup(&self, _photo: &str) -> EditAnswer {
-        self.0
+        self.0.clone()
     }
 
     fn reset(&self) {}
@@ -92,14 +92,14 @@ struct Stale {
 
 impl EditSource for Stale {
     fn lookup(&self, _photo: &str) -> EditAnswer {
-        self.cached
+        self.cached.clone()
     }
 
     fn reset(&self) {}
 
     fn open(&self, _photo: &str) -> Result<EditHandle, String> {
         Ok(EditHandle {
-            recipe: self.fresh,
+            recipe: self.fresh.clone(),
             fingerprint: Fingerprint {
                 hash: [0; 32],
                 length: 1,
@@ -240,7 +240,7 @@ fn export_uses_the_saved_tone_and_crop_of_the_current_photo() {
         }),
         ..EditLook::default()
     };
-    let mut rig = Rig::with_edit(EditAnswer::Edit(look));
+    let mut rig = Rig::with_edit(EditAnswer::Edit(look.clone()));
 
     rig.env.vm.export_current();
     rig.env.settle();
@@ -256,7 +256,7 @@ fn export_takes_the_recipe_edit_mode_read_although_the_cached_book_is_older() {
         exposure: 100,
         ..EditRecipe::default()
     };
-    let mut rig = reading(EditAnswer::Unchanged, fresh);
+    let mut rig = reading(EditAnswer::Unchanged, fresh.clone());
 
     rig.env.vm.export_current();
     rig.env.settle();

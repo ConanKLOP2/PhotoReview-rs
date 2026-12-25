@@ -24,7 +24,7 @@ fn source((width, height): (i32, i32)) -> PixelBuffer {
 fn looks() -> [(&'static str, Look); 5] {
     let none = Look::default();
     [
-        ("neutral", none),
+        ("neutral", none.clone()),
         (
             "tone",
             Look {
