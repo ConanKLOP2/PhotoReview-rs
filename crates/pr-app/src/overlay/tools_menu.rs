@@ -92,6 +92,14 @@ pub trait OverlayCommands {
 
     /// Rust-only (W5): change between the Classic and the workspace layout.
     fn toggle_layout(&mut self) {}
+
+    /// Rust-only: `(save CPU and RAM on, UI language code)` for its entry; `None` shows no entry.
+    fn low_resource_switch(&mut self) -> Option<(bool, String)> {
+        None
+    }
+
+    /// Rust-only: switch "save CPU and RAM" on or off.
+    fn toggle_low_resource(&mut self) {}
 }
 
 /// C# `ToolsMenu.Build(bool hasImages)`: the menu model (`ContextMenuModelBuilder.BuildToolsMenu`). The six
@@ -138,6 +146,28 @@ pub fn jpeg_entry(rating_on: bool, checked: bool, language_code: &str) -> MenuIt
         children: Vec::new(),
         automation_name: Some(text),
     }
+}
+
+/// Rust-only: the "save CPU and RAM" entry, not one of the C# items.
+pub const TOGGLE_LOW_RESOURCE: &str = "Tools.SaveCpuAndRam";
+
+/// Rust-only: a separator and the "save CPU and RAM" switch, appended to [`build`] when the workspace settings (which
+/// keep it) are connected, in both layouts.
+pub fn low_resource_entries(enabled: bool, language_code: &str) -> [MenuItemModel; 2] {
+    let text = text_for(language_code, FeatureText::LowResourceSwitch);
+    [
+        separator("Separator.Tools.SaveCpuAndRam".to_owned()),
+        MenuItemModel {
+            id: TOGGLE_LOW_RESOURCE.to_owned(),
+            kind: MenuItemKind::Toggle,
+            text: text.clone(),
+            shortcut_text: None,
+            is_enabled: true,
+            is_checked: enabled,
+            children: Vec::new(),
+            automation_name: Some(text),
+        },
+    ]
 }
 
 /// Rust-only (W5): the layout entry, not one of the C# items.
@@ -194,6 +224,7 @@ pub fn execute(id: Option<&str>, commands: &mut dyn OverlayCommands, has_images:
         Some(TOGGLE_RATING) => commands.toggle_rating(),
         Some(TOGGLE_JPEG_XMP) => commands.toggle_jpeg_xmp(),
         Some(TOGGLE_LAYOUT) => commands.toggle_layout(),
+        Some(TOGGLE_LOW_RESOURCE) => commands.toggle_low_resource(),
         _ => return false,
     }
     true

@@ -590,7 +590,7 @@ impl DebounceTimer for NeverFiringTimer {
 
 // ---- preload controller -----------------------------------------------------------------------------------------------------
 
-/// The preload seam with an ORDERED event log (`cancel`, `preload:<i>`, `clear`, `evict:<path>`): the tests assert that `cancel` comes
+/// The preload seam with an ORDERED event log (`cancel`, `preload:<i>`, `clear`, `evict:<path>`, `low:<on>`): the tests assert that `cancel` comes
 /// before `preload_around` (R2-F-01). `notify_navigation` is not recorded.
 #[derive(Default)]
 pub struct EventPreload {
@@ -651,6 +651,10 @@ impl IPreloadController for EventPreload {
     }
 
     fn notify_navigation(&self, _index: i32) {}
+
+    fn set_low_resource(&self, on: bool) {
+        lock(&self.events).push(format!("low:{on}"));
+    }
 }
 
 // ---- recycle bin ------------------------------------------------------------------------------------------------------------

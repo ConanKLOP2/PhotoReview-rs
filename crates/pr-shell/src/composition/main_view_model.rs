@@ -180,6 +180,10 @@ impl IPreloadController for FeedPreloadController {
         self.scheduler.notify_navigation(index);
     }
 
+    fn set_low_resource(&self, on: bool) {
+        self.scheduler.set_low_resource(on);
+    }
+
     fn get_viewer_decode_delay(&self) -> Duration {
         self.scheduler.get_viewer_decode_delay()
     }
