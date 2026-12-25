@@ -40,8 +40,8 @@ use crate::coordinators::file_actions::recycle::{
     FileActionController, FileActionCx, FileActionDone, FileActionEvent, FileActionStep,
 };
 use crate::coordinators::rename::FileRenameStatus;
-use crate::localization::batch_texts;
 use crate::localization::feature_texts::ExportText;
+use crate::localization::{batch_texts, merge_texts};
 use crate::services::contracts::ClipboardService;
 use crate::viewmodels::viewer_state::{ViewerChanges, ViewerProperty, ViewerUpdate};
 use crate::viewport::fit::{ViewRefreshOutcome, ZoomDetailRefreshResult};
@@ -540,6 +540,11 @@ impl MainViewModel {
             self.keep_export_waiter(waiter);
             return false;
         }
+        // Rust-only: so does a running blend.
+        if self.is_merging() {
+            self.keep_merge_waiter(waiter);
+            return false;
+        }
         if self.edit_outstanding() {
             self.add_edit_waiter(waiter);
             return false;
@@ -654,15 +659,17 @@ impl MainViewModel {
         self.cancel_file_batch();
         // Rust-only (E4): the close must not wait for the save delay.
         self.flush_edit();
-        let only_export = self.is_exporting()
+        let only_job = (self.is_exporting() || self.is_merging())
             && !self.is_file_action_in_progress()
             && !self.metadata_outstanding()
             && !self.edit_outstanding()
             && !self.workspace_outstanding();
-        let text = if only_export {
-            self.export_sentence(ExportText::Closing)
-        } else {
+        let text = if !only_job {
             self.with_ctx(crate::viewmodels::format::status::file_action_still_running)
+        } else if self.is_merging() {
+            self.with_ctx(|ctx| merge_texts::closing(ctx.texts.code()))
+        } else {
+            self.export_sentence(ExportText::Closing)
         };
         self.set_status_text(&text)
     }
@@ -1166,6 +1173,11 @@ impl MainViewModel {
         if exporting {
             self.cancel_export();
         }
+        // Rust-only: so is a running blend.
+        let merging = self.is_merging();
+        if merging {
+            self.cancel_merge();
+        }
         let defer = if self.is_file_action_in_progress() {
             self.cancel_duplicate_check();
             true
@@ -1179,7 +1191,7 @@ impl MainViewModel {
                 // Rust-only (W4).
                 || self.workspace_outstanding()
         };
-        let defer = defer || exporting;
+        let defer = defer || exporting || merging;
         self.close_deferred.set(self.close_deferred.get() || defer);
         defer
     }

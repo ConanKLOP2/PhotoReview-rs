@@ -17,7 +17,7 @@ use std::sync::Arc;
 use pr_app::coordinators::develop::CachedBytes;
 use pr_app::coordinators::export::ExportFailure;
 use pr_app::coordinators::merge::{
-    MAX_MERGE_PHOTOS, MIN_MERGE_PHOTOS, MergeFailure, MergePhoto, MergeRequest, MergeStage, Merged, Merger,
+    MAX_MERGE_PHOTOS, MIN_MERGE_PHOTOS, MergeFailure, MergePhoto, MergeRequest, MergeStage, Merged, Merger, exposure_of,
 };
 use pr_core::abstractions::FileSystem;
 use pr_core::catalog::types::is_raw_path;
@@ -27,7 +27,6 @@ use pr_imaging::decode_types::{DecodeBox, PlatformImage, SourceBytes};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::render::{LookError, render_look_owned};
 use pr_imaging::develop::{Geometry, Look, RenderScale};
-use pr_imaging::exif_summary::ExifSummary;
 use pr_imaging::memory_headroom::MemoryInfoSource;
 use pr_imaging::merge::AlignError;
 use pr_imaging::merge::align::{Homography, align};
@@ -142,15 +141,6 @@ fn turned((width, height): (i32, i32), turns: i32) -> (i32, i32) {
     } else {
         (width, height)
     }
-}
-
-/// Light that reached the sensor, as far as the EXIF says: time times ISO over the F-number squared.
-fn exposure_of(exif: Option<&ExifSummary>) -> Option<f64> {
-    let exif = exif?;
-    let time = exif.exposure_time?.value();
-    let f_number = exif.f_number.map_or(1.0, |number| number.value());
-    let light = time * f64::from(exif.iso.unwrap_or(100)) / (f_number * f_number);
-    (light.is_finite() && light > 0.0).then_some(light)
 }
 
 /// The middle exposure (the darker of two middle ones); the middle photo when an exposure is unknown.
