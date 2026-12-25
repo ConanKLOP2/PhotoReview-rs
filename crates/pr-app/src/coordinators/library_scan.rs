@@ -274,7 +274,7 @@ impl LibraryScanner {
                 .iter()
                 .chain(library)
                 .filter(|root| is_within(folder, root))
-                .all(|root| exists(root))
+                .all(|root| exists(root.as_str()))
     }
 
     /// `false` when the scan was stopped.
