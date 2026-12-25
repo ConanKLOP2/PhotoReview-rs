@@ -119,7 +119,9 @@ fn switched_off_the_router_is_unchanged_and_switched_on_only_the_table_keys_diff
             let on = router.try_resolve(key, KeyId::NONE, modifiers, state(true));
             let in_table = table().iter().any(|(k, _)| *k == key)
                 && (modifiers == KeyModifiers::NONE || modifiers == KeyModifiers::SHIFT);
-            if !in_table {
+            // Ctrl+K, the keywords box, comes with the rating switch.
+            let keywords = key == KeyId::K && modifiers == KeyModifiers::CONTROL;
+            if !in_table && !keywords {
                 assert_eq!(on, off, "{key:?} {modifiers:?}");
             }
         }
