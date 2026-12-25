@@ -617,6 +617,7 @@ fn visible_panels_follow_module_layout_and_flags() {
         [
             P::Navigator,
             P::Folders,
+            P::LibraryRoots,
             P::Collections,
             P::Filters,
             P::Searches,

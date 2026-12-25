@@ -28,6 +28,14 @@ impl FolderLoadCoordinator {
         self.order_gate_open
     }
 
+    /// Rust-only: gives up the running load of a list, which holds no order gate. Its events are ignored from here on
+    /// and no sink call follows.
+    pub fn abandon_list(&mut self) {
+        if let Some(active) = self.active.take() {
+            active.token.cancel();
+        }
+    }
+
     /// C# `Dispose`: idempotent. Marks disposed, releases the order gate, cancels the active token. No sink call follows
     /// (events of the active load are dropped). Returns the update (`order_gate_released` is true when a gate was open).
     pub fn dispose(&mut self) -> FolderLoadUpdate {

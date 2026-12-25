@@ -9,7 +9,10 @@
 //! - the index of a folder is written when the folder is done, every [`SAVE_EVERY_SECONDS`] within a larger one and
 //!   when the scan is stopped, and only if it differs from the stored one;
 //! - `Export` and `Merged` folders, hidden and system folders and folders already walked under another path (a
-//!   junction) are left out; a folder the user added is walked whatever it is.
+//!   junction) are left out; a folder the user added is walked whatever it is;
+//! - [`find_again`] moves a folder that is not there any more to where the user says it is now. What is new is written
+//!   first and `library.json` after it, the old indexes are deleted last: after an interruption the library still
+//!   lists the old folder or already the new one, and running it again ends the job.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -20,10 +23,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use pr_core::abstractions::{Clock, FileStat, FileSystem, Log, SkippedKind};
 use pr_core::catalog::types::is_supported_with;
 use pr_core::edit::export_name::{EXPORT_FOLDER, MERGED_FOLDER};
+use pr_core::file_actions::errors::get_path_root;
+use pr_core::file_actions::rename::PathKeyMap;
+use pr_core::library::collections::CollectionStore;
 use pr_core::library::index::{
-    FolderListing, LibraryStore, ListedPhoto, PhotoRecord, PhotoStamps, SettingsMarks, Shard, diff,
+    FolderListing, LibraryStore, ListedPhoto, PhotoRecord, PhotoStamps, SettingsMarks, Shard, diff, is_within,
+    moved_path,
 };
+use pr_core::library::json_store::StoreError;
 use pr_core::library::meta::{ExifMeta, XmpMeta};
+use pr_core::library::searches::SearchStore;
 use pr_core::metadata::{FolderSidecars, LabelNames};
 use pr_core::sync::CancelToken;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
@@ -500,4 +509,149 @@ impl LibraryScanWorker {
     pub fn is_running(&self) -> bool {
         self.busy.load(Ordering::SeqCst)
     }
+}
+
+/// Whether a library folder can be reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootState {
+    Online,
+    /// Its drive or share cannot be reached.
+    Offline,
+    /// The drive is there, the folder is not.
+    Gone,
+}
+
+/// Asks the disk or the network, which can take long for a share that is gone: never on the UI thread.
+pub fn probe_root(file_system: &dyn FileSystem, root: &str) -> RootState {
+    if file_system.directory_exists(Path::new(root)) {
+        return RootState::Online;
+    }
+    match get_path_root(root) {
+        Some(volume) if !volume.is_empty() && file_system.directory_exists(Path::new(&volume)) => RootState::Gone,
+        _ => RootState::Offline,
+    }
+}
+
+/// How many photos of a folder are looked for before it is taken to be the one at another place.
+pub const FIND_SAMPLE: usize = 20;
+
+/// What [`find_again`] did. Only [`FindOutcome::Moved`] changed anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FindOutcome {
+    Moved,
+    /// The old folder is there, so nothing has to be found.
+    StillThere,
+    /// The new path is no folder.
+    NotAFolder,
+    /// One of the two lies inside the other.
+    Overlaps,
+    /// The index holds no photo of the old folder to compare with.
+    NothingToCompare,
+    /// Fewer than 80 % of the sampled photos are in the new folder with their name and size.
+    Refused {
+        found: usize,
+        sampled: usize,
+    },
+}
+
+/// The files of the library that name folders.
+#[derive(Clone, Copy)]
+pub struct FindStores<'a> {
+    pub file_system: &'a dyn FileSystem,
+    pub library: &'a LibraryStore,
+    pub collections: &'a CollectionStore,
+    pub searches: &'a SearchStore,
+}
+
+impl fmt::Debug for FindStores<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FindStores").finish_non_exhaustive()
+    }
+}
+
+/// The folder `old` of the library is now `new`. Edits and versions of the photos need no rewrite: they are found
+/// again by the picture. Never on the UI thread.
+pub fn find_again(stores: FindStores<'_>, old: &str, new: &str) -> Result<FindOutcome, StoreError> {
+    let FindStores {
+        file_system,
+        library,
+        collections,
+        searches,
+    } = stores;
+    if file_system.directory_exists(Path::new(old)) {
+        return Ok(FindOutcome::StillThere);
+    }
+    if !file_system.directory_exists(Path::new(new)) {
+        return Ok(FindOutcome::NotAFolder);
+    }
+    if is_within(new, old) || is_within(old, new) {
+        return Ok(FindOutcome::Overlaps);
+    }
+
+    let mut under: Vec<PathBuf> = Vec::new();
+    // (new folder, name, size)
+    let mut known: Vec<(String, String, u64)> = Vec::new();
+    for file in library.shard_files()? {
+        let Ok(Some(shard)) = library.read_shard_file(&file) else {
+            continue;
+        };
+        let Some(folder) = moved_path(&shard.folder, old, new) else {
+            continue;
+        };
+        under.push(file);
+        known.extend(
+            shard
+                .photos
+                .iter()
+                .filter(|record| !record.is_unread() || record.size() > 0)
+                .map(|record| (folder.clone(), record.name().to_owned(), record.size())),
+        );
+    }
+    let sampled = known.len().min(FIND_SAMPLE);
+    if sampled == 0 {
+        return Ok(FindOutcome::NothingToCompare);
+    }
+    // Spread over the whole folder, not its first names.
+    let found = (0..sampled)
+        .filter_map(|at| known.get(at.saturating_mul(known.len()) / sampled))
+        .filter(|(folder, name, size)| {
+            file_system
+                .get_file_stat(&Path::new(folder).join(name))
+                .is_some_and(|stat| stat.length == *size)
+        })
+        .count();
+    if found * 5 < sampled * 4 {
+        return Ok(FindOutcome::Refused { found, sampled });
+    }
+    drop(known);
+
+    for file in &under {
+        let Ok(Some(mut shard)) = library.read_shard_file(file) else {
+            continue;
+        };
+        let Some(folder) = moved_path(&shard.folder, old, new) else {
+            continue;
+        };
+        // An index that is there already is newer than the one that moves.
+        if library.read_shard(&folder)?.is_none() {
+            shard.folder = folder;
+            library.write_shard(&shard)?;
+        }
+    }
+    let mut moves = PathKeyMap::new();
+    for collection in collections.load()? {
+        for member in collection.members {
+            if let Some(moved) = moved_path(&member, old, new) {
+                moves.insert(member, moved);
+            }
+        }
+    }
+    collections.follow(&moves)?;
+    searches.move_folder(old, new)?;
+    library.move_roots(old, new)?;
+    for file in &under {
+        // One that stays is under no root, so no search reads it.
+        let _ = library.delete_shard_file(file);
+    }
+    Ok(FindOutcome::Moved)
 }

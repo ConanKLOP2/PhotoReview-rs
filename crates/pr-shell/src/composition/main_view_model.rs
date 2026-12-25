@@ -12,13 +12,14 @@ use pr_app::coordinators::sink_callbacks::PresentationSinkFactory;
 use pr_app::coordinators::traits::{IFolderPicker, IPreloadController};
 use pr_app::coordinators::zoom_detail::{BackgroundRunner, WakeFn};
 use pr_app::services::contracts::{ClipboardService, PresentationObserver};
-use pr_app::viewmodels::main::MainViewModel;
+use pr_app::viewmodels::main::{LibraryDeps, MainViewModel};
 use pr_core::abstractions::{DialogService, UiScheduler};
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::catalog::types::CatalogEntry;
 use pr_core::edit::preset::PresetStore;
 use pr_core::edit::store::EditStore;
 use pr_core::library::collections::CollectionStore;
+use pr_core::library::index::LibraryStore;
 use pr_core::library::searches::SearchStore;
 use pr_imaging::cache_key::ImageCacheKey;
 use pr_imaging::preload::scheduler::{EntriesSnapshotFn, RunHandle, SnapshotVersionFn};
@@ -404,10 +405,11 @@ pub fn create_main_view_model(
         services.paths().collections_file(),
     )));
     // Rust-only: read when the saved filters panel is first shown, not here.
-    view_model.set_search_store(Arc::new(SearchStore::new(
+    let searches = Arc::new(SearchStore::new(
         services.file_system(),
         services.paths().searches_file(),
-    )));
+    ));
+    view_model.set_search_store(Arc::clone(&searches));
     // Rust-only (E3): edited photos are shown with their edit. Without `edits.json` this costs one stat per folder.
     view_model.set_develop(services.edit_source()?, Arc::new(render_platform_image));
     // Rust-only (E5): read when edit mode opens, not here.
@@ -425,7 +427,28 @@ pub fn create_main_view_model(
     // Rust-only: "Blend exposures" of the workspace.
     view_model.set_merger(services.merger()?);
     if let Some(gate) = index_gate {
-        view_model.set_metadata_index(services.metadata_source()?, gate.clone());
+        let metadata = services.metadata_source()?;
+        view_model.set_metadata_index(metadata.clone(), gate.clone());
+        // Rust-only: the library folders. Nothing is read until their panel is shown.
+        view_model.set_library(LibraryDeps {
+            file_system: services.file_system(),
+            source: metadata,
+            gate: gate.clone(),
+            store: Arc::new(LibraryStore::new(
+                services.file_system(),
+                services.log(),
+                services.paths().library_file(),
+                services.paths().library_index_dir(),
+            )),
+            edits: Arc::new(EditStore::new(services.file_system(), services.paths().edits_file())),
+            collections: Arc::new(CollectionStore::new(
+                services.file_system(),
+                services.paths().collections_file(),
+            )),
+            searches,
+            clock: services.clock(),
+            scan_runner: Arc::new(pr_platform_win::thread_priority::LowPriorityRunner),
+        });
         // Rust-only (W7): the thumbnails of the workspace cells. Nothing is made until a cell is on screen.
         let shared = services.clone();
         view_model.set_thumbnails(Box::new(move |report| {
