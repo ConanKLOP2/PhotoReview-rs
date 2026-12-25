@@ -136,8 +136,8 @@ pub struct Look {
 
 impl Look {
     /// Of a recipe, with every value inside its range. A value that changes no pixel is left out: the midpoint and
-    /// softness of a vignette without amount, the radius and threshold of sharpening without amount, local adjustments
-    /// without a spot and without a mask that is on and has a value.
+    /// softness of a vignette without amount, the radius and threshold of sharpening without an amount (global or of a
+    /// mask), local adjustments without a spot and without a mask that is on and has a value.
     pub fn of(recipe: &EditRecipe) -> Self {
         let EditRecipe {
             exposure,
@@ -155,7 +155,11 @@ impl Look {
         if develop.vignette.amount == 0 {
             develop.vignette = Vignette::default();
         }
-        if develop.detail.sharpen == 0 {
+        // A mask that adds sharpening uses the global radius and threshold.
+        let sharpens = locals
+            .as_ref()
+            .is_some_and(|locals| locals.masks.iter().any(|mask| mask.on && mask.tone.sharpness > 0));
+        if develop.detail.sharpen == 0 && !sharpens {
             develop.detail.radius = 0;
             develop.detail.threshold = 0;
         }

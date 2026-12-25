@@ -15,8 +15,12 @@
 //! **What.** Each mask has one [`LocalTable`], made from its own values only, never from the global ones. The masks change a
 //! pixel one after another in list order, in the wide range, before the global tone. Saturation is not per channel: the
 //! masks add to the global value ([`MaskStage::saturation_at`]) and the colour stage applies the sum.
+//!
+//! Sharpness, noise and local contrast ([`DetailValue`]) need the neighbours of a pixel, so the stage only says how strong
+//! each is at a place ([`MaskStage::amount_at`]); the local contrast and detail stages apply it.
 
 use std::collections::TryReserveError;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use pr_core::edit::local::{
@@ -65,6 +69,28 @@ fn pixels(value: i32, side: f64) -> f64 {
 /// A side of a picture, at least one pixel.
 fn side(value: i32) -> f64 {
     f64::from(value.max(1))
+}
+
+/// A value of a mask that a stage with neighbours applies; the radius and threshold of that stage stay global.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetailValue {
+    /// Added to the sharpening amount.
+    Sharpness,
+    /// Added to the luminance noise reduction.
+    Noise,
+    /// Added to the local contrast.
+    Clarity,
+}
+
+impl DetailValue {
+    fn of(self, tone: MaskTone) -> i32 {
+        let value = match self {
+            Self::Sharpness => tone.sharpness,
+            Self::Noise => tone.noise,
+            Self::Clarity => tone.clarity,
+        };
+        value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT)
+    }
 }
 
 /// The table of one mask: what a wide value becomes at every strength of the mask.
@@ -369,8 +395,14 @@ impl MaskStage {
             if !mask.on {
                 continue;
             }
-            // Saturation is not part of a table.
-            let values = |tone: MaskTone| MaskTone { saturation: 0, ..tone };
+            // Saturation and the values of the neighbourhood stages are not part of a table.
+            let values = |tone: MaskTone| MaskTone {
+                saturation: 0,
+                sharpness: 0,
+                noise: 0,
+                clarity: 0,
+                ..tone
+            };
             let same = self
                 .masks
                 .iter()
@@ -384,7 +416,10 @@ impl MaskStage {
                 }
             };
             let saturation = mask.tone.saturation.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
-            if table.is_none() && saturation == 0 {
+            let detail = [DetailValue::Sharpness, DetailValue::Noise, DetailValue::Clarity]
+                .iter()
+                .any(|value| value.of(mask.tone) != 0);
+            if table.is_none() && saturation == 0 && !detail {
                 continue;
             }
             placed.push(PlacedMask {
@@ -487,6 +522,68 @@ impl MaskStage {
     /// No mask changes anything.
     pub fn is_empty(&self) -> bool {
         self.masks.is_empty()
+    }
+
+    /// A mask changes pixels on its own, by their tone or their saturation.
+    pub fn paints(&self) -> bool {
+        self.masks
+            .iter()
+            .any(|mask| mask.table.is_some() || mask.saturation != 0)
+    }
+
+    /// Some mask adds to `value` or takes from it.
+    pub fn asks(&self, value: DetailValue) -> bool {
+        self.masks.iter().any(|mask| value.of(mask.source.tone) != 0)
+    }
+
+    /// Some mask adds to `value`, so its stage is needed where the global value is 0.
+    pub fn raises(&self, value: DetailValue) -> bool {
+        self.masks.iter().any(|mask| value.of(mask.source.tone) > 0)
+    }
+
+    /// The strength of `value` at the position `(x, y)` of the source: `global` plus every mask's value by its weight,
+    /// rounded and inside `min..=max` (`min <= max`).
+    pub fn amount_at(&self, value: DetailValue, global: i32, x: f64, y: f64, (min, max): (i32, i32)) -> i32 {
+        let local: f64 = self
+            .masks
+            .iter()
+            .filter(|mask| value.of(mask.source.tone) != 0)
+            .map(|mask| mask.weight.at(x, y) * f64::from(value.of(mask.source.tone)))
+            .sum();
+        // Inside the limits, so the conversion cannot truncate.
+        (f64::from(global) + local)
+            .round()
+            .clamp(f64::from(min), f64::from(max)) as i32
+    }
+
+    /// [`Self::amount_at`] of each position of a run: `x`, `y` and `out` are equally long.
+    pub(super) fn amounts(
+        &self,
+        value: DetailValue,
+        global: i32,
+        (x, y): (&[f64], &[f64]),
+        range: (i32, i32),
+        out: &mut [i32],
+    ) {
+        for ((out, &x), &y) in out.iter_mut().zip(x).zip(y) {
+            *out = self.amount_at(value, global, x, y, range);
+        }
+    }
+
+    /// What decides the noise reduction of the masks: equal for two stages that take the same noise from a picture, and
+    /// not 0; 0 when no mask asks for any.
+    pub(super) fn noise_key(&self) -> u64 {
+        if !self.asks(DetailValue::Noise) {
+            return 0;
+        }
+        let mut hasher = DefaultHasher::new();
+        for mask in &self.masks {
+            let noise = DetailValue::Noise.of(mask.source.tone);
+            if noise != 0 {
+                format!("{:?}", (&mask.source.shape, mask.source.invert, noise)).hash(&mut hasher);
+            }
+        }
+        hasher.finish() | 1
     }
 
     /// The saturation at the position `(x, y)` of the source: `global` plus every mask's value by its weight, inside

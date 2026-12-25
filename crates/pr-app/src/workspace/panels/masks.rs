@@ -9,7 +9,7 @@ use crate::input::primitives::RectD;
 use crate::localization::feature_texts::{self, FeatureText};
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::viewmodels::main::{
-    ChangeSet, MASK_PARAMS, MainViewModel, MaskKind, MaskValue, Revisions, SpotValue, mask_tone_value,
+    ChangeSet, MASK_PARAMS, MainViewModel, MaskKind, MaskValue, Revisions, SpotValue, mask_param_range, mask_tone_value,
 };
 use crate::workspace::builder::{GAP, PanelBuilder, ROW};
 use crate::workspace::interact::Outcome;
@@ -304,7 +304,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         }
         for ((at, (text, value)), param) in (0..).zip(&selected.tones).zip(MASK_PARAMS) {
             let ids = (target.index(TONE_LABEL_CODE + at), target.index(TONE_CODE + at));
-            slider(out, ids, text, *value, param.range());
+            slider(out, ids, text, *value, mask_param_range(param));
         }
     }
     if let Some(spotting) = &snapshot.spotting {
@@ -373,7 +373,7 @@ fn slider_of(code: u32) -> Option<(MaskValue, (i32, i32), i32)> {
     }
     let at = usize::try_from(code.checked_sub(TONE_CODE)?).ok()?;
     let param = MASK_PARAMS.get(at)?;
-    Some((MaskValue::Tone(at), param.range(), 0))
+    Some((MaskValue::Tone(at), mask_param_range(*param), 0))
 }
 
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {

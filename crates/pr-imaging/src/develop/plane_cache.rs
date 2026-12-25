@@ -31,6 +31,8 @@ pub(super) struct PlaneKey {
     pub(super) noise: (i32, i32),
     /// Of that noise reduction; [`RenderScale::OFF`] when none was done.
     pub(super) scale: RenderScale,
+    /// What the masks added to that noise reduction by place ([`MaskStage::noise_key`]); 0 when nothing.
+    pub(super) masked_noise: u64,
 }
 
 /// One set of planes of any kind.

@@ -7,13 +7,21 @@
 //!
 //! The buffer is changed in place, one slab of rows at a time: the slab and the rows around it that the filters read (the
 //! halo) are first copied, then the slab is cut into bands, one per thread, and each band is worked tile by tile.
+//!
+//! With masks (the renderer of a look does that) the strength of luminance noise reduction and of sharpening is that of
+//! each pixel's place: noise that of the middle of every window of the guided filter, sharpening that of the pixel it is
+//! added to. A tile where neither has any strength and colour noise is off is not worked.
 
+use pr_core::edit::recipe::SHARPEN_LIMIT;
 use pr_core::sync::CancelToken;
 
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout};
 
+use super::geometry::Positions;
+use super::mask::{DetailValue, MaskStage};
 use super::render::{unpremultiply, worker_count};
-use super::{Detail, RenderScale};
+use super::wide::RUN_PIXELS;
+use super::{Detail, RenderScale, SLIDER_LIMIT};
 
 /// Most rows of one band. Even, as `TILE`, so that every tile starts on the grid of the colour cells.
 const BAND_ROWS: usize = 192;
@@ -51,8 +59,28 @@ struct ColorNoise {
 struct Sharpen {
     /// One side of the blur, the middle first; the whole kernel adds up to 4096.
     weights: Vec<u32>,
-    /// What is added to `Y`, by `16 * Y - blur + GAIN_OFFSET`.
+    /// What is added to `Y`, by `16 * Y - blur + GAIN_OFFSET`, at the global amount.
     change: Vec<i16>,
+    /// Below this size of `16 * Y - blur` little is added.
+    threshold: f64,
+}
+
+/// What the masks change of a [`DetailPlan`]; one of `noise` and `sharpen` is set.
+#[derive(Debug)]
+struct Masked {
+    masks: MaskStage,
+    /// Where the pixels of the buffer lie in the source of the masks.
+    positions: Positions,
+    noise: Option<MaskedNoise>,
+    /// The global sharpening amount.
+    sharpen: Option<i32>,
+}
+
+#[derive(Debug)]
+struct MaskedNoise {
+    global: i32,
+    /// The `eps` of the luminance filter at each amount of `0..=100`.
+    eps: Vec<u32>,
 }
 
 /// What [`DetailPlan::apply`] needs of a [`Detail`] at one scale.
@@ -61,6 +89,7 @@ pub struct DetailPlan {
     luma: Option<Guided>,
     color: Option<ColorNoise>,
     sharpen: Option<Sharpen>,
+    masked: Option<Masked>,
     /// Rows and columns around a tile that its filters read; even, at least 2 and at most 18.
     halo: usize,
 }
@@ -68,14 +97,61 @@ pub struct DetailPlan {
 impl DetailPlan {
     /// `None` when `detail` changes nothing at `scale`.
     pub fn of(detail: &Detail, scale: RenderScale) -> Option<Self> {
+        Self::build(detail, scale, None)
+    }
+
+    /// [`DetailPlan::of`] with what `masks` add to the global values by place. Only the values named in `takes` are
+    /// taken from the masks; `positions` says where the pixels of the buffer lie in their source.
+    pub(super) fn of_masked(
+        detail: &Detail,
+        scale: RenderScale,
+        masks: &MaskStage,
+        positions: Positions,
+        takes: &[DetailValue],
+    ) -> Option<Self> {
+        Self::build(detail, scale, Some((masks, positions, takes)))
+    }
+
+    fn build(
+        detail: &Detail,
+        scale: RenderScale,
+        masks: Option<(&MaskStage, Positions, &[DetailValue])>,
+    ) -> Option<Self> {
         if scale.is_off() {
             return None;
         }
         let detail = detail.clamped();
         let factor = scale.factor();
-        let luma = luma_noise(detail.noise_luminance, factor);
+        // The masks change a value: they ask for it, and there is a strength somewhere.
+        let changed = |value: DetailValue, global: i32| {
+            masks.is_some_and(|(masks, _, takes)| {
+                takes.contains(&value) && masks.asks(value) && (global > 0 || masks.raises(value))
+            })
+        };
+        let masked_noise = changed(DetailValue::Noise, detail.noise_luminance);
+        let masked_sharpen = changed(DetailValue::Sharpness, detail.sharpen);
+        let luma = if masked_noise {
+            Some(Guided {
+                radius: noise_radius(factor),
+                eps: noise_eps(detail.noise_luminance, factor),
+            })
+        } else {
+            luma_noise(detail.noise_luminance, factor)
+        };
         let color = color_noise(detail.noise_color, factor);
-        let sharpen = Sharpen::of(&detail, factor);
+        let sharpen = Sharpen::of(&detail, factor, masked_sharpen);
+        let masked_sharpen = masked_sharpen && sharpen.is_some();
+        let masked = masks
+            .filter(|_| masked_noise || masked_sharpen)
+            .map(|(masks, positions, _)| Masked {
+                masks: masks.clone(),
+                positions,
+                noise: masked_noise.then(|| MaskedNoise {
+                    global: detail.noise_luminance,
+                    eps: (0..=SLIDER_LIMIT).map(|amount| noise_eps(amount, factor)).collect(),
+                }),
+                sharpen: masked_sharpen.then_some(detail.sharpen),
+            });
         if luma.is_none() && color.is_none() && sharpen.is_none() {
             return None;
         }
@@ -88,6 +164,7 @@ impl DetailPlan {
             luma,
             color,
             sharpen,
+            masked,
             halo: luma_halo.max(color_halo).next_multiple_of(2),
         })
     }
@@ -128,9 +205,12 @@ impl DetailPlan {
         let mut saved = zeroed::<u8>(halo.min(height).saturating_mul(stride))?;
         let across = TILE.min(width) + 2 * halo;
         let down = band_rows.min(height) + 2 * halo;
+        let amounts = |wanted: bool| if wanted { across.saturating_mul(down) } else { 0 };
+        let noise_amounts = amounts(self.masked.as_ref().is_some_and(|masked| masked.noise.is_some()));
+        let sharpen_amounts = amounts(self.masked.as_ref().is_some_and(|masked| masked.sharpen.is_some()));
         let mut scratches = Vec::new();
         for _ in 0..threads.min(height.div_ceil(band_rows.min(LEAST_BAND_ROWS))) {
-            scratches.push(Scratch::new(across, down)?);
+            scratches.push(Scratch::new(across, down, [noise_amounts, sharpen_amounts])?);
         }
 
         for y0 in (0..height).step_by(slab_rows) {
@@ -199,10 +279,69 @@ impl DetailPlan {
                 width: TILE.min(source.width - left),
                 height,
             };
+            if let Some(masked) = &self.masked {
+                self.place(masked, source, tile, scratch);
+                if self.idle(masked, tile, scratch) {
+                    continue;
+                }
+            }
             self.load(source, tile, scratch);
             self.filter(tile, scratch);
             self.write(source, tile, scratch, band);
         }
+    }
+
+    /// The amounts of the masks at the pixels of `tile`: of noise also over its halo, the edge of the picture repeated.
+    fn place(&self, masked: &Masked, source: &Source<'_>, tile: Tile, scratch: &mut Scratch) {
+        let halo = self.halo;
+        let across = tile.width + 2 * halo;
+        if let Some(noise) = &masked.noise {
+            let inside = halo.saturating_sub(tile.left)..across.min(source.width + halo - tile.left);
+            let first = tile.left.saturating_sub(halo);
+            for row in 0..tile.height + 2 * halo {
+                let y = (tile.top + row).saturating_sub(halo).min(source.height - 1);
+                let line = &mut scratch.noise_amounts[row * across..(row + 1) * across];
+                masked.row(
+                    DetailValue::Noise,
+                    noise.global,
+                    SLIDER_LIMIT,
+                    (first, y),
+                    &mut line[inside.clone()],
+                );
+                let (left, right) = (line[inside.start], line[inside.end - 1]);
+                line[..inside.start].fill(left);
+                line[inside.end..].fill(right);
+            }
+        }
+        if let Some(global) = masked.sharpen {
+            for row in 0..tile.height {
+                let at = (halo + row) * across + halo;
+                masked.row(
+                    DetailValue::Sharpness,
+                    global,
+                    SHARPEN_LIMIT,
+                    (tile.left, tile.top + row),
+                    &mut scratch.sharpen_amounts[at..at + tile.width],
+                );
+            }
+        }
+    }
+
+    /// No pixel of `tile` can change.
+    fn idle(&self, masked: &Masked, tile: Tile, scratch: &Scratch) -> bool {
+        let halo = self.halo;
+        let across = tile.width + 2 * halo;
+        let none = |amounts: &[u8]| amounts.iter().all(|&amount| amount == 0);
+        let noise = match &masked.noise {
+            Some(_) => none(&scratch.noise_amounts[..across * (tile.height + 2 * halo)]),
+            None => self.luma.is_none(),
+        };
+        let sharpen = match masked.sharpen {
+            Some(_) => (halo..halo + tile.height)
+                .all(|row| none(&scratch.sharpen_amounts[row * across + halo..][..tile.width])),
+            None => self.sharpen.is_none(),
+        };
+        self.color.is_none() && noise && sharpen
     }
 
     /// `Y`, `Cb + 256` and `Cr + 256` of `tile` and its halo.
@@ -249,12 +388,19 @@ impl DetailPlan {
         let across = tile.width + 2 * halo;
         let down = tile.height + 2 * halo;
         let size = (across, down);
-        match self.luma {
-            Some(filter) => guided(&scratch.y, size, filter, &mut scratch.sums, &mut scratch.y1),
-            None => scratch.y1[..across * down].copy_from_slice(&scratch.y[..across * down]),
+        let masked_noise = self.masked.as_ref().and_then(|masked| masked.noise.as_ref());
+        match (self.luma, masked_noise) {
+            (Some(filter), Some(noise)) => {
+                let amounts = &scratch.noise_amounts;
+                let eps = |at: usize| noise.eps.get(usize::from(amounts[at])).copied().unwrap_or(0);
+                guided_by(&scratch.y, size, filter.radius, eps, &mut scratch.sums, &mut scratch.y1);
+            }
+            (Some(filter), None) => guided(&scratch.y, size, filter, &mut scratch.sums, &mut scratch.y1),
+            (None, _) => scratch.y1[..across * down].copy_from_slice(&scratch.y[..across * down]),
         }
         if let Some(sharpen) = &self.sharpen {
-            sharpen.run(tile, halo, scratch);
+            let masked = self.masked.as_ref().is_some_and(|masked| masked.sharpen.is_some());
+            sharpen.run(tile, halo, masked, scratch);
         }
         if let Some(color) = self.color {
             let cells = (across / 2, down / 2);
@@ -343,10 +489,45 @@ impl DetailPlan {
     }
 }
 
+impl Masked {
+    /// The amounts of `value` at the pixels of row `y` of the buffer from column `first` on, as many as `out` holds.
+    fn row(&self, value: DetailValue, global: i32, max: i32, (first, y): (usize, usize), out: &mut [u8]) {
+        let run = self.positions.run(0, y);
+        let (mut across, mut down) = ([0.0; RUN_PIXELS], [0.0; RUN_PIXELS]);
+        let mut amounts = [0; RUN_PIXELS];
+        for (part, out) in out.chunks_mut(RUN_PIXELS).enumerate() {
+            let count = out.len();
+            run.fill(first + part * RUN_PIXELS, &mut across[..count], &mut down[..count]);
+            let positions = (&across[..count], &down[..count]);
+            self.masks
+                .amounts(value, global, positions, (0, max), &mut amounts[..count]);
+            for (out, &amount) in out.iter_mut().zip(&amounts) {
+                // In `0..=max`, at most 150.
+                *out = u8::try_from(amount).unwrap_or(0);
+            }
+        }
+    }
+}
+
+/// What sharpening at `amount` percent adds to `Y` where `16 * Y - blur` is `difference`.
+fn sharpen_step(amount: i32, difference: i32, threshold: f64) -> i16 {
+    let d4 = f64::from(difference);
+    let gate = if threshold > 0.0 {
+        d4 * d4 / (d4 * d4 + threshold * threshold)
+    } else {
+        1.0
+    };
+    // At most 1.5 * 4080 either way.
+    let gain = (f64::from(amount) / 100.0 * d4 * gate).round() as i32;
+    let step = gain.signum() * ((gain.abs() + 8) >> 4);
+    i16::try_from(step.clamp(-64, 64)).unwrap_or(0)
+}
+
 impl Sharpen {
-    fn of(detail: &Detail, factor: f64) -> Option<Self> {
+    /// `masked`: masks add to the amount, so there is a plan also where the global one is 0.
+    fn of(detail: &Detail, factor: f64, masked: bool) -> Option<Self> {
         let sigma = f64::from(10 + detail.radius) / 10.0 * factor;
-        if detail.sharpen <= 0 || sigma < 0.2 {
+        if (detail.sharpen <= 0 && !masked) || sigma < 0.2 {
             return None;
         }
         let weights = if sigma <= 0.6 {
@@ -365,24 +546,18 @@ impl Sharpen {
         };
         let threshold = f64::from(detail.threshold) * 0.16 * factor * 16.0;
         let change = (-GAIN_OFFSET..=GAIN_OFFSET)
-            .map(|difference| {
-                let d4 = f64::from(difference);
-                let gate = if threshold > 0.0 {
-                    d4 * d4 / (d4 * d4 + threshold * threshold)
-                } else {
-                    1.0
-                };
-                // At most 1.5 * 4080 either way.
-                let gain = (f64::from(detail.sharpen) / 100.0 * d4 * gate).round() as i32;
-                let step = gain.signum() * ((gain.abs() + 8) >> 4);
-                i16::try_from(step.clamp(-64, 64)).unwrap_or(0)
-            })
+            .map(|difference| sharpen_step(detail.sharpen, difference, threshold))
             .collect();
-        Some(Self { weights, change })
+        Some(Self {
+            weights,
+            change,
+            threshold,
+        })
     }
 
-    /// Fills `scratch.sharpened` for the pixels of `tile` from `scratch.y1`.
-    fn run(&self, tile: Tile, halo: usize, scratch: &mut Scratch) {
+    /// Fills `scratch.sharpened` for the pixels of `tile` from `scratch.y1`. `masked`: by the amounts of
+    /// `scratch.sharpen_amounts`.
+    fn run(&self, tile: Tile, halo: usize, masked: bool, scratch: &mut Scratch) {
         let across = tile.width + 2 * halo;
         let reach = self.weights.len().saturating_sub(1);
         let width = tile.width;
@@ -399,11 +574,19 @@ impl Sharpen {
             let at = row * across + halo;
             self.blur(&scratch.h4, at, across, sum);
             let target = scratch.sharpened[at..at + width].iter_mut();
-            for ((target, &sum), &own) in target.zip(sum.iter()).zip(&scratch.y1[at..at + width]) {
-                // Both are 0..=4080.
-                let difference = 16 * i32::from(own) - ((sum + 2048) >> 12) as i32;
-                let index = usize::try_from(difference + GAIN_OFFSET).unwrap_or(0);
-                *target = self.change.get(index).copied().unwrap_or(0);
+            let pairs = target.zip(sum.iter()).zip(&scratch.y1[at..at + width]);
+            // Both are 0..=4080.
+            let difference = |sum: u32, own: u16| 16 * i32::from(own) - ((sum + 2048) >> 12) as i32;
+            if masked {
+                let amounts = &scratch.sharpen_amounts[at..at + width];
+                for (((target, &sum), &own), &amount) in pairs.zip(amounts) {
+                    *target = sharpen_step(i32::from(amount), difference(sum, own), self.threshold);
+                }
+            } else {
+                for ((target, &sum), &own) in pairs {
+                    let index = usize::try_from(difference(sum, own) + GAIN_OFFSET).unwrap_or(0);
+                    *target = self.change.get(index).copied().unwrap_or(0);
+                }
             }
         }
     }
@@ -430,9 +613,17 @@ fn luma_noise(strength: i32, factor: f64) -> Option<Guided> {
     if strength <= 0 {
         return None;
     }
-    let eps = rounded((0.16 * f64::from(strength) * factor).powi(2) * 256.0);
-    let radius = usize::try_from(rounded(2.0 * factor)).unwrap_or(1).max(1);
+    let eps = noise_eps(strength, factor);
+    let radius = noise_radius(factor);
     (eps >= 1).then_some(Guided { radius, eps })
+}
+
+fn noise_eps(strength: i32, factor: f64) -> u32 {
+    rounded((0.16 * f64::from(strength) * factor).powi(2) * 256.0)
+}
+
+fn noise_radius(factor: f64) -> usize {
+    usize::try_from(rounded(2.0 * factor)).unwrap_or(1).max(1)
 }
 
 fn color_noise(strength: i32, factor: f64) -> Option<ColorNoise> {
@@ -481,6 +672,9 @@ struct Scratch {
     y1: Vec<u16>,
     h4: Vec<u16>,
     sharpened: Vec<i16>,
+    /// The amounts of the masks, laid out as `y`; empty without them.
+    noise_amounts: Vec<u8>,
+    sharpen_amounts: Vec<u8>,
     cell: Vec<u16>,
     fcb: Vec<u16>,
     fcr: Vec<u16>,
@@ -497,7 +691,7 @@ struct Scratch {
 }
 
 impl Scratch {
-    fn new(across: usize, down: usize) -> Result<Self, PixelBufferError> {
+    fn new(across: usize, down: usize, [noise, sharpen]: [usize; 2]) -> Result<Self, PixelBufferError> {
         let pixels = across.saturating_mul(down);
         let cells = (across / 2).saturating_mul(down / 2);
         Ok(Self {
@@ -507,6 +701,8 @@ impl Scratch {
             y1: zeroed(pixels)?,
             h4: zeroed(pixels)?,
             sharpened: zeroed(pixels)?,
+            noise_amounts: zeroed(noise)?,
+            sharpen_amounts: zeroed(sharpen)?,
             cell: zeroed(cells)?,
             fcb: zeroed(cells)?,
             fcr: zeroed(cells)?,
@@ -557,26 +753,38 @@ fn zeroed<T: Clone + Default>(len: usize) -> Result<Vec<T>, PixelBufferError> {
 /// The guided filter of `plane` (values of at most 511, a window of at most 81) with itself. `out` is set where the
 /// whole window of windows lies inside the plane, `2 * radius` from its sides. Every sum fits a `u32`.
 fn guided(plane: &[u16], size: (usize, usize), filter: Guided, sums: &mut Sums, out: &mut [u16]) {
+    guided_by(plane, size, filter.radius, |_| filter.eps, sums, out);
+}
+
+/// [`guided`] with the `eps` of each window given by the place of its middle in the plane.
+fn guided_by(
+    plane: &[u16],
+    size: (usize, usize),
+    radius: usize,
+    eps: impl Fn(usize) -> u32,
+    sums: &mut Sums,
+    out: &mut [u16],
+) {
     // A radius is 1..=4; a side known to the compiler turns the divisions by the size of a window into multiplications.
-    match filter.radius {
-        1 => guided_of::<3>(plane, size, filter.eps, sums, out),
-        2 => guided_of::<5>(plane, size, filter.eps, sums, out),
-        3 => guided_of::<7>(plane, size, filter.eps, sums, out),
-        _ => guided_of::<9>(plane, size, filter.eps, sums, out),
+    match radius {
+        1 => guided_of::<3>(plane, size, eps, sums, out),
+        2 => guided_of::<5>(plane, size, eps, sums, out),
+        3 => guided_of::<7>(plane, size, eps, sums, out),
+        _ => guided_of::<9>(plane, size, eps, sums, out),
     }
 }
 
-/// [`guided`] with windows of side `SIDE`.
+/// [`guided_by`] with windows of side `SIDE`.
 fn guided_of<const SIDE: usize>(
     plane: &[u16],
     (width, height): (usize, usize),
-    eps: u32,
+    eps: impl Fn(usize) -> u32,
     sums: &mut Sums,
     out: &mut [u16],
 ) {
     let radius = SIDE / 2;
     let count = (SIDE * SIDE) as u32;
-    let noise = (u64::from(count) * u64::from(count) * u64::from(eps)) as f64;
+    let squared = u64::from(count) * u64::from(count);
     let Sums {
         a,
         b,
@@ -606,13 +814,16 @@ fn guided_of<const SIDE: usize>(
         let (values, windows) = (&mut values[..length], &mut windows[..length]);
         window_sums::<SIDE>(columns, values);
         window_sums::<SIDE>(squares, windows);
-        let at = y * width + radius..y * width + radius + length;
-        let targets = a[at.clone()].iter_mut().zip(&mut b[at]);
-        for ((a, b), (&sum, &square)) in targets.zip(values.iter().zip(windows.iter())) {
+        let first = y * width + radius;
+        let at = first..first + length;
+        let targets = a[at.clone()].iter_mut().zip(&mut b[at.clone()]);
+        for (((a, b), (&sum, &square)), middle) in targets.zip(values.iter().zip(windows.iter())).zip(at) {
+            let noise = (squared * u64::from(eps(middle))) as f64;
             // At most 81 * 81 * 511 * 511, which fits an `i32`.
             let variance = f64::from((count * square - sum * sum) as i32);
-            // floor(variance * 2^20 / (variance * 256 + noise)), below 4096 as `noise` is above 0. Both sides are exact,
-            // and the quotient is too far from the next integer for the rounding of the division to reach it.
+            // floor(variance * 2^20 / (variance * 256 + noise)): below 4096 where `noise` is above 0, and where it is 0
+            // exactly 4096, or 0 (from 0 / 0) for a flat window, both of which leave the pixel as it is. Both sides are
+            // exact, and the quotient is too far from the next integer for the rounding of the division to reach it.
             let share = (variance * 1_048_576.0 / (variance * 256.0 + noise)) as i32;
             *a = share as u32;
             *b = (4096 - share as u32) * sum / count;

@@ -161,7 +161,7 @@ fn two_extreme_masks_never_fall() {
         shadows: end,
         whites: end,
         blacks: end,
-        saturation: 0,
+        ..MaskTone::default()
     };
     let crossed = MaskTone {
         exposure: 200,
