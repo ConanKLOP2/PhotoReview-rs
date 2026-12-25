@@ -1,0 +1,602 @@
+//! Rust-only, no C# counterpart: the local adjustments of one photo (masks and round spots) and their stored form.
+//!
+//! The form is one compact JSON object, kept by [`local_store`](super::local_store):
+//!
+//! ```json
+//! {"v": 3,
+//!  "masks": [{"on": true, "invert": false, "tone": {"exposure": -50}, "shape":
+//!    {"type": "linear", "from": [0, 0], "to": [0, 50000]}},
+//!   {"on": true, "invert": false, "tone": {}, "shape":
+//!    {"type": "radial", "center": [50000, 50000], "rx": 20000, "ry": 10000, "angle": 0, "feather": 50}},
+//!   {"on": true, "invert": false, "tone": {}, "shape":
+//!    {"type": "brush", "strokes": [{"radius": 1000, "hardness": 50, "flow": 100, "erase": false,
+//!     "points": "10,20,5,-2"}]}}],
+//!  "spots": [{"mode": "heal", "target": [1, 2], "source": [3, 4], "radius": 1000, "feather": 25, "opacity": 100}]}
+//! ```
+//!
+//! A position ([`Point`]) is in 1/[`LOCALS_SCALE`] of the width and of the height of the upright source; a length is in
+//! the same part of its long side. A stroke's `points` is one string: the first pair is the position, each further pair
+//! the difference from the point before it. `masks`, `spots` and a zero tone value may be left out.
+//!
+//! `v` is the smallest version the content needs: 1 linear and radial masks, 2 spots, 3 brush. A build reads nothing
+//! above [`NEWEST_LOCALS_VERSION`], which rises only together with the code that draws the content. Another version, key
+//! or type, or more than a limit, makes the whole object [`Unreadable`]: nothing is ever left out of it. A number out of
+//! its range is clamped.
+
+use std::fmt::{self, Write as _};
+use std::sync::Arc;
+
+use serde_json::{Map, Value, json};
+
+use super::recipe::{EXPOSURE_LIMIT, SLIDER_LIMIT};
+
+/// The newest version of the stored form this build draws, so reads and writes.
+pub const NEWEST_LOCALS_VERSION: u32 = 1;
+const VERSION_SPOTS: u32 = 2;
+const VERSION_BRUSH: u32 = 3;
+
+/// Largest stored form.
+pub const MAX_LOCALS_BYTES: usize = 256 * 1024;
+/// Most masks of one photo.
+pub const MAX_MASKS: usize = 8;
+/// Most spots of one photo.
+pub const MAX_SPOTS: usize = 64;
+/// Most brush points of one photo, over all masks and strokes.
+pub const MAX_BRUSH_POINTS: usize = 8000;
+
+/// A coordinate of this value is the full width or height; a length of this value is the long side.
+pub const LOCALS_SCALE: i32 = 100_000;
+/// Smallest coordinate: a position may lie one width or height outside the photo.
+pub const POINT_MIN: i32 = -LOCALS_SCALE;
+/// Largest coordinate.
+pub const POINT_MAX: i32 = 2 * LOCALS_SCALE;
+/// Largest radius of a radial mask; the smallest is 1.
+pub const MASK_RADIUS_MAX: i32 = 3 * LOCALS_SCALE;
+/// The angle of a radial mask, in hundredths of a degree, either way.
+pub const MASK_ANGLE_LIMIT: i32 = 18_000;
+/// Widest feather of a mask or a spot, in percent.
+pub const LOCAL_FEATHER_MAX: i32 = 100;
+pub const BRUSH_RADIUS_MIN: i32 = 100;
+pub const BRUSH_RADIUS_MAX: i32 = 25_000;
+pub const SPOT_RADIUS_MIN: i32 = 200;
+pub const SPOT_RADIUS_MAX: i32 = 3_000;
+
+const V: &str = "v";
+const MASKS: &str = "masks";
+const SPOTS: &str = "spots";
+const ON: &str = "on";
+const INVERT: &str = "invert";
+const SHAPE: &str = "shape";
+const TONE: &str = "tone";
+const TYPE: &str = "type";
+const LINEAR: &str = "linear";
+const RADIAL: &str = "radial";
+const BRUSH: &str = "brush";
+const FROM: &str = "from";
+const TO: &str = "to";
+const CENTER: &str = "center";
+const RX: &str = "rx";
+const RY: &str = "ry";
+const ANGLE: &str = "angle";
+const FEATHER: &str = "feather";
+const STROKES: &str = "strokes";
+const RADIUS: &str = "radius";
+const HARDNESS: &str = "hardness";
+const FLOW: &str = "flow";
+const ERASE: &str = "erase";
+const POINTS: &str = "points";
+const MODE: &str = "mode";
+const HEAL: &str = "heal";
+const CLONE: &str = "clone";
+const TARGET: &str = "target";
+const SOURCE: &str = "source";
+const OPACITY: &str = "opacity";
+const TONE_KEYS: [&str; 9] = [
+    "exposure",
+    "temperature",
+    "tint",
+    "contrast",
+    "highlights",
+    "shadows",
+    "whites",
+    "blacks",
+    "saturation",
+];
+
+/// A position on the upright source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Point {
+    pub x: i32,
+    pub y: i32,
+}
+
+/// One brush stroke.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stroke {
+    /// [`BRUSH_RADIUS_MIN`]`..=`[`BRUSH_RADIUS_MAX`].
+    pub radius: i32,
+    /// `0..=100`.
+    pub hardness: i32,
+    /// `1..=100`.
+    pub flow: i32,
+    pub erase: bool,
+    /// At least one.
+    pub points: Vec<Point>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Shape {
+    /// Full at `from`, nothing at `to`.
+    Linear { from: Point, to: Point },
+    /// An ellipse, full in its middle.
+    Radial {
+        center: Point,
+        /// `1..=`[`MASK_RADIUS_MAX`], as is `ry`.
+        rx: i32,
+        ry: i32,
+        /// Hundredths of a degree, [`MASK_ANGLE_LIMIT`] either way.
+        angle: i32,
+        /// `0..=`[`LOCAL_FEATHER_MAX`].
+        feather: i32,
+    },
+    /// Strokes in the order they were painted.
+    Brush { strokes: Vec<Arc<Stroke>> },
+}
+
+/// The values a mask applies; all zero changes nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MaskTone {
+    /// Hundredths of an EV, [`EXPOSURE_LIMIT`] either way. The others have [`SLIDER_LIMIT`].
+    pub exposure: i32,
+    pub temperature: i32,
+    pub tint: i32,
+    pub contrast: i32,
+    pub highlights: i32,
+    pub shadows: i32,
+    pub whites: i32,
+    pub blacks: i32,
+    pub saturation: i32,
+}
+
+impl MaskTone {
+    /// In the order of [`TONE_KEYS`].
+    fn values(self) -> [i32; 9] {
+        [
+            self.exposure,
+            self.temperature,
+            self.tint,
+            self.contrast,
+            self.highlights,
+            self.shadows,
+            self.whites,
+            self.blacks,
+            self.saturation,
+        ]
+    }
+
+    /// From values in the order of [`TONE_KEYS`], each clamped to its range.
+    fn from_values(values: [i32; 9]) -> Self {
+        let [
+            exposure,
+            temperature,
+            tint,
+            contrast,
+            highlights,
+            shadows,
+            whites,
+            blacks,
+            saturation,
+        ] = values;
+        let share = |value: i32| value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
+        Self {
+            exposure: exposure.clamp(-EXPOSURE_LIMIT, EXPOSURE_LIMIT),
+            temperature: share(temperature),
+            tint: share(tint),
+            contrast: share(contrast),
+            highlights: share(highlights),
+            shadows: share(shadows),
+            whites: share(whites),
+            blacks: share(blacks),
+            saturation: share(saturation),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mask {
+    pub on: bool,
+    pub invert: bool,
+    pub shape: Shape,
+    pub tone: MaskTone,
+}
+
+/// How a spot takes the source pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SpotMode {
+    #[default]
+    Heal,
+    Clone,
+}
+
+/// One round spot: the disc at `source` covers the disc at `target`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Spot {
+    pub mode: SpotMode,
+    pub target: Point,
+    pub source: Point,
+    /// [`SPOT_RADIUS_MIN`]`..=`[`SPOT_RADIUS_MAX`].
+    pub radius: i32,
+    /// `0..=`[`LOCAL_FEATHER_MAX`].
+    pub feather: i32,
+    /// `1..=100`.
+    pub opacity: i32,
+}
+
+/// The local adjustments of one photo, in the order they are applied.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Locals {
+    pub masks: Vec<Arc<Mask>>,
+    pub spots: Vec<Spot>,
+}
+
+/// The stored form is damaged, holds something this build does not know, or exceeds a limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unreadable;
+
+impl fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the local adjustments are damaged or from a newer version")
+    }
+}
+
+impl std::error::Error for Unreadable {}
+
+/// Why [`Locals`] have no stored form; nothing is trimmed to make one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EncodeError {
+    TooManyMasks,
+    TooManySpots,
+    TooManyPoints,
+    /// A stroke without a point.
+    EmptyStroke,
+    /// More than [`MAX_LOCALS_BYTES`].
+    TooLarge,
+    /// The content needs this version, which the build does not draw.
+    Unsupported(u32),
+}
+
+impl fmt::Display for EncodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooManyMasks => write!(f, "more than {MAX_MASKS} masks"),
+            Self::TooManySpots => write!(f, "more than {MAX_SPOTS} spots"),
+            Self::TooManyPoints => write!(f, "more than {MAX_BRUSH_POINTS} brush points"),
+            Self::EmptyStroke => f.write_str("a brush stroke has no points"),
+            Self::TooLarge => f.write_str("the local adjustments are too large to store"),
+            Self::Unsupported(version) => write!(f, "this build cannot store version {version} local adjustments"),
+        }
+    }
+}
+
+impl std::error::Error for EncodeError {}
+
+impl Locals {
+    pub fn is_empty(&self) -> bool {
+        self.masks.is_empty() && self.spots.is_empty()
+    }
+
+    /// The smallest version that can hold the content.
+    pub fn needed_version(&self) -> u32 {
+        if self.masks.iter().any(|mask| matches!(mask.shape, Shape::Brush { .. })) {
+            VERSION_BRUSH
+        } else if self.spots.is_empty() {
+            1
+        } else {
+            VERSION_SPOTS
+        }
+    }
+
+    /// The stored form, with every number inside its range.
+    pub fn encode(&self) -> Result<String, EncodeError> {
+        self.encode_for(NEWEST_LOCALS_VERSION)
+    }
+
+    /// [`Self::encode`] for a build that draws versions up to `newest`.
+    pub fn encode_for(&self, newest: u32) -> Result<String, EncodeError> {
+        if self.masks.len() > MAX_MASKS {
+            return Err(EncodeError::TooManyMasks);
+        }
+        if self.spots.len() > MAX_SPOTS {
+            return Err(EncodeError::TooManySpots);
+        }
+        let mut points: usize = 0;
+        for mask in &self.masks {
+            if let Shape::Brush { strokes } = &mask.shape {
+                for stroke in strokes {
+                    if stroke.points.is_empty() {
+                        return Err(EncodeError::EmptyStroke);
+                    }
+                    points = points.saturating_add(stroke.points.len());
+                }
+            }
+        }
+        if points > MAX_BRUSH_POINTS {
+            return Err(EncodeError::TooManyPoints);
+        }
+        let version = self.needed_version();
+        if version > newest {
+            return Err(EncodeError::Unsupported(version));
+        }
+        let mut fields = Map::new();
+        fields.insert(V.into(), version.into());
+        if !self.masks.is_empty() {
+            let masks = self.masks.iter().map(|mask| write_mask(mask)).collect();
+            fields.insert(MASKS.into(), Value::Array(masks));
+        }
+        if !self.spots.is_empty() {
+            let spots = self.spots.iter().map(write_spot).collect();
+            fields.insert(SPOTS.into(), Value::Array(spots));
+        }
+        let text = Value::Object(fields).to_string();
+        if text.len() > MAX_LOCALS_BYTES {
+            return Err(EncodeError::TooLarge);
+        }
+        Ok(text)
+    }
+
+    /// The content of a stored form.
+    pub fn decode(bytes: &[u8]) -> Result<Self, Unreadable> {
+        Self::decode_for(bytes, NEWEST_LOCALS_VERSION)
+    }
+
+    /// [`Self::decode`] for a build that draws versions up to `newest`.
+    pub fn decode_for(bytes: &[u8], newest: u32) -> Result<Self, Unreadable> {
+        if bytes.len() > MAX_LOCALS_BYTES {
+            return Err(Unreadable);
+        }
+        let value: Value = serde_json::from_slice(bytes).map_err(|_| Unreadable)?;
+        read_locals(&value, newest).ok_or(Unreadable)
+    }
+}
+
+fn write_point(point: Point) -> Value {
+    json!([point.x.clamp(POINT_MIN, POINT_MAX), point.y.clamp(POINT_MIN, POINT_MAX)])
+}
+
+fn write_stroke(stroke: &Stroke) -> Value {
+    let mut points = String::new();
+    let mut before = Point::default();
+    for point in &stroke.points {
+        let x = point.x.clamp(POINT_MIN, POINT_MAX);
+        let y = point.y.clamp(POINT_MIN, POINT_MAX);
+        if !points.is_empty() {
+            points.push(',');
+        }
+        // Writing into a String cannot fail; both ends are clamped, so the differences fit.
+        let _ = write!(points, "{},{}", x.saturating_sub(before.x), y.saturating_sub(before.y));
+        before = Point { x, y };
+    }
+    json!({
+        RADIUS: stroke.radius.clamp(BRUSH_RADIUS_MIN, BRUSH_RADIUS_MAX),
+        HARDNESS: stroke.hardness.clamp(0, 100),
+        FLOW: stroke.flow.clamp(1, 100),
+        ERASE: stroke.erase,
+        POINTS: points,
+    })
+}
+
+fn write_shape(shape: &Shape) -> Value {
+    match shape {
+        Shape::Linear { from, to } => json!({TYPE: LINEAR, FROM: write_point(*from), TO: write_point(*to)}),
+        Shape::Radial {
+            center,
+            rx,
+            ry,
+            angle,
+            feather,
+        } => json!({
+            TYPE: RADIAL,
+            CENTER: write_point(*center),
+            RX: (*rx).clamp(1, MASK_RADIUS_MAX),
+            RY: (*ry).clamp(1, MASK_RADIUS_MAX),
+            ANGLE: (*angle).clamp(-MASK_ANGLE_LIMIT, MASK_ANGLE_LIMIT),
+            FEATHER: (*feather).clamp(0, LOCAL_FEATHER_MAX),
+        }),
+        Shape::Brush { strokes } => {
+            let strokes: Vec<Value> = strokes.iter().map(|stroke| write_stroke(stroke)).collect();
+            json!({TYPE: BRUSH, STROKES: strokes})
+        }
+    }
+}
+
+fn write_mask(mask: &Mask) -> Value {
+    let tone: Map<String, Value> = TONE_KEYS
+        .iter()
+        .zip(MaskTone::from_values(mask.tone.values()).values())
+        .filter(|(_, value)| *value != 0)
+        .map(|(key, value)| ((*key).to_owned(), value.into()))
+        .collect();
+    json!({ON: mask.on, INVERT: mask.invert, SHAPE: write_shape(&mask.shape), TONE: tone})
+}
+
+fn write_spot(spot: &Spot) -> Value {
+    json!({
+        MODE: match spot.mode {
+            SpotMode::Heal => HEAL,
+            SpotMode::Clone => CLONE,
+        },
+        TARGET: write_point(spot.target),
+        SOURCE: write_point(spot.source),
+        RADIUS: spot.radius.clamp(SPOT_RADIUS_MIN, SPOT_RADIUS_MAX),
+        FEATHER: spot.feather.clamp(0, LOCAL_FEATHER_MAX),
+        OPACITY: spot.opacity.clamp(1, 100),
+    })
+}
+
+/// `value` as an object without a key outside `keys`.
+fn object<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a Map<String, Value>> {
+    let fields = value.as_object()?;
+    fields.keys().all(|key| keys.contains(&key.as_str())).then_some(fields)
+}
+
+/// The list at `key`, empty when absent; `None` when it is something else or longer than `limit`.
+fn list<'a>(fields: &'a Map<String, Value>, key: &str, limit: usize) -> Option<&'a [Value]> {
+    match fields.get(key) {
+        None => Some(&[]),
+        Some(value) => value.as_array().filter(|items| items.len() <= limit).map(Vec::as_slice),
+    }
+}
+
+/// An integer, clamped to `min..=max`.
+fn number(value: &Value, min: i32, max: i32) -> Option<i32> {
+    let number = value
+        .as_i64()
+        .or_else(|| value.as_u64().map(|_| i64::MAX))?
+        .clamp(i64::from(min), i64::from(max));
+    i32::try_from(number).ok()
+}
+
+fn integer(fields: &Map<String, Value>, key: &str, min: i32, max: i32) -> Option<i32> {
+    number(fields.get(key)?, min, max)
+}
+
+fn flag(fields: &Map<String, Value>, key: &str) -> Option<bool> {
+    fields.get(key)?.as_bool()
+}
+
+fn read_point(value: &Value) -> Option<Point> {
+    let [x, y] = value.as_array()?.as_slice() else {
+        return None;
+    };
+    Some(Point {
+        x: number(x, POINT_MIN, POINT_MAX)?,
+        y: number(y, POINT_MIN, POINT_MAX)?,
+    })
+}
+
+fn point(fields: &Map<String, Value>, key: &str) -> Option<Point> {
+    read_point(fields.get(key)?)
+}
+
+/// The points of a stroke; `budget` is how many the photo may still have.
+fn read_points(text: &str, budget: &mut usize) -> Option<Vec<Point>> {
+    let mut parts = text.split(',');
+    let mut points = Vec::new();
+    let mut at = Point::default();
+    let moved = |from: i32, difference: i64| {
+        let to = i64::from(from)
+            .saturating_add(difference)
+            .clamp(i64::from(POINT_MIN), i64::from(POINT_MAX));
+        i32::try_from(to).ok()
+    };
+    while let Some(x) = parts.next() {
+        *budget = budget.checked_sub(1)?;
+        let x: i64 = x.parse().ok()?;
+        let y: i64 = parts.next()?.parse().ok()?;
+        at = Point {
+            x: moved(at.x, x)?,
+            y: moved(at.y, y)?,
+        };
+        points.push(at);
+    }
+    Some(points)
+}
+
+fn read_stroke(value: &Value, budget: &mut usize) -> Option<Stroke> {
+    let fields = object(value, &[RADIUS, HARDNESS, FLOW, ERASE, POINTS])?;
+    Some(Stroke {
+        radius: integer(fields, RADIUS, BRUSH_RADIUS_MIN, BRUSH_RADIUS_MAX)?,
+        hardness: integer(fields, HARDNESS, 0, 100)?,
+        flow: integer(fields, FLOW, 1, 100)?,
+        erase: flag(fields, ERASE)?,
+        // An empty string is one part that is no number.
+        points: read_points(fields.get(POINTS)?.as_str()?, budget)?,
+    })
+}
+
+fn read_shape(value: &Value, budget: &mut usize) -> Option<Shape> {
+    match value.get(TYPE)?.as_str()? {
+        LINEAR => {
+            let fields = object(value, &[TYPE, FROM, TO])?;
+            Some(Shape::Linear {
+                from: point(fields, FROM)?,
+                to: point(fields, TO)?,
+            })
+        }
+        RADIAL => {
+            let fields = object(value, &[TYPE, CENTER, RX, RY, ANGLE, FEATHER])?;
+            Some(Shape::Radial {
+                center: point(fields, CENTER)?,
+                rx: integer(fields, RX, 1, MASK_RADIUS_MAX)?,
+                ry: integer(fields, RY, 1, MASK_RADIUS_MAX)?,
+                angle: integer(fields, ANGLE, -MASK_ANGLE_LIMIT, MASK_ANGLE_LIMIT)?,
+                feather: integer(fields, FEATHER, 0, LOCAL_FEATHER_MAX)?,
+            })
+        }
+        BRUSH => {
+            let fields = object(value, &[TYPE, STROKES])?;
+            let strokes = fields
+                .get(STROKES)?
+                .as_array()?
+                .iter()
+                .map(|stroke| read_stroke(stroke, budget).map(Arc::new))
+                .collect::<Option<Vec<_>>>()?;
+            Some(Shape::Brush { strokes })
+        }
+        _ => None,
+    }
+}
+
+fn read_mask(value: &Value, budget: &mut usize) -> Option<Mask> {
+    let fields = object(value, &[ON, INVERT, SHAPE, TONE])?;
+    let tone = object(fields.get(TONE)?, &TONE_KEYS)?;
+    let mut values = [0; 9];
+    for (value, key) in values.iter_mut().zip(TONE_KEYS) {
+        if let Some(stored) = tone.get(key) {
+            *value = number(stored, -EXPOSURE_LIMIT, EXPOSURE_LIMIT)?;
+        }
+    }
+    Some(Mask {
+        on: flag(fields, ON)?,
+        invert: flag(fields, INVERT)?,
+        shape: read_shape(fields.get(SHAPE)?, budget)?,
+        tone: MaskTone::from_values(values),
+    })
+}
+
+fn read_spot(value: &Value) -> Option<Spot> {
+    let fields = object(value, &[MODE, TARGET, SOURCE, RADIUS, FEATHER, OPACITY])?;
+    Some(Spot {
+        mode: match fields.get(MODE)?.as_str()? {
+            HEAL => SpotMode::Heal,
+            CLONE => SpotMode::Clone,
+            _ => return None,
+        },
+        target: point(fields, TARGET)?,
+        source: point(fields, SOURCE)?,
+        radius: integer(fields, RADIUS, SPOT_RADIUS_MIN, SPOT_RADIUS_MAX)?,
+        feather: integer(fields, FEATHER, 0, LOCAL_FEATHER_MAX)?,
+        opacity: integer(fields, OPACITY, 1, 100)?,
+    })
+}
+
+fn read_locals(value: &Value, newest: u32) -> Option<Locals> {
+    let fields = object(value, &[V, MASKS, SPOTS])?;
+    let version = fields.get(V)?.as_u64()?;
+    if version == 0 || version > u64::from(newest) {
+        return None;
+    }
+    let mut budget = MAX_BRUSH_POINTS;
+    let locals = Locals {
+        masks: list(fields, MASKS, MAX_MASKS)?
+            .iter()
+            .map(|mask| read_mask(mask, &mut budget).map(Arc::new))
+            .collect::<Option<Vec<_>>>()?,
+        spots: list(fields, SPOTS, MAX_SPOTS)?
+            .iter()
+            .map(read_spot)
+            .collect::<Option<Vec<_>>>()?,
+    };
+    // Content of a later version under an earlier number: an older build would not have known its keys.
+    (u64::from(locals.needed_version()) <= version).then_some(locals)
+}
