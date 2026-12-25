@@ -474,3 +474,36 @@ fn render_time_of_64_healed_spots() {
         println!("    cached {}", measure(|| lease.run(render)));
     }
 }
+
+/// What sharpness, noise and local contrast of 1 and 8 masks add to a whole 45-megapixel picture, against the same
+/// values of the whole photo.
+#[test]
+#[ignore = "slow: timing for the ADR, allocates about 600 MB"]
+fn render_time_of_detail_masks() {
+    let source = varied(8256, 5504, PixelLayout::Bgr32);
+    let render = |look: &Look| {
+        std::hint::black_box(render_look(&source, look).expect("render"));
+    };
+    let mut global = Look::default();
+    global.develop.detail = Detail {
+        sharpen: 50,
+        noise_luminance: 40,
+        ..Detail::default()
+    };
+    global.develop.presence.clarity = 40;
+    println!("global values  {}", measure(|| render(&global)));
+    for count in [1, 8] {
+        let mut look = masked(count, 0);
+        let mut locals = look.locals.as_deref().cloned().expect("masks");
+        for mask in &mut locals.masks {
+            Arc::make_mut(mask).tone = MaskTone {
+                sharpness: 50,
+                noise: 40,
+                clarity: 40,
+                ..MaskTone::default()
+            };
+        }
+        look.locals = Some(Arc::new(locals));
+        println!("{count} masks alone  {}", measure(|| render(&look)));
+    }
+}

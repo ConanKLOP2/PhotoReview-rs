@@ -499,6 +499,8 @@ fn edit_number(param: EditParam, value: i32, original: &str, custom: &str) -> St
         | EditParam::CropY => {
             format!("{sign}{magnitude}")
         }
+        // Only a mask has a sharpening or noise value below 0.
+        EditParam::Sharpen | EditParam::NoiseLuminance if value < 0 => format!("-{magnitude}"),
         EditParam::Sharpen
         | EditParam::SharpenThreshold
         | EditParam::NoiseLuminance
@@ -1619,6 +1621,9 @@ mod tests {
         );
         assert_eq!(value(EditParam::VignetteAmount, 0), "Edit: Vignette 0");
         assert_eq!(value(EditParam::Sharpen, 40), "Edit: Sharpening 40");
+        // A mask takes from the value of the whole photo.
+        assert_eq!(value(EditParam::Sharpen, -40), "Edit: Sharpening -40");
+        assert_eq!(value(EditParam::NoiseLuminance, -5), "Edit: Noise reduction -5");
         assert_eq!(value(EditParam::NoiseColor, 25), "Edit: Colour noise reduction 25");
         assert_eq!(value(EditParam::SharpenRadius, -5), "Edit: Sharpening radius 0.5 px");
         assert_eq!(value(EditParam::SharpenRadius, 0), "Edit: Sharpening radius 1.0 px");

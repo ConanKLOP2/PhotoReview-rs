@@ -8,7 +8,8 @@
 //!
 //! Surface detail ([`Texture`]) does the same with the band `D` of [`TextureBand`], as a share of white:
 //! `delta = k * w * D / (1 + |D| / 0.08)`, `k = 1.5 s` for a positive strength, `s` for a negative one. Its `delta` and
-//! that of clarity are both taken from the pixel as it was before haze removal.
+//! that of clarity are both taken from the pixel as it was before haze removal. Masks add to the strength of clarity by
+//! place ([`Clarity::with_masks`]).
 //!
 //! Haze removal ([`Dehaze`]) changes each channel `I` towards or away from the air light `A` of [`Haze`], with the
 //! transmission `t`. For a positive strength `s`, `J = A + (I - A) / max(1 - s (1 - t), 0.2)`; for a negative one the
@@ -20,6 +21,7 @@ use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelLayout};
 
 use super::SLIDER_LIMIT;
 use super::analysis::{Analysis, AnalysisError, Haze, PlaneRun, TextureBand, luma, pixel_luma};
+use super::mask::{DetailValue, MaskStage};
 use super::render::{for_each_band, premultiply, unpremultiply};
 use super::wide::{LocalStage, RUN_PIXELS, WIDE_WHITE, WideRun, to_wide, wide_of};
 
@@ -29,35 +31,92 @@ const PIXEL: usize = BYTES_PER_PIXEL as usize;
 #[derive(Debug, Clone, Copy)]
 pub struct Clarity<'a> {
     analysis: &'a Analysis,
+    /// The global slider, inside `-100..=100`.
+    value: i32,
+    /// Of `value`.
     gain: f32,
+    /// Masks that add to `value` by place.
+    masks: Option<&'a MaskStage>,
+}
+
+/// The factor of the correction at the strength `value` of `-100..=100`.
+fn clarity_gain(value: i32) -> f32 {
+    let strength = value as f32 / SLIDER_LIMIT as f32;
+    let factor = if value > 0 { 1.2 } else { 0.8 };
+    factor * strength
 }
 
 impl<'a> Clarity<'a> {
     /// `value` is the slider, clamped to `-100..=100`. `None` at 0: nothing changes.
     pub fn new(analysis: &'a Analysis, value: i32) -> Option<Self> {
         let value = value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
-        if value == 0 {
-            return None;
+        (value != 0).then(|| Self {
+            analysis,
+            value,
+            gain: clarity_gain(value),
+            masks: None,
+        })
+    }
+
+    /// [`Clarity::new`] with what `masks` add by place; `None` when it is 0 and no mask asks for local contrast.
+    pub fn with_masks(analysis: &'a Analysis, value: i32, masks: &'a MaskStage) -> Option<Self> {
+        if !masks.asks(DetailValue::Clarity) {
+            return Self::new(analysis, value);
         }
-        let strength = value as f32 / SLIDER_LIMIT as f32;
-        let factor = if value > 0 { 1.2 } else { 0.8 };
+        let value = value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
         Some(Self {
             analysis,
-            gain: factor * strength,
+            value,
+            gain: clarity_gain(value),
+            masks: Some(masks),
         })
     }
 
     /// What to add, in 8-bit levels, to each channel of the pixel at `(x, y)` of the analysed picture (`(0.0, 0.0)` is its
     /// first pixel, also for a picture that is cropped or turned afterwards) whose [`super::analysis::luma`] is `luma`.
     pub fn correction(&self, x: f32, y: f32, luma: u8) -> f32 {
-        self.correction_from(self.analysis.coefficients(x, y), f32::from(luma))
+        let gain = self.masks.map_or(self.gain, |masks| {
+            let range = (-SLIDER_LIMIT, SLIDER_LIMIT);
+            let (x, y) = (f64::from(x), f64::from(y));
+            clarity_gain(masks.amount_at(DetailValue::Clarity, self.value, x, y, range))
+        });
+        Self::correction_from(gain, self.analysis.coefficients(x, y), f32::from(luma))
+    }
+
+    /// The gain of each pixel of a run, as [`Clarity::correction`] takes it.
+    fn gains(&self, x: &[f64], y: &[f64], out: &mut [f32]) {
+        let Some(masks) = self.masks else {
+            out.fill(self.gain);
+            return;
+        };
+        let count = out.len();
+        // The positions rounded as the single pixel rounds them.
+        let narrowed = |from: &[f64]| {
+            let mut to = [0.0; RUN_PIXELS];
+            for (to, &from) in to.iter_mut().zip(from) {
+                *to = f64::from(from as f32);
+            }
+            to
+        };
+        let (x, y) = (narrowed(x), narrowed(y));
+        let mut amounts = [0; RUN_PIXELS];
+        masks.amounts(
+            DetailValue::Clarity,
+            self.value,
+            (&x[..count], &y[..count]),
+            (-SLIDER_LIMIT, SLIDER_LIMIT),
+            &mut amounts[..count],
+        );
+        for (out, &amount) in out.iter_mut().zip(&amounts) {
+            *out = clarity_gain(amount);
+        }
     }
 
     /// The correction of a pixel of luma `level` where the base is `a * level + b`.
     #[inline]
-    fn correction_from(&self, [a, b]: [f32; 2], level: f32) -> f32 {
+    fn correction_from(gain: f32, [a, b]: [f32; 2], level: f32) -> f32 {
         let unit = level / 255.0;
-        self.gain * 4.0 * unit * (1.0 - unit) * (level - (a * level + b))
+        gain * 4.0 * unit * (1.0 - unit) * (level - (a * level + b))
     }
 }
 
@@ -161,8 +220,10 @@ pub(super) fn apply_run(
     if let Some(clarity) = clarity {
         let mut base = [[0.0; 2]; RUN_PIXELS];
         clarity.analysis.coefficient_run(&run, &mut base);
-        for ((to, &luma), &base) in levels.iter_mut().zip(&*lumas).zip(&base) {
-            *to = clarity.correction_from(base, luma);
+        let mut gains = [0.0; RUN_PIXELS];
+        clarity.gains(x, y, &mut gains[..count]);
+        for (((to, &luma), &base), &gain) in levels.iter_mut().zip(&*lumas).zip(&base).zip(&gains) {
+            *to = Clarity::correction_from(gain, base, luma);
         }
     }
     if let Some(texture) = texture {

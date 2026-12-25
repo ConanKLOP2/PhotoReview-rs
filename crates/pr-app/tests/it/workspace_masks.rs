@@ -879,3 +879,34 @@ fn the_mask_texts_are_in_both_languages() {
     assert_eq!(workspace_texts::mask_name("en", false, 2), "Gradient 2");
     assert_eq!(workspace_texts::mask_name("vi", true, 1), "Vùng tròn 1");
 }
+
+#[test]
+fn sharpness_noise_and_local_contrast_of_a_mask_go_both_ways_and_are_in_the_panel() {
+    let mut env = masking();
+    let (photo, epoch) = target(&env);
+    for (at, to) in [(9, -999), (10, 999), (11, -30)] {
+        env.vm.set_mask_value(&photo, epoch, 0, MaskValue::Tone(at), to, false);
+    }
+    settle(&mut env);
+
+    let tone = env.vm.masks()[0].tone;
+    assert_eq!((tone.sharpness, tone.noise, tone.clarity), (-100, 100, -30));
+    let snapshot = panels::read(PanelKind::Masks, &env.vm, &ShellSnapshot::default());
+    let mut builder = PanelBuilder::new(PanelKind::Masks.owner(), AREA, "en");
+    panels::build(&snapshot, &mut builder);
+    let items = builder.finish(false).items;
+    let has = |label: &str| {
+        items
+            .iter()
+            .any(|item| matches!(&item.kind, ItemKind::Label { text } if text == label))
+    };
+    for label in ["Sharpening -100", "Noise reduction 100", "Local contrast -30"] {
+        assert!(has(label), "{label}");
+    }
+    let lowest = items
+        .iter()
+        .filter(|item| matches!(&item.kind, ItemKind::Slider { min, .. } if *min == -100.0))
+        .count();
+    // Every slider but exposure (-200) goes down to -100.
+    assert_eq!(lowest, 11);
+}

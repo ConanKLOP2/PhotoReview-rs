@@ -13,7 +13,7 @@ use pr_core::edit::local::{
     LOCAL_FEATHER_MAX, Locals, MAX_MASKS, MAX_SPOTS, Mask, MaskTone, Point, SPOT_RADIUS_MAX, SPOT_RADIUS_MIN, Shape,
     Spot, SpotMode,
 };
-use pr_core::edit::recipe::EditRecipe;
+use pr_core::edit::recipe::{EditRecipe, SLIDER_LIMIT};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
 use pr_imaging::develop::render::healed_base;
@@ -95,9 +95,9 @@ pub enum SpotValue {
     Opacity,
 }
 
-/// The values of a mask, in the order of its sliders. Each has the name, the range and the unit of the parameter of the
-/// whole photo.
-pub const MASK_PARAMS: [EditParam; 9] = [
+/// The values of a mask, in the order of its sliders. Each has the name and the unit of the parameter of the whole
+/// photo, and the range of [`mask_param_range`].
+pub const MASK_PARAMS: [EditParam; 12] = [
     EditParam::Exposure,
     EditParam::Temperature,
     EditParam::Tint,
@@ -107,7 +107,19 @@ pub const MASK_PARAMS: [EditParam; 9] = [
     EditParam::Whites,
     EditParam::Blacks,
     EditParam::Saturation,
+    EditParam::Sharpen,
+    EditParam::NoiseLuminance,
+    EditParam::Clarity,
 ];
+
+/// The range of a mask slider. Sharpening and noise reduction of a mask are added to those of the whole photo, so they
+/// also go below 0; the others have the range of the whole photo.
+pub fn mask_param_range(param: EditParam) -> (i32, i32) {
+    match param {
+        EditParam::Sharpen | EditParam::NoiseLuminance => (-SLIDER_LIMIT, SLIDER_LIMIT),
+        _ => param.range(),
+    }
+}
 
 /// What a new mask is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,6 +179,9 @@ fn tone_field(tone: &mut MaskTone, at: usize) -> Option<&mut i32> {
         6 => &mut tone.whites,
         7 => &mut tone.blacks,
         8 => &mut tone.saturation,
+        9 => &mut tone.sharpness,
+        10 => &mut tone.noise,
+        11 => &mut tone.clarity,
         _ => return None,
     })
 }
@@ -355,7 +370,7 @@ impl MainViewModel {
             match value {
                 MaskValue::Tone(at) => {
                     if let (Some(param), Some(field)) = (MASK_PARAMS.get(at), tone_field(&mut mask.tone, at)) {
-                        let (min, max) = param.range();
+                        let (min, max) = mask_param_range(*param);
                         *field = to.clamp(min, max);
                     }
                 }

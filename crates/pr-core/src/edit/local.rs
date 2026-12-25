@@ -18,7 +18,8 @@
 //! the same part of its long side. A stroke's `points` is one string: the first pair is the position, each further pair
 //! the difference from the point before it. `masks`, `spots` and a zero tone value may be left out.
 //!
-//! `v` is the smallest version the content needs: 1 linear and radial masks, 2 spots, 3 brush. A build reads nothing
+//! `v` is the smallest version the content needs: 1 linear and radial masks, 2 spots, 3 brush, 4 a mask that changes
+//! sharpness, noise or local contrast (`sharpness`, `noise`, `clarity` in its `tone`). A build reads nothing
 //! above [`NEWEST_LOCALS_VERSION`], which rises only together with the code that draws the content. Another version, key
 //! or type, or more than a limit, makes the whole object [`Unreadable`]: nothing is ever left out of it. A number out of
 //! its range is clamped.
@@ -31,9 +32,10 @@ use serde_json::{Map, Value, json};
 use super::recipe::{EXPOSURE_LIMIT, SLIDER_LIMIT};
 
 /// The newest version of the stored form this build draws, so reads and writes.
-pub const NEWEST_LOCALS_VERSION: u32 = 3;
+pub const NEWEST_LOCALS_VERSION: u32 = 4;
 const VERSION_SPOTS: u32 = 2;
 const VERSION_BRUSH: u32 = 3;
+const VERSION_DETAIL: u32 = 4;
 
 /// Largest stored form.
 pub const MAX_LOCALS_BYTES: usize = 256 * 1024;
@@ -91,7 +93,7 @@ const CLONE: &str = "clone";
 const TARGET: &str = "target";
 const SOURCE: &str = "source";
 const OPACITY: &str = "opacity";
-const TONE_KEYS: [&str; 9] = [
+const TONE_KEYS: [&str; 12] = [
     "exposure",
     "temperature",
     "tint",
@@ -101,6 +103,9 @@ const TONE_KEYS: [&str; 9] = [
     "whites",
     "blacks",
     "saturation",
+    "sharpness",
+    "noise",
+    "clarity",
 ];
 
 /// A position on the upright source.
@@ -156,11 +161,17 @@ pub struct MaskTone {
     pub whites: i32,
     pub blacks: i32,
     pub saturation: i32,
+    /// Added to the sharpening amount of the whole photo; [`SLIDER_LIMIT`] either way, as are the two below.
+    pub sharpness: i32,
+    /// Added to the luminance noise reduction.
+    pub noise: i32,
+    /// Added to the local contrast.
+    pub clarity: i32,
 }
 
 impl MaskTone {
     /// In the order of [`TONE_KEYS`].
-    fn values(self) -> [i32; 9] {
+    fn values(self) -> [i32; 12] {
         [
             self.exposure,
             self.temperature,
@@ -171,11 +182,14 @@ impl MaskTone {
             self.whites,
             self.blacks,
             self.saturation,
+            self.sharpness,
+            self.noise,
+            self.clarity,
         ]
     }
 
     /// From values in the order of [`TONE_KEYS`], each clamped to its range.
-    fn from_values(values: [i32; 9]) -> Self {
+    fn from_values(values: [i32; 12]) -> Self {
         let [
             exposure,
             temperature,
@@ -186,6 +200,9 @@ impl MaskTone {
             whites,
             blacks,
             saturation,
+            sharpness,
+            noise,
+            clarity,
         ] = values;
         let share = |value: i32| value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
         Self {
@@ -198,7 +215,15 @@ impl MaskTone {
             whites: share(whites),
             blacks: share(blacks),
             saturation: share(saturation),
+            sharpness: share(sharpness),
+            noise: share(noise),
+            clarity: share(clarity),
         }
+    }
+
+    /// Changes what the neighbours of a pixel decide: sharpness, noise or local contrast.
+    fn has_detail(self) -> bool {
+        self.sharpness != 0 || self.noise != 0 || self.clarity != 0
     }
 }
 
@@ -287,7 +312,9 @@ impl Locals {
 
     /// The smallest version that can hold the content.
     pub fn needed_version(&self) -> u32 {
-        if self.masks.iter().any(|mask| matches!(mask.shape, Shape::Brush { .. })) {
+        if self.masks.iter().any(|mask| mask.tone.has_detail()) {
+            VERSION_DETAIL
+        } else if self.masks.iter().any(|mask| matches!(mask.shape, Shape::Brush { .. })) {
             VERSION_BRUSH
         } else if self.spots.is_empty() {
             1
@@ -550,7 +577,7 @@ fn read_shape(value: &Value, budget: &mut usize) -> Option<Shape> {
 fn read_mask(value: &Value, budget: &mut usize) -> Option<Mask> {
     let fields = object(value, &[ON, INVERT, SHAPE, TONE])?;
     let tone = object(fields.get(TONE)?, &TONE_KEYS)?;
-    let mut values = [0; 9];
+    let mut values = [0; 12];
     for (value, key) in values.iter_mut().zip(TONE_KEYS) {
         if let Some(stored) = tone.get(key) {
             *value = number(stored, -EXPOSURE_LIMIT, EXPOSURE_LIMIT)?;

@@ -20,6 +20,9 @@
 //! source whose long side is below [`TEXTURE_MIN_LONG_SIDE`]. The saturation of the masks joins the global one in the
 //! colour stage, pixel by pixel.
 //!
+//! The sharpness, noise and local contrast of the masks join the global values in [`Clarity`] and the detail stage, by
+//! the place of each pixel; a mask that has only sharpness or noise does not move noise reduction in front.
+//!
 //! Distortion and colour edges of the lens are part of the shaping, and a purple fringe is greyed on the finished
 //! buffer, before the detail stage.
 //!
@@ -41,7 +44,7 @@ use super::detail::DetailPlan;
 use super::geometry::{Positions, SourceRun};
 use super::lens::{Defringe, Falloff, Warp};
 use super::lut::ToneLut;
-use super::mask::MaskStage;
+use super::mask::{DetailValue, MaskStage};
 use super::mix::MixTable;
 use super::plane_cache::{self, PlaneKey};
 use super::presence::{self, Clarity, Dehaze, Texture, add_detail};
@@ -153,10 +156,10 @@ impl Planes {
         } = plan.presence;
         Stages {
             haze: self.haze.as_deref().and_then(|haze| Dehaze::new(haze, dehaze)),
-            clarity: self
-                .clarity
-                .as_deref()
-                .and_then(|analysis| Clarity::new(analysis, clarity)),
+            clarity: self.clarity.as_deref().and_then(|analysis| match plan.masks.as_ref() {
+                Some(masks) => Clarity::with_masks(analysis, clarity, masks),
+                None => Clarity::new(analysis, clarity),
+            }),
             texture: self.texture.as_deref().and_then(|band| Texture::new(band, texture)),
             falloff: plan.falloff.as_ref(),
             masks: plan.masks.as_ref(),
@@ -457,6 +460,8 @@ struct Plan {
     local_color: Option<(i32, i32)>,
     /// The values that are drawn.
     presence: Presence,
+    /// A mask adds to the local contrast or takes from it.
+    masked_clarity: bool,
     /// Noise reduction that runs before everything else; without a stage of [`Stages`] it is part of `detail`.
     noise_first: Option<DetailPlan>,
     planes: PlaneKey,
@@ -520,9 +525,22 @@ impl Plan {
             let develop = look.develop.clamped();
             (develop.saturation, develop.vibrance)
         });
+        let masked_clarity = masks.as_ref().is_some_and(|masks| masks.asks(DetailValue::Clarity));
         // Some pixels change by their place, before the tone.
-        let local = !presence.is_neutral() || falloff.is_some() || masks.is_some();
+        let local = !presence.is_neutral()
+            || falloff.is_some()
+            || masked_clarity
+            || masks.as_ref().is_some_and(MaskStage::paints);
+        let shape = look.geometry.clamped();
+        let (full, rect) = look.kept(src.width(), src.height());
+        let warp = Warp::of(&look.lens, src.width(), src.height());
+        let positions = Positions::of(src.width(), src.height(), rect, shape).warped(warp);
         let wanted = look.develop.detail.clamped();
+        // What the masks add by place to a detail stage on the pixels at `positions`.
+        let plan_of = |detail: &Detail, positions: Positions, takes: &[DetailValue]| match &masks {
+            Some(masks) => DetailPlan::of_masked(detail, scale, masks, positions, takes),
+            None => DetailPlan::of(detail, scale),
+        };
         let (noise_first, detail) = if local {
             let noise = Detail { sharpen: 0, ..wanted };
             let sharpen = Detail {
@@ -530,25 +548,29 @@ impl Plan {
                 noise_color: 0,
                 ..wanted
             };
-            (DetailPlan::of(&noise, scale), DetailPlan::of(&sharpen, scale))
+            // Before everything else the noise is taken from the whole upright source.
+            let upright = Positions::of(src.width(), src.height(), whole(src), Geometry::default());
+            (
+                plan_of(&noise, upright, &[DetailValue::Noise]),
+                plan_of(&sharpen, positions, &[DetailValue::Sharpness]),
+            )
         } else {
-            (None, DetailPlan::of(&wanted, scale))
+            let both = [DetailValue::Noise, DetailValue::Sharpness];
+            (None, plan_of(&wanted, positions, &both))
         };
-        let (noise, noise_scale) = if noise_first.is_some() {
-            ((wanted.noise_luminance, wanted.noise_color), scale)
+        let (noise, noise_scale, masked_noise) = if noise_first.is_some() {
+            let masked = masks.as_ref().map_or(0, MaskStage::noise_key);
+            ((wanted.noise_luminance, wanted.noise_color), scale, masked)
         } else {
-            ((0, 0), RenderScale::OFF)
+            ((0, 0), RenderScale::OFF, 0)
         };
         let planes = PlaneKey {
             buffer: src.id(),
             noise,
             scale: noise_scale,
+            masked_noise,
         };
         let wide = local.then(|| WideLut::from_look(&look.tone, &look.develop));
-        let shape = look.geometry.clamped();
-        let (full, rect) = look.kept(src.width(), src.height());
-        let warp = Warp::of(&look.lens, src.width(), src.height());
-        let positions = Positions::of(src.width(), src.height(), rect, shape).warped(warp);
         let (across, down) = geometry::turned_size(rect.width, rect.height, shape.turns);
         let vignette = VignetteMap::of(&look.develop.vignette, across, down);
         Ok(Self {
@@ -557,6 +579,7 @@ impl Plan {
             masks,
             local_color,
             presence,
+            masked_clarity,
             noise_first,
             planes,
             mix,
@@ -633,6 +656,8 @@ impl Plan {
         // The most each analysis can ask for.
         let band_bytes = band_bytes(base.width(), base.height());
         let plane_bytes = 4 * (PLANE_LONG_SIDE * PLANE_LONG_SIDE) as i64;
+        // The planes of clarity are needed where only a mask asks for it.
+        let clarity = if self.masked_clarity { 1 } else { clarity };
         Ok(Planes {
             haze: self.analysis(dehaze, cached, plane_bytes, || Haze::of(base, cancel))?,
             clarity: self.analysis(clarity, cached, plane_bytes, || Analysis::of(base, cancel))?,
