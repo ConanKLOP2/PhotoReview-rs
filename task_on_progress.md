@@ -28,6 +28,7 @@ Keep this file under about 10 KB; cut old status lines (git history keeps them).
 - 2026-12-25 less CPU and RAM ([ADR](docs/adr/ADR-D-2026-12-25-less-cpu-and-ram.md)): #988..#1002, a second wave #1003..#1006, #1008; round two #1009..#1018 with the "Save CPU and RAM" switch (3,000 small photos: 22 s of CPU time and 6.4 GB without it, 2 s and 0.3 GB with it). Open: P-521, P-523, P-524, P-526, P-527, the measurements listed in the ADR.
 - Keywords: Workspace panel, Ctrl+K and the keyword filter (K3, branch `feat/p5-k3`): code and tests written, not compiled or run locally (CI), not visually verified.
 - Sharpness and noise, and Effects (vignette) panels (U1, branch `feat/p5-u1`): code and tests written, not compiled or run locally (CI), not visually verified; `develop_tone_perf` not run in release (speed not measured); filter constants not tuned on real photos.
+- Colour mix panel (U2, branch `feat/p5-u2`): code and tests written, not compiled or run locally (CI), not visually verified; time of the mix at 4 MP not measured.
 
 ## Open (details in the PR bodies and `docs/reviews/BACKLOG.md`)
 

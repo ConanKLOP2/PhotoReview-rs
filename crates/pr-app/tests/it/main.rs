@@ -292,6 +292,7 @@ mod windowing_fullscreen;
 mod windowing_placement_store;
 mod windowing_visibility;
 mod workspace_click_zoom;
+mod workspace_colour_mix;
 mod workspace_crop;
 mod workspace_data_panels;
 mod workspace_develop;
