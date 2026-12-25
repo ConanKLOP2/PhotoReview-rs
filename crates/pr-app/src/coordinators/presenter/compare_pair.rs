@@ -102,7 +102,7 @@ impl ImagePresenter {
         if cache.version != catalog.structural_version() || cache.index.is_none() {
             // Certainly no pair and no error: skip the full-path pass and sort that follow every file action.
             let index = if catalog.needs_compare_index() {
-                build_index(&catalog.paths())?
+                build_index(&catalog.compare_candidates())?
             } else {
                 CompareIndex::default()
             };

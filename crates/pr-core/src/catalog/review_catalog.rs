@@ -14,11 +14,19 @@ use crate::catalog::types::{
 use crate::catalog::view_state::ViewState;
 use crate::model::RawPairMode;
 use crate::text::dotnet_path::get_file_name_without_extension;
-use crate::text::{eq_ignore_case, ignore_case_key};
+use crate::text::{eq_ignore_case, ignore_case_key, ordinal_upper};
 use crate::time::DateTimeUtc;
 
 /// `MaxRemovedBeforeRebuild`: after this many incremental removals the next lookup rebuilds the whole path index.
 pub const MAX_REMOVED_BEFORE_REBUILD: usize = 64;
+
+/// A path `get_full_path` could reject: only spaces, a NUL, or very long.
+fn may_be_rejected(path: &str) -> bool {
+    path.chars().all(|c| c == ' ')
+        || path.contains('\0')
+        // Far below the OS limit of 32 767 UTF-16 units: a longer path is left to `get_full_path`.
+        || path.len() >= 4096
+}
 
 /// C# `ReviewCatalog`. Index-like values use `i32` with `-1` meaning "none" exactly like C# (`current_index`, `index_of`,
 /// `remove`, `restore*`'s `index` parameter, which is clamped into `[0, count]` and may be negative); counts are `usize`.
@@ -145,12 +153,37 @@ impl ReviewCatalog {
     pub fn needs_compare_index(&self) -> bool {
         self.entries.iter().any(|entry| {
             let path = entry.path();
-            numbered_stem_base(get_file_name_without_extension(path)).is_some()
-                || path.chars().all(|c| c == ' ')
-                || path.contains('\0')
-                // Far below the OS limit of 32 767 UTF-16 units: a longer path is left to `get_full_path`.
-                || path.len() >= 4096
+            numbered_stem_base(get_file_name_without_extension(path)).is_some() || may_be_rejected(path)
         })
+    }
+
+    /// The part of [`paths`](Self::paths), in the same order, that
+    /// [`compare::build_index`](crate::catalog::compare::build_index) needs: indexing it gives the same pairs and the
+    /// same error. Kept: numbered stems, stems equal (OrdinalIgnoreCase) to the base of a numbered one, and the paths
+    /// `get_full_path` could reject.
+    pub fn compare_candidates(&self) -> Vec<String> {
+        let bases: HashSet<String> = self
+            .entries
+            .iter()
+            .filter_map(|entry| numbered_stem_base(get_file_name_without_extension(entry.path())))
+            .map(ignore_case_key)
+            .collect();
+        // One buffer for the keys of all other stems.
+        let mut key = String::new();
+        self.entries
+            .iter()
+            .map(CatalogEntry::path)
+            .filter(|path| {
+                let stem = get_file_name_without_extension(path);
+                if numbered_stem_base(stem).is_some() || may_be_rejected(path) {
+                    return true;
+                }
+                key.clear();
+                key.extend(stem.chars().map(ordinal_upper));
+                bases.contains(&key)
+            })
+            .map(str::to_owned)
+            .collect()
     }
 
     /// `PathAt(index)`: the path of entry `index`. Panics when out of range (C# `ArgumentOutOfRangeException`: a caller bug).

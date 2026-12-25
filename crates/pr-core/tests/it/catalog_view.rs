@@ -7,6 +7,7 @@ use pr_core::catalog::types::CatalogEntry;
 use pr_core::catalog::view_state::ViewOutcome;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::model::RawPairMode;
+use pr_core::text::eq_ignore_case;
 use pr_core::time::DateTimeUtc;
 
 fn p(name: &str) -> String {
@@ -475,4 +476,72 @@ fn a_new_view_and_clear_view_forget_unplaced_photos() {
     assert!(c.has_unplaced());
     assert!(c.clear_view());
     assert!(!c.has_unplaced());
+}
+
+/// The answer the base order gave when it sorted copies of the whole folder.
+fn previous_by_sorting(c: &ReviewCatalog, path: &str) -> Option<String> {
+    let holds = |entry: &CatalogEntry| {
+        let mut members = entry.capture_group.iter().flat_map(|group| group.image_paths());
+        eq_ignore_case(entry.path(), path) || members.any(|member| eq_ignore_case(member, path))
+    };
+    let all = c.base_entries();
+    let index = all.iter().position(holds)?;
+    Some(all.get(index.checked_sub(1)?)?.path().to_owned())
+}
+
+#[test]
+fn previous_path_in_order_matches_the_sorted_copy_of_the_folder() {
+    let names = [
+        "a.jpg", "b.jpg", "b.cr2", "c.jpg", "d.jpg", "e.jpg", "e.cr2", "f.jpg", "g.jpg",
+    ];
+    let fresh = || catalog_in(RawPairMode::PreferJpeg, &names);
+
+    let mut sorted = fresh();
+    sorted.apply_view(&ps(&["g.jpg", "e.jpg", "c.jpg", "a.jpg", "f.jpg", "d.jpg", "b.jpg"]));
+    let mut filtered = fresh();
+    filtered.apply_view(&ps(&["f.jpg", "a.jpg", "d.jpg"]));
+    let mut gaps = fresh();
+    gaps.apply_view(&ps(&["g.jpg", "a.jpg", "c.jpg", "e.jpg"]));
+    gaps.remove(&p("c.jpg"));
+    gaps.remove(&p("b.jpg"));
+    let mut cleared = fresh();
+    cleared.apply_view(&ps(&["d.jpg"]));
+    cleared.clear_view();
+    // Two photos the base order does not know: one stays shown, one gets hidden.
+    let mut unknown = fresh();
+    unknown.apply_view(&ps(&["a.jpg", "c.jpg", "d.jpg", "f.jpg"]));
+    assert!(unknown.degrade_entry(&p("c.jpg"), &p("y.jpg")));
+    assert!(unknown.degrade_entry(&p("a.jpg"), &p("z.jpg")));
+    unknown.apply_view(&ps(&["y.jpg", "f.jpg"]));
+
+    for (shape, c) in [
+        ("sorted", sorted),
+        ("filtered", filtered),
+        ("gaps", gaps),
+        ("cleared", cleared),
+        ("unknown", unknown),
+    ] {
+        assert!(c.tracks_base_order(), "{shape}");
+        let cloned: Vec<CatalogEntry> = c.base_entry_refs().into_iter().cloned().collect();
+        assert_eq!(c.base_entries(), cloned, "{shape}");
+        for name in names.iter().chain(&["y.jpg", "z.jpg", "B.CR2", "nothing.jpg"]) {
+            let path = p(name);
+            assert_eq!(
+                c.previous_path_in_order(&path),
+                previous_by_sorting(&c, &path),
+                "{shape}: {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn previous_path_in_order_puts_photos_unknown_to_the_base_order_last() {
+    let mut c = catalog(&["a.jpg", "b.jpg", "c.jpg", "d.jpg"]);
+    c.apply_view(&ps(&["a.jpg", "b.jpg", "c.jpg", "d.jpg"]));
+    assert!(c.degrade_entry(&p("a.jpg"), &p("y.jpg")));
+    assert!(c.degrade_entry(&p("c.jpg"), &p("z.jpg")));
+    assert_eq!(c.previous_path_in_order(&p("b.jpg")), None);
+    assert_eq!(c.previous_path_in_order(&p("y.jpg")), Some(p("d.jpg")));
+    assert_eq!(c.previous_path_in_order(&p("z.jpg")), Some(p("y.jpg")));
 }

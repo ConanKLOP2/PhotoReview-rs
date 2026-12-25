@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
+use pr_core::catalog::compare::build_index;
 use pr_core::catalog::review_catalog::{MAX_REMOVED_BEFORE_REBUILD, ReviewCatalog};
 use pr_core::catalog::types::{CaptureGroup, CatalogEntry};
 use pr_core::model::RawPairMode;
@@ -1571,4 +1572,69 @@ fn needs_compare_index_for_a_numbered_stem_or_a_rejectable_path() {
         reset_paths(&mut c, &["C:\\p\\a.jpg", path]);
         assert!(c.needs_compare_index(), "{path:?}");
     }
+}
+
+/// Indexing the candidates finds for every listed path what indexing the whole folder finds.
+fn check_candidates(c: &ReviewCatalog) {
+    let all = build_index(&c.paths()).unwrap();
+    let few = build_index(&c.compare_candidates()).unwrap();
+    for path in c.paths().iter() {
+        assert_eq!(few.get(path), all.get(path), "{path}");
+    }
+    assert_eq!(few.iter().count(), all.iter().count());
+}
+
+#[test]
+fn compare_candidates_give_the_same_index_as_all_paths() {
+    let mut c = ReviewCatalog::new();
+    reset_paths(
+        &mut c,
+        &[
+            "C:\\p\\a.jpg",
+            "C:\\p\\a (1).jpg",
+            "C:\\p\\a (1) (2).jpg",
+            "C:\\p\\B.JPG",
+            "C:\\p\\b (3).jpg",
+            "C:\\p\\b (2).png",
+            "C:\\p\\b.png",
+            "C:\\q\\a.jpg",
+            "C:\\q\\b (1).jpg",
+            "C:\\p\\A.JPG",
+            "C:\\p\\lonely (4).jpg",
+            "C:\\p\\plain.jpg",
+            "C:\\p\\\u{e9}t\u{e9}.jpg",
+            "C:\\p\\\u{c9}T\u{c9} (1).jpg",
+        ],
+    );
+    check_candidates(&c);
+    assert!(
+        build_index(&c.compare_candidates())
+            .unwrap()
+            .get("C:\\p\\a.jpg")
+            .is_some()
+    );
+    let without_plain: Vec<String> = c
+        .paths()
+        .iter()
+        .filter(|p| !p.ends_with("plain.jpg"))
+        .cloned()
+        .collect();
+    assert_eq!(c.compare_candidates(), without_plain);
+
+    reset_paths(&mut c, &["C:\\p\\a.jpg", "C:\\p\\bad\0name.jpg"]);
+    assert!(build_index(&c.paths()).is_err());
+    assert!(build_index(&c.compare_candidates()).is_err());
+}
+
+#[test]
+fn compare_candidates_of_a_large_folder_with_one_numbered_pair_are_few() {
+    let mut names: Vec<String> = (0..1000).map(|i| format!("C:\\p\\IMG_{i:04}.jpg")).collect();
+    names.push("C:\\p\\img_0500 (1).jpg".to_owned());
+    let mut c = ReviewCatalog::new();
+    c.reset(names.iter().map(|n| entry(n)).collect(), RawPairMode::Separate, None);
+    assert_eq!(
+        c.compare_candidates(),
+        ["C:\\p\\IMG_0500.jpg", "C:\\p\\img_0500 (1).jpg"]
+    );
+    check_candidates(&c);
 }

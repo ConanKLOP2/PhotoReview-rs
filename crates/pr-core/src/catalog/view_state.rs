@@ -233,11 +233,16 @@ impl ReviewCatalog {
 
     /// Visible and hidden entries in unfiltered order (the planner's input).
     pub fn base_entries(&self) -> Vec<CatalogEntry> {
-        let mut all: Vec<CatalogEntry> = self.entries.iter().chain(&self.view.hidden).cloned().collect();
+        self.base_entry_refs().into_iter().cloned().collect()
+    }
+
+    /// [`base_entries`](Self::base_entries) without copying the entries.
+    pub fn base_entry_refs(&self) -> Vec<&CatalogEntry> {
+        let mut all: Vec<&CatalogEntry> = self.entries.iter().chain(&self.view.hidden).collect();
         if let Some(base) = &self.view.base_order {
             let map = ranks(base);
             // Stable: entries unknown to the base order keep their place at the end.
-            all.sort_by_key(|entry| rank_of(&map, entry).unwrap_or(usize::MAX));
+            all.sort_by_cached_key(|entry| rank_of(&map, entry).unwrap_or(usize::MAX));
         }
         all
     }
@@ -253,15 +258,29 @@ impl ReviewCatalog {
 
     /// The path of the listed entry before `path` in the unfiltered order (hidden ones count).
     pub fn previous_path_in_order(&self, path: &str) -> Option<String> {
-        if self.view.base_order.is_none() {
+        let Some(base) = &self.view.base_order else {
             let index = usize::try_from(self.index_of(path)).ok()?;
             return Some(self.entries.get(index.checked_sub(1)?)?.path().to_owned());
-        }
-        let all = self.base_entries();
-        let index = all
+        };
+        let map = ranks(base);
+        // Each entry with its sort key in `base_entry_refs`: (rank, position before the sort).
+        let keyed: Vec<((usize, usize), &CatalogEntry)> = self
+            .entries
             .iter()
-            .position(|entry| entry_paths(entry).any(|p| eq_ignore_case(p, path)))?;
-        Some(all.get(index.checked_sub(1)?)?.path().to_owned())
+            .chain(&self.view.hidden)
+            .enumerate()
+            .map(|(position, entry)| ((rank_of(&map, entry).unwrap_or(usize::MAX), position), entry))
+            .collect();
+        let source = keyed
+            .iter()
+            .filter(|(_, entry)| entry_paths(entry).any(|p| eq_ignore_case(p, path)))
+            .map(|&(key, _)| key)
+            .min()?;
+        keyed
+            .iter()
+            .filter(|&&(key, _)| key < source)
+            .max_by_key(|&&(key, _)| key)
+            .map(|(_, entry)| entry.path().to_owned())
     }
 
     /// Gives photos the base order does not know (removed before the first view) a place: next to a known one of
