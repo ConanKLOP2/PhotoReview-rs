@@ -1,5 +1,6 @@
 //! Rust-only (no C# counterpart): the Versions panel of Develop: "Save as version" and one row for each stored version
-//! of the edits, with apply (the name), replace, rename and delete; below them the undo of the last delete.
+//! of the edits, with apply (the name), export, replace, rename and delete; above them "Export all versions", below them
+//! the undo of the last delete. Without an exporter there are no export buttons.
 
 use pr_core::edit::versions::Version;
 
@@ -13,16 +14,18 @@ use crate::workspace::panels::ShellSnapshot;
 use crate::workspace::scene::ItemKind;
 
 /// Each version has [`PARTS`] item indexes, from a number made of the photo and its id.
-const PARTS: u32 = 4;
+const PARTS: u32 = 8;
 const APPLY: u32 = 0;
 const REPLACE: u32 = 1;
 const RENAME: u32 = 2;
 const DELETE: u32 = 3;
+const EXPORT: u32 = 4;
 /// The versions use the indexes below this number.
 const FIXED: u32 = 1 << 30;
 const SAVE: u32 = FIXED;
 const UNDO: u32 = FIXED + 1;
 const UNREAD: u32 = FIXED + 2;
+const EXPORT_ALL: u32 = FIXED + 3;
 /// Side of the small buttons, DIP.
 const BUTTON: f64 = 22.0;
 
@@ -30,13 +33,23 @@ const BUTTON: f64 = 22.0;
 pub struct Snapshot {
     /// `None` outside Develop, without a store and while the recipe is read.
     pub view: Option<VersionsView>,
+    /// Whether the export buttons take a click; `None`: they are not shown.
+    pub export: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Action {
     pub photo: String,
     pub folder_epoch: i64,
-    pub command: VersionCommand,
+    pub command: Command,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    Version(VersionCommand),
+    /// Exports one stored version.
+    Export(u64),
+    ExportAll,
 }
 
 pub fn key(_revisions: &Revisions) -> Option<Revisions> {
@@ -46,6 +59,7 @@ pub fn key(_revisions: &Revisions) -> Option<Revisions> {
 pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     Snapshot {
         view: vm.versions_view(),
+        export: vm.version_export_ready(),
     }
 }
 
@@ -73,6 +87,11 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     let row = out.row(ROW);
     let text = out.text(WorkspaceText::SaveVersion);
     out.push(SAVE, row, button(&text), true);
+    if let Some(ready) = snapshot.export {
+        let row = out.row(ROW);
+        let text = out.text(WorkspaceText::ExportAllVersions);
+        out.push(EXPORT_ALL, row, button(&text), ready);
+    }
     if view.unreadable {
         let text = out.text(WorkspaceText::VersionsNotRead);
         out.label(UNREAD, text);
@@ -80,8 +99,9 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     for version in &view.versions {
         let first = first_index(&view.photo, version);
         let row = out.row(ROW);
+        let buttons = if snapshot.export.is_some() { 4.0 } else { 3.0 };
         let name = RectD {
-            width: (row.width - 3.0 * (BUTTON + GAP)).max(0.0),
+            width: (row.width - buttons * (BUTTON + GAP)).max(0.0),
             ..row
         };
         out.push(first + APPLY, name, button(&shorten(&version.name)), version.readable);
@@ -91,7 +111,16 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             out.text(WorkspaceText::VersionUnreadable)
         };
         out.tooltip(first + APPLY, tip);
-        for (part, place, glyph, tip, enabled) in [
+        let export = snapshot.export.map(|ready| {
+            (
+                EXPORT,
+                4.0,
+                "\u{2193}",
+                WorkspaceText::ExportVersion,
+                ready && version.readable,
+            )
+        });
+        for (part, place, glyph, tip, enabled) in export.into_iter().chain([
             (
                 REPLACE,
                 3.0,
@@ -101,7 +130,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             ),
             (RENAME, 2.0, "\u{270E}", WorkspaceText::RenameVersion, true),
             (DELETE, 1.0, "\u{2715}", WorkspaceText::DeleteVersion, true),
-        ] {
+        ]) {
             let rect = RectD {
                 x: row.right() - place * BUTTON - (place - 1.0) * GAP,
                 width: BUTTON,
@@ -125,18 +154,21 @@ pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> O
     };
     let view = snapshot.view.as_ref()?;
     let command = match id.index {
-        SAVE => VersionCommand::Save,
-        UNDO => VersionCommand::UndoDelete,
+        SAVE => Command::Version(VersionCommand::Save),
+        UNDO => Command::Version(VersionCommand::UndoDelete),
+        EXPORT_ALL => Command::ExportAll,
         index => {
             let version = view
                 .versions
                 .iter()
                 .find(|version| first_index(&view.photo, version) == index - index % PARTS)?;
             match index % PARTS {
-                APPLY => VersionCommand::Apply(version.id),
-                REPLACE => VersionCommand::Replace(version.id),
-                RENAME => VersionCommand::Rename(version.id),
-                _ => VersionCommand::Delete(version.id),
+                APPLY => Command::Version(VersionCommand::Apply(version.id)),
+                REPLACE => Command::Version(VersionCommand::Replace(version.id)),
+                RENAME => Command::Version(VersionCommand::Rename(version.id)),
+                DELETE => Command::Version(VersionCommand::Delete(version.id)),
+                EXPORT => Command::Export(version.id),
+                _ => return None,
             }
         }
     };
@@ -148,5 +180,10 @@ pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> O
 }
 
 pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
-    vm.apply_version_command(&action.photo, action.folder_epoch, action.command)
+    let (photo, folder_epoch) = (&action.photo, action.folder_epoch);
+    match action.command {
+        Command::Version(command) => vm.apply_version_command(photo, folder_epoch, command),
+        Command::Export(id) => vm.export_version(photo, folder_epoch, id),
+        Command::ExportAll => vm.export_all_versions(photo, folder_epoch),
+    }
 }

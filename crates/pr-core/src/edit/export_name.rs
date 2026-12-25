@@ -1,6 +1,7 @@
 //! Rust-only destination names of exports (docs/LIGHTROOM-PLAN.md, E6) and merged pictures. Pure: no I/O.
 //!
 //! An export goes to `Export` beside the photo as `<stem>.jpg`, then `<stem> (2).jpg`, `<stem> (3).jpg` and so on.
+//! A stored version of the edits is exported there as `<stem> v2.jpg` (the number is its id), numbered the same way.
 //! A merged picture goes to `Merged` beside its reference photo as `<stem>-blend.jpg` or `<stem>-pano.jpg`, numbered
 //! the same way.
 //! Never overwriting is the job of the publish step, which tries these names in order.
@@ -51,6 +52,12 @@ fn folder_beside(photo: &Path, name: &str) -> Option<PathBuf> {
 #[must_use]
 pub fn export_file_name(source: &Path, attempt: u32) -> Option<String> {
     numbered_name(source, "", attempt)
+}
+
+/// As [`export_file_name`], for the stored version `version` of the edits: `<stem> v2.jpg`, then `<stem> v2 (n).jpg`.
+#[must_use]
+pub fn export_version_file_name(source: &Path, version: u64, attempt: u32) -> Option<String> {
+    numbered_name(source, &format!(" v{version}"), attempt)
 }
 
 /// As [`export_file_name`], for the picture merged with `source` as its reference photo: `<stem>-blend.jpg`, then

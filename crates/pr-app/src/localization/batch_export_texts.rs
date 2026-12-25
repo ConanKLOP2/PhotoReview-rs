@@ -1,5 +1,5 @@
 //! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): the texts of the export of the selected photos, in
-//! English and Vietnamese.
+//! English and Vietnamese. Also the reasons only an export of stored versions has.
 
 fn is_vietnamese(language_code: &str) -> bool {
     let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
@@ -111,5 +111,22 @@ pub fn changed(code: &str) -> String {
         code,
         || "the file changed since the question.".to_owned(),
         || "tệp đã thay đổi sau khi hỏi.".to_owned(),
+    )
+}
+
+/// Why a version was not exported: it was made for the picture that was at the path before.
+pub fn other_picture(code: &str) -> String {
+    pick(
+        code,
+        || "this version belongs to another picture.".to_owned(),
+        || "phiên bản này thuộc về một ảnh khác.".to_owned(),
+    )
+}
+
+pub fn version_gone(code: &str) -> String {
+    pick(
+        code,
+        || "this version is not there any more.".to_owned(),
+        || "phiên bản này không còn nữa.".to_owned(),
     )
 }
