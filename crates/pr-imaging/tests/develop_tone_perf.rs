@@ -9,7 +9,7 @@ use pr_imaging::develop::plane_cache::PlaneCache;
 use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
 use pr_imaging::develop::render::{render_look, render_tone};
 use pr_imaging::develop::{
-    COLOR_BANDS, ColorMix, CropRecipe, Detail, DevelopTone, Geometry, Look, Presence, ToneRecipe, Vignette,
+    COLOR_BANDS, ColorMix, CropRecipe, Detail, DevelopTone, Geometry, LensRecipe, Look, Presence, ToneRecipe, Vignette,
 };
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
@@ -77,6 +77,8 @@ fn every_stage() -> Look {
             ratio_height: 2,
             ..CropRecipe::default()
         }),
+        lens: LensRecipe::default(),
+        locals: None,
     }
 }
 
@@ -95,7 +97,7 @@ fn measure(mut work: impl FnMut()) -> String {
 }
 
 /// Each stage of [`every_stage`] alone, then together.
-fn stages() -> [(&'static str, Look); 6] {
+fn stages() -> [(&'static str, Look); 7] {
     let all = every_stage();
     let tables = DevelopTone {
         vibrance: 0,
@@ -130,13 +132,26 @@ fn stages() -> [(&'static str, Look); 6] {
         ("turn", shape(all.geometry.turns, 0)),
         ("straighten", shape(0, all.geometry.straighten)),
         (
+            "lens",
+            Look {
+                lens: LensRecipe {
+                    distortion: 50,
+                    ca_red: 50,
+                    falloff: 50,
+                    defringe: 50,
+                    ..LensRecipe::default()
+                },
+                ..Look::default()
+            },
+        ),
+        (
             "unstraightened",
             Look {
                 geometry: Geometry {
                     straighten: 0,
                     ..all.geometry
                 },
-                ..all
+                ..all.clone()
             },
         ),
         ("every stage", all),

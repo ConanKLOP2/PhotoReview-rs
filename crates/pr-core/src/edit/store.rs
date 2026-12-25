@@ -26,6 +26,10 @@
 //!   "stamp": {"exposure": 50, "temperature": 0, "tint": 0, "contrast": 0}}]
 //! ```
 //!
+//! The local adjustments are in their own file ([`local_store`](super::local_store)); `develop` holds its key as
+//! `locals`. A recipe read here never has them: the key is beside it ([`EditEntry::locals`]), and a write leaves the key
+//! alone unless it is told otherwise ([`LocalsChange`]).
+//!
 //! `gone` is stored as the entry has it; `stamp` records the older values at the time of writing. Reading the file puts
 //! a lost object back from its copy; the next change of the entries writes it and rebuilds the copies.
 
@@ -39,6 +43,7 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 
 use super::develop_json;
+use super::local_store::LocalsKey;
 use super::recipe::{CROP_SIZE_FULL, CropRecipe, DevelopSet, EditRecipe};
 use super::versions;
 use crate::abstractions::FileSystem;
@@ -226,11 +231,32 @@ pub fn identify_with<R: Read + Seek + ?Sized>(
 pub struct EditEntry {
     pub path: String,
     pub fingerprint: Fingerprint,
+    /// Without the local adjustments, whose key is `locals`.
     pub recipe: EditRecipe,
+    pub locals: Option<LocalsKey>,
     pub gone: bool,
     /// `false`: its `develop` object is damaged or from a newer version. `recipe` then lacks those values, and the entry
     /// is neither used nor changed.
     pub readable: bool,
+}
+
+impl EditEntry {
+    /// The entry shows its picture other than it is.
+    pub fn changes_picture(&self) -> bool {
+        !self.recipe.is_neutral() || self.locals.is_some()
+    }
+}
+
+/// What a write does with the key of the local adjustments of an entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LocalsChange {
+    /// Leaves that of a live entry: the writer never loaded them. An entry marked `gone` that is written again loses
+    /// it: a lookup that answers with such an entry gives its key, so a writer without one was shown another edit.
+    #[default]
+    Keep,
+    /// The file of this key is stored already.
+    Set(LocalsKey),
+    Clear,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -256,6 +282,8 @@ pub enum Match {
 pub struct Lookup {
     /// `None` when the file did not have to be hashed.
     pub identity: Option<PhotoIdentity>,
+    /// The local adjustments that go with the recipe in `found`.
+    pub locals: Option<LocalsKey>,
     pub found: Match,
 }
 
@@ -328,17 +356,30 @@ impl EditBook {
     /// and that has live entries elsewhere, or for a path without the picture's entry when the entries of other paths
     /// disagree (those whose file is missing are the path it just left); it can block on an unreachable share.
     pub fn find(&self, path: &str, identity: &PhotoIdentity, exists: &dyn Fn(&str) -> bool) -> Match {
+        self.find_with_locals(path, identity, exists).0
+    }
+
+    /// [`Self::find`], with the key of the local adjustments that go with the recipe.
+    pub fn find_with_locals(
+        &self,
+        path: &str,
+        identity: &PhotoIdentity,
+        exists: &dyn Fn(&str) -> bool,
+    ) -> (Match, Option<LocalsKey>) {
         let fingerprint = identity.fingerprint;
         let same = |entry: &&EditEntry| entry.fingerprint == fingerprint;
+        let exact = |entry: &EditEntry| {
+            if entry.readable {
+                (Match::Exact(entry.recipe.clone()), entry.locals)
+            } else {
+                (Match::Unreadable, None)
+            }
+        };
         if let Some(entry) = self
             .at_path(path)
             .rfind(|entry| !entry.gone && entry.fingerprint == fingerprint)
         {
-            return if entry.readable {
-                Match::Exact(entry.recipe.clone())
-            } else {
-                Match::Unreadable
-            };
+            return exact(entry);
         }
         if let Some(own) = self.at_path(path).rfind(same) {
             // A live entry whose file is missing may be this picture before it was moved back, and then it is newer.
@@ -346,11 +387,7 @@ impl EditBook {
             let moved = self
                 .of_print(fingerprint)
                 .filter(|entry| !entry.gone && !exists(&entry.path));
-            return agreed(moved).unwrap_or(if own.readable {
-                Match::Exact(own.recipe.clone())
-            } else {
-                Match::Unreadable
-            });
+            return agreed(moved).unwrap_or_else(|| exact(own));
         }
         let live = self.of_print(fingerprint).any(|entry| !entry.gone);
         let pool: Vec<&EditEntry> = self
@@ -358,13 +395,13 @@ impl EditBook {
             .filter(|entry| !(live && entry.gone))
             .collect();
         match agreed(pool.iter().copied()) {
-            Some(Match::Ambiguous) => {
+            Some((Match::Ambiguous, _)) => {
                 // An entry whose file is missing is the path this photo just left; a copy still there keeps its own
                 // recipe.
                 let missing = pool.iter().copied().filter(|entry| !exists(&entry.path));
                 return match agreed(missing) {
-                    Some(found @ Match::Cloned { .. }) => found,
-                    _ => Match::Ambiguous,
+                    Some(found @ (Match::Cloned { .. }, _)) => found,
+                    _ => (Match::Ambiguous, None),
                 };
             }
             Some(found) => return found,
@@ -372,9 +409,9 @@ impl EditBook {
         }
         // Other image data in a JPEG is another picture; elsewhere it may be the same one, rewritten.
         match self.at_path(path).rfind(|entry| !entry.gone) {
-            Some(entry) if !identity.jpeg && !entry.readable => Match::Unreadable,
-            Some(entry) if !identity.jpeg => Match::Changed(entry.recipe.clone()),
-            _ => Match::None,
+            Some(entry) if !identity.jpeg && !entry.readable => (Match::Unreadable, None),
+            Some(entry) if !identity.jpeg => (Match::Changed(entry.recipe.clone()), entry.locals),
+            _ => (Match::None, None),
         }
     }
 
@@ -399,6 +436,7 @@ impl EditBook {
     ) -> io::Result<Lookup> {
         let unknown = Lookup {
             identity: None,
+            locals: None,
             found: Match::None,
         };
         if self.is_empty() {
@@ -410,26 +448,32 @@ impl EditBook {
             return Ok(unknown);
         }
         let identity = identity_of(reader, &span, provider)?;
+        let (found, locals) = self.find_with_locals(path, &identity, exists);
         Ok(Lookup {
             identity: Some(identity),
-            found: self.find(path, &identity, exists),
+            locals,
+            found,
         })
     }
 }
 
-/// A clone of the last of `pool` when all of it has one recipe; `None` when it is empty.
-fn agreed<'a>(pool: impl Iterator<Item = &'a EditEntry>) -> Option<Match> {
+/// A clone of the last of `pool` when all of it has one recipe, with its local adjustments; `None` when it is empty.
+fn agreed<'a>(pool: impl Iterator<Item = &'a EditEntry>) -> Option<(Match, Option<LocalsKey>)> {
     let pool: Vec<&EditEntry> = pool.collect();
     let (first, last) = (pool.first()?, pool.last()?);
     Some(if pool.iter().any(|entry| !entry.readable) {
-        Match::Unreadable
-    } else if pool.iter().any(|entry| entry.recipe != first.recipe) {
-        Match::Ambiguous
+        (Match::Unreadable, None)
+    } else if pool
+        .iter()
+        .any(|entry| entry.recipe != first.recipe || entry.locals != first.locals)
+    {
+        (Match::Ambiguous, None)
     } else {
-        Match::Cloned {
+        let found = Match::Cloned {
             recipe: first.recipe.clone(),
             from: last.path.clone(),
-        }
+        };
+        (found, first.locals)
     })
 }
 
@@ -531,16 +575,21 @@ fn is_unconverted(crop: &Value) -> bool {
     matches!(parse_crop(crop), Some(None)) && side(WIDTH) && side(HEIGHT)
 }
 
+/// The values of a `develop` object and the key of its local adjustments.
+fn read_develop(develop: &Value) -> Result<(DevelopSet, Option<LocalsKey>), develop_json::Unreadable> {
+    Ok((develop_json::read(develop)?, develop_json::read_locals_key(develop)?))
+}
+
 pub(super) fn parse_entry(item: &Value) -> Option<EditEntry> {
     let fields = item.as_object()?;
     let crop = match fields.get(CROP) {
         None => None,
         Some(crop) => parse_crop(crop)?,
     };
-    let (set, readable) = match fields.get(DEVELOP).map(develop_json::read) {
-        None => (DevelopSet::default(), true),
-        Some(Ok(set)) => (set, true),
-        Some(Err(_)) => (DevelopSet::default(), false),
+    let (set, locals, readable) = match fields.get(DEVELOP).map(read_develop) {
+        None => (DevelopSet::default(), None, true),
+        Some(Ok((set, locals))) => (set, locals, true),
+        Some(Err(_)) => (DevelopSet::default(), None, false),
     };
     let recipe = EditRecipe {
         exposure: slider(fields, EXPOSURE)?,
@@ -550,6 +599,8 @@ pub(super) fn parse_entry(item: &Value) -> Option<EditEntry> {
         crop,
         develop: set.tone,
         geometry: set.geometry,
+        lens: set.lens,
+        locals: None,
     };
     Some(EditEntry {
         path: fields.get(PATH)?.as_str()?.to_owned(),
@@ -558,6 +609,7 @@ pub(super) fn parse_entry(item: &Value) -> Option<EditEntry> {
             length: fields.get(LENGTH)?.as_u64()?,
         },
         recipe: recipe.clamped(),
+        locals,
         gone: match fields.get(GONE) {
             None => false,
             Some(gone) => gone.as_bool()?,
@@ -727,6 +779,24 @@ pub(super) fn fill(fields: &mut Map<String, Value>, path: &str, fingerprint: Fin
     fields.insert(CROP.into(), Value::Object(object));
 }
 
+/// The key of the local adjustments of an entry. Call it before [`fill`], which chooses `process` by it.
+fn fill_locals(fields: &mut Map<String, Value>, change: LocalsChange) {
+    match change {
+        LocalsChange::Keep => {}
+        LocalsChange::Set(key) => {
+            let develop = fields.entry(DEVELOP).or_insert_with(|| Value::Object(Map::new()));
+            if let Value::Object(develop) = develop {
+                develop_json::write_locals(develop, Some(key));
+            }
+        }
+        LocalsChange::Clear => {
+            if let Some(Value::Object(develop)) = fields.get_mut(DEVELOP) {
+                develop_json::write_locals(develop, None);
+            }
+        }
+    }
+}
+
 /// A photo of [`EditStore::update_many`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditTarget {
@@ -833,15 +903,17 @@ impl<'a> Draft<'a> {
         }
     }
 
-    /// The write of [`EditStore::save`]. `recipe` is clamped; `left` has the paths, other than `path`, this photo was
-    /// renamed from. An `Err` changes nothing.
+    /// The write of [`EditStore::save_with`]. `recipe` is clamped and without local adjustments; `left` has the paths,
+    /// other than `path`, this photo was renamed from. The key of the local adjustments the entry then has is returned.
+    /// An `Err` changes nothing.
     fn write(
         &mut self,
         path: &str,
         fingerprint: Fingerprint,
         recipe: &EditRecipe,
         left: &HashSet<String>,
-    ) -> Result<(), StoreError> {
+        change: LocalsChange,
+    ) -> Result<Option<LocalsKey>, StoreError> {
         let key = ignore_case_key(path);
         let at_path = self.present(self.by_path.get(&key));
         let of_print = self.present(self.by_print.get(&fingerprint));
@@ -863,6 +935,17 @@ impl<'a> Draft<'a> {
         {
             return Err(StoreError::Newer);
         }
+        let written = target.and_then(|index| self.entries.get(index));
+        // The masks of a `gone` entry were removed under the other path, or a lookup would have given them.
+        let change = match change {
+            LocalsChange::Keep if written.is_some_and(|entry| entry.gone) => LocalsChange::Clear,
+            change => change,
+        };
+        let locals = match change {
+            LocalsChange::Keep => written.and_then(|entry| entry.locals),
+            LocalsChange::Set(key) => Some(key),
+            LocalsChange::Clear => None,
+        };
         // What a reset must not remove: unknown keys, and an older entry this build cannot read.
         let holds = own.iter().any(|&index| {
             self.entries.get(index).is_some_and(|entry| !entry.readable)
@@ -871,13 +954,14 @@ impl<'a> Draft<'a> {
         // A reset of a picture that is also edited elsewhere stays as an entry: without it the next lookup would
         // take the other recipe again.
         let keep = !recipe.is_neutral()
+            || locals.is_some()
             || holds
             || of_print.iter().any(|&index| {
                 !self.is_at(index, &key)
                     && self
                         .entries
                         .get(index)
-                        .is_some_and(|entry| !entry.readable || !entry.recipe.is_neutral())
+                        .is_some_and(|entry| !entry.readable || entry.changes_picture())
             });
         for &index in &at_path {
             if self
@@ -899,28 +983,31 @@ impl<'a> Draft<'a> {
                     *removed = true;
                 }
             }
-            return Ok(());
+            return Ok(None);
         }
         let entry = EditEntry {
             path: path.to_owned(),
             fingerprint,
             recipe: recipe.clone(),
+            locals,
             gone: false,
             readable: true,
         };
         let found = target.and_then(|index| Some((index, self.list.get(index)?.as_object()?.clone())));
         match found {
             Some((index, mut fields)) => {
+                fill_locals(&mut fields, change);
                 fill(&mut fields, path, fingerprint, recipe);
                 self.put(index, Value::Object(fields), entry);
             }
             None => {
                 let mut fields = Map::new();
+                fill_locals(&mut fields, change);
                 fill(&mut fields, path, fingerprint, recipe);
                 self.push(Value::Object(fields), entry);
             }
         }
-        Ok(())
+        Ok(locals)
     }
 
     /// The copy of [`EditStore::adopt`]. `missing` has the paths without a file.
@@ -972,7 +1059,10 @@ impl<'a> Draft<'a> {
                     .is_some_and(|(entry_key, entry)| {
                         missing.contains(entry_key)
                             && (*entry_key == source_key
-                                || (entry.readable && source_entry.readable && entry.recipe == source_entry.recipe))
+                                || (entry.readable
+                                    && source_entry.readable
+                                    && entry.recipe == source_entry.recipe
+                                    && entry.locals == source_entry.locals))
                     })
             })
             .collect();
@@ -1047,8 +1137,20 @@ impl EditStore {
     /// [`EditEntry::readable`] this is [`StoreError::Newer`] and writes nothing. Call it off the UI thread: looking for
     /// the files can block on an unreachable share.
     pub fn save(&self, path: &str, fingerprint: Fingerprint, recipe: &EditRecipe) -> Result<(), StoreError> {
-        let recipe = recipe.clamped();
-        if recipe.is_neutral() && !self.store.exists() {
+        self.save_with(path, fingerprint, recipe, LocalsChange::Keep)
+    }
+
+    /// [`Self::save`] that also says what becomes of the local adjustments; `recipe.locals` is not looked at. The file
+    /// of a key that is set must be stored first. An entry with local adjustments is not a reset one.
+    pub fn save_with(
+        &self,
+        path: &str,
+        fingerprint: Fingerprint,
+        recipe: &EditRecipe,
+        locals: LocalsChange,
+    ) -> Result<(), StoreError> {
+        let recipe = recipe.clamped().without_locals();
+        if recipe.is_neutral() && !matches!(locals, LocalsChange::Set(_)) && !self.store.exists() {
             return Ok(());
         }
         let key = ignore_case_key(path);
@@ -1068,7 +1170,7 @@ impl EditStore {
         };
         self.change(|entries, list| {
             let mut draft = Draft::new(entries, list);
-            draft.write(path, fingerprint, &recipe, &left)?;
+            draft.write(path, fingerprint, &recipe, &left, locals)?;
             draft.finish();
             Ok(())
         })
@@ -1108,11 +1210,22 @@ impl EditStore {
     /// [`EditStore::save`] would give it. A photo whose edit is ambiguous or unreadable is reported in
     /// [`EditBatch::failed`] and not asked about. A path named twice counts once. An `Err` means nothing was written.
     /// Call it off the UI thread: looking for the files can block on an unreachable share.
+    ///
+    /// The local adjustments of a photo stay as they are, and no recipe given or returned here has them.
     pub fn update_many(
         &self,
         targets: &[EditTarget],
         change: &dyn Fn(&EditTarget, &EditRecipe) -> Option<EditRecipe>,
     ) -> Result<EditBatch, StoreError> {
+        self.update_many_with_keys(targets, change).map(|(batch, _)| batch)
+    }
+
+    /// [`Self::update_many`], with the key of the local adjustments of each of [`EditBatch::updates`], in that order.
+    pub fn update_many_with_keys(
+        &self,
+        targets: &[EditTarget],
+        change: &dyn Fn(&EditTarget, &EditRecipe) -> Option<EditRecipe>,
+    ) -> Result<(EditBatch, Vec<Option<LocalsKey>>), StoreError> {
         let mut seen = HashSet::new();
         let targets: Vec<(String, &EditTarget)> = targets
             .iter()
@@ -1121,10 +1234,10 @@ impl EditStore {
             .collect();
         // Without a file, only a recipe that is not neutral is worth creating it.
         let worth = |target: &EditTarget| {
-            change(target, &EditRecipe::default()).is_some_and(|after| !after.clamped().is_neutral())
+            change(target, &EditRecipe::default()).is_some_and(|after| !after.clamped().without_locals().is_neutral())
         };
         if targets.is_empty() || (!self.store.exists() && !targets.iter().any(|(_, target)| worth(target))) {
-            return Ok(EditBatch::default());
+            return Ok((EditBatch::default(), Vec::new()));
         }
         // Before the lock of the change, as in `adopt`: every path a match or a write of these photos can ask about.
         let prints: HashSet<Fingerprint> = targets.iter().map(|(_, target)| target.identity.fingerprint).collect();
@@ -1144,6 +1257,7 @@ impl EditStore {
             }
         }
         let mut batch = EditBatch::default();
+        let mut keys = Vec::new();
         self.change(|entries, list| {
             // Every photo is matched against the file as it was, so that one write of the batch cannot change what
             // the next photo is found to have.
@@ -1151,7 +1265,10 @@ impl EditStore {
             let exists = |path: &str| !missing.contains(&ignore_case_key(path));
             let mut planned = Vec::new();
             for (key, target) in &targets {
-                let (before, from) = match book.find(&target.path, &target.identity, &exists) {
+                // The key goes with the answer: a rewritten file matches an entry of another fingerprint, whose key
+                // the write would not find by itself.
+                let (found, locals) = book.find_with_locals(&target.path, &target.identity, &exists);
+                let (before, from) = match found {
                     Match::None => (EditRecipe::default(), None),
                     Match::Exact(recipe) | Match::Changed(recipe) => (recipe, None),
                     Match::Cloned { recipe, from } => (recipe, Some(from)),
@@ -1164,21 +1281,22 @@ impl EditStore {
                         continue;
                     }
                 };
-                let Some(after) = change(target, &before).map(|after| after.clamped()) else {
+                let Some(after) = change(target, &before).map(|after| after.clamped().without_locals()) else {
                     continue;
                 };
                 if after != before {
-                    planned.push((key, *target, from, before, after));
+                    let locals = locals.map_or(LocalsChange::Keep, LocalsChange::Set);
+                    planned.push((key, *target, from, before, after, locals));
                 }
             }
             let mut draft = Draft::new(entries, list);
             // All copies first: each takes its source as it was.
-            for (_, target, from, _, _) in &planned {
+            for (_, target, from, ..) in &planned {
                 if let Some(from) = from {
                     draft.adopt(&target.path, target.identity.fingerprint, from, &missing);
                 }
             }
-            for (key, target, _, before, after) in planned {
+            for (key, target, _, before, after, locals) in planned {
                 let fingerprint = target.identity.fingerprint;
                 // Nothing is concluded about other entries when the photo itself is not there.
                 let left: HashSet<String> = if missing.contains(key) {
@@ -1190,12 +1308,15 @@ impl EditStore {
                         .filter(|other| other != key && missing.contains(other))
                         .collect()
                 };
-                match draft.write(&target.path, fingerprint, &after, &left) {
-                    Ok(()) => batch.updates.push(EditUpdate {
-                        target: target.clone(),
-                        before,
-                        after,
-                    }),
+                match draft.write(&target.path, fingerprint, &after, &left, locals) {
+                    Ok(locals) => {
+                        keys.push(locals);
+                        batch.updates.push(EditUpdate {
+                            target: target.clone(),
+                            before,
+                            after,
+                        });
+                    }
                     // Its only error: the entry to write cannot be read.
                     Err(_) => batch.failed.push((target.path.clone(), EditFailure::Unreadable)),
                 }
@@ -1203,7 +1324,7 @@ impl EditStore {
             draft.finish();
             Ok(())
         })?;
-        Ok(batch)
+        Ok((batch, keys))
     }
 
     /// Reloads the file and lets `change` edit the raw entries (`entries` describes them, in the same order). Nothing

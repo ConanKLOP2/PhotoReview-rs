@@ -32,7 +32,7 @@ fn looks() -> [(&'static str, Look); 5] {
                     exposure: 100,
                     ..ToneRecipe::default()
                 },
-                ..none
+                ..none.clone()
             },
         ),
         (
@@ -42,7 +42,7 @@ fn looks() -> [(&'static str, Look); 5] {
                     size: 500,
                     ..CropRecipe::default()
                 }),
-                ..none
+                ..none.clone()
             },
         ),
         (
@@ -52,7 +52,7 @@ fn looks() -> [(&'static str, Look); 5] {
                     straighten: 300,
                     ..Geometry::default()
                 },
-                ..none
+                ..none.clone()
             },
         ),
         (

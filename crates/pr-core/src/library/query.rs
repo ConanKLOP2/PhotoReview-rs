@@ -190,9 +190,9 @@ pub struct Needs {
 fn edited(book: &EditBook, paths: &[&str]) -> Option<bool> {
     let mut unknown = false;
     for entry in paths.iter().filter_map(|path| book.entry(path)) {
-        if !entry.readable || (entry.gone && !entry.recipe.is_neutral()) {
+        if !entry.readable || (entry.gone && entry.changes_picture()) {
             unknown = true;
-        } else if !entry.recipe.is_neutral() {
+        } else if entry.changes_picture() {
             return Some(true);
         }
     }

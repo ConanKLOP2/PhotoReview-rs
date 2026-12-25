@@ -19,6 +19,9 @@
 //! entries or the set of unedited photos, so an export and a save cannot see it; the lookups and renders of the real
 //! look go on behind it and their images are not put on screen while it is set.
 //!
+//! `edits.json` holds only the key of the local adjustments of a photo; [`StoreEditSource`] loads their file with the
+//! recipe. A recipe whose file cannot be loaded is unreadable: it is neither shown, exported nor edited.
+//!
 //! The analysis planes of local contrast are kept ([`PlaneCache`]) for the renders of the image on screen only, and freed
 //! when the photo is left or changed.
 
@@ -30,9 +33,12 @@ use std::time::Duration;
 
 use pr_core::abstractions::FileSystem;
 use pr_core::catalog::generation::GenerationClock;
+use pr_core::edit::local::Locals;
+use pr_core::edit::local_store::{GetError, LocalStore, LocalsKey};
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::{
-    EditBatch, EditBook, EditStore, EditTarget, Fingerprint, Match, PhotoIdentity, identify_with,
+    EditBatch, EditBook, EditFailure, EditStore, EditTarget, Fingerprint, LocalsChange, Match, PhotoIdentity,
+    identify_with,
 };
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
@@ -62,6 +68,35 @@ pub use pr_imaging::develop::Look as EditLook;
 
 /// Thread name of the lookup and render job.
 const DEVELOP_THREAD: &str = "PhotoReviewRs.Develop";
+
+/// The error of [`EditSource::open`] for a photo whose local adjustments are missing or damaged:
+/// [`EditSource::drop_locals`] ends that.
+pub const LOCALS_LOST: &str = "the local edits of this photo are missing or damaged";
+
+/// The folder of the local adjustments, beside `edits.json`
+/// ([`AppPaths::edit_locals_dir`](pr_core::app_paths::AppPaths::edit_locals_dir)).
+const LOCALS_FOLDER: &str = "edit-locals";
+
+/// Why the file of local adjustments gave none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LocalsFault {
+    /// Missing or damaged.
+    Lost,
+    /// Intact, but not something this build reads.
+    Newer,
+    /// Not readable now: not remembered.
+    Io,
+}
+
+impl LocalsFault {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Lost => LOCALS_LOST,
+            Self::Newer => "the local edits of this photo are from a newer version",
+            Self::Io => "the local edits of this photo could not be read",
+        }
+    }
+}
 
 /// What [`EditSource::lookup`] knows about one photo.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,8 +128,16 @@ pub trait EditSource: Send + Sync {
     /// The recipe of the photo at `photo` as the edits hold it now, for edit mode. `Err` says why it cannot be edited
     /// (nothing may then be saved over it). Reads files: call it on a worker only.
     fn open(&self, photo: &str) -> Result<EditHandle, String>;
-    /// Stores the recipe. Refused ([`photo_changed`]) when another picture is at `photo` now. Call it on a worker only.
+    /// Stores the recipe with its local adjustments. Refused ([`photo_changed`]) when another picture is at `photo` now.
+    /// Call it on a worker only.
     fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError>;
+    /// Photos were renamed while their handles stay in use. Called on the UI thread: it must not block.
+    fn retarget(&self, _renames: &PathKeyMap) {}
+    /// Removes the local adjustments of the photo at `photo` when their file is missing or damaged; its other values
+    /// stay. Call it on a worker only.
+    fn drop_locals(&self, _photo: &str) -> Result<(), StoreError> {
+        Err(StoreError::Io(io::Error::from(io::ErrorKind::Unsupported)))
+    }
     /// The identity of the picture at `photo`, under which [`Self::update_many`] writes it. Reads the file: call it on
     /// a worker only.
     fn identity(&self, _photo: &str) -> io::Result<PhotoIdentity> {
@@ -169,14 +212,15 @@ fn answer_of(recipe: &EditRecipe) -> EditAnswer {
     }
 }
 
-/// The recipe of the picture `reader` holds (neutral when it has none) and the fingerprint to save it under.
+/// The recipe of the picture `reader` holds (neutral when it has none) and the fingerprint to save it under, with the
+/// key of its local adjustments, which are not loaded yet.
 fn handle_of<R: Read + Seek + ?Sized>(
     book: &EditBook,
     photo: &str,
     reader: &mut R,
     exists: &dyn Fn(&str) -> bool,
     sha256: &dyn Sha256Provider,
-) -> io::Result<EditHandle> {
+) -> io::Result<(EditHandle, Option<LocalsKey>)> {
     let lookup = book.match_photo_with(photo, reader, exists, sha256)?;
     let identity = match lookup.identity {
         Some(identity) => identity,
@@ -193,10 +237,11 @@ fn handle_of<R: Read + Seek + ?Sized>(
             ));
         }
     };
-    Ok(EditHandle {
+    let handle = EditHandle {
         recipe,
         fingerprint: identity.fingerprint,
-    })
+    };
+    Ok((handle, lookup.locals))
 }
 
 /// The bytes of a photo that are already in RAM; never reads the file.
@@ -213,6 +258,13 @@ pub struct StoreEditSource {
     /// Replaced by `reset`, so a lookup that still reads the old file cannot fill the new one. `None` inside: the file is
     /// damaged or from a newer version.
     book: Mutex<Arc<OnceLock<Option<EditBook>>>>,
+    locals: LocalStore,
+    /// The files of local adjustments read in this session, the failed ones too: none is read at each showing. A file
+    /// is named by its content, so what was loaded stays right.
+    loaded: Mutex<HashMap<LocalsKey, Result<Arc<Locals>, LocalsFault>>>,
+    /// The photos (path key, fingerprint) whose local adjustments this source gave to edit mode or stored for it.
+    /// Only their removal is written: a recipe without them otherwise says nothing, another window may have stored some.
+    held: Mutex<HashSet<(String, Fingerprint)>>,
 }
 
 impl std::fmt::Debug for StoreEditSource {
@@ -224,9 +276,13 @@ impl std::fmt::Debug for StoreEditSource {
 }
 
 impl StoreEditSource {
-    /// Reads nothing yet.
+    /// Reads nothing yet. The local adjustments are in the folder `edit-locals` beside `edits_file`.
     pub fn new(file_system: Arc<dyn FileSystem>, edits_file: PathBuf, cached: CachedBytes) -> Self {
+        let folder = edits_file.with_file_name(LOCALS_FOLDER);
         Self {
+            locals: LocalStore::new(Arc::clone(&file_system), folder),
+            loaded: Mutex::default(),
+            held: Mutex::default(),
             store: EditStore::new(Arc::clone(&file_system), edits_file),
             file_system,
             cached,
@@ -241,6 +297,50 @@ impl StoreEditSource {
     pub fn with_sha256(mut self, provider: Arc<dyn Sha256Provider>) -> Self {
         self.sha256 = provider;
         self
+    }
+
+    /// Notes whether the recipe of `photo` that edit mode holds has local adjustments.
+    fn hold(&self, photo: (String, Fingerprint), locals: bool) {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        if locals {
+            held.insert(photo);
+        } else {
+            held.remove(&photo);
+        }
+    }
+
+    /// The local adjustments of `key`, from memory when they were asked for before.
+    fn locals_of(&self, key: LocalsKey) -> Result<Arc<Locals>, LocalsFault> {
+        let known = self
+            .loaded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+            .cloned();
+        known.unwrap_or_else(|| self.read_locals(key))
+    }
+
+    /// The local adjustments of `key` as their file holds them now.
+    fn read_locals(&self, key: LocalsKey) -> Result<Arc<Locals>, LocalsFault> {
+        let read = self.locals.get(key).map(Arc::new).map_err(|error| {
+            let file = self.locals.path(key);
+            AppLog::global().error(
+                &format!("Local edits are not usable file={}", file.display()),
+                Some(&error),
+            );
+            match error {
+                GetError::Missing | GetError::Damaged => LocalsFault::Lost,
+                GetError::Unreadable => LocalsFault::Newer,
+                GetError::Io(_) => LocalsFault::Io,
+            }
+        });
+        let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(read, Err(LocalsFault::Io)) {
+            loaded.remove(&key);
+        } else {
+            loaded.insert(key, read.clone());
+        }
+        read
     }
 
     /// The entries in `cell`, read on first use. `None` when the file cannot be used: damaged or newer (remembered), or
@@ -288,13 +388,13 @@ impl EditSource for StoreEditSource {
                 return EditAnswer::Unreadable;
             }
         };
-        match lookup.found {
-            Match::None | Match::Ambiguous => EditAnswer::Unchanged,
-            Match::Unreadable => EditAnswer::Unreadable,
-            Match::Exact(recipe) => answer_of(&recipe),
+        let mut recipe = match lookup.found {
+            Match::None | Match::Ambiguous => return EditAnswer::Unchanged,
+            Match::Unreadable => return EditAnswer::Unreadable,
+            Match::Exact(recipe) => recipe,
             Match::Changed(recipe) => {
                 AppLog::global().info(&format!("Photo changed since it was edited path={photo}"));
-                answer_of(&recipe)
+                recipe
             }
             Match::Cloned { recipe, from } => {
                 if let Some(identity) = lookup.identity
@@ -302,9 +402,16 @@ impl EditSource for StoreEditSource {
                 {
                     AppLog::global().error(&format!("Edit could not be copied path={photo}"), Some(&error));
                 }
-                answer_of(&recipe)
+                recipe
             }
+        };
+        if let Some(key) = lookup.locals {
+            let Ok(locals) = self.locals_of(key) else {
+                return EditAnswer::Unreadable;
+            };
+            recipe.locals = Some(locals);
         }
+        answer_of(&recipe)
     }
 
     fn reset(&self) {
@@ -316,11 +423,18 @@ impl EditSource for StoreEditSource {
         let book = self.store.load().map_err(|error| error.to_string())?;
         let exists = |path: &str| self.file_system.file_exists(Path::new(path));
         // From the file, not from bytes in RAM: those may still be the picture that was there before.
-        let handle = self
+        let (mut handle, key) = self
             .file_system
             .open_read_shared(Path::new(photo), 64 * 1024)
-            .and_then(|mut stream| handle_of(&book, photo, &mut *stream, &exists, self.sha256.as_ref()));
-        handle.map_err(|error| error.to_string())
+            .and_then(|mut stream| handle_of(&book, photo, &mut *stream, &exists, self.sha256.as_ref()))
+            .map_err(|error| error.to_string())?;
+        if let Some(key) = key {
+            // Read again, not from memory: the user asked, and the file may be back.
+            let locals = self.read_locals(key).map_err(|fault| fault.message().to_owned())?;
+            handle.recipe.locals = Some(locals);
+        }
+        self.hold((ignore_case_key(photo), handle.fingerprint), key.is_some());
+        Ok(handle)
     }
 
     fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError> {
@@ -334,7 +448,62 @@ impl EditSource for StoreEditSource {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
-        self.store.save(photo, handle.fingerprint, &handle.recipe)
+        let mark = (ignore_case_key(photo), handle.fingerprint);
+        // The file first: `edits.json` never names one that was not written.
+        let change = match handle.recipe.locals.as_ref().filter(|locals| !locals.is_empty()) {
+            Some(locals) => {
+                let key = self
+                    .locals
+                    .put(locals)
+                    .map_err(|error| StoreError::Io(io::Error::other(error)))?;
+                self.loaded
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(key, Ok(Arc::clone(locals)));
+                LocalsChange::Set(key)
+            }
+            None if self.held.lock().unwrap_or_else(PoisonError::into_inner).contains(&mark) => LocalsChange::Clear,
+            None => LocalsChange::Keep,
+        };
+        self.store
+            .save_with(photo, handle.fingerprint, &handle.recipe, change)?;
+        if change != LocalsChange::Keep {
+            self.hold(mark, matches!(change, LocalsChange::Set(_)));
+        }
+        Ok(())
+    }
+
+    fn retarget(&self, renames: &PathKeyMap) {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        // The old path stays marked: a save that already runs still names it.
+        let moved: Vec<(String, Fingerprint)> = held
+            .iter()
+            .filter_map(|(path, print)| renames.get(path).map(|new| (ignore_case_key(new), *print)))
+            .collect();
+        held.extend(moved);
+    }
+
+    fn drop_locals(&self, photo: &str) -> Result<(), StoreError> {
+        let book = self.store.load()?;
+        let exists = |path: &str| self.file_system.file_exists(Path::new(path));
+        let lookup = self
+            .file_system
+            .open_read_shared(Path::new(photo), 64 * 1024)
+            .and_then(|mut stream| book.match_photo_with(photo, &mut *stream, &exists, self.sha256.as_ref()))?;
+        let (Some(identity), Some(key)) = (lookup.identity, lookup.locals) else {
+            return Ok(());
+        };
+        // Only what is really lost.
+        if self.read_locals(key) != Err(LocalsFault::Lost) {
+            return Ok(());
+        }
+        let (Match::Exact(recipe) | Match::Changed(recipe) | Match::Cloned { recipe, .. }) = lookup.found else {
+            return Ok(());
+        };
+        self.store
+            .save_with(photo, identity.fingerprint, &recipe, LocalsChange::Clear)?;
+        self.reset();
+        Ok(())
     }
 
     fn identity(&self, photo: &str) -> io::Result<PhotoIdentity> {
@@ -349,7 +518,27 @@ impl EditSource for StoreEditSource {
         targets: &[EditTarget],
         change: &dyn Fn(&EditTarget, &EditRecipe) -> Option<EditRecipe>,
     ) -> Result<EditBatch, StoreError> {
-        self.store.update_many(targets, change)
+        let book = self.store.load()?;
+        let exists = |path: &str| self.file_system.file_exists(Path::new(path));
+        // A photo whose local adjustments cannot be loaded could not be shown with its new values.
+        let (mut sound, mut lost) = (Vec::new(), Vec::new());
+        for target in targets {
+            let key = book.find_with_locals(&target.path, &target.identity, &exists).1;
+            if key.is_some_and(|key| self.locals_of(key).is_err()) {
+                lost.push((target.path.clone(), EditFailure::Unreadable));
+            } else {
+                sound.push(target.clone());
+            }
+        }
+        let (mut batch, keys) = self.store.update_many_with_keys(&sound, change)?;
+        for (update, key) in batch.updates.iter_mut().zip(keys) {
+            if let Some(locals) = key.and_then(|key| self.locals_of(key).ok()) {
+                update.before.locals = Some(Arc::clone(&locals));
+                update.after.locals = Some(locals);
+            }
+        }
+        batch.failed.extend(lost);
+        Ok(batch)
     }
 }
 

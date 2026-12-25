@@ -449,6 +449,30 @@ pub fn apply_without_keeping(language_code: &str, detail: &str) -> String {
     }
 }
 
+/// Title of the question about lost masks.
+pub fn drop_locals_title(language_code: &str) -> String {
+    if is_vietnamese(language_code) {
+        "Bỏ chỉnh sửa cục bộ của ảnh này".to_owned()
+    } else {
+        "Drop the local edits of this photo".to_owned()
+    }
+}
+
+/// Asked when the masks of a photo are missing or damaged.
+pub fn drop_locals_question(language_code: &str, file: &str) -> String {
+    if is_vietnamese(language_code) {
+        format!(
+            "Chỉnh sửa cục bộ của “{file}” bị thiếu hoặc hỏng nên không thể chỉnh sửa hay xuất ảnh này. Bỏ chỉnh sửa \
+             cục bộ của ảnh? Các chỉnh sửa khác được giữ nguyên."
+        )
+    } else {
+        format!(
+            "The local edits of “{file}” are missing or damaged, so the photo cannot be edited or exported. Drop its \
+             local edits? Its other edits stay."
+        )
+    }
+}
+
 /// Asked before the current edit is written over a version.
 pub fn replace_version_question(language_code: &str, name: &str) -> String {
     if is_vietnamese(language_code) {

@@ -2,8 +2,8 @@
 //! `presets.json` (see [`json_store`](crate::library::json_store) for the sharing and damage rules), and copy and paste
 //! of the same values between photos.
 //!
-//! A preset and a copy hold every tone, colour and curve value: applying or pasting never changes the crop, the turns
-//! or the straighten angle.
+//! A preset and a copy hold every tone, colour and curve value: applying or pasting never changes the crop, the turns,
+//! the straighten angle, the lens corrections or the local adjustments.
 //!
 //! ```json
 //! {"version": 1, "presets": [{"name": "Warm", "exposure": 20, "temperature": 15, "tint": 0, "contrast": 5,
@@ -101,7 +101,8 @@ impl PresetValues {
         }
     }
 
-    /// `recipe` with these values; its crop, turns and straighten angle are returned as they are.
+    /// `recipe` with these values; its crop, turns, straighten angle, lens corrections and local adjustments are
+    /// returned as they are.
     #[must_use]
     pub fn apply_to(self, recipe: &EditRecipe) -> EditRecipe {
         let values = self.clamped();
@@ -113,6 +114,8 @@ impl PresetValues {
             crop: recipe.crop,
             develop: values.develop,
             geometry: recipe.geometry,
+            lens: recipe.lens,
+            locals: recipe.locals.clone(),
         }
     }
 }
@@ -134,7 +137,8 @@ impl EditClipboard {
         self.values.is_none()
     }
 
-    /// `target` with the copied values and its own crop and geometry; `None` when nothing has been copied.
+    /// `target` with the copied values and its own crop, geometry, lens corrections and local adjustments; `None` when
+    /// nothing has been copied.
     #[must_use]
     pub fn paste(&self, target: &EditRecipe) -> Option<EditRecipe> {
         self.values.map(|values| values.apply_to(target))
