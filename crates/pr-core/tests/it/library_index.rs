@@ -72,6 +72,7 @@ fn xmp() -> XmpMeta {
         rating: Stars::from_value(5),
         flag: FlagValue::Pick,
         label: Some("Red".to_owned()),
+        keywords: vec!["Sea".to_owned(), "Port".to_owned()].into(),
     }
 }
 
