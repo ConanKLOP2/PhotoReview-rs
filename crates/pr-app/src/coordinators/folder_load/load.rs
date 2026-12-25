@@ -1,27 +1,33 @@
 //! Port of `PhotoReview.App.Shared/Coordinators/FolderLoadCoordinator.cs` (`LoadAsync` up to the Explorer `orderSettled` return): the
 //! synchronous prefix, the scan job, and the continuation that applies the scan to the catalog. The rest is `reload.rs` and `skipped.rs`.
+//! The load of a list of photos ([`CatalogSource::List`]) is Rust-only.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use pr_core::abstractions::{FileSystem, SkippedEntry, SkippedKind};
+use pr_core::abstractions::{FileStat, FileSystem, SkippedEntry, SkippedKind};
 use pr_core::catalog::explorer_types::{ExplorerGroupState, ExplorerOrderStatus, ExplorerViewSnapshot};
 use pr_core::catalog::snapshot_validator::try_validate;
 use pr_core::catalog::sorting::sort_entries;
-use pr_core::catalog::types::{CatalogEntry, ExplorerQueryHandle, get_extension, is_supported_with};
+use pr_core::catalog::types::{
+    CatalogEntry, ExplorerQueryHandle, JPEG_EXTENSIONS, RAW_EXTENSIONS, extension_in, get_extension, is_supported_with,
+};
 use pr_core::file_actions::errors::path_to_journal_string;
 use pr_core::model::{ImageSortMode, RawPairMode, uses_explorer_order};
 use pr_core::sync::CancelToken;
-use pr_core::text::dotnet_path::{get_full_path, trim_ending_directory_separator};
-use pr_core::text::{eq_ignore_case, ignore_case_key};
+use pr_core::text::dotnet_path::{
+    get_directory_name, get_file_name, get_file_name_without_extension, get_full_path, root_length,
+    trim_ending_directory_separator,
+};
+use pr_core::text::{cmp_ignore_case, eq_ignore_case, ignore_case_key};
 use pr_core::time::DateTimeUtc;
 
 use super::state::{
-    ActiveLoad, EXPLORER_BATCH_SIZE, EXPLORER_QUERY_TIMEOUT, ExplorerSlot, FolderLoadCoordinator, FolderLoadCx,
-    FolderLoadError, FolderLoadEvent, FolderLoadStep, FolderLoadUpdate, FolderPerf, LOGGED_SKIPPED_LIMIT, LoadPhase,
-    ProbeState, ScanFailure, ScanOutput, WorkerLane,
+    ActiveLoad, CatalogSource, EXPLORER_BATCH_SIZE, EXPLORER_QUERY_TIMEOUT, ExplorerSlot, FolderLoadCoordinator,
+    FolderLoadCx, FolderLoadError, FolderLoadEvent, FolderLoadStep, FolderLoadUpdate, FolderPerf, LOGGED_SKIPPED_LIMIT,
+    ListReport, ListScanOutput, LoadPhase, ProbeState, ScanFailure, ScanOutput, WorkerLane,
 };
 
 /// Everything the scan job needs, captured on the UI thread at load start.
@@ -186,7 +192,283 @@ pub(super) fn run_scan(input: ScanJobInput) -> Result<ScanOutput, ScanFailure> {
     })
 }
 
+/// Everything the scan job of a list needs, captured on the UI thread at load start.
+struct ListScanInput {
+    file_system: Arc<dyn FileSystem>,
+    paths: Arc<[String]>,
+    token: CancelToken,
+    raw_enabled: bool,
+    webp_heic_enabled: bool,
+    raw_pair_mode: RawPairMode,
+    sort_mode: ImageSortMode,
+    perf: Option<Arc<dyn FolderPerf>>,
+    load_generation: i64,
+}
+
+/// The listed photos of one folder.
+struct ListFolder {
+    folder: String,
+    /// `ignore_case_key` of the listed file names.
+    wanted: HashSet<String>,
+}
+
+/// The JPEG and RAW files of one name in one folder: how many there are, and how many of them are listed.
+#[derive(Default)]
+struct Stem {
+    jpeg: u32,
+    raw: u32,
+    wanted_jpeg: u32,
+    wanted_raw: u32,
+}
+
+impl Stem {
+    /// Exactly one JPEG and one RAW: what the folder view pairs.
+    fn is_pair(&self) -> bool {
+        self.jpeg == 1 && self.raw == 1
+    }
+
+    /// A listed half of a pair brings the other one. An ambiguous name never adds a file that was not listed.
+    fn take_all(&self) -> bool {
+        self.is_pair() && self.wanted_jpeg + self.wanted_raw > 0
+    }
+
+    /// One listed JPEG and one listed RAW of an ambiguous name: they pair in the list view only.
+    fn pairs_only_in_list(&self) -> bool {
+        !self.is_pair() && self.wanted_jpeg == 1 && self.wanted_raw == 1
+    }
+}
+
+/// The file names (`ignore_case_key`) that the capture rule adds to the listed ones, and the stems that pair in the
+/// list view only. The folder view gives `<stem>.xmp` of such a stem to no file, so the list must not either.
+fn capture_partners(
+    images: &[(String, Option<FileStat>)],
+    wanted: &HashSet<String>,
+) -> (HashSet<String>, HashSet<String>) {
+    let mut stems: HashMap<String, Stem> = HashMap::new();
+    let mut members: Vec<(String, String)> = Vec::new();
+    for (path, _) in images {
+        let extension = get_extension(path);
+        let is_jpeg = extension_in(JPEG_EXTENSIONS, extension);
+        if !is_jpeg && !extension_in(RAW_EXTENSIONS, extension) {
+            continue;
+        }
+        let stem_key = ignore_case_key(get_file_name_without_extension(path));
+        let name_key = ignore_case_key(get_file_name(path));
+        let listed = u32::from(wanted.contains(&name_key));
+        let stem = stems.entry(stem_key.clone()).or_default();
+        if is_jpeg {
+            stem.jpeg += 1;
+            stem.wanted_jpeg += listed;
+        } else {
+            stem.raw += 1;
+            stem.wanted_raw += listed;
+        }
+        members.push((stem_key, name_key));
+    }
+    let partners = members
+        .into_iter()
+        .filter(|(stem, _)| stems.get(stem).is_some_and(Stem::take_all))
+        .map(|(_, name)| name)
+        .collect();
+    let list_only = stems
+        .into_iter()
+        .filter(|(_, stem)| stem.pairs_only_in_list())
+        .map(|(key, _)| key)
+        .collect();
+    (partners, list_only)
+}
+
+/// The scan job of a list (runs on `WorkerLane::Scan`). Each folder of the list is listed once, without opening a file,
+/// and the listed photos are taken from that listing, with the other half of a capture when the pair mode groups them.
+/// A folder that cannot be listed is counted. When its drive or share root is unreachable too, the other folders of that
+/// root are not tried, so a dead share costs its OS timeout once and not once per folder.
+/// Order: the app's sort (`Default` = by name; never Explorer's), ties by full path.
+fn run_list_scan(input: ListScanInput) -> Result<ListScanOutput, ScanFailure> {
+    let ListScanInput {
+        file_system,
+        paths,
+        token,
+        raw_enabled,
+        webp_heic_enabled,
+        raw_pair_mode,
+        sort_mode,
+        perf,
+        load_generation,
+    } = input;
+    let is_image = |path: &str| is_supported_with(path, raw_enabled, webp_heic_enabled);
+
+    let mut report = ListReport::default();
+    let mut folders: Vec<ListFolder> = Vec::new();
+    let mut folder_at: HashMap<String, usize> = HashMap::new();
+    for path in paths.iter() {
+        if token.is_canceled() {
+            return Err(ScanFailure::Canceled);
+        }
+        let Ok(full) = get_full_path(path) else {
+            report.missing_files += 1;
+            continue;
+        };
+        let Some(folder) = get_directory_name(&full) else {
+            report.missing_files += 1;
+            continue;
+        };
+        if !is_image(&full) {
+            report.unsupported_files += 1;
+            continue;
+        }
+        let at = *folder_at.entry(ignore_case_key(&folder)).or_insert_with(|| {
+            folders.push(ListFolder {
+                folder,
+                wanted: HashSet::new(),
+            });
+            folders.len() - 1
+        });
+        if let Some(listed) = folders.get_mut(at) {
+            listed.wanted.insert(ignore_case_key(get_file_name(&full)));
+        }
+    }
+
+    let mut entries: Vec<CatalogEntry> = Vec::with_capacity(paths.len());
+    let mut sidecar_paths = Vec::new();
+    let mut skipped = Vec::new();
+    let mut dead_roots: HashSet<String> = HashSet::new();
+    for ListFolder { folder, wanted } in folders {
+        if token.is_canceled() {
+            return Err(ScanFailure::Canceled);
+        }
+        let root = folder.get(..root_length(&folder)).unwrap_or_default();
+        let root_key = ignore_case_key(root);
+        let directory = Path::new(&folder);
+        let listed = if dead_roots.contains(&root_key) {
+            None
+        } else if file_system.directory_exists(directory) {
+            let mut interrupted = false;
+            let include = |path: &Path| {
+                if token.is_canceled() {
+                    return false;
+                }
+                let text = path.to_string_lossy();
+                is_image(&text) || (raw_enabled && is_xmp(&text))
+            };
+            file_system
+                .enumerate_files_with_stat(directory, &include, &mut |entry| {
+                    interrupted |= entry.kind == SkippedKind::ListingInterrupted;
+                    skipped.push(entry);
+                })
+                .ok()
+                .map(|files| (files, interrupted))
+        } else {
+            if !root.is_empty() && (root.len() == folder.len() || !file_system.directory_exists(Path::new(root))) {
+                dead_roots.insert(root_key);
+            }
+            None
+        };
+        if token.is_canceled() {
+            return Err(ScanFailure::Canceled);
+        }
+        let Some((files, interrupted)) = listed else {
+            report.unreachable_folders += 1;
+            report.unreachable_files += wanted.len();
+            continue;
+        };
+
+        let mut images = Vec::with_capacity(files.len());
+        let mut sidecars = Vec::new();
+        for (path, stat) in files {
+            // A name with an unpaired surrogate is never a listed photo (see `run_scan`).
+            let Ok(text) = path.into_os_string().into_string() else {
+                continue;
+            };
+            if is_xmp(&text) {
+                sidecars.push(text);
+            } else if is_image(&text) {
+                images.push((text, stat));
+            }
+        }
+        let (partners, list_only) = if raw_pair_mode == RawPairMode::Separate {
+            (HashSet::new(), HashSet::new())
+        } else {
+            capture_partners(&images, &wanted)
+        };
+        sidecar_paths.extend(
+            sidecars
+                .into_iter()
+                .filter(|path| !list_only.contains(&ignore_case_key(get_file_name_without_extension(path)))),
+        );
+        let mut taken: HashSet<String> = HashSet::new();
+        for (text, stat) in images {
+            let key = ignore_case_key(get_file_name(&text));
+            if !(wanted.contains(&key) || partners.contains(&key)) || !taken.insert(key) {
+                continue;
+            }
+            let Ok(mut entry) = CatalogEntry::new(text) else {
+                continue;
+            };
+            if let Some(stat) = stat {
+                entry.length = Some(i64::try_from(stat.length).unwrap_or(i64::MAX));
+                entry.last_write_utc = Some(stat.last_write_utc);
+            }
+            entries.push(entry);
+        }
+        let absent = wanted.iter().filter(|key| !taken.contains(*key)).count();
+        if interrupted {
+            report.unreachable_files += absent;
+        } else {
+            report.missing_files += absent;
+        }
+    }
+    mark(&perf, load_generation, "scanned", i64::try_from(entries.len()).ok());
+
+    // `sort_entries` is stable: what it leaves tied (equal names in different folders) stays in full-path order.
+    entries.sort_by(|a, b| cmp_ignore_case(a.path(), b.path()).then_with(|| a.path().cmp(b.path())));
+    let sort_mode = if sort_mode == ImageSortMode::Default {
+        ImageSortMode::Name
+    } else {
+        sort_mode
+    };
+    let entries = sort_entries(&entries, sort_mode, None);
+    mark(&perf, load_generation, "sorted", None);
+    if token.is_canceled() {
+        return Err(ScanFailure::Canceled);
+    }
+
+    Ok(ListScanOutput {
+        entries,
+        sidecar_paths,
+        skipped,
+        report,
+        raw_pair_mode,
+    })
+}
+
+/// What `begin_load` hands to the load it started.
+struct LoadStart {
+    load_id: u64,
+    token: CancelToken,
+    load_generation: i64,
+    order_gate_released: bool,
+}
+
 impl FolderLoadCoordinator {
+    /// Supersedes the previous load: cancels its token, takes a new token, `load_id` and folder generation, and releases
+    /// its pending-order gate.
+    fn begin_load(&mut self) -> LoadStart {
+        if let Some(previous) = self.active.take() {
+            previous.token.cancel();
+        }
+        let token = CancelToken::new();
+        let load_generation = self.deps.clock.next_folder();
+        // A superseded load's gate must not strand navigation that is waiting on it.
+        let order_gate_released = std::mem::take(&mut self.order_gate_open);
+        self.next_load_id += 1;
+        LoadStart {
+            load_id: self.next_load_id,
+            token,
+            load_generation,
+            order_gate_released,
+        }
+    }
+
     pub(super) fn perf_mark(&self, generation: i64, phase: &str, value: Option<i64>) {
         mark(&self.deps.perf, generation, phase, value);
     }
@@ -223,15 +505,12 @@ impl FolderLoadCoordinator {
             return Err(FolderLoadError::BlankFolder);
         }
 
-        if let Some(previous) = self.active.take() {
-            previous.token.cancel();
-        }
-        let token = CancelToken::new();
-        let load_generation = self.deps.clock.next_folder();
-        // A superseded load's gate must not strand navigation that is waiting on it.
-        let order_gate_released = std::mem::take(&mut self.order_gate_open);
-        self.next_load_id += 1;
-        let load_id = self.next_load_id;
+        let LoadStart {
+            load_id,
+            token,
+            load_generation,
+            order_gate_released,
+        } = self.begin_load();
         let finished = FolderLoadUpdate {
             step: FolderLoadStep::Finished,
             order_gate_released,
@@ -334,6 +613,178 @@ impl FolderLoadCoordinator {
         })
     }
 
+    /// Loads `source`. A folder is [`load`](Self::load). A list supersedes the running load in the same way and then
+    /// scans its folders on `WorkerLane::Scan`: nothing touches the disk on the calling thread. It reads and writes no
+    /// session, asks Explorer nothing and probes no file. The sink gets `reset_caches`, `on_list_ready`, then
+    /// `on_files_skipped` (when a listing skipped something) and `present` (when a photo was found); `initial_path` is
+    /// shown first when it is in the catalog. A failure reaches `on_failed` with the title as the folder.
+    ///
+    /// Errors: `Disposed`; `BlankFolder` for a blank folder (a list may be empty).
+    pub fn load_source(
+        &mut self,
+        cx: &mut FolderLoadCx<'_>,
+        source: &CatalogSource,
+        initial_path: Option<&str>,
+    ) -> Result<FolderLoadUpdate, FolderLoadError> {
+        match source {
+            CatalogSource::Folder(folder) => self.load(cx, folder, initial_path),
+            CatalogSource::List { title, paths } => self.load_list(title, Arc::clone(paths), initial_path),
+        }
+    }
+
+    fn load_list(
+        &mut self,
+        title: &str,
+        paths: Arc<[String]>,
+        initial_path: Option<&str>,
+    ) -> Result<FolderLoadUpdate, FolderLoadError> {
+        if self.disposed {
+            return Err(FolderLoadError::Disposed);
+        }
+        let LoadStart {
+            load_id,
+            token,
+            load_generation,
+            order_gate_released,
+        } = self.begin_load();
+        self.perf_mark(load_generation, "start", None);
+        if let Some(latest) = &self.deps.latest_explorer {
+            latest.set(None);
+        }
+
+        let settings = self.deps.settings_store.current();
+        let raw_enabled = settings.raw_support_enabled;
+        let input = ListScanInput {
+            file_system: Arc::clone(&self.deps.file_system),
+            paths,
+            token: token.clone(),
+            raw_enabled,
+            webp_heic_enabled: settings.webp_heic_support_enabled,
+            raw_pair_mode: if raw_enabled {
+                settings.raw_pair_mode
+            } else {
+                RawPairMode::Separate
+            },
+            sort_mode: settings.image_sort_mode_or_default(),
+            perf: self.deps.perf.clone(),
+            load_generation,
+        };
+        self.deps.worker.submit(
+            WorkerLane::Scan,
+            Box::new(move || FolderLoadEvent::ListScanFinished {
+                load_id,
+                outcome: catch_unwind(AssertUnwindSafe(|| run_list_scan(input))).unwrap_or_else(|payload| {
+                    Err(ScanFailure::Failed(FolderLoadError::Io(std::io::Error::other(
+                        panic_text(payload.as_ref()),
+                    ))))
+                }),
+            }),
+        );
+
+        self.active = Some(ActiveLoad {
+            load_id,
+            folder: title.to_owned(),
+            initial_path: initial_path.map(str::to_owned),
+            token,
+            load_generation,
+            phase: LoadPhase::Scanning,
+            // A list never queries Explorer; the slot is not read.
+            explorer: ExplorerSlot::Failed,
+            skipped: Vec::new(),
+            scanned_files: Arc::from(Vec::new()),
+            interaction_generation: 0,
+            presentation_generation: 0,
+            owns_order_gate: false,
+            probe: ProbeState::None,
+        });
+        Ok(FolderLoadUpdate {
+            step: FolderLoadStep::Pending,
+            order_gate_released,
+        })
+    }
+
+    /// The continuation of a list scan.
+    fn on_list_scan_finished(
+        &mut self,
+        cx: &mut FolderLoadCx<'_>,
+        load_id: u64,
+        outcome: Result<ListScanOutput, ScanFailure>,
+    ) -> FolderLoadUpdate {
+        let Some(active) = self
+            .active
+            .as_ref()
+            .filter(|a| a.load_id == load_id && a.phase == LoadPhase::Scanning)
+        else {
+            return FolderLoadUpdate {
+                step: FolderLoadStep::Ignored,
+                order_gate_released: false,
+            };
+        };
+        let token = active.token.clone();
+        let load_generation = active.load_generation;
+        let title = active.folder.clone();
+        let initial_path = active.initial_path.clone();
+
+        let scan = match outcome {
+            Ok(scan) => scan,
+            Err(ScanFailure::Canceled) => return self.finish_load(cx, load_id),
+            Err(ScanFailure::Failed(error)) => {
+                self.report_load_error(cx, load_id, &error);
+                return self.finish_load(cx, load_id);
+            }
+        };
+        let requested_path = match initial_path.as_deref().map(get_full_path).transpose() {
+            Ok(path) => path,
+            Err(error) => {
+                self.report_load_error(cx, load_id, &FolderLoadError::InvalidPath(error));
+                return self.finish_load(cx, load_id);
+            }
+        };
+        if token.is_canceled() || !self.deps.clock.is_folder_current(load_generation) {
+            return self.finish_load(cx, load_id);
+        }
+
+        let ListScanOutput {
+            entries,
+            sidecar_paths,
+            skipped,
+            report,
+            raw_pair_mode,
+        } = scan;
+        cx.sink.reset_caches();
+        cx.catalog.reset(entries, raw_pair_mode, Some(&sidecar_paths));
+        cx.sink.on_list_ready(&title, count_i32(cx.catalog.count()), &report);
+        if !skipped.is_empty() {
+            self.log_skipped(&title, &skipped);
+            cx.sink.on_files_skipped(&title, &skipped);
+        }
+        self.perf_mark(load_generation, "catalogReady", None);
+
+        if cx.catalog.count() > 0 {
+            let resume_index = requested_path.as_deref().map_or(-1, |path| cx.catalog.index_of(path));
+            let target_index = resume_index.max(0);
+            cx.catalog.set_current(target_index);
+            cx.sink.present(target_index, self.deps.clock.current_navigation());
+        } else {
+            self.deps.clock.next_navigation();
+        }
+        self.finish_load(cx, load_id)
+    }
+
+    fn log_skipped(&self, folder: &str, skipped: &[SkippedEntry]) {
+        let listed: Vec<String> = skipped
+            .iter()
+            .take(LOGGED_SKIPPED_LIMIT)
+            .map(|entry| format!("{} ({})", entry.path.display(), entry.reason))
+            .collect();
+        self.deps.log.warn(&format!(
+            "Folder scan skipped {} unreadable entr(y/ies) in '{}': {}",
+            skipped.len(),
+            folder,
+            listed.join("; ")
+        ));
+    }
+
     /// Submits the Explorer query on its own lane. The job completes the shared handle (also published to
     /// `LatestExplorerSnapshot`) and returns the snapshot; a panic in the provider is a failed query (`None`).
     fn submit_explorer_query(
@@ -399,6 +850,7 @@ impl FolderLoadCoordinator {
         }
         match event {
             FolderLoadEvent::ScanFinished { load_id, outcome } => self.on_scan_finished(cx, load_id, outcome),
+            FolderLoadEvent::ListScanFinished { load_id, outcome } => self.on_list_scan_finished(cx, load_id, outcome),
             FolderLoadEvent::ExplorerFinished { load_id, snapshot } => self.on_explorer_finished(cx, load_id, snapshot),
             FolderLoadEvent::ProbeFinished { load_id, outcome } => self.on_probe_finished(cx, load_id, outcome),
         }
@@ -474,17 +926,7 @@ impl FolderLoadCoordinator {
         cx.sink
             .on_catalog_ready(&folder, count_i32(cx.catalog.count()), &session);
         if !skipped.is_empty() {
-            let listed: Vec<String> = skipped
-                .iter()
-                .take(LOGGED_SKIPPED_LIMIT)
-                .map(|entry| format!("{} ({})", entry.path.display(), entry.reason))
-                .collect();
-            self.deps.log.warn(&format!(
-                "Folder scan skipped {} unreadable entr(y/ies) in '{}': {}",
-                skipped.len(),
-                folder,
-                listed.join("; ")
-            ));
+            self.log_skipped(&folder, &skipped);
             cx.sink.on_files_skipped(&folder, &skipped);
         }
         self.perf_mark(load_generation, "catalogReady", None);

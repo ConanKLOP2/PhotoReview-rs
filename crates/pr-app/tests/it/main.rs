@@ -72,6 +72,7 @@ mod file_hash_spawn_failure;
 mod file_hash_stale;
 mod file_hash_worker_panic;
 mod folder_list;
+mod folder_load_list;
 mod folder_load_load;
 mod folder_load_order;
 mod folder_load_pathlossy;
