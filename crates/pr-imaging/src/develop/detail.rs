@@ -15,8 +15,11 @@ use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout}
 use super::render::{unpremultiply, worker_count};
 use super::{Detail, RenderScale};
 
-/// Rows of one band. Even, as `TILE`, so that every tile starts on the grid of the colour cells.
+/// Most rows of one band. Even, as `TILE`, so that every tile starts on the grid of the colour cells.
 const BAND_ROWS: usize = 192;
+
+/// A slab is not cut into bands of fewer rows than this: each band filters its halo again.
+const LEAST_BAND_ROWS: usize = 64;
 
 /// Columns of one tile.
 const TILE: usize = 256;
@@ -116,7 +119,9 @@ impl DetailPlan {
             return Ok(());
         }
         let halo = self.halo;
-        let slab_rows = band_rows.saturating_mul(threads);
+        // Slabs of nearly the same even height, so that the last one does not leave threads idle.
+        let most = band_rows.saturating_mul(threads);
+        let slab_rows = height.div_ceil(height.div_ceil(most)).next_multiple_of(2).min(most);
         let window_rows = slab_rows.saturating_add(2 * halo).min(height);
         let mut window = zeroed::<u8>(window_rows.saturating_mul(stride))?;
         // The original rows above the next slab, which are overwritten by then.
@@ -124,7 +129,7 @@ impl DetailPlan {
         let across = TILE.min(width) + 2 * halo;
         let down = band_rows.min(height) + 2 * halo;
         let mut scratches = Vec::new();
-        for _ in 0..threads.min(height.div_ceil(band_rows)) {
+        for _ in 0..threads.min(height.div_ceil(band_rows.min(LEAST_BAND_ROWS))) {
             scratches.push(Scratch::new(across, down)?);
         }
 
@@ -152,18 +157,22 @@ impl DetailPlan {
             };
             let source = &source;
             let slab = &mut bytes[y0 * stride..y1 * stride];
+            let rows = (y1 - y0)
+                .div_ceil(threads)
+                .next_multiple_of(2)
+                .max(band_rows.min(LEAST_BAND_ROWS));
             let mut bands = slab
-                .chunks_mut(band_rows.saturating_mul(stride))
+                .chunks_mut(rows.saturating_mul(stride))
                 .enumerate()
                 .zip(scratches.iter_mut());
             std::thread::scope(|scope| {
                 // This thread takes the first band.
                 let first = bands.next();
                 for ((index, band), scratch) in bands {
-                    scope.spawn(move || self.band(source, y0 + index * band_rows, band, scratch, cancel));
+                    scope.spawn(move || self.band(source, y0 + index * rows, band, scratch, cancel));
                 }
                 if let Some(((index, band), scratch)) = first {
-                    self.band(source, y0 + index * band_rows, band, scratch, cancel);
+                    self.band(source, y0 + index * rows, band, scratch, cancel);
                 }
             });
         }
@@ -200,17 +209,36 @@ impl DetailPlan {
     fn load(&self, source: &Source<'_>, tile: Tile, scratch: &mut Scratch) {
         let halo = self.halo;
         let across = tile.width + 2 * halo;
+        // The columns `inside` are pixels of the picture; the others repeat its edge.
+        let inside = halo.saturating_sub(tile.left)..across.min(source.width + halo - tile.left);
+        let first = tile.left.saturating_sub(halo);
         for row in 0..tile.height + 2 * halo {
             let y = (tile.top + row).saturating_sub(halo).min(source.height - 1);
             let from = &source.bytes[(y - source.top) * source.stride..][..source.stride];
-            for column in 0..across {
-                let x = (tile.left + column).saturating_sub(halo).min(source.width - 1);
-                let [blue, green, red] = straight(source.layout, &from[x * PIXEL..][..PIXEL]);
-                let luma = luma_of(blue, green, red);
-                let at = row * across + column;
-                scratch.y[at] = plane_value(luma);
-                scratch.cb[at] = plane_value(i32::from(blue) - luma + 256);
-                scratch.cr[at] = plane_value(i32::from(red) - luma + 256);
+            let mut pixels = &from[first * PIXEL..][..inside.len() * PIXEL];
+            if source.layout == PixelLayout::Pbgra32 && any_translucent(pixels) {
+                let straightened = &mut scratch.straight[..pixels.len()];
+                for (to, from) in straightened.chunks_exact_mut(PIXEL).zip(pixels.chunks_exact(PIXEL)) {
+                    to[..3].copy_from_slice(&straight(source.layout, from));
+                }
+                pixels = straightened;
+            }
+            let at = row * across..(row + 1) * across;
+            let (luma, cb, cr) = (
+                &mut scratch.y[at.clone()],
+                &mut scratch.cb[at.clone()],
+                &mut scratch.cr[at],
+            );
+            split(
+                pixels,
+                &mut luma[inside.clone()],
+                &mut cb[inside.clone()],
+                &mut cr[inside.clone()],
+            );
+            for plane in [luma, cb, cr] {
+                let (left, right) = (plane[inside.start], plane[inside.end - 1]);
+                plane[..inside.start].fill(left);
+                plane[inside.end..].fill(right);
             }
         }
     }
@@ -231,12 +259,13 @@ impl DetailPlan {
         if let Some(color) = self.color {
             let cells = (across / 2, down / 2);
             for (plane, filtered) in [(&scratch.cb, &mut scratch.fcb), (&scratch.cr, &mut scratch.fcr)] {
-                for row in 0..cells.1 {
-                    for column in 0..cells.0 {
-                        let at = 2 * row * across + 2 * column;
+                for (row, target) in scratch.cell.chunks_exact_mut(cells.0).take(cells.1).enumerate() {
+                    let top = &plane[2 * row * across..][..2 * cells.0];
+                    let bottom = &plane[(2 * row + 1) * across..][..2 * cells.0];
+                    for ((value, top), bottom) in target.iter_mut().zip(top.chunks_exact(2)).zip(bottom.chunks_exact(2))
+                    {
                         // Four values of 1..=511.
-                        let sum = plane[at] + plane[at + 1] + plane[at + across] + plane[at + across + 1];
-                        scratch.cell[row * cells.0 + column] = (sum + 2) >> 2;
+                        *value = (top[0] + top[1] + bottom[0] + bottom[1] + 2) >> 2;
                     }
                 }
                 guided(&scratch.cell, cells, color.filter, &mut scratch.sums, filtered);
@@ -245,38 +274,70 @@ impl DetailPlan {
     }
 
     /// Writes the pixels of `tile` over `band`, which still holds their original values.
-    fn write(&self, source: &Source<'_>, tile: Tile, scratch: &Scratch, band: &mut [u8]) {
+    fn write(&self, source: &Source<'_>, tile: Tile, scratch: &mut Scratch, band: &mut [u8]) {
         let halo = self.halo;
         let across = tile.width + 2 * halo;
+        let width = tile.width;
         for row in 0..tile.height {
             let y = halo + row;
-            let target = &mut band[row * source.stride + tile.left * PIXEL..][..tile.width * PIXEL];
-            for (column, pixel) in target.chunks_exact_mut(PIXEL).enumerate() {
-                if source.layout == PixelLayout::Pbgra32 && pixel[3] != 255 {
-                    continue;
+            let at = y * across + halo..y * across + halo + width;
+            // What is added to `Y`, to `Cb` and to `Cr` of each pixel.
+            let luma = &mut scratch.luma[..width];
+            for ((value, &new), &old) in luma.iter_mut().zip(&scratch.y1[at.clone()]).zip(&scratch.y[at.clone()]) {
+                *value = new as i16 - old as i16;
+            }
+            if self.sharpen.is_some() {
+                for (value, &added) in luma.iter_mut().zip(&scratch.sharpened[at.clone()]) {
+                    *value += added;
                 }
-                let x = halo + column;
-                let at = y * across + x;
-                let mut luma = i32::from(scratch.y1[at]) - i32::from(scratch.y[at]);
-                if self.sharpen.is_some() {
-                    luma += i32::from(scratch.sharpened[at]);
+            }
+            let delta = &mut scratch.delta[..width * PIXEL];
+            if let Some(color) = self.color {
+                let cells = across / 2;
+                let strength = color.strength;
+                for (filtered, own, change) in [
+                    (&scratch.fcb, &scratch.cb, &mut scratch.blue),
+                    (&scratch.fcr, &scratch.cr, &mut scratch.red),
+                ] {
+                    upsample(
+                        filtered,
+                        cells,
+                        (halo, y),
+                        &mut scratch.blend,
+                        &mut change[..width.next_multiple_of(2)],
+                    );
+                    for (value, &own) in change[..width].iter_mut().zip(&own[at.clone()]) {
+                        let taken = i32::from(*value) - 16 * i32::from(own);
+                        // At most 511 either way.
+                        *value = ((taken * strength + 2048) >> 12) as i16;
+                    }
                 }
-                let (mut cb, mut cr) = (0, 0);
-                if let Some(color) = self.color {
-                    let cells = across / 2;
-                    let change = |filtered: &[u16], own: u16| {
-                        let taken = upsampled(filtered, cells, x, y) - 16 * i32::from(own);
-                        (taken * color.strength + 2048) >> 12
-                    };
-                    cb = change(&scratch.fcb, scratch.cb[at]);
-                    cr = change(&scratch.fcr, scratch.cr[at]);
+                let changes = luma.iter().zip(&scratch.blue[..width]).zip(&scratch.red[..width]);
+                for (target, ((&luma, &cb), &cr)) in delta.chunks_exact_mut(PIXEL).zip(changes) {
+                    // The change of green that keeps the change of `Y` at `luma`, rounded half away from zero.
+                    let rest = 54 * i32::from(cr) + 19 * i32::from(cb);
+                    // Below 37_500, as `cb` and `cr` are at most 511 either way.
+                    let size = ((rest.unsigned_abs() as u16 + 91) / 183) as i16;
+                    let green = if rest < 0 { size } else { -size };
+                    target.copy_from_slice(&[luma + cb, luma + green, luma + cr, 0]);
                 }
-                // The change of green that keeps the change of `Y` at `luma`, rounded half away from zero.
-                let rest = 54 * cr + 19 * cb;
-                let green = -((rest + 91 * rest.signum()) / 183);
-                pixel[0] = level(i32::from(pixel[0]) + luma + cb);
-                pixel[1] = level(i32::from(pixel[1]) + luma + green);
-                pixel[2] = level(i32::from(pixel[2]) + luma + cr);
+            } else {
+                for (target, &luma) in delta.chunks_exact_mut(PIXEL).zip(luma.iter()) {
+                    target.copy_from_slice(&[luma, luma, luma, 0]);
+                }
+            }
+            let target = &mut band[row * source.stride + tile.left * PIXEL..][..width * PIXEL];
+            if source.layout == PixelLayout::Pbgra32 {
+                for (delta, pixel) in delta.chunks_exact_mut(PIXEL).zip(target.chunks_exact(PIXEL)) {
+                    let keep = i16::from(pixel[3] == 255);
+                    for value in delta {
+                        *value *= keep;
+                    }
+                }
+            }
+            for (byte, &delta) in target.iter_mut().zip(delta.iter()) {
+                // The cast is of 0..=255.
+                *byte = (i16::from(*byte) + delta).clamp(0, 255) as u8;
             }
         }
     }
@@ -324,37 +385,44 @@ impl Sharpen {
     fn run(&self, tile: Tile, halo: usize, scratch: &mut Scratch) {
         let across = tile.width + 2 * halo;
         let reach = self.weights.len().saturating_sub(1);
-        let columns = halo..halo + tile.width;
+        let width = tile.width;
+        let sum = &mut scratch.sums.values[..width];
         for row in halo - reach..halo + tile.height + reach {
-            for column in columns.clone() {
-                let sum = self.blur(&scratch.y1, row * across + column, 1);
-                scratch.h4[row * across + column] = u16::try_from((sum + 128) >> 8).unwrap_or(u16::MAX);
+            let at = row * across + halo;
+            self.blur(&scratch.y1, at, 1, sum);
+            for (value, &sum) in scratch.h4[at..at + width].iter_mut().zip(sum.iter()) {
+                // At most 16 * 511.
+                *value = ((sum + 128) >> 8) as u16;
             }
         }
         for row in halo..halo + tile.height {
-            for column in columns.clone() {
-                let at = row * across + column;
-                let blurred = (self.blur(&scratch.h4, at, across) + 2048) >> 12;
+            let at = row * across + halo;
+            self.blur(&scratch.h4, at, across, sum);
+            let target = scratch.sharpened[at..at + width].iter_mut();
+            for ((target, &sum), &own) in target.zip(sum.iter()).zip(&scratch.y1[at..at + width]) {
                 // Both are 0..=4080.
-                let difference = 16 * i32::from(scratch.y1[at]) - i32::try_from(blurred).unwrap_or(0);
+                let difference = 16 * i32::from(own) - ((sum + 2048) >> 12) as i32;
                 let index = usize::try_from(difference + GAIN_OFFSET).unwrap_or(0);
-                scratch.sharpened[at] = self.change.get(index).copied().unwrap_or(0);
+                *target = self.change.get(index).copied().unwrap_or(0);
             }
         }
     }
 
-    /// The kernel over the values `step` apart around `at`.
-    fn blur(&self, plane: &[u16], at: usize, step: usize) -> u32 {
-        let mut sum = 0;
-        for (distance, &weight) in self.weights.iter().enumerate() {
-            let offset = distance * step;
-            let mut pair = u32::from(plane[at + offset]);
-            if distance > 0 {
-                pair += u32::from(plane[at - offset]);
-            }
-            sum += weight * pair;
+    /// The kernel over the values `step` apart around each of the `sum.len()` values from `at` on.
+    fn blur(&self, plane: &[u16], at: usize, step: usize, sum: &mut [u32]) {
+        let length = sum.len();
+        let row = |start: usize| &plane[start..start + length];
+        let weight = self.weights.first().copied().unwrap_or(0);
+        for (sum, &value) in sum.iter_mut().zip(row(at)) {
+            *sum = weight * u32::from(value);
         }
-        sum
+        for (distance, &weight) in self.weights.iter().enumerate().skip(1) {
+            let pairs = row(at - distance * step).iter().zip(row(at + distance * step));
+            for (sum, (&before, &after)) in sum.iter_mut().zip(pairs) {
+                // Two values of at most 4080.
+                *sum += weight * u32::from(before + after);
+            }
+        }
     }
 }
 
@@ -404,7 +472,7 @@ struct Tile {
     height: usize,
 }
 
-/// The planes of one thread, row by row over a tile and its halo.
+/// The planes of one thread, row by row over a tile and its halo, and its working rows.
 #[derive(Debug)]
 struct Scratch {
     y: Vec<u16>,
@@ -417,6 +485,15 @@ struct Scratch {
     fcb: Vec<u16>,
     fcr: Vec<u16>,
     sums: Sums,
+    /// A row of pixels without their alpha.
+    straight: Vec<u8>,
+    /// A row of cells between two rows of them, times 4.
+    blend: Vec<u16>,
+    /// What one row of the tile changes: `Y`, `Cb`, `Cr`, and then the four bytes of each pixel.
+    luma: Vec<i16>,
+    blue: Vec<i16>,
+    red: Vec<i16>,
+    delta: Vec<i16>,
 }
 
 impl Scratch {
@@ -434,13 +511,19 @@ impl Scratch {
             fcb: zeroed(cells)?,
             fcr: zeroed(cells)?,
             sums: Sums {
-                first: zeroed(pixels)?,
-                second: zeroed(pixels)?,
                 a: zeroed(pixels)?,
                 b: zeroed(pixels)?,
-                rows: zeroed(pixels)?,
                 columns: zeroed(across)?,
+                squares: zeroed(across)?,
+                values: zeroed(across)?,
+                windows: zeroed(across)?,
             },
+            straight: zeroed(across.saturating_mul(PIXEL))?,
+            blend: zeroed(across / 2)?,
+            luma: zeroed(across)?,
+            blue: zeroed(across)?,
+            red: zeroed(across)?,
+            delta: zeroed(across.saturating_mul(PIXEL))?,
         })
     }
 }
@@ -448,16 +531,16 @@ impl Scratch {
 /// The working memory of [`guided`].
 #[derive(Debug)]
 struct Sums {
-    /// The sums of the values, then `a`.
-    first: Vec<u32>,
-    /// The sums of the squares, then `b`.
-    second: Vec<u32>,
-    /// The sums of `a`.
     a: Vec<u32>,
-    /// The sums of `b`.
     b: Vec<u32>,
-    rows: Vec<u32>,
+    /// The sums down the columns of a window, of the values or of `a`.
     columns: Vec<u32>,
+    /// The same of the squares or of `b`.
+    squares: Vec<u32>,
+    /// The sums over the whole windows of one row, of the values or of `a`; also the blur of sharpening.
+    values: Vec<u32>,
+    /// The same of the squares or of `b`.
+    windows: Vec<u32>,
 }
 
 fn zeroed<T: Clone + Default>(len: usize) -> Result<Vec<T>, PixelBufferError> {
@@ -472,97 +555,162 @@ fn zeroed<T: Clone + Default>(len: usize) -> Result<Vec<T>, PixelBufferError> {
 }
 
 /// The guided filter of `plane` (values of at most 511, a window of at most 81) with itself. `out` is set where the
-/// whole window of windows lies inside the plane, `2 * radius` from its sides. Every sum fits a `u32`, and
-/// `variance * 2^20` fits a `u64`.
+/// whole window of windows lies inside the plane, `2 * radius` from its sides. Every sum fits a `u32`.
 fn guided(plane: &[u16], size: (usize, usize), filter: Guided, sums: &mut Sums, out: &mut [u16]) {
-    let (width, height) = size;
-    let radius = filter.radius;
-    let side = 2 * radius + 1;
-    let count = u32::try_from(side * side).unwrap_or(u32::MAX);
+    // A radius is 1..=4; a side known to the compiler turns the divisions by the size of a window into multiplications.
+    match filter.radius {
+        1 => guided_of::<3>(plane, size, filter.eps, sums, out),
+        2 => guided_of::<5>(plane, size, filter.eps, sums, out),
+        3 => guided_of::<7>(plane, size, filter.eps, sums, out),
+        _ => guided_of::<9>(plane, size, filter.eps, sums, out),
+    }
+}
+
+/// [`guided`] with windows of side `SIDE`.
+fn guided_of<const SIDE: usize>(
+    plane: &[u16],
+    (width, height): (usize, usize),
+    eps: u32,
+    sums: &mut Sums,
+    out: &mut [u16],
+) {
+    let radius = SIDE / 2;
+    let count = (SIDE * SIDE) as u32;
+    let noise = (u64::from(count) * u64::from(count) * u64::from(eps)) as f64;
     let Sums {
-        first,
-        second,
         a,
         b,
-        rows,
         columns,
+        squares,
+        values,
+        windows,
     } = sums;
-    box_sum(|i| u32::from(plane[i]), size, 0, radius, rows, columns, first);
-    let square = |i: usize| u32::from(plane[i]) * u32::from(plane[i]);
-    box_sum(square, size, 0, radius, rows, columns, second);
-    let noise = u64::from(count) * u64::from(count) * u64::from(filter.eps);
+    let (columns, squares) = (&mut columns[..width], &mut squares[..width]);
+
+    // `a` and `b` of every window of the plane.
+    let line = |y: usize| &plane[y * width..][..width];
+    columns.fill(0);
+    squares.fill(0);
+    for y in 0..SIDE - 1 {
+        for ((column, square), &value) in columns.iter_mut().zip(&mut *squares).zip(line(y)) {
+            *column += u32::from(value);
+            *square += u32::from(value) * u32::from(value);
+        }
+    }
+    let length = width - 2 * radius;
     for y in radius..height - radius {
-        let span = y * width + radius..y * width + width - radius;
-        for (own, squares) in first[span.clone()].iter_mut().zip(&mut second[span]) {
-            let sum = *own;
-            let variance = u64::from(count * *squares - sum * sum) * 256;
-            // Below 4096, as `noise` is above 0.
-            let share = u32::try_from((variance << 12) / (variance + noise)).unwrap_or(0);
-            *own = share;
-            *squares = (4096 - share) * sum / count;
+        for ((column, square), &value) in columns.iter_mut().zip(&mut *squares).zip(line(y + radius)) {
+            *column += u32::from(value);
+            *square += u32::from(value) * u32::from(value);
+        }
+        let (values, windows) = (&mut values[..length], &mut windows[..length]);
+        window_sums::<SIDE>(columns, values);
+        window_sums::<SIDE>(squares, windows);
+        let at = y * width + radius..y * width + radius + length;
+        let targets = a[at.clone()].iter_mut().zip(&mut b[at]);
+        for ((a, b), (&sum, &square)) in targets.zip(values.iter().zip(windows.iter())) {
+            // At most 81 * 81 * 511 * 511, which fits an `i32`.
+            let variance = f64::from((count * square - sum * sum) as i32);
+            // floor(variance * 2^20 / (variance * 256 + noise)), below 4096 as `noise` is above 0. Both sides are exact,
+            // and the quotient is too far from the next integer for the rounding of the division to reach it.
+            let share = (variance * 1_048_576.0 / (variance * 256.0 + noise)) as i32;
+            *a = share as u32;
+            *b = (4096 - share as u32) * sum / count;
+        }
+        for ((column, square), &value) in columns.iter_mut().zip(&mut *squares).zip(line(y - radius)) {
+            *column -= u32::from(value);
+            *square -= u32::from(value) * u32::from(value);
         }
     }
-    box_sum(|i| first[i], size, radius, radius, rows, columns, a);
-    box_sum(|i| second[i], size, radius, radius, rows, columns, b);
+
+    // The means of `a` and `b` over the windows around each pixel.
+    let span = |y: usize| y * width + radius..y * width + width - radius;
+    columns.fill(0);
+    squares.fill(0);
+    let (columns, squares) = (&mut columns[..length], &mut squares[..length]);
+    for y in radius..radius + SIDE - 1 {
+        add(columns, &a[span(y)]);
+        add(squares, &b[span(y)]);
+    }
+    let length = width - 4 * radius;
     for y in 2 * radius..height - 2 * radius {
-        let span = y * width + 2 * radius..y * width + width - 2 * radius;
-        let values = a[span.clone()].iter().zip(&b[span.clone()]).zip(&plane[span.clone()]);
-        for (target, ((&a, &b), &own)) in out[span].iter_mut().zip(values) {
-            let value = (a * u32::from(own) + b + count * 2048) / (count * 4096);
-            *target = u16::try_from(value).unwrap_or(u16::MAX);
+        add(columns, &a[span(y + radius)]);
+        add(squares, &b[span(y + radius)]);
+        let (values, windows) = (&mut values[..length], &mut windows[..length]);
+        window_sums::<SIDE>(columns, values);
+        window_sums::<SIDE>(squares, windows);
+        let at = y * width + 2 * radius..y * width + 2 * radius + length;
+        let sums = values.iter().zip(windows.iter()).zip(&plane[at.clone()]);
+        for (target, ((&a, &b), &own)) in out[at].iter_mut().zip(sums) {
+            // At most 511.
+            *target = (((a * u32::from(own) + b + count * 2048) >> 12) / count) as u16;
         }
+        remove(columns, &a[span(y - radius)]);
+        remove(squares, &b[span(y - radius)]);
     }
 }
 
-/// The sum of `source` over the window of side `2 * radius + 1` around every position whose window lies at least `inset`
-/// inside the plane of `size`, which holds at least one such window.
-fn box_sum(
-    source: impl Fn(usize) -> u32,
-    (width, height): (usize, usize),
-    inset: usize,
-    radius: usize,
-    rows: &mut [u32],
-    columns: &mut [u32],
-    out: &mut [u32],
-) {
-    let first = inset + radius;
-    let end_x = width - first;
-    let end_y = height - first;
-    for y in inset..height - inset {
-        let row = y * width;
-        let mut sum: u32 = (row + inset..=row + inset + 2 * radius).map(&source).sum();
-        rows[row + first] = sum;
-        let start = row + first + 1;
-        for (offset, total) in rows[start..row + end_x].iter_mut().enumerate() {
-            let at = start + offset;
-            sum = sum + source(at + radius) - source(at - radius - 1);
-            *total = sum;
-        }
-    }
-    for (x, column) in columns.iter_mut().enumerate().take(end_x).skip(first) {
-        *column = (inset..=inset + 2 * radius).map(|y| rows[y * width + x]).sum();
-    }
-    let length = end_x - first;
-    for y in first..end_y {
-        if y > first {
-            let added = &rows[(y + radius) * width + first..][..length];
-            let dropped = &rows[(y - radius - 1) * width + first..][..length];
-            for ((column, add), drop) in columns[first..end_x].iter_mut().zip(added).zip(dropped) {
-                *column = *column + add - drop;
-            }
-        }
-        out[y * width + first..y * width + end_x].copy_from_slice(&columns[first..end_x]);
+fn add(sums: &mut [u32], values: &[u32]) {
+    for (sum, &value) in sums.iter_mut().zip(values) {
+        *sum += value;
     }
 }
 
-/// 16 times the value of the cell plane (rows of `cells`) at pixel `(x, y)` of the planes, both at least 2: weights 3
-/// to 1 between its own cell and the nearer one beside it, on each axis.
-fn upsampled(plane: &[u16], cells: usize, x: usize, y: usize) -> i32 {
-    let (column, row) = (x / 2, y / 2);
-    let side = if x % 2 == 0 { column - 1 } else { column + 1 };
+fn remove(sums: &mut [u32], values: &[u32]) {
+    for (sum, &value) in sums.iter_mut().zip(values) {
+        *sum -= value;
+    }
+}
+
+/// `out[i]` is the sum of the `SIDE` values of `columns` from `i` on.
+fn window_sums<const SIDE: usize>(columns: &[u32], out: &mut [u32]) {
+    let length = out.len();
+    out.copy_from_slice(&columns[..length]);
+    for offset in 1..SIDE {
+        add(out, &columns[offset..offset + length]);
+    }
+}
+
+/// Whether `pixels` hold an alpha other than 0 and 255.
+fn any_translucent(pixels: &[u8]) -> bool {
+    pixels
+        .chunks_exact(PIXEL)
+        .fold(false, |any, pixel| any | (pixel[3].wrapping_sub(1) < 254))
+}
+
+/// `Y`, `Cb + 256` and `Cr + 256` of the pixels, blue first.
+fn split(pixels: &[u8], luma: &mut [u16], cb: &mut [u16], cr: &mut [u16]) {
+    let targets = luma.iter_mut().zip(cb).zip(cr);
+    for (pixel, ((luma, cb), cr)) in pixels.chunks_exact(PIXEL).zip(targets) {
+        let word = u32::from_le_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]);
+        let [blue, green, red] = [word & 255, (word >> 8) & 255, (word >> 16) & 255].map(|value| value as u16);
+        // At most 255 * 256 + 128.
+        *luma = (54 * red + 183 * green + 19 * blue + 128) >> 8;
+        *cb = blue + 256 - *luma;
+        *cr = red + 256 - *luma;
+    }
+}
+
+/// 16 times the values of the cell plane (rows of `cells`) at the pixels of row `y` of the planes, `out.len()` of them
+/// from the even column `left` on: weights 3 to 1 between the own cell and the nearer one beside it, on each axis.
+/// `left` and `y` are at least 2, `out.len()` is even.
+fn upsample(plane: &[u16], cells: usize, (left, y): (usize, usize), blend: &mut [u16], out: &mut [i16]) {
+    let row = y / 2;
     let other = if y % 2 == 0 { row - 1 } else { row + 1 };
-    let at = |column: usize, row: usize| i32::from(plane[row * cells + column]);
-    9 * at(column, row) + 3 * at(side, row) + 3 * at(column, other) + at(side, other)
+    // The cells of the pixels and one more at each side.
+    let start = left / 2 - 1;
+    let blend = &mut blend[..out.len() / 2 + 2];
+    let own = &plane[row * cells + start..][..blend.len()];
+    let next = &plane[other * cells + start..][..blend.len()];
+    for ((value, &own), &next) in blend.iter_mut().zip(own).zip(next) {
+        *value = 3 * own + next;
+    }
+    let beside = blend.iter().zip(&blend[1..]).zip(&blend[2..]);
+    for (pair, ((&before, &own), &after)) in out.chunks_exact_mut(2).zip(beside) {
+        // At most 16 * 511.
+        pair[0] = (3 * own + before) as i16;
+        pair[1] = (3 * own + after) as i16;
+    }
 }
 
 /// The colour of `pixel`, blue first, not premultiplied; a pixel with alpha 0 is taken as stored.
@@ -577,19 +725,6 @@ fn straight(layout: PixelLayout, pixel: &[u8]) -> [u8; 3] {
     } else {
         [pixel[0], pixel[1], pixel[2]]
     }
-}
-
-fn luma_of(blue: u8, green: u8, red: u8) -> i32 {
-    (54 * i32::from(red) + 183 * i32::from(green) + 19 * i32::from(blue) + 128) >> 8
-}
-
-/// `value` is 0..=511.
-fn plane_value(value: i32) -> u16 {
-    u16::try_from(value).unwrap_or(0)
-}
-
-fn level(value: i32) -> u8 {
-    u8::try_from(value.clamp(0, 255)).unwrap_or(u8::MAX)
 }
 
 #[cfg(test)]
