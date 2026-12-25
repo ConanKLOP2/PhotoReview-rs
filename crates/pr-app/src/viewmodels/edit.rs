@@ -123,9 +123,9 @@ pub enum EditParam {
 }
 
 impl EditParam {
-    /// In the order of the panel's rows and of Up and Down. Lists only the values that have a panel; the colour mix,
-    /// sharpening, noise and vignette values join with their panels (lanes U1 and U2).
-    pub const ALL: [Self; 18] = [
+    /// In the order of the panel's rows and of Up and Down. Lists only the values that have a panel; only the colour
+    /// mix is still missing.
+    pub const ALL: [Self; 26] = [
         Self::Exposure,
         Self::Temperature,
         Self::Tint,
@@ -139,6 +139,14 @@ impl EditParam {
         Self::CurveLow,
         Self::CurveMiddle,
         Self::CurveHigh,
+        Self::Sharpen,
+        Self::SharpenRadius,
+        Self::SharpenThreshold,
+        Self::NoiseLuminance,
+        Self::NoiseColor,
+        Self::VignetteAmount,
+        Self::VignetteMidpoint,
+        Self::VignetteFeather,
         Self::CropRatio,
         Self::CropSize,
         Self::CropX,

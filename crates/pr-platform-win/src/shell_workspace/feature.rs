@@ -652,7 +652,11 @@ impl WorkspaceFeature {
                 *self.pending_menu.borrow_mut() = Some((path.clone(), *folder));
                 self.open_pending_menu();
             }
-            PanelAction::Develop(pressed) | PanelAction::Curve(pressed) | PanelAction::Geometry(pressed) => {
+            PanelAction::Develop(pressed)
+            | PanelAction::Curve(pressed)
+            | PanelAction::Sharpness(pressed)
+            | PanelAction::Effects(pressed)
+            | PanelAction::Geometry(pressed) => {
                 inner.update_view_model(|vm| panels::apply(vm, &action));
                 if let Ok(view_model) = inner.view_model().try_borrow() {
                     develop::keep_scroll(&mut self.ui.borrow_mut(), &view_model, pressed);

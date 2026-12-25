@@ -11,6 +11,7 @@ use pr_app::coordinators::export::{
     ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter,
 };
 use pr_core::abstractions::FileSystem;
+use pr_core::edit::recipe::EditRecipe;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{
     DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage, SourceBytes,
@@ -47,9 +48,33 @@ fn picture(width: i32, height: i32, degraded: bool) -> Result<Arc<dyn DecodedIma
     Ok(Arc::new(image))
 }
 
+/// Edges and noise for the detail filters to work on: blocks of two greys with a small ripple, each channel its own.
+fn textured() -> Result<Arc<dyn DecodedImageView>, DecodeError> {
+    let (width, height) = (32_i32, 24_i32);
+    let mut pixels = PixelBuffer::allocate(width, height, PixelLayout::Bgr32).expect("allocate");
+    let row = usize::try_from(width).expect("width") * 4;
+    for (at, byte) in pixels.bytes_mut().expect("bytes").iter_mut().enumerate() {
+        let (x, y, channel) = ((at % row) / 4, at / row, at % 4);
+        let base: usize = if (x / 4 + y / 4) % 2 == 0 { 70 } else { 170 };
+        *byte = u8::try_from(base + (x * 7 + y * 13 + channel * 29) % 23).expect("a byte");
+    }
+    let bytes = pixels.byte_count();
+    let image = DecodedImage::new(
+        PlatformImage::Pixels(Arc::new(pixels)),
+        width,
+        height,
+        bytes,
+        DecodedImageOptions::default(),
+    )
+    .expect("decoded image");
+    Ok(Arc::new(image))
+}
+
 #[derive(Default)]
 struct Decoder {
     degraded: bool,
+    /// Decodes [`textured`] instead of a flat grey.
+    textured: bool,
     /// Cancelled while decoding.
     cancels: Option<CancelToken>,
     calls: Mutex<usize>,
@@ -67,7 +92,11 @@ impl ImageDecoder for Decoder {
         if let Some(cancel) = &self.cancels {
             cancel.cancel();
         }
-        let image = picture(16, 8, self.degraded)?;
+        let image = if self.textured {
+            textured()?
+        } else {
+            picture(16, 8, self.degraded)?
+        };
         if let PlatformImage::Pixels(pixels) = image.platform_image() {
             *lock(&self.decoded) = Arc::downgrade(pixels);
             *lock(&self.decoded_id) = pixels.id();
@@ -301,6 +330,59 @@ fn the_preview_and_the_export_give_equal_bytes_for_the_same_pixels_and_look() {
 
     assert_eq!((exported.width, exported.height), (preview.width(), preview.height()));
     assert_eq!(*lock(&encoded), [preview.bytes().expect("bytes").to_vec()]);
+}
+
+#[test]
+fn an_export_with_sharpening_noise_reduction_and_a_vignette_equals_the_screen_render() {
+    let mut recipe = EditRecipe::default();
+    recipe.develop.detail.sharpen = 100;
+    recipe.develop.detail.radius = 5;
+    recipe.develop.detail.noise_luminance = 40;
+    recipe.develop.detail.noise_color = 40;
+    recipe.develop.vignette.amount = -80;
+    recipe.geometry.turns = 1;
+    recipe.crop = Some(CropRecipe {
+        size: 750,
+        ..CropRecipe::default()
+    });
+    let decoded = textured().expect("picture");
+    let screen = |recipe: &EditRecipe| {
+        let image = render_platform_image(
+            decoded.platform_image(),
+            &ExportEdit::of(recipe),
+            RenderScale::FULL,
+            &CancelToken::new(),
+        )
+        .expect("render")
+        .expect("an edited picture");
+        image.as_pixels().expect("pixels").bytes().expect("bytes").to_vec()
+    };
+    let expected = screen(&recipe);
+    // Each of the filters changes this picture, so equal bytes below mean the export ran it.
+    let mut without = recipe.clone();
+    without.develop.detail.sharpen = 0;
+    assert_ne!(screen(&without), expected, "sharpening");
+    let mut without = recipe.clone();
+    without.develop.detail.noise_luminance = 0;
+    without.develop.detail.noise_color = 0;
+    assert_ne!(screen(&without), expected, "noise reduction");
+    let mut without = recipe.clone();
+    without.develop.vignette.amount = 0;
+    assert_ne!(screen(&without), expected, "vignette");
+
+    let disk = disk();
+    let decoder = Arc::new(Decoder {
+        textured: true,
+        ..Decoder::default()
+    });
+    let (exporter, encoded) = exporter(disk.clone(), decoder);
+    let mut edited = request(SOURCE);
+    edited.edit = ExportEdit::of(&recipe);
+
+    run(&exporter, &edited).expect("export");
+
+    assert_eq!(*lock(&encoded), [expected]);
+    assert_eq!(read(&disk, SOURCE), b"original");
 }
 
 #[test]
