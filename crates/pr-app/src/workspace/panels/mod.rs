@@ -44,6 +44,7 @@ pub mod keywords;
 pub mod navigator;
 pub mod presets;
 pub mod rating;
+pub mod searches;
 pub mod sharpness;
 
 /// What the window knows that the view model does not.
@@ -93,6 +94,7 @@ pub(crate) fn want(vm: &mut MainViewModel, visible: &[PanelKind]) -> ChangeSet {
     let mut result = histogram::want(vm, visible.contains(&PanelKind::Histogram));
     result.merge(folders::want(vm, visible.contains(&PanelKind::Folders)));
     result.merge(keywords::want(vm, visible.contains(&PanelKind::Keywords)));
+    result.merge(searches::want(vm, visible.contains(&PanelKind::Searches)));
     // A drag cannot outlive its slider (the panel is closed or gone in mid-drag).
     // The crop frame is dragged without that panel.
     let holder = vm.edit_drag_param().map(edit_rows::panel_of);
@@ -177,6 +179,7 @@ registry! {
     Folders => folders, Left;
     Collections => collections, Left;
     Filters => filters, Left;
+    Searches => searches, Left;
     Export => export, LeftFooter;
     Histogram => histogram, Right;
     Rating => rating, Right;
@@ -229,7 +232,7 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
                 | PanelKind::Geometry
                 | PanelKind::History
                 | PanelKind::Crop => !library,
-                PanelKind::Folders | PanelKind::Filters | PanelKind::Details => library,
+                PanelKind::Folders | PanelKind::Filters | PanelKind::Searches | PanelKind::Details => library,
                 // They share the zoom place of the toolbar.
                 PanelKind::ToolZoom => chrome.view != WorkspaceView::Grid,
                 PanelKind::ToolCell => chrome.view == WorkspaceView::Grid,

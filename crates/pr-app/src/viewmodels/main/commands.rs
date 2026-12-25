@@ -527,6 +527,10 @@ impl MainViewModel {
             self.hold_for_collections(waiter);
             return false;
         }
+        if self.searches_outstanding() {
+            self.hold_for_searches(waiter);
+            return false;
+        }
         if let Some(metadata) = self.metadata.as_ref().filter(|_| self.metadata_outstanding()) {
             metadata.add_idle_waiter(waiter);
             return false;
@@ -1169,6 +1173,7 @@ impl MainViewModel {
             // Rust-only (E4): a failed save is tried once more, by `show_close_deferred_status`.
             self.metadata_outstanding()
                 || self.collections_outstanding()
+                || self.searches_outstanding()
                 || self.edit_outstanding()
                 || self.edit_retry_waiting()
                 // Rust-only (W4).

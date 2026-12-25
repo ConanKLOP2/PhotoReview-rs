@@ -61,7 +61,8 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
         .library_view()
         .map(|(filter, sort)| (filter.clone(), sort))
         .unwrap_or_default();
-    let can_clear = !filter.is_empty() || sort.is_some() || vm.library_collection().is_some();
+    let can_clear =
+        !filter.is_empty() || sort.is_some() || vm.library_collection().is_some() || vm.library_search().is_some();
     Snapshot {
         bar: Some(Bar {
             folder_epoch: vm.folder_load_epoch(),

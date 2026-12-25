@@ -41,6 +41,7 @@ use super::library::LibraryState;
 use super::navigation::{Deferred, OwnershipRequest, PendingOpen};
 use super::notify_move::SinkLog;
 use super::rating::{AfterWrites, RatingSwitch, RatingSwitchEvent};
+use super::searches::{SearchesEvent, SearchesState};
 use super::workspace::{WorkspaceEvent, WorkspaceState};
 use crate::coordinators::batch_files::BatchFilesEvent;
 use crate::coordinators::develop::{EditSource, ToneRenderer};
@@ -716,6 +717,8 @@ pub enum MainEvent {
     Index(IndexEvent),
     /// Rust-only (L8): a collection job finished, or the gate it waited for became free.
     Collections(CollectionsEvent),
+    /// Rust-only: a saved filter job finished.
+    Searches(SearchesEvent),
     /// Rust-only (E6): the running JPEG export moved on or ended.
     Export(ExportEvent),
     /// Rust-only (E4): a recipe was read or stored, or the save delay elapsed.
@@ -963,6 +966,8 @@ pub struct MainViewModel {
     pub(super) library: LibraryState,
     // ---- Rust-only (L8): collections (`collections`) ----
     pub(super) collections: CollectionsState,
+    // ---- Rust-only: saved filters (`searches`) ----
+    pub(super) searches: SearchesState,
 
     // ---- Rust-only (C6): the photos marked for a survey (the survey itself lives in the presenter) ----
     pub(super) survey_marks: SurveyMarks,
@@ -1094,6 +1099,7 @@ impl MainViewModel {
             close_failures: Vec::new(),
             library: LibraryState::default(),
             collections: CollectionsState::default(),
+            searches: SearchesState::default(),
             survey_marks: SurveyMarks::default(),
             selection: PhotoSelection::default(),
             batch: BatchState::default(),
@@ -1518,6 +1524,7 @@ impl MainViewModel {
             && self.jpeg_switch.is_idle()
             && !self.library.index_busy()
             && self.collections.idle()
+            && self.searches.idle()
             && !self.is_exporting()
             && !self.edit_busy()
             && !self.workspace_outstanding()
@@ -1565,7 +1572,7 @@ impl MainViewModel {
     /// `navigation::on_sibling_found`, `OverlaySiblings` -> `on_overlay_siblings` (this file), `Ownership` ->
     /// `navigation::on_ownership_decided`, `GateTurn` -> `commands::on_gate_turn`, `GateReleased` -> `commands::on_gate_released`, `Metadata` ->
     /// `rating::handle_metadata_event`, `Index` -> `library::handle_index_event`, `Collections` ->
-    /// `collections::handle_collections_event`, `Export` -> `export::handle_export_event`.
+    /// `collections::handle_collections_event`, `Searches` -> `searches::handle_searches_event`, `Export` -> `export::handle_export_event`.
     pub(super) fn dispatch(&mut self, event: MainEvent) -> ChangeSet {
         match event {
             MainEvent::FolderLoad(event) => self.handle_folder_event(event),
@@ -1580,6 +1587,7 @@ impl MainViewModel {
             MainEvent::RatingSwitch(event) => self.handle_rating_switch(event),
             MainEvent::Index(event) => self.handle_index_event(event),
             MainEvent::Collections(event) => self.handle_collections_event(event),
+            MainEvent::Searches(event) => self.handle_searches_event(event),
             MainEvent::Export(event) => self.handle_export_event(event),
             MainEvent::Edit(event) => self.handle_edit_event(event),
             MainEvent::Workspace(event) => self.handle_workspace_event(event),

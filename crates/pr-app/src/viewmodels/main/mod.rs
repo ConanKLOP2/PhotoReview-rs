@@ -12,6 +12,7 @@
 //! | `keywords` | Rust-only: adding and removing keywords |
 //! | `library` | Rust-only (L5): the filtered or sorted view and its metadata index |
 //! | `collections` | Rust-only (L8): collections and the Quick Collection |
+//! | `searches` | Rust-only: saved filters and their rule editor |
 //! | `export` | Rust-only (E6): the JPEG export |
 //! | `edit` | Rust-only (E4): edit mode and its delayed saves |
 //! | `batch` | Rust-only (multi-select): the Delete of the selected photos and its Undo |
@@ -37,6 +38,7 @@ pub mod notify_move;
 mod rating;
 pub mod rename;
 pub mod rename_prompt;
+mod searches;
 mod selection;
 pub mod session;
 pub mod state;
@@ -50,6 +52,7 @@ pub use edit::EditEvent;
 pub use keywords::{KeywordPrompt, KeywordTarget};
 pub use navigation::{OpenFolderError, OpenPurpose, OwnershipRequest};
 pub use notify_move::{SinkLog, remember_move_copy_folder};
+pub use searches::{DraftView, RuleField, SearchAction, SearchDone, SearchRow, SearchesEvent, SearchesView};
 pub use selection::SelectKind;
 pub use state::{
     ChangeSet, FormatContextSource, ImageChangingEventArgs, MainChanges, MainEvent, MainFolderInfoLabels, MainProperty,
