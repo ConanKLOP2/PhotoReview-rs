@@ -223,7 +223,7 @@ fn the_vignette_comes_after_sharpening() {
         sharpen: 100,
         ..Detail::default()
     };
-    let mut both = sharpened;
+    let mut both = sharpened.clone();
     both.develop.vignette = dark;
 
     let without = render_look(&source, &sharpened).expect("render");
