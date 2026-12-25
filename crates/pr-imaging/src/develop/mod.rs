@@ -5,12 +5,14 @@
 //! table per channel. [`Look`] is everything that changes the picture and [`render::render_look`] applies it to a
 //! [`crate::pixels::PixelBuffer`], for the screen and for the export alike: [`geometry`] shapes, the tables of [`lut`] and
 //! [`color`] paint. While a slider is dragged a large image is first reduced by [`proxy`].
+//! Round spots are removed by [`spot`].
 
 pub mod color;
 pub mod geometry;
 pub mod lut;
 pub mod proxy;
 pub mod render;
+pub mod spot;
 
 use pr_core::edit::recipe::EditRecipe;
 
