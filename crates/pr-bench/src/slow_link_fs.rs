@@ -400,6 +400,11 @@ impl FileSystem for SlowLinkFileSystem {
         self.inner.try_delete_empty_directory(path)
     }
 
+    fn is_hidden_or_system(&self, path: &Path) -> io::Result<bool> {
+        self.delay_metadata();
+        self.inner.is_hidden_or_system(path)
+    }
+
     fn resolve_real_path(&self, path: &Path) -> io::Result<PathBuf> {
         self.delay_metadata();
         self.inner.resolve_real_path(path)

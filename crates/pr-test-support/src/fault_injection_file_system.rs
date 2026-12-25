@@ -422,6 +422,11 @@ impl FileSystem for FaultInjectionFileSystem {
         self.disk.try_delete_empty_directory(path)
     }
 
+    fn is_hidden_or_system(&self, path: &Path) -> io::Result<bool> {
+        self.check_alive()?;
+        self.disk.is_hidden_or_system(path)
+    }
+
     fn resolve_real_path(&self, path: &Path) -> io::Result<PathBuf> {
         self.check_alive()?;
         self.disk.resolve_real_path(path)
