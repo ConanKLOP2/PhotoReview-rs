@@ -695,3 +695,15 @@ fn a_picture_with_versions_at_another_path_is_not_given_those_of_the_file_it_rep
 
     assert_eq!(f.json(), before);
 }
+
+#[test]
+fn whether_a_path_has_versions_is_told_for_that_path_only() {
+    let f = Fixture::new();
+    assert!(!f.store().has_version_records(A).expect("no file"));
+
+    f.add(B, "of b", 10);
+    assert!(!f.store().has_version_records(A).expect("another path"));
+
+    f.add(A, "one", 10);
+    assert!(f.store().has_version_records(A).expect("its own"));
+}
