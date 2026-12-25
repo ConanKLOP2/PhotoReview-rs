@@ -248,6 +248,13 @@ pub fn target_decode_box_for(
     calculate_target_decode_box(width, height, dpi, PREVIEW_QUALITY_MULTIPLIER)
 }
 
+/// Rust-only: whether `current` stays the decode box. True when the size was read from the window (no `explicit` argument), the client has a side of 1 DIP
+/// or less (minimised) and a box was already set: the fallback of [`target_decode_box_for`] is for a viewport never measured, and a preload running while
+/// minimised must keep its cache key.
+pub fn keeps_decode_box(explicit: bool, client_width: f64, client_height: f64, current: DecodeBox) -> bool {
+    !explicit && (client_width <= 1.0 || client_height <= 1.0) && current != DecodeBox::UNBOUNDED
+}
+
 /// C# `ContentFromViewer`'s bitmap size: the width and height of the image when there is one that is not disposed, else `(0, 0)`.
 pub fn bitmap_size(image: Option<&PixelBuffer>) -> (f64, f64) {
     match image {
@@ -474,7 +481,7 @@ impl MainWindowInner {
     /// C# `UpdateTargetDecodeBox(viewportSize?)` (269-276): `viewer.set_dpi_scale(window.dpi_scale())`; `size_source.set_target_decode_box(
     /// calculate_target_decode_box(w > 1 ? w : 2200, h > 1 ? h : 1400, dpi, 1.15))` with `(w, h)` = the argument or the client size. The scale and the
     /// box change in the same turn (never through a post). Rust-only: without an argument the size is the REAL client, not the viewport (which is the
-    /// image area), so a change of the area keeps the box and decodes nothing again.
+    /// image area), so a change of the area keeps the box and decodes nothing again; an empty client keeps a box already set ([`keeps_decode_box`]).
     pub(super) fn update_target_decode_box(&self, viewport_size: Option<(f64, f64)>) {
         let (width, height) = viewport_size.unwrap_or_else(|| {
             let client = self.window.client_size_dip();
@@ -486,6 +493,14 @@ impl MainWindowInner {
             viewer.set_dpi_scale(dpi)
         };
         self.apply_viewer_changes(changes);
+        if keeps_decode_box(
+            viewport_size.is_some(),
+            width,
+            height,
+            self.size_source.target_decode_box(),
+        ) {
+            return;
+        }
         // C# throws only for an invalid argument (NaN, infinite or non-positive) and the fallbacks make a bad size unreachable; a bad dpi keeps the old box.
         match target_decode_box_for(width, height, dpi) {
             Ok(decode_box) => self.size_source.set_target_decode_box(decode_box),
@@ -510,12 +525,28 @@ impl MainWindowInner {
         self.invalidate_layout_and_window();
     }
 
-    /// C# `OnClientSizeChanged` (316-325): unless disposed, `viewport.invalidate_layout()` and `window.invalidate()`.
+    /// C# `OnClientSizeChanged` (316-325): unless disposed, `viewport.invalidate_layout()` and `window.invalidate()`. Rust-only: when the
+    /// client area becomes empty (minimised) the GPU memory is released first; the frames after the restore upload it again.
     pub(super) fn on_client_size_changed(&self) {
         if self.disposed.get() {
             return;
         }
+        let (width, height) = self.window.client_size_pixels();
+        let hidden = width <= 0 || height <= 0;
+        if !self.viewing.client_hidden.replace(hidden) && hidden {
+            self.release_gpu_memory();
+        }
         self.invalidate_layout_and_window();
+    }
+
+    /// `clear_gpu_cache`, then the device is trimmed; a surface that is being drawn on is left alone.
+    fn release_gpu_memory(&self) {
+        self.clear_gpu_cache();
+        if let Ok(surface) = self.surface.try_borrow() {
+            if let Some(surface) = surface.as_ref() {
+                surface.resources().trim();
+            }
+        }
     }
 
     /// C# `OnDpiChanged` (327-337): unless disposed, `update_target_decode_box(None)`, `viewport.invalidate_layout()`, `window.invalidate()`. Runs AFTER the

@@ -207,6 +207,8 @@ pub struct ViewingState {
     pub(super) stats: RefCell<FrameStats>,
     /// C# `GpuCacheClearCount`.
     pub(super) gpu_cache_clear_count: Cell<i32>,
+    /// The client area had a zero side at the last size change (minimised): the GPU memory was released when that began.
+    pub(super) client_hidden: Cell<bool>,
     /// The compare state of the last paint that could borrow the view model; the paint inside a modal command (mutable borrow held) reuses it.
     pub(super) compare_paint_cache: RefCell<ComparePaintSnapshot>,
 }
@@ -267,6 +269,7 @@ impl Default for ViewingState {
             pacer: RefCell::new(FramePacer::new()),
             stats: RefCell::new(FrameStats::new(STOPWATCH_FREQUENCY)),
             gpu_cache_clear_count: Cell::new(0),
+            client_hidden: Cell::new(false),
             compare_paint_cache: RefCell::new((false, None, None, false, false, SyncView::fit(), None)),
         }
     }
@@ -566,7 +569,8 @@ impl MainWindowInner {
         }
     }
 
-    /// C# `ClearGpuCache()` (214-225), posted by the cache-cleared listener: unless disposed, `gpu_cache_clear_count += 1`, `cache.clear()`,
+    /// C# `ClearGpuCache()` (214-225), posted by the cache-cleared listener and (Rust-only) run when the client area
+    /// becomes empty: unless disposed, `gpu_cache_clear_count += 1`, `cache.clear()`,
     /// `composer.cancel_crossfade()`, `window.invalidate()`. (INV-2: a GPU bitmap must not outlive the RAM entry; the current image still has its CPU buffer
     /// and is uploaded again by the next frame.)
     pub(super) fn clear_gpu_cache(&self) {

@@ -21,6 +21,7 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 
 use crate::gfx::com::GfxError;
+use crate::gfx::d3d11;
 use crate::gfx::dxgi::{self, WindowSwapChain};
 
 /// `ObjectDisposedException.ThrowIf(_disposed, this)`: the C# full type name (`Recreate`, `Resize`, `TouchGpu`).
@@ -240,6 +241,13 @@ impl DeviceResources {
     /// The D3D11 device (the GPU image cache and the keep-alive need it; not in C#, which used the private field).
     pub fn d3d_device(&self) -> Result<ID3D11Device, RenderFault> {
         self.state.borrow().d3d.clone().ok_or_else(object_disposed_by_name)
+    }
+
+    /// Gives the driver's spare GPU memory back ([`d3d11::trim`]); nothing without a device.
+    pub fn trim(&self) {
+        if let Ok(device) = self.d3d_device() {
+            d3d11::trim(&device);
+        }
     }
 
     /// C# `EndDrawFault = fault` (`None` clears it). Test seam; `pub` so the window-level tests (integration tests) can inject device loss and occlusion.

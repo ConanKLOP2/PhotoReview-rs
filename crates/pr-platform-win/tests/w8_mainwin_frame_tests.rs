@@ -383,6 +383,11 @@ fn a_minimised_window_draws_nothing_and_restore_brings_the_frame_back() {
         let b = with_image();
         assert!(!b.window.is_minimized());
         let zoom_before = b.window.view_model().borrow().viewer().borrow().zoom();
+        let cache = b.window.image_cache().expect("a cache after attach_renderer");
+        cache.get_or_upload_tiled(&solid(64, 3)).expect("upload");
+        assert!(cache.inner().count() > 0, "something to release");
+        let clears_before = b.window.gpu_cache_clear_count();
+        let box_before = b.size_source.target_decode_box();
 
         user32::show_window(b.shell.hwnd(), SW_SHOWMINNOACTIVE);
         assert!(b.window.is_minimized(), "IsIconic is true after the minimise");
@@ -391,6 +396,9 @@ fn a_minimised_window_draws_nothing_and_restore_brings_the_frame_back() {
             width <= 0 || height <= 0,
             "a minimised window has no client area: {width}x{height}"
         );
+        assert_eq!(cache.inner().count(), 0, "the GPU bitmaps are released");
+        assert_eq!(b.window.gpu_cache_clear_count(), clears_before + 1);
+        assert_eq!(b.size_source.target_decode_box(), box_before, "the decode box is kept");
 
         let total = b.window.with_stats(|stats| stats.total());
         b.window.render_now();
