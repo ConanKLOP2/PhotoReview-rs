@@ -317,8 +317,10 @@ impl<N> TextLayoutCache<N> {
             if let Some((old_stamp, entry)) = hit {
                 state.hits += 1;
                 let stamp = state.take_stamp();
-                state.order.remove(&old_stamp);
-                state.order.insert(stamp, key.clone());
+                // The owned key moves to the new stamp, so a hit allocates no key.
+                if let Some(owned) = state.order.remove(&old_stamp) {
+                    state.order.insert(stamp, owned);
+                }
                 if let Some(slot) = state.map.get_mut(&key) {
                     slot.0 = stamp;
                 }

@@ -4,7 +4,7 @@
 //! directly, so the C# names are noted per test. Hand-written expectations, no DirectWrite, no sleeps.
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
 use pr_platform_win::render::text::layout_cache::{
@@ -193,6 +193,79 @@ fn a_hit_makes_the_entry_the_most_recent() {
     let a3 = acquire(&cache, key("a"), &drops);
     assert_eq!(cache.hits(), hits_before + 1);
     assert!(Rc::ptr_eq(&a, &a3));
+}
+
+// The second hit on "a" must start from the stamp its first hit gave it.
+#[test]
+fn a_second_hit_on_the_same_key_moves_it_again() {
+    let drops = Rc::new(Cell::new(0));
+    let cache = new_cache(2);
+    let a = acquire(&cache, key("a"), &drops);
+    cache.release(&a);
+    let b = acquire(&cache, key("b"), &drops);
+    cache.release(&b);
+    for name in ["a", "b", "a", "c"] {
+        let entry = acquire(&cache, key(name), &drops);
+        cache.release(&entry);
+    }
+    assert!(b.is_evicted());
+    assert!(!a.is_evicted());
+}
+
+// Each round hits the oldest entry and adds a new one, so every entry is hit and later evicted in its turn.
+#[test]
+fn repeated_hits_keep_the_eviction_order_least_recently_used() {
+    let drops = Rc::new(Cell::new(0));
+    let cache = new_cache(3);
+    let mut model: VecDeque<(String, Entry)> = VecDeque::new();
+    for name in ["a", "b", "c"] {
+        let entry = acquire(&cache, key(name), &drops);
+        cache.release(&entry);
+        model.push_back((name.to_owned(), entry));
+    }
+    for round in 0..12 {
+        let (name, entry) = model.pop_front().expect("three entries");
+        let hit = acquire(&cache, key(&name), &drops);
+        cache.release(&hit);
+        assert!(Rc::ptr_eq(&entry, &hit), "round {round}");
+        model.push_back((name, entry));
+
+        let name = format!("n{round}");
+        let added = acquire(&cache, key(&name), &drops);
+        cache.release(&added);
+        model.push_back((name, added));
+
+        let (victim_name, victim) = model.pop_front().expect("four entries");
+        assert!(victim.is_evicted(), "round {round}: {victim_name}");
+        for (kept_name, kept) in &model {
+            assert!(!kept.is_evicted(), "round {round}: {kept_name}");
+        }
+        assert_eq!(cache.count(), 3, "round {round}");
+        assert_eq!(drops.get(), round + 1);
+    }
+    assert_eq!(cache.hits(), 12);
+    assert_eq!(cache.misses(), 15);
+}
+
+/// Acquires and releases `n` distinct keys in the same order, twice; returns `(hits, misses)`.
+fn two_passes(capacity: i32, n: i32) -> (i64, i64) {
+    let drops = Rc::new(Cell::new(0));
+    let cache = new_cache(capacity);
+    for _ in 0..2 {
+        for i in 0..n {
+            let entry = acquire(&cache, key(&i.to_string()), &drops);
+            cache.release(&entry);
+        }
+    }
+    (cache.hits(), cache.misses())
+}
+
+// A frame asks for its labels in the same order every time: one label too many and the strict LRU never hits.
+#[test]
+fn cyclic_use_hits_only_when_all_keys_fit() {
+    assert_eq!(two_passes(8, 7), (7, 7));
+    assert_eq!(two_passes(8, 8), (8, 8));
+    assert_eq!(two_passes(8, 9), (0, 18));
 }
 
 #[test]
