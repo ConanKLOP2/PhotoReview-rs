@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use pr_core::edit::recipe::{CropRecipe, DevelopTone, EditRecipe, Geometry};
+use pr_core::edit::preset::EditClipboard;
+use pr_core::edit::recipe::{ColorMix, CropRecipe, Detail, DevelopTone, EditRecipe, Geometry, Vignette};
 use pr_core::edit::store::{EditFailure, EditStore, EditTarget, Fingerprint, Lookup, Match, identify, identify_with};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
@@ -1742,4 +1743,93 @@ fn match_photo_with_hashes_only_when_the_path_or_the_length_matches() {
         book.match_photo_with("x.jpg", &mut Cursor::new(&other[..]), &|_| true, &failing)
             .is_err()
     );
+}
+
+/// Every colour mix, sharpening, noise and vignette value set.
+fn pixel_values() -> DevelopTone {
+    DevelopTone {
+        mix: ColorMix {
+            hue: [1, 2, 3, 4, 5, 6, 7, 8],
+            saturation: [-1, -2, -3, -4, -5, -6, -7, -8],
+            luminance: [9, 10, 11, 12, 13, 14, 15, 16],
+        },
+        detail: Detail {
+            sharpen: 40,
+            radius: 5,
+            threshold: 10,
+            noise_luminance: 20,
+            noise_color: 30,
+        },
+        vignette: Vignette {
+            amount: -30,
+            midpoint: 15,
+            feather: -5,
+        },
+        ..DevelopTone::default()
+    }
+}
+
+#[test]
+fn an_older_change_and_reset_keep_the_pixel_values() {
+    let f = Fixture::new();
+    let a = f.photo("a.jpg", b"x");
+    let saved = EditRecipe {
+        develop: pixel_values(),
+        ..exposure(50)
+    };
+    f.save(&a, b"x", saved);
+
+    f.old_save(&a, b"x", old_exposure(10));
+    assert_eq!(f.found(&a, b"x"), Match::Exact(EditRecipe { exposure: 10, ..saved }));
+
+    f.old_save(&a, b"x", OldRecipe::default());
+    assert_eq!(f.found(&a, b"x"), Match::Exact(EditRecipe { exposure: 0, ..saved }));
+}
+
+#[test]
+fn a_batch_paste_carries_the_pixel_values_and_leaves_crop_and_geometry() {
+    let f = Fixture::new();
+    let (a, b) = (f.photo("a.jpg", b"x"), f.photo("b.jpg", b"yy"));
+    let own = EditRecipe {
+        crop: Some(CropRecipe {
+            size: 500,
+            ..CropRecipe::default()
+        }),
+        geometry: Geometry {
+            turns: 1,
+            straighten: 120,
+        },
+        ..exposure(1)
+    };
+    f.save(&a, b"x", own);
+    let mut clipboard = EditClipboard::default();
+    clipboard.copy(&EditRecipe {
+        develop: pixel_values(),
+        geometry: Geometry {
+            turns: 2,
+            straighten: -300,
+        },
+        ..exposure(7)
+    });
+
+    let targets = [target(&a, b"x"), target(&b, b"yy")];
+    let batch = f
+        .store()
+        .update_many(&targets, &|_, before| clipboard.paste(before))
+        .expect("update");
+
+    assert!(batch.failed.is_empty());
+    let pasted = EditRecipe {
+        develop: pixel_values(),
+        ..exposure(7)
+    };
+    assert_eq!(
+        f.found(&a, b"x"),
+        Match::Exact(EditRecipe {
+            crop: own.crop,
+            geometry: own.geometry,
+            ..pasted
+        })
+    );
+    assert_eq!(f.found(&b, b"yy"), Match::Exact(pasted));
 }

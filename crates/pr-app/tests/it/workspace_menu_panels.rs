@@ -83,6 +83,7 @@ impl MetadataSource for NoMetadata {
             rating: Stars::from_value(0),
             flag: FlagValue::Unflagged,
             label: None,
+            ..Default::default()
         }
     }
 }

@@ -1,7 +1,7 @@
 //! Rust-only: which photos of the open folder are visible, and in which order.
 //!
-//! * Groups (camera, lens, ISO, day, missing EXIF, rating, flag, label) combine with AND; the values selected inside
-//!   one group combine with OR. An empty group is off.
+//! * Groups (camera, lens, ISO, day, missing EXIF, rating, flag, label, keyword) combine with AND; the values selected
+//!   inside one group combine with OR. An empty group is off.
 //! * A photo whose needed metadata is not read yet is "pending", not "no match". A group that already fails decides
 //!   the result without waiting.
 //! * Sorting: a missing value (also unrated, and a value not read yet) sorts last in both directions; ties use the
@@ -32,6 +32,8 @@ pub struct Filter {
     pub flags: Vec<FlagValue>,
     /// `None` selects the photos without a label.
     pub labels: Vec<Option<String>>,
+    /// A photo needs one of them; `None` selects the photos without a keyword.
+    pub keywords: Vec<Option<String>>,
 }
 
 /// Outcome of a filter for one photo.
@@ -58,7 +60,7 @@ impl Filter {
 
     /// True when a selected group needs XMP values.
     pub fn needs_xmp(&self) -> bool {
-        !self.ratings.is_empty() || !self.flags.is_empty() || !self.labels.is_empty()
+        !self.ratings.is_empty() || !self.flags.is_empty() || !self.labels.is_empty() || !self.keywords.is_empty()
     }
 
     pub fn matches(&self, meta: Option<&PhotoMeta>) -> MatchState {
@@ -106,6 +108,11 @@ impl Filter {
                     (None, None) => true,
                     (Some(a), Some(b)) => eq_ignore_case(a, b),
                     _ => false,
+                }))
+            && (self.keywords.is_empty()
+                || self.keywords.iter().any(|selected| match selected {
+                    None => xmp.keywords.is_empty(),
+                    Some(word) => xmp.keywords.iter().any(|other| eq_ignore_case(word, other)),
                 }))
     }
 }
@@ -257,6 +264,8 @@ pub struct FacetCounts {
     pub flags: [usize; 4],
     /// `None` (no label) first.
     pub labels: Vec<(Option<String>, usize)>,
+    /// `None` (no keyword) first. A photo counts once for each of its words.
+    pub keywords: Vec<(Option<String>, usize)>,
     pub exif_pending: usize,
     pub xmp_pending: usize,
 }
@@ -302,7 +311,7 @@ impl TextCounts {
     }
 }
 
-/// The [`FacetCounts`] of `entries`. Their order decides which spelling of a camera, lens or label is kept.
+/// The [`FacetCounts`] of `entries`. Their order decides which spelling of a camera, lens, label or keyword is kept.
 pub fn facet_counts<'e, 'm>(
     entries: impl IntoIterator<Item = &'e CatalogEntry>,
     meta_of: impl Fn(&CatalogEntry) -> Option<&'m PhotoMeta>,
@@ -317,6 +326,8 @@ pub fn facet_counts_of<M: Borrow<PhotoMeta>>(metas: impl IntoIterator<Item = Opt
     let mut isos = BTreeMap::<i32, usize>::new();
     let mut days = BTreeMap::<CaptureDay, usize>::new();
     let mut unlabeled = 0;
+    let mut keywords = TextCounts::default();
+    let mut without_keyword = 0;
     for meta in metas {
         let meta = meta.as_ref().map(Borrow::<PhotoMeta>::borrow);
         match meta.and_then(|m| m.exif.ready()) {
@@ -350,6 +361,10 @@ pub fn facet_counts_of<M: Borrow<PhotoMeta>>(metas: impl IntoIterator<Item = Opt
                     Some(label) => labels.add(label),
                     None => unlabeled += 1,
                 }
+                for word in xmp.keywords.iter() {
+                    keywords.add(word);
+                }
+                without_keyword += usize::from(xmp.keywords.is_empty());
             }
         }
     }
@@ -363,5 +378,11 @@ pub fn facet_counts_of<M: Borrow<PhotoMeta>>(metas: impl IntoIterator<Item = Opt
     counts
         .labels
         .extend(labels.into_sorted().into_iter().map(|(label, n)| (Some(label), n)));
+    if without_keyword > 0 {
+        counts.keywords.push((None, without_keyword));
+    }
+    counts
+        .keywords
+        .extend(keywords.into_sorted().into_iter().map(|(word, n)| (Some(word), n)));
     counts
 }

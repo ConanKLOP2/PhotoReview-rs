@@ -1,8 +1,10 @@
 //! Saturation and vibrance (Rust-only). The expected values come from a separate script of the same integer formulas.
 
+use pr_core::edit::recipe::EditRecipe;
 use pr_imaging::develop::color::ColorTable;
+use pr_imaging::develop::lut::ToneLut;
 use pr_imaging::develop::render::{PARALLEL_MIN_PIXELS, premultiply, render_look, unpremultiply};
-use pr_imaging::develop::{DevelopTone, Look, ToneRecipe};
+use pr_imaging::develop::{ColorMix, Detail, DevelopTone, Look, ToneRecipe, Vignette};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
 fn colour(saturation: i32, vibrance: i32) -> DevelopTone {
@@ -189,4 +191,63 @@ fn an_image_split_between_threads_equals_the_pixel_by_pixel_result() {
             .collect();
         assert!(rendered(&source, &look(30, 60)) == expected, "{layout:?}");
     }
+}
+
+fn look_of(develop: DevelopTone) -> Look {
+    Look::of(&EditRecipe {
+        develop,
+        ..EditRecipe::default()
+    })
+}
+
+#[test]
+fn a_value_that_changes_no_pixel_leaves_the_look_neutral() {
+    let idle = DevelopTone {
+        vignette: Vignette {
+            amount: 0,
+            midpoint: 50,
+            feather: -50,
+        },
+        detail: Detail {
+            radius: 5,
+            threshold: 20,
+            ..Detail::default()
+        },
+        ..DevelopTone::default()
+    };
+    assert!(look_of(idle).is_neutral());
+
+    let active = DevelopTone {
+        vignette: Vignette {
+            amount: -1,
+            ..idle.vignette
+        },
+        detail: Detail {
+            sharpen: 1,
+            ..idle.detail
+        },
+        ..DevelopTone::default()
+    };
+    assert_eq!(look_of(active).develop, active);
+}
+
+#[test]
+fn the_pixel_values_build_no_tone_table() {
+    let develop = DevelopTone {
+        mix: ColorMix {
+            hue: [50; 8],
+            ..ColorMix::default()
+        },
+        detail: Detail {
+            sharpen: 40,
+            noise_luminance: 20,
+            ..Detail::default()
+        },
+        vignette: Vignette {
+            amount: -30,
+            ..Vignette::default()
+        },
+        ..DevelopTone::default()
+    };
+    assert!(ToneLut::from_look(&ToneRecipe::default(), &develop).is_identity());
 }

@@ -5,7 +5,8 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use pr_core::edit::recipe::{
-    CROP_OFFSET_LIMIT, CROP_SIZE_FULL, CropRecipe, EXPOSURE_LIMIT, EditRecipe, SLIDER_LIMIT, STRAIGHTEN_LIMIT,
+    CROP_OFFSET_LIMIT, CROP_SIZE_FULL, ColorMix, CropRecipe, EXPOSURE_LIMIT, EditRecipe, SHARPEN_LIMIT,
+    SHARPEN_RADIUS_MAX, SHARPEN_RADIUS_MIN, SLIDER_LIMIT, STRAIGHTEN_LIMIT,
 };
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::text::eq_ignore_case;
@@ -29,6 +30,58 @@ pub const CROP_RATIOS: [(i32, i32); 10] = [
     (9, 16),
 ];
 
+/// What the colour mix changes about one colour range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MixAxis {
+    Hue,
+    Saturation,
+    Luminance,
+}
+
+impl MixAxis {
+    pub const ALL: [Self; 3] = [Self::Hue, Self::Saturation, Self::Luminance];
+}
+
+/// A colour range of the colour mix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MixBand {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Aqua,
+    Blue,
+    Purple,
+    Magenta,
+}
+
+impl MixBand {
+    pub const ALL: [Self; 8] = [
+        Self::Red,
+        Self::Orange,
+        Self::Yellow,
+        Self::Green,
+        Self::Aqua,
+        Self::Blue,
+        Self::Purple,
+        Self::Magenta,
+    ];
+
+    /// The place of the range in the arrays of [`ColorMix`].
+    pub fn index(self) -> usize {
+        match self {
+            Self::Red => 0,
+            Self::Orange => 1,
+            Self::Yellow => 2,
+            Self::Green => 3,
+            Self::Aqua => 4,
+            Self::Blue => 5,
+            Self::Purple => 6,
+            Self::Magenta => 7,
+        }
+    }
+}
+
 /// A value edit mode changes, in the order Up and Down walk them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditParam {
@@ -46,6 +99,17 @@ pub enum EditParam {
     CurveLow,
     CurveMiddle,
     CurveHigh,
+    Mix(MixAxis, MixBand),
+    /// Sharpening amount, percent.
+    Sharpen,
+    /// Tenths of a pixel above or below 1.0 px.
+    SharpenRadius,
+    SharpenThreshold,
+    NoiseLuminance,
+    NoiseColor,
+    VignetteAmount,
+    VignetteMidpoint,
+    VignetteFeather,
     /// The value is the index in [`CROP_RATIOS`], -1 for another ratio (only a file edited by hand has one).
     CropRatio,
     /// Thousandths of the largest rectangle of the ratio.
@@ -59,7 +123,8 @@ pub enum EditParam {
 }
 
 impl EditParam {
-    /// In the order of the panel's rows and of Up and Down.
+    /// In the order of the panel's rows and of Up and Down. Lists only the values that have a panel; the colour mix,
+    /// sharpening, noise and vignette values join with their panels (lanes U1 and U2).
     pub const ALL: [Self; 18] = [
         Self::Exposure,
         Self::Temperature,
@@ -93,28 +158,38 @@ impl EditParam {
         Self::ALL.get(to).copied().unwrap_or(self)
     }
 
-    /// The group Shift+Up and Shift+Down walk: first values, light, colour, curve, geometry. Each is a run of [`Self::ALL`].
+    /// The group Shift+Up and Shift+Down walk: first values, light, colour, curve, the three mix axes, sharpness and
+    /// noise, vignette, geometry. Each is a run of [`Self::ALL`]; a group may have no value there yet.
     fn group(self) -> u8 {
         match self {
             Self::Exposure | Self::Temperature | Self::Tint | Self::Contrast => 0,
             Self::Highlights | Self::Shadows | Self::Whites | Self::Blacks => 1,
             Self::Vibrance | Self::Saturation => 2,
             Self::CurveLow | Self::CurveMiddle | Self::CurveHigh => 3,
-            Self::CropRatio | Self::CropSize | Self::CropX | Self::CropY | Self::Straighten => 4,
+            Self::Mix(MixAxis::Hue, _) => 4,
+            Self::Mix(MixAxis::Saturation, _) => 5,
+            Self::Mix(MixAxis::Luminance, _) => 6,
+            Self::Sharpen | Self::SharpenRadius | Self::SharpenThreshold | Self::NoiseLuminance | Self::NoiseColor => 7,
+            Self::VignetteAmount | Self::VignetteMidpoint | Self::VignetteFeather => 8,
+            Self::CropRatio | Self::CropSize | Self::CropX | Self::CropY | Self::Straighten => 9,
         }
     }
 
     /// The first parameter of the group above (`delta` below zero) or below; in the first and the last group, itself.
     #[must_use]
     pub fn neighbour_group(self, delta: i32) -> Self {
-        let group = match delta.signum() {
-            -1 => self.group().checked_sub(1),
-            1 => self.group().checked_add(1),
+        let own = self.group();
+        let found = match delta.signum() {
+            -1 => Self::ALL
+                .into_iter()
+                .map(Self::group)
+                .filter(|&group| group < own)
+                .max()
+                .and_then(|above| Self::ALL.into_iter().find(|param| param.group() == above)),
+            1 => Self::ALL.into_iter().find(|param| param.group() > own),
             _ => None,
         };
-        group
-            .and_then(|group| Self::ALL.into_iter().find(|param| param.group() == group))
-            .unwrap_or(self)
+        found.unwrap_or(self)
     }
 
     /// The value of this parameter in `recipe`.
@@ -135,6 +210,23 @@ impl EditParam {
             Self::CurveLow => recipe.develop.curve[0],
             Self::CurveMiddle => recipe.develop.curve[1],
             Self::CurveHigh => recipe.develop.curve[2],
+            Self::Mix(axis, band) => {
+                let mix = &recipe.develop.mix;
+                let bands = match axis {
+                    MixAxis::Hue => &mix.hue,
+                    MixAxis::Saturation => &mix.saturation,
+                    MixAxis::Luminance => &mix.luminance,
+                };
+                i32::from(bands[band.index()])
+            }
+            Self::Sharpen => recipe.develop.detail.sharpen,
+            Self::SharpenRadius => recipe.develop.detail.radius,
+            Self::SharpenThreshold => recipe.develop.detail.threshold,
+            Self::NoiseLuminance => recipe.develop.detail.noise_luminance,
+            Self::NoiseColor => recipe.develop.detail.noise_color,
+            Self::VignetteAmount => recipe.develop.vignette.amount,
+            Self::VignetteMidpoint => recipe.develop.vignette.midpoint,
+            Self::VignetteFeather => recipe.develop.vignette.feather,
             Self::CropRatio => CROP_RATIOS
                 .iter()
                 .position(|&ratio| ratio == (crop.ratio_width, crop.ratio_height))
@@ -162,6 +254,23 @@ impl EditParam {
             Self::CurveLow => recipe.develop.curve[0] = value,
             Self::CurveMiddle => recipe.develop.curve[1] = value,
             Self::CurveHigh => recipe.develop.curve[2] = value,
+            Self::Mix(axis, band) => {
+                let mix = &mut recipe.develop.mix;
+                let bands = match axis {
+                    MixAxis::Hue => &mut mix.hue,
+                    MixAxis::Saturation => &mut mix.saturation,
+                    MixAxis::Luminance => &mut mix.luminance,
+                };
+                bands[band.index()] = ColorMix::level(value);
+            }
+            Self::Sharpen => recipe.develop.detail.sharpen = value,
+            Self::SharpenRadius => recipe.develop.detail.radius = value,
+            Self::SharpenThreshold => recipe.develop.detail.threshold = value,
+            Self::NoiseLuminance => recipe.develop.detail.noise_luminance = value,
+            Self::NoiseColor => recipe.develop.detail.noise_color = value,
+            Self::VignetteAmount => recipe.develop.vignette.amount = value,
+            Self::VignetteMidpoint => recipe.develop.vignette.midpoint = value,
+            Self::VignetteFeather => recipe.develop.vignette.feather = value,
             Self::Straighten => recipe.geometry.straighten = value,
             Self::CropRatio | Self::CropSize | Self::CropX | Self::CropY => {
                 let turns = recipe.geometry.turns.rem_euclid(4);
@@ -198,13 +307,22 @@ impl EditParam {
             | Self::CurveLow
             | Self::CurveMiddle
             | Self::CurveHigh
+            | Self::Mix(..)
+            | Self::Sharpen
+            | Self::SharpenRadius
+            | Self::SharpenThreshold
+            | Self::NoiseLuminance
+            | Self::NoiseColor
+            | Self::VignetteAmount
+            | Self::VignetteMidpoint
+            | Self::VignetteFeather
             | Self::Straighten => {}
         }
         crop
     }
 
-    /// One step in the direction of `delta`. Exposure 0.10 EV (`large`: 0.50), the other tone and colour values 5
-    /// (`large`: 20),
+    /// One step in the direction of `delta`. Exposure 0.10 EV (`large`: 0.50), the sharpening radius 0.1 px
+    /// (`large`: 0.5), the other tone, colour, detail and vignette values 5 (`large`: 20),
     /// the crop ratio one entry, the crop size 1 % (`large`: 10 %), an offset 50 (`large`: 250), the straighten angle
     /// 0.10 degrees (`large`: 1.00).
     #[must_use]
@@ -222,7 +340,16 @@ impl EditParam {
             | Self::Saturation
             | Self::CurveLow
             | Self::CurveMiddle
-            | Self::CurveHigh => (5, 20),
+            | Self::CurveHigh
+            | Self::Mix(..)
+            | Self::Sharpen
+            | Self::SharpenThreshold
+            | Self::NoiseLuminance
+            | Self::NoiseColor
+            | Self::VignetteAmount
+            | Self::VignetteMidpoint
+            | Self::VignetteFeather => (5, 20),
+            Self::SharpenRadius => (1, 5),
             Self::CropRatio => (1, 1),
             Self::CropSize => (10, 100),
             Self::CropX | Self::CropY => (50, 250),
@@ -269,7 +396,14 @@ impl EditParam {
             | Self::Saturation
             | Self::CurveLow
             | Self::CurveMiddle
-            | Self::CurveHigh => (-SLIDER_LIMIT, SLIDER_LIMIT),
+            | Self::CurveHigh
+            | Self::Mix(..)
+            | Self::VignetteAmount
+            | Self::VignetteMidpoint
+            | Self::VignetteFeather => (-SLIDER_LIMIT, SLIDER_LIMIT),
+            Self::Sharpen => (0, SHARPEN_LIMIT),
+            Self::SharpenRadius => (SHARPEN_RADIUS_MIN, SHARPEN_RADIUS_MAX),
+            Self::SharpenThreshold | Self::NoiseLuminance | Self::NoiseColor => (0, SLIDER_LIMIT),
             Self::CropRatio => (0, i32::try_from(CROP_RATIOS.len() - 1).unwrap_or(0)),
             Self::CropSize => (1, CROP_SIZE_FULL),
             Self::CropX | Self::CropY => (-CROP_OFFSET_LIMIT, CROP_OFFSET_LIMIT),
