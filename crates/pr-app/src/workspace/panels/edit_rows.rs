@@ -19,6 +19,7 @@ const SLIDER_HEIGHT: f64 = 14.0;
 /// The sliders have the codes 0 to 63, the index of their parameter in [`EditParam::ALL`]; their texts have the same
 /// index above this code. Buttons start at 128.
 pub(super) const LABEL_CODE: u32 = 64;
+const _: () = assert!(EditParam::ALL.len() <= LABEL_CODE as usize);
 /// The bits of an item id that hold the code.
 pub(super) const CODE_BITS: u32 = 8;
 
@@ -47,17 +48,14 @@ pub fn panel_of(param: EditParam) -> PanelKind {
         | EditParam::Blacks
         | EditParam::Vibrance
         | EditParam::Saturation => PanelKind::Develop,
-        // Not in `EditParam::ALL` yet, so no row is drawn; lanes U1 and U2 give them their own panel.
-        EditParam::Mix(..)
-        | EditParam::Sharpen
+        EditParam::Mix(..) => PanelKind::ColourMix,
+        EditParam::CurveLow | EditParam::CurveMiddle | EditParam::CurveHigh => PanelKind::Curve,
+        EditParam::Sharpen
         | EditParam::SharpenRadius
         | EditParam::SharpenThreshold
         | EditParam::NoiseLuminance
-        | EditParam::NoiseColor
-        | EditParam::VignetteAmount
-        | EditParam::VignetteMidpoint
-        | EditParam::VignetteFeather => PanelKind::Develop,
-        EditParam::CurveLow | EditParam::CurveMiddle | EditParam::CurveHigh => PanelKind::Curve,
+        | EditParam::NoiseColor => PanelKind::Sharpness,
+        EditParam::VignetteAmount | EditParam::VignetteMidpoint | EditParam::VignetteFeather => PanelKind::Effects,
         EditParam::CropRatio | EditParam::CropSize | EditParam::CropX | EditParam::CropY | EditParam::Straighten => {
             PanelKind::Geometry
         }
@@ -71,9 +69,18 @@ pub fn params_of(kind: PanelKind) -> impl Iterator<Item = EditParam> {
 
 /// The value texts (the chosen one marked) and the sliders of the panel `kind`.
 pub(super) fn rows(vm: &MainViewModel, recipe: &EditRecipe, kind: PanelKind) -> (Vec<String>, Vec<SliderRow>) {
+    rows_of(vm, recipe, params_of(kind))
+}
+
+/// [`rows`] for the parameters `params`.
+pub(super) fn rows_of(
+    vm: &MainViewModel,
+    recipe: &EditRecipe,
+    params: impl Iterator<Item = EditParam>,
+) -> (Vec<String>, Vec<SliderRow>) {
     let chosen = vm.edit_param();
     vm.with_ctx(|ctx| {
-        params_of(kind)
+        params
             .map(|param| {
                 let value = param.value(recipe);
                 let row = feature_texts::text_for(ctx.texts.code(), FeatureText::EditPanelRow { param, value });

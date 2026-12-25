@@ -281,3 +281,25 @@ fn the_mix_runs_before_the_saturation() {
     // Saturation first would leave a grey pixel, which the mix does not touch: 19.
     assert_eq!(out.bytes().expect("bytes"), [9, 9, 9, 7]);
 }
+
+/// Every third level of each channel through all the stages of the mix. The hash was taken from the first version of the
+/// mixer, which divided for the hue and chose the sector with a `match`: a faster one must give the same bytes.
+#[test]
+fn a_mix_of_all_three_sliders_keeps_its_bytes() {
+    let table = table(ColorMix {
+        hue: [100, -100, 60, -60, 30, -30, 0, 100],
+        saturation: [-100, 100, 0, 50, -50, 0, 25, -25],
+        luminance: [50, 0, -100, 100, 0, -50, 75, 0],
+    });
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for blue in (0..=u8::MAX).step_by(3) {
+        for green in (0..=u8::MAX).step_by(3) {
+            for red in (0..=u8::MAX).step_by(3) {
+                for byte in table.apply([blue, green, red]) {
+                    hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+                }
+            }
+        }
+    }
+    assert_eq!(hash, 0xa85f_1e3a_ee7f_bee3);
+}

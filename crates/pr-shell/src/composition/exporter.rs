@@ -64,6 +64,32 @@ pub fn full_raw_decode(previews: Arc<PreviewImageService>) -> FullRawDecode {
     })
 }
 
+/// The whole file, read once. Shared with the merger.
+pub(super) fn read_source(file_system: &dyn FileSystem, path: &str) -> std::io::Result<SourceBytes> {
+    let mut stream = file_system.open_read_shared(Path::new(path), READ_BUFFER)?;
+    let mut bytes = Vec::new();
+    stream.read_to_end(&mut bytes)?;
+    Ok(Arc::from(bytes))
+}
+
+/// The upright image within `decode_box`, decoded from `bytes` when they are given. Shared with the merger.
+pub(super) fn decode_upright(
+    decoder: &dyn ImageDecoder,
+    path: &str,
+    bytes: Option<SourceBytes>,
+    decode_box: DecodeBox,
+    cancel: &CancelToken,
+) -> Result<PreviewImage, DecodeError> {
+    let mut request = DecodeRequest::with_box(path, decode_box).with_priority(SourceReadPriority::Viewer);
+    if let Some(bytes) = bytes {
+        request = request.with_bytes(bytes);
+    }
+    match decoder.as_cancellable() {
+        Some(cancellable) => cancellable.decode_cancellable(&request, cancel),
+        None => decoder.decode(&request),
+    }
+}
+
 /// See the module documentation.
 pub struct WicJpegExporter {
     file_system: Arc<dyn FileSystem>,
@@ -141,20 +167,13 @@ impl WicJpegExporter {
         if let Some(bytes) = (self.cached)(path) {
             return Ok(bytes);
         }
-        let read_failure = |error: std::io::Error| {
+        read_source(&*self.file_system, path).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
                 ExportFailure::PhotoMissing
             } else {
                 ExportFailure::Decode(error.to_string())
             }
-        };
-        let mut stream = self
-            .file_system
-            .open_read_shared(Path::new(path), READ_BUFFER)
-            .map_err(read_failure)?;
-        let mut bytes = Vec::new();
-        stream.read_to_end(&mut bytes).map_err(read_failure)?;
-        Ok(Arc::from(bytes))
+        })
     }
 
     /// The full-size upright image.
@@ -164,15 +183,7 @@ impl WicJpegExporter {
         bytes: Option<SourceBytes>,
         cancel: &CancelToken,
     ) -> Result<PreviewImage, ExportFailure> {
-        let mut request = DecodeRequest::with_box(path, DecodeBox::UNBOUNDED).with_priority(SourceReadPriority::Viewer);
-        if let Some(bytes) = bytes {
-            request = request.with_bytes(bytes);
-        }
-        match self.decoder.as_cancellable() {
-            Some(cancellable) => cancellable.decode_cancellable(&request, cancel),
-            None => self.decoder.decode(&request),
-        }
-        .map_err(decode_failure)
+        decode_upright(&*self.decoder, path, bytes, DecodeBox::UNBOUNDED, cancel).map_err(decode_failure)
     }
 
     /// The decoded image, the bytes of the file, and whether the image is only the preview of a RAW.

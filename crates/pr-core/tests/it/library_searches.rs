@@ -315,8 +315,12 @@ fn a_search_that_cannot_be_read_back_is_refused() {
     assert!(!f.file.exists());
 
     let longest = "n".repeat(MAX_NAME_CHARS);
-    assert_eq!(save(&store, &rated(&format!(" {longest} "))), SaveOutcome::Saved);
+    let padded = rated(&format!(" {longest} "));
+    assert_eq!(save(&store, &padded), SaveOutcome::Saved);
     assert_eq!(f.load()[0].name(), longest);
+    // The file holds the trimmed name, so the same input saves nothing again.
+    assert_eq!(f.document()["searches"][0]["name"], json!(longest));
+    assert_eq!(save(&store, &padded), SaveOutcome::Unchanged);
 }
 
 #[test]

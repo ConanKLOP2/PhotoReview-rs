@@ -344,3 +344,30 @@ fn a_preset_replaced_by_the_previous_build_keeps_unknown_keys_and_loses_the_newe
         }
     );
 }
+
+#[test]
+fn an_older_build_keeps_the_versions_value_by_value() {
+    let root = TempRoot::new("edits-versions");
+    let file = root.path().join("edits.json");
+    let now = store(&file);
+    let bright = EditRecipe {
+        exposure: 40,
+        develop: DevelopTone {
+            highlights: -40,
+            ..DevelopTone::default()
+        },
+        ..EditRecipe::default()
+    };
+    now.add_version(PHOTO, print(b"one"), "Warm", &bright).expect("add");
+    now.add_version(PHOTO, print(b"one"), "Removed", &EditRecipe::default())
+        .expect("add");
+    now.set_version_removed(PHOTO, print(b"one"), 3, true).expect("remove");
+    let kept = json_of(&file)["versions"].clone();
+
+    let older = previous_store(&file);
+    let recipe = previous_recipe(&bright);
+    older.save(PHOTO, previous_print(b"one"), &recipe).expect("save");
+    older.save(OTHER, previous_print(b"two"), &recipe).expect("save");
+
+    assert_eq!(json_of(&file)["versions"], kept);
+}

@@ -485,3 +485,31 @@ fn every_stage_together_gives_the_stored_bytes() {
 
     assert_eq!(hash(bytes_of(&actual)), 0xd886_c5ef_e98b_9666);
 }
+
+/// Wider than a tile, every window size of the four scales, and pixels that are not opaque.
+#[test]
+fn every_stage_across_tiles_and_scales_gives_the_stored_bytes() {
+    let colours = noise(300, 70);
+    let scales = [
+        quarter(),
+        RenderScale::of((1, 1), (2, 2)),
+        RenderScale::of((3, 3), (4, 4)),
+        RenderScale::FULL,
+    ];
+    for (layout, expected) in LAYOUTS.into_iter().zip([0x3316_bdb0_f6cd_895c, 0x2f58_5ff3_e35c_f27f]) {
+        let source = || {
+            picture(300, 70, layout, |x, y| {
+                let [blue, green, red, other] = pixel_at(&colours, x, y);
+                let see_through = layout == PixelLayout::Pbgra32 && (x / 7 + y / 3) % 4 == 0;
+                [blue, green, red, if see_through { other } else { 255 }]
+            })
+        };
+
+        let actual: Vec<u8> = scales
+            .into_iter()
+            .flat_map(|scale| bytes_of(&applied(source(), ALL_STAGES, scale)).to_vec())
+            .collect();
+
+        assert_eq!(hash(&actual), expected, "{layout:?}");
+    }
+}

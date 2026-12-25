@@ -152,12 +152,95 @@ fn left_and_right_still_navigate_in_edit_mode() {
     assert_eq!(bare(KeyId::RIGHT, editing()), Some(ReviewCommand::NEXT));
 }
 
+fn mix(axis: MixAxis, band: MixBand) -> EditParam {
+    EditParam::Mix(axis, band)
+}
+
+/// The 24 colour mix values in their order: by axis, then by colour.
+fn mix_params() -> impl Iterator<Item = EditParam> {
+    MixAxis::ALL
+        .into_iter()
+        .flat_map(|axis| MixBand::ALL.into_iter().map(move |band| mix(axis, band)))
+}
+
+#[test]
+fn every_value_is_listed_once_in_the_order_of_the_panels() {
+    let before = [
+        EditParam::Exposure,
+        EditParam::Temperature,
+        EditParam::Tint,
+        EditParam::Contrast,
+        EditParam::Highlights,
+        EditParam::Shadows,
+        EditParam::Whites,
+        EditParam::Blacks,
+        EditParam::Vibrance,
+        EditParam::Saturation,
+        EditParam::CurveLow,
+        EditParam::CurveMiddle,
+        EditParam::CurveHigh,
+    ];
+    let after = [
+        EditParam::Sharpen,
+        EditParam::SharpenRadius,
+        EditParam::SharpenThreshold,
+        EditParam::NoiseLuminance,
+        EditParam::NoiseColor,
+        EditParam::VignetteAmount,
+        EditParam::VignetteMidpoint,
+        EditParam::VignetteFeather,
+        EditParam::CropRatio,
+        EditParam::CropSize,
+        EditParam::CropX,
+        EditParam::CropY,
+        EditParam::Straighten,
+    ];
+    let expected: Vec<EditParam> = before.into_iter().chain(mix_params()).chain(after).collect();
+    assert_eq!(expected.len(), 50);
+    assert_eq!(EditParam::ALL.to_vec(), expected);
+
+    // Every group is one run: group steps from the first value visit each start once, in the order of the list.
+    let mut starts = vec![EditParam::Exposure];
+    let mut param = EditParam::Exposure;
+    while param.neighbour_group(1) != param {
+        param = param.neighbour_group(1);
+        starts.push(param);
+    }
+    assert_eq!(
+        starts,
+        [
+            EditParam::Exposure,
+            EditParam::Highlights,
+            EditParam::Vibrance,
+            EditParam::CurveLow,
+            mix(MixAxis::Hue, MixBand::Red),
+            mix(MixAxis::Saturation, MixBand::Red),
+            mix(MixAxis::Luminance, MixBand::Red),
+            EditParam::Sharpen,
+            EditParam::VignetteAmount,
+            EditParam::CropRatio,
+        ]
+    );
+    let mut group = 0;
+    for param in EditParam::ALL {
+        if starts.get(group + 1) == Some(&param) {
+            group += 1;
+        }
+        assert_eq!(
+            param.neighbour_group(1),
+            starts.get(group + 1).copied().unwrap_or(param),
+            "{param:?}"
+        );
+    }
+}
+
 #[test]
 fn the_selection_stops_at_both_ends() {
     assert_eq!(EditParam::Exposure.neighbour(-1), EditParam::Exposure);
     assert_eq!(EditParam::Exposure.neighbour(1), EditParam::Temperature);
     assert_eq!(EditParam::Contrast.neighbour(-1), EditParam::Tint);
-    // Light, colour, the tone curve, then the geometry: crop ratio, size, the two offsets and the straighten angle.
+    // Light, colour, the tone curve, the colour mix, sharpness and noise, the vignette, then the geometry: crop ratio, size, the two
+    // offsets and the straighten angle.
     let after_contrast = [
         EditParam::Highlights,
         EditParam::Shadows,
@@ -168,8 +251,20 @@ fn the_selection_stops_at_both_ends() {
         EditParam::CurveLow,
         EditParam::CurveMiddle,
         EditParam::CurveHigh,
+    ]
+    .into_iter()
+    .chain(mix_params())
+    .chain([
+        EditParam::Sharpen,
+        EditParam::SharpenRadius,
+        EditParam::SharpenThreshold,
+        EditParam::NoiseLuminance,
+        EditParam::NoiseColor,
+        EditParam::VignetteAmount,
+        EditParam::VignetteMidpoint,
+        EditParam::VignetteFeather,
         EditParam::CropRatio,
-    ];
+    ]);
     let mut param = EditParam::Contrast;
     for next in after_contrast {
         param = param.neighbour(1);
@@ -183,14 +278,60 @@ fn the_selection_stops_at_both_ends() {
 }
 
 #[test]
+fn up_and_down_walk_through_the_detail_and_vignette_values_both_ways() {
+    for (above, below) in [
+        (EditParam::CurveHigh, mix(MixAxis::Hue, MixBand::Red)),
+        (
+            mix(MixAxis::Hue, MixBand::Magenta),
+            mix(MixAxis::Saturation, MixBand::Red),
+        ),
+        (mix(MixAxis::Luminance, MixBand::Magenta), EditParam::Sharpen),
+        (EditParam::NoiseColor, EditParam::VignetteAmount),
+        (EditParam::VignetteFeather, EditParam::CropRatio),
+    ] {
+        assert_eq!((above.neighbour(1), below.neighbour(-1)), (below, above));
+    }
+}
+
+#[test]
 fn a_group_step_goes_to_the_first_value_of_the_next_group_and_stops_at_both_ends() {
     for (from, up, down) in [
         (EditParam::Exposure, EditParam::Exposure, EditParam::Highlights),
         (EditParam::Contrast, EditParam::Contrast, EditParam::Highlights),
         (EditParam::Whites, EditParam::Exposure, EditParam::Vibrance),
         (EditParam::Saturation, EditParam::Highlights, EditParam::CurveLow),
-        (EditParam::CurveHigh, EditParam::Vibrance, EditParam::CropRatio),
-        (EditParam::CropY, EditParam::CurveLow, EditParam::CropY),
+        (
+            EditParam::CurveHigh,
+            EditParam::Vibrance,
+            mix(MixAxis::Hue, MixBand::Red),
+        ),
+        (
+            mix(MixAxis::Hue, MixBand::Green),
+            EditParam::CurveLow,
+            mix(MixAxis::Saturation, MixBand::Red),
+        ),
+        (
+            mix(MixAxis::Saturation, MixBand::Red),
+            mix(MixAxis::Hue, MixBand::Red),
+            mix(MixAxis::Luminance, MixBand::Red),
+        ),
+        (
+            mix(MixAxis::Luminance, MixBand::Magenta),
+            mix(MixAxis::Saturation, MixBand::Red),
+            EditParam::Sharpen,
+        ),
+        (
+            EditParam::Sharpen,
+            mix(MixAxis::Luminance, MixBand::Red),
+            EditParam::VignetteAmount,
+        ),
+        (
+            EditParam::NoiseColor,
+            mix(MixAxis::Luminance, MixBand::Red),
+            EditParam::VignetteAmount,
+        ),
+        (EditParam::VignetteFeather, EditParam::Sharpen, EditParam::CropRatio),
+        (EditParam::CropY, EditParam::VignetteAmount, EditParam::CropY),
     ] {
         assert_eq!(
             (from.neighbour_group(-1), from.neighbour_group(1)),
@@ -259,11 +400,8 @@ type ValueCase = (EditParam, (i32, i32), (i32, i32), i32);
 
 #[test]
 fn every_detail_mix_and_vignette_value_has_its_own_field_steps_and_range() {
-    let mix = MixAxis::ALL
-        .into_iter()
-        .flat_map(|axis| MixBand::ALL.into_iter().map(move |band| EditParam::Mix(axis, band)));
     let mut values: Vec<ValueCase> = (1..)
-        .zip(mix)
+        .zip(mix_params())
         .map(|(value, param)| (param, (-100, 100), (5, 20), value))
         .collect();
     values.extend([

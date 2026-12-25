@@ -24,11 +24,13 @@ use super::layout::{Chrome, WorkspaceLayout, WorkspaceModule, WorkspaceView};
 use super::toolbar::{cell_size as tool_cell, rating as tool_rating, sort as tool_sort, zoom as tool_zoom};
 
 pub mod collections;
+pub mod colour_mix;
 pub mod crop;
 pub mod curve;
 pub mod details;
 pub mod develop;
 pub mod edit_rows;
+pub mod effects;
 pub mod export;
 pub mod filmstrip;
 pub mod filter_bar;
@@ -43,6 +45,7 @@ pub mod navigator;
 pub mod presets;
 pub mod rating;
 pub mod searches;
+pub mod sharpness;
 
 /// What the window knows that the view model does not.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -183,6 +186,9 @@ registry! {
     Details => details, Right;
     Develop => develop, Right;
     Curve => curve, Right;
+    ColourMix => colour_mix, Right;
+    Sharpness => sharpness, Right;
+    Effects => effects, Right;
     Geometry => geometry, Right;
     History => history, Right;
     Keywords => keywords, Right;
@@ -220,6 +226,9 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
                 PanelKind::Presets
                 | PanelKind::Develop
                 | PanelKind::Curve
+                | PanelKind::ColourMix
+                | PanelKind::Sharpness
+                | PanelKind::Effects
                 | PanelKind::Geometry
                 | PanelKind::History
                 | PanelKind::Crop => !library,

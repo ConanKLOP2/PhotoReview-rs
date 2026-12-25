@@ -31,8 +31,9 @@ pub const CROP_RATIOS: [(i32, i32); 10] = [
 ];
 
 /// What the colour mix changes about one colour range.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum MixAxis {
+    #[default]
     Hue,
     Saturation,
     Luminance,
@@ -123,9 +124,8 @@ pub enum EditParam {
 }
 
 impl EditParam {
-    /// In the order of the panel's rows and of Up and Down. Lists only the values that have a panel; the colour mix,
-    /// sharpening, noise and vignette values join with their panels (lanes U1 and U2).
-    pub const ALL: [Self; 18] = [
+    /// Every value, in the order of the panel's rows and of Up and Down.
+    pub const ALL: [Self; 50] = [
         Self::Exposure,
         Self::Temperature,
         Self::Tint,
@@ -139,6 +139,38 @@ impl EditParam {
         Self::CurveLow,
         Self::CurveMiddle,
         Self::CurveHigh,
+        Self::Mix(MixAxis::Hue, MixBand::Red),
+        Self::Mix(MixAxis::Hue, MixBand::Orange),
+        Self::Mix(MixAxis::Hue, MixBand::Yellow),
+        Self::Mix(MixAxis::Hue, MixBand::Green),
+        Self::Mix(MixAxis::Hue, MixBand::Aqua),
+        Self::Mix(MixAxis::Hue, MixBand::Blue),
+        Self::Mix(MixAxis::Hue, MixBand::Purple),
+        Self::Mix(MixAxis::Hue, MixBand::Magenta),
+        Self::Mix(MixAxis::Saturation, MixBand::Red),
+        Self::Mix(MixAxis::Saturation, MixBand::Orange),
+        Self::Mix(MixAxis::Saturation, MixBand::Yellow),
+        Self::Mix(MixAxis::Saturation, MixBand::Green),
+        Self::Mix(MixAxis::Saturation, MixBand::Aqua),
+        Self::Mix(MixAxis::Saturation, MixBand::Blue),
+        Self::Mix(MixAxis::Saturation, MixBand::Purple),
+        Self::Mix(MixAxis::Saturation, MixBand::Magenta),
+        Self::Mix(MixAxis::Luminance, MixBand::Red),
+        Self::Mix(MixAxis::Luminance, MixBand::Orange),
+        Self::Mix(MixAxis::Luminance, MixBand::Yellow),
+        Self::Mix(MixAxis::Luminance, MixBand::Green),
+        Self::Mix(MixAxis::Luminance, MixBand::Aqua),
+        Self::Mix(MixAxis::Luminance, MixBand::Blue),
+        Self::Mix(MixAxis::Luminance, MixBand::Purple),
+        Self::Mix(MixAxis::Luminance, MixBand::Magenta),
+        Self::Sharpen,
+        Self::SharpenRadius,
+        Self::SharpenThreshold,
+        Self::NoiseLuminance,
+        Self::NoiseColor,
+        Self::VignetteAmount,
+        Self::VignetteMidpoint,
+        Self::VignetteFeather,
         Self::CropRatio,
         Self::CropSize,
         Self::CropX,
@@ -159,7 +191,7 @@ impl EditParam {
     }
 
     /// The group Shift+Up and Shift+Down walk: first values, light, colour, curve, the three mix axes, sharpness and
-    /// noise, vignette, geometry. Each is a run of [`Self::ALL`]; a group may have no value there yet.
+    /// noise, vignette, geometry. Each is a run of [`Self::ALL`].
     fn group(self) -> u8 {
         match self {
             Self::Exposure | Self::Temperature | Self::Tint | Self::Contrast => 0,

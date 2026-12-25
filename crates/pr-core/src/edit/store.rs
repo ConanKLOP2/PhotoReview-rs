@@ -40,6 +40,7 @@ use serde_json::{Map, Value};
 
 use super::develop_json;
 use super::recipe::{CROP_SIZE_FULL, CropRecipe, DevelopSet, EditRecipe};
+use super::versions;
 use crate::abstractions::FileSystem;
 use crate::library::json_store::{JsonStore, StoreError};
 use crate::session::sha256_stream::{PortableSha256Provider, Sha256Provider};
@@ -265,6 +266,8 @@ pub struct EditBook {
     by_path: HashMap<String, Vec<usize>>,
     by_print: HashMap<Fingerprint, Vec<usize>>,
     lengths: HashSet<u64>,
+    /// The paths that have a stored version ([`versions`](super::versions)).
+    versioned: HashSet<String>,
 }
 
 impl EditBook {
@@ -282,11 +285,13 @@ impl EditBook {
             by_path,
             by_print,
             lengths,
+            versioned: HashSet::new(),
         }
     }
 
+    /// No edit and no version is stored.
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.is_empty() && self.versioned.is_empty()
     }
 
     /// The entries of one path, oldest first.
@@ -368,8 +373,8 @@ impl EditBook {
         }
     }
 
-    /// [`Self::find`] that reads no more than it needs: nothing with no entries, only the headers when no entry has
-    /// this path or an image of this length.
+    /// [`Self::find`] that reads no more than it needs: nothing when nothing is stored, only the headers when no entry
+    /// or version has this path or an image of this length.
     pub fn match_photo<R: Read + Seek + ?Sized>(
         &self,
         path: &str,
@@ -395,7 +400,8 @@ impl EditBook {
             return Ok(unknown);
         }
         let span = image_span(reader)?;
-        if !self.lengths.contains(&span.length) && !self.by_path.contains_key(&ignore_case_key(path)) {
+        let key = ignore_case_key(path);
+        if !self.lengths.contains(&span.length) && !self.by_path.contains_key(&key) && !self.versioned.contains(&key) {
             return Ok(unknown);
         }
         let identity = identity_of(reader, &span, provider)?;
@@ -422,7 +428,7 @@ fn agreed<'a>(pool: impl Iterator<Item = &'a EditEntry>) -> Option<Match> {
     })
 }
 
-fn hex(hash: &[u8; 32]) -> String {
+pub(super) fn hex(hash: &[u8; 32]) -> String {
     hash.iter().fold(String::with_capacity(64), |mut text, byte| {
         // Writing into a String cannot fail.
         let _ = write!(text, "{byte:02x}");
@@ -520,7 +526,7 @@ fn is_unconverted(crop: &Value) -> bool {
     matches!(parse_crop(crop), Some(None)) && side(WIDTH) && side(HEIGHT)
 }
 
-fn parse_entry(item: &Value) -> Option<EditEntry> {
+pub(super) fn parse_entry(item: &Value) -> Option<EditEntry> {
     let fields = item.as_object()?;
     let crop = match fields.get(CROP) {
         None => None,
@@ -556,7 +562,7 @@ fn parse_entry(item: &Value) -> Option<EditEntry> {
 }
 
 /// `Damaged` for any shape this build does not write. The result is in the order of the file.
-fn parse(fields: &Map<String, Value>) -> Result<Vec<EditEntry>, StoreError> {
+pub(super) fn parse(fields: &Map<String, Value>) -> Result<Vec<EditEntry>, StoreError> {
     let Some(list) = fields.get(EDITS) else {
         return Ok(Vec::new());
     };
@@ -675,7 +681,7 @@ fn set_gone(item: &mut Value) {
 }
 
 /// Writes what this build knows into an entry and keeps what it does not.
-fn fill(fields: &mut Map<String, Value>, path: &str, fingerprint: Fingerprint, recipe: &EditRecipe) {
+pub(super) fn fill(fields: &mut Map<String, Value>, path: &str, fingerprint: Fingerprint, recipe: &EditRecipe) {
     fields.insert(PATH.into(), path.into());
     fields.insert(HASH.into(), hex(&fingerprint.hash).into());
     fields.insert(LENGTH.into(), fingerprint.length.into());
@@ -987,8 +993,8 @@ impl<'a> Draft<'a> {
 }
 
 pub struct EditStore {
-    store: JsonStore,
-    file_system: Arc<dyn FileSystem>,
+    pub(super) store: JsonStore,
+    pub(super) file_system: Arc<dyn FileSystem>,
 }
 
 impl fmt::Debug for EditStore {
@@ -1019,8 +1025,14 @@ impl EditStore {
         if !self.store.exists() {
             return Ok(EditBook::default());
         }
-        let (_, entries) = healed(&self.store.read()?)?;
-        Ok(EditBook::new(entries))
+        let fields = self.store.read()?;
+        let (_, entries) = healed(&fields)?;
+        let mut book = EditBook::new(entries);
+        for (path, fingerprint) in versions::live(&fields) {
+            book.versioned.insert(ignore_case_key(&path));
+            book.lengths.insert(fingerprint.length);
+        }
+        Ok(book)
     }
 
     /// The user's recipe for the picture at `path`; a neutral one is a reset. An entry of another picture that was at

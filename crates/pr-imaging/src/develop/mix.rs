@@ -19,6 +19,25 @@ const CENTRES: [i32; COLOR_BANDS] = [0, 128, 256, 512, 768, 1024, 1152, 1280];
 /// The saturation factor that changes nothing, in 1/65536.
 const ONE: i32 = 1 << 16;
 
+/// Length of the table over the hue: a power of two above [`TURN`], so that a masked index needs no bounds check.
+const SLOTS: usize = 2048;
+
+/// `ceil(2^32 / (2 * spread))` by spread: [`hue_of`] multiplies by it instead of dividing. Entry 0 is never used.
+const RECIPROCALS: [u32; 256] = reciprocals();
+
+/// Red, green and blue of the six 60 degree parts of the circle, as positions in `[max, min + x, min, max - x]`.
+/// The last two rows only fill the table up for a masked index.
+const ORDER: [[u8; 3]; 8] = [
+    [0, 1, 2],
+    [3, 0, 2],
+    [2, 0, 1],
+    [2, 3, 0],
+    [1, 2, 0],
+    [0, 2, 3],
+    [0, 2, 3],
+    [0, 2, 3],
+];
+
 /// The furthest a hue value of 100 turns a hue, in hue units (18.75 degrees).
 const HUE_REACH: f64 = 80.0;
 
@@ -31,8 +50,8 @@ const GATE_SPREAD: u8 = 64;
 /// What [`MixTable::apply`] needs of a [`ColorMix`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MixTable {
-    /// One entry per hue unit, [`TURN`] in all.
-    by_hue: Box<[HueEntry]>,
+    /// One entry per hue unit, [`TURN`] in all; the slots after them are never read.
+    by_hue: Box<[HueEntry; SLOTS]>,
     /// The share of the luminance change by the spread of a pixel, in 1/32768: it lets nearly grey pixels rise from 0.
     gate: [i32; 256],
 }
@@ -42,6 +61,8 @@ pub struct MixTable {
 struct HueEntry {
     /// In hue units.
     shift: i32,
+    /// The hue after the shift, `0..TURN`.
+    turned: i32,
     /// In 1/65536.
     saturation: i32,
     /// In 1/32768.
@@ -51,9 +72,15 @@ struct HueEntry {
 impl HueEntry {
     const NEUTRAL: Self = Self {
         shift: 0,
+        turned: 0,
         saturation: ONE,
         luminance: 0,
     };
+
+    /// Changes no pixel of its hue (`turned` does not count without a shift).
+    fn is_neutral(self) -> bool {
+        self.shift == 0 && self.saturation == ONE && self.luminance == 0
+    }
 }
 
 impl MixTable {
@@ -64,7 +91,7 @@ impl MixTable {
             return None;
         }
         let ends = CENTRES.into_iter().skip(1).chain([TURN]);
-        let by_hue = CENTRES
+        let entries = CENTRES
             .into_iter()
             .zip(ends)
             .enumerate()
@@ -78,14 +105,19 @@ impl MixTable {
                         from + (to - from) * weight
                     };
                     // Every value is far inside `i32`: rounded once, nothing is cut off.
+                    let shift = (HUE_REACH * blend(&mix.hue) / 100.0).round() as i32;
                     HueEntry {
-                        shift: (HUE_REACH * blend(&mix.hue) / 100.0).round() as i32,
+                        shift,
+                        turned: (hue + shift).rem_euclid(TURN),
                         saturation: (f64::from(ONE) * (100.0 + blend(&mix.saturation)) / 100.0).round() as i32,
                         luminance: (LUMINANCE_REACH * blend(&mix.luminance) / 100.0).round() as i32,
                     }
                 })
-            })
-            .collect();
+            });
+        let mut by_hue = Box::new([HueEntry::NEUTRAL; SLOTS]);
+        for (slot, entry) in by_hue.iter_mut().zip(entries) {
+            *slot = entry;
+        }
         let mut gate = [0; 256];
         for (slot, spread) in gate.iter_mut().zip(0..=u8::MAX) {
             let t = f64::from(spread.min(GATE_SPREAD)) / f64::from(GATE_SPREAD);
@@ -105,14 +137,14 @@ impl MixTable {
             return bgr;
         }
         let hue = hue_of([red, green, blue], max, spread);
-        // `hue` is in `0..TURN` and `spread` in `1..=255`, so both look-ups hit.
-        let entry = self.by_hue[usize::try_from(hue).unwrap_or(0)];
-        if entry == HueEntry::NEUTRAL {
+        // `hue` is in `0..TURN`: the mask changes nothing.
+        let entry = self.by_hue[hue as usize & (SLOTS - 1)];
+        if entry.is_neutral() {
             return bgr;
         }
         let mut rgb = [red, green, blue];
         if entry.shift != 0 {
-            rgb = rebuild((hue + entry.shift).rem_euclid(TURN), max, min);
+            rgb = rebuild(entry.turned, max, min);
         }
         // The largest product here and below is 255 * 2 * 65536, inside `i32`.
         if entry.saturation != ONE {
@@ -121,7 +153,7 @@ impl MixTable {
             rgb = rgb.map(|channel| (grey + (((channel - grey) * entry.saturation + (1 << 15)) >> 16)).clamp(0, 255));
         }
         if entry.luminance != 0 {
-            // The spread of the input pixel.
+            // The spread of the input pixel, `1..=255`: the look-up hits.
             let gate = self.gate[usize::try_from(spread).unwrap_or(0)];
             let k = (entry.luminance * gate + (1 << 14)) >> 15;
             rgb = rgb.map(|channel| {
@@ -146,20 +178,33 @@ fn hue_of([red, green, blue]: [i32; 3], max: i32, spread: i32) -> i32 {
     } else {
         (1024, red - green)
     };
-    (start + (512 * difference + spread).div_euclid(2 * spread)).rem_euclid(TURN)
+    // `start + floor((512 * difference + spread) / (2 * spread))`, brought into `0..TURN`. `difference` is at least
+    // `-spread`, so with `512 * spread` added the numerator is positive and the quotient 256 too large. The
+    // multiplication gives the exact quotient: the numerator is below 2^18 and the divisor below 2^9.
+    let numerator = u64::from((512 * (difference + spread) + spread).unsigned_abs());
+    let quotient = (numerator * u64::from(RECIPROCALS[(spread & 255) as usize])) >> 32;
+    let hue = start + quotient as i32 - 256;
+    // Only just below red is it negative.
+    if hue < 0 { hue + TURN } else { hue }
+}
+
+const fn reciprocals() -> [u32; 256] {
+    let mut table = [0; 256];
+    let mut spread = 1;
+    while spread < 256 {
+        // At most 2^31.
+        table[spread] = (1_u64 << 32).div_ceil(2 * spread as u64) as u32;
+        spread += 1;
+    }
+    table
 }
 
 /// Red, green and blue of the colour of `hue` (`0..TURN`) with these largest and smallest channels.
 fn rebuild(hue: i32, max: i32, min: i32) -> [i32; 3] {
     let x = ((max - min) * (hue & 255) + 128) >> 8;
-    match hue >> 8 {
-        0 => [max, min + x, min],
-        1 => [max - x, max, min],
-        2 => [min, max, min + x],
-        3 => [min, max - x, max],
-        4 => [min + x, min, max],
-        _ => [max, min, max - x],
-    }
+    let values = [max, min + x, min, max - x];
+    // Both masks change nothing; they spare the bounds checks, and the table the branches of a `match`.
+    ORDER[((hue >> 8) & 7) as usize].map(|at| values[usize::from(at & 3)])
 }
 
 #[cfg(test)]
@@ -183,6 +228,30 @@ mod tests {
     }
 
     #[test]
+    fn the_reciprocal_gives_the_hue_of_the_division_for_every_input() {
+        use super::TURN;
+        for spread in 1..=255_i32 {
+            for difference in -spread..=spread {
+                // The two channels beside the largest one, `difference` apart, the lower one `spread` below it.
+                let a = 255 - spread + difference.max(0);
+                let b = 255 - spread + (-difference).max(0);
+                for rgb in [[255, a, b], [b, 255, a], [a, b, 255]] {
+                    let [red, green, blue] = rgb;
+                    let (start, difference) = if red == 255 {
+                        (0, green - blue)
+                    } else if green == 255 {
+                        (512, blue - red)
+                    } else {
+                        (1024, red - green)
+                    };
+                    let divided = (start + (512 * difference + spread).div_euclid(2 * spread)).rem_euclid(TURN);
+                    assert_eq!(hue_of(rgb, 255, spread), divided, "{rgb:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn one_range_at_its_limit_never_turns_hues_backwards() {
         use super::{ColorMix, MixTable, TURN};
         for range in 0..super::COLOR_BANDS {
@@ -194,7 +263,7 @@ mod tests {
                     .zip(table.by_hue.iter())
                     .map(|(hue, entry)| hue + entry.shift)
                     .collect();
-                assert_eq!(turned.len(), table.by_hue.len());
+                assert_eq!(turned.len(), usize::try_from(TURN).expect("a length"));
                 assert!(turned.windows(2).all(|pair| pair[0] <= pair[1]), "{range} {value}");
                 // Round the end.
                 assert!(turned[turned.len() - 1] <= turned[0] + TURN, "{range} {value}");

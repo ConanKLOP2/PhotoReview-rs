@@ -226,7 +226,7 @@ impl LibraryScanner {
         let Some(name) = folder.to_str() else {
             return false;
         };
-        let (listing, sidecars) = match self.list(folder, run.options) {
+        let (listing, sidecars) = match list_folder(self.file_system.as_ref(), folder, run.options) {
             Ok(listed) => listed,
             Err(error) => {
                 self.log.warn(&format!("library scan: cannot list {name}: {error}"));
@@ -313,77 +313,102 @@ impl LibraryScanner {
         }
     }
 
-    /// The photos of `folder` with their stamps, and the sidecar of each that shows one, by name. Opens no file.
-    fn list(&self, folder: &Path, options: ScanOptions) -> std::io::Result<(FolderListing, HashMap<String, PathBuf>)> {
-        let mut interrupted = false;
-        // Every file: which sidecar a photo shows depends on names that are no photos.
-        let files = self
-            .file_system
-            .enumerate_files_with_stat(folder, &|_| true, &mut |entry| {
-                interrupted |= entry.kind == SkippedKind::ListingInterrupted;
-            })?;
-        let stats: HashMap<&str, Option<FileStat>> = files
-            .iter()
-            .filter_map(|(path, stat)| Some((path.file_name()?.to_str()?, *stat)))
-            .collect();
-        let folder_sidecars = FolderSidecars::new(stats.keys().copied());
-        let mut photos = Vec::new();
-        let mut sidecars = HashMap::new();
-        for (name, stat) in &stats {
-            if !is_supported_with(name, options.raw_enabled, options.webp_heic_enabled) {
-                continue;
-            }
-            let sidecar = folder_sidecars.sidecar_of(name);
-            if let Some(sidecar) = sidecar {
-                sidecars.insert((*name).to_owned(), folder.join(sidecar));
-            }
-            let stamps = match (*stat, sidecar.map(|side| stats.get(side).copied().flatten())) {
-                (Some(file), None) => Some(PhotoStamps { file, sidecar: None }),
-                (Some(file), Some(Some(side))) => Some(PhotoStamps {
-                    file,
-                    sidecar: Some(side),
-                }),
-                _ => None,
-            };
-            photos.push(ListedPhoto {
-                name: (*name).to_owned(),
-                stamps,
-            });
-        }
-        Ok((FolderListing { photos, interrupted }, sidecars))
-    }
-
     /// Fills `record` when both reads succeed and the photo is still there; otherwise it stays unread.
     fn read_photo(&self, folder: &Path, record: &mut PhotoRecord, sidecar: Option<&Path>, run: &mut Run<'_>) -> bool {
-        let path = folder.join(record.name());
-        let Some(photo) = path.to_str() else {
-            return false;
-        };
         let names = run.names.get_or_insert_with(|| self.source.stored_label_names());
-        let embedded = run.options.jpeg_xmp;
-        let read = catch_job(
-            || -> std::io::Result<(Option<ExifMeta>, XmpMeta)> {
-                let exif = self.source.try_exif(photo)?;
-                let xmp = self.source.try_xmp(photo, sidecar, names, embedded)?;
-                // A drive that went away in between may read as "no EXIF", and stamps would keep that for good.
-                if !self.file_system.file_exists(&path) {
-                    return Err(std::io::ErrorKind::NotFound.into());
-                }
-                Ok((exif, xmp))
-            },
-            |message| Err(std::io::Error::other(message)),
+        let read = read_record(
+            self.file_system.as_ref(),
+            self.source.as_ref(),
+            folder,
+            record,
+            sidecar,
+            names,
+            run.options.jpeg_xmp,
         );
         match read {
-            Ok((exif, xmp)) => {
-                record.set_read(exif.as_ref(), &xmp);
-                true
-            }
+            Ok(()) => true,
             Err(error) => {
-                self.log.warn(&format!("library scan: cannot read {photo}: {error}"));
+                self.log.warn(&format!(
+                    "library scan: cannot read {}: {error}",
+                    folder.join(record.name()).display()
+                ));
                 false
             }
         }
     }
+}
+
+/// The photos of `folder` with their stamps, and the sidecar of each that shows one, by name. Opens no file.
+pub(crate) fn list_folder(
+    file_system: &dyn FileSystem,
+    folder: &Path,
+    options: ScanOptions,
+) -> std::io::Result<(FolderListing, HashMap<String, PathBuf>)> {
+    let mut interrupted = false;
+    // Every file: which sidecar a photo shows depends on names that are no photos.
+    let files = file_system.enumerate_files_with_stat(folder, &|_| true, &mut |entry| {
+        interrupted |= entry.kind == SkippedKind::ListingInterrupted;
+    })?;
+    let stats: HashMap<&str, Option<FileStat>> = files
+        .iter()
+        .filter_map(|(path, stat)| Some((path.file_name()?.to_str()?, *stat)))
+        .collect();
+    let folder_sidecars = FolderSidecars::new(stats.keys().copied());
+    let mut photos = Vec::new();
+    let mut sidecars = HashMap::new();
+    for (name, stat) in &stats {
+        if !is_supported_with(name, options.raw_enabled, options.webp_heic_enabled) {
+            continue;
+        }
+        let sidecar = folder_sidecars.sidecar_of(name);
+        if let Some(sidecar) = sidecar {
+            sidecars.insert((*name).to_owned(), folder.join(sidecar));
+        }
+        let stamps = match (*stat, sidecar.map(|side| stats.get(side).copied().flatten())) {
+            (Some(file), None) => Some(PhotoStamps { file, sidecar: None }),
+            (Some(file), Some(Some(side))) => Some(PhotoStamps {
+                file,
+                sidecar: Some(side),
+            }),
+            _ => None,
+        };
+        photos.push(ListedPhoto {
+            name: (*name).to_owned(),
+            stamps,
+        });
+    }
+    Ok((FolderListing { photos, interrupted }, sidecars))
+}
+
+/// Reads the photo of `record` in `folder` into it. After an error, also when the photo is gone once it was read,
+/// `record` stays as it was.
+pub(crate) fn read_record(
+    file_system: &dyn FileSystem,
+    source: &dyn CheckedMetadataSource,
+    folder: &Path,
+    record: &mut PhotoRecord,
+    sidecar: Option<&Path>,
+    names: &LabelNames,
+    embedded: bool,
+) -> std::io::Result<()> {
+    let path = folder.join(record.name());
+    let Some(photo) = path.to_str() else {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    };
+    let (exif, xmp) = catch_job(
+        || -> std::io::Result<(Option<ExifMeta>, XmpMeta)> {
+            let exif = source.try_exif(photo)?;
+            let xmp = source.try_xmp(photo, sidecar, names, embedded)?;
+            // A drive that went away in between may read as "no EXIF", and stamps would keep that for good.
+            if !file_system.file_exists(&path) {
+                return Err(std::io::ErrorKind::NotFound.into());
+            }
+            Ok((exif, xmp))
+        },
+        |message| Err(std::io::Error::other(message)),
+    )?;
+    record.set_read(exif.as_ref(), &xmp);
+    Ok(())
 }
 
 /// What the worker reports.

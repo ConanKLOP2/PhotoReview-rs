@@ -273,6 +273,27 @@ fn a_change_of_the_tone_curve_is_named() {
 }
 
 #[test]
+fn a_change_of_sharpening_or_the_vignette_is_named() {
+    let (mut env, _) = editing();
+    let (photo, epoch) = target(&env);
+    env.vm.edit_set(&photo, epoch, EditParam::Sharpen, 40);
+    env.vm.edit_set(&photo, epoch, EditParam::SharpenRadius, 5);
+    env.vm.edit_set(&photo, epoch, EditParam::NoiseColor, 30);
+    env.vm.edit_set(&photo, epoch, EditParam::VignetteAmount, -20);
+
+    assert_eq!(
+        rows(&env),
+        [
+            "*Vignette -20",
+            "Colour noise reduction 30",
+            "Sharpening radius 1.5 px",
+            "Sharpening 40",
+            "Start",
+        ]
+    );
+}
+
+#[test]
 fn redo_walks_forward_again_and_a_new_change_ends_it() {
     let (mut env, store) = two_steps();
     env.vm.edit_undo();

@@ -11,7 +11,8 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -127,7 +128,8 @@ pub struct PhotoRecord {
 }
 
 impl PhotoRecord {
-    fn unread(name: String, stamps: Option<PhotoStamps>) -> Self {
+    /// A photo that is known by its listing alone.
+    pub fn unread(name: String, stamps: Option<PhotoStamps>) -> Self {
         let (size, time) = stamps.map_or((0, 0), |stamps| stamp_of(stamps.file));
         Self {
             name,
@@ -332,6 +334,15 @@ fn folder_key(folder: &str) -> String {
     ignore_case_key(folder.replace('/', "\\").trim_end_matches('\\'))
 }
 
+/// Whether `folder` is `root` or lies below it, however the two are spelled.
+pub fn is_within(folder: &str, root: &str) -> bool {
+    let (folder, root) = (folder_key(folder), folder_key(root));
+    !root.is_empty()
+        && folder
+            .strip_prefix(&root)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+}
+
 /// The file name of the shard of `folder`: 16 hex digits of the SHA-256 of its key, and `.json`.
 pub fn shard_file_name(folder: &str) -> String {
     let mut hasher = Sha256::new();
@@ -465,6 +476,44 @@ impl LibraryStore {
             Err(StoreError::Damaged) => {
                 self.log
                     .warn(&format!("library index of {folder} is damaged and will be built again"));
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The files that may hold the index of a folder; none before the first scan.
+    pub fn shard_files(&self) -> io::Result<Vec<PathBuf>> {
+        if !self.file_system.directory_exists(&self.index_dir) {
+            return Ok(Vec::new());
+        }
+        self.file_system.enumerate_files(&self.index_dir, "*.json")
+    }
+
+    /// The index in one of [`shard_files`](Self::shard_files). `None` when there is none to use: the file is gone or
+    /// damaged, or its name is not the one of the folder it holds; the last two are logged. A file of a newer version
+    /// is an error.
+    pub fn read_shard_file(&self, path: &Path) -> Result<Option<Shard>, StoreError> {
+        let store =
+            JsonStore::new(Arc::clone(&self.file_system), path.to_path_buf(), VERSION).with_max_bytes(MAX_SHARD_BYTES);
+        match store.read_typed::<Shard>() {
+            Ok(Some(shard)) => {
+                let name = shard_file_name(&shard.folder);
+                if path.file_name().and_then(|file| file.to_str()) == Some(name.as_str()) {
+                    Ok(Some(shard))
+                } else {
+                    self.log.warn(&format!(
+                        "library index {} holds {}: ignored",
+                        path.display(),
+                        shard.folder
+                    ));
+                    Ok(None)
+                }
+            }
+            Ok(None) => Ok(None),
+            Err(StoreError::Damaged) => {
+                self.log
+                    .warn(&format!("library index {} is damaged: ignored", path.display()));
                 Ok(None)
             }
             Err(error) => Err(error),

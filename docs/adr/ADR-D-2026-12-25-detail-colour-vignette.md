@@ -2,7 +2,7 @@
 
 Status: Proposed, acted on (2026-12-25; the owner approved the five features, the choices below are not confirmed).
 
-Rust-only: C# has no quick edit. This record covers the shared values; no control shows them yet and the renderer ignores them until the later steps (renderer, one step per filter, panels).
+Rust-only: C# has no quick edit. This record covers the shared values. The renderer applies them all and each has its panel. The speed of the filters and of the colour mix is not measured.
 
 ## Values
 
@@ -18,6 +18,17 @@ Rust-only: C# has no quick edit. This record covers the shared values; no contro
 An absent key is 0 and a 0 writes no key (an array of zeros included). A number outside its range is clamped; an array of another length or type makes the `develop` object unreadable, as for `curve`. `edits.json` keeps version 1 and `process` 1. There is no masking slider, because masks were not approved.
 
 A radius or threshold without a sharpening amount, and a midpoint or softness without a vignette amount, are stored but change nothing, so they cost no render.
+
+## Colour mix panel
+
+One panel of eight rows with three tabs (hue, saturation, luminance) instead of 24 rows. The keys walk all 24 values and turn the tab by themselves; a click on a tab chooses the same colour there without changing the recipe. A tab with a value other than 0 is marked with a dot. The Classic layout keeps its look; its edit window scrolls through more values.
+
+Limits of the mix:
+
+- Eight ranges with centres at 0, 30, 60, 120, 180, 240, 270 and 300 degrees; between two centres their values are blended, so no range is selective on its own.
+- A hue value of 100 turns a hue by 18.75 degrees at most, so a colour cannot be turned into a distant one (red reaches orange-red, not yellow).
+- Luminance goes at most half way to white or black, and acts less on nearly grey pixels. Grey pixels never change.
+- Brightness may change when a hue is turned, and two neighbouring ranges pulled hard against each other can fold hues into each other.
 
 ## Order and sizes
 

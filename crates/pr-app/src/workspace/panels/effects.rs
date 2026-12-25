@@ -1,0 +1,73 @@
+//! Rust-only (no C# counterpart): the Effects panel of Develop: one value text and one mouse slider per
+//! parameter of the vignette. The sliders act as those of [`super::develop`].
+
+use crate::input::primitives::RectD;
+use crate::localization::workspace_texts::WorkspaceText;
+use crate::viewmodels::edit::EditParam;
+use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
+use crate::workspace::builder::PanelBuilder;
+use crate::workspace::interact::Outcome;
+use crate::workspace::panels::develop::{self, Target};
+use crate::workspace::panels::edit_rows::{self, SliderRow};
+use crate::workspace::panels::{PanelKind, ShellSnapshot};
+
+pub use super::develop::Action;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Snapshot {
+    /// One row per parameter of this panel, the chosen one marked; empty without an open recipe.
+    pub rows: Vec<String>,
+    /// The sliders, in the order of `rows`.
+    pub sliders: Vec<SliderRow>,
+    /// The parameter the keys change.
+    pub chosen: Option<EditParam>,
+    pub target: Option<Target>,
+}
+
+pub fn key(_revisions: &Revisions) -> Option<Revisions> {
+    None
+}
+
+pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
+    let Some((recipe, target)) = develop::open_recipe(vm) else {
+        return Snapshot::default();
+    };
+    let (rows, sliders) = edit_rows::rows(vm, &recipe, PanelKind::Effects);
+    Snapshot {
+        rows,
+        sliders,
+        chosen: vm.edit_param(),
+        target: Some(target),
+    }
+}
+
+pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
+    out.section(out.text(WorkspaceText::PanelEffects));
+    let Some(target) = &snapshot.target else {
+        return;
+    };
+    let values = edit_rows::params_of(PanelKind::Effects)
+        .zip(&snapshot.rows)
+        .zip(&snapshot.sliders);
+    for ((param, row), &slider) in values {
+        edit_rows::push(out, target, param, row, slider, snapshot.chosen == Some(param));
+    }
+}
+
+pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
+    let id = match *outcome {
+        Outcome::Click { id, .. } | Outcome::Drag { id, .. } | Outcome::DragEnd { id, .. } => id,
+        Outcome::DoubleClick(id) | Outcome::DragCancel(id) => id,
+        _ => return None,
+    };
+    let target = snapshot.target.as_ref()?;
+    let param = edit_rows::param_of(target.code(id.index)?)?;
+    Some(Action {
+        target: target.clone(),
+        command: develop::slider_command(param, *outcome, item)?,
+    })
+}
+
+pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
+    develop::apply(vm, action)
+}

@@ -32,6 +32,7 @@ mod develop_regions;
 mod develop_spot;
 mod develop_tone;
 mod develop_vignette;
+mod develop_wide;
 mod embedded_thumbnail;
 mod exif_parser;
 mod exif_query;
