@@ -679,17 +679,28 @@ impl UndoService {
         }
     }
 
-    /// One restore from the bin, through the batch's session while a batch record is being undone.
-    fn restore_recycled(&mut self, path: &Path, size: u64, last_write_utc: DateTimeUtc) -> io::Result<bool> {
-        if let Some(batch) = self.batch.as_mut().filter(|batch| batch.stepping) {
-            if batch.session.is_none() {
-                batch.session = self.recycle_bin.restore_session();
+    /// One restore from the bin, through a restore session when one applies: the batch's while a batch record is being
+    /// undone, else `shared`, the caller's own for several restores in a row. Either is opened by its first restore.
+    fn restore_recycled(
+        &mut self,
+        path: &Path,
+        size: u64,
+        last_write_utc: DateTimeUtc,
+        shared: Option<&mut Option<Box<dyn RestoreSession>>>,
+    ) -> io::Result<bool> {
+        let slot = match self.batch.as_mut().filter(|batch| batch.stepping) {
+            Some(batch) => Some(&mut batch.session),
+            None => shared,
+        };
+        if let Some(slot) = slot {
+            if slot.is_none() {
+                *slot = self.recycle_bin.restore_session();
             }
-            if let Some(session) = batch.session.as_mut() {
+            if let Some(session) = slot.as_mut() {
                 let outcome = session.try_restore(path, size, last_write_utc);
                 // A session that failed is not asked again.
                 if outcome.is_err() {
-                    batch.session = None;
+                    *slot = None;
                 }
                 return outcome;
             }
@@ -1095,6 +1106,7 @@ impl UndoService {
                 Path::new(&action.source),
                 u64::try_from(action.size).unwrap_or(0),
                 action.last_write_utc,
+                None,
             )
             .err();
         // R18: the bin's verdict is not the proof; the recycled file itself (size AND write time) must be back.
@@ -1607,8 +1619,11 @@ impl UndoService {
         tx.begin()?;
         // R4b: sidecars the bin did not give back; the Committed line must not claim them.
         let mut kept_in_bin: Vec<String> = Vec::new();
+        // Several files of one Ctrl+Z share one look into the bin.
+        let share = pending.len() >= 2;
+        let mut session: Option<Box<dyn RestoreSession>> = None;
         for member in pending {
-            match self.restore_from_bin(member) {
+            match self.restore_from_bin(member, share.then_some(&mut session)) {
                 Ok(()) => {
                     restored.push(member.source.clone());
                     *restored_by_this_undo += 1;
@@ -1620,6 +1635,8 @@ impl UndoService {
         tx.drop_members(&kept_in_bin);
         not_returned.append(&mut kept_in_bin);
         tx.mark_mutation_completed();
+        // No Shell worker stays alive while the journal is written.
+        drop(session);
         let (_, journal_error) = tx.commit();
         let _ = self.resolve_partial_undo(action, &not_returned);
         self.settle_failed_delete_line(action, restored);
@@ -1632,12 +1649,17 @@ impl UndoService {
     }
 
     /// One member of a group Recycle undo: restored from the bin and proven back.
-    fn restore_from_bin(&mut self, member: &JournalGroupMember) -> io::Result<()> {
+    fn restore_from_bin(
+        &mut self,
+        member: &JournalGroupMember,
+        shared: Option<&mut Option<Box<dyn RestoreSession>>>,
+    ) -> io::Result<()> {
         // An `Err` from the bin is the C# throw and fails the undo with its message.
         let reported = self.restore_recycled(
             Path::new(&member.source),
             u64::try_from(member.size).unwrap_or(0),
             member.last_write_utc.value,
+            shared,
         )?;
         let restore_failed = || {
             Self::plain_error(
