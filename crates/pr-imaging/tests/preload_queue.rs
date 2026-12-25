@@ -1228,6 +1228,33 @@ fn queued_count_tracks_in_flight_and_failed_paths() {
     assert_eq!(queue.queued_count(), 1);
 }
 
+// Rust-only: the lookup key of step 6 is skipped while nothing is queued; the dispatch must still mark the path.
+#[test]
+fn a_dispatch_from_an_empty_queue_marks_the_path_and_the_next_pass_skips_it() {
+    let harness = Harness::new(
+        4,
+        options(PreloadWindow::new(1, 0), false, 4),
+        FakeProbe::new(Headroom::Fixed(true)),
+        KEY_BOX,
+    );
+    let mut queue = harness.queue(4);
+    let cancel = CancelToken::new();
+    assert_eq!(queue.queued_count(), 0);
+    assert!(queue.refresh(&harness.ctx(), inputs(0, 0)).expect("refresh"));
+
+    let first = next_candidate(&harness, &mut queue);
+    assert_eq!(first.index, 1);
+    assert_eq!(queue.queued_count(), 1);
+
+    assert!(queue.refresh(&harness.ctx(), inputs(1, 0)).expect("refresh"));
+    assert_eq!(
+        queue.next(&harness.ctx(), true, &cancel).expect("next"),
+        QueueStep::Skipped
+    );
+    assert_eq!(harness.target.key_calls(1), 1, "skipped before the key is asked for");
+    assert_eq!(queue.queued_count(), 1);
+}
+
 // The snapshot the run iterates is the one it was created with (identity feeds the folder estimate cache).
 #[test]
 fn entries_is_the_snapshot_the_run_was_created_with() {

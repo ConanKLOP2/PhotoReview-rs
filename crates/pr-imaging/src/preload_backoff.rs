@@ -86,8 +86,12 @@ impl PreloadBusyBackoff {
     /// C# `RecordSuccess(path)`: a preload of the path succeeded; drop its history (the retry cap must not outlive a
     /// good decode). No effect on an unknown path.
     pub fn record_success(&self, path: &str) {
-        let path_key = ignore_case_key(path);
-        self.lock().states.remove(&path_key);
+        let mut inner = self.lock();
+        // Almost always empty, and this runs for every cached photo a pass walks over: skip the key allocation.
+        if inner.states.is_empty() {
+            return;
+        }
+        inner.states.remove(&ignore_case_key(path));
     }
 
     /// C# `Clear()`: forget every path (folder reload / cache clear). The pass counter is NOT reset.
