@@ -36,6 +36,7 @@ mod develop_proxy;
 mod develop_raw_base;
 mod develop_regions;
 mod develop_spot;
+mod develop_spot_render;
 mod develop_texture;
 mod develop_tone;
 mod develop_vignette;

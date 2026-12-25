@@ -234,6 +234,11 @@ impl PixelBuffer {
         self.id
     }
 
+    /// Takes a new [`Self::id`], before the content of a buffer changes that something may know by the old one.
+    pub(crate) fn renew_id(&mut self) {
+        self.id = LAST_ID.fetch_add(1, Ordering::Relaxed) + 1;
+    }
+
     pub fn is_disposed(&self) -> bool {
         self.memory.is_none()
     }

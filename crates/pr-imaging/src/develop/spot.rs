@@ -8,6 +8,7 @@
 //! [`apply_spots`] changes the image in place, spot after spot, so a later spot reads the result of an earlier one.
 //! [`find_source`] chooses a source once; the caller stores it, and it is never searched again for the same spot.
 
+use pr_core::edit::local;
 use pr_core::sync::CancelToken;
 
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout};
@@ -131,6 +132,24 @@ impl Spot {
             radius: self.radius.clamp(RADIUS_MIN, RADIUS_MAX),
             feather: self.feather.clamp(0, FEATHER_MAX),
             opacity: self.opacity.clamp(1, OPACITY_MAX),
+        }
+    }
+}
+
+/// A stored spot: its positions and radius have the scale of this module.
+impl From<&local::Spot> for Spot {
+    fn from(stored: &local::Spot) -> Self {
+        let point = |point: local::Point| SpotPoint { x: point.x, y: point.y };
+        Self {
+            mode: match stored.mode {
+                local::SpotMode::Heal => SpotMode::Heal,
+                local::SpotMode::Clone => SpotMode::Clone,
+            },
+            target: point(stored.target),
+            source: point(stored.source),
+            radius: stored.radius,
+            feather: stored.feather,
+            opacity: stored.opacity,
         }
     }
 }
