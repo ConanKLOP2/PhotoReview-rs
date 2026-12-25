@@ -7,6 +7,8 @@
 
 use crate::common;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use common::preload_fakes::*;
@@ -113,4 +115,122 @@ fn configured_window_preloads_exactly_forward_plus_backward_neighbours() {
         .collect();
     assert_eq!(4, target.cache_count());
     assert_eq!(vec![24, 26, 27, 28], cached);
+}
+
+// ---- "save CPU and RAM" (Rust-only) ----------------------------------------------------------------------------------
+
+/// The entry indices of every started decode, ascending.
+fn started_indices(target: &FakeTarget, entries: &[pr_core::catalog::types::CatalogEntry]) -> Vec<usize> {
+    let started = target.started();
+    let mut indices: Vec<usize> = started
+        .iter()
+        .filter_map(|path| entries.iter().position(|entry| entry.path() == path))
+        .collect();
+    indices.sort_unstable();
+    assert_eq!(indices.len(), started.len());
+    indices
+}
+
+/// The low-resource window around 20: two behind, eight ahead.
+const LOW_WINDOW: [usize; 10] = [18, 19, 21, 22, 23, 24, 25, 26, 27, 28];
+
+/// Every decode waits for the returned gate.
+fn gate_decodes(target: &FakeTarget) -> Arc<Gate> {
+    let gate = Arc::new(Gate::default());
+    let held = Arc::clone(&gate);
+    target.set_on_preload(move |_, cancel| {
+        assert!(held.wait(Some(cancel)), "the gate opens");
+        Ok(())
+    });
+    gate
+}
+
+#[test]
+fn low_resource_off_loads_the_folder_and_on_only_the_window() {
+    for on in [false, true] {
+        let fs = fake_fs();
+        let entries = entries(&fs, 40, "low-window");
+        let target = FakeTarget::new(&fs);
+        let scheduler = create(
+            &target,
+            &entries,
+            Setup::new(4, PreloadWindow::DEFAULT).full_folder_threshold(1 << 40),
+        );
+        scheduler.set_low_resource(on);
+
+        assert!(finished(&scheduler.preload_around(20)));
+
+        let started = started_indices(&target, &entries);
+        if on {
+            assert_eq!(started, LOW_WINDOW);
+        } else {
+            assert_eq!(started.len(), 39);
+        }
+    }
+}
+
+#[test]
+fn low_resource_runs_at_most_two_decodes_at_once() {
+    let fs = fake_fs();
+    let entries = entries(&fs, 40, "low-workers");
+    let target = FakeTarget::new(&fs);
+    let gate = Arc::new(Gate::default());
+    let running = Arc::new(AtomicUsize::new(0));
+    let most = Arc::new(AtomicUsize::new(0));
+    {
+        let (held, running, most) = (Arc::clone(&gate), Arc::clone(&running), Arc::clone(&most));
+        target.set_on_preload(move |_, cancel| {
+            most.fetch_max(running.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            assert!(held.wait(Some(cancel)), "the gate opens");
+            running.fetch_sub(1, Ordering::SeqCst);
+            Ok(())
+        });
+    }
+    let scheduler = create(
+        &target,
+        &entries,
+        Setup::new(8, PreloadWindow::DEFAULT).full_folder_threshold(1 << 40),
+    );
+    let dispatched = Arc::new(AtomicUsize::new(0));
+    {
+        let dispatched = Arc::clone(&dispatched);
+        scheduler.set_dispatched_for_tests(Some(Arc::new(move |_: &str| {
+            dispatched.fetch_add(1, Ordering::SeqCst);
+        })));
+    }
+    scheduler.set_low_resource(true);
+
+    let run = scheduler.preload_around(20);
+    assert!(target.wait_started_count(2));
+    assert_eq!(dispatched.load(Ordering::SeqCst), 2);
+    gate.open();
+    assert!(finished(&run));
+
+    assert_eq!(most.load(Ordering::SeqCst), 2);
+    assert_eq!(started_indices(&target, &entries), LOW_WINDOW);
+}
+
+#[test]
+fn switching_low_resource_narrows_a_live_run_and_switching_back_fills_the_folder() {
+    let fs = fake_fs();
+    let entries = entries(&fs, 40, "low-live");
+    let target = FakeTarget::new(&fs);
+    let gate = gate_decodes(&target);
+    let scheduler = create(
+        &target,
+        &entries,
+        Setup::new(4, PreloadWindow::DEFAULT).full_folder_threshold(1 << 40),
+    );
+
+    let run = scheduler.preload_around(20);
+    assert!(target.wait_started_count(4));
+    scheduler.set_low_resource(true);
+    gate.open();
+    assert!(finished(&run));
+    assert_eq!(started_indices(&target, &entries), LOW_WINDOW);
+
+    scheduler.set_low_resource(false);
+    assert!(finished(&scheduler.preload_around(20)));
+    let everything: Vec<usize> = (0..40).filter(|&index| index != 20).collect();
+    assert_eq!(started_indices(&target, &entries), everything);
 }

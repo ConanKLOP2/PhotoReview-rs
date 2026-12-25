@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -34,8 +34,8 @@ use crate::preload_backoff::{PreloadBusyBackoff, PreviewSizeSampler};
 use crate::preload_order::{PreloadOptions, PreloadWindow};
 
 use super::policy::{
-    self, DEFAULT_DISPOSE_DRAIN_TIMEOUT, MAX_RESUME_CHECKS, MSG_DRAIN_TIMEOUT, MSG_KICK_FAILED, MSG_RECHECK_FAILED,
-    MSG_SCHEDULER_FAILED, PreloadOutcome, ResumeVerdict, Shape,
+    self, DEFAULT_DISPOSE_DRAIN_TIMEOUT, LOW_RESOURCE_CACHE_BYTES, LOW_RESOURCE_WORKERS, MAX_RESUME_CHECKS,
+    MSG_DRAIN_TIMEOUT, MSG_KICK_FAILED, MSG_RECHECK_FAILED, MSG_SCHEDULER_FAILED, PreloadOutcome, ResumeVerdict, Shape,
 };
 use super::queue::{Candidate, PassInputs, PreloadFailureMemory, QueueContext, QueueStep, RunQueue};
 use super::target::{KeyError, PreloadTarget};
@@ -233,6 +233,8 @@ struct Shared {
     preload_center: AtomicI32,
     /// C# `_preloadPriorityVersion` (Interlocked; starts at 0, wrapping increments).
     priority_version: AtomicI64,
+    /// Rust-only, "save CPU and RAM"; read by the run loop after `priority_version`.
+    low_resource: AtomicBool,
     /// C# `_preloadedKeys` + `_preloadedKeysBox`, under one lock (C# `_preloadedKeysGate`).
     preloaded_keys: Mutex<PreloadedKeys>,
     /// C# `_preloadCtsGate` and the fields it guards.
@@ -374,6 +376,7 @@ impl PreloadScheduler {
             clock_ms: deps.clock_ms.unwrap_or_else(instant_clock),
             preload_center: AtomicI32::new(0),
             priority_version: AtomicI64::new(0),
+            low_resource: AtomicBool::new(false),
             preloaded_keys: Mutex::new(PreloadedKeys::default()),
             gate: Mutex::new(gate),
             events: RunEvents::default(),
@@ -450,6 +453,25 @@ impl PreloadScheduler {
         if perf_log.is_enabled() {
             perf_log.preload_cancel("cancel");
         }
+    }
+
+    /// Rust-only: "save CPU and RAM". While on, runs preload only a small window around the current image (never the
+    /// whole folder) with at most [`LOW_RESOURCE_WORKERS`] decodes at once. A live run takes the change at its next
+    /// pass; no run is started or cancelled here.
+    pub fn set_low_resource(&self, on: bool) {
+        let shared = &self.shared;
+        if shared.low_resource.swap(on, Ordering::SeqCst) == on {
+            return;
+        }
+        {
+            // The bump is under the gate, like `notify_navigation`'s, so that an exiting run cannot miss it.
+            let gate = lock(&shared.gate);
+            if gate.disposed {
+                return;
+            }
+            shared.priority_version.fetch_add(1, Ordering::SeqCst);
+        }
+        shared.events.wake();
     }
 
     /// C# `ClearPreloadedKeys()`: drop every warmed key (folder reload / cache clear, PARITY C-05/C-20), the busy
@@ -1115,6 +1137,16 @@ impl Shared {
         }
     }
 
+    /// The preview bytes the low-resource window must fit: the whole-folder threshold, capped.
+    fn low_resource_budget(&self) -> i64 {
+        let threshold = self.options.full_folder_threshold_bytes;
+        if threshold > 0 {
+            threshold.min(LOW_RESOURCE_CACHE_BYTES)
+        } else {
+            LOW_RESOURCE_CACHE_BYTES
+        }
+    }
+
     /// The queue's borrowed collaborators.
     fn queue_context(&self) -> QueueContext<'_> {
         QueueContext {
@@ -1290,14 +1322,22 @@ impl RunLoop {
         // never miss it.
         self.seen_wake = shared.events.wake_seq();
         let version = shared.priority_version.load(Ordering::SeqCst);
+        let low_resource = shared.low_resource.load(Ordering::SeqCst);
         let shape = shared.current_shape();
         let center = shared.preload_center.load(Ordering::SeqCst);
         let context = shared.queue_context();
         self.queue
+            .set_low_resource_budget(low_resource.then(|| shared.low_resource_budget()));
+        self.queue
             .refresh(&context, PassInputs { version, center, shape })
             .map_err(|error| Box::new(error) as CallbackError)?;
+        let workers = if low_resource {
+            shared.worker_count.min(LOW_RESOURCE_WORKERS)
+        } else {
+            shared.worker_count
+        };
         self.limit = policy::worker_limit(
-            shared.worker_count,
+            workers,
             shared.target.active_viewer_decodes(),
             shared.metrics.decode_milliseconds_ewma(),
             shared.viewer_busy_worker_limit,

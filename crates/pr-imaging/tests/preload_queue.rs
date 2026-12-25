@@ -35,7 +35,7 @@ use pr_imaging::preload::policy::{PreloadOutcome, Shape};
 use pr_imaging::preload::queue::{Candidate, PassInputs, PreloadFailureMemory, QueueStep, RunQueue};
 use pr_imaging::preload::target::{DelegateMemoryProbe, KeyError, PreloadTarget};
 use pr_imaging::preload_backoff::{PreloadBusyBackoff, PreviewSizeSampler};
-use pr_imaging::preload_order::{PreloadOptions, PreloadWindow};
+use pr_imaging::preload_order::{PreloadOptions, PreloadWindow, build_preload_order};
 use pr_test_support::{FakeFileSystem, LogLevel, RecordingLog};
 
 // ---- fakes ----------------------------------------------------------------------------------------------------------
@@ -1395,4 +1395,86 @@ fn debug_impls_name_the_type_and_its_scalar_fields() {
 
     let probe = format!("{:?}", DelegateMemoryProbe::new(|_| true));
     assert!(probe.starts_with("DelegateMemoryProbe"), "{probe}");
+}
+
+// ---- "save CPU and RAM" (Rust-only) ----------------------------------------------------------------------------------
+
+/// A folder of 200 small photos that today is preloaded whole.
+fn low_resource_harness(window: PreloadWindow) -> Harness {
+    Harness::new(
+        200,
+        options(window, true, 4),
+        FakeProbe::new(Headroom::Fixed(true)),
+        KEY_BOX,
+    )
+}
+
+/// One pass around `center` with the given switch and burst lead: the dispatched indices in order.
+fn pass_indices(harness: &Harness, budget: Option<i64>, center: i32, lead: i32) -> Vec<i32> {
+    let mut queue = harness.queue(4);
+    queue.set_low_resource_budget(budget);
+    let inputs = PassInputs {
+        shape: Shape { direction: 1, lead },
+        ..inputs(1, center)
+    };
+    assert!(queue.refresh(&harness.ctx(), inputs).expect("refresh"));
+    let (seen, end) = harness.drain(&mut queue, true);
+    assert_eq!(end, QueueStep::Exhausted);
+    assert!(
+        !queue.refresh(&harness.ctx(), inputs).expect("refresh"),
+        "nothing changed"
+    );
+    indices(&seen)
+}
+
+#[test]
+fn low_resource_preloads_only_the_small_window() {
+    let harness = low_resource_harness(PreloadWindow::DEFAULT);
+    let expected: Vec<i32> = (101..=108).chain([99, 98]).collect();
+    assert_eq!(pass_indices(&harness, Some(1 << 30), 100, 0), expected);
+}
+
+#[test]
+fn low_resource_limits_the_burst_lead() {
+    let harness = low_resource_harness(PreloadWindow::DEFAULT);
+    let expected: Vec<i32> = (109..=116).chain(101..=108).chain([99, 98]).collect();
+    assert_eq!(pass_indices(&harness, Some(1 << 30), 100, 24), expected);
+}
+
+#[test]
+fn low_resource_does_not_enlarge_a_smaller_user_window() {
+    let harness = low_resource_harness(PreloadWindow::new(3, 1));
+    assert_eq!(pass_indices(&harness, Some(1 << 30), 100, 0), [101, 102, 103, 99]);
+}
+
+#[test]
+fn low_resource_never_loads_whole_even_with_an_estimate_of_zero() {
+    // No decode box and entries without a length: the folder estimate is 0 bytes, which every budget covers.
+    let mut harness = Harness::new(
+        40,
+        options(PreloadWindow::DEFAULT, true, 4),
+        FakeProbe::new(Headroom::Fixed(true)),
+        DecodeBox::UNBOUNDED,
+    );
+    let entries: Arc<[CatalogEntry]> = (0..40)
+        .map(|index| {
+            harness.target.fs.add_file(path_of(index), b"x");
+            CatalogEntry::new(path_of(index)).expect("valid path")
+        })
+        .collect::<Vec<_>>()
+        .into();
+    harness.target.entries = Arc::clone(&entries);
+    harness.entries = entries;
+
+    let expected: Vec<i32> = (21..=28).chain([19, 18]).collect();
+    assert_eq!(pass_indices(&harness, Some(1 << 30), 20, 0), expected);
+}
+
+#[test]
+fn without_the_low_resource_budget_the_order_is_the_whole_folder() {
+    let harness = low_resource_harness(PreloadWindow::DEFAULT);
+    assert_eq!(
+        pass_indices(&harness, None, 100, 0),
+        build_preload_order(100, 200, true, 1, 0, PreloadWindow::DEFAULT)
+    );
 }
