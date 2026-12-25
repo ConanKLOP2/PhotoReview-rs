@@ -17,7 +17,7 @@ Reading the badge of one photo cost more than the one small file it shows (AGENT
 
 ## Consequences
 - A photo without a sidecar costs one failed open: no folder listing, no settings read.
-- A JPEG **with** a sidecar still lists the folder, so a folder of rated JPEG files still costs one listing per photo when it is indexed.
+- A JPEG **with** a sidecar still lists the folder, so a folder of rated JPEG files still costs one listing per photo when it is indexed. Since [ADR-D-2026-12-25](ADR-D-2026-12-25-less-cpu-and-ram.md) Windows can filter that listing by name instead of the whole folder being read.
 - A JPEG without a sidecar in a folder that cannot be listed now shows nothing; before, the read failed and the values already known stayed.
 - A file removed or renamed by another program is not noticed until it is read again, as before.
 - Disk timings were not measured.
