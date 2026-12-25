@@ -479,13 +479,13 @@ fn a_source_found_during_a_drag_is_a_step_of_its_own_and_the_drag_goes_on() {
     settle(&mut env);
 
     assert_eq!(env.vm.spots().len(), 1);
-    assert_eq!(env.vm.edit_recipe().map(|recipe| recipe.tone.exposure), Some(60));
+    assert_eq!(env.vm.edit_recipe().map(|recipe| recipe.exposure), Some(60));
     // The start, the spot and the drag.
     assert_eq!(states(&env), 3);
     env.vm.edit_undo();
     settle(&mut env);
     assert_eq!(env.vm.spots().len(), 1);
-    assert_eq!(env.vm.edit_recipe().map(|recipe| recipe.tone.exposure), Some(0));
+    assert_eq!(env.vm.edit_recipe().map(|recipe| recipe.exposure), Some(0));
 }
 
 #[test]
@@ -535,7 +535,7 @@ fn a_reset_drops_the_spots_that_still_wait() {
     // With a value to take back, and with nothing to take back.
     for exposure in [40, 0] {
         let mut recipe = EditRecipe::default();
-        recipe.tone.exposure = exposure;
+        recipe.exposure = exposure;
         let (mut env, _) = spotting(recipe);
         click(&mut env, 0.25, 0.5);
         hold_searches(&mut env);

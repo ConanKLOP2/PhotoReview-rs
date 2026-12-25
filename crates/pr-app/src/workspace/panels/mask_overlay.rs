@@ -343,13 +343,16 @@ fn spot_ring(out: &mut Vec<(PointD, PointD)>, centre: Point, radius: i32, look: 
     out.extend((0..SPOT_PIECES).map(|piece| (point(piece), point(piece + 1))));
 }
 
+/// A line on screen, from the first point to the second.
+type Line = (PointD, PointD);
+
 /// The rings and the handles of the spot tool; `rings` false hides the rings of the placed spots.
 fn spot_marks(
     vm: &MainViewModel,
     rings: bool,
     look: &EditLook,
     upright: (i32, i32),
-) -> (Vec<(PointD, PointD)>, Vec<(MaskHandle, PointD)>) {
+) -> (Vec<Line>, Vec<(MaskHandle, PointD)>) {
     let selected = vm.selected_spot();
     let mut lines = Vec::new();
     let mut handles = Vec::new();
