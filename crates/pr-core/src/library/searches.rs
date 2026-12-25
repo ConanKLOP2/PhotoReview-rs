@@ -418,7 +418,7 @@ fn parse_rule(value: &Value) -> Option<Rule> {
     let op = object.get(OP)?.as_str()?;
     let operands: &[&str] = match (field, op) {
         ("exif", "missing") => &[],
-        ("rating" | "flag" | "label" | "camera" | "lens" | "iso" | "captured", "in") => &[VALUES],
+        ("rating" | "flag" | "label" | "keyword" | "camera" | "lens" | "iso" | "captured", "in") => &[VALUES],
         ("iso" | "captured", "between") => &[FROM, TO],
         _ => &[VALUE],
     };
@@ -444,6 +444,7 @@ fn parse_rule(value: &Value) -> Option<Rule> {
         ("rating", "in") => Rule::Rating(RatingRule::In(list_of(many()?, stars)?)),
         ("flag", "in") => Rule::Flag(list_of(many()?, flag)?),
         ("label", "in") => Rule::Label(list_of(many()?, label)?),
+        ("keyword", "in") => Rule::Keyword(list_of(many()?, label)?),
         ("camera", "in") => Rule::Camera(list_of(many()?, string)?),
         ("lens", "in") => Rule::Lens(list_of(many()?, string)?),
         ("iso", "atLeast") => Rule::Iso(IsoRule::AtLeast(int(one()?)?)),
@@ -563,6 +564,7 @@ fn rule_json(rule: &Rule) -> Value {
         Rule::Rating(RatingRule::In(stars)) => many("rating", stars.iter().map(|s| s.value()).collect()),
         Rule::Flag(flags) => many("flag", flags.iter().map(|flag| flag_name(*flag)).collect()),
         Rule::Label(labels) => many("label", json!(labels)),
+        Rule::Keyword(words) => many("keyword", json!(words)),
         Rule::Camera(cameras) => many("camera", json!(cameras)),
         Rule::Lens(lenses) => many("lens", json!(lenses)),
         Rule::Iso(IsoRule::AtLeast(iso)) => one("iso", "atLeast", (*iso).into()),

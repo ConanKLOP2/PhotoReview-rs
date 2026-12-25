@@ -95,6 +95,7 @@ fn every_rule_scope_and_sort_reads_back_as_saved() {
         Rule::Rating(RatingRule::In(vec![Stars::MAX, stars])),
         Rule::Flag(FlagValue::ALL.to_vec()),
         Rule::Label(vec![None, Some("Red".to_owned())]),
+        Rule::Keyword(vec![None, Some("Sea".to_owned())]),
         Rule::Camera(vec!["Canon R5".to_owned()]),
         Rule::Lens(vec!["RF50".to_owned()]),
         Rule::Iso(IsoRule::AtLeast(100)),
