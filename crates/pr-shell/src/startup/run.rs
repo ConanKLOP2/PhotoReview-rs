@@ -18,7 +18,7 @@ use pr_app::startup::ui_hop::ui_hop;
 use pr_core::abstractions::{DialogService, Log};
 use pr_core::diagnostics::perf::startup_mark;
 use pr_core::diagnostics::perf_csv::PerfCsvListener;
-use pr_core::io::physical::PhysicalFileSystem;
+use pr_core::io::physical::{PhysicalFileSystem, install_filtered_lister};
 use pr_l10n::localizer::{Localizer, set_number_culture};
 use pr_platform_win::host::message_loop::MessageLoop;
 use pr_platform_win::host::ui_dispatcher::Win32UiDispatcher;
@@ -51,6 +51,8 @@ impl ShellStartup {
     /// 6. The loop (C# lines 175-194): a loop fault is logged and counted; `MAX_LOOP_FAULTS` of them give up with `EXIT_STARTUP_FAILED`. The `catch_unwind` around `run` is THE ONE panic catch of the UI thread.
     /// 7. `forced_exit` (when set) replaces the exit code; run the shutdown; then `dispatcher.shutdown()` LAST (C# `using var dispatcher`), so late posts of workers are dropped. Every `ui_hop` continuation captures a `Weak<StartupState>` (an undelivered hop must not keep the state, and through it the dispatcher, alive after `run` returns).
     pub fn run<S: AsRef<str>>(args: &[S], options: ShellStartupOptions) -> i32 {
+        // Before any worker starts, so every sidecar listing of the run uses the same lister.
+        install_filtered_lister(pr_platform_win::filtered_listing::list_filtered);
         let log = global_log();
         let launch = ShellLaunch::parse(args, &PhysicalFileSystem, &*log);
         let args: Vec<String> = args.iter().map(|arg| arg.as_ref().to_owned()).collect();

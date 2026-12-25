@@ -1,14 +1,19 @@
 //! Seams on `PhysicalFileSystem`.
 //!
-//! Every test touches the real disk in a private `TempRoot` and is `#[ignore = "native: real disk"]`; run with
+//! Disk tests work in a private `TempRoot`. The ones marked `#[ignore = "native: real disk"]` run with
 //! `cargo test -p pr-core --test it -- io_physical_seams:: --ignored` on Windows.
 #![cfg(windows)]
 
+use std::cell::Cell;
+use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::Path;
 
 use pr_core::abstractions::FileSystem;
-use pr_core::io::physical::{PhysicalFileSystem, is_stat_missing};
+use pr_core::io::physical::{
+    FilteredEntries, PhysicalFileSystem, enumerate_files_with_lister, is_stat_missing, may_use_filtered_lister,
+};
+use pr_core::text::ordinal_upper;
 use pr_test_support::TempRoot;
 
 // The physical append stream IS the real file (C# `stream is FileStream fs`), so the
@@ -134,4 +139,127 @@ fn try_get_file_stat_physical_matches_the_recovery_check_goldens() {
             "{name}: get_file_stat unchanged"
         );
     }
+}
+
+const ARCHIVE: u32 = 0x20;
+const DIRECTORY: u32 = 0x10;
+
+#[test]
+fn may_use_filtered_lister_takes_only_an_ascii_literal_on_a_drive_path() {
+    for pattern in ["base.*", "a.b.*", "base .*", "IMG_0001 (2).*"] {
+        assert!(may_use_filtered_lister(r"C:\d", pattern), "{pattern}");
+    }
+    assert!(may_use_filtered_lister(r"C:\", "base.*"));
+    for pattern in [
+        "*", "*.*", ".*", "*.xmp", "base.xmp", "base.*x", "base*", "a*b.*", "a?.*", "a<.*", "a>.*", "a\".*", "a:b.*",
+        "a|b.*", "a\u{1}.*", "bäse.*",
+    ] {
+        assert!(!may_use_filtered_lister(r"C:\d", pattern), "{pattern}");
+    }
+    for root in [r"\\server\share\d", r"\\?\C:\d", r"\\.\C:\d", "C:", "d", ""] {
+        assert!(!may_use_filtered_lister(root, "base.*"), "{root}");
+    }
+}
+
+/// Why an ASCII literal is enough: the matcher never equates a non-ASCII character with an ASCII one.
+#[test]
+fn ordinal_upper_never_maps_a_non_ascii_character_to_ascii() {
+    let mapped: Vec<char> = ('\u{80}'..=char::MAX)
+        .filter(|&c| ordinal_upper(c).is_ascii())
+        .collect();
+    assert!(mapped.is_empty(), "{mapped:?}");
+}
+
+#[test]
+fn enumerate_files_with_lister_asks_the_lister_once_and_does_not_read_the_folder() {
+    let root = TempRoot::new("seam-lister");
+    std::fs::write(root.join("base.xmp"), b"x").unwrap();
+    let calls = Cell::new(0);
+    let fake = |folder: &str, pattern: &str| -> Option<FilteredEntries> {
+        calls.set(calls.get() + 1);
+        assert!(folder.ends_with("seam-lister"), "{folder}");
+        assert_eq!(pattern, "base.*");
+        Some(Ok(vec![(OsString::from("base.zzz"), ARCHIVE)]))
+    };
+
+    let found = enumerate_files_with_lister(root.path(), "base.*", Some(&fake)).unwrap();
+
+    assert_eq!(found, [root.join("base.zzz")]);
+    assert_eq!(calls.get(), 1);
+}
+
+#[test]
+fn enumerate_files_with_lister_reads_the_folder_for_other_patterns() {
+    let root = TempRoot::new("seam-lister-other");
+    std::fs::write(root.join("base.xmp"), b"x").unwrap();
+    let calls = Cell::new(0);
+    let fake = |_: &str, _: &str| -> Option<FilteredEntries> {
+        calls.set(calls.get() + 1);
+        Some(Ok(Vec::new()))
+    };
+
+    for pattern in ["*", "*.xmp"] {
+        let found = enumerate_files_with_lister(root.path(), pattern, Some(&fake)).unwrap();
+        assert_eq!(found, [root.join("base.xmp")], "{pattern}");
+    }
+    assert!(
+        enumerate_files_with_lister(root.path(), "bäse.*", Some(&fake))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(calls.get(), 0);
+}
+
+#[test]
+fn enumerate_files_with_lister_filters_what_the_lister_over_matches() {
+    let root = TempRoot::new("seam-lister-over");
+    let fake = |_: &str, _: &str| -> Option<FilteredEntries> {
+        Some(Ok([
+            ("base", ARCHIVE),
+            ("base.xmp", ARCHIVE),
+            ("basement.xmp", ARCHIVE),
+            ("other.jpg", ARCHIVE),
+            ("base.dir", DIRECTORY),
+            ("BASE.DNG", ARCHIVE),
+        ]
+        .into_iter()
+        .map(|(name, attributes)| (OsString::from(name), attributes))
+        .collect()))
+    };
+
+    let found = enumerate_files_with_lister(root.path(), "base.*", Some(&fake)).unwrap();
+
+    assert_eq!(found, [root.join("base"), root.join("base.xmp"), root.join("BASE.DNG")]);
+}
+
+#[test]
+fn enumerate_files_with_lister_returns_the_listers_error() {
+    let root = TempRoot::new("seam-lister-error");
+    std::fs::write(root.join("base.xmp"), b"x").unwrap();
+    let fake = |_: &str, _: &str| -> Option<FilteredEntries> { Some(Err(io::Error::from_raw_os_error(5))) };
+
+    let error = enumerate_files_with_lister(root.path(), "base.*", Some(&fake)).unwrap_err();
+
+    assert_eq!(error.raw_os_error(), Some(5));
+}
+
+#[test]
+fn enumerate_files_with_lister_reads_the_folder_when_the_lister_declines() {
+    let root = TempRoot::new("seam-lister-none");
+    std::fs::write(root.join("base.xmp"), b"x").unwrap();
+    let fake = |_: &str, _: &str| -> Option<FilteredEntries> { None };
+
+    let found = enumerate_files_with_lister(root.path(), "base.*", Some(&fake)).unwrap();
+
+    assert_eq!(found, [root.join("base.xmp")]);
+}
+
+#[test]
+fn enumerate_files_with_lister_checks_the_folder_before_the_lister() {
+    let root = TempRoot::new("seam-lister-missing");
+    let fake = |_: &str, _: &str| -> Option<FilteredEntries> { panic!("the lister was asked about a missing folder") };
+
+    let error = enumerate_files_with_lister(&root.join("nope"), "base.*", Some(&fake)).unwrap_err();
+
+    assert_eq!(error.raw_os_error(), Some(3));
 }
