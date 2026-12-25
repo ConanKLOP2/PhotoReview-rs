@@ -186,6 +186,10 @@ impl IPreloadController for FeedPreloadController {
         self.scheduler.set_low_resource(on);
     }
 
+    fn set_window_only(&self, on: bool) {
+        self.scheduler.set_window_only(on);
+    }
+
     fn get_viewer_decode_delay(&self) -> Duration {
         self.scheduler.get_viewer_decode_delay()
     }

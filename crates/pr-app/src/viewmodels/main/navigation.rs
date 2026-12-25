@@ -29,7 +29,9 @@ use pr_l10n::template::LocArg;
 
 use super::collections::CollectionOp;
 use super::state::{ChangeSet, EventStatus, MainEvent, MainViewModel};
-use crate::coordinators::folder_load::state::{FolderLoadCx, FolderLoadEvent, FolderLoadStep, FolderLoadUpdate};
+use crate::coordinators::folder_load::state::{
+    CatalogSource, FolderLoadCx, FolderLoadEvent, FolderLoadStep, FolderLoadUpdate,
+};
 use crate::coordinators::presenter::state::PresentRequest;
 use crate::coordinators::sibling_navigator::{SiblingNavError, SiblingSearch};
 use crate::input::key_id::KeyId;
@@ -74,6 +76,8 @@ pub enum OpenPurpose {
     /// `IDuplicateCleanupSink.ReloadFolderAsync`: when the open finishes, `duplicate_controller.on_reload_finished(.., still_current)`
     /// with `still_current = epoch.is_none() || epoch == folder_load_epoch`.
     DuplicateReload,
+    /// Rust-only: a collection shown across folders. It supersedes like `User`, but no folder ownership is involved.
+    List,
 }
 
 /// The open whose load is running (the Rust image of `await FolderLoadTask` inside `OpenFolderCoreAsync`).
@@ -687,6 +691,23 @@ impl MainViewModel {
         purpose: OpenPurpose,
         number: u64,
     ) -> ChangeSet {
+        self.start_source_load(&CatalogSource::Folder(folder.to_owned()), initial_path, purpose, number)
+    }
+
+    /// [`start_load`](Self::start_load) for a folder or a list; the title of a list stands where the folder does.
+    pub(super) fn start_source_load(
+        &mut self,
+        source: &CatalogSource,
+        initial_path: Option<&str>,
+        purpose: OpenPurpose,
+        number: u64,
+    ) -> ChangeSet {
+        let folder = match source {
+            CatalogSource::Folder(folder) => folder.as_str(),
+            CatalogSource::List { title, .. } => title.as_str(),
+        };
+        // A list that was on its way is superseded by any load.
+        self.list.loading = None;
         // Rust-only (R5a): the keys behind a file command that waits for writes are for the folder being left, where
         // that command will not run.
         if self.file_turn_waiting() {
@@ -712,7 +733,7 @@ impl MainViewModel {
         self.next_ticket += 1;
         self.load_first_ticket = self.next_ticket;
         self.newest_loaded_request = self.newest_loaded_request.max(number);
-        if purpose == OpenPurpose::User {
+        if matches!(purpose, OpenPurpose::User | OpenPurpose::List) {
             self.newest_loaded_open = self.newest_loaded_open.max(number);
         }
         self.event_status = EventStatus::default();
@@ -732,7 +753,7 @@ impl MainViewModel {
                 catalog: &mut self.catalog,
                 sink: &mut self.sink,
             };
-            self.folder_coordinator.load(&mut cx, folder, initial_path)
+            self.folder_coordinator.load_source(&mut cx, source, initial_path)
         };
         let mut result = unfiltered;
         let finished_now = match loaded {
@@ -749,7 +770,9 @@ impl MainViewModel {
                 self.log.error("The folder load could not start", Some(&error));
                 result.merge(self.apply_sink_actions());
                 // The C# `finally` still runs for a load task that faulted at once.
-                self.after_open(&open.folder);
+                if open.purpose != OpenPurpose::List {
+                    self.after_open(&open.folder);
+                }
                 result.merge(self.finish_open(open.clone(), None));
                 false
             }
@@ -795,7 +818,9 @@ impl MainViewModel {
     pub(super) fn finish_open(&mut self, open: PendingOpen, epoch: Option<i64>) -> ChangeSet {
         let mut result = ChangeSet::default();
         if epoch.is_some() {
-            self.after_open(&open.folder);
+            if open.purpose != OpenPurpose::List {
+                self.after_open(&open.folder);
+            }
             result.merge(self.notify_navigation_state_changed());
         }
         if epoch == Some(self.folder_load_epoch)
@@ -810,7 +835,18 @@ impl MainViewModel {
             });
         }
         match open.purpose {
-            OpenPurpose::User | OpenPurpose::Automatic => {}
+            OpenPurpose::User => result.merge(self.fall_back_from_classic_list()),
+            OpenPurpose::Automatic => {}
+            OpenPurpose::List => {
+                // A scan that was canceled never reports its list.
+                if epoch == Some(self.folder_load_epoch) {
+                    self.list.loading = None;
+                    // The collection may have changed while the scan ran.
+                    result.merge(self.drop_left_members());
+                    // Classic may have been refused the photo's folder while this scan ran.
+                    result.merge(self.fall_back_from_classic_list());
+                }
+            }
             OpenPurpose::UndoReopen { error_message } => {
                 result.merge(self.on_undo_reopen_finished(epoch, error_message));
             }
@@ -943,9 +979,9 @@ impl MainViewModel {
         self.folder_load_epoch
     }
 
-    /// C# `_shownFolder` (Q-R18): the folder whose catalog this window shows.
+    /// C# `_shownFolder` (Q-R18): the folder whose catalog this window shows; `None` while a list is shown.
     pub fn shown_folder(&self) -> Option<&str> {
-        self.shown_folder.as_deref()
+        self.shown_folder.as_deref().filter(|_| !self.is_list_view())
     }
 
     /// Rust-only (W12): an open of a folder other than `folder` is still on its way (a load, or the user's latest
@@ -1179,6 +1215,10 @@ impl MainViewModel {
     /// other than -1 / +1, `Ok(None)` for "nothing to do"), then a worker job `find_next_image_folder(&search)` that sends
     /// `MainEvent::SiblingFound`.
     pub fn navigate_sibling_folder(&mut self, direction: i32) -> Result<ChangeSet, SiblingNavError> {
+        // Rust-only: a list has no folder with siblings.
+        if self.is_list_view() {
+            return Ok(self.show_not_in_list());
+        }
         let session_folder = self.current_session.as_ref().map(|session| session.folder.as_str());
         let current_path = self.catalog.current().map(pr_core::catalog::types::CatalogEntry::path);
         let Some(search) = self

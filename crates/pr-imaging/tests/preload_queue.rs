@@ -1505,6 +1505,20 @@ fn without_the_low_resource_budget_the_order_is_the_whole_folder() {
     );
 }
 
+// Rust-only (a list from several folders): the window of the settings, never the whole list.
+#[test]
+fn window_only_preloads_the_user_window_of_a_list_that_fits_whole() {
+    let harness = low_resource_harness(PreloadWindow::new(3, 1));
+    let mut queue = harness.queue(4);
+    queue.set_window_only(true);
+
+    assert!(queue.refresh(&harness.ctx(), inputs(1, 100)).expect("refresh"));
+    let (seen, end) = harness.drain(&mut queue, true);
+
+    assert_eq!(end, QueueStep::Exhausted);
+    assert_eq!(indices(&seen), [101, 102, 103, 99]);
+}
+
 // ---- the window must fit the preview cache (Rust-only) ---------------------------------------------------------------
 
 /// Measured size of every preview in these scenarios.

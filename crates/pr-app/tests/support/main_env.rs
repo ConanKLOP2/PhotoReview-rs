@@ -655,6 +655,10 @@ impl IPreloadController for EventPreload {
     fn set_low_resource(&self, on: bool) {
         lock(&self.events).push(format!("low:{on}"));
     }
+
+    fn set_window_only(&self, on: bool) {
+        lock(&self.events).push(format!("window:{on}"));
+    }
 }
 
 // ---- recycle bin ------------------------------------------------------------------------------------------------------------

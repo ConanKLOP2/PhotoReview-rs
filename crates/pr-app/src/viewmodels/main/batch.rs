@@ -220,6 +220,10 @@ impl MainViewModel {
         if self.is_closed {
             return ChangeSet::default();
         }
+        // Rust-only: a list allows no file action.
+        if self.files_are_refused() {
+            return self.show_not_in_list();
+        }
         if self.batch_running()
             || !self.queued_file_commands.is_empty()
             || !self.deferred.is_empty()

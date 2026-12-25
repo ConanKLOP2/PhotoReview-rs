@@ -1,6 +1,8 @@
 //! Rust-only, no C# counterpart (ADR-D-2026-12-24): the texts of the workspace layout, in English and Vietnamese, in a
 //! table of their own beside [`feature_texts`](super::feature_texts).
 
+use crate::coordinators::folder_load::state::ListReport;
+
 /// One text of the workspace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkspaceText {
@@ -95,6 +97,14 @@ pub enum WorkspaceText {
     TooManyVersions,
     NoRoomForVersions,
     VersionGone,
+    /// The button that shows a collection from all its folders.
+    OpenAll,
+    /// Reads that list again.
+    RunAgain,
+    /// From that list back to the folder shown before.
+    BackToFolder,
+    /// A command for files or a folder while a list is shown.
+    NotInList,
 }
 
 impl WorkspaceText {
@@ -179,6 +189,10 @@ impl WorkspaceText {
         Self::TooManyVersions,
         Self::NoRoomForVersions,
         Self::VersionGone,
+        Self::OpenAll,
+        Self::RunAgain,
+        Self::BackToFolder,
+        Self::NotInList,
     ];
 }
 
@@ -263,6 +277,10 @@ fn english(text: WorkspaceText) -> String {
         WorkspaceText::TooManyVersions => "This photo already has as many versions as it can have".to_owned(),
         WorkspaceText::NoRoomForVersions => "There is no room for another version".to_owned(),
         WorkspaceText::VersionGone => "This version is not there any more".to_owned(),
+        WorkspaceText::OpenAll => "Open all (every folder)".to_owned(),
+        WorkspaceText::RunAgain => "Run again".to_owned(),
+        WorkspaceText::BackToFolder => "Back to folder".to_owned(),
+        WorkspaceText::NotInList => "Not available for a list from several folders: open a folder first".to_owned(),
     }
 }
 
@@ -347,6 +365,10 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::TooManyVersions => "Ảnh này đã có số phiên bản tối đa".to_owned(),
         WorkspaceText::NoRoomForVersions => "Không còn chỗ cho phiên bản khác".to_owned(),
         WorkspaceText::VersionGone => "Phiên bản này không còn nữa".to_owned(),
+        WorkspaceText::OpenAll => "Mở tất cả (mọi thư mục)".to_owned(),
+        WorkspaceText::RunAgain => "Chạy lại".to_owned(),
+        WorkspaceText::BackToFolder => "Trở về thư mục".to_owned(),
+        WorkspaceText::NotInList => "Không dùng được với danh sách từ nhiều thư mục: hãy mở một thư mục".to_owned(),
     }
 }
 
@@ -454,4 +476,69 @@ pub fn removes_versions(language_code: &str, count: usize) -> String {
     } else {
         format!("{count} photos to be removed have stored versions of their edits. Continue?")
     }
+}
+
+/// The status of a loaded list: the photos shown, then what is not among them.
+pub fn list_loaded(language_code: &str, shown: i32, report: &ListReport) -> String {
+    let first = if is_vietnamese(language_code) {
+        format!("Đang hiện {shown} ảnh")
+    } else {
+        format!("Photos shown: {shown}")
+    };
+    with_left_out(language_code, first, report)
+}
+
+/// A list of which nothing can be shown.
+pub fn list_empty(language_code: &str, name: &str, report: &ListReport) -> String {
+    let first = if is_vietnamese(language_code) {
+        format!("Không có ảnh nào để hiện trong \"{name}\"")
+    } else {
+        format!("No photo of \"{name}\" can be shown")
+    };
+    with_left_out(language_code, first, report)
+}
+
+/// A collection above the limit of a list.
+pub fn list_too_long(language_code: &str, name: &str, count: usize, limit: usize) -> String {
+    if is_vietnamese(language_code) {
+        format!("\"{name}\" có {count} ảnh, quá giới hạn {limit} ảnh của một danh sách")
+    } else {
+        format!("\"{name}\" holds {count} photos, more than the {limit} a list can show")
+    }
+}
+
+fn with_left_out(language_code: &str, mut text: String, report: &ListReport) -> String {
+    let vi = is_vietnamese(language_code);
+    let parts = [
+        (
+            report.missing_files,
+            if vi {
+                "Không còn tồn tại"
+            } else {
+                "No longer present"
+            },
+        ),
+        (
+            report.unreachable_files,
+            if vi {
+                "Trên ổ đĩa hoặc thư mục không đọc được"
+            } else {
+                "On a drive that is not connected or a folder that cannot be read"
+            },
+        ),
+        (
+            report.unsupported_files,
+            if vi {
+                "Loại tệp đang tắt trong cài đặt"
+            } else {
+                "Of a type the settings do not show"
+            },
+        ),
+    ];
+    for (count, label) in parts {
+        if count > 0 {
+            text.push_str(&format!(". {label}: {count}"));
+        }
+    }
+    text
 }

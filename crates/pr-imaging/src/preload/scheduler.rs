@@ -235,6 +235,8 @@ struct Shared {
     priority_version: AtomicI64,
     /// Rust-only, "save CPU and RAM"; read by the run loop after `priority_version`.
     low_resource: AtomicBool,
+    /// Rust-only, a list from several folders is shown; read like `low_resource`.
+    window_only: AtomicBool,
     /// C# `_preloadedKeys` + `_preloadedKeysBox`, under one lock (C# `_preloadedKeysGate`).
     preloaded_keys: Mutex<PreloadedKeys>,
     /// C# `_preloadCtsGate` and the fields it guards.
@@ -377,6 +379,7 @@ impl PreloadScheduler {
             preload_center: AtomicI32::new(0),
             priority_version: AtomicI64::new(0),
             low_resource: AtomicBool::new(false),
+            window_only: AtomicBool::new(false),
             preloaded_keys: Mutex::new(PreloadedKeys::default()),
             gate: Mutex::new(gate),
             events: RunEvents::default(),
@@ -465,6 +468,24 @@ impl PreloadScheduler {
         }
         {
             // The bump is under the gate, like `notify_navigation`'s, so that an exiting run cannot miss it.
+            let gate = lock(&shared.gate);
+            if gate.disposed {
+                return;
+            }
+            shared.priority_version.fetch_add(1, Ordering::SeqCst);
+        }
+        shared.events.wake();
+    }
+
+    /// Rust-only: while on, runs preload only the window around the current image, never the whole list. A live run
+    /// takes the change at its next pass; no run is started or cancelled here.
+    pub fn set_window_only(&self, on: bool) {
+        let shared = &self.shared;
+        if shared.window_only.swap(on, Ordering::SeqCst) == on {
+            return;
+        }
+        {
+            // Under the gate, as in `set_low_resource`.
             let gate = lock(&shared.gate);
             if gate.disposed {
                 return;
@@ -1326,6 +1347,7 @@ impl RunLoop {
         let shape = shared.current_shape();
         let center = shared.preload_center.load(Ordering::SeqCst);
         let context = shared.queue_context();
+        self.queue.set_window_only(shared.window_only.load(Ordering::SeqCst));
         self.queue
             .set_low_resource_budget(low_resource.then(|| shared.low_resource_budget()));
         self.queue

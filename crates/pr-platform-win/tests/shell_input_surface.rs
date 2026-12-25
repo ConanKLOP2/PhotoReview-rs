@@ -32,7 +32,7 @@ use pr_app::input::key_id::KeyId;
 use pr_app::input::primitives::{PointD, SizeD};
 use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
 use pr_app::input::surface::{ImageSurface, RenderHookId};
-use pr_app::viewmodels::main::{ChangeSet, ViewerHandle};
+use pr_app::viewmodels::main::{ChangeSet, ViewerHandle, list_view_allows};
 use pr_app::viewmodels::viewer_state::{ViewerProperty, ViewerState};
 use pr_app::viewport::fit::FitSurface;
 use pr_app::viewport::types::{ViewerStretchMode, ViewportLayout};
@@ -429,7 +429,8 @@ fn execute_table_maps_each_command_to_one_view_model_call() {
     execute(&rig, ReviewCommandType::ToggleInfoOverlay);
     assert_eq!(!overlay_before, rig.env.borrow().settings.current().show_info_overlay);
 
-    // The arms without an observable effect in this environment: one view-model call each.
+    // The arms without an observable effect in this environment: one view-model call each, after the question whether a
+    // list is shown for a command that a list refuses.
     for kind in [
         ReviewCommandType::Undo,
         ReviewCommandType::ToggleCompare,
@@ -441,7 +442,8 @@ fn execute_table_maps_each_command_to_one_view_model_call() {
     ] {
         let before = rig.vm_calls();
         execute(&rig, kind);
-        assert_eq!(before + 1, rig.vm_calls(), "{kind:?}");
+        let asked = u32::from(!list_view_allows(kind));
+        assert_eq!(before + 1 + asked, rig.vm_calls(), "{kind:?}");
     }
     let before = rig.vm_calls();
     rig.input
@@ -452,13 +454,13 @@ fn execute_table_maps_each_command_to_one_view_model_call() {
         .input_host()
         .execute(ReviewCommand::copy_to_folder(false))
         .expect("copy");
-    assert_eq!(before + 2, rig.vm_calls(), "MoveToFolder, CopyToFolder");
+    assert_eq!(before + 4, rig.vm_calls(), "MoveToFolder, CopyToFolder");
     let before = rig.vm_calls();
     rig.input
         .input_host()
         .execute(ReviewCommand::action(0))
         .expect("run action");
-    assert_eq!(before + 1, rig.vm_calls(), "RunAction");
+    assert_eq!(before + 2, rig.vm_calls(), "RunAction");
     assert!(
         rig.statuses().is_empty(),
         "no arm reported a failure: {:?}",
@@ -541,7 +543,8 @@ fn guarded_arms_report_and_swallow_but_unguarded_arms_return_the_error() {
     assert_eq!(1, rig.statuses().len(), "nothing but the explicit report");
 }
 
-// new: queries and commands read the view model; `RunAction` with an index outside the list does not panic and still reaches the view model once.
+// new: queries and commands read the view model; `RunAction` with an index outside the list does not panic and still reaches the view model once
+// (after the question whether a list is shown).
 #[test]
 fn run_action_with_an_index_outside_the_list_is_one_view_model_call() {
     let (rig, _) = images_rig(&["a.jpg"]);
@@ -551,7 +554,7 @@ fn run_action_with_an_index_outside_the_list_is_one_view_model_call() {
     host.execute(ReviewCommand::action(99)).expect("out of range");
     host.execute(ReviewCommand::action(-1)).expect("negative");
 
-    assert_eq!(before + 2, rig.vm_calls());
+    assert_eq!(before + 4, rig.vm_calls());
     assert!(host.has_images());
     assert!(!host.is_compare_visible());
     assert!(!host.current_has_capture_pair());

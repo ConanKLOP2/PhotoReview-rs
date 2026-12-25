@@ -38,6 +38,7 @@ use super::commands::{ExternalEditorLauncher, QueuedFileCommand, UndoContext};
 use super::edit::{EditEvent, EditMode};
 use super::export::ExportState;
 use super::library::LibraryState;
+use super::list_view::ListState;
 use super::merge::MergeState;
 use super::navigation::{Deferred, OwnershipRequest, PendingOpen};
 use super::notify_move::SinkLog;
@@ -916,8 +917,10 @@ pub struct MainViewModel {
     pub(super) newest_loaded_open: u64,
     /// Number and status line of the last forwarded / refused open request.
     pub(super) open_notice: Option<(u64, EventStatus)>,
-    /// C# `_shownFolder`.
+    /// C# `_shownFolder`. While a list is shown: the folder to go back to.
     pub(super) shown_folder: Option<String>,
+    /// Rust-only: the collection shown across folders (`list_view`).
+    pub(super) list: ListState,
     /// C# `FolderOwnership` property.
     pub(super) folder_ownership: Option<Arc<dyn FolderOwnership>>,
     // ---- Rust-only state of the event machines ----
@@ -1083,6 +1086,7 @@ impl MainViewModel {
             newest_loaded_open: 0,
             open_notice: None,
             shown_folder: None,
+            list: ListState::default(),
             folder_ownership: None,
             pending_open: None,
             deferred: VecDeque::new(),

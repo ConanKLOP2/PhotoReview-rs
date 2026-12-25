@@ -274,6 +274,8 @@ pub struct RunQueue {
     paused: bool,
     /// Rust-only, "save CPU and RAM": the preview bytes the window must fit; `None` = the switch is off.
     low_resource_budget: Option<i64>,
+    /// Rust-only: the photos are a list from several folders; never load all of it.
+    window_only: bool,
 }
 
 impl fmt::Debug for RunQueue {
@@ -311,6 +313,7 @@ impl RunQueue {
             headroom: HeadroomProbeState::default(),
             paused: false,
             low_resource_budget: None,
+            window_only: false,
         }
     }
 
@@ -323,6 +326,12 @@ impl RunQueue {
     /// next rebuild of the order.
     pub fn set_low_resource_budget(&mut self, budget: Option<i64>) {
         self.low_resource_budget = budget;
+    }
+
+    /// Rust-only: on, the order is the window around the current image, however small the list is. Takes effect at the
+    /// next rebuild of the order.
+    pub fn set_window_only(&mut self, on: bool) {
+        self.window_only = on;
     }
 
     /// Loop head (C# lines 505-533). `calibrated = sizes.mean_bytes(seen_box).is_some()`; when `inputs.version !=
@@ -357,7 +366,8 @@ impl RunQueue {
         let measured = ctx.sizes.mean_bytes(decode_box);
         let estimated = self.estimate_cache.get_or_compute(&self.entries, decode_box, measured);
         // An explicit flag, not a zero threshold: an estimate of 0 bytes would still pass that.
-        let whole_folder = self.low_resource_budget.is_none()
+        let whole_folder = !self.window_only
+            && self.low_resource_budget.is_none()
             && should_preload_whole_folder_estimate(
                 estimated,
                 ctx.options.full_folder_threshold_bytes,

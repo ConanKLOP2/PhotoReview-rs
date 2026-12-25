@@ -338,7 +338,8 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         let mut result = workspace_change();
-        let next = if self.workspace_layout_on() {
+        let to_classic = self.workspace_layout_on();
+        let next = if to_classic {
             result.merge(self.set_before_after(false));
             result.merge(self.close_crop());
             self.workspace.grid = false;
@@ -353,6 +354,9 @@ impl MainViewModel {
         // The quick edit may stay open across the switch.
         result.merge(self.sync_develop_detail());
         self.queue_workspace_save();
+        if to_classic {
+            result.merge(self.leave_list_for_classic());
+        }
         result.workspace = true;
         result
     }

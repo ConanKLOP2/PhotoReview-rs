@@ -255,6 +255,7 @@ mod viewmodels_main_edit;
 mod viewmodels_main_export;
 mod viewmodels_main_f915_mutants;
 mod viewmodels_main_library;
+mod viewmodels_main_list_view;
 mod viewmodels_main_navigation;
 mod viewmodels_main_notify_move;
 mod viewmodels_main_overlay_model;
