@@ -31,6 +31,7 @@ mod edit_local_store;
 mod edit_previous_reader;
 mod edit_recipe;
 mod edit_store;
+mod edit_versions;
 mod external_editor_rules;
 mod file_action_errors;
 mod file_action_types;
