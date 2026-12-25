@@ -36,6 +36,7 @@ mod histogram;
 mod imaging_mutation_killers;
 mod jpeg_coefficients;
 mod memory_headroom;
+mod merge_plan;
 mod metadata_reader;
 mod mut3_pixels_step_proof;
 mod navigation_pace;
