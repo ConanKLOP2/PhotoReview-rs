@@ -48,6 +48,8 @@ pub enum WorkspaceKeys {
     Develop,
     /// The crop frame is open (W15).
     Crop,
+    /// The mask tool is open: its keys never delete or rate a photo.
+    Mask,
 }
 
 /// The per-event flags of C# `TryResolve`: `isFullscreen`, `hasImage`, `hasComparePair`, `isCompareVisible`,
@@ -317,7 +319,7 @@ impl ShortcutRouter {
         if key == KeyId::K
             && state.rating_enabled
             && state.survey != SurveyKeys::Open
-            && state.workspace != WorkspaceKeys::Crop
+            && !matches!(state.workspace, WorkspaceKeys::Crop | WorkspaceKeys::Mask)
             && (!state.is_edit_mode || state.workspace != WorkspaceKeys::Off)
             && modifiers == KeyModifiers::CONTROL
             && !(is(b.toggle_fit) || is(b.zoom_in) || is(b.zoom_out))
@@ -439,7 +441,10 @@ impl ShortcutRouter {
         let bare = modifiers == KeyModifiers::NONE;
         let shift = modifiers == KeyModifiers::SHIFT;
         let ctrl_shift = modifiers == KeyModifiers::CONTROL | KeyModifiers::SHIFT;
-        let develop = matches!(state.workspace, WorkspaceKeys::Develop | WorkspaceKeys::Crop);
+        let develop = matches!(
+            state.workspace,
+            WorkspaceKeys::Develop | WorkspaceKeys::Crop | WorkspaceKeys::Mask
+        );
         let grid = state.workspace == WorkspaceKeys::Grid;
         let found = |command: ReviewCommand| Some(Some(command));
 
@@ -455,6 +460,11 @@ impl ShortcutRouter {
         let zooms = is(b.toggle_fit) || is(b.zoom_in) || is(b.zoom_out);
         if develop && ctrl && (is(b.undo) || (key == KeyId::Z && !zooms)) {
             return found(ReviewCommand::EDIT_UNDO);
+        }
+        if state.workspace == WorkspaceKeys::Mask
+            && let Some(answer) = self.mask_command(key, modifiers)
+        {
+            return Some(answer);
         }
         if key == KeyId::TAB && (bare || shift) {
             return found(ReviewCommand::toggle_panels(if shift {
@@ -572,6 +582,32 @@ impl ShortcutRouter {
         None
     }
 
+    /// The keys the open mask tool takes from every binding of the user, in the form of
+    /// [`workspace_command`](Self::workspace_command). Enter and Backspace are the tool's own; the recycle key is
+    /// refused; a key that would rate, flag or label does nothing, and neither do the keys that choose and change a value
+    /// of the whole photo. Actions, move and rename keep their keys.
+    fn mask_command(&self, key: KeyId, modifiers: KeyModifiers) -> Option<Option<ReviewCommand>> {
+        let bare = modifiers == KeyModifiers::NONE;
+        let shift = modifiers == KeyModifiers::SHIFT;
+        match key {
+            // The same command as Esc: it closes the tool first.
+            KeyId::ENTER if bare => Some(Some(ReviewCommand::WORKSPACE_ESCAPE)),
+            KeyId::BACK if bare => Some(Some(ReviewCommand::MASK_DELETE)),
+            // Would reset every edit.
+            KeyId::BACK if shift => Some(None),
+            _ if bare && self.bindings.recycle == Some(key) => Some(Some(ReviewCommand::MASK_NO_RECYCLE)),
+            _ if self.rating_command(key, modifiers).is_some() => Some(None),
+            // Would change the whole photo while the panel shows the mask.
+            KeyId::UP | KeyId::DOWN | KeyId::OEM_OPEN_BRACKETS | KeyId::OEM_CLOSE_BRACKETS
+                if (bare || shift) && self.is_free(key) =>
+            {
+                Some(None)
+            }
+            KeyId::O if bare && self.over_default(key) => Some(Some(ReviewCommand::MASK_OVERLAY)),
+            _ => None,
+        }
+    }
+
     /// Rust-only (W4): no binding the user changed uses `key`; the listed default bindings do not count.
     fn over_default(&self, key: KeyId) -> bool {
         let mut user = self.bindings;
@@ -583,6 +619,7 @@ impl ShortcutRouter {
             (&mut user.copy_to_folder, KeyId::Y),
             (&mut user.zoom_in, KeyId::ADD),
             (&mut user.zoom_out, KeyId::SUBTRACT),
+            (&mut user.open_folder, KeyId::O),
         ] {
             if *binding == Some(default) {
                 *binding = None;

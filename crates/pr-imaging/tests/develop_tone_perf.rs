@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape, Spot, SpotMode};
 use pr_imaging::develop::lut::ToneLut;
 use pr_imaging::develop::plane_cache::PlaneCache;
 use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
@@ -362,5 +363,112 @@ fn render_time_of_haze_removal_and_surface_detail_cold_and_cached() {
             lease.run(render);
             println!("    {name:15} cached {}", measure(|| lease.run(render)));
         }
+    }
+}
+
+/// `count` radial masks spread over the picture, each with its own exposure; the first one has `first` added.
+fn masked(count: i32, first: i32) -> Look {
+    let masks = (0..count)
+        .map(|index| {
+            Arc::new(Mask {
+                on: true,
+                invert: false,
+                shape: Shape::Radial {
+                    center: Point {
+                        x: 10_000 + 11_000 * index,
+                        y: 50_000,
+                    },
+                    rx: 20_000,
+                    ry: 15_000,
+                    angle: 3_000,
+                    feather: 50,
+                },
+                tone: MaskTone {
+                    exposure: 20 + 10 * index + if index == 0 { first } else { 0 },
+                    shadows: 30,
+                    ..MaskTone::default()
+                },
+            })
+        })
+        .collect();
+    Look {
+        locals: Some(Arc::new(Locals {
+            masks,
+            spots: Vec::new(),
+        })),
+        ..Look::default()
+    }
+}
+
+/// Masks on a drag copy of about 2 and 4 megapixels and on a whole 45-megapixel picture: `first` render with nothing
+/// kept, `cached` with the tables of the render before, `moving` while a slider of one mask moves (one table a render).
+#[test]
+#[ignore = "slow: timing for the ADR, allocates about 600 MB"]
+fn render_time_of_1_3_and_8_masks() {
+    for (width, height) in [(1732, 1155), (2449, 1633), (8256, 5504)] {
+        let source = varied(width, height, PixelLayout::Bgr32);
+        println!("{width}x{height}:");
+        for count in [1, 3, 8] {
+            let render = |look: &Look| {
+                std::hint::black_box(render_look(&source, look).expect("render"));
+            };
+            let look = masked(count, 0);
+            println!("    {count} masks first  {}", measure(|| render(&look)));
+            let cache = Arc::new(PlaneCache::default());
+            let lease = cache.lease();
+            lease.run(|| render(&look));
+            println!("    {count} masks cached {}", measure(|| lease.run(|| render(&look))));
+            let mut value = 0;
+            let moving = measure(|| {
+                value += 1;
+                lease.run(|| render(&masked(count, value)));
+            });
+            println!("    {count} masks moving {moving}");
+        }
+    }
+}
+
+/// The most and largest spots a photo may have: `first` heals them, `cached` finds the healed picture.
+#[test]
+#[ignore = "slow: timing for the ADR, allocates about 600 MB"]
+fn render_time_of_64_healed_spots() {
+    let spots = (0..64)
+        .map(|index| {
+            let target = Point {
+                x: 6_000 + 12_000 * (index % 8),
+                y: 6_000 + 12_000 * (index / 8),
+            };
+            Spot {
+                mode: SpotMode::Heal,
+                target,
+                source: Point {
+                    x: target.x + 6_000,
+                    y: target.y,
+                },
+                radius: 3_000,
+                feather: 25,
+                opacity: 100,
+            }
+        })
+        .collect();
+    let look = Look {
+        tone: every_stage().tone,
+        locals: Some(Arc::new(Locals {
+            masks: Vec::new(),
+            spots,
+        })),
+        ..Look::default()
+    };
+    for (width, height) in [(1732, 1155), (2449, 1633), (8256, 5504)] {
+        let source = varied(width, height, PixelLayout::Bgr32);
+        let render = || {
+            std::hint::black_box(render_look(&source, &look).expect("render"));
+        };
+        println!("{width}x{height}:");
+        println!("    first  {}", measure(render));
+        let cache = Arc::new(PlaneCache::default());
+        let lease = cache.lease();
+        lease.run(render);
+        println!("    cached {}", measure(|| lease.run(render)));
     }
 }

@@ -230,11 +230,11 @@ impl Composer<'_> {
 }
 
 /// The row of the chosen edit parameter is wholly on screen, so the overlay need not show the values. A row that is cut
-/// off, scrolled away, collapsed or missing answers no: the value being changed must stay visible. While cropping always
-/// yes: the overlay would cover the frame, and the frame itself shows the crop.
+/// off, scrolled away, collapsed or missing answers no: the value being changed must stay visible. While cropping or
+/// masking always yes: the overlay would cover the frame or the handles.
 pub fn develop_values_visible(info: &FrameInfo, scene: &Scene) -> bool {
     const SLACK: f64 = 1e-9;
-    if info.cropping {
+    if info.cropping || info.masking {
         return true;
     }
     let Some(param) = info.edit_param else {
@@ -357,6 +357,11 @@ pub fn compose(
     if info.cropping {
         let area = layout.image_area;
         composer.single(ui, PanelKind::Crop, area, Some((GROUP_CROP, area.height)));
+    }
+    // The two tools are never open together, so they share the group.
+    if info.masking {
+        let area = layout.image_area;
+        composer.single(ui, PanelKind::MaskOverlay, area, Some((GROUP_CROP, area.height)));
     }
     if let Some(segments) = segments {
         for (kind, area) in [

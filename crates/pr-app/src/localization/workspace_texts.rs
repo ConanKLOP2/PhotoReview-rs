@@ -110,6 +110,22 @@ pub enum WorkspaceText {
     NotInList,
     /// An Undo in a list brought back a photo the list does not hold.
     UndoLeavesList,
+    /// The panel of the local adjustments.
+    PanelMasks,
+    AddLinear,
+    AddRadial,
+    /// The check of a mask that is applied.
+    MaskOn,
+    MaskDelete,
+    MaskInvert,
+    MaskFeather,
+    MaskShowOverlay,
+    MaskDone,
+    MasksFull,
+    /// The recycle key while the mask tool is open.
+    MaskNoRecycle,
+    /// A history step that changed the masks.
+    LocalEdit,
 }
 
 impl WorkspaceText {
@@ -202,6 +218,18 @@ impl WorkspaceText {
         Self::BackToFolder,
         Self::NotInList,
         Self::UndoLeavesList,
+        Self::PanelMasks,
+        Self::AddLinear,
+        Self::AddRadial,
+        Self::MaskOn,
+        Self::MaskDelete,
+        Self::MaskInvert,
+        Self::MaskFeather,
+        Self::MaskShowOverlay,
+        Self::MaskDone,
+        Self::MasksFull,
+        Self::MaskNoRecycle,
+        Self::LocalEdit,
     ];
 }
 
@@ -294,6 +322,18 @@ fn english(text: WorkspaceText) -> String {
         WorkspaceText::BackToFolder => "Back to folder".to_owned(),
         WorkspaceText::NotInList => "Not available for a list from several folders: open a folder first".to_owned(),
         WorkspaceText::UndoLeavesList => "Undo: the photo is not in this list, opening its folder".to_owned(),
+        WorkspaceText::PanelMasks => "Masks".to_owned(),
+        WorkspaceText::AddLinear => "Add gradient".to_owned(),
+        WorkspaceText::AddRadial => "Add radial".to_owned(),
+        WorkspaceText::MaskOn => "On".to_owned(),
+        WorkspaceText::MaskDelete => "Delete".to_owned(),
+        WorkspaceText::MaskInvert => "Invert".to_owned(),
+        WorkspaceText::MaskFeather => "Feather".to_owned(),
+        WorkspaceText::MaskShowOverlay => "Show mask (O)".to_owned(),
+        WorkspaceText::MaskDone => "Done".to_owned(),
+        WorkspaceText::MasksFull => "A photo can hold up to 8 masks".to_owned(),
+        WorkspaceText::MaskNoRecycle => "Close the mask tool (Esc) before deleting a photo".to_owned(),
+        WorkspaceText::LocalEdit => "Local edit".to_owned(),
     }
 }
 
@@ -386,6 +426,18 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::BackToFolder => "Trở về thư mục".to_owned(),
         WorkspaceText::NotInList => "Không dùng được với danh sách từ nhiều thư mục: hãy mở một thư mục".to_owned(),
         WorkspaceText::UndoLeavesList => "Hoàn tác: ảnh không thuộc danh sách này, đang mở thư mục của ảnh".to_owned(),
+        WorkspaceText::PanelMasks => "Vùng chỉnh".to_owned(),
+        WorkspaceText::AddLinear => "Thêm dải chuyển".to_owned(),
+        WorkspaceText::AddRadial => "Thêm vùng tròn".to_owned(),
+        WorkspaceText::MaskOn => "Bật".to_owned(),
+        WorkspaceText::MaskDelete => "Xoá".to_owned(),
+        WorkspaceText::MaskInvert => "Đảo vùng".to_owned(),
+        WorkspaceText::MaskFeather => "Làm mềm viền".to_owned(),
+        WorkspaceText::MaskShowOverlay => "Hiện vùng chọn (O)".to_owned(),
+        WorkspaceText::MaskDone => "Xong".to_owned(),
+        WorkspaceText::MasksFull => "Mỗi ảnh chỉ có tối đa 8 vùng chỉnh".to_owned(),
+        WorkspaceText::MaskNoRecycle => "Đóng công cụ vùng chỉnh (Esc) rồi mới xoá ảnh".to_owned(),
+        WorkspaceText::LocalEdit => "Chỉnh cục bộ".to_owned(),
     }
 }
 
@@ -410,6 +462,17 @@ pub fn selected_count(language_code: &str, count: usize) -> String {
     } else {
         format!("{count} photos selected")
     }
+}
+
+/// The name of a mask in its list; `number` counts from 1.
+pub fn mask_name(language_code: &str, radial: bool, number: usize) -> String {
+    let kind = match (is_vietnamese(language_code), radial) {
+        (true, true) => "Vùng tròn",
+        (true, false) => "Dải chuyển",
+        (false, true) => "Radial",
+        (false, false) => "Gradient",
+    };
+    format!("{kind} {number}")
 }
 
 /// The name a new version gets.

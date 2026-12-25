@@ -154,17 +154,23 @@ fn spots_and_brush_round_trip_for_a_build_that_draws_them() {
 
 #[test]
 fn this_build_neither_reads_nor_writes_what_it_does_not_draw() {
-    assert_eq!(NEWEST_LOCALS_VERSION, 1);
+    assert_eq!(NEWEST_LOCALS_VERSION, 2);
+    assert_eq!(everything().encode(), Err(EncodeError::Unsupported(3)));
+    let text = everything().encode_for(ALL).expect("encode");
+    assert_eq!(Locals::decode(text.as_bytes()), Err(Unreadable));
+}
+
+#[test]
+fn spots_are_stored_as_version_2_which_a_build_of_version_1_does_not_read() {
     let spots = Locals {
         masks: Vec::new(),
         spots: vec![spot(SpotMode::Heal)],
     };
-    assert_eq!(spots.encode(), Err(EncodeError::Unsupported(2)));
-    assert_eq!(everything().encode(), Err(EncodeError::Unsupported(3)));
-    for locals in [spots, everything()] {
-        let text = locals.encode_for(ALL).expect("encode");
-        assert_eq!(Locals::decode(text.as_bytes()), Err(Unreadable));
-    }
+    let text = spots.encode().expect("encode");
+    assert_eq!(document(&spots)["v"], 2);
+    assert_eq!(Locals::decode(text.as_bytes()), Ok(spots.clone()));
+    assert_eq!(Locals::decode_for(text.as_bytes(), 1), Err(Unreadable));
+    assert_eq!(spots.encode_for(1), Err(EncodeError::Unsupported(2)));
 }
 
 #[test]

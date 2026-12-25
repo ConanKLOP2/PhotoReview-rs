@@ -12,9 +12,11 @@ use pr_app::viewing::image_layer::try_draw;
 use pr_app::workspace::crop::{CropPart, grid_lines};
 use pr_app::workspace::layout::{FILMSTRIP_HEADER, WorkspaceLayout};
 use pr_app::workspace::palette::WorkspacePalette;
-use pr_app::workspace::panels::{PanelKind, crop, navigator};
+use pr_app::workspace::panels::{PanelKind, crop, mask_overlay, navigator};
 use pr_app::workspace::scene::{HistogramBins, IconKind, ItemKind, SLIDER_KNOB_WIDTH, Scene, SceneItem, WidgetId};
 use pr_imaging::pixels::PixelBuffer;
+
+use super::thumbs::ThumbnailUploads;
 
 /// Length and thickness of the grip mark of a handle.
 const GRIP_LENGTH: f64 = 24.0;
@@ -244,6 +246,50 @@ pub fn paint_crop(context: &mut dyn DrawContext, area: RectD, frame: &crop::Fram
             let y = edge_line(kept.y, kept.height, part.vertical);
             context.fill_rectangle(rect(x, y, width, MARK_THICKNESS), palette.text);
         }
+    }
+    // Pushed above; a failure would only surface at `EndDraw`, which reports it.
+    let _ = context.pop_clip();
+}
+
+/// The selected mask over the photo: its red picture, its lines as dots and its handles. Without `uploads` there is no
+/// picture.
+pub fn paint_mask(
+    context: &mut dyn DrawContext,
+    area: RectD,
+    frame: &mask_overlay::Frame,
+    uploads: Option<&dyn ThumbnailUploads>,
+) {
+    /// Between two dots of a line, DIP.
+    const DOT_STEP: f64 = 3.0;
+    /// More dots than a line across the screen needs.
+    const MOST_DOTS: f64 = 4000.0;
+    const DOT: f64 = 1.5;
+    const HANDLE: f64 = 8.0;
+    let palette = WorkspacePalette::default();
+    let photo = mask_overlay::photo_rect(area, frame);
+    context.push_clip(area);
+    if let Some(picture) = &frame.picture
+        && let Some(image) = uploads.and_then(|uploads| uploads.image(&picture.0))
+    {
+        context.draw_image(image.as_ref(), photo, None, ImageInterpolation::Linear, 1.0);
+    }
+    for &(from, to) in &frame.lines {
+        let (from, to) = (mask_overlay::point_on(photo, from), mask_overlay::point_on(photo, to));
+        // Between 1 and `MOST_DOTS` (a NaN becomes 0).
+        let steps = ((to.x - from.x).hypot(to.y - from.y) / DOT_STEP)
+            .ceil()
+            .clamp(1.0, MOST_DOTS) as u32;
+        for step in 0..steps {
+            let t = f64::from(step) / f64::from(steps);
+            let (x, y) = (from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+            context.fill_rectangle(rect(x - DOT / 2.0, y - DOT / 2.0, DOT, DOT), palette.text);
+        }
+    }
+    for &(_, at) in &frame.handles {
+        let centre = mask_overlay::point_on(photo, at);
+        let square = rect(centre.x - HANDLE / 2.0, centre.y - HANDLE / 2.0, HANDLE, HANDLE);
+        context.fill_rectangle(square, palette.accent);
+        context.draw_rectangle(square, palette.text, 1.0);
     }
     // Pushed above; a failure would only surface at `EndDraw`, which reports it.
     let _ = context.pop_clip();

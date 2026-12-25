@@ -107,6 +107,7 @@ pub fn list_view_allows(kind: ReviewCommandType) -> bool {
             | C::MoveToFolder
             | C::CopyToFolder
             | C::RenameFile
+            | C::MaskKey
     )
 }
 

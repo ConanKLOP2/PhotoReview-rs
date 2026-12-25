@@ -88,6 +88,13 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
     let Some(before) = before else {
         return text(WorkspaceText::HistoryStart);
     };
+    let only_locals = EditRecipe {
+        locals: after.locals.clone(),
+        ..before.clone()
+    };
+    if before.locals != after.locals && only_locals == *after {
+        return text(WorkspaceText::LocalEdit);
+    }
     // A turn is named as one: the crop values are those of the screen, so it changes them too.
     let turned = EditRecipe {
         geometry: Geometry {

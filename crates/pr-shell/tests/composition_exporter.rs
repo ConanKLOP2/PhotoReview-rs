@@ -11,7 +11,7 @@ use pr_app::coordinators::export::{
     ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, ExportVersion, Exported, JpegExporter,
 };
 use pr_core::abstractions::FileSystem;
-use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
+use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape, Spot, SpotMode};
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::identify;
 use pr_core::sync::CancelToken;
@@ -358,6 +358,46 @@ fn an_export_of_a_photo_with_only_a_mask_equals_the_screen_render() {
         ..EditRecipe::default()
     };
     let look = Look::of(&recipe);
+    let decoded = textured().expect("picture");
+    let preview = render_platform_image(decoded.platform_image(), &look, RenderScale::FULL, &CancelToken::new())
+        .expect("render")
+        .expect("an edited preview");
+    let preview = preview.as_pixels().expect("pixels");
+    let (exporter, encoded) = exporter(
+        disk(),
+        Arc::new(Decoder {
+            textured: true,
+            ..Decoder::default()
+        }),
+    );
+    let mut edited = request(SOURCE);
+    edited.edit = look;
+
+    run(&exporter, &edited).expect("export");
+
+    let unedited = decoded.platform_image().as_pixels().expect("pixels");
+    assert_ne!(preview.bytes().expect("bytes"), unedited.bytes().expect("bytes"));
+    assert_eq!(*lock(&encoded), [preview.bytes().expect("bytes").to_vec()]);
+}
+
+#[test]
+fn a_photo_with_only_spots_is_rendered_and_exported_as_on_screen() {
+    // A disc of one pixel radius, from a dark block onto a bright one.
+    let spot = Spot {
+        mode: SpotMode::Clone,
+        target: Point { x: 12_500, y: 50_000 },
+        source: Point { x: 25_000, y: 50_000 },
+        radius: 3_000,
+        feather: 0,
+        opacity: 100,
+    };
+    let look = Look::of(&EditRecipe {
+        locals: Some(Arc::new(Locals {
+            masks: Vec::new(),
+            spots: vec![spot],
+        })),
+        ..EditRecipe::default()
+    });
     let decoded = textured().expect("picture");
     let preview = render_platform_image(decoded.platform_image(), &look, RenderScale::FULL, &CancelToken::new())
         .expect("render")

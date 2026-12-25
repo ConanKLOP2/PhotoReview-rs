@@ -6,6 +6,10 @@
 //! Every run that is painted comes with its position in the result and in the source ([`SourceRun`]). A detail stage needs
 //! the neighbours of a pixel, so it runs over the finished buffer, and the vignette then follows it in one more pass.
 //!
+//! The spots of the look ([`apply_spots`]) come before everything else: every other stage sees a copy of the source
+//! with them applied ([`healed_base`]), which the plane cache keeps for the screen. [`render_look_owned`] applies them in
+//! place when nothing else holds the picture.
+//!
 //! With a [`LocalStage`] a pixel goes through it and the [`WideLut`] of the global tone instead of the tone tables.
 //!
 //! Haze removal ([`Dehaze`]), then local contrast ([`Clarity`]) with surface detail ([`Texture`]), then the corner light
@@ -41,6 +45,7 @@ use super::mask::MaskStage;
 use super::mix::MixTable;
 use super::plane_cache::{self, PlaneKey};
 use super::presence::{Clarity, Dehaze, Texture, add_detail};
+use super::spot::{Spot, apply_spots};
 use super::vignette::VignetteMap;
 use super::wide::{LocalStage, WideLut, wide_of};
 use super::{CropRecipe, CropRect, Detail, Geometry, Look, Presence, RenderScale, ToneRecipe, geometry};
@@ -180,9 +185,7 @@ pub fn render_look_local(
     look: &Look,
     local: &dyn LocalStage,
 ) -> Result<Option<PixelBuffer>, PixelBufferError> {
-    let mut plan = Plan::of(src, look, RenderScale::FULL)?;
-    plan.wide = Some(WideLut::from_look(&look.tone, &look.develop));
-    render_plan(src, &plan, Some(local), &CancelToken::none())
+    shape_and_paint(src, look, RenderScale::FULL, Some(local), &CancelToken::none())
 }
 
 /// Why [`render_look_cancellable`] gave no picture.
@@ -228,7 +231,7 @@ pub fn render_crop(src: &PixelBuffer, crop: &CropRecipe) -> Result<Option<PixelB
 /// Everything a [`Look`] does, the one entry point of the screen and the export. `None` when nothing changes. `src` must
 /// already be upright. `Err` as [`render_tone`].
 pub fn render_look(src: &PixelBuffer, look: &Look) -> Result<Option<PixelBuffer>, PixelBufferError> {
-    shape_and_paint(src, look, RenderScale::FULL, &CancelToken::none())
+    shape_and_paint(src, look, RenderScale::FULL, None, &CancelToken::none())
 }
 
 /// [`render_look`] of a buffer at `scale` that stops soon after `cancel`. A canceled token always gives
@@ -239,7 +242,7 @@ pub fn render_look_cancellable(
     scale: RenderScale,
     cancel: &CancelToken,
 ) -> Result<Option<PixelBuffer>, LookError> {
-    let rendered = shape_and_paint(src, look, scale, cancel);
+    let rendered = shape_and_paint(src, look, scale, None, cancel);
     // Asked after every thread joined.
     if cancel.is_canceled() {
         return Err(LookError::Canceled);
@@ -256,6 +259,7 @@ pub fn render_look_owned(
     scale: RenderScale,
     cancel: &CancelToken,
 ) -> Result<Arc<PixelBuffer>, LookError> {
+    let src = heal_owned(src, look, cancel)?;
     let plan = Plan::of(&src, look, scale)?;
     let packed = src.stride() == src.width().saturating_mul(BYTES_PER_PIXEL);
     let rendered = if plan.work() == Work::InPlace && packed {
@@ -271,6 +275,49 @@ pub fn render_look_owned(
         return Err(LookError::Canceled);
     }
     Ok(rendered?)
+}
+
+/// `src` with the spots of `look` applied, or `None` when it has none. Under a [`plane_cache::PlaneLease`] the picture is
+/// kept and given again for the same buffer and spots, so it has one [`PixelBuffer::id`] for the caches after it. `src`
+/// is never changed.
+pub fn healed_base(
+    src: &PixelBuffer,
+    look: &Look,
+    cancel: &CancelToken,
+) -> Result<Option<Arc<PixelBuffer>>, LookError> {
+    let spots = spots_of(look);
+    if spots.is_empty() {
+        return Ok(None);
+    }
+    plane_cache::healed(src.id(), &spots, || healed_copy(src, &spots, cancel)).map(Some)
+}
+
+fn spots_of(look: &Look) -> Vec<Spot> {
+    look.spots().iter().map(Spot::from).collect()
+}
+
+/// A new buffer holding `src` with `spots` applied.
+fn healed_copy(src: &PixelBuffer, spots: &[Spot], cancel: &CancelToken) -> Result<PixelBuffer, LookError> {
+    let mut copy = render_region(src, whole(src), None, cancel)?;
+    apply_spots(&mut copy, spots, cancel)?;
+    Ok(copy)
+}
+
+/// `src` with the spots of `look` applied: over itself when nothing else holds it, else in a copy.
+fn heal_owned(src: Arc<PixelBuffer>, look: &Look, cancel: &CancelToken) -> Result<Arc<PixelBuffer>, LookError> {
+    let spots = spots_of(look);
+    if spots.is_empty() {
+        return Ok(src);
+    }
+    let healed = match Arc::try_unwrap(src) {
+        Ok(mut own) => {
+            own.renew_id();
+            apply_spots(&mut own, &spots, cancel)?;
+            own
+        }
+        Err(shared) => healed_copy(&shared, &spots, cancel)?,
+    };
+    Ok(Arc::new(healed))
 }
 
 /// The new picture of `plan`, or `src` itself when it changes nothing.
@@ -424,18 +471,18 @@ impl Plan {
             presence.texture = 0;
         }
         let falloff = Falloff::of(&look.lens, src.width(), src.height());
-        let masks = match &look.locals {
-            Some(locals) => {
-                let stage = MaskStage::new(&locals.masks, src.width(), src.height()).map_err(|_| {
-                    PixelBufferError::OutOfMemory {
-                        // At least a byte a pixel.
-                        byte_count: i64::from(src.width()) * i64::from(src.height()),
-                    }
-                })?;
-                (!stage.is_empty()).then_some(stage)
-            }
-            None => None,
-        };
+        let masks =
+            match &look.locals {
+                Some(locals) => {
+                    let stage = plane_cache::masks(|kept| kept.update(&locals.masks, src.width(), src.height()))
+                        .map_err(|_| PixelBufferError::OutOfMemory {
+                            // At least a byte a pixel.
+                            byte_count: i64::from(src.width()) * i64::from(src.height()),
+                        })?;
+                    (!stage.is_empty()).then_some(stage)
+                }
+                None => None,
+            };
         let saturates = look
             .locals
             .as_ref()
@@ -590,14 +637,35 @@ impl Plan {
     }
 }
 
-/// The work of [`render_look`]. After a cancel the buffer is incomplete, so only a caller that asks the token may have one.
+/// The work of [`render_look`]. After a cancel the buffer is incomplete or missing, so only a caller that asks the token
+/// may cancel.
 fn shape_and_paint(
     src: &PixelBuffer,
     look: &Look,
     scale: RenderScale,
+    local: Option<&dyn LocalStage>,
     cancel: &CancelToken,
 ) -> Result<Option<PixelBuffer>, PixelBufferError> {
-    render_plan(src, &Plan::of(src, look, scale)?, None, cancel)
+    let healed = match healed_base(src, look, cancel) {
+        Ok(healed) => healed,
+        // The caller asks the token.
+        Err(LookError::Canceled) => return Ok(None),
+        Err(LookError::Pixels(error)) => return Err(error),
+    };
+    let base = healed.as_deref().unwrap_or(src);
+    let mut plan = Plan::of(base, look, scale)?;
+    if local.is_some() {
+        plan.wide = Some(WideLut::from_look(&look.tone, &look.develop));
+    }
+    let rendered = render_plan(base, &plan, local, cancel)?;
+    match (rendered, healed) {
+        // The spots are all there is: the healed picture, copied when the cache holds it.
+        (None, Some(healed)) => match Arc::try_unwrap(healed) {
+            Ok(own) => Ok(Some(own)),
+            Err(kept) => render_region(&kept, whole(&kept), None, cancel).map(Some),
+        },
+        (rendered, _) => Ok(rendered),
+    }
 }
 
 /// A new buffer for `plan`, or `None` when it changes nothing.

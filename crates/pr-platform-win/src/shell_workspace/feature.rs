@@ -20,7 +20,8 @@ use pr_app::workspace::layout::{Chrome, WorkspaceLayout, WorkspaceModule, Worksp
 use pr_app::workspace::palette::WorkspacePalette;
 use pr_app::workspace::panels::filmstrip::Followed;
 use pr_app::workspace::panels::{
-    self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, crop, develop, filmstrip, filter_bar, grid, navigator,
+    self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, crop, develop, filmstrip, filter_bar, grid,
+    mask_overlay, navigator,
 };
 use pr_app::workspace::scene::{GroupId, ItemKind, Scene, WidgetId};
 use pr_app::workspace::snapshot::{PanelCache, compose, develop_values_visible, film_area, grid_area};
@@ -34,7 +35,7 @@ use pr_l10n::localizer::Localizer;
 
 use super::input::{WorkspaceHost, WorkspaceInput};
 use super::pace::{DragPacer, Refresh, RefreshNeed};
-use super::paint::{paint, paint_crop, paint_grid, paint_navigator, paint_straighten_grid};
+use super::paint::{paint, paint_crop, paint_grid, paint_mask, paint_navigator, paint_straighten_grid};
 use super::thumbs::{self, ThumbnailUploads};
 use crate::host::contracts::{ShellWindowApi, WindowMessageHandler};
 use crate::host::main_window::MainWindow;
@@ -170,7 +171,7 @@ pub(crate) struct WorkspaceFeature {
     /// `None` = the tooltips are built by the next frame.
     tooltips_for: RefCell<Option<TooltipKey>>,
     refresh_pending: Cell<bool>,
-    /// Whether the pending refresh may leave out all but the navigator and the crop.
+    /// Whether the pending refresh may leave out all but the navigator, the crop and the mask on the photo.
     need: RefCell<RefreshNeed>,
     /// A refresh found the view model busy (a modal command): the next change set does it, also an empty one.
     refresh_missed: Cell<bool>,
@@ -408,9 +409,11 @@ impl WorkspaceFeature {
             let Ok(view_model) = inner.view_model().try_borrow() else {
                 return false;
             };
-            self.cache
-                .borrow_mut()
-                .refresh_only(&view_model, &shell, &[PanelKind::Navigator, PanelKind::Crop])
+            self.cache.borrow_mut().refresh_only(
+                &view_model,
+                &shell,
+                &[PanelKind::Navigator, PanelKind::Crop, PanelKind::MaskOverlay],
+            )
         };
         if changed {
             self.window.invalidate();
@@ -809,9 +812,14 @@ impl WorkspaceFeature {
             }
             inner.image_area_changing();
         }
-        let crop_opens = next.cropping && !self.info.borrow().as_ref().is_some_and(|info| info.cropping);
-        if hides || crop_opens {
-            // A glide must not move a photo nobody sees, nor the one under the crop frame.
+        let tool_opens = (next.cropping || next.masking)
+            && !self
+                .info
+                .borrow()
+                .as_ref()
+                .is_some_and(|info| info.cropping || info.masking);
+        if hides || tool_opens {
+            // A glide must not move a photo nobody sees, nor the one under the crop frame or the mask handles.
             inner.with_feature::<MainWindowInputFeature, _>(|feature| {
                 feature.input().input().stop_kinetic();
             });
@@ -1008,8 +1016,12 @@ impl WorkspaceHost for WorkspaceFeature {
 
     fn owns_centre(&self) -> bool {
         let chrome = self.chrome.get();
-        let cropping = self.info.borrow().as_ref().is_some_and(|info| info.cropping);
-        chrome.settings.layout == LayoutChoice::Workspace && (chrome.view == WorkspaceView::Grid || cropping)
+        let tool = self
+            .info
+            .borrow()
+            .as_ref()
+            .is_some_and(|info| info.cropping || info.masking);
+        chrome.settings.layout == LayoutChoice::Workspace && (chrome.view == WorkspaceView::Grid || tool)
     }
 
     fn stop_glide(&self) {
@@ -1138,6 +1150,15 @@ impl MainWindowFeature for WorkspaceFeature {
             {
                 paint_crop(context, layout.image_area, frame);
             }
+            if info.masking
+                && let Some(layout) = layout.as_ref()
+                && let Some(PanelSnapshot::MaskOverlay(mask_overlay::Snapshot { frame: Some(frame) })) =
+                    self.cache.borrow().get(PanelKind::MaskOverlay)
+            {
+                let uploads = self.inner.upgrade().and_then(|inner| inner.thumbnail_cache());
+                let uploads = uploads.as_deref().map(|cache| cache as &dyn ThumbnailUploads);
+                paint_mask(context, layout.image_area, frame, uploads);
+            }
             if let Some(PanelSnapshot::Filmstrip(snapshot)) = self.cache.borrow().get(PanelKind::Filmstrip) {
                 self.draw_thumbnails(context, &on_screen.scene, PanelKind::Filmstrip, &snapshot.cells);
             }
@@ -1207,6 +1228,7 @@ mod tests {
             has_images: true,
             develop_available: false,
             cropping: false,
+            masking: false,
             edit_param: None,
             edit_photo: None,
             language: "en".to_owned(),
