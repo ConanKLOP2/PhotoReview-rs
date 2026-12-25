@@ -158,6 +158,9 @@ pub enum ReviewCommandType {
     EditTurn = 63,
     /// Rust-only: asks for keywords to add to the photo or the selection.
     AddKeywords = 64,
+    /// Rust-only: a key of the open mask tool; `action_index` 0 deletes the selected mask, 1 shows or hides the overlay,
+    /// 2 says why the recycle key does nothing.
+    MaskKey = 65,
 }
 
 impl ReviewCommandType {
@@ -165,7 +168,7 @@ impl ReviewCommandType {
     /// Recycle, RunAction, Undo, MoveToFolder, CopyToFolder, ToggleInfoOverlay, Fullscreen, ToggleCompare, ClickZoom,
     /// ToggleKeepZoom, OpenFolder, CustomZoom, ToggleCaptureMember, Refresh, OpenInDefaultEditor, RenameFile; and for the
     /// Rust-only SetRating, SetFlag, SetLabel, ToggleQuickCollection, MarkForSurvey, ToggleSurvey, SurveyPrevious,
-    /// SurveyNext, SurveyDrop, ExportJpeg, ToggleEdit, EditSelect, EditReset, EditTurn, AddKeywords, and every workspace
+    /// SurveyNext, SurveyDrop, ExportJpeg, ToggleEdit, EditSelect, EditReset, EditTurn, AddKeywords, MaskKey, and every workspace
     /// command except GridMove and CellSize. Every other kind is false, EditAdjust included (`[` and `]` repeat).
     pub fn ignores_auto_repeat(self) -> bool {
         matches!(
@@ -216,6 +219,7 @@ impl ReviewCommandType {
                 | Self::EditRedo
                 | Self::EditTurn
                 | Self::AddKeywords
+                | Self::MaskKey
         )
     }
 
@@ -489,4 +493,16 @@ impl ReviewCommand {
     pub const EDIT_REDO: Self = Self::new(ReviewCommandType::EditRedo);
     /// Rust-only: Ctrl+K.
     pub const ADD_KEYWORDS: Self = Self::new(ReviewCommandType::AddKeywords);
+    // Rust-only: the keys of the open mask tool.
+    pub const MASK_DELETE: Self = Self::mask_key(0);
+    pub const MASK_OVERLAY: Self = Self::mask_key(1);
+    pub const MASK_NO_RECYCLE: Self = Self::mask_key(2);
+
+    const fn mask_key(action_index: i32) -> Self {
+        Self {
+            kind: ReviewCommandType::MaskKey,
+            action_index,
+            force_picker: false,
+        }
+    }
 }

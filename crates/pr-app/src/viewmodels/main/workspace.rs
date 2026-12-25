@@ -195,6 +195,7 @@ impl MainViewModel {
             has_images,
             develop_available: has_images && self.edit.source.is_some(),
             cropping: self.is_cropping(),
+            masking: self.is_masking(),
             edit_param: self.edit_param(),
             edit_photo: self.edit_photo().map(str::to_owned),
             language: self.language_code(),
@@ -267,6 +268,9 @@ impl MainViewModel {
         }
         if self.is_cropping() {
             return WorkspaceKeys::Crop;
+        }
+        if self.is_masking() {
+            return WorkspaceKeys::Mask;
         }
         if self.is_edit_mode() || self.develop_wished() {
             return WorkspaceKeys::Develop;
@@ -342,6 +346,7 @@ impl MainViewModel {
         let next = if to_classic {
             result.merge(self.set_before_after(false));
             result.merge(self.close_crop());
+            result.merge(self.close_masks());
             self.workspace.grid = false;
             self.forget_develop_wish();
             // Classic never has a selection.
@@ -546,6 +551,7 @@ impl MainViewModel {
             ReviewCommandType::ToggleBeforeAfter => self.toggle_before_after(),
             ReviewCommandType::ToggleFilterBar => self.toggle_filter_bar(),
             ReviewCommandType::ToggleCrop => self.toggle_crop(),
+            ReviewCommandType::MaskKey => self.apply_mask_key(command),
             _ => ChangeSet::default(),
         }
     }
@@ -563,9 +569,12 @@ impl MainViewModel {
         workspace_change()
     }
 
-    /// Esc: the crop frame closes and gives the old crop back; Develop to Loupe; Compare and Survey to the previous view;
+    /// Esc: the mask tool closes; the crop frame closes and gives the old crop back; Develop to Loupe; Compare and Survey to the previous view;
     /// a selection is cleared; Loupe to Grid; in the grid nothing. Never closes the window.
     fn workspace_escape(&mut self) -> ChangeSet {
+        if self.is_masking() {
+            return self.close_masks();
+        }
         if self.is_cropping() {
             return self.cancel_crop();
         }

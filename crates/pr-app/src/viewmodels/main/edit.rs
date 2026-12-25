@@ -28,6 +28,7 @@ use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::eq_ignore_case;
 
+use super::masks::MaskTool;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::{EditHandle, EditLook, EditSource, LOCALS_LOST, is_photo_changed};
 use crate::coordinators::latest_job::LatestJob;
@@ -42,6 +43,7 @@ use crate::overlay::model::EditPanelModel;
 use crate::viewmodels::edit::{EDIT_SAVE_DELAY, EditParam, MixAxis, PendingSave, SaveQueue};
 use crate::viewmodels::edit_history::EditHistory;
 use crate::workspace::crop::{CropPart, dragged};
+use crate::workspace::panels::mask_overlay::PictureCache;
 
 /// Thread names of the three jobs.
 const OPEN_THREAD: &str = "PhotoReviewRs.EditOpen";
@@ -82,16 +84,27 @@ pub enum EditEvent {
     },
 }
 
+/// What a drag holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Held {
+    /// The slider of a parameter, or the crop frame.
+    Param(EditParam),
+    /// A slider of the selected mask.
+    MaskSlider,
+    /// A mask on the photo.
+    MaskShape,
+}
+
 /// A slider being dragged.
 struct Drag {
-    param: EditParam,
+    held: Held,
     /// The recipe when it began: the start of its one history step.
     start: EditRecipe,
 }
 
 /// How a change of the recipe is recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Gesture {
+pub(super) enum Gesture {
     /// One history step; the save delay starts again.
     Step,
     /// Part of a drag: its step and the save delay wait for its end.
@@ -99,7 +112,7 @@ enum Gesture {
 }
 
 /// Edit mode on one photo.
-struct Session {
+pub(super) struct Session {
     photo: String,
     /// Written through [`Session::set_param`] only.
     param: EditParam,
@@ -118,6 +131,8 @@ struct Session {
     drag: Option<Drag>,
     /// The crop frame is open.
     cropping: Option<OpenCrop>,
+    /// The mask tool is open.
+    pub(super) masking: Option<MaskTool>,
     /// The frame and the size of the whole photo as last seen on screen: it stays while a turned photo is rendered.
     frame: Cell<Option<(CropRect, (i32, i32))>>,
     /// A drag begun under another number is stale: another photo, or a drag cancelled or interrupted by a key while
@@ -142,7 +157,7 @@ pub(super) struct EditMode {
     /// Reads the recipe of `(id, photo)` from `source`; set with it.
     opens: Option<LatestJob<(u64, String)>>,
     delay: IndicatorDelay,
-    session: Option<Session>,
+    pub(super) session: Option<Session>,
     queue: SaveQueue,
     /// Saves that failed, to be tried again. Not waited for.
     failed: Vec<PendingSave>,
@@ -162,6 +177,8 @@ pub(super) struct EditMode {
     history: EditHistory,
     /// A drag of the crop frame changes its shape too (W15); kept while the window lives.
     crop_free: bool,
+    /// The red picture of the selected mask, as last made.
+    pub(super) mask_picture: PictureCache,
 }
 
 impl Default for EditMode {
@@ -183,6 +200,7 @@ impl Default for EditMode {
             preset_running: None,
             history: EditHistory::default(),
             crop_free: false,
+            mask_picture: PictureCache::default(),
         }
     }
 }
@@ -474,7 +492,7 @@ impl MainViewModel {
         let hidden = session
             .drag
             .as_ref()
-            .is_some_and(|drag| matches!(drag.param, EditParam::Mix(axis, _) if axis != session.mix_axis));
+            .is_some_and(|drag| matches!(drag.held, Held::Param(EditParam::Mix(axis, _)) if axis != session.mix_axis));
         let mut result = if hidden {
             self.interrupt_drag()
         } else {
@@ -536,7 +554,7 @@ impl MainViewModel {
     }
 
     /// A window that waits to close must not wait for the mouse button too: each move is a step of its own then.
-    fn drag_gesture(&mut self) -> Gesture {
+    pub(super) fn drag_gesture(&mut self) -> Gesture {
         if self.close_deferred.get() {
             // The press stays valid: this is the drag itself, not a key that interrupts it.
             self.edit_drag_end();
@@ -639,7 +657,16 @@ impl MainViewModel {
     /// The parameter whose slider or crop frame is held.
     pub(crate) fn edit_drag_param(&self) -> Option<EditParam> {
         let session = self.edit.session.as_ref()?;
-        session.drag.as_ref().map(|drag| drag.param)
+        match session.drag.as_ref()?.held {
+            Held::Param(param) => Some(param),
+            Held::MaskSlider | Held::MaskShape => None,
+        }
+    }
+
+    /// What the open drag holds.
+    pub(super) fn held_by_drag(&self) -> Option<Held> {
+        let session = self.edit.session.as_ref()?;
+        session.drag.as_ref().map(|drag| drag.held)
     }
 
     /// The crop frame is open.
@@ -725,7 +752,8 @@ impl MainViewModel {
         let Some(recipe) = self.edit_recipe() else {
             return ChangeSet::default();
         };
-        let mut result = self.interrupt_drag();
+        let mut result = self.close_masks();
+        result.merge(self.interrupt_drag());
         if let Some(session) = self.edit.session.as_mut() {
             session.set_param(EditParam::CropSize);
         }
@@ -841,7 +869,7 @@ impl MainViewModel {
     }
 
     /// The frame, its panel and its keys are shown anew.
-    fn crop_changed(&mut self) -> ChangeSet {
+    pub(super) fn crop_changed(&mut self) -> ChangeSet {
         self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
         ChangeSet {
             metadata: true,
@@ -873,7 +901,11 @@ impl MainViewModel {
             }
             // The frame would lie on a photo without its edit.
             before_changes = self.close_crop();
-            self.edit_drag_end();
+            if self.is_masking() {
+                before_changes.merge(self.interrupt_mask_drag());
+            } else {
+                self.edit_drag_end();
+            }
             let look = self.edit_recipe().map(|recipe| before_look(&recipe));
             self.presenter.set_display_look(look)
         } else {
@@ -900,24 +932,34 @@ impl MainViewModel {
 
     /// Makes `param` the chosen one of the session on `photo`; false when a command for that photo is refused.
     fn choose_param(&mut self, photo: &str, folder_epoch: i64, param: EditParam) -> bool {
-        if self.is_closed || folder_epoch != self.folder_load_epoch || !self.deferred.is_empty() {
+        if !self.takes_commands_for(photo, folder_epoch) {
             return false;
         }
-        match self.edit.session.as_mut() {
-            Some(session) if session.handle.is_some() && eq_ignore_case(&session.photo, photo) => {
-                session.set_param(param);
-                true
-            }
-            _ => false,
-        }
+        let Some(session) = self.edit.session.as_mut() else {
+            return false;
+        };
+        session.set_param(param);
+        true
     }
 
-    /// Opens the drag of the chosen parameter, ending one of another parameter. No save delay runs during it.
-    fn begin_drag(&mut self) {
+    /// A panel's command for `photo` and that folder load is not refused.
+    pub(super) fn takes_commands_for(&self, photo: &str, folder_epoch: i64) -> bool {
+        !self.is_closed
+            && folder_epoch == self.folder_load_epoch
+            && self.deferred.is_empty()
+            && self
+                .edit
+                .session
+                .as_ref()
+                .is_some_and(|session| session.handle.is_some() && eq_ignore_case(&session.photo, photo))
+    }
+
+    /// Opens the drag of `held`, ending one of something else. No save delay runs during it.
+    fn begin_drag(&mut self, held: Held) {
         let Some(session) = self.edit.session.as_ref() else {
             return;
         };
-        if session.drag.as_ref().is_some_and(|drag| drag.param != session.param) {
+        if session.drag.as_ref().is_some_and(|drag| drag.held != held) {
             self.end_drag();
         }
         let Some(session) = self.edit.session.as_mut() else {
@@ -927,7 +969,7 @@ impl MainViewModel {
             && let Some(handle) = &session.handle
         {
             session.drag = Some(Drag {
-                param: session.param,
+                held,
                 start: handle.recipe.clone(),
             });
             session.stop_timer();
@@ -952,7 +994,7 @@ impl MainViewModel {
     /// A key or a button closes an open drag as its own step. The press still held is stale from then on, as after
     /// [`Self::edit_drag_cancel`]: its next move or its release would undo what the key did. Without a drag nothing
     /// happens.
-    fn interrupt_drag(&mut self) -> ChangeSet {
+    pub(super) fn interrupt_drag(&mut self) -> ChangeSet {
         if self.edit.session.as_ref().is_none_or(|session| session.drag.is_none()) {
             return ChangeSet::default();
         }
@@ -964,7 +1006,7 @@ impl MainViewModel {
     }
 
     /// The press held now is stale: the panels take a new number.
-    fn retire_press(&mut self) {
+    pub(super) fn retire_press(&mut self) {
         let id = self.edit.take_id();
         if let Some(session) = self.edit.session.as_mut() {
             session.gesture = id;
@@ -978,7 +1020,7 @@ impl MainViewModel {
         // A drag cut short (photo, folder or window left) keeps its last value, on the photo it began on.
         // The crop frame moves by the way from the press: what is left of that press would add it again.
         let drag_ended = self.end_drag();
-        if drag_ended && self.is_cropping() {
+        if drag_ended && (self.is_cropping() || self.is_masking()) {
             self.retire_press();
         }
         // Before the change of the session: a newer recipe of the same photo replaces the failed one.
@@ -1005,6 +1047,19 @@ impl MainViewModel {
     }
 
     fn change_edit(&mut self, gesture: Gesture, change: impl FnOnce(EditParam, EditRecipe) -> EditRecipe) -> ChangeSet {
+        let Some(param) = self.edit_param() else {
+            return ChangeSet::default();
+        };
+        self.change_held(gesture, Held::Param(param), change)
+    }
+
+    /// Changes the recipe; a [`Gesture::Drag`] is one of `held`.
+    pub(super) fn change_held(
+        &mut self,
+        gesture: Gesture,
+        held: Held,
+        change: impl FnOnce(EditParam, EditRecipe) -> EditRecipe,
+    ) -> ChangeSet {
         if !self.deferred.is_empty() || self.edit_recipe().is_none() {
             return ChangeSet::default();
         }
@@ -1015,7 +1070,7 @@ impl MainViewModel {
         let mut result = match gesture {
             Gesture::Step => self.interrupt_drag(),
             Gesture::Drag => {
-                self.begin_drag();
+                self.begin_drag(held);
                 ChangeSet::default()
             }
         };
@@ -1158,6 +1213,7 @@ impl MainViewModel {
 
     /// Shows a recipe of the history.
     fn show_state(&mut self, recipe: EditRecipe) -> ChangeSet {
+        self.forget_fresh_mask();
         let result = self.apply_recipe(recipe);
         self.keep_crop_on_escape();
         result
@@ -1288,6 +1344,7 @@ impl MainViewModel {
             timer: None,
             drag: None,
             cropping: None,
+            masking: None,
             frame: Cell::new(None),
             gesture: open_id,
         };
@@ -1370,6 +1427,10 @@ impl MainViewModel {
             result.metadata = true;
             return result;
         }
+        // The chosen parameter of the photo is not what the mask tool changes.
+        if session.masking.is_some() {
+            return self.clear_edit_status();
+        }
         let text = FeatureText::EditValue {
             param: session.param,
             value: session.param.value(&handle.recipe),
@@ -1379,7 +1440,7 @@ impl MainViewModel {
     }
 
     /// A status line of edit mode: cleared again when the mode is left.
-    fn set_edit_status(&mut self, text: String) -> ChangeSet {
+    pub(super) fn set_edit_status(&mut self, text: String) -> ChangeSet {
         self.edit.shown_status.clone_from(&text);
         self.set_status_text(&text)
     }
@@ -1473,6 +1534,8 @@ impl MainViewModel {
                 session.handle = Some(handle.clone());
                 let keep_status = std::mem::take(&mut session.keep_status);
                 let photo = session.photo.clone();
+                // A mask tool left open over a reread has another list now.
+                self.forget_fresh_mask();
                 // The recipe may be newer than what is shown (saved by another window, or for a copy of the picture).
                 let changes = self.presenter.edit_opened(&photo, EditLook::of(&handle.recipe));
                 let mut result = self.finish_presenter_call(changes);
