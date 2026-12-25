@@ -4,13 +4,17 @@
 //! store keeps (`pr_core::edit::recipe`) and is re-exported here. [`lut::ToneLut`] turns a [`ToneRecipe`] into one 256-entry
 //! table per channel. [`Look`] is everything that changes the picture and [`render::render_look`] applies it to a
 //! [`crate::pixels::PixelBuffer`], for the screen and for the export alike: [`geometry`] shapes, the tables of [`lut`] and
-//! [`color`] paint. While a slider is dragged a large image is first reduced by [`proxy`].
+//! [`color`] paint; [`mix`], [`detail`] and [`vignette`] are further stages. [`RenderScale`] says how large the rendered
+//! buffer is compared with the photo. While a slider is dragged a large image is first reduced by [`proxy`].
 
 pub mod color;
+pub mod detail;
 pub mod geometry;
 pub mod lut;
+pub mod mix;
 pub mod proxy;
 pub mod render;
+pub mod vignette;
 
 use pr_core::edit::recipe::EditRecipe;
 
@@ -24,6 +28,40 @@ pub const EXPOSURE_LIMIT: i32 = 200;
 
 /// Limit of temperature, tint and contrast (`-100..=100`).
 pub const SLIDER_LIMIT: i32 = 100;
+
+/// How large a buffer is compared with the full photo, in 1/65536. Sizes in pixels of the full photo are multiplied by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RenderScale(u32);
+
+impl RenderScale {
+    pub const FULL: Self = Self(1 << 16);
+
+    /// Sharpening and noise reduction are left out (small thumbnails).
+    pub const OFF: Self = Self(0);
+
+    /// Of a `buffer` made from a photo of `original` size (width, height). Only the longer sides count, so a quarter turn does
+    /// not matter. An unknown original (a side of 0 or less) counts as the buffer's own size. Never above FULL, never OFF.
+    pub fn of(buffer: (i32, i32), original: (i32, i32)) -> Self {
+        if original.0 <= 0 || original.1 <= 0 {
+            return Self::FULL;
+        }
+        let long = |(width, height): (i32, i32)| i64::from(width.max(height));
+        let full = i64::from(Self::FULL.0);
+        let original = long(original);
+        // Both sides fit an `i32`, so the product fits an `i64`.
+        let raw = (long(buffer) * full + original / 2) / original;
+        Self(u32::try_from(raw.clamp(1, full)).unwrap_or(Self::FULL.0))
+    }
+
+    /// The share of the full size, `0.0..=1.0`.
+    pub fn factor(self) -> f64 {
+        f64::from(self.0) / f64::from(Self::FULL.0)
+    }
+
+    pub fn is_off(self) -> bool {
+        self == Self::OFF
+    }
+}
 
 /// The tone settings of one photo, all integers. A value outside its range is clamped by [`ToneRecipe::clamped`]; the renderer
 /// always works on the clamped recipe, so a damaged store cannot make it panic or overflow.
@@ -121,5 +159,31 @@ impl Look {
             (across, down) = (rect.width, rect.height);
         }
         geometry::turned_size(across, down, shape.turns)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RenderScale;
+
+    #[test]
+    fn the_scale_is_the_ratio_of_the_longer_sides() {
+        let quarter = RenderScale::of((2064, 1376), (8256, 5504));
+        assert_eq!(quarter.factor(), 0.25);
+        assert_eq!(RenderScale::of((2064, 1376), (5504, 8256)), quarter);
+        assert_eq!(RenderScale::of((1376, 2064), (8256, 5504)), quarter);
+    }
+
+    #[test]
+    fn an_unknown_original_or_a_larger_buffer_is_full_and_a_tiny_buffer_is_not_off() {
+        assert_eq!(RenderScale::of((2064, 1376), (0, 0)), RenderScale::FULL);
+        assert_eq!(RenderScale::of((2064, 1376), (8256, 0)), RenderScale::FULL);
+        assert_eq!(RenderScale::of((2064, 1376), (-1, 5504)), RenderScale::FULL);
+        assert_eq!(RenderScale::of((9000, 6000), (8256, 5504)), RenderScale::FULL);
+        let tiny = RenderScale::of((1, 1), (i32::MAX, i32::MAX));
+        assert!(!tiny.is_off());
+        assert_eq!(tiny.factor(), 1.0 / 65536.0);
+        assert!(RenderScale::OFF.is_off());
+        assert_eq!(RenderScale::FULL.factor(), 1.0);
     }
 }

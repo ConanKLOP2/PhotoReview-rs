@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use pr_core::sync::CancelToken;
 use pr_imaging::develop::render::{PARALLEL_MIN_PIXELS, render_look, render_look_owned};
-use pr_imaging::develop::{CropRecipe, DevelopTone, Geometry, Look, ToneRecipe};
+use pr_imaging::develop::{CropRecipe, DevelopTone, Geometry, Look, RenderScale, ToneRecipe};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
 mod reference {
@@ -311,7 +311,8 @@ fn a_picture_held_once_is_painted_in_place_with_the_bytes_of_the_copying_render(
                 let expected = render_look(&source, &look).expect("render").expect("a new picture");
                 let id = source.id();
 
-                let actual = render_look_owned(Arc::new(source), &look, &CancelToken::new()).expect("render");
+                let actual =
+                    render_look_owned(Arc::new(source), &look, RenderScale::FULL, &CancelToken::new()).expect("render");
 
                 assert_eq!(actual.id(), id, "{name} {width}x{height} {layout:?}");
                 assert!(
@@ -331,7 +332,8 @@ fn a_shared_picture_is_left_as_it_was() {
             let before = pixels_of(&shared).to_vec();
             let expected = render_look(&shared, &look).expect("render").expect("a new picture");
 
-            let actual = render_look_owned(Arc::clone(&shared), &look, &CancelToken::new()).expect("render");
+            let actual =
+                render_look_owned(Arc::clone(&shared), &look, RenderScale::FULL, &CancelToken::new()).expect("render");
 
             assert_ne!(actual.id(), shared.id(), "{name} {layout:?}");
             assert!(pixels_of(&shared) == before.as_slice(), "{name} {layout:?}");
@@ -344,7 +346,13 @@ fn a_shared_picture_is_left_as_it_was() {
 fn a_look_that_changes_nothing_gives_the_same_picture_back() {
     let source = Arc::new(patterned(37, 23, PixelLayout::Bgr32));
 
-    let actual = render_look_owned(Arc::clone(&source), &Look::default(), &CancelToken::new()).expect("render");
+    let actual = render_look_owned(
+        Arc::clone(&source),
+        &Look::default(),
+        RenderScale::FULL,
+        &CancelToken::new(),
+    )
+    .expect("render");
 
     assert!(Arc::ptr_eq(&actual, &source));
 }
@@ -380,7 +388,8 @@ fn a_crop_or_a_new_shape_of_an_owned_picture_equals_the_copying_render() {
         let source = patterned(96, 64, PixelLayout::Bgr32);
         let expected = render_look(&source, &look).expect("render").expect("a new picture");
 
-        let actual = render_look_owned(Arc::new(source), &look, &CancelToken::new()).expect("render");
+        let actual =
+            render_look_owned(Arc::new(source), &look, RenderScale::FULL, &CancelToken::new()).expect("render");
 
         assert_eq!(
             (actual.width(), actual.height()),
@@ -388,5 +397,32 @@ fn a_crop_or_a_new_shape_of_an_owned_picture_equals_the_copying_render() {
             "{name}"
         );
         assert!(pixels_of(&actual) == pixels_of(&expected), "{name}");
+    }
+}
+
+#[test]
+fn a_large_owned_picture_with_tone_crop_and_a_turn_equals_the_copying_render() {
+    let look = Look {
+        tone: tone(100, 0, 0, 0),
+        crop: Some(CropRecipe {
+            size: 950,
+            ..CropRecipe::default()
+        }),
+        geometry: Geometry {
+            turns: 1,
+            ..Geometry::default()
+        },
+        ..Look::default()
+    };
+    for layout in [PixelLayout::Bgr32, PixelLayout::Pbgra32] {
+        let source = patterned(1280, 1024, layout);
+        let expected = render_look(&source, &look).expect("render").expect("a new picture");
+        assert!(i64::from(expected.width()) * i64::from(expected.height()) >= PARALLEL_MIN_PIXELS);
+
+        let actual =
+            render_look_owned(Arc::new(source), &look, RenderScale::FULL, &CancelToken::new()).expect("render");
+
+        assert_eq!((actual.width(), actual.height()), (973, 1216), "{layout:?}");
+        assert!(pixels_of(&actual) == pixels_of(&expected), "{layout:?}");
     }
 }
