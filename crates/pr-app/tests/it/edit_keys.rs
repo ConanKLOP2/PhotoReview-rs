@@ -6,8 +6,8 @@ use pr_app::input::key_id::KeyId;
 use pr_app::input::primitives::KeyModifiers;
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::input::shortcut_router::{RouteState, ShortcutRouter, SurveyKeys};
-use pr_app::viewmodels::edit::{CROP_RATIOS, EditParam, PendingSave, SaveQueue};
-use pr_core::edit::recipe::{CropRecipe, EditRecipe};
+use pr_app::viewmodels::edit::{CROP_RATIOS, EditParam, MixAxis, MixBand, PendingSave, SaveQueue};
+use pr_core::edit::recipe::{ColorMix, CropRecipe, Detail, EditRecipe, Vignette};
 use pr_core::edit::store::Fingerprint;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::settings::app_settings::AppSettings;
@@ -251,6 +251,70 @@ fn every_curve_point_has_its_own_field_steps_and_range() {
         assert_eq!(param.value(&param.stepped(recipe, -1, true)), value - 20);
         assert_eq!(param.value(&param.set_to(recipe, 999)), 100);
         assert_eq!(param.value(&param.cleared(recipe)), 0);
+    }
+}
+
+/// The parameter, its range, its small and large step, the value it is given.
+type ValueCase = (EditParam, (i32, i32), (i32, i32), i32);
+
+#[test]
+fn every_detail_mix_and_vignette_value_has_its_own_field_steps_and_range() {
+    let mix = MixAxis::ALL
+        .into_iter()
+        .flat_map(|axis| MixBand::ALL.into_iter().map(move |band| EditParam::Mix(axis, band)));
+    let mut values: Vec<ValueCase> = (1..)
+        .zip(mix)
+        .map(|(value, param)| (param, (-100, 100), (5, 20), value))
+        .collect();
+    values.extend([
+        (EditParam::Sharpen, (0, 150), (5, 20), 25),
+        (EditParam::SharpenRadius, (-5, 20), (1, 5), 6),
+        (EditParam::SharpenThreshold, (0, 100), (5, 20), 26),
+        (EditParam::NoiseLuminance, (0, 100), (5, 20), 27),
+        (EditParam::NoiseColor, (0, 100), (5, 20), 28),
+        (EditParam::VignetteAmount, (-100, 100), (5, 20), 29),
+        (EditParam::VignetteMidpoint, (-100, 100), (5, 20), 30),
+        (EditParam::VignetteFeather, (-100, 100), (5, 20), 31),
+    ]);
+
+    let mut recipe = EditRecipe::default();
+    for &(param, range, _, value) in &values {
+        assert_eq!(param.range(), range, "{param:?}");
+        recipe = param.set_to(recipe, value);
+    }
+
+    let mut expected = EditRecipe::default();
+    expected.develop.mix = ColorMix {
+        hue: [1, 2, 3, 4, 5, 6, 7, 8],
+        saturation: [9, 10, 11, 12, 13, 14, 15, 16],
+        luminance: [17, 18, 19, 20, 21, 22, 23, 24],
+    };
+    expected.develop.detail = Detail {
+        sharpen: 25,
+        radius: 6,
+        threshold: 26,
+        noise_luminance: 27,
+        noise_color: 28,
+    };
+    expected.develop.vignette = Vignette {
+        amount: 29,
+        midpoint: 30,
+        feather: 31,
+    };
+    assert_eq!(recipe, expected);
+    for &(param, (min, max), (small, large), value) in &values {
+        assert_eq!(param.value(&recipe), value, "{param:?}");
+        let up = (value + small).min(max);
+        let down = (value - large).max(min);
+        assert_eq!(param.value(&param.stepped(recipe, 1, false)), up, "{param:?}");
+        assert_eq!(param.value(&param.stepped(recipe, -1, true)), down, "{param:?}");
+        assert_eq!(param.value(&param.set_to(recipe, 999)), max, "{param:?}");
+        assert_eq!(param.value(&param.set_to(recipe, -999)), min, "{param:?}");
+        assert_eq!(param.value(&param.cleared(recipe)), 0, "{param:?}");
+        assert_eq!(
+            param.cleared(param.set_to(EditRecipe::default(), max)),
+            EditRecipe::default()
+        );
     }
 }
 

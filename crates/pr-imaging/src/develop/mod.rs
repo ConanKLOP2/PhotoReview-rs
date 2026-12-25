@@ -5,17 +5,20 @@
 //! table per channel. [`Look`] is everything that changes the picture and [`render::render_look`] applies it to a
 //! [`crate::pixels::PixelBuffer`], for the screen and for the export alike: [`geometry`] shapes, the tables of [`lut`] and
 //! [`color`] paint. While a slider is dragged a large image is first reduced by [`proxy`].
+//! Round spots are removed by [`spot`].
 
 pub mod color;
 pub mod geometry;
 pub mod lut;
 pub mod proxy;
 pub mod render;
+pub mod spot;
 
 use pr_core::edit::recipe::EditRecipe;
 
 pub use pr_core::edit::recipe::{
-    CROP_OFFSET_LIMIT, CROP_RATIO_LIMIT, CROP_SIZE_FULL, CropRecipe, CropRect, DevelopTone, Geometry, STRAIGHTEN_LIMIT,
+    COLOR_BANDS, CROP_OFFSET_LIMIT, CROP_RATIO_LIMIT, CROP_SIZE_FULL, ColorMix, CropRecipe, CropRect, Detail,
+    DevelopTone, Geometry, STRAIGHTEN_LIMIT, Vignette,
 };
 
 /// Exposure limit in hundredths of an EV (`+-2 EV`).
@@ -55,7 +58,8 @@ impl ToneRecipe {
     }
 }
 
-/// The part of a recipe that changes the picture. The order is: straighten, crop, quarter turn, tone tables, colour.
+/// The part of a recipe that changes the picture. The order is: straighten, crop, quarter turn, tone tables, colour
+/// mix, vibrance and saturation, noise reduction, sharpening, vignette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Look {
     pub tone: ToneRecipe,
@@ -65,7 +69,8 @@ pub struct Look {
 }
 
 impl Look {
-    /// Of a recipe, with every value inside its range.
+    /// Of a recipe, with every value inside its range. A value that changes no pixel is left out: the midpoint and
+    /// softness of a vignette without amount, the radius and threshold of sharpening without amount.
     pub fn of(recipe: &EditRecipe) -> Self {
         let EditRecipe {
             exposure,
@@ -73,9 +78,16 @@ impl Look {
             tint,
             contrast,
             crop,
-            develop,
+            mut develop,
             geometry,
         } = recipe.clamped();
+        if develop.vignette.amount == 0 {
+            develop.vignette = Vignette::default();
+        }
+        if develop.detail.sharpen == 0 {
+            develop.detail.radius = 0;
+            develop.detail.threshold = 0;
+        }
         Self {
             tone: ToneRecipe {
                 exposure,

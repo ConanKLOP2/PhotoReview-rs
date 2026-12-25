@@ -56,8 +56,8 @@ enum PresetJob {
     Save {
         name: String,
         values: PresetValues,
-        /// The preset the user agreed to replace.
-        replacing: Option<Preset>,
+        /// The preset the user agreed to replace. Boxed to keep the job small.
+        replacing: Option<Box<Preset>>,
     },
 }
 
@@ -1555,7 +1555,7 @@ impl MainViewModel {
                                 name,
                                 values,
                                 replacing,
-                            } => Some(store.save(name, *values, replacing.as_ref())),
+                            } => Some(store.save(name, *values, replacing.as_deref())),
                         };
                         (saved, store.load())
                     },
@@ -1645,7 +1645,7 @@ impl MainViewModel {
             self.edit.preset_queue.push_front(PresetJob::Save {
                 name,
                 values,
-                replacing: Some(old),
+                replacing: Some(Box::new(old)),
             });
         }
         ChangeSet::default()

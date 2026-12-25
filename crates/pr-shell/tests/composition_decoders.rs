@@ -459,6 +459,15 @@ impl LibRawSession for OpenOnlySession {
     fn try_set_use_camera_wb(&mut self, _: i32, _: i32, _: i32) -> bool {
         unreachable!()
     }
+    fn set_gamma(&mut self, _: i32, _: f32) -> bool {
+        unreachable!()
+    }
+    fn set_highlight(&mut self, _: i32) -> bool {
+        unreachable!()
+    }
+    fn pre_mul(&self, _: i32) -> Option<f32> {
+        unreachable!()
+    }
     fn open_buffer(&mut self, _: pr_imaging::decode_types::SourceBytes) -> i32 {
         unreachable!()
     }
