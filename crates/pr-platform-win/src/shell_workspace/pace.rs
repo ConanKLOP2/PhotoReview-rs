@@ -277,8 +277,16 @@ mod tests {
         fn dispose(&self) {}
     }
 
-    /// A pacer of arrivals, the number of frames that delivered one, and how many of the next frames push again.
-    fn arrivals() -> (Rc<Clock>, Rc<DragPacer<()>>, Rc<Cell<u32>>, Rc<Cell<u32>>) {
+    struct Arrivals {
+        clock: Rc<Clock>,
+        pacer: Rc<DragPacer<()>>,
+        /// Frames that delivered an arrival.
+        delivered: Rc<Cell<u32>>,
+        /// How many of the next such frames push again.
+        again: Rc<Cell<u32>>,
+    }
+
+    fn arrivals() -> Arrivals {
         let clock = Rc::new(Clock::default());
         let delivered = Rc::new(Cell::new(0));
         let again = Rc::new(Cell::new(0));
@@ -299,12 +307,22 @@ mod tests {
             });
             DragPacer::new(Rc::clone(&clock) as Rc<dyn HostFrameClock>, on_frame)
         });
-        (clock, pacer, delivered, again)
+        Arrivals {
+            clock,
+            pacer,
+            delivered,
+            again,
+        }
     }
 
     #[test]
     fn ten_arrivals_in_a_frame_are_delivered_once_and_an_empty_frame_leaves_the_clock() {
-        let (clock, pacer, delivered, _) = arrivals();
+        let Arrivals {
+            clock,
+            pacer,
+            delivered,
+            ..
+        } = arrivals();
         for _ in 0..10 {
             pacer.push(());
         }
@@ -319,7 +337,12 @@ mod tests {
 
     #[test]
     fn a_flush_drops_the_waiting_arrival_and_leaves_the_clock() {
-        let (clock, pacer, delivered, _) = arrivals();
+        let Arrivals {
+            clock,
+            pacer,
+            delivered,
+            ..
+        } = arrivals();
         pacer.push(());
 
         assert_eq!(pacer.flush(), Some(()));
@@ -331,7 +354,12 @@ mod tests {
 
     #[test]
     fn an_arrival_during_a_frame_is_delivered_by_the_next_one() {
-        let (clock, pacer, delivered, again) = arrivals();
+        let Arrivals {
+            clock,
+            pacer,
+            delivered,
+            again,
+        } = arrivals();
         again.set(1);
         pacer.push(());
 
