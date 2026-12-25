@@ -1,6 +1,8 @@
 //! Rust-only, no C# counterpart (ADR-D-2026-12-24): the texts of the workspace layout, in English and Vietnamese, in a
 //! table of their own beside [`feature_texts`](super::feature_texts).
 
+use pr_core::edit::local::MAX_SPOTS;
+
 use crate::coordinators::folder_load::state::ListReport;
 
 /// One text of the workspace.
@@ -126,6 +128,18 @@ pub enum WorkspaceText {
     MaskNoRecycle,
     /// A history step that changed the masks.
     LocalEdit,
+    /// The button of the spot tool.
+    SpotTool,
+    /// Its tooltip: what it can and cannot do.
+    SpotToolTip,
+    SpotHeal,
+    SpotClone,
+    SpotOpacity,
+    SpotShowRings,
+    SpotsFull,
+    SpotNoSource,
+    /// A history step that changed the spots.
+    SpotRemoval,
 }
 
 impl WorkspaceText {
@@ -230,6 +244,15 @@ impl WorkspaceText {
         Self::MasksFull,
         Self::MaskNoRecycle,
         Self::LocalEdit,
+        Self::SpotTool,
+        Self::SpotToolTip,
+        Self::SpotHeal,
+        Self::SpotClone,
+        Self::SpotOpacity,
+        Self::SpotShowRings,
+        Self::SpotsFull,
+        Self::SpotNoSource,
+        Self::SpotRemoval,
     ];
 }
 
@@ -334,6 +357,17 @@ fn english(text: WorkspaceText) -> String {
         WorkspaceText::MasksFull => "A photo can hold up to 8 masks".to_owned(),
         WorkspaceText::MaskNoRecycle => "Close the mask tool (Esc) before deleting a photo".to_owned(),
         WorkspaceText::LocalEdit => "Local edit".to_owned(),
+        WorkspaceText::SpotTool => "Spot".to_owned(),
+        WorkspaceText::SpotToolTip => "Removes dust and small blemishes with up to 64 round spots on fairly even \
+                                       surroundings; it does not remove objects. [ and ] size, Backspace deletes."
+            .to_owned(),
+        WorkspaceText::SpotHeal => "Heal".to_owned(),
+        WorkspaceText::SpotClone => "Clone".to_owned(),
+        WorkspaceText::SpotOpacity => "Opacity".to_owned(),
+        WorkspaceText::SpotShowRings => "Show spots (O)".to_owned(),
+        WorkspaceText::SpotsFull => "A photo can hold up to 64 spots".to_owned(),
+        WorkspaceText::SpotNoSource => "No source to copy from was found for this spot".to_owned(),
+        WorkspaceText::SpotRemoval => "Spot removal".to_owned(),
     }
 }
 
@@ -438,6 +472,17 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::MasksFull => "Mỗi ảnh chỉ có tối đa 8 vùng chỉnh".to_owned(),
         WorkspaceText::MaskNoRecycle => "Đóng công cụ vùng chỉnh (Esc) rồi mới xoá ảnh".to_owned(),
         WorkspaceText::LocalEdit => "Chỉnh cục bộ".to_owned(),
+        WorkspaceText::SpotTool => "Xoá vết".to_owned(),
+        WorkspaceText::SpotToolTip => "Xoá bụi và vết nhỏ bằng tối đa 64 vòng tròn trên nền khá đều màu; không dùng \
+                                       để xoá vật thể. [ và ] đổi cỡ, Backspace xoá."
+            .to_owned(),
+        WorkspaceText::SpotHeal => "Hoà màu".to_owned(),
+        WorkspaceText::SpotClone => "Sao chép".to_owned(),
+        WorkspaceText::SpotOpacity => "Độ đậm".to_owned(),
+        WorkspaceText::SpotShowRings => "Hiện vòng tròn (O)".to_owned(),
+        WorkspaceText::SpotsFull => "Mỗi ảnh chỉ có tối đa 64 vết".to_owned(),
+        WorkspaceText::SpotNoSource => "Không tìm được vùng nguồn cho vết này".to_owned(),
+        WorkspaceText::SpotRemoval => "Xoá vết".to_owned(),
     }
 }
 
@@ -473,6 +518,16 @@ pub fn mask_name(language_code: &str, radial: bool, number: usize) -> String {
         (false, false) => "Gradient",
     };
     format!("{kind} {number}")
+}
+
+/// The number of spots of a photo, under its limit.
+pub fn spot_count(language_code: &str, count: usize) -> String {
+    let name = if is_vietnamese(language_code) {
+        "Số vết"
+    } else {
+        "Spots"
+    };
+    format!("{name}: {count} / {MAX_SPOTS}")
 }
 
 /// The name a new version gets.

@@ -19,6 +19,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use pr_core::abstractions::UiAction;
+use pr_core::edit::local::Point;
 use pr_core::edit::preset::{EditClipboard, Preset, PresetStore, PresetValues, SaveOutcome, preset_name};
 use pr_core::edit::recipe::{CropRecipe, CropRect, EditRecipe, Geometry, LensRecipe, Vignette};
 use pr_core::edit::store::Fingerprint;
@@ -28,7 +29,7 @@ use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::eq_ignore_case;
 
-use super::masks::MaskTool;
+use super::masks::{MaskTool, SpotFinder, SpotSearch, find_spot_source};
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::{EditHandle, EditLook, EditSource, LOCALS_LOST, is_photo_changed};
 use crate::coordinators::latest_job::LatestJob;
@@ -75,6 +76,8 @@ pub enum EditEvent {
     DelayElapsed { id: u64 },
     /// The running save ended.
     Saved { result: Result<(), StoreError> },
+    /// The search for the source of the spot placed with `id` ended.
+    SpotFound { id: u64, source: Option<Point> },
     /// The running preset job ended.
     Presets {
         /// What the save did; `None` for a job that only reads.
@@ -133,11 +136,15 @@ pub(super) struct Session {
     cropping: Option<OpenCrop>,
     /// The mask tool is open.
     pub(super) masking: Option<MaskTool>,
+    /// The spots that wait for their source, oldest first.
+    pub(super) spot_searches: Vec<SpotSearch>,
     /// The frame and the size of the whole photo as last seen on screen: it stays while a turned photo is rendered.
     frame: Cell<Option<(CropRect, (i32, i32))>>,
     /// A drag begun under another number is stale: another photo, or a drag cancelled or interrupted by a key while
     /// the button is held.
     gesture: u64,
+    /// As `gesture`, for a click on the photo in the spot tool: a spot that arrives by itself keeps it.
+    area_gesture: u64,
 }
 
 /// What Esc of the open crop frame gives back.
@@ -179,6 +186,7 @@ pub(super) struct EditMode {
     crop_free: bool,
     /// The red picture of the selected mask, as last made.
     pub(super) mask_picture: PictureCache,
+    pub(super) spot_finder: SpotFinder,
 }
 
 impl Default for EditMode {
@@ -201,12 +209,13 @@ impl Default for EditMode {
             history: EditHistory::default(),
             crop_free: false,
             mask_picture: PictureCache::default(),
+            spot_finder: Arc::new(find_spot_source),
         }
     }
 }
 
 impl EditMode {
-    fn take_id(&mut self) -> u64 {
+    pub(super) fn take_id(&mut self) -> u64 {
         self.next_id = self.next_id.wrapping_add(1);
         self.next_id
     }
@@ -558,13 +567,33 @@ impl MainViewModel {
     /// Resets the chosen parameter, or all of them, the crop included.
     pub fn edit_reset(&mut self, all: bool) -> ChangeSet {
         let keeps_masks = !self.workspace_layout_on();
-        self.change_edit(Gesture::Step, move |param, recipe| {
+        let mut result = if all {
+            self.drop_searches_for_reset()
+        } else {
+            ChangeSet::default()
+        };
+        result.merge(self.change_edit(Gesture::Step, move |param, recipe| {
             if all {
                 reset_recipe(recipe, keeps_masks)
             } else {
                 param.cleared(recipe)
             }
-        })
+        }));
+        result
+    }
+
+    /// A spot still searched must not come back onto a photo that is reset. Kept where the reset is refused, and in the
+    /// Classic layout, where the masks and spots stay.
+    fn drop_searches_for_reset(&mut self) -> ChangeSet {
+        if !self.workspace_layout_on()
+            || !self.deferred.is_empty()
+            || self.batch_edit_running()
+            || self.pending_spots().is_empty()
+        {
+            return ChangeSet::default();
+        }
+        self.forget_spot_searches();
+        self.crop_changed()
     }
 
     /// The photo edit mode is on; with [`Revisions::folder`](super::Revisions) it says what a panel's command is for.
@@ -575,6 +604,11 @@ impl MainViewModel {
     /// The number a panel's drag belongs to; `None` outside edit mode.
     pub fn edit_gesture(&self) -> Option<u64> {
         self.edit.session.as_ref().map(|session| session.gesture)
+    }
+
+    /// [`Self::edit_gesture`] of a click on the photo in the spot tool.
+    pub(crate) fn spot_area_gesture(&self) -> Option<u64> {
+        self.edit.session.as_ref().map(|session| session.area_gesture)
     }
 
     /// A slider of `param` is dragged to `value`, on the `photo` and folder load the drag began on. The first call
@@ -630,6 +664,7 @@ impl MainViewModel {
         let session = self.edit.session.as_mut()?;
         let drag = session.drag.take()?;
         session.gesture = id;
+        session.area_gesture = id;
         let moved = session.handle.as_ref()?.recipe != drag.start;
         if moved {
             // Without a drag now: the save delay starts again.
@@ -671,7 +706,9 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         let keeps_masks = !self.workspace_layout_on();
-        self.change_edit(Gesture::Step, move |_, recipe| reset_recipe(recipe, keeps_masks))
+        let mut result = self.drop_searches_for_reset();
+        result.merge(self.change_edit(Gesture::Step, move |_, recipe| reset_recipe(recipe, keeps_masks)));
+        result
     }
 
     /// Turns the photo by `turns` quarter turns clockwise, as one step; refused like [`Self::edit_drag`]. The chosen
@@ -938,6 +975,7 @@ impl MainViewModel {
             before_changes = self.close_crop();
             if self.is_masking() {
                 before_changes.merge(self.interrupt_mask_drag());
+                self.forget_spot_searches();
             } else {
                 self.edit_drag_end();
             }
@@ -1042,6 +1080,15 @@ impl MainViewModel {
 
     /// The press held now is stale: the panels take a new number.
     pub(super) fn retire_press(&mut self) {
+        self.retire_selection_press();
+        if let Some(session) = self.edit.session.as_mut() {
+            session.area_gesture = session.gesture;
+        }
+    }
+
+    /// As [`Self::retire_press`], but a press on the photo in the spot tool stays: for a change of the selection that
+    /// the user's hand did not make.
+    pub(super) fn retire_selection_press(&mut self) {
         let id = self.edit.take_id();
         if let Some(session) = self.edit.session.as_mut() {
             session.gesture = id;
@@ -1134,6 +1181,29 @@ impl MainViewModel {
         }
         result.merge(self.apply_recipe(recipe));
         result
+    }
+
+    /// A change the user's hand did not make (a spot whose source arrived) while a drag is open: a history step of its
+    /// own, before the one of the drag, which goes on from the recipe with the change in it. Nothing without a drag.
+    pub(super) fn change_beneath_drag(&mut self, change: impl Fn(EditRecipe) -> EditRecipe) -> ChangeSet {
+        if !self.deferred.is_empty() {
+            return ChangeSet::default();
+        }
+        if self.batch_edit_running() {
+            return self.show_operation_busy();
+        }
+        let Some(session) = self.edit.session.as_mut() else {
+            return ChangeSet::default();
+        };
+        let (Some(handle), Some(drag)) = (session.handle.as_ref(), session.drag.as_mut()) else {
+            return ChangeSet::default();
+        };
+        let of = handle.fingerprint;
+        let recipe = change(handle.recipe.clone());
+        let start = change(drag.start.clone());
+        let before = std::mem::replace(&mut drag.start, start.clone());
+        self.edit.push_step(of, before, start);
+        self.apply_recipe(recipe)
     }
 
     /// Takes back the last edit step of the photo (Ctrl+Z in Develop). Only edits: the file undo is never reached from
@@ -1380,8 +1450,10 @@ impl MainViewModel {
             drag: None,
             cropping: None,
             masking: None,
+            spot_searches: Vec::new(),
             frame: Cell::new(None),
             gesture: open_id,
+            area_gesture: open_id,
         };
         session.set_param(param);
         self.edit.session = Some(session);
@@ -1552,6 +1624,7 @@ impl MainViewModel {
                 ChangeSet::default()
             }
             EditEvent::Saved { result } => self.on_edit_saved(result),
+            EditEvent::SpotFound { id, source } => self.on_spot_found(id, source),
             EditEvent::Presets { saved, list } => self.on_presets_done(saved, list),
         }
     }

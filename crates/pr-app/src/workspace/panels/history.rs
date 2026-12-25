@@ -93,7 +93,18 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
         ..before.clone()
     };
     if before.locals != after.locals && only_locals == *after {
-        return text(WorkspaceText::LocalEdit);
+        let masks = |recipe: &EditRecipe| {
+            recipe
+                .locals
+                .as_deref()
+                .map(|locals| locals.masks.clone())
+                .unwrap_or_default()
+        };
+        return text(if masks(before) == masks(after) {
+            WorkspaceText::SpotRemoval
+        } else {
+            WorkspaceText::LocalEdit
+        });
     }
     // A turn is named as one: the crop values are those of the screen, so it changes them too.
     let turned = EditRecipe {

@@ -318,6 +318,7 @@ mod workspace_menu_panels;
 mod workspace_navigator;
 mod workspace_panels;
 mod workspace_sharpness;
+mod workspace_spots;
 mod workspace_state;
 mod workspace_strip;
 mod zoom_detail;
