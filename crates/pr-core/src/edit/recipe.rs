@@ -17,6 +17,109 @@ pub const CROP_OFFSET_LIMIT: i32 = 1000;
 /// Straighten is in hundredths of a degree: ±15°.
 pub const STRAIGHTEN_LIMIT: i32 = 1500;
 
+/// Sharpening amount, percent: `0..=150`.
+pub const SHARPEN_LIMIT: i32 = 150;
+
+/// Sharpening radius offsets: the radius is `(10 + offset) / 10` pixels.
+pub const SHARPEN_RADIUS_MIN: i32 = -5;
+pub const SHARPEN_RADIUS_MAX: i32 = 20;
+
+/// The colour ranges of [`ColorMix`].
+pub const COLOR_BANDS: usize = 8;
+
+/// Sharpening and noise reduction, in pixels of the full photo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Detail {
+    /// `0..=150` percent.
+    pub sharpen: i32,
+    /// `-5..=20`: the radius is `(10 + radius) / 10` px, so 0 is 1.0 px.
+    pub radius: i32,
+    /// `0..=100`.
+    pub threshold: i32,
+    /// `0..=100`.
+    pub noise_luminance: i32,
+    /// `0..=100`.
+    pub noise_color: i32,
+}
+
+impl Detail {
+    /// Every value inside its range.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        let share = |value: i32| value.clamp(0, SLIDER_LIMIT);
+        Self {
+            sharpen: self.sharpen.clamp(0, SHARPEN_LIMIT),
+            radius: self.radius.clamp(SHARPEN_RADIUS_MIN, SHARPEN_RADIUS_MAX),
+            threshold: share(self.threshold),
+            noise_luminance: share(self.noise_luminance),
+            noise_color: share(self.noise_color),
+        }
+    }
+
+    /// Changes nothing.
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Hue, saturation and luminance per colour range, each `-100..=100`. Order of each array: red, orange, yellow, green,
+/// aqua, blue, purple, magenta. `i8` keeps [`EditRecipe`] small (it is held by value in several enums).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ColorMix {
+    pub hue: [i8; COLOR_BANDS],
+    pub saturation: [i8; COLOR_BANDS],
+    pub luminance: [i8; COLOR_BANDS],
+}
+
+impl ColorMix {
+    /// `value` as one entry: clamped to `-100..=100` before it is narrowed.
+    pub fn level(value: i32) -> i8 {
+        i8::try_from(value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT)).unwrap_or(0)
+    }
+
+    /// Every value inside its range.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        let clamp = |value: i8| Self::level(i32::from(value));
+        Self {
+            hue: self.hue.map(clamp),
+            saturation: self.saturation.map(clamp),
+            luminance: self.luminance.map(clamp),
+        }
+    }
+
+    /// Changes nothing.
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Darkening or brightening towards the corners, each `-100..=100`; `amount` below 0 darkens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Vignette {
+    pub amount: i32,
+    pub midpoint: i32,
+    pub feather: i32,
+}
+
+impl Vignette {
+    /// Every value inside its range.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        let clamp = |value: i32| value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
+        Self {
+            amount: clamp(self.amount),
+            midpoint: clamp(self.midpoint),
+            feather: clamp(self.feather),
+        }
+    }
+
+    /// Changes nothing.
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// The light, colour and curve values added after the first four sliders, each `-100..=100`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DevelopTone {
@@ -28,6 +131,9 @@ pub struct DevelopTone {
     pub saturation: i32,
     /// The tone curve at 25, 50 and 75 %.
     pub curve: [i32; 3],
+    pub mix: ColorMix,
+    pub detail: Detail,
+    pub vignette: Vignette,
 }
 
 impl DevelopTone {
@@ -43,6 +149,9 @@ impl DevelopTone {
             vibrance: clamp(self.vibrance),
             saturation: clamp(self.saturation),
             curve: self.curve.map(clamp),
+            mix: self.mix.clamped(),
+            detail: self.detail.clamped(),
+            vignette: self.vignette.clamped(),
         }
     }
 

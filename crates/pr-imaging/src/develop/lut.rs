@@ -20,7 +20,7 @@
 //! White balance gains: red `2^(temperature / 100 * 0.5)`, blue `2^(-temperature / 100 * 0.5)`, green
 //! `2^(-tint / 100 * 0.3)`. They are a visual scale for a quick edit, not a colour temperature in Kelvin.
 
-use super::{DevelopTone, SLIDER_LIMIT, ToneRecipe};
+use super::{ColorMix, Detail, DevelopTone, SLIDER_LIMIT, ToneRecipe, Vignette};
 
 /// EV of red (and the opposite of blue) at `temperature = 100`.
 const TEMPERATURE_EV: f64 = 0.5;
@@ -65,6 +65,9 @@ impl ToneLut {
         let light = DevelopTone {
             vibrance: 0,
             saturation: 0,
+            mix: ColorMix::default(),
+            detail: Detail::default(),
+            vignette: Vignette::default(),
             ..develop.clamped()
         };
         if tone.is_neutral() && light.is_neutral() {

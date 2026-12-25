@@ -3,7 +3,7 @@
 //! current UI language code, English for every other language (like `theme::texts`). A sidecar is called the same as in
 //! `pr_core::file_actions::companion_texts` ("sidecar" / "tệp đi kèm").
 
-use crate::viewmodels::edit::{CROP_RATIOS, EditParam};
+use crate::viewmodels::edit::{CROP_RATIOS, EditParam, MixAxis, MixBand};
 
 /// Which value a key changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -430,7 +430,8 @@ fn export_vietnamese(text: ExportText<'_>) -> String {
 
 /// `+0.50` for exposure (stored in hundredths of an EV), `+5` for the other tone values and the crop offsets, `90.0%`
 /// for the crop size, `+1.20°` for the straighten angle (stored in hundredths of a degree), `3:2` for a crop ratio
-/// (`original` and `custom` name the two without numbers).
+/// (`original` and `custom` name the two without numbers). Sharpening and noise values have no sign; the radius is
+/// shown in pixels.
 fn edit_number(param: EditParam, value: i32, original: &str, custom: &str) -> String {
     let sign = match value {
         0 => "",
@@ -452,9 +453,20 @@ fn edit_number(param: EditParam, value: i32, original: &str, custom: &str) -> St
         | EditParam::CurveLow
         | EditParam::CurveMiddle
         | EditParam::CurveHigh
+        | EditParam::Mix(..)
+        | EditParam::VignetteAmount
+        | EditParam::VignetteMidpoint
+        | EditParam::VignetteFeather
         | EditParam::CropX
         | EditParam::CropY => {
             format!("{sign}{magnitude}")
+        }
+        EditParam::Sharpen | EditParam::SharpenThreshold | EditParam::NoiseLuminance | EditParam::NoiseColor => {
+            magnitude.to_string()
+        }
+        EditParam::SharpenRadius => {
+            let tenths = value.saturating_add(10).max(0);
+            format!("{}.{} px", tenths / 10, tenths % 10)
         }
         EditParam::CropSize => format!("{}.{}%", magnitude / 10, magnitude % 10),
         EditParam::Straighten => format!("{sign}{}.{:02}°", magnitude / 100, magnitude % 100),
@@ -474,8 +486,94 @@ fn vietnamese_number(param: EditParam, value: i32) -> String {
     edit_number(param, value, "Gốc", "Tùy chỉnh")
 }
 
+/// The names of the colour mix values: hue, saturation and luminance, each in the order of [`MixBand::index`].
+const ENGLISH_MIX: [[&str; 8]; 3] = [
+    [
+        "Red hue",
+        "Orange hue",
+        "Yellow hue",
+        "Green hue",
+        "Aqua hue",
+        "Blue hue",
+        "Purple hue",
+        "Magenta hue",
+    ],
+    [
+        "Red saturation",
+        "Orange saturation",
+        "Yellow saturation",
+        "Green saturation",
+        "Aqua saturation",
+        "Blue saturation",
+        "Purple saturation",
+        "Magenta saturation",
+    ],
+    [
+        "Red luminance",
+        "Orange luminance",
+        "Yellow luminance",
+        "Green luminance",
+        "Aqua luminance",
+        "Blue luminance",
+        "Purple luminance",
+        "Magenta luminance",
+    ],
+];
+
+const VIETNAMESE_MIX: [[&str; 8]; 3] = [
+    [
+        "Tông màu đỏ",
+        "Tông màu cam",
+        "Tông màu vàng",
+        "Tông màu xanh lá",
+        "Tông màu xanh lơ",
+        "Tông màu xanh dương",
+        "Tông màu tím",
+        "Tông màu hồng sen",
+    ],
+    [
+        "Bão hoà đỏ",
+        "Bão hoà cam",
+        "Bão hoà vàng",
+        "Bão hoà xanh lá",
+        "Bão hoà xanh lơ",
+        "Bão hoà xanh dương",
+        "Bão hoà tím",
+        "Bão hoà hồng sen",
+    ],
+    [
+        "Độ sáng đỏ",
+        "Độ sáng cam",
+        "Độ sáng vàng",
+        "Độ sáng xanh lá",
+        "Độ sáng xanh lơ",
+        "Độ sáng xanh dương",
+        "Độ sáng tím",
+        "Độ sáng hồng sen",
+    ],
+];
+
+fn mix_name(names: &[[&'static str; 8]; 3], axis: MixAxis, band: MixBand) -> &'static str {
+    let [hue, saturation, luminance] = names;
+    let names = match axis {
+        MixAxis::Hue => hue,
+        MixAxis::Saturation => saturation,
+        MixAxis::Luminance => luminance,
+    };
+    names[band.index()]
+}
+
 fn english_param(param: EditParam) -> &'static str {
     match param {
+        EditParam::Mix(axis, band) => mix_name(&ENGLISH_MIX, axis, band),
+        EditParam::Sharpen => "Sharpening",
+        EditParam::SharpenRadius => "Sharpening radius",
+        EditParam::SharpenThreshold => "Sharpening threshold",
+        EditParam::NoiseLuminance => "Noise reduction",
+        EditParam::NoiseColor => "Colour noise reduction",
+        EditParam::VignetteAmount => "Vignette",
+        EditParam::VignetteMidpoint => "Vignette midpoint",
+        EditParam::VignetteFeather => "Vignette softness",
         EditParam::Exposure => "Exposure",
         EditParam::Temperature => "Temperature",
         EditParam::Tint => "Tint",
@@ -499,6 +597,15 @@ fn english_param(param: EditParam) -> &'static str {
 
 fn vietnamese_param(param: EditParam) -> &'static str {
     match param {
+        EditParam::Mix(axis, band) => mix_name(&VIETNAMESE_MIX, axis, band),
+        EditParam::Sharpen => "Làm nét",
+        EditParam::SharpenRadius => "Bán kính làm nét",
+        EditParam::SharpenThreshold => "Ngưỡng làm nét",
+        EditParam::NoiseLuminance => "Khử nhiễu độ sáng",
+        EditParam::NoiseColor => "Khử nhiễu màu",
+        EditParam::VignetteAmount => "Tối góc",
+        EditParam::VignetteMidpoint => "Điểm giữa tối góc",
+        EditParam::VignetteFeather => "Độ mềm tối góc",
         EditParam::Exposure => "Phơi sáng",
         EditParam::Temperature => "Nhiệt độ màu",
         EditParam::Tint => "Sắc độ",
@@ -1144,6 +1251,38 @@ mod tests {
                 param: EditParam::Straighten,
                 value: -120,
             },
+            FeatureText::EditPanelRow {
+                param: EditParam::Sharpen,
+                value: 40,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::SharpenRadius,
+                value: 5,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::SharpenThreshold,
+                value: 10,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::NoiseLuminance,
+                value: 20,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::NoiseColor,
+                value: 25,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::VignetteAmount,
+                value: -30,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::VignetteMidpoint,
+                value: 15,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::VignetteFeather,
+                value: -5,
+            },
             FeatureText::EditModeEntry,
             FeatureText::CopyEdit,
             FeatureText::PasteEdit,
@@ -1161,6 +1300,12 @@ mod tests {
         ]
         .into_iter()
         .chain(export_texts().map(FeatureText::Export))
+        .chain(MixAxis::ALL.into_iter().flat_map(|axis| {
+            MixBand::ALL.into_iter().map(move |band| FeatureText::EditPanelRow {
+                param: EditParam::Mix(axis, band),
+                value: 5,
+            })
+        }))
         .collect()
     }
 
@@ -1279,6 +1424,30 @@ mod tests {
                 value: 0
             }),
             "Chỉnh ảnh: Tỷ lệ cắt Gốc"
+        );
+    }
+
+    #[test]
+    fn detail_colour_mix_and_vignette_values_have_their_own_form() {
+        let value = |param, value| english(FeatureText::EditValue { param, value });
+        let red_hue = EditParam::Mix(MixAxis::Hue, MixBand::Red);
+        assert_eq!(value(red_hue, 5), "Edit: Red hue +5");
+        assert_eq!(
+            value(EditParam::Mix(MixAxis::Luminance, MixBand::Magenta), -20),
+            "Edit: Magenta luminance -20"
+        );
+        assert_eq!(value(EditParam::VignetteAmount, 0), "Edit: Vignette 0");
+        assert_eq!(value(EditParam::Sharpen, 40), "Edit: Sharpening 40");
+        assert_eq!(value(EditParam::NoiseColor, 25), "Edit: Colour noise reduction 25");
+        assert_eq!(value(EditParam::SharpenRadius, -5), "Edit: Sharpening radius 0.5 px");
+        assert_eq!(value(EditParam::SharpenRadius, 0), "Edit: Sharpening radius 1.0 px");
+        assert_eq!(value(EditParam::SharpenRadius, 20), "Edit: Sharpening radius 3.0 px");
+        assert_eq!(
+            vietnamese(FeatureText::EditValue {
+                param: EditParam::Mix(MixAxis::Saturation, MixBand::Aqua),
+                value: -5
+            }),
+            "Chỉnh ảnh: Bão hoà xanh lơ -5"
         );
     }
 
