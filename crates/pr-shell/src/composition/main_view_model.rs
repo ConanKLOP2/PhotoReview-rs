@@ -418,6 +418,8 @@ pub fn create_main_view_model(
     )));
     // Rust-only (E6): Ctrl+E and the "Export" menu.
     view_model.set_exporter(services.jpeg_exporter()?);
+    // Rust-only: "Blend exposures" of the workspace.
+    view_model.set_merger(services.merger()?);
     if let Some(gate) = index_gate {
         view_model.set_metadata_index(services.metadata_source()?, gate.clone());
         // Rust-only (W7): the thumbnails of the workspace cells. Nothing is made until a cell is on screen.

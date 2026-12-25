@@ -4,11 +4,14 @@
 //! a [`Merger`] that reads them, blends them and writes one new JPEG. No other saved edit is applied. The sources are
 //! only read. Everything here runs on a worker.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use pr_core::abstractions::FileStat;
+use pr_core::abstractions::{FileStat, FileSystem};
+use pr_core::catalog::types::is_raw_path;
 use pr_core::sync::CancelToken;
+use pr_imaging::exif_summary::ExifSummary;
 pub use pr_imaging::merge::plan::OutputSize;
+use pr_imaging::metadata_reader::{ExifRead, JPEG_HEADER_CHUNK, read_jpeg_header};
 
 use super::develop::{EditLook, EditSource};
 use super::export::saved_edit;
@@ -79,7 +82,7 @@ pub struct Merged {
     pub height: i32,
     /// Size of the written file.
     pub bytes: i64,
-    /// The photos were decoded smaller than they are, so that the blend fits in memory.
+    /// The result is smaller than the photos: the chosen output size or the free memory asked for it.
     pub reduced: bool,
     /// At least one photo is only the preview embedded in a RAW.
     pub preview_only: bool,
@@ -131,9 +134,81 @@ pub enum MergeFailure {
     Write(String),
 }
 
-/// What the running blend reports to the view model.
+/// What the planning of a blend found out about one file.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MergeSeen {
+    pub stat: FileStat,
+    /// See [`exposure_of`].
+    pub exposure: Option<f64>,
+}
+
+/// Light that reached the sensor, as far as the EXIF says: time times ISO over the F-number squared.
+#[must_use]
+pub fn exposure_of(exif: Option<&ExifSummary>) -> Option<f64> {
+    let exif = exif?;
+    let time = exif.exposure_time?.value();
+    let f_number = exif.f_number.map_or(1.0, |number| number.value());
+    let light = time * f64::from(exif.iso.unwrap_or(100)) / (f_number * f_number);
+    (light.is_finite() && light > 0.0).then_some(light)
+}
+
+/// Stops between the darkest and the brightest photo; `None` when an exposure is unknown.
+#[must_use]
+pub fn exposure_range(seen: &[MergeSeen]) -> Option<f64> {
+    let mut lights = seen.iter().map(|one| one.exposure);
+    let first = lights.next()??;
+    let (mut low, mut high) = (first, first);
+    for light in lights {
+        let light = light?;
+        low = low.min(light);
+        high = high.max(light);
+    }
+    Some((high / low).log2())
+}
+
+/// Looks at the files before the question: the stat of each (`None`: not found) and its exposure. EXIF comes from
+/// `cached` when it has it, else from the header of the file; a RAW header is not read. Reads files: worker only.
+pub fn look_at(
+    file_system: &dyn FileSystem,
+    paths: &[String],
+    cached: &dyn Fn(&str) -> Option<ExifSummary>,
+    cancel: &CancelToken,
+) -> Vec<Option<MergeSeen>> {
+    paths
+        .iter()
+        .map(|path| {
+            if cancel.is_canceled() {
+                return None;
+            }
+            let stat = file_system.get_file_stat(Path::new(path))?;
+            let exif = cached(path).or_else(|| header_exif(file_system, path));
+            Some(MergeSeen {
+                stat,
+                exposure: exposure_of(exif.as_ref()),
+            })
+        })
+        .collect()
+}
+
+fn header_exif(file_system: &dyn FileSystem, path: &str) -> Option<ExifSummary> {
+    if is_raw_path(path) {
+        return None;
+    }
+    let mut stream = file_system.open_read_shared(Path::new(path), JPEG_HEADER_CHUNK).ok()?;
+    match read_jpeg_header(&mut *stream) {
+        ExifRead::Found(summary) => Some(summary),
+        ExifRead::Absent | ExifRead::Failed => None,
+    }
+}
+
+/// What the planning and the running blend report to the view model.
 #[derive(Debug)]
 pub enum MergeEvent {
+    /// The files were looked at ([`look_at`]); the question is next.
+    Planned {
+        id: u64,
+        seen: Result<Vec<Option<MergeSeen>>, String>,
+    },
     Stage {
         id: u64,
         stage: MergeStage,

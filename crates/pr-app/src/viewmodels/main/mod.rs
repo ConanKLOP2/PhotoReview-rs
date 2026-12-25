@@ -14,6 +14,7 @@
 //! | `collections` | Rust-only (L8): collections and the Quick Collection |
 //! | `searches` | Rust-only: saved filters and their rule editor |
 //! | `export` | Rust-only (E6): the JPEG export |
+//! | `merge` | Rust-only: "Blend exposures" of the selected photos |
 //! | `edit` | Rust-only (E4): edit mode and its delayed saves |
 //! | `versions` | Rust-only: the stored versions of the edits of the photo in edit mode |
 //! | `batch` | Rust-only (multi-select): the Delete of the selected photos and its Undo |
@@ -34,6 +35,7 @@ mod edit;
 mod export;
 mod keywords;
 mod library;
+mod merge;
 pub mod navigation;
 pub mod notify_move;
 mod rating;

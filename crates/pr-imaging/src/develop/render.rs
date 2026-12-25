@@ -8,6 +8,10 @@
 //!
 //! With a [`LocalStage`] a pixel goes through it and the [`WideLut`] of the global tone instead of the tone tables.
 //!
+//! Local contrast ([`Clarity`]) is such a stage. Its planes are analysed from the whole source before the first pixel is
+//! written, after noise reduction, which therefore moves in front of the painting when there is clarity: it does not
+//! bring removed noise back. Planes that cannot be made give an error, never a picture without the effect.
+//!
 //! `Bgr32`: the fourth byte is copied. `Pbgra32`: a pixel with alpha 0 or 255 is handled directly; any other alpha is
 //! un-premultiplied, mapped through the tables and premultiplied again, so the colour never exceeds the alpha, which is copied.
 //! Big images are split into bands of rows, which several threads take one after another.
@@ -19,14 +23,17 @@ use pr_core::sync::CancelToken;
 
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout};
 
+use super::analysis::{Analysis, AnalysisError, PLANE_LONG_SIDE};
 use super::color::ColorTable;
 use super::detail::DetailPlan;
 use super::geometry::{Positions, SourceRun};
 use super::lut::ToneLut;
 use super::mix::MixTable;
+use super::plane_cache::{self, PlaneKey};
+use super::presence::Clarity;
 use super::vignette::VignetteMap;
 use super::wide::{LocalStage, WideLut, wide_of};
-use super::{CropRecipe, CropRect, Geometry, Look, RenderScale, ToneRecipe, geometry};
+use super::{CropRecipe, CropRect, Detail, Geometry, Look, RenderScale, ToneRecipe, geometry};
 
 /// An image of at least this many pixels is split between threads.
 pub const PARALLEL_MIN_PIXELS: i64 = 1 << 20;
@@ -38,9 +45,23 @@ pub const MAX_THREADS: usize = 16;
 const BANDS_PER_THREAD: usize = 4;
 
 /// What takes the place of the tone tables when pixels also change by their place.
+#[derive(Clone, Copy)]
 struct Wide<'a> {
-    lut: WideLut,
+    lut: &'a WideLut,
     local: &'a dyn LocalStage,
+}
+
+/// Clarity, then the stage the caller brought.
+struct Stages<'a> {
+    clarity: Option<Clarity<'a>>,
+    local: Option<&'a dyn LocalStage>,
+}
+
+impl LocalStage for Stages<'_> {
+    fn apply(&self, x: f64, y: f64, bgr: [u16; 3]) -> [u16; 3] {
+        let bgr = self.clarity.map_or(bgr, |clarity| clarity.apply(x, y, bgr));
+        self.local.map_or(bgr, |local| local.apply(x, y, bgr))
+    }
 }
 
 /// Where a painted pixel is: `(x, y)` in the result, in a run that starts at `left` and lies at `at` in the source.
@@ -57,7 +78,7 @@ struct Place {
 struct Painter<'a> {
     lut: &'a ToneLut,
     /// Replaces `lut`.
-    wide: Option<&'a Wide<'a>>,
+    wide: Option<Wide<'a>>,
     mix: Option<&'a MixTable>,
     color: Option<&'a ColorTable>,
     vignette: Option<&'a VignetteMap>,
@@ -86,11 +107,8 @@ pub fn render_look_local(
     local: &dyn LocalStage,
 ) -> Result<Option<PixelBuffer>, PixelBufferError> {
     let mut plan = Plan::of(src, look, RenderScale::FULL);
-    plan.wide = Some(Wide {
-        lut: WideLut::from_look(&look.tone, &look.develop),
-        local,
-    });
-    render_plan(src, &plan, &CancelToken::none())
+    plan.wide = Some(WideLut::from_look(&look.tone, &look.develop));
+    render_plan(src, &plan, Some(local), &CancelToken::none())
 }
 
 /// Why [`render_look_cancellable`] gave no picture.
@@ -187,7 +205,7 @@ fn render_or_keep(
     plan: &Plan,
     cancel: &CancelToken,
 ) -> Result<Arc<PixelBuffer>, PixelBufferError> {
-    Ok(match render_plan(&src, plan, cancel)? {
+    Ok(match render_plan(&src, plan, None, cancel)? {
         Some(rendered) => Arc::new(rendered),
         None => src,
     })
@@ -199,7 +217,28 @@ fn render_in_place(
     plan: &Plan,
     cancel: &CancelToken,
 ) -> Result<PixelBuffer, PixelBufferError> {
-    if let Some(painter) = plan.painter() {
+    if let Some(noise) = &plan.noise_first {
+        noise.apply(&mut buffer, cancel)?;
+    }
+    // Not from the cache: this buffer is about to change under its id.
+    let analysis = plan.analysis(&buffer, false, cancel)?;
+    let stages = Stages {
+        clarity: analysis
+            .as_deref()
+            .and_then(|analysis| Clarity::new(analysis, plan.clarity)),
+        local: None,
+    };
+    paint_over(buffer, plan, &stages, cancel)
+}
+
+/// `buffer` painted over itself and finished.
+fn paint_over(
+    mut buffer: PixelBuffer,
+    plan: &Plan,
+    stages: &Stages<'_>,
+    cancel: &CancelToken,
+) -> Result<PixelBuffer, PixelBufferError> {
+    if let Some(painter) = plan.painter(Some(stages)) {
         paint_buffer(&mut buffer, painter, plan.positions, cancel)?;
     }
     finish(&mut buffer, plan, cancel)?;
@@ -257,10 +296,14 @@ fn finish(buffer: &mut PixelBuffer, plan: &Plan, cancel: &CancelToken) -> Result
 }
 
 /// What a [`Look`] asks of one picture.
-struct Plan<'a> {
+struct Plan {
     table: ToneLut,
-    /// Set only by [`render_look_local`].
-    wide: Option<Wide<'a>>,
+    /// With clarity or a local stage: every pixel is painted through the stages and these curves.
+    wide: Option<WideLut>,
+    clarity: i32,
+    /// Noise reduction that runs before clarity; without clarity it is part of `detail`.
+    noise_first: Option<DetailPlan>,
+    planes: PlaneKey,
     mix: Option<MixTable>,
     color: Option<ColorTable>,
     detail: Option<DetailPlan>,
@@ -285,12 +328,35 @@ enum Work {
     NewBuffer,
 }
 
-impl Plan<'_> {
+impl Plan {
     fn of(src: &PixelBuffer, look: &Look, scale: RenderScale) -> Self {
         let table = ToneLut::from_look(&look.tone, &look.develop);
         let mix = MixTable::of(&look.develop.mix);
         let color = ColorTable::of(&look.develop);
-        let detail = DetailPlan::of(&look.develop.detail, scale);
+        let clarity = look.develop.presence.clamped().clarity;
+        let wanted = look.develop.detail.clamped();
+        let (noise_first, detail) = if clarity == 0 {
+            (None, DetailPlan::of(&wanted, scale))
+        } else {
+            let noise = Detail { sharpen: 0, ..wanted };
+            let sharpen = Detail {
+                noise_luminance: 0,
+                noise_color: 0,
+                ..wanted
+            };
+            (DetailPlan::of(&noise, scale), DetailPlan::of(&sharpen, scale))
+        };
+        let (noise, noise_scale) = if noise_first.is_some() {
+            ((wanted.noise_luminance, wanted.noise_color), scale)
+        } else {
+            ((0, 0), RenderScale::OFF)
+        };
+        let planes = PlaneKey {
+            buffer: src.id(),
+            noise,
+            scale: noise_scale,
+        };
+        let wide = (clarity != 0).then(|| WideLut::from_look(&look.tone, &look.develop));
         let shape = look.geometry.clamped();
         let (full, rect) = look.kept(src.width(), src.height());
         let positions = Positions::of(src.width(), src.height(), rect, shape);
@@ -298,7 +364,10 @@ impl Plan<'_> {
         let vignette = VignetteMap::of(&look.develop.vignette, across, down);
         Self {
             table,
-            wide: None,
+            wide,
+            clarity,
+            noise_first,
+            planes,
             mix,
             color,
             detail,
@@ -314,7 +383,7 @@ impl Plan<'_> {
     fn work(&self) -> Work {
         if !self.shape.is_neutral() || self.rect != self.full {
             Work::NewBuffer
-        } else if self.painter().is_some() || self.detail.is_some() {
+        } else if self.wide.is_some() || self.painter(None).is_some() || self.detail.is_some() {
             Work::InPlace
         } else {
             Work::Nothing
@@ -322,23 +391,52 @@ impl Plan<'_> {
     }
 
     /// The work done pixel by pixel as the result is filled; `None` copies. With a detail stage the vignette must come
-    /// after it, so it is left to [`finish`].
-    fn painter(&self) -> Option<Painter<'_>> {
+    /// after it, so it is left to [`finish`]. `local` is used only with the wide curves.
+    fn painter<'a>(&'a self, local: Option<&'a dyn LocalStage>) -> Option<Painter<'a>> {
         let vignette = self.vignette.as_ref().filter(|_| self.detail.is_none());
+        let wide = self.wide.as_ref().zip(local).map(|(lut, local)| Wide { lut, local });
         let paints = !self.table.is_identity()
-            || self.wide.is_some()
+            || wide.is_some()
             || self.mix.is_some()
             || self.color.is_some()
             || vignette.is_some();
         paints.then_some(Painter {
             lut: &self.table,
-            wide: self.wide.as_ref(),
+            wide,
             mix: self.mix.as_ref(),
             color: self.color.as_ref(),
             vignette,
             #[cfg(test)]
             probe: None,
         })
+    }
+
+    /// The planes of `base`, the source after `noise_first`; `None` without clarity, and after a cancel, when the
+    /// caller drops the picture anyway. `cached`: `base` stands for an unchanged source, see [`plane_cache`].
+    fn analysis(
+        &self,
+        base: &PixelBuffer,
+        cached: bool,
+        cancel: &CancelToken,
+    ) -> Result<Option<Arc<Analysis>>, PixelBufferError> {
+        if self.clarity == 0 {
+            return Ok(None);
+        }
+        let make = || Analysis::of(base, cancel);
+        let made = if cached {
+            plane_cache::planes(self.planes, make)
+        } else {
+            make().map(Arc::new)
+        };
+        match made {
+            Ok(analysis) => Ok(Some(analysis)),
+            Err(AnalysisError::Canceled) => Ok(None),
+            Err(AnalysisError::Disposed) => Err(PixelBufferError::Disposed),
+            // The most the planes can ask for.
+            Err(AnalysisError::Memory) => Err(PixelBufferError::OutOfMemory {
+                byte_count: 4 * (PLANE_LONG_SIDE * PLANE_LONG_SIDE) as i64,
+            }),
+        }
     }
 }
 
@@ -349,15 +447,41 @@ fn shape_and_paint(
     scale: RenderScale,
     cancel: &CancelToken,
 ) -> Result<Option<PixelBuffer>, PixelBufferError> {
-    render_plan(src, &Plan::of(src, look, scale), cancel)
+    render_plan(src, &Plan::of(src, look, scale), None, cancel)
 }
 
 /// A new buffer for `plan`, or `None` when it changes nothing.
-fn render_plan(src: &PixelBuffer, plan: &Plan, cancel: &CancelToken) -> Result<Option<PixelBuffer>, PixelBufferError> {
+fn render_plan(
+    src: &PixelBuffer,
+    plan: &Plan,
+    local: Option<&dyn LocalStage>,
+    cancel: &CancelToken,
+) -> Result<Option<PixelBuffer>, PixelBufferError> {
     if plan.work() == Work::Nothing {
         return Ok(None);
     }
-    let painter = plan.painter();
+    let denoised = match &plan.noise_first {
+        Some(noise) => {
+            let mut copy = render_region(src, whole(src), None, cancel)?;
+            noise.apply(&mut copy, cancel)?;
+            Some(copy)
+        }
+        None => None,
+    };
+    let analysis = plan.analysis(denoised.as_ref().unwrap_or(src), true, cancel)?;
+    let stages = Stages {
+        clarity: analysis
+            .as_deref()
+            .and_then(|analysis| Clarity::new(analysis, plan.clarity)),
+        local,
+    };
+    let denoised = match denoised {
+        // The copy is this render's own: no further buffer.
+        Some(copy) if plan.work() == Work::InPlace => return paint_over(copy, plan, &stages, cancel).map(Some),
+        denoised => denoised,
+    };
+    let src = denoised.as_ref().unwrap_or(src);
+    let painter = plan.painter(Some(&stages));
     let mut rendered = if !plan.shape.is_neutral() {
         let layout = src.layout();
         let paint = |left: usize, row: usize, run: &mut [u8], at: SourceRun| {

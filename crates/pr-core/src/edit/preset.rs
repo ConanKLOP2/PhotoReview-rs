@@ -15,7 +15,7 @@
 //!
 //! The released build replaces a preset by writing a new stamp of the four values and keeps the `develop` keys it does
 //! not know. So a stamp of a preset with colour mix, sharpening, noise reduction or vignette also holds `"fields": 2`,
-//! and without it those values count as 0.
+//! and without it those values count as 0. Local contrast came later and needs `"fields": 3` in the same way.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -25,7 +25,7 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 
 use super::develop_json;
-use super::recipe::{ColorMix, Detail, DevelopSet, DevelopTone, EditRecipe, Vignette};
+use super::recipe::{ColorMix, Detail, DevelopSet, DevelopTone, EditRecipe, Presence, Vignette};
 use super::store::slider;
 use crate::abstractions::FileSystem;
 use crate::library::json_store::{JsonStore, StoreError};
@@ -48,6 +48,8 @@ const STAMP: &str = "stamp";
 const FIELDS: &str = "fields";
 /// The marker of colour mix, sharpening, noise reduction and vignette.
 const FIELDS_DETAIL: u64 = 2;
+/// The marker of local contrast; it covers the values of the earlier ones.
+const FIELDS_PRESENCE: u64 = 3;
 
 /// The values a preset or a copy carries. Applying them sets all of them; nothing is added to what was there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -194,6 +196,9 @@ fn read_develop(item: &Map<String, Value>, first: PresetValues) -> Option<Develo
         tone.detail = Detail::default();
         tone.vignette = Vignette::default();
     }
+    if marker.is_none_or(|marker| marker < FIELDS_PRESENCE) {
+        tone.presence = Presence::default();
+    }
     Some(tone)
 }
 
@@ -275,8 +280,15 @@ fn fill_develop(item: &mut Map<String, Value>, values: PresetValues) {
         let mut stamp = Map::new();
         fill_first(&mut stamp, values);
         let tone = values.develop;
-        if !tone.mix.is_neutral() || !tone.detail.is_neutral() || !tone.vignette.is_neutral() {
-            stamp.insert(FIELDS.into(), FIELDS_DETAIL.into());
+        let marker = if !tone.presence.is_neutral() {
+            Some(FIELDS_PRESENCE)
+        } else if !tone.mix.is_neutral() || !tone.detail.is_neutral() || !tone.vignette.is_neutral() {
+            Some(FIELDS_DETAIL)
+        } else {
+            None
+        };
+        if let Some(marker) = marker {
+            stamp.insert(FIELDS.into(), marker.into());
         }
         develop.insert(STAMP.into(), Value::Object(stamp));
     }

@@ -307,6 +307,7 @@ impl MainViewModel {
             can_paste: ready && !self.edit.clipboard.is_empty(),
             presets_enabled: self.edit.preset_store.is_some(),
             presets: self.edit.presets.clone(),
+            merge: self.merge_menu_state(),
         })
     }
 
@@ -360,6 +361,7 @@ impl MainViewModel {
                 Some(recipe) => self.save_preset_as(PresetValues::of(&recipe)),
                 None => ChangeSet::default(),
             },
+            EditAction::Merge(action) => self.apply_merge_action(*action),
         }
     }
 

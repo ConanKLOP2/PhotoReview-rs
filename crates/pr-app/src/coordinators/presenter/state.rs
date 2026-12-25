@@ -23,6 +23,7 @@ use pr_core::text::ignore_case_key;
 use pr_imaging::cache::thumbnails::{ThumbnailCache, ThumbnailResult};
 use pr_imaging::cache_key::ImageCacheKey;
 use pr_imaging::decode_types::{DecodedImage, PlatformImage};
+use pr_imaging::develop::plane_cache::PlaneCache;
 use pr_imaging::service::{PreviewError, PreviewImage, PreviewImageService, PreviewResult};
 
 use crate::coordinators::traits::{IPreloadController, IPresentationSink};
@@ -793,6 +794,11 @@ impl ImagePresenter {
     /// Rust-only (E3): connects the edits and the renderer that shows them. Once, before the first present.
     pub fn set_develop(&mut self, source: Arc<dyn EditSource>, renderer: ToneRenderer) {
         self.develop.set_backend(source, renderer);
+    }
+
+    /// Rust-only (Develop): the analysis planes kept for the photo on screen.
+    pub fn develop_planes(&self) -> Arc<PlaneCache> {
+        self.develop.planes()
     }
 
     /// Rust-only (E4): edit mode set the look of the photo at `path`; shows what is at hand and renders the rest.

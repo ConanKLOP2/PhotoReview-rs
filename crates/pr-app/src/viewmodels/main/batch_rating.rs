@@ -82,6 +82,7 @@ impl MainViewModel {
             || self.collections_outstanding()
             || self.edit_outstanding()
             || self.is_exporting()
+            || self.is_merging()
     }
 
     /// One change per JPEG to write, and one for a sidecar that no such change writes. Two JPEGs of one base name

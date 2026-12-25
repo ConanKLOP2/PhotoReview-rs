@@ -7,9 +7,8 @@
 //! [`color`] paint; [`mix`], [`detail`] and [`vignette`] are further stages. [`RenderScale`] says how large the rendered
 //! buffer is compared with the photo. While a slider is dragged a large image is first reduced by [`proxy`]. Round spots
 //! are removed by [`spot`]. [`wide`] is the tone stage for pixels that also change by their place.
-//! [`color`] paint. While a slider is dragged a large image is first reduced by [`proxy`].
-//! Local contrast ([`presence`], from the planes of [`analysis`]) is not yet part of a [`Look`].
-//! Round spots are removed by [`spot`]. [`raw_base`] makes the 8-bit base of a RAW photo from its linear sensor data.
+//! Local contrast ([`presence`], from the planes of [`analysis`], which [`plane_cache`] keeps for the screen) is part of
+//! a [`Look`] too. [`raw_base`] makes the 8-bit base of a RAW photo from its linear sensor data.
 
 pub mod analysis;
 pub mod color;
@@ -17,6 +16,7 @@ pub mod detail;
 pub mod geometry;
 pub mod lut;
 pub mod mix;
+pub mod plane_cache;
 pub mod presence;
 pub mod proxy;
 pub mod raw_base;
@@ -29,7 +29,7 @@ use pr_core::edit::recipe::EditRecipe;
 
 pub use pr_core::edit::recipe::{
     COLOR_BANDS, CROP_OFFSET_LIMIT, CROP_RATIO_LIMIT, CROP_SIZE_FULL, ColorMix, CropRecipe, CropRect, Detail,
-    DevelopTone, Geometry, STRAIGHTEN_LIMIT, Vignette,
+    DevelopTone, Geometry, Presence, STRAIGHTEN_LIMIT, Vignette,
 };
 
 /// Exposure limit in hundredths of an EV (`+-2 EV`).
@@ -104,7 +104,8 @@ impl ToneRecipe {
 }
 
 /// The part of a recipe that changes the picture. The order is: straighten, crop, quarter turn, tone tables, colour
-/// mix, vibrance and saturation, noise reduction, sharpening, vignette.
+/// mix, vibrance and saturation, noise reduction, sharpening, vignette. With local contrast, noise reduction comes
+/// first of all and local contrast next, before the tone; its planes are those of the whole upright photo.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Look {
     pub tone: ToneRecipe,
