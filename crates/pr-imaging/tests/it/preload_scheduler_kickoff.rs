@@ -134,17 +134,6 @@ fn started_indices(target: &FakeTarget, entries: &[pr_core::catalog::types::Cata
 /// The low-resource window around 20: two behind, eight ahead.
 const LOW_WINDOW: [usize; 10] = [18, 19, 21, 22, 23, 24, 25, 26, 27, 28];
 
-/// Every decode waits for the returned gate.
-fn gate_decodes(target: &FakeTarget) -> Arc<Gate> {
-    let gate = Arc::new(Gate::default());
-    let held = Arc::clone(&gate);
-    target.set_on_preload(move |_, cancel| {
-        assert!(held.wait(Some(cancel)), "the gate opens");
-        Ok(())
-    });
-    gate
-}
-
 #[test]
 fn low_resource_off_loads_the_folder_and_on_only_the_window() {
     for on in [false, true] {
@@ -215,7 +204,8 @@ fn switching_low_resource_narrows_a_live_run_and_switching_back_fills_the_folder
     let fs = fake_fs();
     let entries = entries(&fs, 40, "low-live");
     let target = FakeTarget::new(&fs);
-    let gate = gate_decodes(&target);
+    let gate = Arc::new(Gate::default());
+    target.set_on_preload(gated(&gate));
     let scheduler = create(
         &target,
         &entries,
