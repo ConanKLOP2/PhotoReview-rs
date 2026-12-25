@@ -365,6 +365,12 @@ pub struct MetadataIndex {
     revisions: HashMap<String, u64>,
     /// By the path, OrdinalIgnoreCase: counts the renames from or to it. A report asked before one is another file's.
     moves: HashMap<String, u64>,
+    /// Counts the writes and renames this window heard of; no reset takes it back, see [`MetadataIndex::fill`].
+    writes: u64,
+    /// By `metadata_key`: the count of `writes` at the last one.
+    written: HashMap<String, u64>,
+    /// The count of `writes` at the last change of the JPEG switch.
+    switched: u64,
     /// As the worker last loaded them; only used to show a label key that is not written yet.
     names: LabelNames,
     /// Rust-only (R7b): the JPEG switch of the window, shared with the worker.
@@ -409,6 +415,9 @@ impl MetadataIndex {
             changed: HashMap::new(),
             revisions: HashMap::new(),
             moves: HashMap::new(),
+            writes: 0,
+            written: HashMap::new(),
+            switched: 0,
             names: LabelNames::default(),
             embedded: Arc::default(),
         }
@@ -509,6 +518,41 @@ impl MetadataIndex {
             }
         }
         self.start_badges();
+    }
+
+    /// Take this before reading the values that are later given to [`fill`](Self::fill).
+    pub fn write_mark(&self) -> u64 {
+        self.writes
+    }
+
+    /// Takes over values that another reader (the library query) holds for files that are unchanged on disk, so that a
+    /// filter or sort reads none of them again. Call it after the [`reset`](Self::reset) of the view that shows them.
+    /// A value already known stays. `since` is the [`write_mark`](Self::write_mark) from before the other reader
+    /// started: no sidecar value is taken for a photo that was written, renamed or removed after it, so the next
+    /// [`request`](Self::request) reads that one from the disk.
+    pub fn fill<'a>(
+        &mut self,
+        since: u64,
+        names: LabelNames,
+        photos: impl IntoIterator<Item = (&'a str, &'a PhotoMeta)>,
+    ) {
+        self.names = names;
+        for (photo, meta) in photos {
+            let outdated =
+                self.switched > since || self.written.get(&metadata_key(photo)).is_some_and(|&at| at > since);
+            let entry = self.entries.entry(ignore_case_key(photo)).or_default();
+            if entry.meta.exif.ready().is_none() {
+                entry.meta.exif.clone_from(&meta.exif);
+            }
+            if !outdated && entry.meta.xmp.ready().is_none() {
+                entry.meta.xmp.clone_from(&meta.xmp);
+            }
+        }
+    }
+
+    fn mark_written(&mut self, key: String) {
+        self.writes += 1;
+        self.written.insert(key, self.writes);
     }
 
     /// The label a label text of [`meta`](Self::meta) stands for.
@@ -621,6 +665,7 @@ impl MetadataIndex {
 
     /// A rating, flag or label key was accepted for `photo`.
     pub fn note_change(&mut self, photo: &str, change: &XmpChange) {
+        self.mark_written(metadata_key(photo));
         // A keyword change is not noted: the list is read from the file again after the write.
         if matches!(change, XmpChange::Keywords(_)) {
             return;
@@ -638,6 +683,7 @@ impl MetadataIndex {
 
     /// The write of `change` succeeded and nothing newer waits: the noted value stays until the next reset.
     pub fn settle_change(&mut self, photo: &str, change: &XmpChange) {
+        self.mark_written(metadata_key(photo));
         let Some(changed) = self.changed.get_mut(&metadata_key(photo)) else {
             return;
         };
@@ -675,6 +721,7 @@ impl MetadataIndex {
     /// Drops the noted value of `change` and returns the key of `photo`.
     fn drop_noted(&mut self, photo: &str, change: &XmpChange) -> String {
         let key = metadata_key(photo);
+        self.mark_written(key.clone());
         if let Some(changed) = self.changed.get_mut(&key) {
             match change {
                 XmpChange::Rating(_) => changed.rating = None,
@@ -692,6 +739,8 @@ impl MetadataIndex {
         if self.embedded.swap(on, Ordering::SeqCst) == on {
             return;
         }
+        self.writes += 1;
+        self.switched = self.writes;
         // A badge read has no entry before its report.
         let keys: HashSet<String> = self
             .entries
@@ -788,6 +837,7 @@ impl MetadataIndex {
             .flat_map(|(old, new)| [metadata_key(old), metadata_key(new)])
             .collect();
         for key in &sidecars {
+            self.mark_written(key.clone());
             self.outdate_sidecar(key);
         }
         for (old, new) in renames.iter() {
@@ -809,6 +859,7 @@ impl MetadataIndex {
         if !keep_changes {
             self.changed.remove(&key);
         }
+        self.mark_written(key.clone());
         self.outdate_sidecar(&key);
     }
 
