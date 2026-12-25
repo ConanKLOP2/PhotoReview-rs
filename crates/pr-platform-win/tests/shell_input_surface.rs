@@ -442,7 +442,7 @@ fn execute_table_maps_each_command_to_one_view_model_call() {
     ] {
         let before = rig.vm_calls();
         execute(&rig, kind);
-        let asked = usize::from(!list_view_allows(kind));
+        let asked = u32::from(!list_view_allows(kind));
         assert_eq!(before + 1 + asked, rig.vm_calls(), "{kind:?}");
     }
     let before = rig.vm_calls();
