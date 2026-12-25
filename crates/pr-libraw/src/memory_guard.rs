@@ -84,6 +84,34 @@ pub fn classify(decoder_name: Option<&str>, structure: Option<RawStructure>) -> 
     RawBufferFamily::Bayer
 }
 
+/// The 16-bit RGB output of the linear decode (`libraw_dcraw_make_mem_image` at 16 bit). Rust only.
+pub const LINEAR_OUTPUT_BYTES_PER_PIXEL: i64 = 6;
+
+/// Peak of a 16-bit linear decode (Rust only): the working image and the 16-bit RGB output per output pixel, plus the
+/// unpacked raw buffer per sensor pixel (16 B/px for Bayer, 22 for linear DNG). The handle is closed before the output
+/// is copied out, so the copy stays under this peak. `raw_width` / `raw_height` and the result behave as in
+/// [`estimate_peak_bytes`].
+pub fn estimate_linear_peak_bytes(
+    width: i32,
+    height: i32,
+    raw_width: i32,
+    raw_height: i32,
+    family: RawBufferFamily,
+) -> i64 {
+    if width <= 0 || height <= 0 {
+        return 0;
+    }
+    let pixels = (width as u128) * (height as u128);
+    let raw_pixels = if raw_width > 0 && raw_height > 0 {
+        (raw_width as u128) * (raw_height as u128)
+    } else {
+        pixels
+    };
+    let output = pixels * ((WORKING_IMAGE_BYTES_PER_PIXEL + LINEAR_OUTPUT_BYTES_PER_PIXEL) as u128);
+    let total = output + raw_pixels * (family.raw_bytes_per_pixel() as u128);
+    i64::try_from(total).unwrap_or(i64::MAX)
+}
+
 /// C# `EstimatePeakBytes` with every optional argument supplied (`raw_width` / `raw_height` = 0 and `RawBufferFamily::Bayer` are the C# defaults).
 ///
 /// `width <= 0 || height <= 0` => 0. Otherwise (all arithmetic exact, no wrap; use `u128`/`i128`, the C# `decimal`):
