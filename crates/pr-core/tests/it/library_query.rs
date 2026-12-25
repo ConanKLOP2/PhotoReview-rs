@@ -405,7 +405,7 @@ fn generated(i: usize) -> Option<PhotoMeta> {
         flag: FlagValue::ALL.get(i / 5 % 4).copied().unwrap_or_default(),
         label: text(["Red", "red"], i / 7),
     };
-    (i % 11 != 0).then(|| PhotoMeta {
+    (i % 11 != 0).then_some(PhotoMeta {
         exif: if i % 9 == 0 {
             Loaded::Pending
         } else {
