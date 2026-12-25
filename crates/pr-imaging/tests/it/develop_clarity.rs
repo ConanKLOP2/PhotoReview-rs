@@ -38,7 +38,10 @@ fn bytes(buffer: &PixelBuffer) -> &[u8] {
 fn clarity(value: i32) -> Look {
     Look {
         develop: DevelopTone {
-            presence: Presence { clarity: value },
+            presence: Presence {
+                clarity: value,
+                ..Presence::default()
+            },
             ..DevelopTone::default()
         },
         ..Look::default()

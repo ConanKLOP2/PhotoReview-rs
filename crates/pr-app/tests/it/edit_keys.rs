@@ -177,6 +177,8 @@ fn every_value_is_listed_once_in_the_order_of_the_panels() {
         EditParam::Vibrance,
         EditParam::Saturation,
         EditParam::Clarity,
+        EditParam::Texture,
+        EditParam::Dehaze,
         EditParam::CurveLow,
         EditParam::CurveMiddle,
         EditParam::CurveHigh,
@@ -197,7 +199,7 @@ fn every_value_is_listed_once_in_the_order_of_the_panels() {
         EditParam::Straighten,
     ];
     let expected: Vec<EditParam> = before.into_iter().chain(mix_params()).chain(after).collect();
-    assert_eq!(expected.len(), 51);
+    assert_eq!(expected.len(), 53);
     assert_eq!(EditParam::ALL.to_vec(), expected);
 
     // Every group is one run: group steps from the first value visit each start once, in the order of the list.
@@ -251,6 +253,8 @@ fn the_selection_stops_at_both_ends() {
         EditParam::Vibrance,
         EditParam::Saturation,
         EditParam::Clarity,
+        EditParam::Texture,
+        EditParam::Dehaze,
         EditParam::CurveLow,
         EditParam::CurveMiddle,
         EditParam::CurveHigh,
@@ -304,6 +308,7 @@ fn a_group_step_goes_to_the_first_value_of_the_next_group_and_stops_at_both_ends
         (EditParam::Whites, EditParam::Exposure, EditParam::Vibrance),
         (EditParam::Saturation, EditParam::Highlights, EditParam::Clarity),
         (EditParam::Clarity, EditParam::Vibrance, EditParam::CurveLow),
+        (EditParam::Dehaze, EditParam::Vibrance, EditParam::CurveLow),
         (
             EditParam::CurveHigh,
             EditParam::Clarity,
@@ -394,6 +399,26 @@ fn local_contrast_has_its_own_field_steps_and_range() {
     assert_eq!(param.value(&param.stepped(recipe.clone(), -1, true)), 10);
     assert_eq!(param.value(&param.set_to(recipe.clone(), 999)), 100);
     assert_eq!(param.cleared(recipe), EditRecipe::default());
+}
+
+#[test]
+fn haze_removal_and_surface_detail_have_their_own_fields_steps_and_range() {
+    let mut recipe = EditRecipe::default();
+    for (value, param) in [(30, EditParam::Texture), (40, EditParam::Dehaze)] {
+        assert_eq!(param.range(), (-100, 100));
+        recipe = param.set_to(recipe, value);
+    }
+    let mut expected = EditRecipe::default();
+    expected.develop.presence.texture = 30;
+    expected.develop.presence.dehaze = 40;
+    assert_eq!(recipe, expected);
+    for (value, param) in [(30, EditParam::Texture), (40, EditParam::Dehaze)] {
+        assert_eq!(param.value(&recipe), value, "{param:?}");
+        assert_eq!(param.value(&param.stepped(recipe.clone(), 1, false)), value + 5);
+        assert_eq!(param.value(&param.stepped(recipe.clone(), -1, true)), value - 20);
+        assert_eq!(param.value(&param.set_to(recipe.clone(), 999)), 100);
+        assert_eq!(param.value(&param.cleared(recipe.clone())), 0);
+    }
 }
 
 #[test]

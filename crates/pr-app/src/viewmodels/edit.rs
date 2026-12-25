@@ -98,6 +98,10 @@ pub enum EditParam {
     Saturation,
     /// Local contrast.
     Clarity,
+    /// Surface detail.
+    Texture,
+    /// Haze removal.
+    Dehaze,
     /// The tone curve at 25, 50 and 75 % of the input.
     CurveLow,
     CurveMiddle,
@@ -127,7 +131,7 @@ pub enum EditParam {
 
 impl EditParam {
     /// Every value, in the order of the panel's rows and of Up and Down.
-    pub const ALL: [Self; 51] = [
+    pub const ALL: [Self; 53] = [
         Self::Exposure,
         Self::Temperature,
         Self::Tint,
@@ -139,6 +143,8 @@ impl EditParam {
         Self::Vibrance,
         Self::Saturation,
         Self::Clarity,
+        Self::Texture,
+        Self::Dehaze,
         Self::CurveLow,
         Self::CurveMiddle,
         Self::CurveHigh,
@@ -193,14 +199,14 @@ impl EditParam {
         Self::ALL.get(to).copied().unwrap_or(self)
     }
 
-    /// The group Shift+Up and Shift+Down walk: first values, light, colour, local contrast, curve, the three mix axes,
+    /// The group Shift+Up and Shift+Down walk: first values, light, colour, presence, curve, the three mix axes,
     /// sharpness and noise, vignette, geometry. Each is a run of [`Self::ALL`].
     fn group(self) -> u8 {
         match self {
             Self::Exposure | Self::Temperature | Self::Tint | Self::Contrast => 0,
             Self::Highlights | Self::Shadows | Self::Whites | Self::Blacks => 1,
             Self::Vibrance | Self::Saturation => 2,
-            Self::Clarity => 3,
+            Self::Clarity | Self::Texture | Self::Dehaze => 3,
             Self::CurveLow | Self::CurveMiddle | Self::CurveHigh => 4,
             Self::Mix(MixAxis::Hue, _) => 5,
             Self::Mix(MixAxis::Saturation, _) => 6,
@@ -244,6 +250,8 @@ impl EditParam {
             Self::Vibrance => recipe.develop.vibrance,
             Self::Saturation => recipe.develop.saturation,
             Self::Clarity => recipe.develop.presence.clarity,
+            Self::Texture => recipe.develop.presence.texture,
+            Self::Dehaze => recipe.develop.presence.dehaze,
             Self::CurveLow => recipe.develop.curve[0],
             Self::CurveMiddle => recipe.develop.curve[1],
             Self::CurveHigh => recipe.develop.curve[2],
@@ -289,6 +297,8 @@ impl EditParam {
             Self::Vibrance => recipe.develop.vibrance = value,
             Self::Saturation => recipe.develop.saturation = value,
             Self::Clarity => recipe.develop.presence.clarity = value,
+            Self::Texture => recipe.develop.presence.texture = value,
+            Self::Dehaze => recipe.develop.presence.dehaze = value,
             Self::CurveLow => recipe.develop.curve[0] = value,
             Self::CurveMiddle => recipe.develop.curve[1] = value,
             Self::CurveHigh => recipe.develop.curve[2] = value,
@@ -343,6 +353,8 @@ impl EditParam {
             | Self::Vibrance
             | Self::Saturation
             | Self::Clarity
+            | Self::Texture
+            | Self::Dehaze
             | Self::CurveLow
             | Self::CurveMiddle
             | Self::CurveHigh
@@ -378,6 +390,8 @@ impl EditParam {
             | Self::Vibrance
             | Self::Saturation
             | Self::Clarity
+            | Self::Texture
+            | Self::Dehaze
             | Self::CurveLow
             | Self::CurveMiddle
             | Self::CurveHigh
@@ -436,6 +450,8 @@ impl EditParam {
             | Self::Vibrance
             | Self::Saturation
             | Self::Clarity
+            | Self::Texture
+            | Self::Dehaze
             | Self::CurveLow
             | Self::CurveMiddle
             | Self::CurveHigh

@@ -456,6 +456,8 @@ fn edit_number(param: EditParam, value: i32, original: &str, custom: &str) -> St
         | EditParam::Vibrance
         | EditParam::Saturation
         | EditParam::Clarity
+        | EditParam::Texture
+        | EditParam::Dehaze
         | EditParam::CurveLow
         | EditParam::CurveMiddle
         | EditParam::CurveHigh
@@ -591,6 +593,8 @@ fn english_param(param: EditParam) -> &'static str {
         EditParam::Vibrance => "Vibrance",
         EditParam::Saturation => "Saturation",
         EditParam::Clarity => "Local contrast",
+        EditParam::Texture => "Surface detail",
+        EditParam::Dehaze => "Haze removal",
         EditParam::CurveLow => "Curve 25%",
         EditParam::CurveMiddle => "Curve 50%",
         EditParam::CurveHigh => "Curve 75%",
@@ -624,6 +628,8 @@ fn vietnamese_param(param: EditParam) -> &'static str {
         EditParam::Vibrance => "Độ rực",
         EditParam::Saturation => "Độ bão hoà",
         EditParam::Clarity => "Tương phản cục bộ",
+        EditParam::Texture => "Chi tiết bề mặt",
+        EditParam::Dehaze => "Khử mù",
         EditParam::CurveLow => "Đường cong 25%",
         EditParam::CurveMiddle => "Đường cong 50%",
         EditParam::CurveHigh => "Đường cong 75%",
@@ -1244,6 +1250,14 @@ mod tests {
                 value: 45,
             },
             FeatureText::EditPanelRow {
+                param: EditParam::Texture,
+                value: -25,
+            },
+            FeatureText::EditPanelRow {
+                param: EditParam::Dehaze,
+                value: 55,
+            },
+            FeatureText::EditPanelRow {
                 param: EditParam::CurveLow,
                 value: -15,
             },
@@ -1420,6 +1434,22 @@ mod tests {
         assert_eq!(value(EditParam::Highlights, -40), "Edit: Highlights -40");
         assert_eq!(value(EditParam::Saturation, 0), "Edit: Saturation 0");
         assert_eq!(value(EditParam::Clarity, 20), "Edit: Local contrast +20");
+        assert_eq!(value(EditParam::Texture, -20), "Edit: Surface detail -20");
+        assert_eq!(value(EditParam::Dehaze, 30), "Edit: Haze removal +30");
+        assert_eq!(
+            vietnamese(FeatureText::EditValue {
+                param: EditParam::Texture,
+                value: 10
+            }),
+            "Chỉnh ảnh: Chi tiết bề mặt +10"
+        );
+        assert_eq!(
+            vietnamese(FeatureText::EditValue {
+                param: EditParam::Dehaze,
+                value: -10
+            }),
+            "Chỉnh ảnh: Khử mù -10"
+        );
         assert_eq!(
             vietnamese(FeatureText::EditValue {
                 param: EditParam::Clarity,

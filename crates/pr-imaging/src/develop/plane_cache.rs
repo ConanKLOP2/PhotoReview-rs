@@ -1,14 +1,16 @@
-//! The analysis planes of the pictures on screen (Rust-only: no C# counterpart), kept so that a move of another slider
-//! does not analyse them again. Only a render run under a [`PlaneLease`] reads or fills the cache. A render without one
-//! (prefetch, thumbnail, export) analyses for itself and cannot push anything out.
+//! The analysis planes of the pictures on screen (Rust-only: no C# counterpart) - those of clarity, haze removal and
+//! surface detail - kept so that a move of another slider does not analyse them again. Only a render run under a
+//! [`PlaneLease`] reads or fills the cache. A render without one (prefetch, thumbnail, export) analyses for itself and
+//! cannot push anything out.
 
+use std::any::Any;
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::RenderScale;
-use super::analysis::{Analysis, AnalysisError};
+use super::analysis::AnalysisError;
 
-/// Sets kept: the picture at rest and the reduced copy of a drag.
+/// Sets kept of each kind of planes: the picture at rest and the reduced copy of a drag.
 const CAPACITY: usize = 2;
 
 /// What one set of planes was made of: the source buffer, and what noise reduction did to it first.
@@ -22,7 +24,10 @@ pub(super) struct PlaneKey {
     pub(super) scale: RenderScale,
 }
 
-/// At most two sets of planes, the one used last at the end.
+/// One set of planes of any kind.
+type Set = Arc<dyn Any + Send + Sync>;
+
+/// At most two sets of planes of each kind, the one used last at the end.
 #[derive(Debug, Default)]
 pub struct PlaneCache {
     state: Mutex<State>,
@@ -33,7 +38,7 @@ struct State {
     /// Raised by every clear: a lease taken before keeps nothing and finds nothing.
     generation: u64,
     made: u64,
-    sets: Vec<(PlaneKey, Arc<Analysis>)>,
+    sets: Vec<(PlaneKey, Set)>,
 }
 
 impl PlaneCache {
@@ -94,44 +99,50 @@ impl PlaneLease {
         work()
     }
 
-    fn find(&self, key: PlaneKey) -> Option<Arc<Analysis>> {
+    fn find<T: Any + Send + Sync>(&self, key: PlaneKey) -> Option<Arc<T>> {
         let mut state = self.cache.lock();
         if state.generation != self.generation {
             return None;
         }
-        let at = state.sets.iter().position(|(held, _)| *held == key)?;
+        let at = state
+            .sets
+            .iter()
+            .position(|(held, set)| *held == key && set.is::<T>())?;
         let set = state.sets.remove(at);
         let found = Arc::clone(&set.1);
         state.sets.push(set);
-        Some(found)
+        found.downcast::<T>().ok()
     }
 
-    fn keep(&self, key: PlaneKey, analysis: &Arc<Analysis>) {
+    fn keep<T: Any + Send + Sync>(&self, key: PlaneKey, planes: &Arc<T>) {
         let mut state = self.cache.lock();
         if state.generation != self.generation {
             return;
         }
-        state.sets.retain(|(held, _)| *held != key);
-        if state.sets.len() >= CAPACITY {
-            state.sets.remove(0);
+        state.sets.retain(|(held, set)| *held != key || !set.is::<T>());
+        let same = state.sets.iter().filter(|(_, set)| set.is::<T>()).count();
+        let oldest = state.sets.iter().position(|(_, set)| set.is::<T>());
+        if let Some(oldest) = oldest.filter(|_| same >= CAPACITY) {
+            state.sets.remove(oldest);
         }
-        state.sets.push((key, Arc::clone(analysis)));
+        let set: Set = planes.clone();
+        state.sets.push((key, set));
         state.made = state.made.saturating_add(1);
     }
 }
 
 /// The set of `key` from the cache leased to this thread, else from `make`. No lock is held while it runs.
-pub(super) fn planes(
+pub(super) fn planes<T: Any + Send + Sync>(
     key: PlaneKey,
-    make: impl FnOnce() -> Result<Analysis, AnalysisError>,
-) -> Result<Arc<Analysis>, AnalysisError> {
+    make: impl FnOnce() -> Result<T, AnalysisError>,
+) -> Result<Arc<T>, AnalysisError> {
     let Some(lease) = LEASE.with_borrow(Clone::clone) else {
         return make().map(Arc::new);
     };
     if let Some(found) = lease.find(key) {
         return Ok(found);
     }
-    let analysis = Arc::new(make()?);
-    lease.keep(key, &analysis);
-    Ok(analysis)
+    let made = Arc::new(make()?);
+    lease.keep(key, &made);
+    Ok(made)
 }
