@@ -404,6 +404,13 @@ fn generated(i: usize) -> Option<PhotoMeta> {
         rating: stars((i % 6) as i64),
         flag: FlagValue::ALL.get(i / 5 % 4).copied().unwrap_or_default(),
         label: text(["Red", "red"], i / 7),
+        keywords: match i % 4 {
+            0 => Vec::new(),
+            1 => vec!["Sea".to_owned()],
+            2 => vec!["sea".to_owned(), "Port".to_owned()],
+            _ => vec!["City".to_owned()],
+        }
+        .into(),
     };
     (i % 11 != 0).then_some(PhotoMeta {
         exif: if i % 9 == 0 {
@@ -449,6 +456,15 @@ fn from_filter_decides_like_the_filter() {
         },
         Filter {
             labels: vec![None, Some("RED".to_owned())],
+            ..Filter::default()
+        },
+        Filter {
+            keywords: vec![Some("SEA".to_owned())],
+            ..Filter::default()
+        },
+        Filter {
+            keywords: vec![None, Some("port".to_owned())],
+            isos: vec![400],
             ..Filter::default()
         },
         Filter {
