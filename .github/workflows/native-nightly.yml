@@ -94,7 +94,8 @@ jobs:
             'pr-app' = @('folder_load_load', 'windowing_placement_store')
             # Whole-shell GUI binaries removed on 2026-12-09 (see pr-platform-win above). composition_graph stays: it proves the session writer is
             # flushed on dispose.
-            'pr-shell' = @('composition_graph')
+            # startup_phase_one: only this shows that a forwarding launch leaves Explorer alone; no window, well under a second.
+            'pr-shell' = @('composition_graph', 'startup_phase_one')
           }
           $failed = @()
           foreach ($crate in $plan.Keys) {
