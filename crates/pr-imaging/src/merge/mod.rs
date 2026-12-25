@@ -17,7 +17,8 @@ pub enum AlignError {
     Pixels(PixelBufferError),
     /// A working buffer could not be allocated.
     OutOfMemory,
-    /// Too few matched points agree on one motion (see [`align::accepts`]).
+    /// Too few matched points agree on one motion (see [`align::accepts`]), or those that do cover too little of the
+    /// frame (see [`align::spreads`]).
     TooFewMatches {
         inliers: usize,
         matches: usize,

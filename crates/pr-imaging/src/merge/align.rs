@@ -12,6 +12,8 @@ const ITERATIONS: usize = 1000;
 const RANSAC_SEED: u64 = 0x5052_5261_6e73_6163;
 /// Fewest inliers of an accepted alignment.
 const MIN_INLIERS: usize = 20;
+/// Smallest share of the reference frame that the box around the inliers may cover.
+const MIN_SPREAD: f64 = 0.15;
 /// Scale, length and perspective limits of [`near_rotation`].
 const LIMITS: std::ops::RangeInclusive<f64> = 0.8..=1.25;
 /// Inliers refined at full resolution.
@@ -99,6 +101,9 @@ pub fn align(
     if !near_rotation(&coarse.homography, width, height) {
         return Err(AlignError::NotARotation);
     }
+    if !spreads(coarse.inliers.iter().map(|&i| pairs[i].from), width, height) {
+        return Err(AlignError::TooFewMatches { inliers, matches });
+    }
     // The inliers follow the grid cells, so an even stride through them covers the frame.
     let count = inliers.min(REFINE_POINTS);
     let measured: Vec<PointPair> = (0..count)
@@ -152,6 +157,17 @@ fn frame_corners(width: usize, height: usize) -> [(f64, f64); 4] {
 /// never enough.
 pub fn accepts(inliers: usize, matches: usize) -> bool {
     inliers >= MIN_INLIERS && inliers.saturating_mul(10) > matches.saturating_mul(3).saturating_add(80)
+}
+
+/// Whether the box around `points` covers at least 15 % of a `width x height` frame. A homography of points bunched in
+/// one part of the frame fits them well and can be hundreds of pixels off elsewhere.
+pub fn spreads(points: impl IntoIterator<Item = (f64, f64)>, width: usize, height: usize) -> bool {
+    let infinite = (f64::INFINITY, f64::NEG_INFINITY);
+    let ((left, right), (top, bottom)) = points.into_iter().fold((infinite, infinite), |(across, down), (x, y)| {
+        ((across.0.min(x), across.1.max(x)), (down.0.min(y), down.1.max(y)))
+    });
+    // Without points both sides are negative infinity.
+    (right - left).max(0.0) * (bottom - top).max(0.0) >= MIN_SPREAD * width as f64 * height as f64
 }
 
 /// Whether the map of a `width x height` frame looks like a slightly turned camera: not mirrored, and the perspective

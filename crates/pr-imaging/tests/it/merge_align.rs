@@ -2,7 +2,7 @@
 
 use pr_imaging::merge::AlignError;
 use pr_imaging::merge::align::{
-    Alignment, Homography, PointPair, accepts, align, fit_homography, near_rotation, ransac, refit,
+    Alignment, Homography, PointPair, accepts, align, fit_homography, near_rotation, ransac, refit, spreads,
 };
 use pr_imaging::merge::features::{FrameFeatures, analyse};
 use pr_imaging::merge::gray::GrayImage;
@@ -173,6 +173,34 @@ fn near_rotation_refuses_scale_mirror_and_strong_perspective() {
     assert!(!check([1.5, 0.0, 0.0, 0.0, 1.5, 0.0, 0.0, 0.0, 1.0]));
     assert!(!check([-1.0, 0.0, 639.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]));
     assert!(!check([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.002, 0.0, 1.0]));
+}
+
+#[test]
+fn spreads_needs_a_box_over_15_percent_of_the_frame() {
+    let boxed = |width, height| spreads([(100.0, 200.0), (100.0 + width, 200.0 + height)], 4000, 3000);
+    assert!(boxed(1801.0, 1000.0));
+    assert!(!boxed(1799.0, 1000.0));
+    assert!(boxed(4000.0, 451.0));
+    assert!(!boxed(4000.0, 449.0));
+    assert!(!spreads([], 4000, 3000));
+}
+
+#[test]
+fn align_with_detail_in_one_corner_only_is_refused() {
+    let detail = scene(200, 150, 120, 6, 30, 7);
+    // The detail covers 10 % of the 640 x 480 frame; everything else is flat.
+    let at = |x: usize, y: usize| match (x.checked_sub(40), y.checked_sub(40)) {
+        (Some(x), Some(y)) if x < 200 && y < 150 => detail.data[y * detail.width + x],
+        _ => 128,
+    };
+    let reference = picture(640, 480, at);
+    let moving = picture(640, 480, |x, y| at(x.saturating_sub(12), y + 8));
+    let result = aligned(&reference, &moving);
+    // Enough pairs agree, so only their spread refuses it.
+    assert!(
+        matches!(result, Err(AlignError::TooFewMatches { inliers, matches }) if accepts(inliers, matches)),
+        "{result:?}"
+    );
 }
 
 /// A 6 x 5 lattice of points from `(0, 0)`, `step_x` and `step_y` apart, carried by `model`.
