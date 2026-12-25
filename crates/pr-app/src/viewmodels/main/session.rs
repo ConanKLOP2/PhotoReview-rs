@@ -25,9 +25,9 @@ impl MainViewModel {
     }
 
     /// C# `ShowSettings(SettingsTarget)` (line 860), private in C#, `pub(super)` here for `open_in_external_editor`.
-    /// Snapshots the STORE values, shows the modal dialog, and when saved applies the new values; a change of RAW support, pair mode, sort mode,
-    /// WebP/HEIC, loading mode, backend or RAW full decode clears the caches and reloads the folder (the open presents it; no separate present),
-    /// otherwise the current image is presented again after `reset_zoom_detail()`.
+    /// Snapshots the STORE values, shows the modal dialog, and when saved applies the new values; a change of RAW support, pair mode, sort mode
+    /// or WebP/HEIC reloads the folder (the open presents it; no separate present), a change of loading mode, backend or RAW full decode
+    /// presents the current image again after `reset_zoom_detail()`. Only a backend change clears the RAM and disk caches.
     pub(super) fn show_settings_at(&mut self, target: SettingsTarget) -> ChangeSet {
         // 1. The values of the STORE before the dialog (not the override). Option settings by their `*_or_default()` values: comparing the
         //    raw `Option`s would report a change when the saved file merely gained an explicit default.
@@ -90,7 +90,8 @@ impl MainViewModel {
                 }
             }
             if reload_folder {
-                self.preview_service.clear_cache();
+                // Unlike C# (MainViewModel.cs:1030) the RAM cache is kept: none of these four settings changes a cache key or
+                // what a cached image holds, so the open folder is not read and decoded again.
                 if let Some(preload) = &self.preload_controller {
                     preload.clear_preloaded_keys();
                 }
