@@ -115,6 +115,9 @@ impl Rig {
     }
 }
 
+/// A name and a way to start a file action.
+type Attempt = (&'static str, fn(&mut MainEnv));
+
 #[test]
 fn a_list_refuses_exactly_the_commands_for_files_and_folders() {
     use ReviewCommandType as C;
@@ -230,7 +233,7 @@ fn a_collection_of_two_folders_is_shown_under_its_name() {
 fn every_file_command_is_refused_in_a_list_and_no_file_changes() {
     let mut rig = Rig::with(&[0, 2]);
     rig.show();
-    let refused: [(&str, fn(&mut MainEnv)); 11] = [
+    let refused: [Attempt; 11] = [
         ("action move", |env| {
             env.vm.run_action(0);
         }),
@@ -561,7 +564,7 @@ fn file_actions_are_refused_while_the_list_is_still_being_read() {
     // The scan is queued and has not run: the folder's photos are still on screen.
     rig.env.vm.open_collection_everywhere("Trip");
     assert!(!rig.env.vm.is_list_view());
-    let pressed: [(&str, fn(&mut MainEnv)); 6] = [
+    let pressed: [Attempt; 6] = [
         ("delete", |env| {
             env.vm.recycle();
         }),
