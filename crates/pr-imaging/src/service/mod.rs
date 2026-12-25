@@ -661,6 +661,16 @@ impl PreviewImageService {
         self.inner.capacity_bytes
     }
 
+    /// Rust-only: lowers the RAM preview cache to `limit` bytes (never above [`Self::capacity_bytes`]); `None` restores
+    /// the startup capacity. Returns the evicted previews so that the caller can free them off its thread. The cache
+    /// epoch is unchanged and no `CacheCleared` is raised.
+    pub fn set_ram_limit(&self, limit: Option<i64>) -> Vec<PreviewImage> {
+        let capacity = self.inner.capacity_bytes;
+        self.inner
+            .cache
+            .set_capacity(limit.map_or(capacity, |limit| limit.min(capacity)))
+    }
+
     /// C# `DiskDirectory`.
     pub fn disk_directory(&self) -> &Path {
         &self.inner.disk_directory

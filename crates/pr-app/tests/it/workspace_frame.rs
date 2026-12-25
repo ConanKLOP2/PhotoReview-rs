@@ -234,6 +234,7 @@ fn the_switch_tooltip_names_the_other_layout_in_both_languages() {
 #[derive(Default)]
 struct Commands {
     toggled: usize,
+    low_resource: usize,
 }
 
 impl OverlayCommands for Commands {
@@ -248,6 +249,9 @@ impl OverlayCommands for Commands {
     fn remove_duplicates(&mut self, _numbered: bool) {}
     fn toggle_layout(&mut self) {
         self.toggled += 1;
+    }
+    fn toggle_low_resource(&mut self) {
+        self.low_resource += 1;
     }
 }
 
@@ -273,4 +277,22 @@ fn the_tools_entry_changes_the_layout() {
         false
     ));
     assert_eq!(commands.toggled, 1);
+}
+
+#[test]
+fn the_tools_entry_of_the_low_resource_switch_is_a_check_mark() {
+    for (on, language, text) in [(false, "en", "Save CPU and RAM"), (true, "vi", "Tiết kiệm CPU và RAM")] {
+        let [_, entry] = tools_menu::low_resource_entries(on, language);
+        assert_eq!(entry.id, tools_menu::TOGGLE_LOW_RESOURCE);
+        assert_eq!(entry.text, text);
+        assert_eq!(entry.is_checked, on);
+        assert!(entry.is_enabled);
+    }
+    let mut commands = Commands::default();
+    assert!(tools_menu::execute(
+        Some(tools_menu::TOGGLE_LOW_RESOURCE),
+        &mut commands,
+        false
+    ));
+    assert_eq!((commands.low_resource, commands.toggled), (1, 0));
 }

@@ -281,6 +281,14 @@ impl ShellOverlay {
                 items.push(tools_menu::jpeg_entry(enabled, checked, &language));
             }
         }
+        let low_resource = self
+            .commands
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut commands| commands.low_resource_switch());
+        if let Some((enabled, language)) = low_resource {
+            items.extend(tools_menu::low_resource_entries(enabled, &language));
+        }
         let layout = self
             .commands
             .try_borrow_mut()

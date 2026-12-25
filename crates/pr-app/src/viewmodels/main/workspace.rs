@@ -18,6 +18,7 @@ use std::sync::Arc;
 use pr_core::abstractions::UiAction;
 use pr_core::settings::workspace_settings::{LayoutChoice, MAX_CELL_DIP, MIN_CELL_DIP, WorkspaceSettings};
 use pr_core::text::eq_ignore_case;
+use pr_imaging::preload::policy::LOW_RESOURCE_CACHE_BYTES;
 
 use super::navigation::Deferred;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
@@ -38,6 +39,9 @@ const SAVE_THREAD: &str = "PhotoReviewRs.Workspace";
 
 /// What `CellSize` adds or takes, DIP.
 const CELL_STEP_DIP: i16 = 20;
+
+/// Thread name of the job that frees the previews the low-resource switch dropped.
+const RELEASE_THREAD: &str = "PhotoReviewRs.ReleasePreviews";
 
 /// Where `workspace.json` is written. The file-backed one lives in the shell.
 pub trait WorkspaceStore: Send + Sync {
@@ -120,6 +124,60 @@ impl MainViewModel {
     pub fn set_workspace_store(&mut self, store: Arc<dyn WorkspaceStore>, initial: WorkspaceSettings) {
         self.workspace.store = Some(store);
         self.workspace.settings = initial;
+        if initial.save_cpu_and_ram {
+            self.apply_low_resource(true);
+        }
+    }
+
+    /// `(save CPU and RAM on, UI language code)` for its menu entry; `None` without a settings store (no entry).
+    pub fn low_resource_state(&self) -> Option<(bool, String)> {
+        self.workspace.store.as_ref()?;
+        Some((self.workspace.settings.save_cpu_and_ram, self.language_code()))
+    }
+
+    /// Switches "save CPU and RAM", in both layouts, and remembers it.
+    pub fn toggle_low_resource(&mut self) -> ChangeSet {
+        if self.is_closed || self.workspace.store.is_none() {
+            return ChangeSet::default();
+        }
+        let on = !self.workspace.settings.save_cpu_and_ram;
+        self.workspace.settings.save_cpu_and_ram = on;
+        self.apply_low_resource(on);
+        // After the trim: a whole-folder pass leaves the neighbours as the oldest entries, which are dropped first.
+        let index = self.catalog.current_index();
+        if index >= 0
+            && let Some(preload) = &self.preload_controller
+        {
+            preload.catalog_changed(&self.catalog);
+            // A survey has no preload beside it; a held kick follows by itself.
+            if !self.presenter.survey().is_open() && !self.presenter.is_preload_kick_held() {
+                drop(preload.preload_around(index));
+            }
+        }
+        self.queue_workspace_save();
+        if self.workspace_layout_on() {
+            workspace_change()
+        } else {
+            ChangeSet::default()
+        }
+    }
+
+    /// Tells the preload and the preview cache. The preload is narrowed before the cache is trimmed, and widened only
+    /// after the cache has its room again.
+    fn apply_low_resource(&mut self, on: bool) {
+        if on && let Some(preload) = &self.preload_controller {
+            preload.set_low_resource(true);
+        }
+        let evicted = self
+            .preview_service
+            .set_ram_limit(on.then_some(LOW_RESOURCE_CACHE_BYTES));
+        if !on && let Some(preload) = &self.preload_controller {
+            preload.set_low_resource(false);
+        }
+        if !evicted.is_empty() {
+            // Freeing gigabytes must not run on the UI thread.
+            self.runner.run(RELEASE_THREAD, Box::new(move || drop(evicted)));
+        }
     }
 
     /// `(workspace layout on, UI language code)` for the layout switch; `None` without a settings store (no switch).

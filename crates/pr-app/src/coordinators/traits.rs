@@ -346,6 +346,9 @@ pub trait IPreloadController {
     /// default (fakes).
     fn notify_navigation(&self, _index: i32) {}
 
+    /// Rust-only: "save CPU and RAM" on or off (`PreloadScheduler::set_low_resource`). Empty default for fakes.
+    fn set_low_resource(&self, _on: bool) {}
+
     /// C# default `GetViewerDecodeDelay()`: delay before the viewer decodes a not-yet-cached image (non-zero only during a
     /// key-held burst). Zero default (fakes).
     fn get_viewer_decode_delay(&self) -> Duration {
@@ -453,6 +456,10 @@ where
 
     fn notify_navigation(&self, index: i32) {
         (self.get_scheduler)().notify_navigation(index);
+    }
+
+    fn set_low_resource(&self, on: bool) {
+        (self.get_scheduler)().set_low_resource(on);
     }
 
     fn get_viewer_decode_delay(&self) -> Duration {

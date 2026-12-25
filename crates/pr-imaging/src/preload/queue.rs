@@ -19,11 +19,12 @@ use pr_core::text::ignore_case_key;
 use crate::cache_key::ImageCacheKey;
 use crate::decode_types::DecodeBox;
 use crate::preload_backoff::{PreloadBusyBackoff, PreviewSizeSampler};
-use crate::preload_order::{PreloadOptions, build_preload_order};
+use crate::preload_order::{PreloadOptions, PreloadWindow, build_preload_order};
 use crate::ram_budget::{FolderEstimateCache, should_preload_whole_folder_estimate};
 
 use super::policy::{
-    HeadroomProbeState, PreloadOutcome, Shape, fill_limit_reached, forget_unless_failed, format_paused_log,
+    HeadroomProbeState, LOW_RESOURCE_MAX_LEAD, LOW_RESOURCE_WINDOW, PreloadOutcome, Shape,
+    WHOLE_FOLDER_CACHE_FILL_LIMIT, fill_limit_reached, fit_window, forget_unless_failed, format_paused_log,
     format_policy_log, format_skipped_cannot_stat, in_preload_window,
 };
 use super::target::{KeyError, PreloadTarget};
@@ -220,6 +221,8 @@ pub struct RunQueue {
     examined_since_yield: i32,
     headroom: HeadroomProbeState,
     paused: bool,
+    /// Rust-only, "save CPU and RAM": the preview bytes the window must fit; `None` = the switch is off.
+    low_resource_budget: Option<i64>,
 }
 
 impl fmt::Debug for RunQueue {
@@ -256,12 +259,19 @@ impl RunQueue {
             examined_since_yield: 0,
             headroom: HeadroomProbeState::default(),
             paused: false,
+            low_resource_budget: None,
         }
     }
 
     /// The snapshot this run iterates.
     pub fn entries(&self) -> &Arc<[CatalogEntry]> {
         &self.entries
+    }
+
+    /// Rust-only: `Some(bytes)` preloads only a small window that fits them, never the whole folder. Takes effect at the
+    /// next rebuild of the order.
+    pub fn set_low_resource_budget(&mut self, budget: Option<i64>) {
+        self.low_resource_budget = budget;
     }
 
     /// Loop head (C# lines 505-533). `calibrated = sizes.mean_bytes(seen_box).is_some()`; when `inputs.version !=
@@ -290,14 +300,16 @@ impl RunQueue {
         let decode_box = self.current_box(ctx, center)?;
         let measured = ctx.sizes.mean_bytes(decode_box);
         let estimated = self.estimate_cache.get_or_compute(&self.entries, decode_box, measured);
-        let whole_folder = should_preload_whole_folder_estimate(
-            estimated,
-            ctx.options.full_folder_threshold_bytes,
-            ctx.memory_probe,
-            ctx.options.reserve_bytes,
-            ctx.options.memory_load_limit,
-        )
-        .map_err(|error| QueueError(Box::new(error)))?;
+        // An explicit flag, not a zero threshold: an estimate of 0 bytes would still pass that.
+        let whole_folder = self.low_resource_budget.is_none()
+            && should_preload_whole_folder_estimate(
+                estimated,
+                ctx.options.full_folder_threshold_bytes,
+                ctx.memory_probe,
+                ctx.options.reserve_bytes,
+                ctx.options.memory_load_limit,
+            )
+            .map_err(|error| QueueError(Box::new(error)))?;
         if ctx.log.enabled() {
             ctx.log.info(&format_policy_log(
                 self.entries.len(),
@@ -311,14 +323,25 @@ impl RunQueue {
             ));
         }
         let count = i32::try_from(self.entries.len()).unwrap_or(i32::MAX);
-        let order = build_preload_order(
-            center,
-            count,
-            whole_folder,
-            shape.direction,
-            shape.lead,
-            ctx.options.window,
-        );
+        let (window, lead) = match self.low_resource_budget {
+            None => (ctx.options.window, shape.lead),
+            Some(budget) => {
+                let mean = measured
+                    .filter(|value| *value > 0.0)
+                    .unwrap_or_else(|| estimated as f64 / self.entries.len().max(1) as f64);
+                let window = PreloadWindow::new(
+                    ctx.options.window.forward.min(LOW_RESOURCE_WINDOW.forward),
+                    ctx.options.window.backward.min(LOW_RESOURCE_WINDOW.backward),
+                );
+                fit_window(
+                    window,
+                    shape.lead.min(LOW_RESOURCE_MAX_LEAD),
+                    mean,
+                    budget as f64 * WHOLE_FOLDER_CACHE_FILL_LIMIT,
+                )
+            }
+        };
+        let order = build_preload_order(center, count, whole_folder, shape.direction, lead, window);
         self.order = Some(order.into_iter());
         self.seen_version = inputs.version;
         self.seen_shape = shape;

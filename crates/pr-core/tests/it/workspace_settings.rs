@@ -133,3 +133,23 @@ fn a_damaged_file_is_overwritten_by_save() {
     save(&fs, &path, &workspace()).expect("save");
     assert_eq!(load(&fs, &path), workspace());
 }
+
+#[test]
+fn save_cpu_and_ram_is_written_only_while_on_and_round_trips() {
+    let on = WorkspaceSettings {
+        save_cpu_and_ram: true,
+        ..workspace()
+    };
+    let text = to_text(&on);
+    assert!(text.ends_with(r#","cell":180,"saveCpuAndRam":true}"#), "{text}");
+    assert_eq!(parse_text(&text), on);
+    assert!(!to_text(&workspace()).contains("saveCpuAndRam"));
+}
+
+#[test]
+fn a_save_cpu_and_ram_of_another_type_is_off_and_keeps_the_layout() {
+    for bad in [r#""true""#, "1", "null", "{}"] {
+        let parsed = parse_text(&format!("{{\"layout\":\"workspace\",\"saveCpuAndRam\":{bad}}}"));
+        assert_eq!(parsed, workspace(), "{bad}");
+    }
+}

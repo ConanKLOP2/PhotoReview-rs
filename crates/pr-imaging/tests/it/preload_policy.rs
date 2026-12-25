@@ -685,3 +685,33 @@ fn key_error_displays_and_sources_the_wrapped_error() {
         KeyError::Other(other) => panic!("expected Io, got Other({other})"),
     }
 }
+
+// ---- fit_window (Rust-only, "save CPU and RAM") -------------------------------------------------------------------
+
+#[test]
+fn fit_window_keeps_what_fits_and_shrinks_the_rest() {
+    // (window, lead, mean bytes, budget bytes) -> (window, lead)
+    for ((forward, backward, lead, mean, budget), expected) in [
+        ((8, 2, 0, 100.0, 100_000.0), (8, 2, 0)),
+        ((8, 2, 0, 100.0, 1_200.0), (8, 2, 0)),
+        ((8, 2, 0, 100.0, 500.0), (2, 2, 0)),
+        ((32, 8, 0, 100.0, 700.0), (4, 2, 0)),
+        ((8, 2, 0, 100.0, 100.0), (1, 0, 0)),
+        ((8, 2, 0, 100.0, 0.0), (1, 0, 0)),
+        ((8, 2, 3, 100.0, 500.0), (4, 0, 0)),
+        ((8, 2, 24, 100.0, 2_000.0), (8, 0, 11)),
+        ((8, 2, 24, 100.0, 100_000.0), (8, 2, 24)),
+        ((-1, -1, -1, 100.0, 1_000.0), (0, 0, 0)),
+        ((8, 2, 0, 0.0, 1_000.0), (8, 2, 0)),
+        ((8, 2, 0, f64::NAN, 1_000.0), (8, 2, 0)),
+        ((8, 2, 0, 100.0, f64::INFINITY), (1, 0, 0)),
+        ((8, 2, 0, 100.0, f64::NAN), (1, 0, 0)),
+    ] {
+        let (window, fitted_lead) = policy::fit_window(PreloadWindow::new(forward, backward), lead, mean, budget);
+        assert_eq!(
+            (window.forward, window.backward, fitted_lead),
+            expected,
+            "window ({forward}, {backward}) lead {lead} mean {mean} budget {budget}"
+        );
+    }
+}
