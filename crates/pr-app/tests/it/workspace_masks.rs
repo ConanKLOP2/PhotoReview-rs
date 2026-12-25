@@ -582,7 +582,9 @@ fn before_after_in_mid_drag_ends_the_press() {
         };
         let action = panels::action(&outcome, Some(middle.rect), &snapshot).expect("an action");
         panels::apply(&mut env.vm, &action);
-        settle(env);
+        // Not `settle`: with a held handle the view model is never idle.
+        env.runner.run_all();
+        env.pump();
     };
     drag(&mut env, 60.0);
     let moved = env.vm.masks();
