@@ -6,7 +6,7 @@ use crate::support;
 use std::collections::VecDeque;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use pr_app::coordinators::metadata::{
@@ -15,7 +15,7 @@ use pr_app::coordinators::metadata::{
 use pr_app::coordinators::zoom_detail::{BackgroundJob, BackgroundRunner};
 use pr_core::abstractions::{FileReplacer, FileSystem};
 use pr_core::metadata::{Flag, Label, Rating, Replaced, XmpChange, XmpMetadata};
-use pr_test_support::{FakeClock, FakeFileSystem, FsOp};
+use pr_test_support::{FakeClock, FakeFileSystem, FsOp, HookFileSystem};
 use support::main_env::{EnvOptions, MainEnv};
 
 const PHOTO: &str = r"C:\photos\a.cr3";
@@ -273,6 +273,40 @@ fn a_settings_file_that_cannot_be_understood_writes_nothing_even_after_an_own_sw
     assert_eq!(rig.sidecar_text(), None);
     assert!(rig.writer.save_enabled(true).is_err(), "the file is left as it is");
     assert_eq!(rig.disk.file_content(SETTINGS), Some(b"{ damaged".to_vec()));
+}
+
+#[test]
+fn two_writes_list_the_backup_folder_once() {
+    let disk = Arc::new(FakeFileSystem::new());
+    disk.add_file(PHOTO, b"raw");
+    disk.add_file(SIDECAR, &xmp("xmp:Rating=\"1\""));
+    disk.add_file(SETTINGS, br#"{"version":1,"ratingEnabled":true}"#);
+    let listings = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&listings);
+    let hooks = Arc::new(HookFileSystem::new(disk.clone()));
+    hooks.set_enumerate_files_hook(Some(Arc::new(move |directory: &Path| {
+        if directory == Path::new(BACKUPS) {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+        None
+    })));
+    let writer = SettingsMetadataWriter::new(
+        hooks,
+        Arc::new(DiskReplacer(disk.clone())),
+        Arc::new(FakeClock::new()),
+        PathBuf::from(SETTINGS),
+        PathBuf::from(BACKUPS),
+    );
+
+    assert!(writer.write(PHOTO, &stars(3), None).is_ok());
+    assert!(writer.write(PHOTO, &stars(5), None).is_ok());
+
+    let backups = disk
+        .all_files()
+        .into_iter()
+        .filter(|path| path.starts_with(BACKUPS) && path.extension().is_some_and(|e| e == "xmp"))
+        .count();
+    assert_eq!((backups, listings.load(Ordering::SeqCst)), (2, 1));
 }
 
 // ---- the coordinator -------------------------------------------------------------------------------------------------------

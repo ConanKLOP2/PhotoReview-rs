@@ -4,7 +4,7 @@
 
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::abstractions::{FileReplacer, FileSystem, ReadSeek};
 use crate::io::physical::new_guid_n;
@@ -93,12 +93,27 @@ pub(super) fn write_new(file_system: &dyn FileSystem, path: &Path, bytes: &[u8])
 /// Longest part of the sidecar name kept in a backup name (in characters).
 const BACKUP_STEM_CHARS: usize = 80;
 
+/// With a [`BackupUsage`] the folder is listed again after this many saves, to see what others put there.
+const RELIST_EVERY: u32 = 64;
+
+/// What the backup folder held at its last listing plus what was saved since, shared by the stores of one folder.
+#[derive(Debug, Default)]
+pub struct BackupUsage(Mutex<Usage>);
+
+#[derive(Debug, Default)]
+struct Usage {
+    /// `None`: not known, the next save lists the folder.
+    total: Option<u64>,
+    saves: u32,
+}
+
 /// Copies of sidecars as they were before a change, one per content hash and sidecar name:
 /// `<32 hex of SHA-256>-<name>.xmp`, with `<same>.path` listing where that content came from.
 pub struct BackupStore {
     file_system: Arc<dyn FileSystem>,
     directory: PathBuf,
     cap_bytes: u64,
+    usage: Option<Arc<BackupUsage>>,
 }
 
 impl std::fmt::Debug for BackupStore {
@@ -116,7 +131,16 @@ impl BackupStore {
             file_system,
             directory,
             cap_bytes,
+            usage: None,
         }
+    }
+
+    /// List the folder only when the cap may be reached (and after every 64 saves), then trim it to 5 % under
+    /// the cap. Without this, every save lists it and trims it to the cap.
+    #[must_use]
+    pub fn with_usage(mut self, usage: Arc<BackupUsage>) -> Self {
+        self.usage = Some(usage);
+        self
     }
 
     /// Store `bytes`, the content of `original`, then drop the oldest backups above the cap (never this one).
@@ -157,7 +181,7 @@ impl BackupStore {
 
         self.note_origin(&backup, original)?;
         // A full folder that cannot be pruned must not stop an edit whose backup is already safe.
-        let _ = self.prune(&backup);
+        self.trim(&backup, bytes.len() as u64);
         Ok(backup)
     }
 
@@ -177,7 +201,26 @@ impl BackupStore {
         self.file_system.write_all_text_atomic(&list, &text, true)
     }
 
-    fn prune(&self, keep: &Path) -> io::Result<()> {
+    /// [`prune`](Self::prune) after a save of `added` bytes, when it is due.
+    fn trim(&self, keep: &Path, added: u64) {
+        let Some(usage) = &self.usage else {
+            let _ = self.prune(keep, self.cap_bytes);
+            return;
+        };
+        let mut usage = usage.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // A backup written again is counted twice, which only brings the next listing forward.
+        usage.total = usage.total.map(|total| total.saturating_add(added));
+        usage.saves = usage.saves.saturating_add(1);
+        if usage.saves < RELIST_EVERY && usage.total.is_some_and(|total| total <= self.cap_bytes) {
+            return;
+        }
+        usage.total = self.prune(keep, self.cap_bytes - self.cap_bytes / 20).ok();
+        usage.saves = 0;
+    }
+
+    /// When the folder holds more than the cap, delete the oldest backups down to `target` bytes, never `keep`.
+    /// Returns what is left.
+    fn prune(&self, keep: &Path, target: u64) -> io::Result<u64> {
         let mut backups =
             self.file_system
                 .enumerate_files_with_stat(&self.directory, &|path| is_sidecar_path(path), &mut |_| {})?;
@@ -185,9 +228,12 @@ impl BackupStore {
         let mut total = backups
             .iter()
             .fold(0u64, |total, (_, stat)| total.saturating_add(length(stat)));
+        if total <= self.cap_bytes {
+            return Ok(total);
+        }
         backups.sort_by(|a, b| (a.1.map(|s| s.last_write_utc), &a.0).cmp(&(b.1.map(|s| s.last_write_utc), &b.0)));
         for (path, stat) in backups {
-            if total <= self.cap_bytes {
+            if total <= target {
                 break;
             }
             if path.file_name() == keep.file_name() {
@@ -197,6 +243,6 @@ impl BackupStore {
             self.file_system.delete(&path.with_extension("path"))?;
             total = total.saturating_sub(length(&stat));
         }
-        Ok(())
+        Ok(total)
     }
 }

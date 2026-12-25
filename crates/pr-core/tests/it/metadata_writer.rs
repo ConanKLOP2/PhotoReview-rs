@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::metadata::{
-    BackupStore, Flag, Label, LabelNames, MAX_XMP_BYTES, Rating, Replaced, SidecarError, SidecarWriter, WriteOutcome,
-    XmpChange, XmpError, read,
+    BackupStore, BackupUsage, Flag, Label, LabelNames, MAX_XMP_BYTES, Rating, Replaced, SidecarError, SidecarWriter,
+    WriteOutcome, XmpChange, XmpError, read,
 };
 use pr_core::settings::metadata_settings::{MIN_BACKUP_CAP_BYTES, MetadataSettings, MetadataSettingsFile};
 use pr_core::time::DateTimeUtc;
@@ -835,4 +835,159 @@ fn a_written_label_is_still_expected_after_the_names_change() {
     replacing(&previous, &renamed, Some(&written));
 
     assert_eq!(read(&rig.sidecar().unwrap(), &english).unwrap().label, None);
+}
+
+// ---- when the backup folder is listed ---------------------------------------------------------------------------------------
+
+/// A disk that counts how often the backup folder is listed, and can refuse to list it.
+struct Listed {
+    rig: Rig,
+    hooks: Arc<HookFileSystem>,
+    listings: Arc<AtomicUsize>,
+    broken: Arc<AtomicBool>,
+}
+
+impl Listed {
+    fn new() -> Self {
+        let rig = Rig::new();
+        let hooks = Arc::new(HookFileSystem::new(rig.disk.clone()));
+        let listings = Arc::new(AtomicUsize::new(0));
+        let broken = Arc::new(AtomicBool::new(false));
+        let (count, fail) = (listings.clone(), broken.clone());
+        hooks.set_enumerate_files_hook(Some(Arc::new(move |directory: &Path| {
+            if directory != Path::new(BACKUPS) {
+                return None;
+            }
+            count.fetch_add(1, Ordering::SeqCst);
+            fail.load(Ordering::SeqCst).then(|| io::Error::other("listing refused"))
+        })));
+        Self {
+            rig,
+            hooks,
+            listings,
+            broken,
+        }
+    }
+
+    fn store(&self, cap: u64) -> BackupStore {
+        BackupStore::new(self.hooks.clone(), PathBuf::from(BACKUPS), cap)
+    }
+
+    /// Saves 100 bytes that differ for every `n`.
+    fn save(&self, store: &BackupStore, n: usize) -> PathBuf {
+        let bytes = format!("{n:0100}").into_bytes();
+        store
+            .save(self.rig.replacer.as_ref(), Path::new(SIDECAR), &bytes)
+            .unwrap()
+    }
+
+    fn listings(&self) -> usize {
+        self.listings.load(Ordering::SeqCst)
+    }
+}
+
+#[test]
+fn a_store_without_usage_lists_at_every_save() {
+    let listed = Listed::new();
+    let store = listed.store(10_000);
+    for n in 1..=3 {
+        listed.save(&store, n);
+        assert_eq!(listed.listings(), n);
+    }
+}
+
+#[test]
+fn a_store_with_usage_lists_at_the_first_save_and_again_after_64_more() {
+    let listed = Listed::new();
+    let store = listed.store(MIN_BACKUP_CAP_BYTES).with_usage(Arc::default());
+    for n in 1..=64 {
+        listed.save(&store, n);
+        assert_eq!(listed.listings(), 1, "save {n}");
+    }
+    listed.save(&store, 65);
+    assert_eq!(listed.listings(), 2);
+}
+
+#[test]
+fn crossing_the_cap_lists_at_once_and_leaves_room_below_it() {
+    let listed = Listed::new();
+    let store = listed.store(1_000).with_usage(Arc::default());
+    for n in 1..=10 {
+        listed.save(&store, n);
+    }
+    assert_eq!((listed.listings(), listed.rig.backups("xmp").len()), (1, 10));
+
+    let newest = listed.save(&store, 11);
+
+    assert_eq!(listed.listings(), 2);
+    assert_eq!(listed.rig.backups("xmp").len(), 9, "900 bytes: not above 950");
+    assert!(listed.rig.disk.file_exists(&newest));
+    listed.save(&store, 12);
+    assert_eq!(listed.listings(), 2, "the room left needs no listing");
+}
+
+#[test]
+fn a_cap_below_one_backup_keeps_the_new_one_with_usage() {
+    let listed = Listed::new();
+    let store = listed.store(1).with_usage(Arc::default());
+    let first = listed.save(&store, 1);
+    assert_eq!(listed.rig.backups("xmp"), [first]);
+
+    let second = listed.save(&store, 2);
+
+    assert_eq!(listed.rig.backups("xmp"), [second]);
+    assert_eq!(listed.listings(), 2);
+}
+
+#[test]
+fn a_failed_listing_makes_the_next_save_list_again() {
+    let listed = Listed::new();
+    let store = listed.store(10_000).with_usage(Arc::default());
+    listed.broken.store(true, Ordering::SeqCst);
+    let first = listed.save(&store, 1);
+    assert!(listed.rig.disk.file_exists(&first));
+    assert_eq!(listed.listings(), 1);
+
+    listed.broken.store(false, Ordering::SeqCst);
+    listed.save(&store, 2);
+    assert_eq!(listed.listings(), 2);
+    listed.save(&store, 3);
+    assert_eq!(listed.listings(), 2);
+}
+
+#[test]
+fn a_lowered_cap_is_applied_at_the_next_save() {
+    let listed = Listed::new();
+    let usage = Arc::new(BackupUsage::default());
+    let wide = listed.store(10_000).with_usage(usage.clone());
+    for n in 1..=3 {
+        listed.save(&wide, n);
+    }
+
+    let newest = listed.save(&listed.store(150).with_usage(usage), 4);
+
+    assert_eq!(listed.listings(), 2);
+    assert_eq!(listed.rig.backups("xmp"), [newest]);
+}
+
+#[test]
+fn backups_of_another_process_are_seen_after_64_saves() {
+    let listed = Listed::new();
+    let store = listed.store(10_000).with_usage(Arc::default());
+    listed.save(&store, 1);
+    let foreign = format!(r"{BACKUPS}\foreign.xmp");
+    listed
+        .rig
+        .disk
+        .add_file_at(&foreign, &[b' '; 20_000], DateTimeUtc::from_ticks(1_000).unwrap());
+    for n in 2..=64 {
+        listed.save(&store, n);
+    }
+    assert!(listed.rig.disk.file_exists(Path::new(&foreign)));
+
+    listed.save(&store, 65);
+
+    assert!(!listed.rig.disk.file_exists(Path::new(&foreign)));
+    assert_eq!(listed.rig.backups("xmp").len(), 65);
+    assert_eq!(listed.listings(), 2);
 }
