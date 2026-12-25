@@ -577,6 +577,13 @@ fn a_photo_or_sidecar_that_goes_away_while_it_is_read_leaves_the_photo_unread() 
 /// The listing breaks off before the sidecars; the fake file system cannot fail part-way.
 struct BrokenListing(Arc<FakeFileSystem>);
 
+/// Runs `job` right after the first question whether `folder` is there, as another window would.
+struct Meanwhile {
+    disk: Arc<FakeFileSystem>,
+    folder: PathBuf,
+    job: Mutex<Option<BackgroundJob>>,
+}
+
 impl FileSystem for BrokenListing {
     fn enumerate_files_with_stat(
         &self,
@@ -644,6 +651,66 @@ impl FileSystem for BrokenListing {
 
     fn create_directory(&self, path: &Path) -> io::Result<()> {
         self.0.create_directory(path)
+    }
+}
+
+impl FileSystem for Meanwhile {
+    fn file_exists(&self, path: &Path) -> bool {
+        self.disk.file_exists(path)
+    }
+
+    fn directory_exists(&self, path: &Path) -> bool {
+        let there = self.disk.directory_exists(path);
+        if path == self.folder
+            && let Some(job) = self.job.lock().expect("job").take()
+        {
+            job();
+        }
+        there
+    }
+
+    fn get_file_stat(&self, path: &Path) -> Option<FileStat> {
+        self.disk.get_file_stat(path)
+    }
+
+    fn move_file(&self, source: &Path, destination: &Path) -> io::Result<()> {
+        self.disk.move_file(source, destination)
+    }
+
+    fn copy_file(&self, source: &Path, destination: &Path) -> io::Result<()> {
+        self.disk.copy_file(source, destination)
+    }
+
+    fn delete(&self, path: &Path) -> io::Result<()> {
+        self.disk.delete(path)
+    }
+
+    fn open_read_shared(&self, path: &Path, buffer_size: usize) -> io::Result<Box<dyn ReadSeek>> {
+        self.disk.open_read_shared(path, buffer_size)
+    }
+
+    fn open_append(&self, path: &Path, durable: bool) -> io::Result<Box<dyn AppendStream>> {
+        self.disk.open_append(path, durable)
+    }
+
+    fn write_all_text_atomic(&self, path: &Path, text: &str, durable: bool) -> io::Result<()> {
+        self.disk.write_all_text_atomic(path, text, durable)
+    }
+
+    fn read_all_text(&self, path: &Path) -> io::Result<String> {
+        self.disk.read_all_text(path)
+    }
+
+    fn enumerate_files(&self, directory: &Path, pattern: &str) -> io::Result<Vec<PathBuf>> {
+        self.disk.enumerate_files(directory, pattern)
+    }
+
+    fn enumerate_directories(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
+        self.disk.enumerate_directories(directory)
+    }
+
+    fn create_directory(&self, path: &Path) -> io::Result<()> {
+        self.disk.create_directory(path)
     }
 }
 
@@ -761,4 +828,183 @@ fn a_change_the_app_makes_while_a_folder_is_listed_leaves_it_asking_for_an_updat
 
     assert_eq!((summary.read, summary.unsaved_folders), (1, 0));
     assert!(fixture.shard().expect("stored").needs_update());
+}
+
+const SUB: &str = r"D:\Lib\sub";
+
+/// The root is a library folder; it and `sub` are indexed.
+fn library_with_sub(label: &str) -> Fixture {
+    let fixture = Fixture::new(label);
+    fixture.store.add_root(ROOT).expect("root");
+    fixture.add("a.jpg", b"a");
+    fixture.add(r"sub\c.jpg", b"c");
+    fixture.scan();
+    assert!(fixture.indexed(SUB));
+    fixture
+}
+
+impl Fixture {
+    fn indexed(&self, folder: &str) -> bool {
+        self.store.read_shard(folder).expect("shard").is_some()
+    }
+
+    /// Deletes the folder `relative` with the one file `name` in it.
+    fn remove_folder(&self, relative: &str, name: &str) {
+        let folder = PathBuf::from(ROOT).join(relative);
+        self.disk.delete(&folder.join(name)).expect("delete");
+        assert!(self.disk.try_delete_empty_directory(&folder));
+    }
+
+    fn write_empty_index(&self, folder: &str) {
+        let shard = Shard {
+            folder: folder.to_owned(),
+            ..Shard::default()
+        };
+        self.store.write_shard(&shard).expect("write");
+    }
+}
+
+#[test]
+fn a_complete_scan_removes_the_index_of_a_folder_that_is_gone() {
+    let fixture = library_with_sub("clean-gone");
+    fixture.remove_folder("sub", "c.jpg");
+
+    fixture.scan();
+
+    assert!(!fixture.indexed(SUB));
+    assert!(fixture.indexed(ROOT));
+}
+
+#[test]
+fn an_offline_root_keeps_every_index() {
+    let fixture = library_with_sub("clean-offline");
+
+    fixture
+        .scanner_over(Arc::new(FakeFileSystem::new()), Arc::new(FakeGate::default()))
+        .scan(&[ROOT.to_owned()], OPTIONS, &CancelToken::new(), &mut |_| {});
+
+    assert!(fixture.indexed(ROOT));
+    assert!(fixture.indexed(SUB));
+}
+
+#[test]
+fn a_listing_that_is_refused_or_breaks_off_keeps_the_index_of_a_gone_folder() {
+    let fixture = library_with_sub("clean-incomplete");
+    fixture.add(r"locked\d.jpg", b"d");
+    fixture.remove_folder("sub", "c.jpg");
+    let locked = PathBuf::from(ROOT).join("locked");
+
+    fixture
+        .disk
+        .fail(FsOp::EnumerateFiles, &locked, io::ErrorKind::PermissionDenied);
+    assert_eq!(fixture.scan().unreadable_folders, 1);
+    assert!(fixture.indexed(SUB));
+
+    fixture.disk.clear_faults();
+    let broken = Arc::new(BrokenListing(fixture.disk.clone()));
+    fixture.scanner_over(broken, Arc::new(FakeGate::default())).scan(
+        &[ROOT.to_owned()],
+        OPTIONS,
+        &CancelToken::new(),
+        &mut |_| {},
+    );
+    assert!(fixture.indexed(SUB));
+
+    fixture.scan();
+    assert!(!fixture.indexed(SUB));
+}
+
+#[test]
+fn a_folder_that_a_rule_leaves_out_keeps_its_index() {
+    let fixture = library_with_sub("clean-hidden");
+    fixture.disk.set_hidden(SUB);
+
+    assert_eq!(fixture.scan().skipped_folders, 1);
+
+    assert!(fixture.indexed(SUB));
+}
+
+#[test]
+fn a_library_folder_inside_the_scanned_one_keeps_its_indexes_while_it_is_not_there() {
+    let inner = r"D:\Lib\inner";
+    let deep = r"D:\Lib\inner\deep";
+    let fixture = Fixture::new("clean-nested");
+    fixture.store.add_root(ROOT).expect("root");
+    fixture.store.add_root(inner).expect("root");
+    fixture.add(r"inner\c.jpg", b"c");
+    fixture.add(r"inner\deep\d.jpg", b"d");
+    fixture.scan();
+    fixture.remove_folder(r"inner\deep", "d.jpg");
+    fixture.remove_folder("inner", "c.jpg");
+
+    fixture.scan();
+
+    assert!(fixture.indexed(inner) && fixture.indexed(deep));
+
+    fixture.store.remove_root(inner).expect("remove");
+    fixture.scan();
+
+    assert!(!fixture.indexed(inner) && !fixture.indexed(deep));
+}
+
+#[test]
+fn a_folder_renamed_only_by_letter_case_keeps_its_index() {
+    let fixture = library_with_sub("clean-case");
+    fixture.remove_folder("sub", "c.jpg");
+    fixture.add(r"Sub\c.jpg", b"c");
+
+    fixture.scan();
+
+    assert!(fixture.indexed(r"D:\Lib\Sub"));
+    assert_eq!(fixture.store.shard_files().expect("files").len(), 2);
+}
+
+#[test]
+fn an_index_outside_every_library_folder_is_removed_unless_the_scan_was_stopped() {
+    let other = r"D:\Elsewhere";
+    let fixture = Fixture::new("clean-outside");
+    fixture.add("a.jpg", b"a");
+    fixture.write_empty_index(other);
+    // Without a library folder nothing says what is outside.
+    fixture.scan();
+    assert!(fixture.indexed(other));
+
+    fixture.store.add_root(ROOT).expect("root");
+    let stopped = CancelToken::new();
+    stopped.cancel();
+    fixture.scan_with(OPTIONS, &stopped);
+    assert!(fixture.indexed(other));
+
+    fixture.scan();
+    assert!(!fixture.indexed(other));
+    assert!(fixture.indexed(ROOT));
+}
+
+#[test]
+fn an_index_that_another_window_writes_before_it_is_removed_stays() {
+    let fixture = library_with_sub("clean-meanwhile");
+    fixture.remove_folder("sub", "c.jpg");
+    let (disk, store) = (fixture.disk.clone(), Arc::clone(&fixture.store));
+    let job: BackgroundJob = Box::new(move || {
+        disk.add_file(PathBuf::from(SUB).join("new.jpg"), b"new");
+        let shard = Shard {
+            folder: SUB.to_owned(),
+            ..Shard::default()
+        };
+        store.write_shard(&shard).expect("write");
+    });
+    let meanwhile = Arc::new(Meanwhile {
+        disk: fixture.disk.clone(),
+        folder: PathBuf::from(SUB),
+        job: Mutex::new(Some(job)),
+    });
+
+    fixture.scanner_over(meanwhile, Arc::new(FakeGate::default())).scan(
+        &[ROOT.to_owned()],
+        OPTIONS,
+        &CancelToken::new(),
+        &mut |_| {},
+    );
+
+    assert!(fixture.indexed(SUB));
 }

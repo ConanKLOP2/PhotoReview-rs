@@ -8,6 +8,9 @@
 //!   may have missed its sidecar;
 //! - the index of a folder is written when the folder is done, every [`SAVE_EVERY_SECONDS`] within a larger one and
 //!   when the scan is stopped, and only if it differs from the stored one;
+//! - a scan that was not stopped deletes the indexes of folders outside every library folder. When it also walked and
+//!   wrote everything, it deletes those of folders that are gone from below the scanned ones; never while a library
+//!   folder that holds them is not there, as [`find_again`] needs them;
 //! - `Export` and `Merged` folders, hidden and system folders and folders already walked under another path (a
 //!   junction) are left out; a folder the user added is walked whatever it is;
 //! - [`find_again`] moves a folder that is not there any more to where the user says it is now. What is new is written
@@ -28,7 +31,7 @@ use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::index::{
     FolderListing, LibraryFollow, LibraryStore, ListedPhoto, PhotoRecord, PhotoStamps, SettingsMarks, Shard, Staleness,
-    diff, is_within, moved_path,
+    diff, is_within, moved_path, shard_file_name,
 };
 use pr_core::library::json_store::StoreError;
 use pr_core::library::meta::{ExifMeta, XmpMeta};
@@ -148,6 +151,8 @@ impl LibraryScanner {
             names: None,
         };
         let mut waiting: VecDeque<(PathBuf, usize)> = roots.iter().map(|root| (PathBuf::from(root), 0)).collect();
+        // The index files of the folders walked: they are there, so nothing has to be asked about them.
+        let mut walked: HashSet<String> = HashSet::new();
         // The real paths walked, so that a junction cannot make a loop.
         let mut visited: HashSet<String> = HashSet::new();
         while let Some((folder, depth)) = waiting.pop_front() {
@@ -170,6 +175,7 @@ impl LibraryScanner {
                 break;
             }
             run.summary.folders += 1;
+            walked.extend(folder.to_str().map(shard_file_name));
             let listed = self.scan_folder(&folder, &mut run);
             if cancel.is_canceled() {
                 break;
@@ -180,8 +186,95 @@ impl LibraryScanner {
             }
             (run.report)(&run.summary);
         }
+        self.remove_old_indexes(roots, &walked, &run.summary, cancel);
         run.summary.canceled = cancel.is_canceled();
         run.summary
+    }
+
+    /// Deletes the indexes that nothing needs any more; see the module.
+    fn remove_old_indexes(
+        &self,
+        scanned: &[String],
+        walked: &HashSet<String>,
+        summary: &ScanSummary,
+        cancel: &CancelToken,
+    ) {
+        if cancel.is_canceled() {
+            return;
+        }
+        // A folder that was not listed, or one whose index was not written, may be where the missing photos are now.
+        let complete = summary.unreadable_folders == 0 && summary.unsaved_folders == 0 && !summary.folder_limit_reached;
+        let scanned = if complete { scanned } else { &[] };
+        let files = match self.store.shard_files() {
+            Ok(files) => files,
+            Err(error) => {
+                self.log
+                    .warn(&format!("library scan: cannot list the indexes: {error}"));
+                return;
+            }
+        };
+        let Some(library) = self.library_roots() else {
+            return;
+        };
+        for file in files {
+            let name = file.file_name().and_then(|name| name.to_str());
+            if name.is_some_and(|name| walked.contains(name)) {
+                continue;
+            }
+            if !self.wait_for_preload(cancel) {
+                return;
+            }
+            let Ok(Some(shard)) = self.store.read_shard_file(&file) else {
+                continue;
+            };
+            if !self.is_unneeded(&shard.folder, &library, scanned) {
+                continue;
+            }
+            // Asked again under the lock of the index: another window may have added the folder and written it.
+            let removed = self.store.delete_shard_file_if(&file, |held| {
+                self.library_roots()
+                    .is_some_and(|library| self.is_unneeded(&held.folder, &library, scanned))
+            });
+            match removed {
+                Ok(true) => self
+                    .log
+                    .info(&format!("library scan: removed the index of {}", shard.folder)),
+                Ok(false) => {}
+                Err(error) => self.log.warn(&format!(
+                    "library scan: cannot remove the index of {}: {error}",
+                    shard.folder
+                )),
+            }
+        }
+    }
+
+    /// The library folders; `None` when there is none or they cannot be read, and then no index is deleted.
+    fn library_roots(&self) -> Option<Vec<String>> {
+        match self.store.roots() {
+            Ok(roots) => (!roots.is_empty()).then_some(roots),
+            Err(error) => {
+                self.log
+                    .warn(&format!("library scan: cannot read the library folders: {error}"));
+                None
+            }
+        }
+    }
+
+    /// Whether the index of `folder` can go: no library folder holds it, or it is gone from below one of `scanned`
+    /// while every folder of the two lists that holds it is there.
+    fn is_unneeded(&self, folder: &str, library: &[String], scanned: &[String]) -> bool {
+        if !library.iter().any(|root| is_within(folder, root)) {
+            return true;
+        }
+        let exists = |path: &str| self.file_system.directory_exists(Path::new(path));
+        // The folder first, then the ones above it: a drive that goes away in between keeps the index.
+        scanned.iter().any(|root| is_within(folder, root))
+            && !exists(folder)
+            && scanned
+                .iter()
+                .chain(library)
+                .filter(|root| is_within(folder, root))
+                .all(|root| exists(root))
     }
 
     /// `false` when the scan was stopped.
@@ -648,7 +741,31 @@ pub fn find_again(stores: FindStores<'_>, old: &str, new: &str) -> Result<FindOu
     }
     drop(known);
 
+    copy_indexes(library, &under, old, new)?;
+    let mut moves = PathKeyMap::new();
+    for collection in collections.load()? {
+        for member in collection.members {
+            if let Some(moved) = moved_path(&member, old, new) {
+                moves.insert(member, moved);
+            }
+        }
+    }
+    collections.follow(&moves)?;
+    searches.move_folder(old, new)?;
+    library.move_roots(old, new)?;
+    // A scan in another window may have taken a copy for one outside the library before the move was written. A
+    // failure only loses a cache.
+    let _ = copy_indexes(library, &under, old, new);
     for file in &under {
+        // One that stays is under no root, so no search reads it.
+        let _ = library.delete_shard_file(file);
+    }
+    Ok(FindOutcome::Moved)
+}
+
+/// Writes the indexes in `files`, of folders under `old`, for the same folders under `new`.
+fn copy_indexes(library: &LibraryStore, files: &[PathBuf], old: &str, new: &str) -> Result<(), StoreError> {
+    for file in files {
         let Ok(Some(mut shard)) = library.read_shard_file(file) else {
             continue;
         };
@@ -661,20 +778,5 @@ pub fn find_again(stores: FindStores<'_>, old: &str, new: &str) -> Result<FindOu
             library.write_shard(&shard)?;
         }
     }
-    let mut moves = PathKeyMap::new();
-    for collection in collections.load()? {
-        for member in collection.members {
-            if let Some(moved) = moved_path(&member, old, new) {
-                moves.insert(member, moved);
-            }
-        }
-    }
-    collections.follow(&moves)?;
-    searches.move_folder(old, new)?;
-    library.move_roots(old, new)?;
-    for file in &under {
-        // One that stays is under no root, so no search reads it.
-        let _ = library.delete_shard_file(file);
-    }
-    Ok(FindOutcome::Moved)
+    Ok(())
 }
