@@ -65,3 +65,9 @@ Each file states its status in its first lines. "PROPOSED-DECISIONS" is `docs/PR
 | [`ADR-D-2026-11-03-file-action-gate-token.md`](ADR-D-2026-11-03-file-action-gate-token.md) | Accepted (owner chose option C, 2026-11-03) | P-71 option C; PARITY row `D-file-action-gate-token` |
 | [`ADR-D-2026-11-03-settings-backup-failure.md`](ADR-D-2026-11-03-settings-backup-failure.md) | Accepted (owner confirmed option A, 2026-11-01) | P-66; PARITY row `D-settings-newer-backup-failure` |
 | [`ADR-R-12-blank-rename-source.md`](ADR-R-12-blank-rename-source.md) | Accepted (2026-10-26, standing instruction, W9-R1 D-W9R-12) | no P row (P-49 covers D-W9R-1..14); see PARITY and `WAVE-9-PLAN` |
+| [`ADR-D-2026-12-26-local-adjustments.md`](ADR-D-2026-12-26-local-adjustments.md) | Proposed, acted on (2026-12-26, choices not confirmed) | PARITY rows `D-lr2-locals-*`, `D-lr2-spot-*`, `D-lr2-brush`, `D-lr2-neutral` |
+| [`ADR-D-2026-12-26-presence-and-lens.md`](ADR-D-2026-12-26-presence-and-lens.md) | Proposed, acted on (2026-12-26, choices not confirmed; patent check open) | PARITY rows `D-lr2-clarity`, `D-lr2-dehaze-texture`, `D-lr2-lens*` |
+| [`ADR-D-2026-12-26-raw-sensor-develop.md`](ADR-D-2026-12-26-raw-sensor-develop.md) | Proposed, acted on (2026-12-26, choices not confirmed) | PARITY rows `D-lr2-raw-*` |
+| [`ADR-D-2026-12-26-library.md`](ADR-D-2026-12-26-library.md) | Proposed, acted on (2026-12-26, choices not confirmed) | PARITY rows `D-lr2-library-*`, `D-lr2-saved-filters`, `D-lr2-list-*` |
+| [`ADR-D-2026-12-26-versions.md`](ADR-D-2026-12-26-versions.md) | Proposed, acted on (2026-12-26, choices not confirmed) | PARITY rows `D-lr2-versions*` |
+| [`ADR-D-2026-12-26-blend-and-panorama.md`](ADR-D-2026-12-26-blend-and-panorama.md) | Proposed, acted on (2026-12-26, choices not confirmed) | PARITY rows `D-lr2-blend`, `D-lr2-panorama` |

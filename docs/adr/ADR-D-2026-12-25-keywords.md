@@ -23,18 +23,14 @@ A keyword change says which words to add or to remove (`KeywordEdit`); it never 
 
 ## Sidecar before embedded words
 
-The sidecar is shown before the words inside a JPEG, also right after the first keyword creates one. So that no word disappears, a sidecar created for a RAW+JPEG pair by adding a keyword starts with the words the JPEG shows, followed by the added ones. Those copied words count as added: Undo takes them out of the sidecar again (the JPEG keeps its own). The JPEG itself gets only the words that were asked for. This happens only with the JPEG switch on; with it off, the words inside a JPEG are not shown in the first place.
+The sidecar is shown before the values inside a JPEG. So that nothing disappears, a sidecar created for a RAW+JPEG pair, by a keyword, rating, flag or label, starts with the rating, flag, label and words the JPEG shows; the change is written on top (2026-12-26). Undo goes back to those values. The JPEG itself gets only the asked change. This happens only with the JPEG switch on; with it off, the values inside a JPEG are not shown in the first place.
 
-If the words of the JPEG cannot be taken over, no sidecar is created: when the JPEG cannot be read just then (the sidecar part fails and is reported; the JPEG write is still tried), and when its keyword lists are refused (only the JPEG write is tried, and it refuses them).
-
-Consequence of "copied words count as added": after that Undo the new sidecar stays without words, so the app shows none for the pair although the JPEG still has its own, and a later keyword starts from the empty sidecar (the JPEG's words stay hidden, no byte of them is lost). Recording only the asked words would instead leave the copied ones in the sidecar; that was not chosen.
-
-A rating that creates the sidecar copies no keywords.
+If the words of the JPEG cannot be taken over, no sidecar is created: when the JPEG cannot be read just then (the sidecar part fails and is reported; the JPEG write is still tried), and when its keyword lists are refused (only the JPEG write is tried, and it refuses them). A rating, flag or label still creates its sidecar when the JPEG is gone or its keyword lists are refused: then it shows no word that could be hidden.
 
 ## What Undo does not restore
 
 - The attributes and the position of a removed item (it comes back at the end of the list). The backup has the old bytes.
-- A sidecar created by the change stays, without the words; it then hides the words inside the JPEG.
+- A sidecar created by the change stays, with the values it took over.
 
 ## Not done
 
