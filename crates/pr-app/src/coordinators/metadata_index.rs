@@ -21,6 +21,7 @@
 //! The view model owns the index on the UI thread and hands the worker's [`IndexEvent`] back to
 //! [`MetadataIndex::complete`] (plan PR L5).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -526,12 +527,23 @@ impl MetadataIndex {
 
     /// What is known about `photo`, with the changes of this window over what was read.
     pub fn meta(&self, photo: &str) -> PhotoMeta {
-        let mut meta = self
-            .entries
-            .get(&ignore_case_key(photo))
-            .map(|entry| entry.meta.clone())
-            .unwrap_or_default();
-        if let (Loaded::Ready(xmp), Some(changed)) = (&mut meta.xmp, self.changed.get(&metadata_key(photo))) {
+        self.meta_cow(photo).into_owned()
+    }
+
+    /// [`meta`](Self::meta) without a copy, unless this window changed a field of `photo`.
+    pub fn meta_cow(&self, photo: &str) -> Cow<'_, PhotoMeta> {
+        // Nothing is laid over an unread sidecar, so an unknown photo is just the default.
+        let Some(entry) = self.entries.get(&ignore_case_key(photo)) else {
+            return Cow::Owned(PhotoMeta::default());
+        };
+        if self.changed.is_empty() || entry.meta.xmp.ready().is_none() {
+            return Cow::Borrowed(&entry.meta);
+        }
+        let Some(changed) = self.changed.get(&metadata_key(photo)) else {
+            return Cow::Borrowed(&entry.meta);
+        };
+        let mut meta = entry.meta.clone();
+        if let Loaded::Ready(xmp) = &mut meta.xmp {
             if let Some(noted) = &changed.rating {
                 xmp.rating = noted.value;
             }
@@ -542,7 +554,7 @@ impl MetadataIndex {
                 xmp.label = label.as_ref().map(|label| self.names.text_of(label).to_owned());
             }
         }
-        meta
+        Cow::Owned(meta)
     }
 
     /// True while a requested value is not reported yet.

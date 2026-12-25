@@ -1,6 +1,7 @@
 //! Rust-only: `pr_app::coordinators::metadata_index` (plan PR L4). No C# twin. Fake source, gate and runner: no test
 //! waits for time or for a thread.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -797,4 +798,57 @@ fn the_pending_count_follows_every_change_of_an_entry() {
     assert_pending(&f.index, 1);
     f.index.reset();
     assert_pending(&f.index, 0);
+}
+
+/// Whether `meta_cow` had to copy `photo`; `meta` must say the same.
+fn copied(index: &MetadataIndex, photo: &str) -> bool {
+    let meta = index.meta_cow(photo);
+    assert_eq!(*meta, index.meta(photo), "{photo}");
+    matches!(meta, Cow::Owned(_))
+}
+
+#[test]
+fn meta_cow_copies_only_a_photo_this_window_changed() {
+    let mut f = Fixture::new();
+    let photos = [
+        r"C:\p\a.jpg",
+        r"C:\p\a.cr3",
+        r"C:\p\b.jpg",
+        r"C:\p\c.jpg",
+        r"C:\p\d.jpg",
+    ];
+    f.index.request(photos, BOTH);
+    f.index.request([r"C:\p\unread.jpg"], EXIF);
+    f.settle();
+    for photo in photos.into_iter().chain([r"C:\p\unread.jpg"]) {
+        assert!(!copied(&f.index, photo), "{photo}");
+    }
+    assert_eq!(
+        *f.index.meta_cow(r"C:\p\unknown.jpg"),
+        f.index.meta(r"C:\p\unknown.jpg")
+    );
+    assert_eq!(f.index.meta_cow(r"C:\p\unknown.jpg").xmp, Loaded::Pending);
+
+    f.index.note_change(r"C:\p\a.jpg", &stars(5));
+    f.index.note_change(r"C:\p\b.jpg", &XmpChange::Flag(Flag::Rejected));
+    f.index.note_change(r"C:\p\c.jpg", &XmpChange::Label(Some(Label::Red)));
+    f.index.note_change(r"C:\p\d.jpg", &XmpChange::Label(None));
+    f.index.note_change(r"C:\p\unread.jpg", &stars(5));
+
+    // The RAW shares the change of its JPEG.
+    for photo in [r"C:\p\a.jpg", r"C:\p\a.cr3"] {
+        assert!(copied(&f.index, photo), "{photo}");
+        assert_eq!(f.rating(photo), Some(5), "{photo}");
+    }
+    let xmp = |photo: &str| {
+        assert!(copied(&f.index, photo), "{photo}");
+        f.index.meta_cow(photo).xmp.ready().cloned().expect("read")
+    };
+    assert_eq!(xmp(r"C:\p\b.jpg").flag, FlagValue::Reject);
+    let red = LabelNames::default().text_of(&Label::Red).to_owned();
+    assert_eq!(xmp(r"C:\p\c.jpg").label, Some(red));
+    assert_eq!(xmp(r"C:\p\d.jpg").label, None);
+    // Its sidecar is not read yet: nothing to lay the change over.
+    assert!(!copied(&f.index, r"C:\p\unread.jpg"));
+    assert_eq!(f.index.meta_cow(r"C:\p\unread.jpg").xmp, Loaded::Pending);
 }

@@ -60,6 +60,12 @@ impl Rig {
             .collect()
     }
 
+    /// `member` of the photo on screen and `in_folder`, for each collection of the menu.
+    fn menu_counts(&self) -> Vec<(bool, usize)> {
+        let state = self.env.vm.collection_menu_state().expect("menu");
+        state.items.iter().map(|item| (item.member, item.in_folder)).collect()
+    }
+
     fn badge(&self) -> String {
         self.env.vm.overlay_model().metadata_badge_text
     }
@@ -106,6 +112,26 @@ fn the_key_puts_the_photo_into_the_quick_collection_and_takes_it_out_again() {
 }
 
 #[test]
+fn a_toggle_updates_the_member_and_the_count_of_the_folder() {
+    let mut rig = Rig::new();
+    rig.answer(Some("Trip"));
+    rig.choose(&CollectionAction::New);
+    assert_eq!(
+        rig.menu_counts(),
+        [(false, 0), (false, 0)],
+        "no collection has a member"
+    );
+
+    rig.env.vm.toggle_quick_collection();
+    rig.env.settle();
+    assert_eq!(rig.menu_counts(), [(true, 1), (false, 0)]);
+
+    rig.env.vm.toggle_quick_collection();
+    rig.env.settle();
+    assert_eq!(rig.menu_counts(), [(false, 0), (false, 0)]);
+}
+
+#[test]
 fn fast_keys_are_written_in_their_order() {
     let mut rig = Rig::new();
 
@@ -132,6 +158,7 @@ fn both_files_of_a_capture_pair_are_members() {
     rig.env.settle();
 
     assert_eq!(rig.contents(), ["Quick Collection: 1.jpg,1.cr3"]);
+    assert_eq!(rig.menu_counts(), [(true, 1)], "a capture counts once");
 }
 
 #[test]

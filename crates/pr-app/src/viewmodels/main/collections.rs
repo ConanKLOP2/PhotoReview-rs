@@ -138,6 +138,10 @@ impl CollectionsState {
             .find_map(|(collection, keys)| eq_ignore_case(&collection.name, name).then_some(keys))
     }
 
+    fn any_member(&self) -> bool {
+        self.list.iter().any(|(_, keys)| !keys.is_empty())
+    }
+
     /// One of the image files of `entry` is in the collection `name`.
     pub(super) fn holds(&self, name: &str, entry: &CatalogEntry) -> bool {
         self.members(name)
@@ -577,7 +581,12 @@ impl MainViewModel {
 
     /// Every collection, the Quick Collection first; `mine` are the keys of the files of the photo asked about.
     fn collection_items(&self, mine: &[String]) -> Vec<CollectionItem> {
-        let folder: Vec<Vec<String>> = self.catalog.base_entries().iter().map(entry_keys).collect();
+        // Without any member every count is zero, whatever the folder holds.
+        let folder: Vec<Vec<String>> = if self.collections.any_member() {
+            self.catalog.base_entry_refs().into_iter().map(entry_keys).collect()
+        } else {
+            Vec::new()
+        };
         let shown = self.library_collection();
         let item = |name: &str| {
             let members = self.collections.members(name);
