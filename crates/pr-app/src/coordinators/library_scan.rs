@@ -186,8 +186,9 @@ impl LibraryScanner {
             }
             (run.report)(&run.summary);
         }
-        self.remove_old_indexes(roots, &walked, &run.summary, cancel);
+        // A stop from here on leaves no folder unread.
         run.summary.canceled = cancel.is_canceled();
+        self.remove_old_indexes(roots, &walked, &run.summary, cancel);
         run.summary
     }
 

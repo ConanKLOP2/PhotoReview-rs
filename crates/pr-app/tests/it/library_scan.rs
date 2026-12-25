@@ -15,7 +15,7 @@ use pr_core::abstractions::{
     AppendStream, FileStat, FileSystem, ReadSeek, SkippedEntry, SkippedKind, SourceReadPriority,
 };
 use pr_core::io::physical::PhysicalFileSystem;
-use pr_core::library::index::{LibraryFollow, LibraryStore, Shard, Staleness};
+use pr_core::library::index::{LibraryFollow, LibraryStore, Shard, Staleness, shard_file_name};
 use pr_core::library::meta::{ExifMeta, Stars, XmpMeta};
 use pr_core::metadata::{LabelNames, Rating, XmpChange};
 use pr_core::sync::CancelToken;
@@ -912,6 +912,27 @@ fn a_listing_that_is_refused_or_breaks_off_keeps_the_index_of_a_gone_folder() {
 
     fixture.scan();
     assert!(!fixture.indexed(SUB));
+}
+
+#[test]
+fn an_index_that_cannot_be_written_keeps_the_one_of_a_gone_folder() {
+    let fixture = library_with_sub("clean-unsaved");
+    fixture.add(r"moved\c.jpg", b"c");
+    fixture.remove_folder("sub", "c.jpg");
+    // A folder where the index of `moved` goes.
+    let index = fixture
+        ._temp
+        .join("library-index")
+        .join(shard_file_name(r"D:\Lib\moved"));
+    std::fs::create_dir(&index).expect("block the index");
+
+    assert_eq!(fixture.scan().unsaved_folders, 1);
+    assert!(fixture.indexed(SUB), "the photo of `moved` is only here");
+
+    std::fs::remove_dir(&index).expect("unblock");
+    fixture.scan();
+    assert!(!fixture.indexed(SUB));
+    assert!(fixture.indexed(r"D:\Lib\moved"));
 }
 
 #[test]
