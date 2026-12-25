@@ -150,6 +150,21 @@ fn record_success_after_the_retry_cap_clears_the_cap_so_the_path_is_not_skipped(
     assert_eq!(backoff.note_busy(PATH, &key(1)), 1);
 }
 
+// Rust-only: `record_success` returns early on an empty table; the history that follows must behave as before.
+#[test]
+fn record_success_on_an_empty_table_leaves_a_later_busy_cycle_unchanged() {
+    let backoff = PreloadBusyBackoff::new();
+    backoff.record_success(PATH);
+
+    backoff.begin_pass();
+    assert_eq!(backoff.note_busy(PATH, &key(1)), 1);
+    assert!(backoff.should_skip(PATH, &key(1)));
+    backoff.record_success(&PATH.to_uppercase());
+
+    assert!(!backoff.should_skip(PATH, &key(1)));
+    assert_eq!(backoff.note_busy(PATH, &key(1)), 1);
+}
+
 // C#: PreloadBusyBackoffTests.Clear_DropsTheStateOfEveryPath
 #[test]
 fn clear_drops_the_state_of_every_path() {

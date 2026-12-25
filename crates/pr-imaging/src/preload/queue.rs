@@ -402,8 +402,9 @@ impl RunQueue {
             .ok_or_else(|| QueueError(Box::new(IndexOutOfRange(index))))?;
         let path = entry.path();
         // 6. Already in flight, or failed in this run.
-        let queued_key = ignore_case_key(path);
-        if self.queued.contains(&queued_key) {
+        // With nothing queued the key is only needed for a dispatch.
+        let queued_key = (!self.queued.is_empty()).then(|| ignore_case_key(path));
+        if queued_key.as_ref().is_some_and(|key| self.queued.contains(key)) {
             return Ok(QueueStep::Skipped);
         }
         // 7. The key from the scan's metadata (no stat); only I/O failures are caught.
@@ -429,7 +430,7 @@ impl RunQueue {
             return Ok(QueueStep::Skipped);
         }
         // 10. Dispatch.
-        self.queued.insert(queued_key);
+        self.queued.insert(queued_key.unwrap_or_else(|| ignore_case_key(path)));
         self.headroom.decode_queued_since_check = true;
         self.examined_since_yield = self.examined_since_yield.wrapping_add(1);
         let batch_yield = self.examined_since_yield >= self.workers;
