@@ -47,12 +47,20 @@ struct FakeStore {
     copies: AtomicBool,
     /// What the next open returns: a read made before a save and delivered after it.
     stale_open: Mutex<Option<EditRecipe>>,
+    /// Every open call, by file name.
+    opens: Mutex<Vec<String>>,
+    /// Opening this file panics.
+    panic_on_open: Mutex<Option<String>>,
     renders: Arc<AtomicUsize>,
 }
 
 impl FakeStore {
     fn saves(&self) -> Vec<(String, i32)> {
         lock(&self.saves).clone()
+    }
+
+    fn opens(&self) -> Vec<String> {
+        lock(&self.opens).clone()
     }
 }
 
@@ -68,6 +76,10 @@ impl EditSource for FakeStore {
     fn reset(&self) {}
 
     fn open(&self, photo: &str) -> Result<EditHandle, String> {
+        let name = MainEnv::leaf(photo);
+        lock(&self.opens).push(name.clone());
+        let panics = lock(&self.panic_on_open).as_deref() == Some(name.as_str());
+        assert!(!panics, "the open of {name} fails");
         if self.refuse_open.load(Ordering::SeqCst) {
             return Err("damaged".to_owned());
         }
@@ -371,7 +383,7 @@ fn a_recycled_photo_is_saved_and_the_next_one_is_edited() {
 
 #[test]
 fn a_rename_during_the_read_reads_the_new_name() {
-    let (mut env, _) = album();
+    let (mut env, store) = album();
     env.vm.toggle_edit_mode();
     assert_eq!(env.runner.count_of(OPEN), 1);
     let from = env.vm.catalog().paths()[0].clone();
@@ -382,10 +394,71 @@ fn a_rename_during_the_read_reads_the_new_name() {
 
     env.vm.on_files_renamed(&renames);
 
-    assert_eq!(env.runner.count_of(OPEN), 2);
+    assert_eq!(env.runner.count_of(OPEN), 1, "the waiting read is replaced");
     settle(&mut env);
+    assert_eq!(store.opens(), ["z.jpg"]);
     assert!(env.vm.is_edit_mode());
     assert_eq!(exposure(&env), Some(0));
+}
+
+#[test]
+fn photos_passed_while_a_read_waits_are_not_read() {
+    let (mut env, store) = album();
+    lock(&store.recipes).insert(
+        "c.jpg".to_owned(),
+        EditRecipe {
+            exposure: 30,
+            ..EditRecipe::default()
+        },
+    );
+    env.vm.toggle_edit_mode();
+
+    let mut at = 0;
+    for to in [1, 2, 1, 0, 1, 2, 1, 0, 1, 2] {
+        if to > at {
+            env.vm.next();
+        } else {
+            env.vm.previous();
+        }
+        at = to;
+        env.settle_holding("the photo", &[OPEN], |env| {
+            env.vm
+                .presenter()
+                .current_presented_path()
+                .map(MainEnv::leaf)
+                .as_deref()
+                == Some(NAMES[to])
+        });
+    }
+    assert_eq!(env.runner.count_of(OPEN), 1);
+    assert!(store.opens().is_empty());
+    settle(&mut env);
+
+    assert_eq!(store.opens(), ["c.jpg"]);
+    assert_eq!(exposure(&env), Some(30));
+}
+
+#[test]
+fn a_read_that_panics_or_fails_does_not_stop_the_next_one() {
+    let (mut env, store) = album();
+    *lock(&store.panic_on_open) = Some("a.jpg".to_owned());
+    env.vm.toggle_edit_mode();
+    settle(&mut env);
+    assert!(!env.vm.is_edit_mode());
+
+    store.refuse_open.store(true, Ordering::SeqCst);
+    env.vm.next();
+    settle(&mut env);
+    env.vm.toggle_edit_mode();
+    settle(&mut env);
+    assert!(!env.vm.is_edit_mode());
+
+    store.refuse_open.store(false, Ordering::SeqCst);
+    env.vm.toggle_edit_mode();
+    settle(&mut env);
+
+    assert_eq!(exposure(&env), Some(0));
+    assert_eq!(store.opens(), ["a.jpg", "b.jpg", "b.jpg"]);
 }
 
 #[test]
@@ -1039,6 +1112,7 @@ fn a_copy_read_before_the_save_ended_is_read_again_and_the_keys_start_from_it() 
     assert!(env.runner.run_tagged(SAVE));
     settle(&mut env);
 
+    assert_eq!(store.opens(), ["a.jpg", "b.jpg", "b.jpg"]);
     assert_eq!(exposure(&env), Some(10));
     assert_eq!(shown_exposure(&env), Some(10));
     assert_eq!(env.vm.status_text(), "Edit: Exposure +0.10");

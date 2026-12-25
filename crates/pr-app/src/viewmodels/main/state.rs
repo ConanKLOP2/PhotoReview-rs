@@ -1094,7 +1094,7 @@ impl MainViewModel {
 
     /// Rust-only (E3): shows edited photos with their edit. Once, before the first photo.
     pub fn set_develop(&mut self, source: Arc<dyn EditSource>, renderer: ToneRenderer) {
-        self.edit.source = Some(Arc::clone(&source));
+        self.set_edit_source(Arc::clone(&source));
         self.presenter.set_develop(source, renderer);
     }
 

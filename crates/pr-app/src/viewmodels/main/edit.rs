@@ -1,11 +1,11 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E4 and E5; ADR-D-2026-12-22): edit mode, what its panel
 //! shows, and the presets and copy/paste of its right-click submenu.
 //!
-//! The mode follows the photo on screen. Its recipe is read on a worker when the mode reaches the photo; keys change
-//! it, the presenter shows it, and it is saved [`EDIT_SAVE_DELAY`] after the last change, or at once when the photo,
-//! the folder or the mode is left. Saves run one at a time. A deferred window close waits for them. A failed save is
-//! kept and tried again at the next of these; one for a picture that is not there any more is dropped, and the session
-//! reads the photo anew.
+//! The mode follows the photo on screen. Its recipe is read on a worker when the mode reaches the photo, one read at a
+//! time: a photo passed while another is read is not read at all. Keys change it, the presenter shows it, and it is
+//! saved [`EDIT_SAVE_DELAY`] after the last change, or at once when the photo, the folder or the mode is left. Saves run
+//! one at a time. A deferred window close waits for them. A failed save is kept and tried again at the next of these;
+//! one for a picture that is not there any more is dropped, and the session reads the photo anew.
 //!
 //! A slider drag is one step (W10): no save delay runs until it ends, and it ends with the drag, a key, an undo or the
 //! photo being left. Before/After shows the unedited photo through the presenter's display look; any change of the
@@ -30,6 +30,7 @@ use pr_core::text::eq_ignore_case;
 
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::{EditHandle, EditLook, EditSource, is_photo_changed};
+use crate::coordinators::latest_job::LatestJob;
 use crate::coordinators::zoom_detail::{IndicatorDelay, catch_job, default_indicator_delay};
 use crate::input::primitives::PointD;
 use crate::input::review_command::{ReviewCommand, ReviewCommandType};
@@ -135,6 +136,8 @@ struct OpenCrop {
 /// The state of edit mode in the view model.
 pub(super) struct EditMode {
     pub(super) source: Option<Arc<dyn EditSource>>,
+    /// Reads the recipe of `(id, photo)` from `source`; set with it.
+    opens: Option<LatestJob<(u64, String)>>,
     delay: IndicatorDelay,
     session: Option<Session>,
     queue: SaveQueue,
@@ -162,6 +165,7 @@ impl Default for EditMode {
     fn default() -> Self {
         Self {
             source: None,
+            opens: None,
             delay: default_indicator_delay(),
             session: None,
             queue: SaveQueue::default(),
@@ -1233,18 +1237,27 @@ impl MainViewModel {
         result
     }
 
-    fn read_edit(&self, id: u64, photo: String) {
-        let Some(source) = self.edit.source.clone() else {
-            return;
-        };
+    /// Connects the recipe store of edit mode.
+    pub(super) fn set_edit_source(&mut self, source: Arc<dyn EditSource>) {
+        self.edit.source = Some(Arc::clone(&source));
         let inbox = self.inbox.clone();
-        self.runner.run(
+        let runner = Arc::clone(&self.runner);
+        self.edit.opens = Some(LatestJob::new(
             OPEN_THREAD,
-            Box::new(move || {
+            runner,
+            move |(id, photo): (u64, String), _, _| {
                 let result = catch_job(|| source.open(&photo), Err);
                 inbox.send(MainEvent::Edit(EditEvent::Opened { id, result }));
-            }),
-        );
+            },
+        ));
+    }
+
+    /// Asks for the recipe of `photo`. A request still waiting is dropped and never answers: every request is for the
+    /// one session, which takes only the answer with its latest id.
+    fn read_edit(&self, id: u64, photo: String) {
+        if let Some(opens) = &self.edit.opens {
+            opens.submit((id, photo));
+        }
     }
 
     fn start_next_save(&mut self) {
