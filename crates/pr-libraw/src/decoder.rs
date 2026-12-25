@@ -876,15 +876,14 @@ pub enum SharedReadError {
     Io(io::Error),
     /// The token was canceled before or between chunks.
     Canceled,
-    /// The file does not fit the memory headroom (twice its length: the read buffer and the shared copy) or the buffer could
-    /// not be allocated.
+    /// Twice the file's length does not fit the memory headroom, or a buffer of its length could not be reserved.
     OutOfMemory,
 }
 
 /// DV-24 (INV-8): the whole file at `path`, read once through a handle opened with `FILE_SHARE_READ | FILE_SHARE_WRITE |
 /// FILE_SHARE_DELETE` (`PhysicalFileSystem::open_read_shared`, the C# `FileShare.ReadWrite | Delete` rule) that is closed before
 /// this returns, so nothing holds the file while LibRaw decodes the bytes. Order: cancel check, open, length (seek to the end),
-/// headroom check (`2 x length`: the `Vec` and the `Arc<[u8]>` copy exist together for an instant), `try_reserve_exact`, then
+/// headroom check (`2 x length`, a conservative margin), a `try_reserve_exact` probe, then one `Arc<[u8]>` filled in place in
 /// chunks of [`SHARED_READ_CHUNK_BYTES`] with a cancel check before each. A file shorter than its measured length is an error.
 pub fn read_file_shared(
     path: &Path,
@@ -905,11 +904,16 @@ pub fn read_file_shared(
     if !needed.is_some_and(|n| memory_headroom::has_headroom(n, info.total_available, info.load)) {
         return Err(SharedReadError::OutOfMemory);
     }
-    let mut buffer: Vec<u8> = Vec::new();
-    buffer
+    // `Arc` cannot be allocated fallibly: a reservation of the same size, dropped at once, turns a plain shortage into an
+    // error. `black_box` keeps the unused allocation from being optimised away.
+    let mut probe: Vec<u8> = Vec::new();
+    probe
         .try_reserve_exact(length)
         .map_err(|_| SharedReadError::OutOfMemory)?;
-    buffer.resize(length, 0);
+    drop(std::hint::black_box(probe));
+    let mut buffer: SourceBytes = std::iter::repeat_n(0u8, length).collect();
+    let bytes = Arc::get_mut(&mut buffer)
+        .ok_or_else(|| SharedReadError::Io(io::Error::other("the new read buffer is already shared")))?;
     let mut filled = 0;
     while filled < length {
         if cancel.is_canceled() {
@@ -917,12 +921,12 @@ pub fn read_file_shared(
         }
         let end = length.min(filled + SHARED_READ_CHUNK_BYTES);
         stream
-            .read_exact(&mut buffer[filled..end])
+            .read_exact(&mut bytes[filled..end])
             .map_err(SharedReadError::Io)?;
         filled = end;
     }
     drop(stream);
-    Ok(Arc::from(buffer))
+    Ok(buffer)
 }
 
 // ------------------------------------------------------------------------------------------------ open, results, errors

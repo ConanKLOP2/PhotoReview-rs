@@ -189,6 +189,34 @@ fn read_file_shared_terminates_for_empty_small_and_multi_chunk_files() {
     }
 }
 
+/// A file cut short after its length was measured (here: by the memory probe, which runs between the length and the first
+/// chunk) is an I/O error, whether the missing bytes are in the first chunk or a later one.
+#[test]
+fn read_file_shared_of_a_file_that_shrinks_is_an_error() {
+    let root = TempRoot::new("n4-read-shrinks");
+    for kept in [0, SHARED_READ_CHUNK_BYTES] {
+        let path = root.join(format!("f{kept}.raw"));
+        std::fs::write(&path, vec![7u8; SHARED_READ_CHUNK_BYTES + 10]).expect("fixture");
+        let cut = path.clone();
+        let probe: Arc<dyn MemoryInfoSource> = Arc::new(move || {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&cut)
+                .and_then(|file| file.set_len(kept as u64))
+                .expect("shrink");
+            MemoryInfo {
+                total_available: 64 << 30,
+                load: 0,
+            }
+        });
+        let read = read_file_shared(&path, &pr_core::sync::CancelToken::none(), probe.as_ref());
+        match read {
+            Err(SharedReadError::Io(error)) => assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof, "{kept}"),
+            other => panic!("kept {kept}: {:?}", other.map(|bytes| bytes.len())),
+        }
+    }
+}
+
 /// Differential test against the independent reference over exhaustive small domains: short tails, 00/FF tails, every 16-bit
 /// segment length, every 6-byte marker/length triple and segments ending near the end of the data. Inputs shorter than 4 bytes
 /// are refused before the tail scan.
