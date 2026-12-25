@@ -4,7 +4,7 @@ Status: Proposed, acted on (2026-12-25; the goal was asked for by the owner, the
 
 ## Context
 
-The owner asked to lower CPU and RAM use and to skip work whose result nobody sees. Every saving below comes from reading the code and counting calls (tests count the calls and reads), **not from measurements**: no CPU, RAM or time figure was measured on the app.
+The owner asked to lower CPU and RAM use and to skip work whose result nobody sees. Every saving below comes from reading the code and counting calls (tests count the calls and reads), **not from measurements**: no CPU, RAM or time figure was measured on the app. One idea was timed and dropped (rotation, below).
 
 ## Decisions a user or a later developer can notice
 
@@ -29,9 +29,14 @@ Smaller ones:
 
 - Trimming the preview RAM cache after a long minimise: an owner decision (P-521).
 - Changing the local checks `AGENTS.md` asks for before a PR: an owner decision (P-523).
+- Rotating outside WIC instead of with its flip rotator: written, measured and dropped. On a GitHub runner (release build, generated JPEGs, two rounds) it was slower: a 24 MP baseline JPEG with EXIF orientation 6 at full size took 169 ms with the rotator and 286 to 296 ms without, 45 MP 328 against 527 to 534 ms; at screen size it was 2 to 8 % slower.
 - Releasing the swap chain or render target on minimise; stopping GPU prefetch while the grid is shown (it would delay the photo when the grid is left).
 - Reusing Compare originals or an unfinished Develop render: risk of stale or unedited pixels.
 - Small gains in code where a mistake costs more: preload threads and the scheduler's rescan, the worker pool wake-ups, the metadata write queue, the Recycle Bin item reads and safety checks, extra start-up listings, the graphics warm-up (needs the measurement below), the CI gate.
+
+## Seen while measuring
+
+The same run showed that the WIC high-quality scaler costs more than the decode: 24 MP to a 3840 x 2160 box took about 248 ms, the full-size decode alone 128 ms (P-524).
 
 ## To measure (none measured)
 
