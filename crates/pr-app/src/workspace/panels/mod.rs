@@ -41,6 +41,7 @@ pub mod grid;
 pub mod histogram;
 pub mod history;
 pub mod keywords;
+pub mod library_roots;
 pub mod navigator;
 pub mod presets;
 pub mod rating;
@@ -96,6 +97,7 @@ pub(crate) fn want(vm: &mut MainViewModel, visible: &[PanelKind]) -> ChangeSet {
     result.merge(folders::want(vm, visible.contains(&PanelKind::Folders)));
     result.merge(keywords::want(vm, visible.contains(&PanelKind::Keywords)));
     result.merge(searches::want(vm, visible.contains(&PanelKind::Searches)));
+    result.merge(library_roots::want(vm, visible.contains(&PanelKind::LibraryRoots)));
     result.merge(versions::want(vm, visible.contains(&PanelKind::Versions)));
     // A drag cannot outlive its slider (the panel is closed or gone in mid-drag).
     // The crop frame is dragged without that panel.
@@ -180,6 +182,7 @@ registry! {
     Presets => presets, Left;
     Versions => versions, Left;
     Folders => folders, Left;
+    LibraryRoots => library_roots, Left;
     Collections => collections, Left;
     Filters => filters, Left;
     Searches => searches, Left;
@@ -236,7 +239,11 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
                 | PanelKind::Geometry
                 | PanelKind::History
                 | PanelKind::Crop => !library,
-                PanelKind::Folders | PanelKind::Filters | PanelKind::Searches | PanelKind::Details => library,
+                PanelKind::Folders
+                | PanelKind::LibraryRoots
+                | PanelKind::Filters
+                | PanelKind::Searches
+                | PanelKind::Details => library,
                 // They share the zoom place of the toolbar.
                 PanelKind::ToolZoom => chrome.view != WorkspaceView::Grid,
                 PanelKind::ToolCell => chrome.view == WorkspaceView::Grid,

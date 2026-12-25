@@ -12,7 +12,8 @@
 //! | `keywords` | Rust-only: adding and removing keywords |
 //! | `library` | Rust-only (L5): the filtered or sorted view and its metadata index |
 //! | `collections` | Rust-only (L8): collections and the Quick Collection |
-//! | `list_view` | Rust-only: a collection shown across folders, without a session or file actions |
+//! | `list_view` | Rust-only: a collection or a search result shown across folders, without a session or file actions |
+//! | `library_roots` | Rust-only: the library folders, their updates and the searches over them |
 //! | `searches` | Rust-only: saved filters and their rule editor |
 //! | `export` | Rust-only (E6): the JPEG export |
 //! | `merge` | Rust-only: "Blend exposures" of the selected photos |
@@ -36,6 +37,7 @@ mod edit;
 mod export;
 mod keywords;
 mod library;
+mod library_roots;
 mod list_view;
 mod merge;
 pub mod navigation;
@@ -56,10 +58,11 @@ pub use collections::{CollectionDone, CollectionsEvent};
 pub use commands::{ExternalEditorBug, ExternalEditorFailure, ExternalEditorLauncher, ProcessEditorLauncher};
 pub use edit::EditEvent;
 pub use keywords::{KeywordPrompt, KeywordTarget};
+pub use library_roots::{FoundView, LibraryDeps, LibraryEvent, RootAction, RootRow, RootsView};
 pub use list_view::{MAX_LIST_PHOTOS, list_view_allows};
 pub use navigation::{OpenFolderError, OpenPurpose, OwnershipRequest};
 pub use notify_move::{SinkLog, remember_move_copy_folder};
-pub use searches::{DraftView, RuleField, SearchAction, SearchDone, SearchRow, SearchesEvent, SearchesView};
+pub use searches::{DraftView, FoundRow, RuleField, SearchAction, SearchDone, SearchRow, SearchesEvent, SearchesView};
 pub use selection::SelectKind;
 pub use state::{
     ChangeSet, FormatContextSource, ImageChangingEventArgs, MainChanges, MainEvent, MainFolderInfoLabels, MainProperty,
