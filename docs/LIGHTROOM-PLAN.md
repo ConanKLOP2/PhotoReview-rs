@@ -292,7 +292,7 @@ Before R7 merges: JPEG with embedded XMP, and a RAW+JPEG pair under both LrC imp
 
 ## Second round
 
-Written 2026-12-26. "On `master`" means merged with that PR number; "written" means the code exists and was not merged when this was written. Decisions: the ADRs of 2026-12-26 and P-528 onwards.
+Written 2026-12-26. "On `master`" means merged with that PR number. Decisions: the ADRs of 2026-12-26 and P-528 onwards.
 
 | Feature | Step | State |
 |---|---|---|
@@ -306,14 +306,14 @@ Written 2026-12-26. "On `master`" means merged with that PR number; "written" me
 | | M6 speed and wording | perf cases added; not measured |
 | Spots | SP1, SP2, SP3 | on `master` (#1023, #1071, #1076) |
 | Brush | B1, B2 | on `master` (#1058, #1075) |
-| | B3 tool | written |
-| Sharpness, noise and local contrast in masks | MD1 | written |
-| [Versions](adr/ADR-D-2026-12-26-versions.md) | V1, V2, V3 | on `master` (#1051, #1059, #1068); masks in versions written |
+| | B3 tool | on `master` (#1082) |
+| Sharpness, noise and local contrast in masks | MD1 | on `master` (#1081) |
+| [Versions](adr/ADR-D-2026-12-26-versions.md) | V1, V2, V3 | on `master` (#1051, #1059, #1068; masks in versions #1080) |
 | Collections across folders | CV1, CV2 and CV3, CV4 and CV5 | on `master` (#1035, #1062, #1069) |
 | Library index | LI1, LI2, LI5, LI3 with LI6 and LI7, LI4 | on `master` (#1026, #1044, #1053, #1063, #1067) |
 | | LI8 clean-up and measurement | not done |
 | [RAW from sensor data](adr/ADR-D-2026-12-26-raw-sensor-develop.md) | R0, R1, R2, R5 | on `master` (#1070, #1025, #1045, #1077) |
-| | R3, R4 stored values and panel | written |
+| | R3, R4 stored values and panel | on `master` (#1079) |
 | [Exposure blend](adr/ADR-D-2026-12-26-blend-and-panorama.md) | H1 to H7 | on `master` (#1024, #1031, #1027, #1029, #1052, #1060, #1036) |
 | Panorama | P1, P2, P3 | on `master` (#1037, #1046, #1065); time and memory not measured |
 | Lens profile of DNG files | DP1 | not built (held) |
