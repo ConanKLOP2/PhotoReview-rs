@@ -763,6 +763,47 @@ fn a_closed_panel_is_not_read_and_new_panel_data_reads_again() {
 }
 
 #[test]
+fn a_pan_reads_only_the_panels_it_names_and_keeps_every_slot() {
+    let mut env = env();
+    env.vm.show_module(WorkspaceModule::Develop);
+    settle(&mut env);
+    let info = env.vm.workspace_frame_info();
+    let visible = panels::visible(&info.chrome, &compute(size(2560.0, 1400.0), 1.0, &info.chrome));
+    let pan = [PanelKind::Navigator, PanelKind::Crop];
+    assert!(pan.iter().all(|kind| visible.contains(kind)), "{visible:?}");
+    let shell = |x| ShellSnapshot {
+        viewport_offset: PointD { x, y: 0.0 },
+        viewport_extent: size(800.0, 600.0),
+        photo: RectD {
+            x: -x,
+            y: 0.0,
+            width: 1600.0,
+            height: 1200.0,
+        },
+        ..ShellSnapshot::default()
+    };
+    let mut cache = PanelCache::default();
+    assert!(!cache.refresh_only(&env.vm, &shell(0.0), &pan), "no slot yet");
+    assert!(cache.get(PanelKind::Navigator).is_none());
+    assert_eq!(cache.reads(PanelKind::Navigator), 0);
+
+    cache.refresh(&env.vm, &shell(0.0), &visible);
+    let reads: Vec<u64> = visible.iter().map(|&kind| cache.reads(kind)).collect();
+    let generation = cache.generation();
+
+    assert!(!cache.refresh_only(&env.vm, &shell(0.0), &pan), "the same offset");
+    assert_eq!(cache.generation(), generation);
+
+    assert!(cache.refresh_only(&env.vm, &shell(40.0), &pan));
+    assert_ne!(cache.generation(), generation);
+    for (&kind, before) in visible.iter().zip(reads) {
+        let again = if pan.contains(&kind) { 2 } else { 0 };
+        assert_eq!(cache.reads(kind), before + again, "{kind:?}");
+        assert!(cache.get(kind).is_some(), "{kind:?}");
+    }
+}
+
+#[test]
 fn classic_has_no_panel_and_starts_no_job() {
     let mut env = env();
     env.vm.switch_layout();

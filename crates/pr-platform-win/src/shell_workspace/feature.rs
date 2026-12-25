@@ -33,7 +33,7 @@ use pr_l10n::keys::{MAIN_TOOLBAR_OPEN_FOLDER_TOOL_TIP, MAIN_TOOLBAR_SETTINGS_TOO
 use pr_l10n::localizer::Localizer;
 
 use super::input::{WorkspaceHost, WorkspaceInput};
-use super::pace::DragPacer;
+use super::pace::{DragPacer, Refresh, RefreshNeed};
 use super::paint::{paint, paint_crop, paint_grid, paint_navigator, paint_straighten_grid};
 use super::thumbs::{self, ThumbnailUploads};
 use crate::host::contracts::{ShellWindowApi, WindowMessageHandler};
@@ -170,6 +170,8 @@ pub(crate) struct WorkspaceFeature {
     /// `None` = the tooltips are built by the next frame.
     tooltips_for: RefCell<Option<TooltipKey>>,
     refresh_pending: Cell<bool>,
+    /// Whether the pending refresh may leave out all but the navigator and the crop.
+    need: RefCell<RefreshNeed>,
     /// A refresh found the view model busy (a modal command): the next change set does it, also an empty one.
     refresh_missed: Cell<bool>,
     /// Client size and scale of the last refresh: which panels fit depends on them.
@@ -234,6 +236,7 @@ impl MainWindow {
                 retained_for: RefCell::new(None),
                 tooltips_for: RefCell::new(None),
                 refresh_pending: Cell::new(false),
+                need: RefCell::default(),
                 refresh_missed: Cell::new(false),
                 refreshed_for: Cell::new((SizeD::default(), 0.0)),
                 layout_subscription: Cell::new(None),
@@ -256,7 +259,7 @@ impl MainWindow {
             if let Some(feature) = weak.upgrade()
                 && feature.chrome.get().settings.layout == LayoutChoice::Workspace
             {
-                feature.schedule_refresh();
+                feature.schedule_layout_refresh();
             }
         }));
         feature.layout_subscription.set(Some(id));
@@ -317,6 +320,30 @@ impl WorkspaceFeature {
 
     /// Reads the panels again, later.
     fn schedule_refresh(&self) {
+        self.need.borrow_mut().request_full();
+        self.post_refresh();
+    }
+
+    /// After a viewport layout: a pan reads only the panels that show the scroll position.
+    fn schedule_layout_refresh(&self) {
+        if let Some(inner) = self.inner.upgrade() {
+            let viewport = inner.viewport();
+            let photo = viewport.photo_rect();
+            self.need.borrow_mut().request_layout(
+                SizeD {
+                    width: viewport.viewport_width(),
+                    height: viewport.viewport_height(),
+                },
+                SizeD {
+                    width: photo.width,
+                    height: photo.height,
+                },
+            );
+        }
+        self.post_refresh();
+    }
+
+    fn post_refresh(&self) {
         if self.refresh_pending.replace(true) {
             return;
         }
@@ -361,6 +388,28 @@ impl WorkspaceFeature {
         }
     }
 
+    /// The light refresh of a pan. False when a full one is due instead: another window size, or a busy view model.
+    fn refresh_viewport(&self, inner: &MainWindowInner, info: &FrameInfo) -> bool {
+        let (client, scale) = (self.window.client_size_dip(), self.window.dpi_scale());
+        if self.refreshed_for.get() != (client, scale) {
+            return false;
+        }
+        let shell = self.shell_snapshot(info, &compute(client, scale, &info.chrome));
+        let changed = {
+            let Ok(view_model) = inner.view_model().try_borrow() else {
+                return false;
+            };
+            self.cache
+                .borrow_mut()
+                .refresh_only(&view_model, &shell, &[PanelKind::Navigator, PanelKind::Crop])
+        };
+        if changed {
+            self.window.invalidate();
+        }
+        self.open_pending_menu();
+        true
+    }
+
     /// Tells the view model which panels are on screen and takes their snapshots. While the view model is busy (a modal
     /// command) nothing happens: the change set of that command schedules the next refresh.
     fn refresh(&self) {
@@ -374,6 +423,12 @@ impl WorkspaceFeature {
         let Some(info) = self.info.borrow().clone() else {
             return;
         };
+        if self.need.borrow_mut().take() == Refresh::ViewportOnly {
+            if self.refresh_viewport(&inner, &info) {
+                return;
+            }
+            self.need.borrow_mut().begin_full();
+        }
         let (client, scale) = (self.window.client_size_dip(), self.window.dpi_scale());
         let layout =
             (info.chrome.settings.layout == LayoutChoice::Workspace).then(|| compute(client, scale, &info.chrome));
@@ -443,6 +498,14 @@ impl WorkspaceFeature {
         if changed {
             self.window.invalidate();
         }
+        // Before the menu, which runs its own message loop.
+        self.need.borrow_mut().full_done(
+            shell.viewport_extent,
+            SizeD {
+                width: shell.photo.width,
+                height: shell.photo.height,
+            },
+        );
         self.open_pending_menu();
     }
 
@@ -736,6 +799,8 @@ impl WorkspaceFeature {
         let fullscreen = next.chrome.fullscreen;
         let cropping = next.cropping;
         *self.info.borrow_mut() = Some(next);
+        // A pan must not be read against another frame.
+        self.need.borrow_mut().request_full();
 
         if workspace != (old.settings.layout == LayoutChoice::Workspace) {
             let function: Option<ImageAreaFn> = workspace.then(|| {
