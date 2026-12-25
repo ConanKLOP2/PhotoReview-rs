@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use pr_core::abstractions::UiAction;
 use pr_core::edit::preset::{EditClipboard, Preset, PresetStore, PresetValues, SaveOutcome, preset_name};
-use pr_core::edit::recipe::{CropRecipe, CropRect, EditRecipe, Geometry};
+use pr_core::edit::recipe::{CropRecipe, CropRect, EditRecipe, Geometry, Vignette};
 use pr_core::edit::store::Fingerprint;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
@@ -768,9 +768,14 @@ impl MainViewModel {
 
     /// While the crop frame is open the screen shows the photo with `recipe`'s look, uncropped.
     fn crop_look(&self, recipe: &EditRecipe) -> Option<EditLook> {
-        self.is_cropping().then(|| EditLook {
-            crop: None,
-            ..EditLook::of(recipe)
+        self.is_cropping().then(|| {
+            let mut look = EditLook {
+                crop: None,
+                ..EditLook::of(recipe)
+            };
+            // A vignette of the whole frame would not be the one of the cropped photo.
+            look.develop.vignette = Vignette::default();
+            look
         })
     }
 

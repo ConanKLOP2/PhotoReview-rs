@@ -30,6 +30,7 @@ use pr_core::settings::workspace_settings::{LayoutChoice, PanelFlags, WorkspaceS
 use pr_core::sync::CancelToken;
 use pr_core::time::DateTimeUtc;
 use pr_imaging::decode_types::PlatformImage;
+use pr_imaging::develop::RenderScale;
 use pr_imaging::develop::render::LookError;
 use pr_imaging::exif_summary::{ExifRational, ExifSummary};
 use support::main_env::MainEnv;
@@ -70,7 +71,7 @@ impl EditSource for FakeEdits {
 /// Two photos, the first with a long name, opened in the workspace with edits connected.
 fn env() -> MainEnv {
     let mut env = MainEnv::new();
-    let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook, _: &CancelToken| {
+    let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook, _: RenderScale, _: &CancelToken| {
         Ok::<_, LookError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
     });
     env.vm.set_develop(Arc::new(FakeEdits), renderer);

@@ -6,7 +6,9 @@ use std::time::Instant;
 use pr_imaging::develop::lut::ToneLut;
 use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
 use pr_imaging::develop::render::{render_look, render_tone};
-use pr_imaging::develop::{CropRecipe, DevelopTone, Geometry, Look, ToneRecipe};
+use pr_imaging::develop::{
+    COLOR_BANDS, ColorMix, CropRecipe, Detail, DevelopTone, Geometry, Look, ToneRecipe, Vignette,
+};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
 fn varied(width: i32, height: i32, layout: PixelLayout) -> PixelBuffer {
@@ -174,4 +176,94 @@ fn drag_render_time_of_a_45_megapixel_image_with_every_stage() {
     }
     // At the limit itself, nothing to reduce: the goal is 16 ms or less.
     time_drag(2449, 1633, LIVE_PIXELS, PixelLayout::Bgr32);
+}
+
+/// The detail, colour mix and vignette stages, each alone and all with the tone.
+fn neighbourhood_stages() -> [(&'static str, Look); 7] {
+    let sharpen = Detail {
+        sharpen: 100,
+        ..Detail::default()
+    };
+    let noise_luminance = Detail {
+        noise_luminance: 50,
+        ..Detail::default()
+    };
+    let noise_color = Detail {
+        noise_color: 50,
+        ..Detail::default()
+    };
+    let detail = Detail {
+        sharpen: 100,
+        noise_luminance: 50,
+        noise_color: 50,
+        ..Detail::default()
+    };
+    let mix = ColorMix {
+        hue: [30; COLOR_BANDS],
+        saturation: [30; COLOR_BANDS],
+        luminance: [30; COLOR_BANDS],
+    };
+    let vignette = Vignette {
+        amount: -50,
+        ..Vignette::default()
+    };
+    let only = |develop: DevelopTone| Look {
+        develop,
+        ..Look::default()
+    };
+    let with_detail = |detail| {
+        only(DevelopTone {
+            detail,
+            ..DevelopTone::default()
+        })
+    };
+    [
+        ("sharpen", with_detail(sharpen)),
+        ("noise luminance", with_detail(noise_luminance)),
+        ("noise colour", with_detail(noise_color)),
+        ("all detail", with_detail(detail)),
+        (
+            "colour mix",
+            only(DevelopTone {
+                mix,
+                ..DevelopTone::default()
+            }),
+        ),
+        (
+            "vignette",
+            only(DevelopTone {
+                vignette,
+                ..DevelopTone::default()
+            }),
+        ),
+        (
+            "all with tone",
+            Look {
+                tone: every_stage().tone,
+                develop: DevelopTone {
+                    mix,
+                    detail,
+                    vignette,
+                    ..DevelopTone::default()
+                },
+                ..Look::default()
+            },
+        ),
+    ]
+}
+
+#[test]
+#[ignore = "slow: timing for the PR text, allocates about 360 MB"]
+fn render_time_of_the_detail_mix_and_vignette_stages_at_4_and_45_megapixels() {
+    for (width, height) in [(2449, 1633), (8256, 5504)] {
+        let source = varied(width, height, PixelLayout::Bgr32);
+        println!("{width}x{height}:");
+        for (name, look) in neighbourhood_stages() {
+            // A stage that changes nothing gives no picture: the time is then that of planning it.
+            let time = measure(|| {
+                std::hint::black_box(render_look(&source, &look).expect("render"));
+            });
+            println!("    {name:15} {time}");
+        }
+    }
 }

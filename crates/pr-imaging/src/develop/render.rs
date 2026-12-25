@@ -3,6 +3,9 @@
 //! taken from the upright image and copied or painted in the same pass, so at most one new buffer is made; a straightened
 //! or turned picture is painted run by run as it is shaped, by the same threads.
 //!
+//! Every stage that paints gets the pixel's position in the result. A detail stage needs the neighbours of a pixel, so it
+//! runs over the finished buffer, and the vignette then follows it in one more pass.
+//!
 //! `Bgr32`: the fourth byte is copied. `Pbgra32`: a pixel with alpha 0 or 255 is handled directly; any other alpha is
 //! un-premultiplied, mapped through the tables and premultiplied again, so the colour never exceeds the alpha, which is copied.
 //! Big images are split into bands of rows, which several threads take one after another.
@@ -15,8 +18,11 @@ use pr_core::sync::CancelToken;
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout};
 
 use super::color::ColorTable;
+use super::detail::DetailPlan;
 use super::lut::ToneLut;
-use super::{CropRecipe, CropRect, Geometry, Look, ToneRecipe, geometry};
+use super::mix::MixTable;
+use super::vignette::VignetteMap;
+use super::{CropRecipe, CropRect, Geometry, Look, RenderScale, ToneRecipe, geometry};
 
 /// An image of at least this many pixels is split between threads.
 pub const PARALLEL_MIN_PIXELS: i64 = 1 << 20;
@@ -27,8 +33,14 @@ pub const MAX_THREADS: usize = 16;
 /// Bands per thread: a thread that is slowed down takes fewer of them.
 const BANDS_PER_THREAD: usize = 4;
 
-/// What is done to every pixel: the tone tables, then the colour. `None` copies.
-type Paint<'a> = Option<(&'a ToneLut, Option<&'a ColorTable>)>;
+/// What is done to every pixel by itself: the tone tables, the mix, the colour, then the vignette.
+#[derive(Clone, Copy)]
+struct Painter<'a> {
+    lut: &'a ToneLut,
+    mix: Option<&'a MixTable>,
+    color: Option<&'a ColorTable>,
+    vignette: Option<&'a VignetteMap>,
+}
 
 /// Why [`render_look_cancellable`] gave no picture.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,17 +85,18 @@ pub fn render_crop(src: &PixelBuffer, crop: &CropRecipe) -> Result<Option<PixelB
 /// Everything a [`Look`] does, the one entry point of the screen and the export. `None` when nothing changes. `src` must
 /// already be upright. `Err` as [`render_tone`].
 pub fn render_look(src: &PixelBuffer, look: &Look) -> Result<Option<PixelBuffer>, PixelBufferError> {
-    shape_and_paint(src, look, &CancelToken::none())
+    shape_and_paint(src, look, RenderScale::FULL, &CancelToken::none())
 }
 
-/// [`render_look`] that stops soon after `cancel`. A canceled token always gives [`LookError::Canceled`], never a
-/// picture: it may be filled only in part.
+/// [`render_look`] of a buffer at `scale` that stops soon after `cancel`. A canceled token always gives
+/// [`LookError::Canceled`], never a picture: it may be filled only in part.
 pub fn render_look_cancellable(
     src: &PixelBuffer,
     look: &Look,
+    scale: RenderScale,
     cancel: &CancelToken,
 ) -> Result<Option<PixelBuffer>, LookError> {
-    let rendered = shape_and_paint(src, look, cancel);
+    let rendered = shape_and_paint(src, look, scale, cancel);
     // Asked after every thread joined.
     if cancel.is_canceled() {
         return Err(LookError::Canceled);
@@ -91,23 +104,26 @@ pub fn render_look_cancellable(
     Ok(rendered?)
 }
 
-/// [`render_look_cancellable`] for a caller that gives its picture up: a change of tone or colour alone is painted over
+/// [`render_look_cancellable`] for a caller that gives its picture up: a picture that keeps its shape is painted over
 /// `src` when nothing else holds it, so that no second full-size buffer is made. A shared picture is copied, never
 /// written. A look that changes nothing gives `src` back.
 pub fn render_look_owned(
     src: Arc<PixelBuffer>,
     look: &Look,
+    scale: RenderScale,
     cancel: &CancelToken,
 ) -> Result<Arc<PixelBuffer>, LookError> {
-    let plan = Plan::of(&src, look);
+    let plan = Plan::of(&src, look, scale);
     let whole_picture = plan.shape.is_neutral() && plan.rect == plan.full;
     let packed = src.stride() == src.width().saturating_mul(BYTES_PER_PIXEL);
-    let rendered = match plan.paint() {
-        Some(paint) if whole_picture && packed => match Arc::try_unwrap(src) {
-            Ok(buffer) => paint_in_place(buffer, paint, cancel).map(Arc::new),
+    let changes = plan.painter().is_some() || plan.detail.is_some();
+    let rendered = if whole_picture && packed && changes {
+        match Arc::try_unwrap(src) {
+            Ok(buffer) => render_in_place(buffer, &plan, cancel).map(Arc::new),
             Err(shared) => render_or_keep(shared, &plan, cancel),
-        },
-        _ => render_or_keep(src, &plan, cancel),
+        }
+    } else {
+        render_or_keep(src, &plan, cancel)
     };
     // Asked after every thread joined; a buffer painted in part is dropped here.
     if cancel.is_canceled() {
@@ -128,25 +144,69 @@ fn render_or_keep(
     })
 }
 
-/// Paints the whole of `buffer`, whose rows have no padding, over itself.
-fn paint_in_place(
+/// [`render_plan`] over `buffer` itself, which `plan` does not reshape and whose rows have no padding.
+fn render_in_place(
     mut buffer: PixelBuffer,
-    paint: (&ToneLut, Option<&ColorTable>),
+    plan: &Plan,
     cancel: &CancelToken,
 ) -> Result<PixelBuffer, PixelBufferError> {
+    if let Some(painter) = plan.painter() {
+        paint_buffer(&mut buffer, painter, cancel)?;
+    }
+    finish(&mut buffer, plan, cancel)?;
+    Ok(buffer)
+}
+
+/// Paints every row of `buffer` over itself.
+fn paint_buffer(buffer: &mut PixelBuffer, painter: Painter<'_>, cancel: &CancelToken) -> Result<(), PixelBufferError> {
     let layout = buffer.layout();
     let stride = usize::try_from(buffer.stride()).unwrap_or(0);
     let pixels = i64::from(buffer.width()) * i64::from(buffer.height());
-    for_each_band(buffer.bytes_mut()?, stride, pixels, cancel, |_, band| {
-        paint_run(layout, paint, band);
+    for_each_band(buffer.bytes_mut()?, stride, pixels, cancel, |first_row, band| {
+        // `chunks_exact_mut(0)` panics.
+        if stride == 0 {
+            return;
+        }
+        for (y, row) in (first_row..).zip(band.chunks_exact_mut(stride)) {
+            paint_run(layout, painter, 0, y, row);
+        }
     });
-    Ok(buffer)
+    Ok(())
+}
+
+/// The stages that need the finished buffer: the detail, and the vignette that must come after it.
+fn finish(buffer: &mut PixelBuffer, plan: &Plan, cancel: &CancelToken) -> Result<(), PixelBufferError> {
+    let Some(detail) = &plan.detail else {
+        return Ok(());
+    };
+    if cancel.is_canceled() {
+        return Ok(());
+    }
+    detail.apply(buffer, cancel)?;
+    let Some(vignette) = &plan.vignette else {
+        return Ok(());
+    };
+    if cancel.is_canceled() {
+        return Ok(());
+    }
+    let lut = ToneLut::identity();
+    let painter = Painter {
+        lut: &lut,
+        mix: None,
+        color: None,
+        vignette: Some(vignette),
+    };
+    paint_buffer(buffer, painter, cancel)
 }
 
 /// What a [`Look`] asks of one picture.
 struct Plan {
     table: ToneLut,
+    mix: Option<MixTable>,
     color: Option<ColorTable>,
+    detail: Option<DetailPlan>,
+    /// Of the size of the result.
+    vignette: Option<VignetteMap>,
     shape: Geometry,
     /// The whole straightened picture.
     full: CropRect,
@@ -155,9 +215,11 @@ struct Plan {
 }
 
 impl Plan {
-    fn of(src: &PixelBuffer, look: &Look) -> Self {
+    fn of(src: &PixelBuffer, look: &Look, scale: RenderScale) -> Self {
         let table = ToneLut::from_look(&look.tone, &look.develop);
+        let mix = MixTable::of(&look.develop.mix);
         let color = ColorTable::of(&look.develop);
+        let detail = DetailPlan::of(&look.develop.detail, scale);
         let shape = look.geometry.clamped();
         let (width, height) = geometry::straightened_size(src.width(), src.height(), shape.straighten);
         let full = CropRect {
@@ -167,17 +229,31 @@ impl Plan {
             height,
         };
         let rect = look.crop.map_or(full, |crop| crop.rect(width, height));
+        let (across, down) = geometry::turned_size(rect.width, rect.height, shape.turns);
+        let vignette = VignetteMap::of(&look.develop.vignette, across, down);
         Self {
             table,
+            mix,
             color,
+            detail,
+            vignette,
             shape,
             full,
             rect,
         }
     }
 
-    fn paint(&self) -> Paint<'_> {
-        (!self.table.is_identity() || self.color.is_some()).then_some((&self.table, self.color.as_ref()))
+    /// The work done pixel by pixel as the result is filled; `None` copies. With a detail stage the vignette must come
+    /// after it, so it is left to [`finish`].
+    fn painter(&self) -> Option<Painter<'_>> {
+        let vignette = self.vignette.as_ref().filter(|_| self.detail.is_none());
+        let paints = !self.table.is_identity() || self.mix.is_some() || self.color.is_some() || vignette.is_some();
+        paints.then_some(Painter {
+            lut: &self.table,
+            mix: self.mix.as_ref(),
+            color: self.color.as_ref(),
+            vignette,
+        })
     }
 }
 
@@ -185,27 +261,32 @@ impl Plan {
 fn shape_and_paint(
     src: &PixelBuffer,
     look: &Look,
+    scale: RenderScale,
     cancel: &CancelToken,
 ) -> Result<Option<PixelBuffer>, PixelBufferError> {
-    render_plan(src, &Plan::of(src, look), cancel)
+    render_plan(src, &Plan::of(src, look, scale), cancel)
 }
 
 /// A new buffer for `plan`, or `None` when it changes nothing.
 fn render_plan(src: &PixelBuffer, plan: &Plan, cancel: &CancelToken) -> Result<Option<PixelBuffer>, PixelBufferError> {
-    let paint = plan.paint();
-    if !plan.shape.is_neutral() {
-        let layout = src.layout();
-        let finish = |run: &mut [u8]| {
-            if let Some(paint) = paint {
-                paint_run(layout, paint, run);
-            }
-        };
-        return geometry::reshape(src, plan.rect, plan.shape, &finish, cancel).map(Some);
-    }
-    if paint.is_none() && plan.rect == plan.full {
+    let painter = plan.painter();
+    let reshapes = !plan.shape.is_neutral();
+    if !reshapes && plan.rect == plan.full && painter.is_none() && plan.detail.is_none() {
         return Ok(None);
     }
-    render_region(src, plan.rect, paint, cancel).map(Some)
+    let mut rendered = if reshapes {
+        let layout = src.layout();
+        let paint = |left: usize, row: usize, run: &mut [u8]| {
+            if let Some(painter) = painter {
+                paint_run(layout, painter, left, row, run);
+            }
+        };
+        geometry::reshape(src, plan.rect, plan.shape, &paint, cancel)?
+    } else {
+        render_region(src, plan.rect, painter, cancel)?
+    };
+    finish(&mut rendered, plan, cancel)?;
+    Ok(Some(rendered))
 }
 
 /// Crop, then tone: [`render_look`] with nothing else set.
@@ -224,7 +305,13 @@ pub fn render_edit(
 
 /// A new buffer holding `src` mapped through `lut`, even when `lut` is the identity.
 pub fn render_with_lut(src: &PixelBuffer, lut: &ToneLut) -> Result<PixelBuffer, PixelBufferError> {
-    render_region(src, whole(src), Some((lut, None)), &CancelToken::none())
+    let painter = Painter {
+        lut,
+        mix: None,
+        color: None,
+        vignette: None,
+    };
+    render_region(src, whole(src), Some(painter), &CancelToken::none())
 }
 
 fn whole(src: &PixelBuffer) -> CropRect {
@@ -236,11 +323,11 @@ fn whole(src: &PixelBuffer) -> CropRect {
     }
 }
 
-/// A new `rect.width` x `rect.height` buffer of the pixels of `rect` (inside `src`), painted if there is a `paint`.
+/// A new `rect.width` x `rect.height` buffer of the pixels of `rect` (inside `src`), painted if there is a `painter`.
 fn render_region(
     src: &PixelBuffer,
     rect: CropRect,
-    paint: Paint<'_>,
+    painter: Option<Painter<'_>>,
     cancel: &CancelToken,
 ) -> Result<PixelBuffer, PixelBufferError> {
     let source = src.bytes()?;
@@ -258,7 +345,7 @@ fn render_region(
     let target = dst.bytes_mut()?;
     for_each_band(target, stride, pixels, cancel, |first_row, band| {
         let from = source.get(first_row.saturating_mul(src_stride)..).unwrap_or(&[]);
-        region_rows(layout, paint, from, src_stride, left, band, stride);
+        region_rows(layout, painter, first_row, from, src_stride, left, band, stride);
     });
     Ok(dst)
 }
@@ -302,31 +389,34 @@ pub(super) fn for_each_band(
     });
 }
 
-/// Paints every pixel of `run`, whole pixels, over itself.
-fn paint_run(layout: PixelLayout, paint: (&ToneLut, Option<&ColorTable>), run: &mut [u8]) {
-    let pixels = run.chunks_exact_mut(BYTES_PER_PIXEL as usize);
+/// Paints every pixel of `run`, whole pixels, over itself. The run starts at pixel `(left, y)` of the result.
+fn paint_run(layout: PixelLayout, painter: Painter<'_>, left: usize, y: usize, run: &mut [u8]) {
+    let pixels = (left..).zip(run.chunks_exact_mut(BYTES_PER_PIXEL as usize));
     match layout {
         PixelLayout::Bgr32 => {
-            for pixel in pixels {
-                let [blue, green, red] = painted(paint, [pixel[0], pixel[1], pixel[2]]);
+            for (x, pixel) in pixels {
+                let [blue, green, red] = painted(painter, x, y, [pixel[0], pixel[1], pixel[2]]);
                 pixel[0] = blue;
                 pixel[1] = green;
                 pixel[2] = red;
             }
         }
         PixelLayout::Pbgra32 => {
-            for pixel in pixels {
+            for (x, pixel) in pixels {
                 let from = [pixel[0], pixel[1], pixel[2], pixel[3]];
-                paint_premultiplied(paint, &from, pixel);
+                paint_premultiplied(painter, x, y, &from, pixel);
             }
         }
     }
 }
 
-/// Fills every row of `target` from the next row of `source`, starting `left` bytes into it.
+/// Fills every row of `target`, which starts at row `first_row` of the result, from the next row of `source`, starting
+/// `left` bytes into it.
+#[allow(clippy::too_many_arguments)] // Two strided rectangles of one band, and where the band lies.
 fn region_rows(
     layout: PixelLayout,
-    paint: Paint<'_>,
+    painter: Option<Painter<'_>>,
+    first_row: usize,
     source: &[u8],
     src_stride: usize,
     left: usize,
@@ -337,12 +427,13 @@ fn region_rows(
     if src_stride == 0 || stride == 0 {
         return;
     }
-    for (from, to) in source.chunks_exact(src_stride).zip(target.chunks_exact_mut(stride)) {
+    let rows = source.chunks_exact(src_stride).zip(target.chunks_exact_mut(stride));
+    for (y, (from, to)) in (first_row..).zip(rows) {
         let Some(from) = from.get(left..left.saturating_add(to.len())) else {
             return;
         };
-        match paint {
-            Some(paint) => paint_rows(layout, paint, from, to),
+        match painter {
+            Some(painter) => paint_rows(layout, painter, y, from, to),
             None => to.copy_from_slice(from),
         }
     }
@@ -358,14 +449,16 @@ pub fn worker_count(pixels: i64, stride: usize, available: usize) -> usize {
     }
 }
 
-fn paint_rows(layout: PixelLayout, paint: (&ToneLut, Option<&ColorTable>), source: &[u8], target: &mut [u8]) {
+/// Fills row `y` of the result, `target`, from `source`.
+fn paint_rows(layout: PixelLayout, painter: Painter<'_>, y: usize, source: &[u8], target: &mut [u8]) {
     let pixels = source
         .chunks_exact(BYTES_PER_PIXEL as usize)
-        .zip(target.chunks_exact_mut(BYTES_PER_PIXEL as usize));
+        .zip(target.chunks_exact_mut(BYTES_PER_PIXEL as usize))
+        .enumerate();
     match layout {
         PixelLayout::Bgr32 => {
-            for (from, to) in pixels {
-                let [blue, green, red] = painted(paint, [from[0], from[1], from[2]]);
+            for (x, (from, to)) in pixels {
+                let [blue, green, red] = painted(painter, x, y, [from[0], from[1], from[2]]);
                 to[0] = blue;
                 to[1] = green;
                 to[2] = red;
@@ -373,27 +466,33 @@ fn paint_rows(layout: PixelLayout, paint: (&ToneLut, Option<&ColorTable>), sourc
             }
         }
         PixelLayout::Pbgra32 => {
-            for (from, to) in pixels {
-                paint_premultiplied(paint, from, to);
+            for (x, (from, to)) in pixels {
+                paint_premultiplied(painter, x, y, from, to);
             }
         }
     }
 }
 
-/// One opaque pixel, blue first: the tables, then the colour.
-fn painted((lut, color): (&ToneLut, Option<&ColorTable>), bgr: [u8; 3]) -> [u8; 3] {
-    let toned = [
-        lut.blue[usize::from(bgr[0])],
-        lut.green[usize::from(bgr[1])],
-        lut.red[usize::from(bgr[2])],
+/// The opaque pixel at `(x, y)` of the result, blue first: the tables, the mix, the colour, the vignette.
+fn painted(painter: Painter<'_>, x: usize, y: usize, bgr: [u8; 3]) -> [u8; 3] {
+    let mut pixel = [
+        painter.lut.blue[usize::from(bgr[0])],
+        painter.lut.green[usize::from(bgr[1])],
+        painter.lut.red[usize::from(bgr[2])],
     ];
-    match color {
-        Some(color) => color.apply(toned),
-        None => toned,
+    if let Some(mix) = painter.mix {
+        pixel = mix.apply(pixel);
     }
+    if let Some(color) = painter.color {
+        pixel = color.apply(pixel);
+    }
+    if let Some(vignette) = painter.vignette {
+        pixel = vignette.apply(x, y, pixel);
+    }
+    pixel
 }
 
-fn paint_premultiplied(paint: (&ToneLut, Option<&ColorTable>), from: &[u8], to: &mut [u8]) {
+fn paint_premultiplied(painter: Painter<'_>, x: usize, y: usize, from: &[u8], to: &mut [u8]) {
     let alpha = from[3];
     to[3] = alpha;
     match alpha {
@@ -403,7 +502,7 @@ fn paint_premultiplied(paint: (&ToneLut, Option<&ColorTable>), from: &[u8], to: 
             to[2] = from[2];
         }
         255 => {
-            let [blue, green, red] = painted(paint, [from[0], from[1], from[2]]);
+            let [blue, green, red] = painted(painter, x, y, [from[0], from[1], from[2]]);
             to[0] = blue;
             to[1] = green;
             to[2] = red;
@@ -414,7 +513,7 @@ fn paint_premultiplied(paint: (&ToneLut, Option<&ColorTable>), from: &[u8], to: 
                 unpremultiply(from[1], alpha),
                 unpremultiply(from[2], alpha),
             ];
-            let [blue, green, red] = painted(paint, straight);
+            let [blue, green, red] = painted(painter, x, y, straight);
             to[0] = premultiply(blue, alpha);
             to[1] = premultiply(green, alpha);
             to[2] = premultiply(red, alpha);
@@ -474,7 +573,7 @@ mod tests {
         for (canceled, expected) in [(false, 192), (true, 64)] {
             let cancel = CancelToken::new();
             let runs = AtomicUsize::new(0);
-            let finish = |_: &mut [u8]| {
+            let finish = |_: usize, _: usize, _: &mut [u8]| {
                 runs.fetch_add(1, Ordering::SeqCst);
                 if canceled {
                     cancel.cancel();
@@ -484,6 +583,44 @@ mod tests {
             geometry::reshape(&source, rect, shape, &finish, &cancel).expect("reshape");
 
             assert_eq!(runs.load(Ordering::SeqCst), expected, "canceled: {canceled}");
+        }
+    }
+
+    #[test]
+    fn every_run_of_a_shaped_picture_says_where_it_lies() {
+        // Above the size that is split between threads, so a band does not start at row 0.
+        let source = PixelBuffer::allocate(1280, 1024, PixelLayout::Bgr32).expect("allocate");
+        for (turns, straighten) in [(0, 0), (1, 0), (2, 0), (3, 0), (0, 300)] {
+            let shape = Geometry { turns, straighten };
+            let (width, height) = geometry::straightened_size(source.width(), source.height(), straighten);
+            let rect = CropRect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            };
+            let runs = Mutex::new(Vec::new());
+            let finish = |left: usize, row: usize, run: &mut [u8]| {
+                let mut runs = runs.lock().unwrap_or_else(PoisonError::into_inner);
+                runs.push((left, row, run.len() / BYTES_PER_PIXEL as usize));
+            };
+
+            let shaped = geometry::reshape(&source, rect, shape, &finish, &CancelToken::none()).expect("reshape");
+
+            let across = usize::try_from(shaped.width()).expect("width");
+            let down = usize::try_from(shaped.height()).expect("height");
+            assert!(across * down >= 1 << 20, "{across}x{down}");
+            let mut covered = vec![0_u8; across * down];
+            for (left, row, pixels) in runs.into_inner().unwrap_or_else(PoisonError::into_inner) {
+                assert!(left + pixels <= across && row < down, "{left} {row} {pixels}");
+                for seen in &mut covered[row * across + left..row * across + left + pixels] {
+                    *seen += 1;
+                }
+            }
+            assert!(
+                covered.iter().all(|&seen| seen == 1),
+                "turns {turns} straighten {straighten}"
+            );
         }
     }
 }

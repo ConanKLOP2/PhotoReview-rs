@@ -15,12 +15,13 @@ use pr_app::input::review_command::ReviewCommand;
 use pr_app::menus::edit::EditAction;
 use pr_app::viewmodels::edit::EditParam;
 use pr_app::viewmodels::main::WorkspaceStore;
-use pr_core::edit::recipe::{CropRecipe, EditRecipe};
+use pr_core::edit::recipe::{CropRecipe, EditRecipe, Vignette};
 use pr_core::edit::store::Fingerprint;
 use pr_core::library::json_store::StoreError;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
+use pr_imaging::develop::RenderScale;
 use pr_imaging::develop::ToneRecipe;
 use pr_imaging::develop::render::LookError;
 use pr_imaging::pixels::PixelBuffer;
@@ -34,12 +35,21 @@ const DELAY: &str = "PhotoReviewRs.EditDelay";
 const OPEN: &str = "PhotoReviewRs.EditOpen";
 const SAVE: &str = "PhotoReviewRs.EditSave";
 
+/// What the fake renderer was asked for.
+#[derive(Debug, Clone, Copy)]
+struct Render {
+    thumbnail: bool,
+    look: EditLook,
+    scale: RenderScale,
+}
+
 /// The edits in memory, by file name.
 #[derive(Default)]
 struct FakeStore {
     recipes: Mutex<HashMap<String, EditRecipe>>,
     saves: Mutex<Vec<(String, EditRecipe)>>,
     render_gate: Arc<Mutex<Option<Arc<Gate>>>>,
+    renders: Arc<Mutex<Vec<Render>>>,
     /// File names whose edits cannot be read.
     unreadable: Mutex<Vec<String>>,
 }
@@ -124,18 +134,26 @@ fn album(recipes: &[(&str, EditRecipe)]) -> (MainEnv, Arc<FakeStore>) {
         lock(&store.recipes).insert((*name).to_owned(), *recipe);
     }
     let gate = Arc::clone(&store.render_gate);
-    let renderer: ToneRenderer = Arc::new(move |base: &PlatformImage, look: &EditLook, _: &CancelToken| {
-        let held = lock(&gate).clone();
-        if let Some(held) = held {
-            assert!(held.wait(), "the render gate was never opened");
-        }
-        // An edited thumbnail has pixels.
-        if let Some(small) = base.as_pixels().filter(|pixels| pixels.width() == THUMBNAIL) {
-            let drawn = PixelBuffer::allocate(small.width(), small.height(), small.layout())?;
-            return Ok(Some(PlatformImage::Pixels(Arc::new(drawn))));
-        }
-        Ok::<_, LookError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
-    });
+    let renders = Arc::clone(&store.renders);
+    let renderer: ToneRenderer = Arc::new(
+        move |base: &PlatformImage, look: &EditLook, scale: RenderScale, _: &CancelToken| {
+            lock(&renders).push(Render {
+                thumbnail: base.as_pixels().is_some_and(|pixels| pixels.width() == THUMBNAIL),
+                look: *look,
+                scale,
+            });
+            let held = lock(&gate).clone();
+            if let Some(held) = held {
+                assert!(held.wait(), "the render gate was never opened");
+            }
+            // An edited thumbnail has pixels.
+            if let Some(small) = base.as_pixels().filter(|pixels| pixels.width() == THUMBNAIL) {
+                let drawn = PixelBuffer::allocate(small.width(), small.height(), small.layout())?;
+                return Ok(Some(PlatformImage::Pixels(Arc::new(drawn))));
+            }
+            Ok::<_, LookError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
+        },
+    );
     env.vm.set_develop(Arc::clone(&store) as Arc<dyn EditSource>, renderer);
     env.vm
         .set_edit_delay(Arc::new(|_: Duration, cancel: &CancelToken| !cancel.is_canceled()));
@@ -1646,6 +1664,38 @@ mod crop_frame {
     }
 
     #[test]
+    fn the_frame_leaves_the_vignette_out_and_an_export_keeps_it() {
+        let mut recipe = cropped(20);
+        recipe.develop.vignette.amount = -50;
+        let (mut env, store) = editing_with(&[("a.jpg", recipe)]);
+        let exporter = Arc::new(FakeExporter::default());
+        env.vm.set_exporter(exporter.clone());
+        lock(&store.renders).clear();
+
+        env.vm.apply_workspace_command(ReviewCommand::TOGGLE_CROP);
+        settle(&mut env);
+
+        // The frame is the only look without the crop.
+        let frames: Vec<EditLook> = lock(&store.renders)
+            .iter()
+            .filter(|render| render.look.crop.is_none())
+            .map(|render| render.look)
+            .collect();
+        assert!(!frames.is_empty());
+        for look in frames {
+            assert_eq!(look.develop.vignette, Vignette::default());
+            assert_eq!(look.tone.exposure, 20);
+        }
+
+        env.vm.export_current();
+        settle(&mut env);
+
+        let edits: Vec<EditLook> = lock(&exporter.requests).iter().map(|request| request.edit).collect();
+        assert_eq!(edits, [EditLook::of(&recipe)]);
+        assert_eq!(edits[0].develop.vignette.amount, -50);
+    }
+
+    #[test]
     fn before_after_closes_the_frame() {
         let (mut env, _) = cropping_with(&[("a.jpg", cropped(20))]);
         env.vm.toggle_before_after();
@@ -1859,15 +1909,21 @@ mod edited_thumbnails {
     /// Develop on the first photo, with the thumbnails of the first two on screen.
     fn with_cells(recipes: &[(&str, EditRecipe)]) -> (MainEnv, String, String) {
         let (mut env, _) = editing_with(recipes);
+        let (first, second) = show_cells(&mut env);
+        (env, first, second)
+    }
+
+    /// The thumbnails of the first two photos, on screen.
+    fn show_cells(env: &mut MainEnv) -> (String, String) {
         let runner = env.runner.clone();
         env.vm.set_thumbnails(Box::new(move |report| {
             ThumbnailLoader::new(Arc::new(Pictures), Arc::new(Idle), runner, 1 << 20, report).ok()
         }));
         env.vm.set_thumbnail_delay(Arc::new(|_: Duration| {}));
         let paths = [0, 1].map(|index| env.vm.catalog().path_at(index).to_owned());
-        refresh(&mut env);
+        refresh(env);
         let [first, second] = paths;
-        (env, first, second)
+        (first, second)
     }
 
     /// What the window does after a change, until nothing is left to do.
@@ -1911,6 +1967,22 @@ mod edited_thumbnails {
         refresh(&mut env);
         assert_eq!(picture(&env, &first), plain[0]);
         assert!(!env.vm.photo_badge(&first).edited);
+    }
+
+    #[test]
+    fn a_thumbnail_is_drawn_without_sharpening_and_noise_reduction() {
+        let (mut env, store) = editing();
+        show_cells(&mut env);
+
+        env.vm.edit_adjust(1, false);
+        refresh(&mut env);
+
+        let renders = lock(&store.renders).clone();
+        assert!(renders.iter().any(|render| render.thumbnail));
+        assert!(renders.iter().any(|render| !render.thumbnail));
+        for render in renders {
+            assert_eq!(render.scale.is_off(), render.thumbnail, "{render:?}");
+        }
     }
 
     #[test]
@@ -2202,7 +2274,7 @@ mod raw_full_decode {
         for (name, recipe) in recipes {
             lock(&store.recipes).insert((*name).to_owned(), *recipe);
         }
-        let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook, _: &CancelToken| {
+        let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook, _: RenderScale, _: &CancelToken| {
             Ok::<_, LookError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
         });
         env.vm.set_develop(Arc::clone(&store) as Arc<dyn EditSource>, renderer);

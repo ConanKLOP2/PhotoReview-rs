@@ -17,7 +17,7 @@ use pr_imaging::decode_types::{
 };
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::render::render_look_owned;
-use pr_imaging::develop::{CropRecipe, Look, ToneRecipe};
+use pr_imaging::develop::{CropRecipe, Look, RenderScale, ToneRecipe};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_platform_win::wic::export_exif::ExportExif;
 use pr_shell::composition::exporter::{FullRawDecode, WicJpegExporter};
@@ -211,12 +211,14 @@ fn a_cancel_during_processing_resizes_nothing() {
     let during = cancel.clone();
     let (exporter, encoded) = exporter(disk.clone(), Arc::default());
     // A disposed picture: resizing it fails, so only a cancel seen before the resize gives `Canceled`.
-    let exporter = exporter.with_renderer(Box::new(move |_: Arc<PixelBuffer>, _: &Look, _: &CancelToken| {
-        during.cancel();
-        let mut pixels = PixelBuffer::allocate(16, 8, PixelLayout::Bgr32).expect("allocate");
-        pixels.dispose();
-        Ok(Arc::new(pixels))
-    }));
+    let exporter = exporter.with_renderer(Box::new(
+        move |_: Arc<PixelBuffer>, _: &Look, _: RenderScale, _: &CancelToken| {
+            during.cancel();
+            let mut pixels = PixelBuffer::allocate(16, 8, PixelLayout::Bgr32).expect("allocate");
+            pixels.dispose();
+            Ok(Arc::new(pixels))
+        },
+    ));
     let mut small = request(SOURCE);
     small.options.longest_side = Some(8);
 
@@ -235,10 +237,10 @@ fn a_cancel_during_the_render_leaves_no_file() {
     let (exporter, encoded) = exporter(disk.clone(), Arc::default());
     // The token the renderer is given is the export's: cancelling the export stops it.
     let exporter = exporter.with_renderer(Box::new(
-        move |pixels: Arc<PixelBuffer>, look: &Look, cancel: &CancelToken| {
+        move |pixels: Arc<PixelBuffer>, look: &Look, scale: RenderScale, cancel: &CancelToken| {
             during.cancel();
             assert!(cancel.is_canceled());
-            render_look_owned(pixels, look, cancel)
+            render_look_owned(pixels, look, scale, cancel)
         },
     ));
     let mut edited = request(SOURCE);
@@ -287,7 +289,7 @@ fn the_preview_and_the_export_give_equal_bytes_for_the_same_pixels_and_look() {
         ..Look::default()
     };
     let decoded = picture(16, 8, false).expect("picture");
-    let preview = render_platform_image(decoded.platform_image(), &look, &CancelToken::new())
+    let preview = render_platform_image(decoded.platform_image(), &look, RenderScale::FULL, &CancelToken::new())
         .expect("render")
         .expect("an edited preview");
     let preview = preview.as_pixels().expect("pixels");
@@ -299,6 +301,53 @@ fn the_preview_and_the_export_give_equal_bytes_for_the_same_pixels_and_look() {
 
     assert_eq!((exported.width, exported.height), (preview.width(), preview.height()));
     assert_eq!(*lock(&encoded), [preview.bytes().expect("bytes").to_vec()]);
+}
+
+#[test]
+fn the_renderer_is_given_the_scale_of_the_decoded_picture() {
+    // A decoded picture that is smaller than the photo it stands for, as the preview of a RAW is.
+    let smaller: FullRawDecode = Box::new(|_: &str, _: &CancelToken| {
+        let mut pixels = PixelBuffer::allocate(16, 8, PixelLayout::Bgr32).expect("allocate");
+        pixels.bytes_mut().expect("bytes").fill(GREY);
+        let bytes = pixels.byte_count();
+        let options = DecodedImageOptions {
+            downscaled: true,
+            original_width: 64,
+            original_height: 32,
+            ..DecodedImageOptions::default()
+        };
+        let image =
+            DecodedImage::new(PlatformImage::Pixels(Arc::new(pixels)), 16, 8, bytes, options).expect("decoded image");
+        Some(Ok(Arc::new(image) as Arc<dyn DecodedImageView>))
+    });
+    let raw = r"C:\photos\b.cr3";
+    let disk = disk();
+    disk.add_file(raw, b"raw");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let record = |seen: &Arc<Mutex<Vec<RenderScale>>>| {
+        let seen = Arc::clone(seen);
+        Box::new(
+            move |pixels: Arc<PixelBuffer>, look: &Look, scale: RenderScale, cancel: &CancelToken| {
+                lock(&seen).push(scale);
+                render_look_owned(pixels, look, scale, cancel)
+            },
+        )
+    };
+    let full_decode = WicJpegExporter::new(
+        disk.clone(),
+        Arc::new(Decoder::default()),
+        smaller,
+        Box::new(|_: &str| None),
+    )
+    .with_encoder(Box::new(|_: &PixelBuffer, _: i32, _: &ExportExif| Ok(JPEG.to_vec())))
+    .with_renderer(record(&seen));
+    let (ordinary, _) = exporter(disk, Arc::default());
+    let ordinary = ordinary.with_renderer(record(&seen));
+
+    run(&ordinary, &request(SOURCE)).expect("jpeg export");
+    run(&full_decode, &request(raw)).expect("raw export");
+
+    assert_eq!(*lock(&seen), [RenderScale::FULL, RenderScale::of((16, 8), (64, 32))]);
 }
 
 #[test]
@@ -410,10 +459,10 @@ fn the_source_bytes_are_released_before_the_render() {
         }),
     )
     .with_renderer(Box::new(
-        move |pixels: Arc<PixelBuffer>, look: &Look, cancel: &CancelToken| {
+        move |pixels: Arc<PixelBuffer>, look: &Look, scale: RenderScale, cancel: &CancelToken| {
             let state = lock(&watched_by_render).as_ref().map(|bytes| bytes.upgrade().is_some());
             lock(&in_render).push(state);
-            render_look_owned(pixels, look, cancel)
+            render_look_owned(pixels, look, scale, cancel)
         },
     ))
     .with_encoder(Box::new(move |_: &PixelBuffer, _: i32, _: &ExportExif| {

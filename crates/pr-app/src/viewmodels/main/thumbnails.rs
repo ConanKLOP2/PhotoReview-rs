@@ -23,6 +23,7 @@ use pr_core::metadata::{Flag, Label};
 use pr_core::sync::CancelToken;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 use pr_imaging::decode_types::PlatformImage;
+use pr_imaging::develop::RenderScale;
 use pr_imaging::pixels::PixelBuffer;
 
 use super::state::{ChangeSet, MainViewModel};
@@ -225,7 +226,9 @@ impl MainViewModel {
             Box::new(move || {
                 let draw = |pixels: &Arc<PixelBuffer>, look: &EditLook| {
                     let base = PlatformImage::Pixels(Arc::clone(pixels));
-                    let image = renderer(&base, look, &CancelToken::none()).ok().flatten()?;
+                    let image = renderer(&base, look, RenderScale::OFF, &CancelToken::none())
+                        .ok()
+                        .flatten()?;
                     image.as_pixels().cloned()
                 };
                 let drawn = work
