@@ -185,3 +185,65 @@ fn toggling_a_value_adds_and_removes_it_without_regard_to_case() {
     FacetValue::MissingExif.toggle(&mut filter);
     assert_eq!(filter, Filter::default());
 }
+
+#[test]
+fn the_keyword_facet_lists_no_keyword_first_and_keeps_a_ticked_word_no_photo_has() {
+    let mut state = LibraryMenuState {
+        total: 9,
+        shown: 9,
+        counts: FacetCounts {
+            keywords: vec![(None, 4), (Some("beach".to_owned()), 2), (Some("sea".to_owned()), 1)],
+            ..FacetCounts::default()
+        },
+        filter: Filter {
+            keywords: vec![Some("BEACH".to_owned()), Some("gone".to_owned())],
+            ..Filter::default()
+        },
+        rating: true,
+        language: "en".to_owned(),
+        ..LibraryMenuState::default()
+    };
+    let menu = library::entries(&state);
+    let facet = child(root(&menu), "Library.Keyword");
+    assert_eq!(facet.text, "Keyword");
+    let listed: Vec<(&str, &str, bool)> = facet
+        .children
+        .iter()
+        .map(|item| (item.id.as_str(), item.text.as_str(), item.is_checked))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("Library.Keyword.0", "No keywords (4)", false),
+            ("Library.Keyword.1", "beach (2)", true),
+            ("Library.Keyword.2", "sea (1)", false),
+            ("Library.Keyword.3", "gone (0)", true),
+        ]
+    );
+    assert!(child(root(&menu), "Library.Clear").is_enabled);
+
+    // The word no photo has can be unticked.
+    let Some(LibraryAction::Toggle(value)) = menu.action("Library.Keyword.3") else {
+        panic!("a toggle");
+    };
+    value.toggle(&mut state.filter);
+    assert_eq!(state.filter.keywords, [Some("BEACH".to_owned())]);
+    FacetValue::Keyword(None).toggle(&mut state.filter);
+    assert_eq!(state.filter.keywords, [Some("BEACH".to_owned()), None]);
+
+    // With rating off the facet stays only while a word is ticked.
+    state.rating = false;
+    assert!(
+        root(&library::entries(&state))
+            .children
+            .iter()
+            .any(|c| c.id == "Library.Keyword")
+    );
+    state.filter = Filter::default();
+    assert!(
+        !root(&library::entries(&state))
+            .children
+            .iter()
+            .any(|c| c.id == "Library.Keyword")
+    );
+}

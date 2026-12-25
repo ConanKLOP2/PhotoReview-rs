@@ -7,6 +7,7 @@ pub mod batch_rating_texts;
 pub mod batch_texts;
 pub mod export;
 pub mod feature_texts;
+pub mod keyword_texts;
 pub mod language_options;
 pub mod service;
 pub mod source;

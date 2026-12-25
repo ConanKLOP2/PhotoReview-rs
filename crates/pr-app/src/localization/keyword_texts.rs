@@ -1,0 +1,96 @@
+//! Rust-only, no C# counterpart: the texts of the Keywords panel and of adding keywords, in English and Vietnamese.
+
+use pr_core::metadata::{KeywordError, MAX_KEYWORD_CHARS, MAX_KEYWORDS_PER_ENTRY};
+
+fn pick(language_code: &str, english: &str, vietnamese: &str) -> String {
+    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
+    if primary.eq_ignore_ascii_case("vi") {
+        vietnamese.to_owned()
+    } else {
+        english.to_owned()
+    }
+}
+
+/// The title of the panel.
+pub fn panel_title(code: &str) -> String {
+    pick(code, "Keywords", "Từ khoá")
+}
+
+pub fn add_button(code: &str) -> String {
+    pick(code, "Add keywords… (Ctrl+K)", "Thêm từ khoá… (Ctrl+K)")
+}
+
+pub fn dialog_title(code: &str) -> String {
+    pick(code, "Add keywords", "Thêm từ khoá")
+}
+
+pub fn dialog_label(code: &str) -> String {
+    pick(
+        code,
+        "Separate keywords with commas",
+        "Ngăn cách các từ khoá bằng dấu phẩy",
+    )
+}
+
+pub fn none(code: &str) -> String {
+    pick(code, "No keywords", "Chưa có từ khoá")
+}
+
+pub fn suggestions(code: &str) -> String {
+    pick(code, "Suggestions", "Gợi ý")
+}
+
+pub fn more(code: &str, words: usize) -> String {
+    pick(code, &format!("+{words} more"), &format!("còn {words} từ nữa"))
+}
+
+pub fn unread(code: &str, photos: usize) -> String {
+    pick(
+        code,
+        &format!("{photos} photos not read yet"),
+        &format!("{photos} ảnh chưa đọc"),
+    )
+}
+
+pub fn unreadable(code: &str) -> String {
+    pick(
+        code,
+        "The keywords in this file cannot be read, so they are not changed",
+        "Không đọc được từ khoá trong tệp này nên không sửa",
+    )
+}
+
+/// Why a typed entry is refused.
+pub fn refused(code: &str, error: &KeywordError) -> String {
+    match error {
+        KeywordError::Empty => pick(code, "Type at least one keyword.", "Hãy nhập ít nhất một từ khoá."),
+        KeywordError::TooLong => pick(
+            code,
+            &format!("A keyword can have at most {MAX_KEYWORD_CHARS} characters."),
+            &format!("Mỗi từ khoá dài tối đa {MAX_KEYWORD_CHARS} ký tự."),
+        ),
+        KeywordError::Hierarchy => pick(
+            code,
+            "A keyword cannot contain '|'.",
+            "Từ khoá không được chứa ký tự '|'.",
+        ),
+        KeywordError::TooMany => pick(
+            code,
+            &format!("At most {MAX_KEYWORDS_PER_ENTRY} keywords at a time."),
+            &format!("Mỗi lần nhập tối đa {MAX_KEYWORDS_PER_ENTRY} từ khoá."),
+        ),
+        KeywordError::BadCharacter => pick(
+            code,
+            "A keyword has a character that cannot be saved.",
+            "Từ khoá có ký tự không lưu được.",
+        ),
+    }
+}
+
+pub fn photo_changed(code: &str) -> String {
+    pick(
+        code,
+        "The photo changed. Nothing was saved.",
+        "Ảnh đã thay đổi. Chưa ghi gì.",
+    )
+}
