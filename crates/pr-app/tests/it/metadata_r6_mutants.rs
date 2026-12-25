@@ -68,6 +68,7 @@ fn previous_of(change: &XmpChange) -> XmpChange {
         XmpChange::Rating(_) => stars(0),
         XmpChange::Flag(_) => XmpChange::Flag(Flag::Unflagged),
         XmpChange::Label(_) => XmpChange::Label(None),
+        XmpChange::Keywords(edit) => XmpChange::Keywords(edit.inverse()),
     }
 }
 

@@ -22,10 +22,11 @@ use crate::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension};
 
 use super::jpeg_writer::MAX_JPEG_FILE_BYTES;
 use super::jpeg_xmp::JpegXmpError;
+use super::keywords::{KeywordEdit, KeywordLists};
 use super::model::{Flag, Label, LabelNames, Rating, XmpChange, XmpError};
 use super::sidecar::{BackupStore, TEMPLATE, discard, is_sidecar_path, read_bytes, read_up_to, side_path, write_new};
-use super::xmp_patch::patch;
-use super::xmp_read::{LABEL, MAX_XMP_BYTES, PICK, RATING, text_value};
+use super::xmp_patch::{is_writable, patch};
+use super::xmp_read::{self, LABEL, MAX_XMP_BYTES, PICK, RATING, text_value};
 
 /// One write, plus one retry when another program changed the file meanwhile.
 pub(super) const ATTEMPTS: u32 = 2;
@@ -70,6 +71,8 @@ pub enum WriteOutcome {
 
 /// What a write replaced, for an undo.
 #[derive(Clone, Debug, PartialEq, Eq)]
+// A keyword change is four lists; boxing them would cost every reader of `Value` for a short-lived result.
+#[allow(clippy::large_enum_variant)]
 pub enum Replaced {
     /// Nothing was written.
     Nothing,
@@ -81,22 +84,75 @@ pub enum Replaced {
 }
 
 /// The property text of `change`, `None` when the change removes the property.
-pub(super) fn written_text(change: &XmpChange, names: &LabelNames) -> Option<String> {
+fn written_text(change: &XmpChange, names: &LabelNames) -> Option<String> {
     match change {
         XmpChange::Rating(rating) => Some(rating.stars().to_string()),
         XmpChange::Flag(flag) => Some(flag.pick_text().to_owned()),
         XmpChange::Label(label) => label.as_ref().map(|label| names.text_of(label).to_owned()),
+        XmpChange::Keywords(_) => None,
     }
 }
 
 /// The text of the field of `change` in a document; empty is absent.
-pub(super) fn current_text(bytes: &[u8], change: &XmpChange) -> Result<Option<String>, XmpError> {
+fn current_text(bytes: &[u8], change: &XmpChange) -> Result<Option<String>, XmpError> {
     let property = match change {
         XmpChange::Rating(_) => RATING,
         XmpChange::Flag(_) => PICK,
         XmpChange::Label(_) => LABEL,
+        XmpChange::Keywords(_) => return Ok(None),
     };
     Ok(text_value(bytes, property)?.filter(|text| !text.is_empty()))
+}
+
+/// What the field of a change holds in a document.
+pub(super) enum Held {
+    Text(Option<String>),
+    Keywords(KeywordLists),
+}
+
+/// `bytes`: the document, `None` when there is none and so nothing is held.
+pub(super) fn held(bytes: Option<&[u8]>, change: &XmpChange) -> Result<Held, XmpError> {
+    Ok(match change {
+        XmpChange::Keywords(_) => Held::Keywords(match bytes {
+            Some(bytes) => {
+                let document = xmp_read::parse(bytes)?;
+                xmp_read::keyword_lists(&xmp_read::descriptions(&document)?)?
+            }
+            None => KeywordLists::default(),
+        }),
+        _ => Held::Text(match bytes {
+            Some(bytes) => current_text(bytes, change)?,
+            None => None,
+        }),
+    })
+}
+
+impl Held {
+    /// Whether the document shows `change` as done.
+    pub(super) fn is(&self, change: &XmpChange, names: &LabelNames) -> bool {
+        match (self, change) {
+            (Held::Keywords(lists), XmpChange::Keywords(edit)) => edit.holds(lists),
+            (Held::Keywords(_), _) | (Held::Text(_), XmpChange::Keywords(_)) => false,
+            (Held::Text(text), change) => *text == written_text(change, names),
+        }
+    }
+}
+
+/// `change` for a sidecar that is about to be created, with the words `seed` that another place already shows added
+/// first, so that the new sidecar does not hide them. `None`: nothing to add to `change`.
+fn seeded(change: &XmpChange, seed: &[String]) -> Option<XmpChange> {
+    match change {
+        XmpChange::Keywords(edit) if !edit.exact && !edit.add.is_empty() && !seed.is_empty() => {
+            let add = seed
+                .iter()
+                .filter(|word| is_writable(word))
+                .chain(&edit.add)
+                .cloned()
+                .collect();
+            Some(XmpChange::Keywords(KeywordEdit { add, ..edit.clone() }))
+        }
+        _ => None,
+    }
 }
 
 /// `change` with the label text it writes under `names`, so that it says the same after the names change.
@@ -107,8 +163,20 @@ fn as_written(change: &XmpChange, names: &LabelNames) -> XmpChange {
     }
 }
 
-/// What writing `change` over `text`, the old text of its field, replaced.
-pub(super) fn restoring(change: &XmpChange, text: Option<&str>, names: &LabelNames) -> Replaced {
+/// What writing `change` over `before`, what its field held, replaced.
+pub(super) fn restoring(change: &XmpChange, before: &Held, names: &LabelNames) -> Replaced {
+    let text = match (change, before) {
+        // What was really done, so that the undo touches nothing else.
+        (XmpChange::Keywords(edit), Held::Keywords(lists)) => {
+            let done = edit.resolved(lists);
+            return Replaced::Value {
+                previous: XmpChange::Keywords(done.inverse()),
+                written: XmpChange::Keywords(done),
+            };
+        }
+        (_, Held::Text(text)) => text.as_deref(),
+        (_, Held::Keywords(_)) => None,
+    };
     let previous = match change {
         XmpChange::Rating(_) => match text {
             None => Some(Rating::UNRATED),
@@ -126,6 +194,7 @@ pub(super) fn restoring(change: &XmpChange, text: Option<&str>, names: &LabelNam
         .map(XmpChange::Flag),
         // The text itself, not the colour it names now: the names may change before the undo.
         XmpChange::Label(_) => Some(XmpChange::Label(text.map(|text| Label::Custom(text.to_owned())))),
+        XmpChange::Keywords(_) => None,
     };
     previous.map_or(Replaced::Unknown, |previous| Replaced::Value {
         previous,
@@ -277,6 +346,20 @@ impl SidecarWriter {
         names: &LabelNames,
         expected: Option<&XmpChange>,
     ) -> Result<(WriteOutcome, Replaced), SidecarError> {
+        self.write_seeded(image, sidecar, change, names, expected, &[])
+    }
+
+    /// [`write_replacing`](Self::write_replacing) where a sidecar this call creates for added keywords also gets `seed`,
+    /// the words shown until now from elsewhere; they count as added, so an undo takes them back too.
+    pub fn write_seeded(
+        &self,
+        image: &Path,
+        sidecar: &Path,
+        change: &XmpChange,
+        names: &LabelNames,
+        expected: Option<&XmpChange>,
+        seed: &[String],
+    ) -> Result<(WriteOutcome, Replaced), SidecarError> {
         if !is_sidecar_path(sidecar) || is_sidecar_path(image) {
             return Err(SidecarError::NotASidecar);
         }
@@ -287,12 +370,12 @@ impl SidecarWriter {
             let target = self.stored_path(sidecar)?;
             let date = self.clock.utc_now().to_json();
             let old = read_bytes(self.file_system.as_ref(), &target)?;
-            let old_text = match &old {
-                Some(bytes) => current_text(bytes, change)?,
-                None => None,
-            };
+            // Decided for each attempt: a sidecar that appeared meanwhile gets only what was asked.
+            let with_seed = if old.is_none() { seeded(change, seed) } else { None };
+            let change = with_seed.as_ref().unwrap_or(change);
+            let before = held(old.as_deref(), change)?;
             if let Some(expected) = expected
-                && (old.is_none() || old_text != written_text(expected, names))
+                && (old.is_none() || !before.is(expected, names))
             {
                 return Err(SidecarError::NotExpected);
             }
@@ -303,7 +386,7 @@ impl SidecarWriter {
             if let Some(outcome) = done {
                 let replaced = match outcome {
                     WriteOutcome::Unchanged => Replaced::Nothing,
-                    WriteOutcome::Created | WriteOutcome::Updated => restoring(change, old_text.as_deref(), names),
+                    WriteOutcome::Created | WriteOutcome::Updated => restoring(change, &before, names),
                 };
                 return Ok((outcome, replaced));
             }

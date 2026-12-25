@@ -89,6 +89,7 @@ mod library_view;
 mod m5_checker_skip_ws_killers;
 mod m5_perf_sha256_killers;
 mod metadata_jpeg_writer;
+mod metadata_keyword_writer;
 mod metadata_keywords;
 mod metadata_restamp;
 mod metadata_target;

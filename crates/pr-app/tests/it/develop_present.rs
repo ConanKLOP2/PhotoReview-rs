@@ -18,6 +18,7 @@ use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
+use pr_imaging::develop::RenderScale;
 use pr_imaging::develop::{CropRecipe, Geometry, ToneRecipe};
 use pr_imaging::pixels::PixelBufferError;
 use support::present_helpers::{GatedDecoder, start};
@@ -155,22 +156,24 @@ fn address(image: &PlatformImage) -> usize {
 
 fn renderer(renders: &Arc<Renders>) -> ToneRenderer {
     let renders = Arc::clone(renders);
-    Arc::new(move |base: &PlatformImage, look: &EditLook, _: &CancelToken| {
-        renders.count.fetch_add(1, Ordering::SeqCst);
-        let gate = lock(&renders.gate).clone();
-        if let Some(gate) = gate {
-            assert!(gate.wait(), "the render gate was never opened");
-        }
-        if renders.fail.load(Ordering::SeqCst) {
-            return Err(PixelBufferError::Disposed.into());
-        }
-        let edited = Edited {
-            base: address(base),
-            tone: look.tone,
-            crop: look.crop,
-        };
-        Ok(Some(PlatformImage::Opaque(Arc::new(edited))))
-    })
+    Arc::new(
+        move |base: &PlatformImage, look: &EditLook, _: RenderScale, _: &CancelToken| {
+            renders.count.fetch_add(1, Ordering::SeqCst);
+            let gate = lock(&renders.gate).clone();
+            if let Some(gate) = gate {
+                assert!(gate.wait(), "the render gate was never opened");
+            }
+            if renders.fail.load(Ordering::SeqCst) {
+                return Err(PixelBufferError::Disposed.into());
+            }
+            let edited = Edited {
+                base: address(base),
+                tone: look.tone,
+                crop: look.crop,
+            };
+            Ok(Some(PlatformImage::Opaque(Arc::new(edited))))
+        },
+    )
 }
 
 fn edit_of(call: &ImageCall) -> Option<&Edited> {

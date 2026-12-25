@@ -6,7 +6,7 @@ use pr_core::sync::CancelToken;
 use pr_imaging::develop::render::{
     LookError, PARALLEL_MIN_PIXELS, render_look, render_look_cancellable, render_look_owned,
 };
-use pr_imaging::develop::{CropRecipe, Geometry, Look, ToneRecipe};
+use pr_imaging::develop::{CropRecipe, Geometry, Look, RenderScale, ToneRecipe};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
 /// Below and above the size that is split between threads.
@@ -77,7 +77,7 @@ fn a_canceled_render_gives_no_picture() {
     for size in SIZES {
         let source = source(size);
         for (name, look) in looks() {
-            let result = render_look_cancellable(&source, &look, &cancel);
+            let result = render_look_cancellable(&source, &look, RenderScale::FULL, &cancel);
             assert!(matches!(result, Err(LookError::Canceled)), "{name} at {size:?}");
         }
     }
@@ -89,7 +89,7 @@ fn a_canceled_render_of_an_owned_picture_gives_no_picture() {
     cancel.cancel();
     for size in SIZES {
         for (name, look) in looks() {
-            let result = render_look_owned(Arc::new(source(size)), &look, &cancel);
+            let result = render_look_owned(Arc::new(source(size)), &look, RenderScale::FULL, &cancel);
             assert!(matches!(result, Err(LookError::Canceled)), "{name} at {size:?}");
         }
     }
@@ -110,7 +110,8 @@ fn a_live_token_gives_the_bytes_of_the_plain_render() {
         let source = source(size);
         for (name, look) in looks() {
             let plain = render_look(&source, &look).expect("render");
-            let cancellable = render_look_cancellable(&source, &look, &CancelToken::new()).expect("render");
+            let cancellable =
+                render_look_cancellable(&source, &look, RenderScale::FULL, &CancelToken::new()).expect("render");
             assert!(bytes(plain) == bytes(cancellable), "{name} at {size:?}");
         }
     }

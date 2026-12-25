@@ -17,8 +17,8 @@ use pr_core::catalog::types::is_raw_path;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest, PlatformImage, SourceBytes};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
-use pr_imaging::develop::Look;
 use pr_imaging::develop::render::{LookError, render_look_owned};
+use pr_imaging::develop::{Look, RenderScale};
 use pr_imaging::pixels::PixelBuffer;
 use pr_imaging::service::{PreviewImage, PreviewImageService};
 use pr_platform_win::wic::export::{ExportError, encode_export_jpeg, publish_export};
@@ -36,9 +36,10 @@ pub type ExportEncoder = Box<dyn Fn(&PixelBuffer, i32, &ExportExif) -> Result<Ve
 
 /// The edit of the full-size picture; the picture itself when nothing changes. It owns the picture, so that it may paint
 /// over one that nothing else holds. It takes the whole [`Look`], so that a new stage cannot be left out of the export.
-/// The token is that of the export.
-pub type ExportRenderer =
-    Box<dyn Fn(Arc<PixelBuffer>, &Look, &CancelToken) -> Result<Arc<PixelBuffer>, LookError> + Send + Sync>;
+/// The scale is that of the decoded picture; the token is that of the export.
+pub type ExportRenderer = Box<
+    dyn Fn(Arc<PixelBuffer>, &Look, RenderScale, &CancelToken) -> Result<Arc<PixelBuffer>, LookError> + Send + Sync,
+>;
 
 /// The full RAW decode of the preview service: one at a time, and only when the setting and LibRaw allow it.
 pub fn full_raw_decode(previews: Arc<PreviewImageService>) -> FullRawDecode {
@@ -224,6 +225,11 @@ impl JpegExporter for WicJpegExporter {
         let PlatformImage::Pixels(decoded) = image.platform_image() else {
             return Err(ExportFailure::Process("the decoded image has no pixels".to_owned()));
         };
+        // Below full only for a RAW that gives just its preview: the same rule as on screen.
+        let scale = RenderScale::of(
+            (decoded.width(), decoded.height()),
+            (image.original_width(), image.original_height()),
+        );
         // Each full-size buffer is released as soon as the next one replaces it.
         let decoded = Arc::clone(decoded);
         drop(image);
@@ -233,7 +239,7 @@ impl JpegExporter for WicJpegExporter {
 
         stage(ExportStage::Processing);
         check(cancel)?;
-        let rendered = (self.renderer)(decoded, &request.edit, cancel);
+        let rendered = (self.renderer)(decoded, &request.edit, scale, cancel);
         // A cancel wins: nothing is resized for an export that is over.
         check(cancel)?;
         let current = rendered.map_err(|error| match error {
