@@ -22,8 +22,9 @@
 //! `edits.json` holds only the key of the local adjustments of a photo; [`StoreEditSource`] loads their file with the
 //! recipe. A recipe whose file cannot be loaded is unreadable: it is neither shown, exported nor edited.
 //!
-//! The analysis planes of local contrast are kept ([`PlaneCache`]) for the renders of the image on screen only, and freed
-//! when the photo is left or changed.
+//! The analysis planes of local contrast, the picture with its spots applied and the mask tables are kept ([`PlaneCache`])
+//! for the renders of the image on screen only, and freed when the photo is left or changed. The reduced copy of a drag
+//! is made from that healed picture, so a slider does not heal again.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Cursor, Read, Seek};
@@ -33,7 +34,7 @@ use std::time::Duration;
 
 use pr_core::abstractions::FileSystem;
 use pr_core::catalog::generation::GenerationClock;
-use pr_core::edit::local::Locals;
+use pr_core::edit::local::{Locals, Spot};
 use pr_core::edit::local_store::{GetError, LocalStore, LocalsKey};
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::{
@@ -49,7 +50,7 @@ use pr_imaging::decode_types::{PlatformImage, SourceBytes};
 use pr_imaging::develop::RenderScale;
 use pr_imaging::develop::plane_cache::{PlaneCache, PlaneLease};
 use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
-use pr_imaging::develop::render::{LookError, render_look_cancellable};
+use pr_imaging::develop::render::{LookError, healed_base, render_look_cancellable};
 use pr_imaging::service::PreviewImageService;
 
 use super::zoom_detail::{BackgroundRunner, CompletionInbox, WakeFn, catch_job, same_platform_image};
@@ -567,6 +568,8 @@ enum Outcome {
 #[derive(Clone)]
 struct ReducedCopy {
     base: PlatformImage,
+    /// Applied to the copy already.
+    spots: Vec<Spot>,
     copy: PlatformImage,
 }
 
@@ -721,7 +724,7 @@ pub(crate) struct DevelopLoader {
     reduced_asked: bool,
     /// Of the large image of the photo on screen.
     reduced_copy: Option<ReducedCopy>,
-    /// Of the image on screen and its reduced copy.
+    /// Of the image on screen: its planes, healed picture and mask tables.
     planes: Arc<PlaneCache>,
     next_id: u64,
 }
@@ -1815,15 +1818,28 @@ fn is_large(image: &PlatformImage) -> bool {
         .is_some_and(|pixels| i64::from(pixels.width()) * i64::from(pixels.height()) > LIVE_PIXELS)
 }
 
-/// The copy to render in place of `base` while a slider is held: the `kept` one when it is of this image, else a new
-/// one. `None` when `base` is rendered as it is.
-fn reduced_of(base: &PlatformImage, kept: Option<ReducedCopy>) -> Option<ReducedCopy> {
-    if let Some(kept) = kept.filter(|kept| same_platform_image(&kept.base, base)) {
+/// The copy to render in place of `base` while a slider is held: the `kept` one when it is of this image and these
+/// spots, else a new one, reduced from the healed picture. `None` when `base` is rendered as it is.
+fn reduced_of(
+    base: &PlatformImage,
+    kept: Option<ReducedCopy>,
+    look: &EditLook,
+    cancel: &CancelToken,
+) -> Option<ReducedCopy> {
+    let spots = look.spots();
+    if let Some(kept) = kept.filter(|kept| same_platform_image(&kept.base, base) && kept.spots == spots) {
         return Some(kept);
     }
-    match shrink(base.as_pixels()?, LIVE_PIXELS) {
+    if !is_large(base) {
+        return None;
+    }
+    let pixels = base.as_pixels()?;
+    // A failure here comes again from the render of `base` itself, which reports it.
+    let healed = healed_base(pixels, look, cancel).ok()?;
+    match shrink(healed.as_deref().unwrap_or(pixels), LIVE_PIXELS) {
         Ok(copy) => copy.map(|copy| ReducedCopy {
             base: base.clone(),
+            spots: spots.to_vec(),
             copy: PlatformImage::Pixels(Arc::new(copy)),
         }),
         Err(error) => {
@@ -1864,9 +1880,17 @@ fn trim_previews(edits: &mut Vec<Entry>, on_screen: Option<&str>, byte_budget: i
     }
 }
 
+/// Runs `work` with the cache of `lease`, when there is one.
+fn leased<T>(lease: Option<&PlaneLease>, work: impl FnOnce() -> T) -> T {
+    match lease {
+        Some(lease) => lease.run(work),
+        None => work(),
+    }
+}
+
 /// The worker job: look the edit up (unless known), get the preview (for a prefetch), render. `None` once canceled.
 /// A lookup that answers `stale` ends there: the image made with that look is still held. With `reduce` (the copy made
-/// before, if any) a large base is rendered from its reduced copy. With a `lease` the render may keep its planes.
+/// before, if any) a large base is rendered from its reduced copy. With a `lease` the render may keep what it made.
 #[allow(clippy::too_many_arguments)] // Everything the job owns, passed once from `spawn`.
 fn develop(
     id: u64,
@@ -1931,19 +1955,25 @@ fn develop(
     if cancel.is_canceled() {
         return None;
     }
-    let reduced = reduce.and_then(|kept| reduced_of(&base, kept));
+    let reduced = reduce.and_then(|kept| leased(lease, || reduced_of(&base, kept, &look, cancel)));
     let rendered = reduced.as_ref().map_or(&base, |reduced| &reduced.copy);
     // Of the buffer really rendered. An image without pixels has no size.
     let scale = rendered.as_pixels().map_or(RenderScale::FULL, |pixels| {
         RenderScale::of((pixels.width(), pixels.height()), original)
     });
-    let render = || renderer(rendered, &look, scale, cancel);
-    let result = match lease {
-        Some(lease) => lease.run(render),
-        None => render(),
-    };
+    // The reduced copy is healed already.
+    let healed = reduced.is_some() && !look.spots().is_empty();
+    let stripped = healed.then(|| look.without_spots());
+    let result = leased(lease, || {
+        renderer(rendered, stripped.as_ref().unwrap_or(&look), scale, cancel)
+    });
     let outcome = match result {
         Ok(Some(image)) => Outcome::Edited { look, image },
+        // Nothing besides the spots: the healed copy is the picture.
+        Ok(None) if healed => Outcome::Edited {
+            look,
+            image: rendered.clone(),
+        },
         Ok(None) => Outcome::Unchanged,
         Err(LookError::Canceled) => return None,
         Err(error) => {

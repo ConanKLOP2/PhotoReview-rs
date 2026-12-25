@@ -12,6 +12,7 @@ use pr_app::coordinators::develop::{
 };
 use pr_app::coordinators::presenter::state::PresentRequest;
 use pr_app::viewmodels::edit::EditParam;
+use pr_core::edit::local::{Locals, Point, Spot, SpotMode};
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
 use pr_core::library::json_store::StoreError;
@@ -21,7 +22,8 @@ use pr_imaging::decode_types::{
     DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage,
 };
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
-use pr_imaging::develop::render::LookError;
+use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
+use pr_imaging::develop::render::{LookError, healed_base, render_look};
 use pr_imaging::develop::{RenderScale, ToneRecipe};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
 use support::main_env::{EnvOptions, MainEnv};
@@ -48,6 +50,8 @@ struct LargeDecoder {
     preview: (i32, i32),
     /// Holds the decode of the original.
     original: Option<Arc<Gate>>,
+    /// The preview differs from column to column; else it is black.
+    patterned: bool,
 }
 
 impl Default for LargeDecoder {
@@ -55,8 +59,20 @@ impl Default for LargeDecoder {
         Self {
             preview: FULL,
             original: None,
+            patterned: false,
         }
     }
+}
+
+/// The pixels of a preview of `size`.
+fn preview_pixels((width, height): (i32, i32), patterned: bool) -> PixelBuffer {
+    let mut pixels = PixelBuffer::allocate(width, height, PixelLayout::Bgr32).expect("allocate");
+    let columns = usize::try_from(width).expect("a width");
+    for (at, pixel) in pixels.bytes_mut().expect("bytes").chunks_exact_mut(4).enumerate() {
+        let shade = if patterned { (at % columns) / 10 % 251 } else { 0 };
+        pixel.fill(u8::try_from(shade).expect("a byte"));
+    }
+    pixels
 }
 
 impl ImageDecoder for LargeDecoder {
@@ -68,8 +84,7 @@ impl ImageDecoder for LargeDecoder {
             return Ok(sized_image(6000, 4000, 6000, 4000, false));
         }
         let (width, height) = self.preview;
-        let mut pixels = PixelBuffer::allocate(width, height, PixelLayout::Bgr32).expect("allocate");
-        pixels.bytes_mut().expect("bytes").fill(0);
+        let pixels = preview_pixels(self.preview, self.patterned);
         let bytes = pixels.byte_count();
         let image = DecodedImage::new(
             PlatformImage::Pixels(Arc::new(pixels)),
@@ -628,6 +643,7 @@ fn dragging_before_the_original(preview: (i32, i32), stepped: bool, value: i32) 
     let (mut env, renders) = editing_with(LargeDecoder {
         preview,
         original: Some(Arc::clone(&gate)),
+        ..LargeDecoder::default()
     });
     if stepped {
         env.vm.edit_adjust(1, false);
@@ -720,7 +736,7 @@ fn contrast_look() -> EditLook {
 fn contrast_rig(source: Arc<dyn EditSource>, renderer: ToneRenderer) -> Rig {
     let decoder = LargeDecoder {
         preview: BELOW,
-        original: None,
+        ..LargeDecoder::default()
     };
     let mut f = PresenterFixture::new(Arc::new(decoder), &[A, B]);
     f.presenter.set_develop(source, renderer);
@@ -803,4 +819,139 @@ fn another_folder_frees_the_planes_of_local_contrast() {
     rig.f.presenter.reset_file_identity();
 
     assert_eq!(planes.held(), 0);
+}
+
+fn spot_look(exposure: i32) -> EditLook {
+    spot_look_at(exposure, Point { x: 25_000, y: 50_000 })
+}
+
+/// A clone, which unlike a heal keeps the shade of its source.
+fn spot_look_at(exposure: i32, target: Point) -> EditLook {
+    let spot = Spot {
+        mode: SpotMode::Clone,
+        target,
+        source: Point { x: 75_000, y: 50_000 },
+        radius: 1_000,
+        feather: 25,
+        opacity: 100,
+    };
+    EditLook {
+        locals: Some(Arc::new(Locals {
+            masks: Vec::new(),
+            spots: vec![spot],
+        })),
+        ..look(exposure)
+    }
+}
+
+/// The size of every image the real renderer was given, and the number of spots it was asked for.
+type Drawn = Arc<Mutex<Vec<((i32, i32), usize)>>>;
+
+fn spot_rig(drawn: &Drawn) -> Rig {
+    let drawn = Arc::clone(drawn);
+    let renderer: ToneRenderer = Arc::new(
+        move |base: &PlatformImage, look: &EditLook, scale: RenderScale, cancel: &CancelToken| {
+            let size = base
+                .as_pixels()
+                .map_or(ORIGINAL, |pixels| (pixels.width(), pixels.height()));
+            lock(&drawn).push((size, look.spots().len()));
+            render_platform_image(base, look, scale, cancel)
+        },
+    );
+    let decoder = LargeDecoder {
+        patterned: true,
+        ..LargeDecoder::default()
+    };
+    let mut f = PresenterFixture::new(Arc::new(decoder), &[A, B]);
+    f.presenter.set_develop(Arc::new(NoEdits), renderer);
+    let mut rig = Rig {
+        f,
+        renders: Arc::default(),
+    };
+    rig.show(0);
+    rig
+}
+
+fn set_look(rig: &mut Rig, look: EditLook) {
+    let path = rig.f.path(A);
+    rig.f.presenter.edit_preview(&path, look);
+    rig.settle();
+}
+
+#[test]
+fn a_drag_after_a_heal_copies_the_healed_picture_and_heals_no_more() {
+    let drawn = Drawn::default();
+    let mut rig = spot_rig(&drawn);
+    set_look(&mut rig, spot_look(0));
+    let planes = rig.f.presenter.develop_planes();
+    assert_eq!(planes.heals(), 1);
+
+    rig.f.presenter.set_edit_dragging(true);
+    set_look(&mut rig, spot_look(10));
+    set_look(&mut rig, spot_look(20));
+    rig.drag_end();
+    rig.settle();
+
+    assert_eq!(planes.heals(), 1);
+    assert_eq!(*lock(&drawn), [(FULL, 1), (SMALL, 0), (SMALL, 0), (FULL, 1)]);
+    rig.show(1);
+    assert_eq!(planes.healed_bytes(), 0);
+}
+
+/// The pixel bytes of the image on screen.
+fn shown_bytes(rig: &Rig) -> Vec<u8> {
+    let call = rig.images().pop().expect("an image call");
+    let pixels = call.image.as_ref().and_then(PlatformImage::as_pixels).expect("pixels");
+    pixels.bytes().expect("bytes").to_vec()
+}
+
+/// The reduced copy of the patterned preview, healed first as `look` asks.
+fn reduced_preview(look: &EditLook) -> PixelBuffer {
+    let preview = preview_pixels(FULL, true);
+    let healed = healed_base(&preview, look, &CancelToken::none()).expect("heal");
+    shrink(healed.as_deref().unwrap_or(&preview), LIVE_PIXELS)
+        .expect("shrink")
+        .expect("a reduced copy")
+}
+
+#[test]
+fn a_drag_of_a_look_with_only_spots_shows_the_healed_copy() {
+    let drawn = Drawn::default();
+    let mut rig = spot_rig(&drawn);
+
+    rig.f.presenter.set_edit_dragging(true);
+    set_look(&mut rig, spot_look(0));
+
+    let healed = reduced_preview(&spot_look(0));
+    let healed = healed.bytes().expect("bytes");
+    let untouched = reduced_preview(&EditLook::default());
+    assert!(healed != untouched.bytes().expect("bytes"), "the spot changes the copy");
+    assert!(shown_bytes(&rig) == healed, "the healed copy is on screen");
+    assert_eq!(*lock(&drawn), [(SMALL, 0)]);
+}
+
+#[test]
+fn other_spots_in_mid_drag_make_the_reduced_copy_again() {
+    let drawn = Drawn::default();
+    let mut rig = spot_rig(&drawn);
+    let planes = rig.f.presenter.develop_planes();
+    rig.f.presenter.set_edit_dragging(true);
+    set_look(&mut rig, spot_look(0));
+    assert_eq!(planes.heals(), 1);
+
+    let moved = spot_look_at(0, Point { x: 50_000, y: 25_000 });
+    set_look(&mut rig, moved.clone());
+
+    assert_eq!(planes.heals(), 2);
+    let healed = reduced_preview(&moved);
+    assert!(shown_bytes(&rig) == healed.bytes().expect("bytes"), "the moved spot");
+
+    // No spot left: the copy is made of the preview as it is.
+    set_look(&mut rig, look(10));
+
+    let expected = render_look(&reduced_preview(&look(10)), &look(10))
+        .expect("render")
+        .expect("an edited picture");
+    assert!(shown_bytes(&rig) == expected.bytes().expect("bytes"), "no spot");
+    assert_eq!(planes.heals(), 2);
 }

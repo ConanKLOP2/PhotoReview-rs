@@ -10,8 +10,8 @@
 //!
 //! [`wide`] is the tone stage for pixels that also change by their place: haze removal, local contrast and surface detail
 //! ([`presence`], from the planes of [`analysis`], which [`plane_cache`] keeps for the screen), the corner light of the
-//! lens, and masks ([`mask`]: weights, tables and brush raster). [`spot`] removes round spots. [`raw_base`] makes the
-//! 8-bit base of a RAW photo from its linear sensor data.
+//! lens, and masks ([`mask`]: weights, tables and brush raster). [`spot`] removes round spots, before every other
+//! stage. [`raw_base`] makes the 8-bit base of a RAW photo from its linear sensor data.
 
 pub mod analysis;
 pub mod color;
@@ -32,7 +32,7 @@ pub mod wide;
 
 use std::sync::Arc;
 
-use pr_core::edit::local::{Locals, MaskTone};
+use pr_core::edit::local::{Locals, Mask, MaskTone, Spot};
 use pr_core::edit::recipe::EditRecipe;
 
 pub use pr_core::edit::recipe::{
@@ -111,7 +111,7 @@ impl ToneRecipe {
     }
 }
 
-/// The part of a recipe that changes the picture, in this order: noise reduction, haze removal, local contrast and
+/// The part of a recipe that changes the picture, in this order: spots, noise reduction, haze removal, local contrast and
 /// surface detail, corner light of the lens, masks, tone, colour mix, vibrance and saturation, sharpening; lens geometry
 /// with straighten, crop, quarter turn; vignette.
 ///
@@ -132,7 +132,7 @@ pub struct Look {
 impl Look {
     /// Of a recipe, with every value inside its range. A value that changes no pixel is left out: the midpoint and
     /// softness of a vignette without amount, the radius and threshold of sharpening without amount, local adjustments
-    /// without a mask that is on and has a value.
+    /// without a spot and without a mask that is on and has a value.
     pub fn of(recipe: &EditRecipe) -> Self {
         let EditRecipe {
             exposure,
@@ -145,12 +145,7 @@ impl Look {
             lens,
             locals,
         } = recipe.clamped();
-        let locals = locals.filter(|locals| {
-            locals
-                .masks
-                .iter()
-                .any(|mask| mask.on && mask.tone != MaskTone::default())
-        });
+        let locals = locals.filter(|locals| !locals.spots.is_empty() || locals.masks.iter().any(changes));
         if develop.vignette.amount == 0 {
             develop.vignette = Vignette::default();
         }
@@ -171,6 +166,27 @@ impl Look {
             lens,
             locals,
         }
+    }
+
+    /// The spots, as stored.
+    pub fn spots(&self) -> &[Spot] {
+        self.locals.as_deref().map_or(&[][..], |locals| locals.spots.as_slice())
+    }
+
+    /// This look for a picture whose spots are applied already.
+    #[must_use]
+    pub fn without_spots(&self) -> Self {
+        let locals = self
+            .locals
+            .as_deref()
+            .filter(|locals| locals.masks.iter().any(changes))
+            .map(|locals| {
+                Arc::new(Locals {
+                    masks: locals.masks.clone(),
+                    spots: Vec::new(),
+                })
+            });
+        Self { locals, ..self.clone() }
     }
 
     /// The photo is shown as it is.
@@ -226,6 +242,11 @@ impl Look {
         };
         (full, self.crop.map_or(full, |crop| crop.rect(width, height)))
     }
+}
+
+/// `mask` is on and has a value.
+fn changes(mask: &Arc<Mask>) -> bool {
+    mask.on && mask.tone != MaskTone::default()
 }
 
 #[cfg(test)]
