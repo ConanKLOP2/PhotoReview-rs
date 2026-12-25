@@ -238,6 +238,13 @@ pub trait FileSystem: Send + Sync {
         false
     }
 
+    /// Rust-only: whether the folder `path` has the hidden or the system attribute (of a link, its own). `Err` when
+    /// the attributes cannot be read. Default (fakes without attributes): `false`.
+    fn is_hidden_or_system(&self, path: &Path) -> io::Result<bool> {
+        let _ = path;
+        Ok(false)
+    }
+
     /// absolute path after resolving every existing reparse point (symlink/junction) along it, including the
     /// last segment. Segments that do not exist are kept as they are. Default (fakes without reparse points): the
     /// absolute path unchanged.

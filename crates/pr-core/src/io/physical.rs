@@ -487,6 +487,8 @@ const FILE_SHARE_DELETE: u32 = 0x4;
 const FILE_FLAG_SEQUENTIAL_SCAN: u32 = 0x0800_0000;
 const FILE_FLAG_WRITE_THROUGH: u32 = 0x8000_0000;
 
+const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
@@ -1607,6 +1609,16 @@ impl FileSystem for PhysicalFileSystem {
         // Non-recursive RemoveDirectory refuses a non-empty directory atomically (no check-then-delete race); a junction
         // is removed as a link only.
         fs::remove_dir(path).is_ok()
+    }
+
+    fn is_hidden_or_system(&self, path: &Path) -> io::Result<bool> {
+        if is_blank(path) {
+            return Err(blank_path_error());
+        }
+        let full = full_path(path)?;
+        let trimmed = dotnet_path::trim_ending_directory_separator(&full);
+        let metadata = fs::symlink_metadata(ensure_extended_prefix_if_needed(trimmed))?;
+        Ok(attributes_of(&metadata) & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0)
     }
 
     fn resolve_real_path(&self, path: &Path) -> io::Result<PathBuf> {

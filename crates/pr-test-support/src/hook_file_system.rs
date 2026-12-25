@@ -367,6 +367,10 @@ impl FileSystem for HookFileSystem {
         self.disk.create_directory(path)
     }
 
+    fn is_hidden_or_system(&self, path: &Path) -> io::Result<bool> {
+        self.disk.is_hidden_or_system(path)
+    }
+
     fn try_delete_empty_directory(&self, path: &Path) -> bool {
         if self.path_hook(|h| h.delete_directory.clone(), path).is_err() {
             return false;

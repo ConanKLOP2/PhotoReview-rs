@@ -147,6 +147,10 @@ impl FileSystem for CountingFileSystem {
         self.inner.try_delete_empty_directory(path)
     }
 
+    fn is_hidden_or_system(&self, path: &Path) -> io::Result<bool> {
+        self.inner.is_hidden_or_system(path)
+    }
+
     fn resolve_real_path(&self, path: &Path) -> io::Result<PathBuf> {
         self.inner.resolve_real_path(path)
     }
