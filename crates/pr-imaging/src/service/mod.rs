@@ -583,7 +583,9 @@ impl PreviewImageService {
             Some(log.clone()),
             Some(clock.clone()),
         )
-        .map_err(PreviewServiceBuildError::DiskDirectory)?;
+        .map_err(PreviewServiceBuildError::DiskDirectory)?
+        // A full cache is trimmed 5% under its quota, so that not every persisted preview scans it again.
+        .with_prune_headroom(disk_cache_capacity_bytes / 20);
         // Resolved ONCE; the decode and persist paths only read the stored bool.
         let diag = diag.unwrap_or_else(DiagOptions::current);
         let disable_disk_cache =

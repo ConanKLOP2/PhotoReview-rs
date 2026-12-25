@@ -1292,6 +1292,24 @@ fn disk_cache_switch_follows_override_then_capacity_then_diagnostic_variable() {
     }
 }
 
+// Rust only: the preview disk cache is pruned 5% under its quota.
+#[test]
+fn preview_disk_store_gets_a_prune_headroom_of_a_twentieth_of_the_quota() {
+    let root = TempRoot::new("preview-state-headroom");
+    // (disk capacity, expected headroom)
+    let cases = [(4 * GIB, 214_748_364), (1_000, 50), (19, 0), (0, 0), (-1, 0)];
+    for (index, (capacity, expected)) in cases.into_iter().enumerate() {
+        let mut config = base_config(&root.join(format!("case-{index}")), FakeDecoder::new());
+        config.disk_cache_capacity_bytes = capacity;
+        let service = service_with(config);
+        if capacity > 0 {
+            assert!(service.wait_startup_cleanup(TIMEOUT), "case {index}: startup cleanup");
+        }
+
+        assert_eq!(service.disk_store().prune_headroom(), expected, "capacity {capacity}");
+    }
+}
+
 // C# `DiskDirectory`: the configured directory, else the app's own cache directory (`PhotoReviewRs\cache`).
 #[test]
 fn disk_directory_is_the_configured_one_or_the_app_cache_directory() {
