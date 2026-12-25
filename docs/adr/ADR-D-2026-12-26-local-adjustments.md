@@ -32,4 +32,12 @@ Rust-only: C# has no Develop.
 - A hard brush edge is softened by about 4 px on a 45 MP export. No edge detection or pen pressure; the brush paints at Fit.
 - A healed copy of the photo on screen is kept: about 33 MB for a 3840 x 2160 preview, about 180 MB when the 45 MP original is shown.
 - The clean-up cannot protect a file that an older running build references during the removal, when that file is over 30 days old and was unreferenced.
-- Speed: a drag at 2 MP with one gradient or radial mask takes about 21 ms per frame on one PC since #1074 (32 to 43 ms before). Brush masks and spots are not measured.
+- Speed: a drag at 2 MP with one gradient or radial mask takes about 21 ms per frame on one PC since #1074 (32 to 43 ms before). Measured on the same PC with `develop_tone_perf`, medians, "drag" with the work of the render before kept:
+
+| Case | 2 MP first | 2 MP drag | 45 MP first | 45 MP again |
+|---|---|---|---|---|
+| Brush, 5 strokes (450 points): painting | 83 ms | 18 ms | 405 ms | 337 ms |
+| Brush, 80 strokes (7,950 points): painting | 1,230 ms | 19 ms | 1,861 ms | 413 ms |
+| 64 healed spots with a tone | 61 ms | 4 ms | 688 ms | 56 ms |
+
+  Sharpness, noise and local contrast of masks on a whole 45 MP picture (an export): 0.95 s with one mask, 3.9 s with eight; the same values for the whole photo take 0.54 s.
