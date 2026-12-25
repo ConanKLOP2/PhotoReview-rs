@@ -40,10 +40,15 @@ pub struct SettingsMarks {
     pub jpeg_xmp: bool,
 }
 
-/// What tells that a photo may have changed: its size and time, and those of the `<base>.xmp` beside it.
+/// What tells that a photo may have changed: its size and time, and those of the sidecar it shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PhotoStamps {
     pub file: FileStat,
+    /// Of the `<base>.xmp` only when the photo takes its values from it, as
+    /// [`read_photo_sidecar`](crate::metadata::read_photo_sidecar) decides; otherwise `None`, whatever lies beside
+    /// it. A JPEG, for one, shows it only while a RAW other than DNG has its base name, so whoever builds the
+    /// listing applies that rule to all file names of the folder, not to the listed photos alone. A stored value
+    /// of a sidecar the photo stopped or started showing is read again only because this changes.
     pub sidecar: Option<FileStat>,
 }
 

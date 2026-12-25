@@ -11,7 +11,7 @@ use pr_core::library::index::{
     FolderListing, LibraryStore, ListedPhoto, MAX_PHOTOS_PER_FOLDER, PhotoRecord, PhotoStamps, ScanPlan, SettingsMarks,
     Shard, diff, shard_file_name,
 };
-use pr_core::library::json_store::StoreError;
+use pr_core::library::json_store::{JsonStore, StoreError};
 use pr_core::library::meta::{ExifMeta, FlagValue, Loaded, PhotoMeta, Stars, XmpMeta};
 use pr_core::time::DateTimeUtc;
 use pr_test_support::{LogLevel, RecordingLog, TempRoot};
@@ -155,6 +155,21 @@ fn diff_reads_again_when_only_the_sidecar_changed() {
         OFF,
     );
     assert!(same.read.is_empty());
+}
+
+/// A JPEG shows `<base>.xmp` only beside its RAW: losing or gaining the RAW turns the stamp to `None` or back.
+#[test]
+fn diff_reads_a_jpeg_again_when_it_stops_or_starts_showing_the_sidecar() {
+    let jpeg = |sidecar| with_sidecar(photo("a.jpg", 20, 2), sidecar);
+    let shown = Some(stat(100, 5));
+    let paired = scanned(vec![photo("a.cr2", 10, 1), jpeg(shown)], OFF);
+    let lost = diff(Some(&paired), &complete(vec![jpeg(None)]), OFF);
+    assert_eq!(read_names(&lost), ["a.jpg"]);
+    assert_eq!(lost.records[0].meta(), PhotoMeta::default());
+
+    let lone = scanned(vec![jpeg(None)], OFF);
+    let gained = diff(Some(&lone), &complete(vec![photo("a.cr2", 10, 1), jpeg(shown)]), OFF);
+    assert_eq!(read_names(&gained), ["a.cr2", "a.jpg"]);
 }
 
 #[test]
@@ -320,6 +335,36 @@ fn damaged_shard_is_ignored_and_built_again() {
         fixture.store.write_shard(&shard).expect("write");
         assert_eq!(fixture.store.read_shard(FOLDER).expect("read"), Some(shard));
     }
+}
+
+#[test]
+fn shard_larger_than_the_default_limit_is_written_and_read_back() {
+    let fixture = Fixture::new();
+    let mut shard = scanned(vec![photo("a.jpg", 10, 1)], OFF);
+    // Above the 16 MiB a `JsonStore` allows unless told otherwise.
+    shard.photos[0].set_xmp(&XmpMeta {
+        label: Some("x".repeat(17 * 1024 * 1024)),
+        ..xmp()
+    });
+    fixture.store.write_shard(&shard).expect("write");
+    let back = fixture.store.read_shard(FOLDER).expect("read").expect("shard");
+    // Not `assert_eq!`: a failure would print the whole label.
+    assert!(back == shard);
+}
+
+#[test]
+fn a_store_neither_writes_nor_reads_past_its_own_limit() {
+    let root = TempRoot::new("json-store-limit");
+    let path = root.path().join("small.json");
+    let store = JsonStore::new(Arc::new(PhysicalFileSystem), path.clone(), 1).with_max_bytes(16);
+
+    let written = store.replace_typed(&serde_json::json!({ "a": "0123456789" }));
+    assert!(matches!(written, Err(StoreError::TooLarge)), "{written:?}");
+    assert!(!path.exists());
+
+    fs::write(&path, r#"{"version":1,"a":"0123456789"}"#).expect("write");
+    let read = store.read_typed::<serde_json::Value>();
+    assert!(matches!(read, Err(StoreError::Damaged)), "{read:?}");
 }
 
 #[test]
