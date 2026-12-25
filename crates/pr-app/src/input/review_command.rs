@@ -158,8 +158,8 @@ pub enum ReviewCommandType {
     EditTurn = 63,
     /// Rust-only: asks for keywords to add to the photo or the selection.
     AddKeywords = 64,
-    /// Rust-only: a key of the open mask tool; `action_index` 0 deletes the selected mask, 1 shows or hides the overlay,
-    /// 2 says why the recycle key does nothing.
+    /// Rust-only: a key of the open mask tool; `action_index` 0 deletes the selected mask or spot, 1 shows or hides the
+    /// overlay, 2 says why the recycle key does nothing, 3 and 4 make the selected spot smaller and larger.
     MaskKey = 65,
 }
 
@@ -497,6 +497,8 @@ impl ReviewCommand {
     pub const MASK_DELETE: Self = Self::mask_key(0);
     pub const MASK_OVERLAY: Self = Self::mask_key(1);
     pub const MASK_NO_RECYCLE: Self = Self::mask_key(2);
+    pub const MASK_SMALLER: Self = Self::mask_key(3);
+    pub const MASK_LARGER: Self = Self::mask_key(4);
 
     const fn mask_key(action_index: i32) -> Self {
         Self {

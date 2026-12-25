@@ -2,12 +2,16 @@
 //! and its handles, and where a drag of them puts it. Positions go between screen and photo only through
 //! [`EditLook::source_point`] and [`EditLook::shown_point`]. The window paints it; its items are invisible. The picture
 //! is drawn over the photo and is no part of its look, so an export never has it.
+//!
+//! In the spot tool it shows the rings of the spots instead: a click places or selects one, also on a handle, and a drag
+//! of the handles of the selected one moves its target and its source.
 
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use pr_core::edit::local::{LOCALS_SCALE, MASK_RADIUS_MAX, Mask, POINT_MAX, POINT_MIN, Point, Shape};
+use pr_core::edit::local::{LOCALS_SCALE, MASK_RADIUS_MAX, Mask, POINT_MAX, POINT_MIN, Point, Shape, Spot};
 use pr_imaging::develop::mask::MaskWeight;
+use pr_imaging::develop::spot::RADIUS_DEFAULT;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
 use crate::coordinators::develop::EditLook;
@@ -32,6 +36,8 @@ const MIN_RADIUS: i32 = LOCALS_SCALE / 100;
 /// Pieces of a straight line and of a ring: under a lens correction they are not straight on screen.
 const LINE_PIECES: u32 = 16;
 const RING_PIECES: u32 = 72;
+/// Pieces of the ring of a spot; up to 65 of them are drawn.
+const SPOT_PIECES: u32 = 24;
 /// The item code of the photo; a handle has its place in [`MaskHandle::ALL`] above it.
 const AREA_CODE: u32 = 0;
 
@@ -52,10 +58,14 @@ pub enum MaskHandle {
     Bottom,
     /// Turns a radial mask.
     Turn,
+    /// Moves what the selected spot copies from.
+    SpotSource,
+    /// Moves the selected spot.
+    SpotTarget,
 }
 
 impl MaskHandle {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::From,
         Self::To,
         Self::Middle,
@@ -65,6 +75,8 @@ impl MaskHandle {
         Self::Top,
         Self::Bottom,
         Self::Turn,
+        Self::SpotSource,
+        Self::SpotTarget,
     ];
 
     /// The handles of `shape`; where two overlap, the later one is on top. The one that moves a mask lies above the
@@ -287,6 +299,80 @@ fn source_at(look: &EditLook, upright: (i32, i32), at: PointD) -> (f64, f64) {
     )
 }
 
+/// The stored position under the fraction `at` of the shown photo.
+pub fn spot_point(look: &EditLook, upright: (i32, i32), at: PointD) -> Point {
+    stored(source_at(look, upright, at), upright)
+}
+
+/// `point` of a spot moved by `by`, in fractions of the shown photo.
+pub fn moved_spot_point(point: Point, by: PointD, look: &EditLook, upright: (i32, i32)) -> Point {
+    let shown = shown_at(look, upright, place(point, upright));
+    let to = PointD {
+        x: shown.x + by.x,
+        y: shown.y + by.y,
+    };
+    spot_point(look, upright, to)
+}
+
+/// A radius of a spot in pixels of the upright photo, at least one as the renderer draws it.
+fn spot_radius(radius: i32, size: (i32, i32)) -> f64 {
+    (long_side(size) * f64::from(radius) / f64::from(LOCALS_SCALE)).max(1.0)
+}
+
+/// The spot whose target covers `at`; of several the last one, which is on top.
+pub fn spot_at(spots: &[Spot], at: Point, upright: (i32, i32)) -> Option<usize> {
+    spots
+        .iter()
+        .rposition(|spot| spot_covers(spot.target, spot.radius, at, upright))
+}
+
+/// The circle of a spot of `radius` at `centre` covers `at`.
+pub fn spot_covers(centre: Point, radius: i32, at: Point, upright: (i32, i32)) -> bool {
+    let (at, centre) = (place(at, upright), place(centre, upright));
+    (at.0 - centre.0).hypot(at.1 - centre.1) <= spot_radius(radius, upright)
+}
+
+/// The circle of a spot of `radius` at `centre`, as pieces between fractions of the shown photo.
+fn spot_ring(out: &mut Vec<(PointD, PointD)>, centre: Point, radius: i32, look: &EditLook, upright: (i32, i32)) {
+    let (x, y) = place(centre, upright);
+    let radius = spot_radius(radius, upright);
+    let point = |piece: u32| {
+        let (sin, cos) = (f64::from(piece) / f64::from(SPOT_PIECES) * std::f64::consts::TAU).sin_cos();
+        shown_at(look, upright, (x + radius * cos, y + radius * sin))
+    };
+    out.extend((0..SPOT_PIECES).map(|piece| (point(piece), point(piece + 1))));
+}
+
+/// The rings and the handles of the spot tool; `rings` false hides the rings of the placed spots.
+fn spot_marks(
+    vm: &MainViewModel,
+    rings: bool,
+    look: &EditLook,
+    upright: (i32, i32),
+) -> (Vec<(PointD, PointD)>, Vec<(MaskHandle, PointD)>) {
+    let selected = vm.selected_spot();
+    let mut lines = Vec::new();
+    let mut handles = Vec::new();
+    if rings {
+        for spot in vm.spots() {
+            spot_ring(&mut lines, spot.target, spot.radius, look, upright);
+        }
+        if let Some((_, spot)) = selected {
+            spot_ring(&mut lines, spot.source, spot.radius, look, upright);
+        }
+    }
+    // A spot that waits for its source shows where it was asked for.
+    for target in vm.pending_spots() {
+        spot_ring(&mut lines, target, RADIUS_DEFAULT, look, upright);
+    }
+    if let Some((_, spot)) = selected {
+        let on_screen = |point| shown_at(look, upright, place(point, upright));
+        handles.push((MaskHandle::SpotSource, on_screen(spot.source)));
+        handles.push((MaskHandle::SpotTarget, on_screen(spot.target)));
+    }
+    (lines, handles)
+}
+
 /// `shape` after `drag` on the photo of size `upright` shown with `look`. A handle moves from where `shape` has it.
 pub fn dragged_shape(shape: &Shape, drag: MaskDrag, look: &EditLook, upright: (i32, i32)) -> Shape {
     match drag {
@@ -445,12 +531,16 @@ fn lines_of(shape: &Shape, look: &EditLook, upright: (i32, i32)) -> Vec<(PointD,
 #[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
     pub target: Target,
+    /// What the item of the photo is for: `target`, but in the spot tool it outlives a spot that arrives.
+    pub area: Target,
     /// The photo in viewport coordinates: origin and size on screen.
     pub photo: RectD,
     /// `None` while the overlay is off.
     pub picture: Option<Picture>,
     pub lines: Vec<(PointD, PointD)>,
     pub handles: Vec<(MaskHandle, PointD)>,
+    /// The spot tool: a click on the photo places a spot.
+    pub spots: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -469,6 +559,13 @@ pub struct Action {
 pub enum Command {
     Drag(MaskDrag),
     DragEnd,
+    /// A click on the photo in the spot tool, at this fraction of it.
+    Spot(PointD),
+    /// The target, or the source, of the selected spot is this far from where it was pressed.
+    MoveSpot {
+        source: bool,
+        by: PointD,
+    },
 }
 
 pub fn key(_revisions: &Revisions) -> Option<Revisions> {
@@ -483,25 +580,42 @@ pub fn read(vm: &MainViewModel, shell: &ShellSnapshot) -> Snapshot {
             return None;
         }
         let (look, upright) = vm.mask_frame()?;
+        let tool = vm.mask_tool()?;
+        let target = Target {
+            photo: vm.edit_photo()?.to_owned(),
+            folder_epoch: vm.workspace_revisions().folder,
+            gesture: vm.edit_gesture()?,
+        };
+        if tool.spots {
+            let (lines, handles) = spot_marks(vm, tool.overlay, &look, upright);
+            let area = Target {
+                gesture: vm.spot_area_gesture()?,
+                ..target.clone()
+            };
+            return Some(Frame {
+                target,
+                area,
+                photo,
+                picture: None,
+                lines,
+                handles,
+                spots: true,
+            });
+        }
         let (_, mask) = vm.selected_mask()?;
         let handles = MaskHandle::of(&mask.shape)
             .iter()
             .filter_map(|&handle| Some((handle, handle_on_screen(&mask.shape, handle, &look, upright)?)))
             .collect();
-        let picture = vm
-            .mask_tool()
-            .filter(|tool| tool.overlay)
-            .and_then(|_| vm.mask_picture(&look, upright, &mask));
+        let picture = tool.overlay.then(|| vm.mask_picture(&look, upright, &mask)).flatten();
         Some(Frame {
-            target: Target {
-                photo: vm.edit_photo()?.to_owned(),
-                folder_epoch: vm.workspace_revisions().folder,
-                gesture: vm.edit_gesture()?,
-            },
+            area: target.clone(),
+            target,
             photo,
             picture,
             lines: lines_of(&mask.shape, &look, upright),
             handles,
+            spots: false,
         })
     };
     Snapshot { frame: frame() }
@@ -529,7 +643,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         return;
     };
     let photo = photo_rect(out.area(), frame);
-    out.push(frame.target.index(AREA_CODE), photo, ItemKind::DragArea, true);
+    out.push(frame.area.index(AREA_CODE), photo, ItemKind::DragArea, true);
     for &(handle, at) in &frame.handles {
         let centre = point_on(photo, at);
         out.push(
@@ -546,18 +660,47 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     }
 }
 
+/// The fraction of the photo at `position`; `photo` is the item of the photo.
+fn share_of(photo: RectD, position: PointD) -> PointD {
+    PointD {
+        x: (position.x - photo.x) / photo.width,
+        y: (position.y - photo.y) / photo.height,
+    }
+}
+
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
     let frame = snapshot.frame.as_ref()?;
-    let command = match *outcome {
+    // The code of an item and what its command is for.
+    let of = |index: u32| match frame.area.code(index) {
+        Some(AREA_CODE) => Some((AREA_CODE, &frame.area)),
+        _ => frame.target.code(index).map(|code| (code, &frame.target)),
+    };
+    let (command, target) = match *outcome {
+        Outcome::Click { id, at, .. } if frame.spots => {
+            let (code, target) = of(id.index)?;
+            let item = item?;
+            let command = if code == AREA_CODE {
+                Command::Spot(share_of(item, at))
+            } else {
+                // A handle lies over the photo and may hide a speck: the click is one on the photo there.
+                let &(_, centre) = frame.handles.iter().find(|(handle, _)| handle.code() == code)?;
+                Command::Spot(PointD {
+                    x: centre.x + (at.x - item.x - item.width / 2.0) / frame.photo.width,
+                    y: centre.y + (at.y - item.y - item.height / 2.0) / frame.photo.height,
+                })
+            };
+            (command, target)
+        }
         Outcome::Drag { id, from, at } => {
-            let code = frame.target.code(id.index)?;
-            if code == AREA_CODE {
+            let (code, target) = of(id.index)?;
+            let command = if code == AREA_CODE {
+                // A spot is placed by a click only.
+                if frame.spots {
+                    return None;
+                }
                 // The item of the photo is the photo on screen.
                 let photo = item?;
-                let share = |position: PointD| PointD {
-                    x: (position.x - photo.x) / photo.width,
-                    y: (position.y - photo.y) / photo.height,
-                };
+                let share = |position: PointD| share_of(photo, position);
                 Command::Drag(MaskDrag::Place {
                     from: share(from),
                     to: share(at),
@@ -568,29 +711,39 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
                     x: (at.x - from.x) / frame.photo.width,
                     y: (at.y - from.y) / frame.photo.height,
                 };
-                Command::Drag(MaskDrag::Handle(handle, by))
-            }
+                match handle {
+                    MaskHandle::SpotSource => Command::MoveSpot { source: true, by },
+                    MaskHandle::SpotTarget => Command::MoveSpot { source: false, by },
+                    _ => Command::Drag(MaskDrag::Handle(handle, by)),
+                }
+            };
+            (command, target)
         }
         // The last move came before it.
         Outcome::DragEnd { id, .. } | Outcome::DragCancel(id) => {
-            frame.target.code(id.index)?;
-            Command::DragEnd
+            let (_, target) = of(id.index)?;
+            (Command::DragEnd, target)
         }
         _ => return None,
     };
     Some(Action {
-        target: frame.target.clone(),
+        target: target.clone(),
         command,
     })
 }
 
 pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
     // The scene on screen may be older than a photo change or a cancelled drag.
-    if vm.edit_gesture() != Some(action.target.gesture) {
+    let gesture = Some(action.target.gesture);
+    // A click is on the photo also after a spot arrived under the press.
+    let on_area = matches!(action.command, Command::Spot(_)) && vm.spot_area_gesture() == gesture;
+    if vm.edit_gesture() != gesture && !on_area {
         return ChangeSet::default();
     }
     match action.command {
         Command::Drag(drag) => vm.drag_mask(&action.target.photo, action.target.folder_epoch, drag),
         Command::DragEnd => vm.mask_drag_end(),
+        Command::Spot(at) => vm.place_spot(&action.target.photo, action.target.folder_epoch, at),
+        Command::MoveSpot { source, by } => vm.drag_spot(&action.target.photo, action.target.folder_epoch, source, by),
     }
 }

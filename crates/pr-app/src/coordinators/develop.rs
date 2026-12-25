@@ -1032,6 +1032,14 @@ impl DevelopLoader {
             .filter(|&(width, height)| width > 0 && height > 0)
     }
 
+    /// The unedited picture of the photo on screen.
+    pub(crate) fn uncropped_base(&self, clock: &GenerationClock) -> Option<PlatformImage> {
+        self.current
+            .as_ref()
+            .filter(|current| clock.is_navigation_current(current.token))
+            .map(|current| current.base.clone())
+    }
+
     /// Shows the photo on screen with `look` instead of its own, or (`None`) with its own again. The image to put on
     /// screen at once, if there is one. Without a photo on screen nothing is set.
     pub(crate) fn set_display_look(&mut self, look: Option<EditLook>, clock: &GenerationClock) -> Option<Developed> {

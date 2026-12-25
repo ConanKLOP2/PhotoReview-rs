@@ -1,20 +1,99 @@
 //! Rust-only, no C# counterpart: the mask tool of the workspace Develop (the gradient and radial masks of a photo). The
 //! masks are part of the recipe, so every change goes the way of the other edit values: one history step per click or
 //! drag, saved like them, taken back by Ctrl+Z.
+//!
+//! The spot tool is the same tool on the other list of the local adjustments: it shares the open state, the keys and the
+//! overlay. A click has no source yet, and the view model has no pixels to choose one: a worker searches it on the
+//! unedited picture on screen, and only then the spot is added, under a drag the user holds at that moment. A search
+//! whose photo or list is gone, or whose photo is reset, is dropped.
 
 use std::sync::Arc;
 
-use pr_core::edit::local::{LOCAL_FEATHER_MAX, Locals, MAX_MASKS, Mask, MaskTone, Point, Shape};
+use pr_core::edit::local::{
+    LOCAL_FEATHER_MAX, Locals, MAX_MASKS, MAX_SPOTS, Mask, MaskTone, Point, SPOT_RADIUS_MAX, SPOT_RADIUS_MIN, Shape,
+    Spot, SpotMode,
+};
 use pr_core::edit::recipe::EditRecipe;
+use pr_core::sync::CancelToken;
+use pr_imaging::decode_types::PlatformImage;
+use pr_imaging::develop::render::healed_base;
+use pr_imaging::develop::spot::{FEATHER_DEFAULT, OPACITY_MAX, RADIUS_DEFAULT, SpotPoint, find_source};
 
-use super::edit::{Gesture, Held};
-use super::state::{ChangeSet, MainViewModel};
+use super::edit::{EditEvent, Gesture, Held};
+use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::EditLook;
+use crate::coordinators::zoom_detail::catch_job;
 use crate::input::primitives::PointD;
 use crate::input::review_command::ReviewCommand;
 use crate::localization::workspace_texts::{self, WorkspaceText};
+use crate::misc::app_log::AppLog;
 use crate::viewmodels::edit::EditParam;
-use crate::workspace::panels::mask_overlay::{Picture, dragged_shape};
+use crate::workspace::panels::mask_overlay::{
+    Picture, dragged_shape, moved_spot_point, spot_at, spot_covers, spot_point,
+};
+
+/// Thread name of the search for the source of a spot.
+const SPOT_THREAD: &str = "PhotoReviewRs.SpotSearch";
+
+/// Chooses where a new spot copies from: the unedited picture, the look of the recipe (its spots are applied first), the
+/// target and the radius. `None` when the photo has no room for a source or cannot be searched. Runs on a worker.
+pub type SpotFinder = Arc<dyn Fn(&PlatformImage, &EditLook, Point, i32, &CancelToken) -> Option<Point> + Send + Sync>;
+
+/// The production [`SpotFinder`]. An image without pixels has no source.
+pub fn find_spot_source(
+    base: &PlatformImage,
+    look: &EditLook,
+    target: Point,
+    radius: i32,
+    cancel: &CancelToken,
+) -> Option<Point> {
+    let pixels = base.as_pixels()?;
+    // The spots already there are not to be copied from.
+    let healed = match healed_base(pixels, look, cancel) {
+        Ok(healed) => healed,
+        Err(error) => {
+            if !cancel.is_canceled() {
+                AppLog::global().error("The spots could not be applied for a source search", Some(&error));
+            }
+            return None;
+        }
+    };
+    let image = healed.as_deref().unwrap_or(pixels);
+    let target = SpotPoint {
+        x: target.x,
+        y: target.y,
+    };
+    match find_source(image, target, radius) {
+        Ok(source) => source.map(|source| Point {
+            x: source.x,
+            y: source.y,
+        }),
+        Err(error) => {
+            AppLog::global().error("A source for a spot could not be searched", Some(&error));
+            None
+        }
+    }
+}
+
+/// A clicked place that waits for its source. Dropping it stops the search.
+pub(super) struct SpotSearch {
+    id: u64,
+    target: Point,
+    cancel: CancelToken,
+}
+
+impl Drop for SpotSearch {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+/// A value of a spot that has a slider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpotValue {
+    Feather,
+    Opacity,
+}
 
 /// The values of a mask, in the order of its sliders. Each has the name, the range and the unit of the parameter of the
 /// whole photo.
@@ -40,12 +119,14 @@ pub enum MaskKind {
 /// The open mask tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MaskTool {
-    /// The index of the mask the keys, the sliders and the handles act on.
+    /// The index of the mask (of the spot, in the spot tool) the keys, the sliders and the handles act on.
     pub selected: usize,
-    /// The selected mask is shown in red over the photo.
+    /// The selected mask is shown in red over the photo; in the spot tool the rings of the spots are shown.
     pub overlay: bool,
     /// The selected mask was just added: a drag on the photo places it.
     pub fresh: bool,
+    /// This is the spot tool.
+    pub spots: bool,
 }
 
 /// A value of a mask that has a slider.
@@ -90,6 +171,15 @@ fn tone_field(tone: &mut MaskTone, at: usize) -> Option<&mut i32> {
     })
 }
 
+fn with_locals(recipe: EditRecipe, change: impl FnOnce(&mut Locals)) -> EditRecipe {
+    let mut locals = recipe.locals.as_deref().cloned().unwrap_or_default();
+    change(&mut locals);
+    EditRecipe {
+        locals: (!locals.is_empty()).then(|| Arc::new(locals)),
+        ..recipe
+    }
+}
+
 /// Where a new mask lies until it is dragged: a gradient down from the upper part, an ellipse in the middle.
 fn new_mask(kind: MaskKind) -> Mask {
     let shape = match kind {
@@ -125,7 +215,11 @@ impl MainViewModel {
     /// The open mask tool, its selection inside the list of [`Self::masks`].
     pub fn mask_tool(&self) -> Option<MaskTool> {
         let tool = self.edit.session.as_ref()?.masking?;
-        let count = self.masks().len();
+        let count = if tool.spots {
+            self.spots().len()
+        } else {
+            self.masks().len()
+        };
         Some(MaskTool {
             selected: tool.selected.min(count.saturating_sub(1)),
             // A reset can drop the added mask: nothing is left to place.
@@ -144,7 +238,7 @@ impl MainViewModel {
 
     /// The index and the mask the open tool acts on.
     pub fn selected_mask(&self) -> Option<(usize, Arc<Mask>)> {
-        let at = self.mask_tool()?.selected;
+        let at = self.mask_tool().filter(|tool| !tool.spots)?.selected;
         self.masks().get(at).map(|mask| (at, Arc::clone(mask)))
     }
 
@@ -184,7 +278,7 @@ impl MainViewModel {
             locals.masks.push(Arc::new(new_mask(kind)));
         }));
         if self.masks().len() > count {
-            result.merge(self.open_mask_tool(count, true));
+            result.merge(self.open_mask_tool(count, true, false));
             // A press on a row of the shorter list must not be released as one of this list.
             self.retire_press();
         }
@@ -201,7 +295,7 @@ impl MainViewModel {
             .is_some_and(|tool| tool.selected == index && tool.fresh);
         let mut result = self.close_crop();
         result.merge(self.interrupt_drag());
-        result.merge(self.open_mask_tool(index, fresh));
+        result.merge(self.open_mask_tool(index, fresh, false));
         result
     }
 
@@ -221,15 +315,16 @@ impl MainViewModel {
         if !self.takes_mask_commands(photo, folder_epoch) || index >= count {
             return ChangeSet::default();
         }
-        let selected = self.mask_tool().map(|tool| tool.selected);
+        let selected = self.mask_tool().filter(|tool| !tool.spots).map(|tool| tool.selected);
         let result = self.change_masks(Gesture::Step, Held::MaskShape, |locals| {
             if index < locals.masks.len() {
                 locals.masks.remove(index);
             }
         });
         if self.masks().len() < count {
-            if let Some(tool) = self.edit.session.as_mut().and_then(|session| session.masking.as_mut()) {
-                let at = selected.unwrap_or(0);
+            if let Some(at) = selected
+                && let Some(tool) = self.edit.session.as_mut().and_then(|session| session.masking.as_mut())
+            {
                 tool.selected = if at > index { at - 1 } else { at };
                 tool.fresh = false;
             }
@@ -322,10 +417,19 @@ impl MainViewModel {
         }
     }
 
-    /// The list of masks was replaced as a whole: the one that now has the index of an added mask is not to be placed.
+    /// The list of masks was replaced as a whole: the one that now has the index of an added mask is not to be placed,
+    /// and a spot still searched belongs to the old list.
     pub(super) fn forget_fresh_mask(&mut self) {
+        self.forget_spot_searches();
         if let Some(tool) = self.edit.session.as_mut().and_then(|session| session.masking.as_mut()) {
             tool.fresh = false;
+        }
+    }
+
+    /// Drops the spots that wait for their source.
+    pub(super) fn forget_spot_searches(&mut self) {
+        if let Some(session) = self.edit.session.as_mut() {
+            session.spot_searches.clear();
         }
     }
 
@@ -351,6 +455,7 @@ impl MainViewModel {
         let mut result = self.interrupt_drag();
         if let Some(session) = self.edit.session.as_mut() {
             session.masking = None;
+            session.spot_searches.clear();
         }
         self.edit.mask_picture.clear();
         result.merge(self.crop_changed());
@@ -363,6 +468,9 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         match command {
+            ReviewCommand::MASK_SMALLER => self.resize_spot(-1),
+            ReviewCommand::MASK_LARGER => self.resize_spot(1),
+            ReviewCommand::MASK_DELETE if self.is_spotting() => self.delete_current_spot(),
             ReviewCommand::MASK_DELETE => {
                 let (Some(photo), Some((index, _))) = (self.edit_photo().map(str::to_owned), self.selected_mask())
                 else {
@@ -380,12 +488,294 @@ impl MainViewModel {
         }
     }
 
+    /// The spot tool is open.
+    pub fn is_spotting(&self) -> bool {
+        self.mask_tool().is_some_and(|tool| tool.spots)
+    }
+
+    /// The spots of the photo in edit mode; empty outside it and while its recipe is read.
+    pub fn spots(&self) -> Vec<Spot> {
+        self.edit_recipe()
+            .and_then(|recipe| recipe.locals)
+            .map(|locals| locals.spots.clone())
+            .unwrap_or_default()
+    }
+
+    /// The index and the spot the open spot tool acts on.
+    pub fn selected_spot(&self) -> Option<(usize, Spot)> {
+        let at = self.mask_tool().filter(|tool| tool.spots)?.selected;
+        self.spots().get(at).map(|&spot| (at, spot))
+    }
+
+    /// The targets of the spots that wait for their source.
+    pub fn pending_spots(&self) -> Vec<Point> {
+        self.edit.session.as_ref().map_or_else(Vec::new, |session| {
+            session.spot_searches.iter().map(|search| search.target).collect()
+        })
+    }
+
+    /// Test seam: replaces the search for the source of a spot.
+    pub fn set_spot_finder(&mut self, finder: SpotFinder) {
+        self.edit.spot_finder = finder;
+    }
+
+    /// Opens the spot tool on the `photo` and folder load the button was built for, or closes it.
+    pub fn toggle_spot_tool(&mut self, photo: &str, folder_epoch: i64) -> ChangeSet {
+        if !self.takes_mask_commands(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        if self.is_spotting() {
+            return self.close_masks();
+        }
+        let mut result = self.close_crop();
+        result.merge(self.interrupt_mask_drag());
+        let last = self.spots().len().saturating_sub(1);
+        result.merge(self.open_mask_tool(last, false, true));
+        self.retire_press();
+        result
+    }
+
+    /// A click on the photo at the fraction `at` of the picture on screen, in the spot tool: on the target of a spot it
+    /// selects that one, anywhere else it places a new one, which appears when its source is found. Refused like a mask
+    /// drag, and for a 65th spot.
+    pub fn place_spot(&mut self, photo: &str, folder_epoch: i64, at: PointD) -> ChangeSet {
+        if !self.takes_mask_commands(photo, folder_epoch) || !self.is_spotting() || self.close_deferred.get() {
+            return ChangeSet::default();
+        }
+        let Some((look, upright)) = self.mask_frame() else {
+            return ChangeSet::default();
+        };
+        let target = spot_point(&look, upright, at);
+        let spots = self.spots();
+        let mut result = self.interrupt_drag();
+        if let Some(index) = spot_at(&spots, target, upright) {
+            if let Some(tool) = self.edit.session.as_mut().and_then(|session| session.masking.as_mut()) {
+                tool.selected = index;
+            }
+            self.retire_press();
+            result.merge(self.crop_changed());
+            return result;
+        }
+        let pending = self.pending_spots();
+        // A second click on a ring that still waits would stack a second spot on it.
+        if pending
+            .iter()
+            .any(|&waiting| spot_covers(waiting, RADIUS_DEFAULT, target, upright))
+        {
+            return result;
+        }
+        if spots.len() + pending.len() >= MAX_SPOTS {
+            result.merge(self.spot_status(WorkspaceText::SpotsFull));
+            return result;
+        }
+        let Some(base) = self.presenter.uncropped_base() else {
+            return result;
+        };
+        let id = self.edit.take_id();
+        let cancel = CancelToken::new();
+        let Some(session) = self.edit.session.as_mut() else {
+            return result;
+        };
+        session.spot_searches.push(SpotSearch {
+            id,
+            target,
+            cancel: cancel.clone(),
+        });
+        let finder = Arc::clone(&self.edit.spot_finder);
+        let inbox = self.inbox.clone();
+        self.runner.run(
+            SPOT_THREAD,
+            Box::new(move || {
+                let source = catch_job(
+                    || finder(&base, &look, target, RADIUS_DEFAULT, &cancel),
+                    |text| {
+                        AppLog::global().error(&format!("The source search of a spot panicked: {text}"), None);
+                        None
+                    },
+                );
+                inbox.send(MainEvent::Edit(EditEvent::SpotFound { id, source }));
+            }),
+        );
+        result.merge(self.crop_changed());
+        result
+    }
+
+    /// A search ended: the spot is added as one step, unless it was dropped meanwhile.
+    pub(super) fn on_spot_found(&mut self, id: u64, source: Option<Point>) -> ChangeSet {
+        let Some(session) = self.edit.session.as_mut() else {
+            return ChangeSet::default();
+        };
+        let Some(at) = session.spot_searches.iter().position(|search| search.id == id) else {
+            return ChangeSet::default();
+        };
+        let target = session.spot_searches.remove(at).target;
+        let mut result = self.crop_changed();
+        if self.close_deferred.get() {
+            return result;
+        }
+        let Some(source) = source else {
+            result.merge(self.spot_status(WorkspaceText::SpotNoSource));
+            return result;
+        };
+        let count = self.spots().len();
+        if count >= MAX_SPOTS {
+            result.merge(self.spot_status(WorkspaceText::SpotsFull));
+            return result;
+        }
+        let spot = Spot {
+            mode: SpotMode::Heal,
+            target,
+            source,
+            radius: RADIUS_DEFAULT,
+            feather: FEATHER_DEFAULT,
+            opacity: OPACITY_MAX,
+        };
+        let add = |locals: &mut Locals| locals.spots.push(spot);
+        if self.is_edit_dragging() {
+            // The held spot stays the selected one, also where the stored index lay beyond the list.
+            let selected = self.mask_tool().map(|tool| tool.selected);
+            if let Some(selected) = selected
+                && let Some(tool) = self.edit.session.as_mut().and_then(|session| session.masking.as_mut())
+            {
+                tool.selected = selected;
+            }
+            result.merge(self.change_beneath_drag(|recipe| with_locals(recipe, add)));
+            return result;
+        }
+        result.merge(self.change_masks(Gesture::Step, Held::MaskShape, add));
+        if self.spots().len() > count {
+            if let Some(tool) = self.edit.session.as_mut().and_then(|session| session.masking.as_mut()) {
+                tool.selected = count;
+            }
+            // The next speck may be pressed already.
+            self.retire_selection_press();
+        }
+        result
+    }
+
+    /// Removes the spot `index`, as one step.
+    pub fn delete_spot(&mut self, photo: &str, folder_epoch: i64, index: usize) -> ChangeSet {
+        let count = self.spots().len();
+        if !self.takes_mask_commands(photo, folder_epoch) || index >= count {
+            return ChangeSet::default();
+        }
+        let selected = self.selected_spot().map(|(at, _)| at);
+        let result = self.change_masks(Gesture::Step, Held::MaskShape, |locals| {
+            if index < locals.spots.len() {
+                locals.spots.remove(index);
+            }
+        });
+        if self.spots().len() < count {
+            if let Some(at) = selected
+                && let Some(tool) = self.edit.session.as_mut().and_then(|session| session.masking.as_mut())
+            {
+                tool.selected = if at > index { at - 1 } else { at };
+            }
+            self.retire_press();
+        }
+        result
+    }
+
+    /// Makes the spot `index` heal or clone.
+    pub fn set_spot_mode(&mut self, photo: &str, folder_epoch: i64, index: usize, mode: SpotMode) -> ChangeSet {
+        if !self.takes_mask_commands(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        self.change_spot(Gesture::Step, Held::MaskShape, index, |spot| spot.mode = mode)
+    }
+
+    /// Sets a value of the spot `index`; `drag`: the slider is held, ended by [`Self::edit_drag_end`].
+    pub fn set_spot_value(
+        &mut self,
+        photo: &str,
+        folder_epoch: i64,
+        index: usize,
+        value: SpotValue,
+        to: i32,
+        drag: bool,
+    ) -> ChangeSet {
+        if !self.takes_mask_commands(photo, folder_epoch) || !self.is_spotting() {
+            return ChangeSet::default();
+        }
+        let gesture = if drag { self.drag_gesture() } else { Gesture::Step };
+        self.change_spot(gesture, Held::MaskSlider, index, |spot| match value {
+            SpotValue::Feather => spot.feather = to.clamp(0, LOCAL_FEATHER_MAX),
+            SpotValue::Opacity => spot.opacity = to.clamp(1, OPACITY_MAX),
+        })
+    }
+
+    /// The target, or the `source`, of the selected spot is `by` (fractions of the photo shown) from where the drag
+    /// began. Ended by [`Self::mask_drag_end`].
+    pub fn drag_spot(&mut self, photo: &str, folder_epoch: i64, source: bool, by: PointD) -> ChangeSet {
+        let Some((look, upright)) = self.mask_frame() else {
+            return ChangeSet::default();
+        };
+        let Some((index, _)) = self.selected_spot() else {
+            return ChangeSet::default();
+        };
+        if !self.takes_mask_commands(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        // As a mask drag: it counts from the press.
+        if self.close_deferred.get() {
+            return self.interrupt_drag();
+        }
+        self.change_spot(Gesture::Drag, Held::MaskShape, index, |spot| {
+            let point = if source { &mut spot.source } else { &mut spot.target };
+            *point = moved_spot_point(*point, by, &look, upright);
+        })
+    }
+
+    /// `[` and `]`: the selected spot smaller (`way` below zero) or larger.
+    fn resize_spot(&mut self, way: i32) -> ChangeSet {
+        let (Some(photo), Some((index, _))) = (self.edit_photo().map(str::to_owned), self.selected_spot()) else {
+            return ChangeSet::default();
+        };
+        if !self.takes_mask_commands(&photo, self.folder_load_epoch) {
+            return ChangeSet::default();
+        }
+        self.change_spot(Gesture::Step, Held::MaskShape, index, |spot| {
+            let step = (spot.radius / 8).max(50);
+            let radius = spot.radius.saturating_add(step.saturating_mul(way.signum()));
+            spot.radius = radius.clamp(SPOT_RADIUS_MIN, SPOT_RADIUS_MAX);
+        })
+    }
+
+    /// Backspace: a spot still searched is the newest one, so it goes first; then the selected one.
+    fn delete_current_spot(&mut self) -> ChangeSet {
+        if self
+            .edit
+            .session
+            .as_mut()
+            .is_some_and(|session| session.spot_searches.pop().is_some())
+        {
+            return self.crop_changed();
+        }
+        let (Some(photo), Some((index, _))) = (self.edit_photo().map(str::to_owned), self.selected_spot()) else {
+            return ChangeSet::default();
+        };
+        self.delete_spot(&photo, self.folder_load_epoch, index)
+    }
+
+    fn change_spot(&mut self, gesture: Gesture, held: Held, index: usize, change: impl FnOnce(&mut Spot)) -> ChangeSet {
+        self.change_masks(gesture, held, |locals| {
+            if let Some(spot) = locals.spots.get_mut(index) {
+                change(spot);
+            }
+        })
+    }
+
+    fn spot_status(&mut self, text: WorkspaceText) -> ChangeSet {
+        let text = self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), text));
+        self.set_edit_status(text)
+    }
+
     fn takes_mask_commands(&self, photo: &str, folder_epoch: i64) -> bool {
         self.workspace_layout_on() && self.takes_commands_for(photo, folder_epoch)
     }
 
     /// Opens the tool, or moves its selection. The photo is fitted when it opens, so all of it is in reach.
-    fn open_mask_tool(&mut self, selected: usize, fresh: bool) -> ChangeSet {
+    fn open_mask_tool(&mut self, selected: usize, fresh: bool, spots: bool) -> ChangeSet {
         let opens = !self.is_masking();
         let overlay = self.mask_tool().is_none_or(|tool| tool.overlay);
         let Some(session) = self.edit.session.as_mut() else {
@@ -395,7 +785,11 @@ impl MainViewModel {
             selected,
             overlay,
             fresh,
+            spots,
         });
+        if !spots {
+            session.spot_searches.clear();
+        }
         let mut result = if opens { self.toggle_fit() } else { ChangeSet::default() };
         result.merge(self.crop_changed());
         result
@@ -420,13 +814,6 @@ impl MainViewModel {
 
     /// One change of the local adjustments of the recipe; none left means no locals.
     fn change_masks(&mut self, gesture: Gesture, held: Held, change: impl FnOnce(&mut Locals)) -> ChangeSet {
-        self.change_held(gesture, held, |_, recipe| {
-            let mut locals = recipe.locals.as_deref().cloned().unwrap_or_default();
-            change(&mut locals);
-            EditRecipe {
-                locals: (!locals.is_empty()).then(|| Arc::new(locals)),
-                ..recipe
-            }
-        })
+        self.change_held(gesture, held, |_, recipe| with_locals(recipe, change))
     }
 }

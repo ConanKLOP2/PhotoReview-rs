@@ -1,13 +1,16 @@
 //! Rust-only (no C# counterpart): the Masks panel of Develop: the buttons that add a gradient or a radial mask, the list
-//! of the masks with on/off and delete, and, while the tool is open, the values of the selected one. The handles on the
-//! photo are [`super::mask_overlay`].
+//! of the masks with on/off and delete, and, while the tool is open, the values of the selected one. The button of the
+//! spot tool is here too, with the switches of the selected spot. The handles on the photo are [`super::mask_overlay`].
 
-use pr_core::edit::local::{LOCAL_FEATHER_MAX, Shape};
+use pr_core::edit::local::{LOCAL_FEATHER_MAX, Shape, SpotMode};
+use pr_imaging::develop::spot::{FEATHER_DEFAULT, OPACITY_MAX};
 
 use crate::input::primitives::RectD;
 use crate::localization::feature_texts::{self, FeatureText};
 use crate::localization::workspace_texts::{self, WorkspaceText};
-use crate::viewmodels::main::{ChangeSet, MASK_PARAMS, MainViewModel, MaskKind, MaskValue, Revisions, mask_tone_value};
+use crate::viewmodels::main::{
+    ChangeSet, MASK_PARAMS, MainViewModel, MaskKind, MaskValue, Revisions, SpotValue, mask_tone_value,
+};
 use crate::workspace::builder::{GAP, PanelBuilder, ROW};
 use crate::workspace::interact::Outcome;
 use crate::workspace::panels::develop::{self, Target};
@@ -27,6 +30,15 @@ const ON_CODE: u32 = 32;
 const DELETE_CODE: u32 = 48;
 const TONE_LABEL_CODE: u32 = 64;
 const TONE_CODE: u32 = 80;
+const SPOT_CODE: u32 = 100;
+const SPOT_COUNT_CODE: u32 = 101;
+const SPOT_HEAL_CODE: u32 = 102;
+const SPOT_CLONE_CODE: u32 = 103;
+const SPOT_DELETE_CODE: u32 = 104;
+const SPOT_FEATHER_CODE: u32 = 105;
+const SPOT_FEATHER_LABEL_CODE: u32 = 106;
+const SPOT_OPACITY_CODE: u32 = 107;
+const SPOT_OPACITY_LABEL_CODE: u32 = 108;
 
 const LABEL_HEIGHT: f64 = 18.0;
 const SLIDER_HEIGHT: f64 = 14.0;
@@ -50,12 +62,32 @@ pub struct Selected {
     pub tones: Vec<(String, i32)>,
 }
 
+/// The selected spot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectedSpot {
+    pub index: usize,
+    pub mode: SpotMode,
+    /// The text and the value.
+    pub feather: (String, i32),
+    pub opacity: (String, i32),
+}
+
+/// The open spot tool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spotting {
+    /// The number of spots and the limit.
+    pub count: String,
+    pub selected: Option<SelectedSpot>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
     /// `None` without an open recipe.
     pub target: Option<Target>,
     pub rows: Vec<Row>,
     pub selected: Option<Selected>,
+    /// `None` while the spot tool is closed.
+    pub spotting: Option<Spotting>,
     /// Whether the overlay is shown; `None` while the tool is closed.
     pub overlay: Option<bool>,
 }
@@ -79,6 +111,14 @@ pub enum Command {
     DragEnd(Option<(usize, MaskValue, i32)>),
     Overlay,
     Done,
+    /// Opens or closes the spot tool.
+    Spot,
+    SpotMode(usize, SpotMode),
+    SpotDelete(usize),
+    SpotSet(usize, SpotValue, i32),
+    SpotDrag(usize, SpotValue, i32),
+    /// As [`Command::DragEnd`].
+    SpotDragEnd(Option<(usize, SpotValue, i32)>),
 }
 
 pub fn key(_revisions: &Revisions) -> Option<Revisions> {
@@ -91,6 +131,28 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     };
     let masks = vm.masks();
     let tool = vm.mask_tool();
+    let spot_count = vm.spots().len();
+    let spot = vm.selected_spot();
+    let spotting = tool.filter(|tool| tool.spots).map(|_| {
+        vm.with_ctx(|ctx| {
+            let code = ctx.texts.code();
+            let value = |text, value: i32| {
+                let name = workspace_texts::text_for(code, text);
+                (format!("{name} {value}"), value)
+            };
+            Spotting {
+                count: workspace_texts::spot_count(code, spot_count),
+                selected: spot.map(|(index, spot)| SelectedSpot {
+                    index,
+                    mode: spot.mode,
+                    feather: value(WorkspaceText::MaskFeather, spot.feather),
+                    opacity: value(WorkspaceText::SpotOpacity, spot.opacity),
+                }),
+            }
+        })
+    });
+    // The rows of the masks have no selection in the spot tool.
+    let mask_tool = tool.filter(|tool| !tool.spots);
     let (rows, selected) = vm.with_ctx(|ctx| {
         let code = ctx.texts.code();
         let rows: Vec<Row> = masks
@@ -99,10 +161,10 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
             .map(|(at, mask)| Row {
                 name: workspace_texts::mask_name(code, matches!(mask.shape, Shape::Radial { .. }), at + 1),
                 on: mask.on,
-                selected: tool.is_some_and(|tool| tool.selected == at),
+                selected: mask_tool.is_some_and(|tool| tool.selected == at),
             })
             .collect();
-        let selected = tool.and_then(|tool| {
+        let selected = mask_tool.and_then(|tool| {
             let mask = masks.get(tool.selected)?;
             let feather = match mask.shape {
                 Shape::Radial { feather, .. } => {
@@ -133,6 +195,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
         target: Some(target),
         rows,
         selected,
+        spotting,
         overlay: tool.map(|tool| tool.overlay),
     }
 }
@@ -185,6 +248,11 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     button(out, target.index(ADD_LINEAR_CODE), left, text, false);
     let text = out.text(WorkspaceText::AddRadial);
     button(out, target.index(ADD_RADIAL_CODE), right, text, false);
+    let area = out.row(ROW);
+    let text = out.text(WorkspaceText::SpotTool);
+    button(out, target.index(SPOT_CODE), area, text, snapshot.spotting.is_some());
+    let tip = out.text(WorkspaceText::SpotToolTip);
+    out.tooltip(target.index(SPOT_CODE), tip);
     for (at, row) in (0..).zip(&snapshot.rows) {
         let area = out.row(ROW);
         let part = ((area.width - 2.0 * GAP) / 4.0).max(0.0);
@@ -239,9 +307,16 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             slider(out, ids, text, *value, param.range());
         }
     }
+    if let Some(spotting) = &snapshot.spotting {
+        build_spots(spotting, target, out);
+    }
     if let Some(checked) = snapshot.overlay {
         let area = out.row(ROW);
-        let text = out.text(WorkspaceText::MaskShowOverlay);
+        let text = out.text(if snapshot.spotting.is_some() {
+            WorkspaceText::SpotShowRings
+        } else {
+            WorkspaceText::MaskShowOverlay
+        });
         out.push(
             target.index(OVERLAY_CODE),
             area,
@@ -251,6 +326,42 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         let area = out.row(ROW);
         let text = out.text(WorkspaceText::MaskDone);
         button(out, target.index(DONE_CODE), area, text, false);
+    }
+}
+
+fn build_spots(spotting: &Spotting, target: &Target, out: &mut PanelBuilder<'_>) {
+    out.label(target.index(SPOT_COUNT_CODE), spotting.count.clone());
+    let Some(spot) = &spotting.selected else {
+        return;
+    };
+    let area = out.row(ROW);
+    let width = ((area.width - GAP) / 2.0).max(0.0);
+    let left = RectD { width, ..area };
+    let right = RectD {
+        x: area.right() - width,
+        width,
+        ..area
+    };
+    let text = out.text(WorkspaceText::SpotHeal);
+    let heals = spot.mode == SpotMode::Heal;
+    button(out, target.index(SPOT_HEAL_CODE), left, text, heals);
+    let text = out.text(WorkspaceText::SpotClone);
+    button(out, target.index(SPOT_CLONE_CODE), right, text, !heals);
+    let ids = (target.index(SPOT_FEATHER_LABEL_CODE), target.index(SPOT_FEATHER_CODE));
+    slider(out, ids, &spot.feather.0, spot.feather.1, (0, LOCAL_FEATHER_MAX));
+    let ids = (target.index(SPOT_OPACITY_LABEL_CODE), target.index(SPOT_OPACITY_CODE));
+    slider(out, ids, &spot.opacity.0, spot.opacity.1, (1, OPACITY_MAX));
+    let area = out.row(ROW);
+    let text = out.text(WorkspaceText::MaskDelete);
+    button(out, target.index(SPOT_DELETE_CODE), area, text, false);
+}
+
+/// As [`slider_of`], for the sliders of a spot.
+fn spot_slider_of(code: u32) -> Option<(SpotValue, (i32, i32), i32)> {
+    match code {
+        SPOT_FEATHER_CODE => Some((SpotValue::Feather, (0, LOCAL_FEATHER_MAX), FEATHER_DEFAULT)),
+        SPOT_OPACITY_CODE => Some((SpotValue::Opacity, (1, OPACITY_MAX), OPACITY_MAX)),
+        _ => None,
     }
 }
 
@@ -285,6 +396,17 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
             Outcome::DoubleClick(_) => Command::Set(index, value, neutral),
             _ => return None,
         }
+    } else if let Some((value, range, neutral)) = spot_slider_of(code) {
+        let index = snapshot.spotting.as_ref()?.selected.as_ref()?.index;
+        let at = |position| item.and_then(|item| edit_rows::value_at(item, position, range));
+        match *outcome {
+            Outcome::Click { at: position, .. } => Command::SpotSet(index, value, at(position)?),
+            Outcome::Drag { at: position, .. } => Command::SpotDrag(index, value, at(position)?),
+            Outcome::DragEnd { at: position, .. } => Command::SpotDragEnd(at(position).map(|to| (index, value, to))),
+            Outcome::DragCancel(_) => Command::SpotDragEnd(None),
+            Outcome::DoubleClick(_) => Command::SpotSet(index, value, neutral),
+            _ => return None,
+        }
     } else {
         if !matches!(outcome, Outcome::Click { .. }) {
             return None;
@@ -293,7 +415,12 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
             let at = usize::try_from(code.checked_sub(base)?).ok()?;
             (at < snapshot.rows.len()).then_some(at)
         };
+        let spot = || -> Option<usize> { Some(snapshot.spotting.as_ref()?.selected.as_ref()?.index) };
         match code {
+            SPOT_CODE => Command::Spot,
+            SPOT_HEAL_CODE => Command::SpotMode(spot()?, SpotMode::Heal),
+            SPOT_CLONE_CODE => Command::SpotMode(spot()?, SpotMode::Clone),
+            SPOT_DELETE_CODE => Command::SpotDelete(spot()?),
             ADD_LINEAR_CODE => Command::Add(MaskKind::Linear),
             ADD_RADIAL_CODE => Command::Add(MaskKind::Radial),
             INVERT_CODE => Command::Invert(snapshot.selected.as_ref()?.index),
@@ -339,5 +466,17 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         }
         Command::Overlay => vm.toggle_mask_overlay(),
         Command::Done => vm.close_masks(),
+        Command::Spot => vm.toggle_spot_tool(photo, epoch),
+        Command::SpotMode(index, mode) => vm.set_spot_mode(photo, epoch, index, mode),
+        Command::SpotDelete(index) => vm.delete_spot(photo, epoch, index),
+        Command::SpotSet(index, value, to) => vm.set_spot_value(photo, epoch, index, value, to, false),
+        Command::SpotDrag(index, value, to) => vm.set_spot_value(photo, epoch, index, value, to, true),
+        Command::SpotDragEnd(last) => {
+            let mut changes = last
+                .map(|(index, value, to)| vm.set_spot_value(photo, epoch, index, value, to, true))
+                .unwrap_or_default();
+            changes.merge(vm.edit_drag_end());
+            changes
+        }
     }
 }
