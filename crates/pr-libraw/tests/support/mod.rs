@@ -315,6 +315,10 @@ pub struct Script {
     pub decoder_name: Option<String>,
     pub structure: Option<RawStructure>,
     pub camera_wb_ok: bool,
+    /// Answer of `set_gamma` / `set_highlight` (`false`: the runtime does not export them).
+    pub linear_setters_ok: bool,
+    /// Answers of `pre_mul(0..=3)`.
+    pub pre_mul: [f32; 4],
     /// Canceled inside `make_mem_image`, before it returns (a cancel that lands during the native call).
     pub cancel_in_make_mem_image: Option<CancelToken>,
 }
@@ -338,6 +342,8 @@ impl Default for Script {
             decoder_name: Some("unpacked_load_raw()".to_owned()),
             structure: Some(RawStructure::new(3, 0)),
             camera_wb_ok: true,
+            linear_setters_ok: true,
+            pre_mul: [1.0; 4],
             cancel_in_make_mem_image: None,
         }
     }
@@ -424,6 +430,22 @@ impl LibRawSession for FakeSession {
             "try_set_use_camera_wb({output_color},{output_bps},{no_auto_bright})"
         ));
         self.with_script(|s| s.camera_wb_ok)
+    }
+
+    fn set_gamma(&mut self, index: i32, value: f32) -> bool {
+        self.log.push(format!("set_gamma({index},{value})"));
+        self.with_script(|s| s.linear_setters_ok)
+    }
+
+    fn set_highlight(&mut self, value: i32) -> bool {
+        self.log.push(format!("set_highlight({value})"));
+        self.with_script(|s| s.linear_setters_ok)
+    }
+
+    fn pre_mul(&self, index: i32) -> Option<f32> {
+        self.log.push(format!("pre_mul({index})"));
+        let index = usize::try_from(index).ok()?;
+        self.with_script(|s| s.pre_mul.get(index).copied())
     }
 
     fn open_wfile(&mut self, path: &OsStr) -> i32 {

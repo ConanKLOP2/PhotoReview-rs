@@ -20,6 +20,7 @@ use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::memory_headroom::{MemoryInfo, MemoryInfoSource};
 use pr_imaging::pixel_memory::PixelBufferImageCodec;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
+use pr_imaging::raw_linear::{HighlightMode, LinearRawDecoder};
 use pr_imaging_raw::decoder::RawDecoder;
 use pr_imaging_raw::readers::dng::DngContainerReader;
 use pr_imaging_raw::{InMemoryRawHeaderSource, RawContainerInfo, RawContainerReader};
@@ -328,5 +329,37 @@ fn raw_decoder_serves_the_embedded_preview_of_a_synthetic_dng_smaller_than_the_s
             ),
             "{name} yellow bar"
         );
+    }
+}
+
+// Rust only: the 16-bit linear decode of the same file through the real setters and `libraw_get_pre_mul`.
+#[test]
+#[ignore = "native: needs libraw.dll"]
+fn libraw_decodes_a_synthetic_cfa_dng_to_linear_samples() {
+    if !native_ready() {
+        return;
+    }
+    let root = TempRoot::new("synthetic-raw-linear");
+    let Some(dir) = generate(&root) else { return };
+    let path = dir.join("plain.dng");
+    let request = DecodeRequest::new(path.to_str().expect("utf-8 temp path"), 0);
+    let decoder = libraw_decoder();
+
+    for highlight in [HighlightMode::Clip, HighlightMode::Blend] {
+        let image = decoder
+            .decode_linear(&request, highlight, &CancelToken::new())
+            .expect("LibRaw linear decode of the synthetic DNG");
+
+        assert_eq!((image.width, image.height), (WIDTH, HEIGHT), "{highlight:?}");
+        assert_eq!(image.rgb.len(), (WIDTH * HEIGHT * 3) as usize);
+        assert!(image.scale >= 1.0, "{highlight:?}: scale {}", image.scale);
+        let bar = WIDTH / 8;
+        let at_bar = |n: i32| {
+            let at = ((HEIGHT / 3 * WIDTH + bar * n + bar / 2) * 3) as usize;
+            [image.rgb[at], image.rgb[at + 1], image.rgb[at + 2]]
+        };
+        let (white, red, black) = (at_bar(0), at_bar(5), at_bar(7));
+        assert!(white.iter().zip(black).all(|(w, b)| *w > b), "{white:?} {black:?}");
+        assert!(red[0] > red[1] && red[0] > red[2], "red bar {red:?}");
     }
 }

@@ -24,6 +24,7 @@ pub mod preload;
 pub mod preload_backoff;
 pub mod preload_order;
 pub mod ram_budget;
+pub mod raw_linear;
 pub mod service;
 pub mod tiff;
 pub mod webp_heic;
