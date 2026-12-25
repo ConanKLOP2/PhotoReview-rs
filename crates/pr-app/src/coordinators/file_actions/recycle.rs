@@ -33,6 +33,7 @@ use super::undo::{InFlightUndo, MovePosition};
 use crate::coordinators::collection_paths::{CollectionFollower, FollowFailures};
 use crate::coordinators::folder_load::state::WorkerPort;
 use crate::coordinators::traits::{IFileActionExecutor, IFileActionSink, IPreloadController};
+use pr_core::edit::store::EditStore;
 
 /// Where user-visible sentences come from. The production implementation reads the CURRENT localizer on each call
 /// (C# ambient `Tr`), so a language switch applies at once; tests give a fixed English `Localizer`.
@@ -202,6 +203,9 @@ pub struct FileActionController {
     pub(super) collections: Option<Arc<CollectionStore>>,
     /// Rust-only (L8): what the jobs could not write to that store.
     follow_failures: FollowFailures,
+    /// Rust-only: `None` until [`FileActionController::set_version_store`].
+    versions: Option<Arc<EditStore>>,
+    version_failures: FollowFailures,
     pub(super) last_rename_undo_action: Option<pr_core::file_actions::undo::UndoActionIdentity>,
 }
 
@@ -242,6 +246,8 @@ impl FileActionController {
             renamed_to: pr_core::file_actions::rename::PathKeyMap::new(),
             collections: None,
             follow_failures: FollowFailures::default(),
+            versions: None,
+            version_failures: FollowFailures::default(),
             last_rename_undo_action: None,
         }
     }
@@ -251,12 +257,19 @@ impl FileActionController {
         self.collections = Some(store);
     }
 
+    /// Rust-only: the store whose versions follow moves, copies, renames and their undo.
+    pub fn set_version_store(&mut self, store: Arc<EditStore>) {
+        self.versions = Some(store);
+    }
+
     /// For a file-action job: what follows the files it moves.
     pub(crate) fn collection_follower(&self) -> Option<CollectionFollower> {
-        self.collections.as_ref().map(|store| CollectionFollower {
-            store: Arc::clone(store),
+        (self.collections.is_some() || self.versions.is_some()).then(|| CollectionFollower {
+            store: self.collections.clone(),
+            versions: self.versions.clone(),
             log: Arc::clone(&self.deps.log),
             failures: Arc::clone(&self.follow_failures),
+            version_failures: Arc::clone(&self.version_failures),
         })
     }
 
@@ -270,6 +283,16 @@ impl FileActionController {
         std::mem::take(
             &mut *self
                 .follow_failures
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
+    /// Rust-only: the same for the versions.
+    pub(crate) fn take_version_failures(&self) -> Vec<String> {
+        std::mem::take(
+            &mut *self
+                .version_failures
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         )

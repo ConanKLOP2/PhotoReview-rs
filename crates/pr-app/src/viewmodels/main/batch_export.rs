@@ -21,7 +21,7 @@ use crate::coordinators::export::{EXPORT_THREAD, ExportEvent, ExportFailure, Exp
 use crate::coordinators::presenter::state::PresentRequest;
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::feature_texts::ExportText;
-use crate::localization::{batch_export_texts, batch_texts};
+use crate::localization::{batch_export_texts, batch_texts, merge_texts};
 
 /// One selected photo.
 struct Item {
@@ -65,6 +65,9 @@ impl MainViewModel {
         if self.is_exporting() {
             let text = self.export_sentence(ExportText::Busy);
             return self.set_status_text(&text);
+        }
+        if self.is_merging() {
+            return self.show_merge_text(merge_texts::export_waits);
         }
         if self.is_file_action_in_progress()
             || !self.queued_file_commands.is_empty()
@@ -144,7 +147,7 @@ impl MainViewModel {
     }
 
     /// The set the question is about is still what a command would act on.
-    fn export_set_unchanged(&self, epoch: i64, list: i32, selected: &[String]) -> bool {
+    pub(super) fn export_set_unchanged(&self, epoch: i64, list: i32, selected: &[String]) -> bool {
         epoch == self.folder_load_epoch
             && list == self.catalog.structural_version()
             && self.selected_photos() == selected

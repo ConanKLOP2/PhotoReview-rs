@@ -26,7 +26,6 @@ use super::recycle::{
     PreparedAction, PresentState,
 };
 use super::undo::UndoTail;
-use crate::coordinators::collection_paths::moved_paths;
 use crate::coordinators::folder_load::state::WorkerLane;
 use crate::coordinators::rename::{FileRenameResult, FileRenameStatus};
 
@@ -281,7 +280,7 @@ impl FileActionController {
             }))
             .unwrap_or_else(|payload| ExecOutcome::Panicked(describe_panic(payload.as_ref())));
             if let Some(follower) = &follower {
-                follower.follow(&moved_paths(&outcome));
+                follower.after(&outcome);
             }
             FileActionEvent::Renamed { ticket, outcome }
         });
@@ -920,7 +919,7 @@ impl FileActionController {
             }));
             let outcome = run.unwrap_or_else(|payload| ExecOutcome::Panicked(describe_panic(payload.as_ref())));
             if let Some(follower) = &follower {
-                follower.follow(&moved_paths(&outcome));
+                follower.after(&outcome);
             }
             FileActionEvent::Executed { ticket, outcome }
         });

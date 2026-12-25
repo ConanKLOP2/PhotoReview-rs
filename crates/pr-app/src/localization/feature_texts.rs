@@ -455,6 +455,7 @@ fn edit_number(param: EditParam, value: i32, original: &str, custom: &str) -> St
         | EditParam::Blacks
         | EditParam::Vibrance
         | EditParam::Saturation
+        | EditParam::Clarity
         | EditParam::CurveLow
         | EditParam::CurveMiddle
         | EditParam::CurveHigh
@@ -589,6 +590,7 @@ fn english_param(param: EditParam) -> &'static str {
         EditParam::Blacks => "Blacks",
         EditParam::Vibrance => "Vibrance",
         EditParam::Saturation => "Saturation",
+        EditParam::Clarity => "Local contrast",
         EditParam::CurveLow => "Curve 25%",
         EditParam::CurveMiddle => "Curve 50%",
         EditParam::CurveHigh => "Curve 75%",
@@ -621,6 +623,7 @@ fn vietnamese_param(param: EditParam) -> &'static str {
         EditParam::Blacks => "Điểm đen",
         EditParam::Vibrance => "Độ rực",
         EditParam::Saturation => "Độ bão hoà",
+        EditParam::Clarity => "Tương phản cục bộ",
         EditParam::CurveLow => "Đường cong 25%",
         EditParam::CurveMiddle => "Đường cong 50%",
         EditParam::CurveHigh => "Đường cong 75%",
@@ -1237,6 +1240,10 @@ mod tests {
                 value: -60,
             },
             FeatureText::EditPanelRow {
+                param: EditParam::Clarity,
+                value: 45,
+            },
+            FeatureText::EditPanelRow {
                 param: EditParam::CurveLow,
                 value: -15,
             },
@@ -1412,6 +1419,14 @@ mod tests {
         assert_eq!(value(EditParam::Temperature, -100), "Edit: Temperature -100");
         assert_eq!(value(EditParam::Highlights, -40), "Edit: Highlights -40");
         assert_eq!(value(EditParam::Saturation, 0), "Edit: Saturation 0");
+        assert_eq!(value(EditParam::Clarity, 20), "Edit: Local contrast +20");
+        assert_eq!(
+            vietnamese(FeatureText::EditValue {
+                param: EditParam::Clarity,
+                value: -5
+            }),
+            "Chỉnh ảnh: Tương phản cục bộ -5"
+        );
         assert_eq!(
             vietnamese(FeatureText::EditValue {
                 param: EditParam::Saturation,

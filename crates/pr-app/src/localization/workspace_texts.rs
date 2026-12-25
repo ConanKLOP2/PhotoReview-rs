@@ -94,6 +94,17 @@ pub enum WorkspaceText {
     BackToFolder,
     /// A command for files or a folder while a list is shown.
     NotInList,
+    PanelVersions,
+    SaveVersion,
+    ReplaceVersion,
+    RenameVersion,
+    DeleteVersion,
+    VersionName,
+    VersionUnreadable,
+    VersionsNotRead,
+    TooManyVersions,
+    NoRoomForVersions,
+    VersionGone,
 }
 
 impl WorkspaceText {
@@ -171,6 +182,17 @@ impl WorkspaceText {
         Self::RunAgain,
         Self::BackToFolder,
         Self::NotInList,
+        Self::PanelVersions,
+        Self::SaveVersion,
+        Self::ReplaceVersion,
+        Self::RenameVersion,
+        Self::DeleteVersion,
+        Self::VersionName,
+        Self::VersionUnreadable,
+        Self::VersionsNotRead,
+        Self::TooManyVersions,
+        Self::NoRoomForVersions,
+        Self::VersionGone,
     ];
 }
 
@@ -248,6 +270,17 @@ fn english(text: WorkspaceText) -> String {
         WorkspaceText::RunAgain => "Run again".to_owned(),
         WorkspaceText::BackToFolder => "Back to folder".to_owned(),
         WorkspaceText::NotInList => "Not available for a list from several folders: open a folder first".to_owned(),
+        WorkspaceText::PanelVersions => "Versions".to_owned(),
+        WorkspaceText::SaveVersion => "Save as version".to_owned(),
+        WorkspaceText::ReplaceVersion => "Replace with current edit".to_owned(),
+        WorkspaceText::RenameVersion => "Rename version".to_owned(),
+        WorkspaceText::DeleteVersion => "Delete version".to_owned(),
+        WorkspaceText::VersionName => "Name:".to_owned(),
+        WorkspaceText::VersionUnreadable => "Made by a newer version of the app; it cannot be applied".to_owned(),
+        WorkspaceText::VersionsNotRead => "Versions could not be read".to_owned(),
+        WorkspaceText::TooManyVersions => "This photo already has as many versions as it can have".to_owned(),
+        WorkspaceText::NoRoomForVersions => "There is no room for another version".to_owned(),
+        WorkspaceText::VersionGone => "This version is not there any more".to_owned(),
     }
 }
 
@@ -325,6 +358,17 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::RunAgain => "Chạy lại".to_owned(),
         WorkspaceText::BackToFolder => "Trở về thư mục".to_owned(),
         WorkspaceText::NotInList => "Không dùng được với danh sách từ nhiều thư mục: hãy mở một thư mục".to_owned(),
+        WorkspaceText::PanelVersions => "Phiên bản".to_owned(),
+        WorkspaceText::SaveVersion => "Lưu thành phiên bản".to_owned(),
+        WorkspaceText::ReplaceVersion => "Thay bằng chỉnh sửa hiện tại".to_owned(),
+        WorkspaceText::RenameVersion => "Đổi tên phiên bản".to_owned(),
+        WorkspaceText::DeleteVersion => "Xoá phiên bản".to_owned(),
+        WorkspaceText::VersionName => "Tên:".to_owned(),
+        WorkspaceText::VersionUnreadable => "Do ứng dụng đời mới hơn tạo; không áp dụng được".to_owned(),
+        WorkspaceText::VersionsNotRead => "Không đọc được các phiên bản".to_owned(),
+        WorkspaceText::TooManyVersions => "Ảnh này đã có số phiên bản tối đa".to_owned(),
+        WorkspaceText::NoRoomForVersions => "Không còn chỗ cho phiên bản khác".to_owned(),
+        WorkspaceText::VersionGone => "Phiên bản này không còn nữa".to_owned(),
     }
 }
 
@@ -414,4 +458,85 @@ fn with_left_out(language_code: &str, mut text: String, report: &ListReport) -> 
         }
     }
     text
+/// The name a new version gets.
+pub fn version_name(language_code: &str, number: u64) -> String {
+    if is_vietnamese(language_code) {
+        format!("Phiên bản {number}")
+    } else {
+        format!("Version {number}")
+    }
+}
+
+/// The name under which the current edit is kept before `name` is applied.
+pub fn before_applying(language_code: &str, name: &str) -> String {
+    if is_vietnamese(language_code) {
+        format!("Trước khi áp dụng {name}")
+    } else {
+        format!("Before applying {name}")
+    }
+}
+
+/// The hover text of a version.
+pub fn apply_version(language_code: &str, name: &str) -> String {
+    if is_vietnamese(language_code) {
+        format!("Áp dụng {name}")
+    } else {
+        format!("Apply {name}")
+    }
+}
+
+/// The button that brings a deleted version back.
+pub fn undo_delete_version(language_code: &str, name: &str) -> String {
+    if is_vietnamese(language_code) {
+        format!("Khôi phục {name}")
+    } else {
+        format!("Undo delete: {name}")
+    }
+}
+
+/// A change of the versions was not written.
+pub fn version_not_saved(language_code: &str, detail: &str) -> String {
+    if is_vietnamese(language_code) {
+        format!("Không lưu được phiên bản: {detail}.")
+    } else {
+        format!("The version was not saved: {detail}.")
+    }
+}
+
+/// Asked when the current edit could not be kept before a version replaces it.
+pub fn apply_without_keeping(language_code: &str, detail: &str) -> String {
+    if is_vietnamese(language_code) {
+        format!("Không giữ được chỉnh sửa hiện tại thành phiên bản: {detail}. Vẫn áp dụng phiên bản đã chọn?")
+    } else {
+        format!("The current edit could not be kept as a version: {detail}. Apply the version anyway?")
+    }
+}
+
+/// Asked before the current edit is written over a version.
+pub fn replace_version_question(language_code: &str, name: &str) -> String {
+    if is_vietnamese(language_code) {
+        format!("Thay “{name}” bằng chỉnh sửa hiện tại?")
+    } else {
+        format!("Replace “{name}” with the current edit?")
+    }
+}
+
+/// The versions of a moved, copied or renamed file were not taken along.
+pub fn versions_not_followed(language_code: &str, detail: &str) -> String {
+    if is_vietnamese(language_code) {
+        format!("Phiên bản chỉnh sửa không đi theo tệp: {detail}.")
+    } else {
+        format!("The versions did not follow the file: {detail}.")
+    }
+}
+
+/// Asked before the duplicate cleanup removes photos that have stored versions.
+pub fn removes_versions(language_code: &str, count: usize) -> String {
+    if is_vietnamese(language_code) {
+        format!("Có {count} ảnh sắp xoá đang có phiên bản chỉnh sửa. Tiếp tục?")
+    } else if count == 1 {
+        "1 photo to be removed has stored versions of its edits. Continue?".to_owned()
+    } else {
+        format!("{count} photos to be removed have stored versions of their edits. Continue?")
+    }
 }

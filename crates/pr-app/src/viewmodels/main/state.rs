@@ -39,10 +39,12 @@ use super::edit::{EditEvent, EditMode};
 use super::export::ExportState;
 use super::library::LibraryState;
 use super::list_view::ListState;
+use super::merge::MergeState;
 use super::navigation::{Deferred, OwnershipRequest, PendingOpen};
 use super::notify_move::SinkLog;
 use super::rating::{AfterWrites, RatingSwitch, RatingSwitchEvent};
 use super::searches::{SearchesEvent, SearchesState};
+use super::versions::{VersionsEvent, VersionsState};
 use super::workspace::{WorkspaceEvent, WorkspaceState};
 use crate::coordinators::batch_files::BatchFilesEvent;
 use crate::coordinators::develop::{EditSource, ToneRenderer};
@@ -51,6 +53,7 @@ use crate::coordinators::export::ExportEvent;
 use crate::coordinators::file_action_gate::{FileActionGate, GateTurn};
 use crate::coordinators::file_actions::recycle::{FileActionController, FileActionEvent, TextSource};
 use crate::coordinators::folder_load::state::{FolderLoadCoordinator, FolderLoadEvent};
+use crate::coordinators::merge::MergeEvent;
 use crate::coordinators::metadata::{MetadataCoordinator, MetadataEvent};
 use crate::coordinators::metadata_index::IndexEvent;
 use crate::coordinators::presenter::state::{ImageChange, ImagePresenter, PresenterChanges};
@@ -722,8 +725,12 @@ pub enum MainEvent {
     Searches(SearchesEvent),
     /// Rust-only (E6): the running JPEG export moved on or ended.
     Export(ExportEvent),
+    /// Rust-only: the blend was planned, moved on or ended.
+    Merge(MergeEvent),
     /// Rust-only (E4): a recipe was read or stored, or the save delay elapsed.
     Edit(EditEvent),
+    /// Rust-only: the versions of a photo were listed or changed.
+    Versions(VersionsEvent),
     /// Rust-only (W4): `workspace.json` was written.
     Workspace(WorkspaceEvent),
     /// Rust-only (multi-select): one step of a batch ended.
@@ -988,9 +995,13 @@ pub struct MainViewModel {
 
     // ---- Rust-only (E6): JPEG export (`export`) ----
     pub(super) export: ExportState,
+    // ---- Rust-only: "Blend exposures" (`merge`) ----
+    pub(super) merge: MergeState,
 
     // ---- Rust-only (E4): edit mode and its delayed saves (`edit`) ----
     pub(super) edit: EditMode,
+    /// Rust-only: the versions of the edits.
+    pub(super) versions: VersionsState,
 
     // ---- Rust-only (W4): the workspace layout (`workspace`) ----
     pub(super) workspace: WorkspaceState,
@@ -1111,7 +1122,9 @@ impl MainViewModel {
             rating_batch: None,
             rating_covers: None,
             export: ExportState::default(),
+            merge: MergeState::default(),
             edit: EditMode::default(),
+            versions: VersionsState::default(),
             workspace: WorkspaceState::default(),
         }
     }
@@ -1530,6 +1543,7 @@ impl MainViewModel {
             && self.collections.idle()
             && self.searches.idle()
             && !self.is_exporting()
+            && !self.is_merging()
             && !self.edit_busy()
             && !self.workspace_outstanding()
             && self.settings_reloads_waiting == 0
@@ -1566,6 +1580,7 @@ impl MainViewModel {
         result.merge(self.try_apply_view());
         // Rust-only (L8): last, so that the status line of the action does not cover it.
         result.merge(self.report_follow_failures());
+        result.merge(self.report_version_failures());
         // Rust-only (W4): Develop may wait for a photo that is on screen now.
         result.merge(self.sync_develop_intent());
         result
@@ -1576,7 +1591,7 @@ impl MainViewModel {
     /// `navigation::on_sibling_found`, `OverlaySiblings` -> `on_overlay_siblings` (this file), `Ownership` ->
     /// `navigation::on_ownership_decided`, `GateTurn` -> `commands::on_gate_turn`, `GateReleased` -> `commands::on_gate_released`, `Metadata` ->
     /// `rating::handle_metadata_event`, `Index` -> `library::handle_index_event`, `Collections` ->
-    /// `collections::handle_collections_event`, `Searches` -> `searches::handle_searches_event`, `Export` -> `export::handle_export_event`.
+    /// `collections::handle_collections_event`, `Searches` -> `searches::handle_searches_event`, `Export` -> `export::handle_export_event`, `Merge` -> `merge::handle_merge_event`.
     pub(super) fn dispatch(&mut self, event: MainEvent) -> ChangeSet {
         match event {
             MainEvent::FolderLoad(event) => self.handle_folder_event(event),
@@ -1593,7 +1608,9 @@ impl MainViewModel {
             MainEvent::Collections(event) => self.handle_collections_event(event),
             MainEvent::Searches(event) => self.handle_searches_event(event),
             MainEvent::Export(event) => self.handle_export_event(event),
+            MainEvent::Merge(event) => self.handle_merge_event(event),
             MainEvent::Edit(event) => self.handle_edit_event(event),
+            MainEvent::Versions(event) => self.handle_versions_event(event),
             MainEvent::Workspace(event) => self.handle_workspace_event(event),
             MainEvent::BatchFiles(event) => self.handle_batch_event(event),
             MainEvent::BatchEdit(event) => self.handle_batch_edit_event(event),

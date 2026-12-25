@@ -235,6 +235,7 @@ impl MainViewModel {
             || self.collections_outstanding()
             || self.edit_outstanding()
             || self.is_exporting()
+            || self.is_merging()
         {
             return self.show_operation_busy();
         }

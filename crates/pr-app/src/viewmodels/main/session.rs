@@ -210,6 +210,8 @@ impl MainViewModel {
         self.library.reset();
         // Rust-only (E6): a closed window wants no export.
         self.cancel_export();
+        // Rust-only: nor a blend.
+        self.cancel_merge();
         // Rust-only (multi-select): nor the rest of a batch.
         self.close_batch();
         let update = self.folder_coordinator.dispose();

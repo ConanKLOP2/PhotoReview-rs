@@ -17,6 +17,7 @@ use pr_core::abstractions::{DialogService, UiScheduler};
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::catalog::types::CatalogEntry;
 use pr_core::edit::preset::PresetStore;
+use pr_core::edit::store::EditStore;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::searches::SearchStore;
 use pr_imaging::cache_key::ImageCacheKey;
@@ -414,8 +415,15 @@ pub fn create_main_view_model(
         services.file_system(),
         services.paths().presets_file(),
     )));
+    // Rust-only: the versions of the edits, kept in `edits.json`.
+    view_model.set_version_store(Arc::new(EditStore::new(
+        services.file_system(),
+        services.paths().edits_file(),
+    )));
     // Rust-only (E6): Ctrl+E and the "Export" menu.
     view_model.set_exporter(services.jpeg_exporter()?);
+    // Rust-only: "Blend exposures" of the workspace.
+    view_model.set_merger(services.merger()?);
     if let Some(gate) = index_gate {
         view_model.set_metadata_index(services.metadata_source()?, gate.clone());
         // Rust-only (W7): the thumbnails of the workspace cells. Nothing is made until a cell is on screen.

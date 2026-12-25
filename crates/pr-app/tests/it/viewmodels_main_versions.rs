@@ -1,0 +1,629 @@
+//! The stored versions of the edits on `MainViewModel` and their panel: apply, the automatic keep, following moved and
+//! copied files. A fake edit source and renderer, the real version store under a `TempRoot`. Rust-only, no C#
+//! counterpart.
+
+use crate::support;
+
+use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
+use pr_app::input::primitives::{PointD, RectD};
+use pr_app::input::review_command::ReviewCommand;
+use pr_app::localization::workspace_texts::{self, WorkspaceText};
+use pr_app::viewmodels::main::{SelectKind, VersionCommand, WorkspaceStore};
+use pr_app::workspace::builder::PanelBuilder;
+use pr_app::workspace::interact::Outcome;
+use pr_app::workspace::layout::WorkspaceView;
+use pr_app::workspace::panels::{self, PanelAction, PanelKind, ShellSnapshot};
+use pr_app::workspace::scene::{ItemKind, SceneItem};
+use pr_core::edit::recipe::{CropRecipe, EditRecipe};
+use pr_core::edit::store::{EditStore, Fingerprint};
+use pr_core::edit::versions::{MAX_VERSIONS, Version};
+use pr_core::io::physical::PhysicalFileSystem;
+use pr_core::library::json_store::StoreError;
+use pr_core::model::RawPairMode;
+use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
+use pr_core::sync::CancelToken;
+use pr_imaging::decode_types::PlatformImage;
+use pr_imaging::develop::RenderScale;
+use pr_imaging::develop::render::LookError;
+use support::main_env::{EnvOptions, MainEnv};
+use support::preview_fakes::lock;
+
+/// The picture of a file: it stays with the file name, so a moved or copied file is the same picture.
+fn picture(photo: &str) -> Fingerprint {
+    Fingerprint {
+        hash: [MainEnv::leaf(photo).bytes().next().unwrap_or(0); 32],
+        length: 1,
+    }
+}
+
+/// The current edits in memory, by file name.
+#[derive(Default)]
+struct FakeEdits {
+    recipes: Mutex<HashMap<String, EditRecipe>>,
+}
+
+impl EditSource for FakeEdits {
+    fn lookup(&self, _photo: &str) -> EditAnswer {
+        EditAnswer::Unchanged
+    }
+
+    fn reset(&self) {}
+
+    fn open(&self, photo: &str) -> Result<EditHandle, String> {
+        let recipe = lock(&self.recipes).get(&MainEnv::leaf(photo)).cloned();
+        Ok(EditHandle {
+            recipe: recipe.unwrap_or_default(),
+            fingerprint: picture(photo),
+        })
+    }
+
+    fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError> {
+        lock(&self.recipes).insert(MainEnv::leaf(photo), handle.recipe.clone());
+        Ok(())
+    }
+}
+
+struct NoWorkspaceFile;
+
+impl WorkspaceStore for NoWorkspaceFile {
+    fn save(&self, _value: &WorkspaceSettings) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn use_workspace(env: &mut MainEnv) {
+    env.vm.set_workspace_store(
+        Arc::new(NoWorkspaceFile),
+        WorkspaceSettings {
+            layout: LayoutChoice::Workspace,
+            ..WorkspaceSettings::default()
+        },
+    );
+}
+
+/// A version with these `values` stored for the picture at `path`.
+fn seed(file: &Path, path: &str, name: &str, values: &EditRecipe) -> u64 {
+    store_at(file)
+        .add_version(path, picture(path), name, values)
+        .expect("add")
+}
+
+fn warm(temperature: i32) -> EditRecipe {
+    EditRecipe {
+        temperature,
+        ..EditRecipe::default()
+    }
+}
+
+struct Rig {
+    env: MainEnv,
+    edits: Arc<FakeEdits>,
+    file: PathBuf,
+    paths: Vec<String>,
+}
+
+fn settle(env: &mut MainEnv) {
+    env.settle();
+    env.settle_until("the edit renders", |env| {
+        !env.vm.presenter().is_developing() && env.vm.is_idle()
+    });
+}
+
+fn store_at(file: &std::path::Path) -> EditStore {
+    EditStore::new(Arc::new(PhysicalFileSystem), file.to_path_buf())
+}
+
+impl Rig {
+    /// Edit mode on the first of two photos, its versions not listed yet.
+    fn new() -> Self {
+        Self::in_layout(false)
+    }
+
+    fn in_layout(workspace: bool) -> Self {
+        let mut env = MainEnv::new();
+        let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook, _: RenderScale, _: &CancelToken| {
+            Ok::<_, LookError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
+        });
+        let edits = Arc::new(FakeEdits::default());
+        env.vm.set_develop(Arc::clone(&edits) as Arc<dyn EditSource>, renderer);
+        env.vm
+            .set_edit_delay(Arc::new(|_: Duration, cancel: &CancelToken| !cancel.is_canceled()));
+        let file = env.root.join("data").join("edits.json");
+        env.vm.set_version_store(Arc::new(store_at(&file)));
+        if workspace {
+            use_workspace(&mut env);
+        }
+        let (folder, paths) = env.images("album", &["a.jpg", "b.jpg"]);
+        env.open(&folder);
+        env.vm.toggle_edit_mode();
+        settle(&mut env);
+        Self {
+            env,
+            edits,
+            file,
+            paths,
+        }
+    }
+
+    fn list(&mut self) {
+        self.env.vm.want_versions(false);
+        self.env.vm.want_versions(true);
+        settle(&mut self.env);
+    }
+
+    fn listed(&self) -> Vec<Version> {
+        self.env.vm.versions_view().expect("view").versions
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.listed().into_iter().map(|version| version.name).collect()
+    }
+
+    fn command(&mut self, command: VersionCommand) {
+        let view = self.env.vm.versions_view().expect("view");
+        self.env
+            .vm
+            .apply_version_command(&view.photo, view.folder_epoch, command);
+        settle(&mut self.env);
+    }
+
+    fn recipe(&self) -> EditRecipe {
+        self.env.vm.edit_recipe().expect("recipe")
+    }
+
+    fn brighten(&mut self) -> EditRecipe {
+        self.env.vm.edit_adjust(1, false);
+        settle(&mut self.env);
+        self.recipe()
+    }
+
+    fn has_versions(&self, path: &str) -> bool {
+        store_at(&self.file).load().expect("load").has_versions(path)
+    }
+
+    fn panel(&self) -> Vec<SceneItem> {
+        let area = RectD {
+            x: 0.0,
+            y: 0.0,
+            width: 250.0,
+            height: 600.0,
+        };
+        let mut builder = PanelBuilder::new(PanelKind::Versions.owner(), area, "en");
+        panels::build(
+            &panels::read(PanelKind::Versions, &self.env.vm, &ShellSnapshot::default()),
+            &mut builder,
+        );
+        builder.finish(false).items
+    }
+
+    fn press(&mut self, text: &str) {
+        let items = self.panel();
+        let item = items
+            .iter()
+            .find(|item| matches!(&item.kind, ItemKind::Button { text: label, .. } if label == text))
+            .unwrap_or_else(|| panic!("no button {text:?} in {items:?}"));
+        let click = Outcome::Click {
+            id: item.id,
+            at: PointD::default(),
+            ctrl: false,
+            shift: false,
+        };
+        let snapshot = panels::read(PanelKind::Versions, &self.env.vm, &ShellSnapshot::default());
+        let action: PanelAction = panels::action(&click, None, &snapshot).expect("action");
+        panels::apply(&mut self.env.vm, &action);
+        settle(&mut self.env);
+    }
+}
+
+#[test]
+fn applying_keeps_the_current_edit_first_and_ctrl_z_returns_to_it() {
+    let mut rig = Rig::new();
+    let photo = std::fs::read(&rig.paths[0]).expect("photo");
+    rig.list();
+    let first = rig.brighten();
+    rig.press("Save as version");
+    assert_eq!(rig.names(), ["Version 2"]);
+    let second = rig.brighten();
+
+    rig.press("Version 2");
+
+    assert_eq!(rig.recipe(), first);
+    let before = workspace_texts::before_applying("en", "Version 2");
+    assert_eq!(rig.names(), ["Version 2".to_owned(), before]);
+    assert_eq!(rig.listed()[1].recipe, second);
+    rig.env.vm.edit_undo();
+    settle(&mut rig.env);
+    assert_eq!(rig.recipe(), second);
+    assert_eq!(
+        std::fs::read(&rig.paths[0]).expect("photo"),
+        photo,
+        "the file is not written"
+    );
+}
+
+#[test]
+fn a_neutral_or_stored_edit_is_replaced_without_another_version() {
+    let mut rig = Rig::new();
+    rig.list();
+    let first = rig.brighten();
+    rig.command(VersionCommand::Save);
+
+    rig.command(VersionCommand::Apply(2));
+    rig.env.vm.edit_reset(true);
+    settle(&mut rig.env);
+    rig.command(VersionCommand::Apply(2));
+
+    assert_eq!(rig.recipe(), first);
+    assert_eq!(rig.names(), ["Version 2"]);
+}
+
+#[test]
+fn an_edit_that_cannot_be_kept_is_replaced_only_after_a_yes() {
+    let mut rig = Rig::new();
+    let store = store_at(&rig.file);
+    for warmth in (1_i32..).take(MAX_VERSIONS) {
+        let recipe = EditRecipe {
+            temperature: warmth,
+            ..EditRecipe::default()
+        };
+        store
+            .add_version(&rig.paths[0], picture(&rig.paths[0]), "full", &recipe)
+            .expect("add");
+    }
+    rig.list();
+    let current = rig.brighten();
+
+    rig.env.dialog.confirm_answer.store(false, Ordering::SeqCst);
+    rig.command(VersionCommand::Apply(2));
+    assert_eq!(rig.recipe(), current);
+    assert_eq!(lock(&rig.env.dialog.confirmations).len(), 1);
+
+    rig.env.dialog.confirm_answer.store(true, Ordering::SeqCst);
+    rig.command(VersionCommand::Apply(2));
+    assert_eq!(rig.recipe().temperature, 1);
+    assert_eq!(rig.listed().len(), MAX_VERSIONS);
+}
+
+#[test]
+fn rename_replace_delete_and_its_undo() {
+    let mut rig = Rig::new();
+    rig.list();
+    rig.brighten();
+    rig.command(VersionCommand::Save);
+
+    *lock(&rig.env.dialog.text_answer) = Some("  Warm ".to_owned());
+    rig.command(VersionCommand::Rename(2));
+    assert_eq!(rig.names(), ["Warm"]);
+
+    let second = rig.brighten();
+    rig.command(VersionCommand::Replace(2));
+    assert_eq!(rig.listed()[0].recipe, second);
+
+    rig.command(VersionCommand::Delete(2));
+    assert!(rig.listed().is_empty());
+    let undo = workspace_texts::undo_delete_version("en", "Warm");
+    rig.press(&undo);
+    assert_eq!(rig.names(), ["Warm"]);
+    assert_eq!(rig.env.vm.versions_view().expect("view").restorable, None);
+}
+
+#[test]
+fn versions_follow_a_move_and_its_undo() {
+    let mut rig = Rig::new();
+    rig.list();
+    rig.brighten();
+    rig.command(VersionCommand::Save);
+    let source = rig.paths[0].clone();
+    let moved = PathBuf::from(&source)
+        .with_file_name("Sorted")
+        .join("a.jpg")
+        .to_string_lossy()
+        .into_owned();
+
+    rig.env.vm.run_action(0);
+    settle(&mut rig.env);
+    assert!(rig.has_versions(&moved));
+    assert!(!rig.has_versions(&source));
+
+    rig.env.vm.undo();
+    settle(&mut rig.env);
+    assert!(rig.has_versions(&source));
+    assert!(!rig.has_versions(&moved));
+}
+
+#[test]
+fn a_copy_gives_both_files_their_versions_and_its_undo_leaves_the_source_its_own() {
+    let mut rig = Rig::new();
+    rig.list();
+    rig.brighten();
+    rig.command(VersionCommand::Save);
+    let source = rig.paths[0].clone();
+    let copy = PathBuf::from(&source)
+        .with_file_name("Backup")
+        .join("a.jpg")
+        .to_string_lossy()
+        .into_owned();
+
+    rig.env.vm.run_action(1);
+    settle(&mut rig.env);
+    assert!(rig.has_versions(&source));
+    assert!(rig.has_versions(&copy));
+
+    rig.env.vm.undo();
+    settle(&mut rig.env);
+    assert!(rig.has_versions(&source));
+}
+
+#[test]
+fn the_duplicate_cleanup_says_when_a_file_it_removes_has_versions() {
+    let mut env = MainEnv::new();
+    let file = env.root.join("data").join("edits.json");
+    env.vm.set_version_store(Arc::new(store_at(&file)));
+    let (folder, paths) = env.images("duplicates", &["photo.png", "photo (1).png"]);
+    env.open(&folder);
+    store_at(&file)
+        .add_version(&paths[1], picture(&paths[1]), "kept", &EditRecipe::default())
+        .expect("add");
+
+    env.dialog.confirm_answer.store(false, Ordering::SeqCst);
+    env.vm.remove_duplicates(true);
+    env.settle();
+
+    assert!(env.bin.recycled().is_empty());
+    let asked = (
+        workspace_texts::text_for("en", WorkspaceText::PanelVersions),
+        workspace_texts::removes_versions("en", 1),
+    );
+    assert_eq!(*lock(&env.dialog.confirmations), [asked]);
+}
+
+#[test]
+fn the_store_and_not_the_listed_panel_says_whether_the_edit_is_kept() {
+    let mut rig = Rig::new();
+    let photo = rig.paths[0].clone();
+    seed(&rig.file, &photo, "Other", &warm(1));
+    rig.list();
+    let current = rig.brighten();
+    rig.command(VersionCommand::Save);
+    assert_eq!(rig.names(), ["Other", "Version 3"]);
+    // Another window writes over the version that holds the current edit.
+    store_at(&rig.file)
+        .replace_version(&photo, picture(&photo), 3, &warm(7))
+        .expect("replace");
+
+    rig.command(VersionCommand::Apply(2));
+
+    assert_eq!(rig.recipe(), warm(1));
+    let before = workspace_texts::before_applying("en", "Other");
+    assert_eq!(rig.names(), ["Other".to_owned(), "Version 3".to_owned(), before]);
+    assert_eq!(rig.listed()[2].recipe, current);
+}
+
+#[test]
+fn a_version_applied_over_the_open_crop_frame_survives_escape() {
+    let mut rig = Rig::in_layout(true);
+    let version = EditRecipe {
+        temperature: 3,
+        crop: Some(CropRecipe {
+            size: 500,
+            ..CropRecipe::default()
+        }),
+        ..EditRecipe::default()
+    };
+    seed(&rig.file, &rig.paths[0], "Cropped", &version);
+    rig.list();
+    rig.env.vm.apply_workspace_command(ReviewCommand::TOGGLE_CROP);
+    settle(&mut rig.env);
+    assert!(rig.env.vm.is_cropping());
+
+    rig.command(VersionCommand::Apply(2));
+    assert!(!rig.env.vm.is_cropping());
+    rig.env.vm.apply_workspace_command(ReviewCommand::WORKSPACE_ESCAPE);
+    settle(&mut rig.env);
+
+    assert_eq!(lock(&rig.edits.recipes).get("a.jpg"), Some(&version));
+}
+
+#[test]
+fn save_waits_for_the_list_that_numbers_the_name() {
+    let mut rig = Rig::new();
+    seed(&rig.file, &rig.paths[0], "Version 2", &warm(1));
+    rig.brighten();
+    rig.env.vm.want_versions(true);
+
+    rig.command(VersionCommand::Save);
+
+    assert_eq!(rig.names(), ["Version 2"]);
+    rig.command(VersionCommand::Save);
+    assert_eq!(rig.names(), ["Version 2", "Version 3"]);
+}
+
+#[test]
+fn a_list_waits_for_the_pending_save_of_its_photo() {
+    const SAVE: &str = "PhotoReviewRs.EditSave";
+    let mut rig = Rig::new();
+    seed(&rig.file, &rig.paths[0], "kept", &warm(1));
+    rig.env.vm.edit_adjust(1, false);
+    rig.env.settle_holding("everything but the save", &[SAVE], |_| false);
+    assert_eq!(rig.env.runner.count_of(SAVE), 1);
+
+    rig.env.vm.want_versions(true);
+
+    assert_eq!(rig.env.runner.count_of("PhotoReviewRs.Versions"), 0);
+    settle(&mut rig.env);
+    assert_eq!(rig.names(), ["kept"]);
+}
+
+#[test]
+fn versions_follow_a_rename_and_its_undo() {
+    let mut rig = Rig::new();
+    rig.list();
+    rig.brighten();
+    rig.command(VersionCommand::Save);
+    rig.command(VersionCommand::Save);
+    rig.command(VersionCommand::Delete(3));
+    let source = rig.paths[0].clone();
+    // The fake picture is known by the first letter of its file name.
+    let renamed = PathBuf::from(&source)
+        .with_file_name("a9.jpg")
+        .to_string_lossy()
+        .into_owned();
+
+    rig.env.vm.rename_current("a9");
+    settle(&mut rig.env);
+    assert!(rig.has_versions(&renamed));
+    assert!(!rig.has_versions(&source));
+    let view = rig.env.vm.versions_view().expect("view");
+    assert_eq!(view.photo, renamed);
+    assert_eq!(view.restorable.as_deref(), Some("Version 3"));
+
+    rig.env.vm.undo();
+    settle(&mut rig.env);
+    assert!(rig.has_versions(&source));
+    assert!(!rig.has_versions(&renamed));
+    let view = rig.env.vm.versions_view().expect("view");
+    assert_eq!(view.restorable.as_deref(), Some("Version 3"));
+}
+
+#[test]
+fn deleted_versions_follow_a_move_too() {
+    let mut rig = Rig::new();
+    rig.list();
+    rig.brighten();
+    rig.command(VersionCommand::Save);
+    rig.command(VersionCommand::Delete(2));
+    let moved = PathBuf::from(&rig.paths[0])
+        .with_file_name("Sorted")
+        .join("a.jpg")
+        .to_string_lossy()
+        .into_owned();
+
+    rig.env.vm.run_action(0);
+    settle(&mut rig.env);
+
+    assert!(store_at(&rig.file).has_version_records(&moved).expect("read"));
+}
+
+#[test]
+fn a_damaged_file_of_edits_is_not_reported_after_a_move() {
+    let mut rig = Rig::new();
+    std::fs::create_dir_all(rig.file.parent().expect("folder")).expect("folder");
+    std::fs::write(&rig.file, b"{").expect("damaged file");
+
+    rig.env.vm.run_action(0);
+    settle(&mut rig.env);
+
+    assert!(!Path::new(&rig.paths[0]).exists(), "moved");
+    let status = rig.env.vm.status_text();
+    assert!(!status.contains("versions did not follow"), "{status}");
+    assert_eq!(std::fs::read(&rig.file).expect("file"), b"{");
+}
+
+/// Three photos in the grid of the workspace with the first two selected, each of those with one version.
+fn two_selected_with_versions() -> (MainEnv, PathBuf, String) {
+    let mut env = MainEnv::new();
+    let file = env.root.join("data").join("edits.json");
+    env.vm.set_version_store(Arc::new(store_at(&file)));
+    use_workspace(&mut env);
+    let (folder, paths) = env.images("album", &["0.jpg", "1.jpg", "2.jpg"]);
+    env.open(&folder);
+    env.vm.show_view(WorkspaceView::Grid);
+    env.settle();
+    for path in &paths[..2] {
+        seed(&file, path, "kept", &warm(1));
+    }
+    let epoch = env.vm.folder_load_epoch();
+    env.vm.select_photo(&paths[1], epoch, SelectKind::Range);
+    env.settle();
+    (env, file, folder)
+}
+
+fn listed_at(file: &Path, path: &str) -> Vec<(u64, String)> {
+    let versions = store_at(file).versions(path, picture(path)).expect("versions");
+    versions.into_iter().map(|version| (version.id, version.name)).collect()
+}
+
+fn inside(folder: &str, sub: &str, name: &str) -> String {
+    let path = if sub.is_empty() {
+        Path::new(folder).join(name)
+    } else {
+        Path::new(folder).join(sub).join(name)
+    };
+    path.to_string_lossy().into_owned()
+}
+
+fn holds(file: &Path, path: &str) -> bool {
+    store_at(file).load().expect("load").has_versions(path)
+}
+
+#[test]
+fn the_undo_of_a_batch_copy_leaves_the_versions_of_the_sources_and_the_copies() {
+    let (mut env, file, folder) = two_selected_with_versions();
+    let kept = vec![(2, "kept".to_owned())];
+
+    env.vm.run_action(1);
+    env.settle();
+    for name in ["0.jpg", "1.jpg"] {
+        assert!(holds(&file, &inside(&folder, "Backup", name)), "{name}");
+    }
+
+    env.vm.undo();
+    env.settle();
+
+    for name in ["0.jpg", "1.jpg"] {
+        assert_eq!(listed_at(&file, &inside(&folder, "", name)), kept, "{name}");
+        assert!(holds(&file, &inside(&folder, "Backup", name)), "{name}");
+    }
+}
+
+#[test]
+fn versions_follow_a_batch_move_and_its_undo() {
+    let (mut env, file, folder) = two_selected_with_versions();
+
+    env.vm.run_action(0);
+    env.settle();
+    for name in ["0.jpg", "1.jpg"] {
+        assert!(holds(&file, &inside(&folder, "Sorted", name)), "{name}");
+        assert!(!holds(&file, &inside(&folder, "", name)), "{name}");
+    }
+
+    env.vm.undo();
+    env.settle();
+    for name in ["0.jpg", "1.jpg"] {
+        assert!(holds(&file, &inside(&folder, "", name)), "{name}");
+        assert!(!holds(&file, &inside(&folder, "Sorted", name)), "{name}");
+    }
+}
+
+#[test]
+fn a_copy_of_a_capture_group_gives_each_file_its_versions() {
+    let mut env = MainEnv::with_options(EnvOptions {
+        settings: Box::new(|settings| {
+            settings.raw_support_enabled = true;
+            settings.raw_pair_mode = RawPairMode::PreferJpeg;
+        }),
+        ..EnvOptions::default()
+    });
+    let file = env.root.join("data").join("edits.json");
+    env.vm.set_version_store(Arc::new(store_at(&file)));
+    let (folder, paths) = env.images("album", &["a.cr3", "a.jpg"]);
+    env.open(&folder);
+    assert_eq!(env.vm.catalog().count(), 1, "one capture");
+    for path in &paths {
+        seed(&file, path, "kept", &warm(1));
+    }
+
+    env.vm.run_action(1);
+    env.settle();
+
+    for name in ["a.cr3", "a.jpg"] {
+        assert!(holds(&file, &inside(&folder, "Backup", name)), "{name}");
+    }
+}

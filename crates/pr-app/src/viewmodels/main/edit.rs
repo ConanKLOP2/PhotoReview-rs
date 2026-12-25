@@ -307,6 +307,7 @@ impl MainViewModel {
             can_paste: ready && !self.edit.clipboard.is_empty(),
             presets_enabled: self.edit.preset_store.is_some(),
             presets: self.edit.presets.clone(),
+            merge: self.merge_menu_state(),
         })
     }
 
@@ -360,6 +361,7 @@ impl MainViewModel {
                 Some(recipe) => self.save_preset_as(PresetValues::of(&recipe)),
                 None => ChangeSet::default(),
             },
+            EditAction::Merge(action) => self.apply_merge_action(*action),
         }
     }
 
@@ -1539,6 +1541,8 @@ impl MainViewModel {
             }
         }
         self.start_next_save();
+        // A list of versions waits for the save of its photo.
+        self.start_version_job();
         // Before anything can release a gate: a waiting close must not run under the dialog.
         self.show_close_failures();
         self.release_idle_waiters();
@@ -1772,10 +1776,31 @@ impl MainViewModel {
         self.read_edit(id, photo);
     }
 
+    /// The photo of the session, its picture and its recipe; `None` outside edit mode and while the recipe is read.
+    pub(super) fn version_subject(&self) -> Option<(String, Fingerprint, EditRecipe)> {
+        let session = self.edit.session.as_ref()?;
+        let handle = session.handle.as_ref()?;
+        Some((session.photo.clone(), handle.fingerprint, handle.recipe.clone()))
+    }
+
+    /// A save of `photo` waits or runs.
+    pub(super) fn edit_save_pending(&self, photo: &str) -> bool {
+        self.edit.queue.has(photo)
+    }
+
+    /// A version becomes the edit of the photo on screen, as one history step. An open crop frame is closed first: its
+    /// Esc would put the old crop into the version.
+    pub(super) fn apply_stored_recipe(&mut self, recipe: EditRecipe) -> ChangeSet {
+        let mut result = self.close_crop();
+        result.merge(self.change_edit(Gesture::Step, move |_, _| recipe));
+        result
+    }
+
     /// The session and the waiting saves follow renamed files.
     pub(super) fn retarget_edit(&mut self, renames: &PathKeyMap) {
         self.edit.queue.rename(renames);
         self.edit.history.rename(renames);
+        self.retarget_versions(renames);
         for save in &mut self.edit.failed {
             if let Some(renamed) = renames.get(&save.photo) {
                 save.photo.clone_from(renamed);
@@ -1833,11 +1858,13 @@ impl MainViewModel {
         !self.edit.queue.is_empty()
             || self.edit.session.as_ref().is_some_and(|session| session.dirty)
             || self.presets_writing()
+            || self.versions_writing()
     }
 
     /// A change is not stored or a recipe is being read.
     pub(super) fn edit_busy(&self) -> bool {
         self.edit_outstanding()
+            || self.versions_busy()
             || self
                 .edit
                 .session

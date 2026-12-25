@@ -9,7 +9,7 @@ use pr_core::file_actions::undo::UndoService;
 use pr_core::model::FileOperationType;
 use pr_core::sync::CancelToken;
 
-use crate::coordinators::collection_paths::{CollectionFollower, moved_paths};
+use crate::coordinators::collection_paths::CollectionFollower;
 use crate::coordinators::file_actions::recycle::ExecOutcome;
 use crate::coordinators::file_actions::undo::{restored_from, with_unverified};
 use crate::coordinators::traits::IFileActionExecutor;
@@ -68,7 +68,7 @@ pub(crate) fn item(
         && let Ok(outcome) = &outcome
         && let Some(outcome) = exec_outcome(outcome)
     {
-        follower.follow(&moved_paths(&outcome));
+        follower.after(&outcome);
     }
     BatchFilesEvent::Item { ticket, index, outcome }
 }
@@ -95,7 +95,7 @@ pub(crate) fn undo(
     if let Some(follower) = follower
         && let Ok(Some(result)) = &result
     {
-        follower.follow(&restored_from(&with_unverified(result), None));
+        follower.follow_undone(result.operation, &restored_from(&with_unverified(result), None));
     }
     BatchFilesEvent::Undone { ticket, result }
 }
