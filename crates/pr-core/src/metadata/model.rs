@@ -1,4 +1,6 @@
-//! Rating, flag and label types.
+//! Rating, flag, label and keyword values of a document.
+
+use std::sync::Arc;
 
 /// A star rating, 0 (unrated) to 5. The "rejected" value -1 of other programs is never produced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -117,6 +119,10 @@ pub struct XmpMetadata {
     /// `None` when absent or unknown: that is not the same as [`Flag::Unflagged`].
     pub flag: Option<Flag>,
     pub label: Option<Label>,
+    /// The `dc:subject` words, without repeats ignoring case, at most 256. Hierarchical keywords are not shown.
+    pub keywords: Arc<[String]>,
+    /// The document holds keywords in a shape that is not understood: `keywords` is empty.
+    pub keywords_refused: bool,
 }
 
 /// One field to change.

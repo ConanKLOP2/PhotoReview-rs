@@ -386,6 +386,7 @@ fn a_read_is_pending_until_its_answer_is_applied_and_the_answer_becomes_the_save
         rating: Rating::new(4),
         flag: Some(Flag::Picked),
         label: Some(Label::Blue),
+        ..Default::default()
     };
     let writer = Arc::new(Scripted {
         answer: Mutex::new(Some(wanted.clone())),

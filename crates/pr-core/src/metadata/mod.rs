@@ -1,4 +1,4 @@
-//! XMP photo metadata: rating, pick flag and colour label.
+//! XMP photo metadata: rating, pick flag, colour label and keywords (read only).
 //!
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, R1). Reading and patching are pure: bytes in,
 //! values or new bytes out. [`SidecarWriter`] (R2) puts them on disk. A change never re-serialises the document, so data written by other
@@ -9,6 +9,7 @@
 
 mod jpeg_writer;
 mod jpeg_xmp;
+mod keywords;
 mod model;
 mod sidecar;
 mod target;
@@ -18,6 +19,9 @@ mod xmp_read;
 
 pub use jpeg_writer::{MAX_JPEG_FILE_BYTES, Restamp};
 pub use jpeg_xmp::{JpegXmpError, MAX_JPEG_XMP_BYTES, patch_jpeg, verify_jpeg_patch};
+pub use keywords::{
+    KeywordEdit, KeywordError, KeywordLists, MAX_KEYWORD_CHARS, MAX_KEYWORDS_PER_ENTRY, parse_keywords,
+};
 pub use model::{Flag, Label, LabelNames, Rating, XmpChange, XmpError, XmpMetadata};
 pub use sidecar::{BackupStore, BackupUsage, is_sidecar_path};
 pub use target::{
