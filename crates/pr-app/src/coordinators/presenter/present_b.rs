@@ -185,6 +185,8 @@ pub(super) struct CompareProgress {
     /// `StatusFormatter.CompareSizeSuffix(..)` or empty (C# `leftSize` / `rightSize`).
     pub(super) left_size: String,
     pub(super) right_size: String,
+    /// Both lengths were read and they differ, so the contents differ.
+    pub(super) lengths_differ: bool,
     /// C# `currentIndex` argument of `LoadAsync`: the (rebased) index at the moment the load started.
     pub(super) current_index: i32,
     /// C# `totalFiles` argument of `LoadAsync`: the catalog count at the moment the load started.
@@ -291,6 +293,7 @@ impl ImagePresenter {
             },
             left_size: String::new(),
             right_size: String::new(),
+            lengths_differ: false,
             current_index: nav.request.index,
             total_files: catalog_count(env),
         });
@@ -411,6 +414,8 @@ impl ImagePresenter {
             if let Some(bytes) = right {
                 progress.right_size = status::compare_size_suffix(bytes, &env.format);
             }
+            // A file symlink reports 0 here, not its target's length, so 0 proves nothing: hash such a pair.
+            progress.lengths_differ = matches!((left, right), (Some(l), Some(r)) if l != r && l.min(r) > 0);
         }
         self.finish_compare_sizes(env, nav);
     }
@@ -418,10 +423,11 @@ impl ImagePresenter {
     /// The end of step 2 (the size texts are set, empty when the sizes are off) and the hash decision of step 3.
     fn finish_compare_sizes(&mut self, env: &mut PresenterEnv<'_>, mut nav: Navigation) {
         let token = nav.token;
-        let (left_size, right_size, pair) = match &nav.phase {
+        let (left_size, right_size, lengths_differ, pair) = match &nav.phase {
             Phase::AwaitCompare(progress) => (
                 progress.left_size.clone(),
                 progress.right_size.clone(),
+                progress.lengths_differ,
                 progress.pair.clone(),
             ),
             _ => return,
@@ -432,19 +438,22 @@ impl ImagePresenter {
         self.note_compare(changes);
 
         let hash_enabled = nav.settings.is_some_and(|settings| settings.compare_hash_enabled);
-        if hash_enabled && is_raw_path(&pair.0) != is_raw_path(&pair.1) {
-            // A RAW and a non-RAW file (a JPEG+RAW capture) can never be byte-identical: skip hashing both whole files from disk.
+        if hash_enabled && (lengths_differ || is_raw_path(&pair.0) != is_raw_path(&pair.1)) {
+            // Files of different length, or a RAW and a non-RAW file (a JPEG+RAW capture), can never be byte-identical: skip
+            // hashing both whole files from disk.
             let text = status::compare_hash_text(Some(false), &env.format);
             self.finish_compare_hashes(env, nav, text);
         } else if hash_enabled {
             for (side, path) in [(CompareSide::Left, pair.0), (CompareSide::Right, pair.1)] {
                 let hasher = Arc::clone(&self.hasher);
                 let inbox = self.inbox.clone();
+                // A superseding present cancels it: nobody will read the hash of a pair left behind.
+                let cancel = nav.viewer_cancel.clone();
                 self.runner.run(
                     COMPARE_HASH_THREAD,
                     Box::new(move || {
                         let result = catch_job(
-                            || hasher.get(Path::new(&path), &CancelToken::none()),
+                            || hasher.get(Path::new(&path), &cancel),
                             |text| {
                                 Err(FileHashError::Io(Arc::new(std::io::Error::other(format!(
                                     "hash computation panicked: {text}"
