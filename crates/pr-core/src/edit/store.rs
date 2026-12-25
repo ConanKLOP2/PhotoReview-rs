@@ -39,7 +39,7 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 
 use super::develop_json;
-use super::recipe::{CROP_SIZE_FULL, CropRecipe, DevelopTone, EditRecipe, Geometry};
+use super::recipe::{CROP_SIZE_FULL, CropRecipe, DevelopSet, EditRecipe};
 use crate::abstractions::FileSystem;
 use crate::library::json_store::{JsonStore, StoreError};
 use crate::session::sha256_stream::{PortableSha256Provider, Sha256Provider};
@@ -325,7 +325,7 @@ impl EditBook {
             .rfind(|entry| !entry.gone && entry.fingerprint == fingerprint)
         {
             return if entry.readable {
-                Match::Exact(entry.recipe)
+                Match::Exact(entry.recipe.clone())
             } else {
                 Match::Unreadable
             };
@@ -337,7 +337,7 @@ impl EditBook {
                 .of_print(fingerprint)
                 .filter(|entry| !entry.gone && !exists(&entry.path));
             return agreed(moved).unwrap_or(if own.readable {
-                Match::Exact(own.recipe)
+                Match::Exact(own.recipe.clone())
             } else {
                 Match::Unreadable
             });
@@ -363,7 +363,7 @@ impl EditBook {
         // Other image data in a JPEG is another picture; elsewhere it may be the same one, rewritten.
         match self.at_path(path).rfind(|entry| !entry.gone) {
             Some(entry) if !identity.jpeg && !entry.readable => Match::Unreadable,
-            Some(entry) if !identity.jpeg => Match::Changed(entry.recipe),
+            Some(entry) if !identity.jpeg => Match::Changed(entry.recipe.clone()),
             _ => Match::None,
         }
     }
@@ -416,7 +416,7 @@ fn agreed<'a>(pool: impl Iterator<Item = &'a EditEntry>) -> Option<Match> {
         Match::Ambiguous
     } else {
         Match::Cloned {
-            recipe: first.recipe,
+            recipe: first.recipe.clone(),
             from: last.path.clone(),
         }
     })
@@ -526,10 +526,10 @@ fn parse_entry(item: &Value) -> Option<EditEntry> {
         None => None,
         Some(crop) => parse_crop(crop)?,
     };
-    let (develop, geometry, readable) = match fields.get(DEVELOP).map(develop_json::read) {
-        None => (DevelopTone::default(), Geometry::default(), true),
-        Some(Ok((develop, geometry))) => (develop, geometry, true),
-        Some(Err(_)) => (DevelopTone::default(), Geometry::default(), false),
+    let (set, readable) = match fields.get(DEVELOP).map(develop_json::read) {
+        None => (DevelopSet::default(), true),
+        Some(Ok(set)) => (set, true),
+        Some(Err(_)) => (DevelopSet::default(), false),
     };
     let recipe = EditRecipe {
         exposure: slider(fields, EXPOSURE)?,
@@ -537,8 +537,8 @@ fn parse_entry(item: &Value) -> Option<EditEntry> {
         tint: slider(fields, TINT)?,
         contrast: slider(fields, CONTRAST)?,
         crop,
-        develop,
-        geometry,
+        develop: set.tone,
+        geometry: set.geometry,
     };
     Some(EditEntry {
         path: fields.get(PATH)?.as_str()?.to_owned(),
@@ -686,11 +686,12 @@ fn fill(fields: &mut Map<String, Value>, path: &str, fingerprint: Fingerprint, r
     fields.remove(GONE);
     // An entry that has the object keeps it, `{}` for neutral values, so that an older backup cannot come back. One that
     // never used the new values gets no key.
+    let set = recipe.develop_set();
     if let Some(Value::Object(develop)) = fields.get_mut(DEVELOP) {
-        develop_json::write(develop, recipe.develop, recipe.geometry);
-    } else if !recipe.develop.is_neutral() || !recipe.geometry.is_neutral() {
+        develop_json::write(develop, &set);
+    } else if !set.is_neutral() {
         let mut develop = Map::new();
-        develop_json::write(&mut develop, recipe.develop, recipe.geometry);
+        develop_json::write(&mut develop, &set);
         fields.insert(DEVELOP.into(), Value::Object(develop));
     }
     let old = fields.remove(CROP);
@@ -892,7 +893,7 @@ impl<'a> Draft<'a> {
         let entry = EditEntry {
             path: path.to_owned(),
             fingerprint,
-            recipe: *recipe,
+            recipe: recipe.clone(),
             gone: false,
             readable: true,
         };
@@ -1146,7 +1147,7 @@ impl EditStore {
                         continue;
                     }
                 };
-                let Some(after) = change(target, &before).map(EditRecipe::clamped) else {
+                let Some(after) = change(target, &before).map(|after| after.clamped()) else {
                     continue;
                 };
                 if after != before {

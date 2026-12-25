@@ -1232,8 +1232,8 @@ impl ImagePresenter {
     ) {
         // Dimensions first: the sink's image-changed callback reads them to size the element.
         let has_image = image.is_some();
-        let turns_of = |look: Option<EditLook>| look.map_or(0, |look| look.geometry.turns);
-        let turned = turns_of(look) - turns_of(self.shown_look);
+        let turns_of = |look: &Option<EditLook>| look.as_ref().map_or(0, |look| look.geometry.turns);
+        let turned = turns_of(&look) - turns_of(&self.shown_look);
         self.shown_look = if has_image { look } else { None };
         self.current_original_width = if has_image { original_width } else { 0 };
         self.current_original_height = if has_image { original_height } else { 0 };

@@ -418,7 +418,7 @@ fn each_photo_takes_its_own_saved_edit() {
 
     let edits: Vec<EditLook> = lock(&rig.exporter.requests)
         .iter()
-        .map(|request| request.edit)
+        .map(|request| request.edit.clone())
         .collect();
     assert_eq!(edits, [saved_look("0.jpg"), saved_look("1.jpg"), saved_look("2.jpg")]);
 }

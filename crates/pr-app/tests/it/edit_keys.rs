@@ -229,10 +229,10 @@ fn every_light_and_colour_value_has_its_own_field_steps_and_range() {
     );
     for (value, param) in (1..).zip(values) {
         assert_eq!(param.value(&recipe), value, "{param:?}");
-        assert_eq!(param.value(&param.stepped(recipe, 1, false)), value + 5);
-        assert_eq!(param.value(&param.stepped(recipe, -1, true)), value - 20);
-        assert_eq!(param.value(&param.set_to(recipe, 999)), 100);
-        assert_eq!(param.value(&param.cleared(recipe)), 0);
+        assert_eq!(param.value(&param.stepped(recipe.clone(), 1, false)), value + 5);
+        assert_eq!(param.value(&param.stepped(recipe.clone(), -1, true)), value - 20);
+        assert_eq!(param.value(&param.set_to(recipe.clone(), 999)), 100);
+        assert_eq!(param.value(&param.cleared(recipe.clone())), 0);
     }
 }
 
@@ -247,10 +247,10 @@ fn every_curve_point_has_its_own_field_steps_and_range() {
     assert_eq!(recipe.develop.curve, [1, 2, 3]);
     for (value, param) in (1..).zip(points) {
         assert_eq!(param.value(&recipe), value, "{param:?}");
-        assert_eq!(param.value(&param.stepped(recipe, 1, false)), value + 5);
-        assert_eq!(param.value(&param.stepped(recipe, -1, true)), value - 20);
-        assert_eq!(param.value(&param.set_to(recipe, 999)), 100);
-        assert_eq!(param.value(&param.cleared(recipe)), 0);
+        assert_eq!(param.value(&param.stepped(recipe.clone(), 1, false)), value + 5);
+        assert_eq!(param.value(&param.stepped(recipe.clone(), -1, true)), value - 20);
+        assert_eq!(param.value(&param.set_to(recipe.clone(), 999)), 100);
+        assert_eq!(param.value(&param.cleared(recipe.clone())), 0);
     }
 }
 
@@ -306,11 +306,11 @@ fn every_detail_mix_and_vignette_value_has_its_own_field_steps_and_range() {
         assert_eq!(param.value(&recipe), value, "{param:?}");
         let up = (value + small).min(max);
         let down = (value - large).max(min);
-        assert_eq!(param.value(&param.stepped(recipe, 1, false)), up, "{param:?}");
-        assert_eq!(param.value(&param.stepped(recipe, -1, true)), down, "{param:?}");
-        assert_eq!(param.value(&param.set_to(recipe, 999)), max, "{param:?}");
-        assert_eq!(param.value(&param.set_to(recipe, -999)), min, "{param:?}");
-        assert_eq!(param.value(&param.cleared(recipe)), 0, "{param:?}");
+        assert_eq!(param.value(&param.stepped(recipe.clone(), 1, false)), up, "{param:?}");
+        assert_eq!(param.value(&param.stepped(recipe.clone(), -1, true)), down, "{param:?}");
+        assert_eq!(param.value(&param.set_to(recipe.clone(), 999)), max, "{param:?}");
+        assert_eq!(param.value(&param.set_to(recipe.clone(), -999)), min, "{param:?}");
+        assert_eq!(param.value(&param.cleared(recipe.clone())), 0, "{param:?}");
         assert_eq!(
             param.cleared(param.set_to(EditRecipe::default(), max)),
             EditRecipe::default()
@@ -321,13 +321,13 @@ fn every_detail_mix_and_vignette_value_has_its_own_field_steps_and_range() {
 #[test]
 fn the_crop_ratio_walks_the_list_and_stops_at_both_ends() {
     let mut recipe = EditRecipe::default();
-    assert_eq!(EditParam::CropRatio.stepped(recipe, -1, false), recipe);
+    assert_eq!(EditParam::CropRatio.stepped(recipe.clone(), -1, false), recipe);
     for (at, &(width, height)) in CROP_RATIOS.iter().enumerate().skip(1) {
         recipe = EditParam::CropRatio.stepped(recipe, 1, at > 4);
         let crop = recipe.crop.expect("a ratio is a crop");
         assert_eq!((crop.ratio_width, crop.ratio_height), (width, height));
     }
-    assert_eq!(EditParam::CropRatio.stepped(recipe, 1, false), recipe);
+    assert_eq!(EditParam::CropRatio.stepped(recipe.clone(), 1, false), recipe);
     assert_eq!(EditParam::CropRatio.cleared(recipe), EditRecipe::default());
 
     // A ratio only a file edited by hand holds: the keys lead back to the list.
@@ -347,7 +347,7 @@ fn the_crop_ratio_walks_the_list_and_stops_at_both_ends() {
 fn crop_size_and_offsets_step_and_clamp() {
     let full = EditRecipe::default();
     assert_eq!(EditParam::CropSize.value(&full), 1000);
-    assert_eq!(EditParam::CropSize.stepped(full, 1, false), full);
+    assert_eq!(EditParam::CropSize.stepped(full.clone(), 1, false), full);
     let mut recipe = EditParam::CropSize.stepped(full, -1, false);
     assert_eq!(EditParam::CropSize.value(&recipe), 990);
     recipe = EditParam::CropSize.stepped(recipe, -1, true);
@@ -365,8 +365,14 @@ fn crop_size_and_offsets_step_and_clamp() {
     }
     let crop = recipe.crop.expect("cropped");
     assert_eq!((crop.size, crop.offset_x, crop.offset_y), (1, 1000, -1000));
-    assert_eq!(EditParam::CropX.cleared(recipe).crop.expect("cropped").offset_x, 0);
-    assert_eq!(EditParam::CropY.cleared(recipe).crop.expect("cropped").offset_y, 0);
+    assert_eq!(
+        EditParam::CropX.cleared(recipe.clone()).crop.expect("cropped").offset_x,
+        0
+    );
+    assert_eq!(
+        EditParam::CropY.cleared(recipe.clone()).crop.expect("cropped").offset_y,
+        0
+    );
     assert_eq!(EditParam::CropSize.cleared(recipe).crop, None);
 }
 
@@ -374,21 +380,21 @@ fn crop_size_and_offsets_step_and_clamp() {
 fn the_straighten_angle_steps_a_tenth_or_one_degree_and_clamps_at_fifteen() {
     let flat = EditRecipe::default();
     let angle = |recipe: &EditRecipe| recipe.geometry.straighten;
-    assert_eq!(angle(&EditParam::Straighten.stepped(flat, 1, false)), 10);
-    assert_eq!(angle(&EditParam::Straighten.stepped(flat, -1, true)), -100);
+    assert_eq!(angle(&EditParam::Straighten.stepped(flat.clone(), 1, false)), 10);
+    assert_eq!(angle(&EditParam::Straighten.stepped(flat.clone(), -1, true)), -100);
     assert_eq!(EditParam::Straighten.range(), (-1500, 1500));
-    let most = EditParam::Straighten.set_to(flat, 9000);
+    let most = EditParam::Straighten.set_to(flat.clone(), 9000);
     assert_eq!(angle(&most), 1500);
     assert_eq!(EditParam::Straighten.value(&most), 1500);
-    assert_eq!(EditParam::Straighten.stepped(most, 1, true), most);
+    assert_eq!(EditParam::Straighten.stepped(most.clone(), 1, true), most);
     assert_eq!(EditParam::Straighten.cleared(most), flat);
 }
 
 #[test]
 fn an_offset_of_an_uncropped_photo_changes_nothing() {
     let recipe = EditRecipe::default();
-    assert_eq!(EditParam::CropX.stepped(recipe, 1, true), recipe);
-    assert_eq!(EditParam::CropY.stepped(recipe, -1, false), recipe);
+    assert_eq!(EditParam::CropX.stepped(recipe.clone(), 1, true), recipe);
+    assert_eq!(EditParam::CropY.stepped(recipe.clone(), -1, false), recipe);
 }
 
 #[test]
@@ -401,10 +407,10 @@ fn steps_clamp_at_the_limits_and_keep_the_crop() {
         crop,
         ..EditRecipe::default()
     };
-    assert_eq!(EditParam::Exposure.stepped(recipe, 1, false).exposure, 10);
-    assert_eq!(EditParam::Exposure.stepped(recipe, -1, true).exposure, -50);
-    assert_eq!(EditParam::Tint.stepped(recipe, 1, false).tint, 5);
-    assert_eq!(EditParam::Tint.stepped(recipe, -1, true).tint, -20);
+    assert_eq!(EditParam::Exposure.stepped(recipe.clone(), 1, false).exposure, 10);
+    assert_eq!(EditParam::Exposure.stepped(recipe.clone(), -1, true).exposure, -50);
+    assert_eq!(EditParam::Tint.stepped(recipe.clone(), 1, false).tint, 5);
+    assert_eq!(EditParam::Tint.stepped(recipe.clone(), -1, true).tint, -20);
     for _ in 0..10 {
         recipe = EditParam::Exposure.stepped(recipe, 1, true);
         recipe = EditParam::Contrast.stepped(recipe, -1, true);
