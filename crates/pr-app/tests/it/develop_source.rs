@@ -161,6 +161,18 @@ fn a_damaged_or_newer_file_is_not_taken_for_no_edits_and_is_left_as_it_is() {
 }
 
 #[test]
+fn a_stored_version_alone_is_not_an_edit_but_the_store_is_not_empty() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    let identity = identify(&mut Cursor::new(BYTES)).expect("identity");
+    store(&root)
+        .add_version(&path, identity.fingerprint, "v", &brighter())
+        .expect("add");
+
+    assert_eq!(source(&root, no_cache()).lookup(&path), EditAnswer::Unchanged);
+}
+
+#[test]
 fn a_reset_reads_a_refused_file_again() {
     for content in [DAMAGED, NEWER] {
         let root = TempRoot::new("develop-source");
