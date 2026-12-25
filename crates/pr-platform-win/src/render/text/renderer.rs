@@ -262,7 +262,6 @@ impl DWriteTextRenderer {
                 AcquireError::Build(error) => TextError::Device(error),
             })?;
         Ok(DWriteTextLayoutLease {
-            text: entry.text().to_owned(),
             width: entry.width(),
             height: entry.height(),
             line_count: entry.line_count(),
@@ -308,7 +307,6 @@ impl TextRenderer for DWriteTextRenderer {
 /// A lease on a cached layout (C# `DWriteTextLayoutLease`). Dropping it returns the reference (`TextLayoutCache::release`); the C#
 /// `Dispose()` and `IsDisposed` have no twin (a dropped lease no longer exists). Implements `pr_app` `TextLayout`.
 pub struct DWriteTextLayoutLease {
-    text: String,
     width: f64,
     height: f64,
     line_count: i32,
@@ -321,7 +319,7 @@ pub struct DWriteTextLayoutLease {
 impl fmt::Debug for DWriteTextLayoutLease {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DWriteTextLayoutLease")
-            .field("text", &self.text)
+            .field("text", &self.text())
             .field("width", &self.width)
             .field("height", &self.height)
             .field("line_count", &self.line_count)
@@ -343,7 +341,8 @@ impl DWriteTextLayoutLease {
     /// C# `Text` (the original string).
     #[must_use]
     pub fn text(&self) -> &str {
-        &self.text
+        // `entry` is only `None` inside `drop`.
+        self.entry.as_ref().map_or("", |entry| entry.text())
     }
 
     /// C# `LineCount`.

@@ -17,6 +17,10 @@ use pr_platform_win::shell_workspace::feature::WorkspaceDeps;
 use super::error::StartupError;
 use super::state::StartupState;
 
+/// Layouts the workspace text renderer keeps. The cache is a strict LRU and one frame asks for all labels in the same
+/// order, so a frame with more distinct labels than entries misses on all of them.
+const WORKSPACE_TEXT_CACHE_CAPACITY: i32 = 512;
+
 struct FileWorkspaceStore {
     path: PathBuf,
 }
@@ -54,7 +58,8 @@ impl StartupState {
         if main.view_model().borrow().layout_switch_state().is_none() {
             return Ok(());
         }
-        let text = DWriteTextRenderer::new(None, &pr_l10n::loader::current_ui_culture().name, 128)
+        let culture = pr_l10n::loader::current_ui_culture();
+        let text = DWriteTextRenderer::new(None, &culture.name, WORKSPACE_TEXT_CACHE_CAPACITY)
             .map_err(|error| StartupError::Overlay(error.to_string()))?;
         main.register_workspace(WorkspaceDeps {
             text: Rc::new(text),
