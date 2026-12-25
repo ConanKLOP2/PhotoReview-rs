@@ -1,4 +1,5 @@
-//! Rust-only, no C# counterpart: "Blend exposures" of the view model.
+//! Rust-only, no C# counterpart: "Blend exposures" and "Make panorama" of the view model. They are one kind of job
+//! ([`MergeKind`]); "blend" below means either.
 //!
 //! The command looks at the selected files on a worker, asks one question, then runs the one blend job. Only its
 //! `Done` event ends it, so a cancel leaves it running until the worker is done. A window close cancels it and waits.
@@ -18,11 +19,11 @@ use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::EditLook;
 use crate::coordinators::export::QUALITY_CHOICES;
 use crate::coordinators::merge::{
-    MAX_MERGE_PHOTOS, MERGE_THREAD, MIN_MERGE_PHOTOS, MergeCandidate, MergeEvent, MergeFailure, MergeOptions,
-    MergeSeen, MergeStage, Merged, Merger, exposure_range, look_at, run_merge,
+    MAX_MERGE_PHOTOS, MAX_PANORAMA_PHOTOS, MERGE_THREAD, MIN_MERGE_PHOTOS, MergeCandidate, MergeEvent, MergeFailure,
+    MergeKind, MergeOptions, MergeSeen, MergeStage, Merged, Merger, exposure_range, look_at, run_merge,
 };
 use crate::coordinators::zoom_detail::catch_job;
-use crate::localization::merge_texts;
+use crate::localization::merge_texts::{self, panorama};
 use crate::menus::edit::{MergeAction, MergeMenuState};
 
 /// What the question is about.
@@ -86,6 +87,15 @@ impl MainViewModel {
 
     /// Blends the selected photos (workspace Library). One question comes first.
     pub fn merge_selection(&mut self) -> ChangeSet {
+        self.start_planning(MergeKind::Blend)
+    }
+
+    /// Joins the selected photos into a panorama (workspace Library). One question comes first.
+    pub fn panorama_selection(&mut self) -> ChangeSet {
+        self.start_planning(MergeKind::Panorama)
+    }
+
+    fn start_planning(&mut self, kind: MergeKind) -> ChangeSet {
         let Some(merger) = self.merge.merger.clone() else {
             return ChangeSet::default();
         };
@@ -93,17 +103,18 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         if self.is_merging() {
-            return self.show_merge_text(merge_texts::busy);
+            let busy = of_kind(self.running_kind(), merge_texts::busy, panorama::busy);
+            return self.show_merge_text(busy);
         }
         if self.is_exporting() {
-            return self.show_merge_text(merge_texts::blend_waits);
+            return self.show_merge_text(of_kind(kind, merge_texts::blend_waits, panorama::waits_for_export));
         }
         if self.batch_refused_now() {
             return self.show_operation_busy();
         }
         let selected = self.selected_photos();
-        if !(MIN_MERGE_PHOTOS..=MAX_MERGE_PHOTOS).contains(&selected.len()) {
-            return self.show_merge_text(merge_texts::limits);
+        if !(MIN_MERGE_PHOTOS..=most_photos(kind)).contains(&selected.len()) {
+            return self.show_merge_text(of_kind(kind, merge_texts::limits, panorama::limits));
         }
         let current = self.catalog.current().map(|entry| entry.path().to_owned());
         let shown = self.presented_path_of_current_entry();
@@ -121,7 +132,10 @@ impl MainViewModel {
             id,
             cancel: cancel.clone(),
             merger,
-            options: self.merge.options,
+            options: MergeOptions {
+                kind,
+                ..self.merge.options
+            },
             phase: Phase::Planning(Asked {
                 epoch: self.folder_load_epoch,
                 list: self.catalog.structural_version(),
@@ -165,7 +179,9 @@ impl MainViewModel {
         }
         Some(MergeMenuState {
             can_run: !running && (MIN_MERGE_PHOTOS..=MAX_MERGE_PHOTOS).contains(&selected),
+            can_join: !running && (MIN_MERGE_PHOTOS..=MAX_PANORAMA_PHOTOS).contains(&selected),
             running,
+            joining: running && self.running_kind() == MergeKind::Panorama,
             options: self.merge.options,
         })
     }
@@ -174,6 +190,8 @@ impl MainViewModel {
     pub(super) fn apply_merge_action(&mut self, action: MergeAction) -> ChangeSet {
         match action {
             MergeAction::Run => return self.merge_selection(),
+            MergeAction::Panorama => return self.panorama_selection(),
+            MergeAction::Trim => self.merge.options.trim = !self.merge.options.trim,
             MergeAction::Cancel => {
                 self.cancel_merge();
             }
@@ -217,10 +235,10 @@ impl MainViewModel {
                 self.show_merge_progress()
             }
             MergeEvent::Done { id, result } => {
-                if self.merge.job.take_if(|job| job.id == id).is_none() {
+                let Some(job) = self.merge.job.take_if(|job| job.id == id) else {
                     return ChangeSet::default();
-                }
-                let changes = self.finish_merge(result);
+                };
+                let changes = self.finish_merge(job.options.kind, result);
                 self.release_merge_waiters();
                 changes
             }
@@ -236,8 +254,10 @@ impl MainViewModel {
             return Err(ChangeSet::default());
         };
         let (asked, cancel, options) = (asked.clone(), job.cancel.clone(), job.options);
+        let kind = options.kind;
+        let canceled = of_kind(kind, merge_texts::canceled, panorama::canceled);
         if cancel.is_canceled() || self.is_closed {
-            return Err(self.show_merge_text(merge_texts::canceled));
+            return Err(self.show_merge_text(canceled));
         }
         let seen = match seen {
             Ok(seen) => seen,
@@ -253,7 +273,11 @@ impl MainViewModel {
         for (source, one) in asked.sources.iter().zip(seen) {
             let Some(one) = one else {
                 let name = get_file_name(source);
-                let text = self.with_ctx(|ctx| merge_texts::missing(ctx.texts.code(), name));
+                let missing = match kind {
+                    MergeKind::Blend => merge_texts::missing,
+                    MergeKind::Panorama => panorama::missing,
+                };
+                let text = self.with_ctx(|ctx| missing(ctx.texts.code(), name));
                 return Err(self.set_failure_status(&text));
             };
             found.push(one);
@@ -273,7 +297,10 @@ impl MainViewModel {
                 options,
                 range,
             };
-            (merge_texts::title(code), merge_texts::confirm(code, &question))
+            match kind {
+                MergeKind::Blend => (merge_texts::title(code), merge_texts::confirm(code, &question)),
+                MergeKind::Panorama => (panorama::title(code), panorama::confirm(code, &question)),
+            }
         });
         let folder_before = self.clock.current_folder();
         if !self.dialog_service.show_confirmation(&title, &question) {
@@ -281,7 +308,7 @@ impl MainViewModel {
         }
         // The dialog ran a nested loop.
         if cancel.is_canceled() || self.is_closed {
-            return Err(self.show_merge_text(merge_texts::canceled));
+            return Err(self.show_merge_text(canceled));
         }
         if self.clock.current_folder() != folder_before
             || !self.export_set_unchanged(asked.epoch, asked.list, &asked.selected)
@@ -340,11 +367,16 @@ impl MainViewModel {
     }
 
     fn refuse_changed_merge(&mut self) -> ChangeSet {
-        let text = self.with_ctx(|ctx| merge_texts::selection_changed(ctx.texts.code()));
+        let changed = of_kind(
+            self.running_kind(),
+            merge_texts::selection_changed,
+            panorama::selection_changed,
+        );
+        let text = self.with_ctx(|ctx| changed(ctx.texts.code()));
         self.set_failure_status(&text)
     }
 
-    fn finish_merge(&mut self, result: Result<Merged, MergeFailure>) -> ChangeSet {
+    fn finish_merge(&mut self, kind: MergeKind, result: Result<Merged, MergeFailure>) -> ChangeSet {
         match result {
             Ok(merged) => {
                 let name = merged
@@ -355,10 +387,15 @@ impl MainViewModel {
                 let text = self.with_ctx(|ctx| {
                     let code = ctx.texts.code();
                     let size = crate::viewmodels::format::status::format_file_size(merged.bytes, ctx);
-                    let mut text = merge_texts::done(code, &name, merged.width, merged.height, &size);
+                    let done = match kind {
+                        MergeKind::Blend => merge_texts::done,
+                        MergeKind::Panorama => panorama::done,
+                    };
+                    let mut text = done(code, &name, merged.width, merged.height, &size);
                     if merged.reduced {
+                        let reduced = of_kind(kind, merge_texts::done_reduced, panorama::done_reduced);
                         text.push(' ');
-                        text.push_str(&merge_texts::done_reduced(code));
+                        text.push_str(&reduced(code));
                     }
                     if merged.preview_only {
                         text.push(' ');
@@ -368,10 +405,16 @@ impl MainViewModel {
                 });
                 self.set_status_text(&text)
             }
-            Err(MergeFailure::Canceled) => self.show_merge_text(merge_texts::canceled),
+            Err(MergeFailure::Canceled) => {
+                self.show_merge_text(of_kind(kind, merge_texts::canceled, panorama::canceled))
+            }
             Err(failure) => {
-                self.log.error(&format!("Blend failed: {failure:?}"), None);
-                let text = self.with_ctx(|ctx| merge_texts::failed(ctx.texts.code(), &failure));
+                let (what, failed): (_, fn(&str, &MergeFailure) -> String) = match kind {
+                    MergeKind::Blend => ("Blend", merge_texts::failed),
+                    MergeKind::Panorama => ("Panorama", panorama::failed),
+                };
+                self.log.error(&format!("{what} failed: {failure:?}"), None);
+                let text = self.with_ctx(|ctx| failed(ctx.texts.code(), &failure));
                 self.set_failure_status(&text)
             }
         }
@@ -387,8 +430,28 @@ impl MainViewModel {
         let job = self.merge.job.as_ref()?;
         Some(self.with_ctx(|ctx| match &job.phase {
             Phase::Planning(_) => merge_texts::preparing(ctx.texts.code()),
-            Phase::Running(stage) => merge_texts::progress(ctx.texts.code(), *stage),
+            Phase::Running(stage) => match job.options.kind {
+                MergeKind::Blend => merge_texts::progress(ctx.texts.code(), *stage),
+                MergeKind::Panorama => panorama::progress(ctx.texts.code(), *stage),
+            },
         }))
+    }
+
+    /// The kind of the job under way; a blend when there is none.
+    fn running_kind(&self) -> MergeKind {
+        self.merge.job.as_ref().map_or(MergeKind::Blend, |job| job.options.kind)
+    }
+
+    /// An export asked for while a blend or a panorama runs.
+    pub(super) fn show_export_waits(&mut self) -> ChangeSet {
+        let waits = of_kind(self.running_kind(), merge_texts::export_waits, panorama::export_waits);
+        self.show_merge_text(waits)
+    }
+
+    /// The status line of a close that waits for the job.
+    pub(super) fn merge_closing_text(&self) -> String {
+        let closing = of_kind(self.running_kind(), merge_texts::closing, panorama::closing);
+        self.with_ctx(|ctx| closing(ctx.texts.code()))
     }
 
     fn show_merge_progress(&mut self) -> ChangeSet {
@@ -408,6 +471,22 @@ impl MainViewModel {
         for waiter in waiters {
             self.when_file_action_idle(waiter);
         }
+    }
+}
+
+type Sentence = fn(&str) -> String;
+
+fn of_kind(kind: MergeKind, blend: Sentence, panorama: Sentence) -> Sentence {
+    match kind {
+        MergeKind::Blend => blend,
+        MergeKind::Panorama => panorama,
+    }
+}
+
+fn most_photos(kind: MergeKind) -> usize {
+    match kind {
+        MergeKind::Blend => MAX_MERGE_PHOTOS,
+        MergeKind::Panorama => MAX_PANORAMA_PHOTOS,
     }
 }
 

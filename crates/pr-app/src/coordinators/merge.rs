@@ -1,13 +1,14 @@
-//! Rust-only, no C# counterpart: what one exposure blend ("Blend exposures") is.
+//! Rust-only, no C# counterpart: what one exposure blend ("Blend exposures") or panorama ("Make panorama") is.
 //!
-//! A blend takes 2 to 7 shots of one scene, looks up the stored quarter turn of each ([`run_merge`]) and hands them to
-//! a [`Merger`] that reads them, blends them and writes one new JPEG. No other saved edit is applied. The sources are
+//! A blend takes 2 to 7 shots of one scene, a panorama 2 to 12 photos of one row. The job looks up the stored quarter turn of each ([`run_merge`]) and hands them to
+//! a [`Merger`] that reads them, merges them and writes one new JPEG. No other saved edit is applied. The sources are
 //! only read. Everything here runs on a worker.
 
 use std::path::{Path, PathBuf};
 
 use pr_core::abstractions::{FileStat, FileSystem};
 use pr_core::catalog::types::is_raw_path;
+pub use pr_core::edit::export_name::MergeKind;
 use pr_core::sync::CancelToken;
 use pr_imaging::exif_summary::ExifSummary;
 pub use pr_imaging::merge::plan::OutputSize;
@@ -25,9 +26,16 @@ pub const MIN_MERGE_PHOTOS: usize = 2;
 /// The most photos of one blend.
 pub const MAX_MERGE_PHOTOS: usize = 7;
 
-/// The options of one blend. Kept for the session only.
+/// The most photos of one panorama.
+pub const MAX_PANORAMA_PHOTOS: usize = pr_imaging::merge::pano_geometry::MAX_PHOTOS;
+
+/// The options of one blend or panorama. Kept for the session only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MergeOptions {
+    /// What is made. Set by the command, not by an option of the menu.
+    pub kind: MergeKind,
+    /// Cut a panorama to the largest rectangle without empty places.
+    pub trim: bool,
     /// Lay the photos over each other before blending (hand-held shots).
     pub align: bool,
     /// Leave out what moved between the shots.
@@ -40,6 +48,8 @@ pub struct MergeOptions {
 impl Default for MergeOptions {
     fn default() -> Self {
         Self {
+            kind: MergeKind::Blend,
+            trim: true,
             align: true,
             reduce_moving: false,
             quality: 92,
@@ -82,7 +92,8 @@ pub struct Merged {
     pub height: i32,
     /// Size of the written file.
     pub bytes: i64,
-    /// The result is smaller than the photos: the chosen output size or the free memory asked for it.
+    /// The chosen output size or the free memory made the result smaller than it would have been. The small size of RAW
+    /// previews alone does not count: [`Merged::preview_only`] says that.
     pub reduced: bool,
     /// At least one photo is only the preview embedded in a RAW.
     pub preview_only: bool,

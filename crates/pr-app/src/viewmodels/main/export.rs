@@ -23,8 +23,8 @@ use crate::coordinators::export::{
     QUALITY_CHOICES, run_export,
 };
 use crate::coordinators::zoom_detail::catch_job;
+use crate::localization::batch_export_texts;
 use crate::localization::feature_texts::{ExportText, FeatureText, text_for};
-use crate::localization::{batch_export_texts, merge_texts};
 use crate::menus::export::{ExportMenuAction, ExportMenuState};
 
 /// The export on its way.
@@ -87,7 +87,7 @@ impl MainViewModel {
             return self.set_status_text(&text);
         }
         if self.is_merging() {
-            return self.show_merge_text(merge_texts::export_waits);
+            return self.show_export_waits();
         }
         // Keys wait to move on: the photo on screen is not certainly the one meant.
         if !self.deferred.is_empty() {

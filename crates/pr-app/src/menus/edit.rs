@@ -39,25 +39,31 @@ pub struct EditMenuState {
     /// A preset store is connected.
     pub presets_enabled: bool,
     pub presets: Vec<Preset>,
-    /// "Blend exposures"; `None` adds nothing.
+    /// "Blend exposures" and "Make panorama"; `None` adds nothing.
     pub merge: Option<MergeMenuState>,
 }
 
-/// The "Blend exposures" entries.
+/// The entries of "Blend exposures" and "Make panorama".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MergeMenuState {
     /// The selected photos can be blended now.
     pub can_run: bool,
-    /// A blend is under way: it can be cancelled.
+    /// The selected photos can be joined into a panorama now.
+    pub can_join: bool,
+    /// A blend or a panorama is under way: it can be cancelled.
     pub running: bool,
+    /// What is under way is a panorama.
+    pub joining: bool,
     pub options: MergeOptions,
 }
 
-/// What an entry of "Blend exposures" does.
+/// What an entry of "Blend exposures" or "Make panorama" does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergeAction {
     Run,
+    Panorama,
     Cancel,
+    Trim,
     Align,
     ReduceMoving,
     Size(OutputSize),
@@ -165,7 +171,7 @@ fn merge_menu(menu: &mut EditMenu, language: &str, state: MergeMenuState) -> Men
         "Cancel",
         MenuItemKind::Command,
         merge_texts::cancel(language),
-        state.running,
+        state.running && !state.joining,
         MergeAction::Cancel,
     );
     let mut align = entry(
@@ -184,46 +190,90 @@ fn merge_menu(menu: &mut EditMenu, language: &str, state: MergeMenuState) -> Men
         MergeAction::ReduceMoving,
     );
     moving.is_checked = state.options.reduce_moving;
+    let options = separator(format!("Separator.{SUBMENU_ID}.Merge"));
+    let [size, quality] = output_menus(menu, language, state.options, "Merge");
+    let children = vec![run, cancel, options, align, moving, size, quality];
+    submenu("Merge", merge_texts::title(language), children)
+}
+
+fn submenu(name: &str, text: String, children: Vec<MenuItemModel>) -> MenuItemModel {
+    let id = format!("{SUBMENU_ID}.{name}");
+    let mut submenu = item(id, MenuItemKind::Submenu, text, true);
+    submenu.children = children;
+    submenu
+}
+
+/// "Output size" and "JPEG quality" of the submenu `name`. Both submenus change the same two options.
+fn output_menus(menu: &mut EditMenu, language: &str, options: MergeOptions, name: &str) -> [MenuItemModel; 2] {
+    let mut choice = |id: String, text: String, checked: bool, action: MergeAction| {
+        let mut entry = command(menu, &id, MenuItemKind::Toggle, text, true, EditAction::Merge(action));
+        entry.is_checked = checked;
+        entry
+    };
     let sizes: Vec<MenuItemModel> = [OutputSize::Megapixels16, OutputSize::Megapixels40]
         .into_iter()
         .map(|size| {
             let megapixels = size.max_pixels() / 1_000_000;
-            let mut choice = entry(
-                &format!("Size.{megapixels}"),
-                MenuItemKind::Toggle,
+            choice(
+                format!("{name}.Size.{megapixels}"),
                 merge_texts::megapixels(language, megapixels),
-                true,
+                options.size == size,
                 MergeAction::Size(size),
-            );
-            choice.is_checked = state.options.size == size;
-            choice
+            )
         })
         .collect();
     let qualities: Vec<MenuItemModel> = QUALITY_CHOICES
         .into_iter()
         .map(|quality| {
-            let mut choice = entry(
-                &format!("Quality.{quality}"),
-                MenuItemKind::Toggle,
+            choice(
+                format!("{name}.Quality.{quality}"),
                 quality.to_string(),
-                true,
+                options.quality == quality,
                 MergeAction::Quality(quality),
-            );
-            choice.is_checked = state.options.quality == quality;
-            choice
+            )
         })
         .collect();
-    let submenu = |name: &str, text: String, children: Vec<MenuItemModel>| {
-        let id = format!("{SUBMENU_ID}.Merge{name}");
-        let mut submenu = item(id, MenuItemKind::Submenu, text, true);
-        submenu.children = children;
-        submenu
-    };
-    let size = submenu(".SizeMenu", merge_texts::size_menu(language), sizes);
-    let quality = submenu(".QualityMenu", merge_texts::quality_menu(language), qualities);
-    let options = separator(format!("Separator.{SUBMENU_ID}.Merge"));
-    let children = vec![run, cancel, options, align, moving, size, quality];
-    submenu("", merge_texts::title(language), children)
+    [
+        submenu(&format!("{name}.SizeMenu"), merge_texts::size_menu(language), sizes),
+        submenu(
+            &format!("{name}.QualityMenu"),
+            merge_texts::quality_menu(language),
+            qualities,
+        ),
+    ]
+}
+
+/// The submenu "Make panorama": the command, its cancel and its session options.
+fn panorama_menu(menu: &mut EditMenu, language: &str, state: MergeMenuState) -> MenuItemModel {
+    let run = command(
+        menu,
+        "Pano.Run",
+        MenuItemKind::Command,
+        merge_texts::panorama::run(language),
+        state.can_join,
+        EditAction::Merge(MergeAction::Panorama),
+    );
+    let cancel = command(
+        menu,
+        "Pano.Cancel",
+        MenuItemKind::Command,
+        merge_texts::panorama::cancel(language),
+        state.running && state.joining,
+        EditAction::Merge(MergeAction::Cancel),
+    );
+    let mut trim = command(
+        menu,
+        "Pano.Trim",
+        MenuItemKind::Toggle,
+        merge_texts::panorama::trim(language),
+        true,
+        EditAction::Merge(MergeAction::Trim),
+    );
+    trim.is_checked = state.options.trim;
+    let options = separator(format!("Separator.{SUBMENU_ID}.Pano"));
+    let [size, quality] = output_menus(menu, language, state.options, "Pano");
+    let children = vec![run, cancel, options, trim, size, quality];
+    submenu("Pano", merge_texts::panorama::title(language), children)
 }
 
 /// The key that does what the "edit mode" entry does: in Classic `E` toggles; in the workspace `D` opens Develop and `E`
@@ -320,6 +370,7 @@ pub fn entries(state: &EditMenuState, settings: &AppSettings, route: RouteState)
 
     if let Some(merge) = state.merge {
         children.push(merge_menu(&mut menu, &state.language, merge));
+        children.push(panorama_menu(&mut menu, &state.language, merge));
     }
 
     let title = text(FeatureText::QuickEdit);

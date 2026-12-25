@@ -21,7 +21,7 @@ use crate::coordinators::export::{EXPORT_THREAD, ExportEvent, ExportFailure, Exp
 use crate::coordinators::presenter::state::PresentRequest;
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::feature_texts::ExportText;
-use crate::localization::{batch_export_texts, batch_texts, merge_texts};
+use crate::localization::{batch_export_texts, batch_texts};
 
 /// One selected photo.
 struct Item {
@@ -67,7 +67,7 @@ impl MainViewModel {
             return self.set_status_text(&text);
         }
         if self.is_merging() {
-            return self.show_merge_text(merge_texts::export_waits);
+            return self.show_export_waits();
         }
         if self.is_file_action_in_progress()
             || !self.queued_file_commands.is_empty()
