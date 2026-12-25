@@ -534,8 +534,10 @@ fn a_press_on_the_photo_outlives_a_spot_that_arrives_before_its_release() {
 fn a_reset_drops_the_spots_that_still_wait() {
     // With a value to take back, and with nothing to take back.
     for exposure in [40, 0] {
-        let mut recipe = EditRecipe::default();
-        recipe.exposure = exposure;
+        let recipe = EditRecipe {
+            exposure,
+            ..EditRecipe::default()
+        };
         let (mut env, _) = spotting(recipe);
         click(&mut env, 0.25, 0.5);
         hold_searches(&mut env);
