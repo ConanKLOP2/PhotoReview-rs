@@ -53,12 +53,13 @@ pub(super) fn turned_size(width: i32, height: i32, turns: i32) -> (i32, i32) {
 }
 
 /// A new buffer of the pixels of `rect` (inside the straightened photo), turned. `finish` gets every run of pixels of the
-/// result once, after it is filled, on the thread that filled it. After `cancel` the buffer is incomplete.
+/// result once, with the column and row of its first pixel, after it is filled, on the thread that filled it. After
+/// `cancel` the buffer is incomplete.
 pub(super) fn reshape(
     src: &PixelBuffer,
     rect: CropRect,
     geometry: Geometry,
-    finish: &(impl Fn(&mut [u8]) + Sync),
+    finish: &(impl Fn(usize, usize, &mut [u8]) + Sync),
     cancel: &CancelToken,
 ) -> Result<PixelBuffer, PixelBufferError> {
     let geometry = geometry.clamped();
@@ -166,7 +167,7 @@ impl Map<'_> {
         first_row: usize,
         band: &mut [u8],
         stride: usize,
-        finish: &impl Fn(&mut [u8]),
+        finish: &impl Fn(usize, usize, &mut [u8]),
         cancel: &CancelToken,
     ) {
         if stride == 0 {
@@ -188,7 +189,7 @@ impl Map<'_> {
                         Origin::Copy(steps) => self.copy(steps, left, first_row + y, run),
                         Origin::Sample(steps, weights) => self.sample(steps, weights, left, first_row + y, run),
                     }
-                    finish(run);
+                    finish(left, first_row + y, run);
                 }
             }
         }

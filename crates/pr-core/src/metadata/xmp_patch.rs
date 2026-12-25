@@ -1,14 +1,16 @@
-//! Change one XMP field by splicing bytes; everything outside the spliced ranges is copied as is.
+//! Change one XMP field by splicing bytes; everything outside the spliced ranges is copied as is. Keyword changes are
+//! built by `xmp_keywords.rs`.
 
 use std::ops::Range;
 
 use roxmltree::Node;
 
 use super::model::{LabelNames, XmpChange, XmpError};
+use super::xmp_keywords;
 use super::xmp_read::{self, Found, GOOD, LABEL, MAX_XMP_BYTES, METADATA_DATE, PICK, Property, RATING};
 
 /// `(range of the original to drop, text to put there)`.
-type Splice = (Range<usize>, String);
+pub(super) type Splice = (Range<usize>, String);
 
 /// Apply `change` to the document in `bytes`.
 ///
@@ -34,44 +36,36 @@ pub fn patch(
         }
     }
 
-    let targets: Vec<(Property, Option<String>)> = match change {
-        XmpChange::Rating(rating) => vec![(RATING, Some(rating.stars().to_string()))],
-        XmpChange::Flag(flag) => vec![
-            (PICK, Some(flag.pick_text().to_owned())),
-            (GOOD, flag.good_text().map(str::to_owned)),
-        ],
-        XmpChange::Label(label) => {
-            let text = label.as_ref().map(|label| names.text_of(label));
-            if text.is_some_and(|text| !is_writable(text)) {
-                return Err(XmpError::InvalidText);
-            }
-            vec![(LABEL, text.map(str::to_owned))]
-        }
-    };
     if !is_writable(metadata_date) {
         return Err(XmpError::InvalidText);
     }
 
     let text = document.input_text();
-    let mut splices: Vec<Splice> = Vec::new();
-    let mut missing: Vec<(Property, String)> = Vec::new();
-    for (property, value) in targets {
-        let found = xmp_read::find(&descriptions, property);
-        match value {
-            None => splices.extend(found.iter().map(|found| remove(text, found))),
-            Some(value) if found.is_empty() => missing.push((property, value)),
-            Some(value) => splices.extend(
-                found
-                    .iter()
-                    .filter(|found| !same_value(property, found.value().as_deref(), &value))
-                    .map(|found| replace(text, found, &value)),
-            ),
+    let (mut splices, keywords) = match change {
+        XmpChange::Keywords(edit) => match xmp_keywords::splices(text, &descriptions, edit)? {
+            Some((splices, target)) => (splices, Some(target)),
+            None => return Ok(None),
+        },
+        XmpChange::Rating(rating) => {
+            let targets = [(RATING, Some(rating.stars().to_string()))];
+            (set_fields(text, &descriptions, targets)?, None)
         }
-    }
-    if !missing.is_empty() {
-        let description = home(&descriptions, &missing)?;
-        splices.push(insert(text, description, &missing));
-    }
+        XmpChange::Flag(flag) => {
+            let targets = [
+                (PICK, Some(flag.pick_text().to_owned())),
+                (GOOD, flag.good_text().map(str::to_owned)),
+            ];
+            (set_fields(text, &descriptions, targets)?, None)
+        }
+        XmpChange::Label(label) => {
+            let value = label.as_ref().map(|label| names.text_of(label));
+            if value.is_some_and(|value| !is_writable(value)) {
+                return Err(XmpError::InvalidText);
+            }
+            let targets = [(LABEL, value.map(str::to_owned))];
+            (set_fields(text, &descriptions, targets)?, None)
+        }
+    };
     if splices.is_empty() {
         return Ok(None);
     }
@@ -87,7 +81,42 @@ pub fn patch(
     }
     // Never hand out a document this module would refuse to read.
     xmp_read::read(patched.as_bytes(), names)?;
+    // A keyword change is spliced from several pieces: the result must list exactly what was meant.
+    if let Some(target) = keywords {
+        let written = xmp_read::parse(patched.as_bytes())?;
+        if xmp_read::keyword_lists(&xmp_read::descriptions(&written)?)? != target {
+            return Err(XmpError::InvalidText);
+        }
+    }
     Ok(Some(patched.into_bytes()))
+}
+
+/// The splices that give each property its value, `None` removing it.
+fn set_fields<const N: usize>(
+    text: &str,
+    descriptions: &[Node<'_, '_>],
+    targets: [(Property, Option<String>); N],
+) -> Result<Vec<Splice>, XmpError> {
+    let mut splices: Vec<Splice> = Vec::new();
+    let mut missing: Vec<(Property, String)> = Vec::new();
+    for (property, value) in targets {
+        let found = xmp_read::find(descriptions, property);
+        match value {
+            None => splices.extend(found.iter().map(|found| remove(text, found))),
+            Some(value) if found.is_empty() => missing.push((property, value)),
+            Some(value) => splices.extend(
+                found
+                    .iter()
+                    .filter(|found| !same_value(property, found.value().as_deref(), &value))
+                    .map(|found| replace(text, found, &value)),
+            ),
+        }
+    }
+    if !missing.is_empty() {
+        let description = home(descriptions, &missing)?;
+        splices.push(insert(text, description, &missing));
+    }
+    Ok(splices)
 }
 
 fn same_value(property: Property, current: Option<&str>, new: &str) -> bool {
@@ -99,7 +128,7 @@ fn same_value(property: Property, current: Option<&str>, new: &str) -> bool {
 }
 
 /// Reading trims white space, so text with surrounding white space would never compare equal.
-fn is_writable(text: &str) -> bool {
+pub(super) fn is_writable(text: &str) -> bool {
     !text.is_empty()
         && text.trim() == text
         && text
@@ -107,7 +136,7 @@ fn is_writable(text: &str) -> bool {
             .all(|c| matches!(c, '\t' | '\n' | '\r') || (c >= ' ' && !matches!(c, '\u{fffe}' | '\u{ffff}')))
 }
 
-fn escape(value: &str) -> String {
+pub(super) fn escape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for c in value.chars() {
         match c {
@@ -126,7 +155,7 @@ fn escape(value: &str) -> String {
 }
 
 /// Byte position of the `>` that ends the start tag beginning at `start`.
-fn start_tag_end(text: &str, start: usize) -> usize {
+pub(super) fn start_tag_end(text: &str, start: usize) -> usize {
     let mut quote = None;
     for (offset, byte) in text.bytes().enumerate().skip(start) {
         match (quote, byte) {
@@ -142,11 +171,11 @@ fn start_tag_end(text: &str, start: usize) -> usize {
 }
 
 /// The start of the white space that ends at `end`.
-fn before_space(text: &str, end: usize) -> usize {
+pub(super) fn before_space(text: &str, end: usize) -> usize {
     text[..end].trim_end_matches([' ', '\t', '\r', '\n']).len()
 }
 
-fn remove(text: &str, found: &Found<'_, '_>) -> Splice {
+pub(super) fn remove(text: &str, found: &Found<'_, '_>) -> Splice {
     let range = match found {
         Found::Attribute(_, attribute) => attribute.range(),
         Found::Element(_, element) => element.range(),
@@ -196,7 +225,7 @@ fn home<'a, 'input>(
         .ok_or(XmpError::NoDescription)
 }
 
-fn prefix_of<'input>(node: Node<'_, 'input>, namespace: &str) -> Option<&'input str> {
+pub(super) fn prefix_of<'input>(node: Node<'_, 'input>, namespace: &str) -> Option<&'input str> {
     node.namespaces()
         .filter(|ns| ns.uri() == namespace)
         .find_map(|ns| ns.name())
@@ -258,7 +287,7 @@ fn separator(tag: &str) -> &str {
     separator
 }
 
-fn free_prefix(node: Node<'_, '_>, wanted: &str) -> String {
+pub(super) fn free_prefix(node: Node<'_, '_>, wanted: &str) -> String {
     let taken = |prefix: &str| node.namespaces().any(|ns| ns.name() == Some(prefix));
     let mut prefix = wanted.to_owned();
     let mut number = 1u32;

@@ -1,7 +1,10 @@
-//! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): the texts of a rating, flag or label on the selected
-//! photos, and of its Undo, in English and Vietnamese.
+//! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): the texts of a rating, flag, label or keywords on the
+//! selected photos, and of its Undo, in English and Vietnamese.
 
-use pr_core::metadata::{Flag, Label, XmpChange};
+use pr_core::metadata::{Flag, KeywordEdit, Label, XmpChange};
+
+/// The words a question names before it cuts the list.
+const SHOWN_WORDS: usize = 5;
 
 fn is_vietnamese(language_code: &str) -> bool {
     let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
@@ -16,12 +19,52 @@ fn pick(language_code: &str, english: impl FnOnce() -> String, vietnamese: impl 
     }
 }
 
-pub fn title(code: &str) -> String {
-    pick(code, || "Rate photos".to_owned(), || "Đánh giá ảnh".to_owned())
+pub fn title(code: &str, change: &XmpChange) -> String {
+    if matches!(change, XmpChange::Keywords(_)) {
+        pick(code, || "Change keywords".to_owned(), || "Đổi từ khoá".to_owned())
+    } else {
+        pick(code, || "Rate photos".to_owned(), || "Đánh giá ảnh".to_owned())
+    }
 }
 
-pub fn undo_title(code: &str) -> String {
-    pick(code, || "Undo rating".to_owned(), || "Hoàn tác đánh giá".to_owned())
+pub fn undo_title(code: &str, change: &XmpChange) -> String {
+    if matches!(change, XmpChange::Keywords(_)) {
+        pick(code, || "Undo keywords".to_owned(), || "Hoàn tác từ khoá".to_owned())
+    } else {
+        pick(code, || "Undo rating".to_owned(), || "Hoàn tác đánh giá".to_owned())
+    }
+}
+
+/// The question about keywords: words to add, or else words to remove.
+fn keyword_question(code: &str, edit: &KeywordEdit, photos: usize) -> String {
+    let adds = !edit.add.is_empty();
+    let words = if adds { &edit.add } else { &edit.remove };
+    let mut named = words
+        .iter()
+        .take(SHOWN_WORDS)
+        .map(|word| format!("\"{word}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if words.len() > SHOWN_WORDS {
+        named.push_str(", …");
+    }
+    pick(
+        code,
+        || {
+            if adds {
+                format!("Add {named} to {photos} photos?")
+            } else {
+                format!("Remove {named} from {photos} photos?")
+            }
+        },
+        || {
+            if adds {
+                format!("Thêm {named} vào {photos} ảnh?")
+            } else {
+                format!("Bỏ {named} khỏi {photos} ảnh?")
+            }
+        },
+    )
 }
 
 /// What a change sets, as the middle of a sentence.
@@ -46,6 +89,7 @@ fn value(code: &str, change: &XmpChange) -> String {
         XmpChange::Label(Some(Label::Custom(text))) => {
             pick(code, || format!("the label \"{text}\""), || format!("nhãn \"{text}\""))
         }
+        XmpChange::Keywords(_) => fixed("keywords", "từ khoá"),
     }
 }
 
@@ -64,19 +108,36 @@ fn rewrite_line(code: &str, rewrites: usize) -> String {
 /// The one question of a batch. `rewrites`: JPEG files written into. `lone_jpeg`: with writing into JPEG files off,
 /// some of the photos are JPEG files that may have no RAW.
 pub fn confirm(code: &str, change: &XmpChange, photos: usize, rewrites: usize, lone_jpeg: bool) -> String {
-    let value = value(code, change);
-    let mut text = pick(
-        code,
-        || format!("Set {value} on {photos} photos?"),
-        || format!("Đặt {value} cho {photos} ảnh?"),
-    );
+    let keywords = match change {
+        XmpChange::Keywords(edit) => Some(edit),
+        _ => None,
+    };
+    let mut text = match keywords {
+        Some(edit) => keyword_question(code, edit, photos),
+        None => {
+            let value = value(code, change);
+            pick(
+                code,
+                || format!("Set {value} on {photos} photos?"),
+                || format!("Đặt {value} cho {photos} ảnh?"),
+            )
+        }
+    };
     text.push_str(&rewrite_line(code, rewrites));
     if lone_jpeg {
-        text.push_str(&pick(
-            code,
-            || "\nJPEG files without a RAW cannot be rated.".to_owned(),
-            || "\nTệp JPEG không có RAW đi kèm thì không đánh giá được.".to_owned(),
-        ));
+        text.push_str(&if keywords.is_some() {
+            pick(
+                code,
+                || "\nKeywords cannot be written into JPEG files without a RAW.".to_owned(),
+                || "\nTệp JPEG không có RAW đi kèm thì không ghi từ khoá được.".to_owned(),
+            )
+        } else {
+            pick(
+                code,
+                || "\nJPEG files without a RAW cannot be rated.".to_owned(),
+                || "\nTệp JPEG không có RAW đi kèm thì không đánh giá được.".to_owned(),
+            )
+        });
     }
     text.push_str(&pick(
         code,

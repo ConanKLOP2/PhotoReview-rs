@@ -37,6 +37,7 @@ use pr_core::session::sha256_stream::{PortableSha256Provider, Sha256Provider};
 use pr_core::sync::CancelToken;
 use pr_core::text::ignore_case_key;
 use pr_imaging::decode_types::{PlatformImage, SourceBytes};
+use pr_imaging::develop::RenderScale;
 use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
 use pr_imaging::develop::render::{LookError, render_look_cancellable};
 use pr_imaging::service::PreviewImageService;
@@ -127,21 +128,26 @@ pub fn is_photo_changed(error: &StoreError) -> bool {
     matches!(error, StoreError::Io(error) if error.get_ref().is_some_and(|inner| inner.is::<PhotoChanged>()))
 }
 
-/// Builds the edited image (tone and crop); `Ok(None)` when there is nothing to build it from or no edit. Runs on a
-/// worker; [`LookError::Canceled`] when it stopped because the token was canceled.
-pub type ToneRenderer =
-    Arc<dyn Fn(&PlatformImage, &EditLook, &CancelToken) -> Result<Option<PlatformImage>, LookError> + Send + Sync>;
+/// Builds the edited image (tone and crop); `Ok(None)` when there is nothing to build it from or no edit. The scale is
+/// that of the image given, compared with the photo. Runs on a worker; [`LookError::Canceled`] when it stopped because
+/// the token was canceled.
+pub type ToneRenderer = Arc<
+    dyn Fn(&PlatformImage, &EditLook, RenderScale, &CancelToken) -> Result<Option<PlatformImage>, LookError>
+        + Send
+        + Sync,
+>;
 
 /// The production [`ToneRenderer`]: the CPU renderer over the pixels. An image without pixels stays as it is.
 pub fn render_platform_image(
     base: &PlatformImage,
     look: &EditLook,
+    scale: RenderScale,
     cancel: &CancelToken,
 ) -> Result<Option<PlatformImage>, LookError> {
     let Some(pixels) = base.as_pixels() else {
         return Ok(None);
     };
-    Ok(match render_look_cancellable(pixels, look, cancel)? {
+    Ok(match render_look_cancellable(pixels, look, scale, cancel)? {
         Some(buffer) => Some(PlatformImage::Pixels(Arc::new(buffer))),
         // A look that changes no pixel (a crop that keeps them all, a curve point that rounds away) still is an
         // answer: it replaces the render of an earlier look on screen.
@@ -400,6 +406,8 @@ struct Job {
     base: Option<PlatformImage>,
     /// `base` is the full-resolution image.
     full: bool,
+    /// The photo's size behind `base`, for the render scale of a restarted job; `None` without a base.
+    original: Option<(i32, i32)>,
     cancel: CancelToken,
     kind: Kind,
     /// The look it was started with; `None` for a lookup.
@@ -874,7 +882,7 @@ impl DevelopLoader {
     /// One render of the display look over `base`; an earlier one is dropped.
     fn spawn_display(&mut self, path: &str, key: String, base: PlatformImage, full: bool, look: EditLook) {
         self.cancel_jobs_where(|job| job.kind == Kind::Display);
-        self.spawn_job(path, key, Some(base), full, Some(look), Kind::Display);
+        self.spawn_job(path, key, Some(base), full, Some(look), Kind::Display, None);
     }
 
     /// A slider or the crop frame is held (`true`) or was let go. Renders started while it is held use a reduced copy of
@@ -1102,7 +1110,15 @@ impl DevelopLoader {
             .jobs
             .iter()
             .filter(|job| job.kind != Kind::Display && !keep.contains(&job.key) && on_screen.as_ref() != Some(&job.key))
-            .map(|job| (job.path.clone(), job.key.clone(), job.base.clone(), job.full))
+            .map(|job| {
+                (
+                    job.path.clone(),
+                    job.key.clone(),
+                    job.base.clone(),
+                    job.full,
+                    job.original,
+                )
+            })
             .collect();
         // These may have read the edits as they were before the save.
         self.cancel_jobs_where(|job| job.kind != Kind::Display && !keep.contains(&job.key));
@@ -1122,8 +1138,9 @@ impl DevelopLoader {
             let (base, full) = (current.base.clone(), current.full);
             self.spawn(&path, key, Some(base), full, None);
         }
-        for (path, key, base, full) in restart {
-            self.spawn(&path, key, base, full, None);
+        for (path, key, base, full, original) in restart {
+            // Its photo need not be on screen any more: the size known at its start goes with it.
+            self.spawn_job(&path, key, base, full, None, Kind::Once, original);
         }
     }
 
@@ -1172,7 +1189,7 @@ impl DevelopLoader {
         let full = current.full && self.service.is_raw_full_decode_request(&current.path);
         let base = (full || !current.full).then(|| current.base.clone());
         let (path, key) = (current.path.clone(), current.key.clone());
-        self.spawn_job(&path, key, base, full, Some(look), Kind::Live);
+        self.spawn_job(&path, key, base, full, Some(look), Kind::Live, None);
     }
 
     /// The end of a live render: shown even when the look has moved on, and then the latest one is rendered.
@@ -1479,9 +1496,10 @@ impl DevelopLoader {
     }
 
     fn spawn(&mut self, path: &str, key: String, base: Option<PlatformImage>, full: bool, look: Option<EditLook>) {
-        self.spawn_job(path, key, base, full, look, Kind::Once);
+        self.spawn_job(path, key, base, full, look, Kind::Once, None);
     }
 
+    #[allow(clippy::too_many_arguments)] // What one job is made of.
     fn spawn_job(
         &mut self,
         path: &str,
@@ -1490,6 +1508,7 @@ impl DevelopLoader {
         full: bool,
         look: Option<EditLook>,
         kind: Kind,
+        original: Option<(i32, i32)>,
     ) {
         let Some((source, renderer)) = self.backend.clone() else {
             return;
@@ -1509,6 +1528,16 @@ impl DevelopLoader {
                     && base.as_ref().is_none_or(|base| same_platform_image(&entry.base, base))
             })
             .map(|entry| entry.look);
+        // The photo's size, for the render scale: given by a restart, else known here only for the image on screen. A
+        // base not known yet is measured on the worker; for any other one the size counts as unknown.
+        let original = original.or_else(|| {
+            base.as_ref().map(|base| {
+                self.current
+                    .as_ref()
+                    .filter(|current| current.key == key && same_platform_image(&current.base, base))
+                    .map_or((0, 0), |current| (current.width, current.height))
+            })
+        });
         // Only what is put on screen at each move; a base not known yet is the preview, measured on the worker.
         let reduce = self.dragging && kind != Kind::Once && base.as_ref().is_none_or(is_large);
         self.reduced_asked |= reduce;
@@ -1519,6 +1548,7 @@ impl DevelopLoader {
             key,
             base: base.clone(),
             full,
+            original,
             cancel: cancel.clone(),
             kind,
             look,
@@ -1539,6 +1569,7 @@ impl DevelopLoader {
                             &service,
                             &path,
                             base,
+                            original,
                             look,
                             stale,
                             reduce.then_some(copy),
@@ -1630,6 +1661,7 @@ fn develop(
     service: &PreviewImageService,
     path: &str,
     base: Option<PlatformImage>,
+    original: Option<(i32, i32)>,
     look: Option<EditLook>,
     stale: Option<EditLook>,
     reduce: Option<Option<ReducedCopy>>,
@@ -1659,8 +1691,8 @@ fn develop(
     if cancel.is_canceled() {
         return None;
     }
-    let base = match base {
-        Some(base) => base,
+    let (base, original) = match base {
+        Some(base) => (base, original.unwrap_or((0, 0))),
         // Joins a running preload of this photo, so the file is not decoded twice.
         None => {
             let preview = match service.peek_cached_preview_path(path) {
@@ -1668,7 +1700,10 @@ fn develop(
                 None => service.preload(path, cancel).wait(),
             };
             match preview {
-                Ok(preview) => preview.platform_image().clone(),
+                Ok(preview) => (
+                    preview.platform_image().clone(),
+                    (preview.original_width(), preview.original_height()),
+                ),
                 Err(error) => {
                     if !error.is_canceled() {
                         AppLog::global().error(&format!("Edit preview failed path={path}"), Some(&error));
@@ -1682,7 +1717,12 @@ fn develop(
         return None;
     }
     let reduced = reduce.and_then(|kept| reduced_of(&base, kept));
-    let outcome = match renderer(reduced.as_ref().map_or(&base, |reduced| &reduced.copy), &look, cancel) {
+    let rendered = reduced.as_ref().map_or(&base, |reduced| &reduced.copy);
+    // Of the buffer really rendered. An image without pixels has no size.
+    let scale = rendered.as_pixels().map_or(RenderScale::FULL, |pixels| {
+        RenderScale::of((pixels.width(), pixels.height()), original)
+    });
+    let outcome = match renderer(rendered, &look, scale, cancel) {
         Ok(Some(image)) => Outcome::Edited { look, image },
         Ok(None) => Outcome::Unchanged,
         Err(LookError::Canceled) => return None,

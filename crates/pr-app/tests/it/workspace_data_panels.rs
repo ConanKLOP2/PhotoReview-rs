@@ -24,6 +24,7 @@ use pr_imaging::decode_types::{
     DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage,
 };
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
+use pr_imaging::develop::RenderScale;
 use pr_imaging::develop::ToneRecipe;
 use pr_imaging::develop::render::LookError;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
@@ -126,8 +127,9 @@ fn workspace(decoder: PixelsDecoder, edits: bool) -> MainEnv {
         ..EnvOptions::default()
     });
     if edits {
-        let renderer: ToneRenderer =
-            Arc::new(|_: &PlatformImage, _: &EditLook, _: &CancelToken| Ok::<_, LookError>(Some(picture(RED_EDITED))));
+        let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, _: &EditLook, _: RenderScale, _: &CancelToken| {
+            Ok::<_, LookError>(Some(picture(RED_EDITED)))
+        });
         env.vm.set_develop(Arc::new(Edited), renderer);
     }
     env.vm.set_workspace_store(

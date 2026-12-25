@@ -23,6 +23,7 @@ use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
+use pr_imaging::develop::RenderScale;
 use pr_imaging::develop::ToneRecipe;
 use pr_imaging::develop::render::LookError;
 use support::main_env::MainEnv;
@@ -120,10 +121,12 @@ fn album() -> (MainEnv, Arc<FakeStore>) {
     let mut env = MainEnv::new();
     let store = Arc::new(FakeStore::default());
     let renders = Arc::clone(&store.renders);
-    let renderer: ToneRenderer = Arc::new(move |_base: &PlatformImage, look: &EditLook, _: &CancelToken| {
-        renders.fetch_add(1, Ordering::SeqCst);
-        Ok::<_, LookError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
-    });
+    let renderer: ToneRenderer = Arc::new(
+        move |_base: &PlatformImage, look: &EditLook, _: RenderScale, _: &CancelToken| {
+            renders.fetch_add(1, Ordering::SeqCst);
+            Ok::<_, LookError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
+        },
+    );
     env.vm.set_develop(Arc::clone(&store) as Arc<dyn EditSource>, renderer);
     env.vm
         .set_edit_delay(Arc::new(|_: Duration, cancel: &CancelToken| !cancel.is_canceled()));
