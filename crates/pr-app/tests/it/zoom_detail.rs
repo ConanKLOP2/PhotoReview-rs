@@ -1351,7 +1351,13 @@ fn a_burst_delay_starts_no_decode_for_the_photos_passed() {
     fixture.present("c.jpg");
 
     fixture.settle(2); // the two superseded loads ended without waiting out their delay
-    assert!(fixture.loader.pending_load(), "c.jpg is still waiting");
+    assert!(
+        fixture
+            .loader
+            .pending_start_delay()
+            .is_some_and(|delay| delay > NEVER / 2),
+        "c.jpg is still waiting"
+    );
     assert_eq!(fixture.decoder.total_original_decodes(), 0);
 
     let effects = fixture.loader.reset();
@@ -1369,6 +1375,7 @@ fn a_burst_delay_back_at_zero_decodes_the_next_photo_at_once() {
     fixture.present("a.jpg");
     fixture.loader.set_burst_delay(Duration::ZERO);
     fixture.present("b.jpg");
+    assert_eq!(fixture.loader.pending_start_delay(), Some(Duration::ZERO));
 
     fixture.finish_load();
 
@@ -1385,7 +1392,13 @@ fn a_crop_required_right_after_presenting_waits_the_burst_delay_too() {
     assert!(!fixture.loader.pending_load());
     let effects = fixture.loader.require_original();
     fixture.effects.extend(effects);
-    assert!(fixture.loader.pending_load());
+    // Read from the request itself: a decode cancelled this early ends the same way with or without a delay.
+    assert!(
+        fixture
+            .loader
+            .pending_start_delay()
+            .is_some_and(|delay| delay > NEVER / 2)
+    );
 
     let effects = fixture.loader.reset();
     fixture.effects.extend(effects);

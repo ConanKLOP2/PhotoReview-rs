@@ -290,6 +290,8 @@ struct LoadSlot {
     id: u64,
     cancel: CancelToken,
     started: Instant,
+    /// Rust-only: the start delay this decode was requested with.
+    start_delay: Duration,
 }
 
 /// C# `_indicatorCts`.
@@ -464,6 +466,11 @@ impl ZoomDetailLoader {
     /// C# `PendingLoad != null`: a decode is in flight (its outcome has not been pumped yet).
     pub fn pending_load(&self) -> bool {
         self.load.is_some()
+    }
+
+    /// Rust-only: the start delay of the decode in flight, so a test can see it without waiting it out.
+    pub fn pending_start_delay(&self) -> Option<Duration> {
+        self.load.as_ref().map(|load| load.start_delay)
     }
 
     /// C# `IsRawDecodeIndicatorVisible`.
@@ -711,10 +718,12 @@ impl ZoomDetailLoader {
 
         let cancel = CancelToken::new();
         let load_id = self.next_id();
+        let start_delay = remaining_delay(self.not_before, Instant::now());
         self.load = Some(LoadSlot {
             id: load_id,
             cancel: cancel.clone(),
             started: Instant::now(),
+            start_delay,
         });
         if self.service.is_raw_full_decode_request(&target.path) {
             self.start_raw_decode_indicator(effects);
@@ -723,7 +732,6 @@ impl ZoomDetailLoader {
         let inbox = self.inbox.clone();
         let target_id = target.id;
         let (path, key) = (target.path, target.key);
-        let start_delay = remaining_delay(self.not_before, Instant::now());
         self.runner.run(
             "zoom-detail-decode",
             Box::new(move || {
