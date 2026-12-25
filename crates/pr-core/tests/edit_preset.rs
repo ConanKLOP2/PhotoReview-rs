@@ -10,7 +10,7 @@ use std::time::Duration;
 use pr_core::edit::preset::{
     EditClipboard, MAX_NAME_CHARS, Preset, PresetStore, PresetValues, SaveOutcome, preset_name,
 };
-use pr_core::edit::recipe::{ColorMix, CropRecipe, Detail, DevelopTone, EditRecipe, Geometry, Vignette};
+use pr_core::edit::recipe::{ColorMix, CropRecipe, Detail, DevelopTone, EditRecipe, Geometry, Presence, Vignette};
 use pr_core::edit::store::{EditStore, Fingerprint};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
@@ -85,6 +85,7 @@ const DEVELOP: DevelopTone = DevelopTone {
         midpoint: 0,
         feather: 0,
     },
+    presence: Presence { clarity: 0 },
 };
 
 const GEOMETRY: Geometry = Geometry {
@@ -759,6 +760,43 @@ fn each_group_of_pixel_values_alone_writes_the_marker() {
 
         assert_eq!(json(&f.text())["presets"][0]["develop"]["stamp"]["fields"], 2);
         assert_eq!(f.store().load().expect("load"), [preset("a", values)]);
+    }
+}
+
+#[test]
+fn local_contrast_is_saved_under_its_own_marker_and_loaded_again() {
+    let f = Fixture::new();
+    let values = PresetValues {
+        develop: DevelopTone {
+            presence: Presence { clarity: 35 },
+            ..DevelopTone::default()
+        },
+        ..PresetValues::default()
+    };
+
+    save(&f.store(), "a", values);
+
+    let develop = json(&f.text())["presets"][0]["develop"].clone();
+    assert_eq!(develop["clarity"], 35);
+    assert_eq!(develop["stamp"]["fields"], 3);
+    assert_eq!(f.store().load().expect("load"), [preset("a", values)]);
+}
+
+#[test]
+fn local_contrast_left_under_a_stamp_of_an_earlier_marker_counts_as_zero() {
+    for marker in ["", r#","fields":2"#] {
+        let f = Fixture::new();
+        f.put(
+            format!(
+                r#"{{"version":1,"presets":[{{"name":"a","exposure":1,"develop":{{"clarity":50,"sharpen":20,
+                "stamp":{{"exposure":1,"temperature":0,"tint":0,"contrast":0{marker}}}}}}}]}}"#
+            )
+            .as_bytes(),
+        );
+
+        let loaded = f.store().load().expect("load");
+
+        assert_eq!(loaded[0].values.develop.presence, Presence::default(), "{marker}");
     }
 }
 

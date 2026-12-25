@@ -958,7 +958,9 @@ fn the_panel_model_shows_eight_rows_around_the_chosen_value() {
     env.vm.apply_edit_command(ReviewCommand::edit_select_group(1));
     assert_eq!(shown(&env), expect("Shadows 0", "▸ Vibrance 0"));
     env.vm.apply_edit_command(ReviewCommand::edit_select_group(1));
-    assert_eq!(shown(&env), expect("Blacks 0", "▸ Curve 25% 0"));
+    assert_eq!(shown(&env), expect("Blacks 0", "▸ Local contrast 0"));
+    env.vm.apply_edit_command(ReviewCommand::edit_select_group(1));
+    assert_eq!(shown(&env), expect("Vibrance 0", "▸ Curve 25% 0"));
     env.vm.apply_edit_command(ReviewCommand::edit_select_group(1));
     assert_eq!(shown(&env), expect("Curve 25% 0", "▸ Red hue 0"));
     env.vm.apply_edit_command(ReviewCommand::edit_select_group(1));

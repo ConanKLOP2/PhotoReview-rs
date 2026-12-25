@@ -428,7 +428,7 @@ fn a_drag_of_another_panel_stays_open_while_the_keys_turn_the_tab() {
     let folder = env.vm.workspace_revisions().folder;
     env.vm.edit_drag(&photo, folder, EditParam::Exposure, 40);
 
-    for _ in 0..5 {
+    for _ in 0..6 {
         env.vm.edit_select_group(1);
     }
 

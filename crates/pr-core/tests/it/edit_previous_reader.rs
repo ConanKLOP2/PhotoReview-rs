@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use pr_core::edit::preset::{PresetStore, PresetValues};
-use pr_core::edit::recipe::{ColorMix, CropRecipe, Detail, DevelopSet, DevelopTone, EditRecipe, Geometry, Vignette};
+use pr_core::edit::recipe::{
+    ColorMix, CropRecipe, Detail, DevelopSet, DevelopTone, EditRecipe, Geometry, Presence, Vignette,
+};
 use pr_core::edit::store::{EditStore, Fingerprint, identify};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_test_support::TempRoot;
@@ -278,6 +280,43 @@ fn unknown_keys_survive_save_adopt_and_reset_and_the_previous_build_reads_the_re
         assert_eq!(entry["note"], 2, "{entry}");
         assert_eq!(entry["develop"]["grain"], 3, "{entry}");
     }
+}
+
+#[test]
+fn the_previous_build_keeps_local_contrast_through_save_reset_and_adopt() {
+    let root = TempRoot::new("edit-previous");
+    let file = root.path().join("edits.json");
+    let ours = EditRecipe {
+        exposure: 3,
+        develop: DevelopTone {
+            presence: Presence { clarity: 40 },
+            ..DevelopTone::default()
+        },
+        ..EditRecipe::default()
+    };
+    store(&file).save(PHOTO, print(b"a"), &ours).expect("save");
+
+    let older = previous_store(&file);
+    let theirs = old::EditRecipe {
+        exposure: 9,
+        ..old::EditRecipe::default()
+    };
+    older.save(PHOTO, previous_print(b"a"), &theirs).expect("previous save");
+    // No file is at either path: this is the photo after a rename.
+    older.adopt(OTHER, previous_print(b"a"), PHOTO).expect("previous adopt");
+    older
+        .save(OTHER, previous_print(b"a"), &old::EditRecipe::default())
+        .expect("previous reset");
+
+    let value = json_of(&file);
+    let entries = value["edits"].as_array().expect("edits");
+    assert_eq!(entries.len(), 2);
+    for entry in entries {
+        assert_eq!(entry["develop"]["clarity"], 40, "{entry}");
+    }
+    let book = store(&file).load().expect("load");
+    let reset = book.entry(OTHER).map(|entry| entry.recipe.clone());
+    assert_eq!(reset, Some(EditRecipe { exposure: 0, ..ours }));
 }
 
 #[test]

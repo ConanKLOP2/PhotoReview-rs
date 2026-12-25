@@ -47,7 +47,8 @@ pub fn panel_of(param: EditParam) -> PanelKind {
         | EditParam::Whites
         | EditParam::Blacks
         | EditParam::Vibrance
-        | EditParam::Saturation => PanelKind::Develop,
+        | EditParam::Saturation
+        | EditParam::Clarity => PanelKind::Develop,
         EditParam::Mix(..) => PanelKind::ColourMix,
         EditParam::CurveLow | EditParam::CurveMiddle | EditParam::CurveHigh => PanelKind::Curve,
         EditParam::Sharpen

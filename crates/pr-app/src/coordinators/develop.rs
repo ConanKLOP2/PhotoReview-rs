@@ -18,6 +18,9 @@
 //! A display look (Before/After, later the crop frame) replaces what is on screen only. It never enters the overrides, the
 //! entries or the set of unedited photos, so an export and a save cannot see it; the lookups and renders of the real
 //! look go on behind it and their images are not put on screen while it is set.
+//!
+//! The analysis planes of local contrast are kept ([`PlaneCache`]) for the renders of the image on screen only, and freed
+//! when the photo is left or changed.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Cursor, Read, Seek};
@@ -38,6 +41,7 @@ use pr_core::sync::CancelToken;
 use pr_core::text::ignore_case_key;
 use pr_imaging::decode_types::{PlatformImage, SourceBytes};
 use pr_imaging::develop::RenderScale;
+use pr_imaging::develop::plane_cache::{PlaneCache, PlaneLease};
 use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
 use pr_imaging::develop::render::{LookError, render_look_cancellable};
 use pr_imaging::service::PreviewImageService;
@@ -528,6 +532,8 @@ pub(crate) struct DevelopLoader {
     reduced_asked: bool,
     /// Of the large image of the photo on screen.
     reduced_copy: Option<ReducedCopy>,
+    /// Of the image on screen and its reduced copy.
+    planes: Arc<PlaneCache>,
     next_id: u64,
 }
 
@@ -560,12 +566,17 @@ impl DevelopLoader {
             dragging: false,
             reduced_asked: false,
             reduced_copy: None,
+            planes: Arc::default(),
             next_id: 0,
         }
     }
 
     pub(crate) fn set_backend(&mut self, source: Arc<dyn EditSource>, renderer: ToneRenderer) {
         self.backend = Some((source, renderer));
+    }
+
+    pub(crate) fn planes(&self) -> Arc<PlaneCache> {
+        Arc::clone(&self.planes)
     }
 
     /// Edits are connected at all.
@@ -1301,6 +1312,7 @@ impl DevelopLoader {
     pub(crate) fn clear_current(&mut self) {
         self.current = None;
         self.reduced_copy = None;
+        self.planes.clear();
     }
 
     /// The viewer moves to `next`: jobs for other photos are dropped and the full-resolution edit is released.
@@ -1314,6 +1326,7 @@ impl DevelopLoader {
         }
         self.current = None;
         self.end_reduced();
+        self.planes.clear();
         self.cancel_jobs_where(|job| job.key != key);
         self.edits.retain(|entry| !entry.full);
     }
@@ -1326,6 +1339,7 @@ impl DevelopLoader {
         self.current = None;
         self.display = None;
         self.end_reduced();
+        self.planes.clear();
         self.cancel_jobs_where(|_| true);
         self.edits.retain(|entry| !entry.full);
     }
@@ -1343,6 +1357,7 @@ impl DevelopLoader {
             return;
         }
         let key = ignore_case_key(path);
+        self.planes.clear();
         self.cancel_jobs_where(|job| job.key == key);
         self.edits.retain(|entry| entry.key != key);
         self.unchanged.remove(&key);
@@ -1452,6 +1467,7 @@ impl DevelopLoader {
         self.unchanged.clear();
         self.current = None;
         self.reduced_copy = None;
+        self.planes.clear();
     }
 
     fn cancel_jobs_where(&mut self, dropped: impl Fn(&Job) -> bool) {
@@ -1548,6 +1564,8 @@ impl DevelopLoader {
         let reduce = self.dragging && kind != Kind::Once && base.as_ref().is_none_or(is_large);
         self.reduced_asked |= reduce;
         let copy = self.reduced_copy.clone().filter(|_| reduce);
+        // A prefetch leaves the planes of the photo on screen alone.
+        let lease = (kind != Kind::Once || base.is_some()).then(|| self.planes.lease());
         self.jobs.push(Job {
             id,
             path: path.to_owned(),
@@ -1579,6 +1597,7 @@ impl DevelopLoader {
                             look,
                             stale,
                             reduce.then_some(copy),
+                            lease.as_ref(),
                             &cancel,
                         )
                     },
@@ -1658,7 +1677,7 @@ fn trim_previews(edits: &mut Vec<Entry>, on_screen: Option<&str>, byte_budget: i
 
 /// The worker job: look the edit up (unless known), get the preview (for a prefetch), render. `None` once canceled.
 /// A lookup that answers `stale` ends there: the image made with that look is still held. With `reduce` (the copy made
-/// before, if any) a large base is rendered from its reduced copy.
+/// before, if any) a large base is rendered from its reduced copy. With a `lease` the render may keep its planes.
 #[allow(clippy::too_many_arguments)] // Everything the job owns, passed once from `spawn`.
 fn develop(
     id: u64,
@@ -1671,6 +1690,7 @@ fn develop(
     look: Option<EditLook>,
     stale: Option<EditLook>,
     reduce: Option<Option<ReducedCopy>>,
+    lease: Option<&PlaneLease>,
     cancel: &CancelToken,
 ) -> Option<Done> {
     let done = |base, outcome| {
@@ -1728,7 +1748,12 @@ fn develop(
     let scale = rendered.as_pixels().map_or(RenderScale::FULL, |pixels| {
         RenderScale::of((pixels.width(), pixels.height()), original)
     });
-    let outcome = match renderer(rendered, &look, scale, cancel) {
+    let render = || renderer(rendered, &look, scale, cancel);
+    let result = match lease {
+        Some(lease) => lease.run(render),
+        None => render(),
+    };
+    let outcome = match result {
         Ok(Some(image)) => Outcome::Edited { look, image },
         Ok(None) => Outcome::Unchanged,
         Err(LookError::Canceled) => return None,
