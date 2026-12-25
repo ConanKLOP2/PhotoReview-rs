@@ -395,7 +395,7 @@ fn collection_rules_follow_a_renamed_collection() {
 #[test]
 fn of_two_searches_with_one_name_the_first_is_listed_and_deleted_alone() {
     let f = Fixture::new();
-    let hidden = item(" mine ", json!({"field": "missingExif"}));
+    let hidden = item(" mine ", json!({"field": "exif", "op": "missing"}));
     f.put(&json!({"version": 1, "searches": [item("Mine", good_rule()), hidden]}));
     assert_eq!(f.load().len(), 1);
     assert_eq!(f.load()[0].name(), "Mine");
