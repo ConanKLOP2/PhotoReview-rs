@@ -121,6 +121,24 @@ fn the_base_is_read_at_the_same_place_in_a_picture_larger_than_its_plane() {
         let on_samples: Vec<u8> = line.iter().skip(1).step_by(3).copied().collect();
         assert_eq!(on_samples, row);
     }
+
+    // Between samples: pixels 1534 and 1537 lie on samples 511 and 512 of the edge, 1535 a third of the way between. At a
+    // fixed luma the correction is linear in the base, so it is a third of the way too.
+    for down in [false, true] {
+        let (width, height) = if down { (192, 3072) } else { (3072, 192) };
+        let analysis = analyse(&step(width, height, 1536, down));
+        let clarity = Clarity::new(&analysis, 100).expect("clarity");
+        let at = |along: f32| {
+            let (x, y) = if down { (97.0, along) } else { (along, 97.0) };
+            clarity.correction(x, y, 51)
+        };
+        let (first, between, second) = (at(1534.0), at(1535.0), at(1537.0));
+        assert!((first - second).abs() > 1.0, "{first} {second}");
+        assert!(
+            (between - (first * 2.0 / 3.0 + second / 3.0)).abs() < 1e-3,
+            "{first} {between} {second}"
+        );
+    }
 }
 
 #[test]
