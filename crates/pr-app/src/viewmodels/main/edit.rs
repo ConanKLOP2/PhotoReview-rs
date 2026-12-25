@@ -39,7 +39,7 @@ use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::edit::{EditAction, EditMenuState};
 use crate::overlay::edit_panel::ROW_IDS;
 use crate::overlay::model::EditPanelModel;
-use crate::viewmodels::edit::{EDIT_SAVE_DELAY, EditParam, PendingSave, SaveQueue};
+use crate::viewmodels::edit::{EDIT_SAVE_DELAY, EditParam, MixAxis, PendingSave, SaveQueue};
 use crate::viewmodels::edit_history::EditHistory;
 use crate::workspace::crop::{CropPart, dragged};
 
@@ -101,7 +101,10 @@ enum Gesture {
 /// Edit mode on one photo.
 struct Session {
     photo: String,
+    /// Written through [`Session::set_param`] only.
     param: EditParam,
+    /// The tab of the colour mix: the axis of the mix value chosen last.
+    mix_axis: MixAxis,
     /// The id of the job that reads the recipe.
     open_id: u64,
     /// `None` while it is read: the keys that change values do nothing yet.
@@ -217,6 +220,13 @@ impl EditMode {
 }
 
 impl Session {
+    fn set_param(&mut self, param: EditParam) {
+        self.param = param;
+        if let EditParam::Mix(axis, _) = param {
+            self.mix_axis = axis;
+        }
+    }
+
     fn stop_timer(&mut self) {
         if let Some((_, cancel)) = self.timer.take() {
             cancel.cancel();
@@ -251,6 +261,14 @@ impl MainViewModel {
     /// The parameter the keys change; `None` outside edit mode.
     pub fn edit_param(&self) -> Option<EditParam> {
         self.edit.session.as_ref().map(|session| session.param)
+    }
+
+    /// The tab of the colour mix; hue outside edit mode.
+    pub fn mix_axis(&self) -> MixAxis {
+        self.edit
+            .session
+            .as_ref()
+            .map_or(MixAxis::Hue, |session| session.mix_axis)
     }
 
     /// The recipe being edited; `None` outside edit mode and while it is read.
@@ -423,7 +441,7 @@ impl MainViewModel {
         };
         // Each time the mode opens: another window may have saved a preset.
         self.queue_preset_job(PresetJob::Load);
-        self.open_edit_session(photo, EditParam::Exposure)
+        self.open_edit_session(photo, EditParam::Exposure, MixAxis::Hue)
     }
 
     /// Chooses the parameter above (`delta` below zero) or below.
@@ -437,13 +455,36 @@ impl MainViewModel {
     }
 
     fn select_param(&mut self, to: impl FnOnce(EditParam) -> EditParam) -> ChangeSet {
-        match self.edit.session.as_mut() {
-            Some(session) if session.handle.is_some() => {
-                session.param = to(session.param);
-                self.show_edit_status()
-            }
-            _ => ChangeSet::default(),
+        let Some(session) = self.edit.session.as_mut().filter(|session| session.handle.is_some()) else {
+            return ChangeSet::default();
+        };
+        let param = to(session.param);
+        session.set_param(param);
+        // A held slider of another tab has left the screen.
+        let hidden = session
+            .drag
+            .as_ref()
+            .is_some_and(|drag| matches!(drag.param, EditParam::Mix(axis, _) if axis != session.mix_axis));
+        let mut result = if hidden {
+            self.interrupt_drag()
+        } else {
+            ChangeSet::default()
+        };
+        result.merge(self.show_edit_status());
+        result
+    }
+
+    /// Chooses `param` without changing the recipe (a tab of the colour mix).
+    pub fn edit_choose(&mut self, photo: &str, folder_epoch: i64, param: EditParam) -> ChangeSet {
+        let mut result = self.interrupt_drag();
+        if !self.choose_param(photo, folder_epoch, param) {
+            return result;
         }
+        self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
+        result.merge(self.show_edit_status());
+        result.metadata = true;
+        result.workspace = self.workspace_layout_on();
+        result
     }
 
     /// One step of the chosen parameter.
@@ -674,7 +715,7 @@ impl MainViewModel {
         };
         let mut result = self.interrupt_drag();
         if let Some(session) = self.edit.session.as_mut() {
-            session.param = EditParam::CropSize;
+            session.set_param(EditParam::CropSize);
         }
         self.remember_crop(recipe.crop);
         let screen = self.crop_look(&recipe);
@@ -852,7 +893,7 @@ impl MainViewModel {
         }
         match self.edit.session.as_mut() {
             Some(session) if session.handle.is_some() && eq_ignore_case(&session.photo, photo) => {
-                session.param = param;
+                session.set_param(param);
                 true
             }
             _ => false,
@@ -1207,7 +1248,7 @@ impl MainViewModel {
     }
 
     /// Edit mode on `photo`: with the recipe still waiting to be saved when there is one, else read on a worker.
-    fn open_edit_session(&mut self, photo: String, param: EditParam) -> ChangeSet {
+    fn open_edit_session(&mut self, photo: String, param: EditParam, mix_axis: MixAxis) -> ChangeSet {
         // Rust-only (W4): edit mode is the Develop module, not the grid.
         self.workspace.grid = false;
         // Rust-only (W9): another session; a recipe that still waits to be saved is there with no event to say so.
@@ -1224,9 +1265,10 @@ impl MainViewModel {
         if !known {
             self.read_edit(open_id, photo.clone());
         }
-        self.edit.session = Some(Session {
+        let mut session = Session {
             photo,
             param,
+            mix_axis,
             open_id,
             handle,
             dirty: false,
@@ -1236,7 +1278,9 @@ impl MainViewModel {
             cropping: None,
             frame: Cell::new(None),
             gesture: open_id,
-        });
+        };
+        session.set_param(param);
+        self.edit.session = Some(session);
         let mut result = if known {
             self.show_edit_status()
         } else {
@@ -1377,9 +1421,9 @@ impl MainViewModel {
         if eq_ignore_case(&session.photo, shown) {
             return ChangeSet::default();
         }
-        let (photo, param) = (shown.to_owned(), session.param);
+        let (photo, param, mix_axis) = (shown.to_owned(), session.param, session.mix_axis);
         let mut result = self.leave_edit_mode();
-        result.merge(self.open_edit_session(photo, param));
+        result.merge(self.open_edit_session(photo, param, mix_axis));
         result
     }
 

@@ -654,6 +654,7 @@ impl WorkspaceFeature {
             }
             PanelAction::Develop(pressed)
             | PanelAction::Curve(pressed)
+            | PanelAction::ColourMix(pressed)
             | PanelAction::Sharpness(pressed)
             | PanelAction::Effects(pressed)
             | PanelAction::Geometry(pressed) => {

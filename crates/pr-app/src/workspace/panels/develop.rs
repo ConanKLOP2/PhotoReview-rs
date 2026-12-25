@@ -1,5 +1,6 @@
 //! Rust-only (no C# counterpart): the Develop panel (steps W6 and W10): one value text and one mouse slider per edit
-//! parameter but those of the tone curve ([`super::curve`]) and of the crop ([`super::geometry`]), Reset all and
+//! parameter but those of the tone curve ([`super::curve`]), the colour mix ([`super::colour_mix`]), sharpening and
+//! noise ([`super::sharpness`]), the vignette ([`super::effects`]) and the crop ([`super::geometry`]), Reset all and
 //! Before/After. While the row of the chosen
 //! parameter is on screen the overlay's edit panel is hidden (`develop_values_visible`). The rows themselves are in
 //! [`edit_rows`].
@@ -82,6 +83,8 @@ pub enum Command {
     Set(EditParam, i32),
     /// A double click on the slider.
     Clear(EditParam),
+    /// Chooses the value without changing it (a tab of the colour mix).
+    Choose(EditParam),
     ResetAll,
     BeforeAfter,
     /// Opens the crop frame, or closes it and keeps the crop.
@@ -217,6 +220,7 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         }
         Command::Set(param, value) => vm.edit_set(photo, epoch, param, value),
         Command::Clear(param) => vm.edit_clear(photo, epoch, param),
+        Command::Choose(param) => vm.edit_choose(photo, epoch, param),
         Command::ResetAll => vm.edit_reset_all(photo, epoch),
         Command::BeforeAfter => vm.toggle_before_after(),
         Command::Crop => vm.toggle_crop(),

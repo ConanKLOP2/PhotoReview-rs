@@ -386,6 +386,56 @@ fn an_export_with_sharpening_noise_reduction_and_a_vignette_equals_the_screen_re
 }
 
 #[test]
+fn an_export_with_a_colour_mix_a_crop_and_a_turn_equals_the_screen_render() {
+    let mut recipe = EditRecipe::default();
+    recipe.develop.mix.hue = [100; 8];
+    recipe.develop.mix.saturation = [100; 8];
+    recipe.develop.mix.luminance = [-100; 8];
+    recipe.geometry.turns = 1;
+    recipe.crop = Some(CropRecipe {
+        size: 750,
+        ..CropRecipe::default()
+    });
+    let decoded = textured().expect("picture");
+    let screen = |recipe: &EditRecipe| {
+        let image = render_platform_image(
+            decoded.platform_image(),
+            &ExportEdit::of(recipe),
+            RenderScale::FULL,
+            &CancelToken::new(),
+        )
+        .expect("render")
+        .expect("an edited picture");
+        image.as_pixels().expect("pixels").bytes().expect("bytes").to_vec()
+    };
+    let expected = screen(&recipe);
+    // Each axis changes this picture, so equal bytes below mean the export ran it.
+    let mut without = recipe.clone();
+    without.develop.mix.hue = [0; 8];
+    assert_ne!(screen(&without), expected, "hue");
+    let mut without = recipe.clone();
+    without.develop.mix.saturation = [0; 8];
+    assert_ne!(screen(&without), expected, "saturation");
+    let mut without = recipe.clone();
+    without.develop.mix.luminance = [0; 8];
+    assert_ne!(screen(&without), expected, "luminance");
+
+    let disk = disk();
+    let decoder = Arc::new(Decoder {
+        textured: true,
+        ..Decoder::default()
+    });
+    let (exporter, encoded) = exporter(disk.clone(), decoder);
+    let mut edited = request(SOURCE);
+    edited.edit = ExportEdit::of(&recipe);
+
+    run(&exporter, &edited).expect("export");
+
+    assert_eq!(*lock(&encoded), [expected]);
+    assert_eq!(read(&disk, SOURCE), b"original");
+}
+
+#[test]
 fn the_renderer_is_given_the_scale_of_the_decoded_picture() {
     // A decoded picture that is smaller than the photo it stands for, as the preview of a RAW is.
     let smaller: FullRawDecode = Box::new(|_: &str, _: &CancelToken| {
