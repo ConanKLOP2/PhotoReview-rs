@@ -1,6 +1,8 @@
-//! Rust-only export destination names (docs/LIGHTROOM-PLAN.md, E6). Pure: no I/O.
+//! Rust-only destination names of exports (docs/LIGHTROOM-PLAN.md, E6) and merged pictures. Pure: no I/O.
 //!
 //! An export goes to `Export` beside the photo as `<stem>.jpg`, then `<stem> (2).jpg`, `<stem> (3).jpg` and so on.
+//! A merged picture goes to `Merged` beside its reference photo as `<stem>-blend.jpg` or `<stem>-pano.jpg`, numbered
+//! the same way.
 //! Never overwriting is the job of the publish step, which tries these names in order.
 
 use std::ffi::OsStr;
@@ -9,7 +11,18 @@ use std::path::{Path, PathBuf};
 /// Name of the folder, beside the photo, that receives exports.
 pub const EXPORT_FOLDER: &str = "Export";
 
-/// How many names are tried before an export gives up.
+/// Name of the folder, beside the reference photo, that receives merged pictures.
+pub const MERGED_FOLDER: &str = "Merged";
+
+/// How a picture was merged from several photos; it names the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeKind {
+    /// Exposure fusion of bracketed shots.
+    Blend,
+    Panorama,
+}
+
+/// How many names are tried before an export or a merge gives up.
 pub const MAX_EXPORT_ATTEMPTS: u32 = 10_000;
 
 /// NTFS limit of one path segment, in UTF-16 units.
@@ -18,19 +31,44 @@ const MAX_NAME_UTF16: usize = 255;
 /// `<folder of source>\Export`; `None` when `source` names no file or has no folder.
 #[must_use]
 pub fn export_folder(source: &Path) -> Option<PathBuf> {
-    source.file_name()?;
-    let parent = source.parent().filter(|parent| !parent.as_os_str().is_empty())?;
-    Some(parent.join(EXPORT_FOLDER))
+    folder_beside(source, EXPORT_FOLDER)
+}
+
+/// `<folder of reference>\Merged`; `None` when `reference` names no file or has no folder.
+#[must_use]
+pub fn merged_folder(reference: &Path) -> Option<PathBuf> {
+    folder_beside(reference, MERGED_FOLDER)
+}
+
+fn folder_beside(photo: &Path, name: &str) -> Option<PathBuf> {
+    photo.file_name()?;
+    let parent = photo.parent().filter(|parent| !parent.as_os_str().is_empty())?;
+    Some(parent.join(name))
 }
 
 /// The file name of attempt `attempt` (1 = `<stem>.jpg`, n >= 2 = `<stem> (n).jpg`). The stem is cut, on a character
 /// boundary, so that the whole name fits a path segment. `None` for attempt 0 or a source without a Unicode stem.
 #[must_use]
 pub fn export_file_name(source: &Path, attempt: u32) -> Option<String> {
+    numbered_name(source, "", attempt)
+}
+
+/// As [`export_file_name`], for the picture merged with `source` as its reference photo: `<stem>-blend.jpg`, then
+/// `<stem>-blend (n).jpg` (`-pano` for a panorama).
+#[must_use]
+pub fn merged_file_name(source: &Path, kind: MergeKind, attempt: u32) -> Option<String> {
+    let tag = match kind {
+        MergeKind::Blend => "-blend",
+        MergeKind::Panorama => "-pano",
+    };
+    numbered_name(source, tag, attempt)
+}
+
+fn numbered_name(source: &Path, tag: &str, attempt: u32) -> Option<String> {
     let suffix = match attempt {
         0 => return None,
-        1 => ".jpg".to_owned(),
-        n => format!(" ({n}).jpg"),
+        1 => format!("{tag}.jpg"),
+        n => format!("{tag} ({n}).jpg"),
     };
     let mut stem = source.file_stem().and_then(OsStr::to_str)?.to_owned();
     // The suffix is ASCII: its byte length is its UTF-16 length.

@@ -18,6 +18,7 @@ use pr_app::coordinators::export::{
 use pr_app::localization::feature_texts::{self, ExportText, FeatureText};
 use pr_app::menus::export::ExportMenuAction;
 use pr_core::abstractions::UiAction;
+use pr_core::edit::export_name::MERGED_FOLDER;
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
 use pr_core::io::physical::PhysicalFileSystem;
@@ -529,6 +530,21 @@ fn opening_a_folder_does_not_load_its_export_folder() {
     env.open(&folder);
 
     assert_eq!(env.vm.catalog().count(), 2);
+}
+
+#[test]
+fn a_merged_folder_is_left_out_of_its_parent_and_opens_as_a_folder_itself() {
+    let mut env = MainEnv::new();
+    let (folder, _) = env.images("album", &["1.jpg", "2.jpg"]);
+    let merged = Path::new(&folder).join(MERGED_FOLDER);
+    std::fs::create_dir_all(&merged).expect("create the Merged folder");
+    std::fs::write(merged.join("1-blend.jpg"), [0xFF, 0xD8, 0xFF, 0xD9]).expect("write the merged picture");
+
+    env.open(&folder);
+    assert_eq!(env.vm.catalog().count(), 2);
+
+    env.open(merged.to_str().expect("a Unicode temp path"));
+    assert_eq!(env.vm.catalog().count(), 1);
 }
 
 #[test]
