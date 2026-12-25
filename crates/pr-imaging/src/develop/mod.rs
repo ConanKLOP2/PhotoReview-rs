@@ -5,15 +5,11 @@
 //! table per channel. [`Look`] is everything that changes the picture and [`render::render_look`] applies it to a
 //! [`crate::pixels::PixelBuffer`], for the screen and for the export alike: [`geometry`] shapes, the tables of [`lut`] and
 //! [`color`] paint; [`mix`], [`detail`] and [`vignette`] are further stages. [`RenderScale`] says how large the rendered
-//! buffer is compared with the photo. While a slider is dragged a large image is first reduced by [`proxy`]. Round spots
-//! are removed by [`spot`]. [`wide`] is the tone stage for pixels that also change by their place. [`mask`] is that change for
-//! the masks: their weights, tables and brush raster.
-//! [`color`] paint. While a slider is dragged a large image is first reduced by [`proxy`].
-//! Local contrast ([`presence`], from the planes of [`analysis`]) is not yet part of a [`Look`].
-//! Round spots are removed by [`spot`]. [`raw_base`] makes the 8-bit base of a RAW photo from its linear sensor data.
-//! are removed by [`spot`]. [`wide`] is the tone stage for pixels that also change by their place.
-//! Local contrast ([`presence`], from the planes of [`analysis`], which [`plane_cache`] keeps for the screen) is part of
-//! a [`Look`] too. [`raw_base`] makes the 8-bit base of a RAW photo from its linear sensor data.
+//! buffer is compared with the photo. While a slider is dragged a large image is first reduced by [`proxy`].
+//!
+//! [`wide`] is the tone stage for pixels that also change by their place: local contrast ([`presence`], from the planes of
+//! [`analysis`], which [`plane_cache`] keeps for the screen) and masks ([`mask`]: weights, tables and brush raster).
+//! [`spot`] removes round spots. [`raw_base`] makes the 8-bit base of a RAW photo from its linear sensor data.
 
 pub mod analysis;
 pub mod color;
