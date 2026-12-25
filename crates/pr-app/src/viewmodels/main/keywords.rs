@@ -29,7 +29,7 @@ impl MainViewModel {
         if photos.is_empty() {
             photos.extend(self.action_source());
         }
-        (!photos.is_empty()).then(|| KeywordTarget {
+        (!photos.is_empty()).then_some(KeywordTarget {
             photos,
             folder_epoch: self.folder_load_epoch,
         })
