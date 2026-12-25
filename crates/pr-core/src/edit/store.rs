@@ -576,17 +576,29 @@ fn is_unconverted(crop: &Value) -> bool {
 }
 
 /// The values of a `develop` object and the key of its local adjustments.
-fn read_develop(develop: &Value) -> Result<(DevelopSet, Option<LocalsKey>), develop_json::Unreadable> {
-    Ok((develop_json::read(develop)?, develop_json::read_locals_key(develop)?))
+fn read_develop(
+    develop: &Value,
+    newest: Option<u64>,
+) -> Result<(DevelopSet, Option<LocalsKey>), develop_json::Unreadable> {
+    let set = match newest {
+        Some(newest) => develop_json::read_up_to(develop, newest)?,
+        None => develop_json::read(develop)?,
+    };
+    Ok((set, develop_json::read_locals_key(develop)?))
 }
 
 pub(super) fn parse_entry(item: &Value) -> Option<EditEntry> {
+    parse_entry_up_to(item, None)
+}
+
+/// [`parse_entry`] that takes a `process` up to `newest`, for the records that have their own.
+pub(super) fn parse_entry_up_to(item: &Value, newest: Option<u64>) -> Option<EditEntry> {
     let fields = item.as_object()?;
     let crop = match fields.get(CROP) {
         None => None,
         Some(crop) => parse_crop(crop)?,
     };
-    let (set, locals, readable) = match fields.get(DEVELOP).map(read_develop) {
+    let (set, locals, readable) = match fields.get(DEVELOP).map(|develop| read_develop(develop, newest)) {
         None => (DevelopSet::default(), None, true),
         Some(Ok((set, locals))) => (set, locals, true),
         Some(Err(_)) => (DevelopSet::default(), None, false),
@@ -781,7 +793,7 @@ pub(super) fn fill(fields: &mut Map<String, Value>, path: &str, fingerprint: Fin
 }
 
 /// The key of the local adjustments of an entry. Call it before [`fill`], which chooses `process` by it.
-fn fill_locals(fields: &mut Map<String, Value>, change: LocalsChange) {
+pub(super) fn fill_locals(fields: &mut Map<String, Value>, change: LocalsChange) {
     match change {
         LocalsChange::Keep => {}
         LocalsChange::Set(key) => {

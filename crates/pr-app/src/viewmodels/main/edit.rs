@@ -2334,11 +2334,15 @@ impl MainViewModel {
 
     /// A version becomes the edit of the photo on screen, as one history step. An open crop frame is closed first: its
     /// Esc would put the old crop into the version.
-    pub(super) fn apply_stored_recipe(&mut self, recipe: EditRecipe) -> ChangeSet {
+    pub(super) fn apply_stored_recipe(&mut self, recipe: EditRecipe, keeps_masks: bool) -> ChangeSet {
         let mut result = self.close_crop();
-        // A version holds no masks: the photo keeps its own.
+        // A version that says nothing about masks leaves those of the photo.
         result.merge(self.change_edit(Gesture::Step, move |_, current| EditRecipe {
-            locals: current.locals,
+            locals: if keeps_masks {
+                current.locals
+            } else {
+                recipe.locals.clone()
+            },
             ..recipe
         }));
         result

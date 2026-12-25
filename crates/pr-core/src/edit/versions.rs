@@ -8,6 +8,11 @@
 //!   "tint": 0, "contrast": 0, "develop": {"highlights": -40}, "id": 2, "name": "Warm", "removed": true}]
 //! ```
 //!
+//! A version holds the local adjustments of its edit as an entry does, by the key `develop.locals`, and then with
+//! `process` 3: an older build lists it but does not apply, export or replace it. One saved without any has the object
+//! `no_masks`, a copy of its values as they were written; a record that an older build has written other values into no
+//! longer matches the copy. A record with neither says nothing about local adjustments ([`LocalsChange::Keep`]).
+//!
 //! A record is known by its path, the fingerprint of its picture and its `id`, so records left behind at a path cannot
 //! be taken for those of another picture there. An `id` starts at 2, is one above the highest of the picture and is
 //! never used again: a removed version stays as a record with `removed`. A record this build cannot parse is skipped
@@ -25,8 +30,9 @@ use std::path::Path;
 
 use serde_json::{Map, Value};
 
+use super::develop_json::{self, VERSION_LOCALS_PROCESS};
 use super::recipe::EditRecipe;
-use super::store::{EditEntry, EditStore, Fingerprint, fill, hex, parse, parse_entry};
+use super::store::{EditEntry, EditStore, Fingerprint, LocalsChange, fill, fill_locals, hex, parse, parse_entry_up_to};
 use crate::library::json_store::StoreError;
 use crate::text::ignore_case_key;
 
@@ -42,6 +48,10 @@ const PATH: &str = "path";
 const ID: &str = "id";
 const NAME: &str = "name";
 const REMOVED: &str = "removed";
+const DEVELOP: &str = "develop";
+const NO_MASKS: &str = "no_masks";
+/// The keys of the values that `no_masks` copies.
+const VALUES: [&str; 6] = ["exposure", "temperature", "tint", "contrast", "crop", DEVELOP];
 const FIRST_ID: u64 = 2;
 
 /// One stored version.
@@ -49,7 +59,11 @@ const FIRST_ID: u64 = 2;
 pub struct Version {
     pub id: u64,
     pub name: String,
+    /// Without the local adjustments, about which `locals` says.
     pub recipe: EditRecipe,
+    /// The local adjustments of the version: those of the key, none ([`LocalsChange::Clear`]), or not stored
+    /// ([`LocalsChange::Keep`]: applying it leaves those of the photo).
+    pub locals: LocalsChange,
     /// `false`: its `develop` object is damaged or from a newer version. `recipe` then lacks those values: it must not
     /// be applied or exported.
     pub readable: bool,
@@ -93,6 +107,7 @@ struct Record {
     id: u64,
     name: String,
     removed: bool,
+    locals: LocalsChange,
 }
 
 impl Record {
@@ -102,10 +117,16 @@ impl Record {
 }
 
 fn parse_record(item: &Value) -> Option<Record> {
-    let entry = parse_entry(item)?;
+    let entry = parse_entry_up_to(item, Some(VERSION_LOCALS_PROCESS))?;
     let fields = item.as_object()?;
+    let locals = match entry.locals {
+        Some(key) => LocalsChange::Set(key),
+        None if fields.get(NO_MASKS) == Some(&values_of(fields)) => LocalsChange::Clear,
+        None => LocalsChange::Keep,
+    };
     Some(Record {
         entry,
+        locals,
         id: fields.get(ID)?.as_u64().filter(|&id| id >= FIRST_ID)?,
         name: match fields.get(NAME) {
             None => String::new(),
@@ -116,6 +137,41 @@ fn parse_record(item: &Value) -> Option<Record> {
             Some(removed) => removed.as_bool()?,
         },
     })
+}
+
+/// The values of a record, for [`NO_MASKS`].
+fn values_of(fields: &Map<String, Value>) -> Value {
+    Value::Object(
+        VALUES
+            .iter()
+            .filter_map(|&key| Some((key.to_owned(), fields.get(key)?.clone())))
+            .collect(),
+    )
+}
+
+/// Writes `recipe`, clamped, and what is known of its local adjustments into a record; `recipe.locals` is not looked at.
+fn write_record(
+    fields: &mut Map<String, Value>,
+    path: &str,
+    fingerprint: Fingerprint,
+    recipe: &EditRecipe,
+    locals: LocalsChange,
+) {
+    fill_locals(fields, locals);
+    fill(fields, path, fingerprint, &recipe.clamped());
+    if let Some(Value::Object(develop)) = fields.get_mut(DEVELOP) {
+        develop_json::mark_version_locals(develop);
+    }
+    match locals {
+        LocalsChange::Keep => {}
+        LocalsChange::Set(_) => {
+            fields.remove(NO_MASKS);
+        }
+        LocalsChange::Clear => {
+            let values = values_of(fields);
+            fields.insert(NO_MASKS.into(), values);
+        }
+    }
 }
 
 // What a record says about itself even when the rest of it cannot be parsed.
@@ -380,6 +436,7 @@ impl EditStore {
                     id: record.id,
                     name: record.name,
                     recipe: record.entry.recipe,
+                    locals: record.locals,
                     readable: record.entry.readable,
                 })
                 .collect();
@@ -391,7 +448,7 @@ impl EditStore {
         }
     }
 
-    /// Stores `recipe`, clamped, as a new version of the picture at `path` and returns its id.
+    /// [`Self::add_version_with`] that says nothing about local adjustments.
     pub fn add_version(
         &self,
         path: &str,
@@ -399,8 +456,24 @@ impl EditStore {
         name: &str,
         recipe: &EditRecipe,
     ) -> Result<u64, VersionError> {
+        self.add_version_with(path, fingerprint, name, recipe, LocalsChange::Keep, &|| Ok(()))
+    }
+
+    /// Stores `recipe`, clamped, as a new version of the picture at `path` and returns its id; `recipe.locals` is not
+    /// looked at. The file of a key that is set must be stored first. `check` runs under the lock of the file, before
+    /// the change, as in [`Self::save_with_check`]; its error writes nothing.
+    pub fn add_version_with(
+        &self,
+        path: &str,
+        fingerprint: Fingerprint,
+        name: &str,
+        recipe: &EditRecipe,
+        locals: LocalsChange,
+        check: &dyn Fn() -> io::Result<()>,
+    ) -> Result<u64, VersionError> {
         let missing = self.missing_sources(path, fingerprint)?;
         self.change_versions(|records| {
+            check().map_err(StoreError::Io)?;
             adopt(records, path, fingerprint, &missing);
             if live_count(records, &ignore_case_key(path), fingerprint) >= MAX_VERSIONS {
                 return Err(VersionError::TooMany);
@@ -408,7 +481,7 @@ impl EditStore {
             let picture = (hex(&fingerprint.hash), fingerprint.length);
             let id = next_id(records, &picture).ok_or(VersionError::Full)?;
             let mut fields = Map::new();
-            fill(&mut fields, path, fingerprint, &recipe.clamped());
+            write_record(&mut fields, path, fingerprint, recipe, locals);
             fields.insert(ID.into(), id.into());
             fields.insert(NAME.into(), cut(name).into());
             records.push(Value::Object(fields));
@@ -416,7 +489,7 @@ impl EditStore {
         })
     }
 
-    /// Stores `recipe` in place of that of a version. Keys of the record that this build does not know are kept.
+    /// [`Self::replace_version_with`] that leaves what the version says about local adjustments.
     pub fn replace_version(
         &self,
         path: &str,
@@ -424,8 +497,23 @@ impl EditStore {
         id: u64,
         recipe: &EditRecipe,
     ) -> Result<(), VersionError> {
+        self.replace_version_with(path, fingerprint, id, recipe, LocalsChange::Keep, &|| Ok(()))
+    }
+
+    /// Stores `recipe` in place of that of a version, with `locals` and `check` as in [`Self::add_version_with`]. Keys
+    /// of the record that this build does not know are kept.
+    pub fn replace_version_with(
+        &self,
+        path: &str,
+        fingerprint: Fingerprint,
+        id: u64,
+        recipe: &EditRecipe,
+        locals: LocalsChange,
+        check: &dyn Fn() -> io::Result<()>,
+    ) -> Result<(), VersionError> {
         let missing = self.missing_sources(path, fingerprint)?;
         self.change_versions(|records| {
+            check().map_err(StoreError::Io)?;
             let added = adopt(records, path, fingerprint, &missing);
             edit_record(records, path, fingerprint, id, |fields, record| {
                 if record.removed {
@@ -434,7 +522,7 @@ impl EditStore {
                 if !record.entry.readable {
                     return Err(StoreError::Newer.into());
                 }
-                fill(fields, path, fingerprint, &recipe.clamped());
+                write_record(fields, path, fingerprint, recipe, locals);
                 Ok(())
             })?;
             Ok(((), added))

@@ -100,6 +100,7 @@ pub enum WorkspaceText {
     TooManyVersions,
     NoRoomForVersions,
     VersionGone,
+    VersionMasksUnreadable,
     ExportVersion,
     ExportAllVersions,
     /// The button that shows a collection from all its folders.
@@ -233,6 +234,7 @@ impl WorkspaceText {
         Self::TooManyVersions,
         Self::NoRoomForVersions,
         Self::VersionGone,
+        Self::VersionMasksUnreadable,
         Self::ExportVersion,
         Self::ExportAllVersions,
         Self::OpenAll,
@@ -351,6 +353,9 @@ fn english(text: WorkspaceText) -> String {
         WorkspaceText::TooManyVersions => "This photo already has as many versions as it can have".to_owned(),
         WorkspaceText::NoRoomForVersions => "There is no room for another version".to_owned(),
         WorkspaceText::VersionGone => "This version is not there any more".to_owned(),
+        WorkspaceText::VersionMasksUnreadable => {
+            "The masks and spots of this version could not be read; it was not applied".to_owned()
+        }
         WorkspaceText::ExportVersion => "Export version".to_owned(),
         WorkspaceText::ExportAllVersions => "Export all versions".to_owned(),
         WorkspaceText::OpenAll => "Open all (every folder)".to_owned(),
@@ -471,6 +476,9 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::TooManyVersions => "Ảnh này đã có số phiên bản tối đa".to_owned(),
         WorkspaceText::NoRoomForVersions => "Không còn chỗ cho phiên bản khác".to_owned(),
         WorkspaceText::VersionGone => "Phiên bản này không còn nữa".to_owned(),
+        WorkspaceText::VersionMasksUnreadable => {
+            "Không đọc được mặt nạ và điểm sửa của phiên bản này; chưa áp dụng".to_owned()
+        }
         WorkspaceText::ExportVersion => "Xuất phiên bản".to_owned(),
         WorkspaceText::ExportAllVersions => "Xuất mọi phiên bản".to_owned(),
         WorkspaceText::OpenAll => "Mở tất cả (mọi thư mục)".to_owned(),

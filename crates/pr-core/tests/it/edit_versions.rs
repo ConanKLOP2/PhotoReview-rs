@@ -6,8 +6,9 @@ use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use pr_core::edit::local_store::LocalsKey;
 use pr_core::edit::recipe::EditRecipe;
-use pr_core::edit::store::{EditStore, Fingerprint, Match, identify};
+use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange, Match, identify};
 use pr_core::edit::versions::{MAX_NAME_CHARS, MAX_VERSIONED_BYTES, MAX_VERSIONS, Version, VersionError};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
@@ -470,4 +471,140 @@ fn a_book_with_versions_only_still_identifies_their_photo() {
         .set_version_removed(A, print(PICTURE), 2, true)
         .expect("remove");
     assert!(f.store().load().expect("load").is_empty());
+}
+
+fn mask_key() -> LocalsKey {
+    LocalsKey::of(b"masks")
+}
+
+/// A version of `A` saved with `locals`.
+fn add_with(f: &Fixture, locals: LocalsChange) -> u64 {
+    f.store()
+        .add_version_with(A, print(PICTURE), "kept", &brighter(10), locals, &|| Ok(()))
+        .expect("add")
+}
+
+fn said(f: &Fixture, path: &str) -> Vec<LocalsChange> {
+    f.list(path).iter().map(|version| version.locals).collect()
+}
+
+#[test]
+fn a_version_says_which_masks_it_has_or_nothing_about_them() {
+    let f = Fixture::new();
+    add_with(&f, LocalsChange::Set(mask_key()));
+    add_with(&f, LocalsChange::Clear);
+    f.add(A, "old", 10);
+
+    assert_eq!(
+        said(&f, A),
+        [LocalsChange::Set(mask_key()), LocalsChange::Clear, LocalsChange::Keep]
+    );
+    let records = f.records();
+    assert_eq!(
+        records[0]["develop"],
+        json!({"locals": mask_key().to_hex(), "process": 3})
+    );
+    assert!(records[0].get("no_masks").is_none());
+    assert_eq!(
+        records[1]["no_masks"],
+        json!({"exposure": 10, "temperature": 0, "tint": 0, "contrast": 0})
+    );
+    assert!(records[2].get("no_masks").is_none());
+    assert!(
+        f.list(A)
+            .iter()
+            .all(|version| version.readable && version.recipe == brighter(10))
+    );
+}
+
+#[test]
+fn replacing_a_version_sets_its_masks_and_without_word_of_them_leaves_them() {
+    let f = Fixture::new();
+    let id = add_with(&f, LocalsChange::Set(mask_key()));
+    let replace = |locals| {
+        f.store()
+            .replace_version_with(A, print(PICTURE), id, &brighter(20), locals, &|| Ok(()))
+            .expect("replace");
+    };
+
+    f.store()
+        .replace_version(A, print(PICTURE), id, &brighter(15))
+        .expect("replace");
+    assert_eq!(said(&f, A), [LocalsChange::Set(mask_key())]);
+    assert_eq!(f.records()[0]["develop"]["process"], 3);
+
+    replace(LocalsChange::Clear);
+    assert_eq!(said(&f, A), [LocalsChange::Clear]);
+    assert_eq!(f.records()[0]["develop"], json!({}));
+
+    replace(LocalsChange::Set(mask_key()));
+    assert_eq!(said(&f, A), [LocalsChange::Set(mask_key())]);
+    assert!(f.records()[0].get("no_masks").is_none());
+}
+
+#[test]
+fn a_version_without_masks_that_an_older_build_wrote_over_says_nothing_about_them() {
+    let f = Fixture::new();
+    add_with(&f, LocalsChange::Clear);
+    let mut content = f.json();
+    content["versions"][0]["exposure"] = json!(55);
+    f.put(&content);
+
+    assert_eq!(said(&f, A), [LocalsChange::Keep]);
+    assert_eq!(f.list(A)[0].recipe, brighter(55));
+}
+
+#[test]
+fn a_failed_check_adds_and_replaces_nothing() {
+    let f = Fixture::new();
+    let id = add_with(&f, LocalsChange::Clear);
+    let before = f.json();
+    let fail = || -> std::io::Result<()> { Err(std::io::Error::other("gone")) };
+
+    let added = f.store().add_version_with(
+        A,
+        print(PICTURE),
+        "x",
+        &brighter(1),
+        LocalsChange::Set(mask_key()),
+        &fail,
+    );
+    let replaced = f.store().replace_version_with(
+        A,
+        print(PICTURE),
+        id,
+        &brighter(1),
+        LocalsChange::Set(mask_key()),
+        &fail,
+    );
+
+    assert!(matches!(added, Err(VersionError::Store(StoreError::Io(_)))));
+    assert!(matches!(replaced, Err(VersionError::Store(StoreError::Io(_)))));
+    assert_eq!(f.json(), before);
+}
+
+#[test]
+fn a_move_a_copy_and_a_removal_keep_what_a_version_says_about_masks() {
+    let f = Fixture::new();
+    let id = add_with(&f, LocalsChange::Set(mask_key()));
+    add_with(&f, LocalsChange::Clear);
+    let expected = [LocalsChange::Set(mask_key()), LocalsChange::Clear];
+
+    f.store().follow_versions(A, B).expect("move");
+    assert_eq!(said(&f, B), expected);
+    f.store().copy_versions(B, C).expect("copy");
+    assert_eq!(said(&f, C), expected);
+    f.store().follow_versions(B, A).expect("undo");
+    assert_eq!(said(&f, A), expected);
+
+    f.store()
+        .set_version_removed(A, print(PICTURE), id, true)
+        .expect("remove");
+    f.store()
+        .set_version_removed(A, print(PICTURE), id, false)
+        .expect("restore");
+    f.store()
+        .rename_version(A, print(PICTURE), id, "other")
+        .expect("rename");
+    assert_eq!(said(&f, A), expected);
 }

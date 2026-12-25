@@ -11,7 +11,8 @@
 //! build does not know are left alone.
 //!
 //! `locals` is not one of these values: it names the file of the local adjustments
-//! ([`LocalsKey`](super::local_store::LocalsKey)), is written only when there are some, and needs `process` 2.
+//! ([`LocalsKey`](super::local_store::LocalsKey)), is written only when there are some, and needs `process` 2. In a
+//! stored version ([`versions`](super::versions)) it needs `process` 3.
 
 use serde_json::{Map, Value};
 
@@ -22,6 +23,9 @@ use super::recipe::{
 
 /// The newest `process` this build renders.
 const NEWEST_PROCESS: u64 = 3;
+/// The `process` of a stored version with local adjustments, and the newest one of a version. The builds before versions
+/// held them read 2 and would apply such a version with the adjustments the photo has.
+pub(super) const VERSION_LOCALS_PROCESS: u64 = 3;
 /// A build without local adjustments would show and export the photo without them.
 const LOCALS_PROCESS: u64 = 2;
 /// A build without sensor development would show and export the camera preview instead.
@@ -108,10 +112,15 @@ pub(super) struct Unreadable;
 
 /// The values of `develop`, inside their ranges.
 pub(super) fn read(develop: &Value) -> Result<DevelopSet, Unreadable> {
+    read_up_to(develop, NEWEST_PROCESS)
+}
+
+/// [`read`] that takes a `process` up to `newest`.
+pub(super) fn read_up_to(develop: &Value, newest: u64) -> Result<DevelopSet, Unreadable> {
     let fields = develop.as_object().ok_or(Unreadable)?;
     let newer = fields
         .get(PROCESS)
-        .is_some_and(|process| process.as_u64().is_none_or(|process| process > NEWEST_PROCESS));
+        .is_some_and(|process| process.as_u64().is_none_or(|process| process > newest));
     if newer {
         return Err(Unreadable);
     }
@@ -194,6 +203,13 @@ pub(super) fn write_locals(fields: &mut Map<String, Value>, key: Option<LocalsKe
         None => {
             fields.remove(LOCALS);
         }
+    }
+}
+
+/// Marks the `develop` object of a stored version that has local adjustments. Call it after [`write()`].
+pub(super) fn mark_version_locals(fields: &mut Map<String, Value>) {
+    if fields.contains_key(LOCALS) {
+        fields.insert(PROCESS.into(), VERSION_LOCALS_PROCESS.into());
     }
 }
 
