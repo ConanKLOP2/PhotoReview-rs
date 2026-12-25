@@ -600,6 +600,7 @@ pub(super) fn parse_entry(item: &Value) -> Option<EditEntry> {
         develop: set.tone,
         geometry: set.geometry,
         lens: set.lens,
+        raw: set.raw,
         locals: None,
     };
     Some(EditEntry {

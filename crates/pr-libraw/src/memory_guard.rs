@@ -87,9 +87,13 @@ pub fn classify(decoder_name: Option<&str>, structure: Option<RawStructure>) -> 
 /// The 16-bit RGB output of the linear decode (`libraw_dcraw_make_mem_image` at 16 bit). Rust only.
 pub const LINEAR_OUTPUT_BYTES_PER_PIXEL: i64 = 6;
 
-/// Peak of a 16-bit linear decode (Rust only): the working image and the 16-bit RGB output per output pixel, plus the
-/// unpacked raw buffer per sensor pixel (16 B/px for Bayer, 22 for linear DNG). The handle is closed before the output
-/// is copied out, so the copy stays under this peak. `raw_width` / `raw_height` and the result behave as in
+/// What the measured peak of a linear decode holds beyond those buffers, per output pixel (Rust only): 18.1 B/px
+/// were measured for Bayer files.
+pub const LINEAR_OVERHEAD_BYTES_PER_PIXEL: i64 = 3;
+
+/// Peak of a 16-bit linear decode (Rust only): the working image, the 16-bit RGB output and the overhead per output
+/// pixel, plus the unpacked raw buffer per sensor pixel (19 B/px for Bayer, 25 for linear DNG). The handle is closed
+/// before the output is copied out, so the copy stays under this peak. `raw_width` / `raw_height` and the result behave as in
 /// [`estimate_peak_bytes`].
 pub fn estimate_linear_peak_bytes(
     width: i32,
@@ -107,7 +111,8 @@ pub fn estimate_linear_peak_bytes(
     } else {
         pixels
     };
-    let output = pixels * ((WORKING_IMAGE_BYTES_PER_PIXEL + LINEAR_OUTPUT_BYTES_PER_PIXEL) as u128);
+    let per_pixel = WORKING_IMAGE_BYTES_PER_PIXEL + LINEAR_OUTPUT_BYTES_PER_PIXEL + LINEAR_OVERHEAD_BYTES_PER_PIXEL;
+    let output = pixels * (per_pixel as u128);
     let total = output + raw_pixels * (family.raw_bytes_per_pixel() as u128);
     i64::try_from(total).unwrap_or(i64::MAX)
 }

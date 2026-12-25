@@ -205,7 +205,7 @@ fn an_edit_of_a_newer_process_is_neither_shown_nor_opened() {
     save(&root, &path, EditRecipe { develop, ..brighter() });
     let file = root.join("edits.json");
     let text = std::fs::read_to_string(&file).expect("read");
-    std::fs::write(&file, text.replace(r#""highlights": 5"#, r#""process": 3"#)).expect("write");
+    std::fs::write(&file, text.replace(r#""highlights": 5"#, r#""process": 4"#)).expect("write");
     let source = source(&root, no_cache());
 
     assert_eq!(source.lookup(&path), EditAnswer::Unreadable);

@@ -19,8 +19,12 @@ impl ImagePresenter {
 
     /// C# `ZoomDetail.Refresh(effectiveZoom)` (MainViewModel line 712): `zoom_detail.refresh(effective_zoom)`, apply the effects, return the result.
     pub fn refresh_zoom_detail(&mut self, effective_zoom: f64) -> (ZoomDetailRefreshResult, PresenterChanges) {
-        let (result, effects) = self.zoom_detail.refresh(effective_zoom);
+        let (mut result, effects) = self.zoom_detail.refresh(effective_zoom);
         self.apply_zoom_effects(effects);
+        // Rust-only: a RAW developed from its sensor data has its full resolution there.
+        if self.develop.refresh(effective_zoom, &self.clock) {
+            result = ZoomDetailRefreshResult::LoadingOriginal;
+        }
         (result, self.take_changes())
     }
 
@@ -41,8 +45,11 @@ impl ImagePresenter {
 
     /// Rust-only (E7): a cropped, turned or straightened photo needs the original also at Fit, and so (D16) does an
     /// edited RAW in Develop. Called after each image assignment, after a new zoom-detail target is armed (arming
-    /// forgets the earlier request) and when the edit or Develop changed.
+    /// forgets the earlier request) and when the edit or Develop changed. A photo developed from sensor data is rendered
+    /// from all of it when the zoom needs that.
     pub(super) fn sync_crop_detail(&mut self) {
+        // Its full resolution does not come from the zoom detail.
+        self.develop.sync_sensor(&self.clock);
         let effects = if self.develops_edited_raw() {
             self.zoom_detail.require_full_decode()
         } else if self.shown_look.is_some() {
@@ -66,6 +73,7 @@ impl ImagePresenter {
     fn set_viewer_zoom_inner(&mut self, zoom: Option<f64>) {
         let effects = self.zoom_detail.set_zoom(zoom);
         self.apply_zoom_effects(effects);
+        self.develop.set_zoom(zoom, &self.clock);
     }
 
     /// Applies loader effects in order: `ShowImage` -> [`show_zoom_detail_image`](Self::show_zoom_detail_image); `OriginalShown { path }` -> the

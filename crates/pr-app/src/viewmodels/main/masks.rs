@@ -433,11 +433,6 @@ impl MainViewModel {
         }
     }
 
-    /// A slider of the selected mask is held.
-    pub(crate) fn is_mask_slider_dragged(&self) -> bool {
-        self.held_by_drag() == Some(Held::MaskSlider)
-    }
-
     /// Shows or hides the red overlay (O).
     pub fn toggle_mask_overlay(&mut self) -> ChangeSet {
         let Some(tool) = self.edit.session.as_mut().and_then(|session| session.masking.as_mut()) else {

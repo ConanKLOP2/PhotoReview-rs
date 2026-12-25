@@ -232,6 +232,10 @@ fn paint_badges(
     if badge.edited {
         glyph(right, bottom, "\u{25d1}");
     }
+    if badge.raw_pending {
+        // The preview, not yet developed from the sensor data.
+        glyph(left, bottom - BADGE_HEIGHT, "RAW\u{2026}");
+    }
     if badge.quick {
         glyph(right, bottom - BADGE_HEIGHT, "\u{25c6}");
     }

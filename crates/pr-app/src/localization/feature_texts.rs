@@ -3,7 +3,7 @@
 //! current UI language code, English for every other language (like `theme::texts`). A sidecar is called the same as in
 //! `pr_core::file_actions::companion_texts` ("sidecar" / "tệp đi kèm").
 
-use crate::viewmodels::edit::{CROP_RATIOS, EditParam, MixAxis, MixBand};
+use crate::viewmodels::edit::{CROP_RATIOS, EditParam, MixAxis, MixBand, RawField};
 use pr_core::edit::recipe::LENS_MIDPOINT_LIMIT;
 
 /// Which value a key changed.
@@ -272,6 +272,29 @@ pub enum FeatureText<'a> {
         param: EditParam,
         value: i32,
     },
+    /// The switch that develops a RAW from its sensor data.
+    RawSwitch,
+    /// One row of the RAW panel.
+    RawRow {
+        field: RawField,
+        value: i32,
+    },
+    /// The tooltip of the switch: what it costs.
+    RawCost,
+    /// The switch is disabled; `reason` is that of the decoder.
+    RawUnavailable {
+        reason: &'a str,
+    },
+    /// The JPEG of a RAW pair is shown.
+    RawPairHint,
+    /// The preview is shown while the sensor data is decoded.
+    RawDeveloping,
+    /// The full view is made from reduced sensor data.
+    RawReduced,
+    /// The preview is shown: the sensor data gave no picture, for `reason`.
+    RawFailed {
+        reason: &'a str,
+    },
     /// Menu entry that opens and closes edit mode.
     EditModeEntry,
     CopyEdit,
@@ -493,6 +516,16 @@ fn edit_number(param: EditParam, value: i32, original: &str, custom: &str) -> St
             Some(&(width, height)) => format!("{width}:{height}"),
             None => custom.to_owned(),
         },
+    }
+}
+
+/// The value whose way of writing a number a sensor value takes.
+fn raw_number_of(field: RawField) -> EditParam {
+    match field {
+        RawField::Exposure => EditParam::Exposure,
+        RawField::Temperature => EditParam::Temperature,
+        RawField::Tint => EditParam::Tint,
+        RawField::Recovery => EditParam::Sharpen,
     }
 }
 
@@ -852,6 +885,26 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::EditPanelRow { param, value } => {
             format!("{} {}", english_param(param), english_number(param, value))
         }
+        FeatureText::RawSwitch => "Develop from sensor data".to_owned(),
+        FeatureText::RawRow { field, value } => {
+            let name = match field {
+                RawField::Exposure => "Sensor exposure",
+                RawField::Temperature => "Sensor temperature",
+                RawField::Tint => "Sensor tint",
+                RawField::Recovery => "Highlight recovery",
+            };
+            format!("{name} {}", english_number(raw_number_of(field), value))
+        }
+        FeatureText::RawCost => {
+            "Decodes the sensor data of the RAW: a few seconds and several hundred MB of memory.".to_owned()
+        }
+        FeatureText::RawUnavailable { reason } => format!("Not available: {reason}"),
+        FeatureText::RawPairHint => "To develop from sensor data, show the RAW of this pair.".to_owned(),
+        FeatureText::RawDeveloping => "Developing from sensor data, the preview is shown meanwhile…".to_owned(),
+        FeatureText::RawReduced => "Shown from reduced sensor data; an export uses the full size.".to_owned(),
+        FeatureText::RawFailed { reason } => {
+            format!("Not developed from sensor data, the preview is shown: {reason}")
+        }
         FeatureText::EditModeEntry => "Edit mode".to_owned(),
         FeatureText::CopyEdit => "Copy edit settings".to_owned(),
         FeatureText::PasteEdit => "Paste edit settings".to_owned(),
@@ -1018,6 +1071,24 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::QuickEdit => "Chỉnh nhanh".to_owned(),
         FeatureText::EditPanelRow { param, value } => {
             format!("{} {}", vietnamese_param(param), vietnamese_number(param, value))
+        }
+        FeatureText::RawSwitch => "Phát triển từ dữ liệu cảm biến".to_owned(),
+        FeatureText::RawRow { field, value } => {
+            let name = match field {
+                RawField::Exposure => "Phơi sáng cảm biến",
+                RawField::Temperature => "Nhiệt độ màu cảm biến",
+                RawField::Tint => "Sắc thái cảm biến",
+                RawField::Recovery => "Khôi phục vùng sáng",
+            };
+            format!("{name} {}", vietnamese_number(raw_number_of(field), value))
+        }
+        FeatureText::RawCost => "Giải mã dữ liệu cảm biến của tệp RAW: mất vài giây và vài trăm MB bộ nhớ.".to_owned(),
+        FeatureText::RawUnavailable { reason } => format!("Không dùng được: {reason}"),
+        FeatureText::RawPairHint => "Muốn phát triển từ dữ liệu cảm biến, hãy mở ảnh RAW của cặp này.".to_owned(),
+        FeatureText::RawDeveloping => "Đang phát triển từ dữ liệu cảm biến, tạm hiện ảnh xem trước…".to_owned(),
+        FeatureText::RawReduced => "Đang hiện từ dữ liệu cảm biến thu nhỏ; khi xuất vẫn dùng đủ kích thước.".to_owned(),
+        FeatureText::RawFailed { reason } => {
+            format!("Chưa phát triển được từ dữ liệu cảm biến, đang hiện ảnh xem trước: {reason}")
         }
         FeatureText::EditModeEntry => "Chế độ chỉnh sửa".to_owned(),
         FeatureText::CopyEdit => "Sao chép thông số chỉnh".to_owned(),
@@ -1237,6 +1308,29 @@ mod tests {
             },
             FeatureText::CollectionsNotSaved { detail: "D" },
             FeatureText::QuickEdit,
+            FeatureText::RawSwitch,
+            FeatureText::RawRow {
+                field: RawField::Exposure,
+                value: 50,
+            },
+            FeatureText::RawRow {
+                field: RawField::Temperature,
+                value: 20,
+            },
+            FeatureText::RawRow {
+                field: RawField::Tint,
+                value: -20,
+            },
+            FeatureText::RawRow {
+                field: RawField::Recovery,
+                value: 40,
+            },
+            FeatureText::RawCost,
+            FeatureText::RawUnavailable { reason: "R." },
+            FeatureText::RawPairHint,
+            FeatureText::RawDeveloping,
+            FeatureText::RawReduced,
+            FeatureText::RawFailed { reason: "R." },
             FeatureText::EditPanelRow {
                 param: EditParam::Exposure,
                 value: -5,

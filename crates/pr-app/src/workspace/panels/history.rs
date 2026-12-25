@@ -6,7 +6,7 @@ use pr_core::edit::recipe::{EditRecipe, Geometry};
 use crate::input::primitives::RectD;
 use crate::localization::feature_texts::{self, FeatureText};
 use crate::localization::workspace_texts::{self, WorkspaceText};
-use crate::viewmodels::edit::EditParam;
+use crate::viewmodels::edit::{EditParam, RawField};
 use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
 use crate::workspace::builder::{PanelBuilder, ROW, hashed_index};
 use crate::workspace::interact::Outcome;
@@ -105,6 +105,29 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
         } else {
             WorkspaceText::LocalEdit
         });
+    }
+    // The sensor development has values of its own.
+    if before.raw != after.raw
+        && *after
+            == (EditRecipe {
+                raw: after.raw,
+                ..before.clone()
+            })
+    {
+        let changed: Vec<RawField> = RawField::ALL
+            .into_iter()
+            .filter(|field| field.value(&before.raw) != field.value(&after.raw))
+            .collect();
+        return match changed.as_slice() {
+            &[field] if before.raw.source == after.raw.source => feature_texts::text_for(
+                language,
+                FeatureText::RawRow {
+                    field,
+                    value: field.value(&after.raw),
+                },
+            ),
+            _ => feature_texts::text_for(language, FeatureText::RawSwitch),
+        };
     }
     // A turn is named as one: the crop values are those of the screen, so it changes them too.
     let turned = EditRecipe {

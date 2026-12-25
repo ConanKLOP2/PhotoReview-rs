@@ -49,6 +49,7 @@ pub mod navigator;
 pub mod neutral_pick;
 pub mod presets;
 pub mod rating;
+pub mod raw;
 pub mod searches;
 pub mod sharpness;
 pub mod versions;
@@ -105,12 +106,8 @@ pub(crate) fn want(vm: &mut MainViewModel, visible: &[PanelKind]) -> ChangeSet {
     result.merge(versions::want(vm, visible.contains(&PanelKind::Versions)));
     // A drag cannot outlive its slider (the panel is closed or gone in mid-drag).
     // The crop frame is dragged without that panel.
-    let holder = vm.edit_drag_param().map(edit_rows::panel_of);
+    let holder = vm.edit_drag_panel();
     if holder.is_some_and(|holder| !visible.contains(&holder)) && !vm.is_cropping() {
-        result.merge(vm.edit_drag_end());
-    }
-    // The handles on the photo are dragged without the panel of the masks, its sliders are not.
-    if vm.is_mask_slider_dragged() && !visible.contains(&PanelKind::Masks) {
         result.merge(vm.edit_drag_end());
     }
     result
@@ -198,6 +195,7 @@ registry! {
     Histogram => histogram, Right;
     Rating => rating, Right;
     Details => details, Right;
+    Raw => raw, Right;
     Develop => develop, Right;
     Curve => curve, Right;
     ColourMix => colour_mix, Right;
@@ -243,6 +241,7 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
             let module = match kind {
                 PanelKind::Presets
                 | PanelKind::Versions
+                | PanelKind::Raw
                 | PanelKind::Develop
                 | PanelKind::Curve
                 | PanelKind::ColourMix

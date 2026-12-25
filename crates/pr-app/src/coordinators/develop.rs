@@ -19,6 +19,15 @@
 //! entries or the set of unedited photos, so an export and a save cannot see it; the lookups and renders of the real
 //! look go on behind it and their images are not put on screen while it is set.
 //!
+//! A look with sensor values ([`RawRecipe`](pr_core::edit::recipe::RawRecipe)) is rendered on a base made from the
+//! sensor data of the RAW (`RawSensor`) instead of the shown picture, which stays on screen until it is ready. A
+//! prefetch never decodes sensor data. When the base cannot be made the shown picture stays, with the reason
+//! ([`RawState::Failed`]).
+//!
+//! That base is reduced to about what the preview needs. While the photo is shown larger than the preview has pixels
+//! for (a zoom, or a Refresh at Fit), it is made without a limit; until that render is there, the notice says that the
+//! data is reduced ([`RawState::Reduced`]).
+//!
 //! `edits.json` holds only the key of the local adjustments of a photo; [`StoreEditSource`] loads their file with the
 //! recipe. A recipe whose file cannot be loaded is unreadable: it is neither shown, exported nor edited.
 //!
@@ -55,6 +64,7 @@ use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
 use pr_imaging::develop::render::{LookError, healed_base, render_look_cancellable};
 use pr_imaging::service::PreviewImageService;
 
+use super::raw_sensor::{RawSensor, RawSensorBackend, RawState, SensorError};
 use super::zoom_detail::{BackgroundRunner, CompletionInbox, WakeFn, catch_job, same_platform_image};
 use crate::misc::app_log::AppLog;
 
@@ -586,6 +596,13 @@ enum Outcome {
     RenderFailed {
         look: EditLook,
     },
+    /// Not the end of the job: it starts to decode sensor data.
+    Developing,
+    /// There is no base from the sensor data.
+    RawFailed {
+        look: EditLook,
+        reason: String,
+    },
     /// The edit or the preview could not be read, or the job panicked: nothing is remembered.
     Failed,
 }
@@ -606,6 +623,21 @@ struct Done {
     outcome: Outcome,
     /// The outcome was rendered from this copy, not from `base`.
     reduced: Option<ReducedCopy>,
+    /// The outcome was rendered from a sensor base limited for a drag.
+    low: bool,
+    /// Only with an [`Outcome::Edited`] made from sensor data.
+    sensor: Option<SensorPicture>,
+}
+
+/// The sensor picture a render was made from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SensorPicture {
+    /// Of the whole picture; it can have other proportions than the preview.
+    size: (i32, i32),
+    /// Of the base that was rendered.
+    width: i32,
+    /// A larger base can be made from the sensor data at hand.
+    limited: bool,
 }
 
 /// What a job is for.
@@ -636,6 +668,19 @@ struct Job {
     look: Option<EditLook>,
     /// It renders, or rendered, a reduced copy: it does not cover its base.
     reduced: bool,
+    /// It said that it decodes sensor data.
+    developing: bool,
+    /// [`Done::sensor`], once it ended.
+    sensor: Option<SensorPicture>,
+    /// Its sensor base has no pixel limit.
+    whole: bool,
+}
+
+impl Job {
+    /// It renders from sensor data, and `look`, which is wanted now, does not.
+    fn outlives_raw(&self, look: &EditLook) -> bool {
+        !look.raw.is_on() && self.look.as_ref().is_some_and(|started| started.raw.is_on())
+    }
 }
 
 /// The look this window set for a photo.
@@ -658,6 +703,10 @@ struct Entry {
     look: EditLook,
     /// `None` when the render failed: the base is shown and it is not tried again.
     image: Option<PlatformImage>,
+    /// What `image` was made from, when that was sensor data.
+    sensor: Option<SensorPicture>,
+    /// Why the sensor data gave no base; kept while the photo is on screen.
+    raw_error: Option<String>,
     /// Made before a save that may have changed the recipe of this photo: still shown, and looked up again.
     stale: bool,
 }
@@ -677,13 +726,38 @@ struct Current {
     held: bool,
     /// The image on screen was rendered from a reduced copy: it must not be the last one.
     reduced: bool,
+    /// [`Entry::sensor`] of the image on screen.
+    sensor: Option<SensorPicture>,
+    /// A render of the whole sensor picture broke off: it is not asked for again.
+    whole_failed: bool,
+}
+
+impl Current {
+    /// `edited`, the render of `look`, goes on screen; `sensor` as in [`Entry::sensor`]. The size it stands for is that
+    /// of the picture it was made from.
+    fn show(&mut self, look: EditLook, edited: Option<PlatformImage>, sensor: Option<SensorPicture>) -> Developed {
+        self.sensor = sensor.filter(|_| edited.is_some());
+        let (width, height) = self.size();
+        Developed::of(look, edited, self.base.clone(), width, height)
+    }
+
+    /// The size of the upright photo on screen, before its look.
+    fn size(&self) -> (i32, i32) {
+        self.sensor.map_or((self.width, self.height), |sensor| sensor.size)
+    }
+
+    /// The photo as it is goes on screen.
+    fn show_unedited(&mut self) -> Developed {
+        self.sensor = None;
+        Developed::unedited(self.base.clone(), self.width, self.height)
+    }
 }
 
 /// What to put on screen for an image right now.
 pub(crate) enum Shown {
     /// The image itself.
     Base,
-    Edited(Developed),
+    Edited(Box<Developed>),
     /// Nothing yet: keep the edited image that is on screen until `pump` hands over the new one.
     Hold,
 }
@@ -730,6 +804,10 @@ pub(crate) struct DevelopLoader {
     runner: Arc<dyn BackgroundRunner>,
     inbox: CompletionInbox<Done>,
     backend: Option<(Arc<dyn EditSource>, ToneRenderer)>,
+    /// The sensor data of the RAW on screen; `None` without a linear decoder.
+    sensor: Option<Arc<RawSensor>>,
+    /// Low-resource mode: the sensor data is kept reduced.
+    low_resource: bool,
     /// Oldest first.
     edits: Vec<Entry>,
     /// Photos known to have no edit.
@@ -752,6 +830,10 @@ pub(crate) struct DevelopLoader {
     reduced_copy: Option<ReducedCopy>,
     /// Of the image on screen: its planes, healed picture and mask tables.
     planes: Arc<PlaneCache>,
+    /// The zoom of the viewer, relative to the photo; `None` = Fit.
+    zoom: Option<f64>,
+    /// The zoom at Fit when a Refresh asked for every pixel; until the zoom changes or the photo is left.
+    refreshed: Option<f64>,
     next_id: u64,
 }
 
@@ -773,6 +855,8 @@ impl DevelopLoader {
             runner,
             inbox: CompletionInbox::new(wake),
             backend: None,
+            sensor: None,
+            low_resource: false,
             edits: Vec::new(),
             unchanged: HashSet::new(),
             jobs: Vec::new(),
@@ -785,12 +869,171 @@ impl DevelopLoader {
             reduced_asked: false,
             reduced_copy: None,
             planes: Arc::default(),
+            zoom: None,
+            refreshed: None,
             next_id: 0,
         }
     }
 
     pub(crate) fn set_backend(&mut self, source: Arc<dyn EditSource>, renderer: ToneRenderer) {
         self.backend = Some((source, renderer));
+    }
+
+    pub(crate) fn set_raw_sensor(&mut self, backend: RawSensorBackend) {
+        let sensor = RawSensor::new(backend);
+        sensor.set_low_resource(self.low_resource);
+        self.sensor = Some(Arc::new(sensor));
+    }
+
+    /// Frees the sensor data (an export decodes its own) and what was kept of the bases made from it: the next base is
+    /// another buffer, so the healed copies and planes of these would only hold memory.
+    pub(crate) fn release_sensor(&self) {
+        let Some(sensor) = &self.sensor else {
+            return;
+        };
+        let held = self
+            .current
+            .as_ref()
+            .is_some_and(|current| sensor.is_held(&current.key));
+        sensor.release();
+        if held {
+            self.planes.clear();
+        }
+    }
+
+    pub(crate) fn set_low_resource(&mut self, on: bool) {
+        self.low_resource = on;
+        if on {
+            self.release_sensor();
+        }
+        if let Some(sensor) = &self.sensor {
+            sensor.set_low_resource(on);
+        }
+    }
+
+    pub(crate) fn raw_sensor(&self) -> Option<&Arc<RawSensor>> {
+        self.sensor.as_ref()
+    }
+
+    /// The sensor data may be decoded for the photo `key` only.
+    fn focus_sensor(&self, key: &str) {
+        if let Some(sensor) = &self.sensor {
+            sensor.focus(key);
+        }
+    }
+
+    /// What is to be said about the sensor development of the photo on screen.
+    pub(crate) fn raw_state(&self, clock: &GenerationClock) -> Option<RawState> {
+        let sensor = self.sensor.as_ref()?;
+        let current = self
+            .current
+            .as_ref()
+            .filter(|current| clock.is_navigation_current(current.token))?;
+        // Switched off: a decode that still runs is for nothing on screen.
+        let wanted = self
+            .display_of(&current.key)
+            .or_else(|| self.overrides.get(&current.key).map(|set| set.look.clone()));
+        if wanted.is_some_and(|look| !look.raw.is_on()) {
+            return None;
+        }
+        if let Some(entry) = self.entry(&current.key, &current.base) {
+            if let Some(reason) = &entry.raw_error {
+                return Some(RawState::Failed(reason.clone()));
+            }
+            let reduced = entry.look.raw.is_on() && current.full && sensor.is_reduced(&current.key);
+            // A drag shows less by itself, and its end renders again.
+            let short = !current.reduced
+                && current.sensor.is_some_and(|shown| {
+                    shown.width < shown.size.0
+                        && self
+                            .shown_zoom()
+                            .is_some_and(|zoom| zoom * f64::from(shown.size.0) > f64::from(shown.width))
+                });
+            return (reduced || short).then_some(RawState::Reduced);
+        }
+        let waiting = self.jobs.iter().any(|job| {
+            job.key == current.key && (job.developing || job.look.as_ref().is_some_and(|look| look.raw.is_on()))
+        });
+        (waiting && !sensor.is_held(&current.key)).then_some(RawState::Developing)
+    }
+
+    /// The zoom the pixels on screen must be enough for; `None` when the preview's are (Fit).
+    fn shown_zoom(&self) -> Option<f64> {
+        self.zoom.or(self.refreshed)
+    }
+
+    /// The photo on screen is shown larger than its picture has pixels for, so a sensor base in its place must not be
+    /// limited to the size of that picture.
+    fn needs_whole_sensor(&self) -> bool {
+        let (Some(current), Some(zoom)) = (self.current.as_ref(), self.shown_zoom()) else {
+            return false;
+        };
+        current
+            .base
+            .as_pixels()
+            .is_some_and(|pixels| zoom * f64::from(current.size().0) > f64::from(pixels.width()))
+    }
+
+    /// The viewer shows the photo at `zoom` (`None`: Fit).
+    pub(crate) fn set_zoom(&mut self, zoom: Option<f64>, clock: &GenerationClock) {
+        if zoom != self.zoom {
+            self.refreshed = None;
+        }
+        self.zoom = zoom;
+        self.sync_sensor(clock);
+    }
+
+    /// A Refresh of the photo shown at `effective_zoom` (that of Fit included). True when a render of the whole sensor
+    /// picture was started.
+    pub(crate) fn refresh(&mut self, effective_zoom: f64, clock: &GenerationClock) -> bool {
+        self.refreshed = Some(effective_zoom);
+        if !self.needs_whole_sensor() {
+            self.refreshed = None;
+        }
+        self.sync_sensor(clock)
+    }
+
+    /// Renders the photo on screen again from the whole sensor picture when it was made from a limited base and the
+    /// zoom needs more. What is on screen stays meanwhile. True when a render was started.
+    pub(crate) fn sync_sensor(&mut self, clock: &GenerationClock) -> bool {
+        // The end of a drag, and that of a render already running, come here again.
+        if self.dragging || !self.needs_whole_sensor() {
+            return false;
+        }
+        let Some(current) = self
+            .current
+            .as_ref()
+            .filter(|current| !current.whole_failed && clock.is_navigation_current(current.token))
+        else {
+            return false;
+        };
+        let display = self.display_of(&current.key);
+        let running = self
+            .jobs
+            .iter()
+            .any(|job| job.key == current.key && (job.kind == Kind::Display) == display.is_some());
+        if running {
+            return false;
+        }
+        let is_limited = |sensor: Option<SensorPicture>| sensor.is_some_and(|sensor| sensor.limited);
+        let (path, key) = (current.path.clone(), current.key.clone());
+        let (base, full) = (current.base.clone(), current.full);
+        if let Some(look) = display {
+            if !is_limited(current.sensor) || !look.raw.is_on() {
+                return false;
+            }
+            self.spawn_display(&path, key, base, full, look);
+            return true;
+        }
+        let Some(look) = self
+            .entry(&key, &base)
+            .filter(|entry| is_limited(entry.sensor))
+            .map(|entry| entry.look.clone())
+        else {
+            return false;
+        };
+        self.spawn(&path, key, Some(base), full, Some(look));
+        true
     }
 
     pub(crate) fn planes(&self) -> Arc<PlaneCache> {
@@ -836,7 +1079,10 @@ impl DevelopLoader {
             height,
             held: false,
             reduced: false,
+            sensor: None,
+            whole_failed: false,
         });
+        self.focus_sensor(&key);
         if let Some(look) = self.display_of(&key) {
             if look.is_neutral() {
                 return Shown::Base;
@@ -857,7 +1103,7 @@ impl DevelopLoader {
                     .map_or(job.kind != Kind::Live, |other| same_platform_image(other, base))
         });
         if let Some(entry) = self.entry(&key, base) {
-            let (look, image) = (entry.look.clone(), entry.image.clone());
+            let (look, image, sensor) = (entry.look.clone(), entry.image.clone(), entry.sensor);
             if self.is_stale(entry) {
                 // Held: the lookup may end without an edit, and then `base` belongs on screen.
                 if let Some(current) = self.current.as_mut() {
@@ -867,9 +1113,9 @@ impl DevelopLoader {
                     self.spawn(path, key, Some(base.clone()), full, None);
                 }
             }
-            return match image {
-                Some(image) => Shown::Edited(Developed::of(look, Some(image), base.clone(), width, height)),
-                None => Shown::Base,
+            return match (image, self.current.as_mut()) {
+                (Some(image), Some(current)) => Shown::Edited(Box::new(current.show(look, Some(image), sensor))),
+                _ => Shown::Base,
             };
         }
         let look = self.look_of_key(&key);
@@ -916,9 +1162,20 @@ impl DevelopLoader {
             let Some(at) = self.jobs.iter().position(|job| job.id == done.id) else {
                 continue;
             };
+            if matches!(done.outcome, Outcome::Developing) {
+                self.jobs[at].developing = true;
+                continue;
+            }
             let mut job = self.jobs.remove(at);
             let base = done.base.or_else(|| job.base.take());
-            job.reduced = done.reduced.is_some();
+            job.reduced = done.reduced.is_some() || done.low;
+            job.sensor = done.sensor;
+            if job.whole
+                && matches!(done.outcome, Outcome::Failed)
+                && let Some(current) = self.current.as_mut().filter(|current| current.key == job.key)
+            {
+                current.whole_failed = true;
+            }
             if done.reduced.is_some() && self.current.as_ref().is_some_and(|current| current.key == job.key) {
                 self.reduced_copy = done.reduced;
             }
@@ -969,6 +1226,8 @@ impl DevelopLoader {
                             full: job.full,
                             look,
                             image: Some(image),
+                            sensor: job.sensor,
+                            raw_error: None,
                             stale: false,
                         });
                     }
@@ -982,10 +1241,33 @@ impl DevelopLoader {
                             full: job.full,
                             look,
                             image: None,
+                            sensor: None,
+                            raw_error: None,
                             stale: false,
                         });
                     }
                 }
+                Outcome::RawFailed { look, reason } => {
+                    self.confirm(&job.key, &look);
+                    if let Some(base) = base {
+                        self.remember(Entry {
+                            key: job.key.clone(),
+                            base,
+                            full: job.full,
+                            look,
+                            image: None,
+                            sensor: None,
+                            raw_error: Some(reason),
+                            stale: false,
+                        });
+                    }
+                    // The picture itself, not the development of earlier values.
+                    if is_current_base && let Some(current) = self.current.as_mut() {
+                        current.held = true;
+                    }
+                }
+                // Handled before the job was taken out.
+                Outcome::Developing => {}
                 Outcome::Failed => self.drop_stale(&job.key),
             }
             developed = self.settle(&job.key, is_current_base, respawn, clock).or(developed);
@@ -1017,19 +1299,17 @@ impl DevelopLoader {
         }
         let behind = job.look.as_ref() != Some(&wanted);
         let (path, on_screen, full) = (current.path.clone(), current.base.clone(), current.full);
-        let (width, height) = (current.width, current.height);
         let was_reduced = current.reduced;
         let reduced = job.reduced && matches!(outcome, Outcome::Edited { .. });
+        let current = self.current.as_mut()?;
         let developed = match outcome {
-            Outcome::Edited { look, image } => Developed::of(look, Some(image), on_screen.clone(), width, height),
+            Outcome::Edited { look, image } => current.show(look, Some(image), job.sensor),
             // Nothing to change, or it cannot be rendered: the photo as it is.
-            Outcome::Unchanged | Outcome::RenderFailed { .. } => Developed::unedited(on_screen.clone(), width, height),
-            Outcome::Failed if was_reduced && !job.reduced => Developed::unedited(on_screen.clone(), width, height),
+            Outcome::Unchanged | Outcome::RenderFailed { .. } | Outcome::RawFailed { .. } => current.show_unedited(),
+            Outcome::Failed if was_reduced && !job.reduced => current.show_unedited(),
             _ => return None,
         };
-        if let Some(current) = self.current.as_mut() {
-            current.reduced = reduced;
-        }
+        current.reduced = reduced;
         if behind {
             self.spawn_display(&path, job.key.clone(), on_screen, full, wanted);
         }
@@ -1049,12 +1329,12 @@ impl DevelopLoader {
         self.display.as_ref().map(|(_, look)| look.clone())
     }
 
-    /// The size of the upright photo on screen, before its look.
+    /// The size of the upright photo on screen, before its look: that of the sensor picture when it was made from one.
     pub(crate) fn uncropped_size(&self, clock: &GenerationClock) -> Option<(i32, i32)> {
         self.current
             .as_ref()
             .filter(|current| clock.is_navigation_current(current.token))
-            .map(|current| (current.width, current.height))
+            .map(Current::size)
             .filter(|&(width, height)| width > 0 && height > 0)
     }
 
@@ -1081,9 +1361,14 @@ impl DevelopLoader {
             return None;
         }
         // One render of the display look runs at a time, for a drag and for a held key alike; its end starts the latest
-        // one. A canceled render would show nothing, so the running one is left to finish.
+        // one. A canceled render would show nothing, so the running one is left to finish; not one from sensor data
+        // once that is switched off: it can wait seconds for the decode.
         let follows = wanted.as_ref().is_some_and(|(key, look)| {
-            !look.is_neutral() && self.jobs.iter().any(|job| job.kind == Kind::Display && &job.key == key)
+            !look.is_neutral()
+                && self
+                    .jobs
+                    .iter()
+                    .any(|job| job.kind == Kind::Display && &job.key == key && !job.outlives_raw(look))
         });
         self.display = wanted;
         if follows {
@@ -1101,7 +1386,7 @@ impl DevelopLoader {
         let (base, full, token) = (current.base.clone(), current.full, current.token);
         let (width, height) = (current.width, current.height);
         match look {
-            Some(look) if look.is_neutral() => Some(Developed::unedited(base, width, height)),
+            Some(look) if look.is_neutral() => Some(current.show_unedited()),
             Some(look) => {
                 self.spawn_display(&path, key, base, full, look);
                 None
@@ -1110,7 +1395,7 @@ impl DevelopLoader {
             // unedited photo does not flash in between.
             None => match self.present(&path, &base, full, true, token, width, height) {
                 Shown::Base => Some(Developed::unedited(base, width, height)),
-                Shown::Edited(developed) => Some(developed),
+                Shown::Edited(developed) => Some(*developed),
                 Shown::Hold => None,
             },
         }
@@ -1129,7 +1414,12 @@ impl DevelopLoader {
             return;
         }
         self.dragging = dragging;
-        if dragging || !std::mem::take(&mut self.reduced_asked) {
+        if dragging {
+            return;
+        }
+        if !std::mem::take(&mut self.reduced_asked) {
+            // The zoom may have changed meanwhile.
+            self.sync_sensor(clock);
             return;
         }
         // Whatever a reduced render brings from now on is dropped.
@@ -1149,6 +1439,8 @@ impl DevelopLoader {
             }
         } else if self.entry(&key, &base).is_none() {
             self.spawn_live();
+        } else {
+            self.sync_sensor(clock);
         }
     }
 
@@ -1215,8 +1507,11 @@ impl DevelopLoader {
         self.unchanged.remove(&key);
         self.no_edits = false;
         self.edited_here = true;
-        // Lookups and full-resolution renders of the earlier look.
-        self.cancel_jobs_where(|job| job.key == key && job.kind == Kind::Once);
+        // Lookups and full-resolution renders of the earlier look; and a live one from sensor data that is switched off
+        // now: the new look must not wait for its decode, which has a token of its own.
+        self.cancel_jobs_where(|job| {
+            job.key == key && (job.kind == Kind::Once || (job.kind == Kind::Live && job.outlives_raw(&look)))
+        });
         // Behind a display look: kept, shown when that look is taken away.
         if self.display_of(&key).is_some() {
             return None;
@@ -1227,19 +1522,20 @@ impl DevelopLoader {
             .filter(|current| current.key == key && clock.is_navigation_current(current.token))?;
         current.held = false;
         let (base, full) = (current.base.clone(), current.full);
-        let (width, height) = (current.width, current.height);
+        if let Some(sensor) = &self.sensor {
+            sensor.focus(&key);
+        }
         if look.is_neutral() {
             current.reduced = false;
-            return Some(Developed::unedited(base, width, height));
+            return Some(current.show_unedited());
         }
         if let Some(entry) = self.entry(&key, &base) {
-            let image = entry.image.clone();
+            let (image, sensor) = (entry.image.clone(), entry.sensor);
             // A live render of an earlier look must not come back over this one (nor evict it).
             self.cancel_jobs_where(|job| job.key == key && job.kind == Kind::Live);
-            if let Some(current) = self.current.as_mut() {
-                current.reduced = false;
-            }
-            return Some(Developed::of(look, image, base, width, height));
+            let current = self.current.as_mut()?;
+            current.reduced = false;
+            return Some(current.show(look, image, sensor));
         }
         // A look that is not being adjusted needs no preview first: the image on screen is edited.
         if saved && full {
@@ -1438,11 +1734,13 @@ impl DevelopLoader {
         outcome: Outcome,
         clock: &GenerationClock,
     ) -> Option<Developed> {
-        let (look, image) = match outcome {
-            Outcome::Edited { look, image } => (look, Some(image)),
-            Outcome::RenderFailed { look } => (look, None),
+        let (look, image, raw_error) = match outcome {
+            Outcome::Edited { look, image } => (look, Some(image), None),
+            Outcome::RenderFailed { look } => (look, None, None),
+            Outcome::RawFailed { look, reason } => (look, None, Some(reason)),
             _ => return self.release_held(clock),
         };
+        let raw_failed = raw_error.is_some();
         // An image of the reduced copy is not the edit of `base`.
         if let Some(base) = base.filter(|_| !job.reduced) {
             self.remember(Entry {
@@ -1451,6 +1749,8 @@ impl DevelopLoader {
                 full: job.full,
                 look: look.clone(),
                 image: image.clone(),
+                sensor: job.sensor,
+                raw_error,
                 stale: false,
             });
         }
@@ -1466,18 +1766,21 @@ impl DevelopLoader {
         if !job.full && current.full && self.entry(&job.key, &current.base).is_some() {
             return None;
         }
-        let (on_screen, width, height) = (current.base.clone(), current.width, current.height);
         let shows_reduced = current.reduced;
         let behind = wanted.is_some_and(|wanted| wanted != look);
         let developed = match image {
-            Some(image) => {
-                if let Some(current) = self.current.as_mut() {
-                    current.held = false;
-                    current.reduced = job.reduced;
-                }
-                // The crop of the render, not the latest one: it belongs to these pixels.
-                Some(Developed::of(look, Some(image), on_screen, width, height))
-            }
+            // The crop of the render, not the latest one: it belongs to these pixels.
+            Some(image) => self.current.as_mut().map(|current| {
+                current.held = false;
+                current.reduced = job.reduced;
+                current.show(look, Some(image), job.sensor)
+            }),
+            // The picture itself, not the development of earlier values.
+            None if raw_failed => self.current.as_mut().map(|current| {
+                current.held = false;
+                current.reduced = false;
+                current.show_unedited()
+            }),
             // The last reduced image stays while the drag goes on: its end renders in full.
             None if job.reduced && shows_reduced => None,
             None => self.release_held(clock),
@@ -1502,14 +1805,12 @@ impl DevelopLoader {
             .filter(|current| current.key == key && clock.is_navigation_current(current.token))?;
         let entry = self.entry(key, &current.base);
         if is_current_base || !respawn {
-            if let Some((look, image)) =
-                entry.and_then(|entry| entry.image.clone().map(|image| (entry.look.clone(), image)))
+            if let Some((look, image, sensor)) =
+                entry.and_then(|entry| Some((entry.look.clone(), entry.image.clone()?, entry.sensor)))
             {
-                let developed = Developed::of(look, Some(image), current.base.clone(), current.width, current.height);
-                if let Some(current) = self.current.as_mut() {
-                    current.held = false;
-                }
-                return Some(developed);
+                let current = self.current.as_mut()?;
+                current.held = false;
+                return Some(current.show(look, Some(image), sensor));
             }
             return self.release_held(clock);
         }
@@ -1531,7 +1832,7 @@ impl DevelopLoader {
             .filter(|current| (current.held || current.reduced) && clock.is_navigation_current(current.token))?;
         current.held = false;
         current.reduced = false;
-        Some(Developed::unedited(current.base.clone(), current.width, current.height))
+        Some(current.show_unedited())
     }
 
     /// The image on screen is not one of a photo any more (cleared, a thumbnail, a multi-photo view).
@@ -1553,8 +1854,10 @@ impl DevelopLoader {
         self.current = None;
         self.end_reduced();
         self.planes.clear();
+        self.focus_sensor(&key);
         self.cancel_jobs_where(|job| job.key != key);
-        self.edits.retain(|entry| !entry.full);
+        // A development that failed is tried again when the photo comes back.
+        self.edits.retain(|entry| !entry.full && entry.raw_error.is_none());
     }
 
     /// No single photo is on screen any more (survey, cleared view): its jobs and full-resolution edit go.
@@ -1566,15 +1869,17 @@ impl DevelopLoader {
         self.display = None;
         self.end_reduced();
         self.planes.clear();
+        self.focus_sensor("");
         self.cancel_jobs_where(|_| true);
         self.edits.retain(|entry| !entry.full);
     }
 
-    /// The photo is left: no drag of it goes on, and its reduced copy is freed.
+    /// The photo is left: no drag or Refresh of it goes on, and its reduced copy is freed.
     fn end_reduced(&mut self) {
         self.dragging = false;
         self.reduced_asked = false;
         self.reduced_copy = None;
+        self.refreshed = None;
     }
 
     /// The file at `path` changed, or another file may be there now.
@@ -1584,6 +1889,9 @@ impl DevelopLoader {
         }
         let key = ignore_case_key(path);
         self.planes.clear();
+        if let Some(sensor) = &self.sensor {
+            sensor.forget(&key);
+        }
         self.cancel_jobs_where(|job| job.key == key);
         self.edits.retain(|entry| entry.key != key);
         self.unchanged.remove(&key);
@@ -1611,6 +1919,9 @@ impl DevelopLoader {
             .iter()
             .map(|(old, new)| (ignore_case_key(old), (ignore_case_key(new), new.as_str())))
             .collect();
+        if let Some(sensor) = &self.sensor {
+            sensor.rename(&moved);
+        }
         let taken: HashSet<&str> = moved.values().map(|(key, _)| key.as_str()).collect();
         let replaced = |key: &str| taken.contains(key) && !moved.contains_key(key);
         let interrupted = self.current.as_ref().is_some_and(|current| {
@@ -1662,6 +1973,7 @@ impl DevelopLoader {
     /// Another folder (or a reload): the edits are read again.
     pub(crate) fn reset(&mut self) {
         self.drop_everything();
+        self.focus_sensor("");
         self.end_reduced();
         self.display = None;
         self.no_edits = false;
@@ -1787,9 +2099,13 @@ impl DevelopLoader {
             })
         });
         // Only what is put on screen at each move; a base not known yet is the preview, measured on the worker.
-        let reduce = self.dragging && kind != Kind::Once && base.as_ref().is_none_or(is_large);
+        // A sensor base is made by the job: it can be far larger than the shown image, however small that is.
+        let raw = look.as_ref().is_some_and(|look| look.raw.is_on());
+        let reduce = self.dragging && kind != Kind::Once && (raw || base.as_ref().is_none_or(is_large));
         self.reduced_asked |= reduce;
         let copy = self.reduced_copy.clone().filter(|_| reduce);
+        let whole =
+            !reduce && self.needs_whole_sensor() && self.current.as_ref().is_some_and(|current| current.key == key);
         // A prefetch leaves the planes of the photo on screen alone.
         let lease = (kind != Kind::Once || base.is_some()).then(|| self.planes.lease());
         self.jobs.push(Job {
@@ -1803,7 +2119,13 @@ impl DevelopLoader {
             kind,
             look: look.clone(),
             reduced: reduce,
+            developing: false,
+            sensor: None,
+            whole,
         });
+        let sensor = self.sensor.clone();
+        // A neighbour's sensor data is never decoded ahead.
+        let prefetch = kind == Kind::Once && base.is_none();
         let service = Arc::clone(&self.service);
         let inbox = self.inbox.clone();
         let path = path.to_owned();
@@ -1824,6 +2146,21 @@ impl DevelopLoader {
                             stale,
                             reduce.then_some(copy),
                             lease.as_ref(),
+                            &SensorJob {
+                                sensor: sensor.as_deref(),
+                                prefetch,
+                                whole,
+                                developing: &|| {
+                                    inbox.send(Done {
+                                        id,
+                                        base: None,
+                                        outcome: Outcome::Developing,
+                                        reduced: None,
+                                        low: false,
+                                        sensor: None,
+                                    });
+                                },
+                            },
                             &cancel,
                         )
                     },
@@ -1834,6 +2171,8 @@ impl DevelopLoader {
                             base: None,
                             outcome: Outcome::Failed,
                             reduced: None,
+                            low: false,
+                            sensor: None,
                         })
                     },
                 );
@@ -1924,6 +2263,25 @@ fn leased<T>(lease: Option<&PlaneLease>, work: impl FnOnce() -> T) -> T {
     }
 }
 
+/// Most pixels of the sensor base that takes the place of a picture of `shown` pixels; `low` while it is dragged.
+/// The base is reduced by whole factors only: a limit of exactly `shown` would halve both sides of a sensor a few pixels
+/// larger. With four times as many, the base is never smaller than the picture (or is the whole sensor). A dragged base
+/// is also held to [`LIVE_PIXELS`], so it may be smaller than the picture until the drag ends.
+fn sensor_pixels(shown: i64, low: bool) -> i64 {
+    let still = shown.saturating_mul(4);
+    if low { still.min(LIVE_PIXELS) } else { still }
+}
+
+/// What a job needs to develop from sensor data.
+struct SensorJob<'a> {
+    sensor: Option<&'a RawSensor>,
+    prefetch: bool,
+    /// The base is made without a pixel limit, unless it is one of a drag.
+    whole: bool,
+    /// Told before sensor data is decoded.
+    developing: &'a dyn Fn(),
+}
+
 /// The worker job: look the edit up (unless known), get the preview (for a prefetch), render. `None` once canceled.
 /// A lookup that answers `stale` ends there: the image made with that look is still held. With `reduce` (the copy made
 /// before, if any) a large base is rendered from its reduced copy. With a `lease` the render may keep what it made.
@@ -1940,6 +2298,7 @@ fn develop(
     stale: Option<EditLook>,
     reduce: Option<Option<ReducedCopy>>,
     lease: Option<&PlaneLease>,
+    raw: &SensorJob<'_>,
     cancel: &CancelToken,
 ) -> Option<Done> {
     let done = |base, outcome| {
@@ -1948,6 +2307,8 @@ fn develop(
             base,
             outcome,
             reduced: None,
+            low: false,
+            sensor: None,
         })
     };
     if cancel.is_canceled() {
@@ -1965,6 +2326,9 @@ fn develop(
     };
     if cancel.is_canceled() {
         return None;
+    }
+    if look.raw.is_on() && raw.prefetch {
+        return done(base, Outcome::Confirmed { look });
     }
     let (base, original) = match base {
         Some(base) => (base, original.unwrap_or((0, 0))),
@@ -1991,8 +2355,51 @@ fn develop(
     if cancel.is_canceled() {
         return None;
     }
-    let reduced = reduce.and_then(|kept| leased(lease, || reduced_of(&base, kept, &look, cancel)));
-    let rendered = reduced.as_ref().map_or(&base, |reduced| &reduced.copy);
+    let mut from_sensor = None;
+    let mut low = false;
+    // The base made from sensor data takes the place of the preview before anything else: the spots, the reduced copy
+    // and the stages all work on it, and what they keep is known by its buffer.
+    let (picture, original) = if look.raw.is_on() {
+        let Some(sensor) = raw.sensor else {
+            let reason = "no decoder for sensor data".to_owned();
+            return done(Some(base), Outcome::RawFailed { look, reason });
+        };
+        // Not smaller than the picture it takes the place of.
+        let shown = base.as_pixels().map_or(i64::MAX, |pixels| {
+            i64::from(pixels.width()) * i64::from(pixels.height())
+        });
+        low = reduce.is_some();
+        let max_pixels = if raw.whole && !low {
+            i64::MAX
+        } else {
+            sensor_pixels(shown, low)
+        };
+        let key = ignore_case_key(path);
+        if !sensor.is_held(&key) {
+            (raw.developing)();
+        }
+        match sensor.base(path, &key, &look.raw, max_pixels, low, cancel) {
+            Ok(made) => {
+                from_sensor = Some(SensorPicture {
+                    size: made.sensor,
+                    width: made.pixels.width(),
+                    limited: made.limited,
+                });
+                (PlatformImage::Pixels(made.pixels), made.sensor)
+            }
+            Err(SensorError::Canceled) if cancel.is_canceled() => return None,
+            Err(SensorError::Canceled) => return done(Some(base), Outcome::Failed),
+            Err(SensorError::Failed(reason)) => {
+                AppLog::global().error(&format!("RAW development failed path={path}: {reason}"), None);
+                return done(Some(base), Outcome::RawFailed { look, reason });
+            }
+        }
+    } else {
+        (base.clone(), original)
+    };
+    // A sensor base made for a drag is small enough already.
+    let reduced = reduce.and_then(|kept| leased(lease, || reduced_of(&picture, kept, &look, cancel)));
+    let rendered = reduced.as_ref().map_or(&picture, |reduced| &reduced.copy);
     // Of the buffer really rendered. An image without pixels has no size.
     let scale = rendered.as_pixels().map_or(RenderScale::FULL, |pixels| {
         RenderScale::of((pixels.width(), pixels.height()), original)
@@ -2014,22 +2421,59 @@ fn develop(
         Err(LookError::Canceled) => return None,
         Err(error) => {
             AppLog::global().error(&format!("Edit render failed path={path}"), Some(&error));
-            Outcome::RenderFailed { look }
+            // The preview stays on screen: for a sensor development that must be said.
+            if look.raw.is_on() {
+                let reason = error.to_string();
+                Outcome::RawFailed { look, reason }
+            } else {
+                Outcome::RenderFailed { look }
+            }
         }
     };
+    let sensor = from_sensor.filter(|_| matches!(outcome, Outcome::Edited { .. }));
     Some(Done {
         id,
         base: Some(base),
         outcome,
         reduced,
+        low,
+        sensor,
     })
 }
 
 #[cfg(test)]
 mod tests {
+    use pr_core::edit::recipe::RawRecipe;
+    use pr_imaging::develop::raw_base::make_base;
     use pr_imaging::pixels::{PixelBuffer, PixelLayout};
+    use pr_imaging::raw_linear::LinearImage;
 
     use super::*;
+
+    fn developed_size(width: i32, height: i32, max_pixels: i64) -> (i32, i32) {
+        let image = LinearImage {
+            width,
+            height,
+            rgb: vec![0; usize::try_from(width * height * 3).expect("size")],
+            scale: 1.0,
+        };
+        let base = make_base(&image, &RawRecipe::default(), max_pixels).expect("base");
+        (base.width(), base.height())
+    }
+
+    #[test]
+    fn a_sensor_slightly_larger_than_the_picture_is_not_halved() {
+        let shown = 600 * 400;
+        assert_eq!(developed_size(604, 402, sensor_pixels(shown, false)), (604, 402));
+        // Twice the picture: still the whole sensor. Five times: halved, and not below the picture.
+        assert_eq!(developed_size(851, 567, sensor_pixels(shown, false)), (851, 567));
+        assert_eq!(developed_size(1348, 900, sensor_pixels(shown, false)), (674, 450));
+        assert_eq!(sensor_pixels(shown, true), 960_000);
+        // A preview below the drag limit: the drag still stops at the limit, not at four times the preview.
+        assert_eq!(sensor_pixels(2400 * 1600, true), LIVE_PIXELS);
+        assert_eq!(sensor_pixels(i64::MAX, true), LIVE_PIXELS);
+        assert_eq!(sensor_pixels(i64::MAX, false), i64::MAX);
+    }
 
     /// 400 bytes.
     fn image() -> Option<PlatformImage> {
@@ -2045,6 +2489,8 @@ mod tests {
             full,
             look: EditLook::default(),
             image: image(),
+            sensor: None,
+            raw_error: None,
             stale: false,
         })
     }

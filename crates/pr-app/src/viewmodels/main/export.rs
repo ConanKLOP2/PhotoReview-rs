@@ -112,6 +112,8 @@ impl MainViewModel {
         cancel: CancelToken,
         planned: Option<(Arc<dyn FileSystem>, FileStat)>,
     ) {
+        // The export decodes the sensor data itself.
+        self.presenter.release_raw_sensor();
         let id = self.next_export_id();
         self.export.running = Some(Running {
             id,
@@ -221,6 +223,8 @@ impl MainViewModel {
             unsaved,
             options: self.export.options,
         };
+        // The export decodes the sensor data itself.
+        self.presenter.release_raw_sensor();
         let id = self.next_export_id();
         let cancel = CancelToken::new();
         self.export.running = Some(Running {

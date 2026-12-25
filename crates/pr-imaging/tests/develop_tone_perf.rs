@@ -10,7 +10,8 @@ use pr_imaging::develop::plane_cache::PlaneCache;
 use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
 use pr_imaging::develop::render::{render_look, render_tone};
 use pr_imaging::develop::{
-    COLOR_BANDS, ColorMix, CropRecipe, Detail, DevelopTone, Geometry, LensRecipe, Look, Presence, ToneRecipe, Vignette,
+    COLOR_BANDS, ColorMix, CropRecipe, Detail, DevelopTone, Geometry, LensRecipe, Look, Presence, RawRecipe,
+    ToneRecipe, Vignette,
 };
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
@@ -79,6 +80,7 @@ fn every_stage() -> Look {
             ..CropRecipe::default()
         }),
         lens: LensRecipe::default(),
+        raw: RawRecipe::default(),
         locals: None,
     }
 }

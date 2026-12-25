@@ -20,6 +20,7 @@ pub mod metadata;
 pub mod metadata_index;
 pub mod multi_detail;
 pub mod presenter;
+pub mod raw_sensor;
 pub mod rename;
 pub mod sibling_navigator;
 pub mod sink_callbacks;

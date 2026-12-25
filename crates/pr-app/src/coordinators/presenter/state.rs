@@ -12,6 +12,7 @@ use pr_core::abstractions::{FileStat, FileSystem, UiScheduler};
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::diagnostics::metrics::ReviewMetrics;
+use pr_core::edit::recipe::RawRecipe;
 use pr_core::io::navigation_stat::NavigationStatWorker;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::model::LoadingMode;
@@ -24,6 +25,7 @@ use pr_imaging::cache::thumbnails::{ThumbnailCache, ThumbnailResult};
 use pr_imaging::cache_key::ImageCacheKey;
 use pr_imaging::decode_types::{DecodedImage, PlatformImage};
 use pr_imaging::develop::plane_cache::PlaneCache;
+use pr_imaging::pixels::PixelBuffer;
 use pr_imaging::service::{PreviewError, PreviewImage, PreviewImageService, PreviewResult};
 
 use crate::coordinators::traits::{IPreloadController, IPresentationSink};
@@ -38,6 +40,7 @@ use crate::viewmodels::survey::SurveyViewModel;
 
 use crate::coordinators::develop::{DevelopLoader, Developed, EditLook, EditSource, Shown, ToneRenderer};
 use crate::coordinators::multi_detail::MultiDetailLoader;
+use crate::coordinators::raw_sensor::{RawSensorBackend, RawState};
 
 use super::compare_pair::{BusyRetryDelay, ComparePairCache, default_busy_retry_delay};
 use super::missing::MissingRun;
@@ -794,6 +797,36 @@ impl ImagePresenter {
     /// Rust-only (E3): connects the edits and the renderer that shows them. Once, before the first present.
     pub fn set_develop(&mut self, source: Arc<dyn EditSource>, renderer: ToneRenderer) {
         self.develop.set_backend(source, renderer);
+    }
+
+    /// Rust-only: connects the decoder of "develop from sensor data". Without it such a photo keeps its preview.
+    pub fn set_raw_sensor(&mut self, backend: RawSensorBackend) {
+        self.develop.set_raw_sensor(backend);
+    }
+
+    /// Rust-only: what is to be said about the sensor development of the photo on screen.
+    pub fn raw_state(&self) -> Option<RawState> {
+        self.develop.raw_state(&self.clock)
+    }
+
+    /// Rust-only: `None` without a decoder of sensor data connected; inside, why it cannot be used.
+    pub(crate) fn raw_unavailable(&self) -> Option<Option<&str>> {
+        self.develop.raw_sensor().map(|sensor| sensor.unavailable())
+    }
+
+    /// Rust-only: the developed picture of `path` with `recipe`, when this session made one.
+    pub(crate) fn raw_thumbnail(&self, path: &str, recipe: &RawRecipe) -> Option<Arc<PixelBuffer>> {
+        self.develop.raw_sensor()?.thumbnail(&ignore_case_key(path), recipe)
+    }
+
+    /// Rust-only: frees the sensor data; an export decodes its own.
+    pub(crate) fn release_raw_sensor(&self) {
+        self.develop.release_sensor();
+    }
+
+    /// Rust-only: low-resource mode keeps the sensor data reduced.
+    pub(crate) fn set_raw_low_resource(&mut self, on: bool) {
+        self.develop.set_low_resource(on);
     }
 
     /// Rust-only (Develop): the analysis planes kept for the photo on screen.

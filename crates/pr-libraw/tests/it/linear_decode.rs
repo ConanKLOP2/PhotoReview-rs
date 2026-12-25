@@ -295,20 +295,20 @@ fn an_eight_bit_or_short_image_is_rejected() {
 }
 
 #[test]
-fn linear_peak_is_sixteen_bytes_per_bayer_pixel_and_twenty_two_for_linear_data() {
+fn linear_peak_is_nineteen_bytes_per_bayer_pixel_and_twenty_five_for_linear_data() {
     let estimate = |family| estimate_linear_peak_bytes(100, 100, 100, 100, family);
 
-    assert_eq!(estimate(RawBufferFamily::Bayer), 160_000);
-    assert_eq!(estimate(RawBufferFamily::Linear), 220_000);
-    assert_eq!(estimate(RawBufferFamily::Float), 380_000);
+    assert_eq!(estimate(RawBufferFamily::Bayer), 190_000);
+    assert_eq!(estimate(RawBufferFamily::Linear), 250_000);
+    assert_eq!(estimate(RawBufferFamily::Float), 410_000);
     // An unknown sensor size is taken from the output size; a larger sensor counts in full.
     assert_eq!(
         estimate_linear_peak_bytes(100, 100, 0, 0, RawBufferFamily::Bayer),
-        160_000
+        190_000
     );
     assert_eq!(
         estimate_linear_peak_bytes(100, 100, 200, 100, RawBufferFamily::Bayer),
-        180_000
+        210_000
     );
     assert_eq!(estimate_linear_peak_bytes(0, 100, 100, 100, RawBufferFamily::Bayer), 0);
 }
@@ -323,13 +323,13 @@ fn a_decode_that_does_not_fit_in_memory_is_refused_before_unpack() {
         ..script()
     };
     let log = Log::default();
-    let error = decoder(large.clone(), &log, 159_999)
+    let error = decoder(large.clone(), &log, 189_999)
         .decode_linear(&request("C:\\x.raw"), HighlightMode::Clip, &CancelToken::new())
         .expect_err("one byte short");
     assert_eq!(error.message(), NOT_ENOUGH_MEMORY_MESSAGE);
     assert!(!log.lines().iter().any(|line| line == "unpack"), "{:?}", log.lines());
 
-    decoder(large, &Log::default(), 160_000)
+    decoder(large, &Log::default(), 190_000)
         .decode_linear(&request("C:\\x.raw"), HighlightMode::Clip, &CancelToken::new())
         .expect("exactly fits");
 }

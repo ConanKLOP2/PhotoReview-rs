@@ -66,6 +66,31 @@ pub enum WorkspaceEvent {
     EditedThumbnails(Vec<EditedThumbnail>),
 }
 
+/// One counter per [`PanelKind`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PanelRevisions([u64; panels::ALL.len()]);
+
+// By hand: the standard library has no `Default` for arrays of more than 32 entries.
+impl Default for PanelRevisions {
+    fn default() -> Self {
+        Self([0; panels::ALL.len()])
+    }
+}
+
+impl std::ops::Index<usize> for PanelRevisions {
+    type Output = u64;
+
+    fn index(&self, index: usize) -> &u64 {
+        &self.0[index]
+    }
+}
+
+impl std::ops::IndexMut<usize> for PanelRevisions {
+    fn index_mut(&mut self, index: usize) -> &mut u64 {
+        &mut self.0[index]
+    }
+}
+
 /// Counters a panel compares to know whether its snapshot is out of date (plan section 1.5).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Revisions {
@@ -84,7 +109,7 @@ pub struct Revisions {
     /// The selected photos.
     pub selection: u64,
     /// Data of the panels' workers, one counter per [`PanelKind`].
-    pub panels: [u64; panels::ALL.len()],
+    pub panels: PanelRevisions,
 }
 
 /// The workspace state of the view model.
@@ -114,7 +139,7 @@ pub(super) struct WorkspaceState {
     sides_shown: (bool, bool),
     /// The filter bar of the grid is asked for. For this window only, not in `workspace.json`.
     filter_bar: bool,
-    panels_rev: [u64; panels::ALL.len()],
+    panels_rev: PanelRevisions,
     panel_states: PanelStates,
     pub(super) thumbnails: ThumbnailState,
 }
@@ -165,6 +190,7 @@ impl MainViewModel {
     /// Tells the preload and the preview cache. The preload is narrowed before the cache is trimmed, and widened only
     /// after the cache has its room again.
     fn apply_low_resource(&mut self, on: bool) {
+        self.presenter.set_raw_low_resource(on);
         if on && let Some(preload) = &self.preload_controller {
             preload.set_low_resource(true);
         }

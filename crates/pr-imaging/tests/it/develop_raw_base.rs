@@ -1,6 +1,6 @@
 //! Tests for `pr_imaging::develop::raw_base` (Rust-only feature): there is no C# test to port.
 
-use pr_imaging::develop::raw_base::{RawBaseError, RawRecipe, make_base};
+use pr_imaging::develop::raw_base::{RawBaseError, RawRecipe, make_base, reduce_linear};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_imaging::raw_linear::LinearImage;
 
@@ -269,4 +269,20 @@ fn damaged_images_are_refused() {
             source.scale
         );
     }
+}
+
+#[test]
+fn reduced_sensor_data_is_the_mean_of_its_blocks_in_linear_light() {
+    let source = image(3, 1, 2.0, &[[10, 20, 30], [20, 40, 60], [7, 8, 9]]);
+
+    let reduced = reduce_linear(&source, 2).expect("reduce").expect("smaller");
+
+    assert_eq!((reduced.width, reduced.height), (2, 1));
+    assert_eq!(reduced.rgb, [15, 30, 45, 7, 8, 9]);
+    assert_eq!(reduced.scale, 2.0);
+    assert_eq!(reduce_linear(&source, 3), Ok(None));
+    assert_eq!(
+        reduce_linear(&image(3, 1, 1.0, &[[1, 2, 3]]), 1),
+        Err(RawBaseError::InvalidImage)
+    );
 }

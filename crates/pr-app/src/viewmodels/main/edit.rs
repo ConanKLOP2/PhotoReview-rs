@@ -22,9 +22,10 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use pr_core::abstractions::UiAction;
+use pr_core::catalog::types::is_raw_path;
 use pr_core::edit::local::Point;
 use pr_core::edit::preset::{EditClipboard, Preset, PresetStore, PresetValues, SaveOutcome, preset_name};
-use pr_core::edit::recipe::{CropRecipe, CropRect, EditRecipe, Geometry, LensRecipe, Vignette};
+use pr_core::edit::recipe::{CropRecipe, CropRect, EditRecipe, Geometry, LensRecipe, RawRecipe, Vignette};
 use pr_core::edit::store::Fingerprint;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
@@ -37,6 +38,7 @@ use super::masks::{MaskTool, SpotFinder, SpotSearch, find_spot_source};
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::{EditHandle, EditLook, EditSource, LOCALS_LOST, is_photo_changed};
 use crate::coordinators::latest_job::LatestJob;
+use crate::coordinators::raw_sensor::RawState;
 use crate::coordinators::zoom_detail::{IndicatorDelay, catch_job, default_indicator_delay};
 use crate::input::primitives::PointD;
 use crate::input::review_command::{ReviewCommand, ReviewCommandType};
@@ -45,10 +47,22 @@ use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::edit::{EditAction, EditMenuState};
 use crate::overlay::edit_panel::ROW_IDS;
 use crate::overlay::model::EditPanelModel;
-use crate::viewmodels::edit::{EDIT_SAVE_DELAY, EditParam, MixAxis, PendingSave, SaveQueue};
+use crate::viewmodels::edit::{EDIT_SAVE_DELAY, EditParam, MixAxis, PendingSave, RawField, SaveQueue};
 use crate::viewmodels::edit_history::EditHistory;
 use crate::workspace::crop::{CropPart, dragged};
 use crate::workspace::panels::mask_overlay::PictureCache;
+use crate::workspace::panels::{PanelKind, edit_rows};
+
+/// What the RAW panel shows of the photo in edit mode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawPanelInfo {
+    pub raw: RawRecipe,
+    /// Why no photo can be developed from sensor data.
+    pub unavailable: Option<String>,
+    /// The photo shown is not the RAW of its pair: the RAW is to be shown.
+    pub pair_hint: bool,
+    pub state: Option<RawState>,
+}
 
 /// Thread names of the three jobs.
 const OPEN_THREAD: &str = "PhotoReviewRs.EditOpen";
@@ -102,6 +116,8 @@ pub enum EditEvent {
 pub(super) enum Held {
     /// The slider of a parameter, or the crop frame.
     Param(EditParam),
+    /// The slider of a sensor value.
+    Raw(RawField),
     /// A slider of the selected mask.
     MaskSlider,
     /// A mask on the photo.
@@ -206,6 +222,8 @@ pub(super) struct EditMode {
     /// The red picture of the selected mask, as last made.
     pub(super) mask_picture: PictureCache,
     pub(super) spot_finder: SpotFinder,
+    /// The sensor development notice last shown.
+    shown_raw: Option<RawState>,
 }
 
 impl Default for EditMode {
@@ -229,6 +247,7 @@ impl Default for EditMode {
             crop_free: false,
             mask_picture: PictureCache::default(),
             spot_finder: Arc::new(find_spot_source),
+            shown_raw: None,
         }
     }
 }
@@ -300,11 +319,14 @@ fn with_white_balance(recipe: EditRecipe, balance: WhiteBalance) -> EditRecipe {
 /// What Before shows: the unedited photo, in the same quarter turn. It has no lens correction; that keeps the size of
 /// the picture, so Before and After share their frame and only what the correction moves differs.
 fn before_look(recipe: &EditRecipe) -> EditLook {
+    let look = EditLook::of(recipe);
     EditLook {
         geometry: Geometry {
-            turns: EditLook::of(recipe).geometry.turns,
+            turns: look.geometry.turns,
             straighten: 0,
         },
+        // A RAW developed from its sensor data keeps that base.
+        raw: look.raw,
         ..EditLook::default()
     }
 }
@@ -759,7 +781,7 @@ impl MainViewModel {
         let session = self.edit.session.as_ref()?;
         match session.drag.as_ref()?.held {
             Held::Param(param) => Some(param),
-            Held::MaskSlider | Held::MaskShape => None,
+            Held::Raw(_) | Held::MaskSlider | Held::MaskShape => None,
         }
     }
 
@@ -767,6 +789,120 @@ impl MainViewModel {
     pub(super) fn held_by_drag(&self) -> Option<Held> {
         let session = self.edit.session.as_ref()?;
         session.drag.as_ref().map(|drag| drag.held)
+    }
+
+    /// The panel whose slider (or crop frame) is held. `None` also for a mask on the photo: it is dragged without the
+    /// panel of the masks.
+    pub(crate) fn edit_drag_panel(&self) -> Option<PanelKind> {
+        match self.held_by_drag()? {
+            Held::Param(param) => Some(edit_rows::panel_of(param)),
+            Held::Raw(_) => Some(PanelKind::Raw),
+            Held::MaskSlider => Some(PanelKind::Masks),
+            Held::MaskShape => None,
+        }
+    }
+
+    /// What the RAW panel shows: for a RAW in edit mode, and for the other half of a RAW pair. `None` otherwise, and
+    /// without a decoder of sensor data.
+    pub fn raw_panel_info(&self) -> Option<RawPanelInfo> {
+        let unavailable = self.presenter.raw_unavailable()?.map(str::to_owned);
+        let session = self.edit.session.as_ref()?;
+        let recipe = &session.handle.as_ref()?.recipe;
+        let pair_hint = !is_raw_path(&session.photo);
+        if pair_hint {
+            let paired = self
+                .catalog
+                .find(&session.photo)
+                .and_then(|entry| entry.capture_group.as_ref())
+                .is_some_and(|group| group.paths().iter().any(|path| is_raw_path(path)));
+            if !paired {
+                return None;
+            }
+        }
+        Some(RawPanelInfo {
+            raw: recipe.raw,
+            unavailable,
+            pair_hint,
+            state: self.presenter.raw_state(),
+        })
+    }
+
+    /// A RAW command for `photo` of folder load `folder_epoch` would act on the session now.
+    fn raw_target(&self, photo: &str, folder_epoch: i64) -> bool {
+        self.takes_commands_for(photo, folder_epoch) && is_raw_path(photo) && self.presenter.raw_unavailable().is_some()
+    }
+
+    /// Switches "develop from sensor data" on (with neutral sensor values) or off, as one step. It is not switched on
+    /// while the decoder cannot be used.
+    pub fn raw_toggle(&mut self, photo: &str, folder_epoch: i64) -> ChangeSet {
+        if !self.raw_target(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        let on = self.edit_recipe().is_some_and(|recipe| recipe.raw.is_on());
+        if !on && !matches!(self.presenter.raw_unavailable(), Some(None)) {
+            return ChangeSet::default();
+        }
+        self.change_edit(Gesture::Step, move |_, mut recipe| {
+            recipe.raw = if on {
+                RawRecipe::default()
+            } else {
+                RawRecipe {
+                    source: 1,
+                    ..RawRecipe::default()
+                }
+            };
+            recipe
+        })
+    }
+
+    /// Sets a sensor value as one step.
+    pub fn raw_set(&mut self, photo: &str, folder_epoch: i64, field: RawField, value: i32) -> ChangeSet {
+        if !self.raw_target(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        self.change_edit(Gesture::Step, move |_, recipe| field.set_to(recipe, value))
+    }
+
+    /// A slider of a sensor value is dragged to `value`; [`Self::edit_drag_end`] ends it.
+    pub fn raw_drag(&mut self, photo: &str, folder_epoch: i64, field: RawField, value: i32) -> ChangeSet {
+        if !self.raw_target(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        let gesture = self.drag_gesture();
+        self.change_held(gesture, Held::Raw(field), move |_, recipe| field.set_to(recipe, value))
+    }
+
+    /// Shows or clears the line about the sensor development of the photo on screen. Shows it again when the status
+    /// line went blank under it (another photo with the same state, edit mode left): the preview must not pass for the
+    /// developed photo. Another message on the line stays.
+    pub(super) fn sync_raw_notice(&mut self) -> ChangeSet {
+        let now = self.presenter.raw_state();
+        let lost = now.is_some() && self.event_status.text.is_empty();
+        if now == self.edit.shown_raw && !lost {
+            return ChangeSet::default();
+        }
+        self.edit.shown_raw.clone_from(&now);
+        let mut result = match &now {
+            Some(state) => self.show_raw_state(state),
+            None => self.clear_edit_status(),
+        };
+        // The panel says it too.
+        self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
+        result.metadata = true;
+        result.workspace |= self.workspace_layout_on();
+        result
+    }
+
+    fn show_raw_state(&mut self, state: &RawState) -> ChangeSet {
+        let text = self.with_ctx(|ctx| {
+            let code = ctx.texts.code();
+            match state {
+                RawState::Developing => text_for(code, FeatureText::RawDeveloping),
+                RawState::Reduced => text_for(code, FeatureText::RawReduced),
+                RawState::Failed(reason) => text_for(code, FeatureText::RawFailed { reason }),
+            }
+        });
+        self.set_edit_status(text)
     }
 
     /// The crop frame is open.
@@ -1697,24 +1833,29 @@ impl MainViewModel {
         let Some(handle) = &session.handle else {
             return ChangeSet::default();
         };
+        let masking = session.masking.is_some();
+        let text = FeatureText::EditValue {
+            param: session.param,
+            value: session.param.value(&handle.recipe),
+        };
         if self.is_before_shown() {
             let mut result = self.show_before_status();
             // The status line may read the same while another parameter is chosen: the panel repaints.
             result.metadata = true;
             return result;
         }
+        // The preview on screen must not pass for the developed photo, whatever tool is open.
+        if let Some(state @ (RawState::Developing | RawState::Failed(_))) = self.presenter.raw_state() {
+            return self.show_raw_state(&state);
+        }
         if session.picking.is_some() {
             let text = self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::PickNeutralHint));
             return self.set_edit_status(text);
         }
         // The chosen parameter of the photo is not what the mask tool changes.
-        if session.masking.is_some() {
+        if masking {
             return self.clear_edit_status();
         }
-        let text = FeatureText::EditValue {
-            param: session.param,
-            value: session.param.value(&handle.recipe),
-        };
         let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), text));
         self.set_edit_status(text)
     }
@@ -1752,6 +1893,7 @@ impl MainViewModel {
         let mut result = shown;
         result.merge(self.sync_develop_detail());
         result.merge(self.clear_edit_status());
+        result.merge(self.sync_raw_notice());
         // The panel goes away.
         result.metadata = true;
         result.workspace = self.workspace_layout_on();
