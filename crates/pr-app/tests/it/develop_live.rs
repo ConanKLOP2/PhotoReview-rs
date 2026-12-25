@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
+use pr_app::coordinators::presenter::state::PresentRequest;
 use pr_app::viewmodels::edit::EditParam;
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
@@ -21,7 +22,7 @@ use pr_imaging::develop::render::LookError;
 use pr_imaging::develop::{RenderScale, ToneRecipe};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
 use support::main_env::{EnvOptions, MainEnv};
-use support::present_helpers::start;
+use support::present_helpers::{present_request, start};
 use support::presenter_fakes::{ImageCall, PresenterFixture};
 use support::preview_fakes::{Gate, lock, sized_image};
 
@@ -291,6 +292,29 @@ fn a_drag_renders_the_reduced_copy_and_its_end_renders_in_full() {
     assert_eq!(rig.renders.sizes(), [SMALL, SMALL, FULL]);
 }
 
+/// Only `photo.jpg` has a stored edit.
+struct EditedShot;
+
+impl EditSource for EditedShot {
+    fn lookup(&self, photo: &str) -> EditAnswer {
+        if photo.ends_with("photo.jpg") {
+            EditAnswer::Edit(look(10))
+        } else {
+            EditAnswer::Unchanged
+        }
+    }
+
+    fn reset(&self) {}
+
+    fn open(&self, photo: &str) -> Result<EditHandle, String> {
+        NoEdits.open(photo)
+    }
+
+    fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError> {
+        NoEdits.save(photo, handle)
+    }
+}
+
 /// Only the second photo has a stored edit.
 struct EditedSecond;
 
@@ -332,6 +356,37 @@ fn the_scale_is_that_of_the_buffer_really_rendered() {
     let reduced = RenderScale::of(SMALL, (6000, 4000));
     assert_eq!(rig.renders.sizes(), [FULL, SMALL, FULL]);
     assert_eq!(*lock(&rig.renders.scales), [preview, reduced, preview]);
+}
+
+#[test]
+fn a_render_restarted_by_a_save_keeps_the_scale_after_its_photo_left_the_screen() {
+    // Two files of one picture: they make a Compare pair.
+    let (shot, copy) = ("photo.jpg", "photo (1).jpg");
+    let mut f = PresenterFixture::new(Arc::new(LargeDecoder::default()), &[shot, copy]);
+    let renders = Arc::new(Renders::default());
+    f.presenter.set_develop(Arc::new(EditedShot), renderer(&renders));
+    let mut rig = Rig { f, renders };
+    let gate = rig.hold_renders();
+    let single = PresentRequest {
+        allow_compare: false,
+        ..PresentRequest::new(0)
+    };
+    present_request(&mut rig.f, single).expect("present");
+    rig.wait_renders(1);
+    // Compare takes the photo off the screen as a single image; its render goes on.
+    start(&mut rig.f, 0);
+    rig.f
+        .pump_until(|f| f.presenter.is_idle() && f.presenter.is_compare_visible());
+
+    let saved = rig.f.path(copy);
+    rig.f.presenter.edit_saved(&saved, true);
+    rig.wait_renders(2);
+    gate.open();
+    rig.settle();
+
+    let preview = RenderScale::of(FULL, (6000, 4000));
+    assert_eq!(rig.renders.sizes(), [FULL, FULL]);
+    assert_eq!(*lock(&rig.renders.scales), [preview, preview]);
 }
 
 #[test]

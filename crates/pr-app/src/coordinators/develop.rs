@@ -406,6 +406,8 @@ struct Job {
     base: Option<PlatformImage>,
     /// `base` is the full-resolution image.
     full: bool,
+    /// The photo's size behind `base`, for the render scale of a restarted job; `None` without a base.
+    original: Option<(i32, i32)>,
     cancel: CancelToken,
     kind: Kind,
     /// The look it was started with; `None` for a lookup.
@@ -880,7 +882,7 @@ impl DevelopLoader {
     /// One render of the display look over `base`; an earlier one is dropped.
     fn spawn_display(&mut self, path: &str, key: String, base: PlatformImage, full: bool, look: EditLook) {
         self.cancel_jobs_where(|job| job.kind == Kind::Display);
-        self.spawn_job(path, key, Some(base), full, Some(look), Kind::Display);
+        self.spawn_job(path, key, Some(base), full, Some(look), Kind::Display, None);
     }
 
     /// A slider or the crop frame is held (`true`) or was let go. Renders started while it is held use a reduced copy of
@@ -1108,7 +1110,15 @@ impl DevelopLoader {
             .jobs
             .iter()
             .filter(|job| job.kind != Kind::Display && !keep.contains(&job.key) && on_screen.as_ref() != Some(&job.key))
-            .map(|job| (job.path.clone(), job.key.clone(), job.base.clone(), job.full))
+            .map(|job| {
+                (
+                    job.path.clone(),
+                    job.key.clone(),
+                    job.base.clone(),
+                    job.full,
+                    job.original,
+                )
+            })
             .collect();
         // These may have read the edits as they were before the save.
         self.cancel_jobs_where(|job| job.kind != Kind::Display && !keep.contains(&job.key));
@@ -1128,8 +1138,9 @@ impl DevelopLoader {
             let (base, full) = (current.base.clone(), current.full);
             self.spawn(&path, key, Some(base), full, None);
         }
-        for (path, key, base, full) in restart {
-            self.spawn(&path, key, base, full, None);
+        for (path, key, base, full, original) in restart {
+            // Its photo need not be on screen any more: the size known at its start goes with it.
+            self.spawn_job(&path, key, base, full, None, Kind::Once, original);
         }
     }
 
@@ -1178,7 +1189,7 @@ impl DevelopLoader {
         let full = current.full && self.service.is_raw_full_decode_request(&current.path);
         let base = (full || !current.full).then(|| current.base.clone());
         let (path, key) = (current.path.clone(), current.key.clone());
-        self.spawn_job(&path, key, base, full, Some(look), Kind::Live);
+        self.spawn_job(&path, key, base, full, Some(look), Kind::Live, None);
     }
 
     /// The end of a live render: shown even when the look has moved on, and then the latest one is rendered.
@@ -1485,9 +1496,10 @@ impl DevelopLoader {
     }
 
     fn spawn(&mut self, path: &str, key: String, base: Option<PlatformImage>, full: bool, look: Option<EditLook>) {
-        self.spawn_job(path, key, base, full, look, Kind::Once);
+        self.spawn_job(path, key, base, full, look, Kind::Once, None);
     }
 
+    #[allow(clippy::too_many_arguments)] // What one job is made of.
     fn spawn_job(
         &mut self,
         path: &str,
@@ -1496,6 +1508,7 @@ impl DevelopLoader {
         full: bool,
         look: Option<EditLook>,
         kind: Kind,
+        original: Option<(i32, i32)>,
     ) {
         let Some((source, renderer)) = self.backend.clone() else {
             return;
@@ -1515,13 +1528,15 @@ impl DevelopLoader {
                     && base.as_ref().is_none_or(|base| same_platform_image(&entry.base, base))
             })
             .map(|entry| entry.look);
-        // The photo's size, for the render scale: known here only for the image on screen. A base not known yet is
-        // measured on the worker; for any other one the size counts as unknown.
-        let original = base.as_ref().map(|base| {
-            self.current
-                .as_ref()
-                .filter(|current| current.key == key && same_platform_image(&current.base, base))
-                .map_or((0, 0), |current| (current.width, current.height))
+        // The photo's size, for the render scale: given by a restart, else known here only for the image on screen. A
+        // base not known yet is measured on the worker; for any other one the size counts as unknown.
+        let original = original.or_else(|| {
+            base.as_ref().map(|base| {
+                self.current
+                    .as_ref()
+                    .filter(|current| current.key == key && same_platform_image(&current.base, base))
+                    .map_or((0, 0), |current| (current.width, current.height))
+            })
         });
         // Only what is put on screen at each move; a base not known yet is the preview, measured on the worker.
         let reduce = self.dragging && kind != Kind::Once && base.as_ref().is_none_or(is_large);
@@ -1533,6 +1548,7 @@ impl DevelopLoader {
             key,
             base: base.clone(),
             full,
+            original,
             cancel: cancel.clone(),
             kind,
             look,
