@@ -9,7 +9,7 @@
 //! are removed by [`spot`].
 //! [`color`] paint. While a slider is dragged a large image is first reduced by [`proxy`].
 //! Local contrast ([`presence`], from the planes of [`analysis`]) is not yet part of a [`Look`].
-//! Round spots are removed by [`spot`].
+//! Round spots are removed by [`spot`]. [`raw_base`] makes the 8-bit base of a RAW photo from its linear sensor data.
 
 pub mod analysis;
 pub mod color;
@@ -19,6 +19,7 @@ pub mod lut;
 pub mod mix;
 pub mod presence;
 pub mod proxy;
+pub mod raw_base;
 pub mod render;
 pub mod spot;
 pub mod vignette;
