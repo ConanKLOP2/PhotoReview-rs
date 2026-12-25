@@ -1,8 +1,9 @@
 //! Rust-only (Develop): the analysis planes and local contrast.
 
 use pr_core::sync::CancelToken;
-use pr_imaging::develop::analysis::{Analysis, AnalysisError};
+use pr_imaging::develop::analysis::{Analysis, AnalysisError, luma};
 use pr_imaging::develop::presence::{Clarity, apply_clarity};
+use pr_imaging::develop::render::premultiply;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
 fn image(width: i32, height: i32, layout: PixelLayout, pixel: impl Fn(usize, usize) -> [u8; 4]) -> PixelBuffer {
@@ -41,6 +42,23 @@ fn middle_row(buffer: &PixelBuffer) -> Vec<u8> {
         .step_by(4)
         .copied()
         .collect()
+}
+
+/// The blue channel of the middle column.
+fn middle_column(buffer: &PixelBuffer) -> Vec<u8> {
+    let stride = usize::try_from(buffer.stride()).expect("stride");
+    let column = usize::try_from(buffer.width() / 2).expect("width");
+    let bytes = buffer.bytes().expect("bytes");
+    bytes.chunks_exact(stride).map(|row| row[column * 4]).collect()
+}
+
+/// Level 51 before `edge` and 204 from it on, counted down the rows when `down`, else across.
+fn step(width: i32, height: i32, edge: usize, down: bool) -> PixelBuffer {
+    image(width, height, PixelLayout::Bgr32, |x, y| {
+        let at = if down { y } else { x };
+        let value = if at < edge { 51 } else { 204 };
+        [value, value, value, 255]
+    })
 }
 
 #[test]
@@ -88,6 +106,42 @@ fn a_hard_step_gets_a_halo_of_about_ten_levels() {
     let high = row.iter().copied().max().expect("samples");
     assert!((40..=42).contains(&low), "{low}");
     assert!((213..=215).contains(&high), "{high}");
+}
+
+#[test]
+fn the_base_is_read_at_the_same_place_in_a_picture_larger_than_its_plane() {
+    let row = middle_row(&clarity(&step(1024, 64, 512, false), 100));
+    let column = middle_column(&clarity(&step(64, 1024, 512, true), 100));
+    assert_eq!(column, row);
+
+    // Three times as large: the planes are the same, and pixel 3k + 1 lies exactly on sample k.
+    let wide = middle_row(&clarity(&step(3072, 192, 1536, false), 100));
+    let tall = middle_column(&clarity(&step(192, 3072, 1536, true), 100));
+    for line in [wide, tall] {
+        let on_samples: Vec<u8> = line.iter().skip(1).step_by(3).copied().collect();
+        assert_eq!(on_samples, row);
+    }
+}
+
+#[test]
+fn a_picture_shared_between_threads_gets_each_pixel_its_own_correction() {
+    let level = |x: usize, y: usize| ((x / 5 * 37 + y / 3 * 11) % 251) as u8;
+    let src = image(1500, 1000, PixelLayout::Bgr32, |x, y| {
+        let value = level(x, y);
+        [value, value, value, 255]
+    });
+    let analysis = analyse(&src);
+    let one = Clarity::new(&analysis, 100).expect("clarity");
+    let expected = image(1500, 1000, PixelLayout::Bgr32, |x, y| {
+        let old = level(x, y);
+        let delta = one.correction(x as f32, y as f32, luma(old, old, old));
+        let value = (f32::from(old) + delta).round().clamp(0.0, 255.0) as u8;
+        [value, value, value, 255]
+    });
+
+    let out = clarity(&src, 100);
+
+    assert!(out.bytes().expect("bytes") == expected.bytes().expect("bytes"));
 }
 
 #[test]
@@ -161,18 +215,29 @@ fn transparent_pixels_count_as_black_and_alpha_is_kept() {
         clear.bytes().expect("bytes")
     );
 
-    let half = image(64, 16, PixelLayout::Pbgra32, |x, _| {
-        let value = if x < 32 { 25 } else { 102 };
-        [value, value, value, 128]
-    });
-    let out = clarity(&half, 100);
-    let bytes = out.bytes().expect("bytes");
-    assert_ne!(bytes, half.bytes().expect("bytes"));
-    assert!(
-        bytes
-            .chunks_exact(4)
-            .all(|p| p[3] == 128 && p[..3].iter().all(|&c| c <= 128))
-    );
+    // Levels 25 and 102 under alpha 128 are the straight levels 50 and 203.
+    let split = |layout, low: u8, high: u8| {
+        image(64, 16, layout, move |x, _| {
+            let value = if x < 32 { low } else { high };
+            [value, value, value, 128]
+        })
+    };
+    let out = clarity(&split(PixelLayout::Pbgra32, 25, 102), 100);
+    let straight = clarity(&split(PixelLayout::Bgr32, 50, 203), 100);
+    let expected: Vec<u8> = straight
+        .bytes()
+        .expect("bytes")
+        .chunks_exact(4)
+        .flat_map(|p| {
+            [
+                premultiply(p[0], 128),
+                premultiply(p[1], 128),
+                premultiply(p[2], 128),
+                p[3],
+            ]
+        })
+        .collect();
+    assert_eq!(out.bytes().expect("bytes"), expected.as_slice());
 }
 
 #[test]
