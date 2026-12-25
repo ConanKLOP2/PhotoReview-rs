@@ -73,6 +73,7 @@ impl MetadataSource for FakeSource {
             rating: Stars::from_value(i64::from(self.disk.lock().expect("disk").unwrap_or(2))),
             flag: FlagValue::Unflagged,
             label: Some("Old".to_owned()),
+            ..Default::default()
         }
     }
 }
@@ -516,7 +517,9 @@ fn photo_source_reads_the_sidecar_with_the_configured_label_names() {
         root.join("a.xmp"),
         concat!(
             r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">"#,
-            r#"<rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:xmpDM="http://ns.adobe.com/xmp/1.0/DynamicMedia/" xmp:Rating="3" xmp:Label="Rouge" xmpDM:pick="-1"/>"#,
+            r#"<rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:xmpDM="http://ns.adobe.com/xmp/1.0/DynamicMedia/" xmp:Rating="3" xmp:Label="Rouge" xmpDM:pick="-1">"#,
+            r#"<dc:subject xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Bag><rdf:li>Hanoi</rdf:li></rdf:Bag></dc:subject>"#,
+            "</rdf:Description>",
             "</rdf:RDF></x:xmpmeta>"
         ),
     )
@@ -544,6 +547,7 @@ fn photo_source_reads_the_sidecar_with_the_configured_label_names() {
             rating: Stars::from_value(3),
             flag: FlagValue::Reject,
             label: Some("Rouge".to_owned()),
+            keywords: ["Hanoi".to_owned()].into(),
         }
     );
     assert_eq!(

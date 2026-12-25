@@ -83,6 +83,7 @@ fn xmp_meta(values: &XmpMetadata, names: &LabelNames) -> XmpMeta {
             .map_or(Stars::UNRATED, |rating| Stars::from_value(i64::from(rating.stars()))),
         flag: values.flag.map_or(FlagValue::Unknown, flag_value),
         label: values.label.as_ref().map(|label| names.text_of(label).to_owned()),
+        keywords: Arc::clone(&values.keywords),
     }
 }
 

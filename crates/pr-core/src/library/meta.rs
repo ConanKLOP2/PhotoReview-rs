@@ -1,6 +1,8 @@
 //! Rust-only: the metadata of one photo as the filter and sort planner sees it. The metadata index fills these values;
 //! the planner never reads a file. Every value comes from a file and is untrusted.
 
+use std::sync::Arc;
+
 use crate::time::{DateTimeUtc, TICKS_PER_SECOND};
 
 const TICKS_PER_DAY: i64 = 86_400 * TICKS_PER_SECOND;
@@ -81,6 +83,8 @@ pub struct XmpMeta {
     pub flag: FlagValue,
     /// Label text (a configured name or a custom one); `None` = no label.
     pub label: Option<String>,
+    /// No two are equal ignoring case.
+    pub keywords: Arc<[String]>,
 }
 
 /// Metadata of one photo. `exif` is `Ready(None)` when the file has no usable EXIF or reading it failed.

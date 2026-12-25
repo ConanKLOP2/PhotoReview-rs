@@ -120,6 +120,8 @@ pub struct PhotoRecord {
     flag: Option<StoredFlag>,
     #[serde(rename = "b", default, skip_serializing_if = "Option::is_none")]
     label: Option<String>,
+    #[serde(rename = "k", default, skip_serializing_if = "Vec::is_empty")]
+    keywords: Vec<String>,
     #[serde(rename = "u", default, skip_serializing_if = "is_false")]
     unread: bool,
 }
@@ -171,6 +173,7 @@ impl PhotoRecord {
                 None => FlagValue::Unknown,
             },
             label: self.label.clone(),
+            keywords: self.keywords.clone().into(),
         };
         PhotoMeta {
             exif: Loaded::Ready(exif),
@@ -189,7 +192,7 @@ impl PhotoRecord {
         self.unread = false;
     }
 
-    /// Replaces rating, flag and label. An unread record stays unread.
+    /// Replaces rating, flag, label and keywords. An unread record stays unread.
     pub fn set_xmp(&mut self, xmp: &XmpMeta) {
         self.rating = xmp.rating.value();
         self.flag = match xmp.flag {
@@ -199,6 +202,7 @@ impl PhotoRecord {
             FlagValue::Unknown => None,
         };
         self.label.clone_from(&xmp.label);
+        self.keywords = xmp.keywords.to_vec();
     }
 
     /// Drops the values and keeps name and stamps.

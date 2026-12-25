@@ -41,6 +41,8 @@ pub enum Rule {
     Flag(Vec<FlagValue>),
     /// `None` selects the photos without a label.
     Label(Vec<Option<String>>),
+    /// The photo has one of the words; `None` selects the photos without a keyword.
+    Keyword(Vec<Option<String>>),
     Camera(Vec<String>),
     Lens(Vec<String>),
     Iso(IsoRule),
@@ -228,6 +230,12 @@ impl Rule {
                     _ => false,
                 })
             }),
+            Rule::Keyword(words) => xmp().map(|xmp| {
+                words.iter().any(|selected| match selected {
+                    None => xmp.keywords.is_empty(),
+                    Some(word) => xmp.keywords.iter().any(|other| eq_ignore_case(word, other)),
+                })
+            }),
             Rule::Camera(cameras) => exif().map(|exif| any_text(cameras, exif.and_then(|e| e.camera.as_deref()))),
             Rule::Lens(lenses) => exif().map(|exif| any_text(lenses, exif.and_then(|e| e.lens.as_deref()))),
             Rule::Iso(rule) => exif().map(|exif| {
@@ -299,6 +307,9 @@ impl Query {
         if !filter.labels.is_empty() {
             rules.push(Rule::Label(filter.labels.clone()));
         }
+        if !filter.keywords.is_empty() {
+            rules.push(Rule::Keyword(filter.keywords.clone()));
+        }
         Query {
             match_mode: MatchMode::All,
             rules,
@@ -328,7 +339,7 @@ impl Query {
                 Rule::Camera(_) | Rule::Lens(_) | Rule::Iso(_) | Rule::Captured(_) | Rule::MissingExif => {
                     needs.exif = true;
                 }
-                Rule::Rating(_) | Rule::Flag(_) | Rule::Label(_) => needs.xmp = true,
+                Rule::Rating(_) | Rule::Flag(_) | Rule::Label(_) | Rule::Keyword(_) => needs.xmp = true,
                 Rule::Edited(_) => needs.edits = true,
                 Rule::Collection(_) => needs.collections = true,
                 Rule::NameContains(_) | Rule::FolderUnder(_) | Rule::Kind(_) => {}

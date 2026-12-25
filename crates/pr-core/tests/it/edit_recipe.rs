@@ -1,6 +1,6 @@
 //! The quick-edit recipe (`docs/LIGHTROOM-PLAN.md`, E1). Rust-only, no C# counterpart.
 
-use pr_core::edit::recipe::{CropRecipe, CropRect, EXPOSURE_LIMIT, EditRecipe, SLIDER_LIMIT};
+use pr_core::edit::recipe::{ColorMix, CropRecipe, CropRect, EXPOSURE_LIMIT, EditRecipe, SLIDER_LIMIT};
 
 fn crop(ratio_width: i32, ratio_height: i32, size: i32, offset_x: i32, offset_y: i32) -> CropRecipe {
     CropRecipe {
@@ -28,6 +28,20 @@ fn values_outside_the_range_are_clamped() {
         assert_eq!(recipe.tint, sign * SLIDER_LIMIT);
         assert_eq!(recipe.contrast, sign * SLIDER_LIMIT);
     }
+}
+
+#[test]
+fn a_colour_mix_value_is_clamped_before_it_is_narrowed() {
+    assert_eq!((ColorMix::level(200), ColorMix::level(-200)), (100, -100));
+    let mix = ColorMix {
+        hue: [i8::MIN; 8],
+        saturation: [i8::MAX; 8],
+        luminance: [-100, -1, 0, 1, 99, 100, 101, -101],
+    };
+    let clamped = mix.clamped();
+    assert_eq!(clamped.hue, [-100; 8]);
+    assert_eq!(clamped.saturation, [100; 8]);
+    assert_eq!(clamped.luminance, [-100, -1, 0, 1, 99, 100, 100, -100]);
 }
 
 #[test]
