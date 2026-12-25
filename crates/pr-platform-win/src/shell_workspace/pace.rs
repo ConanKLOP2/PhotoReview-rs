@@ -1,6 +1,6 @@
-//! Rust-only (no C# counterpart): how much work follows a change. At most one slider change per frame (step W10):
-//! pointer moves are kept, the newest replacing the older, until the window's frame clock ticks. And a pan reads only
-//! the panels that show the scroll position again.
+//! Rust-only (no C# counterpart): how much work follows a change. At most one slider change per frame (step W10) and
+//! one refresh per frame for arriving thumbnails: the newest value replaces the older one until the window's frame clock
+//! ticks. And a pan reads only the panels that show the scroll position again.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -9,8 +9,8 @@ use pr_app::input::primitives::SizeD;
 
 use crate::host::frame_clock::base::{FrameHandlerId, FrameTick, HostFrameClock};
 
-/// Holds the newest value until the next frame. It is on the clock only while values arrive, so an idle window is not
-/// woken.
+/// Holds the newest value until the next frame (slider moves, thumbnail arrivals). It is on the clock only while values
+/// arrive, so an idle window is not woken.
 pub struct DragPacer<T> {
     clock: Rc<dyn HostFrameClock>,
     /// Runs at each frame; it calls [`Self::frame`].
@@ -120,7 +120,12 @@ impl RefreshNeed {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Weak;
+
     use super::*;
+    use crate::host::error::HostError;
+    use crate::host::frame_clock::base::FrameHandler;
 
     const EXTENT: SizeD = SizeD {
         width: 800.0,
@@ -209,5 +214,160 @@ mod tests {
         need.full_done(EXTENT, PHOTO);
         need.request_layout(EXTENT, PHOTO);
         assert_eq!(need.take(), Refresh::Full);
+    }
+
+    type Handler = Rc<RefCell<FrameHandler>>;
+
+    #[derive(Default)]
+    struct Clock {
+        next: Cell<FrameHandlerId>,
+        handlers: RefCell<Vec<(FrameHandlerId, Handler)>>,
+    }
+
+    impl Clock {
+        fn subscribers(&self) -> usize {
+            self.handlers.borrow().len()
+        }
+
+        fn tick(&self) {
+            let tick = FrameTick {
+                timestamp: 0,
+                rendering_time_ms: 0.0,
+                timing: None,
+            };
+            let handlers: Vec<Handler> = self.handlers.borrow().iter().map(|(_, h)| Rc::clone(h)).collect();
+            for handler in handlers {
+                (handler.borrow_mut())(&tick);
+            }
+        }
+    }
+
+    impl HostFrameClock for Clock {
+        fn subscribe(&self, handler: FrameHandler) -> FrameHandlerId {
+            self.next.set(self.next.get() + 1);
+            let id = self.next.get();
+            self.handlers.borrow_mut().push((id, Rc::new(RefCell::new(handler))));
+            id
+        }
+        fn unsubscribe(&self, id: FrameHandlerId) {
+            self.handlers.borrow_mut().retain(|(other, _)| *other != id);
+        }
+        fn request_frame(&self) {}
+        fn is_armed(&self) -> bool {
+            false
+        }
+        fn tick_count(&self) -> i64 {
+            0
+        }
+        fn wait_handle(&self) -> isize {
+            0
+        }
+        fn deadline_timestamp(&self) -> i64 {
+            0
+        }
+        fn ticks_until_deadline(&self) -> i64 {
+            i64::MAX
+        }
+        fn on_signaled(&self) -> Result<bool, HostError> {
+            Ok(false)
+        }
+        fn on_deadline(&self) -> Result<bool, HostError> {
+            Ok(false)
+        }
+        fn dispose(&self) {}
+    }
+
+    struct Arrivals {
+        clock: Rc<Clock>,
+        pacer: Rc<DragPacer<()>>,
+        /// Frames that delivered an arrival.
+        delivered: Rc<Cell<u32>>,
+        /// How many of the next such frames push again.
+        again: Rc<Cell<u32>>,
+    }
+
+    fn arrivals() -> Arrivals {
+        let clock = Rc::new(Clock::default());
+        let delivered = Rc::new(Cell::new(0));
+        let again = Rc::new(Cell::new(0));
+        let pacer = Rc::new_cyclic(|weak: &Weak<DragPacer<()>>| {
+            let weak = weak.clone();
+            let delivered = Rc::clone(&delivered);
+            let again = Rc::clone(&again);
+            let on_frame: Rc<dyn Fn()> = Rc::new(move || {
+                if let Some(pacer) = weak.upgrade()
+                    && pacer.frame().is_some()
+                {
+                    delivered.set(delivered.get() + 1);
+                    if again.get() > 0 {
+                        again.set(again.get() - 1);
+                        pacer.push(());
+                    }
+                }
+            });
+            DragPacer::new(Rc::clone(&clock) as Rc<dyn HostFrameClock>, on_frame)
+        });
+        Arrivals {
+            clock,
+            pacer,
+            delivered,
+            again,
+        }
+    }
+
+    #[test]
+    fn ten_arrivals_in_a_frame_are_delivered_once_and_an_empty_frame_leaves_the_clock() {
+        let Arrivals {
+            clock,
+            pacer,
+            delivered,
+            ..
+        } = arrivals();
+        for _ in 0..10 {
+            pacer.push(());
+        }
+        assert_eq!((clock.subscribers(), delivered.get()), (1, 0));
+
+        clock.tick();
+        assert_eq!((clock.subscribers(), delivered.get()), (1, 1));
+
+        clock.tick();
+        assert_eq!((clock.subscribers(), delivered.get()), (0, 1));
+    }
+
+    #[test]
+    fn a_flush_drops_the_waiting_arrival_and_leaves_the_clock() {
+        let Arrivals {
+            clock,
+            pacer,
+            delivered,
+            ..
+        } = arrivals();
+        pacer.push(());
+
+        assert_eq!(pacer.flush(), Some(()));
+
+        assert_eq!(clock.subscribers(), 0);
+        clock.tick();
+        assert_eq!(delivered.get(), 0);
+    }
+
+    #[test]
+    fn an_arrival_during_a_frame_is_delivered_by_the_next_one() {
+        let Arrivals {
+            clock,
+            pacer,
+            delivered,
+            again,
+        } = arrivals();
+        again.set(1);
+        pacer.push(());
+
+        clock.tick();
+        assert_eq!((clock.subscribers(), delivered.get()), (1, 1));
+        clock.tick();
+        assert_eq!(delivered.get(), 2);
+        clock.tick();
+        assert_eq!((clock.subscribers(), delivered.get()), (0, 2));
     }
 }

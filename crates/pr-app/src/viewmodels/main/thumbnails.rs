@@ -404,10 +404,9 @@ impl MainViewModel {
         if later && !self.is_closed {
             self.retry_later();
         }
-        if stored && on_screen {
-            workspace_change()
-        } else {
-            ChangeSet::default()
+        ChangeSet {
+            thumbnails: stored && on_screen,
+            ..ChangeSet::default()
         }
     }
 
