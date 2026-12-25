@@ -50,6 +50,27 @@ impl PanelCache {
         changed
     }
 
+    /// Reads those of `kinds` that have a slot again, whatever their key; no slot is added or forgotten. True when a
+    /// snapshot changed.
+    pub fn refresh_only(&mut self, vm: &MainViewModel, shell: &ShellSnapshot, kinds: &[PanelKind]) -> bool {
+        let mut changed = false;
+        for &kind in kinds {
+            let Some((_, old)) = self.slots.get_mut(&kind) else {
+                continue;
+            };
+            let snapshot = panels::read(kind, vm, shell);
+            *self.reads.entry(kind).or_default() += 1;
+            if *old != snapshot {
+                *old = snapshot;
+                changed = true;
+            }
+        }
+        if changed {
+            self.generation = self.generation.wrapping_add(1);
+        }
+        changed
+    }
+
     pub fn get(&self, kind: PanelKind) -> Option<&PanelSnapshot> {
         self.slots.get(&kind).map(|(_, snapshot)| snapshot)
     }
