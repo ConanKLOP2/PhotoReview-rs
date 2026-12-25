@@ -265,8 +265,8 @@ pub trait IFolderLoadSink {
     fn on_catalog_ready(&mut self, folder: &str, count: i32, session: &SessionState);
 
     /// Rust-only: the catalog of a list of photos (`CatalogSource::List`) is ready. There is no session. `count` may be
-    /// 0; `report` says what is not in the catalog. A view that can load a list must override this; the default does
-    /// nothing.
+    /// 0: nothing of the list can be shown, and the catalog still holds what it held before. `report` says what is not
+    /// in the catalog. A view that can load a list must override this; the default does nothing.
     fn on_list_ready(&mut self, _title: &str, _count: i32, _report: &ListReport) {}
 
     /// C# `PresentAsync(int index, long presentationGeneration)`: show `index`. Returns once the request is posted.
@@ -354,6 +354,10 @@ pub trait IPreloadController {
 
     /// Rust-only: "save CPU and RAM" on or off (`PreloadScheduler::set_low_resource`). Empty default for fakes.
     fn set_low_resource(&self, _on: bool) {}
+
+    /// Rust-only: a list from several folders is shown, so only the window around the current photo is preloaded,
+    /// never the whole list (`PreloadScheduler::set_window_only`). Empty default for fakes.
+    fn set_window_only(&self, _on: bool) {}
 
     /// C# default `GetViewerDecodeDelay()`: delay before the viewer decodes a not-yet-cached image (non-zero only during a
     /// key-held burst). Zero default (fakes).
@@ -466,6 +470,10 @@ where
 
     fn set_low_resource(&self, on: bool) {
         (self.get_scheduler)().set_low_resource(on);
+    }
+
+    fn set_window_only(&self, on: bool) {
+        (self.get_scheduler)().set_window_only(on);
     }
 
     fn get_viewer_decode_delay(&self) -> Duration {

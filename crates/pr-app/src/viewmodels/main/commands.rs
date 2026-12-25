@@ -200,6 +200,10 @@ impl MainViewModel {
     /// sent the event inside the call, so the inbox is drained at once (the confirmation dialog of the C# prefix appears without a
     /// dispatcher hop); `Queued` waits for the successor post.
     pub(super) fn submit_queued(&mut self, kind: QueuedKind) -> ChangeSet {
+        // Rust-only: every kind here acts on files, and a list allows none.
+        if self.files_are_refused() {
+            return self.show_not_in_list();
+        }
         // Rust-only (multi-select): Move to, Copy to and the configured actions take the whole selection.
         if self.selected_count() > 0 {
             match kind {
@@ -342,6 +346,13 @@ impl MainViewModel {
     /// its turn and waits (`AfterWrites::FileTurn`); once it runs, later writes of that base name wait for it. It waits
     /// the same way for a running collection toggle (L8), which would else write the path the photo had.
     pub(super) fn run_queued_command(&mut self, ticket: u64, turn: GateTurn) -> ChangeSet {
+        // Rust-only: pressed in a folder, but a list is shown, or on its way, now.
+        if self.files_are_refused() {
+            self.queued_file_commands.remove(&ticket);
+            turn.finish();
+            self.deferred.clear();
+            return self.show_not_in_list();
+        }
         // Rust-only (multi-select): photos were selected while the command waited for its turn.
         if self.selected_count() > 0 {
             return self.refuse_queued_command(ticket, turn);
@@ -611,6 +622,11 @@ impl MainViewModel {
                 }
             }
             Some(UndoKind::File) | None => {}
+        }
+        // Rust-only: what is left to undo moves files.
+        if self.files_are_refused() {
+            self.release_active_turn();
+            return self.show_not_in_list();
         }
         // Rust-only (L8): the undo moves files back; a running collection toggle is over first.
         if self.collections.toggle_running() {
@@ -1080,6 +1096,10 @@ impl MainViewModel {
     /// `duplicate_controller.remove_duplicates(cx, remove_numbered)`; `Pending` keeps the turn in `duplicate_gate_turn` until the
     /// controller reports `Done` / `Canceled`. No-op while anything holds the gate.
     pub fn remove_duplicates(&mut self, remove_numbered: bool) -> ChangeSet {
+        // Rust-only: duplicates are looked for in one folder.
+        if self.files_are_refused() {
+            return self.show_not_in_list();
+        }
         let gate = self.file_action_gate.clone();
         let mut result = ChangeSet::default();
         gate.run_exclusive(|turn| {
@@ -1099,6 +1119,13 @@ impl MainViewModel {
                 cancelled: Cell::new(false),
             });
             return ChangeSet::default();
+        }
+        // Rust-only: a list was asked for while the rating writes ran.
+        if self.files_are_refused() {
+            if let Some(turn) = self.duplicate_gate_turn.take() {
+                turn.finish();
+            }
+            return self.show_not_in_list();
         }
         if let Some(metadata) = self.metadata.as_mut() {
             metadata.hold_all();

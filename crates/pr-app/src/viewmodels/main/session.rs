@@ -71,7 +71,7 @@ impl MainViewModel {
             || (new_raw_support && previous_pair_mode != after.raw_pair_mode)
             || previous_sort_mode != after.image_sort_mode_or_default()
             || previous_webp_heic != after.webp_heic_support_enabled)
-            && has_session_folder;
+            && (has_session_folder || self.is_list_view());
         // The RAW full-decode setting is read when the zoom target is armed, so the open image is presented again (cheap: RAM-cached
         // preview, no folder reload) for Never <-> OnZoom to apply to it.
         let raw_full_decode_changed = previous_raw_full_decode != after.raw_full_decode;
@@ -160,14 +160,16 @@ impl MainViewModel {
         if self.is_closed {
             return ChangeSet::default();
         }
-        let Some(folder) = self
+        // Rust-only: a shown or coming list is read again instead.
+        let list = self.list.loading.clone().or_else(|| self.list.shown.clone());
+        let folder = self
             .current_session
             .as_ref()
             .map(|session| session.folder.clone())
-            .filter(|folder| !folder.is_empty())
-        else {
+            .filter(|folder| !folder.is_empty());
+        if list.is_none() && folder.is_none() {
             return ChangeSet::default();
-        };
+        }
         // The presented member is only a valid start when the reloaded catalog still lists it (RAW off drops RAW members).
         let settings = self.settings.store_current();
         let presented = self.presented_path_of_current_entry();
@@ -180,6 +182,12 @@ impl MainViewModel {
             settings.raw_pair_mode,
         )
         .map(str::to_owned);
+        if let Some(list) = list {
+            return self.load_photo_list(list, initial_path.as_deref());
+        }
+        let Some(folder) = folder else {
+            return ChangeSet::default();
+        };
         match self.open_folder_core(&folder, initial_path.as_deref(), None, OpenPurpose::Automatic) {
             Ok(changes) => changes,
             Err(error) => {
@@ -242,12 +250,15 @@ impl MainViewModel {
     /// when `settings().logging_enabled`, else `main.title.withFolder` (placeholder `{folder}` = content); then `apply_instance_label`.
     /// `main.FolderTitle` is reported only when the text changed.
     pub(super) fn update_folder_title(&mut self, folder: Option<&str>) -> ChangeSet {
-        let folder = folder.map(str::to_owned).unwrap_or_else(|| {
-            self.current_session
-                .as_ref()
-                .map(|session| session.folder.clone())
-                .unwrap_or_default()
-        });
+        let folder = folder
+            .map(str::to_owned)
+            .or_else(|| self.list_title())
+            .unwrap_or_else(|| {
+                self.current_session
+                    .as_ref()
+                    .map(|session| session.folder.clone())
+                    .unwrap_or_default()
+            });
         let settings = self.settings.current();
         let title = if folder.trim().is_empty() {
             let app_title = self.with_ctx(|ctx| ctx.texts.get("app.title"));

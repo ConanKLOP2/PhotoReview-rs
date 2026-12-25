@@ -615,7 +615,8 @@ impl FolderLoadCoordinator {
 
     /// Loads `source`. A folder is [`load`](Self::load). A list supersedes the running load in the same way and then
     /// scans its folders on `WorkerLane::Scan`: nothing touches the disk on the calling thread. It reads and writes no
-    /// session, asks Explorer nothing and probes no file. The sink gets `reset_caches`, `on_list_ready`, then
+    /// session, asks Explorer nothing and probes no file. The sink gets `reset_caches`, `on_list_ready` (without the
+    /// reset, and with the catalog kept, when nothing can be shown), then
     /// `on_files_skipped` (when a listing skipped something) and `present` (when a photo was found); `initial_path` is
     /// shown first when it is in the catalog. A failure reaches `on_failed` with the title as the folder.
     ///
@@ -751,6 +752,15 @@ impl FolderLoadCoordinator {
             report,
             raw_pair_mode,
         } = scan;
+        if entries.is_empty() {
+            // Nothing to show: what was on screen stays.
+            cx.sink.on_list_ready(&title, 0, &report);
+            if !skipped.is_empty() {
+                self.log_skipped(&title, &skipped);
+                cx.sink.on_files_skipped(&title, &skipped);
+            }
+            return self.finish_load(cx, load_id);
+        }
         cx.sink.reset_caches();
         cx.catalog.reset(entries, raw_pair_mode, Some(&sidecar_paths));
         cx.sink.on_list_ready(&title, count_i32(cx.catalog.count()), &report);
@@ -760,14 +770,10 @@ impl FolderLoadCoordinator {
         }
         self.perf_mark(load_generation, "catalogReady", None);
 
-        if cx.catalog.count() > 0 {
-            let resume_index = requested_path.as_deref().map_or(-1, |path| cx.catalog.index_of(path));
-            let target_index = resume_index.max(0);
-            cx.catalog.set_current(target_index);
-            cx.sink.present(target_index, self.deps.clock.current_navigation());
-        } else {
-            self.deps.clock.next_navigation();
-        }
+        let resume_index = requested_path.as_deref().map_or(-1, |path| cx.catalog.index_of(path));
+        let target_index = resume_index.max(0);
+        cx.catalog.set_current(target_index);
+        cx.sink.present(target_index, self.deps.clock.current_navigation());
         self.finish_load(cx, load_id)
     }
 

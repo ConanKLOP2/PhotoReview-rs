@@ -12,6 +12,7 @@ use super::commands::QueuedKind;
 use super::navigation::OpenPurpose;
 use super::state::{ChangeSet, EventStatus, MainProperty, MainViewModel, SettingsSource};
 use crate::coordinators::file_actions::recycle::{FileActionCx, FileActionDone, FileActionStep};
+use crate::coordinators::folder_load::state::ListReport;
 use crate::coordinators::presenter::state::PresentRequest;
 use crate::coordinators::traits::{IDuplicateCleanupSink, IFileActionSink, IFolderLoadSink, ISiblingNavigatorSink};
 use crate::viewmodels::format::exif::{ExifLine, format_exif};
@@ -60,6 +61,11 @@ pub(super) enum SinkAction {
     Failed {
         folder: String,
         message: String,
+    },
+    /// Rust-only: `on_list_ready`.
+    ListReady {
+        count: i32,
+        report: ListReport,
     },
     // IFileActionSink / ISiblingNavigatorSink / IDuplicateCleanupSink
     SetStatus(String),
@@ -136,6 +142,10 @@ impl IFolderLoadSink for SinkLog {
             count,
             session: session.clone(),
         });
+    }
+
+    fn on_list_ready(&mut self, _title: &str, count: i32, report: &ListReport) {
+        self.record(SinkAction::ListReady { count, report: *report });
     }
 
     fn present(&mut self, index: i32, presentation_generation: i64) {
@@ -412,6 +422,7 @@ impl MainViewModel {
             }
             SinkAction::CatalogReady { folder, count, session } => {
                 self.cancel_preload();
+                self.end_list_view();
                 self.current_session = Some(session); // loaded once by FolderLoadCoordinator (APP-02)
                 self.on_folder_shown(&folder);
                 if !self.skipped_entries.is_empty() {
@@ -425,8 +436,14 @@ impl MainViewModel {
                 result.catalog_changed = true;
                 result.merge(self.notify_navigation_state_changed());
             }
+            SinkAction::ListReady { count, report } => {
+                result.merge(self.apply_list_ready(count, &report));
+            }
             SinkAction::FolderPresent { index, .. } => {
-                self.event_status = EventStatus::default();
+                self.event_status = self
+                    .list
+                    .take_notice()
+                    .map_or_else(EventStatus::default, EventStatus::info);
                 result.merge(self.present_request(PresentRequest::new(index)));
             }
             SinkAction::Empty { folder, session } => {
@@ -566,7 +583,7 @@ impl MainViewModel {
     }
 
     /// C# `_preloadController?.Cancel()`.
-    fn cancel_preload(&self) {
+    pub(super) fn cancel_preload(&self) {
         if let Some(preload) = &self.preload_controller {
             preload.cancel();
         }
@@ -600,7 +617,7 @@ impl MainViewModel {
     }
 
     /// C# `InfoOverlay.SetFolder(folder)`.
-    fn set_overlay_folder(&mut self, folder: &str) -> ChangeSet {
+    pub(super) fn set_overlay_folder(&mut self, folder: &str) -> ChangeSet {
         let inputs = self.view_inputs();
         let settings = self.settings.current();
         let refresh = self.info_overlay.set_folder(&settings, inputs, Some(folder));
@@ -611,6 +628,7 @@ impl MainViewModel {
     fn apply_empty(&mut self, folder: &str, session: SessionState, status_text: &str) -> ChangeSet {
         let mut result = ChangeSet::default();
         self.cancel_preload();
+        self.end_list_view();
         self.current_session = Some(session); // loaded once by FolderLoadCoordinator (APP-02)
         self.on_folder_shown(folder);
         result.merge(self.set_folder_text(folder, 0, false));
@@ -625,7 +643,7 @@ impl MainViewModel {
     }
 
     /// C# `OnUnreadableRemovedAsync` (lines 1186 to 1226), after the whole probe step ran.
-    fn apply_unreadable_removed(&mut self, removed_paths: &[String], current_removed: bool) -> ChangeSet {
+    pub(super) fn apply_unreadable_removed(&mut self, removed_paths: &[String], current_removed: bool) -> ChangeSet {
         let mut result = ChangeSet::default();
         // the running preload loop walks a snapshot that still holds the removed files: stop it, and drop anything already
         // cached or preloaded for them, before a fresh lifetime starts below.

@@ -148,7 +148,14 @@ impl CollectionsState {
         })
     }
 
-    fn members(&self, name: &str) -> Option<&HashSet<String>> {
+    /// The files of the collection `name`, as stored.
+    pub(super) fn paths_of(&self, name: &str) -> Option<Arc<[String]>> {
+        self.list.iter().find_map(|(collection, _)| {
+            eq_ignore_case(&collection.name, name).then(|| collection.members.clone().into())
+        })
+    }
+
+    pub(super) fn members(&self, name: &str) -> Option<&HashSet<String>> {
         self.list
             .iter()
             .find_map(|(collection, keys)| eq_ignore_case(&collection.name, name).then_some(keys))
@@ -204,7 +211,7 @@ impl CollectionsState {
     }
 }
 
-fn entry_keys(entry: &CatalogEntry) -> Vec<String> {
+pub(super) fn entry_keys(entry: &CatalogEntry) -> Vec<String> {
     match entry.capture_group.as_ref() {
         Some(group) => group.image_paths().iter().map(|path| ignore_case_key(path)).collect(),
         None => vec![ignore_case_key(entry.path())],
@@ -413,6 +420,8 @@ impl MainViewModel {
             workspace: self.workspace_layout_on(),
             ..ChangeSet::default()
         };
+        // Before the status of the job, which the next photo would else clear.
+        result.merge(self.drop_left_members());
         match outcome {
             Ok(done) => result.merge(self.collection_done(&op, done)),
             Err(detail) if op == CollectionOp::Load => {
@@ -484,11 +493,13 @@ impl MainViewModel {
                 self.library.rename_shown_collection(from, to);
                 self.follow_collection_in_searches(from, to);
                 self.collections.undo.rename(from, to);
-                ChangeSet::default()
+                self.follow_list_rename(from, to)
             }
             (CollectionOp::Delete { name }, _) => {
                 self.collections.undo.forget(name);
-                if self
+                if self.list_is_of(name) {
+                    self.leave_list_view()
+                } else if self
                     .library_collection()
                     .is_some_and(|shown| eq_ignore_case(shown, name))
                 {
@@ -580,12 +591,13 @@ impl MainViewModel {
     pub fn collection_list(&self) -> Option<CollectionList> {
         self.collections.store.as_ref()?;
         // A shown collection stays listed even with nothing left to show, so that it can be left.
-        if !self.has_images() && self.library_collection().is_none() {
+        if !self.has_images() && self.library_collection().is_none() && !self.is_list_view() {
             return None;
         }
         Some(CollectionList {
             folder_epoch: self.folder_load_epoch,
             can_show: self.library.has_index(),
+            list_shown: self.is_list_view(),
             items: self.collection_items(&[]),
         })
     }
@@ -648,6 +660,9 @@ impl MainViewModel {
                 self.toggle_in_collection(name)
             }
             CollectionAction::Show(name) => self.show_collection(name.clone()),
+            CollectionAction::OpenAll(name) => self.open_collection_everywhere(name),
+            CollectionAction::RunAgain => self.run_list_again(),
+            CollectionAction::LeaveList => self.leave_list_view(),
             CollectionAction::New => match self.ask_collection_name(FeatureText::NewCollectionTitle, "") {
                 Some(name) if is_quick_name(&name) => self.show_name_taken(&name),
                 Some(name) => {

@@ -238,16 +238,24 @@ fn an_interrupted_listing_counts_absent_photos_as_unreachable_and_reports_the_sk
 }
 
 #[test]
-fn a_list_with_nothing_to_show_presents_nothing() {
+fn a_list_with_nothing_to_show_keeps_what_was_there() {
     let mut env = Env::new();
-    let navigation_before = env.clock.current_navigation();
+    env.add("C:\\one\\a.jpg", 4);
+    env.open("C:\\one", None);
+    env.pump();
+    let shown = env.sink.presented().len();
 
-    env.open_list(&[], None);
+    env.open_list(&["C:\\gone\\x.jpg"], None);
     env.pump();
 
-    assert_eq!(ready(&env), (0, ListReport::default()));
-    assert!(env.sink.presented().is_empty());
-    assert!(env.clock.current_navigation() > navigation_before);
+    let report = ListReport {
+        unreachable_folders: 1,
+        unreachable_files: 1,
+        ..ListReport::default()
+    };
+    assert_eq!(ready(&env), (0, report));
+    assert_eq!(env.paths(), ["C:\\one\\a.jpg"]);
+    assert_eq!(env.sink.presented().len(), shown);
 }
 
 #[test]

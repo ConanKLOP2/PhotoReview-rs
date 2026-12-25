@@ -17,6 +17,10 @@ impl MainViewModel {
             self.pending_rename_prompt = None;
             return ChangeSet::default();
         }
+        // Rust-only: a list allows no file action.
+        if self.files_are_refused() {
+            return self.show_not_in_list();
+        }
         // Rust-only (multi-select): refused before the name box opens.
         if let Some(refused) = self.route_photo_command(PhotoCommand::File) {
             return refused;

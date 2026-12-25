@@ -11,7 +11,9 @@ use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
 use pr_app::input::shortcut_router::WorkspaceKeys;
 use pr_app::services::contracts::ZoomPromptService;
 use pr_app::viewmodels::compare_view::CompareRequest;
-use pr_app::viewmodels::main::{ChangeSet, MainViewModel, PresentationBridge, SettingsSource, ViewerHandle};
+use pr_app::viewmodels::main::{
+    ChangeSet, MainViewModel, PresentationBridge, SettingsSource, ViewerHandle, list_view_allows,
+};
 use pr_app::viewmodels::viewer_state::ViewerProperty;
 use pr_app::workspace::strip::GridKey;
 use pr_core::abstractions::{DialogService, FileSystem, Log, UiDispatcher};
@@ -357,6 +359,11 @@ impl ShellInputHost for MainWindowInputHost {
     fn execute(&self, command: ReviewCommand) -> Result<(), Box<dyn Error>> {
         let names = self.services.action_names();
         let owner = self.owner.upgrade();
+        // Rust-only: a list from several folders runs only the commands it allows.
+        if !list_view_allows(command.kind) && self.query(|vm| vm.is_list_view()).unwrap_or(false) {
+            self.call(MainViewModel::show_not_in_list);
+            return Ok(());
+        }
         match command.kind {
             ReviewCommandType::Fullscreen => self.call(|vm| vm.toggle_fullscreen()),
             ReviewCommandType::ExitFullscreen => self.call(|vm| vm.exit_fullscreen()),

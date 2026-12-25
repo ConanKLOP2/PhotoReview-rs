@@ -52,6 +52,8 @@ pub struct CollectionList {
     pub can_show: bool,
     /// The Quick Collection first, always; `member` is never set.
     pub items: Vec<CollectionItem>,
+    /// A collection is shown across folders: it can be read again and left.
+    pub list_shown: bool,
 }
 
 /// What an entry of the submenu does.
@@ -60,6 +62,12 @@ pub enum CollectionAction {
     Toggle(String),
     /// `None`: all photos again.
     Show(Option<String>),
+    /// Workspace panel only: every photo of the collection, from all folders.
+    OpenAll(String),
+    /// Workspace panel only: read the shown list again.
+    RunAgain,
+    /// Workspace panel only: from the shown list back to the folder.
+    LeaveList,
     New,
     Rename(String),
     Delete(String),
