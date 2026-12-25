@@ -18,7 +18,7 @@ use pr_app::input::review_command::ReviewCommand;
 use pr_app::localization::batch_export_texts;
 use pr_app::localization::feature_texts::{ExportText, FeatureText, text_for};
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
-use pr_app::viewmodels::main::{SelectKind, VersionCommand, WorkspaceStore};
+use pr_app::viewmodels::main::{MaskDrag, MaskKind, SelectKind, SpotFinder, VersionCommand, WorkspaceStore};
 use pr_app::workspace::builder::PanelBuilder;
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::WorkspaceView;
@@ -1177,4 +1177,108 @@ fn each_version_is_exported_with_its_own_masks_and_one_with_a_lost_file_is_named
         *lock(&rig.env.dialog.errors),
         [(batch_export_texts::title("en"), format!("{summary}\n\nLost: {reason}"))]
     );
+}
+
+/// The open photo and folder load, as the mask panel names them.
+fn shown(rig: &Rig) -> (String, i64) {
+    let photo = rig.env.vm.edit_photo().expect("edit mode").to_owned();
+    (photo, rig.env.vm.workspace_revisions().folder)
+}
+
+#[test]
+fn a_mask_still_to_be_placed_does_not_redraw_the_mask_of_an_applied_version() {
+    let mut rig = Rig::in_layout(true);
+    seed_masked(&rig, "Masked", &warm(3), &masks(-50));
+    rig.list();
+    let (photo, epoch) = shown(&rig);
+    rig.env.vm.add_mask(&photo, epoch, MaskKind::Linear);
+    settle(&mut rig.env);
+    assert!(rig.env.vm.mask_tool().is_some_and(|tool| tool.fresh));
+
+    rig.command(VersionCommand::Apply(2));
+    let version = with_masks(warm(3), &masks(-50));
+    assert_eq!(rig.recipe(), version);
+
+    assert!(rig.env.vm.mask_tool().is_some_and(|tool| !tool.fresh));
+    let drag = MaskDrag::Place {
+        from: PointD { x: 0.2, y: 0.2 },
+        to: PointD { x: 0.8, y: 0.8 },
+    };
+    rig.env.vm.drag_mask(&photo, epoch, drag);
+    rig.env.vm.mask_drag_end();
+    settle(&mut rig.env);
+    assert_eq!(rig.recipe(), version);
+}
+
+#[test]
+fn a_spot_searched_when_a_version_is_applied_is_not_added_to_it() {
+    let mut rig = Rig::in_layout(true);
+    seed_saying(&rig, "Plain", &warm(3), LocalsChange::Clear);
+    rig.list();
+    let finder: SpotFinder = Arc::new(
+        |_: &PlatformImage, _: &EditLook, target: Point, _: i32, _: &CancelToken| {
+            Some(Point {
+                x: target.x + 10_000,
+                y: target.y,
+            })
+        },
+    );
+    rig.env.vm.set_spot_finder(finder);
+    let (photo, epoch) = shown(&rig);
+    rig.env.vm.toggle_spot_tool(&photo, epoch);
+    settle(&mut rig.env);
+    rig.env.vm.place_spot(&photo, epoch, PointD { x: 0.25, y: 0.5 });
+    rig.env
+        .settle_holding("the search held back", &["PhotoReviewRs.SpotSearch"], |_| false);
+    assert_eq!(rig.env.vm.pending_spots().len(), 1);
+
+    let view = rig.env.vm.versions_view().expect("view");
+    rig.env
+        .vm
+        .apply_version_command(&view.photo, view.folder_epoch, VersionCommand::Apply(2));
+    assert_eq!(rig.recipe(), warm(3));
+    settle(&mut rig.env);
+
+    assert!(rig.env.vm.pending_spots().is_empty());
+    assert!(rig.env.vm.spots().is_empty());
+    assert_eq!(rig.recipe(), warm(3));
+}
+
+#[test]
+fn a_spot_searched_when_a_version_without_masks_is_applied_is_still_added() {
+    let mut rig = Rig::in_layout(true);
+    seed(&rig.file, &rig.paths[0], "Old", &warm(3));
+    rig.list();
+    // Not neutral: it is kept first, so the version is applied when the worker answers.
+    rig.brighten();
+    let finder: SpotFinder = Arc::new(
+        |_: &PlatformImage, _: &EditLook, target: Point, _: i32, _: &CancelToken| {
+            Some(Point {
+                x: target.x + 10_000,
+                y: target.y,
+            })
+        },
+    );
+    rig.env.vm.set_spot_finder(finder);
+    let (photo, epoch) = shown(&rig);
+    rig.env.vm.toggle_spot_tool(&photo, epoch);
+    settle(&mut rig.env);
+    rig.env.vm.place_spot(&photo, epoch, PointD { x: 0.25, y: 0.5 });
+
+    let view = rig.env.vm.versions_view().expect("view");
+    rig.env
+        .vm
+        .apply_version_command(&view.photo, view.folder_epoch, VersionCommand::Apply(2));
+    rig.env
+        .settle_holding("the search held back", &["PhotoReviewRs.SpotSearch"], |_| false);
+    // The queued path: the replaced edit was kept first.
+    assert_eq!(rig.names().len(), 2);
+    assert_eq!(rig.recipe(), warm(3));
+    assert_eq!(rig.env.vm.pending_spots().len(), 1);
+
+    settle(&mut rig.env);
+
+    assert!(rig.env.vm.pending_spots().is_empty());
+    assert_eq!(rig.env.vm.spots().len(), 1);
+    assert_eq!(rig.recipe().temperature, 3);
 }

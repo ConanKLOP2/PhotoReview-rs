@@ -499,14 +499,13 @@ impl MainViewModel {
                     Err(detail) => self.version_masks_unreadable(&detail),
                     Ok(loaded) => {
                         let mut apply = *apply;
-                        apply.locals = if masks == LocalsChange::Keep {
-                            current.locals.clone()
-                        } else {
-                            loaded
-                        };
+                        let keeps_masks = masks == LocalsChange::Keep;
+                        apply.locals = if keeps_masks { current.locals.clone() } else { loaded };
                         match written {
-                            Ok(()) => self.apply_version(&subject, folder_epoch, &current, apply),
-                            Err(error) => self.ask_to_apply(&subject, folder_epoch, &current, apply, &error),
+                            Ok(()) => self.apply_version(&subject, folder_epoch, &current, apply, keeps_masks),
+                            Err(error) => {
+                                self.ask_to_apply(&subject, folder_epoch, &current, apply, keeps_masks, &error)
+                            }
                         }
                     }
                 });
@@ -550,12 +549,12 @@ impl MainViewModel {
         folder_epoch: i64,
         current: &EditRecipe,
         recipe: EditRecipe,
+        keeps_masks: bool,
     ) -> ChangeSet {
         if !self.still_applies(subject, folder_epoch, current) {
             return ChangeSet::default();
         }
-        // `recipe` has the masks it is to be applied with.
-        self.apply_stored_recipe(recipe, false)
+        self.apply_stored_recipe(recipe, keeps_masks)
     }
 
     /// The current edit could not be kept: it is replaced only when the user says so.
@@ -565,6 +564,7 @@ impl MainViewModel {
         folder_epoch: i64,
         current: &EditRecipe,
         recipe: EditRecipe,
+        keeps_masks: bool,
         error: &VersionError,
     ) -> ChangeSet {
         if !self.still_applies(subject, folder_epoch, current) {
@@ -583,7 +583,7 @@ impl MainViewModel {
         if !self.dialog_service.show_confirmation(&title, &question) {
             return ChangeSet::default();
         }
-        self.apply_version(subject, folder_epoch, current, recipe)
+        self.apply_version(subject, folder_epoch, current, recipe, keeps_masks)
     }
 
     fn version_error_text(&self, error: &VersionError) -> String {

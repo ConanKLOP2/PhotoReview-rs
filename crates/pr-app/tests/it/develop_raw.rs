@@ -12,9 +12,14 @@ use pr_app::coordinators::develop::{
     EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer, render_platform_image,
 };
 use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
+use pr_app::coordinators::merge::{MergeFailure, MergeRequest, MergeStage, Merged, Merger};
 use pr_app::coordinators::raw_sensor::{RawSensorBackend, RawState};
+use pr_app::input::primitives::PointD;
+use pr_app::localization::workspace_texts::{self, WorkspaceText};
 use pr_app::viewmodels::edit::{EditParam, RawField};
+use pr_app::viewmodels::main::WorkspaceStore;
 use pr_app::viewport::fit::ZoomDetailRefreshResult;
+use pr_app::workspace::layout::WorkspaceView;
 use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, raw};
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape, Spot, SpotMode};
 use pr_core::edit::recipe::{EditRecipe, LensRecipe, RawRecipe};
@@ -22,12 +27,14 @@ use pr_core::edit::store::Fingerprint;
 use pr_core::library::json_store::StoreError;
 use pr_core::model::LoadingMode;
 use pr_core::model::enums::DecoderBackend;
+use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{
     DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage,
 };
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::RenderScale;
+use pr_imaging::develop::neutral::pick_white_balance;
 use pr_imaging::develop::raw_base::make_base;
 use pr_imaging::develop::render::{LookError, render_look};
 use pr_imaging::memory_headroom::MemoryInfo;
@@ -790,4 +797,153 @@ fn a_display_look_without_the_development_does_not_wait_for_the_decode() {
         .map(|pixels| (pixels.width(), pixels.height()));
     assert_eq!(size, Some(SMALL));
     gate.open();
+}
+
+struct NoWorkspaceFile;
+
+impl WorkspaceStore for NoWorkspaceFile {
+    fn save(&self, _value: &WorkspaceSettings) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The workspace with `names`, one of them `stored`; every preview is the neutral grey of [`SmallPreview`].
+fn workspace(names: &[&str], stored: (&str, &EditRecipe), linear: Linear) -> Rig {
+    let mut env = MainEnv::with_options(EnvOptions {
+        decoder: Arc::new(SmallPreview),
+        ..EnvOptions::default()
+    });
+    env.vm.set_workspace_store(
+        Arc::new(NoWorkspaceFile),
+        WorkspaceSettings {
+            layout: LayoutChoice::Workspace,
+            ..WorkspaceSettings::default()
+        },
+    );
+    Rig::in_env(
+        env,
+        Arc::new(linear),
+        Arc::new(render_platform_image),
+        names,
+        None,
+        &[(stored.0, stored.1.clone())],
+    )
+}
+
+fn warm_from_sensor() -> EditRecipe {
+    let mut recipe = from_sensor();
+    recipe.raw.temperature = 50;
+    recipe
+}
+
+/// Edit mode with the neutral point picker, clicked in the middle of the photo.
+fn click_middle(rig: &mut Rig) {
+    rig.env.vm.toggle_edit_mode();
+    rig.settle();
+    let (photo, folder) = rig.target();
+    rig.env.vm.toggle_neutral_pick(&photo, folder);
+    rig.settle();
+    rig.env.vm.pick_neutral(&photo, folder, PointD { x: 0.5, y: 0.5 });
+    rig.settle();
+}
+
+#[test]
+fn the_neutral_point_of_a_developed_raw_is_read_from_its_sensor_base() {
+    let recipe = warm_from_sensor();
+    let mut rig = workspace(&["a.cr3"], ("a.cr3", &recipe), Linear::default());
+
+    click_middle(&mut rig);
+
+    // The grey of `Linear`, developed as the screen shows it.
+    let grey = LinearImage {
+        width: 4,
+        height: 2,
+        rgb: vec![32_768; 4 * 2 * 3],
+        scale: 1.0,
+    };
+    let base = make_base(&grey, &recipe.raw, i64::MAX).expect("base");
+    let expected = pick_white_balance(&base, (1.5, 0.5), (4, 2)).expect("grey");
+    assert!(expected.temperature < -40, "{expected:?}");
+    let picked = rig.env.vm.edit_recipe().expect("recipe");
+    assert_eq!((picked.temperature, picked.tint), (expected.temperature, expected.tint));
+    assert!(!rig.env.vm.is_picking_neutral());
+}
+
+#[test]
+fn the_neutral_point_of_a_raw_that_cannot_be_developed_changes_nothing() {
+    let recipe = warm_from_sensor();
+    let linear = Linear::default();
+    linear.fail.store(true, Ordering::SeqCst);
+    let mut rig = workspace(&["a.cr3"], ("a.cr3", &recipe), linear);
+
+    click_middle(&mut rig);
+
+    assert_eq!(rig.env.vm.edit_recipe(), Some(recipe));
+    assert_eq!(
+        rig.env.vm.status_text(),
+        workspace_texts::text_for("en", WorkspaceText::NeutralUnreadable)
+    );
+    assert!(rig.env.vm.is_picking_neutral());
+}
+
+#[test]
+fn a_neutral_point_read_with_sensor_values_changed_since_sets_nothing() {
+    let recipe = warm_from_sensor();
+    let mut rig = workspace(&["a.cr3"], ("a.cr3", &recipe), Linear::default());
+    rig.env.vm.toggle_edit_mode();
+    rig.settle();
+    let (photo, folder) = rig.target();
+    rig.env.vm.toggle_neutral_pick(&photo, folder);
+    rig.settle();
+
+    rig.env.vm.pick_neutral(&photo, folder, PointD { x: 0.5, y: 0.5 });
+    // Before the read has run.
+    rig.env.vm.raw_set(&photo, folder, RawField::Temperature, 0);
+    rig.settle();
+
+    assert_eq!(rig.env.vm.edit_recipe(), Some(from_sensor()));
+    assert!(rig.env.vm.is_picking_neutral());
+}
+
+/// Counts the merges it is asked for.
+#[derive(Default)]
+struct Blender(AtomicUsize);
+
+impl Merger for Blender {
+    fn merge(
+        &self,
+        _request: &MergeRequest,
+        _cancel: &CancelToken,
+        _stage: &dyn Fn(MergeStage),
+    ) -> Result<Merged, MergeFailure> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err(MergeFailure::Canceled)
+    }
+}
+
+#[test]
+fn a_merge_frees_the_sensor_data() {
+    let mut rig = workspace(&["a.cr3", "b.jpg"], ("a.cr3", &from_sensor()), Linear::default());
+    let blender = Arc::new(Blender::default());
+    rig.env.vm.set_merger(blender.clone());
+    rig.settle();
+    assert_eq!(rig.decodes(), 1);
+    // The RAW stays the current photo.
+    rig.env.vm.show_view(WorkspaceView::Grid);
+    rig.env.vm.select_all_shown();
+    rig.settle();
+    assert_eq!(rig.decodes(), 1);
+
+    rig.env.vm.merge_selection();
+    rig.settle();
+    assert_eq!(blender.0.load(Ordering::SeqCst), 1);
+
+    rig.env.vm.show_view(WorkspaceView::Loupe);
+    rig.env.vm.toggle_edit_mode();
+    rig.settle();
+    let (photo, folder) = rig.target();
+    rig.env.vm.raw_set(&photo, folder, RawField::Exposure, 100);
+    rig.settle();
+
+    assert_eq!(rig.decodes(), 2);
 }

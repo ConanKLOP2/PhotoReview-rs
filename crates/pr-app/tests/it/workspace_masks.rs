@@ -180,14 +180,14 @@ fn the_mask_tool_takes_the_keys_that_would_delete_or_rate() {
         (KeyId::ENTER, NONE, Some(ReviewCommand::WORKSPACE_ESCAPE)),
         (KeyId::ESCAPE, NONE, Some(ReviewCommand::WORKSPACE_ESCAPE)),
         (KeyId::O, NONE, Some(ReviewCommand::MASK_OVERLAY)),
-        (KeyId::X, NONE, None),
-        (KeyId::X, SHIFT, None),
-        (KeyId::P, NONE, None),
-        (KeyId::U, NONE, None),
-        (KeyId::D0, NONE, None),
-        (KeyId::D1, NONE, None),
-        (KeyId::D5, SHIFT, None),
-        (KeyId::D9, NONE, None),
+        (KeyId::X, NONE, Some(ReviewCommand::MASK_NO_RATING)),
+        (KeyId::X, SHIFT, Some(ReviewCommand::MASK_NO_RATING)),
+        (KeyId::P, NONE, Some(ReviewCommand::MASK_NO_RATING)),
+        (KeyId::U, NONE, Some(ReviewCommand::MASK_NO_RATING)),
+        (KeyId::D0, NONE, Some(ReviewCommand::MASK_NO_RATING)),
+        (KeyId::D1, NONE, Some(ReviewCommand::MASK_NO_RATING)),
+        (KeyId::D5, SHIFT, Some(ReviewCommand::MASK_NO_RATING)),
+        (KeyId::D9, NONE, Some(ReviewCommand::MASK_NO_RATING)),
         (KeyId::K, CTRL, None),
         (KeyId::UP, NONE, None),
         (KeyId::UP, SHIFT, None),
@@ -249,16 +249,21 @@ fn delete_and_backspace_never_reach_the_recycle_bin() {
     let router = router();
     assert_eq!(env.vm.workspace_keys(), WorkspaceKeys::Mask);
 
-    for (key, modifiers) in [(KeyId::DELETE, NONE), (KeyId::X, NONE), (KeyId::D1, NONE)] {
-        if let Some(command) = press(&router, key, modifiers) {
+    for (key, refusal) in [
+        (KeyId::DELETE, WorkspaceText::MaskNoRecycle),
+        (KeyId::X, WorkspaceText::MaskNoRating),
+        (KeyId::D1, WorkspaceText::MaskNoRating),
+    ] {
+        if let Some(command) = press(&router, key, NONE) {
             env.vm.apply_workspace_command(command);
         }
         settle(&mut env);
+        assert_eq!(
+            env.vm.status_text(),
+            workspace_texts::text_for("en", refusal),
+            "{key:?}"
+        );
     }
-    assert_eq!(
-        env.vm.status_text(),
-        workspace_texts::text_for("en", WorkspaceText::MaskNoRecycle)
-    );
     assert_eq!(env.vm.masks().len(), 2);
 
     env.vm.apply_workspace_command(ReviewCommand::MASK_DELETE);
@@ -868,6 +873,8 @@ fn the_mask_texts_are_in_both_languages() {
         WorkspaceText::MaskDone,
         WorkspaceText::MasksFull,
         WorkspaceText::MaskNoRecycle,
+        WorkspaceText::SpotNoRecycle,
+        WorkspaceText::MaskNoRating,
         WorkspaceText::LocalEdit,
     ] {
         let (en, vi) = (

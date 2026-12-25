@@ -280,7 +280,7 @@ fn e_erases_and_the_brackets_size_the_brush_and_without_one_e_keeps_its_meaning(
     };
     let press = |key| router.try_resolve(key, KeyId::NONE, KeyModifiers::NONE, state);
     assert_eq!(press(KeyId::E), Some(ReviewCommand::MASK_ERASE));
-    assert_eq!(press(KeyId::X), None);
+    assert_eq!(press(KeyId::X), Some(ReviewCommand::MASK_NO_RATING));
 
     let mut env = painting();
     env.vm.apply_workspace_command(ReviewCommand::MASK_ERASE);
