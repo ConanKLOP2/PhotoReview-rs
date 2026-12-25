@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use pr_core::edit::export_name::{export_file_name, export_folder};
+use pr_core::edit::export_name::{MergeKind, export_file_name, export_folder, merged_file_name, merged_folder};
 
 #[test]
 fn export_folder_is_export_beside_the_photo() {
@@ -50,4 +50,36 @@ fn long_stem_never_splits_a_surrogate_pair() {
     let source = PathBuf::from(format!(r"C:\p\{}.jpg", "\u{1F600}".repeat(200)));
     let name = export_file_name(&source, 1).expect("name");
     assert_eq!(name, format!("{}.jpg", "\u{1F600}".repeat(125)));
+}
+
+#[test]
+fn merged_folder_is_merged_beside_the_reference() {
+    assert_eq!(
+        merged_folder(Path::new(r"C:\photos\trip\a.jpg")),
+        Some(PathBuf::from(r"C:\photos\trip\Merged"))
+    );
+    assert_eq!(merged_folder(Path::new("a.jpg")), None);
+    assert_eq!(merged_folder(Path::new(r"C:\")), None);
+}
+
+#[test]
+fn merged_names_carry_the_kind_and_are_numbered_from_two() {
+    let source = Path::new(r"C:\p\a.b.NEF");
+    let blend = |attempt| merged_file_name(source, MergeKind::Blend, attempt);
+    assert_eq!(blend(0), None);
+    assert_eq!(blend(1).as_deref(), Some("a.b-blend.jpg"));
+    assert_eq!(blend(2).as_deref(), Some("a.b-blend (2).jpg"));
+    assert_eq!(
+        merged_file_name(source, MergeKind::Panorama, 1).as_deref(),
+        Some("a.b-pano.jpg")
+    );
+}
+
+#[test]
+fn long_merged_stem_is_cut_and_keeps_the_tag() {
+    let source = PathBuf::from(format!(r"C:\p\{}.cr3", "a".repeat(300)));
+    let first = merged_file_name(&source, MergeKind::Blend, 1).expect("name");
+    let tenth = merged_file_name(&source, MergeKind::Blend, 10).expect("name");
+    assert_eq!(first, format!("{}-blend.jpg", "a".repeat(245)));
+    assert_eq!(tenth, format!("{}-blend (10).jpg", "a".repeat(240)));
 }

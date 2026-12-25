@@ -56,6 +56,20 @@ const EXIF_TAGS: &[(u16, &[u16])] = &[
     (0xA434, &[ASCII]),       // LensModel
 ];
 
+/// The Exif IFD tags that still hold for a picture merged from several shots: the dates and the lens.
+const DATE_AND_LENS_TAGS: &[u16] = &[
+    0x9003, // DateTimeOriginal
+    0x9004, // DateTimeDigitized
+    0x9010, // OffsetTime
+    0x9011, // OffsetTimeOriginal
+    0x9012, // OffsetTimeDigitized
+    0x9290, // SubSecTime
+    0x9291, // SubSecTimeOriginal
+    0x9292, // SubSecTimeDigitized
+    0xA433, // LensMake
+    0xA434, // LensModel
+];
+
 /// One output tag, its bytes already little-endian.
 #[derive(Debug, Clone)]
 struct Field {
@@ -236,6 +250,14 @@ impl ExportExif {
             }
         }
         Self { main, exif }
+    }
+
+    /// For a picture merged from several shots, where the settings of one of them would be wrong: drops exposure time,
+    /// ISO, F-number, focal length and the other per-shot values, and keeps the dates, make, model and lens.
+    #[must_use]
+    pub fn without_shot_values(mut self) -> Self {
+        self.exif.retain(|tag, _| DATE_AND_LENS_TAGS.contains(tag));
+        self
     }
 
     /// The little-endian TIFF block of an export of `width` x `height` pixels. It always fits one APP1 segment.
