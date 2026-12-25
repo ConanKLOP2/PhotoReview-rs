@@ -449,6 +449,18 @@ mod tests {
     }
 
     #[test]
+    fn an_integer_outside_i32_saturates_on_its_own_side() {
+        for (value, expected) in [
+            (json!(-5_000_000_000_i64), i32::MIN),
+            (json!(5_000_000_000_i64), i32::MAX),
+            (json!(u64::MAX), i32::MAX),
+            (json!(-7), -7),
+        ] {
+            assert_eq!(integer(&value), Ok(expected), "{value}");
+        }
+    }
+
+    #[test]
     fn values_outside_the_range_are_clamped() {
         let object = json!({"highlights": i64::MIN, "shadows": u64::MAX, "curve": [1000, -1000, 0],
             "turns": -1, "straighten": 100_000});
