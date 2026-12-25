@@ -630,21 +630,39 @@ fn a_written_photo_stays_in_the_folders_words() {
 }
 
 #[test]
-fn a_sidecar_read_does_not_ask_for_the_selection_again() {
+fn a_fully_read_selection_is_not_asked_for() {
     let mut rig = Rig::new(3, true, |_| {});
+    rig.read_all();
+
     rig.select_all();
-    rig.env.vm.set_rating_enabled(false);
-    rig.env.vm.set_rating_enabled(true);
-    rig.env.vm.want_panels(&[PanelKind::Keywords]);
-    let asks = rig.env.vm.panel_states().keywords.asks();
-    let rating = rig.env.vm.workspace_revisions().rating;
 
-    // The read of the photo on screen arrives.
-    rig.env.settle();
-    rig.env.vm.want_panels(&[PanelKind::Keywords]);
+    assert_eq!(rig.snapshot().unread, 0);
+    assert_eq!(rig.env.vm.panel_states().keywords.asks(), 0);
+}
 
-    assert_ne!(rig.env.vm.workspace_revisions().rating, rating);
-    assert_eq!(rig.env.vm.panel_states().keywords.asks(), asks);
+#[test]
+fn a_step_inside_a_selection_does_not_count_its_words_again() {
+    let mut rig = Rig::new(3, true, |disk| disk.set("0.jpg", &["x"]));
+    rig.select_all();
+    let counted = rig.env.vm.panel_states().keywords.counts();
+    let rows = rig.snapshot().rows;
+
+    rig.env.vm.next();
+    rig.env.vm.want_panels(&[PanelKind::Keywords]);
+    rig.refresh();
+
+    assert_eq!(rig.current(), "1.jpg");
+    assert_eq!(rig.env.vm.selected_count(), 3);
+    assert_eq!(rig.env.vm.panel_states().keywords.counts(), counted);
+    assert_eq!(rig.snapshot().rows, rows);
+
+    rig.answer(Some("sea"));
+    rig.prompt();
+
+    assert!(rig.env.vm.panel_states().keywords.counts() > counted);
+    let snapshot = rig.snapshot();
+    let sea = snapshot.rows.iter().find(|row| row.word == "sea").expect("the word");
+    assert_eq!((sea.have, snapshot.total), (3, 3));
 }
 
 #[test]

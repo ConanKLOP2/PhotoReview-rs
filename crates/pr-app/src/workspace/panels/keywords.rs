@@ -1,8 +1,10 @@
 //! Rust-only (no C# counterpart): the Keywords panel. The words of the photo on screen or of the selection, a button to
 //! add words and the words of the folder as suggestions. Nothing is read by showing it, except the sidecars of the
-//! selected photos that are not known yet.
+//! selected photos that are not known yet. The words of a selection are counted in `want` and kept: walking a large one
+//! at every read would block the keys.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use pr_core::catalog::natural_cmp::compare_natural;
 use pr_core::text::ignore_case_key;
@@ -39,7 +41,7 @@ pub struct Row {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
     /// `None` with ratings off, without a metadata writer or without a photo: no items.
-    pub target: Option<KeywordTarget>,
+    pub target: Option<Arc<KeywordTarget>>,
     pub rows: Vec<Row>,
     /// Words beyond the rows.
     pub more: usize,
@@ -56,13 +58,29 @@ pub struct Snapshot {
 pub enum Action {
     Add,
     Set {
-        target: KeywordTarget,
+        target: Arc<KeywordTarget>,
         word: String,
         on: bool,
     },
 }
 
-/// The words of the folder, for the suggestions.
+/// What the words of the target photos come to.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Counted {
+    target: Option<Arc<KeywordTarget>>,
+    rows: Vec<Row>,
+    more: usize,
+    unread: usize,
+    refused: bool,
+    /// By case-folded word, what every target photo has: not suggested.
+    everywhere: Arc<HashSet<String>>,
+}
+
+/// Folder load, list, selection, selected photos, library values and keyword values a selection was counted for. Not
+/// the photo on screen or a rating: they change neither.
+type CountKey = (i64, i32, u64, usize, u64, u64);
+
+/// The words of the folder, for the suggestions, and those of the selection.
 #[derive(Debug, Default)]
 pub struct State {
     /// Folder load and keyword revision the words were counted for.
@@ -72,6 +90,8 @@ pub struct State {
     shown: Option<String>,
     /// Revisions the unread selected photos were last asked for.
     asked: Option<(i64, i32, u64, u64, u64)>,
+    selection: Option<(CountKey, Counted)>,
+    counts: u64,
     recounts: u64,
     asks: u64,
 }
@@ -80,6 +100,11 @@ impl State {
     /// How often the folder's words were counted.
     pub fn recounts(&self) -> u64 {
         self.recounts
+    }
+
+    /// How often the words of a selection were counted.
+    pub fn counts(&self) -> u64 {
+        self.counts
     }
 
     /// How often the index was asked for the selected photos.
@@ -104,12 +129,21 @@ pub fn key(revisions: &Revisions) -> Option<Revisions> {
     Some(result)
 }
 
-pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
-    if !vm.rating_enabled() {
-        return Snapshot::default();
-    }
+fn count_key(vm: &MainViewModel) -> CountKey {
+    let revisions = vm.workspace_revisions();
+    (
+        revisions.folder,
+        revisions.list,
+        revisions.selection,
+        vm.selected_count(),
+        revisions.library,
+        vm.keyword_values_revision(),
+    )
+}
+
+fn count_words(vm: &MainViewModel) -> Counted {
     let Some(target) = vm.keyword_target() else {
-        return Snapshot::default();
+        return Counted::default();
     };
     let total = target.photos.len();
     let mut unread = 0;
@@ -139,15 +173,45 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
             }
         }
     }
-    let suggestions = if refused {
+    let everywhere = words
+        .iter()
+        .filter(|(_, row)| row.have == total)
+        .map(|(key, _)| key.clone())
+        .collect();
+    let mut rows: Vec<Row> = words.into_values().collect();
+    // The second comparison orders words that compare equal, so the map's order never shows.
+    rows.sort_by(|a, b| compare_natural(&a.word, &b.word).then_with(|| a.word.cmp(&b.word)));
+    let more = rows.len().saturating_sub(MAX_ROWS);
+    rows.truncate(MAX_ROWS);
+    Counted {
+        target: Some(Arc::new(target)),
+        rows,
+        more,
+        unread,
+        refused,
+        everywhere: Arc::new(everywhere),
+    }
+}
+
+pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
+    if !vm.rating_enabled() {
+        return Snapshot::default();
+    }
+    let state = &vm.panel_states().keywords;
+    let counted = match &state.selection {
+        Some((key, counted)) if vm.selected_count() > 0 && *key == count_key(vm) => counted.clone(),
+        _ => count_words(vm),
+    };
+    let Some(target) = counted.target else {
+        return Snapshot::default();
+    };
+    let suggestions = if counted.refused {
         Vec::new()
     } else {
-        let mut used: Vec<&(String, usize)> = vm
-            .panel_states()
-            .keywords
+        let mut used: Vec<&(String, usize)> = state
             .words
             .iter()
-            .filter(|(word, _)| words.get(&ignore_case_key(word)).is_none_or(|row| row.have < total))
+            .filter(|(word, _)| !counted.everywhere.contains(&ignore_case_key(word)))
             .collect();
         used.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| compare_natural(&a.0, &b.0)));
         used.into_iter()
@@ -155,18 +219,13 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
             .map(|(word, _)| word.clone())
             .collect()
     };
-    let mut rows: Vec<Row> = words.into_values().collect();
-    // The second comparison orders words that compare equal, so the map's order never shows.
-    rows.sort_by(|a, b| compare_natural(&a.word, &b.word).then_with(|| a.word.cmp(&b.word)));
-    let more = rows.len().saturating_sub(MAX_ROWS);
-    rows.truncate(MAX_ROWS);
     Snapshot {
+        total: target.photos.len(),
         target: Some(target),
-        rows,
-        more,
-        total,
-        unread,
-        refused,
+        rows: counted.rows,
+        more: counted.more,
+        unread: counted.unread,
+        refused: counted.refused,
         suggestions,
     }
 }
@@ -254,7 +313,7 @@ pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> O
                 .map(|word| (word, true))
         })?;
     Some(Action::Set {
-        target: target.clone(),
+        target: Arc::clone(target),
         word: word.clone(),
         on,
     })
@@ -268,8 +327,8 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
 }
 
 /// Has the panel read again for another photo, counts the folder's words again when they may have changed (not for
-/// another photo on screen or a rating: that is slow on a large folder), and asks the index for the selected photos it
-/// does not know.
+/// another photo on screen or a rating: that is slow on a large folder), counts those of a selection likewise, and asks
+/// the index for the selected photos it does not know.
 pub fn want(vm: &mut MainViewModel, visible: bool) -> ChangeSet {
     let mut result = ChangeSet::default();
     if !visible || !vm.rating_enabled() {
@@ -293,6 +352,22 @@ pub fn want(vm: &mut MainViewModel, visible: bool) -> ChangeSet {
             result.merge(vm.note_panel_data(PanelKind::Keywords));
         }
     }
+    if vm.selected_count() > 0 {
+        let key = count_key(vm);
+        let held = vm.panel_states().keywords.selection.as_ref();
+        if held.is_none_or(|(held, _)| *held != key) {
+            let counted = count_words(vm);
+            let state = &mut vm.panel_states_mut().keywords;
+            state.counts = state.counts.wrapping_add(1);
+            let changed = state.selection.as_ref().is_none_or(|(_, held)| *held != counted);
+            state.selection = Some((key, counted));
+            if changed {
+                result.merge(vm.note_panel_data(PanelKind::Keywords));
+            }
+        }
+    } else {
+        vm.panel_states_mut().keywords.selection = None;
+    }
     // Asked again after a write too: the written photos are unknown until something asks for them.
     let asked = Some((
         revisions.folder,
@@ -301,7 +376,9 @@ pub fn want(vm: &mut MainViewModel, visible: bool) -> ChangeSet {
         revisions.library,
         words_revision,
     ));
-    if vm.selected_count() > 0 && vm.panel_states().keywords.asked != asked && vm.request_keyword_values() {
+    let state = &vm.panel_states().keywords;
+    let unread = state.selection.as_ref().is_some_and(|(_, counted)| counted.unread > 0);
+    if unread && state.asked != asked && vm.request_keyword_values() {
         let state = &mut vm.panel_states_mut().keywords;
         state.asked = asked;
         state.asks = state.asks.wrapping_add(1);

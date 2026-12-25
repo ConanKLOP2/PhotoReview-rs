@@ -5,10 +5,10 @@ use crate::overlay_fakes;
 
 use overlay_fakes::FakeTextRenderer;
 use pr_app::input::primitives::{RectD, SizeD};
-use pr_app::input::shortcut_router::RouteState;
+use pr_app::input::shortcut_router::{RouteState, SurveyKeys, WorkspaceKeys};
 use pr_app::menus::builder;
 use pr_app::menus::model::{ContextMenuBuildContext, MenuItemModel};
-use pr_app::menus::rating::{change_of, drop_taken_zoom_keys, entries};
+use pr_app::menus::rating::{ADD_KEYWORDS_ID, change_of, drop_taken_zoom_keys, entries};
 use pr_app::overlay::capture_badge::CapturePairBadge;
 use pr_app::overlay::contracts::{OverlayElement, OverlayLayoutContext};
 use pr_app::overlay::layer::LayerElement;
@@ -83,7 +83,7 @@ fn the_submenu_lists_every_change_and_checks_the_current_ones() {
         let items: Vec<_> = submenu
             .children
             .iter()
-            .filter(|item| !item.id.starts_with("Separator"))
+            .filter(|item| !item.id.starts_with("Separator") && item.id != ADD_KEYWORDS_ID)
             .collect();
         assert_eq!(items.len(), 14);
         for item in &items {
@@ -116,6 +116,43 @@ fn a_key_is_shown_only_where_it_still_rates() {
     assert_eq!(shortcut("Rating.Flag.Pick"), None, "the user bound P");
     assert_eq!(shortcut("Rating.Flag.Reject").as_deref(), Some("X"));
     assert_eq!(shortcut("Rating.Stars.1").as_deref(), Some("1"));
+}
+
+#[test]
+fn add_keywords_names_ctrl_k_and_is_off_where_the_key_does_nothing() {
+    let settings = AppSettings::default();
+    let entry = |language: &str, route: RouteState| {
+        let [_, submenu] = entries(&XmpMetadata::default(), language, &settings, route);
+        let last = submenu.children.last().expect("an entry").clone();
+        assert_eq!(last.id, ADD_KEYWORDS_ID);
+        (last.text, last.shortcut_text, last.is_enabled)
+    };
+    let on = |text: &str| (text.to_owned(), Some("Ctrl+K".to_owned()), true);
+    assert_eq!(entry("en", rating_on()), on("Add keywords…"));
+    assert_eq!(entry("vi", rating_on()), on("Thêm từ khoá…"));
+    let develop = RouteState {
+        is_edit_mode: true,
+        workspace: WorkspaceKeys::Develop,
+        ..rating_on()
+    };
+    assert_eq!(entry("en", develop), on("Add keywords…"));
+
+    let off = ("Add keywords…".to_owned(), None, false);
+    let classic_edit = RouteState {
+        is_edit_mode: true,
+        ..rating_on()
+    };
+    let crop = RouteState {
+        workspace: WorkspaceKeys::Crop,
+        ..develop
+    };
+    let survey = RouteState {
+        survey: SurveyKeys::Open,
+        ..rating_on()
+    };
+    for route in [classic_edit, crop, survey] {
+        assert_eq!(entry("en", route), off, "{route:?}");
+    }
 }
 
 #[test]

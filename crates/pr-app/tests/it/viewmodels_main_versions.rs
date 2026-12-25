@@ -30,6 +30,7 @@ use pr_core::edit::recipe::{CropRecipe, EditRecipe};
 use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange};
 use pr_core::edit::versions::{MAX_VERSIONS, Version};
 use pr_core::io::physical::PhysicalFileSystem;
+use pr_core::library::collections::CollectionStore;
 use pr_core::library::json_store::StoreError;
 use pr_core::model::RawPairMode;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
@@ -433,6 +434,38 @@ fn an_undo_waits_for_the_version_being_written() {
     assert!(Path::new(&source).exists());
     assert!(!Path::new(&moved).exists());
     assert_eq!(listed_at(&rig.file, &next).len(), 1);
+}
+
+#[test]
+fn a_move_that_neither_store_can_follow_says_both() {
+    let mut rig = Rig::new();
+    let file = rig.env.root.join("data").join("collections.json");
+    let collections = Arc::new(CollectionStore::new(Arc::new(PhysicalFileSystem), file.clone()));
+    rig.env.vm.set_collection_store(Arc::clone(&collections));
+    rig.list();
+    rig.brighten();
+    rig.command(VersionCommand::Save);
+    collections
+        .add("Trip", std::slice::from_ref(&rig.paths[0]))
+        .expect("collection");
+    // A folder where the lock file goes: both stores are there and neither can be read or written.
+    for store in [&file, &rig.file] {
+        let mut lock = store.clone().into_os_string();
+        lock.push(".lock");
+        let lock = PathBuf::from(lock);
+        if lock.exists() {
+            std::fs::remove_file(&lock).expect("lock file");
+        }
+        std::fs::create_dir(&lock).expect("block the lock");
+    }
+
+    rig.env.vm.run_action(0);
+    settle(&mut rig.env);
+
+    assert!(!Path::new(&rig.paths[0]).exists(), "moved");
+    let status = rig.env.vm.status_text();
+    assert!(status.contains("Collections were not saved"), "{status}");
+    assert!(status.contains("The versions did not follow the file"), "{status}");
 }
 
 #[test]

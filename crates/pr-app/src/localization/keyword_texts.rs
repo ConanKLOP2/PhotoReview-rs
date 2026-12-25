@@ -20,6 +20,11 @@ pub fn add_button(code: &str) -> String {
     pick(code, "Add keywords… (Ctrl+K)", "Thêm từ khoá… (Ctrl+K)")
 }
 
+/// The entry of the right-click menu; the key is shown beside it.
+pub fn menu_entry(code: &str) -> String {
+    pick(code, "Add keywords…", "Thêm từ khoá…")
+}
+
 pub fn dialog_title(code: &str) -> String {
     pick(code, "Add keywords", "Thêm từ khoá")
 }

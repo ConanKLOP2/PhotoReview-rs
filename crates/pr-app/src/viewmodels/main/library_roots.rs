@@ -6,7 +6,8 @@
 //!   added, removed or moved.
 //! - A window close stops the scan and waits until the index it holds and the changes asked for are written.
 //! - A search result is shown as a list of photos (`list_view`), in the workspace layout only.
-//! - A running search is canceled when another folder, view or search is asked for.
+//! - A running search is canceled when another folder, view or search is asked for. Its result does not replace the
+//!   view once the user went on: another photo or selection, a command for a photo, or Develop.
 //! - The index follows what the app does to photos ([`LibraryFollow`]); a scan and a search write what it holds first.
 //! - Which folders ask for an update is read from their indexes: once, and again after a change of them.
 
@@ -41,6 +42,7 @@ use crate::coordinators::library_scan::{
 };
 use crate::coordinators::metadata_index::{CheckedMetadataSource, PreloadGate};
 use crate::coordinators::zoom_detail::{BackgroundRunner, catch_job};
+use crate::input::shortcut_router::WorkspaceKeys;
 use crate::localization::search_texts::{self, SearchText};
 use crate::workspace::panels::PanelKind;
 
@@ -170,6 +172,11 @@ struct Querying {
     folders: Option<Vec<String>>,
     /// The order of the filter, for the list.
     sort: Option<SortSpec>,
+    /// The photo a rating key acted on, and the selection, when the search was asked for.
+    photo: Option<String>,
+    selection: u64,
+    /// A command for a photo ran since.
+    touched: bool,
 }
 
 /// The library of one window.
@@ -716,21 +723,49 @@ impl MainViewModel {
             .is_some_and(|querying| eq_ignore_case(&querying.name, name))
     }
 
-    /// The result of a search that still runs is not wanted any more.
-    pub(super) fn cancel_library_search(&mut self) {
-        self.roots.querying = None;
+    /// The result of a search that still runs is not wanted any more, and the status line no longer says it runs.
+    pub(super) fn cancel_library_search(&mut self) -> ChangeSet {
         self.roots.query_cancel.cancel();
-    }
-
-    /// The saved filter `name` is gone: its running search is not wanted.
-    pub(super) fn cancel_search_named(&mut self, name: &str) {
-        if self.search_is_running(name) {
-            self.cancel_library_search();
+        if self.roots.querying.take().is_none() {
+            return ChangeSet::default();
+        }
+        let searching = self.with_ctx(|ctx| search_texts::text(ctx.texts.code(), SearchText::Searching));
+        if self.event_status.text == searching {
+            self.set_status_text("")
+        } else {
+            ChangeSet::default()
         }
     }
 
-    /// Runs `search` over the library; its result replaces the view when it arrives. A search that still runs is
-    /// canceled.
+    /// A command for a photo: the result of a running search must not replace the photos it is meant for.
+    pub(super) fn touch_library_search(&mut self) {
+        if let Some(querying) = self.roots.querying.as_mut() {
+            querying.touched = true;
+        }
+    }
+
+    /// The user went on since `querying` was asked for.
+    fn went_on_since(&self, querying: &Querying) -> bool {
+        querying.touched
+            || self.action_source() != querying.photo
+            || self.selection.revision != querying.selection
+            || matches!(
+                self.workspace_keys(),
+                WorkspaceKeys::Develop | WorkspaceKeys::Crop | WorkspaceKeys::Mask | WorkspaceKeys::Pick
+            )
+    }
+
+    /// The saved filter `name` is gone: its running search is not wanted.
+    pub(super) fn cancel_search_named(&mut self, name: &str) -> ChangeSet {
+        if self.search_is_running(name) {
+            self.cancel_library_search()
+        } else {
+            ChangeSet::default()
+        }
+    }
+
+    /// Runs `search` over the library; its result replaces the view when it arrives, unless the user went on. A search
+    /// that still runs is canceled.
     pub(super) fn run_library_search(&mut self, search: &SavedSearch) -> ChangeSet {
         let folders = match &search.scope {
             Scope::View => return ChangeSet::default(),
@@ -755,7 +790,7 @@ impl MainViewModel {
         let query = Arc::clone(&connected.query);
         // Written first, so that a rating just given or a photo just moved is found.
         let follow = self.library_follow().cloned();
-        self.cancel_library_search();
+        let mut changes = self.cancel_library_search();
         self.roots.query_cancel = CancelToken::new();
         let cancel = self.roots.query_cancel.clone();
         self.roots.sequence = self.roots.sequence.wrapping_add(1);
@@ -767,6 +802,9 @@ impl MainViewModel {
             number: self.open_requests,
             folders,
             sort: search.sort,
+            photo: self.action_source(),
+            selection: self.selection.revision,
+            touched: false,
         });
         let inbox = self.inbox.clone();
         self.runner.run(
@@ -788,7 +826,9 @@ impl MainViewModel {
                 }));
             }),
         );
-        ChangeSet::default()
+        let searching = self.with_ctx(|ctx| search_texts::text(ctx.texts.code(), SearchText::Searching));
+        changes.merge(self.set_status_text(&searching));
+        changes
     }
 
     /// The library folders a search of `folders` looks at.
@@ -857,6 +897,10 @@ impl MainViewModel {
         };
         if found.photos.is_empty() {
             return self.tell_none_found(&found, querying.folders.as_deref(), &left_out);
+        }
+        if self.went_on_since(&querying) {
+            let done = self.with_ctx(|ctx| search_texts::text(ctx.texts.code(), SearchText::SearchDone));
+            return self.set_status_beside_failure(&done);
         }
         let view = FoundView {
             updated: self
