@@ -21,6 +21,8 @@ use pr_test_support::TempRoot;
 use support::preview_service::{FakeDecoder, TIMEOUT, config, lock};
 
 const TICK: Duration = Duration::from_millis(1);
+/// A start delay no test waits out.
+const NEVER: Duration = Duration::from_secs(3600);
 
 /// `(now, reads)` of the injected clock.
 #[derive(Default)]
@@ -143,11 +145,15 @@ impl Rig {
     }
 
     fn request(&self, name: &str, token: &CancelToken) -> PreviewHandle {
+        self.request_after(name, token, Duration::ZERO)
+    }
+
+    fn request_after(&self, name: &str, token: &CancelToken, delay: Duration) -> PreviewHandle {
         let path = self.root.join(name);
         std::fs::write(&path, [1u8, 2, 3, 4]).expect("write the source file");
         let path = path.to_string_lossy().into_owned();
         let key = self.service.get_current_cache_key(&path).expect("key");
-        self.service.decode_original(&path, &key, token)
+        self.service.decode_original_after(&path, &key, token, delay)
     }
 
     /// Starts the decode of `name` on the free slot and returns once it is inside the decoder.
@@ -308,4 +314,40 @@ fn decode_original_cancelled_waiter_behind_a_hung_holder_stays_canceled() {
     assert!(rig.warnings().is_empty());
     rig.decoder.release("a.jpg");
     assert_served(hung);
+}
+
+#[test]
+fn decode_original_after_cancelled_during_its_start_delay_never_decodes() {
+    let rig = Rig::new("original-delay-cancel");
+    let token = CancelToken::new();
+    let delayed = rig.request_after("a.jpg", &token, NEVER);
+    assert!(!delayed.is_ready(), "the request waits its delay");
+
+    token.cancel();
+
+    assert!(matches!(finish(delayed), Err(PreviewError::Canceled)));
+    assert_eq!(rig.decoder.inner.calls(), 0);
+}
+
+#[test]
+fn decode_original_after_does_not_hold_the_gate_while_it_waits() {
+    let rig = Rig::new("original-delay-gate");
+    let token = CancelToken::new();
+    let delayed = rig.request_after("a.jpg", &token, NEVER);
+    rig.decoder.release("b.jpg");
+
+    assert_served(rig.request("b.jpg", &CancelToken::none()));
+
+    assert!(!delayed.is_ready());
+    token.cancel();
+    assert!(matches!(finish(delayed), Err(PreviewError::Canceled)));
+    assert_eq!(rig.decoder.inner.calls(), 1, "only the request without a delay decoded");
+}
+
+#[test]
+fn decode_original_after_a_short_delay_still_decodes() {
+    let rig = Rig::new("original-delay-elapsed");
+    rig.decoder.release("a.jpg");
+    assert_served(rig.request_after("a.jpg", &CancelToken::new(), TICK));
+    assert_eq!(rig.decoder.inner.calls(), 1);
 }

@@ -185,6 +185,11 @@ pub fn same_platform_image(a: &PlatformImage, b: &PlatformImage) -> bool {
     }
 }
 
+/// What is left of a start delay that ends at `not_before`.
+fn remaining_delay(not_before: Option<Instant>, now: Instant) -> Duration {
+    not_before.map_or(Duration::ZERO, |at| at.saturating_duration_since(now))
+}
+
 // ---- Public types of the loader ---------------------------------------------------------------------------------------------
 
 /// C# `ZoomDetailRefreshResult`: what `Refresh` did about resolution. Discriminants are the C# values.
@@ -312,6 +317,10 @@ pub struct ZoomDetailLoader {
     cropped: bool,
     /// Rust-only (D16): Develop asked for the full decode of the photo on screen.
     developing: bool,
+    /// Rust-only: how long the decode of a newly presented photo waits (the viewer's key-held burst delay).
+    burst_delay: Duration,
+    /// Rust-only: no decode of the current target starts before this.
+    not_before: Option<Instant>,
     load: Option<LoadSlot>,
     /// C# `_failedToken`: navigation token whose full-resolution decode failed; -1 = none.
     failed_token: i64,
@@ -420,6 +429,8 @@ impl ZoomDetailLoader {
             refresh_hold: false,
             cropped: false,
             developing: false,
+            burst_delay: Duration::ZERO,
+            not_before: None,
             load: None,
             failed_token: -1,
             indicator: None,
@@ -433,6 +444,11 @@ impl ZoomDetailLoader {
     pub fn with_indicator_delay(mut self, delay: IndicatorDelay) -> Self {
         self.indicator_delay = delay;
         self
+    }
+
+    /// Rust-only: the delay for the photos presented from now on; zero starts their decode at once.
+    pub fn set_burst_delay(&mut self, delay: Duration) {
+        self.burst_delay = delay;
     }
 
     /// C# `HeldOriginal`: the full-resolution decode held for the current image.
@@ -478,6 +494,7 @@ impl ZoomDetailLoader {
         self.refresh_hold = false;
         self.cropped = false;
         self.developing = false;
+        self.not_before = None;
         effects
     }
 
@@ -573,6 +590,9 @@ impl ZoomDetailLoader {
         preview: &PreviewImage,
     ) -> ZoomDetailEffects {
         let mut effects = self.reset();
+        if !self.burst_delay.is_zero() {
+            self.not_before = Instant::now().checked_add(self.burst_delay);
+        }
         let full_decoder = self.service.is_raw_full_decode_request(path);
         if !preview.downscaled() && !full_decoder {
             return effects; // already full resolution
@@ -703,11 +723,12 @@ impl ZoomDetailLoader {
         let inbox = self.inbox.clone();
         let target_id = target.id;
         let (path, key) = (target.path, target.key);
+        let start_delay = remaining_delay(self.not_before, Instant::now());
         self.runner.run(
             "zoom-detail-decode",
             Box::new(move || {
                 let result = catch_job(
-                    || service.decode_original(&path, &key, &cancel).wait(),
+                    || service.decode_original_after(&path, &key, &cancel, start_delay).wait(),
                     |text| Err(pr_imaging::service::PreviewError::Panicked(text)),
                 );
                 inbox.send(ZoomDetailEvent::OriginalDecoded {
@@ -836,5 +857,19 @@ impl ZoomDetailLoader {
         if current {
             self.set_raw_decode_indicator_visible(true, effects);
         }
+    }
+}
+
+#[cfg(test)]
+mod remaining_delay_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_future_instant_leaves_a_delay() {
+        let now = Instant::now();
+        let step = Duration::from_millis(40);
+        assert_eq!(remaining_delay(None, now), Duration::ZERO);
+        assert_eq!(remaining_delay(Some(now + step), now), step);
+        assert_eq!(remaining_delay(Some(now), now + step), Duration::ZERO);
     }
 }

@@ -1335,3 +1335,61 @@ fn catch_job_turns_a_panic_into_the_failure_result_and_keeps_the_normal_result()
     let formatted: Result<i32, String> = catch_job(|| panic!("code {}", 5), Err);
     assert_eq!(formatted, Err("code 5".to_owned()));
 }
+
+// ---- burst delay (Rust only) ----------------------------------------------------------------------------------------
+
+/// A start delay no test waits out.
+const NEVER: Duration = Duration::from_secs(3600);
+
+#[test]
+fn a_burst_delay_starts_no_decode_for_the_photos_passed() {
+    let mut fixture = Fixture::new();
+    fixture.loader.set_burst_delay(NEVER);
+    fixture.set_zoom(Some(1.0));
+    fixture.present("a.jpg");
+    fixture.present("b.jpg");
+    fixture.present("c.jpg");
+
+    fixture.settle(2); // the two superseded loads ended without waiting out their delay
+    assert!(fixture.loader.pending_load(), "c.jpg is still waiting");
+    assert_eq!(fixture.decoder.total_original_decodes(), 0);
+
+    let effects = fixture.loader.reset();
+    fixture.effects.extend(effects);
+    fixture.settle(3);
+    assert_eq!(fixture.decoder.total_original_decodes(), 0);
+    assert!(fixture.shown().is_empty());
+}
+
+#[test]
+fn a_burst_delay_back_at_zero_decodes_the_next_photo_at_once() {
+    let mut fixture = Fixture::new();
+    fixture.loader.set_burst_delay(NEVER);
+    fixture.set_zoom(Some(1.0));
+    fixture.present("a.jpg");
+    fixture.loader.set_burst_delay(Duration::ZERO);
+    fixture.present("b.jpg");
+
+    fixture.finish_load();
+
+    assert_eq!(fixture.decoder.original_decodes("a.jpg"), 0);
+    assert_eq!(fixture.decoder.original_decodes("b.jpg"), 1);
+    assert!(fixture.loader.is_showing_original());
+}
+
+#[test]
+fn a_crop_required_right_after_presenting_waits_the_burst_delay_too() {
+    let mut fixture = Fixture::new();
+    fixture.loader.set_burst_delay(NEVER);
+    fixture.present("a.jpg"); // Fit: nothing to load yet
+    assert!(!fixture.loader.pending_load());
+    let effects = fixture.loader.require_original();
+    fixture.effects.extend(effects);
+    assert!(fixture.loader.pending_load());
+
+    let effects = fixture.loader.reset();
+    fixture.effects.extend(effects);
+    fixture.settle(1);
+
+    assert_eq!(fixture.decoder.total_original_decodes(), 0);
+}
