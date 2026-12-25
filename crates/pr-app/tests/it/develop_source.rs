@@ -522,6 +522,11 @@ fn a_hash_that_fails_gives_no_answer_and_writes_nothing() {
     };
 
     assert_eq!(source.lookup(&path), EditAnswer::Unreadable);
+    // The lookup of bytes already in RAM hashes with the same provider.
+    let bytes: SourceBytes = Arc::from(BYTES);
+    let in_ram = self::source(&root, Box::new(move |_photo: &str| Some(Arc::clone(&bytes))))
+        .with_sha256(Arc::new(FailingSha256));
+    assert_eq!(in_ram.lookup(&path), EditAnswer::Unreadable);
     assert!(source.open(&path).is_err());
     let error = source.save(&path, &handle).expect_err("refused");
     assert!(!is_photo_changed(&error), "{error}");
