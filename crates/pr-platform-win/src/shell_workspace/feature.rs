@@ -412,7 +412,12 @@ impl WorkspaceFeature {
             self.cache.borrow_mut().refresh_only(
                 &view_model,
                 &shell,
-                &[PanelKind::Navigator, PanelKind::Crop, PanelKind::MaskOverlay],
+                &[
+                    PanelKind::Navigator,
+                    PanelKind::Crop,
+                    PanelKind::MaskOverlay,
+                    PanelKind::NeutralPick,
+                ],
             )
         };
         if changed {
@@ -812,14 +817,9 @@ impl WorkspaceFeature {
             }
             inner.image_area_changing();
         }
-        let tool_opens = (next.cropping || next.masking)
-            && !self
-                .info
-                .borrow()
-                .as_ref()
-                .is_some_and(|info| info.cropping || info.masking);
+        let tool_opens = tool_open(&next) && !self.info.borrow().as_ref().is_some_and(tool_open);
         if hides || tool_opens {
-            // A glide must not move a photo nobody sees, nor the one under the crop frame or the mask handles.
+            // A glide must not move a photo nobody sees, nor the one a tool is about to work on.
             inner.with_feature::<MainWindowInputFeature, _>(|feature| {
                 feature.input().input().stop_kinetic();
             });
@@ -945,6 +945,11 @@ impl WorkspaceFeature {
     }
 }
 
+/// A tool works on the photo: the centre takes every press.
+fn tool_open(info: &FrameInfo) -> bool {
+    info.cropping || info.masking || info.picking
+}
+
 /// The part of `rect` inside `clip`; `None` when nothing of it is.
 fn visible_part(rect: RectD, clip: Option<RectD>) -> Option<RectD> {
     let Some(clip) = clip else {
@@ -1016,11 +1021,7 @@ impl WorkspaceHost for WorkspaceFeature {
 
     fn owns_centre(&self) -> bool {
         let chrome = self.chrome.get();
-        let tool = self
-            .info
-            .borrow()
-            .as_ref()
-            .is_some_and(|info| info.cropping || info.masking);
+        let tool = self.info.borrow().as_ref().is_some_and(tool_open);
         chrome.settings.layout == LayoutChoice::Workspace && (chrome.view == WorkspaceView::Grid || tool)
     }
 
@@ -1229,9 +1230,31 @@ mod tests {
             develop_available: false,
             cropping: false,
             masking: false,
+            picking: false,
             edit_param: None,
             edit_photo: None,
             language: "en".to_owned(),
+        }
+    }
+
+    #[test]
+    fn every_tool_over_the_photo_takes_the_centre() {
+        assert!(!tool_open(&info()));
+        for open in [
+            FrameInfo {
+                cropping: true,
+                ..info()
+            },
+            FrameInfo {
+                masking: true,
+                ..info()
+            },
+            FrameInfo {
+                picking: true,
+                ..info()
+            },
+        ] {
+            assert!(tool_open(&open), "{open:?}");
         }
     }
 

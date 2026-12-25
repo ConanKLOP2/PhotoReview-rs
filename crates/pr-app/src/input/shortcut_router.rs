@@ -50,6 +50,8 @@ pub enum WorkspaceKeys {
     Crop,
     /// The mask tool is open: its keys never delete or rate a photo.
     Mask,
+    /// The neutral point picker is open: Develop's keys, and Enter closes it.
+    Pick,
 }
 
 /// The per-event flags of C# `TryResolve`: `isFullscreen`, `hasImage`, `hasComparePair`, `isCompareVisible`,
@@ -319,7 +321,10 @@ impl ShortcutRouter {
         if key == KeyId::K
             && state.rating_enabled
             && state.survey != SurveyKeys::Open
-            && !matches!(state.workspace, WorkspaceKeys::Crop | WorkspaceKeys::Mask)
+            && !matches!(
+                state.workspace,
+                WorkspaceKeys::Crop | WorkspaceKeys::Mask | WorkspaceKeys::Pick
+            )
             && (!state.is_edit_mode || state.workspace != WorkspaceKeys::Off)
             && modifiers == KeyModifiers::CONTROL
             && !(is(b.toggle_fit) || is(b.zoom_in) || is(b.zoom_out))
@@ -443,7 +448,7 @@ impl ShortcutRouter {
         let ctrl_shift = modifiers == KeyModifiers::CONTROL | KeyModifiers::SHIFT;
         let develop = matches!(
             state.workspace,
-            WorkspaceKeys::Develop | WorkspaceKeys::Crop | WorkspaceKeys::Mask
+            WorkspaceKeys::Develop | WorkspaceKeys::Crop | WorkspaceKeys::Mask | WorkspaceKeys::Pick
         );
         let grid = state.workspace == WorkspaceKeys::Grid;
         let found = |command: ReviewCommand| Some(Some(command));
@@ -578,6 +583,10 @@ impl ShortcutRouter {
         // The crop frame owns Enter: it closes the frame and must not reach the Move action.
         if state.workspace == WorkspaceKeys::Crop && bare && key == KeyId::ENTER {
             return found(ReviewCommand::TOGGLE_CROP);
+        }
+        // Enter closes the picker (the same command as Esc) and must not reach the Move action either.
+        if state.workspace == WorkspaceKeys::Pick && bare && key == KeyId::ENTER {
+            return found(ReviewCommand::WORKSPACE_ESCAPE);
         }
         None
     }

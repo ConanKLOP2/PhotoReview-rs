@@ -30,6 +30,7 @@ mod develop_lens;
 mod develop_locals;
 mod develop_mask;
 mod develop_mix;
+mod develop_neutral;
 mod develop_positions;
 mod develop_presence;
 mod develop_proxy;
