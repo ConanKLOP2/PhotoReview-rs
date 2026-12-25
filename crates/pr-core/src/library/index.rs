@@ -9,7 +9,7 @@
 //! A shard records the settings its values depend on ([`SettingsMarks`]). Label names are not among them: a label
 //! is stored as the text the file holds, which the configured names do not change.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -148,6 +148,11 @@ impl PhotoRecord {
 
     pub fn is_unread(&self) -> bool {
         self.unread
+    }
+
+    /// Bytes of the file when it was listed; 0 when that was not known.
+    pub fn size(&self) -> u64 {
+        self.size
     }
 
     /// Whether the record was made from files with these stamps.
@@ -343,6 +348,29 @@ pub fn is_within(folder: &str, root: &str) -> bool {
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
 }
 
+/// `path` with the folder `old` at its start replaced by `new`; `None` when it is not `old` or below it.
+pub fn moved_path(path: &str, old: &str, new: &str) -> Option<String> {
+    if !is_within(path, old) {
+        return None;
+    }
+    let skip = old.replace('/', "\\").trim_end_matches('\\').split('\\').count();
+    let mut moved = new.trim_end_matches(['\\', '/']).to_owned();
+    for part in path
+        .replace('/', "\\")
+        .split('\\')
+        .skip(skip)
+        .filter(|part| !part.is_empty())
+    {
+        moved.push('\\');
+        moved.push_str(part);
+    }
+    // A drive is a folder only with its separator.
+    if moved.ends_with(':') {
+        moved.push('\\');
+    }
+    Some(moved)
+}
+
 /// The file name of the shard of `folder`: 16 hex digits of the SHA-256 of its key, and `.json`.
 pub fn shard_file_name(folder: &str) -> String {
     let mut hasher = Sha256::new();
@@ -372,8 +400,19 @@ struct RootsFile {
 #[derive(Serialize, Deserialize)]
 struct Root {
     path: String,
+    /// Ticks of the end of the last update of the index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    updated: Option<i64>,
     #[serde(flatten)]
     other: Map<String, Value>,
+}
+
+/// One folder the user added to the library.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryRoot {
+    pub path: String,
+    /// When its index was last brought up to date; `None` before the first update.
+    pub updated: Option<DateTimeUtc>,
 }
 
 /// The files of the library. Every call may read or write; none belongs on the UI thread.
@@ -433,6 +472,7 @@ impl LibraryStore {
             if added {
                 file.roots.push(Root {
                     path: folder.to_owned(),
+                    updated: None,
                     other: Map::new(),
                 });
             }
@@ -456,6 +496,95 @@ impl LibraryStore {
             removed
         })?;
         Ok(removed)
+    }
+
+    /// Whether there is a `library.json`. Reads no file.
+    pub fn has_roots_file(&self) -> bool {
+        self.roots_store().exists()
+    }
+
+    /// [`roots`](Self::roots) with the time of the last update of each.
+    pub fn root_entries(&self) -> Result<Vec<LibraryRoot>, StoreError> {
+        let store = self.roots_store();
+        if !store.exists() {
+            return Ok(Vec::new());
+        }
+        let file = store.read_typed::<RootsFile>()?.unwrap_or_default();
+        Ok(file
+            .roots
+            .into_iter()
+            .map(|root| LibraryRoot {
+                updated: root.updated.and_then(DateTimeUtc::from_ticks),
+                path: root.path,
+            })
+            .collect())
+    }
+
+    /// Notes that the index of the root `folder` was brought up to date at `at`. Nothing when it is no root.
+    pub fn set_updated(&self, folder: &str, at: DateTimeUtc) -> Result<(), StoreError> {
+        let store = self.roots_store();
+        if !store.exists() {
+            return Ok(());
+        }
+        let key = folder_key(folder);
+        store.update_typed(|file: &mut RootsFile| {
+            let mut changed = false;
+            for root in file.roots.iter_mut().filter(|root| folder_key(&root.path) == key) {
+                root.updated = Some(at.ticks());
+                changed = true;
+            }
+            changed
+        })
+    }
+
+    /// The folder `old` is now `new`: every root that is `old` or below it follows, in one write. A root that is then
+    /// there twice is kept once.
+    pub fn move_roots(&self, old: &str, new: &str) -> Result<(), StoreError> {
+        let store = self.roots_store();
+        if !store.exists() {
+            return Ok(());
+        }
+        store.update_typed(|file: &mut RootsFile| {
+            let mut changed = false;
+            for root in &mut file.roots {
+                if let Some(path) = moved_path(&root.path, old, new) {
+                    root.path = path;
+                    changed = true;
+                }
+            }
+            if changed {
+                let mut seen = HashSet::new();
+                file.roots.retain(|root| seen.insert(folder_key(&root.path)));
+            }
+            changed
+        })
+    }
+
+    /// [`remove_root`](Self::remove_root), then deletes the indexes of the folders under it that no other root holds.
+    /// An index that cannot be read or deleted stays: a search looks only under roots. Deletes no photo.
+    pub fn remove_root_and_index(&self, folder: &str) -> Result<bool, StoreError> {
+        if !self.remove_root(folder)? {
+            return Ok(false);
+        }
+        let others = self.roots()?;
+        for file in self.shard_files()? {
+            let Ok(Some(shard)) = self.read_shard_file(&file) else {
+                continue;
+            };
+            if is_within(&shard.folder, folder)
+                && !others.iter().any(|root| is_within(&shard.folder, root))
+                && let Err(error) = self.delete_shard_file(&file)
+            {
+                self.log
+                    .warn(&format!("library index {} was not deleted: {error}", file.display()));
+            }
+        }
+        Ok(true)
+    }
+
+    /// Deletes one of [`shard_files`](Self::shard_files).
+    pub fn delete_shard_file(&self, path: &Path) -> io::Result<()> {
+        self.file_system.delete(path)
     }
 
     /// The stored index of `folder`. `None` when there is none to use: no file, a damaged one, or one of another

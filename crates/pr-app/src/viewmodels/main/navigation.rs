@@ -76,7 +76,7 @@ pub enum OpenPurpose {
     /// `IDuplicateCleanupSink.ReloadFolderAsync`: when the open finishes, `duplicate_controller.on_reload_finished(.., still_current)`
     /// with `still_current = epoch.is_none() || epoch == folder_load_epoch`.
     DuplicateReload,
-    /// Rust-only: a collection shown across folders. It supersedes like `User`, but no folder ownership is involved.
+    /// Rust-only: a collection or a search result shown across folders. It supersedes like `User`, but no folder ownership is involved.
     List,
 }
 
@@ -841,7 +841,7 @@ impl MainViewModel {
                 // A scan that was canceled never reports its list.
                 if epoch == Some(self.folder_load_epoch) {
                     self.list.loading = None;
-                    // The collection may have changed while the scan ran.
+                    // A collection may have changed while the scan ran.
                     result.merge(self.drop_left_members());
                     // Classic may have been refused the photo's folder while this scan ran.
                     result.merge(self.fall_back_from_classic_list());

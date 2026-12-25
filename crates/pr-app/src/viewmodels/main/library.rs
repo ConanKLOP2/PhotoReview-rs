@@ -22,7 +22,7 @@ use pr_core::library::collections::CollectionStore;
 use pr_core::library::meta::{PhotoMeta, XmpMeta};
 use pr_core::library::query::{CollectionIndex, Query, Rule};
 use pr_core::library::view::{Filter, MatchState, SortKey, SortSpec, facet_counts_of, plan_view};
-use pr_core::metadata::{Label, XmpChange, metadata_key};
+use pr_core::metadata::{Label, LabelNames, XmpChange, metadata_key};
 use pr_core::text::eq_ignore_case;
 
 use super::rating::AfterWrites;
@@ -48,6 +48,8 @@ struct ViewRequest {
     /// Set when the view comes back after a failed action: the photo to stand on when it is applied. The status
     /// line, which tells the failure, is then kept.
     restore: Option<String>,
+    /// The order of a list that just opened: the status line, which counts its photos, is kept.
+    keep_status: bool,
 }
 
 impl ViewRequest {
@@ -254,6 +256,23 @@ impl LibraryState {
         }
     }
 
+    /// Take before values are read elsewhere for [`fill`](Self::fill).
+    pub(super) fn write_mark(&self) -> u64 {
+        self.index.as_ref().map_or(0, MetadataIndex::write_mark)
+    }
+
+    /// Takes over values a library search read, see [`MetadataIndex::fill`].
+    pub(super) fn fill<'a>(
+        &mut self,
+        since: u64,
+        names: LabelNames,
+        photos: impl IntoIterator<Item = (&'a str, &'a PhotoMeta)>,
+    ) {
+        if let Some(index) = self.index.as_mut() {
+            index.fill(since, names, photos);
+        }
+    }
+
     /// Files were renamed: what this window noted follows them.
     pub(super) fn retarget(&mut self, renames: &PathKeyMap) {
         if let Some(index) = self.index.as_mut() {
@@ -331,6 +350,24 @@ impl MainViewModel {
         self.request_view(filter, sort, collection, search)
     }
 
+    /// The order a list that just came was saved with. What was asked for while it loaded goes first. `try_apply_view`
+    /// applies it when the load is over.
+    pub(super) fn sort_opened_list(&mut self, sort: SortSpec) {
+        if self.library.index.is_none() || self.library.view.is_some() {
+            return;
+        }
+        self.library.view = Some(ViewRequest {
+            filter: Filter::default(),
+            sort: Some(sort),
+            collection: None,
+            previous: None,
+            search: None,
+            applied: false,
+            restore: None,
+            keep_status: true,
+        });
+    }
+
     /// The saved filter the view shows, or waits to show.
     pub fn library_search(&self) -> Option<&str> {
         self.active_search().map(|search| search.name.as_str())
@@ -377,6 +414,8 @@ impl MainViewModel {
         collection: Option<String>,
         search: Option<ActiveSearch>,
     ) -> ChangeSet {
+        // Rust-only: a library search that still runs would replace the view asked for now.
+        self.cancel_library_search();
         if filter.is_empty() && sort.is_none() && collection.is_none() && search.is_none() {
             return self.clear_library_view();
         }
@@ -401,6 +440,7 @@ impl MainViewModel {
             search,
             applied: false,
             restore: None,
+            keep_status: false,
         });
         self.request_view_values();
         let mut result = self.try_apply_view();
@@ -421,6 +461,7 @@ impl MainViewModel {
 
     /// Show every photo again in folder order; the photo on screen stays. What was read stays known.
     pub fn clear_library_view(&mut self) -> ChangeSet {
+        self.cancel_library_search();
         let before = self.library_collection().map(str::to_owned);
         self.library.no_match = false;
         self.library.parked = None;
@@ -772,7 +813,8 @@ impl MainViewModel {
         }
         request.applied = true;
         let restore = request.restore.take();
-        let status = restore.is_some().then(|| self.event_status.clone());
+        let keep_status = std::mem::take(&mut request.keep_status) || restore.is_some();
+        let status = keep_status.then(|| self.event_status.clone());
         if let Some(photo) = restore {
             let at = self.catalog.index_of(&photo);
             self.catalog.set_current(at);

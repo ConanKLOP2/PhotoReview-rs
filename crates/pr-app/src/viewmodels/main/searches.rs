@@ -5,8 +5,10 @@
 //!   every write.
 //! - A saved filter is one more condition of the view (`library`), never a part of `Filter`. Only photos it surely
 //!   matches are shown: a value that cannot be read hides the photo.
-//! - A filter this build cannot evaluate here (made by a newer version, other folders, the "edited" rule) is listed
-//!   and never run.
+//! - A filter over other folders or the whole library runs over the folder index (`library_roots`) and shows its
+//!   result as a list, when a library is connected.
+//! - A filter this build cannot evaluate here (made by a newer version, the "edited" rule over the open folder, other
+//!   folders without a library) is listed and never run.
 //! - A window close waits until nothing is left to write.
 
 use std::cell::RefCell;
@@ -29,6 +31,8 @@ use pr_core::text::eq_ignore_case;
 use pr_core::time::DateTimeUtc;
 
 use super::collections::is_quick_name;
+use super::library_roots::FoundView;
+use super::list_view::ListOf;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::search_texts::{self, SearchText};
@@ -123,6 +127,14 @@ pub enum SearchAction {
     Remove(usize),
     SaveDraft,
     CancelDraft,
+    /// Runs the search of the result list on screen once more.
+    RunAgain,
+    /// From the result list back to the folder.
+    LeaveList,
+    /// The open folder, the whole library, then chosen folders of it.
+    CycleScope,
+    AddScopeFolder,
+    RemoveScopeFolder(usize),
 }
 
 /// One saved filter of the list.
@@ -149,6 +161,16 @@ pub struct DraftView {
     pub rules: Vec<Rule>,
     /// The list of fields is open.
     pub choosing: bool,
+    /// Where the filter looks; `None` without a library.
+    pub scope: Option<Scope>,
+}
+
+/// The result list on screen, under its filter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundRow {
+    pub view: FoundView,
+    /// Photos of the list that do not match any more; they stay until the search runs again.
+    pub changed: usize,
 }
 
 /// What the panel shows.
@@ -161,6 +183,8 @@ pub struct SearchesView {
     /// Something is filtered that can be saved.
     pub can_save: bool,
     pub draft: Option<DraftView>,
+    /// `Some` while the result list of a search over the library is on screen.
+    pub found: Option<FoundRow>,
 }
 
 struct Draft {
@@ -168,6 +192,7 @@ struct Draft {
     match_mode: MatchMode,
     rules: Vec<Rule>,
     choosing: bool,
+    scope: Scope,
 }
 
 #[derive(Debug, Clone)]
@@ -244,7 +269,7 @@ impl SearchesState {
 }
 
 /// Whether this build can apply `search` to the open folder.
-fn runnable(search: &SavedSearch) -> bool {
+fn runs_on_view(search: &SavedSearch) -> bool {
     search.scope == Scope::View && !search.query.needs().edits
 }
 
@@ -451,8 +476,17 @@ impl MainViewModel {
         self.searches.store = Some(store);
     }
 
+    /// Whether `search` can be run: on the open folder, or over the library when one is connected.
+    fn can_run(&self, search: &SavedSearch) -> bool {
+        runs_on_view(search) || (search.scope != Scope::View && self.library_connected())
+    }
+
     /// The panel is on screen: reads the list once for every folder load.
     pub(crate) fn want_saved_searches(&mut self) {
+        // The scope of a filter is checked against the library folders.
+        if self.searches.store.is_some() {
+            self.want_library_roots();
+        }
         if self.searches.store.is_some() && self.searches.asked != Some(self.folder_load_epoch) {
             self.searches.asked = Some(self.folder_load_epoch);
             self.queue_search_job(SearchJob::Load);
@@ -466,7 +500,15 @@ impl MainViewModel {
     /// What the panel shows; `None` without a store, a metadata index or a folder. Reads no file.
     pub fn saved_searches_view(&self) -> Option<SearchesView> {
         self.searches.store.as_ref()?;
-        if !self.library.has_index() || (!self.has_images() && self.library_search().is_none()) {
+        // A filter over the library needs no open photo.
+        let smart = self.library_connected()
+            && self
+                .searches
+                .list
+                .iter()
+                .any(|entry| matches!(entry, SearchEntry::Ready(search) if search.scope != Scope::View));
+        let nothing_open = !self.has_images() && self.library_search().is_none() && !self.is_list_view();
+        if !self.library.has_index() || (nothing_open && !smart) {
             return None;
         }
         let queries: Vec<Option<&Query>> = self
@@ -474,7 +516,7 @@ impl MainViewModel {
             .list
             .iter()
             .map(|entry| match entry {
-                SearchEntry::Ready(search) if runnable(search) => Some(&search.query),
+                SearchEntry::Ready(search) if runs_on_view(search) => Some(&search.query),
                 _ => None,
             })
             .collect();
@@ -482,6 +524,7 @@ impl MainViewModel {
         let collections = needs_collections.then(|| self.collections.index()).flatten();
         let counts = self.count_matches(&queries, collections.as_ref(), COUNT_BUDGET);
         let shown = self.library_search();
+        let found_name = self.found_search_name();
         let rows = self
             .searches
             .list
@@ -489,12 +532,15 @@ impl MainViewModel {
             .zip(counts)
             .map(|(entry, count)| {
                 let (newer, runnable, missing_collection) = match entry {
-                    SearchEntry::Ready(search) => (false, runnable(search), self.misses_collection(&search.query)),
+                    SearchEntry::Ready(search) => (false, self.can_run(search), self.misses_collection(&search.query)),
                     SearchEntry::Newer { .. } => (true, false, false),
                 };
                 SearchRow {
                     name: entry.name().to_owned(),
-                    shown: shown.is_some_and(|shown| eq_ignore_case(shown, entry.name())),
+                    shown: shown
+                        .into_iter()
+                        .chain(found_name)
+                        .any(|shown| eq_ignore_case(shown, entry.name())),
                     newer,
                     runnable,
                     missing_collection,
@@ -512,8 +558,33 @@ impl MainViewModel {
                 match_mode: draft.match_mode,
                 rules: draft.rules.clone(),
                 choosing: draft.choosing,
+                scope: self.library_connected().then(|| draft.scope.clone()),
+            }),
+            found: self.found_view().map(|view| FoundRow {
+                view: view.clone(),
+                changed: self.found_changed(),
             }),
         })
+    }
+
+    /// Photos of the result list that its filter does not match any more, by the values in memory.
+    fn found_changed(&self) -> usize {
+        let Some(SearchEntry::Ready(search)) = self.found_search_name().and_then(|name| self.searches.entry(name))
+        else {
+            return 0;
+        };
+        let needs = search.query.needs();
+        if needs.edits {
+            return 0;
+        }
+        let collections = needs.collections.then(|| self.collections.index()).flatten();
+        let matched = self.count_matches(&[Some(&search.query)], collections.as_ref(), COUNT_BUDGET);
+        let total = self.catalog.base_entry_refs().len();
+        matched
+            .first()
+            .copied()
+            .flatten()
+            .map_or(0, |matched| total.saturating_sub(matched))
     }
 
     fn misses_collection(&self, query: &Query) -> bool {
@@ -547,13 +618,20 @@ impl MainViewModel {
     /// build cannot run.
     pub fn apply_saved_search(&mut self, name: Option<&str>) -> ChangeSet {
         let Some(name) = name else {
+            if self.library_search().is_none() && self.search_list_asked() {
+                return self.leave_list_view();
+            }
             return self.show_search(None);
         };
         let Some(SearchEntry::Ready(search)) = self.searches.entry(name) else {
             return ChangeSet::default();
         };
-        if !runnable(search) {
+        if !self.can_run(search) {
             return ChangeSet::default();
+        }
+        if search.scope != Scope::View {
+            let search = search.clone();
+            return self.run_library_search(&search);
         }
         let active = ActiveSearch {
             name: search.name.clone(),
@@ -561,6 +639,14 @@ impl MainViewModel {
         };
         let sort: Option<SortSpec> = search.sort;
         self.show_search(Some((active, sort)))
+    }
+
+    /// The search of the shown list once more.
+    pub(super) fn run_search_again(&mut self, name: &str) -> ChangeSet {
+        if self.searches.entry(name).is_none() {
+            return self.tell_search(SearchText::Gone);
+        }
+        self.apply_saved_search(Some(name))
     }
 
     /// A click in the panel built for `folder_epoch`: after another folder nothing happens.
@@ -597,7 +683,7 @@ impl MainViewModel {
                 let Some(SearchEntry::Ready(search)) = self.searches.entry(name) else {
                     return ChangeSet::default();
                 };
-                if !runnable(search) {
+                if !self.can_run(search) {
                     return ChangeSet::default();
                 }
                 self.searches.draft = Some(Draft {
@@ -605,6 +691,7 @@ impl MainViewModel {
                     match_mode: search.query.match_mode,
                     rules: search.query.rules.clone(),
                     choosing: false,
+                    scope: search.scope.clone(),
                 });
                 self.note_searches()
             }
@@ -614,6 +701,7 @@ impl MainViewModel {
                     match_mode: MatchMode::All,
                     rules: Vec::new(),
                     choosing: true,
+                    scope: Scope::View,
                 });
                 self.note_searches()
             }
@@ -656,7 +744,65 @@ impl MainViewModel {
                 self.searches.draft = None;
                 self.note_searches()
             }
+            SearchAction::RunAgain => self.run_list_again(),
+            SearchAction::LeaveList => self.leave_list_view(),
+            SearchAction::CycleScope => self.cycle_scope(),
+            SearchAction::AddScopeFolder => self.add_scope_folder(),
+            SearchAction::RemoveScopeFolder(at) => {
+                if let Some(draft) = self.searches.draft.as_mut()
+                    && let Scope::Folders(folders) = &mut draft.scope
+                    && *at < folders.len()
+                {
+                    folders.remove(*at);
+                    if folders.is_empty() {
+                        draft.scope = Scope::View;
+                    }
+                }
+                self.note_searches()
+            }
         }
+    }
+
+    fn cycle_scope(&mut self) -> ChangeSet {
+        let Some(draft) = self.searches.draft.as_mut() else {
+            return ChangeSet::default();
+        };
+        let was_library = draft.scope == Scope::Library;
+        draft.scope = if draft.scope == Scope::View {
+            Scope::Library
+        } else {
+            Scope::View
+        };
+        // Chosen folders start with one; without one it stays the open folder.
+        if was_library {
+            self.add_scope_folder()
+        } else {
+            self.note_searches()
+        }
+    }
+
+    /// Asks for a folder of the library and adds it to the folders of the draft.
+    fn add_scope_folder(&mut self) -> ChangeSet {
+        let mut result = self.note_searches();
+        let Some(folder) = self.pick_library_folder() else {
+            return result;
+        };
+        if !self.in_library(&folder) {
+            result.merge(self.tell_search(SearchText::OutsideLibrary));
+            return result;
+        }
+        if let Some(draft) = self.searches.draft.as_mut() {
+            match &mut draft.scope {
+                Scope::Folders(folders) => {
+                    if folders.len() < MAX_VALUES && !folders.iter().any(|other| eq_ignore_case(other, &folder)) {
+                        folders.push(folder);
+                    }
+                }
+                Scope::View | Scope::Library => draft.scope = Scope::Folders(vec![folder]),
+            }
+        }
+        result.merge(self.note_searches());
+        result
     }
 
     fn draft_rule(&mut self, at: usize) -> Option<&mut Rule> {
@@ -778,9 +924,18 @@ impl MainViewModel {
             rules: draft.rules.clone(),
         };
         let original = draft.original.clone();
+        let scope = draft.scope.clone();
+        // A folder may have been removed from the library since it was chosen.
+        if let Scope::Folders(folders) = &scope
+            && self.library_connected()
+            && !folders.iter().all(|folder| self.in_library(folder))
+        {
+            return self.tell_search(SearchText::OutsideLibrary);
+        }
         let search = match &original {
             Some(original) => SavedSearch {
                 query,
+                scope,
                 ..original.clone()
             },
             None => {
@@ -790,7 +945,7 @@ impl MainViewModel {
                 };
                 SavedSearch {
                     name,
-                    scope: Scope::View,
+                    scope,
                     query,
                     sort,
                 }
@@ -851,13 +1006,18 @@ impl MainViewModel {
         );
     }
 
-    fn note_searches(&mut self) -> ChangeSet {
+    /// The file of saved filters was changed elsewhere in the app.
+    pub(super) fn reload_saved_searches(&mut self) {
+        self.queue_search_job(SearchJob::Load);
+    }
+
+    pub(super) fn note_searches(&mut self) -> ChangeSet {
         let mut result = self.note_panel_data(PanelKind::Searches);
         result.workspace &= self.workspace_layout_on();
         result
     }
 
-    fn tell_search(&mut self, sentence: SearchText<'_>) -> ChangeSet {
+    pub(super) fn tell_search(&mut self, sentence: SearchText<'_>) -> ChangeSet {
         let text = self.with_ctx(|ctx| search_texts::text(ctx.texts.code(), sentence));
         self.set_failure_status(&text)
     }
@@ -907,9 +1067,16 @@ impl MainViewModel {
                     self.searches.draft = None;
                 }
                 let mut result = self.note_searches();
-                if self
-                    .library_search()
-                    .is_some_and(|shown| eq_ignore_case(shown, &search.name))
+                // A search that still runs looks for the old definition: its result must not arrive.
+                let running = self.search_is_running(&search.name);
+                if running {
+                    self.cancel_library_search();
+                }
+                if running
+                    || self
+                        .library_search()
+                        .is_some_and(|shown| eq_ignore_case(shown, &search.name))
+                    || self.list_is_of(ListOf::Search, &search.name)
                 {
                     result.merge(self.apply_saved_search(Some(&search.name)));
                 }
@@ -937,18 +1104,24 @@ impl MainViewModel {
             (_, SearchDone::Saved(SaveOutcome::Invalid(_))) => self.tell_search(SearchText::BadValue),
             (SearchJob::Rename { from, to }, SearchDone::Renamed(RenameOutcome::Renamed)) => {
                 self.library.rename_shown_search(&from, &to);
+                self.rename_running_search(&from, &to);
+                let mut result = self.follow_list_rename(ListOf::Search, &from, &to);
                 if let Some(original) = self.searches.draft.as_mut().and_then(|draft| draft.original.as_mut())
                     && eq_ignore_case(&original.name, &from)
                 {
                     original.name = to;
                 }
-                self.note_searches()
+                result.merge(self.note_searches());
+                result
             }
             (_, SearchDone::Renamed(RenameOutcome::NameTaken)) => self.tell_search(SearchText::NameTaken),
             (_, SearchDone::Renamed(RenameOutcome::NotFound)) => self.tell_search(SearchText::Gone),
             (SearchJob::Delete { name }, _) => {
+                self.cancel_search_named(&name);
                 if self.library_search().is_some_and(|shown| eq_ignore_case(shown, &name)) {
                     self.apply_saved_search(None)
+                } else if self.list_is_of(ListOf::Search, &name) {
+                    self.leave_list_view()
                 } else {
                     ChangeSet::default()
                 }

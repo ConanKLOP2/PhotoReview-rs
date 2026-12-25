@@ -346,6 +346,8 @@ impl MainViewModel {
             self.forget_develop_wish();
             // Classic never has a selection.
             result.merge(self.clear_selection());
+            // Classic has no list for the result.
+            self.cancel_library_search();
             LayoutChoice::Classic
         } else {
             LayoutChoice::Workspace

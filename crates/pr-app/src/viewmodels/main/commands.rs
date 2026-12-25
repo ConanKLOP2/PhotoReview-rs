@@ -542,6 +542,11 @@ impl MainViewModel {
             self.hold_for_searches(waiter);
             return false;
         }
+        // Rust-only: a scan is stopped and writes the index it holds.
+        if self.library_outstanding() {
+            self.hold_for_library(waiter);
+            return false;
+        }
         if let Some(metadata) = self.metadata.as_ref().filter(|_| self.metadata_outstanding()) {
             metadata.add_idle_waiter(waiter);
             return false;
@@ -1205,6 +1210,11 @@ impl MainViewModel {
         if merging {
             self.cancel_merge();
         }
+        // Rust-only: a library scan is stopped, and the close waits until it has written what it holds.
+        let library = self.library_outstanding();
+        if library {
+            self.stop_library_scan();
+        }
         let defer = if self.is_file_action_in_progress() {
             self.cancel_duplicate_check();
             true
@@ -1218,7 +1228,7 @@ impl MainViewModel {
                 // Rust-only (W4).
                 || self.workspace_outstanding()
         };
-        let defer = defer || exporting || merging;
+        let defer = defer || exporting || merging || library;
         self.close_deferred.set(self.close_deferred.get() || defer);
         defer
     }

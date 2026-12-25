@@ -24,6 +24,7 @@ use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 
 use super::batch_collection::{CollectionBatch, CollectionUndo};
+use super::list_view::ListOf;
 use super::navigation::Deferred;
 use super::rating::AfterWrites;
 use super::selection::PhotoCommand;
@@ -493,11 +494,11 @@ impl MainViewModel {
                 self.library.rename_shown_collection(from, to);
                 self.follow_collection_in_searches(from, to);
                 self.collections.undo.rename(from, to);
-                self.follow_list_rename(from, to)
+                self.follow_list_rename(ListOf::Collection, from, to)
             }
             (CollectionOp::Delete { name }, _) => {
                 self.collections.undo.forget(name);
-                if self.list_is_of(name) {
+                if self.list_is_of(ListOf::Collection, name) {
                     self.leave_list_view()
                 } else if self
                     .library_collection()
@@ -597,7 +598,8 @@ impl MainViewModel {
         Some(CollectionList {
             folder_epoch: self.folder_load_epoch,
             can_show: self.library.has_index(),
-            list_shown: self.is_list_view(),
+            // A search result is run again and left in the panel of the saved filters.
+            list_shown: self.is_list_view() && self.found_search_name().is_none(),
             items: self.collection_items(&[]),
         })
     }
