@@ -102,14 +102,17 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     }
 }
 
-/// The hover text of a ticking row: a camera, lens or label whole, as the row may have cut it off.
+/// The hover text of a ticking row: a camera, lens, label or keyword whole, as the row may have cut it off.
 fn tip(row: &Row) -> Option<String> {
     if row.kind != RowKind::Toggle {
         return None;
     }
     Some(match &row.action {
         Some(LibraryAction::Toggle(
-            FacetValue::Camera(value) | FacetValue::Lens(value) | FacetValue::Label(Some(value)),
+            FacetValue::Camera(value)
+            | FacetValue::Lens(value)
+            | FacetValue::Label(Some(value))
+            | FacetValue::Keyword(Some(value)),
         )) => value.clone(),
         _ => row.text.clone(),
     })

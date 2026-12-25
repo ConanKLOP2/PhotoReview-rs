@@ -34,6 +34,8 @@ pub const TAG_DATE_TIME_DIGITIZED: u16 = 0x9004;
 pub const TAG_FOCAL_LENGTH: u16 = 0x920A;
 /// Exif IFD `LensModel`.
 pub const TAG_LENS_MODEL: u16 = 0xA434;
+/// Exif IFD `FocalLengthIn35mmFilm` (Rust-only: the panorama geometry reads it).
+pub const TAG_FOCAL_LENGTH_35MM: u16 = 0xA405;
 
 /// More entries than any real IFD has; a larger count means a corrupt block (only this many are read).
 pub const MAX_IFD_ENTRIES: usize = 256;
@@ -74,6 +76,25 @@ fn try_parse_guarded(tiff_block: &[u8], allow_olympus_raw_magic: bool, ifd_is_ex
 #[must_use]
 pub fn try_read_orientation_from_jpeg(jpeg: &[u8]) -> Option<u8> {
     try_read_orientation(find_exif_tiff_block(jpeg))
+}
+
+/// The focal length for a 35 mm frame, in millimetres (tag 0xA405 of the Exif IFD), of a JPEG's first Exif APP1
+/// segment. `None` when it is absent, unreadable or 0, which EXIF defines as unknown. Rust-only: not part of
+/// [`ExifSummary`], whose stored form is fixed.
+#[must_use]
+pub fn try_read_focal_length_35mm(jpeg: &[u8]) -> Option<u16> {
+    let block = find_exif_tiff_block(jpeg);
+    if block.len() < 8 {
+        return None;
+    }
+    let little = byte_order(block)?;
+    if tiff::read_u16(block, 2, little) != 42 {
+        return None;
+    }
+    let ifd0 = tiff::read_u32(block, 4, little);
+    let exif_ifd = u32::try_from(first_unsigned(block, ifd0, TAG_EXIF_IFD, little)?).ok()?;
+    let focal = first_unsigned(block, exif_ifd, TAG_FOCAL_LENGTH_35MM, little)?;
+    u16::try_from(focal).ok().filter(|&focal| focal > 0)
 }
 
 /// Byte order from the first two bytes: `II` little, `MM` big; one matching letter is not enough.
@@ -325,4 +346,19 @@ fn read_ifd(
         }
     }
     exif_pointer
+}
+
+/// The first readable unsigned value of `tag` in one IFD.
+fn first_unsigned(tiff_block: &[u8], ifd_offset: u32, tag: u16, little: bool) -> Option<i64> {
+    let (start, count) = ifd_bounds(tiff_block, ifd_offset, little)?;
+    (0..count).find_map(|i| {
+        let entry = i32::try_from(start + 2 + i * 12).ok()?;
+        if tiff::read_u16(tiff_block, entry, little) != tag {
+            return None;
+        }
+        let field_type = tiff::read_u16(tiff_block, entry.saturating_add(2), little);
+        let n = tiff::read_u32(tiff_block, entry.saturating_add(4), little);
+        let value = tiff::try_get_value_span(tiff_block, entry, field_type, n, little)?;
+        tiff::read_unsigned(value, field_type, little)
+    })
 }

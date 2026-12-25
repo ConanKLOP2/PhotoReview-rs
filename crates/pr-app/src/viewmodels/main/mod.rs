@@ -9,6 +9,7 @@
 //! | `session` | 855 to 1085: settings dialog entry and its reloads, close, instance label, title bar, folder line, language switch |
 //! | `notify_move` | 1086 to 1385: change notification, the four sink recorders and their replay, move / copy to folder, EXIF line |
 //! | `rating` | Rust-only (R5a): rating, flag and label commands and what waits for their writes |
+//! | `keywords` | Rust-only: adding and removing keywords |
 //! | `library` | Rust-only (L5): the filtered or sorted view and its metadata index |
 //! | `collections` | Rust-only (L8): collections and the Quick Collection |
 //! | `export` | Rust-only (E6): the JPEG export |
@@ -29,6 +30,7 @@ mod collections;
 pub mod commands;
 mod edit;
 mod export;
+mod keywords;
 mod library;
 pub mod navigation;
 pub mod notify_move;
@@ -45,6 +47,7 @@ pub use batch_edit::BatchEditEvent;
 pub use collections::{CollectionDone, CollectionsEvent};
 pub use commands::{ExternalEditorBug, ExternalEditorFailure, ExternalEditorLauncher, ProcessEditorLauncher};
 pub use edit::EditEvent;
+pub use keywords::{KeywordPrompt, KeywordTarget};
 pub use navigation::{OpenFolderError, OpenPurpose, OwnershipRequest};
 pub use notify_move::{SinkLog, remember_move_copy_folder};
 pub use selection::SelectKind;

@@ -54,6 +54,8 @@ pub enum FacetValue {
     Rating(Stars),
     Flag(FlagValue),
     Label(Option<String>),
+    /// `None`: photos without a keyword.
+    Keyword(Option<String>),
 }
 
 fn toggle<T: Clone>(list: &mut Vec<T>, value: &T, same: impl Fn(&T, &T) -> bool) {
@@ -84,6 +86,7 @@ impl FacetValue {
             FacetValue::Rating(value) => toggle(&mut filter.ratings, value, |a, b| a == b),
             FacetValue::Flag(value) => toggle(&mut filter.flags, value, |a, b| a == b),
             FacetValue::Label(value) => toggle(&mut filter.labels, value, same_label),
+            FacetValue::Keyword(value) => toggle(&mut filter.keywords, value, same_label),
         }
     }
 }
@@ -297,6 +300,16 @@ fn facets(build: &mut Builder<'_>, state: &LibraryMenuState) -> Vec<MenuItemMode
             })
             .collect();
         items.extend(build.facet("Label", FeatureText::ColourLabel, labels));
+    }
+    if state.rating || !filter.keywords.is_empty() {
+        let keywords = merged(&counts.keywords, &filter.keywords, same_label)
+            .into_iter()
+            .map(|(word, count, ticked)| {
+                let text = word.clone().unwrap_or_else(|| build.text(FeatureText::NoKeywords));
+                (text, count, ticked, FacetValue::Keyword(word))
+            })
+            .collect();
+        items.extend(build.facet("Keyword", FeatureText::KeywordFacet, keywords));
     }
     items
 }

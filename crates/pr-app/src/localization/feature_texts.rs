@@ -188,6 +188,10 @@ pub enum FeatureText<'a> {
     FlagNotRecorded,
     /// Facet value: no colour label.
     NotLabeled,
+    /// The title of the keyword facet of the filter.
+    KeywordFacet,
+    /// The facet value for photos without a keyword.
+    NoKeywords,
     SortMenu,
     FolderOrder,
     FileName,
@@ -773,6 +777,8 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::NotFlagged => "Unflagged".to_owned(),
         FeatureText::FlagNotRecorded => "Flag not recorded".to_owned(),
         FeatureText::NotLabeled => "Without label".to_owned(),
+        FeatureText::KeywordFacet => "Keyword".to_owned(),
+        FeatureText::NoKeywords => "No keywords".to_owned(),
         FeatureText::SortMenu => "Sort by".to_owned(),
         FeatureText::FolderOrder => "Folder order".to_owned(),
         FeatureText::FileName => "File name".to_owned(),
@@ -932,6 +938,8 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::NotFlagged => "Không gắn cờ".to_owned(),
         FeatureText::FlagNotRecorded => "Chưa ghi cờ".to_owned(),
         FeatureText::NotLabeled => "Không có nhãn".to_owned(),
+        FeatureText::KeywordFacet => "Từ khoá".to_owned(),
+        FeatureText::NoKeywords => "Chưa có từ khoá".to_owned(),
         FeatureText::SortMenu => "Sắp xếp theo".to_owned(),
         FeatureText::FolderOrder => "Thứ tự thư mục".to_owned(),
         FeatureText::FileName => "Tên tệp".to_owned(),
@@ -1146,6 +1154,8 @@ mod tests {
             FeatureText::NotFlagged,
             FeatureText::FlagNotRecorded,
             FeatureText::NotLabeled,
+            FeatureText::KeywordFacet,
+            FeatureText::NoKeywords,
             FeatureText::SortMenu,
             FeatureText::FolderOrder,
             FeatureText::FileName,
