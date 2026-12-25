@@ -208,10 +208,10 @@ fn centred(point: (f64, f64), size: (usize, usize)) -> (f64, f64) {
 }
 
 /// A point and the place it belongs to in the other photo.
-type PointPair = ((f64, f64), (f64, f64));
+type Move = ((f64, f64), (f64, f64));
 
 /// Least-squares rigid motion carrying the first point of each pair to the second; `None` for fewer than two.
-fn fit_rigid(pairs: &[PointPair]) -> Option<Rigid> {
+fn fit_rigid(pairs: &[Move]) -> Option<Rigid> {
     if pairs.len() < 2 {
         return None;
     }
@@ -240,12 +240,12 @@ fn fit_rigid(pairs: &[PointPair]) -> Option<Rigid> {
 /// would favour a short one.
 fn fit_link(focal: f64, sizes: &[(usize, usize)], link: &Link, clip: f64) -> Option<(Rigid, f64)> {
     let (first, second) = (*sizes.get(link.first)?, *sizes.get(link.second)?);
-    let points: Vec<PointPair> = link
+    let points: Vec<Move> = link
         .pairs
         .iter()
         .map(|pair| (centred(pair.from, first), centred(pair.to, second)))
         .collect();
-    let on_cylinder: Vec<PointPair> = points
+    let on_cylinder: Vec<Move> = points
         .iter()
         .map(|&(a, b)| (to_cylinder(focal, a.0, a.1), to_cylinder(focal, b.0, b.1)))
         .collect();
@@ -256,7 +256,7 @@ fn fit_link(focal: f64, sizes: &[(usize, usize)], link: &Link, clip: f64) -> Opt
     };
     let mut model = fit_rigid(&on_cylinder)?;
     for _ in 0..3 {
-        let kept: Vec<PointPair> = (0..on_cylinder.len())
+        let kept: Vec<Move> = (0..on_cylinder.len())
             .filter(|&index| error(&model, index) <= clip)
             .map(|index| on_cylinder[index])
             .collect();
