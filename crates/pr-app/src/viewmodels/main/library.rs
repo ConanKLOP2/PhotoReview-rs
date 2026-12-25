@@ -68,6 +68,8 @@ pub(super) struct LibraryState {
     no_match: bool,
     /// Counts the reports of the index, to tell the filter panel about the progress now and then.
     events: u64,
+    /// `events` when the panel was last told to count again.
+    counted_events: u64,
 }
 
 /// The filter panel is told about the reading after this many photos: each time it walks the whole folder.
@@ -103,6 +105,16 @@ impl LibraryState {
         {
             self.dropped = Some(parked);
         }
+    }
+
+    /// The filter panel was told to count again.
+    pub(super) fn note_counted(&mut self) {
+        self.counted_events = self.events;
+    }
+
+    /// The index reported since: a value noted over a sidecar that was unread then may count only now.
+    pub(super) fn reported_since_count(&self) -> bool {
+        self.events != self.counted_events
     }
 
     pub(super) fn has_index(&self) -> bool {
@@ -207,6 +219,7 @@ impl MainViewModel {
     /// Ticks, counts or the reading progress changed: the filter panel reads them again.
     pub(super) fn note_library_values(&mut self, result: &mut ChangeSet) {
         self.workspace.library_rev = self.workspace.library_rev.wrapping_add(1);
+        self.library.note_counted();
         result.workspace |= self.workspace_layout_on();
     }
 

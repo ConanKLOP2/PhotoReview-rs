@@ -431,6 +431,7 @@ impl MainViewModel {
         metadata.submit_to(&photo, change, pressed_at, jpeg.as_deref());
         self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
         self.workspace.library_rev = self.workspace.library_rev.wrapping_add(1);
+        self.library.note_counted();
         true
     }
 
@@ -616,8 +617,9 @@ impl MainViewModel {
         let rewritten = event.rewritten().cloned();
         // A sidecar read, done for every photo shown, changes nothing the workspace shows; a write does.
         let wrote = saved.is_some() || written.is_some() || undone.is_some() || rewritten.is_some();
-        // A rating or flag was counted when its key noted it, so its success changes no count of the filter panel.
-        let recount = written.is_some() || undone.is_some();
+        // A rating or flag was counted when its key noted it, unless its sidecar was not read by then: a report
+        // since that count (a badge) may have brought it.
+        let recount = written.is_some() || undone.is_some() || (saved.is_some() && self.library.reported_since_count());
         let not_saved = metadata.complete(event);
         self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
         let newest = |(photo, change): &(String, XmpChange)| !metadata.has_newer_write(photo, change);

@@ -94,6 +94,8 @@ impl PreloadGate for IdleGate {
 #[derive(Default)]
 struct Writer {
     fail: AtomicBool,
+    /// Set: the write reports that it replaced zero stars, so an Undo is offered.
+    replaces: AtomicBool,
     /// Set: the write also changes the photo file, from the first stat to the second.
     rewrite: Mutex<Option<(FileStat, FileStat)>>,
 }
@@ -102,11 +104,17 @@ impl MetadataWriter for Writer {
     fn write(
         &self,
         _photo: &str,
-        _change: &XmpChange,
+        change: &XmpChange,
         _expected: Option<&XmpChange>,
     ) -> Result<Replaced, MetadataFailure> {
         if self.fail.load(Ordering::SeqCst) {
             return Err(MetadataFailure::Folder(io::Error::other("scripted failure")));
+        }
+        if self.replaces.load(Ordering::SeqCst) {
+            return Ok(Replaced::Value {
+                previous: XmpChange::Rating(Rating::new(0).unwrap()),
+                written: change.clone(),
+            });
         }
         Ok(Replaced::Nothing)
     }
@@ -1308,12 +1316,53 @@ fn a_failed_write_a_label_write_and_an_undo_are_counted_again() {
     rig.env.settle();
     assert!(counted(&rig).0 > at_key.0);
 
+    // The writes above left 1.jpg unread.
+    choose(&mut rig, "Library.Read");
+    rig.writer.replaces.store(true, Ordering::SeqCst);
     rig.rate(4);
     rig.env.settle();
+    assert_eq!(counted(&rig).1.ratings[4], 1);
     rig.env.vm.undo();
     let at_key = counted(&rig);
+    assert_eq!(at_key.1.ratings[4], 0, "the Undo noted the old value");
     rig.env.settle();
     assert!(counted(&rig).0 > at_key.0);
+    assert_eq!(counted(&rig).1.ratings[4], 0);
+}
+
+#[test]
+fn a_rating_whose_sidecar_a_badge_read_brought_before_the_write_ended_is_counted_again() {
+    const BADGES: &str = "metadata-badges";
+    let mut rig = Rig::new();
+    rig.env.vm.set_workspace_store(
+        Arc::new(NoStore),
+        WorkspaceSettings {
+            layout: LayoutChoice::Workspace,
+            ..WorkspaceSettings::default()
+        },
+    );
+    rig.env.vm.set_thumbnails(Box::new(|_| None));
+    rig.env.vm.set_thumbnail_delay(Arc::new(|_: Duration| {}));
+    let cell = ThumbRequest {
+        path: rig.env.vm.catalog().path_at(0).to_owned(),
+        stat: None,
+    };
+    rig.env.vm.want_thumbnails(vec![cell], Vec::new());
+    rig.env
+        .settle_holding("everything but the badges", &[BADGES], |_| false);
+    assert_eq!(rig.env.runner.count_of(BADGES), 1);
+
+    rig.rate(2); // 1.jpg, its sidecar not read yet
+    let at_key = counted(&rig);
+    assert_eq!(at_key.1.ratings[2], 0);
+    rig.env
+        .settle_holding("everything but the write", &["metadata-write"], |_| false);
+    assert_eq!(counted(&rig).0, at_key.0, "a badge report alone does not count");
+    rig.env.settle();
+
+    let written = counted(&rig);
+    assert!(written.0 > at_key.0);
+    assert_eq!(written.1.ratings[2], 1);
 }
 
 #[test]
