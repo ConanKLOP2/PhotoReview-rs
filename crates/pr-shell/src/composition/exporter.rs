@@ -3,8 +3,11 @@
 //! Full-resolution pixels in sRGB (the `WicDirect` backend converts embedded profiles; a RAW goes through the full
 //! decoder when that is switched on), then tone and crop (E2/E7a), then the longest side, then encode and publish (E6a).
 //! The source photo is only read.
+//!
+//! Several requests of one photo (the versions of its edits) are rendered from one decoded picture; when there is no
+//! memory for a second full-size buffer, the photo is read again for each.
 
-use std::io::Read;
+use std::io::{Cursor, Read};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -14,14 +17,15 @@ use pr_app::coordinators::export::{
 };
 use pr_core::abstractions::{FileSystem, SourceReadPriority};
 use pr_core::catalog::types::is_raw_path;
+use pr_core::edit::store::identify;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest, PlatformImage, SourceBytes};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::render::{LookError, render_look_owned};
 use pr_imaging::develop::{Look, RenderScale};
-use pr_imaging::pixels::PixelBuffer;
+use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
 use pr_imaging::service::{PreviewImage, PreviewImageService};
-use pr_platform_win::wic::export::{ExportError, encode_export_jpeg, publish_export};
+use pr_platform_win::wic::export::{ExportError, encode_export_jpeg, publish_export, publish_version_export};
 use pr_platform_win::wic::export_exif::ExportExif;
 use pr_platform_win::wic::scaler::resize;
 
@@ -88,6 +92,14 @@ pub(super) fn decode_upright(
         Some(cancellable) => cancellable.decode_cancellable(&request, cancel),
         None => decoder.decode(&request),
     }
+}
+
+/// What one decode of a photo gives every render of it.
+struct Loaded {
+    pixels: Arc<PixelBuffer>,
+    scale: RenderScale,
+    exif: ExportExif,
+    preview_only: bool,
 }
 
 /// See the module documentation.
@@ -164,9 +176,13 @@ impl WicJpegExporter {
 
     /// The whole file: from RAM when it is there, else read once.
     fn source_bytes(&self, path: &str) -> Result<SourceBytes, ExportFailure> {
-        if let Some(bytes) = (self.cached)(path) {
-            return Ok(bytes);
+        match (self.cached)(path) {
+            Some(bytes) => Ok(bytes),
+            None => self.file_bytes(path),
         }
+    }
+
+    fn file_bytes(&self, path: &str) -> Result<SourceBytes, ExportFailure> {
         read_source(&*self.file_system, path).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
                 ExportFailure::PhotoMissing
@@ -186,16 +202,29 @@ impl WicJpegExporter {
         decode_upright(&*self.decoder, path, bytes, DecodeBox::UNBOUNDED, cancel).map_err(decode_failure)
     }
 
-    /// The decoded image, the bytes of the file, and whether the image is only the preview of a RAW.
-    fn read(&self, path: &str, cancel: &CancelToken) -> Result<(PreviewImage, SourceBytes, bool), ExportFailure> {
-        // A RAW decoder reads the file itself; its bytes are read afterwards, for the EXIF only.
+    /// The decoded image, the bytes of the file, and whether the image is only the preview of a RAW. `fresh`: the
+    /// bytes come from the file, not from RAM, which may still hold the picture that was there before.
+    fn read(
+        &self,
+        path: &str,
+        fresh: bool,
+        cancel: &CancelToken,
+    ) -> Result<(PreviewImage, SourceBytes, bool), ExportFailure> {
+        let whole = |path: &str| {
+            if fresh {
+                self.file_bytes(path)
+            } else {
+                self.source_bytes(path)
+            }
+        };
+        // A RAW decoder reads the file itself; its bytes are read afterwards, for the EXIF and the identity only.
         let (image, bytes, without_full_decode) = if is_raw_path(path) {
             match (self.full_raw)(path, cancel) {
                 Some(image) => (image, None, false),
                 None => (self.decode(path, None, cancel), None, true),
             }
         } else {
-            let bytes = self.source_bytes(path)?;
+            let bytes = whole(path)?;
             let image = self.decode(path, Some(Arc::clone(&bytes)), cancel);
             (image, Some(bytes), false)
         };
@@ -210,26 +239,39 @@ impl WicJpegExporter {
         })?;
         let bytes = match bytes {
             Some(bytes) => bytes,
-            None => self.source_bytes(path)?,
+            None => whole(path)?,
         };
         // Without the full decode a RAW gives its embedded preview, also when the container declares no sensor size
         // and the decoder therefore cannot mark it as downscaled.
         let preview_only = without_full_decode || (is_raw_path(path) && image.downscaled());
         Ok((image, bytes, preview_only))
     }
-}
 
-impl JpegExporter for WicJpegExporter {
-    fn export(
+    /// The photo of `requests`, decoded. Refused when it is not the picture a requested version was made for.
+    fn load(
         &self,
-        request: &ExportRequest,
+        path: &str,
+        requests: &[ExportRequest],
         cancel: &CancelToken,
         stage: &dyn Fn(ExportStage),
-    ) -> Result<Exported, ExportFailure> {
+    ) -> Result<Loaded, ExportFailure> {
         stage(ExportStage::Reading);
         check(cancel)?;
-        let path = request.source.as_str();
-        let (image, source, preview_only) = self.read(path, cancel)?;
+        let versioned = requests.iter().any(|request| request.version.is_some());
+        let (image, source, preview_only) = self.read(path, versioned, cancel)?;
+        if versioned {
+            // The bytes the pixels and the EXIF come from; a RAW decoder read the same file just before.
+            let found = identify(&mut Cursor::new(&source[..]))
+                .map_err(|error| ExportFailure::Decode(error.to_string()))?
+                .fingerprint;
+            if requests
+                .iter()
+                .filter_map(|request| request.version)
+                .any(|version| version.picture != found)
+            {
+                return Err(ExportFailure::OtherPicture);
+            }
+        }
         if image.is_degraded_fallback() {
             return Err(ExportFailure::ReducedOnly);
         }
@@ -242,17 +284,50 @@ impl JpegExporter for WicJpegExporter {
             (image.original_width(), image.original_height()),
         );
         // Each full-size buffer is released as soon as the next one replaces it.
-        let decoded = Arc::clone(decoded);
+        let pixels = Arc::clone(decoded);
         drop(image);
         // Only a few tags of the file are needed from here on.
         let exif = ExportExif::of(&source);
         drop(source);
+        Ok(Loaded {
+            pixels,
+            scale,
+            exif,
+            preview_only,
+        })
+    }
 
+    /// The edit of `request` on `pixels`; a buffer nothing else holds may be painted over.
+    fn render(
+        &self,
+        request: &ExportRequest,
+        pixels: Arc<PixelBuffer>,
+        scale: RenderScale,
+        cancel: &CancelToken,
+        stage: &dyn Fn(ExportStage),
+    ) -> Result<Arc<PixelBuffer>, LookError> {
         stage(ExportStage::Processing);
-        check(cancel)?;
-        let rendered = (self.renderer)(decoded, &request.edit, scale, cancel);
+        if cancel.is_canceled() {
+            return Err(LookError::Canceled);
+        }
+        let rendered = (self.renderer)(pixels, &request.edit, scale, cancel);
         // A cancel wins: nothing is resized for an export that is over.
-        check(cancel)?;
+        if cancel.is_canceled() {
+            return Err(LookError::Canceled);
+        }
+        rendered
+    }
+
+    /// Resizes, encodes and publishes what [`Self::render`] gave.
+    fn finish(
+        &self,
+        request: &ExportRequest,
+        rendered: Result<Arc<PixelBuffer>, LookError>,
+        exif: &ExportExif,
+        preview_only: bool,
+        cancel: &CancelToken,
+        stage: &dyn Fn(ExportStage),
+    ) -> Result<Exported, ExportFailure> {
         let current = rendered.map_err(|error| match error {
             LookError::Canceled => ExportFailure::Canceled,
             LookError::Pixels(error) => ExportFailure::Process(error.to_string()),
@@ -267,14 +342,19 @@ impl JpegExporter for WicJpegExporter {
             None => current,
         };
         check(cancel)?;
-        let jpeg = (self.encoder)(&output, request.options.quality, &exif).map_err(export_failure)?;
+        let jpeg = (self.encoder)(&output, request.options.quality, exif).map_err(export_failure)?;
         let (width, height) = (output.width(), output.height());
         // The pixels are not needed while the file is written, flushed and read back.
         drop(output);
         check(cancel)?;
 
         stage(ExportStage::Writing);
-        let target = publish_export(&*self.file_system, Path::new(path), &jpeg, cancel).map_err(export_failure)?;
+        let source = Path::new(&request.source);
+        let target = match request.version {
+            Some(version) => publish_version_export(&*self.file_system, source, version.id, &jpeg, cancel),
+            None => publish_export(&*self.file_system, source, &jpeg, cancel),
+        }
+        .map_err(export_failure)?;
         Ok(Exported {
             path: target,
             width,
@@ -282,5 +362,86 @@ impl JpegExporter for WicJpegExporter {
             bytes: i64::try_from(jpeg.len()).unwrap_or(i64::MAX),
             preview_only,
         })
+    }
+
+    /// The one export that may take the decoded picture for itself.
+    fn export_loaded(
+        &self,
+        request: &ExportRequest,
+        loaded: Loaded,
+        cancel: &CancelToken,
+        stage: &dyn Fn(ExportStage),
+    ) -> Result<Exported, ExportFailure> {
+        let Loaded {
+            pixels,
+            scale,
+            exif,
+            preview_only,
+        } = loaded;
+        let rendered = self.render(request, pixels, scale, cancel, stage);
+        self.finish(request, rendered, &exif, preview_only, cancel, stage)
+    }
+}
+
+impl JpegExporter for WicJpegExporter {
+    fn export(
+        &self,
+        request: &ExportRequest,
+        cancel: &CancelToken,
+        stage: &dyn Fn(ExportStage),
+    ) -> Result<Exported, ExportFailure> {
+        let loaded = self.load(&request.source, std::slice::from_ref(request), cancel, stage)?;
+        self.export_loaded(request, loaded, cancel, stage)
+    }
+
+    fn export_each(
+        &self,
+        requests: &[ExportRequest],
+        cancel: &CancelToken,
+        stage: &dyn Fn(ExportStage),
+    ) -> Vec<Result<Exported, ExportFailure>> {
+        let Some(path) = requests.first().map(|request| request.source.as_str()) else {
+            return Vec::new();
+        };
+        // One decode serves one photo only.
+        if requests.iter().any(|request| request.source != path) {
+            return requests
+                .iter()
+                .map(|request| self.export(request, cancel, stage))
+                .collect();
+        }
+        let mut held = match self.load(path, requests, cancel, stage) {
+            Ok(loaded) => Some(loaded),
+            Err(failure) => return vec![Err(failure); requests.len()],
+        };
+        let mut share = true;
+        let mut results = Vec::with_capacity(requests.len());
+        for (index, request) in requests.iter().enumerate() {
+            let reload = || self.load(path, requests, cancel, stage);
+            let loaded = match held.take().map_or_else(reload, Ok) {
+                Ok(loaded) => loaded,
+                Err(failure) => {
+                    results.push(Err(failure));
+                    continue;
+                }
+            };
+            let more = index + 1 < requests.len();
+            if !(share && more) {
+                results.push(self.export_loaded(request, loaded, cancel, stage));
+                continue;
+            }
+            // Shared, so the renderer copies and the decoded picture stays as it is for the next request.
+            let rendered = self.render(request, Arc::clone(&loaded.pixels), loaded.scale, cancel, stage);
+            if matches!(rendered, Err(LookError::Pixels(PixelBufferError::OutOfMemory { .. }))) {
+                // No room beside the picture: from here on each request has its own, which may be painted over.
+                share = false;
+                drop(loaded);
+                results.push(reload().and_then(|loaded| self.export_loaded(request, loaded, cancel, stage)));
+                continue;
+            }
+            results.push(self.finish(request, rendered, &loaded.exif, loaded.preview_only, cancel, stage));
+            held = Some(loaded);
+        }
+        results
     }
 }

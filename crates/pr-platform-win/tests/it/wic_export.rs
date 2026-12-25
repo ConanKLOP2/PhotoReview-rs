@@ -13,7 +13,7 @@ use pr_core::edit::export_name::{MergeKind, merged_file_name, merged_folder};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::sync::CancelToken;
 use pr_imaging::exif_parser;
-use pr_platform_win::wic::export::{ExportError, publish_export, publish_new_file};
+use pr_platform_win::wic::export::{ExportError, publish_export, publish_new_file, publish_version_export};
 use pr_platform_win::wic::export_exif::{ExportExif, build_export_exif, insert_exif, source_exif_block};
 use pr_test_support::raw::{self, TiffBytes, at, long, short};
 use pr_test_support::{FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan, HookFileSystem, TempRoot};
@@ -587,4 +587,16 @@ fn merged_exif_drops_the_shot_values_and_keeps_date_camera_and_lens() {
     for kept in [b"Canon".as_slice(), b"Model", b"2026:01:02 03:04:05", b"RF 50"] {
         assert!(contains(&tiff, kept));
     }
+}
+
+#[test]
+fn a_version_export_takes_its_own_names_and_replaces_nothing() {
+    let disk = disk();
+    disk.add_file(TARGET, b"keep");
+    let publish =
+        || publish_version_export(disk.as_ref(), Path::new(SOURCE), 2, &jpeg(), &CancelToken::new()).expect("publish");
+
+    assert_eq!(publish(), PathBuf::from(r"C:\photos\Export\a v2.jpg"));
+    assert_eq!(publish(), PathBuf::from(r"C:\photos\Export\a v2 (2).jpg"));
+    assert!(disk.file_exists(Path::new(TARGET)));
 }

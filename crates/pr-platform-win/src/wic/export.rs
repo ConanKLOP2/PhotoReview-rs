@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use pr_core::abstractions::{AppendStream, FileSystem};
-use pr_core::edit::export_name::{MAX_EXPORT_ATTEMPTS, export_file_name, export_folder};
+use pr_core::edit::export_name::{MAX_EXPORT_ATTEMPTS, export_file_name, export_folder, export_version_file_name};
 use pr_core::file_actions::errors::is_destination_exists;
 use pr_core::sync::{CancelToken, Canceled};
 use pr_imaging::pixels::PixelBuffer;
@@ -107,6 +107,24 @@ pub fn publish_export(
         file_system,
         &folder,
         &|attempt| export_file_name(source, attempt),
+        jpeg,
+        cancel,
+    )
+}
+
+/// [`publish_export`] for the stored version `version` of the edits: the names are `<stem> v2.jpg`, `<stem> v2 (2).jpg`.
+pub fn publish_version_export(
+    file_system: &dyn FileSystem,
+    source: &Path,
+    version: u64,
+    jpeg: &[u8],
+    cancel: &CancelToken,
+) -> Result<PathBuf, ExportError> {
+    let folder = export_folder(source).ok_or(ExportError::SourcePath)?;
+    publish_new_file(
+        file_system,
+        &folder,
+        &|attempt| export_version_file_name(source, version, attempt),
         jpeg,
         cancel,
     )

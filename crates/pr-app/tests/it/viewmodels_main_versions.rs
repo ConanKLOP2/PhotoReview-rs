@@ -12,8 +12,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
+use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, ExportVersion, Exported, JpegExporter};
 use pr_app::input::primitives::{PointD, RectD};
 use pr_app::input::review_command::ReviewCommand;
+use pr_app::localization::batch_export_texts;
+use pr_app::localization::feature_texts::{ExportText, FeatureText, text_for};
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
 use pr_app::viewmodels::main::{SelectKind, VersionCommand, WorkspaceStore};
 use pr_app::workspace::builder::PanelBuilder;
@@ -203,12 +206,22 @@ impl Rig {
         builder.finish(false).items
     }
 
+    /// The buttons labelled `text`, from the top.
+    fn buttons(&self, text: &str) -> Vec<SceneItem> {
+        self.panel()
+            .into_iter()
+            .filter(|item| matches!(&item.kind, ItemKind::Button { text: label, .. } if label == text))
+            .collect()
+    }
+
     fn press(&mut self, text: &str) {
-        let items = self.panel();
-        let item = items
-            .iter()
-            .find(|item| matches!(&item.kind, ItemKind::Button { text: label, .. } if label == text))
-            .unwrap_or_else(|| panic!("no button {text:?} in {items:?}"));
+        let item = self.buttons(text).into_iter().next();
+        self.click(&item.unwrap_or_else(|| panic!("no button {text:?}")));
+        settle(&mut self.env);
+    }
+
+    /// A click on `item`; the work it starts is not run yet.
+    fn click(&mut self, item: &SceneItem) {
         let click = Outcome::Click {
             id: item.id,
             at: PointD::default(),
@@ -218,7 +231,6 @@ impl Rig {
         let snapshot = panels::read(PanelKind::Versions, &self.env.vm, &ShellSnapshot::default());
         let action: PanelAction = panels::action(&click, None, &snapshot).expect("action");
         panels::apply(&mut self.env.vm, &action);
-        settle(&mut self.env);
     }
 }
 
@@ -626,4 +638,236 @@ fn a_copy_of_a_capture_group_gives_each_file_its_versions() {
     for name in ["a.cr3", "a.jpg"] {
         assert!(holds(&file, &inside(&folder, "Backup", name)), "{name}");
     }
+}
+
+/// Records what it is asked; the version `fails` belongs to another picture.
+#[derive(Default)]
+struct VersionExporter {
+    requests: Mutex<Vec<ExportRequest>>,
+    fails: Option<u64>,
+}
+
+impl JpegExporter for VersionExporter {
+    fn export(
+        &self,
+        request: &ExportRequest,
+        _cancel: &CancelToken,
+        _stage: &dyn Fn(ExportStage),
+    ) -> Result<Exported, ExportFailure> {
+        lock(&self.requests).push(request.clone());
+        if self.fails.is_some() && request.version.map(|version| version.id) == self.fails {
+            return Err(ExportFailure::OtherPicture);
+        }
+        Ok(Exported {
+            path: PathBuf::from("Export").join("a.jpg"),
+            width: 60,
+            height: 40,
+            bytes: 12,
+            preview_only: false,
+        })
+    }
+}
+
+/// Two versions, and a current edit that is neither of them.
+fn exporting(fails: Option<u64>) -> (Rig, Arc<VersionExporter>, EditRecipe) {
+    let mut rig = Rig::new();
+    seed(&rig.file, &rig.paths[0], "Warm", &warm(3));
+    seed(&rig.file, &rig.paths[0], "Cold", &warm(-3));
+    let current = rig.brighten();
+    let exporter = Arc::new(VersionExporter {
+        fails,
+        ..VersionExporter::default()
+    });
+    rig.env.vm.set_exporter(exporter.clone());
+    (rig, exporter, current)
+}
+
+fn version_of(rig: &Rig, id: u64) -> Option<ExportVersion> {
+    Some(ExportVersion {
+        id,
+        picture: picture(&rig.paths[0]),
+    })
+}
+
+#[test]
+fn exporting_a_version_sends_its_recipe_not_the_edit_on_screen() {
+    let (mut rig, exporter, current) = exporting(None);
+    let view = rig.env.vm.versions_view().expect("view");
+    assert_ne!(current, warm(-3));
+
+    rig.env.vm.export_version(&view.photo, view.folder_epoch, 3);
+    settle(&mut rig.env);
+
+    let requests = lock(&exporter.requests).clone();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].edit, EditLook::of(&warm(-3)));
+    assert_eq!(requests[0].version, version_of(&rig, 3));
+}
+
+#[test]
+fn exporting_all_versions_takes_the_current_edit_and_reports_the_one_that_failed() {
+    let (mut rig, exporter, current) = exporting(Some(2));
+    let view = rig.env.vm.versions_view().expect("view");
+
+    rig.env.vm.export_all_versions(&view.photo, view.folder_epoch);
+    settle(&mut rig.env);
+
+    let requests = lock(&exporter.requests).clone();
+    let sent: Vec<_> = requests
+        .iter()
+        .map(|request| (request.edit.clone(), request.version))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            (EditLook::of(&current), None),
+            (EditLook::of(&warm(3)), version_of(&rig, 2)),
+            (EditLook::of(&warm(-3)), version_of(&rig, 3)),
+        ]
+    );
+    let summary = batch_export_texts::summary("en", 2, 1, 0);
+    assert_eq!(rig.env.vm.status_text(), summary);
+    let listed = format!("{summary}\n\nWarm: {}", batch_export_texts::other_picture("en"));
+    assert_eq!(
+        *lock(&rig.env.dialog.errors),
+        [(batch_export_texts::title("en"), listed)]
+    );
+}
+
+#[test]
+fn exporting_all_versions_writes_no_file_for_an_unreadable_one_and_names_it() {
+    let mut rig = Rig::new();
+    let photo = rig.paths[0].clone();
+    seed(&rig.file, &photo, "Warm", &warm(3));
+    let broken = seed(&rig.file, &photo, "Broken", &warm(5));
+    seed(&rig.file, &photo, "Cold", &warm(-3));
+    // As a newer build would leave it.
+    let mut stored: serde_json::Value = serde_json::from_slice(&std::fs::read(&rig.file).expect("read")).expect("json");
+    let record = stored["versions"]
+        .as_array_mut()
+        .expect("versions")
+        .iter_mut()
+        .find(|record| record["id"] == broken)
+        .expect("record");
+    record["develop"] = serde_json::json!({"process": 9});
+    std::fs::write(&rig.file, serde_json::to_vec(&stored).expect("json")).expect("write");
+    let current = rig.brighten();
+    let exporter = Arc::new(VersionExporter::default());
+    rig.env.vm.set_exporter(exporter.clone());
+    let view = rig.env.vm.versions_view().expect("view");
+
+    rig.env.vm.export_all_versions(&view.photo, view.folder_epoch);
+    settle(&mut rig.env);
+
+    let sent: Vec<_> = lock(&exporter.requests)
+        .iter()
+        .map(|request| (request.edit.clone(), request.version))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            (EditLook::of(&current), None),
+            (EditLook::of(&warm(3)), version_of(&rig, 2)),
+            (EditLook::of(&warm(-3)), version_of(&rig, 4)),
+        ]
+    );
+    let summary = batch_export_texts::summary("en", 3, 1, 0);
+    assert_eq!(rig.env.vm.status_text(), summary);
+    let reason = text_for("en", FeatureText::Export(ExportText::EditUnreadable));
+    assert_eq!(
+        *lock(&rig.env.dialog.errors),
+        [(
+            batch_export_texts::title("en"),
+            format!("{summary}\n\nBroken: {reason}")
+        )]
+    );
+}
+
+#[test]
+fn a_version_export_for_another_folder_load_or_a_deleted_version_writes_nothing() {
+    let (mut rig, exporter, _) = exporting(None);
+    let view = rig.env.vm.versions_view().expect("view");
+
+    rig.env.vm.export_version(&view.photo, view.folder_epoch - 1, 2);
+    settle(&mut rig.env);
+    assert!(!rig.env.vm.is_exporting());
+    rig.env.vm.export_version(&view.photo, view.folder_epoch, 9);
+    settle(&mut rig.env);
+
+    assert!(lock(&exporter.requests).is_empty());
+    assert!(
+        rig.env
+            .vm
+            .status_text()
+            .ends_with(&batch_export_texts::version_gone("en"))
+    );
+}
+
+/// The export buttons of the panel: "Export all versions", then the one of each version.
+fn export_enabled(rig: &Rig) -> Vec<bool> {
+    let mut buttons = rig.buttons("Export all versions");
+    buttons.extend(rig.buttons(EXPORT_GLYPH));
+    buttons.into_iter().map(|item| item.enabled).collect()
+}
+
+const EXPORT_GLYPH: &str = "\u{2193}";
+
+#[test]
+fn the_panel_exports_the_version_of_the_row_that_is_clicked() {
+    let (mut rig, exporter, _) = exporting(None);
+    rig.list();
+    assert_eq!(export_enabled(&rig), [true, true, true]);
+    let second = rig.buttons(EXPORT_GLYPH).remove(1);
+
+    rig.click(&second);
+    settle(&mut rig.env);
+
+    let requests = lock(&exporter.requests).clone();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].version, version_of(&rig, 3));
+    assert_eq!(requests[0].edit, EditLook::of(&warm(-3)));
+}
+
+#[test]
+fn the_panel_exports_all_versions_and_its_buttons_wait_for_that_export() {
+    let (mut rig, exporter, _) = exporting(None);
+    rig.list();
+    let all = rig.buttons("Export all versions").remove(0);
+
+    rig.click(&all);
+
+    assert!(rig.env.vm.is_exporting());
+    assert_eq!(export_enabled(&rig), [false, false, false]);
+    settle(&mut rig.env);
+    let sent: Vec<_> = lock(&exporter.requests).iter().map(|request| request.version).collect();
+    assert_eq!(sent, [None, version_of(&rig, 2), version_of(&rig, 3)]);
+    assert_eq!(export_enabled(&rig), [true, true, true]);
+}
+
+#[test]
+fn the_export_buttons_wait_for_a_change_of_the_versions_and_for_a_file_action() {
+    let (mut rig, _, _) = exporting(None);
+    rig.list();
+    let view = rig.env.vm.versions_view().expect("view");
+
+    rig.env
+        .vm
+        .apply_version_command(&view.photo, view.folder_epoch, VersionCommand::Save);
+    assert_eq!(export_enabled(&rig), [false, false, false]);
+    settle(&mut rig.env);
+
+    rig.env.vm.run_action(1);
+    assert!(rig.env.vm.is_file_action_in_progress());
+    assert!(export_enabled(&rig).iter().all(|enabled| !enabled));
+    settle(&mut rig.env);
+}
+
+#[test]
+fn the_panel_has_no_export_buttons_without_an_exporter() {
+    let mut rig = Rig::new();
+    seed(&rig.file, &rig.paths[0], "Warm", &warm(3));
+    rig.list();
+
+    assert!(export_enabled(&rig).is_empty());
+    assert_eq!(rig.buttons("Warm").len(), 1);
 }

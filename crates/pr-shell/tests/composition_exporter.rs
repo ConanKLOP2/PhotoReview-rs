@@ -8,11 +8,12 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use pr_app::coordinators::develop::render_platform_image;
 use pr_app::coordinators::export::{
-    ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter,
+    ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, ExportVersion, Exported, JpegExporter,
 };
 use pr_core::abstractions::FileSystem;
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
 use pr_core::edit::recipe::EditRecipe;
+use pr_core::edit::store::identify;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{
     DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage, SourceBytes,
@@ -20,7 +21,7 @@ use pr_imaging::decode_types::{
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::render::render_look_owned;
 use pr_imaging::develop::{CropRecipe, Look, RenderScale, ToneRecipe};
-use pr_imaging::pixels::{PixelBuffer, PixelLayout};
+use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
 use pr_platform_win::wic::export_exif::ExportExif;
 use pr_shell::composition::exporter::{FullRawDecode, WicJpegExporter};
 use pr_test_support::{FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan};
@@ -142,6 +143,7 @@ fn request(source: &str) -> ExportRequest {
         source: source.to_owned(),
         edit: ExportEdit::default(),
         options: ExportOptions::default(),
+        version: None,
     }
 }
 
@@ -727,4 +729,181 @@ fn export_resizes_to_the_longest_side_and_survives_damaged_exif() {
 
     assert_eq!((exported.width, exported.height), (8, 4));
     assert!(read(&disk, FIRST).starts_with(&[0xFF, 0xD8]));
+}
+
+fn exposed(exposure: i32) -> ExportEdit {
+    ExportEdit {
+        tone: ToneRecipe {
+            exposure,
+            ..ToneRecipe::default()
+        },
+        ..Look::default()
+    }
+}
+
+/// The request of the version `id`, made for the file that holds `content`.
+fn of_version(id: u64, content: &[u8], edit: ExportEdit) -> ExportRequest {
+    let picture = identify(&mut std::io::Cursor::new(content))
+        .expect("identity")
+        .fingerprint;
+    ExportRequest {
+        edit,
+        version: Some(ExportVersion { id, picture }),
+        ..request(SOURCE)
+    }
+}
+
+/// The current edit and two versions; each only changes the tone, so a render into the shared picture would show.
+fn versions() -> Vec<ExportRequest> {
+    let current = ExportRequest {
+        edit: exposed(100),
+        ..request(SOURCE)
+    };
+    vec![
+        current,
+        of_version(2, b"original", exposed(-60)),
+        of_version(3, b"original", exposed(40)),
+    ]
+}
+
+/// What the screen shows of the textured picture for each request.
+fn screens(requests: &[ExportRequest]) -> Vec<Vec<u8>> {
+    let decoded = textured().expect("picture");
+    requests
+        .iter()
+        .map(|request| {
+            let image = render_platform_image(
+                decoded.platform_image(),
+                &request.edit,
+                RenderScale::FULL,
+                &CancelToken::new(),
+            )
+            .expect("render")
+            .expect("an edited picture");
+            image.as_pixels().expect("pixels").bytes().expect("bytes").to_vec()
+        })
+        .collect()
+}
+
+fn textured_decoder() -> Arc<Decoder> {
+    Arc::new(Decoder {
+        textured: true,
+        ..Decoder::default()
+    })
+}
+
+fn each(exporter: &WicJpegExporter, requests: &[ExportRequest]) -> Vec<Result<PathBuf, ExportFailure>> {
+    exporter
+        .export_each(requests, &CancelToken::new(), &|_| {})
+        .into_iter()
+        .map(|result| result.map(|exported| exported.path))
+        .collect()
+}
+
+fn written(name: &str) -> Result<PathBuf, ExportFailure> {
+    Ok(Path::new(FOLDER).join(name))
+}
+
+#[test]
+fn versions_are_rendered_from_one_decode_as_the_screen_shows_them() {
+    let disk = disk();
+    let decoder = textured_decoder();
+    let (exporter, encoded) = exporter(disk.clone(), decoder.clone());
+    let requests = versions();
+
+    let results = each(&exporter, &requests);
+
+    assert_eq!(results, [written("a.jpg"), written("a v2.jpg"), written("a v3.jpg")]);
+    assert_eq!(*lock(&encoded), screens(&requests));
+    assert_eq!(*lock(&decoder.calls), 1);
+    assert_eq!(read(&disk, SOURCE), b"original");
+}
+
+#[test]
+fn without_memory_for_a_second_buffer_the_photo_is_decoded_again() {
+    let decoder = textured_decoder();
+    let (exporter, encoded) = exporter(disk(), decoder.clone());
+    // A picture that something else still holds would have to be copied: there is no room for that.
+    let exporter = exporter.with_renderer(Box::new(
+        |pixels: Arc<PixelBuffer>, look: &Look, scale: RenderScale, cancel: &CancelToken| {
+            if Arc::strong_count(&pixels) > 1 {
+                return Err(PixelBufferError::OutOfMemory { byte_count: 1 }.into());
+            }
+            render_look_owned(pixels, look, scale, cancel)
+        },
+    ));
+    let requests = versions();
+
+    let results = each(&exporter, &requests);
+
+    assert!(results.iter().all(Result::is_ok), "{results:?}");
+    assert_eq!(*lock(&encoded), screens(&requests));
+    // The first one is read a second time, then each of the others once.
+    assert_eq!(*lock(&decoder.calls), 4);
+}
+
+#[test]
+fn a_failing_version_does_not_stop_the_others() {
+    let (exporter, _) = exporter(disk(), textured_decoder());
+    let exporter = exporter.with_renderer(Box::new(
+        |pixels: Arc<PixelBuffer>, look: &Look, scale: RenderScale, cancel: &CancelToken| {
+            if look.tone.exposure == -60 {
+                return Err(PixelBufferError::Disposed.into());
+            }
+            render_look_owned(pixels, look, scale, cancel)
+        },
+    ));
+
+    let results = each(&exporter, &versions());
+
+    assert!(matches!(results[1], Err(ExportFailure::Process(_))), "{results:?}");
+    assert_eq!(results[0], written("a.jpg"));
+    assert_eq!(results[2], written("a v3.jpg"));
+}
+
+#[test]
+fn a_version_of_another_picture_writes_nothing() {
+    let disk = disk();
+    let (exporter, encoded) = exporter(disk.clone(), Arc::default());
+    let requests = [request(SOURCE), of_version(2, b"the picture before", exposed(10))];
+
+    let results = each(&exporter, &requests);
+
+    assert_eq!(
+        results,
+        [Err(ExportFailure::OtherPicture), Err(ExportFailure::OtherPicture)]
+    );
+    assert_eq!(run(&exporter, &requests[1]), Err(ExportFailure::OtherPicture));
+    assert!(lock(&encoded).is_empty());
+    assert_eq!(disk.all_files(), vec![PathBuf::from(SOURCE)]);
+}
+
+#[test]
+fn a_version_is_checked_against_the_file_not_the_bytes_in_ram() {
+    let disk = disk();
+    let exporter = WicJpegExporter::new(
+        disk,
+        Arc::new(Decoder::default()),
+        Box::new(|_: &str, _: &CancelToken| None),
+        Box::new(|_: &str| Some(SourceBytes::from(b"the picture before".to_vec()))),
+    )
+    .with_encoder(Box::new(|_: &PixelBuffer, _: i32, _: &ExportExif| Ok(JPEG.to_vec())));
+
+    let old = run(&exporter, &of_version(2, b"the picture before", exposed(10)));
+    let new = run(&exporter, &of_version(2, b"original", exposed(10)));
+
+    assert_eq!(old, Err(ExportFailure::OtherPicture));
+    assert!(new.is_ok(), "{new:?}");
+}
+
+#[test]
+fn an_existing_version_file_is_kept_and_the_next_name_is_used() {
+    let disk = disk();
+    disk.add_file(r"C:\photos\Export\a v2.jpg", b"keep");
+    let (exporter, _) = exporter(disk.clone(), Arc::default());
+
+    let results = each(&exporter, &[of_version(2, b"original", exposed(10))]);
+
+    assert_eq!(results, [written("a v2 (2).jpg")]);
+    assert_eq!(read(&disk, r"C:\photos\Export\a v2.jpg"), b"keep");
 }

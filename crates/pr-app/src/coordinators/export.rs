@@ -3,10 +3,14 @@
 //! An export takes the saved edit of a photo ([`saved_edit`]) and hands it, with the chosen options, to a
 //! [`JpegExporter`] that reads, processes and writes the file. Everything here runs on a worker; the view model owns the
 //! one running export.
+//!
+//! Stored versions of the edits ([`run_version_export`]) are exported with their own recipe, never with what the window
+//! shows, and only of the picture they were made for.
 
 use std::path::PathBuf;
 
 use pr_core::abstractions::FileStat;
+use pr_core::edit::store::{EditStore, Fingerprint};
 use pr_core::sync::CancelToken;
 
 use super::develop::{EditAnswer, EditLook, EditSource};
@@ -46,6 +50,16 @@ pub struct ExportRequest {
     pub source: String,
     pub edit: ExportEdit,
     pub options: ExportOptions,
+    /// `None`: the current edit. `Some`: `edit` is that of a stored version, and the file is named after it.
+    pub version: Option<ExportVersion>,
+}
+
+/// A stored version of the edits, as an export needs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExportVersion {
+    pub id: u64,
+    /// The picture the version belongs to: another one at the path is not exported.
+    pub picture: Fingerprint,
 }
 
 /// The file an export made.
@@ -76,6 +90,10 @@ pub enum ExportFailure {
     PhotoMissing,
     /// The file is not the one the question of a batch saw: it was not exported.
     Changed,
+    /// The file holds another picture than the one the version was made for.
+    OtherPicture,
+    /// The version was deleted before it could be read.
+    VersionGone,
     /// Only a reduced stand-in of the photo can be decoded.
     ReducedOnly,
     /// No file name can be made from the photo's path.
@@ -95,6 +113,28 @@ pub trait JpegExporter: Send + Sync {
         cancel: &CancelToken,
         stage: &dyn Fn(ExportStage),
     ) -> Result<Exported, ExportFailure>;
+
+    /// [`Self::export`] of several requests of one photo, so that it can be read once. One result for each request, in
+    /// their order; a failed one does not stop the others. Call it on a worker only.
+    fn export_each(
+        &self,
+        requests: &[ExportRequest],
+        cancel: &CancelToken,
+        stage: &dyn Fn(ExportStage),
+    ) -> Vec<Result<Exported, ExportFailure>> {
+        requests
+            .iter()
+            .map(|request| self.export(request, cancel, stage))
+            .collect()
+    }
+}
+
+/// What became of one file of a version export.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionExport {
+    /// The id and name of the version; `None` for the current edit.
+    pub version: Option<(u64, String)>,
+    pub result: Result<Exported, ExportFailure>,
 }
 
 /// What the running export reports to the view model.
@@ -113,6 +153,11 @@ pub enum ExportEvent {
     Done {
         id: u64,
         result: Result<Exported, ExportFailure>,
+    },
+    /// Takes the place of `Done` for an export of versions.
+    VersionsDone {
+        id: u64,
+        results: Vec<VersionExport>,
     },
 }
 
@@ -173,6 +218,113 @@ pub fn run_export(
         source,
         edit: edit?,
         options,
+        version: None,
     };
     exporter.export(&request, cancel, stage)
+}
+
+/// One export of versions.
+#[derive(Debug, Clone)]
+pub struct VersionExportJob {
+    pub source: String,
+    /// The picture whose versions are asked for.
+    pub picture: Fingerprint,
+    /// `Some`: that version only. `None`: the current edit and every version.
+    pub only: Option<u64>,
+    /// The current edit as [`run_export`] takes it; not used with `only`.
+    pub unsaved: Option<EditLook>,
+    pub options: ExportOptions,
+}
+
+/// The id and name of the version a file holds (`None`: the current edit), and why it cannot be asked for.
+type VersionFile = (Option<(u64, String)>, Option<ExportFailure>);
+
+/// The job of a version export: reads the versions from `store` (not from a list the window holds, which another window
+/// may have changed), then lets `exporter` write one file for each. Every file of it has a result, also one that could
+/// not be asked for.
+pub fn run_version_export(
+    exporter: &dyn JpegExporter,
+    store: &EditStore,
+    edits: Option<&dyn EditSource>,
+    job: VersionExportJob,
+    cancel: &CancelToken,
+    stage: &dyn Fn(ExportStage),
+) -> Vec<VersionExport> {
+    let VersionExportJob {
+        source,
+        picture,
+        only,
+        unsaved,
+        options,
+    } = job;
+    let failed = |failure| {
+        vec![VersionExport {
+            version: None,
+            result: Err(failure),
+        }]
+    };
+    if let Err(failure) = check(cancel) {
+        return failed(failure);
+    }
+    let Ok(mut versions) = store.versions(&source, picture) else {
+        return failed(ExportFailure::EditUnreadable);
+    };
+    if let Some(id) = only {
+        versions.retain(|version| version.id == id);
+        if versions.is_empty() {
+            return failed(ExportFailure::VersionGone);
+        }
+    }
+    let request = |edit, version| ExportRequest {
+        source: source.clone(),
+        edit,
+        options,
+        version,
+    };
+    // Each file: its version, and `Some` when it has no request.
+    let mut files: Vec<VersionFile> = Vec::new();
+    let mut requests = Vec::new();
+    if only.is_none() {
+        let current = match unsaved {
+            Some(look) => Ok(look),
+            None => saved_edit(edits, &source),
+        };
+        match current {
+            Ok(edit) => {
+                requests.push(request(edit, None));
+                files.push((None, None));
+            }
+            Err(failure) => files.push((None, Some(failure))),
+        }
+    }
+    for version in versions {
+        let refused = if version.readable {
+            let asked = ExportVersion {
+                id: version.id,
+                picture,
+            };
+            requests.push(request(EditLook::of(&version.recipe), Some(asked)));
+            None
+        } else {
+            Some(ExportFailure::EditUnreadable)
+        };
+        files.push((Some((version.id, version.name)), refused));
+    }
+    // A cancel during the reads wins over what they said.
+    let mut results = match check(cancel) {
+        Ok(()) => exporter.export_each(&requests, cancel, stage),
+        Err(failure) => vec![Err(failure); requests.len()],
+    }
+    .into_iter();
+    files
+        .into_iter()
+        .map(|(version, refused)| VersionExport {
+            version,
+            result: match refused {
+                Some(failure) => Err(failure),
+                // An exporter that gave too few results did not write this one.
+                None => results.next().unwrap_or(Err(ExportFailure::Canceled)),
+            },
+        })
+        .collect()
 }

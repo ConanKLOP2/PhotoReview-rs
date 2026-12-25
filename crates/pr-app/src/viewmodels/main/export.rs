@@ -3,7 +3,8 @@
 //! - One export at a time, on its own worker. Only its `Done` event ends it, so a cancel leaves the state running until
 //!   the worker has removed its temp file.
 //! - A window close cancels the export and waits for `Done`. File commands do not wait for an export.
-//! - The export of a selection is a queue over that one job (`batch_export`).
+//! - The export of a selection is a queue over that one job (`batch_export`); it takes the current edit only.
+//! - Stored versions of the photo in edit mode are exported by one such job, which reports every file at its end.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -20,11 +21,11 @@ use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::EditLook;
 use crate::coordinators::export::{
     EXPORT_THREAD, ExportEvent, ExportFailure, ExportOptions, ExportStage, Exported, JpegExporter, LONG_SIDE_CHOICES,
-    QUALITY_CHOICES, run_export,
+    QUALITY_CHOICES, VersionExport, VersionExportJob, run_export, run_version_export,
 };
 use crate::coordinators::zoom_detail::catch_job;
-use crate::localization::batch_export_texts;
 use crate::localization::feature_texts::{ExportText, FeatureText, text_for};
+use crate::localization::{batch_export_texts, batch_texts, merge_texts};
 use crate::menus::export::{ExportMenuAction, ExportMenuState};
 
 /// The export on its way.
@@ -118,11 +119,7 @@ impl MainViewModel {
             source: source.clone(),
             stage: ExportStage::Reading,
         });
-        // What is on screen: a recipe not stored yet, else the look this window read or set, wins over the saved one.
-        let unsaved = self
-            .unsaved_edit(&source)
-            .map(|recipe| EditLook::of(&recipe))
-            .or_else(|| self.presenter.window_look(&source));
+        let unsaved = self.held_look(&source);
         let edits = self.edit.source.clone();
         let inbox = self.inbox.clone();
         self.runner.run(
@@ -153,6 +150,108 @@ impl MainViewModel {
                 inbox.send(MainEvent::Export(ExportEvent::Done { id, result }));
             }),
         );
+    }
+
+    /// What is on screen: a recipe not stored yet, else the look this window read or set, wins over the saved one.
+    fn held_look(&self, photo: &str) -> Option<EditLook> {
+        self.unsaved_edit(photo)
+            .map(|recipe| EditLook::of(&recipe))
+            .or_else(|| self.presenter.window_look(photo))
+    }
+
+    /// Whether the export buttons of the versions panel take a click; `None` without an exporter. False while
+    /// [`Self::export_version`] would refuse.
+    pub fn version_export_ready(&self) -> Option<bool> {
+        self.export.exporter.as_ref()?;
+        let refused = self.is_closed
+            || self.multi_view_visible()
+            || self.is_exporting()
+            || self.is_merging()
+            || !self.deferred.is_empty()
+            || self.file_action_gate.is_held()
+            || self.batch_edit_running()
+            || self.versions_writing();
+        Some(!refused)
+    }
+
+    /// Exports the stored version `id` of `photo`, the photo in edit mode, as `<stem> v2.jpg`. `photo` and
+    /// `folder_epoch` are those of the [`VersionsView`](super::VersionsView) the command was built from.
+    pub fn export_version(&mut self, photo: &str, folder_epoch: i64, id: u64) -> ChangeSet {
+        self.start_version_export(photo, folder_epoch, Some(id))
+    }
+
+    /// As [`Self::export_version`], for the current edit of the photo and each of its versions.
+    pub fn export_all_versions(&mut self, photo: &str, folder_epoch: i64) -> ChangeSet {
+        self.start_version_export(photo, folder_epoch, None)
+    }
+
+    fn start_version_export(&mut self, photo: &str, folder_epoch: i64, only: Option<u64>) -> ChangeSet {
+        let (Some(exporter), Some(store)) = (self.export.exporter.clone(), self.version_store()) else {
+            return ChangeSet::default();
+        };
+        if self.is_closed || folder_epoch != self.folder_load_epoch || self.multi_view_visible() {
+            return ChangeSet::default();
+        }
+        if self.is_exporting() {
+            let text = self.export_sentence(ExportText::Busy);
+            return self.set_status_text(&text);
+        }
+        if self.is_merging() {
+            return self.show_merge_text(merge_texts::export_waits);
+        }
+        if !self.deferred.is_empty() {
+            return self.show_action_not_run();
+        }
+        // A file that moves takes its versions along, and a change of them may not be in the store yet.
+        if self.file_action_gate.is_held() || self.batch_edit_running() || self.versions_writing() {
+            return self.show_operation_busy();
+        }
+        let Some((source, picture, _)) = self
+            .version_subject()
+            .filter(|(shown, ..)| eq_ignore_case(shown, photo))
+        else {
+            return ChangeSet::default();
+        };
+        // A version never takes what the window shows.
+        let unsaved = if only.is_none() { self.held_look(&source) } else { None };
+        let job = VersionExportJob {
+            source: source.clone(),
+            picture,
+            only,
+            unsaved,
+            options: self.export.options,
+        };
+        let id = self.next_export_id();
+        let cancel = CancelToken::new();
+        self.export.running = Some(Running {
+            id,
+            cancel: cancel.clone(),
+            source,
+            stage: ExportStage::Reading,
+        });
+        let edits = self.edit.source.clone();
+        let inbox = self.inbox.clone();
+        self.runner.run(
+            EXPORT_THREAD,
+            Box::new(move || {
+                let progress = inbox.clone();
+                let results = catch_job(
+                    || {
+                        run_version_export(exporter.as_ref(), &store, edits.as_deref(), job, &cancel, &|stage| {
+                            progress.send(MainEvent::Export(ExportEvent::Stage { id, stage }))
+                        })
+                    },
+                    |text| {
+                        vec![VersionExport {
+                            version: None,
+                            result: Err(ExportFailure::Process(text)),
+                        }]
+                    },
+                );
+                inbox.send(MainEvent::Export(ExportEvent::VersionsDone { id, results }));
+            }),
+        );
+        self.show_export_progress()
     }
 
     /// Rust-only (W9): the photo an export takes now. What is on screen: the selected cell, else the shown member of a
@@ -256,7 +355,94 @@ impl MainViewModel {
                 self.release_export_waiters();
                 changes
             }
+            ExportEvent::VersionsDone { id, results } => {
+                let Some(running) = self.export.running.take_if(|running| running.id == id) else {
+                    return ChangeSet::default();
+                };
+                let changes = self.finish_version_export(&running.source, results);
+                self.release_export_waiters();
+                changes
+            }
         }
+    }
+
+    /// One file is reported like any export; more get one summary, and a dialog that names what failed.
+    fn finish_version_export(&mut self, source: &str, mut results: Vec<VersionExport>) -> ChangeSet {
+        if results.len() <= 1 {
+            return match results.pop() {
+                Some(only) => self.finish_export(source, only.result),
+                None => ChangeSet::default(),
+            };
+        }
+        let file = get_file_name(source);
+        let (mut done, mut not_run) = (0_usize, 0_usize);
+        let mut failed = Vec::new();
+        let mut previews = Vec::new();
+        for VersionExport { version, result } in results {
+            match result {
+                Ok(exported) => {
+                    done += 1;
+                    if exported.preview_only {
+                        let name = exported.path.file_name().unwrap_or_default();
+                        previews.push(name.to_string_lossy().into_owned());
+                    }
+                }
+                Err(ExportFailure::Canceled) => not_run += 1,
+                Err(failure) => {
+                    self.log.error(
+                        &format!("Export failed path={source} version={version:?}: {failure:?}"),
+                        None,
+                    );
+                    let label = match version {
+                        None => file.to_owned(),
+                        Some((id, name)) if name.is_empty() => format!("{file} v{id}"),
+                        Some((_, name)) => name,
+                    };
+                    let reason = self.with_ctx(|ctx| failure_reason(ctx.texts.code(), &failure));
+                    failed.push(format!("{label}: {reason}"));
+                }
+            }
+        }
+        let summary = self.with_ctx(|ctx| {
+            let code = ctx.texts.code();
+            let mut text = batch_export_texts::summary(code, done, failed.len(), not_run);
+            if !previews.is_empty() {
+                text.push(' ');
+                text.push_str(&batch_export_texts::preview_count(code, previews.len()));
+            }
+            text
+        });
+        let result = if failed.is_empty() {
+            self.set_status_text(&summary)
+        } else {
+            self.set_failure_status(&summary)
+        };
+        // A window that is closing shows no dialog.
+        if self.is_closed || self.close_deferred.get() || (failed.is_empty() && previews.is_empty()) {
+            return result;
+        }
+        let title = self.with_ctx(|ctx| batch_export_texts::title(ctx.texts.code()));
+        let message = self.with_ctx(|ctx| {
+            let code = ctx.texts.code();
+            let mut text = summary.clone();
+            if !failed.is_empty() {
+                text.push_str("\n\n");
+                text.push_str(&batch_texts::listed(code, &failed));
+            }
+            if !previews.is_empty() {
+                text.push_str("\n\n");
+                text.push_str(&batch_export_texts::preview_heading(code));
+                text.push('\n');
+                text.push_str(&batch_texts::listed(code, &previews));
+            }
+            text
+        });
+        if failed.is_empty() {
+            self.dialog_service.show_message(&title, &message);
+        } else {
+            self.dialog_service.show_error(&title, &message);
+        }
+        result
     }
 
     /// Once no export is left: the close waiters are asked again, a write may have started while it ran.
@@ -344,6 +530,8 @@ impl MainViewModel {
 pub(super) fn failure_reason(language: &str, failure: &ExportFailure) -> String {
     let text = match failure {
         ExportFailure::Changed => return batch_export_texts::changed(language),
+        ExportFailure::OtherPicture => return batch_export_texts::other_picture(language),
+        ExportFailure::VersionGone => return batch_export_texts::version_gone(language),
         ExportFailure::Canceled => FeatureText::Export(ExportText::Canceled),
         ExportFailure::EditUnreadable => FeatureText::Export(ExportText::EditUnreadable),
         ExportFailure::PhotoMissing => FeatureText::PhotoMissing,

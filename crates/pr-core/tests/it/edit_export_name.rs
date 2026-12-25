@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use pr_core::edit::export_name::{MergeKind, export_file_name, export_folder, merged_file_name, merged_folder};
+use pr_core::edit::export_name::{
+    MergeKind, export_file_name, export_folder, export_version_file_name, merged_file_name, merged_folder,
+};
 
 #[test]
 fn export_folder_is_export_beside_the_photo() {
@@ -82,4 +84,19 @@ fn long_merged_stem_is_cut_and_keeps_the_tag() {
     let tenth = merged_file_name(&source, MergeKind::Blend, 10).expect("name");
     assert_eq!(first, format!("{}-blend.jpg", "a".repeat(245)));
     assert_eq!(tenth, format!("{}-blend (10).jpg", "a".repeat(240)));
+}
+
+#[test]
+fn a_version_is_named_by_its_id_and_numbered_like_an_export() {
+    let source = Path::new(r"C:\p\a.cr3");
+    assert_eq!(export_version_file_name(source, 2, 1).as_deref(), Some("a v2.jpg"));
+    assert_eq!(export_version_file_name(source, 2, 2).as_deref(), Some("a v2 (2).jpg"));
+    assert_eq!(
+        export_version_file_name(source, 17, 3).as_deref(),
+        Some("a v17 (3).jpg")
+    );
+    assert_eq!(export_version_file_name(source, 2, 0), None);
+    let long = PathBuf::from(format!(r"C:\p\{}.cr3", "a".repeat(300)));
+    let name = export_version_file_name(&long, 2, 1).expect("name");
+    assert_eq!(name, format!("{} v2.jpg", "a".repeat(248)));
 }

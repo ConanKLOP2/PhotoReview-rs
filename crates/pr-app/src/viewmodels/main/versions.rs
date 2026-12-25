@@ -149,6 +149,10 @@ impl MainViewModel {
         self.versions.store = Some(store);
     }
 
+    pub(super) fn version_store(&self) -> Option<Arc<EditStore>> {
+        self.versions.store.clone()
+    }
+
     /// What the versions panel shows; `None` without a store, outside edit mode and while the recipe is read.
     pub fn versions_view(&self) -> Option<VersionsView> {
         self.versions.store.as_ref()?;
