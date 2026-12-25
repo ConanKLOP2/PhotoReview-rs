@@ -22,6 +22,9 @@
 //! names it: [`EditStore::versions`] or a change. A path whose file is missing, the one the picture just left, is taken
 //! before one whose file is there. Of several such paths the one whose versions were added or changed last is taken: a
 //! record that a change alters moves to the end of the array.
+//!
+//! A picture that is not a JPEG and is rewritten in place has another fingerprint: [`EditStore::carry_versions`] copies
+//! its records to it.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
@@ -32,7 +35,9 @@ use serde_json::{Map, Value};
 
 use super::develop_json::{self, VERSION_LOCALS_PROCESS};
 use super::recipe::EditRecipe;
-use super::store::{EditEntry, EditStore, Fingerprint, LocalsChange, fill, fill_locals, hex, parse, parse_entry_up_to};
+use super::store::{
+    EditEntry, EditStore, Fingerprint, LocalsChange, PhotoIdentity, fill, fill_locals, hex, parse, parse_entry_up_to,
+};
 use crate::library::json_store::StoreError;
 use crate::text::ignore_case_key;
 
@@ -242,6 +247,41 @@ fn adopt(records: &mut Vec<Value>, path: &str, fingerprint: Fingerprint, missing
         .cloned()
         .map(|mut item| {
             set_path(&mut item, path);
+            item
+        })
+        .collect();
+    let added = !copies.is_empty();
+    records.extend(copies);
+    added
+}
+
+/// Gives the picture at `path`, when no path has a record of it, copies of the live records of the fingerprint that was
+/// changed last at that path. Returns whether records were added.
+fn carry(records: &mut Vec<Value>, path: &str, fingerprint: Fingerprint) -> bool {
+    // A picture with records of its own elsewhere was moved here: `adopt` gives it those.
+    let picture = (hex(&fingerprint.hash), fingerprint.length);
+    if records.iter().any(|item| raw_picture(item).as_ref() == Some(&picture)) {
+        return false;
+    }
+    let key = ignore_case_key(path);
+    let Some(old) = records
+        .iter()
+        .rev()
+        .filter_map(parse_record)
+        .find(|record| ignore_case_key(&record.entry.path) == key)
+        .map(|record| record.entry.fingerprint)
+    else {
+        return false;
+    };
+    let copies: Vec<Value> = records
+        .iter()
+        .filter(|item| parse_record(item).is_some_and(|record| !record.removed && record.is_of(&key, old)))
+        .cloned()
+        .map(|mut item| {
+            if let Some(fields) = item.as_object_mut() {
+                fields.insert("hash".into(), hex(&fingerprint.hash).into());
+                fields.insert("length".into(), fingerprint.length.into());
+            }
             item
         })
         .collect();
@@ -604,6 +644,18 @@ impl EditStore {
             return Ok(());
         }
         self.change_versions(|records| Ok(((), transfer(records, from, to, true))))
+    }
+
+    /// For a file that was rewritten in place ([`Match::Changed`](super::store::Match::Changed), or
+    /// [`Match::None`](super::store::Match::None) when its edit was reset): the versions stored at `path` under the old
+    /// fingerprint are copied to the new one, so the old file, put back, still has them. Nothing for a JPEG (other image
+    /// data there is another picture) or when the new fingerprint has a record at any path. Call it before the entry is
+    /// written under the new fingerprint. [`VersionError::Full`] when there is no room for them.
+    pub fn carry_versions(&self, path: &str, identity: &PhotoIdentity) -> Result<(), VersionError> {
+        if identity.jpeg || !self.store.exists() {
+            return Ok(());
+        }
+        self.change_versions(|records| Ok(((), carry(records, path, identity.fingerprint))))
     }
 
     /// The keys of the paths of the picture's records that have no file, for `adopt`; empty when it will not copy. Call

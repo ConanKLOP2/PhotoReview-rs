@@ -17,7 +17,8 @@ use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::meta::{ExifMeta, XmpMeta};
 use pr_core::metadata::{
-    KeywordEdit, LabelNames, Replaced, SidecarError, XmpChange, XmpMetadata, patch, patch_jpeg, read, read_jpeg_xmp,
+    Flag, KeywordEdit, LabelNames, Rating, Replaced, SidecarError, XmpChange, XmpMetadata, patch, patch_jpeg, read,
+    read_jpeg_xmp,
 };
 use pr_core::model::RawPairMode;
 use pr_test_support::{FakeFileSystem, FsOp};
@@ -145,9 +146,13 @@ impl Rig {
         assert!(failed.is_empty(), "{failed:?}");
     }
 
-    fn words(&self, path: &str) -> Vec<String> {
+    fn values(&self, path: &str) -> XmpMetadata {
         let bytes = self.disk.file_content(path).expect("sidecar");
-        read(&bytes, &LabelNames::default()).expect("xmp").keywords.to_vec()
+        read(&bytes, &LabelNames::default()).expect("xmp")
+    }
+
+    fn words(&self, path: &str) -> Vec<String> {
+        self.values(path).keywords.to_vec()
     }
 
     fn jpeg_words(&self) -> Vec<String> {
@@ -244,14 +249,89 @@ fn a_new_sidecar_of_a_pair_keeps_the_words_the_jpeg_showed() {
     assert_eq!(rig.jpeg_words(), ["x", "y", "z"]);
 
     rig.undo();
-    assert!(rig.words(SIDECAR).is_empty());
+    assert_eq!(rig.words(SIDECAR), ["x", "y"]);
     assert_eq!(rig.jpeg_words(), ["x", "y"]);
+}
+
+#[test]
+fn a_sidecar_created_by_a_flag_keeps_the_rating_of_the_jpeg_and_an_undone_rating_goes_back_to_it() {
+    let stars = |count| XmpChange::Rating(Rating::new(count).expect("rating"));
+    for change in [XmpChange::Flag(Flag::Picked), stars(2)] {
+        let mut rig = Rig::new(true);
+        let rated = patch_jpeg(&jpeg(), &stars(4), &LabelNames::default(), DATE)
+            .expect("patch")
+            .expect("a change");
+        rig.disk.add_file(PAIR_JPEG, &rated);
+
+        rig.coordinator.submit_to(RAW, change.clone(), 0, Some(PAIR_JPEG));
+        assert!(rig.settle().1.is_empty(), "{change:?}");
+        if change != stars(2) {
+            assert_eq!(rig.values(SIDECAR).rating, Rating::new(4));
+        }
+
+        rig.undo();
+        assert_eq!(rig.values(SIDECAR).rating, Rating::new(4), "{change:?}");
+    }
+}
+
+#[test]
+fn a_sidecar_created_by_a_rating_or_flag_keeps_the_words_the_jpeg_showed() {
+    let rating = XmpChange::Rating(Rating::new(3).expect("rating"));
+    for change in [rating, XmpChange::Flag(Flag::Picked)] {
+        let mut rig = Rig::new(true);
+        rig.disk.add_file(PAIR_JPEG, &jpeg_holding(&["x", "y"]));
+        rig.coordinator.submit_to(RAW, change.clone(), 0, Some(PAIR_JPEG));
+        assert!(rig.settle().1.is_empty(), "{change:?}");
+        assert_eq!(rig.words(SIDECAR), ["x", "y"], "{change:?}");
+        let written = rig.values(SIDECAR);
+        assert!(
+            written.rating == Rating::new(3) || written.flag == Some(Flag::Picked),
+            "{change:?}"
+        );
+
+        rig.undo();
+        assert_eq!(rig.words(SIDECAR), ["x", "y"], "{change:?}");
+        assert_eq!(rig.jpeg_words(), ["x", "y"], "{change:?}");
+        let values = rig.values(SIDECAR);
+        assert_ne!(values.rating, Rating::new(3), "{change:?}");
+        assert_ne!(values.flag, Some(Flag::Picked), "{change:?}");
+    }
+}
+
+#[test]
+fn a_rating_gets_its_sidecar_when_the_jpeg_of_the_pair_is_gone() {
+    let mut rig = Rig::new(true);
+    rig.disk.delete(Path::new(PAIR_JPEG)).expect("delete");
+    let rating = XmpChange::Rating(Rating::new(3).expect("rating"));
+    rig.coordinator.submit_to(RAW, rating, 0, Some(PAIR_JPEG));
+
+    let (_, failed) = rig.settle();
+
+    assert_eq!(failed.len(), 1, "the JPEG write is still reported");
+    assert_eq!(rig.values(SIDECAR).rating, Rating::new(3));
+}
+
+#[test]
+fn a_rating_gets_its_sidecar_over_jpeg_keywords_that_are_refused() {
+    let mut rig = Rig::new(true);
+    let mut odd = jpeg_holding(&["x"]);
+    for at in 0..odd.len() - 7 {
+        if &odd[at..at + 7] == b"rdf:Bag" {
+            odd[at..at + 7].copy_from_slice(b"rdf:Alt");
+        }
+    }
+    rig.disk.add_file(PAIR_JPEG, &odd);
+    let rating = XmpChange::Rating(Rating::new(3).expect("rating"));
+    rig.coordinator.submit_to(RAW, rating, 0, Some(PAIR_JPEG));
+
+    assert!(rig.settle().1.is_empty());
+
+    assert_eq!(rig.values(SIDECAR).rating, Rating::new(3));
 }
 
 #[test]
 fn a_keyword_pressed_again_after_the_jpeg_failed_is_one_undo() {
     let mut rig = Rig::new(true);
-    // The word of the JPEG goes into the new sidecar, so the two places record different changes.
     rig.disk.add_file(PAIR_JPEG, &jpeg_holding(&["x"]));
     lock(&rig.replacer.read_only).insert(PAIR_JPEG.into());
     rig.coordinator.submit_to(RAW, add(&["k"]), 0, Some(PAIR_JPEG));
@@ -261,7 +341,7 @@ fn a_keyword_pressed_again_after_the_jpeg_failed_is_one_undo() {
     assert!(rig.settle().1.is_empty());
 
     rig.undo();
-    assert!(rig.words(SIDECAR).is_empty());
+    assert_eq!(rig.words(SIDECAR), ["x"]);
     assert_eq!(rig.jpeg_words(), ["x"]);
 }
 

@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use pr_core::abstractions::{FileSystem, SystemClock};
 use pr_core::edit::store::identify;
 use pr_core::metadata::{
-    BackupStore, JpegXmpError, KeywordEdit, LabelNames, Rating, Replaced, SidecarError, SidecarWriter, WriteOutcome,
-    XmpChange, XmpError, patch, patch_jpeg, read, read_jpeg_xmp,
+    BackupStore, JpegXmpError, KeywordEdit, Label, LabelNames, Rating, Replaced, SidecarError, SidecarWriter,
+    WriteOutcome, XmpChange, XmpError, XmpMetadata, patch, patch_jpeg, read, read_jpeg_xmp,
 };
 use pr_core::settings::metadata_settings::MIN_BACKUP_CAP_BYTES;
 use pr_test_support::{FakeFileSystem, HookFileSystem};
@@ -368,9 +368,14 @@ fn only_removing_makes_no_sidecar_and_adding_creates_one() {
 }
 
 #[test]
-fn a_new_sidecar_starts_with_the_seed_words_and_undo_takes_them_back() {
+fn a_new_sidecar_starts_with_the_seed_and_undo_goes_back_to_it() {
     let rig = Rig::new();
-    let seed = strings(&["x", "y"]);
+    let seed = XmpMetadata {
+        rating: Rating::new(4),
+        label: Some(Label::Red),
+        keywords: strings(&["x", "y"]).into(),
+        ..XmpMetadata::default()
+    };
     let writer = rig.writer();
     let seeded = |change: &XmpChange| {
         writer.write_seeded(
@@ -387,11 +392,14 @@ fn a_new_sidecar_starts_with_the_seed_words_and_undo_takes_them_back() {
     assert_eq!(rig.words(), ["x", "y", "z"]);
     let (previous, written) = both_ways(replaced);
     rig.undo(&previous, &written).unwrap();
-    assert!(rig.words().is_empty());
+    assert_eq!(rig.words(), ["x", "y"]);
+    let shown = read(&rig.sidecar().unwrap(), &LabelNames::default()).unwrap();
+    assert_eq!((shown.rating, shown.label), (Rating::new(4), Some(Label::Red)));
 
     // An existing sidecar gets only what was asked.
+    rig.write(&remove(&["x"])).unwrap();
     seeded(&add(&["q"])).unwrap();
-    assert_eq!(rig.words(), ["q"]);
+    assert_eq!(rig.words(), ["y", "q"]);
 }
 
 #[test]
@@ -405,7 +413,10 @@ fn only_removing_makes_no_sidecar_even_with_seed_words() {
             &remove(&["a"]),
             &LabelNames::default(),
             None,
-            &strings(&["x"]),
+            &XmpMetadata {
+                keywords: strings(&["x"]).into(),
+                ..XmpMetadata::default()
+            },
         )
         .unwrap();
     assert_eq!(outcome, WriteOutcome::Unchanged);
