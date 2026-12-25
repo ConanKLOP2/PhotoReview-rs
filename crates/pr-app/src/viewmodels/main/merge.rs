@@ -342,6 +342,8 @@ impl MainViewModel {
         job.phase = Phase::Running(None);
         let (id, cancel, options) = (job.id, job.cancel.clone(), job.options);
         let merger = Arc::clone(&job.merger);
+        // The merge plans its size from the free memory, and decodes its sources itself.
+        self.presenter.release_raw_sensor();
         let edits = self.edit.source.clone();
         let inbox = self.inbox.clone();
         self.runner.run(

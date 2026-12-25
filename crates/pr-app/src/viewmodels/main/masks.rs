@@ -676,13 +676,17 @@ impl MainViewModel {
                 self.delete_mask(&photo, self.folder_load_epoch, index)
             }
             ReviewCommand::MASK_OVERLAY => self.toggle_mask_overlay(),
-            ReviewCommand::MASK_NO_RECYCLE => {
-                let text =
-                    self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::MaskNoRecycle));
-                self.set_edit_status(text)
-            }
+            ReviewCommand::MASK_NO_RECYCLE if self.is_spotting() => self.refuse_in_tool(WorkspaceText::SpotNoRecycle),
+            ReviewCommand::MASK_NO_RECYCLE => self.refuse_in_tool(WorkspaceText::MaskNoRecycle),
+            ReviewCommand::MASK_NO_RATING => self.refuse_in_tool(WorkspaceText::MaskNoRating),
             _ => ChangeSet::default(),
         }
+    }
+
+    /// Says why the open tool does not take a key.
+    fn refuse_in_tool(&mut self, refusal: WorkspaceText) -> ChangeSet {
+        let text = self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), refusal));
+        self.set_edit_status(text)
     }
 
     /// The spot tool is open.

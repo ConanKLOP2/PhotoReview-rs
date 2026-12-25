@@ -19,7 +19,7 @@
 //! entries or the set of unedited photos, so an export and a save cannot see it; the lookups and renders of the real
 //! look go on behind it and their images are not put on screen while it is set.
 //!
-//! A look with sensor values ([`RawRecipe`](pr_core::edit::recipe::RawRecipe)) is rendered on a base made from the
+//! A look with sensor values ([`RawRecipe`]) is rendered on a base made from the
 //! sensor data of the RAW (`RawSensor`) instead of the shown picture, which stays on screen until it is ready. A
 //! prefetch never decodes sensor data. When the base cannot be made the shown picture stays, with the reason
 //! ([`RawState::Failed`]).
@@ -46,7 +46,7 @@ use pr_core::abstractions::FileSystem;
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::edit::local::{Locals, Spot};
 use pr_core::edit::local_store::{GetError, LocalStore, LocalsKey};
-use pr_core::edit::recipe::EditRecipe;
+use pr_core::edit::recipe::{EditRecipe, RawRecipe};
 use pr_core::edit::store::{
     EditBatch, EditBook, EditFailure, EditStore, EditTarget, Fingerprint, LocalsChange, Match, PhotoIdentity,
     identify_with,
@@ -62,6 +62,7 @@ use pr_imaging::develop::RenderScale;
 use pr_imaging::develop::plane_cache::{PlaneCache, PlaneLease};
 use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
 use pr_imaging::develop::render::{LookError, healed_base, render_look_cancellable};
+use pr_imaging::pixels::PixelBuffer;
 use pr_imaging::service::PreviewImageService;
 
 use super::raw_sensor::{RawSensor, RawSensorBackend, RawState, SensorError};
@@ -1398,6 +1399,30 @@ impl DevelopLoader {
             .map(|current| current.base.clone())
     }
 
+    /// The sensor data of the photo on screen, for a base like the one on screen; `None` without a linear decoder.
+    pub(crate) fn sensor_source(&self, clock: &GenerationClock) -> Option<SensorSource> {
+        let sensor = self.sensor.as_ref()?;
+        let current = self
+            .current
+            .as_ref()
+            .filter(|current| clock.is_navigation_current(current.token))?;
+        // The limit of the render on screen, so that its kept base answers.
+        let shown = current.base.as_pixels().map_or(i64::MAX, |pixels| {
+            i64::from(pixels.width()) * i64::from(pixels.height())
+        });
+        let max_pixels = if current.sensor.is_some_and(|sensor| !sensor.limited) {
+            i64::MAX
+        } else {
+            sensor_pixels(shown, false)
+        };
+        Some(SensorSource {
+            sensor: Arc::clone(sensor),
+            path: current.path.clone(),
+            key: current.key.clone(),
+            max_pixels,
+        })
+    }
+
     /// Shows the photo on screen with `look` instead of its own, or (`None`) with its own again. The image to put on
     /// screen at once, if there is one. Without a photo on screen nothing is set.
     pub(crate) fn set_display_look(&mut self, look: Option<EditLook>, clock: &GenerationClock) -> Option<Developed> {
@@ -2322,6 +2347,27 @@ fn leased<T>(lease: Option<&PlaneLease>, work: impl FnOnce() -> T) -> T {
 fn sensor_pixels(shown: i64, low: bool) -> i64 {
     let still = shown.saturating_mul(4);
     if low { still.min(LIVE_PIXELS) } else { still }
+}
+
+/// [`DevelopLoader::sensor_source`].
+pub(crate) struct SensorSource {
+    sensor: Arc<RawSensor>,
+    path: String,
+    key: String,
+    max_pixels: i64,
+}
+
+impl SensorSource {
+    /// The base developed with `recipe`; `None` when there is none. May decode: call it on a worker only.
+    pub(crate) fn base(&self, recipe: &RawRecipe) -> Option<Arc<PixelBuffer>> {
+        let cancel = CancelToken::new();
+        // As a base of a drag: this read may end after the values changed, and must not take the thumbnail or the
+        // kept base at rest.
+        let made = self
+            .sensor
+            .base(&self.path, &self.key, recipe, self.max_pixels, true, &cancel);
+        made.ok().map(|made| made.pixels)
+    }
 }
 
 /// What a job needs to develop from sensor data.

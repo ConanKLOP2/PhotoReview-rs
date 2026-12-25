@@ -363,6 +363,19 @@ fn a_spot_lands_under_the_pointer_of_a_turned_and_cropped_photo() {
 }
 
 #[test]
+fn the_recycle_key_is_refused_in_the_words_of_the_spot_tool() {
+    let (mut env, _) = spotting(EditRecipe::default());
+
+    env.vm.apply_workspace_command(ReviewCommand::MASK_NO_RECYCLE);
+    settle(&mut env);
+
+    assert_eq!(
+        env.vm.status_text(),
+        workspace_texts::text_for("en", WorkspaceText::SpotNoRecycle)
+    );
+}
+
+#[test]
 fn a_source_found_too_late_adds_nothing() {
     let (mut env, _) = spotting(EditRecipe::default());
     click(&mut env, 0.25, 0.5);

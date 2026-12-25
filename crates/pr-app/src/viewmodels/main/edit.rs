@@ -143,8 +143,8 @@ pub(super) enum Gesture {
 /// The open neutral point picker.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Picking {
-    /// The id of the job that reads the spot clicked last.
-    job: Option<u64>,
+    /// The id of the job that reads the spot clicked last, and the sensor values it reads with.
+    job: Option<(u64, RawRecipe)>,
 }
 
 /// Edit mode on one photo.
@@ -1198,13 +1198,23 @@ impl MainViewModel {
         let Some(picking) = self.edit.session.as_mut().and_then(|session| session.picking.as_mut()) else {
             return ChangeSet::default();
         };
-        picking.job = Some(id);
+        // What the sliders act on: with sensor values that is the sensor base, not the camera's preview.
+        let raw = look.raw;
+        picking.job = Some((id, raw));
+        let sensor = self.presenter.sensor_source();
         let inbox = self.inbox.clone();
         self.runner.run(
             PICK_THREAD,
             Box::new(move || {
                 let read = || {
-                    base.as_pixels()
+                    let developed;
+                    let pixels = if raw.is_on() {
+                        developed = sensor.as_ref().and_then(|sensor| sensor.base(&raw));
+                        developed.as_ref()
+                    } else {
+                        base.as_pixels()
+                    };
+                    pixels
                         .ok_or(NeutralError::Unreadable)
                         .and_then(|pixels| pick_white_balance(pixels, from, upright))
                 };
@@ -1216,18 +1226,19 @@ impl MainViewModel {
     }
 
     /// The spot was read. A grey one sets the white balance as one step and closes the picker; a refused one leaves it
-    /// open for another click.
+    /// open for another click, as does a read made with sensor values that have changed since.
     fn on_neutral_picked(&mut self, id: u64, result: Result<WhiteBalance, NeutralError>) -> ChangeSet {
-        let Some(picking) = self
-            .edit
-            .session
-            .as_mut()
-            .and_then(|session| session.picking.as_mut())
-            .filter(|picking| picking.job == Some(id))
-        else {
+        let now = self.edit_recipe().map(|recipe| EditLook::of(&recipe).raw);
+        let Some(picking) = self.edit.session.as_mut().and_then(|session| session.picking.as_mut()) else {
+            return ChangeSet::default();
+        };
+        let Some((_, read_with)) = picking.job.filter(|&(job, _)| job == id) else {
             return ChangeSet::default();
         };
         picking.job = None;
+        if now != Some(read_with) {
+            return ChangeSet::default();
+        }
         match result {
             Ok(balance) => {
                 if !self.deferred.is_empty() {
@@ -2347,6 +2358,11 @@ impl MainViewModel {
             },
             ..recipe
         }));
+        if !keeps_masks {
+            // The list was replaced, and a search of the old one must not add to the new, also when both are empty.
+            self.forget_fresh_mask();
+            self.retire_press();
+        }
         result
     }
 

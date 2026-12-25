@@ -135,6 +135,10 @@ pub enum WorkspaceText {
     MasksFull,
     /// The recycle key while the mask tool is open.
     MaskNoRecycle,
+    /// The recycle key while the spot tool is open.
+    SpotNoRecycle,
+    /// A rating, flag or label key while the mask or spot tool is open.
+    MaskNoRating,
     /// The button of the neutral point picker.
     PickNeutral,
     /// The status line while the picker waits for a click.
@@ -267,6 +271,8 @@ impl WorkspaceText {
         Self::MaskDone,
         Self::MasksFull,
         Self::MaskNoRecycle,
+        Self::SpotNoRecycle,
+        Self::MaskNoRating,
         Self::PickNeutral,
         Self::PickNeutralHint,
         Self::NeutralTooDark,
@@ -394,6 +400,8 @@ fn english(text: WorkspaceText) -> String {
         WorkspaceText::MaskDone => "Done".to_owned(),
         WorkspaceText::MasksFull => "A photo can hold up to 8 masks".to_owned(),
         WorkspaceText::MaskNoRecycle => "Close the mask tool (Esc) before deleting a photo".to_owned(),
+        WorkspaceText::SpotNoRecycle => "Close the Spot tool (Esc) before deleting a photo".to_owned(),
+        WorkspaceText::MaskNoRating => "Close the tool (Esc) before rating a photo".to_owned(),
         WorkspaceText::PickNeutral => "Pick neutral point".to_owned(),
         WorkspaceText::PickNeutralHint => "Click something that should be grey (Esc to cancel)".to_owned(),
         WorkspaceText::NeutralTooDark => "This spot is too dark: click a lighter grey".to_owned(),
@@ -523,6 +531,8 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::MaskDone => "Xong".to_owned(),
         WorkspaceText::MasksFull => "Mỗi ảnh chỉ có tối đa 8 vùng chỉnh".to_owned(),
         WorkspaceText::MaskNoRecycle => "Đóng công cụ vùng chỉnh (Esc) rồi mới xoá ảnh".to_owned(),
+        WorkspaceText::SpotNoRecycle => "Đóng công cụ Xoá vết (Esc) rồi mới xoá ảnh".to_owned(),
+        WorkspaceText::MaskNoRating => "Đóng công cụ (Esc) rồi mới đánh giá ảnh".to_owned(),
         WorkspaceText::PickNeutral => "Chọn điểm xám".to_owned(),
         WorkspaceText::PickNeutralHint => "Bấm vào chỗ đáng lẽ phải xám (Esc để huỷ)".to_owned(),
         WorkspaceText::NeutralTooDark => "Chỗ này quá tối: hãy bấm vào vùng xám sáng hơn".to_owned(),
