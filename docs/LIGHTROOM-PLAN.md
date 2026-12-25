@@ -292,7 +292,7 @@ Before R7 merges: JPEG with embedded XMP, and a RAW+JPEG pair under both LrC imp
 
 ## Not planned
 
-Smart collections, collections across folders, saved filters, batch "keep one, reject the rest", GPS or keyword filters, 16-bit RAW editing, `crs:` export, file watching.
+Smart collections, collections across folders, saved filters, batch "keep one, reject the rest", GPS filters, 16-bit RAW editing, `crs:` export, file watching.
 Grid, filmstrip, sliders, mouse crop and histogram were on this list; the [workspace layout](WORKSPACE-PLAN.md) has them.
 Batch commands and rotation were on this list too; see [`MULTISELECT-PLAN.md`](MULTISELECT-PLAN.md) and [`DEVELOP-PLAN.md`](DEVELOP-PLAN.md). `rawler` (LGPL-2.1) would need an owner decision and is not used.
 

@@ -578,6 +578,10 @@ impl MetadataIndex {
 
     /// A rating, flag or label key was accepted for `photo`.
     pub fn note_change(&mut self, photo: &str, change: &XmpChange) {
+        // A keyword change is not noted: the list is read from the file again after the write.
+        if matches!(change, XmpChange::Keywords(_)) {
+            return;
+        }
         let changed = self.changed.entry(metadata_key(photo)).or_default();
         match change {
             XmpChange::Rating(rating) => {
@@ -585,6 +589,7 @@ impl MetadataIndex {
             }
             XmpChange::Flag(flag) => changed.flag = Some(Noted::waiting(flag_value(*flag))),
             XmpChange::Label(label) => changed.label = Some(label.clone()),
+            XmpChange::Keywords(_) => {}
         }
     }
 
@@ -604,7 +609,7 @@ impl MetadataIndex {
                     noted.saved = true;
                 }
             }
-            XmpChange::Label(_) => {}
+            XmpChange::Label(_) | XmpChange::Keywords(_) => {}
         }
     }
 
@@ -632,6 +637,7 @@ impl MetadataIndex {
                 XmpChange::Rating(_) => changed.rating = None,
                 XmpChange::Flag(_) => changed.flag = None,
                 XmpChange::Label(_) => changed.label = None,
+                XmpChange::Keywords(_) => {}
             }
         }
         key

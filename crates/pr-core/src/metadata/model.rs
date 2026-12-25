@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use super::keywords::KeywordEdit;
+
 /// A star rating, 0 (unrated) to 5. The "rejected" value -1 of other programs is never produced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Rating(u8);
@@ -132,15 +134,20 @@ pub enum XmpChange {
     Flag(Flag),
     /// `None` removes the label.
     Label(Option<Label>),
+    /// Words added or removed; the other words of the document stay.
+    Keywords(KeywordEdit),
 }
 
 impl XmpChange {
     /// True when the change only removes: nothing is created for it.
     pub(super) fn clears(&self) -> bool {
-        matches!(
-            self,
-            XmpChange::Rating(Rating::UNRATED) | XmpChange::Flag(Flag::Unflagged) | XmpChange::Label(None)
-        )
+        match self {
+            XmpChange::Keywords(edit) => edit.add.is_empty() && edit.add_paths.is_empty(),
+            other => matches!(
+                other,
+                XmpChange::Rating(Rating::UNRATED) | XmpChange::Flag(Flag::Unflagged) | XmpChange::Label(None)
+            ),
+        }
     }
 }
 

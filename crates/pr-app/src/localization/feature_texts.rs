@@ -11,6 +11,7 @@ pub enum ValueText {
     Rating,
     Flag,
     Label,
+    Keywords,
 }
 
 /// Where a change goes: the XMP sidecar or the XMP inside the JPEG.
@@ -646,6 +647,7 @@ fn english_value(value: ValueText) -> &'static str {
         ValueText::Rating => "Rating",
         ValueText::Flag => "Flag",
         ValueText::Label => "Colour label",
+        ValueText::Keywords => "Keywords",
     }
 }
 
@@ -654,6 +656,7 @@ fn vietnamese_value(value: ValueText) -> &'static str {
         ValueText::Rating => "số sao",
         ValueText::Flag => "cờ",
         ValueText::Label => "nhãn màu",
+        ValueText::Keywords => "từ khoá",
     }
 }
 
@@ -677,9 +680,11 @@ pub fn english(text: FeatureText<'_>) -> String {
         }
         FeatureText::ChangedSince => "the value has been changed since, so it was left as it is.".to_owned(),
         FeatureText::OldValueUnknown => "the earlier value is not one this app can write.".to_owned(),
-        FeatureText::LoneJpeg => "a JPEG without a RAW file of the same name is rated only when \"Write ratings into \
+        FeatureText::LoneJpeg => {
+            "a JPEG without a RAW file of the same name is changed only when \"Write ratings into \
              JPEG files\" is on in the Tools menu. The photo was not changed."
-            .to_owned(),
+                .to_owned()
+        }
         FeatureText::JpegSwitchedOff => {
             "writing into JPEG files is switched off, so the photo file was not changed.".to_owned()
         }
@@ -712,9 +717,10 @@ pub fn english(text: FeatureText<'_>) -> String {
         ),
         FeatureText::ReadOnlyFormat => "this file format is read-only.".to_owned(),
         FeatureText::SettingsNotUnderstood => {
-            "the rating settings file cannot be read, is damaged or is from a newer version.".to_owned()
+            "the settings file of ratings and keywords cannot be read, is damaged or is from a newer version."
+                .to_owned()
         }
-        FeatureText::SwitchedOff => "rating is switched off.".to_owned(),
+        FeatureText::SwitchedOff => "ratings and keywords are switched off.".to_owned(),
         FeatureText::SidecarOfAnotherImage => "the sidecar with this name belongs to another image.".to_owned(),
         FeatureText::ReadOnlySidecar => "the sidecar is read-only.".to_owned(),
         FeatureText::PhotoMissing => "the photo no longer exists.".to_owned(),
@@ -839,7 +845,7 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         }
         FeatureText::ChangedSince => "giá trị đã bị thay đổi sau đó nên được giữ nguyên.".to_owned(),
         FeatureText::OldValueUnknown => "giá trị trước đó không phải loại ứng dụng ghi được.".to_owned(),
-        FeatureText::LoneJpeg => "ảnh JPEG không có tệp RAW cùng tên chỉ xếp hạng được khi bật \"Ghi xếp hạng vào \
+        FeatureText::LoneJpeg => "ảnh JPEG không có tệp RAW cùng tên chỉ thay đổi được khi bật \"Ghi xếp hạng vào \
              tệp JPEG\" trong menu Công cụ. Ảnh không bị thay đổi."
             .to_owned(),
         FeatureText::JpegSwitchedOff => "đang tắt ghi vào tệp JPEG nên tệp ảnh không bị thay đổi.".to_owned(),
@@ -872,9 +878,9 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         ),
         FeatureText::ReadOnlyFormat => "định dạng tệp này chỉ đọc được.".to_owned(),
         FeatureText::SettingsNotUnderstood => {
-            "không đọc được tệp cài đặt xếp hạng, tệp bị hỏng hoặc thuộc phiên bản mới hơn.".to_owned()
+            "không đọc được tệp cài đặt xếp hạng và từ khoá, tệp bị hỏng hoặc thuộc phiên bản mới hơn.".to_owned()
         }
-        FeatureText::SwitchedOff => "chức năng xếp hạng đang tắt.".to_owned(),
+        FeatureText::SwitchedOff => "chức năng xếp hạng và từ khoá đang tắt.".to_owned(),
         FeatureText::SidecarOfAnotherImage => "tệp đi kèm mang tên này thuộc về một ảnh khác.".to_owned(),
         FeatureText::ReadOnlySidecar => "tệp đi kèm đang ở chế độ chỉ đọc.".to_owned(),
         FeatureText::PhotoMissing => "ảnh không còn tồn tại.".to_owned(),
@@ -1058,6 +1064,7 @@ mod tests {
             not_saved(ValueText::Rating),
             not_saved(ValueText::Flag),
             not_saved(ValueText::Label),
+            not_saved(ValueText::Keywords),
             FeatureText::Undone {
                 value: ValueText::Rating,
                 file: "F.cr3",
