@@ -313,6 +313,17 @@ impl ShortcutRouter {
         {
             return Some(ReviewCommand::EXPORT_JPEG);
         }
+        // Rust-only: Ctrl+K adds keywords, in the same way fixed. Bare `K` stays Keep Zoom.
+        if key == KeyId::K
+            && state.rating_enabled
+            && state.survey != SurveyKeys::Open
+            && state.workspace != WorkspaceKeys::Crop
+            && (!state.is_edit_mode || state.workspace != WorkspaceKeys::Off)
+            && modifiers == KeyModifiers::CONTROL
+            && !(is(b.toggle_fit) || is(b.zoom_in) || is(b.zoom_out))
+        {
+            return Some(ReviewCommand::ADD_KEYWORDS);
+        }
         // Rust-only (R5a).
         if state.rating_enabled
             && let Some(command) = self.rating_command(key, modifiers)

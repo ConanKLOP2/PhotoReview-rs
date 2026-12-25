@@ -38,6 +38,7 @@ pub mod geometry;
 pub mod grid;
 pub mod histogram;
 pub mod history;
+pub mod keywords;
 pub mod navigator;
 pub mod presets;
 pub mod rating;
@@ -81,12 +82,14 @@ pub enum Slot {
 pub struct PanelStates {
     pub histogram: histogram::State,
     pub folders: folders::State,
+    pub keywords: keywords::State,
 }
 
 /// Tells the panels with workers whether they are on screen.
 pub(crate) fn want(vm: &mut MainViewModel, visible: &[PanelKind]) -> ChangeSet {
     let mut result = histogram::want(vm, visible.contains(&PanelKind::Histogram));
     result.merge(folders::want(vm, visible.contains(&PanelKind::Folders)));
+    result.merge(keywords::want(vm, visible.contains(&PanelKind::Keywords)));
     // A drag cannot outlive its slider (the panel is closed or gone in mid-drag).
     // The crop frame is dragged without that panel.
     let holder = vm.edit_drag_param().map(edit_rows::panel_of);
@@ -179,6 +182,7 @@ registry! {
     Curve => curve, Right;
     Geometry => geometry, Right;
     History => history, Right;
+    Keywords => keywords, Right;
     Filmstrip => filmstrip, Film;
     Grid => grid, Grid;
     FilterBar => filter_bar, FilterBar;

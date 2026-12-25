@@ -623,6 +623,7 @@ fn visible_panels_follow_module_layout_and_flags() {
             P::Histogram,
             P::Rating,
             P::Details,
+            P::Keywords,
             P::Filmstrip,
             P::ToolRating,
             P::ToolSort,

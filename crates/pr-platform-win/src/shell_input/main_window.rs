@@ -441,6 +441,8 @@ impl ShellInputHost for MainWindowInputHost {
             ReviewCommandType::SurveyDrop => self.call(|vm| vm.survey_drop()),
             // Rust-only (E6): the view model starts a worker and reports the result itself.
             ReviewCommandType::ExportJpeg => self.call(|vm| vm.export_current()),
+            // Rust-only: the view model asks for the words itself.
+            ReviewCommandType::AddKeywords => self.call(|vm| vm.prompt_keywords()),
             // Rust-only (E4).
             ReviewCommandType::ToggleEdit
             | ReviewCommandType::EditSelect
