@@ -6,7 +6,8 @@
 //! [`crate::pixels::PixelBuffer`], for the screen and for the export alike: [`geometry`] shapes, the tables of [`lut`] and
 //! [`color`] paint; [`mix`], [`detail`] and [`vignette`] are further stages. [`RenderScale`] says how large the rendered
 //! buffer is compared with the photo. While a slider is dragged a large image is first reduced by [`proxy`]. Round spots
-//! are removed by [`spot`]. [`wide`] is the tone stage for pixels that also change by their place.
+//! are removed by [`spot`]. [`wide`] is the tone stage for pixels that also change by their place. [`mask`] is that change for
+//! the masks: their weights, tables and brush raster.
 //! [`color`] paint. While a slider is dragged a large image is first reduced by [`proxy`].
 //! Local contrast ([`presence`], from the planes of [`analysis`]) is not yet part of a [`Look`].
 //! Round spots are removed by [`spot`]. [`raw_base`] makes the 8-bit base of a RAW photo from its linear sensor data.
@@ -16,6 +17,7 @@ pub mod color;
 pub mod detail;
 pub mod geometry;
 pub mod lut;
+pub mod mask;
 pub mod mix;
 pub mod presence;
 pub mod proxy;
