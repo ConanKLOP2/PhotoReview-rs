@@ -26,6 +26,7 @@ use pr_core::file_actions::undo::UndoService;
 use pr_core::session::store::SessionStore;
 use pr_core::session::writer::SessionWriter;
 use pr_core::settings::metadata_settings::MetadataSettingsFile;
+use pr_core::settings::perf_options;
 use pr_core::settings::store::SettingsStore;
 use pr_imaging::cache::source_bytes::SourceBytesCachePolicy;
 use pr_imaging::cache::thumbnails::ThumbnailCache;
@@ -92,6 +93,15 @@ impl fmt::Debug for SharedServiceInputs {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SharedServiceInputs").finish_non_exhaustive()
     }
+}
+
+/// Preload decode workers for this machine: the shipped default is lowered to the logical processor count (never below
+/// 4, so reads of a slow disk still overlap); any other value is the user's choice and is kept.
+fn preload_workers(setting: i32, processors: usize) -> i32 {
+    if setting != perf_options::PRELOAD_WORKER_COUNT {
+        return setting;
+    }
+    i32::try_from(processors.max(4)).map_or(setting, |limit| setting.min(limit))
 }
 
 /// A lazily built singleton that does NOT remember a failure: a build that returns `Err` leaves the cell empty, so the next call builds again (MS DI `AddSingleton`
@@ -853,10 +863,14 @@ impl SharedServices {
                 let shared = SharedServices { inner };
                 let settings = shared.settings_store().current();
                 let service = shared.preview_service()?;
+                let workers = std::thread::available_parallelism()
+                    .map_or(settings.preload_worker_count, |processors| {
+                        preload_workers(settings.preload_worker_count, processors.get())
+                    });
                 let thresholds = pr_imaging::preload::scheduler::ThresholdOptions {
                     full_folder_ram_threshold_bytes: service.capacity_bytes(),
                     memory_load_limit: settings.preload_memory_load_limit,
-                    worker_count_override: Some(settings.preload_worker_count),
+                    worker_count_override: Some(workers),
                     window: Some(pr_imaging::preload_order::PreloadWindow::from_settings(&settings)),
                 };
                 let policy = shared.source_bytes_policy()?;
@@ -887,5 +901,30 @@ impl SharedServices {
                 )))
             }) as PreloadSchedulerFactory
         }))
+    }
+}
+
+#[cfg(test)]
+mod preload_workers_tests {
+    use super::preload_workers;
+
+    #[test]
+    fn only_the_shipped_default_is_lowered_to_the_processor_count_with_a_floor_of_four() {
+        for (setting, processors, expected) in [
+            (8, 2, 4),
+            (8, 4, 4),
+            (8, 6, 6),
+            (8, 8, 8),
+            (8, 32, 8),
+            (3, 2, 3),
+            (12, 4, 12),
+            (0, 4, 0),
+        ] {
+            assert_eq!(
+                preload_workers(setting, processors),
+                expected,
+                "setting {setting}, processors {processors}"
+            );
+        }
     }
 }
