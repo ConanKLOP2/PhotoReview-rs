@@ -2,8 +2,8 @@
 
 use pr_imaging::memory_headroom::MemoryInfo;
 use pr_imaging::merge::plan::{
-    MAX_BUDGET_BYTES, MIN_BUDGET_BYTES, MergeMemory, MergePlan, MergePlanError, MergeRequest, MergeSource, OutputSize,
-    RESERVE_BYTES, UNKNOWN_MEMORY_BUDGET_BYTES, merge_budget, plan_scale,
+    MAX_BUDGET_BYTES, MIN_BUDGET_BYTES, MIN_OUTPUT_LONG_EDGE, MergeMemory, MergePlan, MergePlanError, MergeRequest,
+    MergeSource, OutputSize, RESERVE_BYTES, UNKNOWN_MEMORY_BUDGET_BYTES, merge_budget, plan_scale,
 };
 
 const MIB: i64 = 1024 * 1024;
@@ -50,21 +50,23 @@ fn size(result: Result<MergePlan, MergePlanError>) -> (u32, u32) {
 }
 
 #[test]
-fn three_24_mp_photos_are_blended_near_full_size() {
+fn three_24_mp_photos_are_blended_at_full_size() {
     let sources = [jpeg(6_000_000); 3];
     let planned = plan(6000, 4000, &sources, OutputSize::default(), &plenty()).expect("a plan");
-    assert_eq!((planned.width, planned.height), (5802, 3868));
-    assert!((planned.scale - 0.967).abs() < 1e-9, "{}", planned.scale);
-    assert_eq!(planned.memory, MergeMemory::estimate(5802, 3868, &sources));
+    assert_eq!((planned.width, planned.height), (6000, 4000));
+    assert!((planned.scale - 1.0).abs() < f64::EPSILON);
+    assert_eq!(planned.memory, MergeMemory::estimate(6000, 4000, &sources));
     assert!(planned.memory.peak() <= MAX_BUDGET_BYTES);
-    assert!(MergeMemory::estimate(5803, 3869, &sources).peak() > MAX_BUDGET_BYTES);
 }
 
 #[test]
 fn five_24_mp_photos_are_reduced() {
     let sources = [jpeg(6_000_000); 5];
-    let planned = plan(6000, 4000, &sources, OutputSize::default(), &plenty());
-    assert_eq!(size(planned), (4700, 3133));
+    let planned = plan(6000, 4000, &sources, OutputSize::default(), &plenty()).expect("a plan");
+    assert_eq!((planned.width, planned.height), (4971, 3314));
+    assert!((planned.scale - 0.8285).abs() < 1e-9, "{}", planned.scale);
+    assert!(planned.memory.peak() <= MAX_BUDGET_BYTES);
+    assert!(MergeMemory::estimate(4972, 3315, &sources).peak() > MAX_BUDGET_BYTES);
 }
 
 #[test]
@@ -80,14 +82,14 @@ fn each_phase_counts_its_own_buffers() {
         },
         jpeg(3000),
     ];
-    // Frame 600 x 400 x 4 = 960 000 bytes; the strip is as high as the picture: 240 000 x (31 + 3 x 4).
+    // Frame 600 x 400 x 4 = 960 000 bytes; the strip is as high as the picture: 240 000 x (31 + 4).
     let expected = MergeMemory {
         decode: 2_886_900,
-        fusion: 14_166_000,
+        fusion: 12_246_000,
         encode: 2_406_000,
     };
     assert_eq!(MergeMemory::estimate(600, 400, &sources), expected);
-    assert_eq!(expected.peak(), 14_166_000);
+    assert_eq!(expected.peak(), 12_246_000);
 }
 
 #[test]
@@ -99,12 +101,14 @@ fn a_full_raw_decode_is_counted_and_reduces_the_picture() {
     let full = plan(6000, 4000, &[raw; 3], OutputSize::default(), &plenty());
     assert_eq!(size(full), (2570, 1713));
     let preview = plan(6000, 4000, &[jpeg(25_000_000); 3], OutputSize::default(), &plenty());
-    assert_eq!(size(preview), (5415, 3610));
+    assert_eq!(size(preview), (5613, 3742));
 }
 
 #[test]
 fn the_output_choice_limits_the_pixels() {
     assert_eq!(OutputSize::default(), OutputSize::Megapixels40);
+    assert_eq!(OutputSize::Megapixels40.max_pixels(), 40_000_000);
+    assert_eq!(OutputSize::Megapixels16.max_pixels(), 16_000_000);
     let sources = [jpeg(6_000_000); 3];
     let small = plan(6000, 4000, &sources, OutputSize::Megapixels16, &plenty());
     assert_eq!(size(small), (4898, 3265));
@@ -122,7 +126,7 @@ fn unknown_memory_uses_the_fixed_budget() {
     };
     assert_eq!(merge_budget(&unknown), Some(UNKNOWN_MEMORY_BUDGET_BYTES));
     let planned = plan(6000, 4000, &[jpeg(6_000_000); 3], OutputSize::default(), &unknown);
-    assert_eq!(size(planned), (3724, 2483));
+    assert_eq!(size(planned), (3908, 2605));
 }
 
 #[test]
@@ -148,7 +152,26 @@ fn a_larger_budget_never_gives_a_smaller_picture() {
         assert!(width >= last, "{megabytes} MiB gave {width} after {last}");
         last = width;
     }
-    assert_eq!(last, 4700);
+    assert_eq!(last, 4971);
+}
+
+#[test]
+fn a_picture_reduced_below_the_floor_is_refused() {
+    assert_eq!(MIN_OUTPUT_LONG_EDGE, 1600);
+    let memory = free(GIB + 200 * MIB);
+    let raw = |full_decode_bytes| {
+        [MergeSource {
+            held_bytes: 3_200_000,
+            full_decode_bytes,
+        }; 3]
+    };
+    let at_floor = plan(6000, 4000, &raw(179_628_800), OutputSize::default(), &memory);
+    assert_eq!(size(at_floor), (1600, 1067));
+    let below = plan(6000, 4000, &raw(179_628_801), OutputSize::default(), &memory);
+    assert_eq!(below, Err(MergePlanError::NotEnoughMemory));
+    // The long edge counts, so an upright picture may be narrower than the floor.
+    let upright = plan(4000, 6000, &raw(179_000_000), OutputSize::default(), &memory);
+    assert_eq!(size(upright), (1082, 1623));
 }
 
 #[test]
@@ -165,7 +188,7 @@ fn huge_inputs_saturate_instead_of_wrapping() {
     let refused = plan(u32::MAX, u32::MAX, &[most; 2], OutputSize::default(), &plenty());
     assert_eq!(refused, Err(MergePlanError::NotEnoughMemory));
     let reduced = plan(u32::MAX, u32::MAX, &[jpeg(0); 2], OutputSize::default(), &plenty());
-    assert_eq!(size(reduced), (5729, 5729));
+    assert_eq!(size(reduced), (5820, 5820));
 }
 
 #[test]

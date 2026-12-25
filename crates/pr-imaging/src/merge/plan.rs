@@ -23,6 +23,8 @@ pub const STRIP_ROWS: u32 = 640;
 pub const FUSION_STRIP_BYTES_PER_PIXEL: u64 = 31;
 /// A decoded, warped or output pixel.
 pub const PIXEL_BYTES: u64 = 4;
+/// A reduced picture with a shorter long edge is refused instead of written. A smaller original stays mergeable.
+pub const MIN_OUTPUT_LONG_EDGE: u32 = 1600;
 /// Upper bound of the encoded JPEG, per output pixel.
 pub const JPEG_BYTES_PER_PIXEL: u64 = 2;
 /// Copies of the JPEG alive at once at most: the encoder's, the one with EXIF, the one read back.
@@ -61,7 +63,8 @@ pub struct MergeSource {
 pub struct MergeMemory {
     /// The decoded frames, plus the largest full decode (one runs at a time).
     pub decode: u64,
-    /// The decoded frames, the output, and the fusion and warp buffers of one strip.
+    /// The decoded frames, the output, the fusion buffers of one strip and one warped strip: the fusion must warp one
+    /// frame at a time.
     pub fusion: u64,
     /// The output and the copies of the JPEG (encode, EXIF insertion, read-back).
     pub encode: u64,
@@ -76,8 +79,7 @@ impl MergeMemory {
         let held: u128 = sources.iter().map(|s| u128::from(s.held_bytes)).sum();
         let full = sources.iter().map(|s| s.full_decode_bytes).max().unwrap_or(0);
         let jpeg = u128::from(width) * u128::from(height) * u128::from(JPEG_BYTES_PER_PIXEL) * u128::from(JPEG_COPIES);
-        let strip_bytes = strip
-            .saturating_mul(u128::from(FUSION_STRIP_BYTES_PER_PIXEL) + count.saturating_mul(u128::from(PIXEL_BYTES)));
+        let strip_bytes = strip.saturating_mul(u128::from(FUSION_STRIP_BYTES_PER_PIXEL + PIXEL_BYTES));
         let saturate = |bytes: u128| u64::try_from(bytes).unwrap_or(u64::MAX);
         Self {
             decode: saturate(
@@ -129,7 +131,7 @@ pub enum MergePlanError {
     TooFewPhotos,
     /// A side of the photos is 0.
     EmptySize,
-    /// The budget is too small, or no size fits in it.
+    /// The budget is too small, or no size of at least [`MIN_OUTPUT_LONG_EDGE`] (or the original) fits in it.
     NotEnoughMemory,
 }
 
@@ -193,10 +195,11 @@ pub fn plan_scale(request: &MergeRequest<'_>, source: &dyn MemoryInfoSource) -> 
             high = middle - 1;
         }
     }
-    if low == 0 {
+    let planned_height = height_at(low);
+    // A `low` of 0 (nothing fits) is refused here too.
+    if low < width && low.max(planned_height) < MIN_OUTPUT_LONG_EDGE {
         return Err(MergePlanError::NotEnoughMemory);
     }
-    let planned_height = height_at(low);
     Ok(MergePlan {
         width: low,
         height: planned_height,
