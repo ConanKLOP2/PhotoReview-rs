@@ -120,6 +120,7 @@ mod menus_edit;
 mod menus_export;
 mod menus_library;
 mod menus_zoom_rules;
+mod merge_command;
 mod merge_coordinator;
 mod metadata_badge_reads;
 mod metadata_batch;

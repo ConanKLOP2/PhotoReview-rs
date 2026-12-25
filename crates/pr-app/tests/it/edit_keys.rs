@@ -176,6 +176,7 @@ fn every_value_is_listed_once_in_the_order_of_the_panels() {
         EditParam::Blacks,
         EditParam::Vibrance,
         EditParam::Saturation,
+        EditParam::Clarity,
         EditParam::CurveLow,
         EditParam::CurveMiddle,
         EditParam::CurveHigh,
@@ -196,7 +197,7 @@ fn every_value_is_listed_once_in_the_order_of_the_panels() {
         EditParam::Straighten,
     ];
     let expected: Vec<EditParam> = before.into_iter().chain(mix_params()).chain(after).collect();
-    assert_eq!(expected.len(), 50);
+    assert_eq!(expected.len(), 51);
     assert_eq!(EditParam::ALL.to_vec(), expected);
 
     // Every group is one run: group steps from the first value visit each start once, in the order of the list.
@@ -212,6 +213,7 @@ fn every_value_is_listed_once_in_the_order_of_the_panels() {
             EditParam::Exposure,
             EditParam::Highlights,
             EditParam::Vibrance,
+            EditParam::Clarity,
             EditParam::CurveLow,
             mix(MixAxis::Hue, MixBand::Red),
             mix(MixAxis::Saturation, MixBand::Red),
@@ -248,6 +250,7 @@ fn the_selection_stops_at_both_ends() {
         EditParam::Blacks,
         EditParam::Vibrance,
         EditParam::Saturation,
+        EditParam::Clarity,
         EditParam::CurveLow,
         EditParam::CurveMiddle,
         EditParam::CurveHigh,
@@ -299,10 +302,11 @@ fn a_group_step_goes_to_the_first_value_of_the_next_group_and_stops_at_both_ends
         (EditParam::Exposure, EditParam::Exposure, EditParam::Highlights),
         (EditParam::Contrast, EditParam::Contrast, EditParam::Highlights),
         (EditParam::Whites, EditParam::Exposure, EditParam::Vibrance),
-        (EditParam::Saturation, EditParam::Highlights, EditParam::CurveLow),
+        (EditParam::Saturation, EditParam::Highlights, EditParam::Clarity),
+        (EditParam::Clarity, EditParam::Vibrance, EditParam::CurveLow),
         (
             EditParam::CurveHigh,
-            EditParam::Vibrance,
+            EditParam::Clarity,
             mix(MixAxis::Hue, MixBand::Red),
         ),
         (
@@ -375,6 +379,21 @@ fn every_light_and_colour_value_has_its_own_field_steps_and_range() {
         assert_eq!(param.value(&param.set_to(recipe.clone(), 999)), 100);
         assert_eq!(param.value(&param.cleared(recipe.clone())), 0);
     }
+}
+
+#[test]
+fn local_contrast_has_its_own_field_steps_and_range() {
+    let param = EditParam::Clarity;
+    assert_eq!(param.range(), (-100, 100));
+    let recipe = param.set_to(EditRecipe::default(), 30);
+    let mut expected = EditRecipe::default();
+    expected.develop.presence.clarity = 30;
+    assert_eq!(recipe, expected);
+    assert_eq!(param.value(&recipe), 30);
+    assert_eq!(param.value(&param.stepped(recipe.clone(), 1, false)), 35);
+    assert_eq!(param.value(&param.stepped(recipe.clone(), -1, true)), 10);
+    assert_eq!(param.value(&param.set_to(recipe.clone(), 999)), 100);
+    assert_eq!(param.cleared(recipe), EditRecipe::default());
 }
 
 #[test]

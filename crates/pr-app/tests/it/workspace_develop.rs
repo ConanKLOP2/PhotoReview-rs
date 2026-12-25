@@ -805,7 +805,7 @@ mod panel {
     fn a_drag_stays_open_when_the_chosen_value_moves_to_another_panel() {
         let (mut env, _) = editing();
         drag(&mut env, 40);
-        for _ in 0..3 {
+        for _ in 0..4 {
             env.vm.edit_select_group(1);
         }
         assert_eq!(env.vm.edit_param(), Some(EditParam::CurveLow));

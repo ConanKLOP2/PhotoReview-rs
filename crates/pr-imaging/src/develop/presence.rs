@@ -3,16 +3,17 @@
 //! `k = 1.2 s` for a positive strength `s` in -1..1, `0.8 s` for a negative one. The same `delta` goes to all three
 //! channels.
 //!
-//! [`Clarity::correction`] gives it unrounded, for a stage that works in a wider range; [`apply_clarity`] adds it to an
-//! 8-bit picture.
+//! [`Clarity::correction`] gives it unrounded; as a [`LocalStage`] a [`Clarity`] adds it in the wide range, which is how
+//! [`super::render`] draws a look, and [`apply_clarity`] adds it to an 8-bit picture.
 
 use pr_core::sync::CancelToken;
 
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelLayout};
 
 use super::SLIDER_LIMIT;
-use super::analysis::{Analysis, AnalysisError, pixel_luma};
+use super::analysis::{Analysis, AnalysisError, luma, pixel_luma};
 use super::render::{for_each_band, premultiply, unpremultiply};
+use super::wide::{LocalStage, WIDE_MAX, wide_of};
 
 const PIXEL: usize = BYTES_PER_PIXEL as usize;
 
@@ -45,6 +46,17 @@ impl<'a> Clarity<'a> {
         let level = f32::from(luma);
         let unit = level / 255.0;
         self.gain * 4.0 * unit * (1.0 - unit) * (level - (a * level + b))
+    }
+}
+
+impl LocalStage for Clarity<'_> {
+    fn apply(&self, x: f64, y: f64, bgr: [u16; 3]) -> [u16; 3] {
+        let level = wide_of(1);
+        // `bgr` comes from `wide_of`, so the division gives the pixel's own values back.
+        let [blue, green, red] = bgr.map(|value| u8::try_from(value / level).unwrap_or(u8::MAX));
+        let delta = self.correction(x as f32, y as f32, luma(blue, green, red)) * f32::from(level);
+        // The cast is of `0..=WIDE_MAX`.
+        bgr.map(|value| (f32::from(value) + delta).round().clamp(0.0, f32::from(WIDE_MAX)) as u16)
     }
 }
 

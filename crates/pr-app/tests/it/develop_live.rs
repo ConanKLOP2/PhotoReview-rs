@@ -3,10 +3,13 @@
 
 use crate::support;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
+use pr_app::coordinators::develop::{
+    EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer, render_platform_image,
+};
 use pr_app::coordinators::presenter::state::PresentRequest;
 use pr_app::viewmodels::edit::EditParam;
 use pr_core::edit::recipe::EditRecipe;
@@ -705,4 +708,99 @@ fn a_drag_cut_short_by_a_flush_after_the_original_arrived_ends_in_full() {
         assert_eq!(rendered(env.vm.current_image()), original(40), "preview {preview:?}");
         assert_eq!(renders.sizes().iter().filter(|size| **size == ORIGINAL).count(), 1);
     }
+}
+
+fn contrast_look() -> EditLook {
+    let mut look = EditLook::default();
+    look.develop.presence.clarity = 40;
+    look
+}
+
+/// The first photo on screen, with the real renderer and a preview below the limit.
+fn contrast_rig(source: Arc<dyn EditSource>, renderer: ToneRenderer) -> Rig {
+    let decoder = LargeDecoder {
+        preview: BELOW,
+        original: None,
+    };
+    let mut f = PresenterFixture::new(Arc::new(decoder), &[A, B]);
+    f.presenter.set_develop(source, renderer);
+    let mut rig = Rig {
+        f,
+        renders: Arc::default(),
+    };
+    rig.show(0);
+    rig
+}
+
+/// Local contrast on the photo on screen, its planes kept.
+fn add_contrast(rig: &mut Rig) {
+    let path = rig.f.path(A);
+    rig.f.presenter.edit_preview(&path, contrast_look());
+    rig.settle();
+}
+
+/// Only the second photo has a stored edit, of local contrast.
+struct ContrastSecond;
+
+impl EditSource for ContrastSecond {
+    fn lookup(&self, photo: &str) -> EditAnswer {
+        if photo.ends_with(B) {
+            EditAnswer::Edit(contrast_look())
+        } else {
+            EditAnswer::Unchanged
+        }
+    }
+
+    fn reset(&self) {}
+
+    fn open(&self, photo: &str) -> Result<EditHandle, String> {
+        NoEdits.open(photo)
+    }
+
+    fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError> {
+        NoEdits.save(photo, handle)
+    }
+}
+
+#[test]
+fn a_prefetch_keeps_no_planes_of_local_contrast() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    let renderer: ToneRenderer = Arc::new(
+        move |base: &PlatformImage, look: &EditLook, scale: RenderScale, cancel: &CancelToken| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            render_platform_image(base, look, scale, cancel)
+        },
+    );
+    let mut rig = contrast_rig(Arc::new(ContrastSecond), renderer);
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "the next photo was prefetched");
+
+    add_contrast(&mut rig);
+
+    let planes = rig.f.presenter.develop_planes();
+    assert_eq!((planes.held(), planes.made()), (1, 1));
+}
+
+#[test]
+fn leaving_the_photo_frees_the_planes_of_local_contrast() {
+    let mut rig = contrast_rig(Arc::new(NoEdits), Arc::new(render_platform_image));
+    add_contrast(&mut rig);
+    let planes = rig.f.presenter.develop_planes();
+    assert_eq!((planes.held(), planes.made()), (1, 1));
+
+    rig.show(1);
+
+    assert_eq!(planes.held(), 0);
+}
+
+#[test]
+fn another_folder_frees_the_planes_of_local_contrast() {
+    let mut rig = contrast_rig(Arc::new(NoEdits), Arc::new(render_platform_image));
+    add_contrast(&mut rig);
+    let planes = rig.f.presenter.develop_planes();
+    assert_eq!(planes.held(), 1);
+
+    rig.f.presenter.reset_file_identity();
+
+    assert_eq!(planes.held(), 0);
 }

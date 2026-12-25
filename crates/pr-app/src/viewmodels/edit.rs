@@ -96,6 +96,8 @@ pub enum EditParam {
     Blacks,
     Vibrance,
     Saturation,
+    /// Local contrast.
+    Clarity,
     /// The tone curve at 25, 50 and 75 % of the input.
     CurveLow,
     CurveMiddle,
@@ -125,7 +127,7 @@ pub enum EditParam {
 
 impl EditParam {
     /// Every value, in the order of the panel's rows and of Up and Down.
-    pub const ALL: [Self; 50] = [
+    pub const ALL: [Self; 51] = [
         Self::Exposure,
         Self::Temperature,
         Self::Tint,
@@ -136,6 +138,7 @@ impl EditParam {
         Self::Blacks,
         Self::Vibrance,
         Self::Saturation,
+        Self::Clarity,
         Self::CurveLow,
         Self::CurveMiddle,
         Self::CurveHigh,
@@ -190,20 +193,21 @@ impl EditParam {
         Self::ALL.get(to).copied().unwrap_or(self)
     }
 
-    /// The group Shift+Up and Shift+Down walk: first values, light, colour, curve, the three mix axes, sharpness and
-    /// noise, vignette, geometry. Each is a run of [`Self::ALL`].
+    /// The group Shift+Up and Shift+Down walk: first values, light, colour, local contrast, curve, the three mix axes,
+    /// sharpness and noise, vignette, geometry. Each is a run of [`Self::ALL`].
     fn group(self) -> u8 {
         match self {
             Self::Exposure | Self::Temperature | Self::Tint | Self::Contrast => 0,
             Self::Highlights | Self::Shadows | Self::Whites | Self::Blacks => 1,
             Self::Vibrance | Self::Saturation => 2,
-            Self::CurveLow | Self::CurveMiddle | Self::CurveHigh => 3,
-            Self::Mix(MixAxis::Hue, _) => 4,
-            Self::Mix(MixAxis::Saturation, _) => 5,
-            Self::Mix(MixAxis::Luminance, _) => 6,
-            Self::Sharpen | Self::SharpenRadius | Self::SharpenThreshold | Self::NoiseLuminance | Self::NoiseColor => 7,
-            Self::VignetteAmount | Self::VignetteMidpoint | Self::VignetteFeather => 8,
-            Self::CropRatio | Self::CropSize | Self::CropX | Self::CropY | Self::Straighten => 9,
+            Self::Clarity => 3,
+            Self::CurveLow | Self::CurveMiddle | Self::CurveHigh => 4,
+            Self::Mix(MixAxis::Hue, _) => 5,
+            Self::Mix(MixAxis::Saturation, _) => 6,
+            Self::Mix(MixAxis::Luminance, _) => 7,
+            Self::Sharpen | Self::SharpenRadius | Self::SharpenThreshold | Self::NoiseLuminance | Self::NoiseColor => 8,
+            Self::VignetteAmount | Self::VignetteMidpoint | Self::VignetteFeather => 9,
+            Self::CropRatio | Self::CropSize | Self::CropX | Self::CropY | Self::Straighten => 10,
         }
     }
 
@@ -239,6 +243,7 @@ impl EditParam {
             Self::Blacks => recipe.develop.blacks,
             Self::Vibrance => recipe.develop.vibrance,
             Self::Saturation => recipe.develop.saturation,
+            Self::Clarity => recipe.develop.presence.clarity,
             Self::CurveLow => recipe.develop.curve[0],
             Self::CurveMiddle => recipe.develop.curve[1],
             Self::CurveHigh => recipe.develop.curve[2],
@@ -283,6 +288,7 @@ impl EditParam {
             Self::Blacks => recipe.develop.blacks = value,
             Self::Vibrance => recipe.develop.vibrance = value,
             Self::Saturation => recipe.develop.saturation = value,
+            Self::Clarity => recipe.develop.presence.clarity = value,
             Self::CurveLow => recipe.develop.curve[0] = value,
             Self::CurveMiddle => recipe.develop.curve[1] = value,
             Self::CurveHigh => recipe.develop.curve[2] = value,
@@ -336,6 +342,7 @@ impl EditParam {
             | Self::Blacks
             | Self::Vibrance
             | Self::Saturation
+            | Self::Clarity
             | Self::CurveLow
             | Self::CurveMiddle
             | Self::CurveHigh
@@ -370,6 +377,7 @@ impl EditParam {
             | Self::Blacks
             | Self::Vibrance
             | Self::Saturation
+            | Self::Clarity
             | Self::CurveLow
             | Self::CurveMiddle
             | Self::CurveHigh
@@ -427,6 +435,7 @@ impl EditParam {
             | Self::Blacks
             | Self::Vibrance
             | Self::Saturation
+            | Self::Clarity
             | Self::CurveLow
             | Self::CurveMiddle
             | Self::CurveHigh

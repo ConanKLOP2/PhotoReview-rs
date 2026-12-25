@@ -1127,8 +1127,9 @@ impl MainViewModel {
         if self.duplicate_controller.is_hashing() {
             self.event_status =
                 EventStatus::info(self.with_ctx(crate::viewmodels::format::status::duplicate_check_running));
-        } else if let Some(text) = self.export_progress_text() {
-            // Rust-only (E6): the progress and its "Esc cancels" meaning stay while the user moves on.
+        } else if let Some(text) = self.export_progress_text().or_else(|| self.merge_progress_text()) {
+            // Rust-only (E6): the progress of an export or a blend and its "Esc cancels" meaning stay while the user
+            // moves on.
             self.event_status = EventStatus::info(text);
         } else {
             self.event_status = EventStatus::default();

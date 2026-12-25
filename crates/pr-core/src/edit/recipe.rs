@@ -120,6 +120,28 @@ impl Vignette {
     }
 }
 
+/// Values that follow what lies around a pixel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Presence {
+    /// Local contrast, `-100..=100`.
+    pub clarity: i32,
+}
+
+impl Presence {
+    /// Every value inside its range.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        Self {
+            clarity: self.clarity.clamp(-SLIDER_LIMIT, SLIDER_LIMIT),
+        }
+    }
+
+    /// Changes nothing.
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// The light, colour and curve values added after the first four sliders, each `-100..=100`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DevelopTone {
@@ -134,6 +156,7 @@ pub struct DevelopTone {
     pub mix: ColorMix,
     pub detail: Detail,
     pub vignette: Vignette,
+    pub presence: Presence,
 }
 
 impl DevelopTone {
@@ -152,6 +175,7 @@ impl DevelopTone {
             mix: self.mix.clamped(),
             detail: self.detail.clamped(),
             vignette: self.vignette.clamped(),
+            presence: self.presence.clamped(),
         }
     }
 
