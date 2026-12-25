@@ -214,7 +214,7 @@ impl SiblingFolderNavigator {
     /// C# private `FindImageFolder(folders, index, direction, cancellationToken)`. `direction` not +-1: `Err(InvalidDirection)`.
     /// Reads the two getters ONCE per call (absent means `false`). Walks `index + direction`, `index + 2 * direction`, ... while
     /// inside the list; before each one `cancel.check()`; the sibling qualifies when
-    /// `file_system.enumerate_files(folder, "*")` lists at least one path with
+    /// `file_system.any_file(folder, ..)` finds a path with
     /// `pr_core::catalog::types::is_supported_with(path, raw_enabled, webp_heic_enabled)`. ANY `io::Error` of the listing skips that sibling (C# catches `IOException` and `UnauthorizedAccessException` only).
     fn find_image_folder(
         &self,
@@ -233,11 +233,8 @@ impl SiblingFolderNavigator {
             cancel.check().map_err(|_| SiblingNavError::Cancelled)?;
             let folder = &folders[i as usize];
             // Any listing error skips the sibling.
-            if let Ok(files) = self.file_system.enumerate_files(Path::new(folder), "*")
-                && files
-                    .iter()
-                    .any(|p| is_supported_with(&p.to_string_lossy(), raw_enabled, webp_heic_enabled))
-            {
+            let supported = |p: &Path| is_supported_with(&p.to_string_lossy(), raw_enabled, webp_heic_enabled);
+            if matches!(self.file_system.any_file(Path::new(folder), &supported), Ok(true)) {
                 return Ok(Some(folder.clone()));
             }
             i += i64::from(direction);

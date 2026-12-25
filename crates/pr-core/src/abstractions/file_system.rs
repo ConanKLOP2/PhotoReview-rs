@@ -167,6 +167,12 @@ pub trait FileSystem: Send + Sync {
     /// Files directly in `directory` matching a .NET search pattern (`*`, `?`; C# default `"*"`).
     fn enumerate_files(&self, directory: &Path, pattern: &str) -> io::Result<Vec<PathBuf>>;
 
+    /// Whether a file directly in `directory` satisfies `accept`. The real file system stops listing at the first one,
+    /// so an error further on is not seen. Default: over [`enumerate_files`](Self::enumerate_files).
+    fn any_file(&self, directory: &Path, accept: &dyn Fn(&Path) -> bool) -> io::Result<bool> {
+        Ok(self.enumerate_files(directory, "*")?.iter().any(|path| accept(path)))
+    }
+
     /// Fast listing for opening a folder: files passing `include` with their stat, no readability probe.
     /// A listing error after the first entry is reported through `on_skipped`
     /// ([`SkippedKind::ListingInterrupted`]) and the part already read is kept; an error before the first entry is
