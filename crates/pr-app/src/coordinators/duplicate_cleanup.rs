@@ -8,11 +8,13 @@ use std::fmt;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pr_core::abstractions::{BatchReviewItem, DialogService, FileStat, FileSystem, Log};
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::catalog::review_catalog::ReviewCatalog;
+use pr_core::edit::store::EditStore;
 use pr_core::file_actions::companion_texts;
 use pr_core::file_actions::duplicates::{self, DuplicateGroup, HashFailure};
 use pr_core::file_actions::types::{CompanionReport, FileActionRequest, FileActionResult};
@@ -29,6 +31,7 @@ use crate::coordinators::file_actions::recycle::TextSource;
 use crate::coordinators::folder_load::state::{WorkerLane, WorkerPort};
 use crate::coordinators::traits::{IDuplicateCleanupSink, IFileActionExecutor, IPreloadController};
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::misc::file_hash::{FileHashError, FileHasher};
 
 /// What every call needs from the shell, borrowed per call.
@@ -139,6 +142,8 @@ pub(crate) struct HashSlot {
     pub pre_hash_generation: i64,
     /// C# `hashedStats`: size + write time of every file as it was when it was hashed (`None`: the stat failed).
     pub hashed_stats: Arc<Mutex<HashedStats>>,
+    /// Rust-only: how many of the files to remove have stored versions of their edits.
+    pub versioned: Arc<AtomicUsize>,
 }
 
 /// C# `hashedStats` (`ConcurrentDictionary<string, FileStat?>`, OrdinalIgnoreCase): keyed by `ignore_case_key(path)`.
@@ -234,6 +239,8 @@ pub struct DuplicateCleanupController {
     scope_notice: Option<String>,
     /// Runs replaced by a newer check while hashing: `(ticket, pre_hash_generation)`. Their (canceled) result is dropped quietly.
     superseded: Vec<(u64, i64)>,
+    /// Rust-only: `None` until [`DuplicateCleanupController::set_version_store`].
+    versions: Option<Arc<EditStore>>,
     /// Shared with the hash jobs; lives as long as the controller.
     prefix_cache: Arc<PrefixCache>,
 }
@@ -273,6 +280,17 @@ fn note_sidecars(batch: &mut CompanionReport, file: CompanionReport) {
     batch
         .left_behind
         .retain(|path| !members.iter().any(|member| eq_ignore_case(&member.source, path)));
+}
+
+/// How many files of `groups` to remove have stored versions; 0 when the edits cannot be read.
+fn with_versions(store: Option<&EditStore>, groups: &[DuplicateGroup]) -> usize {
+    let mut remove = groups.iter().flat_map(|group| group.remove.iter()).peekable();
+    let Some(store) = store.filter(|_| remove.peek().is_some()) else {
+        return 0;
+    };
+    store
+        .load()
+        .map_or(0, |book| remove.filter(|path| book.has_versions(path)).count())
 }
 
 /// The first [`duplicates::PREFIX_BYTES`] of the file, read without a buffer of its own.
@@ -330,7 +348,13 @@ impl DuplicateCleanupController {
             scope_notice: None,
             superseded: Vec::new(),
             prefix_cache: Arc::default(),
+            versions: None,
         }
+    }
+
+    /// Rust-only: the store asked whether a file the cleanup would remove has versions of its edits.
+    pub fn set_version_store(&mut self, store: Arc<EditStore>) {
+        self.versions = Some(store);
     }
 
     /// C# `CancelDuplicateCheck()` (Q-R25): cancels the token of a check that is HASHING; true while one is hashing (so Esc
@@ -442,6 +466,7 @@ impl DuplicateCleanupController {
         let ticket = self.next_ticket;
         let token = CancelToken::new();
         let hashed_stats: Arc<Mutex<HashedStats>> = Arc::default();
+        let versioned: Arc<AtomicUsize> = Arc::default();
         {
             let mut gate = lock_gate(&self.hash_gate);
             // A fresh check supersedes a previous one that is somehow still hashing (the file-action gate normally prevents it).
@@ -454,6 +479,7 @@ impl DuplicateCleanupController {
                 token: token.clone(),
                 pre_hash_generation,
                 hashed_stats: hashed_stats.clone(),
+                versioned: versioned.clone(),
             });
         }
         self.active_ticket = Some(ticket);
@@ -474,6 +500,7 @@ impl DuplicateCleanupController {
         let file_system = self.deps.file_system.clone();
         let prefix_cache = self.prefix_cache.clone();
         let job_stats = hashed_stats;
+        let versions = self.versions.clone();
         let job = Box::new(move || {
             let mut service_missing = false;
             // A panic in the hasher or the finder must still end the run: without `HashFinished` the file-action gate
@@ -517,7 +544,10 @@ impl DuplicateCleanupController {
                 Err(payload) => HashOutcome::Failed(describe_panic(payload.as_ref())),
                 Ok(_) if service_missing => HashOutcome::HashServiceMissing,
                 // Esc pressed just as the last hash finished: honor the user's intent, apply nothing.
-                Ok(Ok(list)) if token.check().is_ok() => HashOutcome::Found(list),
+                Ok(Ok(list)) if token.check().is_ok() => {
+                    versioned.store(with_versions(versions.as_deref(), &list), Ordering::SeqCst);
+                    HashOutcome::Found(list)
+                }
                 Ok(Ok(_) | Err(Canceled)) => HashOutcome::Canceled,
             };
             DuplicateCleanupEvent::HashFinished { ticket, outcome }
@@ -699,7 +729,7 @@ impl DuplicateCleanupController {
                 None
             }
         };
-        let (pre_hash_generation, token_canceled, superseded, hashed_stats) = match owned {
+        let (pre_hash_generation, token_canceled, superseded, hashed_stats, versioned) = match owned {
             Some(slot) => {
                 self.active_ticket = None;
                 (
@@ -707,12 +737,13 @@ impl DuplicateCleanupController {
                     slot.token.is_canceled(),
                     false,
                     slot.hashed_stats,
+                    slot.versioned,
                 )
             }
             None => match self.superseded.iter().position(|(t, _)| *t == ticket) {
                 Some(position) => {
                     let (_, generation) = self.superseded.remove(position);
-                    (generation, true, true, Arc::default())
+                    (generation, true, true, Arc::default(), Arc::default())
                 }
                 // A result nobody waits for any more.
                 None => return DuplicateCleanupStep::Pending,
@@ -814,7 +845,16 @@ impl DuplicateCleanupController {
                         .and_then(|length| u64::try_from(length).ok()),
                 })
                 .collect();
-            let confirmed = dialog.show_batch_review(&items);
+            // Rust-only: said before the review, only when there is something to say.
+            let versioned = versioned.load(Ordering::SeqCst);
+            let localizer = self.deps.texts.localizer();
+            let code = localizer.code();
+            let confirmed = (versioned == 0
+                || dialog.show_confirmation(
+                    &workspace_texts::text_for(code, WorkspaceText::PanelVersions),
+                    &workspace_texts::removes_versions(code, versioned),
+                ))
+                && dialog.show_batch_review(&items);
             if !confirmed {
                 self.checked_status(cx, keys::STATUS_BATCH_CANCELED);
                 return DuplicateCleanupStep::Done;

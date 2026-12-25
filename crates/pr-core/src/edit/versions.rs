@@ -489,6 +489,18 @@ impl EditStore {
         })
     }
 
+    /// Whether any record, removed or unreadable ones included, is stored under `path`: whether a move or a copy of
+    /// that file has versions to take along. Writes nothing.
+    pub fn has_version_records(&self, path: &str) -> Result<bool, StoreError> {
+        if !self.store.exists() {
+            return Ok(false);
+        }
+        let fields = self.store.read()?;
+        let key = ignore_case_key(path);
+        let mut records = fields.get(VERSIONS).and_then(Value::as_array).into_iter().flatten();
+        Ok(records.any(|item| raw_key(item).as_ref() == Some(&key)))
+    }
+
     /// For a move or rename the app made, and for its undo: the versions at `from` go to `to`. Records left at `to` of
     /// the same picture are retired (marked removed), so the undo takes them along but shows none of them.
     pub fn follow_versions(&self, from: &str, to: &str) -> Result<(), VersionError> {

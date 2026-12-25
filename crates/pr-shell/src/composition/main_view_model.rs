@@ -17,6 +17,7 @@ use pr_core::abstractions::{DialogService, UiScheduler};
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::catalog::types::CatalogEntry;
 use pr_core::edit::preset::PresetStore;
+use pr_core::edit::store::EditStore;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::searches::SearchStore;
 use pr_imaging::cache_key::ImageCacheKey;
@@ -409,6 +410,11 @@ pub fn create_main_view_model(
     view_model.set_preset_store(Arc::new(PresetStore::new(
         services.file_system(),
         services.paths().presets_file(),
+    )));
+    // Rust-only: the versions of the edits, kept in `edits.json`.
+    view_model.set_version_store(Arc::new(EditStore::new(
+        services.file_system(),
+        services.paths().edits_file(),
     )));
     // Rust-only (E6): Ctrl+E and the "Export" menu.
     view_model.set_exporter(services.jpeg_exporter()?);

@@ -294,6 +294,11 @@ impl EditBook {
         self.entries.is_empty() && self.versioned.is_empty()
     }
 
+    /// A version that is not removed is stored under `path` (of whatever picture: the file is not read).
+    pub fn has_versions(&self, path: &str) -> bool {
+        self.versioned.contains(&ignore_case_key(path))
+    }
+
     /// The entries of one path, oldest first.
     fn at_path(&self, path: &str) -> impl DoubleEndedIterator<Item = &EditEntry> {
         self.by_path

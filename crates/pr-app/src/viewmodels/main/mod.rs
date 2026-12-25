@@ -16,6 +16,7 @@
 //! | `export` | Rust-only (E6): the JPEG export |
 //! | `merge` | Rust-only: "Blend exposures" of the selected photos |
 //! | `edit` | Rust-only (E4): edit mode and its delayed saves |
+//! | `versions` | Rust-only: the stored versions of the edits of the photo in edit mode |
 //! | `batch` | Rust-only (multi-select): the Delete of the selected photos and its Undo |
 //! | `batch_export` | Rust-only (multi-select): the export of the selected photos |
 //! | `batch_edit` | Rust-only (multi-select): paste and presets on the selected photos, and their Undo |
@@ -45,6 +46,7 @@ mod selection;
 pub mod session;
 pub mod state;
 mod thumbnails;
+mod versions;
 mod workspace;
 
 pub use batch_edit::BatchEditEvent;
@@ -63,4 +65,5 @@ pub use state::{
 pub use thumbnails::{
     CellDelay, EditedThumbnail, LATER_RETRIES, PhotoBadge, ThumbnailDelay, ThumbnailFactory, ThumbnailReport,
 };
+pub use versions::{VersionCommand, VersionsEvent, VersionsView};
 pub use workspace::{Revisions, WorkspaceEvent, WorkspaceStore};
