@@ -373,8 +373,13 @@ fn a_link_is_neither_removed_nor_followed() {
         .checked_add_ticks(31 * 86_400 * TICKS_PER_SECOND)
         .expect("in range");
 
-    disk.set_real_path(&folder, root.path().join("elsewhere"));
+    // Below a linked folder a file is no link itself.
+    let plain_path = store.path(plain);
+    let elsewhere = root.path().join("elsewhere");
+    disk.set_real_path(&plain_path, elsewhere.join(plain_path.file_name().expect("name")));
+    disk.set_real_path(&folder, &elsewhere);
     assert_eq!(store.remove_unused(&edits, later).expect("linked folder"), 0);
+    disk.set_real_path(&plain_path, &plain_path);
     disk.set_real_path(&folder, &folder);
 
     assert_eq!(store.remove_unused(&edits, later).expect("remove"), 1);
@@ -405,4 +410,34 @@ fn the_file_a_saved_version_names_is_not_removed() {
     assert_eq!(store.remove_unused(&edits(&root), in_days(31)).expect("remove"), 1);
 
     assert_eq!(present(&store, [kept, unused]), [true, false]);
+}
+
+#[test]
+fn a_file_that_cannot_be_opened_is_not_taken_for_a_missing_one() {
+    let disk = Arc::new(FakeFileSystem::new());
+    let store = LocalStore::new(Arc::clone(&disk) as _, folder());
+    let key = store.put(&locals(1)).expect("put");
+
+    disk.fail(FsOp::OpenRead, store.path(key), io::ErrorKind::PermissionDenied);
+    let result = store.get(key);
+    assert!(matches!(result, Err(GetError::Io(_))), "{result:?}");
+    disk.clear_faults();
+    assert_eq!(store.get(key).expect("get"), locals(1));
+
+    let result = store.get(key_of(&locals(2)));
+    assert!(matches!(result, Err(GetError::Missing)), "{result:?}");
+}
+
+#[test]
+fn without_the_folder_there_is_nothing_to_remove_and_a_folder_that_cannot_be_listed_is_an_error() {
+    let root = TempRoot::new("locals-unlisted");
+    write_edits(&root, r#"{"version":1,"edits":[]}"#);
+    let disk = Arc::new(FakeFileSystem::new());
+    let store = LocalStore::new(Arc::clone(&disk) as _, folder());
+
+    disk.fail(FsOp::EnumerateFiles, folder(), io::ErrorKind::NotFound);
+    assert_eq!(store.remove_unused(&edits(&root), in_days(31)).expect("no folder"), 0);
+    disk.clear_faults();
+    disk.fail(FsOp::EnumerateFiles, folder(), io::ErrorKind::PermissionDenied);
+    assert!(store.remove_unused(&edits(&root), in_days(31)).is_err());
 }
