@@ -39,6 +39,7 @@ use pr_imaging::service::PreviewImageService;
 use super::contracts::SharedServiceOptions;
 use super::decoders::DecoderDeps;
 use super::exporter::{WicJpegExporter, full_raw_decode};
+use super::merger::{WicMerger, trim_previews};
 use super::platform::PlatformServices;
 
 /// The Rust form of C# `AppHost.BuildServices(Action<IServiceCollection> overrides)` for ONE decoder-related override the integration tests use: receives the factory the registry built and returns the one to share.
@@ -799,6 +800,32 @@ impl SharedServices {
             full_raw_decode(self.preview_service()?),
             cached,
         )))
+    }
+
+    /// Rust-only: the exposure blend. It decodes like [`Self::jpeg_exporter`] and lowers the RAM preview cache while it
+    /// runs. Resolving it builds the preview service: call it only after the settings are loaded. A new value per call.
+    pub fn merger(&self) -> Result<Arc<WicMerger>, RegistryError> {
+        let decoder = self
+            .decoder_factory()?
+            .create(pr_core::model::enums::DecoderBackend::WicDirect);
+        let source_bytes = self.source_bytes_policy()?.cache().cloned();
+        let cached = Box::new(move |photo: &str| -> Option<SourceBytes> {
+            source_bytes.as_ref()?.peek_file(std::path::Path::new(photo))
+        });
+        let previews = self.preview_service()?;
+        let full_raw_previews = Arc::clone(&previews);
+        let merger = WicMerger::new(
+            self.file_system(),
+            decoder,
+            full_raw_decode(Arc::clone(&previews)),
+            cached,
+            Arc::clone(&self.platform().memory_info),
+        )
+        .with_full_raw_check(Box::new(move |photo: &str| {
+            full_raw_previews.is_raw_full_decode_request(photo)
+        }))
+        .with_cache_trim(trim_previews(previews));
+        Ok(Arc::new(merger))
     }
 
     /// Rust-only (plan PR L4): the source of the library metadata index. It takes EXIF from the preview cache or the
