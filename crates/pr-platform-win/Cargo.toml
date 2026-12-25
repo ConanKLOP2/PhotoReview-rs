@@ -15,6 +15,11 @@ ui-spike = []
 [lints]
 workspace = true
 
+# Reads the peak working set through `test_support`.
+[[test]]
+name = "merge_perf"
+required-features = ["test-support"]
+
 [dependencies]
 pr-core.workspace = true
 pr-imaging.workspace = true
