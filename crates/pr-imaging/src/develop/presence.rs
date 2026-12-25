@@ -19,9 +19,9 @@ use pr_core::sync::CancelToken;
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelLayout};
 
 use super::SLIDER_LIMIT;
-use super::analysis::{Analysis, AnalysisError, Haze, TextureBand, luma, pixel_luma};
+use super::analysis::{Analysis, AnalysisError, Haze, PlaneRun, TextureBand, luma, pixel_luma};
 use super::render::{for_each_band, premultiply, unpremultiply};
-use super::wide::{LocalStage, WIDE_MAX, WIDE_WHITE, wide_of};
+use super::wide::{LocalStage, RUN_PIXELS, WIDE_WHITE, WideRun, to_wide, wide_of};
 
 const PIXEL: usize = BYTES_PER_PIXEL as usize;
 
@@ -50,8 +50,12 @@ impl<'a> Clarity<'a> {
     /// What to add, in 8-bit levels, to each channel of the pixel at `(x, y)` of the analysed picture (`(0.0, 0.0)` is its
     /// first pixel, also for a picture that is cropped or turned afterwards) whose [`super::analysis::luma`] is `luma`.
     pub fn correction(&self, x: f32, y: f32, luma: u8) -> f32 {
-        let (a, b) = self.analysis.coefficients(x, y);
-        let level = f32::from(luma);
+        self.correction_from(self.analysis.coefficients(x, y), f32::from(luma))
+    }
+
+    /// The correction of a pixel of luma `level` where the base is `a * level + b`.
+    #[inline]
+    fn correction_from(&self, [a, b]: [f32; 2], level: f32) -> f32 {
         let unit = level / 255.0;
         self.gain * 4.0 * unit * (1.0 - unit) * (level - (a * level + b))
     }
@@ -87,10 +91,16 @@ impl<'a> Texture<'a> {
 
     /// As [`Clarity::correction`].
     pub fn correction(&self, x: f32, y: f32, luma: u8) -> f32 {
-        let detail = self.band.level(x, y) / 255.0;
+        self.correction_from(self.band.level(x, y), f32::from(luma))
+    }
+
+    /// The correction of a pixel of luma `level` where the band is `detail`, in levels.
+    #[inline]
+    fn correction_from(&self, detail: f32, level: f32) -> f32 {
+        let detail = detail / 255.0;
         // Strong edges are left alone more than fine structure.
         let held = detail / (1.0 + detail.abs() / 0.08);
-        let unit = f32::from(luma) / 255.0;
+        let unit = level / 255.0;
         self.gain * 4.0 * unit * (1.0 - unit) * held * 255.0
     }
 }
@@ -119,9 +129,54 @@ pub(super) fn add_detail(
     onto.map(|value| to_wide(f32::from(value) + delta))
 }
 
-fn to_wide(value: f32) -> u16 {
-    // The cast is of `0..=WIDE_MAX`.
-    value.round().clamp(0.0, f32::from(WIDE_MAX)) as u16
+/// Haze removal, then clarity and texture, over a run of pixels: the values of [`Dehaze::apply`] and [`add_detail`].
+pub(super) fn apply_run(
+    haze: Option<Dehaze<'_>>,
+    clarity: Option<Clarity<'_>>,
+    texture: Option<Texture<'_>>,
+    x: &[f64],
+    y: &[f64],
+    bgr: &mut WideRun,
+) {
+    if haze.is_none() && clarity.is_none() && texture.is_none() {
+        return;
+    }
+    let count = x.len();
+    let run = PlaneRun::of(x, y);
+    // Of the pixels as they are before haze removal.
+    let mut lumas = [0.0; RUN_PIXELS];
+    let lumas = &mut lumas[..count];
+    let [blue, green, red] = &*bgr;
+    for (((to, &blue), &green), &red) in lumas.iter_mut().zip(blue).zip(green).zip(red) {
+        *to = f32::from(source_luma([blue, green, red]));
+    }
+    if let Some(dehaze) = haze {
+        dehaze.apply_run(&run, lumas, bgr);
+    }
+    if clarity.is_none() && texture.is_none() {
+        return;
+    }
+    let mut levels = [0.0; RUN_PIXELS];
+    let levels = &mut levels[..count];
+    if let Some(clarity) = clarity {
+        let mut base = [[0.0; 2]; RUN_PIXELS];
+        clarity.analysis.coefficient_run(&run, &mut base);
+        for ((to, &luma), &base) in levels.iter_mut().zip(&*lumas).zip(&base) {
+            *to = clarity.correction_from(base, luma);
+        }
+    }
+    if let Some(texture) = texture {
+        let mut band = [0.0; RUN_PIXELS];
+        texture.band.level_run(&run, &mut band);
+        for ((to, &luma), &band) in levels.iter_mut().zip(&*lumas).zip(&band) {
+            *to += texture.correction_from(band, luma);
+        }
+    }
+    for channel in bgr {
+        for (value, &levels) in channel.iter_mut().zip(&*levels) {
+            *value = to_wide(f32::from(*value) + levels * f32::from(wide_of(1)));
+        }
+    }
 }
 
 /// One strength of haze removal over one analysed picture.
@@ -141,20 +196,56 @@ impl<'a> Dehaze<'a> {
             strength: value as f32 / SLIDER_LIMIT as f32,
         })
     }
+
+    /// The air light in wide values.
+    fn air(&self) -> [f32; 3] {
+        self.haze.air().map(|air| air * f32::from(WIDE_WHITE))
+    }
+
+    /// What the transmission `through` does to all three channels: the divisor of the distance from the air light, or, for
+    /// a negative strength, the share of haze to add.
+    #[inline]
+    fn effect(&self, through: f32) -> f32 {
+        if self.strength > 0.0 {
+            (1.0 - self.strength * (1.0 - through)).max(0.2)
+        } else {
+            0.3 + 0.3 * (1.0 - through)
+        }
+    }
+
+    #[inline]
+    fn changed(&self, value: u16, air: f32, effect: f32) -> u16 {
+        let value = f32::from(value);
+        to_wide(if self.strength > 0.0 {
+            air + (value - air) / effect
+        } else {
+            value + (air - value) * -self.strength * effect
+        })
+    }
+
+    /// Over the pixels of `run`, whose lumas are `lumas`.
+    fn apply_run(&self, run: &PlaneRun, lumas: &[f32], bgr: &mut WideRun) {
+        let mut effects = [0.0; RUN_PIXELS];
+        let effects = &mut effects[..lumas.len()];
+        self.haze.transmission_run(run, lumas, effects);
+        for effect in effects.iter_mut() {
+            *effect = self.effect(*effect);
+        }
+        for (channel, air) in bgr.iter_mut().zip(self.air()) {
+            for (value, &effect) in channel.iter_mut().zip(&*effects) {
+                *value = self.changed(*value, air, effect);
+            }
+        }
+    }
 }
 
 impl LocalStage for Dehaze<'_> {
     fn apply(&self, x: f64, y: f64, bgr: [u16; 3]) -> [u16; 3] {
         let through = self.haze.transmission(x as f32, y as f32, source_luma(bgr));
-        let air = self.haze.air().map(|air| air * f32::from(WIDE_WHITE));
+        let effect = self.effect(through);
         let mut out = bgr;
-        for (out, air) in out.iter_mut().zip(air) {
-            let value = f32::from(*out);
-            *out = to_wide(if self.strength > 0.0 {
-                air + (value - air) / (1.0 - self.strength * (1.0 - through)).max(0.2)
-            } else {
-                value + (air - value) * -self.strength * (0.3 + 0.3 * (1.0 - through))
-            });
+        for (out, air) in out.iter_mut().zip(self.air()) {
+            *out = self.changed(*out, air, effect);
         }
         out
     }

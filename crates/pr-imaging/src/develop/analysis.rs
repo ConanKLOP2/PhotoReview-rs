@@ -18,6 +18,7 @@ use pr_core::sync::CancelToken;
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelLayout};
 
 use super::render::{for_each_band, unpremultiply, worker_count};
+use super::wide::{NO_FRACTION, RUN_PIXELS};
 
 /// Long side of the planes; a smaller picture is analysed at its own size.
 pub const PLANE_LONG_SIDE: usize = 1024;
@@ -97,6 +98,116 @@ pub fn luma(blue: u8, green: u8, red: u8) -> u8 {
     u8::try_from(sum >> 8).unwrap_or(u8::MAX)
 }
 
+/// The positions of a run of pixels in the analysed picture, as [`Analysis::coefficients`] takes them.
+pub(super) struct PlaneRun {
+    x: [f32; RUN_PIXELS],
+    y: [f32; RUN_PIXELS],
+    count: usize,
+    /// Every pixel has the `y` of the first one.
+    level: bool,
+}
+
+impl PlaneRun {
+    /// `x` and `y` are equally long, [`RUN_PIXELS`] at most.
+    pub(super) fn of(x: &[f64], y: &[f64]) -> Self {
+        let mut run = Self {
+            x: [0.0; RUN_PIXELS],
+            y: [0.0; RUN_PIXELS],
+            count: x.len(),
+            level: true,
+        };
+        for (to, &from) in run.x.iter_mut().zip(x) {
+            *to = from as f32;
+        }
+        for (to, &from) in run.y.iter_mut().zip(y) {
+            *to = from as f32;
+        }
+        run.level = run.y[..run.count].iter().all(|&y| y == run.y[0]);
+        run
+    }
+
+    /// The column and row of the first pixel when the run is a piece of a row, each pixel a whole one.
+    fn whole_pixels(&self) -> Option<(usize, usize)> {
+        let (x, y) = (self.x[0], self.y[0]);
+        let next = |(&x, index): (&f32, u8)| f64::from(x) == f64::from(self.x[0]) + f64::from(index);
+        let whole = self.level
+            && x >= 0.0
+            && y >= 0.0
+            && x.fract() == 0.0
+            && y.fract() == 0.0
+            && self.x[..self.count].iter().zip(0..).all(next);
+        whole.then_some((x as usize, y as usize))
+    }
+}
+
+/// What [`between`] gives for each pixel of a run.
+struct Between {
+    low: [u16; RUN_PIXELS],
+    high: [u16; RUN_PIXELS],
+    weight: [f32; RUN_PIXELS],
+}
+
+impl Between {
+    /// `at` turns a position into one on a line of `samples`, [`PLANE_LONG_SIDE`] at most.
+    #[inline]
+    fn of(positions: &[f32], samples: usize, at: impl Fn(f32) -> f32) -> Self {
+        let mut out = Self {
+            low: [0; RUN_PIXELS],
+            high: [0; RUN_PIXELS],
+            weight: [0.0; RUN_PIXELS],
+        };
+        let last = samples.saturating_sub(1) as f32;
+        let to = out.low.iter_mut().zip(&mut out.high).zip(&mut out.weight);
+        for (((low, high), weight), &position) in to.zip(positions) {
+            let at = at(position).clamp(0.0, last);
+            let nearest = (at + NO_FRACTION) - NO_FRACTION;
+            let whole = if nearest > at { nearest - 1.0 } else { nearest };
+            // Casts would keep the loop from using the vector units.
+            *low = (whole + NO_FRACTION).to_bits() as u16;
+            *high = ((whole + 1.0).min(last) + NO_FRACTION).to_bits() as u16;
+            *weight = at - whole;
+        }
+        out
+    }
+
+    #[inline]
+    fn get(&self, index: usize) -> (usize, usize, f32) {
+        (
+            usize::from(self.low[index]),
+            usize::from(self.high[index]),
+            self.weight[index],
+        )
+    }
+}
+
+/// [`bilinear`] of each pixel of a run, from `plane` with rows of `width`; `across` and `down` turn the positions of the
+/// picture into those of the plane, as wide and high as `size` says.
+#[inline]
+fn bilinear_run<T: Copy>(
+    plane: &[[T; 2]],
+    (width, height): (usize, usize),
+    run: &PlaneRun,
+    across: impl Fn(f32) -> f32,
+    down: impl Fn(f32) -> f32,
+    out: &mut [[f32; 2]],
+) where
+    f32: From<T>,
+{
+    let sample = |at: usize| plane[at].map(f32::from);
+    let across = Between::of(&run.x[..run.count], width, across);
+    if run.level {
+        let down = Between::of(&run.y[..1], height, down).get(0);
+        for (index, out) in out.iter_mut().enumerate().take(run.count) {
+            *out = bilinear(width, across.get(index), down, sample);
+        }
+    } else {
+        let down = Between::of(&run.y[..run.count], height, down);
+        for (index, out) in out.iter_mut().enumerate().take(run.count) {
+            *out = bilinear(width, across.get(index), down.get(index), sample);
+        }
+    }
+}
+
 /// The filtered planes of one picture, 4 bytes a sample.
 #[derive(Debug, Clone)]
 pub struct Analysis {
@@ -104,8 +215,8 @@ pub struct Analysis {
     height: usize,
     source_width: i32,
     source_height: i32,
-    a: Vec<u16>,
-    b: Vec<u16>,
+    /// `a` and `b` of every sample.
+    pairs: Vec<[u16; 2]>,
 }
 
 impl Analysis {
@@ -136,13 +247,10 @@ impl Analysis {
         });
         check(cancel)?;
 
-        let mut a = zeroed::<u16>(samples)?;
-        let mut b = zeroed::<u16>(samples)?;
+        let mut pairs = zeroed::<[u16; 2]>(samples)?;
         let value = |i: usize| [u64::from(raw_a[i]), u64::from(raw_b[i])];
         for_each_window(width, height, radius, value, |i, sums, count| {
-            let [mean_a, mean_b] = sums.map(|sum| u16::try_from((sum + count / 2) / count).unwrap_or(u16::MAX));
-            a[i] = mean_a;
-            b[i] = mean_b;
+            pairs[i] = sums.map(|sum| u16::try_from((sum + count / 2) / count).unwrap_or(u16::MAX));
         });
         check(cancel)?;
 
@@ -151,8 +259,7 @@ impl Analysis {
             height,
             source_width: src.width(),
             source_height: src.height(),
-            a,
-            b,
+            pairs,
         })
     }
 
@@ -168,30 +275,39 @@ impl Analysis {
 
     /// Bytes held by the planes.
     pub fn byte_size(&self) -> usize {
-        (self.a.len() + self.b.len()) * size_of::<u16>()
+        self.pairs.len() * size_of::<[u16; 2]>()
     }
 
     /// `a` (0..1) and `b` (levels) at pixel `(x, y)` of the analysed picture, `(0.0, 0.0)` being its first pixel. Read
     /// between the four nearest samples; a position outside is moved to the edge.
-    pub(super) fn coefficients(&self, x: f32, y: f32) -> (f32, f32) {
-        let place = |at: f32, samples: usize, pixels: i32| {
-            let last = samples.saturating_sub(1);
-            let at = ((at + 0.5) * samples as f32 / pixels as f32 - 0.5).clamp(0.0, last as f32);
-            let low = at as usize;
-            (low, (low + 1).min(last), at - low as f32)
-        };
-        let (left, right, across) = place(x, self.width, self.source_width);
-        let (top, bottom, down) = place(y, self.height, self.source_height);
-        let read = |plane: &[u16]| {
-            let row = |start: usize| {
-                let first = f32::from(plane[start + left]);
-                first + (f32::from(plane[start + right]) - first) * across
-            };
-            let upper = row(top * self.width);
-            upper + (row(bottom * self.width) - upper) * down
-        };
-        (read(&self.a) / f32::from(A_SCALE), read(&self.b) / f32::from(B_SCALE))
+    pub(super) fn coefficients(&self, x: f32, y: f32) -> [f32; 2] {
+        let across = between(plane_position(x, self.width, self.source_width), self.width);
+        let down = between(plane_position(y, self.height, self.source_height), self.height);
+        let sample = |at: usize| self.pairs[at].map(f32::from);
+        Self::scaled(bilinear(self.width, across, down, sample))
     }
+
+    /// [`Analysis::coefficients`] of a run.
+    pub(super) fn coefficient_run(&self, run: &PlaneRun, out: &mut [[f32; 2]]) {
+        let across = |x: f32| plane_position(x, self.width, self.source_width);
+        let down = |y: f32| plane_position(y, self.height, self.source_height);
+        bilinear_run(&self.pairs, (self.width, self.height), run, across, down, out);
+        for pair in out {
+            *pair = Self::scaled(*pair);
+        }
+    }
+
+    #[inline]
+    fn scaled([a, b]: [f32; 2]) -> [f32; 2] {
+        [a / f32::from(A_SCALE), b / f32::from(B_SCALE)]
+    }
+}
+
+/// The position on a line of `samples` over a side of `pixels` of the pixel position `at`; both count from the middle of
+/// their first element.
+#[inline]
+fn plane_position(at: f32, samples: usize, pixels: i32) -> f32 {
+    (at + 0.5) * samples as f32 / pixels as f32 - 0.5
 }
 
 /// What haze removal needs of one picture: the colour of the air light and the transmission of the scene.
@@ -206,9 +322,8 @@ pub struct Haze {
     source_height: i32,
     /// Blue, green, red, `AIR_FLOOR..=1`.
     air: [f32; 3],
-    /// The transmission is `a * Y + b`, with `Y` in 0..1; both over the part inside the frame.
-    a: Vec<f32>,
-    b: Vec<f32>,
+    /// The transmission is `a * Y + b`, with `Y` in 0..1; `a` and `b` of every sample of the part inside the frame.
+    pairs: Vec<[f32; 2]>,
 }
 
 impl Haze {
@@ -261,6 +376,10 @@ impl Haze {
         }
         check(cancel)?;
         let (a, b) = guided_coefficients(&guide, &raw, across, down, 4 * patch)?;
+        let mut pairs = zeroed::<[f32; 2]>(samples)?;
+        for ((pair, a), b) in pairs.iter_mut().zip(a).zip(b) {
+            *pair = [a, b];
+        }
         check(cancel)?;
 
         Ok(Self {
@@ -270,8 +389,7 @@ impl Haze {
             source_width: src.width(),
             source_height: src.height(),
             air,
-            a,
-            b,
+            pairs,
         })
     }
 
@@ -282,18 +400,41 @@ impl Haze {
 
     /// Bytes held by the planes.
     pub fn byte_size(&self) -> usize {
-        (self.a.len() + self.b.len()) * size_of::<f32>()
+        self.pairs.len() * size_of::<[f32; 2]>()
     }
 
     /// How much of the scene comes through, `0..=1`, at pixel `(x, y)` of the analysed picture whose [`luma`] is `luma`.
     pub(super) fn transmission(&self, x: f32, y: f32, luma: u8) -> f32 {
-        let place = |at: f32, plane: usize, pixels: i32, start: usize, inside: usize| {
-            between((at + 0.5) * plane as f32 / pixels as f32 - 0.5 - start as f32, inside)
-        };
-        let across = place(x, self.plane.0, self.source_width, self.start.0, self.inside.0);
-        let down = place(y, self.plane.1, self.source_height, self.start.1, self.inside.1);
-        let read = |plane: &[f32]| bilinear(self.inside.0, across, down, |at| plane[at]);
-        (read(&self.a) * (f32::from(luma) / 255.0) + read(&self.b)).clamp(0.0, 1.0)
+        let across = between(self.across(x), self.inside.0);
+        let down = between(self.down(y), self.inside.1);
+        let pair = bilinear(self.inside.0, across, down, |at| self.pairs[at]);
+        Self::through(pair, f32::from(luma))
+    }
+
+    /// [`Haze::transmission`] of a run whose lumas are `lumas`.
+    pub(super) fn transmission_run(&self, run: &PlaneRun, lumas: &[f32], out: &mut [f32]) {
+        let mut pairs = [[0.0; 2]; RUN_PIXELS];
+        let (across, down) = (|x: f32| self.across(x), |y: f32| self.down(y));
+        bilinear_run(&self.pairs, self.inside, run, across, down, &mut pairs);
+        for ((out, &pair), &luma) in out.iter_mut().zip(&pairs).zip(lumas) {
+            *out = Self::through(pair, luma);
+        }
+    }
+
+    /// The position on the part inside the frame of the pixel position `x`, and of `y`.
+    #[inline]
+    fn across(&self, x: f32) -> f32 {
+        plane_position(x, self.plane.0, self.source_width) - self.start.0 as f32
+    }
+
+    #[inline]
+    fn down(&self, y: f32) -> f32 {
+        plane_position(y, self.plane.1, self.source_height) - self.start.1 as f32
+    }
+
+    #[inline]
+    fn through([a, b]: [f32; 2], luma: f32) -> f32 {
+        (a * (luma / 255.0) + b).clamp(0.0, 1.0)
     }
 }
 
@@ -305,19 +446,23 @@ fn between(at: f32, samples: usize) -> (usize, usize, f32) {
     (low, (low + 1).min(last), at - low as f32)
 }
 
-/// The value between four samples of a plane with rows of `width`.
-fn bilinear(
+/// The values between four samples of a plane with rows of `width`, `N` values each. The rows first, then down: the other
+/// order rounds in another way.
+#[inline(always)] // A call for each pixel of a run costs a seventh of the time of haze removal.
+fn bilinear<const N: usize>(
     width: usize,
     (left, right, across): (usize, usize, f32),
     (top, bottom, down): (usize, usize, f32),
-    sample: impl Fn(usize) -> f32,
-) -> f32 {
-    let row = |start: usize| {
-        let first = sample(start + left);
-        first + (sample(start + right) - first) * across
+    sample: impl Fn(usize) -> [f32; N],
+) -> [f32; N] {
+    let mix = |mut first: [f32; N], second: [f32; N], weight: f32| {
+        for (first, second) in first.iter_mut().zip(second) {
+            *first += (second - *first) * weight;
+        }
+        first
     };
-    let upper = row(top * width);
-    upper + (row(bottom * width) - upper) * down
+    let row = |start: usize| mix(sample(start + left), sample(start + right), across);
+    mix(row(top * width), row(bottom * width), down)
 }
 
 /// The part of the colour planes inside a black frame: left, top, width and height. A frame is what a letterboxed or
@@ -620,9 +765,28 @@ impl TextureBand {
     pub(super) fn level(&self, x: f32, y: f32) -> f32 {
         let across = between(x, self.width);
         let down = between(y, self.height);
-        bilinear(self.width, across, down, |at| {
-            self.values.get(at).map_or(0.0, |&value| f32::from(value))
-        }) / 64.0
+        let [level] = bilinear(self.width, across, down, |at| {
+            [self.values.get(at).map_or(0.0, |&value| f32::from(value))]
+        });
+        level / 64.0
+    }
+
+    /// [`TextureBand::level`] of a run.
+    pub(super) fn level_run(&self, run: &PlaneRun, out: &mut [f32]) {
+        let row = run.whole_pixels().and_then(|(x, y)| {
+            let row = self.values.get(y.checked_mul(self.width)?..)?.get(..self.width)?;
+            row.get(x..x.checked_add(run.count)?)
+        });
+        if let Some(row) = row {
+            // Between whole pixels there is nothing to mix.
+            for (out, &value) in out.iter_mut().zip(row) {
+                *out = f32::from(value) / 64.0;
+            }
+            return;
+        }
+        for ((out, &x), &y) in out.iter_mut().zip(&run.x).zip(&run.y).take(run.count) {
+            *out = self.level(x, y);
+        }
     }
 }
 
