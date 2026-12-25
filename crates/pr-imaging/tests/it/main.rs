@@ -22,6 +22,7 @@ mod develop_crop;
 mod develop_curve;
 mod develop_geometry;
 mod develop_golden;
+mod develop_presence;
 mod develop_proxy;
 mod develop_regions;
 mod develop_spot;
