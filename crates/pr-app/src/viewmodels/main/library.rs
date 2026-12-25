@@ -70,6 +70,17 @@ pub(super) struct LibraryState {
     events: u64,
     /// `events` when the panel was last told to count again.
     counted_events: u64,
+    /// Changes when the keywords of the folder may be others. Not for a rating, flag or label key: counting them walks
+    /// the whole folder.
+    keywords_rev: u64,
+}
+
+fn has_keywords(index: &MetadataIndex, photo: &str) -> bool {
+    index
+        .meta_cow(photo)
+        .xmp
+        .ready()
+        .is_some_and(|xmp| !xmp.keywords.is_empty())
 }
 
 /// The filter panel is told about the reading after this many photos: each time it walks the whole folder.
@@ -89,6 +100,10 @@ impl LibraryState {
         if let Some(index) = self.index.as_mut() {
             index.reset();
         }
+    }
+
+    fn note_words(&mut self) {
+        self.keywords_rev = self.keywords_rev.wrapping_add(1);
     }
 
     /// A batch left nothing of the view it emptied: only its Undo can bring that view back.
@@ -167,7 +182,11 @@ impl LibraryState {
     /// `photo` was deleted or moved away; see [`MetadataIndex::forget_removed`].
     pub(super) fn forget_removed(&mut self, photo: &str, keep_changes: bool) {
         if let Some(index) = self.index.as_mut() {
+            let had_words = has_keywords(index, photo);
             index.forget_removed(photo, keep_changes);
+            if had_words {
+                self.note_words();
+            }
         }
     }
 
@@ -381,12 +400,51 @@ impl MainViewModel {
                     let entries = self.catalog.base_entry_refs();
                     index.request(entries.into_iter().map(CatalogEntry::path), needs);
                 }
+                // What the cells on screen read since the last count: nothing else may report it.
+                self.library.note_words();
                 let mut result = ChangeSet::default();
                 self.note_library_values(&mut result);
                 return result;
             }
         }
         self.apply_library_view(filter, sort)
+    }
+
+    /// The keywords the index read in the folder, each with how many photos have it, in natural order.
+    pub(crate) fn folder_keywords(&self) -> Vec<(String, usize)> {
+        let Some(index) = self.library.index.as_ref() else {
+            return Vec::new();
+        };
+        let entries = self.catalog.base_entry_refs();
+        facet_counts_of(entries.iter().map(|entry| Some(index.meta_cow(entry.path()))))
+            .keywords
+            .into_iter()
+            .filter_map(|(word, photos)| word.map(|word| (word, photos)))
+            .collect()
+    }
+
+    /// See `LibraryState::keywords_rev`.
+    pub(crate) fn keyword_values_revision(&self) -> u64 {
+        self.library.keywords_rev
+    }
+
+    /// The keywords the index holds for `photo`; `None` until its sidecar was read.
+    pub(crate) fn indexed_keywords(&self, photo: &str) -> Option<Arc<[String]>> {
+        let meta = self.library.index.as_ref()?.meta_cow(photo);
+        meta.xmp.ready().map(|xmp| Arc::clone(&xmp.keywords))
+    }
+
+    /// Asks the index for the sidecars of the selected photos it does not know. False when it cannot be asked now.
+    pub(crate) fn request_keyword_values(&mut self) -> bool {
+        if self.library.index.is_none() || self.library.index_busy() {
+            return false;
+        }
+        let selected = self.selected_photos();
+        if let Some(index) = self.library.index.as_mut() {
+            let needs = Needs { exif: false, xmp: true };
+            index.request(selected.iter().map(String::as_str), needs);
+        }
+        true
     }
 
     /// Asks the index for what the view needs of every photo, shown or hidden. Known values are not read again.
@@ -401,6 +459,7 @@ impl MainViewModel {
     /// Rust-only (R7b): where the sidecar values are read from changed: read what a view and the cells on screen need again.
     pub(super) fn reread_sidecar_values(&mut self) {
         self.library.set_embedded(self.jpeg_xmp);
+        self.library.note_words();
         if self.library.view.as_ref().is_some_and(|request| request.needs().xmp) {
             self.request_view_values();
         }
@@ -425,6 +484,7 @@ impl MainViewModel {
         self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
         let mut result = self.try_apply_view();
         if progress {
+            self.library.note_words();
             self.note_library_values(&mut result);
         }
         // The cells show what was read; label names colour all of them.
@@ -617,7 +677,7 @@ impl MainViewModel {
         result
     }
 
-    /// Re-reads the sidecar values a finished write made doubtful, if the view uses them.
+    /// Re-reads the sidecar values a finished write made doubtful, if the view uses them or keywords go with them.
     pub(super) fn forget_noted_change(&mut self, photo: &str, change: &XmpChange) {
         self.forget_noted_changes(&[(photo.to_owned(), change.clone())]);
     }
@@ -630,14 +690,18 @@ impl MainViewModel {
         let Some(index) = self.library.index.as_mut() else {
             return;
         };
+        // Words that are forgotten and not read again are missing from the folder's words.
+        let words = changes
+            .iter()
+            .any(|(photo, change)| matches!(change, XmpChange::Keywords(_)) || has_keywords(index, photo));
         index.forget_changes(changes);
-        let Some(needs) = self
+        let view = self
             .library
             .view
             .as_ref()
             .map(ViewRequest::needs)
-            .filter(|needs| needs.xmp)
-        else {
+            .filter(|needs| needs.xmp);
+        let Some(needs) = view.or_else(|| words.then_some(Needs { exif: false, xmp: true })) else {
             return;
         };
         let keys: std::collections::HashSet<String> = changes.iter().map(|(photo, _)| metadata_key(photo)).collect();

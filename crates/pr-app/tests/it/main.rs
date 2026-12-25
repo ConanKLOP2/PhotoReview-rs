@@ -299,6 +299,7 @@ mod workspace_grid;
 mod workspace_history;
 mod workspace_interact;
 mod workspace_keys;
+mod workspace_keywords;
 mod workspace_layout;
 mod workspace_menu_panels;
 mod workspace_navigator;

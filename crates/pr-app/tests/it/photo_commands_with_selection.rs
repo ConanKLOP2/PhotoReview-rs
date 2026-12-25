@@ -260,7 +260,7 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
             vm.prompt_rename_current();
         }
         // Delete, Move, Copy and the configured actions (`batch_recycle.rs`, `batch_move_copy.rs`), rating, flag and
-        // label (`batch_rating.rs`), the Quick Collection (`batch_collection.rs`), the export (`batch_export.rs`) and
+        // label and keywords (`batch_rating.rs`, `workspace_keywords.rs`), the Quick Collection (`batch_collection.rs`), the export (`batch_export.rs`) and
         // paste (`batch_edit.rs`) take the whole selection. The survey mark and the RAW/JPEG toggle stay single; the rest
         // is not about one photo, or is only routed in Develop, Compare or the survey, where there is no selection.
         K::Recycle
@@ -270,6 +270,7 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
         | K::SetRating
         | K::SetFlag
         | K::SetLabel
+        | K::AddKeywords
         | K::ToggleQuickCollection
         | K::ExportJpeg
         | K::MarkForSurvey
@@ -329,7 +330,7 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
     true
 }
 
-const ALL_KINDS: [ReviewCommandType; 64] = {
+const ALL_KINDS: [ReviewCommandType; 65] = {
     use ReviewCommandType as K;
     [
         K::Fullscreen,
@@ -396,6 +397,7 @@ const ALL_KINDS: [ReviewCommandType; 64] = {
         K::SelectAll,
         K::EditRedo,
         K::EditTurn,
+        K::AddKeywords,
     ]
 };
 
@@ -416,6 +418,7 @@ fn every_command_for_one_photo_is_refused_with_a_selection() {
                 | K::SetRating
                 | K::SetFlag
                 | K::SetLabel
+                | K::AddKeywords
                 | K::ToggleQuickCollection
                 | K::ExportJpeg
         );
