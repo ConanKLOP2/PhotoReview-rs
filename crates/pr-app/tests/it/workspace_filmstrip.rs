@@ -431,4 +431,21 @@ fn a_full_thumbnail_cache_does_not_keep_the_read_ahead_loading() {
 
     assert!(settled > 4, "nothing was evicted");
     assert_eq!(rounds(&mut rig), settled);
+    assert!(rig.env.vm.thumbnail_of(&rig.paths[0]).is_some(), "the cell on screen");
+}
+
+#[test]
+fn a_read_ahead_does_not_evict_the_cells_on_screen() {
+    // Room for two of the 4 x 4 pictures, both taken by the cells on screen.
+    let mut rig = Rig::with_budget(3, false, 128);
+    let visible = vec![rig.cell(0), rig.cell(1)];
+    let ahead = vec![rig.cell(2)];
+    rig.env.vm.want_thumbnails(visible, ahead);
+
+    rig.answers();
+
+    assert_eq!(rig.source.loads.lock().unwrap().len(), 3);
+    assert!(rig.env.vm.thumbnail_of(&rig.paths[0]).is_some());
+    assert!(rig.env.vm.thumbnail_of(&rig.paths[1]).is_some());
+    assert!(rig.env.vm.thumbnail_of(&rig.paths[2]).is_none());
 }
