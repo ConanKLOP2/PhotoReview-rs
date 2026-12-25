@@ -1,5 +1,5 @@
-//! Whole-domain proofs for `pr-turbojpeg` `decoder.rs`. No `turbojpeg.dll`, no golden file, no sleep. One test is `#[ignore]`d
-//! because it reserves 2 GiB of address space (lazily zeroed pages).
+//! Whole-domain proofs for `pr-turbojpeg` `decoder.rs`. No `turbojpeg.dll`, no golden file, no sleep. Two tests are `#[ignore]`d:
+//! one reserves 2 GiB of address space (lazily zeroed pages), one sweeps every `i32` orientation (slow in a debug build).
 //!
 //! "Proven" means the test passes under the alternative and the divergent state is enumerated (value by value, or class by class).
 
@@ -361,6 +361,7 @@ fn a_two_gibibyte_buffer_exactly_at_the_source_limit_is_returned_unchanged() {
 /// `Ok(src)` unchanged (same buffer, same id) for every orientation outside 2..=8. ALL 2^32 - 7 such `i32` values are run here,
 /// on four threads, against a live buffer.
 #[test]
+#[ignore = "slow: exhaustive over all i32 orientations; run with --include-ignored"]
 fn apply_orientation_is_the_identity_for_every_i32_outside_two_to_eight() {
     fn sweep(low: i32, high: i32) {
         let mut buffer = PixelBuffer::allocate(1, 1, PixelLayout::Bgr32).expect("1x1 buffer");
@@ -384,6 +385,28 @@ fn apply_orientation_is_the_identity_for_every_i32_outside_two_to_eight() {
         scope.spawn(|| sweep(0, (1 << 30) - 1));
         scope.spawn(|| sweep(1 << 30, i32::MAX));
     });
+}
+
+/// The boundary values of the sweep above, run in every test run; 2..=8 must answer a new buffer.
+#[test]
+fn apply_orientation_keeps_the_buffer_at_the_boundaries_outside_two_to_eight_only() {
+    let mut buffer = PixelBuffer::allocate(1, 1, PixelLayout::Bgr32).expect("1x1 buffer");
+    for orientation in [i32::MIN, -1, 0, 1, 9, 10, i32::MAX] {
+        let id = buffer.id();
+        let bytes = buffer.bytes().expect("live buffer").to_vec();
+        buffer = apply_orientation(buffer, orientation).expect("identity");
+        assert_eq!(buffer.id(), id, "orientation {orientation} replaced the buffer");
+        assert_eq!(
+            buffer.bytes().expect("live buffer"),
+            bytes,
+            "orientation {orientation} changed the bytes"
+        );
+    }
+    for orientation in 2..=8 {
+        let id = buffer.id();
+        buffer = apply_orientation(buffer, orientation).expect("1x1 rotation");
+        assert_ne!(buffer.id(), id, "orientation {orientation} kept the buffer");
+    }
 }
 
 // A fake native decompressor reporting a fixed size, so `decode_bytes` runs without a DLL.

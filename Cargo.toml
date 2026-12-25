@@ -44,6 +44,14 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dw
 windows-core = "0.62"
 windows-numerics = "0.3"
 
+# P-19: smaller and faster local builds (backtraces keep line numbers, dependencies get no debug info).
+# CARGO_PROFILE_DEV_DEBUG still overrides the workspace crates.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
