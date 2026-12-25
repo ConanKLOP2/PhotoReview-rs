@@ -66,7 +66,8 @@ fn originals_load_only_past_the_preview_selected_cell_first_and_fit_shows_the_pr
 
     // 500 DIP wide, still under the 600 pixels of the preview.
     gesture(&mut f, CompareGesture::ZoomIn);
-    assert!(f.presenter.is_idle());
+    f.pump_until_idle();
+    assert_eq!(decoder.total_original_decodes(), 0);
 
     gesture(&mut f, CompareGesture::ActualSize);
     assert!(decoder.wait_started(RIGHT), "the selected cell goes first");
@@ -133,7 +134,7 @@ fn a_raw_without_the_full_decoder_is_never_decoded_again_and_says_preview_only()
 
     gesture(&mut f, CompareGesture::ActualSize);
 
-    assert!(f.presenter.is_idle());
+    f.pump_until_idle();
     assert_eq!(decoder.total_original_decodes(), 0);
     assert!(
         f.presenter
@@ -167,7 +168,8 @@ fn a_layout_change_alone_loads_the_originals_and_releases_them_again() {
     let mut f = pair(Arc::clone(&decoder), [LEFT, RIGHT]);
     // 500 DIP wide, still under the 600 pixels of the preview.
     gesture(&mut f, CompareGesture::ZoomIn);
-    assert!(f.presenter.is_idle());
+    f.pump_until_idle();
+    assert_eq!(decoder.total_original_decodes(), 0);
 
     resize(&mut f, 800.0);
     f.pump_until_idle();
