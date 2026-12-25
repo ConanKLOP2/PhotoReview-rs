@@ -37,7 +37,11 @@ fn frame(pixels: &PixelBuffer, homography: Homography) -> FuseFrame<'_> {
 }
 
 fn blend(frames: &[FuseFrame<'_>], strip_rows: usize, threads: usize) -> Fusion {
-    let options = FuseOptions { strip_rows, threads };
+    let options = FuseOptions {
+        strip_rows,
+        threads,
+        deghost: false,
+    };
     fuse(frames, &options, &CancelToken::new(), &mut |_, _| {}).expect("a picture")
 }
 
@@ -223,6 +227,7 @@ fn a_cancel_stops_before_the_next_strip_of_either_pass() {
     let options = FuseOptions {
         strip_rows: 64,
         threads: 1,
+        deghost: false,
     };
     // 430 rows are 7 strips, gone through twice.
     for stop_after in [1, 8, 14] {
