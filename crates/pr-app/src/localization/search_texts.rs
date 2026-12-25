@@ -123,6 +123,10 @@ pub enum SearchText<'a> {
         offline: usize,
     },
     Narrow,
+    /// A library search runs.
+    Searching,
+    /// Its result came after the user went on, so it was not shown.
+    SearchDone,
     NotRun {
         detail: &'a str,
     },
@@ -411,6 +415,12 @@ pub fn text(code: &str, sentence: SearchText<'_>) -> String {
             code,
             "More than 20,000 photos match. Narrow the search.",
             "Hơn 20.000 ảnh khớp. Hãy thu hẹp điều kiện.",
+        ),
+        T::Searching => pick(code, "Searching…", "Đang tìm…"),
+        T::SearchDone => pick(
+            code,
+            "Search finished. Run the filter again to see the result.",
+            "Đã tìm xong. Chạy lại bộ lọc để xem.",
         ),
         T::NotRun { detail } => pick(
             code,

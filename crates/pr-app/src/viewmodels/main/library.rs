@@ -502,12 +502,13 @@ impl MainViewModel {
         search: Option<ActiveSearch>,
     ) -> ChangeSet {
         // Rust-only: a library search that still runs would replace the view asked for now.
-        self.cancel_library_search();
+        let mut stopped = self.cancel_library_search();
         if filter.is_empty() && sort.is_none() && collection.is_none() && search.is_none() {
-            return self.clear_library_view();
+            stopped.merge(self.clear_library_view());
+            return stopped;
         }
         if self.library.index.is_none() {
-            return ChangeSet::default();
+            return stopped;
         }
         // A newer view: an Undo must not replace it by the one a batch emptied.
         self.library.parked = None;
@@ -530,7 +531,8 @@ impl MainViewModel {
             keep_status: false,
         });
         self.request_view_values();
-        let mut result = self.try_apply_view();
+        let mut result = stopped;
+        result.merge(self.try_apply_view());
         self.note_shown_collection(before.as_deref(), &mut result);
         // A request that waits changes no list; its tick must still appear.
         self.note_library_values(&mut result);
@@ -548,11 +550,11 @@ impl MainViewModel {
 
     /// Show every photo again in folder order; the photo on screen stays. What was read stays known.
     pub fn clear_library_view(&mut self) -> ChangeSet {
-        self.cancel_library_search();
+        let mut result = self.cancel_library_search();
         let before = self.library_collection().map(str::to_owned);
         self.library.no_match = false;
         self.library.parked = None;
-        let mut result = self.drop_library_view();
+        result.merge(self.drop_library_view());
         self.note_shown_collection(before.as_deref(), &mut result);
         self.note_library_values(&mut result);
         result

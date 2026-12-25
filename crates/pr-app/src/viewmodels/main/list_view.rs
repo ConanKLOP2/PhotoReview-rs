@@ -265,11 +265,6 @@ impl MainViewModel {
         })
     }
 
-    /// Which list is on screen, for [`Self::shows_list`].
-    pub(super) fn shown_list_id(&self) -> Option<(ListOf, String)> {
-        self.list.shown.as_ref().map(|list| (list.of(), list.name.clone()))
-    }
-
     /// The list `id` is the one on screen, perhaps read again since.
     pub(super) fn shows_list(&self, id: Option<&(ListOf, String)>) -> bool {
         id.is_some_and(|(of, name)| self.list.shown.as_ref().is_some_and(|list| list.is(*of, name)))
@@ -371,12 +366,13 @@ impl MainViewModel {
     /// Back to the folder shown before the list. A search over the library can be run with no folder open: then the
     /// folder of the current photo is opened, and a list that is not on screen yet is given up.
     pub fn leave_list_view(&mut self) -> ChangeSet {
-        self.cancel_library_search();
+        let mut result = self.cancel_library_search();
         if self.list.asked().is_none() {
-            return ChangeSet::default();
+            return result;
         }
         if let Some(folder) = self.shown_folder.clone() {
-            return self.open_folder_of_list(&folder, None);
+            result.merge(self.open_folder_of_list(&folder, None));
+            return result;
         }
         let current = self
             .list
@@ -384,10 +380,11 @@ impl MainViewModel {
             .as_ref()
             .and_then(|_| self.catalog.current())
             .map(|entry| entry.path().to_owned());
-        match current.as_deref().and_then(get_directory_name) {
+        result.merge(match current.as_deref().and_then(get_directory_name) {
             Some(folder) => self.open_folder_of_list(&folder, current.as_deref()),
             None => self.abandon_list_load(),
-        }
+        });
+        result
     }
 
     /// Ends the scan of a list that is still read; what is on screen stays.

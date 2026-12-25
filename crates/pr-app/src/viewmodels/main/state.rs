@@ -1595,7 +1595,6 @@ impl MainViewModel {
         result.merge(self.try_apply_view());
         // Rust-only (L8): last, so that the status line of the action does not cover it.
         result.merge(self.report_follow_failures());
-        result.merge(self.report_version_failures());
         // Rust-only (W4): Develop may wait for a photo that is on screen now.
         result.merge(self.sync_develop_intent());
         result

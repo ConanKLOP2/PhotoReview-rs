@@ -232,6 +232,10 @@ impl MainViewModel {
                     Some(job) if job.id == id => job.phase = Phase::Running(Some(stage)),
                     _ => return ChangeSet::default(),
                 }
+                // A failure reported while the job runs stays; the next photo clears it and progress shows again.
+                if self.failure_on_status_line() {
+                    return ChangeSet::default();
+                }
                 self.show_merge_progress()
             }
             MergeEvent::Done { id, result } => {
@@ -255,9 +259,8 @@ impl MainViewModel {
         };
         let (asked, cancel, options) = (asked.clone(), job.cancel.clone(), job.options);
         let kind = options.kind;
-        let canceled = of_kind(kind, merge_texts::canceled, panorama::canceled);
         if cancel.is_canceled() || self.is_closed {
-            return Err(self.show_merge_text(canceled));
+            return Err(self.show_merge_canceled(kind));
         }
         let seen = match seen {
             Ok(seen) => seen,
@@ -308,7 +311,7 @@ impl MainViewModel {
         }
         // The dialog ran a nested loop.
         if cancel.is_canceled() || self.is_closed {
-            return Err(self.show_merge_text(canceled));
+            return Err(self.show_merge_canceled(kind));
         }
         if self.clock.current_folder() != folder_before
             || !self.export_set_unchanged(asked.epoch, asked.list, &asked.selected)
@@ -405,11 +408,9 @@ impl MainViewModel {
                     }
                     text
                 });
-                self.set_status_text(&text)
+                self.set_status_beside_failure(&text)
             }
-            Err(MergeFailure::Canceled) => {
-                self.show_merge_text(of_kind(kind, merge_texts::canceled, panorama::canceled))
-            }
+            Err(MergeFailure::Canceled) => self.show_merge_canceled(kind),
             Err(failure) => {
                 let (what, failed): (_, fn(&str, &MergeFailure) -> String) = match kind {
                     MergeKind::Blend => ("Blend", merge_texts::failed),
@@ -420,6 +421,26 @@ impl MainViewModel {
                 self.set_failure_status(&text)
             }
         }
+    }
+
+    fn failure_on_status_line(&self) -> bool {
+        self.event_status.failed && !self.event_status.text.is_empty()
+    }
+
+    /// Shows `text`, the late outcome of work the user went on beside; a failure shown meanwhile stays above it.
+    pub(super) fn set_status_beside_failure(&mut self, text: &str) -> ChangeSet {
+        if self.failure_on_status_line() {
+            let both = format!("{}\n{text}", self.event_status.text);
+            self.set_failure_status(&both)
+        } else {
+            self.set_status_text(text)
+        }
+    }
+
+    fn show_merge_canceled(&mut self, kind: MergeKind) -> ChangeSet {
+        let sentence = of_kind(kind, merge_texts::canceled, panorama::canceled);
+        let text = self.with_ctx(|ctx| sentence(ctx.texts.code()));
+        self.set_status_beside_failure(&text)
     }
 
     pub(super) fn show_merge_text(&mut self, sentence: fn(&str) -> String) -> ChangeSet {

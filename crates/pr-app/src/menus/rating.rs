@@ -1,5 +1,5 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, R5b): the rating submenu of the right-click menu. It is
-//! appended after the C# items, and only with rating on, so the C# menu stays as it is.
+//! appended after the C# items, and only with rating on, so the C# menu stays as it is. It ends with "Add keywords".
 
 use pr_core::metadata::{Flag, Label, Rating, XmpChange, XmpMetadata};
 use pr_core::settings::app_settings::AppSettings;
@@ -8,14 +8,17 @@ use pr_core::settings::context_menu::ContextMenuItemId;
 use crate::input::key_id::KeyId;
 use crate::input::primitives::KeyModifiers;
 use crate::input::review_command::ReviewCommand;
-use crate::input::shortcut_router::{RouteState, ShortcutRouter};
+use crate::input::shortcut_router::{RouteState, ShortcutRouter, SurveyKeys, WorkspaceKeys};
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::localization::keyword_texts;
 use crate::menus::builder::{display_key_name, separator};
 use crate::menus::model::{MenuItemKind, MenuItemModel};
 use crate::services::shortcut_key_name::try_parse;
 
 /// Id of the submenu.
 pub const SUBMENU_ID: &str = "Rating";
+/// Id of the entry that asks for keywords.
+pub const ADD_KEYWORDS_ID: &str = "Rating.AddKeywords";
 
 struct Entry {
     id: &'static str,
@@ -134,6 +137,27 @@ fn drop_in(items: &mut [MenuItemModel], router: &ShortcutRouter, settings: &AppS
     }
 }
 
+/// Off where Ctrl+K does not add keywords (see the shortcut router), bindings of the user aside.
+fn add_keywords_entry(router: &ShortcutRouter, language_code: &str, state: RouteState) -> MenuItemModel {
+    let edits_in_classic = state.is_edit_mode && state.workspace == WorkspaceKeys::Off;
+    let tool_open = matches!(
+        state.workspace,
+        WorkspaceKeys::Crop | WorkspaceKeys::Mask | WorkspaceKeys::Pick
+    );
+    let routed = router.try_resolve(KeyId::K, KeyId::NONE, KeyModifiers::CONTROL, state);
+    let text = keyword_texts::menu_entry(language_code);
+    MenuItemModel {
+        id: ADD_KEYWORDS_ID.to_owned(),
+        kind: MenuItemKind::Command,
+        text: text.clone(),
+        shortcut_text: (routed == Some(ReviewCommand::ADD_KEYWORDS)).then(|| "Ctrl+K".to_owned()),
+        is_enabled: !(edits_in_classic || tool_open || state.survey == SurveyKeys::Open),
+        is_checked: false,
+        children: Vec::new(),
+        automation_name: Some(text),
+    }
+}
+
 /// A separator and the submenu. A key is shown only where it rates now (a key the user bound keeps its meaning, and in
 /// edit mode no key rates).
 pub fn entries(
@@ -148,7 +172,7 @@ pub fn entries(
         rating_enabled: true,
         ..route
     };
-    let children = table()
+    let mut children: Vec<MenuItemModel> = table()
         .into_iter()
         .enumerate()
         .map(|(position, slot)| {
@@ -173,6 +197,8 @@ pub fn entries(
             }
         })
         .collect();
+    children.push(separator(format!("Separator.{SUBMENU_ID}.Keywords")));
+    children.push(add_keywords_entry(&router, language_code, state));
     let title = text_for(language_code, FeatureText::RatingMenu);
     [
         separator(format!("Separator.{SUBMENU_ID}")),
