@@ -81,6 +81,7 @@ mod journal_reconcile_recycle_bin;
 mod journal_startup_recovery;
 mod library_collections;
 mod library_index;
+mod library_query;
 mod library_view;
 mod m5_checker_skip_ws_killers;
 mod m5_perf_sha256_killers;
