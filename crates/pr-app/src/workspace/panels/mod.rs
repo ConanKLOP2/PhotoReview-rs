@@ -46,6 +46,7 @@ pub mod library_roots;
 pub mod mask_overlay;
 pub mod masks;
 pub mod navigator;
+pub mod neutral_pick;
 pub mod presets;
 pub mod rating;
 pub mod searches;
@@ -212,6 +213,7 @@ registry! {
     FilterBar => filter_bar, FilterBar;
     Crop => crop, Photo;
     MaskOverlay => mask_overlay, Photo;
+    NeutralPick => neutral_pick, Photo;
     ToolRating => tool_rating, Toolbar;
     ToolSort => tool_sort, Toolbar;
     ToolZoom => tool_zoom, Toolbar;
@@ -251,7 +253,8 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
                 | PanelKind::History
                 | PanelKind::Masks
                 | PanelKind::Crop
-                | PanelKind::MaskOverlay => !library,
+                | PanelKind::MaskOverlay
+                | PanelKind::NeutralPick => !library,
                 PanelKind::Folders
                 | PanelKind::LibraryRoots
                 | PanelKind::Filters

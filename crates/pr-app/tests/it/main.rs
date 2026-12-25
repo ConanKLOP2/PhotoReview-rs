@@ -316,6 +316,7 @@ mod workspace_lens;
 mod workspace_masks;
 mod workspace_menu_panels;
 mod workspace_navigator;
+mod workspace_neutral;
 mod workspace_panels;
 mod workspace_sharpness;
 mod workspace_spots;

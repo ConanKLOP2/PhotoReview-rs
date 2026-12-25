@@ -1058,8 +1058,8 @@ impl DevelopLoader {
             .filter(|&(width, height)| width > 0 && height > 0)
     }
 
-    /// The unedited picture of the photo on screen.
-    pub(crate) fn uncropped_base(&self, clock: &GenerationClock) -> Option<PlatformImage> {
+    /// The photo on screen before its look.
+    pub(crate) fn unedited_image(&self, clock: &GenerationClock) -> Option<PlatformImage> {
         self.current
             .as_ref()
             .filter(|current| clock.is_navigation_current(current.token))

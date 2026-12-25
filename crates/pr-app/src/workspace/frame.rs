@@ -57,6 +57,8 @@ pub struct FrameInfo {
     pub cropping: bool,
     /// The mask tool is open: the centre takes every press, too.
     pub masking: bool,
+    /// The neutral point picker is open: the photo takes the press.
+    pub picking: bool,
     /// The parameter the edit keys change; `None` outside edit mode.
     pub edit_param: Option<EditParam>,
     /// The photo edit mode is on.

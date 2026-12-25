@@ -867,9 +867,9 @@ impl ImagePresenter {
         self.develop.uncropped_size(&self.clock)
     }
 
-    /// Rust-only (spot tool): the unedited picture of the photo on screen; never reads a file.
-    pub(crate) fn uncropped_base(&self) -> Option<PlatformImage> {
-        self.develop.uncropped_base(&self.clock)
+    /// Rust-only (Develop): the photo on screen before its look, for a job that reads its pixels; never reads a file.
+    pub fn unedited_image(&self) -> Option<PlatformImage> {
+        self.develop.unedited_image(&self.clock)
     }
 
     /// Rust-only (E4): the look stopped changing; a full-resolution image on screen is edited too.

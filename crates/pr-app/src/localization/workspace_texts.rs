@@ -126,6 +126,14 @@ pub enum WorkspaceText {
     MasksFull,
     /// The recycle key while the mask tool is open.
     MaskNoRecycle,
+    /// The button of the neutral point picker.
+    PickNeutral,
+    /// The status line while the picker waits for a click.
+    PickNeutralHint,
+    NeutralTooDark,
+    NeutralClipped,
+    /// The clicked spot could not be read.
+    NeutralUnreadable,
     /// A history step that changed the masks.
     LocalEdit,
     /// The button of the spot tool.
@@ -243,6 +251,11 @@ impl WorkspaceText {
         Self::MaskDone,
         Self::MasksFull,
         Self::MaskNoRecycle,
+        Self::PickNeutral,
+        Self::PickNeutralHint,
+        Self::NeutralTooDark,
+        Self::NeutralClipped,
+        Self::NeutralUnreadable,
         Self::LocalEdit,
         Self::SpotTool,
         Self::SpotToolTip,
@@ -356,6 +369,11 @@ fn english(text: WorkspaceText) -> String {
         WorkspaceText::MaskDone => "Done".to_owned(),
         WorkspaceText::MasksFull => "A photo can hold up to 8 masks".to_owned(),
         WorkspaceText::MaskNoRecycle => "Close the mask tool (Esc) before deleting a photo".to_owned(),
+        WorkspaceText::PickNeutral => "Pick neutral point".to_owned(),
+        WorkspaceText::PickNeutralHint => "Click something that should be grey (Esc to cancel)".to_owned(),
+        WorkspaceText::NeutralTooDark => "This spot is too dark: click a lighter grey".to_owned(),
+        WorkspaceText::NeutralClipped => "This spot is clipped: click a darker grey".to_owned(),
+        WorkspaceText::NeutralUnreadable => "This spot could not be read".to_owned(),
         WorkspaceText::LocalEdit => "Local edit".to_owned(),
         WorkspaceText::SpotTool => "Spot".to_owned(),
         WorkspaceText::SpotToolTip => "Removes dust and small blemishes with up to 64 round spots on fairly even \
@@ -471,6 +489,11 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::MaskDone => "Xong".to_owned(),
         WorkspaceText::MasksFull => "Mỗi ảnh chỉ có tối đa 8 vùng chỉnh".to_owned(),
         WorkspaceText::MaskNoRecycle => "Đóng công cụ vùng chỉnh (Esc) rồi mới xoá ảnh".to_owned(),
+        WorkspaceText::PickNeutral => "Chọn điểm xám".to_owned(),
+        WorkspaceText::PickNeutralHint => "Bấm vào chỗ đáng lẽ phải xám (Esc để huỷ)".to_owned(),
+        WorkspaceText::NeutralTooDark => "Chỗ này quá tối: hãy bấm vào vùng xám sáng hơn".to_owned(),
+        WorkspaceText::NeutralClipped => "Chỗ này bị cháy sáng: hãy bấm vào vùng xám tối hơn".to_owned(),
+        WorkspaceText::NeutralUnreadable => "Không đọc được chỗ này".to_owned(),
         WorkspaceText::LocalEdit => "Chỉnh cục bộ".to_owned(),
         WorkspaceText::SpotTool => "Xoá vết".to_owned(),
         WorkspaceText::SpotToolTip => "Xoá bụi và vết nhỏ bằng tối đa 64 vòng tròn trên nền khá đều màu; không dùng \

@@ -11,6 +11,9 @@
 //! photo being left. Before/After shows the unedited photo through the presenter's display look; any change of the
 //! recipe, another photo and the end of the mode turn it off.
 //!
+//! The neutral point picker sets the white balance from one click on the photo: the pixels are read on a worker, and
+//! the change is one history step.
+//!
 //! The preset file is read when edit mode opens and after a save, one job at a time on a worker. A window close waits
 //! for a preset save.
 
@@ -28,6 +31,7 @@ use pr_core::library::json_store::StoreError;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::eq_ignore_case;
+use pr_imaging::develop::neutral::{NeutralError, WhiteBalance, pick_white_balance};
 
 use super::masks::{MaskTool, SpotFinder, SpotSearch, find_spot_source};
 use super::state::{ChangeSet, MainEvent, MainViewModel};
@@ -51,6 +55,7 @@ const OPEN_THREAD: &str = "PhotoReviewRs.EditOpen";
 const DELAY_THREAD: &str = "PhotoReviewRs.EditDelay";
 const SAVE_THREAD: &str = "PhotoReviewRs.EditSave";
 const PRESET_THREAD: &str = "PhotoReviewRs.Presets";
+const PICK_THREAD: &str = "PhotoReviewRs.EditPick";
 
 /// Work on the preset file.
 #[derive(Debug, Clone)]
@@ -78,6 +83,11 @@ pub enum EditEvent {
     Saved { result: Result<(), StoreError> },
     /// The search for the source of the spot placed with `id` ended.
     SpotFound { id: u64, source: Option<Point> },
+    /// The pixels of the spot clicked with the neutral point picker were read.
+    Picked {
+        id: u64,
+        result: Result<WhiteBalance, NeutralError>,
+    },
     /// The running preset job ended.
     Presets {
         /// What the save did; `None` for a job that only reads.
@@ -114,6 +124,13 @@ pub(super) enum Gesture {
     Drag,
 }
 
+/// The open neutral point picker.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Picking {
+    /// The id of the job that reads the spot clicked last.
+    job: Option<u64>,
+}
+
 /// Edit mode on one photo.
 pub(super) struct Session {
     photo: String,
@@ -138,6 +155,8 @@ pub(super) struct Session {
     pub(super) masking: Option<MaskTool>,
     /// The spots that wait for their source, oldest first.
     pub(super) spot_searches: Vec<SpotSearch>,
+    /// The neutral point picker is open.
+    pub(super) picking: Option<Picking>,
     /// The frame and the size of the whole photo as last seen on screen: it stays while a turned photo is rendered.
     frame: Cell<Option<(CropRect, (i32, i32))>>,
     /// A drag begun under another number is stale: another photo, or a drag cancelled or interrupted by a key while
@@ -266,6 +285,15 @@ fn reset_recipe(recipe: EditRecipe, keeps_masks: bool) -> EditRecipe {
     EditRecipe {
         locals: recipe.locals.filter(|_| keeps_masks),
         ..EditRecipe::default()
+    }
+}
+
+/// The pair of sliders a picked neutral point sets.
+fn with_white_balance(recipe: EditRecipe, balance: WhiteBalance) -> EditRecipe {
+    EditRecipe {
+        temperature: balance.temperature,
+        tint: balance.tint,
+        ..recipe
     }
 }
 
@@ -825,6 +853,7 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let mut result = self.close_masks();
+        result.merge(self.close_neutral_pick());
         result.merge(self.interrupt_drag());
         if let Some(session) = self.edit.session.as_mut() {
             session.set_param(EditParam::CropSize);
@@ -947,6 +976,145 @@ impl MainViewModel {
             metadata: true,
             workspace: self.workspace_layout_on(),
             ..ChangeSet::default()
+        }
+    }
+
+    /// The neutral point picker is open.
+    pub fn is_picking_neutral(&self) -> bool {
+        self.edit
+            .session
+            .as_ref()
+            .is_some_and(|session| session.picking.is_some())
+    }
+
+    /// Opens the neutral point picker on the `photo` and folder load the button was built for, or closes it. It takes
+    /// the place of the crop frame and of the mask tool. Refused outside the workspace and like [`Self::edit_drag`].
+    pub fn toggle_neutral_pick(&mut self, photo: &str, folder_epoch: i64) -> ChangeSet {
+        if !self.workspace_layout_on() || !self.takes_commands_for(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        if self.is_picking_neutral() {
+            return self.close_neutral_pick();
+        }
+        let mut result = self.close_crop();
+        result.merge(self.close_masks());
+        result.merge(self.interrupt_drag());
+        result.merge(self.set_before_after(false));
+        let Some(session) = self.edit.session.as_mut() else {
+            return result;
+        };
+        session.picking = Some(Picking { job: None });
+        result.merge(self.crop_changed());
+        result.merge(self.show_edit_status());
+        result
+    }
+
+    /// Closes the neutral point picker; a spot still being read is dropped. Without the picker nothing happens.
+    pub fn close_neutral_pick(&mut self) -> ChangeSet {
+        let open = self.edit.session.as_mut().and_then(|session| session.picking.take());
+        if open.is_none() {
+            return ChangeSet::default();
+        }
+        let mut result = self.crop_changed();
+        result.merge(self.show_edit_status());
+        result
+    }
+
+    /// The look of the recipe and the size of the upright photo, while the picker is open and the screen shows a
+    /// picture of that size: only then does a position on screen say where it lies on the photo.
+    pub fn neutral_frame(&self) -> Option<(EditLook, (i32, i32))> {
+        if !self.is_picking_neutral() || self.is_before_shown() {
+            return None;
+        }
+        let look = EditLook::of(&self.edit_recipe()?);
+        let (width, height) = self.presenter.uncropped_size()?;
+        let shown = (
+            self.presenter.current_original_width(),
+            self.presenter.current_original_height(),
+        );
+        (shown == look.size(width, height)).then_some((look, (width, height)))
+    }
+
+    /// The photo was clicked at `at` (fractions of the photo as it is shown) with the picker: the spot is read on a
+    /// worker. Of several clicks the last one counts.
+    pub fn pick_neutral(&mut self, photo: &str, folder_epoch: i64, at: PointD) -> ChangeSet {
+        let inside = 0.0..=1.0;
+        if !self.workspace_layout_on()
+            || !self.takes_commands_for(photo, folder_epoch)
+            || !inside.contains(&at.x)
+            || !inside.contains(&at.y)
+        {
+            return ChangeSet::default();
+        }
+        let (Some((look, upright)), Some(base)) = (self.neutral_frame(), self.presenter.unedited_image()) else {
+            return ChangeSet::default();
+        };
+        let (width, height) = look.size(upright.0, upright.1);
+        let from = look.source_point(
+            at.x * f64::from(width) - 0.5,
+            at.y * f64::from(height) - 0.5,
+            upright.0,
+            upright.1,
+        );
+        let id = self.edit.take_id();
+        let Some(picking) = self.edit.session.as_mut().and_then(|session| session.picking.as_mut()) else {
+            return ChangeSet::default();
+        };
+        picking.job = Some(id);
+        let inbox = self.inbox.clone();
+        self.runner.run(
+            PICK_THREAD,
+            Box::new(move || {
+                let read = || {
+                    base.as_pixels()
+                        .ok_or(NeutralError::Unreadable)
+                        .and_then(|pixels| pick_white_balance(pixels, from, upright))
+                };
+                let result = catch_job(read, |_| Err(NeutralError::Unreadable));
+                inbox.send(MainEvent::Edit(EditEvent::Picked { id, result }));
+            }),
+        );
+        ChangeSet::default()
+    }
+
+    /// The spot was read. A grey one sets the white balance as one step and closes the picker; a refused one leaves it
+    /// open for another click.
+    fn on_neutral_picked(&mut self, id: u64, result: Result<WhiteBalance, NeutralError>) -> ChangeSet {
+        let Some(picking) = self
+            .edit
+            .session
+            .as_mut()
+            .and_then(|session| session.picking.as_mut())
+            .filter(|picking| picking.job == Some(id))
+        else {
+            return ChangeSet::default();
+        };
+        picking.job = None;
+        match result {
+            Ok(balance) => {
+                if !self.deferred.is_empty() {
+                    return ChangeSet::default();
+                }
+                // Rust-only (multi-select): the running write of many photos must not be overtaken.
+                if self.batch_edit_running() {
+                    return self.show_operation_busy();
+                }
+                let mut changes = self.close_neutral_pick();
+                if let Some(session) = self.edit.session.as_mut() {
+                    session.set_param(EditParam::Temperature);
+                }
+                changes.merge(self.change_edit(Gesture::Step, move |_, recipe| with_white_balance(recipe, balance)));
+                changes
+            }
+            Err(error) => {
+                let refusal = match error {
+                    NeutralError::TooDark => WorkspaceText::NeutralTooDark,
+                    NeutralError::Clipped => WorkspaceText::NeutralClipped,
+                    NeutralError::Outside | NeutralError::Unreadable => WorkspaceText::NeutralUnreadable,
+                };
+                let text = self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), refusal));
+                self.set_edit_status(text)
+            }
         }
     }
 
@@ -1451,6 +1619,7 @@ impl MainViewModel {
             cropping: None,
             masking: None,
             spot_searches: Vec::new(),
+            picking: None,
             frame: Cell::new(None),
             gesture: open_id,
             area_gesture: open_id,
@@ -1533,6 +1702,10 @@ impl MainViewModel {
             // The status line may read the same while another parameter is chosen: the panel repaints.
             result.metadata = true;
             return result;
+        }
+        if session.picking.is_some() {
+            let text = self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::PickNeutralHint));
+            return self.set_edit_status(text);
         }
         // The chosen parameter of the photo is not what the mask tool changes.
         if session.masking.is_some() {
@@ -1625,6 +1798,7 @@ impl MainViewModel {
             }
             EditEvent::Saved { result } => self.on_edit_saved(result),
             EditEvent::SpotFound { id, source } => self.on_spot_found(id, source),
+            EditEvent::Picked { id, result } => self.on_neutral_picked(id, result),
             EditEvent::Presets { saved, list } => self.on_presets_done(saved, list),
         }
     }

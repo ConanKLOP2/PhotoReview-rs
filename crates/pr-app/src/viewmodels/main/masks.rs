@@ -568,7 +568,7 @@ impl MainViewModel {
             result.merge(self.spot_status(WorkspaceText::SpotsFull));
             return result;
         }
-        let Some(base) = self.presenter.uncropped_base() else {
+        let Some(base) = self.presenter.unedited_image() else {
             return result;
         };
         let id = self.edit.take_id();
@@ -790,7 +790,11 @@ impl MainViewModel {
         if !spots {
             session.spot_searches.clear();
         }
-        let mut result = if opens { self.toggle_fit() } else { ChangeSet::default() };
+        // With the tool set, so that the picker's hint leaves the status line.
+        let mut result = self.close_neutral_pick();
+        if opens {
+            result.merge(self.toggle_fit());
+        }
         result.merge(self.crop_changed());
         result
     }

@@ -1,7 +1,7 @@
 //! Rust-only (no C# counterpart): the Develop panel (steps W6 and W10): one value text and one mouse slider per edit
 //! parameter but those of the tone curve ([`super::curve`]), the colour mix ([`super::colour_mix`]), sharpening and
-//! noise ([`super::sharpness`]), the vignette ([`super::effects`]) and the crop ([`super::geometry`]), Reset all and
-//! Before/After. While the row of the chosen
+//! noise ([`super::sharpness`]), the vignette ([`super::effects`]) and the crop ([`super::geometry`]), Reset all,
+//! Before/After and the neutral point picker ([`super::neutral_pick`]). While the row of the chosen
 //! parameter is on screen the overlay's edit panel is hidden (`develop_values_visible`). The rows themselves are in
 //! [`edit_rows`].
 
@@ -21,6 +21,7 @@ use crate::workspace::scene::ItemKind;
 /// [`edit_rows`], the buttons these.
 const RESET_CODE: u32 = 128;
 const BEFORE_CODE: u32 = 129;
+const PICK_CODE: u32 = 130;
 
 /// What the commands of one scene are for. A press begun under another target does nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +59,8 @@ pub struct Snapshot {
     pub target: Option<Target>,
     /// The unedited photo is on screen.
     pub before: bool,
+    /// The neutral point picker is open.
+    pub picking: bool,
 }
 
 impl Snapshot {
@@ -87,6 +90,8 @@ pub enum Command {
     Choose(EditParam),
     ResetAll,
     BeforeAfter,
+    /// Opens the neutral point picker, or closes it.
+    PickNeutral,
     /// Opens the crop frame, or closes it and keeps the crop.
     Crop,
     KeepRatio,
@@ -119,6 +124,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
         chosen: vm.edit_param(),
         target: Some(target),
         before: vm.is_before_shown(),
+        picking: vm.is_picking_neutral(),
     }
 }
 
@@ -159,6 +165,17 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         },
         true,
     );
+    let pick = out.text(WorkspaceText::PickNeutral);
+    let area = out.row(ROW);
+    out.push(
+        target.index(PICK_CODE),
+        area,
+        ItemKind::Button {
+            text: pick,
+            active: snapshot.picking,
+        },
+        true,
+    );
 }
 
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
@@ -174,6 +191,7 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
         (Some(param), outcome) => slider_command(param, outcome, item)?,
         (None, Outcome::Click { .. }) if code == RESET_CODE => Command::ResetAll,
         (None, Outcome::Click { .. }) if code == BEFORE_CODE => Command::BeforeAfter,
+        (None, Outcome::Click { .. }) if code == PICK_CODE => Command::PickNeutral,
         _ => return None,
     };
     Some(Action {
@@ -223,6 +241,7 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         Command::Choose(param) => vm.edit_choose(photo, epoch, param),
         Command::ResetAll => vm.edit_reset_all(photo, epoch),
         Command::BeforeAfter => vm.toggle_before_after(),
+        Command::PickNeutral => vm.toggle_neutral_pick(photo, epoch),
         Command::Crop => vm.toggle_crop(),
         Command::KeepRatio => vm.toggle_crop_ratio(),
         Command::Turn(turns) => vm.edit_turn(photo, epoch, turns),

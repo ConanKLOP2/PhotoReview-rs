@@ -196,6 +196,7 @@ impl MainViewModel {
             develop_available: has_images && self.edit.source.is_some(),
             cropping: self.is_cropping(),
             masking: self.is_masking(),
+            picking: self.is_picking_neutral(),
             edit_param: self.edit_param(),
             edit_photo: self.edit_photo().map(str::to_owned),
             language: self.language_code(),
@@ -272,6 +273,9 @@ impl MainViewModel {
         if self.is_masking() {
             return WorkspaceKeys::Mask;
         }
+        if self.is_picking_neutral() {
+            return WorkspaceKeys::Pick;
+        }
         if self.is_edit_mode() || self.develop_wished() {
             return WorkspaceKeys::Develop;
         }
@@ -347,6 +351,7 @@ impl MainViewModel {
             result.merge(self.set_before_after(false));
             result.merge(self.close_crop());
             result.merge(self.close_masks());
+            result.merge(self.close_neutral_pick());
             self.workspace.grid = false;
             self.forget_develop_wish();
             // Classic never has a selection.
@@ -570,9 +575,12 @@ impl MainViewModel {
         workspace_change()
     }
 
-    /// Esc: the mask tool closes; the crop frame closes and gives the old crop back; Develop to Loupe; Compare and Survey to the previous view;
+    /// Esc: the neutral point picker or the mask tool closes; the crop frame closes and gives the old crop back; Develop to Loupe; Compare and Survey to the previous view;
     /// a selection is cleared; Loupe to Grid; in the grid nothing. Never closes the window.
     fn workspace_escape(&mut self) -> ChangeSet {
+        if self.is_picking_neutral() {
+            return self.close_neutral_pick();
+        }
         if self.is_masking() {
             return self.close_masks();
         }
