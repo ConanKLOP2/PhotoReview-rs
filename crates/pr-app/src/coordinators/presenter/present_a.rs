@@ -128,6 +128,8 @@ impl ImagePresenter {
         self.develop.on_navigation(&path); // Rust-only (E3): and the edits of the previous photo
         self.shown_look = None; // Rust-only (E7): the info of this photo must not be reshaped by it
         self.preload.notify_navigation(index);
+        // A held key passes photos faster than a full decode ends: it waits as long as the viewer preview does.
+        self.zoom_detail.set_burst_delay(self.preload.get_viewer_decode_delay());
 
         let perf_path_id = if perf { perf::path_id(&path) } else { String::new() };
         if perf {

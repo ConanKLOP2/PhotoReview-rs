@@ -90,6 +90,19 @@ impl PreviewImageService {
     /// Rust only: a request that waits for a holder past `handle::ORIGINAL_HOLDER_HANG_LIMIT` fails with
     /// `Decode(DecodeError::Busy)` instead of waiting forever.
     pub fn decode_original(&self, path: &str, source_key: &ImageCacheKey, token: &CancelToken) -> PreviewHandle {
+        self.decode_original_after(path, source_key, token, Duration::ZERO)
+    }
+
+    /// [`Self::decode_original`] whose thread first waits `start_delay` (cancellable, without holding the gate), so a
+    /// request superseded during a key-held burst never starts a decode that cannot be stopped. The token check and the
+    /// RAM hit stay immediate.
+    pub fn decode_original_after(
+        &self,
+        path: &str,
+        source_key: &ImageCacheKey,
+        token: &CancelToken,
+        start_delay: Duration,
+    ) -> PreviewHandle {
         if token.is_canceled() {
             return PreviewHandle::ready(Err(PreviewError::Canceled));
         }
@@ -119,6 +132,9 @@ impl PreviewImageService {
         let job = move || {
             PhotoReviewPerf::set_nav_context(perf_nav);
             let result = run_catching(|| {
+                if !start_delay.is_zero() {
+                    wait_cancellable(start_delay, &token).map_err(|_| PreviewError::Canceled)?;
+                }
                 // One full-resolution decode at a time; a superseded request waits here and is dropped.
                 let _permit = inner.acquire_original_slot(&token)?;
                 // Last point where a superseded request can be dropped.
