@@ -13,12 +13,13 @@ use pr_app::coordinators::export::{
 use pr_core::abstractions::FileSystem;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{
-    DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage,
+    DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage, SourceBytes,
 };
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
-use pr_imaging::develop::render::render_look_cancellable;
+use pr_imaging::develop::render::render_look_owned;
 use pr_imaging::develop::{CropRecipe, Look, ToneRecipe};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
+use pr_platform_win::wic::export_exif::ExportExif;
 use pr_shell::composition::exporter::{FullRawDecode, WicJpegExporter};
 use pr_test_support::{FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan};
 
@@ -54,6 +55,8 @@ struct Decoder {
     calls: Mutex<usize>,
     /// The pixels of the last decode.
     decoded: Mutex<Weak<PixelBuffer>>,
+    /// The buffer id of the last decode.
+    decoded_id: Mutex<i64>,
 }
 
 impl ImageDecoder for Decoder {
@@ -67,6 +70,7 @@ impl ImageDecoder for Decoder {
         let image = picture(16, 8, self.degraded)?;
         if let PlatformImage::Pixels(pixels) = image.platform_image() {
             *lock(&self.decoded) = Arc::downgrade(pixels);
+            *lock(&self.decoded_id) = pixels.id();
         }
         Ok(image)
     }
@@ -88,10 +92,12 @@ fn exporter(file_system: Arc<dyn FileSystem>, decoder: Arc<Decoder>) -> (WicJpeg
         Box::new(|_: &str, _: &CancelToken| None),
         Box::new(|_: &str| None),
     )
-    .with_encoder(Box::new(move |pixels: &PixelBuffer, _quality: i32, _source: &[u8]| {
-        lock(&seen).push(pixels.bytes().expect("bytes").to_vec());
-        Ok(JPEG.to_vec())
-    }));
+    .with_encoder(Box::new(
+        move |pixels: &PixelBuffer, _quality: i32, _exif: &ExportExif| {
+            lock(&seen).push(pixels.bytes().expect("bytes").to_vec());
+            Ok(JPEG.to_vec())
+        },
+    ));
     (exporter, encoded)
 }
 
@@ -205,11 +211,11 @@ fn a_cancel_during_processing_resizes_nothing() {
     let during = cancel.clone();
     let (exporter, encoded) = exporter(disk.clone(), Arc::default());
     // A disposed picture: resizing it fails, so only a cancel seen before the resize gives `Canceled`.
-    let exporter = exporter.with_renderer(Box::new(move |_: &PixelBuffer, _: &Look, _: &CancelToken| {
+    let exporter = exporter.with_renderer(Box::new(move |_: Arc<PixelBuffer>, _: &Look, _: &CancelToken| {
         during.cancel();
         let mut pixels = PixelBuffer::allocate(16, 8, PixelLayout::Bgr32).expect("allocate");
         pixels.dispose();
-        Ok(Some(pixels))
+        Ok(Arc::new(pixels))
     }));
     let mut small = request(SOURCE);
     small.options.longest_side = Some(8);
@@ -229,10 +235,10 @@ fn a_cancel_during_the_render_leaves_no_file() {
     let (exporter, encoded) = exporter(disk.clone(), Arc::default());
     // The token the renderer is given is the export's: cancelling the export stops it.
     let exporter = exporter.with_renderer(Box::new(
-        move |pixels: &PixelBuffer, look: &Look, cancel: &CancelToken| {
+        move |pixels: Arc<PixelBuffer>, look: &Look, cancel: &CancelToken| {
             during.cancel();
             assert!(cancel.is_canceled());
-            render_look_cancellable(pixels, look, cancel)
+            render_look_owned(pixels, look, cancel)
         },
     ));
     let mut edited = request(SOURCE);
@@ -325,7 +331,7 @@ fn a_raw_uses_the_full_decode_when_it_is_offered() {
         Some(picture(32, 16, false).map_err(|error| ExportFailure::Decode(error.to_string())))
     });
     let exporter = WicJpegExporter::new(disk, decoder.clone(), full, Box::new(|_: &str| None))
-        .with_encoder(Box::new(|_: &PixelBuffer, _: i32, _: &[u8]| Ok(JPEG.to_vec())));
+        .with_encoder(Box::new(|_: &PixelBuffer, _: i32, _: &ExportExif| Ok(JPEG.to_vec())));
 
     let exported = run(&exporter, &request(raw)).expect("export");
 
@@ -347,32 +353,79 @@ fn a_raw_without_the_full_decode_is_reported_as_preview_only() {
 }
 
 #[test]
-fn the_decoded_buffer_is_released_before_an_edited_picture_is_encoded() {
+fn an_edited_export_holds_one_full_size_buffer_when_it_is_encoded() {
     let decoder = Arc::new(Decoder::default());
     let watched = Arc::clone(&decoder);
-    let alive = Arc::new(Mutex::new(Vec::new()));
-    let seen = Arc::clone(&alive);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&seen);
     let exporter = WicJpegExporter::new(
         disk(),
         decoder,
         Box::new(|_: &str, _: &CancelToken| None),
         Box::new(|_: &str| None),
     )
-    .with_encoder(Box::new(move |_: &PixelBuffer, _: i32, _: &[u8]| {
-        lock(&seen).push(lock(&watched.decoded).upgrade().is_some());
+    .with_encoder(Box::new(move |pixels: &PixelBuffer, _: i32, _: &ExportExif| {
+        let is_the_decoded_one = pixels.id() == *lock(&watched.decoded_id);
+        let decoded_alive = lock(&watched.decoded).upgrade().is_some();
+        lock(&record).push((is_the_decoded_one, decoded_alive));
         Ok(JPEG.to_vec())
     }));
-    let mut edited = request(SOURCE);
-    edited.edit.tone = ToneRecipe {
+    let mut toned = request(SOURCE);
+    toned.edit.tone = ToneRecipe {
         exposure: 100,
         ..ToneRecipe::default()
     };
+    let mut cropped = request(SOURCE);
+    cropped.edit.crop = Some(CropRecipe {
+        size: 500,
+        ..CropRecipe::default()
+    });
 
-    run(&exporter, &edited).expect("edited export");
+    run(&exporter, &toned).expect("toned export");
+    run(&exporter, &cropped).expect("cropped export");
     run(&exporter, &request(SOURCE)).expect("neutral export");
 
-    // The neutral export encodes the decoded buffer itself.
-    assert_eq!(*lock(&alive), [false, true]);
+    // A tone is painted over the decoded buffer (its first `Arc` is given up), a crop replaces it, and a neutral export
+    // encodes it as it is.
+    assert_eq!(*lock(&seen), [(true, false), (false, false), (true, true)]);
+}
+
+#[test]
+fn the_source_bytes_are_released_before_the_render() {
+    let handed = Arc::new(Mutex::new(None::<Weak<[u8]>>));
+    let keep = Arc::clone(&handed);
+    let alive = Arc::new(Mutex::new(Vec::new()));
+    let in_render = Arc::clone(&alive);
+    let in_encode = Arc::clone(&alive);
+    let watched_by_render = Arc::clone(&handed);
+    let watched_by_encode = Arc::clone(&handed);
+    let exporter = WicJpegExporter::new(
+        disk(),
+        Arc::new(Decoder::default()),
+        Box::new(|_: &str, _: &CancelToken| None),
+        Box::new(move |_: &str| {
+            let bytes: SourceBytes = Arc::from(b"original".to_vec());
+            *lock(&keep) = Some(Arc::downgrade(&bytes));
+            Some(bytes)
+        }),
+    )
+    .with_renderer(Box::new(
+        move |pixels: Arc<PixelBuffer>, look: &Look, cancel: &CancelToken| {
+            let state = lock(&watched_by_render).as_ref().map(|bytes| bytes.upgrade().is_some());
+            lock(&in_render).push(state);
+            render_look_owned(pixels, look, cancel)
+        },
+    ))
+    .with_encoder(Box::new(move |_: &PixelBuffer, _: i32, _: &ExportExif| {
+        let state = lock(&watched_by_encode).as_ref().map(|bytes| bytes.upgrade().is_some());
+        lock(&in_encode).push(state);
+        Ok(JPEG.to_vec())
+    }));
+
+    run(&exporter, &request(SOURCE)).expect("export");
+
+    // Handed out, and gone at both steps.
+    assert_eq!(*lock(&alive), [Some(false), Some(false)]);
 }
 
 #[test]

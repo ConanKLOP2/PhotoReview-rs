@@ -4,9 +4,11 @@
 
 #![cfg(windows)]
 
+use std::io::Cursor;
 use std::sync::Arc;
 
 use pr_app::misc::file_hash::{FileHashService, FileHasher, PortableSha256Provider, Sha256Provider};
+use pr_core::edit::store::{identify, identify_with};
 use pr_core::sync::CancelToken;
 use pr_platform_win::cng_sha256::CngSha256Provider;
 use pr_test_support::TempRoot;
@@ -100,6 +102,18 @@ fn file_hash_service_with_cng_returns_the_upper_hex_digest_of_a_multi_chunk_file
         .unwrap()
         .with_sha256(Arc::new(CngSha256Provider));
     assert_eq!(service.get(&path, &CancelToken::new()).unwrap(), expected);
+}
+
+#[test]
+fn the_edit_fingerprint_with_cng_is_the_portable_one() {
+    let picture: Vec<u8> = (0..300 * 1024u32).map(|i| (i % 251) as u8).collect();
+    let tiff = [b"II*\0".as_slice(), &picture].concat();
+    // SOI and a DQT segment of 65 bytes: the image data starts at the marker.
+    let jpeg = [[0xFF, 0xD8, 0xFF, 0xDB, 0x00, 0x43].as_slice(), &[0; 65], &picture].concat();
+    for file in [tiff, jpeg] {
+        let identity = identify_with(&mut Cursor::new(&file), &CngSha256Provider).unwrap();
+        assert_eq!(identity, identify(&mut Cursor::new(&file)).unwrap());
+    }
 }
 
 #[test]

@@ -32,7 +32,7 @@ use pr_core::abstractions::{Clock, FileReplacer, FileStat, FileSystem, UiAction}
 use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::metadata::{
-    BackupStore, LabelNames, Replaced, SidecarError, SidecarWriter, TargetRefusal, XmpChange, XmpMetadata,
+    BackupStore, BackupUsage, LabelNames, Replaced, SidecarError, SidecarWriter, TargetRefusal, XmpChange, XmpMetadata,
     metadata_key, read, read_jpeg_xmp, read_photo_sidecar, sidecar_target,
 };
 use pr_core::settings::metadata_settings::{MetadataSettings, MetadataSettingsFile};
@@ -300,6 +300,8 @@ pub struct SettingsMetadataWriter {
     clock: Arc<dyn Clock>,
     settings_file: PathBuf,
     backup_dir: PathBuf,
+    /// Kept across writes, so that each one need not list `backup_dir`.
+    backup_usage: Arc<BackupUsage>,
     own_choice: Mutex<OwnChoice>,
     jpeg_choice: Mutex<OwnChoice>,
     /// The JPEG switch as last loaded or chosen: reads of photos do not load the settings for it.
@@ -320,6 +322,7 @@ impl SettingsMetadataWriter {
             clock,
             settings_file,
             backup_dir,
+            backup_usage: Arc::default(),
             own_choice: Mutex::new(OwnChoice::None),
             jpeg_choice: Mutex::new(OwnChoice::None),
             embedded: AtomicBool::new(false),
@@ -343,7 +346,8 @@ impl SettingsMetadataWriter {
             Arc::clone(&self.file_system),
             self.backup_dir.clone(),
             settings.backup_cap_bytes,
-        );
+        )
+        .with_usage(Arc::clone(&self.backup_usage));
         let writer = SidecarWriter::new(
             Arc::clone(&self.file_system),
             Arc::clone(&self.replacer),

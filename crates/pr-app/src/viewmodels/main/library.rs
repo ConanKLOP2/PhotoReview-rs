@@ -10,7 +10,6 @@
 //!   the photo of the old view.
 //! - A collection (L8) is one more condition of the view, together with the filter; it is not part of `Filter`.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -19,7 +18,7 @@ use pr_core::catalog::view_state::ViewOutcome;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::meta::{PhotoMeta, XmpMeta};
-use pr_core::library::view::{Filter, SortKey, SortSpec, facet_counts, plan_view};
+use pr_core::library::view::{Filter, SortKey, SortSpec, facet_counts_of, plan_view};
 use pr_core::metadata::{Label, XmpChange, metadata_key};
 use pr_core::text::eq_ignore_case;
 
@@ -69,6 +68,8 @@ pub(super) struct LibraryState {
     no_match: bool,
     /// Counts the reports of the index, to tell the filter panel about the progress now and then.
     events: u64,
+    /// `events` when the panel was last told to count again.
+    counted_events: u64,
 }
 
 /// The filter panel is told about the reading after this many photos: each time it walks the whole folder.
@@ -104,6 +105,16 @@ impl LibraryState {
         {
             self.dropped = Some(parked);
         }
+    }
+
+    /// The filter panel was told to count again.
+    pub(super) fn note_counted(&mut self) {
+        self.counted_events = self.events;
+    }
+
+    /// The index reported since: a value noted over a sidecar that was unread then may count only now.
+    pub(super) fn reported_since_count(&self) -> bool {
+        self.events != self.counted_events
     }
 
     pub(super) fn has_index(&self) -> bool {
@@ -208,6 +219,7 @@ impl MainViewModel {
     /// Ticks, counts or the reading progress changed: the filter panel reads them again.
     pub(super) fn note_library_values(&mut self, result: &mut ChangeSet) {
         self.workspace.library_rev = self.workspace.library_rev.wrapping_add(1);
+        self.library.note_counted();
         result.workspace |= self.workspace_layout_on();
     }
 
@@ -320,10 +332,6 @@ impl MainViewModel {
         }
         // Base order: it decides which spelling of a camera, lens or label is shown.
         let entries = self.catalog.base_entry_refs();
-        let values: HashMap<&str, Cow<'_, PhotoMeta>> = entries
-            .iter()
-            .map(|entry| (entry.path(), index.meta_cow(entry.path())))
-            .collect();
         let (filter, sort) = self
             .library_view()
             .map(|(filter, sort)| (filter.clone(), sort))
@@ -334,9 +342,7 @@ impl MainViewModel {
             reading: index.pending_count(),
             filter,
             sort,
-            counts: facet_counts(entries.iter().copied(), |entry| {
-                values.get(entry.path()).map(Cow::as_ref)
-            }),
+            counts: facet_counts_of(entries.iter().map(|entry| Some(index.meta_cow(entry.path())))),
             rating: self.rating_enabled(),
             language: self.with_ctx(|ctx| ctx.texts.code().to_owned()),
             folder_epoch: self.folder_load_epoch,
@@ -635,11 +641,11 @@ impl MainViewModel {
             return;
         };
         let keys: std::collections::HashSet<String> = changes.iter().map(|(photo, _)| metadata_key(photo)).collect();
-        let entries = self.catalog.base_entries();
+        let catalog = &self.catalog;
         index.request(
-            entries
-                .iter()
-                .map(CatalogEntry::path)
+            (0..catalog.count())
+                .map(|at| catalog.path_at(at))
+                .chain(catalog.hidden_entries().iter().map(CatalogEntry::path))
                 .filter(|path| keys.contains(&metadata_key(path))),
             needs,
         );

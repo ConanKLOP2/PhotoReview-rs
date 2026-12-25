@@ -124,6 +124,8 @@ pub enum FeatureText<'a> {
     },
     /// The on/off entry of the menu.
     RatingSwitch,
+    /// The menu entry that saves CPU and RAM by preloading less.
+    LowResourceSwitch,
     /// The on/off switch could not be kept.
     SwitchNotSaved {
         detail: &'a str,
@@ -624,6 +626,7 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::NotSavedTitle => "Not saved".to_owned(),
         FeatureText::PreviewOnly { files } => format!("Preview only: {files}"),
         FeatureText::RatingSwitch => "Rating, flags and labels".to_owned(),
+        FeatureText::LowResourceSwitch => "Save CPU and RAM".to_owned(),
         FeatureText::JpegSwitch => "Write ratings into JPEG files (changes the photo file)".to_owned(),
         FeatureText::JpegSwitchNotSaved { detail } => format!("The JPEG rating switch was not saved ({detail})."),
         FeatureText::SwitchNotSaved { detail } => format!("The rating switch was not saved ({detail})."),
@@ -783,6 +786,7 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::NotSavedTitle => "Chưa lưu được".to_owned(),
         FeatureText::PreviewOnly { files } => format!("Chỉ có bản xem trước: {files}"),
         FeatureText::RatingSwitch => "Xếp hạng, cờ và nhãn màu".to_owned(),
+        FeatureText::LowResourceSwitch => "Tiết kiệm CPU và RAM".to_owned(),
         FeatureText::JpegSwitch => "Ghi xếp hạng vào tệp JPEG (thay đổi chính tệp ảnh)".to_owned(),
         FeatureText::JpegSwitchNotSaved { detail } => format!("Chưa lưu được công tắc ghi vào tệp JPEG ({detail})."),
         FeatureText::SwitchNotSaved { detail } => format!("Chưa lưu được công tắc xếp hạng ({detail})."),
@@ -976,6 +980,7 @@ mod tests {
             FeatureText::NotSavedTitle,
             FeatureText::PreviewOnly { files: "F.cr3" },
             FeatureText::RatingSwitch,
+            FeatureText::LowResourceSwitch,
             FeatureText::SwitchNotSaved { detail: "D" },
             FeatureText::JpegSwitch,
             FeatureText::JpegSwitchNotSaved { detail: "D" },

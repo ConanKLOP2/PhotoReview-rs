@@ -1,4 +1,5 @@
 //! Port of `PhotoReview.Shell.Win32/Startup/ShellStartup.cs` lines 253-359 (the first half of `StartupCoreAsync`, baseline `7eaee2a2`): services, error log, prefetches, settings and language load, logging switch, forward coalescer and the single-instance lock.
+//! Unlike C#, which always prefetches the Explorer order, the prefetch runs only when the sort mode uses that order: the folder load never reads it otherwise, and the query reads every item of the folder in this process and in explorer.exe during the first decode.
 //! Rust has no async: the two C# awaits become `startup::ui_hop` hops. EVERY path ends in exactly one call of `done` on the UI thread: `Ok(Proceed)`, `Ok(SecondInstanceExit)` or `Err`.
 //! Each step runs under `error::catch_step`, so a panic is an `Err(Panicked)` and never leaves a window-less process holding the mutex.
 
@@ -13,6 +14,7 @@ use pr_app::startup::instance::{
 use pr_app::startup::{early_decode, settings_load};
 use pr_app::windowing::contracts::WindowPlacementStore;
 use pr_core::abstractions::DialogService;
+use pr_core::model::{ImageSortMode, uses_explorer_order};
 use pr_l10n::localizer::Localizer;
 use pr_platform_win::host::main_window::core::{DEFAULT_HEIGHT_DIP, DEFAULT_WIDTH_DIP, PREVIEW_QUALITY_MULTIPLIER};
 use pr_platform_win::shell_startup::monitor_probe::Win32MonitorProbe;
@@ -40,6 +42,11 @@ pub enum PhaseOneOutcome {
 
 /// The continuation of the first half (UI thread, called exactly once).
 pub type PhaseOneDone = Box<dyn FnOnce(Result<PhaseOneOutcome, StartupError>)>;
+
+/// The folder to ask Explorer about early, if the folder load is going to use its answer.
+fn folder_to_prefetch(launch_folder: Option<&str>, mode: ImageSortMode) -> Option<&str> {
+    launch_folder.filter(|folder| !folder.is_empty() && uses_explorer_order(mode))
+}
 
 impl StartupState {
     /// C# lines 253-299, then (through the hop) 300-359. In order, on the UI thread unless said otherwise:
@@ -180,7 +187,7 @@ impl StartupState {
     /// 2. Logging (307-316; the C# `Context` of 300-303 has no reader and is not built) and the forward coalescer (329-330, also for smoke).
     /// 3. Instance lock (331-354): smoke takes none. The mode comes from the settings just read, BEFORE any lock. `Ok(true)` -> step 4; `Ok(false)` -> the hand-off: a worker forwards the request to the owner (blocks up to 1.5 s), then `done(Ok(SecondInstanceExit))`, with a message box when `handoff_decision` says so. The scope stays in the state (the shutdown disposes it).
     /// 4. `mark("instanceLock")` when a lock is held.
-    /// 5. Explorer-order prefetch (C# 266-271, non-blocking), also for smoke, then `done(Ok(Proceed))`. C# starts it before the settings load; here a launch that only forwards its file, or fails, never queries Explorer. It stays before `done`: phase two's `open_initial` consumes it.
+    /// 5. Explorer-order prefetch (C# 266-271, non-blocking), also for smoke, then `done(Ok(Proceed))`. C# starts it before the settings load and unconditionally; here a launch that only forwards its file, or fails, never queries Explorer, and neither does a sort mode that decides the order itself (`uses_explorer_order`, the test the folder load applies; a setting changed in between just makes the load run its own query). It stays before `done`: phase two's `open_initial` consumes it.
     ///
     /// Panics in any step are `StartupError::Panicked` through `catch_step`.
     pub(super) fn on_settings_loaded(
@@ -225,7 +232,8 @@ impl StartupState {
                 }
                 (self.mark)("instanceLock");
             }
-            if let Some(folder) = self.launch.launch_folder.as_deref().filter(|f| !f.is_empty()) {
+            let mode = loaded.settings.image_sort_mode_or_default();
+            if let Some(folder) = folder_to_prefetch(self.launch.launch_folder.as_deref(), mode) {
                 explorer.prefetch(Path::new(folder), pr_app::startup::options::EXPLORER_PREFETCH_TIMEOUT);
             }
             Ok(None)
@@ -278,5 +286,45 @@ impl StartupState {
                     sender.send(result);
                 }
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pr_core::model::serde_ext::LenientEnum;
+
+    #[test]
+    fn folder_to_prefetch_without_a_folder_is_none_in_every_mode() {
+        for &mode in ImageSortMode::MEMBERS {
+            assert_eq!(folder_to_prefetch(None, mode), None, "{mode:?}");
+            assert_eq!(folder_to_prefetch(Some(""), mode), None, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn folder_to_prefetch_is_the_folder_only_for_modes_that_use_explorer_order() {
+        let folder = r"C:\photos";
+        for mode in [
+            ImageSortMode::Default,
+            ImageSortMode::NameAscending,
+            ImageSortMode::NameDescending,
+        ] {
+            assert_eq!(folder_to_prefetch(Some(folder), mode), None, "{mode:?}");
+        }
+        for mode in [
+            ImageSortMode::Name,
+            ImageSortMode::SizeDescending,
+            ImageSortMode::SizeAscending,
+        ] {
+            assert_eq!(folder_to_prefetch(Some(folder), mode), Some(folder), "{mode:?}");
+        }
+        for &mode in ImageSortMode::MEMBERS {
+            assert_eq!(
+                folder_to_prefetch(Some(folder), mode).is_some(),
+                uses_explorer_order(mode),
+                "{mode:?}"
+            );
+        }
     }
 }

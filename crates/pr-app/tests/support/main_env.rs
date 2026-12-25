@@ -70,7 +70,7 @@ use pr_test_support::{QueuedUiScheduler, RecordingLog, TempRoot};
 use crate::file_action_fakes::EnglishTexts;
 
 use super::presenter_fakes::{FakeHasher, FormatFixture, build_thumbnail_cache};
-use super::preview_fakes::{FakePayloadCodec, GIB, MIB, PixelsCodec, SizedDecoder, TIMEOUT, lock};
+use super::preview_fakes::{FakePayloadCodec, GIB, PixelsCodec, SizedDecoder, TIMEOUT, lock};
 
 // ---- worker queue -----------------------------------------------------------------------------------------------------------
 
@@ -590,7 +590,7 @@ impl DebounceTimer for NeverFiringTimer {
 
 // ---- preload controller -----------------------------------------------------------------------------------------------------
 
-/// The preload seam with an ORDERED event log (`cancel`, `preload:<i>`, `clear`, `evict:<path>`): the tests assert that `cancel` comes
+/// The preload seam with an ORDERED event log (`cancel`, `preload:<i>`, `clear`, `evict:<path>`, `low:<on>`): the tests assert that `cancel` comes
 /// before `preload_around` (R2-F-01). `notify_navigation` is not recorded.
 #[derive(Default)]
 pub struct EventPreload {
@@ -651,6 +651,10 @@ impl IPreloadController for EventPreload {
     }
 
     fn notify_navigation(&self, _index: i32) {}
+
+    fn set_low_resource(&self, on: bool) {
+        lock(&self.events).push(format!("low:{on}"));
+    }
 }
 
 // ---- recycle bin ------------------------------------------------------------------------------------------------------------
@@ -978,7 +982,7 @@ fn build_live_service(
         Arc::new(PixelsCodec),
         Arc::new(FakePayloadCodec),
     );
-    config.capacity_bytes = 64 * MIB;
+    config.capacity_bytes = 2 * GIB;
     config.disk_cache_directory = Some(dir.to_path_buf());
     config.disable_disk_cache_override = Some(true);
     config.decoder = Some(decoder);

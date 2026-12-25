@@ -1516,3 +1516,38 @@ fn restat_cached_path_moves_the_preview_to_the_new_stat_and_drops_other_stats() 
     );
     assert_eq!(service.cache_count(), 0);
 }
+
+// ---- RAM limit (Rust-only, "save CPU and RAM") -----------------------------------------------------------------------
+
+#[test]
+fn set_ram_limit_caps_restores_and_never_raises_the_startup_capacity() {
+    let root = TempRoot::new("preview-state-ram-limit");
+    let files: Vec<String> = ["a.png", "b.png", "c.png"]
+        .iter()
+        .map(|name| file_in(&root, name))
+        .collect();
+    let service = service_with(base_config(root.path(), FakeDecoder::new()));
+    for file in &files[..2] {
+        finish(service.get_preview_path(file)).expect("decode");
+    }
+    let one = service.cache_bytes() / 2;
+    let startup = service.capacity_bytes();
+
+    assert_eq!(service.set_ram_limit(Some(one)).len(), 1);
+    assert_eq!((service.cache_count(), service.cache_bytes()), (1, one));
+    assert_eq!(service.capacity_bytes(), startup);
+
+    assert!(service.set_ram_limit(None).is_empty());
+    finish(service.get_preview_path(&files[2])).expect("decode");
+    finish(service.get_preview_path(&files[0])).expect("decode");
+    assert_eq!(service.cache_count(), 3);
+
+    let mut config = base_config(root.path(), FakeDecoder::new());
+    config.capacity_bytes = one;
+    let small = service_with(config);
+    assert!(small.set_ram_limit(Some(i64::MAX)).is_empty());
+    for file in &files[..2] {
+        finish(small.get_preview_path(file)).expect("decode");
+    }
+    assert_eq!(small.cache_count(), 1);
+}

@@ -31,6 +31,7 @@ A shortcut or action you bound to one of these keys keeps its own meaning. By de
 - **Compare** zooms and pans both photos together.
 - **Quick edit**: `E` opens it, Up and Down choose a value (exposure, temperature, tint, contrast, highlights, shadows, whites, blacks, vibrance, saturation, the tone curve at 25, 50 and 75 %, crop, straighten; with Shift: the previous or next group), `[` and `]` change it (Shift: large step), Backspace resets it (Shift: all). Ctrl+`[` and Ctrl+`]` turn the photo by 90 degrees. Presets and copy/paste are in the right-click menu and never change crop, turn or straighten. Lightroom does not see these edits.
 - **Export**: Ctrl+E writes a JPEG with the edit to the `Export` folder next to the photo and never overwrites a file.
+- **Save CPU and RAM** (off by default, a switch in the Tools menu, both layouts): only the photos around the current one are preloaded (at most 8 ahead, up to 16 while a key is held, and 2 behind) with two decodes at once, and the preview cache is held to 1 GiB, instead of loading a folder that fits the budget whole. The cost: a far jump decodes its photo then, and going back further than the cache holds reads the disk cache or decodes again. Browsing every photo still decodes each one.
 
 ## Survey view (Rust only)
 

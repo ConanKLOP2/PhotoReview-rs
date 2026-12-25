@@ -19,7 +19,7 @@ mod xmp_read;
 pub use jpeg_writer::{MAX_JPEG_FILE_BYTES, Restamp};
 pub use jpeg_xmp::{JpegXmpError, MAX_JPEG_XMP_BYTES, patch_jpeg, verify_jpeg_patch};
 pub use model::{Flag, Label, LabelNames, Rating, XmpChange, XmpError, XmpMetadata};
-pub use sidecar::{BackupStore, is_sidecar_path};
+pub use sidecar::{BackupStore, BackupUsage, is_sidecar_path};
 pub use target::{
     MetadataTarget, SidecarTarget, TargetRefusal, metadata_key, metadata_target, read_jpeg_xmp, read_photo_sidecar,
     read_photo_xmp, sidecar_target,

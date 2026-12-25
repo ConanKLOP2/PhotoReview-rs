@@ -619,6 +619,86 @@ fn two_reloads_waiting_for_the_gate_each_open_once() {
     assert_eq!(lock(&ownership.before_opens).clone(), vec![folder.clone(), folder]);
 }
 
+// ---- a reload keeps the previews in RAM -------------------------------------------------------------------------------------
+
+/// `1.png` and `2.cr2` opened (RAW on, `Separate`) over a decoder that counts every decode, then `change` saved in the dialog.
+/// Returns the env, the decoder, the decodes made before the dialog and the number of `CacheCleared` events it caused.
+fn reload_with_counted_decodes(
+    change: impl Fn(&mut AppSettings) + Send + 'static,
+) -> (MainEnv, Arc<RawEmbedded>, usize, usize) {
+    let decoder = Arc::new(RawEmbedded::default());
+    let mut env = MainEnv::with_options(EnvOptions {
+        decoder: decoder.clone(),
+        settings: Box::new(|settings| {
+            settings.raw_support_enabled = true;
+            settings.raw_pair_mode = RawPairMode::Separate;
+        }),
+        ..EnvOptions::default()
+    });
+    let (folder, _) = env.images("reload_keeps_previews", &["1.png", "2.cr2"]);
+    env.open(&folder);
+    let decodes_before = decoder.decodes.load(Ordering::SeqCst);
+    assert!(decodes_before > 0, "the open decoded the current photo");
+    let cleared = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&cleared);
+    let _subscription = env.preview_service.subscribe_cache_cleared(Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }));
+    env.preload.clear_events();
+    let epoch = env.vm.folder_load_epoch();
+    let presentations = lock(&env.sink_seen).presented.len();
+    dialog_saves(&env, change);
+
+    env.vm.show_settings();
+    env.settle();
+
+    assert_eq!(env.vm.folder_load_epoch(), epoch + 1, "the folder is reloaded");
+    assert!(
+        lock(&env.sink_seen).presented.len() > presentations,
+        "the reloaded folder was presented"
+    );
+    let cleared = cleared.load(Ordering::SeqCst);
+    (env, decoder, decodes_before, cleared)
+}
+
+fn assert_reload_keeps_the_previews(change: impl Fn(&mut AppSettings) + Send + 'static) {
+    let (env, decoder, decodes_before, cleared) = reload_with_counted_decodes(change);
+
+    assert_eq!(
+        decoder.decodes.load(Ordering::SeqCst),
+        decodes_before,
+        "the current photo came from RAM"
+    );
+    assert_eq!(cleared, 0, "the RAM cache was not cleared");
+    assert_eq!(env.preload.count_of("clear"), 1);
+    assert!(env.preload.count_of("cancel") >= 1);
+}
+
+#[test]
+fn show_settings_when_the_sort_mode_changed_reloads_the_folder_without_decoding_the_current_photo_again() {
+    // New test (Rust only: C# clears the preview cache before this reload)
+    assert_reload_keeps_the_previews(|settings| {
+        settings.image_sort_mode = Some(ImageSortMode::SizeAscending);
+    });
+}
+
+#[test]
+fn show_settings_when_the_raw_pair_mode_changed_reloads_the_folder_without_decoding_the_current_photo_again() {
+    // New test (Rust only: C# clears the preview cache before this reload)
+    assert_reload_keeps_the_previews(|settings| settings.raw_pair_mode = RawPairMode::PreferJpeg);
+}
+
+#[test]
+fn show_settings_when_the_backend_and_the_sort_mode_changed_clears_the_ram_cache_once() {
+    // New test (the backend rule is not lost when the folder is reloaded too)
+    let (_env, _, _, cleared) = reload_with_counted_decodes(|settings| {
+        settings.decoder_backend = Some(DecoderBackend::Wpf);
+        settings.image_sort_mode = Some(ImageSortMode::SizeAscending);
+    });
+
+    assert_eq!(cleared, 1);
+}
+
 // ---- RAW full decode (needs the presenter and the zoom loader) --------------------------------------------------------------
 
 /// A RAW's ordinary decode: always the 2000 px embedded JPEG of a 6000 x 4000 sensor, whatever the box (C# `RawEmbeddedDecoder`).

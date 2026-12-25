@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::hash::Hash;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The capacity passed to [`BoundedLruCache::new`] was zero or negative (C# `ArgumentOutOfRangeException`).
@@ -46,7 +47,8 @@ struct LruState<K, V> {
 
 /// Thread-safe, byte-bounded LRU cache (C# `BoundedLruCache<TKey, TValue>`).
 pub struct BoundedLruCache<K, V> {
-    capacity: i64,
+    /// Written and read under the `state` lock (atomic only so that `Debug` needs no lock).
+    capacity: AtomicI64,
     size_of: Box<dyn Fn(&V) -> i64 + Send + Sync>,
     state: Mutex<LruState<K, V>>,
 }
@@ -54,7 +56,7 @@ pub struct BoundedLruCache<K, V> {
 impl<K, V> fmt::Debug for BoundedLruCache<K, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BoundedLruCache")
-            .field("capacity", &self.capacity)
+            .field("capacity", &self.capacity.load(Ordering::Relaxed))
             .finish_non_exhaustive()
     }
 }
@@ -79,7 +81,7 @@ impl<K: Eq + Hash + Clone, V: Clone> BoundedLruCache<K, V> {
             return Err(InvalidCapacity(capacity));
         }
         Ok(Self {
-            capacity,
+            capacity: AtomicI64::new(capacity),
             size_of: Box::new(size_of),
             state: Mutex::new(LruState {
                 items: HashMap::new(),
@@ -98,6 +100,11 @@ impl<K: Eq + Hash + Clone, V: Clone> BoundedLruCache<K, V> {
     /// Number of entries.
     pub fn count(&self) -> usize {
         self.lock().items.len()
+    }
+
+    /// The capacity in force ([`Self::set_capacity`] changes it).
+    pub fn capacity(&self) -> i64 {
+        self.capacity.load(Ordering::Relaxed)
     }
 
     /// Sum of the entry sizes (always `<= capacity`).
@@ -144,12 +151,13 @@ impl<K: Eq + Hash + Clone, V: Clone> BoundedLruCache<K, V> {
         let mut guard = self.lock();
         let state = &mut *guard;
         remove_entry(state, &key);
-        if size > self.capacity {
+        let capacity = self.capacity.load(Ordering::Relaxed);
+        if size > capacity {
             return;
         }
         // Equivalent to `state.size + size > capacity` without the sum: `0 <= state.size <= capacity` holds here,
         // so the subtraction cannot overflow even when `capacity` is near `i64::MAX`.
-        while size > self.capacity - state.size {
+        while size > capacity - state.size {
             let Some((_, lru_key)) = state.order.pop_first() else {
                 break;
             };
@@ -162,6 +170,26 @@ impl<K: Eq + Hash + Clone, V: Clone> BoundedLruCache<K, V> {
         state.order.insert(stamp, key.clone());
         state.items.insert(key, Slot { value, size, stamp });
         state.size = state.size.saturating_add(size);
+    }
+
+    /// Rust-only: changes the capacity (values below 1 act as 1) and drops the least recently used entries that no longer
+    /// fit. The dropped values are returned so that the caller frees them outside the lock.
+    pub fn set_capacity(&self, capacity: i64) -> Vec<V> {
+        let capacity = capacity.max(1);
+        let mut guard = self.lock();
+        let state = &mut *guard;
+        self.capacity.store(capacity, Ordering::Relaxed);
+        let mut evicted = Vec::new();
+        while state.size > capacity {
+            let Some((_, lru_key)) = state.order.pop_first() else {
+                break;
+            };
+            if let Some(slot) = state.items.remove(&lru_key) {
+                state.size = state.size.saturating_sub(slot.size);
+                evicted.push(slot.value);
+            }
+        }
+        evicted
     }
 
     /// `Remove`: true when an entry existed and was removed.

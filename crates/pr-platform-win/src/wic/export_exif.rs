@@ -57,6 +57,7 @@ const EXIF_TAGS: &[(u16, &[u16])] = &[
 ];
 
 /// One output tag, its bytes already little-endian.
+#[derive(Debug, Clone)]
 struct Field {
     field_type: u16,
     count: u32,
@@ -210,44 +211,66 @@ fn write_ifd(out: &mut Vec<u8>, fields: &Fields) {
     out.extend_from_slice(&data);
 }
 
-/// The little-endian TIFF block of an export of `width` x `height` pixels. Never fails: a damaged or absent source
-/// EXIF only gives fewer tags, and the block always fits one APP1 segment.
-#[must_use]
-pub fn build_export_exif(source: &[u8], width: u32, height: u32) -> Vec<u8> {
-    let mut main = Fields::new();
-    let mut exif = Fields::new();
-    let block = source_exif_block(source);
-    if let Some(header) = tiff::try_read_header(block)
-        && is_tiff_magic(header.magic)
-    {
-        let little = header.little_endian;
-        // One level only, so a pointer back to IFD0 cannot loop.
-        if let Some(pointer) = read_ifd(block, header.ifd0_offset, little, IFD0_TAGS, &mut main) {
-            read_ifd(block, pointer, little, EXIF_TAGS, &mut exif);
+/// What an export keeps of the EXIF of its source. It owns its values, so the source file can be released before the
+/// picture is rendered.
+#[derive(Debug)]
+pub struct ExportExif {
+    main: Fields,
+    exif: Fields,
+}
+
+impl ExportExif {
+    /// Reads the whitelisted tags of `source`. Never fails: a damaged or absent source EXIF only gives fewer tags.
+    #[must_use]
+    pub fn of(source: &[u8]) -> Self {
+        let mut main = Fields::new();
+        let mut exif = Fields::new();
+        let block = source_exif_block(source);
+        if let Some(header) = tiff::try_read_header(block)
+            && is_tiff_magic(header.magic)
+        {
+            let little = header.little_endian;
+            // One level only, so a pointer back to IFD0 cannot loop.
+            if let Some(pointer) = read_ifd(block, header.ifd0_offset, little, IFD0_TAGS, &mut main) {
+                read_ifd(block, pointer, little, EXIF_TAGS, &mut exif);
+            }
         }
+        Self { main, exif }
     }
 
-    exif.insert(
-        TAG_EXIF_VERSION,
-        Field {
-            field_type: UNDEFINED,
-            count: 4,
-            bytes: b"0232".to_vec(),
-        },
-    );
-    exif.insert(TAG_COLOR_SPACE, Field::short(1)); // sRGB
-    exif.insert(TAG_PIXEL_WIDTH, Field::long(width));
-    exif.insert(TAG_PIXEL_HEIGHT, Field::long(height));
-    main.insert(TAG_ORIENTATION, Field::short(1));
-    // Inline, so filling in the real offset below does not change the size of IFD0.
-    main.insert(TAG_EXIF_IFD, Field::long(0));
-    let exif_offset = 8 + ifd_size(&main);
-    main.insert(TAG_EXIF_IFD, Field::long(exif_offset as u32)); // a few KiB at most
+    /// The little-endian TIFF block of an export of `width` x `height` pixels. It always fits one APP1 segment.
+    #[must_use]
+    pub fn block(&self, width: u32, height: u32) -> Vec<u8> {
+        let mut main = self.main.clone();
+        let mut exif = self.exif.clone();
+        exif.insert(
+            TAG_EXIF_VERSION,
+            Field {
+                field_type: UNDEFINED,
+                count: 4,
+                bytes: b"0232".to_vec(),
+            },
+        );
+        exif.insert(TAG_COLOR_SPACE, Field::short(1)); // sRGB
+        exif.insert(TAG_PIXEL_WIDTH, Field::long(width));
+        exif.insert(TAG_PIXEL_HEIGHT, Field::long(height));
+        main.insert(TAG_ORIENTATION, Field::short(1));
+        // Inline, so filling in the real offset below does not change the size of IFD0.
+        main.insert(TAG_EXIF_IFD, Field::long(0));
+        let exif_offset = 8 + ifd_size(&main);
+        main.insert(TAG_EXIF_IFD, Field::long(exif_offset as u32)); // a few KiB at most
 
-    let mut out = b"II*\0\x08\0\0\0".to_vec();
-    write_ifd(&mut out, &main);
-    write_ifd(&mut out, &exif);
-    out
+        let mut out = b"II*\0\x08\0\0\0".to_vec();
+        write_ifd(&mut out, &main);
+        write_ifd(&mut out, &exif);
+        out
+    }
+}
+
+/// [`ExportExif::of`] and [`ExportExif::block`] in one step.
+#[must_use]
+pub fn build_export_exif(source: &[u8], width: u32, height: u32) -> Vec<u8> {
+    ExportExif::of(source).block(width, height)
 }
 
 /// `jpeg` with `tiff` as its Exif APP1 segment, right after SOI or after a leading APP0 (JFIF). `None` when `jpeg` is

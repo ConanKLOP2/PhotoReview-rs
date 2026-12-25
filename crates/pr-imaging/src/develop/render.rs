@@ -1,13 +1,14 @@
-//! Applies a [`Look`] to a [`PixelBuffer`] (Rust-only, `docs/LIGHTROOM-PLAN.md` E2 and E7). Pure: the source is never
-//! changed. The crop is taken from the upright image and copied or painted in the same pass, so only one new buffer is made;
-//! a straightened or turned picture is painted run by run as it is shaped, by the same threads.
+//! Applies a [`Look`] to a [`PixelBuffer`] (Rust-only, `docs/LIGHTROOM-PLAN.md` E2 and E7). Pure: a borrowed or shared
+//! source is never changed; only [`render_look_owned`] may paint over a picture that nothing else holds. The crop is
+//! taken from the upright image and copied or painted in the same pass, so at most one new buffer is made; a straightened
+//! or turned picture is painted run by run as it is shaped, by the same threads.
 //!
 //! `Bgr32`: the fourth byte is copied. `Pbgra32`: a pixel with alpha 0 or 255 is handled directly; any other alpha is
 //! un-premultiplied, mapped through the tables and premultiplied again, so the colour never exceeds the alpha, which is copied.
 //! Big images are split into bands of rows, which several threads take one after another.
 
 use std::fmt;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use pr_core::sync::CancelToken;
 
@@ -15,7 +16,7 @@ use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout}
 
 use super::color::ColorTable;
 use super::lut::ToneLut;
-use super::{CropRecipe, CropRect, Look, ToneRecipe, geometry};
+use super::{CropRecipe, CropRect, Geometry, Look, ToneRecipe, geometry};
 
 /// An image of at least this many pixels is split between threads.
 pub const PARALLEL_MIN_PIXELS: i64 = 1 << 20;
@@ -90,37 +91,121 @@ pub fn render_look_cancellable(
     Ok(rendered?)
 }
 
+/// [`render_look_cancellable`] for a caller that gives its picture up: a change of tone or colour alone is painted over
+/// `src` when nothing else holds it, so that no second full-size buffer is made. A shared picture is copied, never
+/// written. A look that changes nothing gives `src` back.
+pub fn render_look_owned(
+    src: Arc<PixelBuffer>,
+    look: &Look,
+    cancel: &CancelToken,
+) -> Result<Arc<PixelBuffer>, LookError> {
+    let plan = Plan::of(&src, look);
+    let whole_picture = plan.shape.is_neutral() && plan.rect == plan.full;
+    let packed = src.stride() == src.width().saturating_mul(BYTES_PER_PIXEL);
+    let rendered = match plan.paint() {
+        Some(paint) if whole_picture && packed => match Arc::try_unwrap(src) {
+            Ok(buffer) => paint_in_place(buffer, paint, cancel).map(Arc::new),
+            Err(shared) => render_or_keep(shared, &plan, cancel),
+        },
+        _ => render_or_keep(src, &plan, cancel),
+    };
+    // Asked after every thread joined; a buffer painted in part is dropped here.
+    if cancel.is_canceled() {
+        return Err(LookError::Canceled);
+    }
+    Ok(rendered?)
+}
+
+/// The new picture of `plan`, or `src` itself when it changes nothing.
+fn render_or_keep(
+    src: Arc<PixelBuffer>,
+    plan: &Plan,
+    cancel: &CancelToken,
+) -> Result<Arc<PixelBuffer>, PixelBufferError> {
+    Ok(match render_plan(&src, plan, cancel)? {
+        Some(rendered) => Arc::new(rendered),
+        None => src,
+    })
+}
+
+/// Paints the whole of `buffer`, whose rows have no padding, over itself.
+fn paint_in_place(
+    mut buffer: PixelBuffer,
+    paint: (&ToneLut, Option<&ColorTable>),
+    cancel: &CancelToken,
+) -> Result<PixelBuffer, PixelBufferError> {
+    let layout = buffer.layout();
+    let stride = usize::try_from(buffer.stride()).unwrap_or(0);
+    let pixels = i64::from(buffer.width()) * i64::from(buffer.height());
+    for_each_band(buffer.bytes_mut()?, stride, pixels, cancel, |_, band| {
+        paint_run(layout, paint, band);
+    });
+    Ok(buffer)
+}
+
+/// What a [`Look`] asks of one picture.
+struct Plan {
+    table: ToneLut,
+    color: Option<ColorTable>,
+    shape: Geometry,
+    /// The whole straightened picture.
+    full: CropRect,
+    /// The part of `full` that is kept.
+    rect: CropRect,
+}
+
+impl Plan {
+    fn of(src: &PixelBuffer, look: &Look) -> Self {
+        let table = ToneLut::from_look(&look.tone, &look.develop);
+        let color = ColorTable::of(&look.develop);
+        let shape = look.geometry.clamped();
+        let (width, height) = geometry::straightened_size(src.width(), src.height(), shape.straighten);
+        let full = CropRect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        let rect = look.crop.map_or(full, |crop| crop.rect(width, height));
+        Self {
+            table,
+            color,
+            shape,
+            full,
+            rect,
+        }
+    }
+
+    fn paint(&self) -> Paint<'_> {
+        (!self.table.is_identity() || self.color.is_some()).then_some((&self.table, self.color.as_ref()))
+    }
+}
+
 /// The work of [`render_look`]. After a cancel the buffer is incomplete, so only a caller that asks the token may have one.
 fn shape_and_paint(
     src: &PixelBuffer,
     look: &Look,
     cancel: &CancelToken,
 ) -> Result<Option<PixelBuffer>, PixelBufferError> {
-    let table = ToneLut::from_look(&look.tone, &look.develop);
-    let color = ColorTable::of(&look.develop);
-    let paint: Paint<'_> = (!table.is_identity() || color.is_some()).then_some((&table, color.as_ref()));
-    let shape = look.geometry.clamped();
-    let (width, height) = geometry::straightened_size(src.width(), src.height(), shape.straighten);
-    let full = CropRect {
-        x: 0,
-        y: 0,
-        width,
-        height,
-    };
-    let rect = look.crop.map_or(full, |crop| crop.rect(width, height));
-    if !shape.is_neutral() {
+    render_plan(src, &Plan::of(src, look), cancel)
+}
+
+/// A new buffer for `plan`, or `None` when it changes nothing.
+fn render_plan(src: &PixelBuffer, plan: &Plan, cancel: &CancelToken) -> Result<Option<PixelBuffer>, PixelBufferError> {
+    let paint = plan.paint();
+    if !plan.shape.is_neutral() {
         let layout = src.layout();
         let finish = |run: &mut [u8]| {
             if let Some(paint) = paint {
                 paint_run(layout, paint, run);
             }
         };
-        return geometry::reshape(src, rect, shape, &finish, cancel).map(Some);
+        return geometry::reshape(src, plan.rect, plan.shape, &finish, cancel).map(Some);
     }
-    if paint.is_none() && rect == full {
+    if paint.is_none() && plan.rect == plan.full {
         return Ok(None);
     }
-    render_region(src, rect, paint, cancel).map(Some)
+    render_region(src, plan.rect, paint, cancel).map(Some)
 }
 
 /// Crop, then tone: [`render_look`] with nothing else set.

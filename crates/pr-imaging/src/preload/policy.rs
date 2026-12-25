@@ -49,6 +49,18 @@ pub const CONVENIENCE_DEFAULT_WORKER_COUNT: i32 = 8;
 /// Largest value the diagnostic worker override accepts (C# `parsed <= 16`).
 pub const MAX_DIAG_WORKERS: i32 = 16;
 
+/// Rust-only, "save CPU and RAM": the largest window around the current image.
+pub const LOW_RESOURCE_WINDOW: PreloadWindow = PreloadWindow::new(8, 2);
+
+/// Rust-only, "save CPU and RAM": the largest burst lead.
+pub const LOW_RESOURCE_MAX_LEAD: i32 = 8;
+
+/// Rust-only, "save CPU and RAM": the most preload decodes at once.
+pub const LOW_RESOURCE_WORKERS: i32 = 2;
+
+/// Rust-only, "save CPU and RAM": the largest preview RAM cache.
+pub const LOW_RESOURCE_CACHE_BYTES: i64 = 1 << 30;
+
 // ---- small value types -------------------------------------------------------------------------------------------
 
 /// Direction of travel and burst lead as of now (C# tuple `(int Direction, int Lead)` of `CurrentShape()`): read from
@@ -210,6 +222,30 @@ pub fn resume_check_delay(check: i32) -> Duration {
     } else {
         RESUME_CHECK_MAX_DELAY
     }
+}
+
+/// Rust-only: `window` and `lead` (negative values count as 0) shrunk so that their previews of `mean_bytes` each, plus
+/// the current one, fit `budget_bytes`. One image ahead is always kept. Without a burst, up to two images behind are
+/// reserved before the window ahead takes the rest.
+pub fn fit_window(window: PreloadWindow, lead: i32, mean_bytes: f64, budget_bytes: f64) -> (PreloadWindow, i32) {
+    let forward_wanted = window.forward.max(0);
+    let backward_wanted = window.backward.max(0);
+    let lead_wanted = lead.max(0);
+    let quotient = (budget_bytes / mean_bytes.max(1.0)).floor();
+    // `as` saturates at the `i32` range.
+    let photos = if quotient.is_finite() { quotient as i32 } else { 0 };
+    // One place is the current image.
+    let room = photos.saturating_sub(1).max(1);
+    let reserve = if lead_wanted == 0 {
+        backward_wanted.min(2).min(room - 1)
+    } else {
+        0
+    };
+    let ahead = forward_wanted.saturating_add(lead_wanted).min(room - reserve);
+    let forward = forward_wanted.min(ahead);
+    let lead = lead_wanted.min(ahead - forward);
+    let backward = backward_wanted.min(room - forward - lead);
+    (PreloadWindow::new(forward, backward), lead)
 }
 
 /// C# `Math.Max(0, MemoryLoadLimit - ResumeLoadMargin)`: the load limit the re-check probes with.

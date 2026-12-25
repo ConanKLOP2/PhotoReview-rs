@@ -25,6 +25,7 @@ use pr_core::settings::workspace_settings::{LayoutChoice, MAX_CELL_DIP, MIN_CELL
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
 use pr_imaging::develop::render::LookError;
+use pr_imaging::preload::policy::LOW_RESOURCE_CACHE_BYTES;
 use support::main_env::MainEnv;
 use support::preview_fakes::lock;
 
@@ -778,4 +779,105 @@ fn switching_the_layout_keeps_the_photo_and_the_zoom_and_is_stored() {
         assert_eq!(rig.env.vm.viewer().borrow().effective_zoom(), zoom);
         assert_eq!(lock(&rig.store.saved).last().map(|saved| saved.layout), Some(layout));
     }
+}
+
+// ---- "save CPU and RAM" ----------------------------------------------------------------------------------------------
+
+#[test]
+fn the_low_resource_switch_narrows_the_preload_before_it_kicks_and_is_stored() {
+    for layout in [LayoutChoice::Classic, LayoutChoice::Workspace] {
+        let mut rig = Rig::new(layout);
+        assert_eq!(rig.env.vm.low_resource_state().map(|(on, _)| on), Some(false));
+        rig.env.preload.clear_events();
+
+        let changes = rig.env.vm.toggle_low_resource();
+
+        assert_eq!(changes.workspace, layout == LayoutChoice::Workspace);
+        assert_eq!(rig.env.preload.events(), ["low:true", "preload:0"]);
+        assert_eq!(rig.env.preview_service.ram_limit(), LOW_RESOURCE_CACHE_BYTES);
+        rig.settle();
+        assert_eq!(rig.env.vm.low_resource_state().map(|(on, _)| on), Some(true));
+        assert_eq!(
+            lock(&rig.store.saved).last().map(|saved| saved.save_cpu_and_ram),
+            Some(true)
+        );
+    }
+}
+
+#[test]
+fn the_low_resource_switch_starts_no_preload_beside_a_survey() {
+    let mut rig = Rig::workspace();
+    rig.view(WorkspaceView::Survey);
+    rig.env.preload.clear_events();
+
+    rig.env.vm.toggle_low_resource();
+
+    assert_eq!(rig.env.preload.events(), ["low:true"]);
+}
+
+#[test]
+fn the_low_resource_switch_leaves_a_held_kick_held() {
+    let mut rig = Rig::workspace();
+    rig.env.vm.set_thumbnail_delay(Arc::new(|_: Duration| {}));
+    rig.view(WorkspaceView::Grid);
+    rig.env.vm.step_by(2);
+    rig.env
+        .settle_holding("the photo", &["PhotoReview.ThumbnailWait"], |_| false);
+    rig.env.preload.clear_events();
+
+    rig.env.vm.toggle_low_resource();
+
+    assert_eq!(rig.env.preload.events(), ["low:true"]);
+}
+
+#[test]
+fn a_quick_on_and_off_ends_off_and_saves_the_last_value() {
+    let mut rig = Rig::workspace();
+    rig.env.preload.clear_events();
+
+    rig.env.vm.toggle_low_resource();
+    rig.env.vm.toggle_low_resource();
+
+    assert_eq!(
+        rig.env.preload.events(),
+        ["low:true", "preload:0", "low:false", "preload:0"]
+    );
+    let service = &rig.env.preview_service;
+    assert!(service.capacity_bytes() > LOW_RESOURCE_CACHE_BYTES);
+    assert_eq!(service.ram_limit(), service.capacity_bytes());
+    rig.settle();
+    assert_eq!(rig.env.vm.low_resource_state().map(|(on, _)| on), Some(false));
+    assert_eq!(
+        lock(&rig.store.saved).last().map(|saved| saved.save_cpu_and_ram),
+        Some(false)
+    );
+}
+
+#[test]
+fn a_stored_low_resource_switch_applies_before_the_first_open() {
+    let mut env = MainEnv::new();
+    let store = Arc::new(FakeWorkspaceStore::default());
+    env.vm.set_workspace_store(
+        Arc::clone(&store) as Arc<dyn WorkspaceStore>,
+        WorkspaceSettings {
+            save_cpu_and_ram: true,
+            ..WorkspaceSettings::default()
+        },
+    );
+    assert_eq!(env.preload.events(), ["low:true"]);
+    assert_eq!(env.preview_service.ram_limit(), LOW_RESOURCE_CACHE_BYTES);
+
+    let (folder, _) = env.images("low_resource", &NAMES);
+    env.open(&folder);
+
+    assert_eq!(env.preload.count_of("low:true"), 1);
+    assert!(lock(&store.saved).is_empty());
+}
+
+#[test]
+fn without_a_settings_store_there_is_no_low_resource_switch() {
+    let mut env = MainEnv::new();
+    assert_eq!(env.vm.low_resource_state(), None);
+    assert!(env.vm.toggle_low_resource().is_empty());
+    assert!(env.preload.events().is_empty());
 }

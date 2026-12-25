@@ -4,11 +4,15 @@
 mod startup_fixture;
 use pr_app::startup::{launch::ShellLaunch, options::EXPLORER_PREFETCH_TIMEOUT};
 use pr_core::{
-    abstractions::{ExplorerOrderProvider, NullLog},
+    abstractions::{ExplorerOrderProvider, NullLog, SystemClock},
     app_paths::AppPaths,
     catalog::explorer_types::{ExplorerGroupState, ExplorerOrderStatus, ExplorerQueryProgress, ExplorerViewSnapshot},
     io::physical::PhysicalFileSystem,
-    model::InstanceMode,
+    model::{ImageSortMode, InstanceMode},
+    settings::{
+        app_settings::{AppSettings, EnglishSettingsTexts},
+        store::SettingsStore,
+    },
     sync::CancelToken,
     time::DateTimeUtc,
 };
@@ -77,6 +81,20 @@ fn graph_builder(root: &TempRoot, explorer: Arc<RecordingExplorer>) -> GraphBuil
     })
 }
 
+/// Writes the `config.json` the graph of [`graph_builder`] loads.
+fn save_sort_mode(root: &TempRoot, mode: ImageSortMode) {
+    let store = SettingsStore::new(
+        AppPaths::new(root.path(), None, false),
+        Arc::new(PhysicalFileSystem),
+        Arc::new(NullLog),
+        Arc::new(SystemClock),
+        Arc::new(EnglishSettingsTexts),
+    );
+    let mut settings = AppSettings::new(&EnglishSettingsTexts);
+    settings.image_sort_mode = Some(mode);
+    store.save(settings).unwrap();
+}
+
 fn instance_prefix() -> String {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -128,6 +146,7 @@ fn phase_one_primary_prefetches_the_launch_folder_once_before_proceed() {
     // New: the first instance still hands phase two a prefetched Explorer answer.
     on_ui(|| {
         let root = TempRoot::new("phase-one-primary");
+        save_sort_mode(&root, ImageSortMode::Name);
         let explorer = Arc::new(RecordingExplorer::default());
         let args = vec![root.path().to_string_lossy().into_owned()];
         let launch = parse(&args);
@@ -143,10 +162,30 @@ fn phase_one_primary_prefetches_the_launch_folder_once_before_proceed() {
 
 #[test]
 #[ignore = "native: needs desktop"]
+fn phase_one_with_the_default_sort_does_not_prefetch() {
+    // New (differs from C#): the folder load never reads Explorer's order in this mode.
+    on_ui(|| {
+        let root = TempRoot::new("phase-one-default-sort");
+        save_sort_mode(&root, ImageSortMode::Default);
+        let explorer = Arc::new(RecordingExplorer::default());
+        let args = vec![root.path().to_string_lossy().into_owned()];
+        let launch = parse(&args);
+        assert!(launch.launch_folder.is_some());
+        let builder = graph_builder(&root, explorer.clone());
+        let rig = StartupFixture::with_launch(options(instance_prefix(), builder), args, launch);
+        let run = run_phase_one(&rig, &explorer);
+        assert!(matches!(run.outcome, Ok(PhaseOneOutcome::Proceed)));
+        assert!(explorer.calls().is_empty());
+    });
+}
+
+#[test]
+#[ignore = "native: needs desktop"]
 fn phase_one_refused_second_instance_forwards_without_prefetching() {
     // New: a launch that only forwards its file never queries Explorer.
     on_ui(|| {
         let root = TempRoot::new("phase-one-second");
+        save_sort_mode(&root, ImageSortMode::Name);
         let prefix = instance_prefix();
         let (received_tx, received) = mpsc::channel();
         let owner = InstanceScope::with_options(
@@ -182,6 +221,7 @@ fn phase_one_without_a_launch_folder_does_not_prefetch() {
     // New: nothing to ask Explorer about.
     on_ui(|| {
         let root = TempRoot::new("phase-one-no-folder");
+        save_sort_mode(&root, ImageSortMode::Name);
         let explorer = Arc::new(RecordingExplorer::default());
         let builder = graph_builder(&root, explorer.clone());
         let rig = StartupFixture::with_launch(options(instance_prefix(), builder), Vec::new(), parse(&[]));
@@ -197,6 +237,7 @@ fn phase_one_smoke_prefetches_once() {
     // New: smoke takes no lock and keeps the prefetch.
     on_ui(|| {
         let root = TempRoot::new("phase-one-smoke");
+        save_sort_mode(&root, ImageSortMode::Name);
         let explorer = Arc::new(RecordingExplorer::default());
         let args = vec!["--smoke".to_owned(), root.path().to_string_lossy().into_owned()];
         let launch = parse(&args);
@@ -215,6 +256,7 @@ fn phase_one_settings_failure_does_not_prefetch() {
     // New: a start-up that cannot go on never queries Explorer.
     on_ui(|| {
         let root = TempRoot::new("phase-one-settings-failure");
+        save_sort_mode(&root, ImageSortMode::Name);
         let explorer = Arc::new(RecordingExplorer::default());
         let inner = graph_builder(&root, explorer.clone());
         let builder: GraphBuilder = Box::new(move |inputs| {

@@ -275,6 +275,19 @@ impl OverlayViewModel for MainWindowOverlayViewModel {
         }
     }
 
+    /// A shared borrow; `None` (no menu entry) while a modal command holds the view model.
+    fn low_resource_switch(&self) -> Option<(bool, String)> {
+        self.view_model.try_borrow().ok()?.low_resource_state()
+    }
+
+    /// `window.update_view_model(|vm| vm.toggle_low_resource())`.
+    fn toggle_low_resource(&self) {
+        if let Some(window) = self.window() {
+            window.update_view_model(pr_app::viewmodels::main::MainViewModel::toggle_low_resource);
+            self.apply_deferred();
+        }
+    }
+
     /// `window.update_view_model(|vm| vm.remove_duplicates(numbered))`.
     fn remove_duplicates(&self, numbered: bool) {
         if let Some(window) = self.window() {

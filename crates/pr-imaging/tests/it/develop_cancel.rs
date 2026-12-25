@@ -1,7 +1,11 @@
 //! Rust-only (Develop): a render stops when its token is canceled, and no partly filled picture comes out.
 
+use std::sync::Arc;
+
 use pr_core::sync::CancelToken;
-use pr_imaging::develop::render::{LookError, PARALLEL_MIN_PIXELS, render_look, render_look_cancellable};
+use pr_imaging::develop::render::{
+    LookError, PARALLEL_MIN_PIXELS, render_look, render_look_cancellable, render_look_owned,
+};
 use pr_imaging::develop::{CropRecipe, Geometry, Look, ToneRecipe};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
@@ -74,6 +78,18 @@ fn a_canceled_render_gives_no_picture() {
         let source = source(size);
         for (name, look) in looks() {
             let result = render_look_cancellable(&source, &look, &cancel);
+            assert!(matches!(result, Err(LookError::Canceled)), "{name} at {size:?}");
+        }
+    }
+}
+
+#[test]
+fn a_canceled_render_of_an_owned_picture_gives_no_picture() {
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    for size in SIZES {
+        for (name, look) in looks() {
+            let result = render_look_owned(Arc::new(source(size)), &look, &cancel);
             assert!(matches!(result, Err(LookError::Canceled)), "{name} at {size:?}");
         }
     }

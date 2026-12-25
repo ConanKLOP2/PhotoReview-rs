@@ -390,7 +390,7 @@ fn a_read_ahead_thumbnail_is_kept_without_a_refresh() {
     let changes = rig.answers();
 
     assert_eq!(changes.len(), 2);
-    assert!(changes[0].workspace, "the cell on screen");
+    assert!(changes[0].is_only_thumbnails(), "the cell on screen");
     assert_eq!(changes[1], ChangeSet::default(), "the read-ahead");
     assert!(rig.env.vm.thumbnail_of(&rig.paths[1]).is_some());
 }
@@ -406,7 +406,7 @@ fn a_read_ahead_that_comes_on_screen_before_its_answer_refreshes() {
     let changes = rig.take_answers();
 
     assert_eq!(changes.len(), 2);
-    assert!(changes.iter().all(|change| change.workspace));
+    assert!(changes.iter().all(ChangeSet::is_only_thumbnails));
     assert_eq!(rig.source.loads.lock().unwrap().len(), 2, "no second read");
 }
 
@@ -417,10 +417,10 @@ fn a_full_thumbnail_cache_does_not_keep_the_read_ahead_loading() {
     let visible = vec![rig.cell(0)];
     let ahead = vec![rig.cell(1), rig.cell(2), rig.cell(3)];
     rig.env.vm.want_thumbnails(visible.clone(), ahead.clone());
-    // As the shell does: a changed workspace lists the cells again.
+    // As the shell does: an arrived thumbnail lists the cells again.
     let rounds = |rig: &mut Rig| {
         for _ in 0..8 {
-            if rig.answers().iter().any(|change| change.workspace) {
+            if rig.answers().iter().any(|change| change.thumbnails) {
                 rig.env.vm.want_thumbnails(visible.clone(), ahead.clone());
             }
         }

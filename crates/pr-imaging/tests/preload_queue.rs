@@ -34,8 +34,8 @@ use pr_imaging::decoder_traits::DecodeError;
 use pr_imaging::preload::policy::{PreloadOutcome, Shape};
 use pr_imaging::preload::queue::{Candidate, PassInputs, PreloadFailureMemory, QueueStep, RunQueue};
 use pr_imaging::preload::target::{DelegateMemoryProbe, KeyError, PreloadTarget};
-use pr_imaging::preload_backoff::{PreloadBusyBackoff, PreviewSizeSampler};
-use pr_imaging::preload_order::{PreloadOptions, PreloadWindow};
+use pr_imaging::preload_backoff::{MINIMUM_SAMPLES, PreloadBusyBackoff, PreviewSizeSampler};
+use pr_imaging::preload_order::{PreloadOptions, PreloadWindow, build_preload_order};
 use pr_test_support::{FakeFileSystem, LogLevel, RecordingLog};
 
 // ---- fakes ----------------------------------------------------------------------------------------------------------
@@ -129,6 +129,10 @@ struct FakeTarget {
     key_box: DecodeBox,
     /// Indices whose preview is in the RAM cache.
     cached: Mutex<HashSet<usize>>,
+    /// `Some(n)`: the cache holds `n` previews and evicts the least recently used one (stored or hit).
+    lru_capacity: Option<usize>,
+    /// Cached indices, least recently used first; only kept with `lru_capacity`.
+    recency: Mutex<Vec<usize>>,
     /// Bytes per cached preview; `cache_bytes` = `fixed_cache_bytes + cached * per_image_bytes`.
     per_image_bytes: i64,
     fixed_cache_bytes: i64,
@@ -143,6 +147,8 @@ impl FakeTarget {
             entries,
             key_box,
             cached: Mutex::new(HashSet::new()),
+            lru_capacity: None,
+            recency: Mutex::new(Vec::new()),
             per_image_bytes: 0,
             fixed_cache_bytes: 0,
             key_failures: HashMap::new(),
@@ -159,6 +165,21 @@ impl FakeTarget {
 
     fn mark_cached(&self, index: usize) {
         self.cached.lock().unwrap_or_else(PoisonError::into_inner).insert(index);
+        self.touch(index);
+    }
+
+    /// Makes `index` the most recently used preview and evicts past `lru_capacity`.
+    fn touch(&self, index: usize) {
+        let Some(capacity) = self.lru_capacity else {
+            return;
+        };
+        let mut recency = self.recency.lock().unwrap_or_else(PoisonError::into_inner);
+        recency.retain(|&other| other != index);
+        recency.push(index);
+        while recency.len() > capacity {
+            let oldest = recency.remove(0);
+            self.evict(oldest);
+        }
     }
 
     fn evict(&self, index: usize) {
@@ -196,7 +217,12 @@ impl PreloadTarget for FakeTarget {
     }
 
     fn try_get_cached_preview(&self, key: &ImageCacheKey) -> bool {
-        self.is_cached(self.index_of(key.path()))
+        let index = self.index_of(key.path());
+        let hit = self.is_cached(index);
+        if hit {
+            self.touch(index);
+        }
+        hit
     }
 
     fn preload(&self, _path: &str, _cancel: &CancelToken) -> Result<(), DecodeError> {
@@ -1395,4 +1421,240 @@ fn debug_impls_name_the_type_and_its_scalar_fields() {
 
     let probe = format!("{:?}", DelegateMemoryProbe::new(|_| true));
     assert!(probe.starts_with("DelegateMemoryProbe"), "{probe}");
+}
+
+// ---- "save CPU and RAM" (Rust-only) ----------------------------------------------------------------------------------
+
+/// A folder of 200 small photos that today is preloaded whole.
+fn low_resource_harness(window: PreloadWindow) -> Harness {
+    Harness::new(
+        200,
+        options(window, true, 4),
+        FakeProbe::new(Headroom::Fixed(true)),
+        KEY_BOX,
+    )
+}
+
+/// One pass around `center` with the given switch and burst lead: the dispatched indices in order.
+fn pass_indices(harness: &Harness, budget: Option<i64>, center: i32, lead: i32) -> Vec<i32> {
+    let mut queue = harness.queue(4);
+    queue.set_low_resource_budget(budget);
+    let inputs = PassInputs {
+        shape: Shape { direction: 1, lead },
+        ..inputs(1, center)
+    };
+    assert!(queue.refresh(&harness.ctx(), inputs).expect("refresh"));
+    let (seen, end) = harness.drain(&mut queue, true);
+    assert_eq!(end, QueueStep::Exhausted);
+    assert!(
+        !queue.refresh(&harness.ctx(), inputs).expect("refresh"),
+        "nothing changed"
+    );
+    indices(&seen)
+}
+
+#[test]
+fn low_resource_preloads_only_the_small_window() {
+    let harness = low_resource_harness(PreloadWindow::DEFAULT);
+    let expected: Vec<i32> = (101..=108).chain([99, 98]).collect();
+    assert_eq!(pass_indices(&harness, Some(1 << 30), 100, 0), expected);
+}
+
+#[test]
+fn low_resource_limits_the_burst_lead() {
+    let harness = low_resource_harness(PreloadWindow::DEFAULT);
+    let expected: Vec<i32> = (109..=116).chain(101..=108).chain([99, 98]).collect();
+    assert_eq!(pass_indices(&harness, Some(1 << 30), 100, 24), expected);
+}
+
+#[test]
+fn low_resource_does_not_enlarge_a_smaller_user_window() {
+    let harness = low_resource_harness(PreloadWindow::new(3, 1));
+    assert_eq!(pass_indices(&harness, Some(1 << 30), 100, 0), [101, 102, 103, 99]);
+}
+
+#[test]
+fn low_resource_never_loads_whole_even_with_an_estimate_of_zero() {
+    // No decode box and entries without a length: the folder estimate is 0 bytes, which every budget covers.
+    let mut harness = Harness::new(
+        40,
+        options(PreloadWindow::DEFAULT, true, 4),
+        FakeProbe::new(Headroom::Fixed(true)),
+        DecodeBox::UNBOUNDED,
+    );
+    let entries: Arc<[CatalogEntry]> = (0..40)
+        .map(|index| {
+            harness.target.fs.add_file(path_of(index), b"x");
+            CatalogEntry::new(path_of(index)).expect("valid path")
+        })
+        .collect::<Vec<_>>()
+        .into();
+    harness.target.entries = Arc::clone(&entries);
+    harness.entries = entries;
+
+    let expected: Vec<i32> = (21..=28).chain([19, 18]).collect();
+    assert_eq!(pass_indices(&harness, Some(1 << 30), 20, 0), expected);
+}
+
+#[test]
+fn without_the_low_resource_budget_the_order_is_the_whole_folder() {
+    let harness = low_resource_harness(PreloadWindow::DEFAULT);
+    assert_eq!(
+        pass_indices(&harness, None, 100, 0),
+        build_preload_order(100, 200, true, 1, 0, PreloadWindow::DEFAULT)
+    );
+}
+
+// ---- the window must fit the preview cache (Rust-only) ---------------------------------------------------------------
+
+/// Measured size of every preview in these scenarios.
+const PREVIEW_BYTES: i64 = 1_000_000;
+
+/// 200 previews (too many for a whole-folder pass), the default window, a preview cache of `capacity_bytes`.
+fn capacity_harness(capacity_bytes: i64) -> Harness {
+    let options = PreloadOptions {
+        full_folder_threshold_bytes: capacity_bytes,
+        ..options(PreloadWindow::DEFAULT, false, 4)
+    };
+    let mut harness = Harness::new(200, options, FakeProbe::new(Headroom::Fixed(true)), CALIBRATION_BOX);
+    harness.preview_bytes = Some(PREVIEW_BYTES);
+    harness
+}
+
+fn calibrate(harness: &Harness) {
+    for _ in 0..MINIMUM_SAMPLES {
+        harness.sizes.record(harness.target.key_box, PREVIEW_BYTES);
+    }
+}
+
+/// The dispatches of one pass of a calibrated run around `center` with nothing cached.
+fn calibrated_pass(capacity_photos: i64, center: i32, direction: i32, lead: i32) -> Vec<i32> {
+    let harness = capacity_harness(capacity_photos * PREVIEW_BYTES);
+    calibrate(&harness);
+    let mut queue = harness.queue(4);
+    let inputs = PassInputs {
+        shape: Shape { direction, lead },
+        ..inputs(1, center)
+    };
+    assert!(queue.refresh(&harness.ctx(), inputs).expect("refresh"));
+    let (seen, end) = harness.drain(&mut queue, true);
+    assert_eq!(end, QueueStep::Exhausted);
+    indices(&seen)
+}
+
+#[test]
+fn a_window_larger_than_the_cache_is_cut_so_the_next_step_keeps_its_photos() {
+    let mut harness = capacity_harness(25 * PREVIEW_BYTES);
+    harness.target.lru_capacity = Some(25);
+    calibrate(&harness);
+    let mut queue = harness.queue(4);
+    for (version, center) in (100..=110).enumerate() {
+        // The viewer holds the current photo.
+        harness.target.mark_cached(center);
+        let current = i32::try_from(center).expect("small index");
+        let version = i64::try_from(version).expect("small version");
+        assert!(
+            queue
+                .refresh(&harness.ctx(), inputs(version, current))
+                .expect("refresh")
+        );
+        let (seen, _) = harness.drain(&mut queue, true);
+
+        if center == 100 {
+            let expected: Vec<i32> = (101..=119).chain([99, 98]).collect();
+            assert_eq!(indices(&seen), expected);
+        } else {
+            assert_eq!(indices(&seen), [current + 19], "one new photo per step");
+        }
+        assert!(harness.target.is_cached(center + 1), "the next photo survives the pass");
+    }
+}
+
+#[test]
+fn a_window_is_cut_only_when_it_does_not_fit_the_cache() {
+    let whole: Vec<i32> = (101..=132).chain((92..=99).rev()).collect();
+    assert_eq!(calibrated_pass(41, 100, 1, 0), whole, "40 and the current one fit");
+
+    let cut: Vec<i32> = (101..=132).chain([99, 98, 97]).collect();
+    assert_eq!(
+        calibrated_pass(40, 100, 1, 0),
+        cut,
+        "one too many: cut below the fill limit"
+    );
+
+    assert_eq!(calibrated_pass(1, 100, 1, 0), [101], "one photo ahead is always queued");
+}
+
+#[test]
+fn a_window_cut_by_the_end_of_the_folder_that_fits_is_kept() {
+    // Nothing exists behind the first photo (ahead of the last one going backward): 32 and the current one fit 34.
+    let forward: Vec<i32> = (1..=32).collect();
+    assert_eq!(calibrated_pass(34, 0, 1, 0), forward);
+    let backward: Vec<i32> = (167..=198).rev().collect();
+    assert_eq!(calibrated_pass(34, 199, -1, 0), backward);
+}
+
+#[test]
+fn a_cut_window_still_starts_after_the_burst_lead() {
+    // The photos the burst passes are the first to go.
+    let expected: Vec<i32> = (111..=131).collect();
+    assert_eq!(calibrated_pass(25, 100, 1, 10), expected);
+
+    // A lead beyond the room: still only photos the burst has not passed.
+    let expected: Vec<i32> = (125..=145).collect();
+    assert_eq!(calibrated_pass(25, 100, 1, 24), expected);
+    let expected: Vec<i32> = (55..=75).rev().collect();
+    assert_eq!(calibrated_pass(25, 100, -1, 24), expected);
+
+    // Room beyond the shifted window: the passed photos nearest to the current one.
+    let expected: Vec<i32> = (125..=156).chain(101..=104).collect();
+    assert_eq!(calibrated_pass(42, 100, 1, 24), expected);
+
+    // So too when the end of the folder leaves the shifted window short.
+    let expected: Vec<i32> = (185..=199).chain(161..=166).collect();
+    assert_eq!(calibrated_pass(25, 160, 1, 24), expected);
+}
+
+#[test]
+fn the_burst_lead_counts_toward_what_must_fit() {
+    // The window and the current photo fit 41; with the lead they do not.
+    let expected: Vec<i32> = (125..=156).chain(101..=103).collect();
+    assert_eq!(calibrated_pass(41, 100, 1, 24), expected);
+}
+
+#[test]
+fn a_window_is_cut_going_backward() {
+    let expected: Vec<i32> = (184..=198).rev().collect();
+    assert_eq!(calibrated_pass(20, 199, -1, 0), expected);
+}
+
+#[test]
+fn the_window_is_not_cut_before_calibration() {
+    let harness = capacity_harness(25 * PREVIEW_BYTES);
+    let mut queue = harness.queue(4);
+    assert!(queue.refresh(&harness.ctx(), inputs(1, 100)).expect("refresh"));
+    let (seen, _) = harness.drain(&mut queue, true);
+
+    assert_eq!(
+        indices(&seen),
+        build_preload_order(100, 200, false, 1, 0, PreloadWindow::DEFAULT)
+    );
+}
+
+#[test]
+fn the_window_is_not_cut_without_a_budget_or_with_a_huge_one() {
+    // (capacity, the pass is the whole folder)
+    for (capacity, whole_folder) in [(0, false), (i64::MAX, true)] {
+        let harness = capacity_harness(capacity);
+        calibrate(&harness);
+        let mut queue = harness.queue(4);
+        assert!(queue.refresh(&harness.ctx(), inputs(1, 100)).expect("refresh"));
+        let (seen, _) = harness.drain(&mut queue, true);
+
+        assert_eq!(
+            indices(&seen),
+            build_preload_order(100, 200, whole_folder, 1, 0, PreloadWindow::DEFAULT),
+            "capacity {capacity}"
+        );
+    }
 }

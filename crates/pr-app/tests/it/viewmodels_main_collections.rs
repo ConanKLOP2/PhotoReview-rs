@@ -6,12 +6,16 @@ use crate::support;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
+use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
 use pr_app::localization::feature_texts::{self, FeatureText};
 use pr_app::menus::collections::CollectionAction;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::{CollectionStore, QUICK_COLLECTION};
 use pr_core::library::json_store::StoreError;
+use pr_core::library::meta::{ExifMeta, XmpMeta};
+use pr_core::metadata::LabelNames;
 use pr_core::model::RawPairMode;
 use support::main_env::{EnvOptions, MainEnv};
 use support::preview_fakes::lock;
@@ -399,4 +403,82 @@ fn the_name_box_of_a_new_collection_has_no_menu_ellipsis() {
     let title = lock(&rig.env.dialog.text_prompts).last().expect("prompt").0.clone();
     assert_eq!(title, feature_texts::english(FeatureText::NewCollectionTitle));
     assert!(!title.ends_with('…'), "{title}");
+}
+
+/// An index that knows nothing: a collection view needs no value.
+struct NoValues;
+
+impl MetadataSource for NoValues {
+    fn exif(&self, _photo: &str) -> Option<ExifMeta> {
+        None
+    }
+
+    fn label_names(&self) -> LabelNames {
+        LabelNames::default()
+    }
+
+    fn xmp(&self, _photo: &str, _names: &LabelNames) -> XmpMeta {
+        XmpMeta::default()
+    }
+}
+
+impl PreloadGate for NoValues {
+    fn wait_idle(&self, _timeout: Duration) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_photo_counts_once_for_its_collection_shown_or_hidden() {
+    let options = EnvOptions {
+        settings: Box::new(|settings| {
+            settings.raw_support_enabled = true;
+            settings.raw_pair_mode = RawPairMode::PreferJpeg;
+        }),
+        ..EnvOptions::default()
+    };
+    let mut rig = Rig::with(&["1.jpg", "1.cr3", "2.jpg", "3.jpg"], options);
+    let path = |name: &str| Path::new(&rig.folder).join(name).to_string_lossy().into_owned();
+    rig.store.add("pair", &[path("1.jpg"), path("1.cr3")]).expect("add");
+    rig.store
+        .add("trip", &[path("1.cr3"), path("3.jpg"), path("..\\other\\9.jpg")])
+        .expect("add");
+    rig.env.vm.set_metadata_index(Arc::new(NoValues), Arc::new(NoValues));
+    rig.env.open(&rig.folder.clone());
+
+    let counts = |rig: &Rig| -> Vec<(String, usize)> {
+        let list = rig.env.vm.collection_list().expect("a list");
+        list.items.into_iter().map(|item| (item.name, item.in_folder)).collect()
+    };
+    let expected = |pair: usize, trip: usize| {
+        vec![
+            (QUICK_COLLECTION.to_owned(), 0),
+            ("pair".to_owned(), pair),
+            ("trip".to_owned(), trip),
+        ]
+    };
+    assert_eq!(counts(&rig), expected(1, 2));
+
+    rig.env.vm.show_collection(Some("trip".to_owned()));
+    rig.env.settle();
+    assert_eq!(rig.env.vm.catalog().hidden_count(), 1, "2.jpg");
+    assert_eq!(counts(&rig), expected(1, 2));
+
+    rig.env.vm.show_collection(Some("pair".to_owned()));
+    rig.env.settle();
+    assert_eq!(
+        rig.env.vm.catalog().hidden_count(),
+        2,
+        "3.jpg is a hidden member of trip"
+    );
+    assert_eq!(counts(&rig), expected(1, 2));
+
+    rig.env.vm.clear_library_view();
+    rig.env.settle();
+    rig.env.vm.last();
+    rig.env.settle();
+    rig.env.vm.recycle(); // 3.jpg
+    rig.env.settle();
+    assert!(!rig.exists("3.jpg"));
+    assert_eq!(counts(&rig), expected(1, 1));
 }

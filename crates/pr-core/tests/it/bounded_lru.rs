@@ -318,3 +318,32 @@ fn peek_returns_the_value_without_changing_recency() {
     assert!(cache.try_get(&key("a")).is_none());
     assert!(cache.try_get(&key("b")).is_some());
 }
+
+// Rust-only: the capacity can be lowered and raised on a live cache.
+#[test]
+fn a_lower_capacity_drops_the_oldest_entries_and_later_writes_respect_it() {
+    let cache = BoundedLruCache::new(6, byte_len).expect("capacity 6 is valid");
+    for name in ["a", "b", "c"] {
+        cache.set(key(name), name.repeat(2));
+    }
+
+    assert_eq!(cache.set_capacity(3), [key("aa"), key("bb")]);
+    assert_eq!((cache.count(), cache.current_size()), (1, 2));
+    assert!(cache.peek(&key("c")).is_some());
+
+    cache.set(key("d"), key("dd"));
+    assert!(cache.peek(&key("c")).is_none());
+    cache.set(key("e"), key("four"));
+    assert!(cache.peek(&key("e")).is_none());
+
+    assert!(cache.set_capacity(10).is_empty());
+    cache.set(key("e"), key("four"));
+    assert_eq!((cache.count(), cache.current_size()), (2, 6));
+}
+
+#[test]
+fn a_capacity_of_zero_acts_as_one() {
+    let cache = seeded();
+    assert_eq!(cache.set_capacity(0), [key("aa")]);
+    assert_eq!((cache.count(), cache.current_size()), (1, 1));
+}

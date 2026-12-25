@@ -1,10 +1,12 @@
-//! Rust-only (no C# counterpart): the workspace layout choice, the panel flags and the thumbnail cell size, stored in
-//! their own file `workspace.json` next to `config.json` (ADR-D-2026-12-24), so `config.json` stays identical to C#.
+//! Rust-only (no C# counterpart): the workspace layout choice, the panel flags, the thumbnail cell size and the "save CPU
+//! and RAM" switch, stored in their own file `workspace.json` next to `config.json` (ADR-D-2026-12-24), so `config.json`
+//! stays identical to C#.
 //!
 //! Format: `{"version":1,"layout":"classic","panels":{"top":true,"left":true,"right":true,"film":true},"cell":180}`.
 //! Reading never fails: a missing, unreadable or damaged file, or a newer `version`, gives the defaults. A missing
 //! field takes its default, an unknown field is ignored. Writing is an atomic replace and never overwrites a file of a
-//! newer version.
+//! newer version. `"saveCpuAndRam":true` is written only while that switch is on; a value that is not a boolean reads as
+//! off and leaves the other fields alone.
 
 use std::io;
 use std::path::Path;
@@ -77,6 +79,8 @@ pub struct WorkspaceSettings {
     pub panels: PanelFlags,
     /// Thumbnail cell size in DIP, [`MIN_CELL_DIP`]..=[`MAX_CELL_DIP`].
     pub cell_dip: u16,
+    /// Preload only around the current photo and keep a smaller preview cache.
+    pub save_cpu_and_ram: bool,
 }
 
 impl Default for WorkspaceSettings {
@@ -85,6 +89,7 @@ impl Default for WorkspaceSettings {
             layout: LayoutChoice::Classic,
             panels: PanelFlags::default(),
             cell_dip: DEFAULT_CELL_DIP,
+            save_cpu_and_ram: false,
         }
     }
 }
@@ -123,6 +128,7 @@ fn try_parse(text: &str) -> Option<WorkspaceSettings> {
         let cell = cell.as_u64()?.clamp(u64::from(MIN_CELL_DIP), u64::from(MAX_CELL_DIP));
         result.cell_dip = u16::try_from(cell).unwrap_or(DEFAULT_CELL_DIP);
     }
+    result.save_cpu_and_ram = object.get("saveCpuAndRam").and_then(Value::as_bool).unwrap_or(false);
     Some(result)
 }
 
@@ -137,8 +143,13 @@ fn read_flag(panels: &Map<String, Value>, name: &str, slot: &mut bool) -> Option
 /// The file text of `value` (no trailing newline, like the other Rust-written JSON); the cell size is clamped.
 pub fn to_text(value: &WorkspaceSettings) -> String {
     let PanelFlags { top, left, right, film } = value.panels;
+    let low_resource = if value.save_cpu_and_ram {
+        ",\"saveCpuAndRam\":true"
+    } else {
+        ""
+    };
     format!(
-        "{{\"version\":{VERSION},\"layout\":\"{}\",\"panels\":{{\"top\":{top},\"left\":{left},\"right\":{right},\"film\":{film}}},\"cell\":{}}}",
+        "{{\"version\":{VERSION},\"layout\":\"{}\",\"panels\":{{\"top\":{top},\"left\":{left},\"right\":{right},\"film\":{film}}},\"cell\":{}{low_resource}}}",
         value.layout.as_str(),
         value.cell_dip.clamp(MIN_CELL_DIP, MAX_CELL_DIP),
     )

@@ -764,6 +764,11 @@ impl ImagePresenter {
         self.hold_preload_kick = true;
     }
 
+    /// Rust-only: preload kicks are held back until [`ImagePresenter::release_preload_kick`].
+    pub fn is_preload_kick_held(&self) -> bool {
+        self.hold_preload_kick
+    }
+
     /// Ends the hold and starts the preload that was held back, if its photo is still the one navigated to.
     pub fn release_preload_kick(&mut self, env: &mut PresenterEnv<'_>) {
         self.hold_preload_kick = false;

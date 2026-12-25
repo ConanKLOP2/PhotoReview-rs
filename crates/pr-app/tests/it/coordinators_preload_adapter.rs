@@ -259,6 +259,23 @@ fn preload_around_delegates_to_the_scheduler_and_warms_the_neighbour() {
 }
 
 #[test]
+fn set_low_resource_reaches_the_scheduler_and_narrows_the_preload_window() {
+    // new (Rust-only switch)
+    let target = RecordingTarget::new(40);
+    let scheduler = new_scheduler(&target);
+    let shared = Arc::clone(&scheduler);
+    let adapter = PreloadControllerAdapter::new(move || Arc::clone(&shared));
+
+    adapter.set_low_resource(true);
+    assert!(adapter.preload_around(20).wait_timeout(GUARD));
+
+    let mut preloaded = target.preloaded();
+    preloaded.sort_unstable();
+    let window: Vec<String> = [18, 19, 21, 22, 23, 24, 25, 26, 27, 28].map(entry_path).into();
+    assert_eq!(window, preloaded);
+}
+
+#[test]
 fn try_consume_preloaded_key_after_a_warmed_preload_consumes_the_key_exactly_once() {
     // C#: PreloadControllerAdapterTests.TryConsumePreloadedKey_AfterAWarmedPreload_ConsumesTheKeyExactlyOnce
     let target = RecordingTarget::new(2);

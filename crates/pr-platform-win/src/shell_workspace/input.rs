@@ -25,11 +25,19 @@ use crate::shell_input::native::{MK_CONTROL, MK_SHIFT};
 use crate::shell_overlay::messages::{high_word, low_word};
 use crate::win32::control_constants::WM_MOUSELEAVE;
 use crate::win32::messages::{
-    WM_CAPTURECHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDBLCLK,
-    WM_XBUTTONDOWN, WM_XBUTTONUP,
+    WM_CAPTURECHANGED, WM_ENABLE, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDBLCLK,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN, WM_XBUTTONUP,
 };
 use crate::win32::structs::{Lparam, Lresult, Wparam};
+
+pub const WM_ENTERMENULOOP: u32 = 0x0211;
+pub const WM_EXITMENULOOP: u32 = 0x0212;
+
+const LOOP_MENU: u8 = 1;
+const LOOP_SIZE_MOVE: u8 = 2;
+/// A modal dialog disables its owner.
+const LOOP_DIALOG: u8 = 4;
 
 /// What the input needs from the frame (tests use a fake).
 pub trait WorkspaceHost {
@@ -50,6 +58,8 @@ pub trait WorkspaceHost {
     fn hover_changed(&self);
     /// Hands a mouse message to the frame's tooltips.
     fn relay_mouse(&self, message: u32, wparam: Wparam, lparam: Lparam);
+    /// A menu, a move or resize of the window, or a modal dialog began: no frame tick may arrive until it ends.
+    fn foreign_loop_entered(&self) {}
 }
 
 /// The message handler of the frame. No `RefCell` borrow is held across a window or host call.
@@ -70,6 +80,8 @@ pub struct WorkspaceInput {
     hover: Cell<Option<WidgetId>>,
     /// The cursor a part of the crop frame set.
     cursor: Cell<Option<ShellCursor>>,
+    /// `LOOP_*` bits of the loops that run now and are not the app's own.
+    foreign_loops: Cell<u8>,
 }
 
 impl std::fmt::Debug for WorkspaceInput {
@@ -137,6 +149,7 @@ impl WorkspaceInput {
             releasing: Cell::new(false),
             hover: Cell::new(None),
             cursor: Cell::new(None),
+            foreign_loops: Cell::new(0),
         }
     }
 
@@ -145,6 +158,27 @@ impl WorkspaceInput {
     pub fn with_environment(mut self, env: ShellInputEnvironment) -> Self {
         self.env = env;
         self
+    }
+
+    /// True while a loop that does not tick the frame clock may be running.
+    pub fn in_foreign_loop(&self) -> bool {
+        self.foreign_loops.get() != 0
+    }
+
+    fn note_loop(&self, host: &dyn WorkspaceHost, message: &WindowMessage) {
+        let (bit, entered) = match message.msg {
+            WM_ENTERMENULOOP => (LOOP_MENU, true),
+            WM_EXITMENULOOP => (LOOP_MENU, false),
+            WM_ENTERSIZEMOVE => (LOOP_SIZE_MOVE, true),
+            WM_EXITSIZEMOVE => (LOOP_SIZE_MOVE, false),
+            WM_ENABLE => (LOOP_DIALOG, message.wparam == 0),
+            _ => return,
+        };
+        let loops = self.foreign_loops.get();
+        self.foreign_loops.set(if entered { loops | bit } else { loops & !bit });
+        if entered {
+            host.foreign_loop_entered();
+        }
     }
 
     /// The item under the pointer.
@@ -317,6 +351,8 @@ impl WindowMessageHandler for WorkspaceInput {
     fn try_handle(&self, message: &WindowMessage) -> Option<Lresult> {
         let host = self.host.upgrade()?;
         let host = host.as_ref();
+        // Never handled: the other handlers and the defaults still see these.
+        self.note_loop(host, message);
         match message.msg {
             WM_CAPTURECHANGED => {
                 if !self.releasing.get() && message.lparam != message.hwnd && self.drop_press() {

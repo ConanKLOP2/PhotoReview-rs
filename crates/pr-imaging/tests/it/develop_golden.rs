@@ -1,8 +1,11 @@
 //! Golden pixels of the quick edit (Rust-only): the renderer as it was before the single `Look` entry point, kept here
 //! verbatim (tables and pixel loops, on one thread) as the reference. An old recipe must give the same bytes for ever.
 
-use pr_imaging::develop::render::render_look;
-use pr_imaging::develop::{CropRecipe, Look, ToneRecipe};
+use std::sync::Arc;
+
+use pr_core::sync::CancelToken;
+use pr_imaging::develop::render::{PARALLEL_MIN_PIXELS, render_look, render_look_owned};
+use pr_imaging::develop::{CropRecipe, DevelopTone, Geometry, Look, ToneRecipe};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
 mod reference {
@@ -254,5 +257,136 @@ fn a_picture_above_one_megapixel_gives_the_same_bytes_as_the_first_renderer() {
         for crop in crops() {
             assert_same(&source, &tone(60, 20, -10, 15), crop.as_ref());
         }
+    }
+}
+
+/// Below and above the size that is split between threads.
+const OWNED_SIZES: [(i32, i32); 2] = [(37, 23), (1100, 1000)];
+
+/// The looks that keep the shape of the picture and change its pixels.
+fn paint_looks() -> [(&'static str, Look); 3] {
+    let exposed = tone(100, 0, 0, 0);
+    let saturated = DevelopTone {
+        saturation: 40,
+        ..DevelopTone::default()
+    };
+    [
+        (
+            "tone",
+            Look {
+                tone: exposed,
+                ..Look::default()
+            },
+        ),
+        (
+            "colour",
+            Look {
+                develop: saturated,
+                ..Look::default()
+            },
+        ),
+        (
+            "both",
+            Look {
+                tone: exposed,
+                develop: saturated,
+                ..Look::default()
+            },
+        ),
+    ]
+}
+
+fn pixels_of(buffer: &PixelBuffer) -> &[u8] {
+    buffer.bytes().expect("bytes")
+}
+
+#[test]
+fn a_picture_held_once_is_painted_in_place_with_the_bytes_of_the_copying_render() {
+    assert!(i64::from(OWNED_SIZES[0].0) * i64::from(OWNED_SIZES[0].1) < PARALLEL_MIN_PIXELS);
+    assert!(i64::from(OWNED_SIZES[1].0) * i64::from(OWNED_SIZES[1].1) >= PARALLEL_MIN_PIXELS);
+    for (width, height) in OWNED_SIZES {
+        for layout in [PixelLayout::Bgr32, PixelLayout::Pbgra32] {
+            for (name, look) in paint_looks() {
+                let source = patterned(width, height, layout);
+                let expected = render_look(&source, &look).expect("render").expect("a new picture");
+                let id = source.id();
+
+                let actual = render_look_owned(Arc::new(source), &look, &CancelToken::new()).expect("render");
+
+                assert_eq!(actual.id(), id, "{name} {width}x{height} {layout:?}");
+                assert!(
+                    pixels_of(&actual) == pixels_of(&expected),
+                    "{name} {width}x{height} {layout:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_shared_picture_is_left_as_it_was() {
+    for layout in [PixelLayout::Bgr32, PixelLayout::Pbgra32] {
+        for (name, look) in paint_looks() {
+            let shared = Arc::new(patterned(37, 23, layout));
+            let before = pixels_of(&shared).to_vec();
+            let expected = render_look(&shared, &look).expect("render").expect("a new picture");
+
+            let actual = render_look_owned(Arc::clone(&shared), &look, &CancelToken::new()).expect("render");
+
+            assert_ne!(actual.id(), shared.id(), "{name} {layout:?}");
+            assert!(pixels_of(&shared) == before.as_slice(), "{name} {layout:?}");
+            assert!(pixels_of(&actual) == pixels_of(&expected), "{name} {layout:?}");
+        }
+    }
+}
+
+#[test]
+fn a_look_that_changes_nothing_gives_the_same_picture_back() {
+    let source = Arc::new(patterned(37, 23, PixelLayout::Bgr32));
+
+    let actual = render_look_owned(Arc::clone(&source), &Look::default(), &CancelToken::new()).expect("render");
+
+    assert!(Arc::ptr_eq(&actual, &source));
+}
+
+#[test]
+fn a_crop_or_a_new_shape_of_an_owned_picture_equals_the_copying_render() {
+    let base = Look {
+        tone: tone(100, 0, 0, 0),
+        ..Look::default()
+    };
+    let crop = Look {
+        crop: Some(CropRecipe {
+            size: 500,
+            ..CropRecipe::default()
+        }),
+        ..base
+    };
+    let straighten = Look {
+        geometry: Geometry {
+            straighten: 300,
+            ..Geometry::default()
+        },
+        ..base
+    };
+    let turn = Look {
+        geometry: Geometry {
+            turns: 1,
+            ..Geometry::default()
+        },
+        ..base
+    };
+    for (name, look) in [("crop", crop), ("straighten", straighten), ("turn", turn)] {
+        let source = patterned(96, 64, PixelLayout::Bgr32);
+        let expected = render_look(&source, &look).expect("render").expect("a new picture");
+
+        let actual = render_look_owned(Arc::new(source), &look, &CancelToken::new()).expect("render");
+
+        assert_eq!(
+            (actual.width(), actual.height()),
+            (expected.width(), expected.height()),
+            "{name}"
+        );
+        assert!(pixels_of(&actual) == pixels_of(&expected), "{name}");
     }
 }
