@@ -647,6 +647,34 @@ fn the_versions_of_a_rewritten_file_are_copied_to_its_new_fingerprint() {
 }
 
 #[test]
+fn a_rewritten_file_gets_neither_removed_versions_nor_those_of_another_photo() {
+    let f = Fixture::new();
+    let kept = f.add(A, "kept", 10);
+    let removed = f.add(A, "removed", 20);
+    f.store()
+        .add_version(B, print(PICTURE), "of b", &brighter(30))
+        .expect("add");
+    f.store()
+        .set_version_removed(A, print(PICTURE), removed, true)
+        .expect("remove");
+    let before = f.records().len();
+
+    f.store()
+        .carry_versions(
+            A,
+            &PhotoIdentity {
+                fingerprint: print(OTHER),
+                jpeg: false,
+            },
+        )
+        .expect("carry");
+
+    assert_eq!(f.records().len(), before + 1);
+    let carried = f.store().versions(A, print(OTHER)).expect("list");
+    assert_eq!(carried.iter().map(|version| version.id).collect::<Vec<_>>(), [kept]);
+}
+
+#[test]
 fn a_picture_with_versions_at_another_path_is_not_given_those_of_the_file_it_replaced() {
     let f = Fixture::new();
     f.add(A, "one", 10);
