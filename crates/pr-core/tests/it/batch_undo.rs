@@ -3,15 +3,18 @@
 
 use crate::undo_support;
 
+use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use pr_core::abstractions::{FileStat, RecycleBin};
+use pr_core::abstractions::{FileStat, RecycleBin, RestoreSession};
 use pr_core::file_actions::journal_line::JournalGroupMember;
 use pr_core::file_actions::types::{CaptureGroupActionResult, CaptureGroupMemberResult, FileActionResult, UndoResult};
 use pr_core::file_actions::undo::{BatchUndoItem, EnglishUndoTexts, FileActionGate, UndoService};
 use pr_core::model::FileOperationType;
+use pr_core::time::DateTimeUtc;
 use pr_test_support::FakeRecycleBin;
 use undo_support::*;
 
@@ -491,4 +494,206 @@ fn a_single_action_opens_no_restore_session() {
     assert!(undo.undo_last().succeeded);
 
     assert_eq!(bin.sessions_opened(), 0);
+}
+
+/// Counts the restores made outside a session; a session talks to the fake bin directly.
+struct DirectCounter {
+    bin: Arc<FakeRecycleBin>,
+    direct: AtomicUsize,
+}
+
+impl DirectCounter {
+    fn direct(&self) -> usize {
+        self.direct.load(Ordering::SeqCst)
+    }
+}
+
+impl RecycleBin for DirectCounter {
+    fn send_to_recycle_bin(&self, path: &Path) -> io::Result<()> {
+        self.bin.send_to_recycle_bin(path)
+    }
+
+    fn try_restore(&self, path: &Path, size: u64, last_write_utc: DateTimeUtc) -> io::Result<bool> {
+        self.direct.fetch_add(1, Ordering::SeqCst);
+        self.bin.try_restore(path, size, last_write_utc)
+    }
+
+    fn restore_session(&self) -> Option<Box<dyn RestoreSession>> {
+        self.bin.restore_session()
+    }
+}
+
+/// A finished group Delete of `names`, all in the returned bin. `carried`: its sidecars are restored leniently.
+fn deleted_group(f: &Fixture, bin: &FakeRecycleBin, names: &[&str], carried: bool) -> CaptureGroupActionResult {
+    let members: Vec<JournalGroupMember> = names
+        .iter()
+        .map(|name| {
+            f.add(&original(name), SIZE, write_time());
+            bin.send_to_recycle_bin(Path::new(&original(name))).expect("fake bin");
+            member(&original(name), None, 10, write_time(), false)
+        })
+        .collect();
+    let mut result = group_result(FileOperationType::Recycle, names[0], &members);
+    result.companions = carried.then(Box::default);
+    result
+}
+
+fn session_bin(f: &Fixture, sessions: bool) -> (Arc<DirectCounter>, UndoService) {
+    let bin = Arc::new(FakeRecycleBin::new(Arc::clone(&f.disk)));
+    bin.set_restore_sessions(sessions);
+    let counter = Arc::new(DirectCounter {
+        bin,
+        direct: AtomicUsize::new(0),
+    });
+    let undo = UndoService::new(
+        Arc::clone(&f.journal),
+        f.fs.clone(),
+        counter.clone(),
+        Arc::new(EnglishUndoTexts),
+    );
+    (counter, undo)
+}
+
+/// The most sessions that were alive at any journal append.
+fn sessions_at_appends(f: &Fixture, bin: &Arc<FakeRecycleBin>) -> Arc<AtomicUsize> {
+    let most = Arc::new(AtomicUsize::new(0));
+    let (seen, bin) = (Arc::clone(&most), Arc::clone(bin));
+    f.fs.on_open_append(move |_| {
+        seen.fetch_max(bin.sessions_open(), Ordering::SeqCst);
+        None
+    });
+    most
+}
+
+fn fail_restore_of(bin: &FakeRecycleBin, name: &str) {
+    let failing = original(name);
+    bin.set_restore_hook(Some(Arc::new(move |path: &Path| {
+        (path == Path::new(&failing)).then(|| io::Error::other("shell failed"))
+    })));
+}
+
+#[test]
+fn a_group_undo_of_several_files_shares_one_restore_session() {
+    let f = Fixture::new();
+    let (counter, mut undo) = session_bin(&f, true);
+    let names = ["a.jpg", "a.cr2", "a.xmp"];
+    undo.register_group(&deleted_group(&f, &counter.bin, &names, true));
+    let open_at_appends = sessions_at_appends(&f, &counter.bin);
+
+    let result = undo.undo_last();
+
+    assert!(result.succeeded, "{result:?}");
+    assert_eq!((counter.bin.sessions_opened(), counter.bin.sessions_open()), (1, 0));
+    assert_eq!(counter.direct(), 0);
+    assert_eq!(counter.bin.restore_calls().len(), 3);
+    assert_eq!(open_at_appends.load(Ordering::SeqCst), 0);
+    assert!(names.iter().all(|name| f.exists(&original(name))));
+    assert_no_open_journal_line(&f);
+}
+
+#[test]
+fn a_group_undo_of_a_pair_shares_one_restore_session() {
+    let f = Fixture::new();
+    let (counter, mut undo) = session_bin(&f, true);
+    undo.register_group(&deleted_group(&f, &counter.bin, &["a.jpg", "a.cr2"], false));
+
+    let result = undo.undo_last();
+
+    assert!(result.succeeded, "{result:?}");
+    assert_eq!((counter.bin.sessions_opened(), counter.bin.sessions_open()), (1, 0));
+    assert_eq!(counter.direct(), 0);
+    assert_eq!(counter.bin.restore_calls().len(), 2);
+}
+
+#[test]
+fn a_group_undo_without_sessions_restores_file_by_file() {
+    let f = Fixture::new();
+    let (counter, mut undo) = session_bin(&f, false);
+    undo.register_group(&deleted_group(&f, &counter.bin, &["a.jpg", "a.cr2"], false));
+
+    assert!(undo.undo_last().succeeded);
+
+    assert_eq!(counter.bin.sessions_opened(), 0);
+    assert_eq!(counter.direct(), 2);
+}
+
+#[test]
+fn a_group_with_one_file_left_to_restore_opens_no_session() {
+    let f = Fixture::new();
+    let (counter, mut undo) = session_bin(&f, true);
+    undo.register_group(&deleted_group(&f, &counter.bin, &["a.jpg", "a.cr2"], false));
+    // The first file was put back by hand.
+    f.add(&original("a.jpg"), SIZE, write_time());
+
+    let result = undo.undo_last();
+
+    assert!(result.succeeded, "{result:?}");
+    assert_eq!(counter.bin.sessions_opened(), 0);
+    assert_eq!(counter.direct(), 1);
+}
+
+#[test]
+fn a_sidecar_that_fails_drops_the_session_and_the_next_file_opens_another() {
+    let f = Fixture::new();
+    let (counter, mut undo) = session_bin(&f, true);
+    let names = ["a.jpg", "a.xmp", "a.acr"];
+    undo.register_group(&deleted_group(&f, &counter.bin, &names, true));
+    fail_restore_of(&counter.bin, "a.xmp");
+
+    let result = undo.undo_last();
+
+    assert!(result.succeeded, "{result:?}");
+    assert_eq!((counter.bin.sessions_opened(), counter.bin.sessions_open()), (2, 0));
+    assert_eq!(counter.direct(), 0);
+    assert!(f.exists(&original("a.jpg")) && f.exists(&original("a.acr")));
+    assert!(!f.exists(&original("a.xmp")));
+    assert_no_open_journal_line(&f);
+}
+
+#[test]
+fn a_failed_group_undo_is_the_same_with_and_without_sessions() {
+    let run = |sessions: bool| {
+        let f = Fixture::new();
+        let (counter, mut undo) = session_bin(&f, sessions);
+        undo.register_group(&deleted_group(&f, &counter.bin, &["a.jpg", "a.cr2"], false));
+        fail_restore_of(&counter.bin, "a.cr2");
+        let open_at_appends = sessions_at_appends(&f, &counter.bin);
+
+        let failed = undo.undo_last();
+
+        assert!(!failed.succeeded, "{failed:?}");
+        assert_eq!(counter.bin.sessions_open(), 0);
+        assert_eq!(open_at_appends.load(Ordering::SeqCst), 0);
+        assert!(undo.has_last_undo_action());
+        let lines: Vec<_> = read_failed_operations(&f.journal)
+            .into_iter()
+            .map(|line| (line.source, line.group_members))
+            .collect();
+        let binned = counter.bin.binned_paths();
+
+        counter.bin.set_restore_hook(None);
+        let retried = undo.undo_last();
+        assert!(retried.succeeded, "{retried:?}");
+        assert_eq!(counter.bin.sessions_open(), 0);
+        assert_no_open_journal_line(&f);
+        (failed, lines, binned, retried)
+    };
+
+    assert_eq!(run(true), run(false));
+}
+
+#[test]
+fn a_batch_of_groups_uses_only_its_own_session() {
+    let f = Fixture::new();
+    let (counter, mut undo) = session_bin(&f, true);
+    let first = deleted_group(&f, &counter.bin, &["a.jpg", "a.cr2"], false);
+    let second = deleted_group(&f, &counter.bin, &["b.jpg", "b.cr2"], false);
+    undo.register_batch(&[BatchUndoItem::Group(&first), BatchUndoItem::Group(&second)]);
+
+    assert!(undo.undo_batch_next().is_some_and(|result| result.succeeded));
+    assert_eq!((counter.bin.sessions_opened(), counter.bin.sessions_open()), (1, 1));
+    assert!(undo.undo_batch_next().is_some_and(|result| result.succeeded));
+
+    assert_eq!((counter.bin.sessions_opened(), counter.bin.sessions_open()), (1, 0));
+    assert_eq!(counter.direct(), 0);
 }
