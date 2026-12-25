@@ -7,11 +7,14 @@
 use pr_core::edit::preset::{Preset, PresetValues};
 use pr_core::settings::app_settings::AppSettings;
 
+use crate::coordinators::export::QUALITY_CHOICES;
+use crate::coordinators::merge::{MergeOptions, OutputSize};
 use crate::input::key_id::KeyId;
 use crate::input::primitives::KeyModifiers;
 use crate::input::review_command::ReviewCommand;
 use crate::input::shortcut_router::{RouteState, ShortcutRouter, WorkspaceKeys};
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::localization::merge_texts;
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::builder::{display_key_name, separator};
 use crate::menus::library::{MAX_VALUES, shorten};
@@ -36,6 +39,29 @@ pub struct EditMenuState {
     /// A preset store is connected.
     pub presets_enabled: bool,
     pub presets: Vec<Preset>,
+    /// "Blend exposures"; `None` adds nothing.
+    pub merge: Option<MergeMenuState>,
+}
+
+/// The "Blend exposures" entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MergeMenuState {
+    /// The selected photos can be blended now.
+    pub can_run: bool,
+    /// A blend is under way: it can be cancelled.
+    pub running: bool,
+    pub options: MergeOptions,
+}
+
+/// What an entry of "Blend exposures" does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeAction {
+    Run,
+    Cancel,
+    Align,
+    ReduceMoving,
+    Size(OutputSize),
+    Quality(i32),
 }
 
 /// What an entry of the submenu does.
@@ -50,6 +76,7 @@ pub enum EditAction {
     SavePreset,
     /// The values as the menu showed them.
     ApplyPreset(PresetValues),
+    Merge(MergeAction),
 }
 
 /// The entries to append to the right-click menu, and what each command id of them does.
@@ -119,6 +146,84 @@ fn apply_menu(menu: &mut EditMenu, state: &EditMenuState) -> Option<MenuItemMode
     let mut submenu = item(format!("{SUBMENU_ID}.Apply"), MenuItemKind::Submenu, text, true);
     submenu.children = children;
     Some(submenu)
+}
+
+/// The submenu "Blend exposures": the command, its cancel and its session options.
+fn merge_menu(menu: &mut EditMenu, language: &str, state: MergeMenuState) -> MenuItemModel {
+    let mut entry = |name: &str, kind: MenuItemKind, text: String, enabled: bool, action: MergeAction| {
+        let name = format!("Merge.{name}");
+        command(menu, &name, kind, text, enabled, EditAction::Merge(action))
+    };
+    let run = entry(
+        "Run",
+        MenuItemKind::Command,
+        merge_texts::run(language),
+        state.can_run,
+        MergeAction::Run,
+    );
+    let cancel = entry(
+        "Cancel",
+        MenuItemKind::Command,
+        merge_texts::cancel(language),
+        state.running,
+        MergeAction::Cancel,
+    );
+    let mut align = entry(
+        "Align",
+        MenuItemKind::Toggle,
+        merge_texts::align(language),
+        true,
+        MergeAction::Align,
+    );
+    align.is_checked = state.options.align;
+    let mut moving = entry(
+        "ReduceMoving",
+        MenuItemKind::Toggle,
+        merge_texts::reduce_moving(language),
+        true,
+        MergeAction::ReduceMoving,
+    );
+    moving.is_checked = state.options.reduce_moving;
+    let sizes: Vec<MenuItemModel> = [OutputSize::Megapixels16, OutputSize::Megapixels40]
+        .into_iter()
+        .map(|size| {
+            let megapixels = size.max_pixels() / 1_000_000;
+            let mut choice = entry(
+                &format!("Size.{megapixels}"),
+                MenuItemKind::Toggle,
+                merge_texts::megapixels(language, megapixels),
+                true,
+                MergeAction::Size(size),
+            );
+            choice.is_checked = state.options.size == size;
+            choice
+        })
+        .collect();
+    let qualities: Vec<MenuItemModel> = QUALITY_CHOICES
+        .into_iter()
+        .map(|quality| {
+            let mut choice = entry(
+                &format!("Quality.{quality}"),
+                MenuItemKind::Toggle,
+                quality.to_string(),
+                true,
+                MergeAction::Quality(quality),
+            );
+            choice.is_checked = state.options.quality == quality;
+            choice
+        })
+        .collect();
+    let submenu = |name: &str, text: String, children: Vec<MenuItemModel>| {
+        let id = format!("{SUBMENU_ID}.Merge{name}");
+        let mut submenu = item(id, MenuItemKind::Submenu, text, true);
+        submenu.children = children;
+        submenu
+    };
+    let size = submenu(".SizeMenu", merge_texts::size_menu(language), sizes);
+    let quality = submenu(".QualityMenu", merge_texts::quality_menu(language), qualities);
+    let options = separator(format!("Separator.{SUBMENU_ID}.Merge"));
+    let children = vec![run, cancel, options, align, moving, size, quality];
+    submenu("", merge_texts::title(language), children)
 }
 
 /// The key that does what the "edit mode" entry does: in Classic `E` toggles; in the workspace `D` opens Develop and `E`
@@ -211,6 +316,10 @@ pub fn entries(state: &EditMenuState, settings: &AppSettings, route: RouteState)
         if state.presets_enabled {
             children.extend(apply_menu(&mut menu, state));
         }
+    }
+
+    if let Some(merge) = state.merge {
+        children.push(merge_menu(&mut menu, &state.language, merge));
     }
 
     let title = text(FeatureText::QuickEdit);

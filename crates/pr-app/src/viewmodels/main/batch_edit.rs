@@ -170,6 +170,7 @@ impl MainViewModel {
             || self.collections_outstanding()
             || self.edit_outstanding()
             || self.is_exporting()
+            || self.is_merging()
     }
 
     /// Paste or a preset with photos selected.
@@ -189,7 +190,11 @@ impl MainViewModel {
                     return self.set_status_text(&text);
                 }
             },
-            EditAction::Toggle | EditAction::Turn(_) | EditAction::Copy | EditAction::SavePreset => {
+            EditAction::Toggle
+            | EditAction::Turn(_)
+            | EditAction::Copy
+            | EditAction::SavePreset
+            | EditAction::Merge(_) => {
                 return ChangeSet::default();
             }
         };
@@ -297,8 +302,8 @@ impl MainViewModel {
     /// Ctrl+Z with a paste as the newest Undo and its turn in `active_gate_turn`: one question, then one write.
     pub(super) fn begin_edit_undo(&mut self) -> ChangeSet {
         self.flush_edit();
-        // An export reads each look as its photo starts: an Undo under it would mix the two.
-        let idle = !self.edit_outstanding() && !self.is_exporting();
+        // An export or a blend reads each look as its photo starts: an Undo under it would mix the two.
+        let idle = !self.edit_outstanding() && !self.is_exporting() && !self.is_merging();
         let Some(source) = self.edit.source.clone().filter(|_| idle) else {
             self.release_active_turn();
             return self.show_operation_busy();

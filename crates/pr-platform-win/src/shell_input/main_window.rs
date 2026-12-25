@@ -310,7 +310,9 @@ impl ShellInputHost for MainWindowInputHost {
     }
 
     fn cancel_export(&self) -> bool {
-        self.query(|vm| vm.cancel_export()).unwrap_or(false)
+        // Rust-only: an export and a blend refuse each other, so one Esc stops whichever runs.
+        self.query(|vm| vm.cancel_export() || vm.cancel_merge())
+            .unwrap_or(false)
     }
 
     fn cancel_edit_drag(&self) -> bool {

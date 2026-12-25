@@ -1,7 +1,8 @@
 //! The "Quick edit" submenu (`docs/LIGHTROOM-PLAN.md`, E5). Rust-only, no C# counterpart.
 
+use pr_app::coordinators::merge::{MergeOptions, OutputSize};
 use pr_app::input::shortcut_router::{RouteState, WorkspaceKeys};
-use pr_app::menus::edit::{self, EditAction, EditMenu, EditMenuState};
+use pr_app::menus::edit::{self, EditAction, EditMenu, EditMenuState, MergeAction, MergeMenuState};
 use pr_app::menus::library::MAX_VALUES;
 use pr_app::menus::model::MenuItemModel;
 use pr_core::edit::preset::{Preset, PresetValues};
@@ -27,6 +28,7 @@ fn state(language: &str, editing: bool) -> EditMenuState {
         can_paste: false,
         presets_enabled: true,
         presets: vec![preset("Warm", 20), preset("Dark", -30)],
+        merge: None,
     }
 }
 
@@ -196,4 +198,36 @@ fn in_the_workspace_a_key_the_user_bound_is_not_shown() {
 
     settings.shortcuts.next = "E".to_owned();
     assert_eq!(workspace_hint(true, WorkspaceKeys::Develop, &settings), None);
+}
+
+#[test]
+fn the_blend_entries_follow_their_state_and_options() {
+    let menu = build(&EditMenuState {
+        merge: Some(MergeMenuState {
+            can_run: true,
+            running: false,
+            options: MergeOptions::default(),
+        }),
+        ..state("en", false)
+    });
+
+    let enabled = |id: &str| find(&menu, id).expect(id).is_enabled;
+    let checked = |id: &str| find(&menu, id).expect(id).is_checked;
+    assert!(enabled("QuickEdit.Merge.Run"));
+    assert!(!enabled("QuickEdit.Merge.Cancel"));
+    assert!(checked("QuickEdit.Merge.Align"));
+    assert!(!checked("QuickEdit.Merge.ReduceMoving"));
+    assert!(checked("QuickEdit.Merge.Size.40"));
+    assert!(!checked("QuickEdit.Merge.Size.16"));
+    assert!(checked("QuickEdit.Merge.Quality.92"));
+    for (id, action) in [
+        ("QuickEdit.Merge.Run", MergeAction::Run),
+        ("QuickEdit.Merge.Cancel", MergeAction::Cancel),
+        ("QuickEdit.Merge.Align", MergeAction::Align),
+        ("QuickEdit.Merge.ReduceMoving", MergeAction::ReduceMoving),
+        ("QuickEdit.Merge.Size.16", MergeAction::Size(OutputSize::Megapixels16)),
+        ("QuickEdit.Merge.Quality.75", MergeAction::Quality(75)),
+    ] {
+        assert_eq!(menu.action(id), Some(&EditAction::Merge(action)), "{id}");
+    }
 }
