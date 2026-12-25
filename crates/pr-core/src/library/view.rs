@@ -278,8 +278,9 @@ impl TextCounts {
     }
 }
 
-pub fn facet_counts<'m>(
-    entries: &[CatalogEntry],
+/// The [`FacetCounts`] of `entries`. Their order decides which spelling of a camera, lens or label is kept.
+pub fn facet_counts<'e, 'm>(
+    entries: impl IntoIterator<Item = &'e CatalogEntry>,
     meta_of: impl Fn(&CatalogEntry) -> Option<&'m PhotoMeta>,
 ) -> FacetCounts {
     let mut counts = FacetCounts::default();

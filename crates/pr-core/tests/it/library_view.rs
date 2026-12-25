@@ -424,3 +424,16 @@ fn facet_counts_merge_case_and_count_pending_and_missing() {
     );
     assert_eq!((counts.exif_pending, counts.xmp_pending), (1, 1));
 }
+
+#[test]
+fn facet_counts_take_references_and_keep_the_first_spelling_seen() {
+    let camera = |name: &str| read(Some(exif(name, "Lens", 100, at(1, 0))), XmpMeta::default());
+    let folder = Folder::new(vec![("1.jpg", camera("Canon")), ("2.jpg", camera("CANON"))]);
+    let meta_of = |e: &CatalogEntry| folder.meta.get(e.path());
+    let forward = facet_counts(&folder.entries, meta_of);
+    let refs: Vec<&CatalogEntry> = folder.entries.iter().collect();
+    assert_eq!(facet_counts(refs, meta_of), forward);
+    assert_eq!(forward.cameras, [("Canon".to_owned(), 2)]);
+    let backward = facet_counts(folder.entries.iter().rev(), meta_of);
+    assert_eq!(backward.cameras, [("CANON".to_owned(), 2)]);
+}
