@@ -30,6 +30,23 @@ use crate::time::DateTimeUtc;
 /// C# `ReplaceAttempts`: the final rename of an atomic write is tried at most 8 times.
 pub const REPLACE_ATTEMPTS: u32 = 8;
 
+/// What a filtered lister found: the name and attributes of every entry the OS matched, directories included.
+pub type FilteredEntries = io::Result<Vec<(OsString, u32)>>;
+
+/// A listing of `root` that lets the OS match `pattern`. It may return more names than match (8.3 aliases), never fewer.
+/// `None`: not handled here, list the whole folder.
+pub type FilteredLister = fn(root: &str, pattern: &str) -> Option<FilteredEntries>;
+
+/// A borrowed [`FilteredLister`], or a test fake of one.
+pub type FilteredListingRef<'a> = &'a dyn Fn(&str, &str) -> Option<FilteredEntries>;
+
+static FILTERED_LISTER: OnceLock<FilteredLister> = OnceLock::new();
+
+/// Lets [`PhysicalFileSystem`] use `lister` for `<literal>.*` listings. Process-wide; the first call wins.
+pub fn install_filtered_lister(lister: FilteredLister) {
+    let _ = FILTERED_LISTER.set(lister);
+}
+
 /// The file system of the machine. Stateless: every call goes to the OS.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PhysicalFileSystem;
@@ -180,6 +197,22 @@ fn literal_prefix(pattern: &str) -> Option<&str> {
     pattern
         .strip_suffix(".*")
         .filter(|literal| !literal.contains(['*', '?', '<', '>', '"']))
+}
+
+/// Whether the OS may filter this listing: `<literal>.*` under a drive-letter folder. The literal is ASCII only because
+/// NTFS folds case with the volume's own table, and holds no character a file name cannot (the OS would report an
+/// error where the full listing finds nothing). No non-ASCII character has an ASCII [`ordinal_upper`], so a name the
+/// matcher accepts for such a literal holds ASCII in those places.
+#[doc(hidden)]
+pub fn may_use_filtered_lister(root: &str, pattern: &str) -> bool {
+    let drive_path = matches!(root.as_bytes(), [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic());
+    drive_path
+        && pattern.strip_suffix(".*").is_some_and(|literal| {
+            !literal.is_empty()
+                && literal
+                    .bytes()
+                    .all(|b| b.is_ascii() && !b.is_ascii_control() && !br#"*?<>":|/\"#.contains(&b))
+        })
 }
 
 /// Whether `name` starts with `prefix`, unit by unit as [`match_pattern`] compares a literal.
@@ -923,9 +956,19 @@ fn open_directory_handle(_root: &str) -> io::Result<()> {
 /// directory as spelled.
 fn list_entries(directory: &Path, directories: bool, keep: impl Fn(&[u16]) -> bool) -> io::Result<Vec<PathBuf>> {
     let root = listing_root(directory)?;
+    read_entries(directory, &root, directories, keep)
+}
+
+/// The full listing of [`list_entries`] over its already checked `root`.
+fn read_entries(
+    directory: &Path,
+    root: &str,
+    directories: bool,
+    keep: impl Fn(&[u16]) -> bool,
+) -> io::Result<Vec<PathBuf>> {
     let mut found = Vec::new();
     let mut units = Vec::new();
-    for entry in fs::read_dir(&root)? {
+    for entry in fs::read_dir(root)? {
         let entry = entry?;
         let attributes = attributes_of(&entry.metadata()?);
         if (attributes & FILE_ATTRIBUTE_DIRECTORY != 0) != directories {
@@ -934,6 +977,50 @@ fn list_entries(directory: &Path, directories: bool, keep: impl Fn(&[u16]) -> bo
         let name = entry.file_name();
         read_os_units(&name, &mut units);
         if keep(&units) {
+            found.push(join_as_spelled(directory, &name));
+        }
+    }
+    Ok(found)
+}
+
+/// [`FileSystem::enumerate_files`] of [`PhysicalFileSystem`] with the filtered lister injected. The folder checks come
+/// first either way, and the pattern matcher judges every name the lister returns.
+#[doc(hidden)]
+pub fn enumerate_files_with_lister(
+    directory: &Path,
+    pattern: &str,
+    lister: Option<FilteredListingRef<'_>>,
+) -> io::Result<Vec<PathBuf>> {
+    if is_blank(directory) {
+        return Err(blank_path_error());
+    }
+    // A pattern with a separator (C# splits it into folder + pattern, UNPINNED), a rooted pattern or a NUL is out of
+    // scope: InvalidInput.
+    let mut chars = pattern.chars();
+    let rooted = matches!((chars.next(), chars.next()), (Some(d), Some(':')) if d.is_ascii_alphabetic());
+    if pattern.contains(is_sep) || pattern.contains('\0') || rooted {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("The search pattern '{pattern}' is not supported."),
+        ));
+    }
+    let expression: Vec<u16> = pattern.encode_utf16().collect();
+    let translated = translate_search_expression(&expression);
+    // Most names of a large folder end here, before the matcher allocates its states.
+    let prefix: Vec<u16> = literal_prefix(pattern).unwrap_or_default().encode_utf16().collect();
+    let keep = |name: &[u16]| starts_with_ignore_case(name, &prefix) && match_pattern(&translated, name);
+    let root = listing_root(directory)?;
+    let filtered = lister
+        .filter(|_| may_use_filtered_lister(&root, pattern))
+        .and_then(|list| list(&root, pattern));
+    let Some(entries) = filtered else {
+        return read_entries(directory, &root, false, keep);
+    };
+    let mut found = Vec::new();
+    let mut units = Vec::new();
+    for (name, attributes) in entries? {
+        read_os_units(&name, &mut units);
+        if attributes & FILE_ATTRIBUTE_DIRECTORY == 0 && keep(&units) {
             found.push(join_as_spelled(directory, &name));
         }
     }
@@ -1454,26 +1541,12 @@ impl FileSystem for PhysicalFileSystem {
     // DIVERGENCE: C# returns a lazy IEnumerable (a missing folder throws at the first MoveNext); this returns a Vec, so
     // the error comes from the call itself. Callers enumerate immediately.
     fn enumerate_files(&self, directory: &Path, pattern: &str) -> io::Result<Vec<PathBuf>> {
-        if is_blank(directory) {
-            return Err(blank_path_error());
-        }
-        // A pattern with a separator (C# splits it into folder + pattern, UNPINNED), a rooted pattern or a NUL is out of
-        // scope: InvalidInput.
-        let mut chars = pattern.chars();
-        let rooted = matches!((chars.next(), chars.next()), (Some(d), Some(':')) if d.is_ascii_alphabetic());
-        if pattern.contains(is_sep) || pattern.contains('\0') || rooted {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("The search pattern '{pattern}' is not supported."),
-            ));
-        }
-        let expression: Vec<u16> = pattern.encode_utf16().collect();
-        let translated = translate_search_expression(&expression);
-        // Most names of a large folder end here, before the matcher allocates its states.
-        let prefix: Vec<u16> = literal_prefix(pattern).unwrap_or_default().encode_utf16().collect();
-        list_entries(directory, false, |name| {
-            starts_with_ignore_case(name, &prefix) && match_pattern(&translated, name)
-        })
+        let installed = FILTERED_LISTER.get();
+        enumerate_files_with_lister(
+            directory,
+            pattern,
+            installed.map(|lister| lister as FilteredListingRef<'_>),
+        )
     }
 
     fn any_file(&self, directory: &Path, accept: &dyn Fn(&Path) -> bool) -> io::Result<bool> {
