@@ -6,6 +6,8 @@
 //! [`crate::pixels::PixelBuffer`], for the screen and for the export alike: [`geometry`] shapes, the tables of [`lut`] and
 //! [`color`] paint; [`mix`], [`detail`] and [`vignette`] are further stages. [`RenderScale`] says how large the rendered
 //! buffer is compared with the photo. While a slider is dragged a large image is first reduced by [`proxy`].
+//! [`color`] paint. While a slider is dragged a large image is first reduced by [`proxy`].
+//! Round spots are removed by [`spot`].
 
 pub mod color;
 pub mod detail;
@@ -14,6 +16,7 @@ pub mod lut;
 pub mod mix;
 pub mod proxy;
 pub mod render;
+pub mod spot;
 pub mod vignette;
 
 use pr_core::edit::recipe::EditRecipe;

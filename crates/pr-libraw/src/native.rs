@@ -23,7 +23,7 @@ pub const IMAGE_BITMAP: i32 = 2;
 /// `LIBRAW_IMAGE_JPEG`. C# `ImageJpeg`.
 pub const IMAGE_JPEG: i32 = 1;
 
-/// Every `libraw_*` entry point this module binds (C# `EntryPoints`), in the C# order. [`LibRawApi`] has exactly
+/// Every `libraw_*` entry point of the C# port (C# `EntryPoints`), in the C# order. [`LibRawApi`] has exactly
 /// one field per name (the test `entry_points_match_the_api_table_declarations` scans this file's source between the
 /// `BEGIN ENTRY POINTS` / `END ENTRY POINTS` markers). The availability probe builds `RequiredExports` from this list.
 pub const ENTRY_POINTS: [&str; 23] = [
@@ -593,8 +593,8 @@ pub struct DecoderInfo {
 pub type ProgressCallback =
     unsafe extern "C" fn(data: *mut c_void, stage: c_int, iteration: c_int, expected: c_int) -> c_int;
 
-/// The resolved C API. Field names are the export names; one field per [`ENTRY_POINTS`] entry. `*mut c_void` in first
-/// position is `libraw_data_t *`.
+/// The resolved C API. Field names are the export names; one field per [`ENTRY_POINTS`] entry, then the optional
+/// Rust-only exports of the linear decode. `*mut c_void` in first position is `libraw_data_t *`.
 pub struct LibRawApi {
     library: LibraryHandle,
     // BEGIN ENTRY POINTS
@@ -625,6 +625,11 @@ pub struct LibRawApi {
     libraw_version: unsafe extern "C" fn() -> *const c_char,
     libraw_strerror: unsafe extern "C" fn(code: c_int) -> *const c_char,
     // END ENTRY POINTS
+    // Rust only, for the 16-bit linear decode. Optional and outside `ENTRY_POINTS`: a runtime without one still passes
+    // the availability probe and decodes 8 bit; only the linear decode is refused.
+    libraw_set_gamma: Option<unsafe extern "C" fn(data: *mut c_void, index: c_int, value: f32)>,
+    libraw_set_highlight: Option<unsafe extern "C" fn(data: *mut c_void, value: c_int)>,
+    libraw_get_pre_mul: Option<unsafe extern "C" fn(data: *mut c_void, index: c_int) -> f32>,
 }
 
 impl LibRawApi {
@@ -634,6 +639,9 @@ impl LibRawApi {
             ($library:ident; $($name:ident),* $(,)?) => {
                 LibRawApi {
                     $($name: resolve_export(&$library, stringify!($name))?,)*
+                    libraw_set_gamma: resolve_export(&$library, "libraw_set_gamma").ok(),
+                    libraw_set_highlight: resolve_export(&$library, "libraw_set_highlight").ok(),
+                    libraw_get_pre_mul: resolve_export(&$library, "libraw_get_pre_mul").ok(),
                     library: $library,
                 }
             };
@@ -1003,6 +1011,41 @@ impl<'buf> LibRawHandle<'buf> {
 
     pub fn set_no_auto_bright(&mut self, value: i32) {
         self.call_setter(self.api.libraw_set_no_auto_bright, value);
+    }
+
+    /// `libraw_set_gamma`: `index` 0 is the power, 1 the toe slope. `false` (nothing called) for another index, after
+    /// close, or when the runtime does not export it.
+    pub fn set_gamma(&mut self, index: i32, value: f32) -> bool {
+        let (Some(function), Some(data), 0..=1) = (self.api.libraw_set_gamma, self.data(), index) else {
+            return false;
+        };
+        // SAFETY: `function` is LibRaw's `void libraw_set_gamma(libraw_data_t *, int, float)`; `data` is the live, open
+        // handle and `index` is inside `params.gamm`.
+        unsafe { function(data, index, value) };
+        true
+    }
+
+    /// `libraw_set_highlight`. `false` (nothing called) after close or when the runtime does not export it.
+    pub fn set_highlight(&mut self, value: i32) -> bool {
+        match self.api.libraw_set_highlight {
+            Some(function) if !self.is_closed() => {
+                self.call_setter(function, value);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// `libraw_get_pre_mul`: the white balance multiplier of channel `index` (`0..=3`), after `dcraw_process` the one it
+    /// applied, scaled so that the largest is 1 when highlights are not clipped. `None` for another index, after close,
+    /// or when the runtime does not export it.
+    pub fn pre_mul(&self, index: i32) -> Option<f32> {
+        let (Some(function), Some(data), 0..=3) = (self.api.libraw_get_pre_mul, self.data(), index) else {
+            return None;
+        };
+        // SAFETY: `function` is LibRaw's `float libraw_get_pre_mul(libraw_data_t *, int)`; `data` is the live, open
+        // handle and `index` is inside `color.pre_mul[4]`.
+        Some(unsafe { function(data, index) })
     }
 
     /// C# production `TrySetUseCameraWb(handle, outputColor, outputBps, noAutoBright)`: `try_set_use_camera_wb_with`

@@ -20,6 +20,15 @@ pub struct MemoryInfo {
     pub load: i64,
 }
 
+impl MemoryInfo {
+    /// `total_available - max(0, load)`: what is still free, negative when the load is above the total. `None` when
+    /// the total is unknown.
+    pub fn available_bytes(self) -> Option<i64> {
+        // total > 0 and max(0, load) >= 0, so the subtraction cannot overflow an i64.
+        (self.total_available > 0).then(|| self.total_available - self.load.max(0))
+    }
+}
+
 /// The seam for C# `Func<(long TotalAvailable, long Load)> MemoryInfo` (the injectable property of the decoders, default
 /// `MemoryHeadroom.ReadGcMemoryInfo`). Implemented by the Windows probe in `pr-platform-win` and by test doubles; a
 /// blanket impl lets a closure `|| MemoryInfo { .. }` be used directly, like the C# lambdas.
@@ -58,12 +67,11 @@ pub fn output_has_headroom(buffer_length: i64, total_available_bytes: i64, memor
 /// An unknown total (`<= 0`) never refuses. The comparison is `<=` (an exact fit passes); a load above the total makes
 /// the budget negative and refuses every non-negative estimate.
 pub fn has_headroom(estimated_bytes: i64, total_available_bytes: i64, memory_load_bytes: i64) -> bool {
-    if total_available_bytes <= 0 {
-        return true;
-    }
-    // total > 0 and max(0, load) >= 0, so the subtraction cannot overflow an i64.
-    let budget = total_available_bytes - memory_load_bytes.max(0);
-    estimated_bytes <= budget
+    let info = MemoryInfo {
+        total_available: total_available_bytes,
+        load: memory_load_bytes,
+    };
+    info.available_bytes().is_none_or(|budget| estimated_bytes <= budget)
 }
 
 /// Convenience over [`has_headroom`] that reads the source once (the shape of the decoders' `EnsureMemoryHeadroom`).
