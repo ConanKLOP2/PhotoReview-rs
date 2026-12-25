@@ -3,11 +3,15 @@
 //! Catmull-Rom cubic. Positions are fixed-point numbers that depend only on the pixel of the straightened photo, so neither
 //! the number of threads, nor the crop, nor the turns can change a byte. The weights of the cubic come from a table over
 //! 1024 fractions of a pixel, which moves a channel by at most one level from the cubic at the exact position.
+//!
+//! A lens correction is part of the same map, so that the photo is sampled once: the position that the angle gives is
+//! bent before it is sampled. With colour edges red and blue are sampled at their own positions.
 
 use pr_core::sync::CancelToken;
 
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout};
 
+use super::lens::Warp;
 use super::render::for_each_band;
 use super::{CropRect, Geometry, STRAIGHTEN_LIMIT};
 
@@ -25,6 +29,9 @@ const PHASE_BITS: u32 = 10;
 /// Fractions of a pixel that have weights of their own.
 const PHASES: usize = 1 << PHASE_BITS;
 
+/// Half a phase, added to a position so that cutting the fraction off rounds it to the nearest phase.
+const HALF_PHASE: i64 = 1 << (FRACTION - PHASE_BITS - 1);
+
 /// Bytes of the four taps of one source row.
 const TAPS: usize = 4 * PIXEL;
 
@@ -33,7 +40,7 @@ const ONE_PIXEL: f64 = (1_u64 << FRACTION) as f64;
 
 /// Where the pixels of a run of the result lie in the whole upright source. A whole number is the centre of a source
 /// pixel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SourceRun {
     x: i64,
     y: i64,
@@ -41,16 +48,20 @@ pub struct SourceRun {
     dy: i64,
     last_x: i64,
     last_y: i64,
+    warp: Option<Warp>,
 }
 
 impl SourceRun {
     /// The position `(x, y)` of the pixel `index` of the run, inside the source: a position outside is moved to its edge.
     pub fn at(&self, index: usize) -> (f64, f64) {
         let index = i64::try_from(index).unwrap_or(i64::MAX);
-        let along = |start: i64, step: i64, last: i64| {
-            start.saturating_add(step.saturating_mul(index)).clamp(0, last) as f64 / ONE_PIXEL
-        };
-        (along(self.x, self.dx, self.last_x), along(self.y, self.dy, self.last_y))
+        let along = |start: i64, step: i64| start.saturating_add(step.saturating_mul(index)) as f64 / ONE_PIXEL;
+        let (mut x, mut y) = (along(self.x, self.dx), along(self.y, self.dy));
+        if let Some(warp) = &self.warp {
+            (x, y) = warp.green(x, y);
+        }
+        let inside = |value: f64, last: i64| value.clamp(0.0, last as f64 / ONE_PIXEL);
+        (inside(x, self.last_x), inside(y, self.last_y))
     }
 }
 
@@ -60,6 +71,8 @@ pub(super) struct Positions {
     steps: Steps,
     /// The last pixel of the source, across and down.
     last: (i64, i64),
+    /// Bends what the steps give.
+    warp: Option<Warp>,
 }
 
 impl Positions {
@@ -88,7 +101,13 @@ impl Positions {
                 down: turned(down),
             },
             last: (last(width), last(height)),
+            warp: None,
         }
+    }
+
+    /// These positions, then bent by `warp`.
+    pub(super) fn warped(self, warp: Option<Warp>) -> Self {
+        Self { warp, ..self }
     }
 
     /// The run that starts at the pixel `(left, y)` of the result.
@@ -101,13 +120,15 @@ impl Positions {
             dy: self.steps.right.1,
             last_x: self.last.0,
             last_y: self.last.1,
+            warp: self.warp,
         }
     }
 
     /// The position in the source under the position `(x, y)` of the result, not limited to either picture.
     pub(super) fn source(&self, x: f64, y: f64) -> (f64, f64) {
         let ((left, top), (right_x, right_y), (down_x, down_y)) = self.pixels();
-        (left + x * right_x + y * down_x, top + x * right_y + y * down_y)
+        let (x, y) = (left + x * right_x + y * down_x, top + x * right_y + y * down_y);
+        self.warp.map_or((x, y), |warp| warp.green(x, y))
     }
 
     /// The inverse of [`Positions::source`].
@@ -115,6 +136,7 @@ impl Positions {
         let ((left, top), (right_x, right_y), (down_x, down_y)) = self.pixels();
         // A turned and perhaps straightened unit square: the determinant is 1 or -1 but for rounding.
         let determinant = right_x * down_y - down_x * right_y;
+        let (x, y) = self.warp.map_or((x, y), |warp| warp.corrected(x, y));
         let (across, down) = (x - left, y - top);
         (
             (across * down_y - down_x * down) / determinant,
@@ -170,13 +192,14 @@ pub(super) fn turned_size(width: i32, height: i32, turns: i32) -> (i32, i32) {
     }
 }
 
-/// A new buffer of the pixels of `rect` (inside the straightened photo), turned. `finish` gets every run of pixels of the
-/// result once, with the column and row of its first pixel and where the run lies in the source, after it is filled, on
-/// the thread that filled it. After `cancel` the buffer is incomplete.
+/// A new buffer of the pixels of `rect` (inside the straightened photo), turned and bent by `warp`. `finish` gets every
+/// run of pixels of the result once, with the column and row of its first pixel and where the run lies in the source,
+/// after it is filled, on the thread that filled it. After `cancel` the buffer is incomplete.
 pub(super) fn reshape(
     src: &PixelBuffer,
     rect: CropRect,
     geometry: Geometry,
+    warp: Option<Warp>,
     finish: &(impl Fn(usize, usize, &mut [u8], SourceRun) + Sync),
     cancel: &CancelToken,
 ) -> Result<PixelBuffer, PixelBufferError> {
@@ -185,8 +208,10 @@ pub(super) fn reshape(
     let (origin, right, down) = pixel_steps(rect, geometry.turns);
     let source = src.bytes()?;
     let stride = usize::try_from(src.stride()).unwrap_or(0);
-    let positions = Positions::of(src.width(), src.height(), rect, geometry);
-    let from = if geometry.straighten == 0 {
+    let positions = Positions::of(src.width(), src.height(), rect, geometry).warped(warp);
+    let from = if let Some(warp) = warp {
+        Origin::Warp(positions.steps, warp, weights())
+    } else if geometry.straighten == 0 {
         let bytes = |(x, y): (i64, i64)| x * i64::from(BYTES_PER_PIXEL) + y * i64::from(src.stride());
         Origin::Copy(Steps {
             origin: (bytes(origin), 0),
@@ -194,12 +219,10 @@ pub(super) fn reshape(
             down: (bytes(down), 0),
         })
     } else {
-        // Half a phase more, so that cutting the fraction off rounds it to the nearest phase.
-        let half = 1_i64 << (FRACTION - PHASE_BITS - 1);
         let steps = positions.steps;
         Origin::Sample(
             Steps {
-                origin: (steps.origin.0 + half, steps.origin.1 + half),
+                origin: (steps.origin.0 + HALF_PHASE, steps.origin.1 + HALF_PHASE),
                 ..steps
             },
             weights(),
@@ -249,6 +272,8 @@ enum Origin {
     Copy(Steps),
     /// The position in the source, across and down, with [`FRACTION`] bits below a pixel, and the weights by phase.
     Sample(Steps, Box<[[f32; 4]; PHASES]>),
+    /// As `Sample`, but the position, without the half phase, is bent first.
+    Warp(Steps, Warp, Box<[[f32; 4]; PHASES]>),
 }
 
 /// The source and the way to it.
@@ -290,6 +315,9 @@ impl Map<'_> {
                     match &self.from {
                         Origin::Copy(steps) => self.copy(steps, left, first_row + y, run),
                         Origin::Sample(steps, weights) => self.sample(steps, weights, left, first_row + y, run),
+                        Origin::Warp(steps, warp, weights) => {
+                            self.sample_warped(steps, warp, weights, left, first_row + y, run);
+                        }
                     }
                     finish(left, first_row + y, run, self.positions.run(left, first_row + y));
                 }
@@ -312,33 +340,84 @@ impl Map<'_> {
     /// The pixels `(left.., y)` of the result, sampled.
     fn sample(&self, steps: &Steps, weights: &[[f32; 4]; PHASES], left: usize, y: usize, run: &mut [u8]) {
         let (mut x, mut y) = steps.at(left, y);
-        // The last first tap, across and down, that leaves all four inside the source.
-        let inner_x = u64::try_from(i64::from(self.width) - 4).ok();
-        let inner_y = u64::try_from(i64::from(self.height) - 4).ok();
-        let premultiplied = self.layout == PixelLayout::Pbgra32;
+        let inner = self.inner_limits();
         for to in run.chunks_exact_mut(PIXEL) {
-            let column = (x >> FRACTION) - 1;
-            let row = (y >> FRACTION) - 1;
-            let phase = |at: i64| (at >> (FRACTION - PHASE_BITS)) as usize % PHASES;
-            // A negative first tap is a huge `u64`, so one comparison checks both ends.
-            let inside =
-                inner_x.is_some_and(|last| column as u64 <= last) && inner_y.is_some_and(|last| row as u64 <= last);
-            let taps = if inside {
-                self.inner(column as usize, row as usize)
-            } else {
-                self.edge(column, row)
-            };
-            let mut pixel = cubic(&taps, &weights[phase(x)], &weights[phase(y)]);
-            if premultiplied {
-                let alpha = pixel[3];
-                for colour in &mut pixel[..3] {
-                    *colour = (*colour).min(alpha);
-                }
-            }
-            to.copy_from_slice(&pixel);
+            let pixel = self.sample_at(x, y, inner, weights);
+            self.store(pixel, to);
             x += steps.right.0;
             y += steps.right.1;
         }
+    }
+
+    /// The pixels `(left.., y)` of the result, each sampled where `warp` puts it; three times with colour edges.
+    fn sample_warped(
+        &self,
+        steps: &Steps,
+        warp: &Warp,
+        weights: &[[f32; 4]; PHASES],
+        left: usize,
+        y: usize,
+        run: &mut [u8],
+    ) {
+        let (mut x, mut y) = steps.at(left, y);
+        let inner = self.inner_limits();
+        // A bent position is within a few pictures of the source, so it fits an `i64` with its fraction.
+        let fixed = |value: f64| (value * ONE_PIXEL).round() as i64 + HALF_PHASE;
+        let sample = |(x, y): (f64, f64)| self.sample_at(fixed(x), fixed(y), inner, weights);
+        for to in run.chunks_exact_mut(PIXEL) {
+            let green = warp.green(x as f64 / ONE_PIXEL, y as f64 / ONE_PIXEL);
+            let mut pixel = sample(green);
+            if let Some([red, blue]) = warp.edges(green) {
+                pixel[2] = sample(red)[2];
+                pixel[0] = sample(blue)[0];
+            }
+            self.store(pixel, to);
+            x += steps.right.0;
+            y += steps.right.1;
+        }
+    }
+
+    /// The last first tap, across and down, that leaves all four inside the source.
+    fn inner_limits(&self) -> (Option<u64>, Option<u64>) {
+        (
+            u64::try_from(i64::from(self.width) - 4).ok(),
+            u64::try_from(i64::from(self.height) - 4).ok(),
+        )
+    }
+
+    /// The source at the fixed-point position `(x, y)`; `inner` as [`Map::inner_limits`].
+    #[inline]
+    fn sample_at(
+        &self,
+        x: i64,
+        y: i64,
+        inner: (Option<u64>, Option<u64>),
+        weights: &[[f32; 4]; PHASES],
+    ) -> [u8; PIXEL] {
+        let column = (x >> FRACTION) - 1;
+        let row = (y >> FRACTION) - 1;
+        let phase = |at: i64| (at >> (FRACTION - PHASE_BITS)) as usize % PHASES;
+        // A negative first tap is a huge `u64`, so one comparison checks both ends.
+        let inside =
+            inner.0.is_some_and(|last| column as u64 <= last) && inner.1.is_some_and(|last| row as u64 <= last);
+        let taps = if inside {
+            self.inner(column as usize, row as usize)
+        } else {
+            self.edge(column, row)
+        };
+        cubic(&taps, &weights[phase(x)], &weights[phase(y)])
+    }
+
+    /// Writes a sampled pixel.
+    #[inline]
+    fn store(&self, mut pixel: [u8; PIXEL], to: &mut [u8]) {
+        if self.layout == PixelLayout::Pbgra32 {
+            let alpha = pixel[3];
+            for colour in &mut pixel[..3] {
+                *colour = (*colour).min(alpha);
+            }
+        }
+        to.copy_from_slice(&pixel);
     }
 
     /// The 4 x 4 pixels from `(column, row)` on, all inside the source.

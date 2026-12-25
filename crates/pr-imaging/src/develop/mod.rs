@@ -4,17 +4,20 @@
 //! store keeps (`pr_core::edit::recipe`) and is re-exported here. [`lut::ToneLut`] turns a [`ToneRecipe`] into one 256-entry
 //! table per channel. [`Look`] is everything that changes the picture and [`render::render_look`] applies it to a
 //! [`crate::pixels::PixelBuffer`], for the screen and for the export alike: [`geometry`] shapes, the tables of [`lut`] and
-//! [`color`] paint; [`mix`], [`detail`] and [`vignette`] are further stages. [`RenderScale`] says how large the rendered
-//! buffer is compared with the photo. While a slider is dragged a large image is first reduced by [`proxy`].
+//! [`color`] paint; [`mix`], [`detail`] and [`vignette`] are further stages, and `lens` corrects what a lens did.
+//! [`RenderScale`] says how large the rendered buffer is compared with the photo. While a slider is dragged a large image
+//! is first reduced by [`proxy`].
 //!
-//! [`wide`] is the tone stage for pixels that also change by their place: local contrast ([`presence`], from the planes of
-//! [`analysis`], which [`plane_cache`] keeps for the screen) and masks ([`mask`]: weights, tables and brush raster).
-//! [`spot`] removes round spots. [`raw_base`] makes the 8-bit base of a RAW photo from its linear sensor data.
+//! [`wide`] is the tone stage for pixels that also change by their place: haze removal, local contrast and surface detail
+//! ([`presence`], from the planes of [`analysis`], which [`plane_cache`] keeps for the screen), the corner light of the
+//! lens, and masks ([`mask`]: weights, tables and brush raster). [`spot`] removes round spots. [`raw_base`] makes the
+//! 8-bit base of a RAW photo from its linear sensor data.
 
 pub mod analysis;
 pub mod color;
 pub mod detail;
 pub mod geometry;
+mod lens;
 pub mod lut;
 pub mod mask;
 pub mod mix;
@@ -27,11 +30,14 @@ pub mod spot;
 pub mod vignette;
 pub mod wide;
 
+use std::sync::Arc;
+
+use pr_core::edit::local::{Locals, MaskTone};
 use pr_core::edit::recipe::EditRecipe;
 
 pub use pr_core::edit::recipe::{
     COLOR_BANDS, CROP_OFFSET_LIMIT, CROP_RATIO_LIMIT, CROP_SIZE_FULL, ColorMix, CropRecipe, CropRect, Detail,
-    DevelopTone, Geometry, Presence, STRAIGHTEN_LIMIT, Vignette,
+    DevelopTone, Geometry, LENS_MIDPOINT_LIMIT, LensRecipe, Presence, STRAIGHTEN_LIMIT, Vignette,
 };
 
 /// Exposure limit in hundredths of an EV (`+-2 EV`).
@@ -105,21 +111,28 @@ impl ToneRecipe {
     }
 }
 
-/// The part of a recipe that changes the picture. The order is: straighten, crop, quarter turn, tone tables, colour
-/// mix, vibrance and saturation, noise reduction, sharpening, vignette. With haze removal, local contrast or surface
-/// detail, noise reduction comes first of all and these next, before the tone; their planes are those of the whole
-/// upright photo.
+/// The part of a recipe that changes the picture, in this order: noise reduction, haze removal, local contrast and
+/// surface detail, corner light of the lens, masks, tone, colour mix, vibrance and saturation, sharpening; lens geometry
+/// with straighten, crop, quarter turn; vignette.
+///
+/// Everything from haze removal to the masks belongs to a place of the whole upright photo as it was captured, so crop,
+/// turns and lens geometry do not move it on what the photo shows. Two stages that need the neighbours of a pixel run
+/// on the shaped picture: purple fringes are greyed just before sharpening, and noise reduction joins them when there
+/// is nothing from haze removal to the masks.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Look {
     pub tone: ToneRecipe,
     pub develop: DevelopTone,
     pub geometry: Geometry,
     pub crop: Option<CropRecipe>,
+    pub lens: LensRecipe,
+    pub locals: Option<Arc<Locals>>,
 }
 
 impl Look {
     /// Of a recipe, with every value inside its range. A value that changes no pixel is left out: the midpoint and
-    /// softness of a vignette without amount, the radius and threshold of sharpening without amount.
+    /// softness of a vignette without amount, the radius and threshold of sharpening without amount, local adjustments
+    /// without a mask that is on and has a value.
     pub fn of(recipe: &EditRecipe) -> Self {
         let EditRecipe {
             exposure,
@@ -129,7 +142,15 @@ impl Look {
             crop,
             mut develop,
             geometry,
+            lens,
+            locals,
         } = recipe.clamped();
+        let locals = locals.filter(|locals| {
+            locals
+                .masks
+                .iter()
+                .any(|mask| mask.on && mask.tone != MaskTone::default())
+        });
         if develop.vignette.amount == 0 {
             develop.vignette = Vignette::default();
         }
@@ -147,6 +168,8 @@ impl Look {
             develop,
             geometry,
             crop,
+            lens,
+            locals,
         }
     }
 
@@ -155,9 +178,9 @@ impl Look {
         *self == Self::default()
     }
 
-    /// The pixels are not only repainted: the photo is cropped, turned or straightened.
+    /// The pixels are not only repainted: the photo is cropped, turned, straightened or bent by the lens correction.
     pub fn reshapes(&self) -> bool {
-        self.crop.is_some() || !self.geometry.is_neutral()
+        self.crop.is_some() || !self.geometry.is_neutral() || self.lens.warps()
     }
 
     /// The original size of a `width` x `height` photo shown with this look. An unknown size stays unknown.
@@ -188,7 +211,8 @@ impl Look {
             return None;
         }
         let (_, rect) = self.kept(width, height);
-        Some(geometry::Positions::of(width, height, rect, self.geometry))
+        let warp = lens::Warp::of(&self.lens, width, height);
+        Some(geometry::Positions::of(width, height, rect, self.geometry).warped(warp))
     }
 
     /// The whole straightened picture of a `width` x `height` photo, and the part of it that the crop keeps.

@@ -27,6 +27,7 @@ const FIRST: u8 = 2;
 const UPDATE: u8 = 3;
 const REMOVE: u8 = 4;
 const FIND: u8 = 5;
+const CHANGED: u8 = 6;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
@@ -56,7 +57,8 @@ pub fn want(vm: &mut MainViewModel, visible: bool) -> ChangeSet {
     ChangeSet::default()
 }
 
-/// The item index of the part `part` of the folder `path`: 0 the path, 3 Update, 4 Remove, 5 Find folder again.
+/// The item index of the part `part` of the folder `path`: 0 the path, 3 Update, 4 Remove, 5 Find folder again,
+/// 6 the note that it asks for an update.
 pub fn row_index(path: &str, part: u8) -> u32 {
     hashed_index(&format!("{part}:{path}"), NAMED)
 }
@@ -97,6 +99,13 @@ fn build_row(row: &RootRow, scanning: bool, language: &str, out: &mut PanelBuild
             out,
             row_index(&row.path, FIRST),
             search_texts::text(language, SearchText::FirstScan),
+        );
+    }
+    if away.is_none() && row.needs_update {
+        label(
+            out,
+            row_index(&row.path, CHANGED),
+            search_texts::text(language, SearchText::NeedsUpdate),
         );
     }
     let rect = out.row(ROW);

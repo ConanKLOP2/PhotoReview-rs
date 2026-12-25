@@ -7,6 +7,8 @@
 //! kept for the view model, which tells the user once the action is over (L8).
 //!
 //! The stored versions of the edits follow the same way, and a Copy also gives the new file its own copy of them.
+//! The index of the library folders follows the moves too; it notes them here ([`LibraryFollow`]) and
+//! marks its folders on a job of its own.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -15,10 +17,12 @@ use pr_core::edit::store::EditStore;
 use pr_core::edit::versions::VersionError;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::collections::CollectionStore;
+use pr_core::library::index::LibraryFollow;
 use pr_core::library::json_store::StoreError;
 use pr_core::model::FileOperationType;
 
 use crate::coordinators::file_actions::recycle::ExecOutcome;
+use crate::coordinators::zoom_detail::BackgroundRunner;
 
 /// `old path -> new path` of the files a Move or a Rename took away.
 pub(crate) fn moved_paths(outcome: &ExecOutcome) -> PathKeyMap {
@@ -41,6 +45,22 @@ pub(crate) fn moved_paths(outcome: &ExecOutcome) -> PathKeyMap {
         _ => {}
     }
     moves
+}
+
+/// The files a Delete took away.
+fn recycled_paths(outcome: &ExecOutcome) -> Vec<String> {
+    match outcome {
+        ExecOutcome::Single(result) if result.operation == FileOperationType::Recycle && result.succeeded => {
+            vec![result.source.clone()]
+        }
+        ExecOutcome::Group(result) if result.operation == FileOperationType::Recycle => result
+            .members
+            .iter()
+            .filter(|member| member.completed)
+            .map(|member| member.member.source.clone())
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// What the jobs could not write, in order, not told to the user yet.
@@ -71,21 +91,33 @@ fn copied_paths(outcome: &ExecOutcome) -> Vec<(&str, &str)> {
     }
 }
 
+/// Runs [`LibraryFollow::mark`] on a job of its own when something noted asks for it: the index may be locked for
+/// seconds, and no file action or write waits for it.
+pub(crate) fn mark_library_later(library: &Arc<LibraryFollow>, runner: &dyn BackgroundRunner) {
+    if library.claim_mark() {
+        let library = Arc::clone(library);
+        runner.run("library-mark", Box::new(move || library.mark()));
+    }
+}
+
 /// The stores of one window that follow the files, and where their failures are reported.
 #[derive(Clone)]
 pub(crate) struct CollectionFollower {
     pub store: Option<Arc<CollectionStore>>,
     /// The versions of the edits, which are stored by path.
     pub versions: Option<Arc<EditStore>>,
+    /// The index of the library folders, and where its folders are marked.
+    pub library: Option<(Arc<LibraryFollow>, Arc<dyn BackgroundRunner>)>,
     pub log: Arc<dyn Log>,
     pub failures: FollowFailures,
     pub version_failures: FollowFailures,
 }
 
 impl CollectionFollower {
-    /// After a Move, a Copy or a Rename.
+    /// After a Move, a Copy, a Rename or a Delete. Only the index of the library heeds a Delete.
     pub fn after(&self, outcome: &ExecOutcome) {
         self.follow(&moved_paths(outcome));
+        self.note_recycled(&recycled_paths(outcome));
         let Some(versions) = &self.versions else {
             return;
         };
@@ -102,6 +134,7 @@ impl CollectionFollower {
     pub fn follow(&self, moves: &PathKeyMap) {
         self.follow_collections(moves);
         self.follow_versions(moves);
+        self.follow_library(moves);
     }
 
     /// [`Self::follow`] for a result that may be the Undo of a Copy: that removes the copy, so its versions do not go
@@ -110,6 +143,22 @@ impl CollectionFollower {
         self.follow_collections(moves);
         if operation != Some(FileOperationType::Copy) {
             self.follow_versions(moves);
+            self.follow_library(moves);
+        }
+    }
+
+    /// Noted; the folders are marked on another job, and the index is written at the next flush.
+    fn follow_library(&self, moves: &PathKeyMap) {
+        if let Some((library, runner)) = self.library.as_ref().filter(|_| !moves.is_empty()) {
+            library.moved(moves);
+            mark_library_later(library, runner.as_ref());
+        }
+    }
+
+    fn note_recycled(&self, paths: &[String]) {
+        if let Some((library, runner)) = self.library.as_ref().filter(|_| !paths.is_empty()) {
+            library.recycled(paths);
+            mark_library_later(library, runner.as_ref());
         }
     }
 

@@ -107,7 +107,8 @@ fn write(store: &EditStore, photo: &str, of: Fingerprint, op: &VersionOp) -> Res
         VersionOp::List => Ok(()),
         VersionOp::Add { name, recipe } => store.add_version(photo, of, name, recipe).map(|_| ()),
         VersionOp::Keep { name, current, .. } => {
-            let wanted = current.clamped();
+            // A version holds no masks: they stay with the photo.
+            let wanted = current.clamped().without_locals();
             let versions = store.versions(photo, of)?;
             if versions.iter().any(|kept| kept.readable && kept.recipe == wanted) {
                 return Ok(());
@@ -248,7 +249,7 @@ impl MainViewModel {
                     return ChangeSet::default();
                 };
                 let apply = version.recipe.clone();
-                if current.is_neutral() {
+                if current.without_locals().is_neutral() {
                     return self.apply_stored_recipe(apply);
                 }
                 let name = workspace_texts::before_applying(&code, &version.name);

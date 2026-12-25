@@ -130,7 +130,7 @@ fn a_turned_picture_gets_the_turned_vignette() {
         };
         let turned_dark = Look {
             geometry: turn.geometry,
-            ..dark
+            ..dark.clone()
         };
         assert_same(
             &rendered(&source, &turned_dark),
@@ -155,7 +155,7 @@ fn the_vignette_follows_the_cropped_and_straightened_frame() {
     let cropped = render_crop(&source, &crop).expect("render").expect("cropped");
     let both = Look {
         crop: Some(crop),
-        ..dark
+        ..dark.clone()
     };
     assert_same(&rendered(&source, &both), &rendered(&cropped, &dark), "crop");
 
@@ -164,7 +164,7 @@ fn the_vignette_follows_the_cropped_and_straightened_frame() {
             turns: 0,
             straighten: 500,
         },
-        ..dark
+        ..dark.clone()
     };
     let (width, height) = straightened.size(120, 80);
     assert!(width < 120 && height < 80, "{width}x{height}");

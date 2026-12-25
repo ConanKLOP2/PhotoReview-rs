@@ -6,6 +6,8 @@
 //! cache, so a damaged one is built again, while a damaged `library.json` is never overwritten. A file of a newer
 //! version is left alone in both cases. No position (GPS) is stored.
 //!
+//! [`LibraryFollow`] keeps the index in step with what the app itself does to photos, without reading one.
+//!
 //! A shard records the settings its values depend on ([`SettingsMarks`]). Label names are not among them: a label
 //! is stored as the text the file holds, which the configured names do not change.
 
@@ -13,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -21,11 +23,18 @@ use serde_json::{Map, Value};
 use super::json_store::{JsonStore, StoreError};
 use super::meta::{ExifMeta, FlagValue, Loaded, PhotoMeta, Stars, XmpMeta};
 use crate::abstractions::{FileStat, FileSystem, Log};
-use crate::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension};
+use crate::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_supported_with};
+use crate::edit::export_name::{EXPORT_FOLDER, MERGED_FOLDER};
+use crate::file_actions::companions::is_sidecar_owning_raw;
+use crate::file_actions::rename::PathKeyMap;
+use crate::metadata::{Flag, LabelNames, XmpChange, metadata_key};
 use crate::session::store::Sha256;
-use crate::text::ignore_case_key;
+use crate::text::dotnet_path::{get_directory_name, get_file_name, get_file_name_without_extension};
+use crate::text::{eq_ignore_case, ignore_case_key};
 use crate::time::DateTimeUtc;
 
+/// How deep below a root a scan goes.
+pub const MAX_DEPTH: usize = 16;
 /// Photos of one folder that the index holds; the rest of a larger folder is left out and counted.
 pub const MAX_PHOTOS_PER_FOLDER: usize = 50_000;
 
@@ -212,6 +221,35 @@ impl PhotoRecord {
         self.keywords = xmp.keywords.to_vec();
     }
 
+    /// Lays a change that was written to the file over the values.
+    fn apply(&mut self, change: &XmpChange) {
+        match change {
+            XmpChange::Rating(rating) => self.rating = rating.stars(),
+            XmpChange::Flag(flag) => {
+                self.flag = Some(match flag {
+                    Flag::Picked => StoredFlag::Pick,
+                    Flag::Rejected => StoredFlag::Reject,
+                    Flag::Unflagged => StoredFlag::Unflagged,
+                });
+            }
+            // A written label comes with its exact text; the names matter for no other.
+            XmpChange::Label(label) => {
+                self.label = label
+                    .as_ref()
+                    .map(|label| LabelNames::default().text_of(label).to_owned());
+            }
+            XmpChange::Keywords(edit) => {
+                self.keywords
+                    .retain(|word| !edit.remove.iter().any(|removed| eq_ignore_case(removed, word)));
+                for word in &edit.add {
+                    if !self.keywords.iter().any(|held| eq_ignore_case(held, word)) {
+                        self.keywords.push(word.clone());
+                    }
+                }
+            }
+        }
+    }
+
     /// Drops the values and keeps name and stamps.
     pub fn set_unread(&mut self) {
         *self = Self {
@@ -225,13 +263,46 @@ impl PhotoRecord {
     }
 }
 
+fn is_no_batch(value: &u32) -> bool {
+    *value == 0
+}
+
+/// Why the index of a folder may not list its files. A scan that lists the folder completely clears it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Staleness {
+    /// Changes of the app that are noted and not written: left above zero when the app ended in between.
+    #[serde(rename = "pending", default, skip_serializing_if = "is_no_batch")]
+    pub pending: u32,
+    /// A photo came into the folder of which the index knows nothing.
+    #[serde(rename = "reread", default, skip_serializing_if = "is_false")]
+    pub reread: bool,
+}
+
+impl Staleness {
+    pub fn is_fresh(&self) -> bool {
+        self.pending == 0 && !self.reread
+    }
+}
+
 /// The index of one folder.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shard {
     /// The full path of the folder.
     pub folder: String,
     pub marks: SettingsMarks,
+    #[serde(rename = "stale", default, skip_serializing_if = "Staleness::is_fresh")]
+    pub stale: Staleness,
+    /// Counts what [`LibraryFollow`] wrote here, so that a scan notices that it ran past one.
+    #[serde(rename = "gen", default, skip_serializing_if = "is_no_batch")]
+    pub changes: u32,
     pub photos: Vec<PhotoRecord>,
+}
+
+impl Shard {
+    /// Whether only another scan can tell what the folder holds now.
+    pub fn needs_update(&self) -> bool {
+        !self.stale.is_fresh()
+    }
 }
 
 /// What a scan of one folder has to do.
@@ -319,7 +390,7 @@ pub fn diff(old: Option<&Shard>, listing: &FolderListing, marks: SettingsMarks) 
     } else {
         dropped.extend(missing.map(|record| record.name.clone()));
     }
-    entries.sort_by_cached_key(|(record, _)| (ignore_case_key(&record.name), record.name.clone()));
+    entries.sort_by_cached_key(|(record, _)| record_order(record));
 
     let read = entries
         .iter()
@@ -332,6 +403,10 @@ pub fn diff(old: Option<&Shard>, listing: &FolderListing, marks: SettingsMarks) 
         dropped,
         over_limit,
     }
+}
+
+fn record_order(record: &PhotoRecord) -> (String, String) {
+    (ignore_case_key(&record.name), record.name.clone())
 }
 
 /// The same folder has the same key however its path is spelled: letter case, `/` or `\`, a trailing separator.
@@ -479,6 +554,25 @@ impl LibraryStore {
             added
         })?;
         Ok(added)
+    }
+
+    /// Whether a scan of `roots` walks `folder`: a root holds it, and on the way down from that root it is not too
+    /// deep, not output of the app and not a hidden or system folder. Asks the file system for attributes.
+    pub fn scan_reaches(&self, roots: &[String], folder: &str) -> bool {
+        roots.iter().filter(|root| is_within(folder, root)).any(|root| {
+            let skip = root.replace('/', "\\").trim_end_matches('\\').split('\\').count();
+            let folder = folder.replace('/', "\\");
+            let below: Vec<&str> = folder.split('\\').skip(skip).filter(|part| !part.is_empty()).collect();
+            let mut path = PathBuf::from(root);
+            below.len() <= MAX_DEPTH
+                && below.iter().all(|part| {
+                    path.push(part);
+                    !eq_ignore_case(part, EXPORT_FOLDER)
+                        && !eq_ignore_case(part, MERGED_FOLDER)
+                        // A folder whose attributes cannot be read is taken as an ordinary one.
+                        && !matches!(self.file_system.is_hidden_or_system(&path), Ok(true))
+                })
+        })
     }
 
     /// Removes `folder` from the roots; `false` when it was none. Deletes no photo and no shard.
@@ -652,5 +746,624 @@ impl LibraryStore {
     /// Writes the index of `shard.folder`, over a damaged one too; one of a newer version stays.
     pub fn write_shard(&self, shard: &Shard) -> Result<(), StoreError> {
         self.shard_store(&shard.folder).replace_typed(shard)
+    }
+
+    /// Writes the index a scan made, as [`write_shard`](Self::write_shard) does. `seen` is [`Shard::changes`] of the
+    /// index stored before the folder was listed (0 without one). With another count now, the app changed the folder
+    /// while the scan ran, so the written index still asks for an update.
+    pub fn write_scan(&self, shard: &Shard, seen: u32) -> Result<(), StoreError> {
+        let written = self.shard_store(&shard.folder).update_typed(|held: &mut Shard| {
+            let mut next = shard.clone();
+            if held.changes != seen {
+                next.stale = Staleness {
+                    pending: held.stale.pending,
+                    reread: true,
+                };
+            }
+            next.changes = held.changes;
+            *held = next;
+            true
+        });
+        match written {
+            // A damaged index is built again.
+            Err(StoreError::Damaged) => self.write_shard(shard),
+            other => other,
+        }
+    }
+
+    /// Changes the stored index of `folder` under its lock. Without one, `change` gets a shard with an empty
+    /// [`folder`](Shard::folder). Written when `change` returns `true`.
+    fn update_shard(&self, folder: &str, change: impl FnOnce(&mut Shard) -> bool) -> Result<(), StoreError> {
+        self.shard_store(folder).update_typed(|shard: &mut Shard| {
+            let other = !shard.folder.is_empty() && folder_key(&shard.folder) != folder_key(folder);
+            !other && change(shard)
+        })
+    }
+}
+
+/// A photo that left `from`, where the index holds it, and is at `to` now.
+struct Moved {
+    from: String,
+    to: String,
+}
+
+/// One write to a photo.
+struct Written {
+    path: String,
+    /// `None`: what the file holds now is not known.
+    change: Option<XmpChange>,
+    /// It is in the sidecar, which the other files of the base name show too.
+    in_sidecar: bool,
+}
+
+#[derive(Default)]
+struct Pending {
+    /// By the key of `to`.
+    moves: HashMap<String, Moved>,
+    /// In the order of the writes: two paths may write one sidecar.
+    values: Vec<Written>,
+    /// RAW photos that were recycled.
+    recycled: Vec<String>,
+    /// The folders whose index counts this as pending, by folder key.
+    marked: HashMap<String, String>,
+    /// Folders no root holds, by folder key: nothing about them is noted. Kept until the next flush or
+    /// [`LibraryFollow::forget_outside`], after either of which the roots are asked again.
+    outside: HashSet<String>,
+    /// Folders [`LibraryFollow::mark`] leaves alone until the next flush: their index could not be written, or the
+    /// roots could not be read.
+    failed: HashSet<String>,
+    /// A [`LibraryFollow::claim_mark`] was answered and its mark has not begun.
+    mark_claimed: bool,
+    flushing: bool,
+}
+
+impl Pending {
+    fn is_empty(&self) -> bool {
+        self.moves.is_empty() && self.values.is_empty() && self.recycled.is_empty() && self.marked.is_empty()
+    }
+
+    /// Where the photos of the noted changes were and are.
+    fn paths(&self) -> impl Iterator<Item = &str> {
+        self.moves
+            .values()
+            .flat_map(|moved| [moved.from.as_str(), moved.to.as_str()])
+            .chain(self.values.iter().map(|written| written.path.as_str()))
+            .chain(self.recycled.iter().map(String::as_str))
+    }
+
+    /// The folders that a mark has still to count, as (folder key, folder).
+    fn unmarked(&self) -> impl Iterator<Item = (String, String)> {
+        self.paths()
+            .filter_map(get_directory_name)
+            .map(|folder| (folder_key(&folder), folder))
+            .filter(|(key, _)| {
+                !self.marked.contains_key(key) && !self.outside.contains(key) && !self.failed.contains(key)
+            })
+    }
+
+    /// Whether `path` lies in a folder that is known to be outside every root.
+    fn is_outside(&self, path: &str) -> bool {
+        !self.outside.is_empty()
+            && get_directory_name(path).is_some_and(|folder| self.outside.contains(&folder_key(&folder)))
+    }
+
+    fn note(&mut self, written: Written) {
+        if !self.is_outside(&written.path) {
+            self.values.push(written);
+        }
+    }
+}
+
+/// What a flush does in one folder.
+#[derive(Default)]
+struct FolderWork<'a> {
+    folder: String,
+    /// (number of the move, file name)
+    out: Vec<(usize, String)>,
+    into: Vec<(usize, String)>,
+    values: Vec<&'a Written>,
+    /// Names of recycled RAW photos.
+    recycled: Vec<String>,
+    marked: bool,
+}
+
+fn work_of<'w, 'a>(work: &'w mut HashMap<String, FolderWork<'a>>, folder: &str) -> &'w mut FolderWork<'a> {
+    work.entry(folder_key(folder)).or_insert_with(|| FolderWork {
+        folder: folder.to_owned(),
+        ..FolderWork::default()
+    })
+}
+
+/// A record that was taken out of a shard, with the marks it was read under.
+type Taken = Option<(PhotoRecord, SettingsMarks)>;
+
+fn under_a_root(roots: &[String], folder: &str) -> bool {
+    roots.iter().any(|root| is_within(folder, root))
+}
+
+/// The folder of `path` when a root holds it.
+fn held_folder(roots: &[String], path: &str) -> Option<String> {
+    get_directory_name(path).filter(|folder| under_a_root(roots, folder))
+}
+
+fn same_base(first: &str, second: &str) -> bool {
+    eq_ignore_case(
+        get_file_name_without_extension(first),
+        get_file_name_without_extension(second),
+    )
+}
+
+/// Whether another RAW of the base name of `name`, not among `recycled`, is in `photos`.
+fn other_raw(photos: &[PhotoRecord], name: &str, recycled: &[String]) -> bool {
+    photos.iter().any(|record| {
+        is_sidecar_owning_raw(&record.name)
+            && same_base(&record.name, name)
+            && !recycled.iter().any(|gone| eq_ignore_case(gone, &record.name))
+    })
+}
+
+/// Whether the sidecar a moved photo showed went with it, as
+/// [`find_companions`](crate::file_actions::companions::find_companions) decides. `stays`: the records that did not
+/// move.
+fn takes_sidecar(stays: &[PhotoRecord], recycled: &[String], moved: &Moved, moves: &[Moved]) -> bool {
+    let name = get_file_name(&moved.from);
+    if is_sidecar_owning_raw(name) {
+        return !other_raw(stays, name, recycled);
+    }
+    if !extension_in(JPEG_EXTENSIONS, get_extension(name)) {
+        return !stays.iter().any(|record| same_base(&record.name, name));
+    }
+    // A JPEG shows a sidecar only beside a RAW, which owns it: it has it still when that RAW goes the same way.
+    let folder = |path: &str| get_directory_name(path).map(|folder| folder_key(&folder));
+    moves.iter().any(|other| {
+        let raw = get_file_name(&other.from);
+        is_sidecar_owning_raw(raw)
+            && !eq_ignore_case(get_extension(raw), ".dng")
+            && same_base(raw, name)
+            && same_base(get_file_name(&other.to), get_file_name(&moved.to))
+            && folder(&other.from) == folder(&moved.from)
+            && folder(&other.to) == folder(&moved.to)
+    })
+}
+
+/// The photo `gone` left the folder of `shard`. A RAW took its sidecar along, unless another RAW stays: the images
+/// that showed it are read again. `true` when a record changed.
+fn lose_sidecar(shard: &mut Shard, gone: &str, recycled: &[String]) -> bool {
+    if !is_sidecar_owning_raw(gone) || other_raw(&shard.photos, gone, recycled) {
+        return false;
+    }
+    let mut changed = false;
+    for record in &mut shard.photos {
+        if !record.unread
+            && record.sidecar.is_some()
+            && !is_sidecar_owning_raw(&record.name)
+            && same_base(&record.name, gone)
+        {
+            record.set_unread();
+            changed = true;
+        }
+    }
+    shard.stale.reread |= changed;
+    changed
+}
+
+fn position(photos: &[PhotoRecord], name: &str) -> Option<usize> {
+    photos
+        .iter()
+        .position(|record| record.name == name)
+        .or_else(|| photos.iter().position(|record| eq_ignore_case(&record.name, name)))
+}
+
+/// The part of a flush that adds to the index of one folder. `false` when nothing changed.
+fn put_into(
+    shard: &mut Shard,
+    work: &FolderWork<'_>,
+    arrivals: Vec<(&str, Taken)>,
+    unmark: bool,
+    create: bool,
+) -> bool {
+    let mut changed = false;
+    if shard.folder.is_empty() {
+        let marks = arrivals
+            .iter()
+            .find_map(|(_, taken)| taken.as_ref().map(|(_, marks)| *marks));
+        let Some(marks) = marks.filter(|_| create) else {
+            return false;
+        };
+        shard.folder.clone_from(&work.folder);
+        shard.marks = marks;
+        // The other photos of this folder were never listed.
+        shard.stale.reread = true;
+        changed = true;
+    }
+    for (name, taken) in arrivals {
+        let held = position(&shard.photos, name);
+        let Some((mut record, marks)) = taken else {
+            // A record of this name is of a file that has left.
+            if let Some(record) = held.and_then(|at| shard.photos.get_mut(at)) {
+                record.set_unread();
+                name.clone_into(&mut record.name);
+                changed = true;
+            }
+            if !shard.stale.reread {
+                shard.stale.reread = true;
+                changed = true;
+            }
+            continue;
+        };
+        // A record of this name is of a file that has left: Recycle leaves it.
+        if let Some(at) = held {
+            shard.photos.remove(at);
+            changed = true;
+        }
+        if marks != shard.marks && extension_in(JPEG_EXTENSIONS, get_extension(name)) {
+            record.set_unread();
+        }
+        name.clone_into(&mut record.name);
+        // Its sidecar stayed behind, or it was never read: only an update tells what it shows.
+        if record.unread && record.sidecar.is_some() && !shard.stale.reread {
+            shard.stale.reread = true;
+            changed = true;
+        }
+        if shard.photos.len() < MAX_PHOTOS_PER_FOLDER {
+            shard.photos.push(record);
+            changed = true;
+        }
+    }
+    for written in &work.values {
+        let name = get_file_name(&written.path);
+        let key = metadata_key(name);
+        for record in &mut shard.photos {
+            if record.unread {
+                continue;
+            }
+            let own = eq_ignore_case(&record.name, name);
+            let shares = metadata_key(&record.name) == key;
+            if own || (written.in_sidecar && shares) {
+                match &written.change {
+                    Some(change) => record.apply(change),
+                    None => record.set_unread(),
+                }
+                changed = true;
+            }
+        }
+    }
+    if unmark && shard.stale.pending > 0 {
+        shard.stale.pending -= 1;
+        changed = true;
+    }
+    if changed {
+        shard.changes = shard.changes.wrapping_add(1);
+        shard.photos.sort_by_cached_key(record_order);
+    }
+    changed
+}
+
+/// Sets `flushing` back, also when a write panics: a window close waits for it.
+struct Flushing<'a>(&'a LibraryFollow);
+
+impl Drop for Flushing<'_> {
+    fn drop(&mut self) {
+        self.0.pending().flushing = false;
+    }
+}
+
+/// What one window did to photos that the index does not hold yet: moves and renames, and written ratings, flags,
+/// labels and keywords. Noting is memory only. [`mark`](Self::mark) and [`flush`](Self::flush) write and may wait for
+/// each other and for a locked file, so they belong neither on the UI thread nor in the job of a file action or a
+/// write; what fails there is logged and goes no further.
+pub struct LibraryFollow {
+    store: Arc<LibraryStore>,
+    pending: Mutex<Pending>,
+    /// One writer at a time, so that a mark and a flush do not cross.
+    writing: Mutex<()>,
+}
+
+impl fmt::Debug for LibraryFollow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LibraryFollow")
+            .field("store", &self.store)
+            .finish_non_exhaustive()
+    }
+}
+
+impl LibraryFollow {
+    pub fn new(store: Arc<LibraryStore>) -> Self {
+        Self {
+            store,
+            pending: Mutex::default(),
+            writing: Mutex::default(),
+        }
+    }
+
+    fn pending(&self) -> MutexGuard<'_, Pending> {
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `old path -> new path` of the photos one Move, Rename or Undo took along.
+    pub fn moved(&self, moves: &PathKeyMap) {
+        let mut pending = self.pending();
+        // All old names are taken before a new one is entered: two files of one rename may swap names.
+        let mut taken = Vec::new();
+        let mut sources: HashMap<String, &str> = HashMap::new();
+        let mut destinations = HashSet::new();
+        for (from, to) in moves.iter() {
+            if !is_supported_with(get_file_name(from), true, true) {
+                continue;
+            }
+            let key = ignore_case_key(from);
+            let origin = pending
+                .moves
+                .remove(&key)
+                .map_or_else(|| from.clone(), |moved| moved.from);
+            sources.insert(key, to.as_str());
+            destinations.insert(ignore_case_key(to));
+            taken.push((origin, to.clone()));
+        }
+        // What was written goes with its photo; what was written to a file that had the new name before is dropped.
+        pending.values.retain_mut(|written| {
+            let key = ignore_case_key(&written.path);
+            match sources.get(&key) {
+                Some(to) => {
+                    (*to).clone_into(&mut written.path);
+                    true
+                }
+                None => !destinations.contains(&key),
+            }
+        });
+        for (from, to) in taken {
+            let key = ignore_case_key(&to);
+            // Nothing to follow from a folder outside the roots to another one.
+            if from == to || (pending.is_outside(&from) && pending.is_outside(&to)) {
+                pending.moves.remove(&key);
+            } else {
+                pending.moves.insert(key, Moved { from, to });
+            }
+        }
+    }
+
+    /// `change` was written to `photo`; only after the write succeeded. `in_sidecar`: it is in the sidecar, so the
+    /// other files of the base name that show it get it too.
+    pub fn changed(&self, photo: &str, change: &XmpChange, in_sidecar: bool) {
+        self.pending().note(Written {
+            path: photo.to_owned(),
+            change: Some(change.clone()),
+            in_sidecar,
+        });
+    }
+
+    /// A write to `photo` ended so that what its files hold is not known: the next flush makes it, and the files of its
+    /// base name, photos to read again.
+    pub fn doubted(&self, photo: &str) {
+        self.pending().note(Written {
+            path: photo.to_owned(),
+            change: None,
+            in_sidecar: true,
+        });
+    }
+
+    /// The photos at `paths` were recycled: the sidecar of a RAW among them went with it, so what the index holds of
+    /// an image that showed it is no longer what that image shows.
+    pub fn recycled(&self, paths: &[String]) {
+        let mut pending = self.pending();
+        for path in paths {
+            if is_sidecar_owning_raw(path)
+                && is_supported_with(get_file_name(path), true, true)
+                && !pending.is_outside(path)
+            {
+                pending.recycled.push(path.clone());
+            }
+        }
+    }
+
+    /// Asks the roots again about the folders found outside them: the user may have added one since. Memory only.
+    pub fn forget_outside(&self) {
+        self.pending().outside.clear();
+    }
+
+    /// Whether something noted is not written yet.
+    pub fn is_outstanding(&self) -> bool {
+        let pending = self.pending();
+        pending.flushing || !pending.is_empty()
+    }
+
+    /// Whether the caller should now run [`mark`](Self::mark), on a job of its own: something noted lies in a folder
+    /// that is not counted yet, and no earlier `true` is still waiting for its mark. Memory only.
+    pub fn claim_mark(&self) -> bool {
+        let mut pending = self.pending();
+        let claim = !pending.mark_claimed && pending.unmarked().next().is_some();
+        pending.mark_claimed |= claim;
+        claim
+    }
+
+    /// Counts what is noted as pending in the index of every folder it concerns, once per folder until the next
+    /// [`flush`](Self::flush): the noted changes are lost in a crash. What no root holds is forgotten, and later
+    /// changes there are not noted. A folder that could not be written is not tried again before that flush. A scan
+    /// that ends between this and the flush clears the count, and later changes of that folder are counted again only
+    /// after the flush.
+    pub fn mark(&self) {
+        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        let folders: HashMap<String, String> = {
+            let mut pending = self.pending();
+            pending.mark_claimed = false;
+            pending.unmarked().collect()
+        };
+        if folders.is_empty() {
+            return;
+        }
+        let Some(roots) = self.roots() else {
+            self.pending().failed.extend(folders.into_keys());
+            return;
+        };
+        let (folders, outside): (Vec<_>, Vec<_>) = folders
+            .into_iter()
+            .partition(|(_, folder)| under_a_root(&roots, folder));
+        {
+            // One lock: a change noted after it sees the folder as outside, one noted before is dropped here.
+            let mut pending = self.pending();
+            pending.outside.extend(outside.into_iter().map(|(key, _)| key));
+            pending.moves.retain(|_, moved| {
+                held_folder(&roots, &moved.from).is_some() || held_folder(&roots, &moved.to).is_some()
+            });
+            pending
+                .values
+                .retain(|written| held_folder(&roots, &written.path).is_some());
+            pending.recycled.retain(|path| held_folder(&roots, path).is_some());
+        }
+        for (key, folder) in folders {
+            // A folder that was never scanned has nothing to mark.
+            let marked = if self.store.shard_store(&folder).exists() {
+                self.store.update_shard(&folder, |shard| {
+                    shard.stale.pending = shard.stale.pending.saturating_add(1);
+                    shard.changes = shard.changes.wrapping_add(1);
+                    true
+                })
+            } else {
+                Ok(())
+            };
+            match marked {
+                Ok(()) => {
+                    self.pending().marked.insert(key, folder);
+                }
+                Err(error) => {
+                    self.pending().failed.insert(key);
+                    self.failed(&folder, &error);
+                }
+            }
+        }
+    }
+
+    /// Writes what is noted into the index: the records move with their photos (a record that leaves every root is
+    /// dropped), written values are laid over them, and the folders stop counting it as pending.
+    pub fn flush(&self) {
+        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        let (moves, values, recycled, marked) = {
+            let mut pending = self.pending();
+            pending.outside.clear();
+            pending.failed.clear();
+            if pending.is_empty() {
+                return;
+            }
+            pending.flushing = true;
+            (
+                std::mem::take(&mut pending.moves),
+                std::mem::take(&mut pending.values),
+                std::mem::take(&mut pending.recycled),
+                std::mem::take(&mut pending.marked),
+            )
+        };
+        let _flushing = Flushing(self);
+        let Some(roots) = self.roots() else {
+            return;
+        };
+        let moves: Vec<Moved> = moves.into_values().collect();
+
+        let mut work: HashMap<String, FolderWork<'_>> = HashMap::new();
+        for (number, moved) in moves.iter().enumerate() {
+            if let Some(folder) = held_folder(&roots, &moved.from) {
+                let name = get_file_name(&moved.from).to_owned();
+                work_of(&mut work, &folder).out.push((number, name));
+            }
+            if let Some(folder) = held_folder(&roots, &moved.to) {
+                let name = get_file_name(&moved.to).to_owned();
+                work_of(&mut work, &folder).into.push((number, name));
+            }
+        }
+        for written in &values {
+            if let Some(folder) = held_folder(&roots, &written.path) {
+                work_of(&mut work, &folder).values.push(written);
+            }
+        }
+        for path in &recycled {
+            if let Some(folder) = held_folder(&roots, path) {
+                let name = get_file_name(path).to_owned();
+                work_of(&mut work, &folder).recycled.push(name);
+            }
+        }
+        for folder in marked.values() {
+            work_of(&mut work, folder).marked = true;
+        }
+
+        // Every record is taken out before one is put in: names may have been swapped.
+        let mut records: Vec<Taken> = moves.iter().map(|_| None).collect();
+        let mut failed = false;
+        for folder in work
+            .values()
+            .filter(|folder| !folder.out.is_empty() || !folder.recycled.is_empty())
+        {
+            let result = self.store.update_shard(&folder.folder, |shard| {
+                let mut changed = false;
+                for (number, name) in &folder.out {
+                    if let Some(at) = position(&shard.photos, name)
+                        && let Some(slot) = records.get_mut(*number)
+                    {
+                        *slot = Some((shard.photos.remove(at), shard.marks));
+                        changed = true;
+                    }
+                }
+                // With all of them out, what stays tells which sidecars stayed too.
+                for (number, _) in &folder.out {
+                    if let Some(moved) = moves.get(*number)
+                        && let Some(Some((record, _))) = records.get_mut(*number)
+                        && record.sidecar.is_some()
+                        && !takes_sidecar(&shard.photos, &folder.recycled, moved, &moves)
+                    {
+                        record.set_unread();
+                    }
+                }
+                let left = folder.out.iter().map(|(_, name)| name).chain(&folder.recycled);
+                for name in left {
+                    changed |= lose_sidecar(shard, name, &folder.recycled);
+                }
+                if changed {
+                    shard.changes = shard.changes.wrapping_add(1);
+                }
+                changed
+            });
+            if let Err(error) = result {
+                failed = true;
+                self.failed(&folder.folder, &error);
+            }
+        }
+        // Destinations first: after a failure no folder stops counting.
+        let mut order: Vec<&FolderWork<'_>> = work.values().collect();
+        order.sort_by_key(|folder| folder.into.is_empty());
+        for folder in order {
+            let unmark = folder.marked && !failed;
+            if folder.into.is_empty() && folder.values.is_empty() && !unmark {
+                continue;
+            }
+            let arrivals: Vec<(&str, Taken)> = folder
+                .into
+                .iter()
+                .map(|(number, name)| (name.as_str(), records.get_mut(*number).and_then(Option::take)))
+                .collect();
+            // Only an arrival creates an index, and none in a folder that no scan would clear it in again.
+            let create = !folder.into.is_empty() && self.store.scan_reaches(&roots, &folder.folder);
+            let result = self.store.update_shard(&folder.folder, |shard| {
+                put_into(shard, folder, arrivals, unmark, create)
+            });
+            if let Err(error) = result {
+                failed = true;
+                self.failed(&folder.folder, &error);
+            }
+        }
+    }
+
+    fn roots(&self) -> Option<Vec<String>> {
+        self.store
+            .roots()
+            .map_err(|error| {
+                self.store
+                    .log
+                    .warn(&format!("library index did not follow the files: {error}"));
+            })
+            .ok()
+    }
+
+    fn failed(&self, folder: &str, error: &StoreError) {
+        self.store
+            .log
+            .warn(&format!("library index of {folder} did not follow the files: {error}"));
     }
 }

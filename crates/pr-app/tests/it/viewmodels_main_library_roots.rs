@@ -9,8 +9,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pr_app::coordinators::folder_load::state::ListReport;
+use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
 use pr_app::coordinators::metadata_index::{CheckedMetadataSource, MetadataSource, PreloadGate};
 use pr_app::input::primitives::{PointD, RectD};
+use pr_app::input::review_command::ReviewCommand;
 use pr_app::localization::search_texts::{self, SearchText};
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
 use pr_app::menus::collections::CollectionAction;
@@ -29,7 +31,7 @@ use pr_core::library::meta::{ExifMeta, Stars, XmpMeta};
 use pr_core::library::query::{MatchMode, Query, RatingRule, Rule};
 use pr_core::library::searches::{SavedSearch, Scope, SearchEntry, SearchStore};
 use pr_core::library::view::{SortKey, SortSpec};
-use pr_core::metadata::LabelNames;
+use pr_core::metadata::{LabelNames, Rating, Replaced, XmpChange};
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_test_support::{FakeClock, RecordingLog};
 
@@ -554,6 +556,7 @@ fn counts_are_grouped_and_every_text_is_in_both_languages() {
         SearchText::Updated { day: "2026-01-01" },
         SearchText::NeverUpdated,
         SearchText::FirstScan,
+        SearchText::NeedsUpdate,
         SearchText::RootOffline,
         SearchText::RootGone,
         SearchText::RemoveRootQuestion { folder: "x" },
@@ -1018,4 +1021,79 @@ fn back_from_a_result_with_no_folder_open_goes_to_the_folder_of_the_photo() {
     assert!(!rig.env.vm.is_list_view());
     assert_eq!(rig.env.names(), ["1.jpg", "2.jpg", "3.jpg"]);
     assert_eq!(rig.env.vm.current_index(), 2, "the photo on screen stays");
+}
+
+/// Writes nothing and reports every change as written.
+struct Writes;
+
+impl MetadataWriter for Writes {
+    fn write(
+        &self,
+        _photo: &str,
+        change: &XmpChange,
+        _expected: Option<&XmpChange>,
+    ) -> Result<Replaced, MetadataFailure> {
+        Ok(Replaced::Value {
+            previous: change.clone(),
+            written: change.clone(),
+        })
+    }
+}
+
+/// Name and stars of the indexed photos of `folder`.
+fn indexed(rig: &Rig, folder: &str) -> Vec<(String, u8)> {
+    let shard = rig.store.read_shard(folder).expect("read").expect("indexed");
+    shard
+        .photos
+        .iter()
+        .map(|record| {
+            let stars = record.meta().xmp.ready().expect("read").rating.value();
+            (record.name().to_owned(), stars)
+        })
+        .collect()
+}
+
+#[test]
+fn a_rating_and_a_move_reach_the_index_of_a_library_folder() {
+    let mut rig = Rig::new(&[]);
+    // As the shell does it: the writer after the library.
+    rig.env.vm.set_metadata_writer(Arc::new(Writes), true);
+    rig.env.settle();
+    let album = rig.album.clone();
+    let sorted = Path::new(&album).join("sorted");
+    std::fs::create_dir_all(&sorted).expect("subfolder");
+    let sorted = sorted.to_string_lossy().into_owned();
+    rig.index(&album);
+    rig.refresh();
+    assert!(!rig.roots().rows[0].needs_update);
+
+    let four = XmpChange::Rating(Rating::new(4).expect("stars"));
+    rig.env
+        .vm
+        .apply_metadata_command(ReviewCommand::metadata(&four, false).expect("a command"));
+    rig.env.settle();
+    rig.env.vm.next();
+    rig.env.settle();
+    *lock(&rig.env.picker.answer) = Some(sorted.clone());
+    rig.env.vm.move_to_folder(true);
+    rig.env.settle();
+    assert!(Path::new(&sorted).join("2.jpg").exists(), "moved");
+    let (other, _) = rig.env.images("other", &["9.jpg"]);
+    rig.env.open(&other);
+    rig.env.settle();
+
+    assert_eq!(
+        indexed(&rig, &album),
+        [("1.jpg".to_owned(), 4), ("3.jpg".to_owned(), 5)]
+    );
+    assert_eq!(indexed(&rig, &sorted), [("2.jpg".to_owned(), 1)]);
+    // The other photos of the new folder were never listed.
+    rig.refresh();
+    assert!(rig.roots().rows[0].needs_update);
+    let note = search_texts::text("en", SearchText::NeedsUpdate);
+    assert!(texts_of(&rig.built(PanelKind::LibraryRoots, "en")).contains(&note));
+
+    rig.root(RootAction::Update(album));
+
+    assert!(!rig.roots().rows[0].needs_update);
 }

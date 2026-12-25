@@ -9,13 +9,19 @@
 //! An absent key is 0, and `process` absent is 1, so a neutral value writes nothing. A wrong type, or a `process` this
 //! build does not render, makes the whole object [`Unreadable`]: guessing would show and export wrong pixels. Keys this
 //! build does not know are left alone.
+//!
+//! `locals` is not one of these values: it names the file of the local adjustments
+//! ([`LocalsKey`](super::local_store::LocalsKey)), is written only when there are some, and needs `process` 2.
 
 use serde_json::{Map, Value};
 
-use super::recipe::{COLOR_BANDS, ColorMix, Detail, DevelopSet, DevelopTone, Geometry, Presence, Vignette};
+use super::local_store::LocalsKey;
+use super::recipe::{COLOR_BANDS, ColorMix, Detail, DevelopSet, DevelopTone, Geometry, LensRecipe, Presence, Vignette};
 
 /// The newest `process` this build renders.
-const NEWEST_PROCESS: u64 = 1;
+const NEWEST_PROCESS: u64 = 2;
+/// A build without local adjustments would show and export the photo without them.
+const LOCALS_PROCESS: u64 = 2;
 
 const HIGHLIGHTS: &str = "highlights";
 const SHADOWS: &str = "shadows";
@@ -40,8 +46,15 @@ const VIGNETTE_FEATHER: &str = "vignette_feather";
 const CLARITY: &str = "clarity";
 const DEHAZE: &str = "dehaze";
 const TEXTURE: &str = "texture";
+const LENS_DISTORTION: &str = "lens_distortion";
+const LENS_CA_RED: &str = "lens_ca_red";
+const LENS_CA_BLUE: &str = "lens_ca_blue";
+const LENS_FALLOFF: &str = "lens_falloff";
+const LENS_FALLOFF_MID: &str = "lens_falloff_mid";
+const LENS_DEFRINGE: &str = "lens_defringe";
 const PROCESS: &str = "process";
-const KNOWN: [&str; 24] = [
+const LOCALS: &str = "locals";
+const KNOWN: [&str; 31] = [
     HIGHLIGHTS,
     SHADOWS,
     WHITES,
@@ -65,7 +78,14 @@ const KNOWN: [&str; 24] = [
     CLARITY,
     DEHAZE,
     TEXTURE,
+    LENS_DISTORTION,
+    LENS_CA_RED,
+    LENS_CA_BLUE,
+    LENS_FALLOFF,
+    LENS_FALLOFF_MID,
+    LENS_DEFRINGE,
     PROCESS,
+    LOCALS,
 ];
 
 /// The object cannot be used by this build.
@@ -117,13 +137,47 @@ pub(super) fn read(develop: &Value) -> Result<DevelopSet, Unreadable> {
         turns: value(TURNS)?,
         straighten: value(STRAIGHTEN)?,
     };
-    Ok(DevelopSet { tone, geometry }.clamped())
+    // `level` saturates to the widest range; `clamped` narrows the others.
+    let level = |key: &str| value(key).map(ColorMix::level);
+    let lens = LensRecipe {
+        distortion: level(LENS_DISTORTION)?,
+        ca_red: level(LENS_CA_RED)?,
+        ca_blue: level(LENS_CA_BLUE)?,
+        falloff: level(LENS_FALLOFF)?,
+        falloff_mid: level(LENS_FALLOFF_MID)?,
+        defringe: level(LENS_DEFRINGE)?,
+    };
+    Ok(DevelopSet { tone, geometry, lens }.clamped())
+}
+
+/// The key of the local adjustments of `develop`; anything else than a key is unreadable.
+pub(super) fn read_locals_key(develop: &Value) -> Result<Option<LocalsKey>, Unreadable> {
+    let Some(key) = develop.get(LOCALS) else {
+        return Ok(None);
+    };
+    key.as_str().and_then(LocalsKey::parse).map(Some).ok_or(Unreadable)
+}
+
+/// Sets or removes the key of the local adjustments. Call it before [`write()`], which chooses `process` by it.
+pub(super) fn write_locals(fields: &mut Map<String, Value>, key: Option<LocalsKey>) {
+    match key {
+        Some(key) => {
+            fields.insert(LOCALS.into(), key.to_hex().into());
+        }
+        None => {
+            fields.remove(LOCALS);
+        }
+    }
+}
+
+fn locals_process(fields: &Map<String, Value>) -> u64 {
+    if fields.contains_key(LOCALS) { LOCALS_PROCESS } else { 1 }
 }
 
 /// Writes the values into a readable `develop` object. A value of 0 is removed, so an object with no unknown keys is `{}`
 /// for neutral values.
 pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
-    let DevelopSet { tone, geometry } = set.clamped();
+    let DevelopSet { tone, geometry, lens } = set.clamped();
     for (key, value) in [
         (HIGHLIGHTS, tone.highlights),
         (SHADOWS, tone.shadows),
@@ -144,6 +198,12 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
         (CLARITY, tone.presence.clarity),
         (DEHAZE, tone.presence.dehaze),
         (TEXTURE, tone.presence.texture),
+        (LENS_DISTORTION, i32::from(lens.distortion)),
+        (LENS_CA_RED, i32::from(lens.ca_red)),
+        (LENS_CA_BLUE, i32::from(lens.ca_blue)),
+        (LENS_FALLOFF, i32::from(lens.falloff)),
+        (LENS_FALLOFF_MID, i32::from(lens.falloff_mid)),
+        (LENS_DEFRINGE, i32::from(lens.defringe)),
     ] {
         if value == 0 {
             fields.remove(key);
@@ -168,7 +228,7 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
         }
     }
     // Absent means the first process.
-    match needed_process(set) {
+    match needed_process(set).max(locals_process(fields)) {
         1 => {
             fields.remove(PROCESS);
         }
@@ -180,7 +240,8 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
 
 /// The smallest `process` whose builds show `set` as the user saw it; a build reads nothing above its own. A value whose
 /// loss gives a less finished version of the same picture stays at 1. One whose loss would bring back something removed,
-/// drop a local edit or need another decode needs a higher number. No value does yet.
+/// drop a local edit or need another decode needs a higher number. No value of the set does yet; the local adjustments
+/// do ([`locals_process`]).
 fn needed_process(_set: &DevelopSet) -> u64 {
     1
 }
@@ -259,7 +320,15 @@ mod tests {
             turns: 3,
             straighten: -120,
         };
-        DevelopSet { tone, geometry }
+        let lens = LensRecipe {
+            distortion: -34,
+            ca_red: 35,
+            ca_blue: -36,
+            falloff: 37,
+            falloff_mid: -38,
+            defringe: 39,
+        };
+        DevelopSet { tone, geometry, lens }
     }
 
     fn written(set: &DevelopSet) -> Map<String, Value> {
@@ -283,7 +352,8 @@ mod tests {
                 "hsl_luminance": [17, 18, 19, 20, 21, 22, 23, 24],
                 "sharpen": 25, "sharpen_radius": -3, "sharpen_threshold": 26, "noise_luminance": 27,
                 "noise_color": 28, "vignette": -29, "vignette_midpoint": 31, "vignette_feather": -32, "clarity": -33,
-                "dehaze": 34, "texture": -35})
+                "dehaze": 34, "texture": -35, "lens_distortion": -34, "lens_ca_red": 35, "lens_ca_blue": -36,
+                "lens_falloff": 37, "lens_falloff_mid": -38, "lens_defringe": 39})
         );
     }
 
@@ -317,7 +387,7 @@ mod tests {
         let object = json!({"highlights": i64::MIN, "shadows": u64::MAX, "curve": [1000, -1000, 0],
             "turns": -1, "straighten": 100_000});
 
-        let DevelopSet { tone, geometry } = read(&object).expect("readable");
+        let DevelopSet { tone, geometry, .. } = read(&object).expect("readable");
 
         assert_eq!((tone.highlights, tone.shadows), (-100, 100));
         assert_eq!(tone.curve, [100, -100, 0]);
@@ -340,6 +410,21 @@ mod tests {
         assert_eq!(tone.mix.hue, [-100, 100, 0, 0, 0, 0, 0, 0]);
         let negative = read(&json!({"sharpen": -5})).expect("readable").tone;
         assert_eq!(negative.detail.sharpen, 0);
+    }
+
+    #[test]
+    fn the_lens_values_are_clamped_and_the_midpoint_needs_corner_light() {
+        let object = json!({"lens_distortion": -1000, "lens_ca_red": u64::MAX, "lens_ca_blue": i64::MIN,
+            "lens_falloff": 101, "lens_falloff_mid": 99, "lens_defringe": -5});
+
+        let lens = read(&object).expect("readable").lens;
+
+        assert_eq!((lens.distortion, lens.ca_red, lens.ca_blue), (-100, 100, -100));
+        assert_eq!((lens.falloff, lens.falloff_mid, lens.defringe), (100, 50, 0));
+        let midpoint_alone = read(&json!({"lens_falloff_mid": -20})).expect("readable");
+        assert_eq!(midpoint_alone, DevelopSet::default());
+        let wrong = json!({"lens_falloff": "5"});
+        assert_eq!(read(&wrong), Err(Unreadable));
     }
 
     #[test]
@@ -373,12 +458,41 @@ mod tests {
             json!({"curve": [1, 2, 3, 4]}),
             json!({"curve": [1, "2", 3]}),
             json!({"curve": 3}),
-            json!({"process": 2}),
+            json!({"process": 3}),
             json!({"process": "1"}),
             json!({"process": -1}),
         ] {
             assert_eq!(read(&object), Err(Unreadable), "{object}");
         }
         assert!(read(&json!({"process": 1})).is_ok());
+        assert!(read(&json!({"process": 2})).is_ok());
+    }
+
+    #[test]
+    fn the_key_of_the_local_adjustments_raises_the_process_and_goes_with_it() {
+        let key = LocalsKey::of(b"masks");
+        let mut fields = Map::new();
+
+        write_locals(&mut fields, Some(key));
+        write(&mut fields, &DevelopSet::default());
+
+        let object = Value::Object(fields.clone());
+        assert_eq!(object, json!({"locals": key.to_hex(), "process": 2}));
+        assert_eq!(read_locals_key(&object), Ok(Some(key)));
+        assert!(!has_unknown_keys(&fields));
+
+        write_locals(&mut fields, None);
+        write(&mut fields, &DevelopSet::default());
+
+        assert!(fields.is_empty(), "{fields:?}");
+        assert_eq!(read_locals_key(&Value::Object(fields)), Ok(None));
+    }
+
+    #[test]
+    fn a_locals_value_that_is_no_key_is_unreadable() {
+        for value in [json!(null), json!(7), json!("abc"), json!("A".repeat(64))] {
+            let object = json!({ "locals": value });
+            assert_eq!(read_locals_key(&object), Err(Unreadable), "{object}");
+        }
     }
 }

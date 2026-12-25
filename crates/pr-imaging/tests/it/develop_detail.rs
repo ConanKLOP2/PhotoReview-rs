@@ -346,7 +346,7 @@ fn detail_comes_after_the_crop_the_turn_and_the_straighten() {
     for (name, shape) in [("crop", crop), ("turn", turn), ("straighten", straighten)] {
         let look = Look {
             develop: detail_look(ALL_STAGES).develop,
-            ..shape
+            ..shape.clone()
         };
         let source = noise(96, 64);
         let shaped = render_look(&source, &shape).expect("render").expect("a new picture");
@@ -369,7 +369,7 @@ fn the_scale_is_that_of_the_source_not_of_the_crop() {
     };
     let look = Look {
         develop: detail_look(ALL_STAGES).develop,
-        ..shape
+        ..shape.clone()
     };
     let source = noise(96, 64);
     let cropped = render_look(&source, &shape).expect("render").expect("a new picture");

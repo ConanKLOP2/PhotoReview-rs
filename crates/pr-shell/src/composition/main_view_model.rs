@@ -429,7 +429,8 @@ pub fn create_main_view_model(
     if let Some(gate) = index_gate {
         let metadata = services.metadata_source()?;
         view_model.set_metadata_index(metadata.clone(), gate.clone());
-        // Rust-only: the library folders. Nothing is read until their panel is shown.
+        // Rust-only: the library folders. Nothing is read until their panel is shown. Their index also follows the
+        // moves, renames, undos and written values of this window, over the same store.
         view_model.set_library(LibraryDeps {
             file_system: services.file_system(),
             source: metadata,

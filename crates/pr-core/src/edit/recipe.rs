@@ -1,6 +1,10 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E1): the values of one quick edit. All integers, so that a
 //! recipe compares exactly and survives a round trip through its file.
 
+use std::sync::Arc;
+
+use super::local::Locals;
+
 /// Exposure is in hundredths of an EV: ±2 EV.
 pub const EXPOSURE_LIMIT: i32 = 200;
 /// Limit of temperature, tint and contrast, either way.
@@ -23,6 +27,9 @@ pub const SHARPEN_LIMIT: i32 = 150;
 /// Sharpening radius offsets: the radius is `(10 + offset) / 10` pixels.
 pub const SHARPEN_RADIUS_MIN: i32 = -5;
 pub const SHARPEN_RADIUS_MAX: i32 = 20;
+
+/// Limit of the corner light midpoint, either way.
+pub const LENS_MIDPOINT_LIMIT: i32 = 50;
 
 /// The colour ranges of [`ColorMix`].
 pub const COLOR_BANDS: usize = 8;
@@ -214,6 +221,52 @@ impl Geometry {
     /// Neither turned nor straightened.
     pub fn is_neutral(&self) -> bool {
         self.clamped() == Self::default()
+    }
+}
+
+/// Corrections that fit a lens rather than one picture, so presets and pasted values do not carry them. `i8`, as in
+/// [`ColorMix`], keeps [`EditRecipe`] small.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LensRecipe {
+    /// `-100..=100`; positive corrects barrel distortion.
+    pub distortion: i8,
+    /// `-100..=100`: how far red is moved from the centre, against red/cyan edges.
+    pub ca_red: i8,
+    /// `-100..=100`: the same for blue, against blue/yellow edges.
+    pub ca_blue: i8,
+    /// `-100..=100`: corner light; above 0 brightens the corners.
+    pub falloff: i8,
+    /// `-50..=50`: above 0 keeps the change of the light nearer to the corners; 0 without corner light.
+    pub falloff_mid: i8,
+    /// `0..=100`: how much of a purple fringe is greyed.
+    pub defringe: i8,
+}
+
+impl LensRecipe {
+    /// Every value inside its range.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        let level = |value: i8| ColorMix::level(i32::from(value));
+        let falloff = level(self.falloff);
+        let midpoint = i32::from(self.falloff_mid).clamp(-LENS_MIDPOINT_LIMIT, LENS_MIDPOINT_LIMIT);
+        Self {
+            distortion: level(self.distortion),
+            ca_red: level(self.ca_red),
+            ca_blue: level(self.ca_blue),
+            falloff,
+            falloff_mid: if falloff == 0 { 0 } else { ColorMix::level(midpoint) },
+            defringe: level(self.defringe.max(0)),
+        }
+    }
+
+    /// Changes nothing.
+    pub fn is_neutral(&self) -> bool {
+        self.clamped() == Self::default()
+    }
+
+    /// Pixels move: the distortion or a colour edge is corrected.
+    pub fn warps(&self) -> bool {
+        self.distortion != 0 || self.ca_red != 0 || self.ca_blue != 0
     }
 }
 
@@ -447,6 +500,7 @@ fn to_i32(value: i64) -> i32 {
 pub struct DevelopSet {
     pub tone: DevelopTone,
     pub geometry: Geometry,
+    pub lens: LensRecipe,
 }
 
 impl DevelopSet {
@@ -456,6 +510,7 @@ impl DevelopSet {
         Self {
             tone: self.tone.clamped(),
             geometry: self.geometry.clamped(),
+            lens: self.lens.clamped(),
         }
     }
 
@@ -476,6 +531,10 @@ pub struct EditRecipe {
     pub crop: Option<CropRecipe>,
     pub develop: DevelopTone,
     pub geometry: Geometry,
+    pub lens: LensRecipe,
+    /// The masks; `None` when there are none. `edits.json` holds only the key of their file, so a recipe read from it
+    /// has `None` until somebody loads that file.
+    pub locals: Option<Arc<Locals>>,
 }
 
 impl EditRecipe {
@@ -491,10 +550,13 @@ impl EditRecipe {
             crop: _,
             develop,
             geometry,
+            lens,
+            locals: _,
         } = self;
         DevelopSet {
             tone: *develop,
             geometry: *geometry,
+            lens: *lens,
         }
     }
 
@@ -509,6 +571,17 @@ impl EditRecipe {
             crop: self.crop.and_then(CropRecipe::normalized),
             develop: self.develop.clamped(),
             geometry: self.geometry.clamped(),
+            lens: self.lens.clamped(),
+            locals: self.locals.clone().filter(|locals| !locals.is_empty()),
+        }
+    }
+
+    /// The recipe as `edits.json` holds its values: without the local adjustments.
+    #[must_use]
+    pub fn without_locals(&self) -> Self {
+        Self {
+            locals: None,
+            ..self.clone()
         }
     }
 

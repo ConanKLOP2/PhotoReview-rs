@@ -9,13 +9,16 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer, photo_changed};
+use pr_app::coordinators::develop::{
+    EditAnswer, EditHandle, EditLook, EditSource, LOCALS_LOST, ToneRenderer, photo_changed,
+};
 use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::input::shortcut_router::SurveyKeys;
 use pr_app::menus::edit::{EditAction, EditMenuState};
 use pr_app::viewmodels::edit::EditParam;
 use pr_app::viewmodels::main::ChangeSet;
+use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
 use pr_core::edit::preset::{Preset, PresetStore, PresetValues};
 use pr_core::edit::recipe::{CropRecipe, EditRecipe};
 use pr_core::edit::store::Fingerprint;
@@ -53,6 +56,10 @@ struct FakeStore {
     /// Opening this file panics.
     panic_on_open: Mutex<Option<String>>,
     renders: Arc<AtomicUsize>,
+    /// Opening fails for lost masks until they are dropped.
+    lost_locals: AtomicBool,
+    /// Every rename the store was told of, as file names.
+    retargeted: Mutex<Vec<(String, String)>>,
 }
 
 impl FakeStore {
@@ -76,6 +83,14 @@ impl EditSource for FakeStore {
 
     fn reset(&self) {}
 
+    fn retarget(&self, renames: &pr_core::file_actions::rename::PathKeyMap) {
+        lock(&self.retargeted).extend(
+            renames
+                .iter()
+                .map(|(from, to)| (MainEnv::leaf(from), MainEnv::leaf(to))),
+        );
+    }
+
     fn open(&self, photo: &str) -> Result<EditHandle, String> {
         let name = MainEnv::leaf(photo);
         lock(&self.opens).push(name.clone());
@@ -83,6 +98,9 @@ impl EditSource for FakeStore {
         assert!(!panics, "the open of {name} fails");
         if self.refuse_open.load(Ordering::SeqCst) {
             return Err("damaged".to_owned());
+        }
+        if self.lost_locals.load(Ordering::SeqCst) {
+            return Err(LOCALS_LOST.to_owned());
         }
         let stale = lock(&self.stale_open).take();
         Ok(EditHandle {
@@ -97,6 +115,11 @@ impl EditSource for FakeStore {
                 length: 1,
             },
         })
+    }
+
+    fn drop_locals(&self, _photo: &str) -> Result<(), StoreError> {
+        self.lost_locals.store(false, Ordering::SeqCst);
+        Ok(())
     }
 
     fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError> {
@@ -400,6 +423,7 @@ fn a_rename_during_the_read_reads_the_new_name() {
     assert_eq!(env.runner.count_of(OPEN), 1, "the waiting read is replaced");
     settle(&mut env);
     assert_eq!(store.opens(), ["z.jpg"]);
+    assert_eq!(*lock(&store.retargeted), [("a.jpg".to_owned(), "z.jpg".to_owned())]);
     assert!(env.vm.is_edit_mode());
     assert_eq!(exposure(&env), Some(0));
 }
@@ -1228,4 +1252,65 @@ fn a_reset_of_all_values_removes_the_crop_and_a_reset_of_one_keeps_it() {
     env.vm.edit_reset(true);
     assert_eq!(env.vm.edit_recipe(), Some(EditRecipe::default()));
     settle(&mut env);
+}
+
+#[test]
+fn lost_masks_are_dropped_only_after_a_yes_and_the_photo_is_then_edited() {
+    let (mut env, store) = album();
+    store.lost_locals.store(true, Ordering::SeqCst);
+    env.dialog.confirm_answer.store(false, Ordering::SeqCst);
+
+    env.vm.toggle_edit_mode();
+    settle(&mut env);
+
+    assert!(!env.vm.is_edit_mode());
+    assert!(store.lost_locals.load(Ordering::SeqCst), "nothing is dropped");
+    assert_eq!(confirmations(&env).len(), 1);
+    assert_eq!(confirmations(&env)[0].0, "Drop the local edits of this photo");
+
+    env.dialog.confirm_answer.store(true, Ordering::SeqCst);
+    env.vm.toggle_edit_mode();
+    settle(&mut env);
+
+    assert!(env.vm.is_edit_mode());
+    assert_eq!(exposure(&env), Some(0));
+    assert!(!store.lost_locals.load(Ordering::SeqCst));
+}
+
+#[test]
+fn reset_in_the_classic_layout_keeps_the_masks() {
+    let mask = Mask {
+        on: true,
+        invert: false,
+        shape: Shape::Linear {
+            from: Point { x: 0, y: 0 },
+            to: Point { x: 0, y: 50_000 },
+        },
+        tone: MaskTone {
+            exposure: -50,
+            ..MaskTone::default()
+        },
+    };
+    let locals = Some(Arc::new(Locals {
+        masks: vec![Arc::new(mask)],
+        spots: Vec::new(),
+    }));
+    let (mut env, store) = album();
+    let recipe = EditRecipe {
+        exposure: 30,
+        locals: locals.clone(),
+        ..EditRecipe::default()
+    };
+    lock(&store.recipes).insert("a.jpg".to_owned(), recipe);
+    env.vm.toggle_edit_mode();
+    settle(&mut env);
+
+    env.vm.edit_reset(true);
+    settle(&mut env);
+
+    let kept = EditRecipe {
+        locals,
+        ..EditRecipe::default()
+    };
+    assert_eq!(lock(&store.recipes).get("a.jpg").cloned(), Some(kept));
 }

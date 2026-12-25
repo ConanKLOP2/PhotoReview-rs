@@ -6,11 +6,13 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
+use pr_core::edit::local_store::{LocalStore, LocalsKey};
 use pr_core::edit::preset::{PresetStore, PresetValues};
 use pr_core::edit::recipe::{
-    ColorMix, CropRecipe, Detail, DevelopSet, DevelopTone, EditRecipe, Geometry, Presence, Vignette,
+    ColorMix, CropRecipe, Detail, DevelopSet, DevelopTone, EditRecipe, Geometry, LensRecipe, Presence, Vignette,
 };
-use pr_core::edit::store::{EditStore, Fingerprint, identify};
+use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange, identify};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_test_support::TempRoot;
 use serde_json::{Value, json};
@@ -148,6 +150,8 @@ fn everything() -> EditRecipe {
             turns: 3,
             straighten: -120,
         },
+        lens: LensRecipe::default(),
+        locals: None,
     }
 }
 
@@ -415,4 +419,172 @@ fn an_older_build_keeps_the_versions_value_by_value() {
     older.save(OTHER, previous_print(b"two"), &recipe).expect("save");
 
     assert_eq!(json_of(&file)["versions"], kept);
+}
+
+#[test]
+fn a_reader_without_local_adjustments_refuses_them_and_keeps_their_key() {
+    let root = TempRoot::new("edit-previous");
+    let file = root.path().join("edits.json");
+    let key = LocalsKey::of(b"masks");
+    let recipe = EditRecipe {
+        exposure: 10,
+        ..EditRecipe::default()
+    };
+    store(&file)
+        .save_with(PHOTO, print(b"one"), &recipe, LocalsChange::Set(key))
+        .expect("save");
+    let before = text(&file);
+    let older = previous_store(&file);
+
+    let book = older.load().expect("previous load");
+    let identity = previous::store::identify(&mut Cursor::new(b"one")).expect("identity");
+    assert_eq!(
+        book.find(PHOTO, &identity, &|_| true),
+        previous::store::Match::Unreadable
+    );
+    let reset = older.save(PHOTO, previous_print(b"one"), &old::EditRecipe::default());
+    assert!(reset.is_err(), "{reset:?}");
+    assert_eq!(text(&file), before);
+
+    older
+        .save(OTHER, previous_print(b"two"), &previous_recipe(&recipe))
+        .expect("save another photo");
+
+    let entry = json_of(&file)["edits"][0].clone();
+    assert_eq!(entry["develop"], json!({"locals": key.to_hex(), "process": 2}));
+}
+
+/// Local adjustments, lens corrections and presence values on top of [`everything`].
+fn everything_and_newer() -> EditRecipe {
+    let mask = Mask {
+        on: true,
+        invert: false,
+        shape: Shape::Linear {
+            from: Point { x: 0, y: 0 },
+            to: Point { x: 0, y: 50_000 },
+        },
+        tone: MaskTone {
+            exposure: -50,
+            ..MaskTone::default()
+        },
+    };
+    let before = everything();
+    EditRecipe {
+        develop: DevelopTone {
+            presence: Presence {
+                clarity: 40,
+                dehaze: -25,
+                texture: 60,
+            },
+            ..before.develop
+        },
+        lens: LensRecipe {
+            distortion: 70,
+            ca_red: -20,
+            ca_blue: 30,
+            falloff: 60,
+            falloff_mid: -10,
+            defringe: 50,
+        },
+        locals: Some(Arc::new(Locals {
+            masks: vec![Arc::new(mask)],
+            spots: Vec::new(),
+        })),
+        ..before
+    }
+}
+
+#[test]
+fn a_recipe_with_every_value_survives_the_store_and_a_preset_takes_all_but_lens_and_masks() {
+    let root = TempRoot::new("edit-previous");
+    let recipe = everything_and_newer();
+    let masks = recipe.locals.clone().expect("masks");
+    let folder = LocalStore::new(Arc::new(PhysicalFileSystem), root.path().join("edit-locals"));
+    let key = folder.put(&masks).expect("put");
+    let file = root.path().join("edits.json");
+
+    store(&file)
+        .save_with(PHOTO, print(b"a"), &recipe, LocalsChange::Set(key))
+        .expect("save");
+
+    let book = store(&file).load().expect("load");
+    let entry = book.entry(PHOTO).expect("entry");
+    assert_eq!(entry.recipe, recipe.without_locals());
+    assert_eq!(entry.locals, Some(key));
+    assert_eq!(folder.get(key).expect("get"), *masks);
+
+    let file = root.path().join("presets.json");
+    presets(&file)
+        .save("All", PresetValues::of(&recipe), None)
+        .expect("save preset");
+
+    let develop = json_of(&file)["presets"][0]["develop"].clone();
+    let keys = develop.as_object().expect("an object");
+    assert!(
+        !keys
+            .keys()
+            .any(|key| key.starts_with("lens") || key == "locals" || key == "process"),
+        "{develop}"
+    );
+    assert_eq!(develop["stamp"]["fields"], 4);
+    let target = EditRecipe {
+        lens: LensRecipe {
+            distortion: 7,
+            ..LensRecipe::default()
+        },
+        ..EditRecipe::default()
+    };
+    let applied = presets(&file).load().expect("load")[0].values.apply_to(&target);
+    assert_eq!(
+        applied,
+        EditRecipe {
+            crop: None,
+            geometry: Geometry::default(),
+            lens: target.lens,
+            locals: None,
+            ..recipe
+        }
+    );
+}
+
+#[test]
+fn the_previous_reader_refuses_the_masks_and_keeps_the_other_newer_values() {
+    let root = TempRoot::new("edit-previous");
+    let file = root.path().join("edits.json");
+    let recipe = everything_and_newer();
+    let save = |change| {
+        store(&file)
+            .save_with(PHOTO, print(b"a"), &recipe, change)
+            .expect("save");
+    };
+    save(LocalsChange::Set(LocalsKey::of(b"masks")));
+    let before = text(&file);
+    let older = previous_store(&file);
+    let identity = previous::store::identify(&mut Cursor::new(b"a")).expect("identity");
+
+    let book = older.load().expect("previous load");
+    assert_eq!(
+        book.find(PHOTO, &identity, &|_| true),
+        previous::store::Match::Unreadable
+    );
+    let refused = older.save(PHOTO, previous_print(b"a"), &previous_recipe(&recipe));
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(text(&file), before);
+
+    // Without the masks it shows and changes what it knows and leaves the lens and presence values.
+    save(LocalsChange::Clear);
+    let book = older.load().expect("previous load");
+    assert_eq!(book.entry(PHOTO).expect("entry").recipe, previous_recipe(&recipe));
+    let theirs = old::EditRecipe {
+        exposure: 1,
+        ..previous_recipe(&recipe)
+    };
+    older.save(PHOTO, previous_print(b"a"), &theirs).expect("previous save");
+
+    let book = store(&file).load().expect("load");
+    let expected = EditRecipe {
+        exposure: 1,
+        ..recipe.without_locals()
+    };
+    assert_eq!(book.entry(PHOTO).expect("entry").recipe, expected);
 }

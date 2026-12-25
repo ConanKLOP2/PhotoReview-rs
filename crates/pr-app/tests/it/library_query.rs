@@ -20,7 +20,7 @@ use pr_core::edit::store::{EditStore, Fingerprint};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::index::{
-    FolderListing, LibraryStore, ListedPhoto, SettingsMarks, Shard, diff, is_within, shard_file_name,
+    FolderListing, LibraryStore, ListedPhoto, SettingsMarks, Shard, Staleness, diff, is_within, shard_file_name,
 };
 use pr_core::library::meta::{CaptureDay, ExifMeta, Loaded, PhotoMeta, Stars, XmpMeta};
 use pr_core::library::query::{MatchMode, PhotoKind, Query, RatingRule, Rule};
@@ -379,6 +379,8 @@ fn index_of(fixture: &Fixture, folder: &str, count: usize) {
     let shard = Shard {
         folder: folder.to_owned(),
         marks: SettingsMarks::default(),
+        stale: Staleness::default(),
+        changes: 0,
         photos,
     };
     fixture.store.write_shard(&shard).expect("shard");

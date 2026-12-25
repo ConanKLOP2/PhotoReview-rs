@@ -22,6 +22,7 @@ use pr_core::catalog::types::CaptureGroup;
 use pr_core::file_actions::types::{CaptureGroupActionResult, FileActionResult, UndoResult};
 use pr_core::file_actions::undo::UndoService;
 use pr_core::library::collections::CollectionStore;
+use pr_core::library::index::LibraryFollow;
 use pr_core::model::FileOperationType;
 use pr_core::settings::app_settings::AppSettings;
 use pr_l10n::keys;
@@ -33,6 +34,7 @@ use super::undo::{InFlightUndo, MovePosition};
 use crate::coordinators::collection_paths::{CollectionFollower, FollowFailures};
 use crate::coordinators::folder_load::state::WorkerPort;
 use crate::coordinators::traits::{IFileActionExecutor, IFileActionSink, IPreloadController};
+use crate::coordinators::zoom_detail::BackgroundRunner;
 use pr_core::edit::store::EditStore;
 
 /// Where user-visible sentences come from. The production implementation reads the CURRENT localizer on each call
@@ -206,6 +208,8 @@ pub struct FileActionController {
     /// Rust-only: `None` until [`FileActionController::set_version_store`].
     versions: Option<Arc<EditStore>>,
     version_failures: FollowFailures,
+    /// Rust-only: `None` until [`FileActionController::set_library_follow`].
+    library: Option<(Arc<LibraryFollow>, Arc<dyn BackgroundRunner>)>,
     pub(super) last_rename_undo_action: Option<pr_core::file_actions::undo::UndoActionIdentity>,
 }
 
@@ -248,6 +252,7 @@ impl FileActionController {
             follow_failures: FollowFailures::default(),
             versions: None,
             version_failures: FollowFailures::default(),
+            library: None,
             last_rename_undo_action: None,
         }
     }
@@ -262,11 +267,19 @@ impl FileActionController {
         self.versions = Some(store);
     }
 
+    /// Rust-only: the index of the library folders, which follows moves, renames and their undo.
+    /// `runner` takes the jobs that mark its folders.
+    pub fn set_library_follow(&mut self, follow: Arc<LibraryFollow>, runner: Arc<dyn BackgroundRunner>) {
+        self.library = Some((follow, runner));
+    }
+
     /// For a file-action job: what follows the files it moves.
     pub(crate) fn collection_follower(&self) -> Option<CollectionFollower> {
-        (self.collections.is_some() || self.versions.is_some()).then(|| CollectionFollower {
+        let follows = self.collections.is_some() || self.versions.is_some() || self.library.is_some();
+        follows.then(|| CollectionFollower {
             store: self.collections.clone(),
             versions: self.versions.clone(),
+            library: self.library.clone(),
             log: Arc::clone(&self.deps.log),
             failures: Arc::clone(&self.follow_failures),
             version_failures: Arc::clone(&self.version_failures),
