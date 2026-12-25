@@ -1995,6 +1995,10 @@ mod edited_thumbnails {
         show_cells(&mut env);
 
         env.vm.edit_adjust(1, false);
+        // The preview comes from a real thread, so the render for the screen may need longer than the cells.
+        env.settle_until("the photo on screen", |_| {
+            lock(&store.renders).iter().any(|render| !render.thumbnail)
+        });
         refresh(&mut env);
 
         let renders = lock(&store.renders).clone();
