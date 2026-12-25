@@ -1,0 +1,371 @@
+//! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E5; ADR-D-2026-12-22): named tone presets in
+//! `presets.json` (see [`json_store`](crate::library::json_store) for the sharing and damage rules), and copy and paste
+//! of the same values between photos.
+//!
+//! A preset and a copy hold every tone, colour and curve value: applying or pasting never changes the crop, the turns
+//! or the straighten angle.
+//!
+//! ```json
+//! {"version": 1, "presets": [{"name": "Warm", "exposure": 20, "temperature": 15, "tint": 0, "contrast": 5,
+//!   "develop": {"highlights": -40, "stamp": {"exposure": 20, "temperature": 15, "tint": 0, "contrast": 5}}}]}
+//! ```
+//!
+//! An older build replaces only the first four values and keeps `develop`. The `stamp` there is a copy of the four
+//! values the object was written with; when it differs, the object belongs to other values and counts as absent.
+//!
+//! The released build replaces a preset by writing a new stamp of the four values and keeps the `develop` keys it does
+//! not know. So a stamp of a preset with colour mix, sharpening, noise reduction or vignette also holds `"fields": 2`,
+//! and without it those values count as 0.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Map, Value};
+
+use super::develop_json;
+use super::recipe::{ColorMix, Detail, DevelopTone, EditRecipe, Geometry, Vignette};
+use super::store::slider;
+use pr_core::abstractions::FileSystem;
+use pr_core::library::json_store::{JsonStore, StoreError};
+use pr_core::text::ignore_case_key;
+
+/// The longest preset name, in characters.
+pub const MAX_NAME_CHARS: usize = 64;
+
+const VERSION: u64 = 1;
+const PRESETS: &str = "presets";
+const NAME: &str = "name";
+const EXPOSURE: &str = "exposure";
+const TEMPERATURE: &str = "temperature";
+const TINT: &str = "tint";
+const CONTRAST: &str = "contrast";
+const DEVELOP: &str = "develop";
+const STAMP: &str = "stamp";
+/// In the stamp: which `develop` values were written with it. Raise [`FIELDS_NOW`] by one with every release that adds
+/// `develop` values; a build must drop values newer than the marker of the stamp.
+const FIELDS: &str = "fields";
+const FIELDS_NOW: u64 = 2;
+
+/// The values a preset or a copy carries. Applying them sets all of them; nothing is added to what was there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PresetValues {
+    /// Hundredths of an EV.
+    pub exposure: i32,
+    pub temperature: i32,
+    pub tint: i32,
+    pub contrast: i32,
+    pub develop: DevelopTone,
+}
+
+impl PresetValues {
+    /// The tone, colour and curve values of `recipe`, inside their ranges.
+    #[must_use]
+    pub fn of(recipe: &EditRecipe) -> Self {
+        Self {
+            exposure: recipe.exposure,
+            temperature: recipe.temperature,
+            tint: recipe.tint,
+            contrast: recipe.contrast,
+            develop: recipe.develop,
+        }
+        .clamped()
+    }
+
+    /// Every value inside its range.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        // The ranges are those of a recipe, defined in one place.
+        let recipe = EditRecipe {
+            exposure: self.exposure,
+            temperature: self.temperature,
+            tint: self.tint,
+            contrast: self.contrast,
+            develop: self.develop,
+            ..EditRecipe::default()
+        }
+        .clamped();
+        Self {
+            exposure: recipe.exposure,
+            temperature: recipe.temperature,
+            tint: recipe.tint,
+            contrast: recipe.contrast,
+            develop: recipe.develop,
+        }
+    }
+
+    /// `recipe` with these values; its crop, turns and straighten angle are returned as they are.
+    #[must_use]
+    pub fn apply_to(self, recipe: &EditRecipe) -> EditRecipe {
+        let values = self.clamped();
+        EditRecipe {
+            exposure: values.exposure,
+            temperature: values.temperature,
+            tint: values.tint,
+            contrast: values.contrast,
+            crop: recipe.crop,
+            develop: values.develop,
+            geometry: recipe.geometry,
+        }
+    }
+}
+
+/// What was copied from a photo, kept in memory by its owner; neither the Windows clipboard nor a file.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EditClipboard {
+    values: Option<PresetValues>,
+}
+
+impl EditClipboard {
+    /// Replaces what was copied. An unedited photo is copied too: pasting it resets tone and colour.
+    pub fn copy(&mut self, recipe: &EditRecipe) {
+        self.values = Some(PresetValues::of(recipe));
+    }
+
+    /// Whether nothing has been copied yet.
+    pub fn is_empty(&self) -> bool {
+        self.values.is_none()
+    }
+
+    /// `target` with the copied values and its own crop and geometry; `None` when nothing has been copied.
+    #[must_use]
+    pub fn paste(&self, target: &EditRecipe) -> Option<EditRecipe> {
+        self.values.map(|values| values.apply_to(target))
+    }
+}
+
+/// `name` as it is stored (trimmed); `None` when it cannot be a preset name: empty, longer than [`MAX_NAME_CHARS`] or
+/// with a control character.
+#[must_use]
+pub fn preset_name(name: &str) -> Option<String> {
+    let name = name.trim();
+    let usable = !name.is_empty() && name.chars().count() <= MAX_NAME_CHARS && !name.chars().any(char::is_control);
+    usable.then(|| name.to_owned())
+}
+
+/// One stored preset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preset {
+    pub name: String,
+    pub values: PresetValues,
+}
+
+/// What [`PresetStore::save`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SaveOutcome {
+    Saved,
+    /// Already stored under this spelling with these values; nothing was written.
+    Unchanged,
+    /// Another preset has the name; nothing was written. Ask, then save again with it as `replacing`.
+    NameTaken(Preset),
+    /// See [`preset_name`].
+    InvalidName,
+}
+
+/// The four first values of a preset, or of the stamp that repeats them.
+fn first_values(fields: &Map<String, Value>) -> Option<PresetValues> {
+    let values = PresetValues {
+        exposure: slider(fields, EXPOSURE)?,
+        temperature: slider(fields, TEMPERATURE)?,
+        tint: slider(fields, TINT)?,
+        contrast: slider(fields, CONTRAST)?,
+        develop: DevelopTone::default(),
+    };
+    Some(values.clamped())
+}
+
+/// The `develop` values that go with `first`; `None` when this build cannot use them (a newer `process`, a wrong type).
+/// Without a stamp equal to `first` they were written for other values and count as 0.
+fn read_develop(item: &Map<String, Value>, first: PresetValues) -> Option<DevelopTone> {
+    let Some(develop) = item.get(DEVELOP) else {
+        return Some(DevelopTone::default());
+    };
+    let stamp = develop.get(STAMP).and_then(Value::as_object);
+    if stamp.and_then(first_values) != Some(first) {
+        return Some(DevelopTone::default());
+    }
+    let (mut tone, _) = develop_json::read(develop).ok()?;
+    let marker = stamp.and_then(|stamp| stamp.get(FIELDS)).and_then(Value::as_u64);
+    if marker.is_none_or(|marker| marker < FIELDS_NOW) {
+        // Left over from before an older build replaced the preset.
+        tone.mix = ColorMix::default();
+        tone.detail = Detail::default();
+        tone.vignette = Vignette::default();
+    }
+    Some(tone)
+}
+
+/// A preset of the file.
+struct Stored {
+    preset: Preset,
+    /// `false`: its new values cannot be used, so it is neither offered nor replaced.
+    readable: bool,
+}
+
+fn parse_preset(item: &Value) -> Option<Stored> {
+    let fields = item.as_object()?;
+    let first = first_values(fields)?;
+    let develop = read_develop(fields, first);
+    Some(Stored {
+        preset: Preset {
+            // As `save` stores it, so a hand-written " Warm " is the preset "Warm" and can be replaced.
+            name: preset_name(fields.get(NAME)?.as_str()?)?,
+            values: PresetValues {
+                develop: develop.unwrap_or_default(),
+                ..first
+            },
+        },
+        readable: develop.is_some(),
+    })
+}
+
+/// `Damaged` for any shape this build does not write, a name [`preset_name`] refuses included; a name with spaces
+/// around it is read trimmed. The result is in the order of the file, one for one.
+fn parse(fields: &Map<String, Value>) -> Result<Vec<Stored>, StoreError> {
+    let Some(list) = fields.get(PRESETS) else {
+        return Ok(Vec::new());
+    };
+    list.as_array()
+        .and_then(|list| list.iter().map(parse_preset).collect())
+        .ok_or(StoreError::Damaged)
+}
+
+/// Writes what this build knows about a preset into `item`; other fields stay.
+fn fill(item: &mut Map<String, Value>, name: &str, values: PresetValues) {
+    item.insert(NAME.into(), name.into());
+    fill_first(item, values);
+    fill_develop(item, values);
+}
+
+fn fill_first(item: &mut Map<String, Value>, values: PresetValues) {
+    item.insert(EXPOSURE.into(), values.exposure.into());
+    item.insert(TEMPERATURE.into(), values.temperature.into());
+    item.insert(TINT.into(), values.tint.into());
+    item.insert(CONTRAST.into(), values.contrast.into());
+}
+
+/// A preset that never had new values gets no `develop` key. Unknown keys inside one stay.
+fn fill_develop(item: &mut Map<String, Value>, values: PresetValues) {
+    let neutral = values.develop.is_neutral();
+    if neutral && !item.contains_key(DEVELOP) {
+        return;
+    }
+    let stored = item.entry(DEVELOP).or_insert_with(|| Value::Object(Map::new()));
+    if !stored.is_object() {
+        // It reads as 0 already.
+        if neutral {
+            return;
+        }
+        *stored = Value::Object(Map::new());
+    }
+    let Some(develop) = stored.as_object_mut() else {
+        return;
+    };
+    develop.remove(STAMP);
+    develop_json::write(develop, values.develop, Geometry::default());
+    if develop.is_empty() {
+        item.remove(DEVELOP);
+    } else {
+        let mut stamp = Map::new();
+        fill_first(&mut stamp, values);
+        let tone = values.develop;
+        if !tone.mix.is_neutral() || !tone.detail.is_neutral() || !tone.vignette.is_neutral() {
+            stamp.insert(FIELDS.into(), FIELDS_NOW.into());
+        }
+        develop.insert(STAMP.into(), Value::Object(stamp));
+    }
+}
+
+/// The presets of `presets.json`. Names are compared ignoring case.
+#[derive(Debug)]
+pub struct PresetStore {
+    store: JsonStore,
+}
+
+impl PresetStore {
+    pub fn new(file_system: Arc<dyn FileSystem>, path: PathBuf) -> Self {
+        Self {
+            store: JsonStore::new(file_system, path, VERSION),
+        }
+    }
+
+    #[must_use]
+    pub fn with_lock_wait(mut self, wait: Duration) -> Self {
+        self.store = self.store.with_lock_wait(wait);
+        self
+    }
+
+    /// In the order of the file, the first of two entries of one name. One with new values this build cannot use is
+    /// left out. With no file this takes no lock and creates nothing.
+    pub fn load(&self) -> Result<Vec<Preset>, StoreError> {
+        if !self.store.exists() {
+            return Ok(Vec::new());
+        }
+        let mut stored = parse(&self.store.read()?)?;
+        let mut seen = HashSet::new();
+        stored.retain(|stored| seen.insert(ignore_case_key(&stored.preset.name)));
+        Ok(stored
+            .into_iter()
+            .filter(|stored| stored.readable)
+            .map(|stored| stored.preset)
+            .collect())
+    }
+
+    /// Adds a preset, or replaces the one of this name. A preset is replaced only when `replacing` is what is stored
+    /// now, so the caller has asked about exactly that; the store itself never waits for an answer. With `replacing`
+    /// given and the name no longer stored, the preset is added. A name held by a preset that [`Self::load`] leaves out
+    /// is [`StoreError::Newer`].
+    pub fn save(
+        &self,
+        name: &str,
+        values: PresetValues,
+        replacing: Option<&Preset>,
+    ) -> Result<SaveOutcome, StoreError> {
+        let Some(name) = preset_name(name) else {
+            return Ok(SaveOutcome::InvalidName);
+        };
+        let values = values.clamped();
+        let key = ignore_case_key(&name);
+        let mut outcome = SaveOutcome::Saved;
+        self.store.update(|fields| {
+            let stored = parse(fields)?;
+            let found = stored
+                .iter()
+                .enumerate()
+                .find(|(_, stored)| ignore_case_key(&stored.preset.name) == key);
+            if let Some((_, stored)) = found {
+                if !stored.readable {
+                    return Err(StoreError::Newer);
+                }
+                let old = &stored.preset;
+                if old.name == name && old.values == values {
+                    outcome = SaveOutcome::Unchanged;
+                    return Ok(false);
+                }
+                if replacing != Some(old) {
+                    outcome = SaveOutcome::NameTaken(old.clone());
+                    return Ok(false);
+                }
+            }
+            let list = fields
+                .entry(PRESETS)
+                .or_insert_with(|| Value::Array(Vec::new()))
+                .as_array_mut()
+                .ok_or(StoreError::Damaged)?;
+            match found
+                .and_then(|(at, _)| list.get_mut(at))
+                .and_then(Value::as_object_mut)
+            {
+                Some(item) => fill(item, &name, values),
+                None => {
+                    let mut item = Map::new();
+                    fill(&mut item, &name, values);
+                    list.push(Value::Object(item));
+                }
+            }
+            Ok(true)
+        })?;
+        Ok(outcome)
+    }
+}

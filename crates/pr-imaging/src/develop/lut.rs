@@ -74,8 +74,7 @@ impl ToneLut {
             return Self::identity();
         }
         let exposure = f64::from(tone.exposure) / 100.0;
-        let warm = f64::from(tone.temperature) / 100.0 * TEMPERATURE_EV;
-        let tint = f64::from(tone.tint) / 100.0 * TINT_EV;
+        let [blue, green, red] = white_balance_stops(tone.temperature, tone.tint);
         let shape = Shape {
             white: linear_to_srgb(exposure.exp2()).max(1.0),
             slope: 1.0 + f64::from(tone.contrast) / 100.0,
@@ -83,9 +82,9 @@ impl ToneLut {
             light,
         };
         Self {
-            blue: channel_table(exposure - warm, &shape),
-            green: channel_table(exposure - tint, &shape),
-            red: channel_table(exposure + warm, &shape),
+            blue: channel_table(exposure + blue, &shape),
+            green: channel_table(exposure + green, &shape),
+            red: channel_table(exposure + red, &shape),
         }
     }
 
@@ -157,8 +156,15 @@ impl Curve {
     }
 }
 
+/// The white balance gains of the module text in EV, in the order blue, green, red.
+pub(super) fn white_balance_stops(temperature: i32, tint: i32) -> [f64; 3] {
+    let warm = f64::from(temperature) / 100.0 * TEMPERATURE_EV;
+    let tint = f64::from(tint) / 100.0 * TINT_EV;
+    [-warm, -tint, warm]
+}
+
 /// What the three channels of one look share.
-struct Shape {
+pub(super) struct Shape {
     /// The encoded value that the exposure alone gives white, at least 1.
     white: f64,
     slope: f64,
@@ -167,8 +173,21 @@ struct Shape {
 }
 
 impl Shape {
+    /// Only the highlights slider, `-100..=100`; `white` is the largest encoded value the input reaches, at least 1.
+    pub(super) fn highlights_only(white: f64, highlights: i32) -> Self {
+        Self {
+            white,
+            slope: 1.0,
+            light: DevelopTone {
+                highlights,
+                ..DevelopTone::default()
+            },
+            curve: None,
+        }
+    }
+
     /// Steps 1 to 7 of the module text, for the encoded and unclipped value `encoded`.
-    fn tone(&self, encoded: f64) -> f64 {
+    pub(super) fn tone(&self, encoded: f64) -> f64 {
         let DevelopTone {
             highlights,
             shadows,

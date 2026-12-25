@@ -119,7 +119,7 @@ impl EditSource for Edits {
         Ok(EditHandle {
             recipe: lock(&self.recipes)
                 .get(&MainEnv::leaf(photo))
-                .copied()
+                .cloned()
                 .unwrap_or_default(),
             fingerprint: Fingerprint {
                 hash: [0; 32],
@@ -129,7 +129,7 @@ impl EditSource for Edits {
     }
 
     fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError> {
-        lock(&self.recipes).insert(MainEnv::leaf(photo), handle.recipe);
+        lock(&self.recipes).insert(MainEnv::leaf(photo), handle.recipe.clone());
         Ok(())
     }
 }

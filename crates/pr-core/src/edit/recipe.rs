@@ -409,8 +409,33 @@ fn to_i32(value: i64) -> i32 {
     i32::try_from(value).unwrap_or(i32::MAX)
 }
 
-/// One quick edit; the default changes nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// What the `develop` object of a stored recipe or preset holds: every value added after the four first sliders and the
+/// crop. It is not `Copy`, so that a later value can share data. A value added here is stored, compared and kept by
+/// [`EditStore`](super::store::EditStore) through this type.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DevelopSet {
+    pub tone: DevelopTone,
+    pub geometry: Geometry,
+}
+
+impl DevelopSet {
+    /// Every value inside its range.
+    #[must_use]
+    pub fn clamped(&self) -> Self {
+        Self {
+            tone: self.tone.clamped(),
+            geometry: self.geometry.clamped(),
+        }
+    }
+
+    /// Changes nothing.
+    pub fn is_neutral(&self) -> bool {
+        self.clamped() == Self::default()
+    }
+}
+
+/// One quick edit; the default changes nothing. Not `Copy`: a later value may share data, so copies are explicit.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct EditRecipe {
     /// Hundredths of an EV.
     pub exposure: i32,
@@ -423,9 +448,28 @@ pub struct EditRecipe {
 }
 
 impl EditRecipe {
+    /// The values its `develop` object holds.
+    #[must_use]
+    pub fn develop_set(&self) -> DevelopSet {
+        // Every field is named, so that a new one cannot be left out of the stored object without a decision.
+        let Self {
+            exposure: _,
+            temperature: _,
+            tint: _,
+            contrast: _,
+            crop: _,
+            develop,
+            geometry,
+        } = self;
+        DevelopSet {
+            tone: *develop,
+            geometry: *geometry,
+        }
+    }
+
     /// Every value inside its range.
     #[must_use]
-    pub fn clamped(self) -> Self {
+    pub fn clamped(&self) -> Self {
         Self {
             exposure: self.exposure.clamp(-EXPOSURE_LIMIT, EXPOSURE_LIMIT),
             temperature: self.temperature.clamp(-SLIDER_LIMIT, SLIDER_LIMIT),

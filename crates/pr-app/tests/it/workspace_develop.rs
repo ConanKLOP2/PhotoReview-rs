@@ -36,7 +36,7 @@ const OPEN: &str = "PhotoReviewRs.EditOpen";
 const SAVE: &str = "PhotoReviewRs.EditSave";
 
 /// What the fake renderer was asked for.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Render {
     thumbnail: bool,
     look: EditLook,
@@ -78,7 +78,7 @@ impl EditSource for FakeStore {
         Ok(EditHandle {
             recipe: lock(&self.recipes)
                 .get(&MainEnv::leaf(photo))
-                .copied()
+                .cloned()
                 .unwrap_or_default(),
             fingerprint: Fingerprint {
                 hash: [0; 32],
@@ -89,8 +89,8 @@ impl EditSource for FakeStore {
 
     fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError> {
         let name = MainEnv::leaf(photo);
-        lock(&self.saves).push((name.clone(), handle.recipe));
-        lock(&self.recipes).insert(name, handle.recipe);
+        lock(&self.saves).push((name.clone(), handle.recipe.clone()));
+        lock(&self.recipes).insert(name, handle.recipe.clone());
         Ok(())
     }
 }
@@ -131,7 +131,7 @@ fn album(recipes: &[(&str, EditRecipe)]) -> (MainEnv, Arc<FakeStore>) {
     let mut env = MainEnv::new();
     let store = Arc::new(FakeStore::default());
     for (name, recipe) in recipes {
-        lock(&store.recipes).insert((*name).to_owned(), *recipe);
+        lock(&store.recipes).insert((*name).to_owned(), recipe.clone());
     }
     let gate = Arc::clone(&store.render_gate);
     let renders = Arc::clone(&store.renders);
@@ -139,7 +139,7 @@ fn album(recipes: &[(&str, EditRecipe)]) -> (MainEnv, Arc<FakeStore>) {
         move |base: &PlatformImage, look: &EditLook, scale: RenderScale, _: &CancelToken| {
             lock(&renders).push(Render {
                 thumbnail: base.as_pixels().is_some_and(|pixels| pixels.width() == THUMBNAIL),
-                look: *look,
+                look: look.clone(),
                 scale,
             });
             let held = lock(&gate).clone();
@@ -457,7 +457,7 @@ fn set_clear_and_reset_all_stay_in_range_and_are_one_step_each() {
 fn set_to_ignores_a_custom_crop_ratio() {
     let recipe = cropped(0);
 
-    assert_eq!(EditParam::CropRatio.set_to(recipe, -1), recipe);
+    assert_eq!(EditParam::CropRatio.set_to(recipe.clone(), -1), recipe);
     assert_eq!(EditParam::Exposure.set_to(recipe, -9999).exposure, -200);
 }
 
@@ -632,7 +632,10 @@ fn an_export_during_before_still_contains_the_edit() {
     env.vm.export_current();
     settle(&mut env);
 
-    let edits: Vec<EditLook> = lock(&exporter.requests).iter().map(|request| request.edit).collect();
+    let edits: Vec<EditLook> = lock(&exporter.requests)
+        .iter()
+        .map(|request| request.edit.clone())
+        .collect();
     assert_eq!(edits, [EditLook::of(&toned(10)), EditLook::of(&toned(10))]);
 }
 
@@ -675,7 +678,7 @@ fn a_value_passed_in_mid_drag_does_not_take_the_crop_offset_with_it() {
             crop: Some(crop),
             ..EditRecipe::default()
         };
-        let (mut env, _) = editing_with(&[("a.jpg", recipe)]);
+        let (mut env, _) = editing_with(&[("a.jpg", recipe.clone())]);
         let (photo, epoch) = target(&env);
 
         env.vm.edit_drag(&photo, epoch, param, through);
@@ -1230,7 +1233,7 @@ mod panel {
         settle(&mut env);
 
         assert_eq!(highlights(&env), Some(50));
-        let stored = lock(&store.recipes).get("a.jpg").copied().expect("saved");
+        let stored = lock(&store.recipes).get("a.jpg").cloned().expect("saved");
         assert_eq!(stored.develop.highlights, 50);
         env.vm.edit_undo();
         assert_eq!(highlights(&env), Some(0));
@@ -1670,7 +1673,10 @@ mod crop_frame {
         env.vm.export_current();
         settle(&mut env);
 
-        let edits: Vec<EditLook> = lock(&exporter.requests).iter().map(|request| request.edit).collect();
+        let edits: Vec<EditLook> = lock(&exporter.requests)
+            .iter()
+            .map(|request| request.edit.clone())
+            .collect();
         assert_eq!(edits, [EditLook::of(&cropped(20))]);
     }
 
@@ -1678,7 +1684,7 @@ mod crop_frame {
     fn the_frame_leaves_the_vignette_out_and_an_export_keeps_it() {
         let mut recipe = cropped(20);
         recipe.develop.vignette.amount = -50;
-        let (mut env, store) = editing_with(&[("a.jpg", recipe)]);
+        let (mut env, store) = editing_with(&[("a.jpg", recipe.clone())]);
         let exporter = Arc::new(FakeExporter::default());
         env.vm.set_exporter(exporter.clone());
         lock(&store.renders).clear();
@@ -1690,7 +1696,7 @@ mod crop_frame {
         let frames: Vec<EditLook> = lock(&store.renders)
             .iter()
             .filter(|render| render.look.crop.is_none())
-            .map(|render| render.look)
+            .map(|render| render.look.clone())
             .collect();
         assert!(!frames.is_empty());
         for look in frames {
@@ -1701,7 +1707,10 @@ mod crop_frame {
         env.vm.export_current();
         settle(&mut env);
 
-        let edits: Vec<EditLook> = lock(&exporter.requests).iter().map(|request| request.edit).collect();
+        let edits: Vec<EditLook> = lock(&exporter.requests)
+            .iter()
+            .map(|request| request.edit.clone())
+            .collect();
         assert_eq!(edits, [EditLook::of(&recipe)]);
         assert_eq!(edits[0].develop.vignette.amount, -50);
     }
@@ -2283,7 +2292,7 @@ mod raw_full_decode {
         });
         let store = Arc::new(FakeStore::default());
         for (name, recipe) in recipes {
-            lock(&store.recipes).insert((*name).to_owned(), *recipe);
+            lock(&store.recipes).insert((*name).to_owned(), recipe.clone());
         }
         let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook, _: RenderScale, _: &CancelToken| {
             Ok::<_, LookError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))

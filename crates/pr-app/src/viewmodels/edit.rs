@@ -365,7 +365,8 @@ impl EditParam {
         };
         let step = if large { large_step } else { small_step };
         let change = step.saturating_mul(delta.signum());
-        self.with(recipe, self.value(&recipe).saturating_add(change))
+        let value = self.value(&recipe).saturating_add(change);
+        self.with(recipe, value)
     }
 
     /// `recipe` with this parameter at `value`, kept inside its range. A negative crop ratio (a ratio of no list entry)
@@ -468,7 +469,7 @@ impl SaveQueue {
             .iter()
             .chain(self.running.iter())
             .find(|save| eq_ignore_case(&save.photo, photo))
-            .map(|save| save.handle)
+            .map(|save| save.handle.clone())
     }
 
     /// A save of `photo` waits or runs.
