@@ -10,10 +10,11 @@
 //!
 //! [`wide`] is the tone stage for pixels that also change by their place: haze removal, local contrast and surface detail
 //! ([`presence`], from the planes of [`analysis`], which [`plane_cache`] keeps for the screen), the corner light of the
-//! lens, and masks ([`mask`]: weights, tables and brush raster). [`spot`] removes round spots, before every other
-//! stage. [`raw_base`] makes the 8-bit base of a RAW photo from its linear sensor data. [`neutral`] finds the white balance
-//! that makes a spot of the base grey, [`auto`] light, colour and white balance for the whole photo. [`range`] is what a mask limited by brightness or colour takes from the photo.
-//! [`upright`] finds the perspective from lines drawn on the photo.
+//! lens, and masks ([`mask`]: weights, tables and brush raster). The patches of removed objects (`patch`) are drawn and
+//! [`spot`] then removes round spots, both before every other stage. [`raw_base`] makes the 8-bit base of a RAW photo
+//! from its linear sensor data. [`neutral`] finds the white balance that makes a spot of the base grey, [`auto`] light,
+//! colour and white balance for the whole photo. [`range`] is what a mask limited by brightness or colour takes from
+//! the photo. [`upright`] finds the perspective from lines drawn on the photo.
 
 pub mod analysis;
 pub mod auto;
@@ -27,6 +28,7 @@ pub mod lut;
 pub mod mask;
 pub mod mix;
 pub mod neutral;
+mod patch;
 mod perspective;
 pub mod plane_cache;
 pub mod presence;
@@ -41,10 +43,11 @@ pub mod wide;
 
 use std::sync::Arc;
 
-use pr_core::edit::local::{Locals, Mask, MaskTone, Spot};
+use pr_core::edit::local::{Locals, Mask, MaskTone, Removal, Spot};
 use pr_core::edit::recipe::EditRecipe;
 
 pub use lens::{DatabaseProfile, LensProfile, PROFILE_REACH, ProfileRefusal, ProfileState};
+pub use patch::Healing;
 pub use pr_core::edit::recipe::{
     COLOR_BANDS, CROP_OFFSET_LIMIT, CROP_RATIO_LIMIT, CROP_SIZE_FULL, CURVE_MIN_GAP, CURVE_POINTS_MAX, CURVE_UNIT,
     ColorMix, CropRecipe, CropRect, Curves, Detail, DevelopTone, GRADING_BLENDING_LIMIT, GRADING_RANGES,
@@ -123,13 +126,14 @@ impl ToneRecipe {
     }
 }
 
-/// The part of a recipe that changes the picture, in this order: spots, noise reduction, haze removal, local contrast and
-/// surface detail, corner light of the lens, masks, tone (with the curve of all channels, then the curve of each), colour
+/// The part of a recipe that changes the picture, in this order: removed objects, spots, noise reduction, haze removal,
+/// local contrast and surface detail, corner light of the lens, masks, tone (with the curve of all channels, then the curve of each), colour
 /// mix, vibrance and saturation, colour grading, sharpening; lens
 /// geometry, perspective with straighten, crop, quarter turn; vignette; film grain.
 ///
 /// A mask with a range is narrowed by a map of the colours of the photo ([`range`]), taken from the upright source with
-/// its spots applied, before noise reduction and every other stage, so that none of them moves what the range selects.
+/// its removals and spots applied, before noise reduction and every other stage, so that none of them moves what the
+/// range selects.
 ///
 /// Everything from haze removal to the masks belongs to a place of the whole upright photo as it was captured, so crop,
 /// turns and lens geometry do not move it on what the photo shows. Two stages that need the neighbours of a pixel run
@@ -158,7 +162,7 @@ impl Look {
     /// Of a recipe, with every value inside its range. A value that changes no pixel is left out: the midpoint and
     /// softness of a vignette without amount, the hue of a grading range without saturation (the whole grading without
     /// any saturation or luminance), the radius and threshold of sharpening without an amount (global or of a
-    /// mask), local adjustments without a spot and without a mask that is on and has a value.
+    /// mask), local adjustments without a spot, a removal that is on and a mask that is on and has a value.
     pub fn of(recipe: &EditRecipe) -> Self {
         let EditRecipe {
             exposure,
@@ -172,7 +176,11 @@ impl Look {
             raw,
             locals,
         } = recipe.clamped();
-        let locals = locals.filter(|locals| !locals.spots.is_empty() || locals.masks.iter().any(changes));
+        let locals = locals.filter(|locals| {
+            !locals.spots.is_empty()
+                || locals.removals.iter().any(|removal| removal.on)
+                || locals.masks.iter().any(changes)
+        });
         develop.curves = develop.curves.and_then(visible_curves);
         develop.grading = visible_grading(develop.grading);
         if develop.vignette.amount == 0 {
@@ -230,7 +238,19 @@ impl Look {
         self.locals.as_deref().map_or(&[][..], |locals| locals.spots.as_slice())
     }
 
-    /// This look for a picture whose spots are applied already.
+    /// The removed objects, as stored.
+    pub fn removals(&self) -> &[Arc<Removal>] {
+        self.locals
+            .as_deref()
+            .map_or(&[][..], |locals| locals.removals.as_slice())
+    }
+
+    /// What the healed picture of this look is made of ([`render::healed_base`]).
+    pub fn healing(&self) -> Healing {
+        Healing::of(self)
+    }
+
+    /// This look for a picture whose removals and spots are applied already.
     #[must_use]
     pub fn without_spots(&self) -> Self {
         let locals = self
@@ -241,7 +261,7 @@ impl Look {
                 Arc::new(Locals {
                     masks: locals.masks.clone(),
                     spots: Vec::new(),
-                    removals: locals.removals.clone(),
+                    removals: Vec::new(),
                 })
             });
         Self { locals, ..self.clone() }

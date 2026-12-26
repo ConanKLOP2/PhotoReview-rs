@@ -46,7 +46,7 @@ use std::time::Duration;
 use pr_core::abstractions::FileSystem;
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::edit::blob_store::BlobStore;
-use pr_core::edit::local::{Locals, Spot};
+use pr_core::edit::local::Locals;
 use pr_core::edit::local_store::{GetError, LocalStore, LocalsKey};
 use pr_core::edit::recipe::{EditRecipe, RawRecipe};
 use pr_core::edit::store::{
@@ -63,7 +63,7 @@ use pr_imaging::decode_types::{PlatformImage, SourceBytes};
 use pr_imaging::develop::plane_cache::{PlaneCache, PlaneLease};
 use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
 use pr_imaging::develop::render::{LookError, healed_base, render_look_cancellable};
-use pr_imaging::develop::{ProfileState, RenderScale};
+use pr_imaging::develop::{Healing, ProfileState, RenderScale};
 use pr_imaging::pixels::PixelBuffer;
 use pr_imaging::service::PreviewImageService;
 
@@ -680,7 +680,7 @@ enum Outcome {
 struct ReducedCopy {
     base: PlatformImage,
     /// Applied to the copy already.
-    spots: Vec<Spot>,
+    healing: Healing,
     copy: PlatformImage,
 }
 
@@ -2373,16 +2373,16 @@ fn is_large(image: &PlatformImage) -> bool {
         .is_some_and(|pixels| i64::from(pixels.width()) * i64::from(pixels.height()) > LIVE_PIXELS)
 }
 
-/// The copy to render in place of `base` while a slider is held: the `kept` one when it is of this image and these
-/// spots, else a new one, reduced from the healed picture. `None` when `base` is rendered as it is.
+/// The copy to render in place of `base` while a slider is held: the `kept` one when it is of this image and this
+/// healing, else a new one, reduced from the healed picture. `None` when `base` is rendered as it is.
 fn reduced_of(
     base: &PlatformImage,
     kept: Option<ReducedCopy>,
     look: &EditLook,
     cancel: &CancelToken,
 ) -> Option<ReducedCopy> {
-    let spots = look.spots();
-    if let Some(kept) = kept.filter(|kept| same_platform_image(&kept.base, base) && kept.spots == spots) {
+    let healing = look.healing();
+    if let Some(kept) = kept.filter(|kept| same_platform_image(&kept.base, base) && kept.healing == healing) {
         return Some(kept);
     }
     if !is_large(base) {
@@ -2394,7 +2394,7 @@ fn reduced_of(
     match shrink(healed.as_deref().unwrap_or(pixels), LIVE_PIXELS) {
         Ok(copy) => copy.map(|copy| ReducedCopy {
             base: base.clone(),
-            spots: spots.to_vec(),
+            healing,
             copy: PlatformImage::Pixels(Arc::new(copy)),
         }),
         Err(error) => {
@@ -2610,7 +2610,7 @@ fn develop(
         RenderScale::of((pixels.width(), pixels.height()), original)
     });
     // The reduced copy is healed already.
-    let healed = reduced.is_some() && !look.spots().is_empty();
+    let healed = reduced.is_some() && !look.healing().is_empty();
     let stripped = healed.then(|| look.without_spots());
     // Only a look that asks has the photo file read for its lens.
     let found = raw
@@ -2629,7 +2629,7 @@ fn develop(
     let result = leased(lease, || renderer(rendered, drawn, scale, cancel));
     let outcome = match result {
         Ok(Some(image)) => Outcome::Edited { look, image },
-        // Nothing besides the spots: the healed copy is the picture.
+        // Nothing besides the healing: the healed copy is the picture.
         Ok(None) if healed => Outcome::Edited {
             look,
             image: rendered.clone(),
