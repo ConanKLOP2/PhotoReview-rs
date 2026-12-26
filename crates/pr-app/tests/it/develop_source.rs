@@ -876,6 +876,7 @@ impl JpegExporter for NoExporter {
             height: 1,
             bytes: 1,
             preview_only: false,
+            levels16: None,
         })
     }
 }

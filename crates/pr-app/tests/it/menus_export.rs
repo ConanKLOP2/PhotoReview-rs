@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use pr_app::coordinators::export::{ExportOptions, LONG_SIDE_CHOICES, QUALITY_CHOICES};
 use pr_app::input::shortcut_router::{RouteState, SurveyKeys};
+use pr_app::localization::export_texts;
 use pr_app::menus::export::{self, ExportMenuAction, ExportMenuState};
 use pr_app::menus::model::{MenuItemKind, MenuItemModel};
 use pr_core::edit::export_format::ExportFormat;
@@ -155,7 +156,8 @@ fn the_format_names_the_run_entry_and_only_jpeg_has_a_quality() {
         assert_eq!(shown.is_some(), note, "{format:?}");
         if let Some(shown) = shown {
             assert!(!shown.is_enabled);
-            assert_eq!(shown.text, "16 bit: vẫn là mức 8 bit, file lớn hơn");
+            assert_eq!(shown.text, export_texts::sixteen_menu_note("vi"));
+            assert!(shown.text.starts_with("16 bit chỉ thật với"), "{}", shown.text);
         }
     }
 }

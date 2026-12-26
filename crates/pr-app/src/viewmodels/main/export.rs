@@ -1123,13 +1123,17 @@ impl MainViewModel {
                     .unwrap_or_default();
                 let size =
                     self.with_ctx(|ctx| crate::viewmodels::format::status::format_file_size(exported.bytes, ctx));
-                let text = self.export_sentence(ExportText::Done {
+                let mut text = self.export_sentence(ExportText::Done {
                     name: &name,
                     width: exported.width,
                     height: exported.height,
                     size: &size,
                     preview_only: exported.preview_only,
                 });
+                if let Some(deep) = exported.levels16 {
+                    text.push(' ');
+                    text.push_str(&self.with_ctx(|ctx| export_texts::depth_done(ctx.texts.code(), deep)));
+                }
                 return self.set_status_text(&text);
             }
             Err(ExportFailure::Canceled) => {

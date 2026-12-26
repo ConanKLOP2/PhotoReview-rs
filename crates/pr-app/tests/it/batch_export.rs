@@ -66,6 +66,7 @@ impl JpegExporter for Exporter {
             height: 40,
             bytes: 12,
             preview_only: lock(&self.previews).contains(&name.as_str()),
+            levels16: None,
         })
     }
 }

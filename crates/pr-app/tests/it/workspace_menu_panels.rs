@@ -154,6 +154,7 @@ impl JpegExporter for Exporter {
             height: 10,
             bytes: 1,
             preview_only: false,
+            levels16: None,
         })
     }
 }

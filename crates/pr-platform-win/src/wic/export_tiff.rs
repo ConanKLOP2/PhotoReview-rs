@@ -2,13 +2,15 @@
 //!
 //! Classic little-endian TIFF, uncompressed, chunky RGB in strips, with the sRGB profile and the EXIF an export keeps
 //! ([`ExportExif`]). The header and both directories come first and are built in memory; the pixels follow and are
-//! converted a band at a time while the file is written, so there is no second full-size buffer.
+//! converted a band at a time while the file is written, so there is no second full-size buffer. A 16-bit file holds
+//! either the 8-bit levels of a [`PixelBuffer`] or the samples of an [`RgbU16`].
 
 use std::io::{self, Write};
 use std::sync::Arc;
 
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::srgb_icc::srgb_icc;
+use pr_imaging::develop::raw_base::RgbU16;
 use pr_imaging::pixels::PixelBuffer;
 
 use crate::wic::cache_image::EncodeError;
@@ -64,12 +66,21 @@ fn resolution() -> Field {
     }
 }
 
+/// The pixels a TIFF is made from.
+#[derive(Debug)]
+enum TiffPixels {
+    /// BGRX.
+    Eight(Arc<PixelBuffer>),
+    /// Red, green, blue of 16 bits.
+    Sixteen(RgbU16),
+}
+
 /// A TIFF file over upright sRGB pixels, which it keeps until it is dropped.
 #[derive(Debug)]
 pub struct TiffContent {
     /// The header and the directories.
     head: Vec<u8>,
-    pixels: Arc<PixelBuffer>,
+    pixels: TiffPixels,
     sixteen: bool,
     /// Bytes of all strips.
     image_bytes: u64,
@@ -84,8 +95,19 @@ impl TiffContent {
         if pixels.is_disposed() {
             return Err(ExportError::Encode(EncodeError::Disposed));
         }
-        let width = u32::try_from(pixels.width()).map_err(|_| ExportError::BadContent)?;
-        let height = u32::try_from(pixels.height()).map_err(|_| ExportError::BadContent)?;
+        let size = (pixels.width(), pixels.height());
+        Self::build(TiffPixels::Eight(pixels), size, sixteen, exif)
+    }
+
+    /// The 16-bit TIFF of the samples of `picture`, refused like [`Self::new`] above `u32::MAX` bytes.
+    pub fn deep(picture: RgbU16, exif: &ExportExif) -> Result<Self, ExportError> {
+        let size = (picture.width(), picture.height());
+        Self::build(TiffPixels::Sixteen(picture), size, true, exif)
+    }
+
+    fn build(pixels: TiffPixels, size: (i32, i32), sixteen: bool, exif: &ExportExif) -> Result<Self, ExportError> {
+        let width = u32::try_from(size.0).map_err(|_| ExportError::BadContent)?;
+        let height = u32::try_from(size.1).map_err(|_| ExportError::BadContent)?;
         let (bits, pixel_bytes) = if sixteen { (16u16, 6u64) } else { (8u16, 3u64) };
         let row_bytes = u64::from(width).saturating_mul(pixel_bytes);
         let image_bytes = row_bytes.saturating_mul(u64::from(height));
@@ -185,6 +207,19 @@ fn header(mut main: Fields, exif: &Fields, counts: &[u32], image_bytes: u64) -> 
     Ok((head, end))
 }
 
+/// `samples` in the byte order of the file.
+fn write_samples(samples: &[u16], out: &mut dyn Write) -> io::Result<()> {
+    let mut band = vec![0u8; BAND_BYTES.min(samples.len() * 2)];
+    for source in samples.chunks(BAND_BYTES / 2) {
+        let target = &mut band[..source.len() * 2];
+        for (to, &sample) in target.chunks_exact_mut(2).zip(source) {
+            to.copy_from_slice(&sample.to_le_bytes());
+        }
+        out.write_all(target)?;
+    }
+    Ok(())
+}
+
 impl ExportContent for TiffContent {
     fn byte_len(&self) -> u64 {
         (self.head.len() as u64).saturating_add(self.image_bytes)
@@ -192,8 +227,12 @@ impl ExportContent for TiffContent {
 
     fn write_to(&self, out: &mut dyn Write) -> io::Result<()> {
         out.write_all(&self.head)?;
+        let pixels = match &self.pixels {
+            TiffPixels::Eight(pixels) => pixels,
+            TiffPixels::Sixteen(picture) => return write_samples(picture.data(), out),
+        };
         // Rows have no padding, so the buffer is one run of BGRX pixels.
-        let data = self.pixels.bytes().map_err(io::Error::other)?;
+        let data = pixels.bytes().map_err(io::Error::other)?;
         let size = if self.sixteen { 6 } else { 3 };
         let band_pixels = BAND_BYTES / size;
         let mut band = vec![0u8; band_pixels.min(data.len() / 4) * size];
@@ -215,7 +254,11 @@ impl ExportContent for TiffContent {
     }
 
     fn is_complete(&self) -> bool {
-        self.head.starts_with(b"II*\0") && !self.pixels.is_disposed() && self.strips_end == self.byte_len()
+        let kept = match &self.pixels {
+            TiffPixels::Eight(pixels) => !pixels.is_disposed(),
+            TiffPixels::Sixteen(_) => true,
+        };
+        self.head.starts_with(b"II*\0") && kept && self.strips_end == self.byte_len()
     }
 
     fn extension(&self) -> &'static str {

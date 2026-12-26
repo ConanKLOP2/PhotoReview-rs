@@ -10,11 +10,12 @@ use pr_core::edit::srgb_icc::srgb_icc;
 use pr_core::metadata::{TextField, TextValues, read_text};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::DecodeBox;
+use pr_imaging::develop::raw_base::RgbU16;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_imaging::tiff;
 use pr_platform_win::wic::cache_image::{
     PIXEL_FORMAT_24BPP_BGR, PIXEL_FORMAT_32BPP_BGRA, PIXEL_FORMAT_48BPP_BGR, PIXEL_FORMAT_48BPP_RGB, PngRows,
-    bgrx32_to_png_row, decode, encode_png_rgb, png_rows,
+    bgrx32_to_png_row, decode, encode_png_rgb, png_rows, rgb16_to_png_row,
 };
 use pr_platform_win::wic::export::{ExportContent, ExportError, publish_export};
 use pr_platform_win::wic::export_exif::ExportExif;
@@ -376,4 +377,64 @@ fn a_cancel_is_seen_between_bands() {
     let result = PngContent::new(pixels, false, &ExportExif::of(&[]), &cancel);
 
     assert!(matches!(result, Err(ExportError::Canceled)), "{result:?}");
+}
+
+/// A picture whose samples are all different in their low bytes: 200 x 300, more than one band of the TIFF writer.
+fn deep_gradient() -> Vec<u16> {
+    (0..200 * 300 * 3).map(|index| (index % 65_521) as u16).collect()
+}
+
+#[test]
+fn a_deep_tiff_ends_with_every_sample_little_endian() {
+    let samples = deep_gradient();
+    let picture = RgbU16::new(200, 300, samples.clone()).expect("picture");
+
+    let content = TiffContent::deep(picture, &ExportExif::of(&[])).expect("tiff");
+    let file = bytes_of(&content);
+
+    assert!(content.is_complete());
+    assert_eq!(content.byte_len(), file.len() as u64);
+    let strips: Vec<u8> = samples.iter().flat_map(|sample| sample.to_le_bytes()).collect();
+    assert_eq!(file[file.len() - strips.len()..], strips[..]);
+}
+
+#[test]
+fn a_deep_row_holds_each_sample_in_the_channel_order_asked_for() {
+    let source = [0x0102, 0x0304, 0x0506, 0x0708, 0x090A, 0x0B0C];
+    for (rows, expected) in [
+        (PngRows::Rgb48, source),
+        (PngRows::Bgr48, [0x0506, 0x0304, 0x0102, 0x0B0C, 0x090A, 0x0708]),
+    ] {
+        let mut row = [0; 12];
+        rgb16_to_png_row(rows, &source, &mut row).expect("fits");
+        let expected: Vec<u8> = expected.iter().flat_map(|sample: &u16| sample.to_ne_bytes()).collect();
+        assert_eq!(row[..], expected[..], "{rows:?}");
+        assert_eq!(rgb16_to_png_row(rows, &source, &mut row[..11]), None, "{rows:?}");
+    }
+    assert_eq!(rgb16_to_png_row(PngRows::Bgr24, &source, &mut [0; 12]), None);
+}
+
+#[test]
+#[ignore = "native: needs WIC"]
+fn a_deep_png_keeps_the_low_bytes_of_its_samples() {
+    let samples = deep_gradient();
+    let flattened: Vec<u16> = samples.iter().map(|&sample| (sample >> 8) * 257).collect();
+    let png = |samples: &[u16]| {
+        let picture = RgbU16::new(200, 300, samples.to_vec()).expect("picture");
+        let content = PngContent::deep(picture, &ExportExif::of(&[]), &CancelToken::new()).expect("png");
+        assert!(content.is_complete());
+        bytes_of(&content)
+    };
+
+    let file = png(&samples);
+
+    assert_eq!(data_of(&file, b"IHDR")[8..10], [16, 2], "depth and RGB");
+    assert_ne!(data_of(&file, b"IDAT"), data_of(&png(&flattened), b"IDAT"));
+    // Red, green and blue of the file, as WIC gives them in 8 bits (blue, green, red).
+    let decoded = decoded_colours(&file, 200, 300);
+    for (from, to) in samples.chunks_exact(3).zip(decoded.chunks_exact(3)) {
+        for (&sample, &level) in from.iter().zip(to.iter().rev()) {
+            assert!(u16::from(level).abs_diff(sample / 257) <= 1, "{sample} {level}");
+        }
+    }
 }

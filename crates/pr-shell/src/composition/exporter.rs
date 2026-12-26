@@ -4,6 +4,9 @@
 //! decoder when that is switched on), then tone and crop (E2/E7a), then the longest side, then the watermark, then
 //! encode and publish (E6a). The source photo is only read. A watermark that cannot be drawn refuses the export.
 //!
+//! A 16-bit format keeps 16 bits from the sensor data to the file when the look holds nothing else than sensor values, a
+//! crop and quarter turns ([`sensor_values_only`]); any other look gives its 8-bit levels in the larger file.
+//!
 //! A RAW developed from its sensor data is decoded in full here and never exported from its preview: without the decoder,
 //! or when it fails, the export is refused. So is one whose edit asks for a lens profile the file does not give, or for the
 //! correction of the lens database when that has no profile for the photo now.
@@ -13,7 +16,7 @@
 
 use std::borrow::Cow;
 use std::io::{Cursor, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use pr_app::coordinators::develop::CachedBytes;
@@ -31,13 +34,13 @@ use pr_core::metadata::{TextValues, XmpError, export_sidecar_text, merge_export_
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest, PlatformImage, SourceBytes};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
-use pr_imaging::develop::raw_base::make_base;
+use pr_imaging::develop::raw_base::{make_base, make_base16, reduce_rgb16, sensor_values_only};
 use pr_imaging::develop::render::{LookError, render_look_owned};
 use pr_imaging::develop::{LensProfile, Look, ProfileState, RenderScale};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
-use pr_imaging::raw_linear::{HighlightMode, LinearRawDecoder};
+use pr_imaging::raw_linear::{HighlightMode, LinearImage, LinearRawDecoder};
 use pr_imaging::service::{PreviewImage, PreviewImageService};
-use pr_imaging::watermark::{WatermarkRaster, stamp};
+use pr_imaging::watermark::{WatermarkRaster, stamp, stamp16};
 use pr_platform_win::wic::export::{
     ExportContent, ExportError, encode_export_jpeg, publish_export, publish_version_export,
 };
@@ -56,8 +59,9 @@ pub type FullRawDecode = Box<dyn Fn(&str, &CancelToken) -> Option<Result<Preview
 /// Pixels, quality and what is kept of the source's EXIF to a complete JPEG (merged pictures).
 pub type ExportEncoder = Box<dyn Fn(&PixelBuffer, i32, &ExportExif) -> Result<Vec<u8>, ExportError> + Send + Sync>;
 
-/// The rendered picture, the chosen options, what is kept of the source's EXIF and the token of the export to the file
-/// of an export. It owns the picture: a JPEG and a PNG release it once encoded, a TIFF keeps it until it is written.
+/// The rendered 8-bit picture, the chosen options, what is kept of the source's EXIF and the token of the export to
+/// the file of an export. It owns the picture: a JPEG and a PNG release it once encoded, a TIFF keeps it until it is
+/// written.
 pub type PhotoEncoder = Box<
     dyn Fn(Arc<PixelBuffer>, &ExportOptions, &ExportExif, &CancelToken) -> Result<Box<dyn ExportContent>, ExportError>
         + Send
@@ -235,6 +239,10 @@ fn decode_failure(error: DecodeError) -> ExportFailure {
     }
 }
 
+fn process_failure(error: impl std::fmt::Display) -> ExportFailure {
+    ExportFailure::Process(error.to_string())
+}
+
 fn export_failure(error: ExportError) -> ExportFailure {
     match error {
         ExportError::Canceled => ExportFailure::Canceled,
@@ -301,7 +309,7 @@ impl WicJpegExporter {
         Self { renderer, ..self }
     }
 
-    /// Replaces the encoder (tests).
+    /// Replaces the encoder of 8-bit pictures (tests); a 16-bit export of sensor values does not use it.
     #[must_use]
     pub fn with_encoder(self, encoder: PhotoEncoder) -> Self {
         Self { encoder, ..self }
@@ -318,6 +326,15 @@ impl WicJpegExporter {
         match (self.cached)(path) {
             Some(bytes) => Ok(bytes),
             None => self.file_bytes(path),
+        }
+    }
+
+    /// The whole file; `fresh`: from the file, not from RAM.
+    fn bytes_of(&self, path: &str, fresh: bool) -> Result<SourceBytes, ExportFailure> {
+        if fresh {
+            self.file_bytes(path)
+        } else {
+            self.source_bytes(path)
         }
     }
 
@@ -349,13 +366,7 @@ impl WicJpegExporter {
         fresh: bool,
         cancel: &CancelToken,
     ) -> Result<(PreviewImage, SourceBytes, bool), ExportFailure> {
-        let whole = |path: &str| {
-            if fresh {
-                self.file_bytes(path)
-            } else {
-                self.source_bytes(path)
-            }
-        };
+        let whole = |path: &str| self.bytes_of(path, fresh);
         // A RAW decoder reads the file itself; its bytes are read afterwards, for the EXIF and the identity only.
         let (image, bytes, without_full_decode) = if is_raw_path(path) {
             match (self.full_raw)(path, cancel) {
@@ -386,15 +397,12 @@ impl WicJpegExporter {
         Ok((image, bytes, preview_only))
     }
 
-    /// The full-size base of a RAW developed with `recipe` from its sensor data, the bytes of the file, and the lens
-    /// profile of the file when `recipe` asks for it.
-    fn read_sensor(
+    /// The sensor data of the RAW at `path`, with the decoder and the request that read it.
+    fn decode_sensor(
         &self,
         path: &str,
-        recipe: &RawRecipe,
-        fresh: bool,
         cancel: &CancelToken,
-    ) -> Result<(PixelBuffer, SourceBytes, Option<Arc<LensProfile>>), ExportFailure> {
+    ) -> Result<(&dyn LinearRawDecoder, DecodeRequest, LinearImage), ExportFailure> {
         let linear = self
             .linear
             .as_ref()
@@ -411,6 +419,19 @@ impl WicJpegExporter {
                 failure
             }
         })?;
+        Ok((&**linear, request, image))
+    }
+
+    /// The full-size base of a RAW developed with `recipe` from its sensor data, the bytes of the file, and the lens
+    /// profile of the file when `recipe` asks for it.
+    fn read_sensor(
+        &self,
+        path: &str,
+        recipe: &RawRecipe,
+        fresh: bool,
+        cancel: &CancelToken,
+    ) -> Result<(PixelBuffer, SourceBytes, Option<Arc<LensProfile>>), ExportFailure> {
+        let (linear, request, image) = self.decode_sensor(path, cancel)?;
         // An export without the correction the screen showed would be another picture.
         let profile = if recipe.profile > 0 {
             match linear.lens_profile(&request, image.width, image.height) {
@@ -427,11 +448,7 @@ impl WicJpegExporter {
         let base = make_base(&image, recipe, i64::MAX).map_err(|error| ExportFailure::Process(error.to_string()))?;
         drop(image);
         check(cancel)?;
-        let bytes = if fresh {
-            self.file_bytes(path)?
-        } else {
-            self.source_bytes(path)?
-        };
+        let bytes = self.bytes_of(path, fresh)?;
         Ok((base, bytes, profile))
     }
 
@@ -555,22 +572,20 @@ impl WicJpegExporter {
         rendered
     }
 
-    /// `picture` with `mark` drawn on it. A picture that something else still holds (the decoded or a cached one) is
-    /// copied first.
-    fn watermarked(
+    /// The overlay of `mark` for a picture of `size`: `drawn` when that is the one.
+    fn overlay_of(
         &self,
-        picture: Arc<PixelBuffer>,
         mark: &Arc<Watermark>,
-        kept: &mut Option<Overlay>,
-    ) -> Result<Arc<PixelBuffer>, ExportFailure> {
+        size: (i32, i32),
+        drawn: Option<Overlay>,
+    ) -> Result<Overlay, ExportFailure> {
         // Switched on with nothing to draw, which only a hand-written `export.json` gives.
         if mark.clamped().is_none() {
             return Err(ExportFailure::Watermark(
                 "it has no picture file, or its text is empty, too long or holds a control character".to_owned(),
             ));
         }
-        let size = (picture.width(), picture.height());
-        let overlay = match kept.take().filter(|drawn| drawn.size == size && drawn.mark == *mark) {
+        Ok(match drawn.filter(|drawn| drawn.size == size && drawn.mark == *mark) {
             Some(overlay) => overlay,
             None => Overlay {
                 mark: Arc::clone(mark),
@@ -580,7 +595,18 @@ impl WicJpegExporter {
                     .raster(mark, size.0, size.1)
                     .map_err(ExportFailure::Watermark)?,
             },
-        };
+        })
+    }
+
+    /// `picture` with `mark` drawn on it. A picture that something else still holds (the decoded or a cached one) is
+    /// copied first.
+    fn watermarked(
+        &self,
+        picture: Arc<PixelBuffer>,
+        mark: &Arc<Watermark>,
+        kept: &mut Option<Overlay>,
+    ) -> Result<Arc<PixelBuffer>, ExportFailure> {
+        let overlay = self.overlay_of(mark, (picture.width(), picture.height()), kept.take())?;
         let mut picture = match Arc::try_unwrap(picture) {
             Ok(picture) => picture,
             Err(shared) => copy_of(&shared).map_err(|error| ExportFailure::Process(error.to_string()))?,
@@ -622,19 +648,79 @@ impl WicJpegExporter {
         let content = (self.encoder)(output, &request.options, with.exif, cancel).map_err(export_failure)?;
         check(cancel)?;
 
-        stage(ExportStage::Writing);
-        let source = Path::new(&request.source);
-        let target = match request.version {
-            Some(version) => publish_version_export(&*self.file_system, source, version.id, &*content, cancel),
-            None => publish_export(&*self.file_system, source, &*content, cancel),
-        }
-        .map_err(export_failure)?;
         Ok(Exported {
-            path: target,
+            path: self.publish(request, &*content, cancel, stage)?,
             width,
             height,
             bytes: i64::try_from(content.byte_len()).unwrap_or(i64::MAX),
             preview_only: with.preview_only,
+            levels16: request.options.format.sixteen().then_some(false),
+        })
+    }
+
+    fn publish(
+        &self,
+        request: &ExportRequest,
+        content: &dyn ExportContent,
+        cancel: &CancelToken,
+        stage: &dyn Fn(ExportStage),
+    ) -> Result<PathBuf, ExportFailure> {
+        stage(ExportStage::Writing);
+        let source = Path::new(&request.source);
+        match request.version {
+            Some(version) => publish_version_export(&*self.file_system, source, version.id, content, cancel),
+            None => publish_export(&*self.file_system, source, content, cancel),
+        }
+        .map_err(export_failure)
+    }
+
+    /// A 16-bit export of a look of sensor values, a crop and quarter turns ([`sensor_values_only`]): the samples of the
+    /// sensor data are developed, reduced, marked and written with 16 bits. Such a look asks for no lens profile and no
+    /// correction of the lens database, so it is the look the renderer would get.
+    fn export_deep(
+        &self,
+        request: &ExportRequest,
+        cancel: &CancelToken,
+        stage: &dyn Fn(ExportStage),
+    ) -> Result<Exported, ExportFailure> {
+        let path = request.source.as_str();
+        stage(ExportStage::Reading);
+        check(cancel)?;
+        let sidecar = self.sidecar_texts(path)?;
+        let (_, _, image) = self.decode_sensor(path, cancel)?;
+        let source = self.bytes_of(path, request.version.is_some())?;
+        Self::check_picture(&source, std::slice::from_ref(request))?;
+        let exif = self.exif_of(path, &sidecar, &source)?;
+        drop(source);
+
+        stage(ExportStage::Processing);
+        check(cancel)?;
+        let mut picture = make_base16(image, &request.edit).map_err(process_failure)?;
+        check(cancel)?;
+        let side = request.options.longest_side;
+        if let Some((width, height)) = fit_longest_side(picture.width(), picture.height(), side) {
+            picture = reduce_rgb16(&picture, width, height).map_err(process_failure)?;
+        }
+        if let Some(mark) = &request.options.watermark {
+            let overlay = self.overlay_of(mark, (picture.width(), picture.height()), None)?;
+            stamp16(&mut picture, &overlay.pixels, mark).map_err(process_failure)?;
+        }
+        check(cancel)?;
+        let (width, height) = (picture.width(), picture.height());
+        let content: Box<dyn ExportContent> = if request.options.format == ExportFormat::Png16 {
+            Box::new(PngContent::deep(picture, &exif, cancel).map_err(export_failure)?)
+        } else {
+            Box::new(TiffContent::deep(picture, &exif).map_err(export_failure)?)
+        };
+        check(cancel)?;
+
+        Ok(Exported {
+            path: self.publish(request, &*content, cancel, stage)?,
+            width,
+            height,
+            bytes: i64::try_from(content.byte_len()).unwrap_or(i64::MAX),
+            preview_only: false,
+            levels16: Some(true),
         })
     }
 
@@ -672,6 +758,9 @@ impl JpegExporter for WicJpegExporter {
         cancel: &CancelToken,
         stage: &dyn Fn(ExportStage),
     ) -> Result<Exported, ExportFailure> {
+        if request.options.format.sixteen() && sensor_values_only(&request.edit) {
+            return self.export_deep(request, cancel, stage);
+        }
         let loaded = self.load(&request.source, std::slice::from_ref(request), cancel, stage)?;
         self.export_loaded(request, loaded, &mut None, cancel, stage)
     }

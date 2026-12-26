@@ -6,6 +6,7 @@
 
 use pr_core::edit::export_settings::{Watermark, WatermarkAnchor};
 
+use crate::develop::raw_base::RgbU16;
 use crate::pixels::{PixelBuffer, PixelBufferError};
 
 /// Makes the overlay of a watermark: premultiplied BGRA ([`crate::pixels::PixelLayout::Pbgra32`]).
@@ -77,6 +78,14 @@ pub fn origin(anchor: WatermarkAnchor, picture: (i32, i32), overlay: (i32, i32),
     (x, y)
 }
 
+/// The columns or rows of an overlay of `size` at `at` that lie on a picture of `room`, in `i64` so that no offset
+/// overflows.
+fn on_picture(at: i32, size: i32, room: i32) -> (i64, i64) {
+    let from = (-i64::from(at)).max(0);
+    let to = (i64::from(room) - i64::from(at)).min(i64::from(size));
+    (from, to.max(from))
+}
+
 /// Draws the premultiplied `overlay` with its top left corner at (`x`, `y`) at `opacity` percent, clipped to the
 /// picture. The fourth byte of the picture stays. The picture gets a new id.
 pub fn composite(
@@ -89,14 +98,8 @@ pub fn composite(
     let opacity = u32::try_from(opacity.clamp(0, 100)).unwrap_or(0);
     let faded = |value: u8| (u32::from(value) * opacity + 50) / 100;
     picture.renew_id();
-    // The columns and rows of the overlay that lie on the picture, in `i64` so that no offset overflows.
-    let span = |at: i32, size: i32, room: i32| {
-        let from = (-i64::from(at)).max(0);
-        let to = (i64::from(room) - i64::from(at)).min(i64::from(size));
-        (from, to.max(from))
-    };
-    let (left, right) = span(x, overlay.width(), picture.width());
-    let (top, bottom) = span(y, overlay.height(), picture.height());
+    let (left, right) = on_picture(x, overlay.width(), picture.width());
+    let (top, bottom) = on_picture(y, overlay.height(), picture.height());
     if left == right {
         return Ok(());
     }
@@ -127,4 +130,40 @@ pub fn stamp(picture: &mut PixelBuffer, overlay: &PixelBuffer, mark: &Watermark)
     let margin = margin_pixels(size.0, size.1, mark.margin);
     let (x, y) = origin(mark.anchor, size, (overlay.width(), overlay.height()), margin);
     composite(picture, overlay, x, y, mark.opacity)
+}
+
+/// [`stamp`] on a picture of 16 bits a channel: the same formula with every value of the overlay times 257.
+pub fn stamp16(picture: &mut RgbU16, overlay: &PixelBuffer, mark: &Watermark) -> Result<(), PixelBufferError> {
+    let size = (picture.width(), picture.height());
+    let margin = margin_pixels(size.0, size.1, mark.margin);
+    let (x, y) = origin(mark.anchor, size, (overlay.width(), overlay.height()), margin);
+    let opacity = u64::try_from(mark.opacity.clamp(0, 100)).unwrap_or(0);
+    let faded = |value: u8| (u64::from(value) * 257 * opacity + 50) / 100;
+    let (left, right) = on_picture(x, overlay.width(), size.0);
+    let (top, bottom) = on_picture(y, overlay.height(), size.1);
+    if left == right {
+        return Ok(());
+    }
+    // As in `composite`: all within the overlay and, moved by the offset, within the picture.
+    let at = |value: i64| usize::try_from(value).unwrap_or(0);
+    let columns = at(left) * 4..at(right) * 4;
+    let targets = at(left + i64::from(x)) * 3..at(right + i64::from(x)) * 3;
+    let line = at(i64::from(size.0)) * 3;
+    for row in top..bottom {
+        let from = overlay.get_row(i32::try_from(row).unwrap_or(i32::MAX))?;
+        let start = at(row + i64::from(y)) * line;
+        let to = picture.data_mut().get_mut(start + targets.start..start + targets.end);
+        let (Some(from), Some(to)) = (from.get(columns.clone()), to) else {
+            continue;
+        };
+        for (source, target) in from.chunks_exact(4).zip(to.chunks_exact_mut(3)) {
+            let through = 65_535 - faded(source[3]).min(65_535);
+            // The overlay is BGRA, the picture red, green, blue.
+            for (channel, &value) in target.iter_mut().zip(source[..3].iter().rev()) {
+                let mixed = faded(value) + (u64::from(*channel) * through + 32_767) / 65_535;
+                *channel = u16::try_from(mixed).unwrap_or(u16::MAX);
+            }
+        }
+    }
+    Ok(())
 }

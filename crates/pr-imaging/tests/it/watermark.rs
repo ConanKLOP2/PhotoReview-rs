@@ -1,8 +1,9 @@
 //! Rust-only (Lightroom E5): placement and compositing of the watermark overlay. No WIC, no DirectWrite.
 
 use pr_core::edit::export_settings::{Watermark, WatermarkAnchor, WatermarkSource};
+use pr_imaging::develop::raw_base::RgbU16;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
-use pr_imaging::watermark::{composite, margin_pixels, origin, picture_size, stamp, text_em};
+use pr_imaging::watermark::{composite, margin_pixels, origin, picture_size, stamp, stamp16, text_em};
 
 fn filled(width: i32, height: i32, pixel: [u8; 4]) -> PixelBuffer {
     let mut pixels = PixelBuffer::allocate(width, height, PixelLayout::Pbgra32).expect("allocate");
@@ -165,4 +166,24 @@ fn a_stamp_goes_to_the_anchor_of_the_watermark_and_gives_a_new_id() {
         .chunks_exact(4)
         .filter(|pixel| pixel[0] != 0);
     assert_eq!(marked.count(), 1);
+}
+
+#[test]
+fn on_16_bits_the_overlay_counts_times_257() {
+    let mut picture = RgbU16::new(2, 1, [1_000, 2_000, 3_000].repeat(2)).expect("picture");
+    // Blue 10, green 20, red 30, alpha 128, at half opacity.
+    let overlay = filled(1, 1, [10, 20, 30, 128]);
+    let mark = Watermark {
+        source: WatermarkSource::Image {
+            path: "a.png".to_owned(),
+        },
+        anchor: WatermarkAnchor::TopLeft,
+        size: 20,
+        opacity: 50,
+        margin: 0,
+    };
+
+    stamp16(&mut picture, &overlay, &mark).expect("stamp");
+
+    assert_eq!(picture.data(), [4_604, 4_068, 3_532, 1_000, 2_000, 3_000]);
 }
