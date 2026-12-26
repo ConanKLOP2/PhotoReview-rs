@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pr_ai::protocol::{self, FailureKind, Frame, Kind, ProtocolError};
 use windows::Win32::Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0};
@@ -34,6 +34,10 @@ pub const WORKER_EXE: &str = "PhotoReviewAi.exe";
 pub const STDERR_KEPT: usize = 4096;
 /// For a process that is ending or was told to end.
 const EXIT_GRACE: Duration = Duration::from_secs(5);
+/// How often a waiting request looks whether the process still runs.
+const POLL: Duration = Duration::from_millis(50);
+/// For what an ended process left in its pipes.
+const DRAIN: Duration = Duration::from_secs(1);
 /// What the worker gets from the app's environment: what Windows and the graphics drivers need.
 const KEPT_VARIABLES: [&str; 7] = [
     "LOCALAPPDATA",
@@ -218,8 +222,9 @@ impl AiProcess {
         let (ended, stderr_ended) = mpsc::channel();
         let stderr = Arc::new(Mutex::new(Tail::default()));
 
-        // Each pipe has its own thread, so that no read or write can hold the caller past its limit. All three end
-        // when the process does.
+        // Each pipe has its own thread, so that no read or write can hold the caller past its limit. They end with
+        // the pipes: a program that the app starts while the worker starts can inherit the worker's ends and hold
+        // them open for as long as it runs.
         let mut stdin = File::from(started.stdin);
         std::thread::spawn(move || {
             for bytes in to_write {
@@ -282,7 +287,7 @@ impl AiProcess {
         };
         // A writer that has stopped means a broken pipe, which the answer or the limit reports.
         let _ = self.requests.send(bytes);
-        let event = self.events.recv_timeout(limit);
+        let event = self.next_event(limit);
         let outcome = if self.shared.canceled.load(Ordering::SeqCst) {
             Outcome::Canceled
         } else {
@@ -306,6 +311,25 @@ impl AiProcess {
         outcome
     }
 
+    /// The next event, at most `limit` away. The end of the process counts even when its output does not end.
+    fn next_event(&self, limit: Duration) -> Result<Event, RecvTimeoutError> {
+        let started = Instant::now();
+        loop {
+            let left = limit.saturating_sub(started.elapsed());
+            match self.events.recv_timeout(left.min(POLL)) {
+                Err(RecvTimeoutError::Timeout) if self.shared.wait(Duration::ZERO) => {
+                    // An answer may still be on its way.
+                    return match self.events.recv_timeout(DRAIN) {
+                        Err(RecvTimeoutError::Timeout) => Ok(Event::Ended),
+                        other => other,
+                    };
+                }
+                Err(RecvTimeoutError::Timeout) if left > POLL => {}
+                other => return other,
+            }
+        }
+    }
+
     /// Ends the process and collects the rest of its stderr.
     pub fn close(&mut self) {
         if !self.closed {
@@ -313,7 +337,7 @@ impl AiProcess {
             self.shared.kill();
             self.shared.wait(EXIT_GRACE);
             // Gives up after the limit; the tail then lacks its last bytes.
-            let _ = self.stderr_ended.recv_timeout(EXIT_GRACE);
+            let _ = self.stderr_ended.recv_timeout(DRAIN);
         }
     }
 
@@ -495,9 +519,6 @@ fn spawn(folder: &Path) -> io::Result<Started> {
     let (child_stdin, stdin) = pipe()?;
     let (stdout, child_stdout) = pipe()?;
     let (stderr, child_stderr) = pipe()?;
-    for end in [&child_stdin, &child_stdout, &child_stderr] {
-        inheritable(end)?;
-    }
     let job = kill_on_close_job()?;
 
     let inherited = [handle(&child_stdin), handle(&child_stdout), handle(&child_stderr)];
@@ -523,6 +544,10 @@ fn spawn(folder: &Path) -> io::Result<Started> {
     let directory = wide(folder.as_os_str());
     let block = environment();
     let mut info = PROCESS_INFORMATION::default();
+    // As late as possible: until they close, any program started with inherited handles gets them too.
+    for end in [&child_stdin, &child_stdout, &child_stderr] {
+        inheritable(end)?;
+    }
     // SAFETY: every string and the environment block are NUL-terminated and alive across the call, as are the
     // startup structure (whose `cb` and flag announce the attribute list), the arrays the list points to and the
     // handles in them; `info` is a live out parameter.

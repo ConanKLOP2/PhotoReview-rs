@@ -6,7 +6,7 @@ mod windows_tests {
     use std::io::{self, Write};
     use std::path::Path;
     use std::process::{Command, Stdio};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use pr_ai::protocol::{self, FailureKind, Frame, Kind, Tensor, TensorData};
     use pr_platform_win::ai_process::{AiProcess, Outcome, STDERR_KEPT, WORKER_EXE};
@@ -33,6 +33,16 @@ mod windows_tests {
         let mut out = io::stdout().lock();
         out.write_all(&protocol::encode(frame).unwrap()).unwrap();
         out.flush().unwrap();
+    }
+
+    /// A process that holds the output pipes of the worker after it, until the job ends it.
+    #[allow(clippy::zombie_processes)]
+    fn leave_a_child() {
+        Command::new(std::env::current_exe().unwrap())
+            .arg("linger")
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap();
     }
 
     fn fake_worker() {
@@ -67,6 +77,15 @@ mod windows_tests {
                     });
                 }
                 "crash" => std::process::exit(7),
+                "orphan" => {
+                    leave_a_child();
+                    std::process::exit(7);
+                }
+                // Tells the test that the request arrived, and never answers.
+                "marked" => {
+                    std::fs::write("received", []).unwrap();
+                    break;
+                }
                 "garbage" => {
                     let mut out = io::stdout().lock();
                     out.write_all(b"this is not a frame of the protocol").unwrap();
@@ -162,6 +181,13 @@ mod windows_tests {
         assert_eq!(ends(folder, "hang", Duration::from_millis(500)), Outcome::TimedOut);
     }
 
+    /// A crash is told from a hang although the output of the worker never ends.
+    fn a_crash_is_seen_while_the_pipes_stay_open(folder: &Path) {
+        let since = Instant::now();
+        assert_eq!(ends(folder, "orphan", LIMIT), Outcome::Crashed(7));
+        assert!(since.elapsed() < GONE, "waited for the end of the output");
+    }
+
     fn a_request_that_is_not_read_times_out(folder: &Path) {
         let mut process = AiProcess::start(folder).unwrap();
         assert!(matches!(process.run(&request("deaf"), LIMIT), Outcome::Done(_)));
@@ -180,8 +206,18 @@ mod windows_tests {
     fn cancel_ends_the_request_and_the_process(folder: &Path) {
         let mut process = AiProcess::start(folder).unwrap();
         let canceller = process.canceller();
-        let other = std::thread::spawn(move || canceller.cancel());
-        assert_eq!(process.run(&request("hang"), LIMIT), Outcome::Canceled);
+        // The worker runs in `folder`.
+        let marker = folder.join("received");
+        let other = std::thread::spawn(move || {
+            let since = Instant::now();
+            while !marker.exists() && since.elapsed() < GONE {
+                std::thread::yield_now();
+            }
+            canceller.cancel();
+        });
+        let since = Instant::now();
+        assert_eq!(process.run(&request("marked"), LIMIT), Outcome::Canceled);
+        assert!(since.elapsed() < GONE, "cancel did not end the wait");
         assert!(process.wait_exit(GONE));
         other.join().unwrap();
     }
@@ -229,6 +265,7 @@ mod windows_tests {
         let arguments: Vec<String> = std::env::args().skip(1).collect();
         match arguments.first().map(String::as_str) {
             Some("serve") => return fake_worker(),
+            Some("linger") => return std::thread::sleep(HANG),
             Some("abandon") => return abandon(Path::new(&arguments[1])),
             _ => {}
         }
@@ -238,13 +275,17 @@ mod windows_tests {
         }
         let filter = arguments.iter().find(|a| !a.starts_with('-'));
         let root = worker_folder();
-        let tests: [(&str, fn(&Path)); 8] = [
+        let tests: [(&str, fn(&Path)); 9] = [
             (
                 "answers_several_requests_and_ends_when_dropped",
                 answers_several_requests_and_ends_when_dropped,
             ),
             ("the_environment_is_minimal", the_environment_is_minimal),
             ("each_failure_has_its_outcome", each_failure_has_its_outcome),
+            (
+                "a_crash_is_seen_while_the_pipes_stay_open",
+                a_crash_is_seen_while_the_pipes_stay_open,
+            ),
             (
                 "a_request_that_is_not_read_times_out",
                 a_request_that_is_not_read_times_out,
