@@ -13,6 +13,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use pr_core::edit::local::{LOCALS_SCALE, MASK_RADIUS_MAX, Mask, POINT_MAX, POINT_MIN, Point, Shape, Spot};
+use pr_core::edit::recipe::RawRecipe;
 use pr_imaging::develop::mask::{BrushRaster, MaskWeight};
 use pr_imaging::develop::spot::RADIUS_DEFAULT;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
@@ -442,6 +443,12 @@ impl PictureCache {
                 geometry: look.geometry,
                 crop: look.crop,
                 lens: look.lens,
+                raw: RawRecipe {
+                    source: look.raw.source,
+                    profile: look.raw.profile,
+                    ..RawRecipe::default()
+                },
+                profile: look.profile.clone(),
                 ..EditLook::default()
             },
             upright,

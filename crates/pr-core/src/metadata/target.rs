@@ -117,6 +117,50 @@ pub fn sidecar_target(fs: &dyn FileSystem, photo: &str) -> io::Result<Result<Sid
     }))
 }
 
+/// Why a photo gets no develop settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsRefusal {
+    /// Not a proprietary RAW: settings are written for those only.
+    NotARaw,
+    /// Another RAW of the same base name uses the same sidecar.
+    SharedSidecar,
+    /// `<base>` is itself an image, so `<base>.xmp` is that image's sidecar.
+    SidecarOfAnotherImage,
+}
+
+/// A proprietary RAW: the only photo develop settings are written for.
+pub fn takes_settings(photo: &str) -> bool {
+    is_sidecar_owning_raw(photo) && !is_dng(photo)
+}
+
+/// The sidecar that takes the develop settings of `photo`, asked of the disk now. Never that of the RAW beside a JPEG.
+/// `Err` when the folder cannot be listed.
+pub fn settings_target(fs: &dyn FileSystem, photo: &str) -> io::Result<Result<SidecarTarget, SettingsRefusal>> {
+    if !takes_settings(photo) {
+        return Ok(Err(SettingsRefusal::NotARaw));
+    }
+    let target = match sidecar_target(fs, photo)? {
+        Ok(target) => target,
+        Err(TargetRefusal::SidecarOfAnotherImage) => return Ok(Err(SettingsRefusal::SidecarOfAnotherImage)),
+        Err(TargetRefusal::LoneJpeg | TargetRefusal::ReadOnlyFormat) => return Ok(Err(SettingsRefusal::NotARaw)),
+    };
+    if let Some((directory, base)) = folder_and_base(photo) {
+        let raws = fs
+            .enumerate_files(&directory, &format!("{base}.*"))?
+            .into_iter()
+            .filter(|entry| {
+                entry.to_str().is_some_and(|path| {
+                    takes_settings(path) && eq_ignore_case(get_file_name_without_extension(path), base)
+                })
+            })
+            .count();
+        if raws > 1 {
+            return Ok(Err(SettingsRefusal::SharedSidecar));
+        }
+    }
+    Ok(Ok(target))
+}
+
 /// Where a change goes when XMP inside JPEG files may be asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MetadataTarget {

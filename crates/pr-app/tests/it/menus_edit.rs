@@ -2,7 +2,7 @@
 
 use pr_app::coordinators::merge::{MergeOptions, OutputSize};
 use pr_app::input::shortcut_router::{RouteState, WorkspaceKeys};
-use pr_app::menus::edit::{self, EditAction, EditMenu, EditMenuState, MergeAction, MergeMenuState};
+use pr_app::menus::edit::{self, EditAction, EditMenu, EditMenuState, MergeAction, MergeMenuState, SettingsXmpMenu};
 use pr_app::menus::library::MAX_VALUES;
 use pr_app::menus::model::MenuItemModel;
 use pr_core::edit::preset::{Preset, PresetValues};
@@ -30,6 +30,7 @@ fn state(language: &str, editing: bool) -> EditMenuState {
         presets_enabled: true,
         presets: vec![preset("Warm", 20), preset("Dark", -30)],
         merge: None,
+        settings_xmp: None,
     }
 }
 
@@ -262,4 +263,44 @@ fn paste_lens_correction_follows_paste_where_it_is_offered() {
     }
     // The Classic layout.
     assert_eq!(find(&build(&state("en", true)), "QuickEdit.PasteLens"), None);
+}
+
+#[test]
+fn the_settings_entries_are_the_switch_and_with_it_on_the_two_commands() {
+    for (language, on, expected) in [
+        ("en", false, vec!["Allow saving settings to XMP"]),
+        (
+            "vi",
+            true,
+            vec![
+                "Cho phép lưu thông số vào XMP",
+                "Lưu thông số vào XMP…",
+                "Gỡ thông số đã lưu",
+            ],
+        ),
+    ] {
+        let menu = build(&EditMenuState {
+            settings_xmp: Some(SettingsXmpMenu { on, can_save: false }),
+            ..state(language, false)
+        });
+
+        let texts: Vec<&str> = all(&menu.items)
+            .iter()
+            .filter(|entry| entry.id.starts_with("QuickEdit.Xmp."))
+            .map(|entry| entry.text.as_str())
+            .collect();
+        assert_eq!(texts, expected);
+        assert_eq!(
+            menu.action("QuickEdit.Xmp.Switch"),
+            Some(&EditAction::ToggleSettingsXmp)
+        );
+        assert_eq!(find(&menu, "QuickEdit.Xmp.Switch").expect("switch").is_checked, on);
+        if on {
+            assert!(!find(&menu, "QuickEdit.Xmp.Save").expect("save").is_enabled);
+            assert_eq!(
+                menu.action("QuickEdit.Xmp.Remove"),
+                Some(&EditAction::RemoveSettingsXmp)
+            );
+        }
+    }
 }

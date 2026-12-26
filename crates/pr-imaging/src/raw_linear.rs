@@ -6,6 +6,7 @@ use pr_core::sync::CancelToken;
 
 use crate::decode_types::DecodeRequest;
 use crate::decoder_traits::DecodeError;
+use crate::develop::ProfileState;
 
 /// What the decoder does with highlights where some, but not all, colour channels are clipped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -41,4 +42,10 @@ pub trait LinearRawDecoder: Send + Sync {
         highlight: HighlightMode,
         cancel: &CancelToken,
     ) -> Result<LinearImage, DecodeError>;
+
+    /// The lens profile the file of `request` carries, for its decoded `width` x `height` picture. Reads the header of
+    /// the file: call it on a worker only.
+    fn lens_profile(&self, _request: &DecodeRequest, _width: i32, _height: i32) -> ProfileState {
+        ProfileState::None
+    }
 }

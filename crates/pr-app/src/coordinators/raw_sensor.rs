@@ -7,6 +7,9 @@
 //! again), also after a drag. One decode runs at a time and has a token of its own, which is
 //! canceled when the photo is left, not when a render job of the photo is replaced. A failure is kept until the photo
 //! is left. There is no fallback: a photo that cannot be developed is reported, never developed from its preview.
+//!
+//! The lens profile of the file is read with its sensor data and goes with every base made from it. What a file says
+//! about it is remembered per photo, as a photo seen again may be shown without a decode.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +22,7 @@ use pr_imaging::decode_types::{DecodeBox, DecodeRequest};
 use pr_imaging::decoder_traits::DecodeError;
 use pr_imaging::develop::proxy::shrink;
 use pr_imaging::develop::raw_base::{make_base, reduce_linear};
+use pr_imaging::develop::{LensProfile, ProfileState};
 use pr_imaging::memory_headroom::{MemoryInfoSource, has_headroom_from};
 use pr_imaging::pixels::PixelBuffer;
 use pr_imaging::raw_linear::{HighlightMode, LinearImage, LinearRawDecoder};
@@ -30,6 +34,8 @@ pub const RAW_KEPT_PIXELS: i64 = 8_000_000;
 const THUMBNAIL_PIXELS: i64 = 320 * 320;
 /// Most such pictures remembered.
 const MAX_THUMBNAILS: usize = 256;
+/// Most photos whose lens profile is remembered.
+const MAX_PROFILES: usize = 256;
 /// Bytes per sensor pixel a base at full size, its copy without spots and the render need beside the sensor data itself.
 const RENDER_BYTES_PER_PIXEL: i64 = 12;
 
@@ -76,6 +82,8 @@ pub(crate) struct SensorBase {
     pub(crate) sensor: (i32, i32),
     /// It has fewer pixels than the sensor data at hand: a higher limit gives more.
     pub(crate) limited: bool,
+    /// The usable lens profile of the file.
+    pub(crate) profile: Option<Arc<LensProfile>>,
 }
 
 /// A base with the sensor values and the pixel limit it was made for.
@@ -89,16 +97,22 @@ impl MadeBase {
     /// Whether [`make_base`] would give the same picture for these values.
     fn answers(&self, recipe: &RawRecipe, max_pixels: i64) -> bool {
         let pixels = &self.base.pixels;
-        self.recipe == *recipe
+        same_base(&self.recipe, recipe)
             && (self.max_pixels == max_pixels
                 || (!self.base.limited
                     && i64::from(pixels.width()).saturating_mul(i64::from(pixels.height())) <= max_pixels))
     }
 }
 
+/// The values give the same base: the lens profile is applied to the base, not part of it.
+fn same_base(one: &RawRecipe, other: &RawRecipe) -> bool {
+    RawRecipe { profile: 0, ..*one } == RawRecipe { profile: 0, ..*other }
+}
+
 struct Held {
     image: LinearImage,
     sensor: (i32, i32),
+    profile: ProfileState,
 }
 
 struct Slot {
@@ -128,8 +142,8 @@ impl Slot {
     }
 }
 
-/// A developed picture kept for the thumbnail: photo key, sensor values, pixels.
-type Thumbnail = (String, RawRecipe, Arc<PixelBuffer>);
+/// A developed picture kept for the thumbnail: photo key, sensor values, pixels, lens profile of the file.
+type Thumbnail = (String, RawRecipe, Arc<PixelBuffer>, Option<Arc<LensProfile>>);
 
 /// See the module documentation. Shared by the UI thread and the render jobs.
 pub(crate) struct RawSensor {
@@ -140,6 +154,8 @@ pub(crate) struct RawSensor {
     decoding: Mutex<()>,
     /// Oldest first.
     thumbnails: Mutex<Vec<Thumbnail>>,
+    /// Photo key and what its file says about its lens profile, oldest first. Locked after `slot`, never before it.
+    profiles: Mutex<Vec<(String, ProfileState)>>,
 }
 
 impl RawSensor {
@@ -158,6 +174,7 @@ impl RawSensor {
             }),
             decoding: Mutex::new(()),
             thumbnails: Mutex::default(),
+            profiles: Mutex::default(),
         }
     }
 
@@ -167,6 +184,10 @@ impl RawSensor {
 
     fn thumbnails(&self) -> std::sync::MutexGuard<'_, Vec<Thumbnail>> {
         self.thumbnails.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn profiles(&self) -> std::sync::MutexGuard<'_, Vec<(String, ProfileState)>> {
+        self.profiles.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn unavailable(&self) -> Option<&str> {
@@ -190,6 +211,7 @@ impl RawSensor {
         }
         drop(slot);
         self.thumbnails().retain(|(of, ..)| of != key);
+        self.profiles().retain(|(of, _)| of != key);
     }
 
     /// Files were renamed (old key to new key): the pixels are the same.
@@ -201,6 +223,15 @@ impl RawSensor {
         drop(slot);
         let mut thumbnails = self.thumbnails();
         for (key, ..) in thumbnails.iter_mut() {
+            if let Some((new, _)) = moved.get(key.as_str()) {
+                key.clone_from(new);
+            }
+        }
+        drop(thumbnails);
+        let mut profiles = self.profiles();
+        // What was known under a new name belonged to another file.
+        profiles.retain(|(key, _)| moved.contains_key(key) || !moved.values().any(|(new, _)| new == key));
+        for (key, _) in profiles.iter_mut() {
             if let Some((new, _)) = moved.get(key.as_str()) {
                 key.clone_from(new);
             }
@@ -234,12 +265,24 @@ impl RawSensor {
         slot.key == key && slot.reduced
     }
 
-    /// The developed picture of `key` with `recipe`, when this session made one.
-    pub(crate) fn thumbnail(&self, key: &str, recipe: &RawRecipe) -> Option<Arc<PixelBuffer>> {
+    /// What the file of `key` says about its lens profile; none before it was decoded.
+    pub(crate) fn profile(&self, key: &str) -> ProfileState {
+        self.profiles()
+            .iter()
+            .find(|(of, _)| of == key)
+            .map_or(ProfileState::None, |(_, state)| state.clone())
+    }
+
+    /// The developed base of `key` with `recipe` and the lens profile of the file, when this session made one.
+    pub(crate) fn thumbnail(
+        &self,
+        key: &str,
+        recipe: &RawRecipe,
+    ) -> Option<(Arc<PixelBuffer>, Option<Arc<LensProfile>>)> {
         self.thumbnails()
             .iter()
-            .find(|(of, with, _)| of == key && with == recipe)
-            .map(|(.., pixels)| Arc::clone(pixels))
+            .find(|(of, with, ..)| of == key && same_base(with, recipe))
+            .map(|(.., pixels, profile)| (Arc::clone(pixels), profile.clone()))
     }
 
     /// The base of the photo at `path` developed with `recipe`, of at most `max_pixels`; `drag` says that a
@@ -259,7 +302,7 @@ impl RawSensor {
         if let Some(made) = self.kept_base(key, recipe, max_pixels) {
             // It may be the base of a drag, which left no thumbnail.
             if !drag {
-                self.remember_thumbnail(key, *recipe, &made.pixels);
+                self.remember_thumbnail(key, *recipe, &made);
             }
             return Ok(made);
         }
@@ -277,10 +320,11 @@ impl RawSensor {
             limited: pixels.width() < held.image.width,
             pixels: Arc::new(pixels),
             sensor: held.sensor,
+            profile: held.profile.usable().cloned(),
         };
         // Values of a drag may be taken back: the thumbnail is that of the latest base at rest.
         if !drag {
-            self.remember_thumbnail(key, *recipe, &made.pixels);
+            self.remember_thumbnail(key, *recipe, &made);
         }
         let mut slot = self.slot();
         if slot.key == key && slot.held.as_ref().is_some_and(|now| Arc::ptr_eq(now, &held)) {
@@ -322,16 +366,18 @@ impl RawSensor {
             (slot.cancel.clone(), slot.releases)
         };
         let decoded = self.decode(path, &token);
+        let mut slot = self.slot();
         // The photo was left: nothing of this decode is kept.
         if token.is_canceled() {
             return Err(SensorError::Canceled);
         }
-        let mut slot = self.slot();
         let kept = slot.releases == releases;
         match decoded {
             Ok(held) => {
                 let held = Arc::new(held);
                 slot.reduced = held.image.width < held.sensor.0;
+                // Under the key of the slot: the file may have been renamed during the decode.
+                self.remember_profile(&slot.key, &held.profile);
                 if kept {
                     slot.held = Some(Arc::clone(&held));
                 }
@@ -362,6 +408,7 @@ impl RawSensor {
                 }
             })?;
         let sensor = (image.width, image.height);
+        let profile = self.backend.decoder.lens_profile(&request, image.width, image.height);
         let bytes = i64::from(image.width.max(0))
             .saturating_mul(i64::from(image.height.max(0)))
             .saturating_mul(RENDER_BYTES_PER_PIXEL);
@@ -373,10 +420,23 @@ impl RawSensor {
                 .map_err(|error| SensorError::Failed(error.to_string()))?
                 .unwrap_or(image)
         };
-        Ok(Held { image, sensor })
+        Ok(Held { image, sensor, profile })
     }
 
-    fn remember_thumbnail(&self, key: &str, recipe: RawRecipe, pixels: &Arc<PixelBuffer>) {
+    fn remember_profile(&self, key: &str, state: &ProfileState) {
+        let mut profiles = self.profiles();
+        profiles.retain(|(of, _)| of != key);
+        if *state == ProfileState::None {
+            return;
+        }
+        if profiles.len() >= MAX_PROFILES {
+            profiles.remove(0);
+        }
+        profiles.push((key.to_owned(), state.clone()));
+    }
+
+    fn remember_thumbnail(&self, key: &str, recipe: RawRecipe, base: &SensorBase) {
+        let SensorBase { pixels, profile, .. } = base;
         if self.thumbnail(key, &recipe).is_some() {
             return;
         }
@@ -390,7 +450,7 @@ impl RawSensor {
         if thumbnails.len() >= MAX_THUMBNAILS {
             thumbnails.remove(0);
         }
-        thumbnails.push((key.to_owned(), recipe, small));
+        thumbnails.push((key.to_owned(), recipe, small, profile.clone()));
     }
 }
 

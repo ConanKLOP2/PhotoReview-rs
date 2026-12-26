@@ -213,6 +213,7 @@ mod services_shortcut_key_name;
 mod services_viewport_size_source;
 mod settings_field_map;
 mod settings_presenter_shortcuts;
+mod settings_xmp;
 mod shell_viewing_image_layer;
 mod shell_viewing_scaling;
 mod shortcut_router;

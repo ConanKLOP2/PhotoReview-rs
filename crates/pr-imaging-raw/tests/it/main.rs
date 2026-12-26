@@ -11,6 +11,7 @@ mod bmff;
 mod contracts;
 mod cr3_read_parity;
 mod cr3_reader;
+mod dng_opcodes;
 mod dng_reader;
 mod dng_reader_golden;
 mod header_source;

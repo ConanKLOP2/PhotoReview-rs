@@ -31,6 +31,8 @@ pub struct MetadataSettings {
     pub carry_sidecars: bool,
     /// Write XMP into JPEG files (P-502).
     pub jpeg_xmp: bool,
+    /// The command that writes tone settings of a RAW into its sidecar is on.
+    pub settings_xmp: bool,
     pub label_names: LabelNames,
     pub backup_cap_bytes: u64,
 }
@@ -41,6 +43,7 @@ impl Default for MetadataSettings {
             rating_enabled: false,
             carry_sidecars: true,
             jpeg_xmp: false,
+            settings_xmp: false,
             label_names: LabelNames::default(),
             backup_cap_bytes: DEFAULT_BACKUP_CAP_BYTES,
         }
@@ -87,6 +90,7 @@ impl MetadataSettingsFile {
         };
         flag("ratingEnabled", &mut settings.rating_enabled);
         flag("jpegXmp", &mut settings.jpeg_xmp);
+        flag("settingsXmp", &mut settings.settings_xmp);
         if let Some(value) = fields.get("carrySidecars") {
             settings.carry_sidecars = value.as_bool().unwrap_or(false);
         }
@@ -137,6 +141,7 @@ impl MetadataSettingsFile {
         fields.insert("ratingEnabled".into(), settings.rating_enabled.into());
         fields.insert("carrySidecars".into(), settings.carry_sidecars.into());
         fields.insert("jpegXmp".into(), settings.jpeg_xmp.into());
+        fields.insert("settingsXmp".into(), settings.settings_xmp.into());
         let mut names = match fields.remove("labelNames") {
             Some(Value::Object(names)) => names,
             _ => Map::new(),
@@ -160,8 +165,10 @@ impl MetadataSettingsFile {
 /// False when a field is there with a type this version does not write, so its value is lost.
 fn fields_have_known_types(fields: &Map<String, Value>) -> bool {
     let all = |names: &[&str], known: fn(&Value) -> bool| names.iter().all(|name| fields.get(*name).is_none_or(known));
-    all(&["ratingEnabled", "carrySidecars", "jpegXmp"], Value::is_boolean)
-        && all(&["backupCapBytes"], Value::is_u64)
+    all(
+        &["ratingEnabled", "carrySidecars", "jpegXmp", "settingsXmp"],
+        Value::is_boolean,
+    ) && all(&["backupCapBytes"], Value::is_u64)
         && all(&["labelNames"], |names| {
             names.as_object().is_some_and(|names| {
                 ["red", "yellow", "green", "blue"]

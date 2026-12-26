@@ -22,6 +22,15 @@ This project incorporates components from the open source software projects list
 
 ---
 
+## DNG technology
+
+This product includes DNG technology under license by Adobe.
+
+- **License:** "Digital Negative (DNG) Specification patent license", https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html
+- **Use:** reading the lens profile inside DNG files (`crates/pr-imaging-raw/src/dng_opcodes.rs`), written from the published specification; no Adobe code is used.
+
+---
+
 ## libjpeg-turbo
 
 - **Project URL:** https://libjpeg-turbo.org / https://github.com/libjpeg-turbo/libjpeg-turbo

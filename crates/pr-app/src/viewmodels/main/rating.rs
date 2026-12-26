@@ -23,8 +23,8 @@ use crate::coordinators::metadata::{
 };
 use crate::coordinators::zoom_detail::catch_job;
 use crate::input::review_command::ReviewCommand;
-use crate::localization::batch_texts;
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::localization::{batch_texts, settings_xmp_texts};
 use crate::overlay::metadata_badge::badge_text;
 
 /// The file says writing into JPEG files is off although this window had it on.
@@ -61,6 +61,9 @@ pub enum RatingSwitchEvent {
     /// The JPEG switch (R7b), when it loaded as on.
     JpegLoaded,
     JpegSaved(Result<(), String>),
+    /// The switch of "Save settings to XMP", when it loaded as on.
+    SettingsXmpLoaded,
+    SettingsXmpSaved(Result<(), String>),
 }
 
 /// The rating switch on disk, always read and written on a worker.
@@ -89,12 +92,17 @@ impl MainViewModel {
         self.rating_switch.loading = true;
         self.jpeg_switch.store = Some(Arc::clone(&store));
         self.jpeg_switch.save_lock = Arc::clone(&self.rating_switch.save_lock);
+        self.settings_xmp_switch.store = Some(Arc::clone(&store));
+        self.settings_xmp_switch.save_lock = Arc::clone(&self.rating_switch.save_lock);
         let inbox = self.inbox.clone();
         self.runner.run(
             "rating-switch",
             Box::new(move || {
                 let enabled = catch_job(|| store.load_enabled(), |_| false);
                 let jpeg = catch_job(|| store.load_jpeg_xmp(), |_| false);
+                if catch_job(|| store.load_settings_xmp(), |_| false) {
+                    inbox.send(MainEvent::RatingSwitch(RatingSwitchEvent::SettingsXmpLoaded));
+                }
                 // Sent first: the load counts as running until `Loaded` is handled.
                 if jpeg {
                     inbox.send(MainEvent::RatingSwitch(RatingSwitchEvent::JpegLoaded));
@@ -135,6 +143,40 @@ impl MainViewModel {
             );
         }
         self.set_jpeg_xmp(enabled)
+    }
+
+    /// Rust-only: the user's on/off switch for "Save settings to XMP"; shows at once, saved on a worker.
+    pub(super) fn toggle_settings_xmp(&mut self) -> ChangeSet {
+        if self.metadata.is_none() {
+            return ChangeSet::default();
+        }
+        let enabled = !self.settings_xmp;
+        self.settings_xmp = enabled;
+        self.settings_xmp_switch.chosen = true;
+        self.settings_xmp_switch.wanted.store(enabled, Ordering::SeqCst);
+        if let Some(store) = self.settings_xmp_switch.store.clone() {
+            store.announce_settings_xmp(enabled);
+            self.settings_xmp_switch.saves = self.settings_xmp_switch.saves.saturating_add(1);
+            let inbox = self.inbox.clone();
+            let wanted = Arc::clone(&self.settings_xmp_switch.wanted);
+            let save_lock = Arc::clone(&self.settings_xmp_switch.save_lock);
+            self.runner.run(
+                "rating-switch",
+                Box::new(move || {
+                    let result = catch_job(
+                        || {
+                            let _one_at_a_time = save_lock.lock().unwrap_or_else(PoisonError::into_inner);
+                            store
+                                .save_settings_xmp(wanted.load(Ordering::SeqCst))
+                                .map_err(|error| error.to_string())
+                        },
+                        Err,
+                    );
+                    inbox.send(MainEvent::RatingSwitch(RatingSwitchEvent::SettingsXmpSaved(result)));
+                }),
+            );
+        }
+        ChangeSet::default()
     }
 
     /// Writes into JPEG files too, and shows what a JPEG without a sidecar holds, or stops doing both.
@@ -243,6 +285,28 @@ impl MainViewModel {
                     let text = self.with_ctx(|ctx| {
                         text_for(ctx.texts.code(), FeatureText::JpegSwitchNotSaved { detail: &detail })
                     });
+                    self.log.error(&text, None);
+                    changes.merge(self.set_failure_status(&text));
+                }
+                self.show_close_failures();
+                self.release_idle_waiters();
+                changes
+            }
+            RatingSwitchEvent::SettingsXmpLoaded => {
+                if !self.settings_xmp_switch.chosen {
+                    self.settings_xmp = true;
+                }
+                ChangeSet::default()
+            }
+            RatingSwitchEvent::SettingsXmpSaved(result) => {
+                self.settings_xmp_switch.saves = self.settings_xmp_switch.saves.saturating_sub(1);
+                let mut changes = ChangeSet::default();
+                if let Err(detail) = result {
+                    // Fail closed: a switch on that is not on disk would be refused at every command.
+                    if self.settings_xmp_switch.saves == 0 && self.settings_xmp_switch.wanted.load(Ordering::SeqCst) {
+                        self.settings_xmp = false;
+                    }
+                    let text = self.with_ctx(|ctx| settings_xmp_texts::switch_not_saved(ctx.texts.code(), &detail));
                     self.log.error(&text, None);
                     changes.merge(self.set_failure_status(&text));
                 }
@@ -596,6 +660,7 @@ impl MainViewModel {
         self.metadata_busy()
             || self.rating_switch.saves > 0
             || self.jpeg_switch.saves > 0
+            || self.settings_xmp_switch.saves > 0
             || self
                 .deferred
                 .iter()
@@ -604,6 +669,9 @@ impl MainViewModel {
 
     /// A worker report: tell the user about a failure, start what waited, and let a deferred close go on.
     pub(super) fn handle_metadata_event(&mut self, event: MetadataEvent) -> ChangeSet {
+        if event.is_settings() {
+            return self.handle_settings_event(event);
+        }
         let shown = self.action_source();
         let before = shown.as_deref().map(|photo| self.metadata_value(photo));
         // A batch reports once, at its end.

@@ -968,6 +968,9 @@ pub struct MainViewModel {
     /// Rust-only (R7b): ratings are also written into JPEG files; its switch shares the save lock of `rating_switch`.
     pub(super) jpeg_xmp: bool,
     pub(super) jpeg_switch: RatingSwitch,
+    /// Rust-only: "Save settings to XMP" is on; its switch shares the save lock of `rating_switch`.
+    pub(super) settings_xmp: bool,
+    pub(super) settings_xmp_switch: RatingSwitch,
     /// Rust-only (R7b): where the rewrites of photo files are noted for Undo.
     pub(super) rewrites: Option<RewriteLog>,
     /// The folder load and photo whose sidecar was last asked for.
@@ -1115,6 +1118,8 @@ impl MainViewModel {
             rating_switch: RatingSwitch::default(),
             jpeg_xmp: false,
             jpeg_switch: RatingSwitch::default(),
+            settings_xmp: false,
+            settings_xmp_switch: RatingSwitch::default(),
             rewrites: None,
             metadata_requested: None,
             after_writes: None,
@@ -1553,6 +1558,7 @@ impl MainViewModel {
             && !self.metadata_reading()
             && self.rating_switch.is_idle()
             && self.jpeg_switch.is_idle()
+            && self.settings_xmp_switch.is_idle()
             && !self.library.index_busy()
             && self.collections.idle()
             && self.searches.idle()

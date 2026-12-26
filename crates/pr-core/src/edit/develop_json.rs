@@ -22,14 +22,18 @@ use super::recipe::{
 };
 
 /// The newest `process` this build renders.
-const NEWEST_PROCESS: u64 = 3;
-/// The `process` of a stored version with local adjustments, and the newest one of a version. The builds before versions
-/// held them read 2 and would apply such a version with the adjustments the photo has.
-pub(super) const VERSION_LOCALS_PROCESS: u64 = 3;
+const NEWEST_PROCESS: u64 = 4;
+/// The `process` of a stored version with local adjustments. The builds before versions held them read 2 and would apply
+/// such a version with the adjustments the photo has.
+const VERSION_LOCALS_PROCESS: u64 = 3;
+/// The newest `process` of a stored version.
+pub(super) const NEWEST_VERSION_PROCESS: u64 = NEWEST_PROCESS;
 /// A build without local adjustments would show and export the photo without them.
 const LOCALS_PROCESS: u64 = 2;
 /// A build without sensor development would show and export the camera preview instead.
 const RAW_PROCESS: u64 = 3;
+/// A build that keeps `lens_profile` as an unknown key would show and export the photo without the correction.
+const PROFILE_PROCESS: u64 = 4;
 
 const HIGHLIGHTS: &str = "highlights";
 const SHADOWS: &str = "shadows";
@@ -65,9 +69,10 @@ const RAW_EXPOSURE: &str = "raw_exposure";
 const RAW_TEMPERATURE: &str = "raw_temperature";
 const RAW_TINT: &str = "raw_tint";
 const RAW_RECOVERY: &str = "raw_recovery";
+const LENS_PROFILE: &str = "lens_profile";
 const PROCESS: &str = "process";
 const LOCALS: &str = "locals";
-const KNOWN: [&str; 36] = [
+const KNOWN: [&str; 37] = [
     HIGHLIGHTS,
     SHADOWS,
     WHITES,
@@ -102,6 +107,7 @@ const KNOWN: [&str; 36] = [
     RAW_TEMPERATURE,
     RAW_TINT,
     RAW_RECOVERY,
+    LENS_PROFILE,
     PROCESS,
     LOCALS,
 ];
@@ -176,6 +182,7 @@ pub(super) fn read_up_to(develop: &Value, newest: u64) -> Result<DevelopSet, Unr
         temperature: value(RAW_TEMPERATURE)?,
         tint: value(RAW_TINT)?,
         recovery: value(RAW_RECOVERY)?,
+        profile: value(LENS_PROFILE)?,
     };
     Ok(DevelopSet {
         tone,
@@ -209,7 +216,8 @@ pub(super) fn write_locals(fields: &mut Map<String, Value>, key: Option<LocalsKe
 /// Marks the `develop` object of a stored version that has local adjustments. Call it after [`write()`].
 pub(super) fn mark_version_locals(fields: &mut Map<String, Value>) {
     if fields.contains_key(LOCALS) {
-        fields.insert(PROCESS.into(), VERSION_LOCALS_PROCESS.into());
+        let written = fields.get(PROCESS).and_then(Value::as_u64).unwrap_or(1);
+        fields.insert(PROCESS.into(), written.max(VERSION_LOCALS_PROCESS).into());
     }
 }
 
@@ -257,6 +265,7 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
         (RAW_TEMPERATURE, raw.temperature),
         (RAW_TINT, raw.tint),
         (RAW_RECOVERY, raw.recovery),
+        (LENS_PROFILE, raw.profile),
     ] {
         if value == 0 {
             fields.remove(key);
@@ -296,7 +305,14 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
 /// drop a local edit or need another decode needs a higher number: developing from sensor data does, and so do the
 /// local adjustments ([`locals_process`]).
 fn needed_process(set: &DevelopSet) -> u64 {
-    if set.raw.clamped().is_on() { RAW_PROCESS } else { 1 }
+    let raw = set.raw.clamped();
+    if raw.profile > 0 {
+        PROFILE_PROCESS
+    } else if raw.is_on() {
+        RAW_PROCESS
+    } else {
+        1
+    }
 }
 
 /// Whether the object holds something this build must not lose.
@@ -387,6 +403,7 @@ mod tests {
             temperature: 12,
             tint: -13,
             recovery: 60,
+            profile: 1,
         };
         DevelopSet {
             tone,
@@ -419,7 +436,8 @@ mod tests {
                 "noise_color": 28, "vignette": -29, "vignette_midpoint": 31, "vignette_feather": -32, "clarity": -33,
                 "dehaze": 34, "texture": -35, "lens_distortion": -34, "lens_ca_red": 35, "lens_ca_blue": -36,
                 "lens_falloff": 37, "lens_falloff_mid": -38, "lens_defringe": 39, "raw_source": 1,
-                "raw_exposure": -150, "raw_temperature": 12, "raw_tint": -13, "raw_recovery": 60, "process": 3})
+                "raw_exposure": -150, "raw_temperature": 12, "raw_tint": -13, "raw_recovery": 60, "lens_profile": 1,
+                "process": 4})
         );
     }
 
@@ -536,7 +554,7 @@ mod tests {
             json!({"curve": [1, 2, 3, 4]}),
             json!({"curve": [1, "2", 3]}),
             json!({"curve": 3}),
-            json!({"process": 4}),
+            json!({"process": 5}),
             json!({"process": "1"}),
             json!({"raw_source": "1"}),
             json!({"process": -1}),
@@ -546,6 +564,7 @@ mod tests {
         assert!(read(&json!({"process": 1})).is_ok());
         assert!(read(&json!({"process": 2})).is_ok());
         assert!(read(&json!({"process": 3})).is_ok());
+        assert!(read(&json!({"process": 4})).is_ok());
     }
 
     #[test]
@@ -570,6 +589,34 @@ mod tests {
             (raw.source, raw.exposure, raw.temperature, raw.recovery),
             (1, -300, 100, 0)
         );
+    }
+
+    #[test]
+    fn the_lens_profile_needs_a_sensor_development_and_process_four() {
+        let mut set = DevelopSet::default();
+        set.raw.profile = 1;
+        assert!(
+            written(&set).is_empty(),
+            "without a sensor development it means nothing"
+        );
+        assert_eq!(read(&json!({"lens_profile": 1})), Ok(DevelopSet::default()));
+
+        set.raw.source = 1;
+        let mut fields = written(&set);
+        assert_eq!(
+            Value::Object(fields.clone()),
+            json!({"raw_source": 1, "lens_profile": 1, "process": 4})
+        );
+        assert!(!has_unknown_keys(&fields));
+        // A stored version with local adjustments keeps the higher number.
+        write_locals(&mut fields, Some(LocalsKey::of(b"masks")));
+        write(&mut fields, &set);
+        mark_version_locals(&mut fields);
+        assert_eq!(fields[PROCESS], json!(4));
+        assert_eq!(read_up_to(&Value::Object(fields), 3), Err(Unreadable));
+
+        let wild = json!({"raw_source": 1, "lens_profile": 9});
+        assert_eq!(read(&wild).expect("readable").raw.profile, 1);
     }
 
     #[test]

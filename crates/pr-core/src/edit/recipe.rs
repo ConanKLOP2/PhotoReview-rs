@@ -289,6 +289,8 @@ pub struct RawRecipe {
     pub tint: i32,
     /// Highlight recovery, `0..=100`.
     pub recovery: i32,
+    /// 1: the lens profile inside the file is applied. No preset and no paste carries it.
+    pub profile: i32,
 }
 
 impl RawRecipe {
@@ -305,6 +307,7 @@ impl RawRecipe {
             temperature: self.temperature.clamp(-SLIDER_LIMIT, SLIDER_LIMIT),
             tint: self.tint.clamp(-SLIDER_LIMIT, SLIDER_LIMIT),
             recovery: self.recovery.clamp(0, RAW_RECOVERY_LIMIT),
+            profile: self.profile.clamp(0, 1),
         }
     }
 
