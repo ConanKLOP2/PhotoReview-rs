@@ -1534,65 +1534,40 @@ fn bytes_per_second_getter_and_debug_output() {
     );
 }
 
-mod truncation_round2 {
-    use pr_bench::slow_link_fs::{SharedBandwidthLimiter, SlowLinkFileSystem, TimeSource};
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+#[test]
+fn limiter_truncates_fractional_milliseconds_and_preserves_leftover_tokens() {
+    // C#: SharedBandwidthLimiter.ConsumeChunk / Thread.Sleep(TimeSpan).
+    let time = FakeTime::new(new_log());
+    let limiter = limiter(2000, &time);
+    limiter.consume(3); // 1.5 ms truncates to 1 ms, then the 0.5 ms remainder floors to 1 ms.
+    assert_eq!(time.slept(), vec![ms(1); 2]);
+    limiter.consume(1); // The second sleep refilled four bytes; one remains after consuming three.
+    assert_eq!(time.slept().len(), 2);
+    limiter.consume(4);
+    assert_eq!(time.slept(), vec![ms(1), ms(1), ms(2)]);
+}
 
-    struct Fake {
-        t: Mutex<i64>,
-        s: Mutex<Vec<Duration>>,
-    }
-    impl TimeSource for Fake {
-        fn now_ticks(&self) -> i64 {
-            *self.t.lock().unwrap()
-        }
-        fn sleep(&self, d: Duration) {
-            self.s.lock().unwrap().push(d);
-            *self.t.lock().unwrap() += (d.as_nanos() / 100) as i64;
-        }
-    }
+#[test]
+fn a_partly_filled_bucket_waits_only_for_the_missing_bytes() {
+    // A fraction of a second earns a fraction of the rate (50 ms at 1000 B/s = 50 of the 100 bytes).
+    let time = FakeTime::new(new_log());
+    let bandwidth = limiter(1000, &time);
+    time.advance(ms(50));
+    bandwidth.consume(100);
+    assert_eq!(time.slept(), vec![ms(50)]);
+}
 
-    #[test]
-    fn consume_wait_truncated_to_whole_ms_like_thread_sleep() {
-        let f = Arc::new(Fake {
-            t: Mutex::new(0),
-            s: Mutex::new(vec![]),
-        });
-        let l = SharedBandwidthLimiter::with_time_source(10000, f.clone()).unwrap();
-        l.consume(15);
-        assert_eq!(f.s.lock().unwrap()[0], Duration::from_millis(1));
-    }
-
-    #[test]
-    fn consume_wait_100_9ms_sleeps_100ms() {
-        let f = Arc::new(Fake {
-            t: Mutex::new(0),
-            s: Mutex::new(vec![]),
-        });
-        let l = SharedBandwidthLimiter::with_time_source(10000, f.clone()).unwrap();
-        l.consume(1009);
-        assert_eq!(f.s.lock().unwrap()[0], Duration::from_millis(100));
-    }
-
-    #[test]
-    fn metadata_latency_truncated_to_whole_ms_and_sub_ms_does_not_sleep() {
-        use pr_core::abstractions::FileSystem;
-        use pr_core::io::physical::PhysicalFileSystem;
-        let f = Arc::new(Fake {
-            t: Mutex::new(0),
-            s: Mutex::new(vec![]),
-        });
-        let inner = Arc::new(PhysicalFileSystem);
-        let fs = SlowLinkFileSystem::with_time_source(inner.clone(), Duration::from_micros(1900), None, f.clone());
-        let _ = fs.directory_exists(std::path::Path::new("."));
-        assert_eq!(*f.s.lock().unwrap(), vec![Duration::from_millis(1)]);
-        let g = Arc::new(Fake {
-            t: Mutex::new(0),
-            s: Mutex::new(vec![]),
-        });
-        let fs = SlowLinkFileSystem::with_time_source(inner, Duration::from_micros(500), None, g.clone());
-        let _ = fs.directory_exists(std::path::Path::new("."));
-        assert!(g.s.lock().unwrap().is_empty());
+#[test]
+fn metadata_latency_truncated_to_whole_ms_and_sub_ms_does_not_sleep() {
+    for (latency_us, expected) in [(1900, vec![ms(1)]), (500, vec![])] {
+        let time = FakeTime::new(new_log());
+        let fs = SlowLinkFileSystem::with_time_source(
+            Arc::new(PhysicalFileSystem),
+            Duration::from_micros(latency_us),
+            None,
+            time.clone(),
+        );
+        let _ = fs.directory_exists(Path::new("."));
+        assert_eq!(time.slept(), expected, "latency {latency_us} us");
     }
 }

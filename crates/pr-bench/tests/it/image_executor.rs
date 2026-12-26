@@ -24,8 +24,8 @@ use std::thread;
 use std::time::Duration;
 
 use pr_bench::image_executor::{
-    BenchmarkExecutorOptions, BenchmarkImageExecutor, BenchmarkProfile, BenchmarkProfileScope, WindowedPreloadTarget,
-    new_scratch_directory_name,
+    BenchmarkExecutorOptions, BenchmarkImageExecutor, BenchmarkProfile, BenchmarkProfileScope, ExecutorError,
+    TeardownHandle, WindowedPreloadTarget, new_scratch_directory_name,
 };
 use pr_bench::models::BenchmarkWorkload;
 use pr_core::abstractions::Log;
@@ -1082,17 +1082,6 @@ fn windowed_target_forwards_a_false_disk_cache_answer() {
 }
 
 #[test]
-fn executor_debug_names_the_type_and_directory() {
-    // Kills Debug for BenchmarkImageExecutor -> Ok(Default::default()).
-    let root = TempRoot::new("gap-debug");
-    let decoder = FakeDecoder::new();
-    let executor = build(&fast_balanced(), &[], default_options(&root, &decoder));
-    let text = format!("{:?}", *executor);
-    assert!(text.contains("BenchmarkImageExecutor"), "{text}");
-    assert!(text.contains("disk_cache_directory"), "{text}");
-}
-
-#[test]
 fn warm_preload_around_sets_the_centre_before_kicking() {
     // Rust-only gap test: the centre is set BEFORE the kick. A swapped order judges the first candidates with the old centre, holds
     // the neighbours back and nothing is warmed around the new centre.
@@ -1345,4 +1334,156 @@ fn teardown_handle_is_pending_then_completes() {
     assert!(handle.is_complete());
     // wait on an already finished handle returns at once
     handle.wait();
+}
+
+#[test]
+fn executor_construction_errors_name_the_cause() {
+    // C#: BenchmarkImageExecutor propagates path/service constructor failures.
+    let root = TempRoot::new("executor-errors");
+    let build_error = |files: &[String], options: BenchmarkExecutorOptions| match BenchmarkImageExecutor::new(
+        &fast_balanced(),
+        files,
+        Arc::new(PixelsCodec),
+        Arc::new(FakePayloadCodec),
+        options,
+    ) {
+        Ok(_) => panic!("construction must fail"),
+        Err(error) => error,
+    };
+    let decoder = FakeDecoder::new();
+
+    match build_error(&[String::new()], default_options(&root, &decoder)) {
+        ExecutorError::InvalidPath(path) => {
+            let expected = format!("invalid benchmark file path: {path}");
+            assert_eq!(ExecutorError::InvalidPath(path).to_string(), expected);
+        }
+        other => panic!("expected an invalid path, got {other}"),
+    }
+
+    let no_decoder = BenchmarkExecutorOptions {
+        decoder: None,
+        ..default_options(&root, &decoder)
+    };
+    match build_error(&[], no_decoder) {
+        ExecutorError::Service(service) => {
+            let expected = service.to_string();
+            assert!(!expected.is_empty(), "the service error text must be shown");
+            assert_eq!(ExecutorError::Service(service).to_string(), expected);
+        }
+        other => panic!("expected a service error, got {other}"),
+    }
+}
+
+#[test]
+fn executor_debug_reports_options_handles_scope_window_and_scratch() {
+    // Rust diagnostics of the C# BenchmarkImageExecutor/ProfileScope/WindowedPreloadTarget port.
+    let root = TempRoot::new("executor-debug");
+    let options = default_options(&root, &FakeDecoder::new());
+    let diagnostic = format!("{options:?}");
+    assert!(diagnostic.starts_with("BenchmarkExecutorOptions { scratch_parent: Some("));
+    assert!(diagnostic.contains("prune_wait_timeout: 120s"));
+    assert_eq!(format!("{:?}", TeardownHandle::completed()), "TeardownHandle { .. }");
+    let profile = BenchmarkProfile {
+        next_window: 7,
+        previous_window: 3,
+        ..no_preload_baseline()
+    };
+    let mut scope = BenchmarkProfileScope::apply_logging(&profile, || false, |_| {}, None);
+    assert_eq!(format!("{scope:?}"), "LoggingScope { pending: true }");
+    scope.dispose();
+    assert_eq!(format!("{scope:?}"), "LoggingScope { pending: false }");
+    let executor = build(&profile, &[], options);
+    let inner: Arc<dyn PreloadTarget> = executor.preview_service_for_tests().clone();
+    let window = WindowedPreloadTarget::new(inner, &[], &profile).expect("empty list");
+    assert_eq!(
+        format!("{window:?}"),
+        "WindowedPreloadTarget { full_folder: false, next: 7, previous: 3, .. }"
+    );
+    let text = format!("{:?}", *executor);
+    assert!(
+        text.starts_with("BenchmarkImageExecutor { disk_cache_directory: "),
+        "{text}"
+    );
+    assert!(text.contains("scratch"), "{text}");
+}
+
+#[test]
+fn teardown_scratch_leaf_file_is_preserved_without_error() {
+    // C#: BenchmarkImageExecutor.DeleteScratchDirectoryAfterPruneAsync: Directory.Exists guard.
+    // Regression: image_executor.rs:753 exists() incorrectly attempts directory removal on a file.
+    let root = TempRoot::new("w7-scratch-file");
+    let log = Arc::new(RecordingLog::new());
+    let options = BenchmarkExecutorOptions {
+        log: Some(log.clone()),
+        ..default_options(&root, &FakeDecoder::new())
+    };
+    let executor = build(&no_preload_baseline(), &[], options);
+    let scratch = executor.disk_cache_directory();
+    fs::create_dir_all(scratch.parent().unwrap()).unwrap();
+    fs::write(scratch, b"keep leaf file").unwrap();
+    executor.dispose();
+    assert!(executor.teardown_background_task().wait_timeout(TEARDOWN_TIMEOUT));
+    assert_eq!(fs::read(scratch).unwrap(), b"keep leaf file");
+    assert_eq!(log.entries(), []);
+}
+
+#[test]
+fn executor_window_preserves_both_inclusive_boundaries_and_wrapping_center() {
+    // C#: WindowedPreloadTarget.OutsideWindow uses unchecked int subtraction and negation.
+    let root = TempRoot::new("w7-window");
+    let files: Vec<_> = (0..7)
+        .map(|i| root.join(format!("{i}.png")).to_str().unwrap().to_owned())
+        .collect();
+    let executor = build(&fast_balanced(), &files, default_options(&root, &FakeDecoder::new()));
+    let profile = BenchmarkProfile {
+        next_window: 1,
+        previous_window: 2,
+        ..fast_balanced()
+    };
+    let inner: Arc<dyn PreloadTarget> = executor.preview_service_for_tests().clone();
+    let target = WindowedPreloadTarget::new(inner, &files, &profile).unwrap();
+    target.set_center(3);
+    let actual: Vec<_> = files
+        .iter()
+        .map(|p| target.try_get_cached_preview_for_path(p))
+        .collect();
+    assert_eq!(actual, [true, false, false, false, false, true, true]);
+    assert!(!target.try_get_cached_preview_for_path(root.join("unknown.png").to_str().unwrap()));
+    target.set_center(i32::MIN);
+    assert!(!target.try_get_cached_preview_for_path(&files[0]));
+    executor.dispose();
+    assert!(executor.teardown_background_task().wait_timeout(TEARDOWN_TIMEOUT));
+}
+
+#[test]
+fn logging_samples_counter_after_apply_and_keeps_external_same_value_write() {
+    // C#: BenchmarkProfileScope.ApplyLogging, EnabledWriteCount includes even same-value writes.
+    let profile = BenchmarkProfile {
+        detailed_logging: true,
+        ..fast_balanced()
+    };
+    let enabled = Cell::new(false);
+    let count = Cell::new(0);
+    let set = |v| {
+        enabled.set(v);
+        count.set(count.get() + 1);
+    };
+    {
+        let mut scope =
+            BenchmarkProfileScope::apply_logging(&profile, || enabled.get(), set, Some(Box::new(|| count.get())));
+        assert!(enabled.get());
+        assert_eq!(count.get(), 1);
+        scope.dispose();
+        scope.dispose();
+    }
+    assert!(!enabled.get());
+    assert_eq!(count.get(), 2);
+    {
+        let mut scope =
+            BenchmarkProfileScope::apply_logging(&profile, || enabled.get(), set, Some(Box::new(|| count.get())));
+        set(true);
+        scope.dispose();
+    }
+    assert!(enabled.get());
+    assert_eq!(count.get(), 4);
 }

@@ -3,6 +3,7 @@
 //!
 //! "Proven" means the test passes under the alternative and the divergent state is enumerated (value by value, or class by class).
 
+use crate::support::{segment, walk_everything};
 use std::io::{self, Read};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -15,8 +16,8 @@ use pr_imaging::pixels::{PixelBuffer, PixelLayout, apply_orientation};
 use pr_test_support::golden;
 use pr_turbojpeg::decoder::{
     Decompressor, DecompressorFactory, EXIF_SIGNATURE, EnglishTurboJpegTexts, FineScaleError, FineScaler,
-    ICC_SIGNATURE, MAX_SOURCE_BYTES, SUPPORTED_SCALING_FACTORS, SegmentStep, TurboJpegDecoder, calculate_output_buffer,
-    grow_header_area, header_needs_more_data, scaled_size, scan_header, try_read_segment,
+    ICC_SIGNATURE, MAX_SOURCE_BYTES, SUPPORTED_SCALING_FACTORS, TurboJpegDecoder, calculate_output_buffer,
+    grow_header_area, header_needs_more_data, scaled_size, scan_header,
 };
 use pr_turbojpeg::native::{TjParam, TjPixelFormat, TjScalingFactor};
 
@@ -124,14 +125,6 @@ fn no_i32_dimension_and_factor_scale_to_exactly_the_saturation_threshold_by_proo
 
 // ------------------------------------------------------------------------------------------------ 580:23, 580:55
 
-fn segment(marker: u8, payload: &[u8]) -> Vec<u8> {
-    let length = u16::try_from(payload.len() + 2).expect("segment fits");
-    let mut bytes = vec![0xFF, marker];
-    bytes.extend_from_slice(&length.to_be_bytes());
-    bytes.extend_from_slice(payload);
-    bytes
-}
-
 /// A `scan_header` stream: SOI, the given segments, then a SOS marker with an empty body (the walk ends there).
 fn stream(parts: &[Vec<u8>]) -> Vec<u8> {
     let mut jpeg = vec![0xFF, 0xD8];
@@ -140,21 +133,6 @@ fn stream(parts: &[Vec<u8>]) -> Vec<u8> {
     }
     jpeg.extend_from_slice(&[0xFF, 0xDA, 0x00, 0x02]);
     jpeg
-}
-
-/// What a full walk with no early exit answers (the documented rules: the first ICC-signed APP2, the first Exif-signed APP1).
-fn walk_everything(jpeg: &[u8], want_icc: bool, want_exif: bool) -> (bool, Vec<u8>) {
-    let mut offset = 2;
-    let (mut icc, mut exif, mut found) = (false, Vec::new(), false);
-    while let SegmentStep::Segment { marker, payload } = try_read_segment(jpeg, &mut offset) {
-        if want_icc && !icc && marker == 0xE2 && payload.starts_with(&ICC_SIGNATURE) {
-            icc = true;
-        } else if want_exif && !found && marker == 0xE1 && payload.starts_with(&EXIF_SIGNATURE) {
-            exif = payload[EXIF_SIGNATURE.len()..].to_vec();
-            found = true;
-        }
-    }
-    (icc, exif)
 }
 
 /// decoder.rs:580:23 and 580:55 (`||` -> `&&` in the stop condition of `scan_header`): PROVEN equivalent.

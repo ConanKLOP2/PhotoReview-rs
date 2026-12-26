@@ -14,7 +14,8 @@
 //! `NativePixelMemory::live_count` is process-wide and the test harness runs tests on several threads: every test holds
 //! [`guard`], so the live-count deltas are exact.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
+use std::time::Duration;
 
 use pr_core::sync::CancelToken;
 use pr_imaging::pixel_memory::NativePixelMemory;
@@ -1260,6 +1261,7 @@ fn convert_empty_rgb_is_noop_like_csharp() {
     let mut bgra = [7u8; 16];
     let r = resize(&[], 2, 2, &mut bgra, 2, 2, &CancelToken::none(), 1);
     assert!(r.is_ok(), "C# loops zero times, got {r:?}");
+    assert_eq!(bgra, [7u8; 16]);
 }
 
 // Admission: a BGRA slice shorter than tw*th*4 must be refused on the box and bilinear paths (Convert already is).
@@ -1271,5 +1273,121 @@ fn short_bgra_is_refused_on_box_and_bilinear() {
         let r = resize(&rgb, 8, 8, &mut bgra, tw as i32, th as i32, &CancelToken::none(), 3);
         assert!(r.is_err(), "{tw}x{th}: short bgra accepted: {r:?}");
         assert!(bgra.iter().all(|&b| b == 0), "{tw}x{th}: bgra written despite error");
+    }
+}
+
+/// C# Resize(rgb, 0, 0, bgra, 0, 0): equal sizes select Convert, which ignores the geometry and converts
+/// `rgb.len() / channels` pixels.
+#[test]
+fn convert_equal_non_positive_sizes_converts_like_csharp() {
+    let _guard = guard();
+    for size in [0, -1] {
+        let mut bgra = [0u8; 4];
+        let result = resize(&[1, 2, 3], size, size, &mut bgra, size, size, &CancelToken::none(), 3);
+        assert_eq!(result, Ok(()), "size {size}");
+        assert_eq!(bgra, [3, 2, 1, 255], "size {size}");
+    }
+}
+
+/// C# Convert writes pixel 0 and THEN checks the token (index 0 & 0x3FFFF == 0).
+#[test]
+fn convert_cancelled_writes_pixel_zero_before_throwing() {
+    let _guard = guard();
+    let mut bgra = [0u8; 8];
+    let result = resize(&[1, 2, 3, 4, 5, 6], 2, 1, &mut bgra, 2, 1, &cancelled_token(), 3);
+    assert_eq!(result, Err(ResampleError::Canceled));
+    assert_eq!(bgra, [3, 2, 1, 255, 0, 0, 0, 0]);
+}
+
+/// `Convert` of one row. A watchdog cancels the token when the block loop is stuck (it checks the token once per block), so
+/// an endless loop fails instead of hanging. The watchdog waits on a channel: no sleep on the passing path.
+fn convert_bounded(rgb: &[u8], pixels: usize, channels: i32) -> (Result<(), ResampleError>, Vec<u8>) {
+    let token = CancelToken::new();
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    let watchdog_token = token.clone();
+    let watchdog = std::thread::spawn(move || {
+        if done_rx.recv_timeout(Duration::from_secs(20)).is_err() {
+            watchdog_token.cancel();
+        }
+    });
+    let mut bgra = vec![7u8; pixels * 4];
+    let width = pixels as i32;
+    let result = resize(rgb, width, 1, &mut bgra, width, 1, &token, channels);
+    let _ = done_tx.send(());
+    watchdog.join().expect("join watchdog");
+    (result, bgra)
+}
+
+#[test]
+fn convert_crosses_check_blocks_and_writes_every_pixel() {
+    let _guard = guard();
+    // One block is 262144 pixels: below, at and above it, a third block, and a tiny image.
+    for pixels in [2usize, 262_143, 262_144, 262_145, 524_289, 600_000] {
+        for channels in [1usize, 3] {
+            let rgb = xorshift_bytes(pixels * channels, 0x1234_5678);
+            let (result, bgra) = convert_bounded(&rgb, pixels, channels as i32);
+            assert_eq!(result, Ok(()), "{pixels} pixels, {channels} channels");
+            let (green, blue) = if channels == 3 { (1, 2) } else { (0, 0) };
+            let wrong = (0..pixels).find(|&i| {
+                let s = i * channels;
+                bgra[i * 4..i * 4 + 4] != [rgb[s + blue], rgb[s + green], rgb[s], 255]
+            });
+            assert_eq!(wrong, None, "{pixels} pixels, {channels} channels: first wrong pixel");
+        }
+    }
+}
+
+fn dimension_guard(sw: i32, sh: i32, tw: i32, th: i32) -> ResampleError {
+    ResampleError::InvalidData(format!("Invalid RAW resize dimensions {sw}x{sh} -> {tw}x{th}."))
+}
+
+// ONE non-positive size, all others valid, must give exactly the guard's message (not the error of a later stage).
+#[test]
+fn resize_with_a_single_non_positive_size_reports_the_dimension_guard() {
+    let _guard = guard();
+    let rgb = [0u8; 4 * 4];
+    for (sw, sh, tw, th) in [
+        (0, 4, 2, 2),
+        (-1, 4, 2, 2),
+        (4, 0, 2, 2),
+        (4, -1, 2, 2),
+        (4, 4, 0, 2),
+        (4, 4, -1, 2),
+        (4, 4, 2, 0),
+        (4, 4, 2, -1),
+        // The other target side grows.
+        (4, 4, 6, 0),
+        (4, 4, 0, 6),
+        (4, 0, 6, 6),
+        (0, 4, 6, 6),
+    ] {
+        let mut bgra = [0u8; 64];
+        let result = resize(&rgb, sw, sh, &mut bgra, tw, th, &CancelToken::none(), 1);
+        assert_eq!(
+            result,
+            Err(dimension_guard(sw, sh, tw, th)),
+            "resize {sw}x{sh} -> {tw}x{th}"
+        );
+    }
+}
+
+#[test]
+fn resize_to_buffer_reports_the_dimension_guard_before_allocating() {
+    // Every target is refused by the allocation too: without the guard first, the allocation error would come out instead.
+    let _guard = guard();
+    for (sw, sh, tw, th) in [
+        (0, 1, 50_000, 50_000),
+        (-1, 1, 50_000, 50_000),
+        (1, 0, 50_000, 50_000),
+        (1, -1, 50_000, 50_000),
+        (5, 5, 0, 1),
+        (5, 5, i32::MAX, 0),
+    ] {
+        let result = resize_to_buffer(&[], sw, sh, tw, th, 1, &CancelToken::none());
+        assert_eq!(
+            result.err(),
+            Some(dimension_guard(sw, sh, tw, th)),
+            "resize_to_buffer {sw}x{sh} -> {tw}x{th}"
+        );
     }
 }

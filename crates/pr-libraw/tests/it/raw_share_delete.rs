@@ -8,7 +8,6 @@
 use crate::support;
 
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pr_core::sync::CancelToken;
@@ -22,24 +21,17 @@ use pr_libraw::decoder::{
 };
 use pr_libraw::full_decode_gate::FullDecodeGate;
 use pr_test_support::TempRoot;
-use support::{ExpectError, FakeApi, FakeCodec, Log, Script, kind_name, memory_source, pixel_memory_shared};
+use support::{
+    ExpectError, FakeApi, FakeCodec, Log, SYNTHETIC_HEIGHT, SYNTHETIC_WIDTH, Script, generate_synthetic_raws,
+    kind_name, memory_source, pixel_memory_shared, synthetic_native_ready,
+};
 
 const GIB: i64 = 1 << 30;
-const GENERATOR: &str = include_str!("../../../../tools/dev/make-synthetic-raw.py");
-const WIDTH: i32 = 160;
-const HEIGHT: i32 = 96;
 /// Windows `ERROR_SHARING_VIOLATION`.
 const ERROR_SHARING_VIOLATION: i32 = 32;
 
 fn plenty() -> Arc<dyn MemoryInfoSource> {
     memory_source(64 * GIB, 0)
-}
-
-fn strict() -> bool {
-    matches!(
-        std::env::var("PHOTOREVIEW_RS_SYNTHETIC_STRICT").as_deref(),
-        Ok("1" | "true")
-    )
 }
 
 // ------------------------------------------------------------------------------------------------ read_file_shared (pure)
@@ -243,45 +235,6 @@ fn shared_file_read_with_a_canceled_token_is_canceled() {
 
 // ------------------------------------------------------------------------------------------------ native (real libraw.dll)
 
-fn generate(root: &TempRoot) -> Option<PathBuf> {
-    let script = root.join("make-synthetic-raw.py");
-    std::fs::write(&script, GENERATOR).expect("write the generator into the temp root");
-    let out = root.join("out");
-    for python in ["python", "python3", "py"] {
-        let run = Command::new(python)
-            .arg("-I")
-            .arg(&script)
-            .arg(&out)
-            .arg("--size")
-            .arg(format!("{WIDTH}x{HEIGHT}"))
-            .output();
-        match run {
-            Ok(output) if output.status.success() => return Some(out),
-            Ok(output) => panic!(
-                "{python} could not run the generator: {}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            ),
-            Err(_) => continue,
-        }
-    }
-    assert!(!strict(), "python is required in strict synthetic-RAW mode");
-    eprintln!("skipped: no python on PATH, the synthetic RAW generator cannot run");
-    None
-}
-
-fn native_ready() -> bool {
-    let outcome = pr_libraw::availability::probe();
-    if !outcome.available {
-        assert!(!strict(), "libraw.dll is required in strict mode: {:?}", outcome.reason);
-        eprintln!(
-            "skipped native test: {}",
-            outcome.reason.as_deref().unwrap_or("libraw.dll unavailable")
-        );
-    }
-    outcome.available
-}
-
 fn native_decoder(shared: bool) -> LibRawDecoder {
     let decoder = LibRawDecoder::new(PixelBufferImageCodec::shared(), Arc::new(NativeLibRaw), plenty())
         .with_gate(FullDecodeGate::new(MAX_QUEUED_PRELOAD_DECODES));
@@ -345,11 +298,13 @@ fn bgra_of(image: &dyn DecodedImageView) -> (i32, i32, Vec<u8>) {
 #[test]
 #[ignore = "native: needs libraw.dll and python (synthetic DNG)"]
 fn native_path_open_blocks_rename_while_libraw_decodes() {
-    if !native_ready() {
+    if !synthetic_native_ready() {
         return;
     }
     let root = TempRoot::new("raw-share-native-baseline");
-    let Some(dir) = generate(&root) else { return };
+    let Some(dir) = generate_synthetic_raws(&root) else {
+        return;
+    };
     let path = dir.join("plain.dng");
     let probe = Arc::new(Probe::default());
     *probe.current.lock().unwrap() = Some(path.clone());
@@ -360,7 +315,10 @@ fn native_path_open_blocks_rename_while_libraw_decodes() {
             &CancelToken::none(),
         )
         .expect("decode");
-    assert_eq!((image.pixel_width(), image.pixel_height()), (WIDTH, HEIGHT));
+    assert_eq!(
+        (image.pixel_width(), image.pixel_height()),
+        (SYNTHETIC_WIDTH, SYNTHETIC_HEIGHT)
+    );
     let renamed = probe.renamed.lock().unwrap().clone();
     assert_eq!(
         renamed,
@@ -375,11 +333,13 @@ fn native_path_open_blocks_rename_while_libraw_decodes() {
 #[test]
 #[ignore = "native: needs libraw.dll and python (synthetic DNG)"]
 fn native_shared_file_read_lets_the_file_be_renamed_and_deleted_while_libraw_decodes() {
-    if !native_ready() {
+    if !synthetic_native_ready() {
         return;
     }
     let root = TempRoot::new("raw-share-native-goal");
-    let Some(dir) = generate(&root) else { return };
+    let Some(dir) = generate_synthetic_raws(&root) else {
+        return;
+    };
     let path = dir.join("plain.dng");
     let probe = Arc::new(Probe::default());
     *probe.current.lock().unwrap() = Some(path.clone());
@@ -390,7 +350,10 @@ fn native_shared_file_read_lets_the_file_be_renamed_and_deleted_while_libraw_dec
             &CancelToken::none(),
         )
         .expect("decode");
-    assert_eq!((image.pixel_width(), image.pixel_height()), (WIDTH, HEIGHT));
+    assert_eq!(
+        (image.pixel_width(), image.pixel_height()),
+        (SYNTHETIC_WIDTH, SYNTHETIC_HEIGHT)
+    );
     assert_eq!(
         probe.renamed.lock().unwrap().clone(),
         vec![(STAGE_OPENED.to_owned(), None)],
@@ -412,11 +375,13 @@ fn native_shared_file_read_lets_the_file_be_renamed_and_deleted_while_libraw_dec
 #[test]
 #[ignore = "native: needs libraw.dll and python (synthetic DNG)"]
 fn native_shared_file_read_decodes_the_same_pixels_as_the_path_open() {
-    if !native_ready() {
+    if !synthetic_native_ready() {
         return;
     }
     let root = TempRoot::new("raw-share-native-pixels");
-    let Some(dir) = generate(&root) else { return };
+    let Some(dir) = generate_synthetic_raws(&root) else {
+        return;
+    };
     let mut compared = 0;
     for name in [
         "plain.dng",
@@ -464,7 +429,7 @@ fn native_shared_file_read_decodes_the_same_pixels_as_the_path_open() {
 #[test]
 #[ignore = "native: needs libraw.dll"]
 fn native_shared_file_read_reports_the_same_errors_as_the_path_open() {
-    if !native_ready() {
+    if !synthetic_native_ready() {
         return;
     }
     let root = TempRoot::new("raw-share-native-errors");

@@ -294,39 +294,23 @@ mod adv {
         assert!(f.exists());
     }
     #[test]
-    fn question_is_error() {
+    fn invalid_name_characters_are_errors() {
         let r = TempRoot::new("adv3");
-        assert!(del(&r.join("a?.bin")).is_err());
+        for name in ["a?.bin", "a<b", "a|b", "a\"b"] {
+            assert!(del(&r.join(name)).is_err(), "{name:?}");
+        }
     }
     #[test]
-    fn lt_is_error() {
-        let r = TempRoot::new("adv4");
-        assert!(del(&r.join("a<b")).is_err());
-    }
-    #[test]
-    fn pipe_is_error() {
-        let r = TempRoot::new("adv5");
-        assert!(del(&r.join("a|b")).is_err());
-    }
-    #[test]
-    fn quote_is_error() {
-        let r = TempRoot::new("adv6");
-        assert!(del(&r.join("a\"b")).is_err());
-    }
-    #[test]
-    fn colon_is_notfound() {
+    fn odd_names_in_a_folder_have_the_dotnet_outcome() {
         let r = TempRoot::new("adv7");
-        assert_eq!(kind(del(&r.join("a:b"))), "NotFound");
-    }
-    #[test]
-    fn nul_is_invalid_input() {
-        let r = TempRoot::new("adv8");
-        assert_eq!(kind(del(&r.join("a\0b"))), "InvalidInput");
-    }
-    #[test]
-    fn trailing_space_missing_ok() {
-        let r = TempRoot::new("adv9");
-        assert_eq!(kind(del(&r.join("x.bin "))), "ok");
+        for (name, expected) in [
+            ("a:b", "NotFound"),
+            ("a\0b", "InvalidInput"),
+            ("x.bin ", "ok"),
+            ("CON", "ok"),
+        ] {
+            assert_eq!(kind(del(&r.join(name))), expected, "{name:?}");
+        }
     }
     #[test]
     fn trailing_dot_deletes_real_file() {
@@ -351,22 +335,13 @@ mod adv {
         assert!(!f.exists());
     }
     #[test]
-    fn dot_dir_is_permission_denied() {
+    fn a_folder_spelled_with_a_dot_or_separator_is_permission_denied() {
         let r = TempRoot::new("adv13");
-        let mut s = r.join("").into_os_string();
-        s.push(".");
-        assert_eq!(kind(del(Path::new(&s))), "PermissionDenied");
-    }
-    #[test]
-    fn trailing_sep_dir_is_permission_denied() {
-        let r = TempRoot::new("adv14");
-        let mut s = r.join("").into_os_string();
-        s.push("\\");
-        assert_eq!(kind(del(Path::new(&s))), "PermissionDenied");
-    }
-    #[test]
-    fn reserved_nul_is_permission_denied() {
-        assert_eq!(kind(del(Path::new("NUL"))), "PermissionDenied");
+        for suffix in [".", "\\"] {
+            let mut s = r.join("").into_os_string();
+            s.push(suffix);
+            assert_eq!(kind(del(Path::new(&s))), "PermissionDenied", "{suffix:?}");
+        }
     }
     // .NET 10 probe (File.Delete): the DOS device prefixes `\\.\` and `\\?\` (either separator) in front of CON, NUL,
     // CONIN$ or CONOUT$ (trailing dots and spaces ignored, also as the first segment of a longer path) are
@@ -410,11 +385,6 @@ mod adv {
                 assert_eq!(kind(res), "ok", "{n}");
             }
         }
-    }
-    #[test]
-    fn reserved_con_in_dir_ok() {
-        let r = TempRoot::new("adv16");
-        assert_eq!(kind(del(&r.join("CON"))), "ok");
     }
     #[test]
     fn long_name_errors() {

@@ -232,42 +232,17 @@ fn arw_with_note(
         .into_vec()
 }
 
-// C#: Cr2ArwRafMutationGapTests.ReadArw_MakerNoteEntry_IsAnOffsetOnlyForTagMakerNoteWithMoreThanFourBytes [InlineData(0x927C, 100, 1)]
+// C#: Cr2ArwRafMutationGapTests.ReadArw_MakerNoteEntry_IsAnOffsetOnlyForTagMakerNoteWithMoreThanFourBytes (4 rows)
+// Only tag 0x927C (MakerNote) with more than 4 bytes is an offset; 4 inline bytes are data.
 #[test]
-fn read_arw_maker_note_entry_with_count_above_four_is_an_offset_tag_927c_count_100() {
-    let jpeg = baseline_jpeg();
-    let data = arw_with_note(0x927C, 100, 0x2001, len_u32(&jpeg), 200, 700 + jpeg.len(), &jpeg);
+fn read_arw_maker_note_entry_is_an_offset_only_for_tag_927c_with_more_than_four_bytes() {
+    // (tag, count, listed previews)
+    for (tag, count, previews) in [(0x927C, 100, 1), (0x927C, 5, 1), (0x927C, 4, 0), (0x9286, 100, 0)] {
+        let jpeg = baseline_jpeg();
+        let data = arw_with_note(tag, count, 0x2001, len_u32(&jpeg), 200, 700 + jpeg.len(), &jpeg);
 
-    assert_eq!(read_ok(data).previews.len(), 1);
-}
-
-// C#: Cr2ArwRafMutationGapTests.ReadArw_MakerNoteEntry_IsAnOffsetOnlyForTagMakerNoteWithMoreThanFourBytes [InlineData(0x927C, 5, 1)]
-#[test]
-fn read_arw_maker_note_entry_with_count_five_is_an_offset_tag_927c_count_5() {
-    let jpeg = baseline_jpeg();
-    let data = arw_with_note(0x927C, 5, 0x2001, len_u32(&jpeg), 200, 700 + jpeg.len(), &jpeg);
-
-    assert_eq!(read_ok(data).previews.len(), 1);
-}
-
-// C#: Cr2ArwRafMutationGapTests.ReadArw_MakerNoteEntry_IsAnOffsetOnlyForTagMakerNoteWithMoreThanFourBytes [InlineData(0x927C, 4, 0)]
-/// 4 inline bytes are data, not an offset.
-#[test]
-fn read_arw_maker_note_entry_with_four_inline_bytes_is_not_an_offset_tag_927c_count_4() {
-    let jpeg = baseline_jpeg();
-    let data = arw_with_note(0x927C, 4, 0x2001, len_u32(&jpeg), 200, 700 + jpeg.len(), &jpeg);
-
-    assert!(read_ok(data).previews.is_empty());
-}
-
-// C#: Cr2ArwRafMutationGapTests.ReadArw_MakerNoteEntry_IsAnOffsetOnlyForTagMakerNoteWithMoreThanFourBytes [InlineData(0x9286, 100, 0)]
-/// Another tag is not the MakerNote.
-#[test]
-fn read_arw_maker_note_entry_of_another_tag_is_not_the_maker_note_tag_9286_count_100() {
-    let jpeg = baseline_jpeg();
-    let data = arw_with_note(0x9286, 100, 0x2001, len_u32(&jpeg), 200, 700 + jpeg.len(), &jpeg);
-
-    assert!(read_ok(data).previews.is_empty());
+        assert_eq!(read_ok(data).previews.len(), previews, "tag {tag:#06x} count {count}");
+    }
 }
 
 // C#: Cr2ArwRafMutationGapTests.ReadArw_NotePreviewEntryOfExactlyFourBytes_IsNotAPreview
@@ -498,52 +473,52 @@ fn build_raw_tiff(crop: Crop, crop_width: u32, crop_height: u32, exif: Option<(u
     file.into_vec()
 }
 
-// C#: TiffSensorSizeTests.ArwReader_DefaultCropSize_BeatsRawIfdSizeAndExifSize [InlineData(Crop.Shorts)]
+// C#: TiffSensorSizeTests.ArwReader_DefaultCropSize_BeatsRawIfdSizeAndExifSize (3 rows), ArwReader_NoCropSize_UsesExifPixelDimensions,
+// ArwReader_NoCropSizeNoExif_FallsBackToRawIfdSize, ArwReader_CropAndExifLargerThanRawIfd_AreIgnored
 #[test]
-fn arw_reader_default_crop_size_beats_raw_ifd_size_and_exif_size_shorts() {
-    let info = read_ok(build_raw_tiff(Crop::Shorts, 6000, 4000, Some((5999, 3999))));
-    assert_eq!((info.sensor_width, info.sensor_height), (6000, 4000));
-}
+fn arw_reader_sensor_size_prefers_crop_then_exif_then_raw_ifd() {
+    let raw = (RAW_WIDTH as i32, RAW_HEIGHT as i32);
+    let rows = [
+        (
+            "crop shorts",
+            Crop::Shorts,
+            6000,
+            4000,
+            Some((5999, 3999)),
+            (6000, 4000),
+        ),
+        ("crop longs", Crop::Longs, 6000, 4000, Some((5999, 3999)), (6000, 4000)),
+        (
+            "crop rationals",
+            Crop::Rationals,
+            6000,
+            4000,
+            Some((5999, 3999)),
+            (6000, 4000),
+        ),
+        (
+            "no crop, exif",
+            Crop::Absent,
+            6000,
+            4000,
+            Some((6000, 4000)),
+            (6000, 4000),
+        ),
+        ("no crop, no exif", Crop::Absent, 6000, 4000, None, raw),
+        (
+            "crop and exif too large",
+            Crop::Longs,
+            7000,
+            5000,
+            Some((7000, 5000)),
+            raw,
+        ),
+    ];
+    for (name, crop, width, height, exif, expected) in rows {
+        let info = read_ok(build_raw_tiff(crop, width, height, exif));
 
-// C#: TiffSensorSizeTests.ArwReader_DefaultCropSize_BeatsRawIfdSizeAndExifSize [InlineData(Crop.Longs)]
-#[test]
-fn arw_reader_default_crop_size_beats_raw_ifd_size_and_exif_size_longs() {
-    let info = read_ok(build_raw_tiff(Crop::Longs, 6000, 4000, Some((5999, 3999))));
-    assert_eq!((info.sensor_width, info.sensor_height), (6000, 4000));
-}
-
-// C#: TiffSensorSizeTests.ArwReader_DefaultCropSize_BeatsRawIfdSizeAndExifSize [InlineData(Crop.Rationals)]
-#[test]
-fn arw_reader_default_crop_size_beats_raw_ifd_size_and_exif_size_rationals() {
-    let info = read_ok(build_raw_tiff(Crop::Rationals, 6000, 4000, Some((5999, 3999))));
-    assert_eq!((info.sensor_width, info.sensor_height), (6000, 4000));
-}
-
-// C#: TiffSensorSizeTests.ArwReader_NoCropSize_UsesExifPixelDimensions
-#[test]
-fn arw_reader_no_crop_size_uses_exif_pixel_dimensions() {
-    let info = read_ok(build_raw_tiff(Crop::Absent, 6000, 4000, Some((6000, 4000))));
-    assert_eq!((info.sensor_width, info.sensor_height), (6000, 4000));
-}
-
-// C#: TiffSensorSizeTests.ArwReader_NoCropSizeNoExif_FallsBackToRawIfdSize
-#[test]
-fn arw_reader_no_crop_size_no_exif_falls_back_to_raw_ifd_size() {
-    let info = read_ok(build_raw_tiff(Crop::Absent, 6000, 4000, None));
-    assert_eq!(
-        (info.sensor_width, info.sensor_height),
-        (RAW_WIDTH as i32, RAW_HEIGHT as i32)
-    );
-}
-
-// C#: TiffSensorSizeTests.ArwReader_CropAndExifLargerThanRawIfd_AreIgnored
-#[test]
-fn arw_reader_crop_and_exif_larger_than_raw_ifd_are_ignored() {
-    let info = read_ok(build_raw_tiff(Crop::Longs, 7000, 5000, Some((7000, 5000))));
-    assert_eq!(
-        (info.sensor_width, info.sensor_height),
-        (RAW_WIDTH as i32, RAW_HEIGHT as i32)
-    );
+        assert_eq!((info.sensor_width, info.sensor_height), expected, "{name}");
+    }
 }
 
 // ---------------------------------------------------------------- TiffSubIfdTypeTests (ARW rows)
@@ -585,44 +560,18 @@ fn build_sub_ifd_type(ty: u16, array: bool) -> Vec<u8> {
     .into_vec()
 }
 
-// C#: TiffSubIfdTypeTests.SubIfdPointers_OfLongOrIfdType_ReachTheRawIfd [arw, 4, inline]
+// C#: TiffSubIfdTypeTests.SubIfdPointers_OfLongOrIfdType_ReachTheRawIfd [arw: types 4 and 13, inline and array]
 #[test]
-fn sub_ifd_pointers_of_long_type_inline_reach_the_raw_ifd_arw() {
-    let info = read_ok(build_sub_ifd_type(4, false));
-    assert_eq!(
-        (info.sensor_width, info.sensor_height),
-        (RAW_WIDTH as i32, RAW_HEIGHT as i32)
-    );
-}
+fn sub_ifd_pointers_of_long_or_ifd_type_reach_the_raw_ifd_arw() {
+    for (ty, array) in [(4, false), (4, true), (13, false), (13, true)] {
+        let info = read_ok(build_sub_ifd_type(ty, array));
 
-// C#: TiffSubIfdTypeTests.SubIfdPointers_OfLongOrIfdType_ReachTheRawIfd [arw, 4, array]
-#[test]
-fn sub_ifd_pointers_of_long_type_array_reach_the_raw_ifd_arw() {
-    let info = read_ok(build_sub_ifd_type(4, true));
-    assert_eq!(
-        (info.sensor_width, info.sensor_height),
-        (RAW_WIDTH as i32, RAW_HEIGHT as i32)
-    );
-}
-
-// C#: TiffSubIfdTypeTests.SubIfdPointers_OfLongOrIfdType_ReachTheRawIfd [arw, 13, inline]
-#[test]
-fn sub_ifd_pointers_of_ifd_type_inline_reach_the_raw_ifd_arw() {
-    let info = read_ok(build_sub_ifd_type(13, false));
-    assert_eq!(
-        (info.sensor_width, info.sensor_height),
-        (RAW_WIDTH as i32, RAW_HEIGHT as i32)
-    );
-}
-
-// C#: TiffSubIfdTypeTests.SubIfdPointers_OfLongOrIfdType_ReachTheRawIfd [arw, 13, array]
-#[test]
-fn sub_ifd_pointers_of_ifd_type_array_reach_the_raw_ifd_arw() {
-    let info = read_ok(build_sub_ifd_type(13, true));
-    assert_eq!(
-        (info.sensor_width, info.sensor_height),
-        (RAW_WIDTH as i32, RAW_HEIGHT as i32)
-    );
+        assert_eq!(
+            (info.sensor_width, info.sensor_height),
+            (RAW_WIDTH as i32, RAW_HEIGHT as i32),
+            "type {ty} array {array}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------- TiffPreviewHardeningTests (ARW rows)
@@ -790,37 +739,15 @@ fn sony_with_note_inside_another_ifd(note_offset: u32) -> Vec<u8> {
         .into_vec()
 }
 
-// C#: MakerNoteGapTests.ArwReader_MakerNoteOffsetInsideAnotherIfd_ListsNoPreviewAndDoesNotThrow [InlineData(8u)]
-/// Exactly IFD0: its entries are read as the note's entries.
+// C#: MakerNoteGapTests.ArwReader_MakerNoteOffsetInsideAnotherIfd_ListsNoPreviewAndDoesNotThrow (rows 8, 10, 18, 62)
 #[test]
-fn arw_reader_maker_note_offset_inside_another_ifd_lists_no_preview_at_8() {
-    assert_note_inside_another_ifd_lists_nothing(8);
-}
+fn arw_reader_maker_note_offset_inside_another_ifd_lists_no_preview() {
+    // 8: exactly IFD0; 10: first entry, misaligned by two bytes; 18: second entry; 62: inside the Exif IFD with the pointer.
+    for note_offset in [8, 10, 18, 62] {
+        let info = read_ok(sony_with_note_inside_another_ifd(note_offset));
 
-// C#: MakerNoteGapTests.ArwReader_MakerNoteOffsetInsideAnotherIfd_ListsNoPreviewAndDoesNotThrow [InlineData(10u)]
-/// First entry, misaligned by two bytes.
-#[test]
-fn arw_reader_maker_note_offset_inside_another_ifd_lists_no_preview_at_10() {
-    assert_note_inside_another_ifd_lists_nothing(10);
-}
-
-// C#: MakerNoteGapTests.ArwReader_MakerNoteOffsetInsideAnotherIfd_ListsNoPreviewAndDoesNotThrow [InlineData(18u)]
-/// Second entry.
-#[test]
-fn arw_reader_maker_note_offset_inside_another_ifd_lists_no_preview_at_18() {
-    assert_note_inside_another_ifd_lists_nothing(18);
-}
-
-// C#: MakerNoteGapTests.ArwReader_MakerNoteOffsetInsideAnotherIfd_ListsNoPreviewAndDoesNotThrow [InlineData(62u)]
-/// Inside the Exif IFD that holds the pointer.
-#[test]
-fn arw_reader_maker_note_offset_inside_another_ifd_lists_no_preview_at_62() {
-    assert_note_inside_another_ifd_lists_nothing(62);
-}
-
-fn assert_note_inside_another_ifd_lists_nothing(note_offset: u32) {
-    let info = read_ok(sony_with_note_inside_another_ifd(note_offset));
-    assert!(info.previews.is_empty(), "note at {note_offset}: {:?}", info.previews);
+        assert!(info.previews.is_empty(), "note at {note_offset}: {:?}", info.previews);
+    }
 }
 
 // C#: MakerNoteGapTests.ArwReader_MakerNoteWithValidPreviewEntry_ListsItExactlyOnce_Control

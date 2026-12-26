@@ -10,10 +10,12 @@
 //! `python -I`; when python is not on PATH the tests print a skip note and return (set `PHOTOREVIEW_RS_SYNTHETIC_STRICT=1`
 //! to turn the skip into a failure; CI runners have python). The native tests are `#[ignore = "native: needs libraw.dll"]`.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 use std::sync::Arc;
 
+use crate::support::{
+    SYNTHETIC_HEIGHT, SYNTHETIC_WIDTH, generate_synthetic_raws, synthetic_native_ready, synthetic_strict,
+};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
@@ -30,46 +32,7 @@ use pr_test_support::TempRoot;
 use pr_turbojpeg::decoder::{EnglishTurboJpegTexts, FineScaleError, NativeDecompressors, TurboJpegDecoder};
 use pr_turbojpeg::native::TurboJpegLibrary;
 
-/// The generator, embedded so no repo-relative path is needed at run time.
-const GENERATOR: &str = include_str!("../../../../tools/dev/make-synthetic-raw.py");
-const WIDTH: i32 = 160;
-const HEIGHT: i32 = 96;
 const GIB: i64 = 1 << 30;
-
-fn strict() -> bool {
-    matches!(
-        std::env::var("PHOTOREVIEW_RS_SYNTHETIC_STRICT").as_deref(),
-        Ok("1" | "true")
-    )
-}
-
-/// Generates the file set into `root` and returns the folder, or `None` (skip) when no python runs the generator.
-fn generate(root: &TempRoot) -> Option<PathBuf> {
-    let script = root.join("make-synthetic-raw.py");
-    std::fs::write(&script, GENERATOR).expect("write the generator into the temp root");
-    let out = root.join("out");
-    for python in ["python", "python3", "py"] {
-        let run = Command::new(python)
-            .arg("-I")
-            .arg(&script)
-            .arg(&out)
-            .arg("--size")
-            .arg(format!("{WIDTH}x{HEIGHT}"))
-            .output();
-        match run {
-            Ok(output) if output.status.success() => return Some(out),
-            Ok(output) => panic!(
-                "{python} could not run the generator: {}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            ),
-            Err(_) => continue,
-        }
-    }
-    assert!(!strict(), "python is required in strict synthetic-RAW mode");
-    eprintln!("skipped: no python on PATH, the synthetic RAW generator cannot run");
-    None
-}
 
 fn read_container(path: &Path) -> RawContainerInfo {
     let bytes = std::fs::read(path).expect("read generated DNG");
@@ -87,40 +50,48 @@ fn preview_sizes(info: &RawContainerInfo) -> Vec<(i32, i32)> {
 #[test]
 fn synthetic_dngs_have_the_sensor_size_previews_and_orientation_the_generator_wrote() {
     let root = TempRoot::new("synthetic-raw-container");
-    let Some(dir) = generate(&root) else { return };
+    let Some(dir) = generate_synthetic_raws(&root) else {
+        return;
+    };
     let plain = read_container(&dir.join("plain.dng"));
-    assert_eq!((plain.sensor_width, plain.sensor_height), (WIDTH, HEIGHT));
+    assert_eq!(
+        (plain.sensor_width, plain.sensor_height),
+        (SYNTHETIC_WIDTH, SYNTHETIC_HEIGHT)
+    );
     assert!(plain.previews.is_empty(), "plain.dng carries no preview");
     assert_eq!(plain.orientation, 1);
 
     let preview = read_container(&dir.join("preview.dng"));
-    assert_eq!((preview.sensor_width, preview.sensor_height), (WIDTH, HEIGHT));
-    assert_eq!(preview_sizes(&preview), vec![(WIDTH / 2, HEIGHT / 2)]);
+    assert_eq!(
+        (preview.sensor_width, preview.sensor_height),
+        (SYNTHETIC_WIDTH, SYNTHETIC_HEIGHT)
+    );
+    assert_eq!(
+        preview_sizes(&preview),
+        vec![(SYNTHETIC_WIDTH / 2, SYNTHETIC_HEIGHT / 2)]
+    );
 
     let subifd = read_container(&dir.join("subifd.dng"));
-    assert_eq!((subifd.sensor_width, subifd.sensor_height), (WIDTH, HEIGHT));
-    assert_eq!(preview_sizes(&subifd), vec![(WIDTH / 2, HEIGHT / 2)]);
+    assert_eq!(
+        (subifd.sensor_width, subifd.sensor_height),
+        (SYNTHETIC_WIDTH, SYNTHETIC_HEIGHT)
+    );
+    assert_eq!(
+        preview_sizes(&subifd),
+        vec![(SYNTHETIC_WIDTH / 2, SYNTHETIC_HEIGHT / 2)]
+    );
 
     // The swap file: the preview is smaller than the sensor, so a viewer shows it first and swaps to the full decode.
     let swap = read_container(&dir.join("swap.dng"));
-    assert_eq!((swap.sensor_width, swap.sensor_height), (WIDTH, HEIGHT));
-    assert_eq!(preview_sizes(&swap), vec![(WIDTH / 4, HEIGHT / 4)]);
+    assert_eq!(
+        (swap.sensor_width, swap.sensor_height),
+        (SYNTHETIC_WIDTH, SYNTHETIC_HEIGHT)
+    );
+    assert_eq!(preview_sizes(&swap), vec![(SYNTHETIC_WIDTH / 4, SYNTHETIC_HEIGHT / 4)]);
 
     assert_eq!(read_container(&dir.join("orient6.dng")).orientation, 6);
     assert_eq!(read_container(&dir.join("orient3.dng")).orientation, 3);
     assert!(dir.join("pair.jpg").is_file() && dir.join("pair.dng").is_file());
-}
-
-fn native_ready() -> bool {
-    let outcome = pr_libraw::availability::probe();
-    if !outcome.available {
-        assert!(!strict(), "libraw.dll is required in strict mode: {:?}", outcome.reason);
-        eprintln!(
-            "skipped native test: {}",
-            outcome.reason.as_deref().unwrap_or("libraw.dll unavailable")
-        );
-    }
-    outcome.available
 }
 
 fn libraw_decoder() -> LibRawDecoder {
@@ -156,25 +127,33 @@ fn near(actual: [u8; 3], expected_bgr: [u8; 3], tolerance: i32) -> bool {
 #[test]
 #[ignore = "native: needs libraw.dll"]
 fn libraw_decodes_a_synthetic_cfa_dng_with_the_right_size_and_plausible_colours() {
-    if !native_ready() {
+    if !synthetic_native_ready() {
         return;
     }
     let root = TempRoot::new("synthetic-raw-libraw");
-    let Some(dir) = generate(&root) else { return };
+    let Some(dir) = generate_synthetic_raws(&root) else {
+        return;
+    };
     let path = dir.join("plain.dng");
     let path_text = path.to_str().expect("utf-8 temp path");
     let decoder = libraw_decoder();
     let info = decoder
         .read_info(path_text)
         .expect("LibRaw read_info of the synthetic DNG");
-    assert_eq!((info.pixel_width, info.pixel_height), (WIDTH, HEIGHT));
+    assert_eq!(
+        (info.pixel_width, info.pixel_height),
+        (SYNTHETIC_WIDTH, SYNTHETIC_HEIGHT)
+    );
 
     let image = decoder
         .decode(&DecodeRequest::new(path_text, 0))
         .expect("LibRaw full decode of the synthetic DNG");
-    assert_eq!((image.pixel_width(), image.pixel_height()), (WIDTH, HEIGHT));
-    let bar = WIDTH / 8;
-    let at_bar = |n: i32| pixel_at(image.as_ref(), bar * n + bar / 2, HEIGHT / 3);
+    assert_eq!(
+        (image.pixel_width(), image.pixel_height()),
+        (SYNTHETIC_WIDTH, SYNTHETIC_HEIGHT)
+    );
+    let bar = SYNTHETIC_WIDTH / 8;
+    let at_bar = |n: i32| pixel_at(image.as_ref(), bar * n + bar / 2, SYNTHETIC_HEIGHT / 3);
     // BGR order. Interpolation and the sRGB curve make saturated bars approximate: a wide tolerance, but the hue is decisive.
     assert!(near(at_bar(0), [255, 255, 255], 40), "white bar {:?}", at_bar(0));
     assert!(near(at_bar(1), [0, 255, 255], 60), "yellow bar {:?}", at_bar(1));
@@ -191,16 +170,21 @@ fn libraw_decodes_a_synthetic_cfa_dng_with_the_right_size_and_plausible_colours(
 #[test]
 #[ignore = "native: needs libraw.dll"]
 fn libraw_reports_the_flipped_size_for_a_portrait_oriented_synthetic_dng() {
-    if !native_ready() {
+    if !synthetic_native_ready() {
         return;
     }
     let root = TempRoot::new("synthetic-raw-orient");
-    let Some(dir) = generate(&root) else { return };
+    let Some(dir) = generate_synthetic_raws(&root) else {
+        return;
+    };
     let path = dir.join("orient6.dng");
     let info = libraw_decoder()
         .read_info(path.to_str().expect("utf-8 temp path"))
         .expect("read_info");
-    assert_eq!((info.pixel_width, info.pixel_height), (HEIGHT, WIDTH));
+    assert_eq!(
+        (info.pixel_width, info.pixel_height),
+        (SYNTHETIC_HEIGHT, SYNTHETIC_WIDTH)
+    );
 }
 
 fn jpeg_size(bytes: &[u8]) -> (i32, i32) {
@@ -218,11 +202,13 @@ fn jpeg_size(bytes: &[u8]) -> (i32, i32) {
 #[test]
 #[ignore = "native: needs libraw.dll"]
 fn libraw_thumbnail_path_returns_the_embedded_preview_of_a_synthetic_dng() {
-    if !native_ready() {
+    if !synthetic_native_ready() {
         return;
     }
     let root = TempRoot::new("synthetic-raw-thumb");
-    let Some(dir) = generate(&root) else { return };
+    let Some(dir) = generate_synthetic_raws(&root) else {
+        return;
+    };
     let preview = dir.join("preview.dng");
     let jpeg = read_jpeg_thumbnail(
         &NativeLibRaw,
@@ -231,7 +217,7 @@ fn libraw_thumbnail_path_returns_the_embedded_preview_of_a_synthetic_dng() {
     )
     .expect("embedded preview of preview.dng");
     assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
-    assert_eq!(jpeg_size(&jpeg), (WIDTH / 2, HEIGHT / 2));
+    assert_eq!(jpeg_size(&jpeg), (SYNTHETIC_WIDTH / 2, SYNTHETIC_HEIGHT / 2));
 
     let plain = dir.join("plain.dng");
     let result = read_jpeg_thumbnail(
@@ -255,13 +241,18 @@ fn raw_decoder_serves_the_embedded_preview_of_a_synthetic_dng_smaller_than_the_s
     let jpeg_library = match TurboJpegLibrary::load(&library_path) {
         Ok(library) => library,
         Err(error) => {
-            assert!(!strict(), "turbojpeg.dll is required in strict mode: {error:?}");
+            assert!(
+                !synthetic_strict(),
+                "turbojpeg.dll is required in strict mode: {error:?}"
+            );
             eprintln!("skipped native test: turbojpeg.dll unusable ({error:?})");
             return;
         }
     };
     let root = TempRoot::new("synthetic-raw-rawdecoder");
-    let Some(dir) = generate(&root) else { return };
+    let Some(dir) = generate_synthetic_raws(&root) else {
+        return;
+    };
     let memory: Arc<dyn MemoryInfoSource> = Arc::new(|| MemoryInfo {
         total_available: 64 * GIB,
         load: 0,
@@ -281,9 +272,9 @@ fn raw_decoder_serves_the_embedded_preview_of_a_synthetic_dng_smaller_than_the_s
     );
     let raw = RawDecoder::new(Arc::new(jpeg));
     for (name, preview) in [
-        ("preview.dng", (WIDTH / 2, HEIGHT / 2)),
-        ("subifd.dng", (WIDTH / 2, HEIGHT / 2)),
-        ("swap.dng", (WIDTH / 4, HEIGHT / 4)),
+        ("preview.dng", (SYNTHETIC_WIDTH / 2, SYNTHETIC_HEIGHT / 2)),
+        ("subifd.dng", (SYNTHETIC_WIDTH / 2, SYNTHETIC_HEIGHT / 2)),
+        ("swap.dng", (SYNTHETIC_WIDTH / 4, SYNTHETIC_HEIGHT / 4)),
     ] {
         let path = dir.join(name);
         let text = path.to_str().expect("utf-8 temp path");
@@ -292,15 +283,15 @@ fn raw_decoder_serves_the_embedded_preview_of_a_synthetic_dng_smaller_than_the_s
             .unwrap_or_else(|error| panic!("{name} read_info: {error}"));
         assert_eq!(
             (info.pixel_width, info.pixel_height),
-            (WIDTH, HEIGHT),
+            (SYNTHETIC_WIDTH, SYNTHETIC_HEIGHT),
             "{name} ReadInfo is the sensor size"
         );
         let image = raw
             .decode(&DecodeRequest::with_box(
                 text,
                 DecodeBox {
-                    width: WIDTH,
-                    height: HEIGHT,
+                    width: SYNTHETIC_WIDTH,
+                    height: SYNTHETIC_HEIGHT,
                 },
             ))
             .unwrap_or_else(|error| panic!("{name} decode: {error}"));
@@ -312,7 +303,7 @@ fn raw_decoder_serves_the_embedded_preview_of_a_synthetic_dng_smaller_than_the_s
         );
         assert_eq!(
             (image.original_width(), image.original_height()),
-            (WIDTH, HEIGHT),
+            (SYNTHETIC_WIDTH, SYNTHETIC_HEIGHT),
             "{name} original size"
         );
         assert!(
@@ -336,11 +327,13 @@ fn raw_decoder_serves_the_embedded_preview_of_a_synthetic_dng_smaller_than_the_s
 #[test]
 #[ignore = "native: needs libraw.dll"]
 fn libraw_decodes_a_synthetic_cfa_dng_to_linear_samples() {
-    if !native_ready() {
+    if !synthetic_native_ready() {
         return;
     }
     let root = TempRoot::new("synthetic-raw-linear");
-    let Some(dir) = generate(&root) else { return };
+    let Some(dir) = generate_synthetic_raws(&root) else {
+        return;
+    };
     let path = dir.join("plain.dng");
     let request = DecodeRequest::new(path.to_str().expect("utf-8 temp path"), 0);
     let decoder = libraw_decoder();
@@ -350,12 +343,16 @@ fn libraw_decodes_a_synthetic_cfa_dng_to_linear_samples() {
             .decode_linear(&request, highlight, &CancelToken::new())
             .expect("LibRaw linear decode of the synthetic DNG");
 
-        assert_eq!((image.width, image.height), (WIDTH, HEIGHT), "{highlight:?}");
-        assert_eq!(image.rgb.len(), (WIDTH * HEIGHT * 3) as usize);
+        assert_eq!(
+            (image.width, image.height),
+            (SYNTHETIC_WIDTH, SYNTHETIC_HEIGHT),
+            "{highlight:?}"
+        );
+        assert_eq!(image.rgb.len(), (SYNTHETIC_WIDTH * SYNTHETIC_HEIGHT * 3) as usize);
         assert!(image.scale >= 1.0, "{highlight:?}: scale {}", image.scale);
-        let bar = WIDTH / 8;
+        let bar = SYNTHETIC_WIDTH / 8;
         let at_bar = |n: i32| {
-            let at = ((HEIGHT / 3 * WIDTH + bar * n + bar / 2) * 3) as usize;
+            let at = ((SYNTHETIC_HEIGHT / 3 * SYNTHETIC_WIDTH + bar * n + bar / 2) * 3) as usize;
             [image.rgb[at], image.rgb[at + 1], image.rgb[at + 2]]
         };
         let (white, red, black) = (at_bar(0), at_bar(5), at_bar(7));

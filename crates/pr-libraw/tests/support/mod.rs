@@ -10,6 +10,7 @@ pub mod raw_orientation_patcher;
 use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
@@ -22,6 +23,7 @@ use pr_imaging::memory_headroom::MemoryInfo;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_libraw::decoder::{LibRawApi, LibRawProbe, LibRawSession, ProcessedImage, ProcessedImageHeader, StagedPixels};
 use pr_libraw::memory_guard::RawStructure;
+use pr_test_support::TempRoot;
 use serde_json::Value;
 
 /// Hang guard for every bounded wait in the fake-gate tests (`recv_timeout`, never a sleep loop).
@@ -753,4 +755,66 @@ pub fn select_corpus_files(files: &[PathBuf], strict: bool) -> Vec<PathBuf> {
 /// Bytes of the golden `trim-*` input (`hex` or fill+patches), used by the decoder logic tests too.
 pub fn trim_case_bytes(name: &str) -> Vec<u8> {
     trim_input_bytes(&golden_input("libraw-decoder", name))
+}
+
+// Synthetic DNGs (`tools/dev/make-synthetic-raw.py`)
+
+/// Sensor size of the generated files.
+pub const SYNTHETIC_WIDTH: i32 = 160;
+pub const SYNTHETIC_HEIGHT: i32 = 96;
+
+/// The generator, embedded so no repo-relative path is needed at run time.
+const GENERATOR: &str = include_str!("../../../../tools/dev/make-synthetic-raw.py");
+
+/// `PHOTOREVIEW_RS_SYNTHETIC_STRICT` turns a skip of the synthetic RAW tests into a failure.
+pub fn synthetic_strict() -> bool {
+    matches!(
+        std::env::var("PHOTOREVIEW_RS_SYNTHETIC_STRICT").as_deref(),
+        Ok("1" | "true")
+    )
+}
+
+/// Generates the file set into `root` and returns the folder, or `None` (skip) when no python runs the generator.
+pub fn generate_synthetic_raws(root: &TempRoot) -> Option<PathBuf> {
+    let script = root.join("make-synthetic-raw.py");
+    std::fs::write(&script, GENERATOR).expect("write the generator into the temp root");
+    let out = root.join("out");
+    for python in ["python", "python3", "py"] {
+        let run = Command::new(python)
+            .arg("-I")
+            .arg(&script)
+            .arg(&out)
+            .arg("--size")
+            .arg(format!("{SYNTHETIC_WIDTH}x{SYNTHETIC_HEIGHT}"))
+            .output();
+        match run {
+            Ok(output) if output.status.success() => return Some(out),
+            Ok(output) => panic!(
+                "{python} could not run the generator: {}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            ),
+            Err(_) => continue,
+        }
+    }
+    assert!(!synthetic_strict(), "python is required in strict synthetic-RAW mode");
+    eprintln!("skipped: no python on PATH, the synthetic RAW generator cannot run");
+    None
+}
+
+/// True when `libraw.dll` is usable; otherwise prints a skip note (fails in strict mode).
+pub fn synthetic_native_ready() -> bool {
+    let outcome = pr_libraw::availability::probe();
+    if !outcome.available {
+        assert!(
+            !synthetic_strict(),
+            "libraw.dll is required in strict mode: {:?}",
+            outcome.reason
+        );
+        eprintln!(
+            "skipped native test: {}",
+            outcome.reason.as_deref().unwrap_or("libraw.dll unavailable")
+        );
+    }
+    outcome.available
 }

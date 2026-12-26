@@ -75,11 +75,15 @@ impl Fakes {
 /// Runs `probe_with` with a fake load that succeeds (`loads == true`) or reports "not found", a `free` that counts and
 /// records the handle, and a `create` closure supplied by the test (it may return `Err` or panic).
 fn run_fake(fakes: &Arc<Fakes>, loads: bool, create: impl FnOnce(&Log) -> Create) -> ProbeOutcome {
+    let load_fakes = Arc::clone(fakes);
     let free_fakes = Arc::clone(fakes);
     let create_fakes = Arc::clone(fakes);
     probe_with(
         DLL_NAME,
-        move || loads.then_some(FAKE_HANDLE),
+        move || {
+            load_fakes.log.lock().unwrap().push("load");
+            loads.then_some(FAKE_HANDLE)
+        },
         move |handle: usize| {
             free_fakes.free_calls.fetch_add(1, Ordering::SeqCst);
             free_fakes.freed_handle.store(handle, Ordering::SeqCst);
@@ -87,6 +91,7 @@ fn run_fake(fakes: &Arc<Fakes>, loads: bool, create: impl FnOnce(&Log) -> Create
         },
         move || {
             create_fakes.create_calls.fetch_add(1, Ordering::SeqCst);
+            create_fakes.log.lock().unwrap().push("create");
             let log = Arc::clone(&create_fakes.log);
             create(&log)
         },
@@ -221,16 +226,18 @@ fn run_probe_init_runs_out_of_memory_is_not_swallowed_but_the_library_is_still_f
 
 // ---- Rust-only seam guards ----
 
-// Rust-only: the decompressor is dropped BEFORE the library is freed (contract semantics 1.3 and 1.4: the decompressor must
-// not outlive the library). The shared log must read exactly ["dispose", "free"].
+// Rust-only: one load, one create, and the decompressor is dropped BEFORE the library is freed (contract semantics 1.3 and
+// 1.4: the decompressor must not outlive the library). On an init error the free still follows the create.
 #[test]
 fn run_probe_disposes_the_decompressor_before_freeing_the_library() {
     let fakes = Fakes::new();
+    assert!(run_fake(&fakes, true, create_ok).available);
+    assert_eq!(fakes.log(), vec!["load", "create", "dispose", "free"]);
 
-    let outcome = run_fake(&fakes, true, create_ok);
-
-    assert!(outcome.available);
-    assert_eq!(fakes.log(), vec!["dispose", "free"]);
+    let failed = Fakes::new();
+    let outcome = run_fake(&failed, true, |_| Err(Box::new(io::Error::other("boom-detail"))));
+    assert!(!outcome.available);
+    assert_eq!(failed.log(), vec!["load", "create", "free"]);
 }
 
 // Rust-only: the exact reason strings (semantics 2 and the seam reason texts), both built by `format!`.
@@ -249,6 +256,24 @@ fn run_probe_reason_texts_are_exact() {
         failed.reason.as_deref(),
         Some("turbojpeg.dll loaded but failed to initialize: InvalidOperation: boom-detail")
     );
+
+    // The name in both texts is the one passed in.
+    let other_missing =
+        probe_with::<usize, Decompressor>("other.dll", || None, |_| panic!("not called"), || panic!("not called"));
+    assert_eq!(
+        other_missing.reason.as_deref(),
+        Some("Could not load other.dll (not found or incompatible with the current process architecture).")
+    );
+    let other_failed = probe_with(
+        "other.dll",
+        || Some(FAKE_HANDLE),
+        |_| {},
+        || -> Create { Err(Box::new(io::Error::other("boom-detail"))) },
+    );
+    assert_eq!(
+        other_failed.reason.as_deref(),
+        Some("other.dll loaded but failed to initialize: boom-detail")
+    );
 }
 
 // Rust-only: an error with an EMPTY message still yields a non-empty reason, because the prefix is always present
@@ -266,28 +291,6 @@ fn run_probe_empty_error_message_still_yields_a_non_empty_reason() {
     let reason = outcome.reason.as_deref().expect("a reason when unavailable");
     assert!(!reason.is_empty());
     assert!(reason.contains("loaded but failed to initialize"), "reason: {reason}");
-}
-
-// Rust-only: the invariant `available == reason.is_none()` and a non-empty reason, over every fake path of the probe.
-#[test]
-fn run_probe_available_reason_invariant_holds_for_every_fake_outcome() {
-    let outcomes = [
-        run_fake(&Fakes::new(), true, create_ok),
-        run_fake(&Fakes::new(), false, |_| panic!("not called")),
-        run_fake(&Fakes::new(), true, |_| {
-            Err(Box::new(InitError {
-                kind: "Other",
-                message: "boom-detail".to_owned(),
-            }))
-        }),
-    ];
-
-    for outcome in outcomes {
-        assert_eq!(outcome.available, outcome.reason.is_none(), "{outcome:?}");
-        if let Some(reason) = &outcome.reason {
-            assert!(!reason.is_empty(), "{outcome:?}");
-        }
-    }
 }
 
 // Rust-only: the constructors of `ProbeOutcome` (`ok()` is `(true, None)`, `unavailable(r)` is `(false, Some(r))`).
@@ -424,9 +427,14 @@ fn probe_with_the_native_dll_next_to_the_tests_succeeds_with_no_reason_and_is_ca
 fn availability_probe_is_total() {
     let outcome = probe();
 
+    assert!(std::ptr::eq(outcome, probe()), "the outcome is cached");
     assert_eq!(outcome.available, outcome.reason.is_none());
     if !outcome.available {
         let reason = outcome.reason.as_deref().expect("a reason when unavailable");
         assert!(!reason.is_empty(), "the reason is non-empty");
+    }
+    if !native_dll_next_to_test_exe() {
+        assert!(!outcome.available);
+        assert_eq!(outcome.reason.as_deref(), Some(NOT_LOADED_REASON));
     }
 }

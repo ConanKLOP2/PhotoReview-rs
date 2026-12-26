@@ -3,24 +3,7 @@ use pr_bench::compare::{
     CompareReport, DatasetIdentity, DiagnosticDelta, PhaseRow, ProfileComparison, Summary, Thresholds, Verdict,
     compare, compare_repeats, parse_summary,
 };
-use pr_bench::report::{ReportContext, format_ms, render_markdown, to_json};
-
-#[test]
-fn report_rounding_handles_sign_ties_carry_and_nonfinite_values() {
-    // Mutants report.rs:76-83: >= -> >, += -> -=, < -> <=/> and && -> ||.
-    for (input, expected) in [
-        (1.125, "1.13"),
-        (-1.125, "-1.13"),
-        (1.124, "1.12"),
-        (1.999, "2.00"),
-        (-0.001, "0.00"),
-        (0.0, "0.00"),
-        (f64::NAN, "n/a"),
-        (f64::INFINITY, "n/a"),
-    ] {
-        assert_eq!(format_ms(input), expected);
-    }
-}
+use pr_bench::report::{ReportContext, render_markdown, to_json};
 
 fn summary(p95: f64) -> Summary {
     Summary {

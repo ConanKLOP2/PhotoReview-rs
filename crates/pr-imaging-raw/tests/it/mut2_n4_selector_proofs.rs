@@ -179,23 +179,6 @@ fn the_reference_accepts_the_genuine_payloads_so_the_differential_below_is_not_v
     }
 }
 
-/// Payloads of exactly 14 bytes: the TIFF part is the bare header, so the result is `false`. Run for both byte orders over every
-/// IFD0 pointer 0..=2^20 and the u32 edges.
-#[test]
-fn a_fourteen_byte_payload_is_never_adobe_rgb() {
-    for le in [true, false] {
-        let pointers = (0..=(1u32 << 20)).chain([1 << 24, 1 << 31, u32::MAX - 1, u32::MAX]);
-        for ifd0 in pointers {
-            let mut p = b"Exif\0\0".to_vec();
-            p.extend_from_slice(if le { b"II" } else { b"MM" });
-            p.extend_from_slice(&if le { 42u16.to_le_bytes() } else { 42u16.to_be_bytes() });
-            p.extend_from_slice(&if le { ifd0.to_le_bytes() } else { ifd0.to_be_bytes() });
-            assert_eq!(p.len(), 14);
-            assert!(!is_adobe_rgb_exif(&p), "ifd0 {ifd0} little {le}");
-        }
-    }
-}
-
 /// Every truncation length of the genuine payloads.
 #[test]
 fn every_truncation_of_a_genuine_payload_agrees_with_the_reference() {

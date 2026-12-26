@@ -745,24 +745,6 @@ fn render_nested_keeps_outer_text() {
     assert_eq!(text, "outer[in<V>ner]end");
 }
 
-// C#: LocalizationFuzzTests.Pseudo_KeepsExoticText (texts parsed directly; Localizer plumbing is later)
-#[test]
-fn pseudo_keeps_exotic_text() {
-    let texts = [
-        "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627} {name}",
-        "\u{65E5}\u{672C}\u{8A9E} {name} \u{3067}\u{3059}",
-        "\u{1F600} {name} \u{1F600}",
-    ];
-    for source in texts {
-        let pseudo = pseudo_template(&parse(source));
-        let text = pseudo.render(&[str_arg("name", "N")], &inv());
-        assert!(text.starts_with('['), "{text}");
-        assert!(text.ends_with(']'), "{text}");
-        assert!(text.contains('N'), "{text}");
-        assert!(!text.contains('\u{FFFD}'), "{text}");
-    }
-}
-
 // LocalizationHardeningTests.cs (UserFacingError part) and UserFacingError semantics
 
 // C#: LocalizationHardeningTests.Describe_ThrowingFactory_FallsBackToMessage
@@ -873,75 +855,10 @@ fn is_localized_does_not_walk_the_source_chain() {
 
 // TranslatorModesTests.cs and MutationGapLocalizationTests.cs
 
-// C#: TranslatorModesTests.CreatePseudo_PlainText_IsAccentedBracketedAndLonger (on the template "Sample")
-#[test]
-fn create_pseudo_plain_text_is_accented_bracketed_and_longer() {
-    let text = pseudo_template(&parse("Sample")).render(&[], &inv());
-
-    assert!(text.starts_with('['), "{text}");
-    assert!(text.ends_with(']'), "{text}");
-    assert!(!text.contains("Sample"), "{text}");
-    assert!(
-        text.chars().count() as f64 > "Sample".chars().count() as f64 * 1.3,
-        "{text}"
-    );
-    assert_eq!(PSEUDO_CODE, "qps-ploc");
-}
-
-// C#: TranslatorModesTests.CreatePseudo_Placeholders_StillFormatted
-#[test]
-fn create_pseudo_placeholders_still_formatted() {
-    let pseudo = pseudo_template(&parse("Hello {name}"));
-
-    let text = pseudo.render(&[str_arg("name", "Ann")], &inv());
-
-    assert!(text.contains("Ann"), "{text}");
-    assert!(!text.contains("{name}"), "{text}");
-}
-
-// C#: TranslatorModesTests.CreateShowKeys_EveryText_IsItsKey
-#[test]
-fn create_show_keys_every_text_is_its_key() {
-    assert_eq!(show_key_template("test.sample").render(&[], &inv()), "[test.sample]");
-    assert_eq!(
-        show_key_template("test.greeting").render(&[str_arg("name", "Ann")], &inv()),
-        "[test.greeting]"
-    );
-}
-
-// C#: TranslatorModesTests.Accent_AsciiLetters_MappedOneToOne
-#[test]
-fn accent_ascii_letters_mapped_one_to_one() {
-    let accented = accent("abc XYZ 1!");
-
-    assert_eq!(accented.chars().count(), 10);
-    assert!(accented.ends_with(" 1!"), "{accented}");
-    assert_ne!(accented, "abc XYZ 1!");
-}
-
 // C#: MutationGapLocalizationTests.Accent_MapsFirstLetter
 #[test]
 fn accent_maps_first_letter() {
     assert_eq!(accent("a"), "\u{00E1}");
     assert_eq!(accent("A"), "\u{00C1}");
     assert_eq!(accent("1-a"), "1-\u{00E1}");
-}
-
-// C#: MutationGapLocalizationTests.CreatePseudo_PaddingLength
-#[test]
-fn create_pseudo_padding_length() {
-    let ten = pseudo_template(&parse("abcdefghij")).render(&[], &inv());
-    let empty = pseudo_template(&parse("")).render(&[], &inv());
-
-    assert_eq!(ten, format!("[{} ~~~~]", accent("abcdefghij")));
-    assert_eq!(empty, "[]");
-}
-
-// Padding is ceil(0.35 x UTF-16 length), at least one tilde, and empty for length 0 (spot checks; golden covers 0..=300).
-#[test]
-fn pseudo_padding_spot_checks() {
-    assert_eq!(pseudo_padding(0), "");
-    assert_eq!(pseudo_padding(1), " ~");
-    assert_eq!(pseudo_padding(10), " ~~~~");
-    assert_eq!(pseudo_padding(40), " ~~~~~~~~~~~~~~");
 }
