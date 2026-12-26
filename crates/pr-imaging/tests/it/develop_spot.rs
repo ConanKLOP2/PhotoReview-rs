@@ -2,7 +2,9 @@
 
 use pr_core::sync::CancelToken;
 use pr_imaging::develop::render::LookError;
-use pr_imaging::develop::spot::{MAX_SPOTS, RADIUS_MAX, Spot, SpotMode, SpotPoint, apply_spots, find_source};
+use pr_imaging::develop::spot::{
+    MAX_SPOTS, RADIUS_MAX, Spot, SpotMode, SpotPoint, apply_spots, find_source, find_source_avoiding,
+};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
 
 /// Size of the test photo: with the largest radius a spot has a radius of 12 pixels.
@@ -351,4 +353,69 @@ fn the_source_whose_surroundings_match_is_chosen() {
 
     // In a corner the candidate still lies wholly inside the photo.
     assert_eq!(found(&across, (0, 0)), Some(point(&across, (15, 36))));
+}
+
+#[test]
+fn a_candidate_that_holds_another_blemish_loses() {
+    // Both dots are 5 pixels wide; the second lies in the middle of the first candidate, whose ring is clean.
+    let photo = image(|x, y| {
+        let dirty = distance((x, y), (200, 150)) <= 5.0 || distance((x, y), (230, 150)) <= 5.0;
+        grey(if dirty { 10 } else { 120 })
+    });
+
+    let found = find_source(&photo, point(&photo, (200, 150)), RADIUS_MAX);
+
+    // The next candidate's ring reaches the second dot; the one at 45 degrees is clean.
+    assert_eq!(found, Ok(Some(point(&photo, (221, 171)))));
+}
+
+#[test]
+fn flat_and_evenly_sloped_surroundings_keep_the_order_of_the_candidates() {
+    let found = |photo: &PixelBuffer| find_source(photo, point(photo, (200, 150)), RADIUS_MAX).expect("search");
+
+    let flat = image(|_, _| grey(120));
+    assert_eq!(found(&flat), Some(point(&flat, (230, 150))));
+
+    let sloped = image(|x, y| grey((x + y) / 3));
+    assert_eq!(found(&sloped), Some(point(&sloped, (179, 171))));
+}
+
+#[test]
+fn an_edge_or_a_highlight_under_the_target_is_followed() {
+    let found = |photo: &PixelBuffer| find_source(photo, point(photo, (200, 150)), RADIUS_MAX).expect("search");
+
+    // Along the edge, 5 pixels below the click: a source wholly on one side would erase it.
+    let edge = image(|_, y| grey(if y < 155 { 60 } else { 180 }));
+    assert_eq!(found(&edge), Some(point(&edge, (230, 150))));
+
+    let band = image(|_, y| grey(120 + (60.0 * (-(f64::from(y - 150) / 16.0).powi(2)).exp()).round() as i32));
+    assert_eq!(found(&band), Some(point(&band, (230, 150))));
+}
+
+#[test]
+fn a_candidate_that_overlaps_a_disc_to_avoid_is_skipped() {
+    let photo = image(|_, _| grey(120));
+    let target = point(&photo, (200, 150));
+    let search = |avoid: &[(SpotPoint, i32)]| find_source_avoiding(&photo, target, RADIUS_MAX, avoid).expect("search");
+
+    assert_eq!(search(&[]), Some(point(&photo, (230, 150))));
+    // The first three candidates come within two radii of the avoided centre.
+    assert_eq!(
+        search(&[(point(&photo, (230, 150)), RADIUS_MAX)]),
+        Some(point(&photo, (211, 178)))
+    );
+
+    // A disc on every candidate.
+    let mut everywhere = Vec::new();
+    for far in [2.5, 3.25, 4.0] {
+        for direction in 0..16 {
+            let angle = std::f64::consts::TAU * f64::from(direction) / 16.0;
+            let place = |middle: i32, part: f64| middle + (far * RADIUS * part).round() as i32;
+            everywhere.push((
+                point(&photo, (place(200, angle.cos()), place(150, angle.sin()))),
+                RADIUS_MAX,
+            ));
+        }
+    }
+    assert_eq!(search(&everywhere), None);
 }
