@@ -122,15 +122,20 @@ fn declared_utf8(text: &str) -> bool {
         .any(|accepted| encoding.eq_ignore_ascii_case(accepted))
 }
 
-/// The top-level `rdf:Description` elements of the single `rdf:RDF`.
-pub(super) fn descriptions<'a, 'input>(document: &'a Document<'input>) -> Result<Vec<Node<'a, 'input>>, XmpError> {
+/// The single `rdf:RDF` element.
+pub(super) fn rdf<'a, 'input>(document: &'a Document<'input>) -> Result<Node<'a, 'input>, XmpError> {
     let is_rdf = |node: &Node<'_, '_>| node.is_element() && node.has_tag_name((NS_RDF, "RDF"));
     let root = document.root_element();
     let mut found = std::iter::once(root).chain(root.children()).filter(is_rdf);
     let (Some(rdf), None) = (found.next(), found.next()) else {
         return Err(XmpError::NotXmp);
     };
-    Ok(rdf
+    Ok(rdf)
+}
+
+/// The top-level `rdf:Description` elements of the single `rdf:RDF`.
+pub(super) fn descriptions<'a, 'input>(document: &'a Document<'input>) -> Result<Vec<Node<'a, 'input>>, XmpError> {
+    Ok(rdf(document)?
         .children()
         .filter(|node| node.is_element() && node.has_tag_name((NS_RDF, "Description")))
         .collect())

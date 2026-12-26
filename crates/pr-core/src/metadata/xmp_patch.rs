@@ -24,21 +24,7 @@ pub fn patch(
 ) -> Result<Option<Vec<u8>>, XmpError> {
     let document = xmp_read::parse(bytes)?;
     let descriptions = xmp_read::descriptions(&document)?;
-    // Refuse a contradicting or structured document whichever field is changed.
-    xmp_read::metadata(&descriptions, names)?;
-    // `read` ignores these two, but a change overwrites them.
-    for property in [GOOD, METADATA_DATE] {
-        if xmp_read::find(&descriptions, property)
-            .iter()
-            .any(|found| found.value().is_none())
-        {
-            return Err(XmpError::UnsupportedValue(property.name));
-        }
-    }
-
-    if !is_writable(metadata_date) {
-        return Err(XmpError::InvalidText);
-    }
+    check_changeable(&descriptions, names, metadata_date)?;
 
     let text = document.input_text();
     let (mut splices, keywords) = match change {
@@ -89,6 +75,29 @@ pub fn patch(
         }
     }
     Ok(Some(patched.into_bytes()))
+}
+
+/// Whether a document may be changed at all, whatever the change is.
+pub(super) fn check_changeable(
+    descriptions: &[Node<'_, '_>],
+    names: &LabelNames,
+    metadata_date: &str,
+) -> Result<(), XmpError> {
+    // Refuse a contradicting or structured document whichever field is changed.
+    xmp_read::metadata(descriptions, names)?;
+    // `read` ignores these two, but a change overwrites them.
+    for property in [GOOD, METADATA_DATE] {
+        if xmp_read::find(descriptions, property)
+            .iter()
+            .any(|found| found.value().is_none())
+        {
+            return Err(XmpError::UnsupportedValue(property.name));
+        }
+    }
+    if !is_writable(metadata_date) {
+        return Err(XmpError::InvalidText);
+    }
+    Ok(())
 }
 
 /// The splices that give each property its value, `None` removing it.
@@ -183,7 +192,7 @@ pub(super) fn remove(text: &str, found: &Found<'_, '_>) -> Splice {
     (before_space(text, range.start)..range.end, String::new())
 }
 
-fn replace(text: &str, found: &Found<'_, '_>, value: &str) -> Splice {
+pub(super) fn replace(text: &str, found: &Found<'_, '_>, value: &str) -> Splice {
     let value = escape(value);
     match found {
         Found::Attribute(_, attribute) => (attribute.range_value(), value),
@@ -299,7 +308,7 @@ pub(super) fn free_prefix(node: Node<'_, '_>, wanted: &str) -> String {
 }
 
 /// Splices never overlap: each belongs to its own attribute, element or insert position.
-fn apply(text: &str, mut splices: Vec<Splice>) -> String {
+pub(super) fn apply(text: &str, mut splices: Vec<Splice>) -> String {
     splices.sort_by_key(|(range, _)| (range.start, range.end));
     let mut out = String::with_capacity(text.len() + 128);
     let mut copied = 0;
