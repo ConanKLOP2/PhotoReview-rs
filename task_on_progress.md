@@ -28,8 +28,9 @@ Keep this file under about 10 KB; cut old status lines (git history keeps them).
 - 2026-12-25 less CPU and RAM ([ADR](docs/adr/ADR-D-2026-12-25-less-cpu-and-ram.md)): #988..#1002, a second wave #1003..#1006, #1008; round two #1009..#1018 with the "Save CPU and RAM" switch (3,000 small photos: 22 s of CPU time and 6.4 GB without it, 2 s and 0.3 GB with it). Open: P-521, P-523, P-524, P-526, P-527, the measurements listed in the ADR.
 - 2026-12-25 sharpening, noise reduction, colour mix, vignette and keywords: #1020..#1056, all merged.
 - 2026-12-26 second Lightroom round (masks, spots, brush, clarity, haze, texture, lens, RAW from sensor data, library, versions, blend, panorama): state per step in [`docs/LIGHTROOM-PLAN.md`](docs/LIGHTROOM-PLAN.md#second-round); decisions P-528..P-545. All merged (#1057..#1082); an audit of the joined work found ten defects, fixed after it. Native Windows tests passed on GitHub.
-- Never verified by a person, for all of it: real camera RAW files, network drives, 150 % and 200 % scaling, real photos for the slider strengths.
-- Owner: check US patent 8,340,461 before a commercial release (haze removal); P-543..P-545 are not built.
+- 2026-12-26 third Lightroom round (curve, grading, grain, range masks, perspective, export formats and dialog, watermark, photo texts, settings to XMP, lens database, DNG profile): state per step in [`docs/LIGHTROOM-PLAN.md`](docs/LIGHTROOM-PLAN.md#third-round); #1091..#1124 merged, with the fixes of an audit of the joined work; P-543..P-545 answered, P-546..P-555 new.
+- Never verified by a person, for all of it: real camera RAW and DNG files, any result opened in Lightroom Classic, 150 % and 200 % scaling, network drives, real photos for the slider strengths.
+- Owner: check US patent 8,340,461 before a commercial release (haze removal; Google Patents says expired, not checked at the USPTO).
 
 ## Open (details in the PR bodies and `docs/reviews/BACKLOG.md`)
 

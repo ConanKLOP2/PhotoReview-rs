@@ -2,7 +2,7 @@
 
 Rating, filtering, multi-photo compare and quick edits, built as Rust-only additions to the port. Written 2026-12-22 on
 `master` 4aa71a8f from a code read; **status 2026-12-24: every step is merged**, R7 (ratings inside a JPEG, #929) last, after the owner approved it. Open choices are rows P-495 to P-508 of
-[`PROPOSED-DECISIONS.md`](PROPOSED-DECISIONS.md). A [second round](#second-round) followed on 2026-12-25 and 2026-12-26.
+[`PROPOSED-DECISIONS.md`](PROPOSED-DECISIONS.md). A [second round](#second-round) followed on 2026-12-25 and 2026-12-26, and a [third round](#third-round) on 2026-12-26.
 
 Order: foundation (F) -> rating (R) -> library (L) -> compare (C) -> edit (E). Source paths below omit `crates/<crate>/src/`
 where the crate is named.
@@ -316,13 +316,67 @@ Written 2026-12-26. "On `master`" means merged with that PR number. Decisions: t
 | | R3, R4 stored values and panel | on `master` (#1079) |
 | [Exposure blend](adr/ADR-D-2026-12-26-blend-and-panorama.md) | H1 to H7 | on `master` (#1024, #1031, #1027, #1029, #1052, #1060, #1036) |
 | Panorama | P1, P2, P3 | on `master` (#1037, #1046, #1065); numbers in the ADR |
-| Lens profile of DNG files | DP1 | not built (held) |
-| Develop settings written to XMP | SX1, SX2 | not built (held, against P-506) |
+| Lens profile of DNG files | DP1 | built in the [third round](#third-round) |
+| Develop settings written to XMP | SX1, SX2 | built in the [third round](#third-round) |
+
+## Third round
+
+Written 2026-12-26. "On `master`" means merged with that PR number. Decisions: the ADRs of 2026-12-26 named below and P-543 to P-555.
+
+| Feature | Step | State |
+|---|---|---|
+| [Lens profiles](adr/ADR-D-2026-12-26-lens-profiles.md) | Lens profile inside a DNG (DP1) | on `master` (#1091) |
+| | Lensfun database: shipped, read, matched | on `master` (#1093) |
+| | Automatic correction from the database | on `master` (#1102) |
+| [Settings to XMP](adr/ADR-D-2026-12-26-settings-to-xmp.md) | SX1, SX2 | on `master` (#1092) |
+| Groundwork | S1 | on `master` (#1094) |
+| [Range masks](adr/ADR-D-2026-12-26-range-masks.md) | R1 stored form | on `master` (#1095) |
+| | R2 renderer | on `master` (#1099) |
+| | R3 brightness in the panel | on `master` (#1105) |
+| | R4 colour, picked on the photo | on `master` (#1109) |
+| [Curve, grading, grain](adr/ADR-D-2026-12-26-curves-grading-grain.md) | C1 curve core | on `master` (#1098) |
+| | C2 curve editor | on `master` (#1103) |
+| | C3 grading core | on `master` (#1104) |
+| | C4 grain core | on `master` (#1108) |
+| | C5 grading and grain sliders | on `master` (#1111) |
+| [Perspective](adr/ADR-D-2026-12-26-perspective.md) | P1 core | on `master` (#1112) |
+| | P2 panel | on `master` (#1115) |
+| | P3 guided solver | on `master` (#1116) |
+| | P4 guided tool | on `master` (#1119) |
+| [Export](adr/ADR-D-2026-12-26-export-formats.md) | E1 publishing from a content | on `master` (#1096) |
+| | E2 TIFF | on `master` (#1100) |
+| | E3 PNG | on `master` (#1106) |
+| | E4 `export.json` and presets | on `master` (#1110) |
+| | E5 watermark | on `master` (#1114) |
+| | E6 options dialog | on `master` (#1118) |
+| | E7 entry points | on `master` (#1120) |
+| | E8 true 16 bit for a RAW from sensor data | on `master` (#1122) |
+| Audit | Defects between the features | fixed on `master` (#1123, #1124) |
+| [Photo information](adr/ADR-D-2026-12-26-photo-text-metadata.md) | I1 XMP text | on `master` (#1097) |
+| | I2 writer, undo, batches | on `master` (#1101) |
+| | I3 Info panel | on `master` (#1107) |
+| | I4 template | on `master` (#1113) |
+| | I5 texts in exports | on `master` (#1117) |
+| Workspace | Overlay and long panel texts | on `master` (#1121) |
 
 ## Not planned
 
-Batch "keep one, reject the rest", GPS filters, a 16-bit RAW editing pipeline (the sensor data is turned into an 8-bit base), file watching.
-Not built, waiting for the owner: `crs:` export, an external lens profile database, lens profiles embedded in DNG files.
+Batch "keep one, reject the rest", GPS filters, a 16-bit RAW editing pipeline (the sensor data is turned into an 8-bit base; E8 is only an export case), file watching.
+
+Left out of the third round:
+
+- Automatic upright without drawn lines and the one-button modes (line detection; the usual code is AGPL); empty corners after a perspective correction; stored guide lines; perspective in presets, copy and paste or batches; a key for the guide tool.
+- Keyboard steps for perspective, grading and grain; colour wheels; grading and grain per mask; parametric curve regions; ready-made curves; moving a curve point by key or by number; double click on the curve graph.
+- Writing grading, grain, channel curves and perspective to XMP (reported as left out).
+- Range masks by depth or by AI selection, a sampling rectangle, edge-aware refinement, several shapes in one mask, ranges in presets, XMP or Classic. Highlight recovery is not undone for a range.
+- A second 16-bit renderer; keeping the 16 bits of PNG and TIFF sources; colour spaces other than sRGB; TIFF compression; transparency; an ICC profile in JPEG.
+- Export file name patterns, another target folder, output sharpening, keywords and rating in exports, a preview; watermark rotation, tiling, font choice or several watermarks; formats, texts and watermark for blends and panoramas.
+- Search and filters by title, caption or creator; city and country in exports; IPTC-IIM; XMP inside DNG, RAW or TIFF; several templates; a template on import; multi-line fields; shared values of a selection.
+
+Accepted limits: an older build shows and exports without curve points, grading and grain and says nothing; a text removed from a sidecar stays inside the photo's own JPEG.
+
+Checks that need a person: Lightroom Classic for the XMP texts and settings, real photos for the strength of grading, grain and range tolerance (freeze the constants before the first release), and a look at every new panel, tool and dialog.
+
 Smart collections, collections across folders and saved filters were on this list; the second round has them.
 Grid, filmstrip, sliders, mouse crop and histogram were on this list; the [workspace layout](WORKSPACE-PLAN.md) has them.
 Batch commands and rotation were on this list too; see [`MULTISELECT-PLAN.md`](MULTISELECT-PLAN.md) and [`DEVELOP-PLAN.md`](DEVELOP-PLAN.md). `rawler` (LGPL-2.1) would need an owner decision and is not used.
@@ -344,6 +398,6 @@ Each default is acted on until the owner reverses it.
 | How filters work | Hidden photos inside the catalog, session only | P-503 |
 | Collections | App-only, filter the open folder | P-504 |
 | File action target in survey | Fixed at key press; no batch reject | P-505 |
-| Scope of edit | Last; ±2 EV quick adjust; no `crs:` | P-506 |
+| Scope of edit | Last; ±2 EV quick adjust; `crs:` only by the command of the third round | P-506 |
 | Export | `<folder>\Export`, EXIF kept, GPS removed | P-507 |
 | XML crate | `roxmltree`, else `quick-xml` | P-508 |

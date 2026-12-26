@@ -34,12 +34,12 @@ To get there, the band of surface detail is kept for the photo on screen (up to 
 
 ## Haze removal and patents
 
-Haze removal is written from the published dark channel prior method (He, Sun, Tang), with no code copied. US patent 8,340,461 (dark channel prior) must be checked by the owner before a commercial release. This record states no legal conclusion.
+Haze removal is written from the published dark channel prior method (He, Sun, Tang), with no code copied. US patent 8,340,461 (dark channel prior): Google Patents lists it as "Expired - Fee Related", effective 2020-12-25. That was not checked at the USPTO. The owner checks the status before a commercial release. This record states no legal conclusion.
 
 ## Limits
 
 - Local contrast raises noise and JPEG blocks in flat areas and leaves a slight halo at hard edges.
 - Haze removal darkens snow, white walls, pale sky and greyscale photos; a lamp at night may be taken as the air light.
 - Surface detail is left out below a long side of 312 px and is approximate at Fit; small thumbnails only approximate local contrast.
-- Lens correction is manual: no lens profile, no automatic correction.
+- The sliders are manual. Automatic correction from the Lensfun database or the profile inside a DNG came later, each a per-photo switch: [lens profiles](ADR-D-2026-12-26-lens-profiles.md).
 - The slider strengths were never tried on real photos.

@@ -71,3 +71,10 @@ Each file states its status in its first lines. "PROPOSED-DECISIONS" is `docs/PR
 | [`ADR-D-2026-12-26-library.md`](ADR-D-2026-12-26-library.md) | Proposed, acted on (2026-12-26, choices not confirmed) | PARITY rows `D-lr2-library-*`, `D-lr2-saved-filters`, `D-lr2-list-*` |
 | [`ADR-D-2026-12-26-versions.md`](ADR-D-2026-12-26-versions.md) | Proposed, acted on (2026-12-26, choices not confirmed) | PARITY rows `D-lr2-versions*` |
 | [`ADR-D-2026-12-26-blend-and-panorama.md`](ADR-D-2026-12-26-blend-and-panorama.md) | Proposed, acted on (2026-12-26, choices not confirmed) | PARITY rows `D-lr2-blend`, `D-lr2-panorama` |
+| [`ADR-D-2026-12-26-curves-grading-grain.md`](ADR-D-2026-12-26-curves-grading-grain.md) | Proposed, acted on (2026-12-26, choices not confirmed) | P-546; PARITY rows `D-lr3-curve-*`, `D-lr3-grading-*`, `D-lr3-grain-core` |
+| [`ADR-D-2026-12-26-range-masks.md`](ADR-D-2026-12-26-range-masks.md) | Proposed, acted on (2026-12-26, choices not confirmed) | P-547; PARITY rows `D-lr3-range-*` |
+| [`ADR-D-2026-12-26-perspective.md`](ADR-D-2026-12-26-perspective.md) | Proposed, acted on (2026-12-26, choices not confirmed) | P-548; PARITY rows `D-lr3-perspective-*`, `D-lr3-*upright*` |
+| [`ADR-D-2026-12-26-export-formats.md`](ADR-D-2026-12-26-export-formats.md) | Proposed, acted on (2026-12-26, choices not confirmed) | P-549, P-550; PARITY rows `D-lr3-export-*`, `D-lr3-watermark`, `D-lr3-publish-content` |
+| [`ADR-D-2026-12-26-photo-text-metadata.md`](ADR-D-2026-12-26-photo-text-metadata.md) | Proposed, acted on (2026-12-26, choices not confirmed) | P-551, P-552; PARITY rows `D-lr3-xmp-text`, `D-lr3-text-writer`, `D-lr3-info-panel`, `D-lr3-metadata-template`, `D-lr3-export-texts` |
+| [`ADR-D-2026-12-26-settings-to-xmp.md`](ADR-D-2026-12-26-settings-to-xmp.md) | Accepted (2026-12-26, owner decision; implementation details not confirmed) | P-543, P-555, replaces part of P-506; PARITY row `D-lr3-settings-xmp` |
+| [`ADR-D-2026-12-26-lens-profiles.md`](ADR-D-2026-12-26-lens-profiles.md) | Accepted (2026-12-26, owner decisions; rules not confirmed) | P-544, P-545, P-553, P-554; PARITY rows `D-lr3-lens-database`, `D-lr3-dng-profile` |

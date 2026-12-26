@@ -13,7 +13,7 @@ One row per document (or per folder where a folder is one document set). Check t
 | [`../task_on_progress.md`](../task_on_progress.md) | Current state and next steps | Every session |
 | [`../README.md`](../README.md) | Project summary, status and links to the plan | First visit to the repo |
 | [`PLAN.md`](PLAN.md) | Phases, gates, stack (Vietnamese) | Planning / picking next work |
-| [`LIGHTROOM-PLAN.md`](LIGHTROOM-PLAN.md) | Lightroom-style features (rating, library, compare, edit): shared design, ordered PRs, open decisions; state of the second round (ADRs of 2026-12-26) | Before working on any of these features |
+| [`LIGHTROOM-PLAN.md`](LIGHTROOM-PLAN.md) | Lightroom-style features (rating, library, compare, edit): shared design, ordered PRs, open decisions; state of the second and third rounds (ADRs of 2026-12-26) | Before working on any of these features |
 | [`WORKSPACE-PLAN.md`](WORKSPACE-PLAN.md) | Switchable workspace layout (panels, grid, filmstrip, sliders): decisions, ordered PRs W1 to W17, defaults | Before working on the workspace layout |
 | [`DEVELOP-PLAN.md`](DEVELOP-PLAN.md) | More Develop controls, curve, turn, straighten, History panel: formulas, file format, ordered PRs D1 to D16 | Before working on edits or their rendering |
 | [`MULTISELECT-PLAN.md`](MULTISELECT-PLAN.md) | Selecting several photos and batch actions: safety rules, types, ordered PRs S1 to S13 | Before working on selection or batch actions |
