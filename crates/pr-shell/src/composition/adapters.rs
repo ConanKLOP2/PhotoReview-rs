@@ -14,6 +14,7 @@ use pr_app::services::prewarm::PrewarmPreviews;
 use pr_app::viewmodels::format::context::FormatContext;
 use pr_app::viewmodels::main::FormatContextSource;
 use pr_core::abstractions::{BatchReviewItem, DialogService, Log, RenamePromptRequest, SettingsTarget, SkippedEntry};
+use pr_core::edit::export_settings::{ExportDialogRequest, ExportDialogResult};
 use pr_core::model::enums::DecoderBackend;
 use pr_core::settings::external_editors::ExternalEditor;
 use pr_core::time::DateTimeUtc;
@@ -41,6 +42,10 @@ impl std::fmt::Debug for SharedDialogService {
 }
 
 impl DialogService for SharedDialogService {
+    fn show_export_options(&self, request: &ExportDialogRequest) -> Option<ExportDialogResult> {
+        self.0.show_export_options(request)
+    }
+
     fn show_confirmation(&self, title: &str, message: &str) -> bool {
         self.0.show_confirmation(title, message)
     }

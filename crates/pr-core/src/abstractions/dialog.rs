@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::SkippedEntry;
+use crate::edit::export_settings::{ExportDialogRequest, ExportDialogResult};
 use crate::settings::external_editors::ExternalEditor;
 
 /// Validation callback for a rename prompt; `is_commit` permits one disk probe.
@@ -58,6 +59,11 @@ pub trait DialogService {
     /// Rust-only: as [`prompt_text`](Self::prompt_text), but OK with a blank box answers `Some("")`.
     fn prompt_text_allow_empty(&self, title: &str, label: &str, initial: &str) -> Option<String> {
         let _ = (title, label, initial);
+        None
+    }
+    /// Rust-only (E6): the options of an export. `None`: cancelled with no preset saved or deleted, or unsupported.
+    fn show_export_options(&self, request: &ExportDialogRequest) -> Option<ExportDialogResult> {
+        let _ = request;
         None
     }
     /// Yes/No or OK/Cancel question; `true` = confirmed.

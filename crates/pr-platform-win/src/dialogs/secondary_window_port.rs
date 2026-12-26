@@ -15,6 +15,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use pr_core::abstractions::{BatchReviewItem, Log, RenamePromptRequest, SettingsTarget, SkippedEntry};
+use pr_core::edit::export_settings::{ExportDialogRequest, ExportDialogResult};
 use pr_core::settings::external_editors::ExternalEditor;
 use pr_core::settings::shortcuts::ReviewAction;
 
@@ -143,6 +144,17 @@ pub trait SecondaryWindowDialogs {
     /// other id `None`. Default `None`.
     fn choice_list(&self, _content: ListDialogContent) -> Option<PreparedDialog<Option<usize>>> {
         None
+    }
+
+    /// Rust-only (E6): the export options dialog; `finish` answers as [`DialogService::show_export_options`]. The default
+    /// shows the real dialog with the default chrome.
+    ///
+    /// [`DialogService::show_export_options`]: pr_core::abstractions::DialogService::show_export_options
+    fn export_options(&self, request: &ExportDialogRequest) -> Option<PreparedDialog<Option<ExportDialogResult>>> {
+        Some(super::export_options::ExportOptionsDialog::prepare(
+            request.clone(),
+            None,
+        ))
     }
 
     /// W9-R8, C# `new RenamePromptDialog(request, chrome)`; `finish(ID_OK)` is `Some(trimmed name part)`, any other id `None`. The default shows the real dialog with
@@ -543,6 +555,16 @@ impl SecondaryWindowPort for Win32SecondaryWindowPort {
             .and_then(|prepared| self.run_prepared(prepared, owner))
     }
 
+    /// Rust-only (E6): disposed -> `None`; else the export options dialog runs modally over `owner`.
+    fn show_export_options(&self, owner: Hwnd, request: &ExportDialogRequest) -> Option<ExportDialogResult> {
+        if self.state.disposed.get() {
+            return None;
+        }
+        self.dialogs
+            .export_options(request)
+            .and_then(|prepared| self.run_prepared(prepared, owner))
+    }
+
     /// C# `Dispose` (lines 301-314): idempotent. `disposed = true`; snapshot of `open`; `close()` each from the LAST to the first (innermost first; a modeless
     /// dialog removes itself from `open` when it closes, hence the snapshot). After it every command answers as "cancelled".
     fn dispose(&self) {
@@ -690,6 +712,12 @@ impl SecondaryWindowPort for SecondaryWindowRouter {
     fn prompt_text_allow_empty(&self, owner: Hwnd, title: &str, label: &str, initial: &str) -> Option<String> {
         self.pick(SecondaryWindowKind::RenamePrompt)
             .and_then(|port| port.prompt_text_allow_empty(owner, title, label, initial))
+    }
+
+    /// Rust-only (E6): picked like [`prompt_text`](Self::prompt_text), so that the kinds stay those of C#.
+    fn show_export_options(&self, owner: Hwnd, request: &ExportDialogRequest) -> Option<ExportDialogResult> {
+        self.pick(SecondaryWindowKind::RenamePrompt)
+            .and_then(|port| port.show_export_options(owner, request))
     }
 
     /// C# `Dispose() => (_native as IDisposable)?.Dispose()`.

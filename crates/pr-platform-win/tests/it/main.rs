@@ -23,6 +23,7 @@ mod dialogs_action_profiles;
 mod dialogs_benchmark_layout;
 mod dialogs_benchmark_results;
 mod dialogs_editor_prompts;
+mod dialogs_export_options;
 mod dialogs_external_editors;
 mod dialogs_folder_picker;
 mod dialogs_painter_geometry;

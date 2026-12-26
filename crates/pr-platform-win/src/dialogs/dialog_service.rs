@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use pr_core::abstractions::{BatchReviewItem, DialogService, Log, RenamePromptRequest, SettingsTarget, SkippedEntry};
+use pr_core::edit::export_settings::{ExportDialogRequest, ExportDialogResult};
 use pr_core::settings::external_editors::ExternalEditor;
 use pr_core::settings::shortcuts::ReviewAction;
 use pr_l10n::localizer::Localizer;
@@ -96,6 +97,10 @@ pub trait SecondaryWindowPort {
     }
     /// Rust-only: [`prompt_text`](Self::prompt_text) that also takes a blank box, as `""`.
     fn prompt_text_allow_empty(&self, _owner: Hwnd, _title: &str, _label: &str, _initial: &str) -> Option<String> {
+        None
+    }
+    /// Rust-only (E6): the modal export options dialog over `owner`; `None` as [`DialogService::show_export_options`].
+    fn show_export_options(&self, _owner: Hwnd, _request: &ExportDialogRequest) -> Option<ExportDialogResult> {
         None
     }
     /// C# `IDisposable.Dispose` of the router (`SecondaryWindowPortHost` calls it when the port was created): closes every secondary dialog that is still open. Default: nothing.
@@ -331,6 +336,11 @@ impl DialogService for Win32DialogService {
         self.secondary
             .get()?
             .prompt_default_external_editor((self.owner)(), editors, current_id)
+    }
+
+    /// Rust-only (E6).
+    fn show_export_options(&self, request: &ExportDialogRequest) -> Option<ExportDialogResult> {
+        self.secondary.get()?.show_export_options((self.owner)(), request)
     }
 
     /// Rust-only (L8).
