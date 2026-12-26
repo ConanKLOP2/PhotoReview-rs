@@ -21,7 +21,8 @@ use super::{Healing, RawRecipe, RenderScale};
 
 /// Sets kept of each kind of planes: the picture at rest and the reduced copy of a drag.
 const CAPACITY: usize = 2;
-/// Healed pictures kept: with the original on screen, a slider renders the preview and then the original again.
+/// Healed pictures kept: with the original on screen, a slider renders the preview and then the original again. While
+/// one spot is changed again and again, one of them is the picture of the spots before it.
 const HEALED_CAPACITY: usize = 2;
 /// Range maps kept, as the sets of planes.
 const RANGE_CAPACITY: usize = 2;
@@ -61,9 +62,20 @@ struct Healed {
     source: i64,
     healing: Healing,
     picture: Arc<PixelBuffer>,
+    /// Made of the spots before a changed one, for the next change of it: not the picture of any look shown.
+    start: bool,
 }
 
-/// At most two sets of planes of each kind, two healed pictures (of one [`Healing`], or of one it grew from) and two
+/// What [`PlaneLease::find_healed`] knows of a healed picture that is asked for.
+#[derive(Debug, Default)]
+struct Found {
+    /// The kept picture with the most spots it grew from, and how many it has.
+    kept: Option<(Arc<PixelBuffer>, usize)>,
+    /// How many spots it starts with alike with a picture kept until now.
+    alike: usize,
+}
+
+/// At most two sets of planes of each kind, two healed pictures (of one [`Healing`], or of spots it starts with) and two
 /// range maps (in each, the one used last at the end), and one mask stage.
 #[derive(Debug, Default)]
 pub struct PlaneCache {
@@ -181,47 +193,67 @@ impl PlaneLease {
         work()
     }
 
-    /// The healed picture of `source` that is `healing`, or the one it grew from, with the spots it still lacks.
-    /// Pictures that are neither are freed here, and the oldest one when there is no room for `source`, before the
-    /// successor is allocated.
-    fn find_healed<'a>(&self, source: i64, healing: &'a Healing) -> Option<(Arc<PixelBuffer>, &'a [Spot])> {
+    /// The healed picture of `source` that is `healing`, or the one it grew from. Pictures that are neither are freed
+    /// here, and the oldest one when there is no room for `source`, before the successor is allocated.
+    fn find_healed(&self, source: i64, healing: &Healing) -> Found {
         let mut state = self.cache.lock();
         if state.generation != self.generation {
-            return None;
+            return Found::default();
         }
+        let alike = state
+            .healed
+            .iter()
+            .filter(|healed| healed.source == source)
+            .filter_map(|healed| healing.common_spots(&healed.healing))
+            .max()
+            .unwrap_or(0);
         state.healed.retain(|healed| healing.tail_of(&healed.healing).is_some());
-        let Some(at) = state.healed.iter().position(|healed| healed.source == source) else {
+        let longest = state
+            .healed
+            .iter()
+            .enumerate()
+            .filter(|(_, healed)| healed.source == source)
+            .max_by_key(|(_, healed)| healed.healing.spots().len())
+            .map(|(at, _)| at);
+        let Some(at) = longest else {
             if state.healed.len() >= HEALED_CAPACITY {
                 state.healed.remove(0);
             }
-            return None;
+            return Found { kept: None, alike };
         };
         let healed = state.healed.remove(at);
-        let tail = healing.tail_of(&healed.healing)?;
-        let found = Arc::clone(&healed.picture);
+        let kept = Some((Arc::clone(&healed.picture), healed.healing.spots().len()));
         state.healed.push(healed);
-        Some((found, tail))
+        Found { kept, alike }
     }
 
-    fn keep_healed(&self, source: i64, healing: &Healing, picture: &Arc<PixelBuffer>, grown: bool) {
+    fn keep_healed(&self, source: i64, healing: &Healing, picture: &Arc<PixelBuffer>, start: bool, grown: bool) {
         let mut state = self.cache.lock();
         if state.generation != self.generation {
             return;
         }
-        // Another render may have kept something since this one looked.
-        state
-            .healed
-            .retain(|healed| healed.source != source && healing.tail_of(&healed.healing).is_some());
+        // Another render may have kept something since this one looked. The start of `source` stays beside the picture
+        // of a whole look.
+        state.healed.retain(|healed| {
+            healing.tail_of(&healed.healing).is_some() && (healed.source != source || (healed.start && !start))
+        });
         if state.healed.len() >= HEALED_CAPACITY {
-            state.healed.remove(0);
+            let other = state
+                .healed
+                .iter()
+                .position(|healed| !healed.start || healed.source != source);
+            state.healed.remove(other.unwrap_or(0));
         }
         state.healed.push(Healed {
             source,
             healing: healing.clone(),
             picture: Arc::clone(picture),
+            start,
         });
-        state.heals = state.heals.saturating_add(1);
-        state.grown = state.grown.saturating_add(u64::from(grown));
+        if !start {
+            state.heals = state.heals.saturating_add(1);
+            state.grown = state.grown.saturating_add(u64::from(grown));
+        }
     }
 
     fn find_range(&self, buffer: i64, raw: RawRecipe) -> Option<Ranged> {
@@ -316,23 +348,41 @@ pub(super) fn planes<T: Any + Send + Sync>(
 }
 
 /// The healed picture of the buffer `source` and `healing` from the cache leased to this thread, else from `make`,
-/// which gets the kept picture it grew from and the spots that one lacks, when there is one. No lock is held while it
-/// runs.
+/// which applies the given spots to the given kept picture, or without one to a copy of the source with its removals.
+/// A change of a spot also keeps the picture of the spots before it, so that the next change of it applies only that
+/// spot and the ones after it. No lock is held while `make` runs.
 pub(super) fn healed(
     source: i64,
     healing: &Healing,
-    make: impl FnOnce(Option<(&PixelBuffer, &[Spot])>) -> Result<PixelBuffer, LookError>,
+    make: impl Fn(Option<&PixelBuffer>, &[Spot]) -> Result<PixelBuffer, LookError>,
 ) -> Result<Arc<PixelBuffer>, LookError> {
+    let spots = healing.spots();
     let Some(lease) = LEASE.with_borrow(Clone::clone) else {
-        return make(None).map(Arc::new);
+        return make(None, spots).map(Arc::new);
     };
-    let (made, grown) = match lease.find_healed(source, healing) {
-        Some((found, [])) => return Ok(found),
-        Some((kept, tail)) => (make(Some((kept.as_ref(), tail)))?, true),
-        None => (make(None)?, false),
+    let Found { mut kept, alike } = lease.find_healed(source, healing);
+    let grown = kept.is_some();
+    if let Some((found, count)) = &kept
+        && *count == spots.len()
+    {
+        return Ok(Arc::clone(found));
+    }
+    // `alike` below all of them: something after it changed or is new.
+    if alike > kept.as_ref().map_or(0, |(_, count)| *count) && alike < spots.len() {
+        let start = match &kept {
+            Some((picture, count)) => make(Some(picture), &spots[*count..alike])?,
+            None => make(None, &spots[..alike])?,
+        };
+        let start = Arc::new(start);
+        lease.keep_healed(source, &healing.first_spots(alike), &start, true, false);
+        kept = Some((start, alike));
+    }
+    let made = match kept {
+        Some((picture, count)) => make(Some(&picture), &spots[count..])?,
+        None => make(None, spots)?,
     };
     let made = Arc::new(made);
-    lease.keep_healed(source, healing, &made, grown);
+    lease.keep_healed(source, healing, &made, false, grown);
     Ok(made)
 }
 

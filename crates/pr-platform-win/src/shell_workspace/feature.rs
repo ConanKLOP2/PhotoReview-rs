@@ -22,7 +22,7 @@ use pr_app::workspace::palette::WorkspacePalette;
 use pr_app::workspace::panels::filmstrip::Followed;
 use pr_app::workspace::panels::{
     self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, crop, curve, develop, effects, filmstrip, filter_bar,
-    grid, look_rows, mask_overlay, navigator, tool_strip, upright_guides,
+    grid, look_rows, mask_overlay, navigator, retouch, tool_strip, upright_guides,
 };
 use pr_app::workspace::scene::{GroupId, ItemKind, Scene, WidgetId};
 use pr_app::workspace::snapshot::{PanelCache, compose, develop_values_visible, film_area, grid_area};
@@ -827,6 +827,13 @@ impl WorkspaceFeature {
                 }
                 self.window.invalidate();
             }
+            PanelAction::Retouch(retouch::Action {
+                command: retouch::Command::Portrait(_),
+                ..
+            }) => {
+                inner.update_view_model(|vm| panels::apply(vm, &action));
+                self.open_masks_section(&inner);
+            }
             _ => inner.update_view_model(|vm| panels::apply(vm, &action)),
         }
         // A click inside a section never moves that section under the pointer.
@@ -835,6 +842,21 @@ impl WorkspaceFeature {
         {
             self.tool_followed.set(tool_strip::open_tool(&view_model));
         }
+    }
+
+    /// The sliders of a portrait brush are in the Masks section: a closed one opens, and the column does not scroll.
+    fn open_masks_section(&self, inner: &MainWindowInner) {
+        let masking = inner
+            .view_model()
+            .try_borrow()
+            .is_ok_and(|view_model| tool_strip::open_tool(&view_model) == Some(tool_strip::Tool::Masks));
+        if !masking || !self.ui.borrow().is_collapsed(PanelKind::Masks) {
+            return;
+        }
+        self.ui.borrow_mut().toggle(PanelKind::Masks);
+        self.window.invalidate();
+        self.schedule_refresh();
+        self.store_closed_sections();
     }
 
     /// The place of the grid as the view model has it now; `None` outside the Grid view.

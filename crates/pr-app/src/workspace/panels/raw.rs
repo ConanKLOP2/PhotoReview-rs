@@ -132,10 +132,14 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     }
 }
 
-/// The line for a photo that was not developed. The reason of a lost noise reduction picture is in the UI language.
-pub(crate) fn raw_failed_text(language: &str, reason: &str) -> String {
+/// The line for a photo that was not developed. The reason of a lost noise reduction picture is in the UI language;
+/// with `remake` the line says instead what to do about it.
+pub(crate) fn raw_failed_text(language: &str, reason: &str, remake: bool) -> String {
     let lost;
     let reason = if reason == NOISE_BASE_LOST {
+        if remake {
+            return feature_texts::text_for(language, FeatureText::RawNoiseRemake);
+        }
         lost = feature_texts::text_for(language, FeatureText::RawNoiseLost);
         lost.as_str()
     } else {
@@ -160,7 +164,7 @@ fn content(language: &str, info: RawPanelInfo, target: Target, noise: Option<Box
     let state = info.state.as_ref().map(|state| match state {
         RawState::Developing => text(FeatureText::RawDeveloping),
         RawState::Reduced => text(FeatureText::RawReduced),
-        RawState::Failed(reason) => raw_failed_text(language, reason),
+        RawState::Failed(reason) => raw_failed_text(language, reason, true),
     });
     let rows = if on {
         RawField::ALL

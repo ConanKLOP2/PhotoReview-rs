@@ -418,6 +418,8 @@ impl MainViewModel {
         result.merge(self.open_mask_tool(last, false, false));
         if let Some(tool) = self.edit.session.as_mut().and_then(|session| session.masking.as_mut()) {
             tool.removing = true;
+            // What is painted must be seen, also after a mask that hid its red.
+            tool.overlay = true;
             tool.picking = false;
             tool.adding = false;
         }

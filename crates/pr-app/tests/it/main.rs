@@ -317,6 +317,7 @@ mod workspace_crop;
 mod workspace_curve;
 mod workspace_data_panels;
 mod workspace_develop;
+mod workspace_dot_cull;
 mod workspace_filmstrip;
 mod workspace_filters;
 mod workspace_frame;

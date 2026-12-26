@@ -1093,6 +1093,49 @@ fn a_portrait_brush_is_red_only_during_its_stroke() {
 }
 
 #[test]
+fn a_new_brush_paints_also_when_erase_was_left_on() {
+    for kind in [MaskKind::Brush, MaskKind::SoftSkin, MaskKind::Teeth] {
+        let mut env = editing();
+        add(&mut env, MaskKind::Brush);
+        env.vm.toggle_brush_erase();
+        assert!(env.vm.brush().is_some_and(|brush| brush.erase));
+
+        add(&mut env, kind);
+
+        assert!(env.vm.brush().is_some_and(|brush| !brush.erase), "{kind:?}");
+    }
+}
+
+#[test]
+fn hidden_rings_of_the_spot_tool_do_not_hide_the_red_of_a_mask() {
+    let mut env = editing();
+    let (photo, epoch) = target(&env);
+    env.vm.toggle_spot_tool(&photo, epoch);
+    env.vm.apply_workspace_command(ReviewCommand::MASK_OVERLAY);
+    assert_eq!(env.vm.mask_tool().map(|tool| tool.overlay), Some(false));
+
+    add(&mut env, MaskKind::Brush);
+
+    assert_eq!(env.vm.mask_tool().map(|tool| tool.overlay), Some(true));
+}
+
+#[test]
+fn the_remove_tool_shows_what_is_painted_whatever_was_hidden_before() {
+    let mut env = editing();
+    let (photo, epoch) = target(&env);
+    env.vm.toggle_spot_tool(&photo, epoch);
+    env.vm.apply_workspace_command(ReviewCommand::MASK_OVERLAY);
+    env.vm.toggle_removal_tool(&photo, epoch);
+    assert_eq!(env.vm.mask_tool().map(|tool| tool.overlay), Some(true));
+    env.vm.close_masks();
+
+    // A portrait brush hides its red by itself.
+    add(&mut env, MaskKind::SoftSkin);
+    env.vm.toggle_removal_tool(&photo, epoch);
+    assert_eq!(env.vm.mask_tool().map(|tool| tool.overlay), Some(true));
+}
+
+#[test]
 fn the_portrait_brush_texts_are_in_both_languages() {
     for text in [
         WorkspaceText::SoftSkin,

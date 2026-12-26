@@ -11,7 +11,7 @@
 //! the mask, and every new position is added to it from the recipe the press began with. A full photo takes no more
 //! points; nothing is trimmed.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use pr_core::edit::local::{
     BRUSH_RADIUS_MAX, BRUSH_RADIUS_MIN, LOCAL_FEATHER_MAX, Locals, MAX_BRUSH_POINTS, MAX_MASKS, MAX_RANGE_COLORS,
@@ -81,6 +81,21 @@ pub fn find_spot_source(
             None
         }
     }
+}
+
+/// Runs `finder` for one search at a time, holding `turn`: each search makes a full-size copy of the picture with the
+/// spots applied, and clicks faster than the searches must not add those copies up. A search dropped while it waited
+/// does not run.
+pub fn one_search_at_a_time(turn: Arc<Mutex<()>>, finder: SpotFinder) -> SpotFinder {
+    Arc::new(
+        move |base: &PlatformImage, look: &EditLook, target: Point, radius: i32, cancel: &CancelToken| {
+            let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
+            if cancel.is_canceled() {
+                return None;
+            }
+            finder(base, look, target, radius, cancel)
+        },
+    )
 }
 
 /// What the next spot is like. Kept while the window lives; not part of any recipe.
@@ -275,6 +290,9 @@ pub(super) fn brush_load(locals: &Locals) -> (usize, usize) {
         (strokes + 1, points + stroke.points.len())
     })
 }
+
+/// [`MaskTool::selected`] in the spot tool while no spot is selected.
+const NO_SPOT: usize = usize::MAX;
 
 /// The open mask tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -488,7 +506,12 @@ impl MainViewModel {
                 .is_some_and(|mask| colors_of(mask).is_some());
         Some(MaskTool {
             picking,
-            selected: tool.selected.min(count.saturating_sub(1)),
+            // A step back can take the selected spot away: another one must not take its place under the wheel.
+            selected: if tool.spots && tool.selected >= count {
+                NO_SPOT
+            } else {
+                tool.selected.min(count.saturating_sub(1))
+            },
             // A reset can drop the added mask: nothing is left to place.
             fresh: tool.fresh && !tool.removing && tool.selected < count,
             ..tool
@@ -563,6 +586,10 @@ impl MainViewModel {
             locals.masks.push(Arc::new(new_mask(kind)));
         }));
         if self.masks().len() > count {
+            // Erase left on from another brush would make the new one paint nothing.
+            if kind == MaskKind::Brush || portrait {
+                self.edit.brush.erase = false;
+            }
             if let Some(radius) = kind.brush_radius() {
                 self.edit.brush.radius = radius.clamp(BRUSH_RADIUS_MIN, BRUSH_RADIUS_MAX);
             }
@@ -1120,6 +1147,7 @@ impl MainViewModel {
             }
             ReviewCommand::MASK_OVERLAY => self.toggle_mask_overlay(),
             ReviewCommand::MASK_NO_RECYCLE if self.is_spotting() => self.refuse_in_tool(WorkspaceText::SpotNoRecycle),
+            ReviewCommand::MASK_NO_RECYCLE if self.is_removing() => self.refuse_in_tool(WorkspaceText::RemoveNoRecycle),
             ReviewCommand::MASK_NO_RECYCLE => self.refuse_in_tool(WorkspaceText::MaskNoRecycle),
             ReviewCommand::MASK_NO_RATING => self.refuse_in_tool(WorkspaceText::MaskNoRating),
             _ => ChangeSet::default(),
@@ -1187,15 +1215,16 @@ impl MainViewModel {
         }
         let mut result = self.close_crop();
         result.merge(self.interrupt_mask_drag());
-        let last = self.spots().len().saturating_sub(1);
-        result.merge(self.open_mask_tool(last, false, true));
+        // No spot is selected on opening: the wheel then chooses the size before the first click.
+        result.merge(self.open_mask_tool(NO_SPOT, false, true));
+        self.edit.end_notches();
         self.retire_press();
         result
     }
 
     /// A click on the photo at the fraction `at` of the picture on screen, in the spot tool: on the target of a spot it
-    /// selects that one, anywhere else it places a new one, which appears when its source is found. Refused like a mask
-    /// drag, and beyond [`MAX_SPOTS`].
+    /// selects that one, or lets it go when it is the selected one; anywhere else it places a new one, which appears when
+    /// its source is found. Refused like a mask drag, and beyond [`MAX_SPOTS`].
     pub fn place_spot(&mut self, photo: &str, folder_epoch: i64, at: PointD) -> ChangeSet {
         if !self.takes_mask_commands(photo, folder_epoch) || !self.is_spotting() || self.close_deferred.get() {
             return ChangeSet::default();
@@ -1211,9 +1240,11 @@ impl MainViewModel {
             return result;
         }
         if let Some(index) = spot_at(&spots, target, upright) {
+            let again = self.selected_spot().is_some_and(|(selected, _)| selected == index);
             if let Some(tool) = self.edit.session.as_mut().and_then(|session| session.masking.as_mut()) {
-                tool.selected = index;
+                tool.selected = if again { NO_SPOT } else { index };
             }
+            self.edit.end_notches();
             self.retire_press();
             result.merge(self.crop_changed());
             return result;
@@ -1330,11 +1361,17 @@ impl MainViewModel {
                 locals.spots.remove(index);
             }
         });
-        if self.spots().len() < count {
+        let left = self.spots().len();
+        if left < count {
             if let Some(at) = selected
                 && let Some(tool) = self.edit.session.as_mut().and_then(|session| session.masking.as_mut())
             {
-                tool.selected = if at > index { at - 1 } else { at };
+                // Deleting the last one of the list selects the one before it.
+                tool.selected = if at > index {
+                    at - 1
+                } else {
+                    at.min(left.saturating_sub(1))
+                };
             }
             self.retire_press();
         }
@@ -1410,11 +1447,38 @@ impl MainViewModel {
         })
     }
 
-    /// `[` and `]`: the selected spot smaller (`way` below zero) or larger, and the next one like it; without a
-    /// selected spot the next one only.
-    fn resize_spot(&mut self, way: i32) -> ChangeSet {
-        let Some((index, spot)) = self.selected_spot() else {
-            return self.resize_next_spot(way.signum());
+    /// `[` and `]`, `steps` sizes larger (below zero: smaller): the selected spot, and the next one like it; without a
+    /// selected spot, and while a spot waits for its source, the next one only.
+    pub fn resize_spot(&mut self, steps: i32) -> ChangeSet {
+        self.size_spot(steps, false)
+    }
+
+    /// The wheel. Over a handle of the selected spot (`on_spot`) as [`Self::resize_spot`], but the notches that follow
+    /// each other are one history step. Elsewhere the user is about to place the next spot: its size changes, and the
+    /// selected spot is let go so that the panel and the keys go on from that size.
+    pub fn wheel_spot(&mut self, steps: i32, on_spot: bool) -> ChangeSet {
+        if !on_spot
+            && self.is_spotting()
+            && let Some(tool) = self.edit.session.as_mut().and_then(|session| session.masking.as_mut())
+        {
+            tool.selected = NO_SPOT;
+        }
+        self.size_spot(steps, true)
+    }
+
+    fn size_spot(&mut self, steps: i32, wheel: bool) -> ChangeSet {
+        if !self.is_spotting() {
+            return ChangeSet::default();
+        }
+        // While a spot is searched the user is on that one, not on the one selected before it.
+        let selected = self.selected_spot().filter(|_| self.pending_spots().is_empty());
+        let mut radius = selected.map_or(self.edit.spot.radius, |(_, spot)| spot.radius);
+        for _ in 0..steps.unsigned_abs().min(100) {
+            radius = stepped_radius(radius, steps);
+        }
+        let Some((index, _)) = selected else {
+            self.edit.spot.radius = radius;
+            return self.crop_changed();
         };
         let Some(photo) = self.edit_photo().map(str::to_owned) else {
             return ChangeSet::default();
@@ -1422,22 +1486,11 @@ impl MainViewModel {
         if !self.takes_mask_commands(&photo, self.folder_load_epoch) {
             return ChangeSet::default();
         }
-        let radius = stepped_radius(spot.radius, way);
         self.edit.spot.radius = radius;
-        let mut result = self.change_spot(Gesture::Step, Held::MaskShape, index, |spot| spot.radius = radius);
+        let gesture = if wheel { Gesture::Notch(index) } else { Gesture::Step };
+        let mut result = self.change_spot(gesture, Held::MaskShape, index, |spot| spot.radius = radius);
         result.merge(self.crop_changed());
         result
-    }
-
-    /// The next spot `steps` sizes larger (below zero: smaller). No edit: no spot changes.
-    pub fn resize_next_spot(&mut self, steps: i32) -> ChangeSet {
-        if !self.is_spotting() {
-            return ChangeSet::default();
-        }
-        for _ in 0..steps.unsigned_abs().min(100) {
-            self.edit.spot.radius = stepped_radius(self.edit.spot.radius, steps);
-        }
-        self.crop_changed()
     }
 
     /// Backspace: a spot still searched is the newest one, so it goes first; then the selected one.
@@ -1476,7 +1529,11 @@ impl MainViewModel {
     /// Opens the tool, or moves its selection. The photo is fitted when it opens, so all of it is in reach.
     pub(super) fn open_mask_tool(&mut self, selected: usize, fresh: bool, spots: bool) -> ChangeSet {
         let opens = !self.is_masking();
-        let overlay = self.mask_tool().is_none_or(|tool| tool.overlay);
+        // Red or rings hidden in one tool say nothing about another: its painting could not be seen.
+        let overlay = self
+            .mask_tool()
+            .filter(|tool| tool.spots == spots && !tool.removing)
+            .is_none_or(|tool| tool.overlay);
         // Another mask leaves picking; the selected one again does not.
         let same = self
             .mask_tool()

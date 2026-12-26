@@ -425,6 +425,15 @@ fn spot_cross(out: &mut Vec<(PointD, PointD)>, centre: Point, radius: i32, scree
 /// A line on screen, from the first point to the second.
 type Line = (PointD, PointD);
 
+/// Whether dots that reach `margin` past the line from `from` to `to` can show inside `area`: most rings of a zoomed
+/// photo lie outside it, and each would cost its dots at every frame.
+pub fn line_reaches(area: RectD, from: PointD, to: PointD, margin: f64) -> bool {
+    from.x.max(to.x) >= area.x - margin
+        && from.x.min(to.x) <= area.right() + margin
+        && from.y.max(to.y) >= area.y - margin
+        && from.y.min(to.y) <= area.bottom() + margin
+}
+
 /// The rings and the handles of the spot tool; `rings` false hides the rings of the placed spots.
 fn spot_marks(vm: &MainViewModel, rings: bool, screen: &Screen) -> (Vec<Line>, Vec<(MaskHandle, PointD)>) {
     let selected = vm.selected_spot();
@@ -843,8 +852,11 @@ pub enum Command {
     DragEnd,
     /// A click on the photo in the spot tool, at this fraction of it.
     Spot(PointD),
-    /// The wheel over the photo in the spot tool, in sizes of the next spot.
-    SpotSize(i32),
+    /// The wheel over the photo in the spot tool, in spot sizes; `on_spot`: over a handle of the selected spot.
+    SpotSize {
+        steps: i32,
+        on_spot: bool,
+    },
     /// The target, or the source, of the selected spot is this far from where it was pressed.
     MoveSpot {
         source: bool,
@@ -1046,8 +1058,9 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
             (command, target)
         }
         Outcome::BrushSize { id, steps } if frame.spots => {
-            let (_, target) = of(id.index)?;
-            (Command::SpotSize(steps), target)
+            let (code, target) = of(id.index)?;
+            let on_spot = code != AREA_CODE;
+            (Command::SpotSize { steps, on_spot }, target)
         }
         Outcome::Click { id, at, .. } if frame.brush.is_some() => {
             let (_, target) = of(id.index)?;
@@ -1110,7 +1123,7 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
     let gesture = Some(action.target.gesture);
     // A click or the wheel is on the photo also after a spot arrived.
     let on_area =
-        matches!(action.command, Command::Spot(_) | Command::SpotSize(_)) && vm.spot_area_gesture() == gesture;
+        matches!(action.command, Command::Spot(_) | Command::SpotSize { .. }) && vm.spot_area_gesture() == gesture;
     if vm.edit_gesture() != gesture && !on_area {
         return ChangeSet::default();
     }
@@ -1119,7 +1132,7 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         Command::Drag(drag) => vm.drag_mask(photo, epoch, *drag),
         Command::DragEnd => vm.mask_drag_end(),
         Command::Spot(at) => vm.place_spot(photo, epoch, *at),
-        Command::SpotSize(steps) => vm.resize_next_spot(*steps),
+        Command::SpotSize { steps, on_spot } => vm.wheel_spot(*steps, *on_spot),
         Command::MoveSpot { source, by } => vm.drag_spot(photo, epoch, *source, *by),
         Command::Paint { from, to } => vm.paint_brush(photo, epoch, *from, to),
         Command::Dab(at) => vm.dab_brush(photo, epoch, *at),

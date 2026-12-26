@@ -22,6 +22,8 @@ struct Timeline {
     states: Vec<EditRecipe>,
     /// The index of the current one; the states after it can be redone.
     at: usize,
+    /// The wheel made the newest step, on this spot: its next notch changes that step instead of adding one.
+    notched: Option<usize>,
 }
 
 impl Timeline {
@@ -32,6 +34,7 @@ impl Timeline {
     fn move_to(&mut self, state: usize) -> Option<EditRecipe> {
         let recipe = self.states.get(state)?.clone();
         self.at = state;
+        self.notched = None;
         Some(recipe)
     }
 }
@@ -54,6 +57,7 @@ impl EditHistory {
             of,
             states: vec![before.clone()],
             at: 0,
+            notched: None,
         });
         if !entry.leads_to(of, &before) {
             entry.of = of;
@@ -66,6 +70,38 @@ impl EditHistory {
             entry.states.remove(0);
         }
         entry.at = entry.states.len() - 1;
+        entry.notched = None;
+    }
+
+    /// As [`Self::push`] for a wheel notch on `spot`: notches that follow each other are one step, which goes when they
+    /// lead back to where they began.
+    pub fn push_notch(&mut self, photo: &str, of: Fingerprint, before: EditRecipe, after: EditRecipe, spot: usize) {
+        let key = ignore_case_key(photo);
+        if let Some(entry) = self.photos.get_mut(&key)
+            && entry.notched == Some(spot)
+            && entry.leads_to(of, &before)
+        {
+            // A move in the history ends the notches, so `at` is the newest state.
+            if entry.at.checked_sub(1).and_then(|back| entry.states.get(back)) == Some(&after) {
+                entry.states.pop();
+                entry.at -= 1;
+                entry.notched = None;
+            } else if let Some(newest) = entry.states.get_mut(entry.at) {
+                *newest = after;
+            }
+            return;
+        }
+        self.push(photo, of, before, after);
+        if let Some(entry) = self.photos.get_mut(&key) {
+            entry.notched = Some(spot);
+        }
+    }
+
+    /// The next notch of the wheel begins a step of its own.
+    pub fn end_notches(&mut self) {
+        for entry in self.photos.values_mut() {
+            entry.notched = None;
+        }
     }
 
     /// The recipe before the last change of `photo`, whose recipe is now `current`; `None` at the oldest state.

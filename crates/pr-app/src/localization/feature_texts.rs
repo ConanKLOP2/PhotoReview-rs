@@ -323,6 +323,8 @@ pub enum FeatureText<'a> {
     },
     /// The reason of a photo whose stored noise reduction picture cannot be mixed in; also of its refused export.
     RawNoiseLost,
+    /// The whole line of that photo where "Make again" is at hand; short enough for the RAW panel.
+    RawNoiseRemake,
     /// Menu entry that opens and closes edit mode.
     EditModeEntry,
     CopyEdit,
@@ -972,6 +974,7 @@ pub fn english(text: FeatureText<'_>) -> String {
             format!("Not developed from sensor data, the preview is shown: {reason}")
         }
         FeatureText::RawNoiseLost => NOISE_BASE_LOST.to_owned(),
+        FeatureText::RawNoiseRemake => "Noise reduction picture lost: use Make again".to_owned(),
         FeatureText::EditModeEntry => "Edit mode".to_owned(),
         FeatureText::CopyEdit => "Copy edit settings".to_owned(),
         FeatureText::PasteEdit => "Paste edit settings".to_owned(),
@@ -1192,6 +1195,7 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
             format!("Chưa phát triển được từ dữ liệu cảm biến, đang hiện ảnh xem trước: {reason}")
         }
         FeatureText::RawNoiseLost => "ảnh khử nhiễu đã lưu bị mất, hỏng hoặc không khớp với ảnh này".to_owned(),
+        FeatureText::RawNoiseRemake => "Ảnh khử nhiễu đã mất hoặc hỏng: bấm Tạo lại".to_owned(),
         FeatureText::EditModeEntry => "Chế độ chỉnh sửa".to_owned(),
         FeatureText::CopyEdit => "Sao chép thông số chỉnh".to_owned(),
         FeatureText::PasteEdit => "Dán thông số chỉnh".to_owned(),
@@ -1459,6 +1463,7 @@ mod tests {
             FeatureText::RawReduced,
             FeatureText::RawFailed { reason: "R." },
             FeatureText::RawNoiseLost,
+            FeatureText::RawNoiseRemake,
             FeatureText::EditPanelRow {
                 param: EditParam::Exposure,
                 value: -5,

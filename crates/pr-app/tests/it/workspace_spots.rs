@@ -10,7 +10,9 @@ use pr_app::input::primitives::{PointD, RectD};
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
 use pr_app::viewmodels::edit::EditParam;
-use pr_app::viewmodels::main::{MaskKind, SpotFinder, SpotValue, WorkspaceStore, find_spot_source};
+use pr_app::viewmodels::main::{
+    MaskKind, SpotFinder, SpotValue, WorkspaceStore, find_spot_source, one_search_at_a_time,
+};
 use pr_app::workspace::builder::{Built, PanelBuilder};
 use pr_app::workspace::interact::{Outcome, PointerEvent, PointerMachine};
 use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot};
@@ -450,11 +452,13 @@ fn a_257th_spot_is_refused_also_while_the_256th_is_searched() {
 fn a_click_on_a_spot_selects_it_and_places_none() {
     let spots = vec![spot_at(25_000, 50_000, 3_000), spot_at(75_000, 50_000, 3_000)];
     let (mut env, asked) = spotting(with_spots(spots));
-    assert_eq!(env.vm.selected_spot().map(|(at, _)| at), Some(1));
+    assert_eq!(env.vm.selected_spot(), None);
 
     place(&mut env, 0.26, 0.5);
-
     assert_eq!(env.vm.selected_spot().map(|(at, _)| at), Some(0));
+    // A second click on it lets it go, so that the wheel sizes the next one.
+    place(&mut env, 0.26, 0.5);
+    assert_eq!(env.vm.selected_spot(), None);
     assert_eq!(env.vm.spots().len(), 2);
     assert!(lock(&asked).is_empty());
 }
@@ -477,6 +481,7 @@ fn a_second_click_on_a_waiting_ring_places_no_second_spot() {
 #[test]
 fn a_click_on_a_handle_is_a_click_on_the_photo_under_it() {
     let (mut env, _) = spotting(with_spots(vec![spot_at(25_000, 50_000, 200)]));
+    place(&mut env, 0.25, 0.5);
     let snapshot = overlay_snapshot(&env);
     let handle = overlay_items(&snapshot)[2].clone();
     // 9 DIP beside the target: inside its grip, outside its ring of 1.2 DIP.
@@ -593,6 +598,7 @@ fn a_reset_drops_the_spots_that_still_wait() {
 #[test]
 fn the_keys_resize_and_remove_the_selected_spot_a_waiting_one_first() {
     let (mut env, _) = spotting(with_spots(vec![spot_at(25_000, 50_000, 1_000)]));
+    place(&mut env, 0.25, 0.5);
     env.vm.apply_workspace_command(ReviewCommand::MASK_LARGER);
     settle(&mut env);
     assert_eq!(env.vm.spots()[0].radius, 1_125);
@@ -684,6 +690,7 @@ fn the_retouch_panel_has_the_rows_of_the_open_tool_only() {
 #[test]
 fn the_sliders_of_the_retouch_panel_set_the_selected_spot() {
     let (mut env, _) = spotting(with_spots(vec![spot_at(25_000, 50_000, 1_000)]));
+    place(&mut env, 0.25, 0.5);
     // Size, feather, then opacity.
     let slider = |env: &MainEnv, at: usize| {
         let (snapshot, built) = retouch_panel(env);
@@ -718,6 +725,7 @@ fn the_sliders_of_the_retouch_panel_set_the_selected_spot() {
 #[test]
 fn a_slider_of_the_retouch_panel_stays_held_while_the_masks_panel_is_collapsed() {
     let (mut env, _) = spotting(with_spots(vec![spot_at(25_000, 50_000, 1_000)]));
+    place(&mut env, 0.25, 0.5);
     let (snapshot, built) = retouch_panel(&env);
     // Size, feather, then opacity.
     let opacity = built
@@ -785,6 +793,14 @@ fn on_photo(env: &mut MainEnv, x: f64, y: f64, steps: Option<i32>) {
     send(env, &snapshot, &area, outcome);
 }
 
+/// The wheel over the target handle of the selected spot.
+fn on_target(env: &mut MainEnv, steps: i32) {
+    let snapshot = overlay_snapshot(env);
+    let handle = overlay_items(&snapshot)[2].clone();
+    let id = handle.id;
+    send(env, &snapshot, &handle, Outcome::BrushSize { id, steps });
+}
+
 fn values(spot: Spot) -> (i32, i32, i32) {
     (spot.radius, spot.feather, spot.opacity)
 }
@@ -811,7 +827,7 @@ fn the_next_spot_has_the_size_feather_and_opacity_of_the_last_change() {
 }
 
 #[test]
-fn the_wheel_sizes_the_next_spot_only_and_makes_no_step() {
+fn the_wheel_sizes_the_selected_spot_and_without_one_the_next() {
     let (mut env, asked) = spotting(EditRecipe::default());
 
     on_photo(&mut env, 0.0, 0.0, Some(2));
@@ -821,11 +837,11 @@ fn the_wheel_sizes_the_next_spot_only_and_makes_no_step() {
     on_photo(&mut env, 0.25, 0.5, None);
     assert_eq!(env.vm.spots()[0].radius, 1_265);
 
-    // The wheel after a spot arrived.
-    on_photo(&mut env, 0.0, 0.0, Some(-1));
+    // The spot that arrived is selected and under the pointer.
+    on_target(&mut env, -1);
     assert_eq!(env.vm.spot_settings().radius, 1_107);
-    assert_eq!(env.vm.spots()[0].radius, 1_265);
-    assert_eq!(states(&env), 2);
+    assert_eq!(env.vm.spots()[0].radius, 1_107);
+    assert_eq!(states(&env), 3);
 
     // A click on the photo still selects a spot and places one; a drag does nothing.
     on_photo(&mut env, 0.75, 0.5, None);
@@ -852,7 +868,7 @@ fn a_spot_has_the_size_of_its_click_and_an_undo_leaves_the_next_size() {
     let (mut env, _) = spotting(EditRecipe::default());
     click(&mut env, 0.25, 0.5);
     hold_searches(&mut env);
-    env.vm.resize_next_spot(1);
+    env.vm.resize_spot(1);
     settle(&mut env);
     assert_eq!(env.vm.spots()[0].radius, 1_000);
     assert_eq!(env.vm.spot_settings().radius, 1_125);
@@ -873,7 +889,7 @@ fn a_spot_has_the_size_of_its_click_and_an_undo_leaves_the_next_size() {
 }
 
 #[test]
-fn the_wheel_over_the_handles_of_a_new_spot_sizes_the_next_one() {
+fn the_wheel_over_the_handles_of_a_new_spot_sizes_it() {
     let (mut env, _) = spotting(EditRecipe::default());
     place(&mut env, 0.25, 0.5);
 
@@ -911,7 +927,144 @@ fn the_wheel_over_the_handles_of_a_new_spot_sizes_the_next_one() {
         },
     );
     assert_eq!(env.vm.spot_settings().radius, 1_125);
+    assert_eq!(env.vm.spots()[0].radius, 1_125);
+}
+
+#[test]
+fn the_wheel_beside_the_selected_spot_sizes_the_next_one_and_the_key_goes_on_from_it() {
+    let (mut env, _) = spotting(EditRecipe::default());
+    place(&mut env, 0.25, 0.5);
+    let before = states(&env);
+
+    on_photo(&mut env, 0.0, 0.0, Some(5));
+    assert_eq!(env.vm.selected_spot(), None, "the panel shows the next size");
+    assert_eq!(env.vm.spot_settings().radius, 1_800);
+    env.vm.apply_workspace_command(ReviewCommand::MASK_LARGER);
+    settle(&mut env);
+
+    assert_eq!(env.vm.spot_settings().radius, 2_025);
     assert_eq!(env.vm.spots()[0].radius, 1_000);
+    assert_eq!(states(&env), before);
+}
+
+#[test]
+fn wheel_notches_that_follow_each_other_are_one_step() {
+    let (mut env, _) = spotting(EditRecipe::default());
+    place(&mut env, 0.25, 0.5);
+    let before = states(&env);
+
+    for _ in 0..5 {
+        on_target(&mut env, 1);
+    }
+    assert_eq!(env.vm.spots()[0].radius, 1_800);
+    assert_eq!(states(&env), before + 1);
+    env.vm.edit_undo();
+    settle(&mut env);
+    assert_eq!(env.vm.spots()[0].radius, 1_000);
+
+    // After a move in the history, and after a key, a notch is a step of its own.
+    env.vm.edit_redo();
+    settle(&mut env);
+    on_target(&mut env, 1);
+    assert_eq!(states(&env), before + 2);
+    env.vm.apply_workspace_command(ReviewCommand::MASK_LARGER);
+    settle(&mut env);
+    on_target(&mut env, 1);
+    assert_eq!(states(&env), before + 4);
+}
+
+#[test]
+fn wheel_notches_that_lead_back_leave_no_step() {
+    let (mut env, _) = spotting(with_spots(vec![spot_at(25_000, 50_000, 200)]));
+    place(&mut env, 0.25, 0.5);
+
+    on_target(&mut env, 1);
+    assert_eq!(env.vm.spots()[0].radius, 250);
+    on_target(&mut env, -1);
+
+    assert_eq!(env.vm.spots()[0].radius, 200);
+    assert_eq!(states(&env), 1);
+}
+
+#[test]
+fn the_wheel_and_the_keys_leave_the_placed_spots_alone_while_one_is_searched() {
+    let (mut env, _) = spotting(EditRecipe::default());
+    place(&mut env, 0.25, 0.5);
+    click(&mut env, 0.75, 0.5);
+    hold_searches(&mut env);
+    let before = states(&env);
+
+    env.vm.wheel_spot(1, true);
+    env.vm.apply_workspace_command(ReviewCommand::MASK_LARGER);
+
+    assert_eq!(env.vm.spot_settings().radius, 1_265);
+    assert_eq!(env.vm.spots()[0].radius, 1_000);
+    assert_eq!(states(&env), before);
+}
+
+#[test]
+fn the_wheel_on_a_newly_opened_tool_sizes_the_next_spot_only() {
+    let (mut env, _) = spotting(with_spots(vec![spot_at(25_000, 50_000, 1_000)]));
+
+    on_photo(&mut env, 0.0, 0.0, Some(1));
+
+    assert_eq!(env.vm.spot_settings().radius, 1_125);
+    assert_eq!(env.vm.spots()[0].radius, 1_000);
+    assert_eq!(states(&env), 0);
+}
+
+#[test]
+fn a_step_back_that_takes_the_selected_spot_selects_no_other() {
+    let (mut env, _) = spotting(EditRecipe::default());
+    place(&mut env, 0.25, 0.5);
+    place(&mut env, 0.75, 0.5);
+    env.vm.edit_undo();
+    settle(&mut env);
+    assert_eq!(env.vm.selected_spot(), None);
+
+    env.vm.wheel_spot(1, true);
+    settle(&mut env);
+
+    assert_eq!(env.vm.spots()[0].radius, 1_000);
+    assert_eq!(env.vm.spot_settings().radius, 1_125);
+    env.vm.edit_redo();
+    settle(&mut env);
+    assert_eq!(env.vm.spots().len(), 2);
+}
+
+#[test]
+fn deleting_the_selected_last_spot_selects_the_one_before_it() {
+    let (mut env, _) = spotting(EditRecipe::default());
+    place(&mut env, 0.25, 0.5);
+    place(&mut env, 0.75, 0.5);
+
+    env.vm.apply_workspace_command(ReviewCommand::MASK_DELETE);
+    settle(&mut env);
+
+    assert_eq!(env.vm.selected_spot().map(|(at, _)| at), Some(0));
+}
+
+#[test]
+fn source_searches_hold_the_turn_and_a_dropped_one_does_not_run() {
+    let turn: Arc<Mutex<()>> = Arc::default();
+    let held = Arc::clone(&turn);
+    let finder = one_search_at_a_time(
+        turn,
+        Arc::new(
+            move |_: &PlatformImage, _: &EditLook, target: Point, _: i32, _: &CancelToken| {
+                assert!(held.try_lock().is_err(), "another search must wait");
+                Some(target)
+            },
+        ),
+    );
+    let image = PlatformImage::Opaque(Arc::new(0_u8));
+    let look = EditLook::default();
+    let target = Point { x: 1, y: 2 };
+
+    assert_eq!(finder(&image, &look, target, 1_000, &CancelToken::new()), Some(target));
+    let dropped = CancelToken::new();
+    dropped.cancel();
+    assert_eq!(finder(&image, &look, target, 1_000, &dropped), None);
 }
 
 #[test]

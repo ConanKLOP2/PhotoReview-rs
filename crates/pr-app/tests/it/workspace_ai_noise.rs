@@ -1194,10 +1194,12 @@ fn a_developed_photo_holds_the_note_back_until_the_denoised_picture_is_up() {
     rig.env.vm.raw_toggle(&photo, epoch);
     settle(&mut rig.env);
 
-    start_and_hold_the_job(&mut rig.env);
-    assert!(rig.env.runner.run_tagged(AI_THREAD), "the job");
-    rig.env.pump();
+    // Held, so that the render cannot be taken over in the pump that ends the job.
+    let gate = end_the_job_and_hold_the_rebuild(&mut rig);
+    assert_eq!(progress(&rig.env), Some(rebuilding()));
+    assert_eq!(note(&rig.env), "");
 
+    gate.open();
     wait_for_the_development(&rig.env);
     assert_eq!(progress(&rig.env), Some(rebuilding()));
     assert_eq!(note(&rig.env), "");
@@ -1223,6 +1225,8 @@ fn a_tool_that_shows_its_own_look_keeps_the_bar_until_the_denoised_picture_is_up
             rig.env.vm.toggle_crop();
             assert!(rig.env.vm.is_cropping());
         }
+        let gate = Gate::new();
+        *lock(&rig.linear.1) = Some(Arc::clone(&gate));
         assert!(rig.env.runner.run_tagged(AI_THREAD), "the job");
         rig.env.pump();
         if before_after {
@@ -1233,6 +1237,7 @@ fn a_tool_that_shows_its_own_look_keeps_the_bar_until_the_denoised_picture_is_up
         assert_eq!(progress(&rig.env), Some(rebuilding()), "{before_after}");
         assert_eq!(note(&rig.env), "", "{before_after}");
 
+        gate.open();
         settle(&mut rig.env);
 
         assert_eq!(progress(&rig.env), None, "{before_after}");
