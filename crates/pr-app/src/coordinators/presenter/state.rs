@@ -25,6 +25,7 @@ use pr_imaging::cache::thumbnails::{ThumbnailCache, ThumbnailResult};
 use pr_imaging::cache_key::ImageCacheKey;
 use pr_imaging::decode_types::{DecodedImage, PlatformImage};
 use pr_imaging::develop::plane_cache::PlaneCache;
+use pr_imaging::develop::{LensProfile, ProfileState};
 use pr_imaging::pixels::PixelBuffer;
 use pr_imaging::service::{PreviewError, PreviewImage, PreviewImageService, PreviewResult};
 
@@ -814,8 +815,17 @@ impl ImagePresenter {
         self.develop.raw_sensor().map(|sensor| sensor.unavailable())
     }
 
-    /// Rust-only: the developed picture of `path` with `recipe`, when this session made one.
-    pub(crate) fn raw_thumbnail(&self, path: &str, recipe: &RawRecipe) -> Option<Arc<PixelBuffer>> {
+    /// Rust-only: what the file of the photo on screen says about its lens profile.
+    pub(crate) fn raw_profile(&self) -> ProfileState {
+        self.develop.raw_profile(&self.clock)
+    }
+
+    /// Rust-only: the developed base of `path` with `recipe` and the lens profile of the file, when this session made one.
+    pub(crate) fn raw_thumbnail(
+        &self,
+        path: &str,
+        recipe: &RawRecipe,
+    ) -> Option<(Arc<PixelBuffer>, Option<Arc<LensProfile>>)> {
         self.develop.raw_sensor()?.thumbnail(&ignore_case_key(path), recipe)
     }
 

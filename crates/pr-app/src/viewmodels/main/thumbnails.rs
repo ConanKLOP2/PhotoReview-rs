@@ -198,13 +198,18 @@ impl MainViewModel {
             return;
         };
         let mut shown = HashMap::new();
+        // Of the developed RAW photos that have one; the looks kept and compared are those of the recipes.
+        let mut profiles = HashMap::new();
         for request in &state.visible {
             if let Some(look) = self.presenter.edit_of(&request.path) {
                 let pixels = if look.raw.is_on() {
                     // Never the preview: it would pass for the developed photo.
-                    let Some(made) = self.presenter.raw_thumbnail(&request.path, &look.raw) else {
+                    let Some((made, profile)) = self.presenter.raw_thumbnail(&request.path, &look.raw) else {
                         continue;
                     };
+                    if let Some(profile) = profile {
+                        profiles.insert(ignore_case_key(&request.path), profile);
+                    }
                     Some(made)
                 } else {
                     loader.get(&request.path)
@@ -247,7 +252,11 @@ impl MainViewModel {
                 let drawn = work
                     .into_iter()
                     .map(|(key, look, pixels)| {
-                        let drawn = catch_job(|| draw(&pixels, &look), |_| None);
+                        let profiled = profiles.get(&key).map(|profile| EditLook {
+                            profile: Some(Arc::clone(profile)),
+                            ..look.clone()
+                        });
+                        let drawn = catch_job(|| draw(&pixels, profiled.as_ref().unwrap_or(&look)), |_| None);
                         EditedThumbnail {
                             key,
                             source: pixels.id(),

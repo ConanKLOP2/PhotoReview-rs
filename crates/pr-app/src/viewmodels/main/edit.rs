@@ -33,6 +33,7 @@ use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::eq_ignore_case;
 use pr_imaging::develop::neutral::{NeutralError, WhiteBalance, pick_white_balance};
+use pr_imaging::develop::{ProfileRefusal, ProfileState};
 
 use super::masks::{BrushSettings, MaskTool, SpotFinder, SpotSearch, find_spot_source};
 use super::state::{ChangeSet, MainEvent, MainViewModel};
@@ -62,6 +63,15 @@ pub struct RawPanelInfo {
     /// The photo shown is not the RAW of its pair: the RAW is to be shown.
     pub pair_hint: bool,
     pub state: Option<RawState>,
+}
+
+/// What the Lens corrections panel shows of the lens profile inside the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LensProfileInfo {
+    /// The recipe applies it.
+    pub on: bool,
+    /// Why the profile the file has is not used; `None`: it can be.
+    pub refused: Option<ProfileRefusal>,
 }
 
 /// Thread names of the three jobs.
@@ -328,7 +338,7 @@ fn before_look(recipe: &EditRecipe) -> EditLook {
             straighten: 0,
         },
         // A RAW developed from its sensor data keeps that base.
-        raw: look.raw,
+        raw: RawRecipe { profile: 0, ..look.raw },
         ..EditLook::default()
     }
 }
@@ -829,6 +839,47 @@ impl MainViewModel {
         })
     }
 
+    /// `None`: the panel says nothing about a lens profile. It does so for a photo developed from sensor data whose
+    /// file carries one.
+    pub fn lens_profile_info(&self) -> Option<LensProfileInfo> {
+        let session = self.edit.session.as_ref()?;
+        let raw = session.handle.as_ref()?.recipe.raw;
+        if !raw.is_on() || !is_raw_path(&session.photo) {
+            return None;
+        }
+        let refused = match self.presenter.raw_profile() {
+            ProfileState::None => return None,
+            ProfileState::Usable(_) => None,
+            ProfileState::Refused(reason) => Some(reason),
+        };
+        Some(LensProfileInfo {
+            on: raw.profile > 0,
+            refused,
+        })
+    }
+
+    /// Switches the lens profile of the file on or off, as one step. It is on only with a sensor development and only
+    /// switched on for a file whose profile can be used.
+    pub fn lens_profile_toggle(&mut self, photo: &str, folder_epoch: i64) -> ChangeSet {
+        if !self.raw_target(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        let Some(info) = self.lens_profile_info().filter(|info| info.refused.is_none()) else {
+            return ChangeSet::default();
+        };
+        let profile = i32::from(!info.on);
+        self.change_edit(Gesture::Step, move |_, mut recipe| {
+            recipe.raw.profile = profile;
+            recipe
+        })
+    }
+
+    /// `look` with the lens profile of the photo on screen, so that a place on screen is found on the photo.
+    pub(super) fn placed_look(&self, mut look: EditLook) -> EditLook {
+        look.profile = self.presenter.raw_profile().usable().cloned();
+        look
+    }
+
     /// A RAW command for `photo` of folder load `folder_epoch` would act on the session now.
     fn raw_target(&self, photo: &str, folder_epoch: i64) -> bool {
         self.takes_commands_for(photo, folder_epoch) && is_raw_path(photo) && self.presenter.raw_unavailable().is_some()
@@ -1164,7 +1215,7 @@ impl MainViewModel {
         if !self.is_picking_neutral() || self.is_before_shown() {
             return None;
         }
-        let look = EditLook::of(&self.edit_recipe()?);
+        let look = self.placed_look(EditLook::of(&self.edit_recipe()?));
         let (width, height) = self.presenter.uncropped_size()?;
         let shown = (
             self.presenter.current_original_width(),

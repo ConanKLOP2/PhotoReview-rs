@@ -5,6 +5,7 @@
 
 use crate::viewmodels::edit::{CROP_RATIOS, EditParam, MixAxis, MixBand, RawField};
 use pr_core::edit::recipe::LENS_MIDPOINT_LIMIT;
+use pr_imaging::develop::ProfileRefusal;
 
 /// Which value a key changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -287,6 +288,12 @@ pub enum FeatureText<'a> {
     },
     /// The JPEG of a RAW pair is shown.
     RawPairHint,
+    /// The switch of the lens profile inside a DNG.
+    LensProfileSwitch,
+    /// Its tooltip.
+    LensProfileTip,
+    /// Why the profile of the file is not used.
+    LensProfileRefused(ProfileRefusal),
     /// The preview is shown while the sensor data is decoded.
     RawDeveloping,
     /// The full view is made from reduced sensor data.
@@ -902,6 +909,23 @@ pub fn english(text: FeatureText<'_>) -> String {
         }
         FeatureText::RawUnavailable { reason } => format!("Not available: {reason}"),
         FeatureText::RawPairHint => "To develop from sensor data, show the RAW of this pair.".to_owned(),
+        FeatureText::LensProfileSwitch => "Use the lens profile in the file".to_owned(),
+        FeatureText::LensProfileTip => {
+            "Corrects distortion and corner light as the DNG file describes them, before the sliders.".to_owned()
+        }
+        FeatureText::LensProfileRefused(reason) => {
+            let reason = match reason {
+                ProfileRefusal::Unreadable => "the file could not be read",
+                ProfileRefusal::Damaged => "its data is damaged",
+                ProfileRefusal::TooLarge => "its data is too large",
+                ProfileRefusal::Unsupported => "it needs a correction this program does not do",
+                ProfileRefusal::Tangential => "it corrects a tilted lens",
+                ProfileRefusal::OffCentre => "its centre is not the middle of the photo",
+                ProfileRefusal::Size => "it was made for another picture size",
+                ProfileRefusal::Values => "it holds values that cannot be right",
+            };
+            format!("Lens profile not used: {reason}.")
+        }
         FeatureText::RawDeveloping => "Developing from sensor data, the preview is shown meanwhile…".to_owned(),
         FeatureText::RawReduced => "Shown from reduced sensor data; an export uses the full size.".to_owned(),
         FeatureText::RawFailed { reason } => {
@@ -1087,6 +1111,23 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::RawCost => "Giải mã dữ liệu cảm biến của tệp RAW: mất vài giây và vài trăm MB bộ nhớ.".to_owned(),
         FeatureText::RawUnavailable { reason } => format!("Không dùng được: {reason}"),
         FeatureText::RawPairHint => "Muốn phát triển từ dữ liệu cảm biến, hãy mở ảnh RAW của cặp này.".to_owned(),
+        FeatureText::LensProfileSwitch => "Dùng hồ sơ ống kính trong tệp".to_owned(),
+        FeatureText::LensProfileTip => {
+            "Sửa méo và độ sáng góc theo mô tả trong tệp DNG, trước khi áp các thanh trượt.".to_owned()
+        }
+        FeatureText::LensProfileRefused(reason) => {
+            let reason = match reason {
+                ProfileRefusal::Unreadable => "không đọc được tệp",
+                ProfileRefusal::Damaged => "dữ liệu bị hỏng",
+                ProfileRefusal::TooLarge => "dữ liệu quá lớn",
+                ProfileRefusal::Unsupported => "cần một phép sửa mà chương trình này không làm",
+                ProfileRefusal::Tangential => "hồ sơ sửa cho ống kính bị lệch nghiêng",
+                ProfileRefusal::OffCentre => "tâm không nằm giữa ảnh",
+                ProfileRefusal::Size => "hồ sơ dành cho kích thước ảnh khác",
+                ProfileRefusal::Values => "có giá trị không thể đúng",
+            };
+            format!("Không dùng hồ sơ ống kính: {reason}.")
+        }
         FeatureText::RawDeveloping => "Đang phát triển từ dữ liệu cảm biến, tạm hiện ảnh xem trước…".to_owned(),
         FeatureText::RawReduced => "Đang hiện từ dữ liệu cảm biến thu nhỏ; khi xuất vẫn dùng đủ kích thước.".to_owned(),
         FeatureText::RawFailed { reason } => {
@@ -1330,6 +1371,16 @@ mod tests {
             FeatureText::RawCost,
             FeatureText::RawUnavailable { reason: "R." },
             FeatureText::RawPairHint,
+            FeatureText::LensProfileSwitch,
+            FeatureText::LensProfileTip,
+            FeatureText::LensProfileRefused(ProfileRefusal::Unreadable),
+            FeatureText::LensProfileRefused(ProfileRefusal::Damaged),
+            FeatureText::LensProfileRefused(ProfileRefusal::TooLarge),
+            FeatureText::LensProfileRefused(ProfileRefusal::Unsupported),
+            FeatureText::LensProfileRefused(ProfileRefusal::Tangential),
+            FeatureText::LensProfileRefused(ProfileRefusal::OffCentre),
+            FeatureText::LensProfileRefused(ProfileRefusal::Size),
+            FeatureText::LensProfileRefused(ProfileRefusal::Values),
             FeatureText::RawDeveloping,
             FeatureText::RawReduced,
             FeatureText::RawFailed { reason: "R." },

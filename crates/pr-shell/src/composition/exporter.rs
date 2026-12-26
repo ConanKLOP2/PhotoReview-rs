@@ -5,11 +5,12 @@
 //! The source photo is only read.
 //!
 //! A RAW developed from its sensor data is decoded in full here and never exported from its preview: without the decoder,
-//! or when it fails, the export is refused.
+//! or when it fails, the export is refused. So is one whose edit asks for a lens profile the file does not give.
 //!
 //! Several requests of one photo (the versions of its edits) are rendered from one decoded picture; when there is no
 //! memory for a second full-size buffer, the photo is read again for each.
 
+use std::borrow::Cow;
 use std::io::{Cursor, Read};
 use std::path::Path;
 use std::sync::Arc;
@@ -27,7 +28,7 @@ use pr_imaging::decode_types::{DecodeBox, DecodeRequest, PlatformImage, SourceBy
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::raw_base::make_base;
 use pr_imaging::develop::render::{LookError, render_look_owned};
-use pr_imaging::develop::{Look, RenderScale};
+use pr_imaging::develop::{LensProfile, Look, ProfileState, RenderScale};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
 use pr_imaging::raw_linear::{HighlightMode, LinearRawDecoder};
 use pr_imaging::service::{PreviewImage, PreviewImageService};
@@ -106,6 +107,21 @@ struct Loaded {
     scale: RenderScale,
     exif: ExportExif,
     preview_only: bool,
+    /// Of a picture developed from sensor data whose edit asks for it.
+    profile: Option<Arc<LensProfile>>,
+}
+
+/// The edit of `request`, with the lens profile of the file when there is one.
+fn look_of<'a>(request: &'a ExportRequest, profile: Option<&Arc<LensProfile>>) -> Cow<'a, Look> {
+    profile.map_or_else(
+        || Cow::Borrowed(&request.edit),
+        |profile| {
+            Cow::Owned(Look {
+                profile: Some(Arc::clone(profile)),
+                ..request.edit.clone()
+            })
+        },
+    )
 }
 
 /// See the module documentation.
@@ -264,14 +280,15 @@ impl WicJpegExporter {
         Ok((image, bytes, preview_only))
     }
 
-    /// The full-size base of a RAW developed with `recipe` from its sensor data, and the bytes of the file.
+    /// The full-size base of a RAW developed with `recipe` from its sensor data, the bytes of the file, and the lens
+    /// profile of the file when `recipe` asks for it.
     fn read_sensor(
         &self,
         path: &str,
         recipe: &RawRecipe,
         fresh: bool,
         cancel: &CancelToken,
-    ) -> Result<(PixelBuffer, SourceBytes), ExportFailure> {
+    ) -> Result<(PixelBuffer, SourceBytes, Option<Arc<LensProfile>>), ExportFailure> {
         let linear = self
             .linear
             .as_ref()
@@ -288,6 +305,19 @@ impl WicJpegExporter {
                 failure
             }
         })?;
+        // An export without the correction the screen showed would be another picture.
+        let profile = if recipe.profile > 0 {
+            match linear.lens_profile(&request, image.width, image.height) {
+                ProfileState::Usable(profile) => Some(profile),
+                state => {
+                    return Err(ExportFailure::Decode(format!(
+                        "the lens profile of the file cannot be applied: {state:?}"
+                    )));
+                }
+            }
+        } else {
+            None
+        };
         let base = make_base(&image, recipe, i64::MAX).map_err(|error| ExportFailure::Process(error.to_string()))?;
         drop(image);
         check(cancel)?;
@@ -296,7 +326,7 @@ impl WicJpegExporter {
         } else {
             self.source_bytes(path)?
         };
-        Ok((base, bytes))
+        Ok((base, bytes, profile))
     }
 
     /// The bytes the pixels and the EXIF come from must be the picture every requested version was made for.
@@ -330,13 +360,14 @@ impl WicJpegExporter {
         let versioned = requests.iter().any(|request| request.version.is_some());
         // A request with sensor values is loaded alone (`export_each`).
         if let Some(raw) = requests.iter().map(|request| request.edit.raw).find(RawRecipe::is_on) {
-            let (base, source) = self.read_sensor(path, &raw, versioned, cancel)?;
+            let (base, source, profile) = self.read_sensor(path, &raw, versioned, cancel)?;
             Self::check_picture(&source, requests)?;
             return Ok(Loaded {
                 pixels: Arc::new(base),
                 scale: RenderScale::FULL,
                 exif: ExportExif::of(&source),
                 preview_only: false,
+                profile,
             });
         }
         let (image, source, preview_only) = self.read(path, versioned, cancel)?;
@@ -364,13 +395,14 @@ impl WicJpegExporter {
             scale,
             exif,
             preview_only,
+            profile: None,
         })
     }
 
-    /// The edit of `request` on `pixels`; a buffer nothing else holds may be painted over.
+    /// `look` on `pixels`; a buffer nothing else holds may be painted over.
     fn render(
         &self,
-        request: &ExportRequest,
+        look: &Look,
         pixels: Arc<PixelBuffer>,
         scale: RenderScale,
         cancel: &CancelToken,
@@ -380,7 +412,7 @@ impl WicJpegExporter {
         if cancel.is_canceled() {
             return Err(LookError::Canceled);
         }
-        let rendered = (self.renderer)(pixels, &request.edit, scale, cancel);
+        let rendered = (self.renderer)(pixels, look, scale, cancel);
         // A cancel wins: nothing is resized for an export that is over.
         if cancel.is_canceled() {
             return Err(LookError::Canceled);
@@ -447,8 +479,10 @@ impl WicJpegExporter {
             scale,
             exif,
             preview_only,
+            profile,
         } = loaded;
-        let rendered = self.render(request, pixels, scale, cancel, stage);
+        let look = look_of(request, profile.as_ref());
+        let rendered = self.render(&look, pixels, scale, cancel, stage);
         self.finish(request, rendered, &exif, preview_only, cancel, stage)
     }
 }
@@ -504,7 +538,8 @@ impl JpegExporter for WicJpegExporter {
                 continue;
             }
             // Shared, so the renderer copies and the decoded picture stays as it is for the next request.
-            let rendered = self.render(request, Arc::clone(&loaded.pixels), loaded.scale, cancel, stage);
+            let look = look_of(request, loaded.profile.as_ref());
+            let rendered = self.render(&look, Arc::clone(&loaded.pixels), loaded.scale, cancel, stage);
             if matches!(rendered, Err(LookError::Pixels(PixelBufferError::OutOfMemory { .. }))) {
                 // No room beside the picture: from here on each request has its own, which may be painted over.
                 share = false;

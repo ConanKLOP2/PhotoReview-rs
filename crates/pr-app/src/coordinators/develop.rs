@@ -58,10 +58,10 @@ use pr_core::sync::CancelToken;
 use pr_core::text::ignore_case_key;
 use pr_core::time::DateTimeUtc;
 use pr_imaging::decode_types::{PlatformImage, SourceBytes};
-use pr_imaging::develop::RenderScale;
 use pr_imaging::develop::plane_cache::{PlaneCache, PlaneLease};
 use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
 use pr_imaging::develop::render::{LookError, healed_base, render_look_cancellable};
+use pr_imaging::develop::{ProfileState, RenderScale};
 use pr_imaging::pixels::PixelBuffer;
 use pr_imaging::service::PreviewImageService;
 
@@ -972,6 +972,18 @@ impl DevelopLoader {
     fn focus_sensor(&self, key: &str) {
         if let Some(sensor) = &self.sensor {
             sensor.focus(key);
+        }
+    }
+
+    /// What the file of the photo on screen says about its lens profile; none before its sensor data was decoded.
+    pub(crate) fn raw_profile(&self, clock: &GenerationClock) -> ProfileState {
+        let current = self
+            .current
+            .as_ref()
+            .filter(|current| clock.is_navigation_current(current.token));
+        match (self.sensor.as_ref(), current) {
+            (Some(sensor), Some(current)) => sensor.profile(&current.key),
+            _ => ProfileState::None,
         }
     }
 
@@ -2454,6 +2466,7 @@ fn develop(
         return None;
     }
     let mut from_sensor = None;
+    let mut profile = None;
     let mut low = false;
     // The base made from sensor data takes the place of the preview before anything else: the spots, the reduced copy
     // and the stages all work on it, and what they keep is known by its buffer.
@@ -2483,6 +2496,7 @@ fn develop(
                     width: made.pixels.width(),
                     limited: made.limited,
                 });
+                profile = made.profile;
                 (PlatformImage::Pixels(made.pixels), made.sensor)
             }
             Err(SensorError::Canceled) if cancel.is_canceled() => return None,
@@ -2505,9 +2519,13 @@ fn develop(
     // The reduced copy is healed already.
     let healed = reduced.is_some() && !look.spots().is_empty();
     let stripped = healed.then(|| look.without_spots());
-    let result = leased(lease, || {
-        renderer(rendered, stripped.as_ref().unwrap_or(&look), scale, cancel)
+    // The profile of the file goes to the renderer only: the look that is kept and compared is that of the recipe.
+    let profiled = profile.map(|profile| EditLook {
+        profile: Some(profile),
+        ..stripped.as_ref().unwrap_or(&look).clone()
     });
+    let drawn = profiled.as_ref().or(stripped.as_ref()).unwrap_or(&look);
+    let result = leased(lease, || renderer(rendered, drawn, scale, cancel));
     let outcome = match result {
         Ok(Some(image)) => Outcome::Edited { look, image },
         // Nothing besides the spots: the healed copy is the picture.
