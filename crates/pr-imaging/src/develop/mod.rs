@@ -12,10 +12,11 @@
 //! ([`presence`], from the planes of [`analysis`], which [`plane_cache`] keeps for the screen), the corner light of the
 //! lens, and masks ([`mask`]: weights, tables and brush raster). [`spot`] removes round spots, before every other
 //! stage. [`raw_base`] makes the 8-bit base of a RAW photo from its linear sensor data. [`neutral`] finds the white balance
-//! that makes a spot of the base grey. [`range`] is what a mask limited by brightness or colour takes from the photo.
+//! that makes a spot of the base grey, [`auto`] light, colour and white balance for the whole photo. [`range`] is what a mask limited by brightness or colour takes from the photo.
 //! [`upright`] finds the perspective from lines drawn on the photo.
 
 pub mod analysis;
+pub mod auto;
 pub mod color;
 pub mod detail;
 pub mod geometry;

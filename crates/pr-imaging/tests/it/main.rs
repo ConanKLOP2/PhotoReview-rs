@@ -18,6 +18,7 @@ mod cache_source_bytes;
 mod decode_types;
 mod decoder_traits;
 mod develop_all_stages;
+mod develop_auto;
 mod develop_cancel;
 mod develop_clarity;
 mod develop_color;
