@@ -14,6 +14,12 @@
 //! anything further is not corrected. Vignetting is interpolated in turn over the focal length, `1 / f-number` and
 //! `1 / distance`, and takes the nearest calibrated aperture and distance outside their ranges; without a distance it
 //! takes [`FAR_DISTANCE`], without an aperture there is no vignetting correction.
+//!
+//! The formulas are those of the Lensfun manual (`group__Lens`, `corrections`), checked on 2026-12-26: distortion and
+//! lateral colour lead from the corrected radius to the one in the taken picture, lateral colour is measured in the
+//! distorted picture, and the vignetting polynomial is the loss of light. The manual does not say how values between two
+//! calibrations are found, so the interpolation here is a choice of its own and may differ a little from other programs.
+//! The optical `center` (no shipped lens has one) and `real-focal` are not read.
 
 use super::database::{Falloff, Lens};
 use super::matching::PhotoLens;
