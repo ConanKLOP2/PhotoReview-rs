@@ -663,6 +663,26 @@ fn a_second_search_replaces_the_first() {
 }
 
 #[test]
+fn a_search_leaves_out_the_spots_there_and_needs_the_open_tool() {
+    let (mut env, fakes) = spotting(with_spots(vec![old_spot()]));
+    assert_eq!(env.vm.blemish_sensitivity(), 40);
+    found(&mut env);
+    let spot = old_spot();
+    let disc = (
+        SpotPoint {
+            x: spot.target.x,
+            y: spot.target.y,
+        },
+        spot.radius,
+    );
+    assert_eq!(lock(&fakes.searches)[0].0.avoid, [disc]);
+
+    env.vm.close_masks();
+    found(&mut env);
+    assert_eq!(lock(&fakes.searches).len(), 1, "the tool is closed");
+}
+
+#[test]
 fn the_end_of_a_drag_of_the_sensitivity_searches_again() {
     let (mut env, fakes) = spotting(EditRecipe::default());
     found(&mut env);
@@ -1008,6 +1028,13 @@ fn the_real_finder_proposes_painted_dots_and_heals_the_chosen_one() {
         spots
             .iter()
             .any(|spot| at(spot.target, RED_DOT) && spot.source != spot.target),
+        "{spots:?}"
+    );
+    // Each source is a place of its own beside its target, not a corner of the photo.
+    assert!(
+        spots.iter().all(|spot| (spot.source.x - spot.target.x).abs() < 20_000
+            && spot.source.x > 1_000
+            && spot.source.y > 1_000),
         "{spots:?}"
     );
     assert!(!spots.iter().any(|spot| at(spot.target, MOLE_DOT)), "{spots:?}");
