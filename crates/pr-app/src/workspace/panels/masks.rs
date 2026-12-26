@@ -25,6 +25,9 @@ use crate::viewmodels::main::{
 };
 use crate::workspace::builder::{GAP, PanelBuilder, ROW};
 use crate::workspace::interact::Outcome;
+use crate::workspace::panels::ai_status::{
+    AI_CANCEL_CODE, DOWNLOAD_CODE, INSTALL_CODE, build_ai_status, wide_button, wrapped,
+};
 use crate::workspace::panels::develop::{self, Target};
 use crate::workspace::panels::{ShellSnapshot, edit_rows};
 use crate::workspace::scene::ItemKind;
@@ -81,17 +84,10 @@ const SWATCH_END: u32 = 165;
 
 const SUBJECT_CODE: u32 = 180;
 const SKY_CODE: u32 = 181;
-pub(super) const DOWNLOAD_CODE: u32 = 182;
-pub(super) const INSTALL_CODE: u32 = 183;
-pub(super) const AI_CANCEL_CODE: u32 = 184;
 const REMAKE_CODE: u32 = 185;
 /// The first of the three rows of each wrapped text.
 const CORRECT_CODE: u32 = 186;
 const STALE_CODE: u32 = 189;
-const PROGRESS_CODE: u32 = 192;
-const NOTE_CODE: u32 = 195;
-/// Three rows for each line of the question about a model.
-const OFFER_CODE: u32 = 200;
 
 const LABEL_HEIGHT: f64 = 18.0;
 const SLIDER_HEIGHT: f64 = 14.0;
@@ -572,19 +568,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     }
 }
 
-/// Three rows for a text that may be longer than the panel is wide; no row for those not needed.
-pub(super) fn wrapped(out: &mut PanelBuilder<'_>, target: &Target, first: u32, text: &str) {
-    out.wrapped_label([first, first + 1, first + 2].map(|code| target.index(code)), text);
-}
-
-/// A full-width button.
-pub(super) fn wide_button(out: &mut PanelBuilder<'_>, id: u32, text: AiText) {
-    let area = out.row(ROW);
-    let text = ai_texts::text_for(out.language(), text);
-    button(out, id, area, text, false);
-}
-
-/// The two buttons of the models, the question about a missing one, the progress and the note.
+/// The two buttons of the models, and the rows of their job.
 fn build_ai(ai: &AiPanelView, target: &Target, out: &mut PanelBuilder<'_>) {
     let area = out.row(ROW);
     let half = ((area.width - GAP) / 2.0).max(0.0);
@@ -605,27 +589,6 @@ fn build_ai(ai: &AiPanelView, target: &Target, out: &mut PanelBuilder<'_>) {
         out.tooltip(target.index(code), tip);
     }
     build_ai_status(ai, target, out);
-}
-
-/// The question about a missing model, the progress of a job and what it said.
-pub(super) fn build_ai_status(ai: &AiPanelView, target: &Target, out: &mut PanelBuilder<'_>) {
-    if let Some(offer) = &ai.offer {
-        for (first, line) in (OFFER_CODE..).step_by(3).zip(&offer.lines) {
-            wrapped(out, target, first, line);
-        }
-        if offer.download {
-            wide_button(out, target.index(DOWNLOAD_CODE), AiText::Download);
-        }
-        wide_button(out, target.index(INSTALL_CODE), AiText::InstallFromFile);
-        wide_button(out, target.index(AI_CANCEL_CODE), AiText::Cancel);
-    }
-    if let Some(progress) = &ai.progress {
-        wrapped(out, target, PROGRESS_CODE, progress);
-        wide_button(out, target.index(AI_CANCEL_CODE), AiText::Cancel);
-    }
-    if let Some(note) = &ai.note {
-        wrapped(out, target, NOTE_CODE, note);
-    }
 }
 
 /// The values a picture mask has besides those of every mask.

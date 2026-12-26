@@ -30,7 +30,11 @@ pub enum AiText {
     Developing,
     NotStored,
     ModelsPanel,
-    Remove,
+    /// Removes what is painted over.
+    RemoveRun,
+    /// Takes the noise reduction out of the edit.
+    NoiseTakeOff,
+    ModelDelete,
     RemoveTitle,
     PickTitle,
     ExportWaits,
@@ -59,7 +63,7 @@ pub enum AiText {
 }
 
 impl AiText {
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 46] = [
         Self::SelectSubject,
         Self::SelectSky,
         Self::SubjectWait,
@@ -78,7 +82,9 @@ impl AiText {
         Self::Developing,
         Self::NotStored,
         Self::ModelsPanel,
-        Self::Remove,
+        Self::RemoveRun,
+        Self::NoiseTakeOff,
+        Self::ModelDelete,
         Self::RemoveTitle,
         Self::PickTitle,
         Self::ExportWaits,
@@ -156,7 +162,9 @@ pub fn text_for(language_code: &str, text: AiText) -> String {
         AiText::Developing => ("Wait until the photo is developed", "Hãy đợi ảnh được dựng xong"),
         AiText::NotStored => ("The mask could not be stored", "Không lưu được vùng chỉnh"),
         AiText::ModelsPanel => ("AI models", "Mô hình AI"),
-        AiText::Remove => ("Remove", "Xoá"),
+        AiText::RemoveRun => ("Remove it", "Xoá khỏi ảnh"),
+        AiText::NoiseTakeOff => ("Take noise reduction off", "Bỏ khử nhiễu"),
+        AiText::ModelDelete => ("Delete model", "Xoá mô hình"),
         AiText::RemoveTitle => ("Remove the model?", "Xoá mô hình?"),
         AiText::PickTitle => ("Choose the model file", "Chọn tệp mô hình"),
         AiText::ExportWaits => (
@@ -165,8 +173,8 @@ pub fn text_for(language_code: &str, text: AiText) -> String {
         ),
         AiText::RemoveTool => ("Remove object", "Xoá vật thể"),
         AiText::RemoveHint => (
-            "Paint over the object and its shadow: what stays outside is drawn into the hole",
-            "Tô lên vật thể và cả bóng của nó: phần nằm ngoài sẽ bị vẽ lan vào chỗ xoá",
+            "Paint over the object and its shadow",
+            "Tô lên vật thể và cả bóng của nó",
         ),
         AiText::RemoveWait => (
             "About 3 to 6 s for each area, up to 26 s more the first time the model is loaded",

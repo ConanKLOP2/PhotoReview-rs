@@ -19,6 +19,8 @@ pub const HEADER: f64 = 24.0;
 pub const PAD: f64 = 8.0;
 /// Space between two rows.
 pub const GAP: f64 = 4.0;
+/// Height of a line of a wrapped text; no space lies between the lines of one text.
+pub const LINE: f64 = 16.0;
 /// Width of a character of the panel font, DIP: an estimate, as no font is measured while a panel is built.
 pub const CHAR_WIDTH: f64 = 6.0;
 /// The item index of a section header; a click on it collapses the section.
@@ -166,6 +168,13 @@ impl<'a> PanelBuilder<'a> {
 
     /// The next full-width row (inside the padding).
     pub fn row(&mut self, height: f64) -> RectD {
+        let rect = self.place(height);
+        self.y += GAP;
+        rect
+    }
+
+    /// As [`row`](Self::row), with no space after it.
+    fn place(&mut self, height: f64) -> RectD {
         self.open_header();
         let rect = RectD {
             x: self.area.x + PAD,
@@ -173,7 +182,7 @@ impl<'a> PanelBuilder<'a> {
             width: (self.area.width - 2.0 * PAD).max(0.0),
             height,
         };
-        self.y += height + GAP;
+        self.y += height;
         rect
     }
 
@@ -196,14 +205,28 @@ impl<'a> PanelBuilder<'a> {
         self.push(index, rect, ItemKind::Label { text }, true);
     }
 
-    /// A text of up to three rows, broken between words: one of `indices` per row, each with the whole text on hover.
+    /// A text of up to three lines, broken between words: one of `indices` per line, each with the whole text on hover.
     pub fn wrapped_label(&mut self, indices: [u32; 3], text: &str) {
         // Not negative, and far below `usize::MAX`.
         let width = ((self.area.width - 2.0 * PAD).max(0.0) / CHAR_WIDTH) as usize;
         for (index, line) in indices.into_iter().zip(wrap(text, width)) {
-            self.label(index, line);
+            let rect = self.place(LINE);
+            self.push(index, rect, ItemKind::Label { text: line }, true);
             self.tooltip(index, text.to_owned());
         }
+        self.y += GAP;
+    }
+
+    /// As [`wrapped_label`](Self::wrapped_label), but takes the room of three lines also for a shorter text or none:
+    /// what follows stays put when the text comes, changes or goes.
+    pub fn reserved_label(&mut self, indices: [u32; 3], text: Option<&str>) {
+        // Before the end is measured: the first row of a panel brings the header.
+        self.open_header();
+        let end = self.y + 3.0 * LINE + GAP;
+        if let Some(text) = text {
+            self.wrapped_label(indices, text);
+        }
+        self.y = end;
     }
 
     pub fn tooltip(&mut self, index: u32, text: String) {

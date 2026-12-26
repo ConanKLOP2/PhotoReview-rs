@@ -12,29 +12,35 @@ use crate::viewmodels::main::{AiNoiseView, ChangeSet, DEFAULT_NOISE_STRENGTH, Ma
 use crate::workspace::builder::{PanelBuilder, ROW};
 use crate::workspace::interact::Outcome;
 use crate::workspace::panels::ShellSnapshot;
+use crate::workspace::panels::ai_status::{self, AI_CANCEL_CODE, DOWNLOAD_CODE, INSTALL_CODE};
 use crate::workspace::panels::develop::{self, Target};
-use crate::workspace::panels::{edit_rows, masks};
+use crate::workspace::panels::edit_rows::{self, CODE_BITS};
+use crate::workspace::panels::masks;
 use crate::workspace::scene::ItemKind;
 
 /// The item ids, above the codes of the rows and buttons of the other Develop panels.
 const SWITCH_CODE: u32 = 140;
 const HINT_CODE: u32 = 141;
-const STATE_CODE: u32 = 142;
 /// The sliders and their texts, plus the place of the value in [`RawField::ALL`].
 const SLIDER_CODE: u32 = 144;
 const LABEL_CODE: u32 = 150;
 
-/// Noise reduction. Its question, progress and note use the codes of [`masks::build_ai_status`].
+/// Noise reduction. Its question, progress and note use the codes of [`ai_status::build_ai_status`].
 const NOISE_RUN_CODE: u32 = 160;
 const NOISE_STRENGTH_CODE: u32 = 161;
 const NOISE_LABEL_CODE: u32 = 162;
 const NOISE_REMAKE_CODE: u32 = 163;
 const NOISE_REMOVE_CODE: u32 = 164;
 /// Three rows each.
-const NOISE_HINT_CODE: u32 = 165;
-const NOISE_SENSOR_CODE: u32 = 168;
+const NOISE_WARNING_CODE: u32 = 165;
 const NOISE_TIME_CODE: u32 = 171;
 const NOISE_REASON_CODE: u32 = 177;
+/// Three rows each: why the switch is unusable, above the sliders; what happens to the photo on screen, at the end.
+const UNAVAILABLE_CODE: u32 = 236;
+const STATE_CODE: u32 = 239;
+const _: () = assert!(
+    UNAVAILABLE_CODE >= ai_status::OFFER_END && UNAVAILABLE_CODE + 3 <= STATE_CODE && STATE_CODE + 3 <= 1 << CODE_BITS
+);
 
 /// Heights of one value's row, as those of the other sliders.
 const LABEL_HEIGHT: f64 = 18.0;
@@ -207,11 +213,8 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
                 *enabled,
             );
             out.tooltip(target.index(SWITCH_CODE), tip.clone());
-            for (code, line) in [(HINT_CODE, reason), (STATE_CODE, state)] {
-                if let Some(line) = line {
-                    out.label(target.index(code), line.clone());
-                    out.tooltip(target.index(code), line.clone());
-                }
+            if let Some(reason) = reason {
+                ai_status::wrapped(out, target, UNAVAILABLE_CODE, reason);
             }
             for ((at, field), (row, value)) in (0_u32..).zip(RawField::ALL).zip(rows) {
                 let area = out.row(LABEL_HEIGHT + SLIDER_HEIGHT);
@@ -243,14 +246,19 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             if let Some(noise) = noise {
                 build_noise(noise, target, reason.is_none(), out);
             }
+            // It comes and goes on its own, and no slider of this panel or of those below may move under the mouse: it
+            // ends the panel, and its room is kept while the switch is on.
+            if !rows.is_empty() || state.is_some() {
+                let ids = [STATE_CODE, STATE_CODE + 1, STATE_CODE + 2].map(|code| target.index(code));
+                out.reserved_label(ids, state.as_deref());
+            }
         }
         Some(Content::NotRaw { target }) => {
             let area = out.row(ROW);
             let text = ai_texts::text_for(out.language(), AiText::NoiseReduce);
-            let button = ItemKind::Button { text, active: false };
-            out.push(target.index(NOISE_RUN_CODE), area, button, false);
+            out.push(target.index(NOISE_RUN_CODE), area, ItemKind::Primary { text }, false);
             let reason = ai_texts::text_for(out.language(), AiText::NoiseOnlyRaw);
-            masks::wrapped(out, target, NOISE_REASON_CODE, &reason);
+            ai_status::wrapped(out, target, NOISE_REASON_CODE, &reason);
         }
     }
 }
@@ -262,33 +270,43 @@ fn build_noise(noise: &AiNoiseView, target: &Target, usable: bool, out: &mut Pan
         let ids = (target.index(NOISE_LABEL_CODE), target.index(NOISE_STRENGTH_CODE));
         masks::slider(out, ids, &label, i32::from(strength), (0, 100));
     }
-    let hint = text(out, AiText::NoiseStrongOnly);
-    masks::wrapped(out, target, NOISE_HINT_CODE, &hint);
     let idle = noise.status.offer.is_none() && noise.status.progress.is_none();
+    // What a run means, on the button that starts one.
+    let mut about = vec![text(out, AiText::NoiseStrongOnly)];
     if idle && usable {
         if noise.turns_on_sensor {
-            let line = text(out, AiText::NoiseSensorToo);
-            masks::wrapped(out, target, NOISE_SENSOR_CODE, &line);
+            about.push(text(out, AiText::NoiseSensorToo));
         }
-        for (first, line) in (NOISE_TIME_CODE..).step_by(3).zip(&noise.estimate) {
-            masks::wrapped(out, target, first, line);
-        }
+        about.extend(noise.estimate.iter().skip(1).cloned());
     }
     if noise.strength.is_some() {
-        if idle && usable {
-            masks::wide_button(out, target.index(NOISE_REMAKE_CODE), AiText::MakeAgain);
+        if usable {
+            // Unusable while a job waits or runs, not gone: "take off" must not move under the mouse.
+            let area = out.row(ROW);
+            let label = text(out, AiText::MakeAgain);
+            let button = ItemKind::Button {
+                text: label,
+                active: false,
+            };
+            out.push(target.index(NOISE_REMAKE_CODE), area, button, idle);
+            // No row says how long it takes here.
+            about.extend(noise.estimate.first().filter(|_| idle).cloned());
+            out.tooltip(target.index(NOISE_REMAKE_CODE), about.join(". "));
         }
-        masks::wide_button(out, target.index(NOISE_REMOVE_CODE), AiText::Remove);
+        ai_status::wide_button(out, target.index(NOISE_REMOVE_CODE), AiText::NoiseTakeOff);
     } else if idle {
-        let area = out.row(ROW);
-        let label = text(out, AiText::NoiseReduce);
-        let button = ItemKind::Button {
-            text: label,
-            active: false,
-        };
-        out.push(target.index(NOISE_RUN_CODE), area, button, usable);
+        ai_status::primary_button(out, target.index(NOISE_RUN_CODE), AiText::NoiseReduce, usable);
+        out.tooltip(target.index(NOISE_RUN_CODE), about.join(". "));
+        // How long it takes.
+        if let Some(time) = noise.estimate.first().filter(|_| usable) {
+            ai_status::wrapped(out, target, NOISE_TIME_CODE, time);
+        }
+    } else if noise.status.offer.is_some() {
+        // The button and its tooltip are gone, and the question does not warn.
+        let warning = text(out, AiText::NoiseStrongOnly);
+        ai_status::wrapped(out, target, NOISE_WARNING_CODE, &warning);
     }
-    masks::build_ai_status(&noise.status, target, out);
+    ai_status::build_ai_status(&noise.status, target, out);
 }
 
 /// The value of the slider with `code`.
@@ -352,9 +370,9 @@ fn noise_command(code: u32, outcome: &Outcome, item: Option<RectD>) -> Option<Co
     match code {
         NOISE_RUN_CODE | NOISE_REMAKE_CODE => Some(Command::Noise),
         NOISE_REMOVE_CODE => Some(Command::NoiseRemove),
-        masks::DOWNLOAD_CODE => Some(Command::AiDownload),
-        masks::INSTALL_CODE => Some(Command::AiInstall),
-        masks::AI_CANCEL_CODE => Some(Command::AiCancel),
+        DOWNLOAD_CODE => Some(Command::AiDownload),
+        INSTALL_CODE => Some(Command::AiInstall),
+        AI_CANCEL_CODE => Some(Command::AiCancel),
         _ => None,
     }
 }
