@@ -10,7 +10,7 @@ use pr_app::coordinators::develop::render_platform_image;
 use pr_app::coordinators::export::{
     ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, ExportVersion, Exported, JpegExporter,
 };
-use pr_app::coordinators::lens_lookup::{LensAnswers, LensBackend};
+use pr_app::coordinators::lens_lookup::{LensAnswers, LensBackend, LensRefusal};
 use pr_core::abstractions::{FileSystem, NullLog, SourceReadPriority};
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::{Watermark, WatermarkAnchor, WatermarkSource};
@@ -1337,11 +1337,17 @@ fn an_export_applies_the_lens_profile_as_the_screen_does_and_refuses_without_it(
     assert_eq!(*lock(&encoded), [screen.bytes().expect("bytes").to_vec()]);
     assert_ne!(screen.bytes().expect("bytes"), base.bytes().expect("bytes"));
 
-    for state in [ProfileState::None, ProfileState::Refused(ProfileRefusal::Damaged)] {
+    for (state, expected) in [
+        (ProfileState::None, None),
+        (
+            ProfileState::Refused(ProfileRefusal::Damaged),
+            Some(ProfileRefusal::Damaged),
+        ),
+    ] {
         let (without, encoded) = exporter(disk.clone(), Arc::new(Decoder::default()));
         let without = without.with_linear(Arc::new(Linear(Some(sensor.clone()), state)));
 
-        assert!(matches!(run(&without, &request), Err(ExportFailure::Decode(_))));
+        assert_eq!(run(&without, &request), Err(ExportFailure::LensProfile(expected)));
         assert!(lock(&encoded).is_empty());
     }
 }
@@ -1423,11 +1429,17 @@ fn an_export_corrects_by_the_lens_database_as_the_screen_does_and_refuses_withou
 
     let unknown = Arc::new(LensExif("Zeta 35mm", Mutex::new(0)));
     let refusing = [
-        None,
-        Some(lens_answers(&root.join("gone"), &disk, &exif)),
-        Some(lens_answers(root.path(), &disk, &unknown)),
+        (None, LensRefusal::NotInstalled),
+        (
+            Some(lens_answers(&root.join("gone"), &disk, &exif)),
+            LensRefusal::NotInstalled,
+        ),
+        (
+            Some(lens_answers(root.path(), &disk, &unknown)),
+            LensRefusal::UnknownLens,
+        ),
     ];
-    for answers in refusing {
+    for (answers, expected) in refusing {
         let (without, encoded) = exporter(disk.clone(), textured_decoder());
         let without = match answers {
             Some(answers) => without.with_lens(answers),
@@ -1437,7 +1449,7 @@ fn an_export_corrects_by_the_lens_database_as_the_screen_does_and_refuses_withou
         // One file without the answer does not stop the other of the same photo.
         let results = without.export_each(&[corrected.clone(), plain.clone()], &CancelToken::new(), &|_| {});
 
-        assert!(matches!(results[0], Err(ExportFailure::Decode(_))), "{results:?}");
+        assert_eq!(results[0], Err(ExportFailure::LensDatabase(expected)), "{results:?}");
         assert!(results[1].is_ok(), "{results:?}");
         assert_eq!(lock(&encoded).len(), 1);
     }

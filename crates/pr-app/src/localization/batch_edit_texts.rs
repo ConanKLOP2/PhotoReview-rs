@@ -147,6 +147,21 @@ pub fn summary(code: &str, changed: usize, unchanged: usize, failed: usize) -> S
     )
 }
 
+/// After a paste that switched the lens database on.
+pub fn lens_database_note(code: &str) -> String {
+    pick(
+        code,
+        || {
+            "Photos without a profile in the lens database stay uncorrected and cannot be exported until \"Correct with the lens database\" is off in the Lens corrections panel of the workspace layout."
+                .to_owned()
+        },
+        || {
+            "Ảnh không có hồ sơ trong cơ sở dữ liệu ống kính sẽ không được hiệu chỉnh và không xuất được cho đến khi tắt \"Chỉnh theo cơ sở dữ liệu ống kính\" ở mục Hiệu chỉnh ống kính (bố cục không gian làm việc)."
+                .to_owned()
+        },
+    )
+}
+
 /// The second failed write of one Undo: it is no longer offered.
 pub fn undo_given_up(code: &str) -> String {
     pick(

@@ -17,8 +17,10 @@ use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange};
 use pr_core::edit::versions::Version;
 use pr_core::library::json_store::StoreError;
 use pr_core::sync::CancelToken;
+use pr_imaging::develop::ProfileRefusal;
 
 use super::develop::{EditAnswer, EditLook, EditSource};
+use super::lens_lookup::LensRefusal;
 
 /// Thread name of the export job.
 pub const EXPORT_THREAD: &str = "PhotoReviewRs.Export";
@@ -160,6 +162,10 @@ pub enum ExportFailure {
     SettingsUnreadable,
     /// The sidecar of the photo cannot be read, so its creator or copyright would be missing: nothing is exported.
     PhotoInfo(String),
+    /// The edit asks for the correction of the lens database, which has none for the photo.
+    LensDatabase(LensRefusal),
+    /// The edit asks for the lens profile inside the file; `None`: the file carries none.
+    LensProfile(Option<ProfileRefusal>),
 }
 
 /// Reads a photo and writes its export.

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
 use pr_app::coordinators::lens_lookup::{LensAnswers, LensFound, LensRefusal};
+use pr_app::localization::batch_edit_texts;
 use pr_app::menus::edit::EditAction;
 use pr_app::viewmodels::main::WorkspaceStore;
 use pr_app::workspace::panels::lens::DatabaseSwitch;
@@ -288,6 +289,29 @@ fn paste_lens_correction_carries_the_switch() {
 }
 
 #[test]
+fn paste_lens_correction_says_that_a_photo_without_a_profile_cannot_be_exported() {
+    for (name, noted) in [("x.jpg", true), ("a.jpg", false)] {
+        let mut rig = Rig::open(name, with_the_switch_on());
+        rig.edit_mode();
+        rig.show_panel();
+
+        for action in [EditAction::Copy, EditAction::PasteLens] {
+            let state = rig.env.vm.edit_menu_state().expect("a quick edit menu");
+            rig.env.vm.apply_edit_action(&state.photo, state.folder_epoch, &action);
+            rig.settle();
+        }
+
+        let note = batch_edit_texts::lens_database_note("en");
+        assert_eq!(
+            rig.env.vm.status_text() == note,
+            noted,
+            "{name}: {}",
+            rig.env.vm.status_text()
+        );
+    }
+}
+
+#[test]
 fn a_failed_read_is_not_kept_as_the_answer() {
     let env = MainEnv::new();
     let exif = Arc::new(Exif::default());
@@ -365,6 +389,21 @@ fn an_answer_is_kept_until_the_file_is_forgotten_and_follows_a_rename() {
     assert_eq!((answers.known(&key), answers.known("new")), (None, Some(found)));
     answers.forget("new");
     assert_eq!(answers.known("new"), None);
+}
+
+#[test]
+fn reads_of_many_other_photos_keep_the_answer_of_the_first() {
+    let env = MainEnv::new();
+    let exif = Arc::new(Exif::default());
+    let answers = LensAnswers::new(backend(env.root.path(), &exif));
+    let first = answers.find("a.jpg", "a");
+    assert!(first.profile().is_some());
+
+    for other in 0..300 {
+        answers.find(&format!("p{other}.jpg"), &format!("p{other}"));
+    }
+
+    assert_eq!(answers.known("a"), Some(first));
 }
 
 #[test]

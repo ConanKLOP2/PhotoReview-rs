@@ -49,6 +49,7 @@ use crate::coordinators::raw_sensor::RawState;
 use crate::coordinators::zoom_detail::{IndicatorDelay, catch_job, default_indicator_delay};
 use crate::input::primitives::PointD;
 use crate::input::review_command::{ReviewCommand, ReviewCommandType};
+use crate::localization::batch_edit_texts;
 use crate::localization::curve_texts::{self, CurveText};
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::range_texts;
@@ -514,7 +515,17 @@ impl MainViewModel {
                 let Some(lens) = self.edit.clipboard.lens() else {
                     return ChangeSet::default();
                 };
-                self.change_edit(Gesture::Step, move |_, recipe| with_lens(&recipe, lens))
+                let mut result = self.change_edit(Gesture::Step, move |_, recipe| with_lens(&recipe, lens));
+                // Rust-only: the switch comes along also where the database has no profile, which an export refuses.
+                let unanswered = !self.batch_edit_running()
+                    && self
+                        .lens_database_info()
+                        .is_some_and(|info| info.on && !matches!(info.found, Some(LensFound::Found { .. })));
+                if unanswered {
+                    let text = self.with_ctx(|ctx| batch_edit_texts::lens_database_note(ctx.texts.code()));
+                    result.merge(self.set_edit_status(text));
+                }
+                result
             }
             EditAction::ApplyPreset(values) => {
                 let values = values.clone();

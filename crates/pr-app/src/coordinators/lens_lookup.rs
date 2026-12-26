@@ -5,7 +5,7 @@
 //! and write time the file had, so that a photo is read once. Everything but [`LensAnswers::known`],
 //! [`LensAnswers::forget`] and [`LensAnswers::rename`] reads files: call it on a worker only.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -13,9 +13,6 @@ use pr_core::abstractions::{FileStat, FileSystem, Log, SourceReadPriority};
 use pr_core::lens::{LensAnswer, LensStore};
 use pr_imaging::develop::DatabaseProfile;
 use pr_imaging::metadata_reader::{ExifRead, ExifReader, exif_from_jpeg_bytes};
-
-/// Most photos whose answer is remembered.
-const MAX_ANSWERS: usize = 256;
 
 /// What a window or an exporter needs to ask the lens database.
 #[derive(Clone)]
@@ -83,8 +80,6 @@ impl LensFound {
 }
 
 struct Known {
-    /// The photo (path key).
-    key: String,
     /// Of the file the answer was made from.
     stat: Option<FileStat>,
     found: LensFound,
@@ -93,8 +88,9 @@ struct Known {
 /// See the module documentation. Shared by the UI thread and the workers.
 pub struct LensAnswers {
     backend: LensBackend,
-    /// Oldest first.
-    known: Mutex<Vec<Known>>,
+    /// By photo (path key). Nothing is dropped for space: the screen maps clicks by the answer for the photo on it,
+    /// which reads of other photos must not take away, and an entry is small.
+    known: Mutex<HashMap<String, Known>>,
     /// Held while a photo is read, so that two jobs of one photo read it once.
     reading: Mutex<()>,
 }
@@ -116,16 +112,13 @@ impl LensAnswers {
         }
     }
 
-    fn entries(&self) -> MutexGuard<'_, Vec<Known>> {
+    fn entries(&self) -> MutexGuard<'_, HashMap<String, Known>> {
         self.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The answer kept for the photo `key`; reads nothing.
     pub fn known(&self, key: &str) -> Option<LensFound> {
-        self.entries()
-            .iter()
-            .find(|known| known.key == key)
-            .map(|known| known.found.clone())
+        self.entries().get(key).map(|known| known.found.clone())
     }
 
     /// The photo `key` was read: what is kept for it says something about its lens.
@@ -141,23 +134,20 @@ impl LensAnswers {
         let stat = self.backend.file_system.get_file_stat(Path::new(path));
         let kept = self
             .entries()
-            .iter()
-            .find(|known| known.key == key && known.stat == stat && !known.found.is_unreadable())
+            .get(key)
+            .filter(|known| known.stat == stat && !known.found.is_unreadable())
             .map(|known| known.found.clone());
         if let Some(found) = kept {
             return found;
         }
         let found = self.read(path, None);
-        let mut entries = self.entries();
-        entries.retain(|known| known.key != key);
-        if entries.len() >= MAX_ANSWERS {
-            entries.remove(0);
-        }
-        entries.push(Known {
-            key: key.to_owned(),
-            stat,
-            found: found.clone(),
-        });
+        self.entries().insert(
+            key.to_owned(),
+            Known {
+                stat,
+                found: found.clone(),
+            },
+        );
         found
     }
 
@@ -196,18 +186,22 @@ impl LensAnswers {
 
     /// The file of `key` changed.
     pub fn forget(&self, key: &str) {
-        self.entries().retain(|known| known.key != key);
+        self.entries().remove(key);
     }
 
     /// Files were renamed (old key to new key): the photos are the same.
     pub fn rename(&self, moved: &HashMap<String, (String, &str)>) {
         let mut entries = self.entries();
         // What was known under a new name belonged to another file.
-        entries.retain(|known| moved.contains_key(&known.key) || !moved.values().any(|(new, _)| *new == known.key));
-        for known in entries.iter_mut() {
-            if let Some((new, _)) = moved.get(&known.key) {
-                known.key.clone_from(new);
+        let taken: HashSet<&str> = moved.values().map(|(new, _)| new.as_str()).collect();
+        let mut renamed = Vec::new();
+        for (key, known) in std::mem::take(&mut *entries) {
+            if let Some((new, _)) = moved.get(&key) {
+                renamed.push((new.clone(), known));
+            } else if !taken.contains(key.as_str()) {
+                entries.insert(key, known);
             }
         }
+        entries.extend(renamed);
     }
 }

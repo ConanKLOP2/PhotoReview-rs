@@ -970,6 +970,12 @@ fn a_pasted_database_switch_turns_the_file_profile_of_each_photo_off() {
     expected.lens = database;
     expected.raw.profile = 0;
     assert_eq!(rig.edits.recipe("1.jpg"), expected);
+    let text = format!(
+        "{} {}",
+        batch_edit_texts::summary("en", 2, 1, 0),
+        batch_edit_texts::lens_database_note("en")
+    );
+    assert_eq!(rig.env.vm.status_text(), text);
 }
 
 #[test]

@@ -71,8 +71,9 @@ pub fn read(vm: &MainViewModel, shell: &ShellSnapshot) -> Snapshot {
         }
         let (look, upright) = vm.guide_frame()?;
         let (width, height) = look.size(upright.0, upright.1);
+        let map = look.point_map(upright.0, upright.1);
         let share = |(x, y): (f64, f64)| {
-            let (x, y) = look.shown_point(x, y, upright.0, upright.1);
+            let (x, y) = map.shown(x, y);
             PointD {
                 x: (x + 0.5) / f64::from(width),
                 y: (y + 0.5) / f64::from(height),

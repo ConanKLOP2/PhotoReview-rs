@@ -1,7 +1,7 @@
 //! Rust-only (no C# counterpart): the selected mask on the photo while the mask tool is open: its red picture, its lines
 //! and its handles, and where a drag of them puts it. Positions go between screen and photo only through
-//! [`EditLook::source_point`] and [`EditLook::shown_point`]. The window paints it; its items are invisible. The picture
-//! is drawn over the photo and is no part of its look, so an export never has it.
+//! [`EditLook::point_map`], one map for all the positions of a set. The window paints it; its items are invisible. The
+//! picture is drawn over the photo and is no part of its look, so an export never has it.
 //!
 //! In the spot tool it shows the rings of the spots instead: a click places or selects one, also on a handle, and a drag
 //! of the handles of the selected one moves its target and its source.
@@ -23,6 +23,7 @@ use pr_core::edit::local::{
     LOCALS_SCALE, MASK_RADIUS_MAX, Mask, POINT_MAX, POINT_MIN, Point, Range, RangeKind, Shape, Spot,
 };
 use pr_core::edit::recipe::RawRecipe;
+use pr_imaging::develop::PointMap;
 use pr_imaging::develop::mask::{BrushRaster, MaskWeight};
 use pr_imaging::develop::range::{RangeMap, range_weight};
 use pr_imaging::develop::spot::RADIUS_DEFAULT;
@@ -206,29 +207,10 @@ pub fn handle_position(shape: &Shape, handle: MaskHandle, size: (i32, i32)) -> O
     })
 }
 
-/// The turning handle: how far along the second axis from the centre it lies, in pixels, and the fraction of the shown
-/// photo there. It leaves its outer place when that is off the photo, where it could not be pressed.
-fn turn_on_screen(shape: &Shape, look: &EditLook, upright: (i32, i32)) -> Option<(f64, PointD)> {
-    let ellipse = Ellipse::of(shape, upright)?;
-    let (ry, arm) = (ellipse.radii.1, TURN_ARM * long_side(upright));
-    let place_at = |along: f64| (along, shown_at(look, upright, ellipse.at(0.0, along)));
-    let inside = |&(_, at): &(f64, PointD)| (0.0..=1.0).contains(&at.x) && (0.0..=1.0).contains(&at.y);
-    let outer = place_at(-ry - arm);
-    // The other end of the axis turns the same ellipse; after it, places inside the ring that are clear of the centre.
-    let others = [ry + arm, -(ry - arm).max(arm), -arm, arm];
-    let found = std::iter::once(outer)
-        .chain(others.into_iter().map(place_at))
-        .find(inside);
-    Some(found.unwrap_or(outer))
-}
-
 /// Where `handle` of `shape` is drawn and pressed, as a fraction of the shown photo; `None` for a handle of another
 /// shape.
 pub fn handle_on_screen(shape: &Shape, handle: MaskHandle, look: &EditLook, upright: (i32, i32)) -> Option<PointD> {
-    if handle == MaskHandle::Turn {
-        return turn_on_screen(shape, look, upright).map(|(_, at)| at);
-    }
-    handle_position(shape, handle, upright).map(|at| shown_at(look, upright, at))
+    Screen::new(look, upright).handle(shape, handle)
 }
 
 /// `shape` with `handle` at the position `at` of the upright photo of `size`.
@@ -292,31 +274,75 @@ fn placed(shape: &Shape, from: (f64, f64), to: (f64, f64), size: (i32, i32)) -> 
     }
 }
 
-/// The fraction of the shown photo at which the position `at` of the upright photo appears.
-fn shown_at(look: &EditLook, upright: (i32, i32), at: (f64, f64)) -> PointD {
-    let (width, height) = look.size(upright.0, upright.1);
-    let (x, y) = look.shown_point(at.0, at.1, upright.0, upright.1);
-    PointD {
-        x: (x + 0.5) / f64::from(width.max(1)),
-        y: (y + 0.5) / f64::from(height.max(1)),
-    }
+/// Places of the upright photo on the photo shown with a look, and back. One is made for a whole set of positions.
+struct Screen {
+    map: PointMap,
+    /// The size of the shown photo.
+    shown: (i32, i32),
+    upright: (i32, i32),
 }
 
-/// The position of the upright photo under the fraction `at` of the shown photo.
-fn source_at(look: &EditLook, upright: (i32, i32), at: PointD) -> (f64, f64) {
-    let (width, height) = look.size(upright.0, upright.1);
-    look.source_point(
-        at.x * f64::from(width) - 0.5,
-        at.y * f64::from(height) - 0.5,
-        upright.0,
-        upright.1,
-    )
+impl Screen {
+    fn new(look: &EditLook, upright: (i32, i32)) -> Self {
+        Self {
+            map: look.point_map(upright.0, upright.1),
+            shown: look.size(upright.0, upright.1),
+            upright,
+        }
+    }
+
+    /// The fraction of the shown photo at which the position `at` of the upright photo appears.
+    fn shown_at(&self, at: (f64, f64)) -> PointD {
+        let (width, height) = self.shown;
+        let (x, y) = self.map.shown(at.0, at.1);
+        PointD {
+            x: (x + 0.5) / f64::from(width.max(1)),
+            y: (y + 0.5) / f64::from(height.max(1)),
+        }
+    }
+
+    /// The position of the upright photo under the fraction `at` of the shown photo.
+    fn source_at(&self, at: PointD) -> (f64, f64) {
+        let (width, height) = self.shown;
+        self.map
+            .source(at.x * f64::from(width) - 0.5, at.y * f64::from(height) - 0.5)
+    }
+
+    /// The stored position under the fraction `at` of the shown photo.
+    fn point_at(&self, at: PointD) -> Point {
+        stored(self.source_at(at), self.upright)
+    }
+
+    /// The turning handle: how far along the second axis from the centre it lies, in pixels, and the fraction of the
+    /// shown photo there. It leaves its outer place when that is off the photo, where it could not be pressed.
+    fn turn(&self, shape: &Shape) -> Option<(f64, PointD)> {
+        let ellipse = Ellipse::of(shape, self.upright)?;
+        let (ry, arm) = (ellipse.radii.1, TURN_ARM * long_side(self.upright));
+        let place_at = |along: f64| (along, self.shown_at(ellipse.at(0.0, along)));
+        let inside = |&(_, at): &(f64, PointD)| (0.0..=1.0).contains(&at.x) && (0.0..=1.0).contains(&at.y);
+        let outer = place_at(-ry - arm);
+        // The other end of the axis turns the same ellipse; after it, places inside the ring that are clear of the
+        // centre.
+        let others = [ry + arm, -(ry - arm).max(arm), -arm, arm];
+        let found = std::iter::once(outer)
+            .chain(others.into_iter().map(place_at))
+            .find(inside);
+        Some(found.unwrap_or(outer))
+    }
+
+    /// [`handle_on_screen`].
+    fn handle(&self, shape: &Shape, handle: MaskHandle) -> Option<PointD> {
+        if handle == MaskHandle::Turn {
+            return self.turn(shape).map(|(_, at)| at);
+        }
+        handle_position(shape, handle, self.upright).map(|at| self.shown_at(at))
+    }
 }
 
 /// The colour, red first, that a click at the fraction `at` of the shown photo picks: the mean of 3 x 3 pixels of the
 /// map around it, so one noisy pixel does not decide.
 pub fn picked_color(look: &EditLook, upright: (i32, i32), map: &RangeMap, at: PointD) -> [u8; 3] {
-    let (x, y) = source_at(look, upright, at);
+    let (x, y) = Screen::new(look, upright).source_at(at);
     let (wide, high) = map.size();
     // One pixel of the map in pixels of the photo. A map is at most 2048 pixels on a side.
     let step = (
@@ -338,17 +364,18 @@ pub fn picked_color(look: &EditLook, upright: (i32, i32), map: &RangeMap, at: Po
 
 /// The stored position under the fraction `at` of the shown photo.
 pub fn spot_point(look: &EditLook, upright: (i32, i32), at: PointD) -> Point {
-    stored(source_at(look, upright, at), upright)
+    Screen::new(look, upright).point_at(at)
 }
 
 /// `point` of a spot moved by `by`, in fractions of the shown photo.
 pub fn moved_spot_point(point: Point, by: PointD, look: &EditLook, upright: (i32, i32)) -> Point {
-    let shown = shown_at(look, upright, place(point, upright));
+    let screen = Screen::new(look, upright);
+    let shown = screen.shown_at(place(point, upright));
     let to = PointD {
         x: shown.x + by.x,
         y: shown.y + by.y,
     };
-    spot_point(look, upright, to)
+    screen.point_at(to)
 }
 
 /// A radius of a spot in pixels of the upright photo, at least one as the renderer draws it.
@@ -370,12 +397,12 @@ pub fn spot_covers(centre: Point, radius: i32, at: Point, upright: (i32, i32)) -
 }
 
 /// The circle of a spot of `radius` at `centre`, as pieces between fractions of the shown photo.
-fn spot_ring(out: &mut Vec<(PointD, PointD)>, centre: Point, radius: i32, look: &EditLook, upright: (i32, i32)) {
-    let (x, y) = place(centre, upright);
-    let radius = spot_radius(radius, upright);
+fn spot_ring(out: &mut Vec<(PointD, PointD)>, centre: Point, radius: i32, screen: &Screen) {
+    let (x, y) = place(centre, screen.upright);
+    let radius = spot_radius(radius, screen.upright);
     let point = |piece: u32| {
         let (sin, cos) = (f64::from(piece) / f64::from(SPOT_PIECES) * std::f64::consts::TAU).sin_cos();
-        shown_at(look, upright, (x + radius * cos, y + radius * sin))
+        screen.shown_at((x + radius * cos, y + radius * sin))
     };
     out.extend((0..SPOT_PIECES).map(|piece| (point(piece), point(piece + 1))));
 }
@@ -384,29 +411,24 @@ fn spot_ring(out: &mut Vec<(PointD, PointD)>, centre: Point, radius: i32, look: 
 type Line = (PointD, PointD);
 
 /// The rings and the handles of the spot tool; `rings` false hides the rings of the placed spots.
-fn spot_marks(
-    vm: &MainViewModel,
-    rings: bool,
-    look: &EditLook,
-    upright: (i32, i32),
-) -> (Vec<Line>, Vec<(MaskHandle, PointD)>) {
+fn spot_marks(vm: &MainViewModel, rings: bool, screen: &Screen) -> (Vec<Line>, Vec<(MaskHandle, PointD)>) {
     let selected = vm.selected_spot();
     let mut lines = Vec::new();
     let mut handles = Vec::new();
     if rings {
         for spot in vm.spots() {
-            spot_ring(&mut lines, spot.target, spot.radius, look, upright);
+            spot_ring(&mut lines, spot.target, spot.radius, screen);
         }
         if let Some((_, spot)) = selected {
-            spot_ring(&mut lines, spot.source, spot.radius, look, upright);
+            spot_ring(&mut lines, spot.source, spot.radius, screen);
         }
     }
     // A spot that waits for its source shows where it was asked for.
     for target in vm.pending_spots() {
-        spot_ring(&mut lines, target, RADIUS_DEFAULT, look, upright);
+        spot_ring(&mut lines, target, RADIUS_DEFAULT, screen);
     }
     if let Some((_, spot)) = selected {
-        let on_screen = |point| shown_at(look, upright, place(point, upright));
+        let on_screen = |point| screen.shown_at(place(point, screen.upright));
         handles.push((MaskHandle::SpotSource, on_screen(spot.source)));
         handles.push((MaskHandle::SpotTarget, on_screen(spot.target)));
     }
@@ -417,21 +439,20 @@ fn spot_marks(
 pub fn dragged_shape(shape: &Shape, drag: MaskDrag, look: &EditLook, upright: (i32, i32)) -> Shape {
     match drag {
         MaskDrag::Handle(handle, by) => {
-            let Some(shown) = handle_on_screen(shape, handle, look, upright) else {
+            let screen = Screen::new(look, upright);
+            let Some(shown) = screen.handle(shape, handle) else {
                 return shape.clone();
             };
             let at = PointD {
                 x: shown.x + by.x,
                 y: shown.y + by.y,
             };
-            moved_handle(shape, handle, source_at(look, upright, at), upright)
+            moved_handle(shape, handle, screen.source_at(at), upright)
         }
-        MaskDrag::Place { from, to } => placed(
-            shape,
-            source_at(look, upright, from),
-            source_at(look, upright, to),
-            upright,
-        ),
+        MaskDrag::Place { from, to } => {
+            let screen = Screen::new(look, upright);
+            placed(shape, screen.source_at(from), screen.source_at(to), upright)
+        }
     }
 }
 
@@ -650,7 +671,8 @@ fn for_each_position(
     (width, height): (i32, i32),
     mut visit: impl FnMut(f64, f64),
 ) {
-    let (shown_width, shown_height) = look.size(upright.0, upright.1);
+    let screen = Screen::new(look, upright);
+    let (shown_width, shown_height) = screen.shown;
     let length = |side: i32| usize::try_from(side).unwrap_or(0);
     let (wide, high) = (length(width), length(height));
     let (columns, lines) = (wide.div_ceil(MAP_STEP) + 1, high.div_ceil(MAP_STEP) + 1);
@@ -661,7 +683,7 @@ fn for_each_position(
         for column in 0..columns {
             let x = node(column, width, shown_width);
             let y = node(line, height, shown_height);
-            map.push(look.source_point(x, y, upright.0, upright.1));
+            map.push(screen.map.source(x, y));
         }
     }
     let mix = |a: (f64, f64), b: (f64, f64), t: f64| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
@@ -710,10 +732,11 @@ fn red_picture(key: &PictureKey, brush: &mut Option<((i32, i32), BrushRaster)>) 
 
 /// The lines of `shape` as pieces between fractions of the shown photo: a gradient's axis and its two ends, or the ring
 /// of a radial mask and the arm of its turning handle.
-fn lines_of(shape: &Shape, look: &EditLook, upright: (i32, i32)) -> Vec<(PointD, PointD)> {
+fn lines_of(shape: &Shape, screen: &Screen) -> Vec<(PointD, PointD)> {
+    let upright = screen.upright;
     let mut out = Vec::new();
     let mut path = |pieces: u32, at: &dyn Fn(f64) -> (f64, f64)| {
-        let point = |piece: u32| shown_at(look, upright, at(f64::from(piece) / f64::from(pieces)));
+        let point = |piece: u32| screen.shown_at(at(f64::from(piece) / f64::from(pieces)));
         out.extend((0..pieces).map(|piece| (point(piece), point(piece + 1))));
     };
     let between = |a: (f64, f64), b: (f64, f64), t: f64| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
@@ -735,7 +758,7 @@ fn lines_of(shape: &Shape, look: &EditLook, upright: (i32, i32)) -> Vec<(PointD,
             let (sin, cos) = (t * std::f64::consts::TAU).sin_cos();
             ellipse.at(ellipse.radii.0 * cos, ellipse.radii.1 * sin)
         });
-        if let Some((along, _)) = turn_on_screen(shape, look, upright) {
+        if let Some((along, _)) = screen.turn(shape) {
             // From the end of the ring on the handle's side.
             let (ring, turn) = (ellipse.at(0.0, ellipse.radii.1.copysign(along)), ellipse.at(0.0, along));
             path(1, &|t| between(ring, turn, t));
@@ -835,8 +858,9 @@ pub fn read(vm: &MainViewModel, shell: &ShellSnapshot) -> Snapshot {
             folder_epoch: vm.workspace_revisions().folder,
             gesture: vm.edit_gesture()?,
         };
+        let screen = Screen::new(&look, upright);
         if tool.spots {
-            let (lines, handles) = spot_marks(vm, tool.overlay, &look, upright);
+            let (lines, handles) = spot_marks(vm, tool.overlay, &screen);
             let area = Target {
                 gesture: vm.spot_area_gesture()?,
                 ..target.clone()
@@ -862,19 +886,19 @@ pub fn read(vm: &MainViewModel, shell: &ShellSnapshot) -> Snapshot {
         };
         let handles = shown_handles
             .iter()
-            .filter_map(|&handle| Some((handle, handle_on_screen(&mask.shape, handle, &look, upright)?)))
+            .filter_map(|&handle| Some((handle, screen.handle(&mask.shape, handle)?)))
             .collect();
         let picture = tool.overlay.then(|| vm.mask_picture(&look, upright, &mask)).flatten();
         let brush = vm.brush().filter(|_| pick.is_none()).map(|brush| {
             let pixels = f64::from(brush.radius) * long_side(upright) / f64::from(LOCALS_SCALE);
-            pixels / f64::from(look.size(upright.0, upright.1).0.max(1))
+            pixels / f64::from(screen.shown.0.max(1))
         });
         Some(Frame {
             area: target.clone(),
             target,
             photo,
             picture,
-            lines: lines_of(&mask.shape, &look, upright),
+            lines: lines_of(&mask.shape, &screen),
             handles,
             spots: false,
             brush,
