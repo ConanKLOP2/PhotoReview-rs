@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+pr-ai.workspace = true
 pr-core.workspace = true
 
 [dev-dependencies]

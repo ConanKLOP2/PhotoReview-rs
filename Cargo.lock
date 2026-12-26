@@ -219,6 +219,7 @@ dependencies = [
 name = "pr-imaging"
 version = "0.1.0"
 dependencies = [
+ "pr-ai",
  "pr-core",
  "pr-test-support",
  "serde_json",

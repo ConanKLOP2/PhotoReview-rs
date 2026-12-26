@@ -508,3 +508,21 @@ fn a_picture_removed_by_another_window_is_written_again_before_it_is_named() {
 
     assert_eq!(locals.get_with(blobs, key).expect("get"), again);
 }
+
+#[test]
+fn an_old_temporary_file_among_the_pictures_is_removed_without_edits_json() {
+    let root = TempRoot::new("pictures-temps");
+    let stores = real(&root);
+    let folder = root.join("edit-blobs");
+    fs::create_dir_all(&folder).expect("folder");
+    let [old, young, other] = ["old.tmp", "young.tmp", "old.other"].map(|name| folder.join(name));
+    for path in [&old, &young, &other] {
+        fs::write(path, b"part").expect("write");
+    }
+    age(&old);
+    age(&other);
+
+    assert_eq!(sweep(&stores), 1);
+
+    assert_eq!([old.exists(), young.exists(), other.exists()], [false, true, true]);
+}

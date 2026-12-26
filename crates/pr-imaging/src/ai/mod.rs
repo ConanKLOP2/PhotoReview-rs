@@ -1,5 +1,5 @@
 //! Pure picture steps before and after the local models (Rust-only): the tensor a model reads, its answer turned into a
-//! mask, and the removal of painted areas. No model, no I/O. Every long loop looks at the [`CancelToken`] it is given.
+//! mask, the removal of painted areas and the noise reduction of sensor data. No model, no I/O. Every long loop looks at the [`CancelToken`] it is given.
 //!
 //! [`CancelToken`]: pr_core::sync::CancelToken
 
@@ -9,8 +9,10 @@ use pr_core::sync::Canceled;
 
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError};
 
+pub mod base_file;
 pub mod holes;
 pub mod input;
+pub mod noise;
 pub mod refine;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

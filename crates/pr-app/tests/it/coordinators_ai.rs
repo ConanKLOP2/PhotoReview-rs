@@ -7,13 +7,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use pr_app::coordinators::ai::{
-    AiAdapter, AiDevice, AiEngine, AiError, AiFailure, AiFeature, AiImage, AiJobs, AiMemory, AiOutput, AiRefusal,
-    AiRequest, AiStage, AiStateStore, AiUnavailable,
+    AiAdapter, AiDevice, AiEngine, AiError, AiFailure, AiFeature, AiJobs, AiMemory, AiNoiseRequest, AiOutput,
+    AiRefusal, AiRequest, AiStage, AiStateStore, AiUnavailable,
 };
 use pr_core::abstractions::{FileStat, FileSystem};
+use pr_core::edit::blob_store::BlobKey;
 use pr_core::sync::CancelToken;
 use pr_imaging::ai::refine::Mask;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
+use pr_imaging::raw_linear::{HighlightMode, LinearImage};
 use pr_test_support::FakeFileSystem;
 
 const PHOTO: &str = r"C:\photos\a.jpg";
@@ -101,12 +103,13 @@ impl AiEngine for Engine {
 
     fn noise(
         &self,
-        image: &AiImage,
+        _: &AiNoiseRequest,
         device: AiDevice,
         _: &CancelToken,
         stage: &dyn Fn(AiStage),
-    ) -> Result<AiImage, AiError> {
-        self.run(device, stage).map(|()| image.clone())
+    ) -> Result<BlobKey, AiError> {
+        self.run(device, stage)?;
+        BlobKey::parse(&"0".repeat(64)).ok_or(AiError::Crashed)
     }
 
     fn end_worker(&self) {
@@ -154,11 +157,16 @@ fn rig() -> Rig {
 }
 
 fn noise() -> AiRequest {
-    AiRequest::Noise(Arc::new(AiImage {
-        width: 1,
-        height: 1,
-        data: vec![0.5; 3],
-    }))
+    AiRequest::Noise(AiNoiseRequest {
+        image: Arc::new(LinearImage {
+            width: 1,
+            height: 1,
+            rgb: vec![32_768; 3],
+            scale: 1.0,
+        }),
+        highlight: HighlightMode::Clip,
+        folder: PathBuf::from(r"C:\data\edit-blobs"),
+    })
 }
 
 fn subject() -> AiRequest {
@@ -265,7 +273,7 @@ fn what_is_missing_is_said_before_the_start() {
 #[test]
 fn memory_is_checked_after_the_idle_worker_has_ended() {
     let rig = rig();
-    // The model, the reserve and the three floats of the answer.
+    // The model, the reserve and the three floats of the one row held.
     let needed = AiFeature::Noise.peak_bytes() + 512 * 1024 * 1024 + 12;
     let little = AiMemory {
         free_ram: u64::MAX,

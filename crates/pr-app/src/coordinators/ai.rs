@@ -10,10 +10,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use pr_core::abstractions::{FileStat, FileSystem};
+use pr_core::edit::blob_store::BlobKey;
 use pr_core::sync::CancelToken;
 use pr_core::text::eq_ignore_case;
+use pr_imaging::ai::noise;
 use pr_imaging::ai::refine::Mask;
 use pr_imaging::pixels::PixelBuffer;
+use pr_imaging::raw_linear::{HighlightMode, LinearImage};
 use serde_json::{Value, json};
 
 /// Thread name of the AI job.
@@ -56,12 +59,14 @@ impl AiFeature {
     }
 }
 
-/// A picture as three planes (R, G, B) of `width` x `height` values.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AiImage {
-    pub width: u32,
-    pub height: u32,
-    pub data: Vec<f32>,
+/// The sensor data of a RAW to denoise.
+#[derive(Debug, Clone)]
+pub struct AiNoiseRequest {
+    pub image: Arc<LinearImage>,
+    /// How `image` was decoded; stored with the result.
+    pub highlight: HighlightMode,
+    /// The folder of the blob store that takes the result.
+    pub folder: PathBuf,
 }
 
 /// What one job is asked to do. Pictures are upright.
@@ -74,8 +79,7 @@ pub enum AiRequest {
         picture: Arc<PixelBuffer>,
         painted: Vec<u8>,
     },
-    /// Linear Rec.2020.
-    Noise(Arc<AiImage>),
+    Noise(AiNoiseRequest),
 }
 
 impl AiRequest {
@@ -95,7 +99,10 @@ impl AiRequest {
         match self {
             Self::Subject(_) | Self::Sky(_) => 0,
             Self::Fill { painted, .. } => four_each(painted.len()),
-            Self::Noise(image) => four_each(image.data.len()),
+            Self::Noise(request) => {
+                let side = |length: i32| u32::try_from(length).unwrap_or(0);
+                noise::working_bytes(side(request.image.width), side(request.image.height))
+            }
         }
     }
 }
@@ -105,7 +112,8 @@ pub enum AiOutput {
     /// `None`: nothing of the kind was found.
     Mask(Option<Mask>),
     Filled(PixelBuffer),
-    Denoised(AiImage),
+    /// The stored denoised picture (`pr_imaging::ai::base_file`); no edit names it yet.
+    Denoised(BlobKey),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,11 +221,11 @@ pub trait AiEngine: Send + Sync {
 
     fn noise(
         &self,
-        image: &AiImage,
+        request: &AiNoiseRequest,
         device: AiDevice,
         cancel: &CancelToken,
         stage: &dyn Fn(AiStage),
-    ) -> Result<AiImage, AiError>;
+    ) -> Result<BlobKey, AiError>;
 
     /// Ends the idle worker. Does not wait for a running call, which ends by its cancel token.
     fn end_worker(&self);
@@ -335,7 +343,7 @@ fn call(
         AiRequest::Fill { picture, painted } => engine
             .fill(picture, painted, device, cancel, stage)
             .map(AiOutput::Filled),
-        AiRequest::Noise(image) => engine.noise(image, device, cancel, stage).map(AiOutput::Denoised),
+        AiRequest::Noise(request) => engine.noise(request, device, cancel, stage).map(AiOutput::Denoised),
     }
 }
 

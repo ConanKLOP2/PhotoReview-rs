@@ -33,6 +33,8 @@ const EXTENSION: &str = "json";
 pub const UNUSED_LOCALS_AGE_DAYS: i64 = 30;
 /// Most files one [`LocalStore::remove_unused`] takes away.
 pub const MAX_REMOVED_PER_RUN: usize = 200;
+/// A temporary file among the pictures that was last written longer ago than this has no writer any more.
+const STALE_TEMP_AGE_DAYS: i64 = 1;
 
 /// The name of a stored content: the SHA-256 of its file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -229,7 +231,8 @@ impl LocalStore {
 
     /// [`Self::remove_unused`] that also removes pictures of `blobs`, under the same lock, age and link rules and at most
     /// [`MAX_REMOVED_PER_RUN`] of them. A picture stays when `edits` or any file of local adjustments that is still there
-    /// names it; when one of those files cannot be read, no picture is removed. Returns how many files of both kinds were
+    /// names it; when one of those files cannot be read, no picture is removed. Temporary files a write or job left
+    /// behind among the pictures go after a day, with or without `edits`. Returns how many files were
     /// removed.
     pub fn remove_unused_with_blobs(
         &self,
@@ -237,7 +240,32 @@ impl LocalStore {
         blobs: &BlobStore,
         now: DateTimeUtc,
     ) -> Result<usize, StoreError> {
-        self.sweep(edits, Some(blobs), now)
+        let temps = self.remove_stale_temps(blobs.folder(), now);
+        Ok(temps + self.sweep(edits, Some(blobs), now)?)
+    }
+
+    /// No key names a temporary file, so neither `edits.json` nor its lock is needed. A failure leaves it for later.
+    fn remove_stale_temps(&self, folder: &Path, now: DateTimeUtc) -> usize {
+        if self.is_link(folder) {
+            return 0;
+        }
+        let Ok(files) = self.file_system.enumerate_files(folder, "*.tmp") else {
+            return 0;
+        };
+        let age = STALE_TEMP_AGE_DAYS * 86_400 * TICKS_PER_SECOND;
+        files
+            .into_iter()
+            .filter(|path| {
+                let written = self.file_system.get_file_stat(path).map(|stat| stat.last_write_utc);
+                // `MIN` stands for a time that could not be read.
+                let is_old = written.is_some_and(|written| {
+                    written != DateTimeUtc::MIN && now.ticks().saturating_sub(written.ticks()) > age
+                });
+                is_old && !self.is_link(path)
+            })
+            .take(MAX_REMOVED_PER_RUN)
+            .filter(|path| self.file_system.delete(path).is_ok())
+            .count()
     }
 
     fn sweep(&self, edits: &EditStore, blobs: Option<&BlobStore>, now: DateTimeUtc) -> Result<usize, StoreError> {
