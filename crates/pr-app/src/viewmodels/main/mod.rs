@@ -19,6 +19,7 @@
 //! | `merge` | Rust-only: "Blend exposures" of the selected photos |
 //! | `edit` | Rust-only (E4): edit mode and its delayed saves |
 //! | `curve` | Rust-only: the tone curve drawn with the mouse in the workspace |
+//! | `range_map` | Rust-only: the colours of the photo for the red picture of a range mask |
 //! | `versions` | Rust-only: the stored versions of the edits of the photo in edit mode |
 //! | `batch` | Rust-only (multi-select): the Delete of the selected photos and its Undo |
 //! | `batch_export` | Rust-only (multi-select): the export of the selected photos |
@@ -45,6 +46,7 @@ mod masks;
 mod merge;
 pub mod navigation;
 pub mod notify_move;
+mod range_map;
 mod rating;
 pub mod rename;
 pub mod rename_prompt;
@@ -66,10 +68,11 @@ pub use library_roots::{FoundView, LibraryDeps, LibraryEvent, RootAction, RootRo
 pub use list_view::{MAX_LIST_PHOTOS, list_view_allows};
 pub use masks::{
     BrushSettings, BrushValue, DEFAULT_FEATHER, MASK_PARAMS, MAX_BRUSH_STROKES, MaskDrag, MaskKind, MaskTool,
-    MaskValue, SpotFinder, SpotValue, find_spot_source, mask_param_range, mask_tone_value,
+    MaskValue, RangeValue, SpotFinder, SpotValue, find_spot_source, mask_param_range, mask_tone_value,
 };
 pub use navigation::{OpenFolderError, OpenPurpose, OwnershipRequest};
 pub use notify_move::{SinkLog, remember_move_copy_folder};
+pub(crate) use range_map::HeldRangeMap;
 pub use searches::{DraftView, FoundRow, RuleField, SearchAction, SearchDone, SearchRow, SearchesEvent, SearchesView};
 pub use selection::SelectKind;
 pub use state::{

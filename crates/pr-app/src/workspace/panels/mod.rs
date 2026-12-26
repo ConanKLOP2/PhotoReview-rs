@@ -154,6 +154,7 @@ macro_rules! registry {
 
         /// What a panel shows.
         #[derive(Debug, Clone, PartialEq)]
+        #[allow(clippy::large_enum_variant)] // One per panel, at most a few dozen, read once per change.
         pub enum PanelSnapshot {
             $($kind($module::Snapshot),)+
         }

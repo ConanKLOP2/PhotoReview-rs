@@ -6,21 +6,28 @@
 //! In the spot tool it shows the rings of the spots instead: a click places or selects one, also on a handle, and a drag
 //! of the handles of the selected one moves its target and its source.
 //!
+//! The red picture of a mask with a range waits for the map of the photo's colours
+//! ([`crate::viewmodels::main`], `range_map`). It keeps the shape weight, the colour and the range weight of every pixel
+//! apart, so that a range slider weighs the colours anew and a drag of the shape only the shape.
+//!
 //! A brush mask has no handles: the photo is painted on. Every position of a drag counts, so the moves of one frame are
 //! handed over together ([`Action::absorb`]).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
-use pr_core::edit::local::{LOCALS_SCALE, MASK_RADIUS_MAX, Mask, POINT_MAX, POINT_MIN, Point, Shape, Spot};
+use pr_core::edit::local::{
+    LOCALS_SCALE, MASK_RADIUS_MAX, Mask, POINT_MAX, POINT_MIN, Point, Range, RangeKind, Shape, Spot,
+};
 use pr_core::edit::recipe::RawRecipe;
 use pr_imaging::develop::mask::{BrushRaster, MaskWeight};
+use pr_imaging::develop::range::{RangeMap, range_weight};
 use pr_imaging::develop::spot::RADIUS_DEFAULT;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
 use crate::coordinators::develop::EditLook;
 use crate::input::primitives::{PointD, RectD};
-use crate::viewmodels::main::{ChangeSet, MainViewModel, MaskDrag, Revisions};
+use crate::viewmodels::main::{ChangeSet, HeldRangeMap, MainViewModel, MaskDrag, Revisions};
 use crate::workspace::builder::PanelBuilder;
 use crate::workspace::interact::Outcome;
 use crate::workspace::panels::ShellSnapshot;
@@ -418,6 +425,8 @@ impl PartialEq for Picture {
 pub struct PictureCache {
     picture: RefCell<Option<(PictureKey, Picture)>>,
     brush: RefCell<Option<((i32, i32), BrushRaster)>>,
+    layers: RefCell<Layers>,
+    ranges_weighed: Cell<u64>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -426,6 +435,33 @@ struct PictureKey {
     upright: (i32, i32),
     shape: Shape,
     invert: bool,
+    range: Option<Range>,
+    /// [`HeldRangeMap::id`]; 0 without a range.
+    map: u64,
+}
+
+/// The geometry of a look and the size of the upright photo: what places the pixels of a picture.
+type Placement = (EditLook, (i32, i32));
+/// One value for every pixel of a picture, row by row, and what they were made of.
+type Layer<K, V> = Option<(K, Vec<V>)>;
+
+/// What the picture of a mask with a range is put together from.
+#[derive(Debug, Default)]
+struct Layers {
+    /// The weight of the shape, by the shape and its inversion.
+    shape: Layer<(Placement, Shape, bool), f32>,
+    /// The colour of the map under the pixel, blue first, by the map.
+    colors: Layer<(Placement, u64), [u8; 3]>,
+    /// The weight of the range, by the map and the range.
+    factors: Layer<(Placement, u64, Range), f32>,
+}
+
+/// The values of `layer`, made anew when `key` is another one.
+fn layer_of<K: PartialEq, V>(layer: &mut Layer<K, V>, key: K, make: impl FnOnce() -> Option<Vec<V>>) -> Option<&[V]> {
+    if layer.as_ref().is_none_or(|(held, _)| *held != key) {
+        *layer = Some((key, make()?));
+    }
+    layer.as_ref().map(|(_, values)| values.as_slice())
 }
 
 impl PictureCache {
@@ -433,10 +469,26 @@ impl PictureCache {
     pub(crate) fn clear(&self) {
         self.picture.borrow_mut().take();
         self.brush.borrow_mut().take();
+        *self.layers.borrow_mut() = Layers::default();
     }
 
-    /// The picture of `mask`; `None` when it cannot be made.
-    pub(crate) fn get(&self, look: &EditLook, upright: (i32, i32), mask: &Mask) -> Option<Picture> {
+    /// How often the colours under a picture were weighed by a range.
+    pub(crate) fn ranges_weighed(&self) -> u64 {
+        self.ranges_weighed.get()
+    }
+
+    /// The picture of `mask`; `None` when it cannot be made, and for a mask with a range without its `map`.
+    pub(crate) fn get(
+        &self,
+        look: &EditLook,
+        upright: (i32, i32),
+        mask: &Mask,
+        map: Option<&HeldRangeMap>,
+    ) -> Option<Picture> {
+        let ranged = match &mask.range {
+            Some(range) => Some((range, map?)),
+            None => None,
+        };
         // Only the geometry of the look places the picture: a slider of a value keeps it.
         let key = PictureKey {
             look: EditLook {
@@ -455,15 +507,66 @@ impl PictureCache {
             upright,
             shape: mask.shape.clone(),
             invert: mask.invert,
+            range: mask.range.clone(),
+            map: ranged.map_or(0, |(_, held)| held.id),
         };
         if let Some((old, picture)) = self.picture.borrow().as_ref()
             && *old == key
         {
             return Some(picture.clone());
         }
-        let picture = Picture(Arc::new(red_picture(&key, &mut self.brush.borrow_mut())?));
+        let buffer = match ranged {
+            Some((range, held)) => self.ranged_picture(&key, range, &held.map)?,
+            None => red_picture(&key, &mut self.brush.borrow_mut())?,
+        };
+        let picture = Picture(Arc::new(buffer));
         *self.picture.borrow_mut() = Some((key, picture.clone()));
         Some(picture)
+    }
+
+    /// [`red_picture`] of a mask with a range: the shape weight times the range weight of the colour under each pixel.
+    fn ranged_picture(&self, key: &PictureKey, range: &Range, map: &RangeMap) -> Option<PixelBuffer> {
+        let (look, upright) = (&key.look, key.upright);
+        let size = picture_size(look, upright)?;
+        let placement = (look.clone(), upright);
+        let mut layers = self.layers.borrow_mut();
+        let Layers { shape, colors, factors } = &mut *layers;
+        let shape = layer_of(shape, (placement.clone(), key.shape.clone(), key.invert), || {
+            let mut brush = self.brush.borrow_mut();
+            let weight = weighed(key, &mut brush)?;
+            let mut out = Vec::new();
+            // In `0..=1`.
+            for_each_position(look, upright, size, |x, y| out.push(weight.at(x, y) as f32));
+            Some(out)
+        })?;
+        let colors = layer_of(colors, (placement.clone(), key.map), || {
+            let mut out = Vec::new();
+            for_each_position(look, upright, size, |x, y| {
+                let [red, green, blue] = map.range_color_at(x, y, upright);
+                out.push([blue, green, red]);
+            });
+            Some(out)
+        })?;
+        let factors = layer_of(factors, (placement, key.map, range.clone()), || {
+            self.ranges_weighed.set(self.ranges_weighed.get().saturating_add(1));
+            // In `0..=1`.
+            Some(colors.iter().map(|&bgr| range_factor(range, bgr) as f32).collect())
+        })?;
+        let alphas = shape
+            .iter()
+            .zip(factors)
+            .map(|(&shape, &factor)| alpha_of(f64::from(shape) * f64::from(factor)));
+        painted(size, alphas)
+    }
+}
+
+/// What the renderer multiplies the shape weight of a mask with `range` by, for the colour `bgr` of its map.
+fn range_factor(range: &Range, bgr: [u8; 3]) -> f64 {
+    match &range.kind {
+        // Nothing sampled selects nothing, inverted or not.
+        RangeKind::Color { colors, .. } if colors.is_empty() => 0.0,
+        kind if range.invert => 1.0 - range_weight(kind, bgr),
+        kind => range_weight(kind, bgr),
     }
 }
 
@@ -483,8 +586,27 @@ impl Weighed<'_> {
     }
 }
 
-fn red_picture(key: &PictureKey, brush: &mut Option<((i32, i32), BrushRaster)>) -> Option<PixelBuffer> {
-    let (upright, look) = (key.upright, &key.look);
+/// The weight of the shape of `key`; a brush is drawn on the raster kept in `brush`.
+fn weighed<'a>(key: &PictureKey, brush: &'a mut Option<((i32, i32), BrushRaster)>) -> Option<Weighed<'a>> {
+    let upright = key.upright;
+    let Shape::Brush { strokes } = &key.shape else {
+        let weight = MaskWeight::of(&key.shape, key.invert, upright.0, upright.1).ok()?;
+        return Some(Weighed::Shape(weight));
+    };
+    let mut raster = match brush.take() {
+        Some((size, raster)) if size == upright => raster,
+        _ => BrushRaster::new(upright.0, upright.1).ok()?,
+    };
+    raster.update(strokes);
+    let (_, raster) = brush.insert((upright, raster));
+    Some(Weighed::Painted {
+        raster,
+        invert: key.invert,
+    })
+}
+
+/// The size of the picture over a photo of size `upright` shown with `look`.
+fn picture_size(look: &EditLook, upright: (i32, i32)) -> Option<(i32, i32)> {
     let (shown_width, shown_height) = look.size(upright.0, upright.1);
     if shown_width <= 0 || shown_height <= 0 {
         return None;
@@ -492,22 +614,19 @@ fn red_picture(key: &PictureKey, brush: &mut Option<((i32, i32), BrushRaster)>) 
     let scale = (f64::from(PICTURE_SIDE) / f64::from(shown_width.max(shown_height))).min(1.0);
     // Between 1 and `PICTURE_SIDE`.
     let side = |length: i32| (f64::from(length) * scale).round().max(1.0) as i32;
-    let (width, height) = (side(shown_width), side(shown_height));
-    let weight = if let Shape::Brush { strokes } = &key.shape {
-        let mut raster = match brush.take() {
-            Some((size, raster)) if size == upright => raster,
-            _ => BrushRaster::new(upright.0, upright.1).ok()?,
-        };
-        raster.update(strokes);
-        let (_, raster) = brush.insert((upright, raster));
-        Weighed::Painted {
-            raster,
-            invert: key.invert,
-        }
-    } else {
-        Weighed::Shape(MaskWeight::of(&key.shape, key.invert, upright.0, upright.1).ok()?)
-    };
-    let (wide, high) = (usize::try_from(width).ok()?, usize::try_from(height).ok()?);
+    Some((side(shown_width), side(shown_height)))
+}
+
+/// Calls `visit` with the position of the upright photo under every pixel of a picture of `width` x `height`, row by row.
+fn for_each_position(
+    look: &EditLook,
+    upright: (i32, i32),
+    (width, height): (i32, i32),
+    mut visit: impl FnMut(f64, f64),
+) {
+    let (shown_width, shown_height) = look.size(upright.0, upright.1);
+    let length = |side: i32| usize::try_from(side).unwrap_or(0);
+    let (wide, high) = (length(width), length(height));
     let (columns, lines) = (wide.div_ceil(MAP_STEP) + 1, high.div_ceil(MAP_STEP) + 1);
     let node =
         |at: usize, size: i32, shown: i32| ((at * MAP_STEP) as f64 + 0.5) * f64::from(shown) / f64::from(size) - 0.5;
@@ -519,24 +638,48 @@ fn red_picture(key: &PictureKey, brush: &mut Option<((i32, i32), BrushRaster)>) 
             map.push(look.source_point(x, y, upright.0, upright.1));
         }
     }
-    let mut buffer = PixelBuffer::allocate(width, height, PixelLayout::Pbgra32).ok()?;
     let mix = |a: (f64, f64), b: (f64, f64), t: f64| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
-    for (y, line) in (0..height).zip(0..high) {
+    for line in 0..high {
         let (cell_y, fy) = (line / MAP_STEP, (line % MAP_STEP) as f64 / MAP_STEP as f64);
-        let row = buffer.get_row_mut(y).ok()?;
-        for (x, pixel) in row.chunks_exact_mut(4).take(wide).enumerate() {
+        for x in 0..wide {
             let (cell_x, fx) = (x / MAP_STEP, (x % MAP_STEP) as f64 / MAP_STEP as f64);
             let first = cell_y * columns + cell_x;
             let top = mix(map[first], map[first + 1], fx);
             let bottom = mix(map[first + columns], map[first + columns + 1], fx);
             let (from_x, from_y) = mix(top, bottom, fy);
-            // At most half of 255.
-            let alpha = (weight.at(from_x, from_y) * 127.5).round() as u8;
+            visit(from_x, from_y);
+        }
+    }
+}
+
+/// The alpha of a pixel of the picture: half the weight.
+fn alpha_of(weight: f64) -> u8 {
+    // At most half of 255.
+    (weight * 127.5).round() as u8
+}
+
+/// The picture of `width` x `height` with the alphas, row by row.
+fn painted((width, height): (i32, i32), mut alphas: impl Iterator<Item = u8>) -> Option<PixelBuffer> {
+    let wide = usize::try_from(width).ok()?;
+    let mut buffer = PixelBuffer::allocate(width, height, PixelLayout::Pbgra32).ok()?;
+    for y in 0..height {
+        let row = buffer.get_row_mut(y).ok()?;
+        for (pixel, alpha) in row.chunks_exact_mut(4).take(wide).zip(&mut alphas) {
             // Premultiplied red: blue, green, red, alpha.
             pixel.copy_from_slice(&[0, 0, alpha, alpha]);
         }
     }
     Some(buffer)
+}
+
+fn red_picture(key: &PictureKey, brush: &mut Option<((i32, i32), BrushRaster)>) -> Option<PixelBuffer> {
+    let size = picture_size(&key.look, key.upright)?;
+    let weight = weighed(key, brush)?;
+    let mut alphas = Vec::new();
+    for_each_position(&key.look, key.upright, size, |x, y| {
+        alphas.push(alpha_of(weight.at(x, y)))
+    });
+    painted(size, alphas.into_iter())
 }
 
 /// The lines of `shape` as pieces between fractions of the shown photo: a gradient's axis and its two ends, or the ring
