@@ -1057,6 +1057,7 @@ fn masks(exposure: i32) -> Arc<Locals> {
     Arc::new(Locals {
         masks: vec![Arc::new(mask)],
         spots: Vec::new(),
+        removals: Vec::new(),
     })
 }
 

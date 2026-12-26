@@ -839,6 +839,7 @@ fn spot_look_at(exposure: i32, target: Point) -> EditLook {
         locals: Some(Arc::new(Locals {
             masks: Vec::new(),
             spots: vec![spot],
+            removals: Vec::new(),
         })),
         ..look(exposure)
     }

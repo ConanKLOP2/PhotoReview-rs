@@ -255,7 +255,9 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
                     Shape::Radial { .. } => workspace_texts::mask_name(code, true, at + 1),
                     Shape::All if is_luminance(mask.range.as_ref()) => range_texts::mask_name(code, at + 1),
                     Shape::All if is_color(mask.range.as_ref()) => range_texts::color_mask_name(code, at + 1),
-                    Shape::Linear { .. } | Shape::All => workspace_texts::mask_name(code, false, at + 1),
+                    Shape::Linear { .. } | Shape::All | Shape::Picture(_) => {
+                        workspace_texts::mask_name(code, false, at + 1)
+                    }
                 },
                 on: mask.on,
                 selected: mask_tool.is_some_and(|tool| tool.selected == at),

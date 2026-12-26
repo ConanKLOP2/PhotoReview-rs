@@ -288,6 +288,7 @@ fn a_spot_stays_on_what_it_removes() {
         locals: Some(Arc::new(Locals {
             masks: Vec::new(),
             spots: vec![spot],
+            removals: Vec::new(),
         })),
         ..EditRecipe::default()
     });
@@ -326,6 +327,7 @@ fn a_masked_dot_stays_on_its_place_in_the_photo() {
         locals: Some(Arc::new(Locals {
             masks: vec![mask],
             spots: Vec::new(),
+            removals: Vec::new(),
         })),
         ..EditRecipe::default()
     });

@@ -488,6 +488,7 @@ fn the_red_picture_follows_crop_turn_and_straighten() {
         locals: Some(Arc::new(Locals {
             masks: vec![Arc::new(mask)],
             spots: Vec::new(),
+            removals: Vec::new(),
         })),
         ..EditRecipe::default()
     });
@@ -873,6 +874,7 @@ fn a_pick_reads_the_colour_under_the_click_of_a_cropped_turned_and_straightened_
             locals: Some(Arc::new(Locals {
                 masks: vec![Arc::new(mask)],
                 spots: Vec::new(),
+                removals: Vec::new(),
             })),
             ..EditRecipe::default()
         },

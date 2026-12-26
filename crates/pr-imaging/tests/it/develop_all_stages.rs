@@ -38,6 +38,7 @@ fn mask(from: i32, to: i32, tone: MaskTone) -> Option<Arc<Locals>> {
     Some(Arc::new(Locals {
         masks: vec![Arc::new(mask)],
         spots: Vec::new(),
+        removals: Vec::new(),
     }))
 }
 

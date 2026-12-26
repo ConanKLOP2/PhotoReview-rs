@@ -150,7 +150,7 @@ pub enum RangeChoice {
     Color,
 }
 
-/// Most brush strokes of one photo, over all masks: with [`MAX_BRUSH_POINTS`] they always fit the stored form.
+/// Most brush strokes of one photo, over all masks and removals: with [`MAX_BRUSH_POINTS`] they always fit the stored form.
 pub const MAX_BRUSH_STROKES: usize = 1000;
 
 /// What the next brush stroke is like. Kept while the window lives; not part of any recipe.
@@ -184,18 +184,11 @@ pub enum BrushValue {
     Flow,
 }
 
-/// The strokes and the points of all brush masks of `masks`.
-fn brush_load(masks: &[Arc<Mask>]) -> (usize, usize) {
-    masks
-        .iter()
-        .filter_map(|mask| match &mask.shape {
-            Shape::Brush { strokes } => Some(strokes),
-            Shape::Linear { .. } | Shape::Radial { .. } | Shape::All => None,
-        })
-        .flatten()
-        .fold((0, 0), |(strokes, points), stroke| {
-            (strokes + 1, points + stroke.points.len())
-        })
+/// The strokes and the points of all brush masks and removals of `locals`.
+fn brush_load(locals: &Locals) -> (usize, usize) {
+    locals.strokes().fold((0, 0), |(strokes, points), stroke| {
+        (strokes + 1, points + stroke.points.len())
+    })
 }
 
 /// The open mask tool.
@@ -819,7 +812,10 @@ impl MainViewModel {
             },
             |stroke| stroke.as_ref().clone(),
         );
-        let (stroke_count, point_count) = brush_load(&self.masks());
+        let (stroke_count, point_count) = self
+            .edit_recipe()
+            .and_then(|recipe| recipe.locals)
+            .map_or((0, 0), |locals| brush_load(&locals));
         let mut room = if current.is_none() && stroke_count >= MAX_BRUSH_STROKES {
             0
         } else {

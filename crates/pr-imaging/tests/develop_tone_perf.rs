@@ -434,6 +434,7 @@ fn masked(count: i32, first: i32) -> Look {
         locals: Some(Arc::new(Locals {
             masks,
             spots: Vec::new(),
+            removals: Vec::new(),
         })),
         ..Look::default()
     }
@@ -495,6 +496,7 @@ fn render_time_of_64_healed_spots() {
         locals: Some(Arc::new(Locals {
             masks: Vec::new(),
             spots,
+            removals: Vec::new(),
         })),
         ..Look::default()
     };
@@ -581,6 +583,7 @@ fn painted(strokes: &[Arc<Stroke>], exposure: i32) -> Look {
         locals: Some(Arc::new(Locals {
             masks: vec![Arc::new(mask)],
             spots: Vec::new(),
+            removals: Vec::new(),
         })),
         ..Look::default()
     }
