@@ -182,7 +182,20 @@ fn a_model_code_tells_lenses_apart_and_a_year_code_does_not() {
     assert_eq!(ask(&database, "Acme One", "E 50mm f/2 A065"), LensAnswer::NoLens);
     let database = acme(&lens("E 50mm f/2", "Acme A", "1.5", ""));
     assert_eq!(found(ask(&database, "Acme One", "E 50mm f/2 013")).0, "E 50mm f/2");
+    // A code that no entry carries says nothing against an entry without one.
+    assert_eq!(found(ask(&database, "Acme One", "E 50mm f/2 A065")).0, "E 50mm f/2");
+    // A code of another fitting entry does.
+    let database = acme(&format!(
+        "{}{}",
+        lens("E 50mm f/2", "Acme A", "1.5", ""),
+        lens("E 50mm f/2 G2 A065", "Acme A", "1.5", "")
+    ));
     assert_eq!(ask(&database, "Acme One", "E 50mm f/2 A065"), LensAnswer::NoLens);
+    assert_eq!(found(ask(&database, "Acme One", "E 50mm f/2")).0, "E 50mm f/2");
+    assert_eq!(
+        found(ask(&database, "Acme One", "E 50mm f/2 G2")).0,
+        "E 50mm f/2 G2 A065"
+    );
 }
 
 #[test]
@@ -530,6 +543,28 @@ fn real_names_of_common_cameras_find_their_entry_or_say_why_not() {
             Found("Tamron 70-180mm f/2.8 Di III VC VXD G2"),
         ),
         ("SONY", "ILCE-7M3", "E 28-75mm F2.8 A063", 28.0, NoLens),
+        // A code that only one side states does not hide the lens.
+        (
+            CANON,
+            "Canon EOS 6D",
+            "TAMRON SP 70-200mm F/2.8 Di VC USD G2 A025",
+            100.0,
+            Found("Tamron SP 70-200mm F/2.8 Di VC USD G2"),
+        ),
+        (
+            CANON,
+            "Canon EOS 6D",
+            "TAMRON SP 24-70mm F/2.8 Di VC USD A007",
+            35.0,
+            Found("Tamron SP 24-70mm f/2.8 Di VC USD"),
+        ),
+        (
+            CANON,
+            "Canon EOS 6D",
+            "TAMRON SP 24-70mm F/2.8 Di VC USD G2",
+            35.0,
+            Found("Tamron SP 24-70mm F/2.8 Di VC USD G2 (A032)"),
+        ),
         // Only the Contemporary and the stabilised lens are in the database.
         (
             CANON,

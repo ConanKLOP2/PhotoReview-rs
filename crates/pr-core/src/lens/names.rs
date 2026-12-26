@@ -7,7 +7,9 @@
 //! * The Sigma lines (`art`, `[A]`, `| A`; `contemporary`, `| C`; `sports`, `| S`) are no words: two names that both
 //!   state a line must state the same one, a name without one goes with any.
 //! * `4.0` is `4`. A number of three or more digits with a leading zero that stands alone is a year code (`013`) and is
-//!   left out; directly after a letter it is a model code (`A056`) and counts.
+//!   left out.
+//! * The same after a single letter is a model code (`A056`), kept apart from the numbers: what a code rules out
+//!   depends on the other entries, so `matching` decides it.
 //! * `+` and `*` are words: a converter and a star lens are other lenses.
 //! * A name without a Roman numeral is of generation I, so `I/II` in the database covers both.
 //! * A camera writes that a lens is stabilised, so a written name with words but without the entry's stabiliser word is
@@ -29,6 +31,8 @@ pub(super) struct Signature {
     generations: Vec<u8>,
     /// `a`, `c`, `s` of the Sigma lines.
     lines: Vec<char>,
+    /// Model codes with their letter: `a056`.
+    codes: Vec<String>,
 }
 
 impl Signature {
@@ -72,7 +76,15 @@ impl Signature {
                 while let Some(next) = chars.next_if(|next| next.is_alphabetic()) {
                     word.push(next);
                 }
-                signature.add_word(word, maker);
+                let zeros = chars.clone().take_while(char::is_ascii_digit).count();
+                if word.len() == 1 && zeros >= 3 && chars.peek() == Some(&'0') {
+                    while let Some(digit) = chars.next_if(char::is_ascii_digit) {
+                        word.push(digit);
+                    }
+                    signature.codes.push(word);
+                } else {
+                    signature.add_word(word, maker);
+                }
             } else if c == '|' {
                 while chars.next_if(|next| next.is_whitespace()).is_some() {}
                 let mut ahead = chars.clone();
@@ -98,10 +110,16 @@ impl Signature {
         signature.generations.dedup();
         signature.lines.sort_unstable();
         signature.lines.dedup();
+        signature.codes.sort();
+        signature.codes.dedup();
         signature
     }
 
-    /// Equal in everything but the Sigma line, which one side may leave out.
+    pub(super) fn codes(&self) -> &[String] {
+        &self.codes
+    }
+
+    /// Equal in everything but the Sigma line and the model code, which one side may leave out.
     pub(super) fn same_name(&self, other: &Self) -> bool {
         self.numbers == other.numbers && self.words == other.words && self.generations == other.generations
     }

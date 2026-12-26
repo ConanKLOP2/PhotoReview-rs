@@ -2,7 +2,8 @@
 //!
 //! A lens must sit on the camera's mount or on one that mount takes; a compact's mount (its name starts with a lower
 //! case letter) takes only its own lens. A name equal after the rules of `names` wins; else the entries that agree and
-//! share the most words. Numbers alone name no lens: two equal names without a word are a match only when the maker is
+//! share the most words. A model code the camera writes rules out an entry with another code, and an entry without one
+//! when the code is on a fitting entry. Numbers alone name no lens: two equal names without a word are a match only when the maker is
 //! written. Several different names that are equally good are reported, never picked from. Entries of one maker are one
 //! lens when their stored or their shown names are equal. They differ in the crop factor they were calibrated at: each
 //! part of the correction comes from the largest one not above the camera's that has it, and one made on a sensor
@@ -135,7 +136,23 @@ fn named<'a>(camera: &Camera, fitting: &[&'a Lens], written: &str) -> Result<Vec
     let mut most = 0;
     // Numbers agree but no word does: not enough to name a lens.
     let mut numbers_only = Vec::new();
+    let codes = Signature::of(written, "");
+    let codes = codes.codes();
+    let carried = fitting
+        .iter()
+        .any(|lens| model_codes(lens).iter().any(|one| codes.contains(one)));
     for &lens in fitting {
+        if !codes.is_empty() {
+            let own = model_codes(lens);
+            let other = if own.is_empty() {
+                carried
+            } else {
+                !own.iter().any(|one| codes.contains(one))
+            };
+            if other {
+                continue;
+            }
+        }
         let maker = first_word(&lens.maker);
         let photo = Signature::of(written, &maker);
         let maker_written = (written.split(|c: char| !c.is_alphabetic())).any(|word| word.to_lowercase() == maker);
@@ -201,6 +218,15 @@ fn named<'a>(camera: &Camera, fitting: &[&'a Lens], written: &str) -> Result<Vec
             Err(names)
         }
     }
+}
+
+/// The model codes in either name of `lens`.
+fn model_codes(lens: &Lens) -> Vec<String> {
+    [Some(&lens.model), lens.english.as_ref()]
+        .into_iter()
+        .flatten()
+        .flat_map(|name| Signature::of(name, "").codes().to_vec())
+        .collect()
 }
 
 /// A compact's own mount.
