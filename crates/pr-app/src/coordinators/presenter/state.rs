@@ -849,6 +849,11 @@ impl ImagePresenter {
         self.develop.sensor_source(&self.clock)
     }
 
+    /// Rust-only: see `DevelopLoader::retry_noise`.
+    pub(crate) fn retry_noise(&mut self, path: &str, base: pr_core::edit::blob_store::BlobKey) -> bool {
+        self.develop.retry_noise(path, base)
+    }
+
     /// Rust-only: frees the sensor data; an export decodes its own.
     pub(crate) fn release_raw_sensor(&self) {
         self.develop.release_sensor();

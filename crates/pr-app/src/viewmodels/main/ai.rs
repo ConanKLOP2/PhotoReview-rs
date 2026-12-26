@@ -7,26 +7,33 @@
 //! same worker and added as one history step. Leaving the photo cancels it.
 //!
 //! The Remove tool (`removal`) asks and runs the same way; its job ends with a patch in place of a mask.
+//!
+//! AI noise reduction of a RAW decodes the sensor data once more, without any denoised picture, and names the picture
+//! the model stored in the recipe. It shows its question, progress and notes in the RAW panel, not in the Masks one.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use pr_core::abstractions::FileSystem;
 use pr_core::ai::models::{DiskSpace, DownloadConsent, ModelError, ModelFile, ModelStore, ModelTransport};
+use pr_core::catalog::types::is_raw_path;
 use pr_core::edit::blob_store::{Blob, BlobKey, BlobKind, BlobShape, BlobStore};
 use pr_core::edit::local::{Locals, MAX_MASKS, Mask, MaskTone, Picture, PictureOrigin, Point, Shape};
+use pr_core::edit::recipe::{AiNoise, EditRecipe};
 use pr_core::sync::CancelToken;
-use pr_imaging::ai::{holes, refine};
+use pr_imaging::ai::{holes, noise, refine};
 use pr_imaging::decode_types::PlatformImage;
 use pr_imaging::pixels::PixelBuffer;
+use pr_imaging::raw_linear::{HighlightMode, LinearImage};
 
 use super::edit::{Gesture, Held};
 use super::masks::with_locals;
 use super::removal::{self, FillInput, RemovalAsk};
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::ai::{
-    AI_IDLE_LIMIT, AI_THREAD, AiAnswer, AiEngine, AiError, AiFailure, AiFeature, AiJobs, AiOutput, AiRefusal,
-    AiRequest, AiStage, AiStateStore, AiUnavailable,
+    AI_IDLE_LIMIT, AI_THREAD, AiAnswer, AiEngine, AiError, AiFailure, AiFeature, AiJobs, AiNoiseRequest, AiOutput,
+    AiRefusal, AiRequest, AiStage, AiStateStore, AiUnavailable,
 };
 use crate::coordinators::develop::{EditLook, SensorSource};
 use crate::coordinators::raw_sensor::BaseValues;
@@ -34,6 +41,72 @@ use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::ai_texts::{self, AiText};
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::misc::app_log::AppLog;
+
+/// The strength a first noise reduction gets.
+pub const DEFAULT_NOISE_STRENGTH: u8 = 85;
+/// Kept free beside the pictures a noise reduction writes, as the engine asks for.
+const NOISE_DISK_RESERVE: u64 = 64 * 1024 * 1024;
+
+/// The time the progress of a job is measured with.
+pub type AiClock = Arc<dyn Fn() -> Instant + Send + Sync>;
+
+/// The free disk space a noise reduction of a `width` x `height` photo may need: the picture it writes and its copy in
+/// the store, 16-bit RGB each and uncompressed.
+fn noise_disk_bytes((width, height): (u32, u32)) -> u64 {
+    u64::from(width)
+        .saturating_mul(u64::from(height))
+        .saturating_mul(2 * 6)
+        .saturating_add(NOISE_DISK_RESERVE)
+}
+
+/// The time of one of `parts` done since `since`.
+fn per_part(since: Instant, at: Instant, parts: usize) -> Option<Duration> {
+    let parts = u32::try_from(parts).ok().filter(|&parts| parts > 0)?;
+    Some(at.saturating_duration_since(since) / parts)
+}
+
+/// How long the parts of the running job take.
+#[derive(Debug, Default)]
+struct Timing {
+    /// The parts done at the first time that counts, and that time.
+    mark: Option<(usize, Instant)>,
+    total: usize,
+    left: Option<Duration>,
+}
+
+impl Timing {
+    /// The time of one part, as far as the job has told it at `at`.
+    fn stage(&mut self, stage: AiStage, at: Instant) -> Option<Duration> {
+        match stage {
+            // Also the second start, on the processor.
+            AiStage::Starting | AiStage::Working { done: 0, .. } => {
+                *self = Self::default();
+                if let AiStage::Working { total, .. } = stage {
+                    self.total = total;
+                }
+                None
+            }
+            AiStage::Working { done, total } => {
+                self.total = total;
+                // The first part includes loading the model: the time counts from its end.
+                let Some((from, since)) = self.mark else {
+                    self.mark = Some((done, at));
+                    return None;
+                };
+                let each = per_part(since, at, done.saturating_sub(from))?;
+                let left = u32::try_from(total.saturating_sub(done)).unwrap_or(u32::MAX);
+                self.left = Some(each.saturating_mul(left));
+                Some(each)
+            }
+            AiStage::Refining => {
+                self.left = None;
+                let (from, since) = self.mark?;
+                per_part(since, at, self.total.saturating_sub(from))
+            }
+            AiStage::Storing => None,
+        }
+    }
+}
 
 /// What the AI tools need from the machine.
 pub struct AiDeps {
@@ -78,6 +151,13 @@ pub(super) enum Kind {
         replace: Option<(usize, BlobKey)>,
     },
     Removal(RemovalAsk),
+    /// AI noise reduction of the RAW.
+    Noise {
+        /// "Make again": the recipe had a denoised picture when it was asked for.
+        remake: bool,
+        /// Development from sensor data was on when it was asked for.
+        developed: bool,
+    },
 }
 
 impl Kind {
@@ -92,7 +172,12 @@ impl Kind {
                 ..
             } => AiFeature::Sky,
             Self::Removal(_) => AiFeature::Fill,
+            Self::Noise { .. } => AiFeature::Noise,
         }
+    }
+
+    fn is_noise(&self) -> bool {
+        matches!(self, Self::Noise { .. })
     }
 
     fn wait_text(&self) -> AiText {
@@ -119,6 +204,7 @@ enum Busy {
         /// The size of the upright photo the picture stands for.
         frame: (u32, u32),
         stage: AiStage,
+        timing: Timing,
     },
     Fetching {
         id: u64,
@@ -139,6 +225,14 @@ pub(super) struct AiState {
     offer: Option<(Ask, ModelFile)>,
     /// What the last job had to say.
     note: Option<String>,
+    /// The last thing asked for was a noise reduction: the note is for the RAW panel.
+    pub(super) noise_asked: bool,
+    /// `None`: the clock of the machine.
+    clock: Option<AiClock>,
+    /// The time of one tile of the noise reduction, as last measured on this machine.
+    tile_time: Option<Duration>,
+    /// The bytes the stored denoised pictures take, as last listed.
+    denoised: u64,
     /// The installed models, once listed.
     installed: Option<Vec<ModelFile>>,
     listing: Option<u64>,
@@ -163,6 +257,11 @@ pub enum AiPrepareError {
     NothingPainted,
     TooMuchPainted,
     TooManyAreas,
+    /// Not enough free disk space for a noise reduction.
+    DiskFull {
+        needed: u64,
+        free: u64,
+    },
 }
 
 /// What a worker made of the photo for a job.
@@ -170,6 +269,8 @@ pub enum AiPrepareError {
 pub enum AiPicture {
     Upright(Arc<PixelBuffer>),
     Fill(Box<FillInput>),
+    /// The sensor data a noise model reads.
+    Noise(Arc<LinearImage>),
 }
 
 /// A mask or a patch that was stored, or why not.
@@ -193,6 +294,8 @@ pub enum AiEvent {
     Stage {
         id: u64,
         stage: AiStage,
+        /// When the job said it.
+        at: Instant,
     },
     /// The job ended; `answer` is `None` when it panicked.
     Done {
@@ -213,6 +316,8 @@ pub enum AiEvent {
     Listed {
         id: u64,
         installed: Vec<ModelFile>,
+        /// The bytes of the stored denoised pictures.
+        denoised: u64,
     },
     Removed {
         result: Result<(), ModelError>,
@@ -225,6 +330,18 @@ pub struct AiOfferView {
     pub lines: Vec<String>,
     /// The list gives an address.
     pub download: bool,
+}
+
+/// What the RAW panel shows of AI noise reduction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiNoiseView {
+    /// The strength of the denoised picture of the edit; `None` without one.
+    pub strength: Option<u8>,
+    /// How long a run takes and the disk space it needs.
+    pub estimate: Vec<String>,
+    /// A run also turns on development from sensor data.
+    pub turns_on_sensor: bool,
+    pub status: AiPanelView,
 }
 
 /// What the Masks panel shows of the AI tools.
@@ -263,6 +380,30 @@ fn prepare(
         base.as_pixels().cloned()
     };
     picture.ok_or(AiPrepareError::Unreadable)
+}
+
+/// The sensor data a noise model reads, when the engine can work and the disk has room. Runs on a worker.
+fn prepare_noise(
+    engine: &dyn AiEngine,
+    space: &dyn DiskSpace,
+    folder: &Path,
+    sensor: Option<&SensorSource>,
+    size: (u32, u32),
+    cancel: &CancelToken,
+) -> Result<AiPicture, AiPrepareError> {
+    engine
+        .availability(AiFeature::Noise, cancel)
+        .map_err(AiPrepareError::Unavailable)?;
+    let needed = noise_disk_bytes(size);
+    // The folder of the store may not be there yet.
+    let free = folder.ancestors().find_map(|folder| space.available_bytes(folder).ok());
+    if let Some(free) = free.filter(|&free| free < needed) {
+        return Err(AiPrepareError::DiskFull { needed, free });
+    }
+    sensor
+        .and_then(|sensor| sensor.plain(cancel))
+        .map(|image| AiPicture::Noise(Arc::new(image)))
+        .ok_or(AiPrepareError::Unreadable)
 }
 
 fn store_mask(blobs: &BlobStore, mask: &refine::Mask, frame: (u32, u32)) -> Stored {
@@ -348,9 +489,141 @@ impl MainViewModel {
 
     /// What the Masks panel shows; `None` while the AI tools are not connected.
     pub fn ai_view(&self) -> Option<AiPanelView> {
+        self.ai_status(false)
+    }
+
+    /// Test seam: replaces the clock the progress of a job is measured with.
+    pub fn set_ai_clock(&mut self, clock: AiClock) {
+        self.ai.clock = Some(clock);
+    }
+
+    fn ai_clock(&self) -> AiClock {
+        self.ai
+            .clock
+            .clone()
+            .unwrap_or_else(|| Arc::new(Instant::now) as AiClock)
+    }
+
+    /// The bytes the stored denoised pictures take, as last listed with the models.
+    pub fn ai_denoised_bytes(&self) -> u64 {
+        self.ai.denoised
+    }
+
+    /// The size of the upright photo on screen.
+    fn ai_frame(&self) -> Option<(u32, u32)> {
+        let (width, height) = self.presenter.uncropped_size()?;
+        Some((u32::try_from(width).ok()?, u32::try_from(height).ok()?))
+    }
+
+    /// How long a noise reduction of the photo takes on this machine: measured, once a tile was timed.
+    fn noise_time_line(&self, code: &str) -> String {
+        let whole = self.ai.tile_time.zip(self.ai_frame()).map(|(each, (width, height))| {
+            let tiles = u32::try_from(noise::tile_count(width, height)).unwrap_or(u32::MAX);
+            each.saturating_mul(tiles)
+        });
+        ai_texts::noise_time(code, whole)
+    }
+
+    /// What the RAW panel shows of AI noise reduction; `None` without the AI tools, and for a photo that is no RAW.
+    pub fn ai_noise_view(&self) -> Option<AiNoiseView> {
+        self.ai.setup.as_ref()?;
+        let recipe = self.edit_recipe()?;
+        if !self.edit_photo().is_some_and(is_raw_path) {
+            return None;
+        }
+        let code = self.language();
+        let mut estimate = vec![self.noise_time_line(&code)];
+        if let Some(size) = self.ai_frame() {
+            estimate.push(ai_texts::noise_disk(&code, noise_disk_bytes(size)));
+        }
+        Some(AiNoiseView {
+            strength: recipe.ai_noise.as_ref().map(|noise| noise.strength),
+            estimate,
+            turns_on_sensor: !recipe.raw.is_on(),
+            status: self.ai_status(true)?,
+        })
+    }
+
+    /// The RAW panel says why the photo has no noise reduction: it is no RAW, and the tools are there.
+    pub(crate) fn ai_noise_refused(&self) -> bool {
+        self.ai.setup.is_some()
+            && self.presenter.raw_unavailable().is_some()
+            && self.edit_photo().is_some_and(|photo| !is_raw_path(photo))
+    }
+
+    /// "Reduce noise with AI" and its "Make again", on the `photo` and folder load the button was built for.
+    pub fn reduce_noise(&mut self, photo: &str, folder_epoch: i64) -> ChangeSet {
+        let usable = matches!(self.presenter.raw_unavailable(), Some(None));
+        if !usable || !self.takes_mask_commands(photo, folder_epoch) || !self.raw_target(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        let remake = self.edit_recipe().is_some_and(|recipe| recipe.ai_noise.is_some());
+        let developed = self.edit_recipe().is_some_and(|recipe| recipe.raw.is_on());
+        self.start_ai(Ask {
+            photo: photo.to_owned(),
+            folder_epoch,
+            kind: Kind::Noise { remake, developed },
+        })
+    }
+
+    /// The noise reduction was taken out of the recipe: no job asked for it goes on. A download does.
+    pub(super) fn cancel_noise(&mut self) -> ChangeSet {
+        if self.ai.offer.as_ref().is_some_and(|(ask, _)| ask.kind.is_noise()) {
+            self.ai.offer = None;
+        }
+        match &mut self.ai.busy {
+            Some(Busy::Preparing { ask, cancel, .. }) if ask.kind.is_noise() => {
+                cancel.cancel();
+                self.ai.busy = None;
+            }
+            Some(Busy::Running { ask, .. }) if ask.kind.is_noise() => {
+                if let Some(setup) = &self.ai.setup {
+                    setup.jobs.cancel();
+                }
+            }
+            Some(Busy::Fetching { ask, .. }) if ask.as_ref().is_some_and(|ask| ask.kind.is_noise()) => *ask = None,
+            _ => {}
+        }
+        self.crop_changed()
+    }
+
+    /// A recipe without a noise reduction is shown (undone, reset or written elsewhere): a "Make again" still on its
+    /// way has no use any more.
+    pub(super) fn cancel_lost_remake(&mut self, recipe: &EditRecipe) -> ChangeSet {
+        let remake = |ask: &Ask| matches!(ask.kind, Kind::Noise { remake: true, .. });
+        let pending = self.ai.offer.as_ref().is_some_and(|(ask, _)| remake(ask))
+            || match &self.ai.busy {
+                Some(Busy::Preparing { ask, .. } | Busy::Running { ask, .. }) => remake(ask),
+                Some(Busy::Fetching { ask, .. }) => ask.as_ref().is_some_and(remake),
+                None => false,
+            };
+        if recipe.ai_noise.is_some() || !pending {
+            return ChangeSet::default();
+        }
+        self.cancel_noise()
+    }
+
+    /// The note of a noise reduction that ran: taken back with the step it speaks of.
+    pub(super) fn forget_noise_note(&mut self) {
+        if self.ai.noise_asked {
+            self.ai.note = None;
+        }
+    }
+
+    fn wait_line(&self, ask: &Ask, code: &str) -> String {
+        if ask.kind.is_noise() {
+            self.noise_time_line(code)
+        } else {
+            ai_texts::text_for(code, ask.kind.wait_text())
+        }
+    }
+
+    /// The question, progress and note of the noise reduction (`noise`) or of the other tools.
+    fn ai_status(&self, noise: bool) -> Option<AiPanelView> {
         self.ai.setup.as_ref()?;
         let code = self.language();
-        let offer = self.ai.offer.as_ref().map(|(ask, model)| {
+        let offered = self.ai.offer.as_ref().filter(|(ask, _)| ask.kind.is_noise() == noise);
+        let offer = offered.map(|(ask, model)| {
             let host = model.url.as_deref().and_then(host_of);
             let mut lines = vec![ai_texts::text_for(&code, AiText::OfferTitle)];
             lines.extend(ai_texts::offer_lines(
@@ -361,28 +634,37 @@ impl MainViewModel {
                 &model.licence,
                 &model.attribution,
             ));
-            lines.push(ai_texts::text_for(&code, ask.kind.wait_text()));
+            lines.push(self.wait_line(ask, &code));
             AiOfferView {
                 lines,
                 download: model.url.is_some(),
             }
         });
-        let waiting = |ask: &Ask, stage| {
+        let waiting = |ask: &Ask, stage, left: Option<Duration>| {
             let stage = ai_texts::stage_text(&code, stage);
-            let wait = ai_texts::text_for(&code, ask.kind.wait_text());
+            let wait = match left {
+                Some(left) => ai_texts::noise_left(&code, left),
+                None => self.wait_line(ask, &code),
+            };
             format!("{stage} {wait}")
         };
-        let here = |ask: &Ask| Some(ask.photo.as_str()) == self.edit_photo();
+        let here = |ask: &Ask| ask.kind.is_noise() == noise && Some(ask.photo.as_str()) == self.edit_photo();
         let progress = match &self.ai.busy {
-            Some(Busy::Preparing { ask, .. }) if here(ask) => Some(waiting(ask, AiStage::Starting)),
-            Some(Busy::Running { ask, stage, .. }) if here(ask) => Some(waiting(ask, *stage)),
-            Some(Busy::Fetching { done, total, .. }) => Some(ai_texts::fetch_text(&code, *done, *total)),
+            Some(Busy::Preparing { ask, .. }) if here(ask) => Some(waiting(ask, AiStage::Starting, None)),
+            Some(Busy::Running { ask, stage, timing, .. }) if here(ask) => {
+                Some(waiting(ask, *stage, timing.left.filter(|_| ask.kind.is_noise())))
+            }
+            Some(Busy::Fetching { ask, done, total, .. })
+                if ask.as_ref().map_or(self.ai.noise_asked, |ask| ask.kind.is_noise()) == noise =>
+            {
+                Some(ai_texts::fetch_text(&code, *done, *total))
+            }
             _ => None,
         };
         Some(AiPanelView {
             offer,
             progress,
-            note: self.ai.note.clone(),
+            note: self.ai.note.clone().filter(|_| self.ai.noise_asked == noise),
         })
     }
 
@@ -429,6 +711,7 @@ impl MainViewModel {
         }
         self.ai.offer = None;
         self.ai.note = None;
+        self.ai.noise_asked = ask.kind.is_noise();
         let refusal = if self.ai.busy.is_some() {
             Some(AiRefusal::Busy)
         } else if self.is_exporting() || self.is_merging() {
@@ -452,8 +735,13 @@ impl MainViewModel {
         let values = BaseValues::of(&look);
         let sensor = self.presenter.sensor_source();
         let feature = ask.kind.feature();
+        let size = self.ai_frame();
+        if ask.kind.is_noise() && size.is_none() {
+            return self.ai_note(AiText::Unreadable);
+        }
+        let noisy = size.filter(|_| ask.kind.is_noise());
         let fill = match &mut ask.kind {
-            Kind::Mask { .. } => None,
+            Kind::Mask { .. } | Kind::Noise { .. } => None,
             Kind::Removal(removal) => {
                 removal.raw = raw.clamped();
                 let frame = self
@@ -476,6 +764,7 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let engine = Arc::clone(&setup.engine);
+        let noisy = noisy.map(|size| (size, Arc::clone(&setup.space), setup.blobs.folder().to_path_buf()));
         let cancel = CancelToken::new();
         let id = self.ai.take_id();
         self.ai.busy = Some(Busy::Preparing {
@@ -489,6 +778,10 @@ impl MainViewModel {
             Box::new(move || {
                 let result = catch_job(
                     || {
+                        if let Some((size, space, folder)) = noisy {
+                            let sensor = sensor.as_ref();
+                            return prepare_noise(engine.as_ref(), space.as_ref(), &folder, sensor, size, &cancel);
+                        }
                         let picture = prepare(engine.as_ref(), feature, &base, sensor.as_ref(), values, &cancel)?;
                         match fill {
                             None => Ok(AiPicture::Upright(picture)),
@@ -520,6 +813,7 @@ impl MainViewModel {
         if !self.takes_mask_commands(&ask.photo, ask.folder_epoch) {
             return changed;
         }
+        self.ai.noise_asked = ask.kind.is_noise();
         let code = self.language();
         let Some(setup) = &self.ai.setup else {
             return changed;
@@ -536,6 +830,10 @@ impl MainViewModel {
             (Err(AiPrepareError::NothingPainted), _) => return self.ai_note(AiText::NothingPainted),
             (Err(AiPrepareError::TooMuchPainted), _) => return self.ai_note(AiText::RemoveTooLarge),
             (Err(AiPrepareError::TooManyAreas), _) => return self.ai_note(AiText::RemoveTooManyAreas),
+            (Err(AiPrepareError::DiskFull { needed, free }), _) => {
+                self.ai.note = Some(ai_texts::noise_disk_full(&code, needed, free));
+                return self.crop_changed();
+            }
             (Err(AiPrepareError::Unavailable(why)), _) => {
                 self.ai.note = ai_texts::failure_text(&code, &AiFailure::Unavailable(why));
                 return self.crop_changed();
@@ -566,6 +864,17 @@ impl MainViewModel {
                 let FillInput { picture, painted, plan } = *input;
                 (AiRequest::Fill { picture, painted }, Some(plan))
             }
+            AiPicture::Noise(image) => {
+                let Some(setup) = &self.ai.setup else {
+                    return changed;
+                };
+                let request = AiNoiseRequest {
+                    image,
+                    highlight: HighlightMode::Blend,
+                    folder: setup.blobs.folder().to_path_buf(),
+                };
+                (AiRequest::Noise(request), None)
+            }
         };
         let app_busy = self.is_exporting() || self.is_merging();
         let Some(setup) = &self.ai.setup else {
@@ -589,7 +898,9 @@ impl MainViewModel {
             model: Box::new(model),
             frame,
             stage: AiStage::Starting,
+            timing: Timing::default(),
         });
+        let clock = self.ai_clock();
         let inbox = self.inbox.clone();
         self.runner.run(
             AI_THREAD,
@@ -597,16 +908,18 @@ impl MainViewModel {
                 let progress = inbox.clone();
                 let ended = catch_job(
                     || {
-                        let answer = job.run(&|stage| progress.send(MainEvent::Ai(AiEvent::Stage { id, stage })));
+                        let say = |stage| {
+                            let at = clock();
+                            progress.send(MainEvent::Ai(AiEvent::Stage { id, stage, at }));
+                        };
+                        let answer = job.run(&say);
                         let stored = match &answer.result {
                             Ok(AiOutput::Mask(Some(mask))) => {
-                                let stage = AiStage::Storing;
-                                progress.send(MainEvent::Ai(AiEvent::Stage { id, stage }));
+                                say(AiStage::Storing);
                                 Some(store_mask(&blobs, mask, frame))
                             }
                             Ok(AiOutput::Filled(filled)) => plan.as_ref().map(|plan| {
-                                let stage = AiStage::Storing;
-                                progress.send(MainEvent::Ai(AiEvent::Stage { id, stage }));
+                                say(AiStage::Storing);
                                 store_patch(&blobs, filled, plan)
                             }),
                             Err(AiFailure::Model(AiError::ModelDamaged)) => {
@@ -645,6 +958,7 @@ impl MainViewModel {
         if !self.takes_mask_commands(&ask.photo, ask.folder_epoch) {
             return result;
         }
+        self.ai.noise_asked = ask.kind.is_noise();
         let code = self.language();
         // The answer holds the place of the job until the end of this call.
         let Some(answer) = answer else {
@@ -684,6 +998,8 @@ impl MainViewModel {
                         result.merge(self.add_picture_mask(replace, picture));
                     }
                     Kind::Removal(removal) => result.merge(self.add_removal(removal, key, pixels, area)),
+                    // Its picture is stored by the engine.
+                    Kind::Noise { .. } => {}
                 },
                 stored => {
                     if let Some(Err(detail)) = stored {
@@ -692,12 +1008,65 @@ impl MainViewModel {
                     let text = match ask.kind {
                         Kind::Mask { .. } => AiText::NotStored,
                         Kind::Removal(_) => AiText::RemoveNotStored,
+                        Kind::Noise { .. } => AiText::NotStored,
                     };
                     result.merge(self.ai_note(text));
                 }
             },
-            Ok(AiOutput::Denoised(_)) => {}
+            Ok(AiOutput::Denoised(key)) => {
+                if let Kind::Noise { remake, developed } = ask.kind {
+                    let noise = AiNoise {
+                        base: *key,
+                        model: model.id,
+                        version: model.version,
+                        strength: DEFAULT_NOISE_STRENGTH,
+                    };
+                    result.merge(self.finish_noise(noise, remake, developed));
+                }
+            }
         }
+        result
+    }
+
+    /// Names the denoised picture in the recipe, as one step, and says what else that did and what may follow.
+    fn finish_noise(&mut self, noise: AiNoise, remake: bool, developed: bool) -> ChangeSet {
+        let Some(before) = self.edit_recipe() else {
+            return ChangeSet::default();
+        };
+        // Removed or undone while it was made again: it stays away.
+        if remake && before.ai_noise.is_none() {
+            self.forget_ai_models();
+            return ChangeSet::default();
+        }
+        let base = noise.base;
+        // Switched off while the job ran: it stays off.
+        let left_off = developed && !before.raw.is_on();
+        let mut result = self.add_noise(noise, !left_off);
+        // Refused while many photos are written: nothing is to be said then.
+        let held = self.edit_recipe().and_then(|recipe| recipe.ai_noise);
+        if held.is_none_or(|held| held.base != base) {
+            return result;
+        }
+        // The same picture was stored again: a development that found it lost runs again, with no step.
+        if let Some((photo, recipe)) = self.edit_photo_and_recipe()
+            && self.presenter.retry_noise(&photo, base)
+        {
+            let changes = self.presenter.edit_preview(&photo, EditLook::of(&recipe));
+            result.merge(self.finish_presenter_call(changes));
+        }
+        let code = self.language();
+        let detail = &before.develop.detail;
+        let mut said = vec![ai_texts::text_for(&code, AiText::NoiseDone)];
+        if !left_off && !before.raw.is_on() {
+            said.push(ai_texts::text_for(&code, AiText::NoiseSensorOn));
+        }
+        if !left_off && (detail.noise_luminance > 0 || detail.noise_color > 0) {
+            said.push(ai_texts::text_for(&code, AiText::NoiseLowerSlider));
+        }
+        self.ai.note = Some(said.join(" "));
+        // The store holds one picture more.
+        self.forget_ai_models();
+        result.merge(self.crop_changed());
         result
     }
 
@@ -803,7 +1172,11 @@ impl MainViewModel {
                     setup.jobs.cancel();
                 }
             }
-            Some(Busy::Fetching { ask, .. }) => *ask = None,
+            // Its progress and Cancel move to the Masks panel: the next photo may have no RAW panel to show them.
+            Some(Busy::Fetching { ask, .. }) => {
+                *ask = None;
+                self.ai.noise_asked = false;
+            }
             None => {}
         }
     }
@@ -921,6 +1294,9 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         self.forget_ai_models();
+        if let Some(ask) = &ask {
+            self.ai.noise_asked = ask.kind.is_noise();
+        }
         let mut changes = self.crop_changed();
         match result {
             Ok(()) => {
@@ -965,6 +1341,7 @@ impl MainViewModel {
             return;
         };
         let store = Arc::clone(&setup.store);
+        let blobs = Arc::clone(&setup.blobs);
         let file_system: Arc<dyn FileSystem> = Arc::clone(&self.file_system);
         let id = self.ai.take_id();
         self.ai.listing = Some(id);
@@ -982,7 +1359,12 @@ impl MainViewModel {
                     })
                     .cloned()
                     .collect();
-                inbox.send(MainEvent::Ai(AiEvent::Listed { id, installed }));
+                let denoised = blobs.base_bytes();
+                inbox.send(MainEvent::Ai(AiEvent::Listed {
+                    id,
+                    installed,
+                    denoised,
+                }));
             }),
         );
     }
@@ -1033,13 +1415,19 @@ impl MainViewModel {
     pub(super) fn handle_ai_event(&mut self, event: AiEvent) -> ChangeSet {
         match event {
             AiEvent::Prepared { id, result } => self.on_ai_prepared(id, result),
-            AiEvent::Stage { id, stage } => match &mut self.ai.busy {
+            AiEvent::Stage { id, stage, at } => match &mut self.ai.busy {
                 Some(Busy::Running {
                     id: running,
+                    ask,
                     stage: shown,
+                    timing,
                     ..
                 }) if *running == id => {
                     *shown = stage;
+                    let each = timing.stage(stage, at);
+                    if ask.kind.is_noise() && each.is_some() {
+                        self.ai.tile_time = each;
+                    }
                     self.crop_changed()
                 }
                 _ => ChangeSet::default(),
@@ -1059,12 +1447,17 @@ impl MainViewModel {
                 _ => ChangeSet::default(),
             },
             AiEvent::Fetched { id, result } => self.on_ai_fetched(id, result),
-            AiEvent::Listed { id, installed } => {
+            AiEvent::Listed {
+                id,
+                installed,
+                denoised,
+            } => {
                 if self.ai.listing != Some(id) {
                     return ChangeSet::default();
                 }
                 self.ai.listing = None;
                 self.ai.installed = Some(installed);
+                self.ai.denoised = denoised;
                 self.crop_changed()
             }
             AiEvent::Removed { result } => {

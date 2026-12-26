@@ -1,5 +1,7 @@
 //! Rust-only, no C# counterpart: the texts of the local AI tools, in English and Vietnamese.
 
+use std::time::Duration;
+
 use pr_core::ai::models::ModelError;
 use pr_core::edit::local::PictureOrigin;
 
@@ -45,10 +47,17 @@ pub enum AiText {
     NotFullSize,
     RemoveNotStored,
     RemoveStale,
+    NoiseReduce,
+    NoiseStrongOnly,
+    NoiseSensorToo,
+    NoiseOnlyRaw,
+    NoiseDone,
+    NoiseSensorOn,
+    NoiseLowerSlider,
 }
 
 impl AiText {
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 42] = [
         Self::SelectSubject,
         Self::SelectSky,
         Self::SubjectWait,
@@ -84,6 +93,13 @@ impl AiText {
         Self::NotFullSize,
         Self::RemoveNotStored,
         Self::RemoveStale,
+        Self::NoiseReduce,
+        Self::NoiseStrongOnly,
+        Self::NoiseSensorToo,
+        Self::NoiseOnlyRaw,
+        Self::NoiseDone,
+        Self::NoiseSensorOn,
+        Self::NoiseLowerSlider,
     ];
 }
 
@@ -183,6 +199,28 @@ pub fn text_for(language_code: &str, text: AiText) -> String {
             "What lies under this removal has changed: use Make again",
             "Phần nằm dưới chỗ xoá này đã đổi: hãy bấm Tạo lại",
         ),
+        AiText::NoiseReduce => ("Reduce noise with AI", "Khử nhiễu bằng AI"),
+        AiText::NoiseStrongOnly => (
+            "Meant for photos with strong noise (high ISO): on light noise it softens fine detail",
+            "Dành cho ảnh nhiễu nặng (ISO cao): với ảnh ít nhiễu sẽ làm mềm chi tiết nhỏ",
+        ),
+        AiText::NoiseSensorToo => (
+            "Also turns on development from sensor data",
+            "Đồng thời bật phát triển từ dữ liệu cảm biến",
+        ),
+        AiText::NoiseOnlyRaw => (
+            "AI noise reduction works on RAW photos only",
+            "Khử nhiễu AI chỉ dùng được cho ảnh RAW",
+        ),
+        AiText::NoiseDone => ("Noise reduced.", "Đã khử nhiễu."),
+        AiText::NoiseSensorOn => (
+            "Development from sensor data was turned on.",
+            "Đã bật phát triển từ dữ liệu cảm biến.",
+        ),
+        AiText::NoiseLowerSlider => (
+            "Consider lowering the noise sliders under Sharpness and noise.",
+            "Nên giảm các thanh giảm nhiễu trong mục Độ nét và nhiễu.",
+        ),
     };
     pick(language_code, english, vietnamese)
 }
@@ -191,6 +229,69 @@ pub fn text_for(language_code: &str, text: AiText) -> String {
 fn megabytes(bytes: u64) -> String {
     let tenths = bytes.saturating_add(50_000) / 100_000;
     format!("{}.{} MB", tenths / 10, tenths % 10)
+}
+
+/// Whole seconds, at least one.
+fn seconds(time: Duration) -> u128 {
+    time.as_millis().div_ceil(1000).max(1)
+}
+
+/// How long a noise reduction takes: `measured` on this machine, or the measured figures of two others.
+pub fn noise_time(language_code: &str, measured: Option<Duration>) -> String {
+    let Some(time) = measured else {
+        return pick(
+            language_code,
+            "For 24 MP about 3 s on a good graphics card, about 70 s on a six-core processor",
+            "Ảnh 24 MP mất khoảng 3 giây với card đồ hoạ tốt, khoảng 70 giây với bộ xử lý sáu nhân",
+        );
+    };
+    let time = seconds(time);
+    if is_vietnamese(language_code) {
+        format!("Khoảng {time} giây trên máy này")
+    } else {
+        format!("About {time} s on this PC")
+    }
+}
+
+/// What is left of a running noise reduction.
+pub fn noise_left(language_code: &str, left: Duration) -> String {
+    let left = seconds(left);
+    if is_vietnamese(language_code) {
+        format!("Còn khoảng {left} giây")
+    } else {
+        format!("About {left} s left")
+    }
+}
+
+/// The disk space a noise reduction needs.
+pub fn noise_disk(language_code: &str, bytes: u64) -> String {
+    let size = megabytes(bytes);
+    if is_vietnamese(language_code) {
+        format!("Cần tối đa {size} dung lượng đĩa trống")
+    } else {
+        format!("Needs up to {size} of free disk space")
+    }
+}
+
+pub fn noise_disk_full(language_code: &str, needed: u64, free: u64) -> String {
+    let (needed, free) = (megabytes(needed), megabytes(free));
+    if is_vietnamese(language_code) {
+        format!("Không đủ dung lượng đĩa: cần {needed}, còn trống {free}")
+    } else {
+        format!("Not enough disk space: {needed} needed, {free} free")
+    }
+}
+
+/// The text over the strength slider.
+pub fn noise_strength(language_code: &str, strength: u8) -> String {
+    let name = pick(language_code, "AI noise reduction", "Khử nhiễu AI");
+    format!("{name}: {strength} %")
+}
+
+/// The row of the models panel about the stored denoised pictures.
+pub fn denoised_row(language_code: &str, bytes: u64) -> String {
+    let name = pick(language_code, "Denoised pictures", "Ảnh đã khử nhiễu");
+    format!("{name}: {}", megabytes(bytes))
 }
 
 /// The lines of the consent: name, host when there is an address, size, licence and attribution.

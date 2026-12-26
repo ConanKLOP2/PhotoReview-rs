@@ -26,7 +26,10 @@ use pr_core::abstractions::UiAction;
 use pr_core::catalog::types::is_raw_path;
 use pr_core::edit::local::Point;
 use pr_core::edit::preset::{EditClipboard, Preset, PresetStore, PresetValues, SaveOutcome, preset_name};
-use pr_core::edit::recipe::{CropRecipe, CropRect, DevelopTone, EditRecipe, Geometry, LensRecipe, RawRecipe, Vignette};
+use pr_core::edit::recipe::{
+    AI_NOISE_STRENGTH_MAX, AiNoise, CropRecipe, CropRect, DevelopTone, EditRecipe, Geometry, LensRecipe, RawRecipe,
+    Vignette,
+};
 use pr_core::edit::store::Fingerprint;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
@@ -176,6 +179,8 @@ pub(super) enum Held {
     Param(EditParam),
     /// The slider of a sensor value.
     Raw(RawField),
+    /// The strength of the AI noise reduction.
+    NoiseStrength,
     /// A slider of colour grading or grain.
     Look(LookField),
     /// A slider of the selected mask or spot.
@@ -397,6 +402,15 @@ fn with_white_balance(recipe: EditRecipe, balance: WhiteBalance) -> EditRecipe {
         tint: balance.tint,
         ..recipe
     }
+}
+
+/// `recipe` with its AI noise reduction, if it has one, at `value` percent.
+fn with_noise_strength(mut recipe: EditRecipe, value: i32) -> EditRecipe {
+    if let Some(noise) = recipe.ai_noise.as_mut() {
+        let strength = u8::try_from(value.clamp(0, i32::from(AI_NOISE_STRENGTH_MAX))).unwrap_or_default();
+        Arc::make_mut(noise).strength = strength;
+    }
+    recipe
 }
 
 /// The values of an automatic adjustment over `recipe`.
@@ -927,6 +941,7 @@ impl MainViewModel {
         match session.drag.as_ref()?.held {
             Held::Param(param) => Some(param),
             Held::Raw(_)
+            | Held::NoiseStrength
             | Held::Look(_)
             | Held::MaskSlider
             | Held::RemovalSlider
@@ -946,7 +961,7 @@ impl MainViewModel {
     pub(crate) fn edit_drag_panel(&self) -> Option<PanelKind> {
         match self.held_by_drag()? {
             Held::Param(param) => Some(edit_rows::panel_of(param)),
-            Held::Raw(_) => Some(PanelKind::Raw),
+            Held::Raw(_) | Held::NoiseStrength => Some(PanelKind::Raw),
             Held::Look(field) => Some(field.panel()),
             Held::MaskSlider => Some(PanelKind::Masks),
             Held::RemovalSlider => Some(PanelKind::Removal),
@@ -1081,7 +1096,7 @@ impl MainViewModel {
     }
 
     /// A RAW command for `photo` of folder load `folder_epoch` would act on the session now.
-    fn raw_target(&self, photo: &str, folder_epoch: i64) -> bool {
+    pub(super) fn raw_target(&self, photo: &str, folder_epoch: i64) -> bool {
         self.takes_commands_for(photo, folder_epoch) && is_raw_path(photo) && self.presenter.raw_unavailable().is_some()
     }
 
@@ -1123,6 +1138,65 @@ impl MainViewModel {
         }
         let gesture = self.drag_gesture();
         self.change_held(gesture, Held::Raw(field), move |_, recipe| field.set_to(recipe, value))
+    }
+
+    /// Names the denoised picture a job stored in the recipe and, with `develop`, turns on development from sensor
+    /// data, as one step.
+    pub(super) fn add_noise(&mut self, noise: AiNoise, develop: bool) -> ChangeSet {
+        let change = move |mut recipe: EditRecipe| {
+            if develop && !recipe.raw.is_on() {
+                recipe.raw = RawRecipe {
+                    source: 1,
+                    ..RawRecipe::default()
+                };
+            }
+            let mut named = noise.clone();
+            // The strength is the user's: it may have moved while the job ran.
+            if let Some(held) = &recipe.ai_noise {
+                named.strength = held.strength;
+            }
+            recipe.ai_noise = Some(Arc::new(named));
+            recipe
+        };
+        // What the user holds stays held.
+        if self.is_edit_dragging() {
+            return self.change_beneath_drag(change);
+        }
+        self.change_edit(Gesture::Step, move |_, recipe| change(recipe))
+    }
+
+    /// Sets the strength of the AI noise reduction as one step.
+    pub fn noise_set(&mut self, photo: &str, folder_epoch: i64, value: i32) -> ChangeSet {
+        if !self.raw_target(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        self.change_edit(Gesture::Step, move |_, recipe| with_noise_strength(recipe, value))
+    }
+
+    /// The strength slider is dragged to `value`; [`Self::edit_drag_end`] ends it.
+    pub fn noise_drag(&mut self, photo: &str, folder_epoch: i64, value: i32) -> ChangeSet {
+        if !self.raw_target(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        let gesture = self.drag_gesture();
+        self.change_held(gesture, Held::NoiseStrength, move |_, recipe| {
+            with_noise_strength(recipe, value)
+        })
+    }
+
+    /// Takes the AI noise reduction out of the recipe, as one step. Development from sensor data stays on.
+    pub fn noise_remove(&mut self, photo: &str, folder_epoch: i64) -> ChangeSet {
+        if !self.raw_target(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        let mut result = self.change_edit(Gesture::Step, |_, mut recipe| {
+            recipe.ai_noise = None;
+            recipe
+        });
+        if self.edit_recipe().is_some_and(|recipe| recipe.ai_noise.is_none()) {
+            result.merge(self.cancel_noise());
+        }
+        result
     }
 
     /// The range the Colour grading panel shows.
@@ -2031,6 +2105,7 @@ impl MainViewModel {
     /// Shows a recipe of the history.
     fn show_state(&mut self, recipe: EditRecipe) -> ChangeSet {
         self.forget_fresh_mask();
+        self.forget_noise_note();
         let result = self.apply_recipe(recipe);
         self.keep_crop_on_escape();
         result
@@ -2094,6 +2169,7 @@ impl MainViewModel {
             self.presenter.set_edit_dragging(false);
         }
         let mut result = self.finish_presenter_call(changes);
+        result.merge(self.cancel_lost_remake(&recipe));
         // The panel repaints, also when the status line of the chosen parameter reads the same.
         result.metadata = true;
         if !dragging {
@@ -2411,6 +2487,7 @@ impl MainViewModel {
                 // The recipe may be newer than what is shown (saved by another window, or for a copy of the picture).
                 let changes = self.presenter.edit_opened(&photo, EditLook::of(&handle.recipe));
                 let mut result = self.finish_presenter_call(changes);
+                result.merge(self.cancel_lost_remake(&handle.recipe));
                 // The photo was read anew under the crop frame.
                 if self.is_cropping() {
                     self.remember_crop(handle.recipe.crop);

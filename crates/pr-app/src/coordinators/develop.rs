@@ -48,7 +48,7 @@ use std::time::Duration;
 
 use pr_core::abstractions::{FileStat, FileSystem};
 use pr_core::catalog::generation::GenerationClock;
-use pr_core::edit::blob_store::BlobStore;
+use pr_core::edit::blob_store::{BlobKey, BlobStore};
 use pr_core::edit::local::Locals;
 use pr_core::edit::local_store::{GetError, LocalStore, LocalsKey};
 use pr_core::edit::recipe::EditRecipe;
@@ -68,6 +68,7 @@ use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
 use pr_imaging::develop::render::{LookError, healed_base, render_look_cancellable};
 use pr_imaging::develop::{Healing, ProfileState, RenderScale};
 use pr_imaging::pixels::PixelBuffer;
+use pr_imaging::raw_linear::LinearImage;
 use pr_imaging::service::PreviewImageService;
 
 use super::lens_lookup::{LensAnswers, LensBackend, LensFound};
@@ -2287,6 +2288,21 @@ impl DevelopLoader {
         self.refreshed = None;
     }
 
+    /// The denoised picture `base` of the photo at `path` was stored again. When it had been found lost, what failed
+    /// without it is dropped and `true` says that the look is to be shown again.
+    pub(crate) fn retry_noise(&mut self, path: &str, base: BlobKey) -> bool {
+        let key = ignore_case_key(path);
+        let lost = self
+            .sensor
+            .as_ref()
+            .is_some_and(|sensor| sensor.retry_noise(&key, base));
+        if lost {
+            self.cancel_jobs_where(|job| job.key == key);
+            self.edits.retain(|entry| entry.key != key);
+        }
+        lost
+    }
+
     /// The file at `path` changed, or another file may be there now.
     pub(crate) fn forget(&mut self, path: &str) {
         if self.backend.is_none() {
@@ -2706,6 +2722,12 @@ impl SensorSource {
             .sensor
             .base(&self.path, &self.key, values, self.max_pixels, BaseUse::Read, &cancel);
         made.ok().map(|made| made.pixels)
+    }
+
+    /// The sensor data at full size without any denoised picture, which a noise model reads. Decodes: call it on a
+    /// worker only.
+    pub(crate) fn plain(&self, cancel: &CancelToken) -> Option<LinearImage> {
+        self.sensor.plain(&self.path, cancel)
     }
 }
 

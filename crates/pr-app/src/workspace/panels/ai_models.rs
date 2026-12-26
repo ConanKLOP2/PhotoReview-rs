@@ -1,5 +1,5 @@
 //! Rust-only (no C# counterpart): the AI models panel of Develop: the installed model files with their size and a button
-//! that removes one. Without an installed model the panel has no items.
+//! that removes one, and the space the stored denoised pictures take. Without either the panel has no items.
 
 use pr_core::ai::models::ModelFile;
 
@@ -13,11 +13,15 @@ use crate::workspace::scene::ItemKind;
 
 /// Each model has a label and a button: their item indices are twice its place, and one more.
 const PER_MODEL: u32 = 2;
+/// The item index of the row of the denoised pictures; even, as a label.
+const DENOISED_INDEX: u32 = u32::MAX - 1;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot {
     /// The id and the size in bytes of each installed model.
     pub models: Vec<(String, u64)>,
+    /// The bytes of the stored denoised pictures.
+    pub denoised: u64,
 }
 
 /// Removes the model of this id.
@@ -32,6 +36,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     let row = |model: &ModelFile| (model.id.clone(), model.bytes);
     Snapshot {
         models: vm.ai_models().iter().map(row).collect(),
+        denoised: vm.ai_denoised_bytes(),
     }
 }
 
@@ -43,6 +48,10 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         let area: RectD = out.row(ROW);
         let text = ai_texts::text_for(out.language(), AiText::Remove);
         out.push(index + 1, area, ItemKind::Button { text, active: false }, true);
+    }
+    if snapshot.denoised > 0 {
+        let text = ai_texts::denoised_row(out.language(), snapshot.denoised);
+        out.label(DENOISED_INDEX, text);
     }
 }
 
