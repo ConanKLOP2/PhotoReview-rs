@@ -312,6 +312,7 @@ mod workspace_develop;
 mod workspace_filmstrip;
 mod workspace_filters;
 mod workspace_frame;
+mod workspace_grading;
 mod workspace_grid;
 mod workspace_history;
 mod workspace_interact;

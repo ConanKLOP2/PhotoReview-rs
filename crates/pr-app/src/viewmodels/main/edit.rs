@@ -56,7 +56,8 @@ use crate::menus::edit::{EditAction, EditMenuState};
 use crate::overlay::edit_panel::ROW_IDS;
 use crate::overlay::model::EditPanelModel;
 use crate::viewmodels::edit::{
-    CurveChannel, CurvePoint, EDIT_SAVE_DELAY, EditParam, MixAxis, PendingSave, RawField, SaveQueue,
+    CurveChannel, CurvePoint, EDIT_SAVE_DELAY, EditParam, GradeRange, LookField, MixAxis, PendingSave, RawField,
+    SaveQueue,
 };
 use crate::viewmodels::edit_history::EditHistory;
 use crate::workspace::crop::{CropPart, dragged};
@@ -152,6 +153,8 @@ pub(super) enum Held {
     Param(EditParam),
     /// The slider of a sensor value.
     Raw(RawField),
+    /// A slider of colour grading or grain.
+    Look(LookField),
     /// A slider of the selected mask.
     MaskSlider,
     /// A mask on the photo.
@@ -196,6 +199,8 @@ pub(super) struct Session {
     param: EditParam,
     /// The tab of the colour mix: the axis of the mix value chosen last.
     mix_axis: MixAxis,
+    /// The tab of colour grading.
+    grade_tab: GradeRange,
     /// The tab of the tone curve.
     pub(super) curve_channel: CurveChannel,
     /// The point of the graph selected last; shown only while that channel has exactly this point.
@@ -860,7 +865,7 @@ impl MainViewModel {
         let session = self.edit.session.as_ref()?;
         match session.drag.as_ref()?.held {
             Held::Param(param) => Some(param),
-            Held::Raw(_) | Held::MaskSlider | Held::MaskShape | Held::Curve { .. } => None,
+            Held::Raw(_) | Held::Look(_) | Held::MaskSlider | Held::MaskShape | Held::Curve { .. } => None,
         }
     }
 
@@ -876,6 +881,7 @@ impl MainViewModel {
         match self.held_by_drag()? {
             Held::Param(param) => Some(edit_rows::panel_of(param)),
             Held::Raw(_) => Some(PanelKind::Raw),
+            Held::Look(field) => Some(field.panel()),
             Held::MaskSlider => Some(PanelKind::Masks),
             Held::MaskShape => None,
             Held::Curve { .. } => Some(PanelKind::Curve),
@@ -1050,6 +1056,59 @@ impl MainViewModel {
         }
         let gesture = self.drag_gesture();
         self.change_held(gesture, Held::Raw(field), move |_, recipe| field.set_to(recipe, value))
+    }
+
+    /// The range the Colour grading panel shows.
+    pub fn grade_tab(&self) -> GradeRange {
+        self.edit
+            .session
+            .as_ref()
+            .map_or_else(GradeRange::default, |session| session.grade_tab)
+    }
+
+    /// Shows another range of colour grading. A held slider of the range left behind ends as its own step.
+    pub fn grade_choose(&mut self, photo: &str, folder_epoch: i64, range: GradeRange) -> ChangeSet {
+        if !self.takes_commands_for(photo, folder_epoch) || self.grade_tab() == range {
+            return ChangeSet::default();
+        }
+        let hidden = matches!(
+            self.held_by_drag(),
+            Some(Held::Look(LookField::Grade(held, _))) if held != range
+        );
+        let mut result = if hidden {
+            self.interrupt_drag()
+        } else {
+            ChangeSet::default()
+        };
+        if let Some(session) = self.edit.session.as_mut() {
+            session.grade_tab = range;
+        }
+        result.merge(self.crop_changed());
+        result
+    }
+
+    /// Sets a colour grading or grain value as one step; refused like [`Self::edit_drag`].
+    pub fn look_set(&mut self, photo: &str, folder_epoch: i64, field: LookField, value: i32) -> ChangeSet {
+        if !self.takes_commands_for(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        self.change_held(Gesture::Step, Held::Look(field), move |_, recipe| {
+            field.set_to(recipe, value)
+        })
+    }
+
+    /// A colour grading or grain slider is dragged to `value`; [`Self::edit_drag_end`] ends it.
+    pub fn look_drag(&mut self, photo: &str, folder_epoch: i64, field: LookField, value: i32) -> ChangeSet {
+        if !self.takes_commands_for(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        let gesture = self.drag_gesture();
+        self.change_held(gesture, Held::Look(field), move |_, recipe| field.set_to(recipe, value))
+    }
+
+    /// Puts a colour grading or grain value back to neutral (double click on its slider).
+    pub fn look_clear(&mut self, photo: &str, folder_epoch: i64, field: LookField) -> ChangeSet {
+        self.look_set(photo, folder_epoch, field, field.neutral())
     }
 
     /// Shows or clears the line about the sensor development of the photo on screen. Shows it again when the status
@@ -1939,6 +1998,7 @@ impl MainViewModel {
             photo,
             param,
             mix_axis,
+            grade_tab: GradeRange::default(),
             curve_channel: CurveChannel::All,
             curve_selected: None,
             open_id,
@@ -2133,10 +2193,12 @@ impl MainViewModel {
         }
         let (photo, param, mix_axis) = (shown.to_owned(), session.param, session.mix_axis);
         let curve_channel = session.curve_channel;
+        let grade_tab = session.grade_tab;
         let mut result = self.leave_edit_mode();
         result.merge(self.open_edit_session(photo, param, mix_axis));
         if let Some(session) = self.edit.session.as_mut() {
             session.curve_channel = curve_channel;
+            session.grade_tab = grade_tab;
         }
         result
     }

@@ -37,12 +37,14 @@ pub mod filter_bar;
 pub mod filters;
 pub mod folders;
 pub mod geometry;
+pub mod grading;
 pub mod grid;
 pub mod histogram;
 pub mod history;
 pub mod keywords;
 pub mod lens;
 pub mod library_roots;
+pub mod look_rows;
 pub mod mask_overlay;
 pub mod masks;
 pub mod navigator;
@@ -220,6 +222,7 @@ registry! {
     Develop => develop, Right;
     Curve => curve, Right;
     ColourMix => colour_mix, Right;
+    Grading => grading, Right;
     Sharpness => sharpness, Right;
     Effects => effects, Right;
     Lens => lens, Right;
@@ -267,6 +270,7 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
                 | PanelKind::Develop
                 | PanelKind::Curve
                 | PanelKind::ColourMix
+                | PanelKind::Grading
                 | PanelKind::Sharpness
                 | PanelKind::Effects
                 | PanelKind::Lens

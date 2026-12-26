@@ -210,6 +210,7 @@ fn both_panels_are_in_develop_between_the_curve_and_the_geometry_only() {
     let order = [
         PanelKind::Curve,
         PanelKind::ColourMix,
+        PanelKind::Grading,
         PanelKind::Sharpness,
         PanelKind::Effects,
         PanelKind::Lens,
@@ -247,7 +248,16 @@ fn the_panels_show_their_rows_in_both_languages() {
     );
     assert_eq!(
         texts(&env, PanelKind::Effects, "en"),
-        ["Effects", "Vignette -20", "Vignette midpoint 0", "Vignette softness 0"]
+        [
+            "Effects",
+            "Vignette -20",
+            "Vignette midpoint 0",
+            "Vignette softness 0",
+            "Grain",
+            "Amount 0",
+            "Size 25",
+            "Roughness 50",
+        ]
     );
 
     env.format.use_language(true);
@@ -265,7 +275,16 @@ fn the_panels_show_their_rows_in_both_languages() {
     );
     assert_eq!(
         texts(&env, PanelKind::Effects, "vi"),
-        ["Hiệu ứng", "Tối góc -20", "Điểm giữa tối góc 0", "Độ mềm tối góc 0"]
+        [
+            "Hiệu ứng",
+            "Tối góc -20",
+            "Điểm giữa tối góc 0",
+            "Độ mềm tối góc 0",
+            "Hạt phim",
+            "Lượng 0",
+            "Cỡ 25",
+            "Độ thô 50",
+        ]
     );
 }
 

@@ -5,8 +5,9 @@ use pr_core::edit::recipe::{EditRecipe, Geometry, LensRecipe, RawRecipe};
 
 use crate::input::primitives::RectD;
 use crate::localization::feature_texts::{self, FeatureText};
+use crate::localization::look_texts::{self, LookText};
 use crate::localization::workspace_texts::{self, WorkspaceText};
-use crate::viewmodels::edit::{EditParam, RawField};
+use crate::viewmodels::edit::{EditParam, LookField, RawField};
 use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
 use crate::workspace::builder::{PanelBuilder, ROW, hashed_index};
 use crate::workspace::interact::Outcome;
@@ -180,6 +181,17 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
     if before.develop.curves != after.develop.curves && only_curve == *after {
         return text(WorkspaceText::PanelCurve);
     }
+    // Colour grading and grain have sliders of their own, which are no parameters.
+    let mut only_grading = before.clone();
+    only_grading.develop.grading = after.develop.grading;
+    if before.develop.grading != after.develop.grading && only_grading == *after {
+        return look_label(language, before, after, LookText::PanelGrading);
+    }
+    let mut only_grain = before.clone();
+    only_grain.develop.grain = after.develop.grain;
+    if before.develop.grain != after.develop.grain && only_grain == *after {
+        return look_label(language, before, after, LookText::Grain);
+    }
     // Without corner light there is no midpoint: taking the light away is one change.
     let midpoint_dropped = before.lens.falloff != 0 && after.lens.falloff == 0;
     let (crop, values): (Vec<EditParam>, Vec<EditParam>) = EditParam::ALL
@@ -193,8 +205,12 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
             )
         });
     let crop_changed = before.crop != after.crop;
-    // A turn and the switch of the lens database have no parameter of their own.
-    let other = before.geometry.turns != after.geometry.turns || before.lens.database != after.lens.database;
+    // A turn, the switch of the lens database, grading and grain have no parameter of their own.
+    let other = before.geometry.turns != after.geometry.turns
+        || before.lens.database != after.lens.database
+        || LookField::ALL
+            .into_iter()
+            .any(|field| field.value(before) != field.value(after));
     let curve_only = !values.is_empty()
         && values
             .iter()
@@ -218,6 +234,28 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
         ),
         None if *after == EditRecipe::default() => text(WorkspaceText::ResetAll),
         None => text(WorkspaceText::HistorySeveral),
+    }
+}
+
+/// A change of colour grading or grain only: the one value that changed, else `name`.
+fn look_label(language: &str, before: &EditRecipe, after: &EditRecipe, name: LookText) -> String {
+    // Without an amount there is no size or roughness: taking the grain away is one change.
+    let grain_dropped = before.develop.grain.amount != 0 && after.develop.grain.amount == 0;
+    let changed: Vec<LookField> = LookField::ALL
+        .into_iter()
+        .filter(|field| field.value(before) != field.value(after))
+        .filter(|field| !(grain_dropped && matches!(field, LookField::GrainSize | LookField::GrainRoughness)))
+        .collect();
+    match changed.as_slice() {
+        &[field] => look_texts::text_for(
+            language,
+            LookText::Named {
+                field,
+                value: field.value(after),
+            },
+        ),
+        _ if *after == EditRecipe::default() => workspace_texts::text_for(language, WorkspaceText::ResetAll),
+        _ => look_texts::text_for(language, name),
     }
 }
 

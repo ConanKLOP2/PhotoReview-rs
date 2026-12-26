@@ -7,13 +7,15 @@ use std::time::Duration;
 
 use pr_core::edit::recipe::{
     CROP_OFFSET_LIMIT, CROP_SIZE_FULL, CURVE_UNIT, ColorMix, CropRecipe, Curves, DevelopTone, EXPOSURE_LIMIT,
-    EditRecipe, LENS_MIDPOINT_LIMIT, PointCurve, RAW_EXPOSURE_LIMIT, RAW_RECOVERY_LIMIT, RawRecipe, SHARPEN_LIMIT,
-    SHARPEN_RADIUS_MAX, SHARPEN_RADIUS_MIN, SLIDER_LIMIT, STRAIGHTEN_LIMIT, legacy_points,
+    EditRecipe, GRADING_BLENDING_LIMIT, GRAIN_ROUGHNESS_DEFAULT, GRAIN_SIZE_DEFAULT, LENS_MIDPOINT_LIMIT, PointCurve,
+    RAW_EXPOSURE_LIMIT, RAW_RECOVERY_LIMIT, RawRecipe, SHARPEN_LIMIT, SHARPEN_RADIUS_MAX, SHARPEN_RADIUS_MIN,
+    SLIDER_LIMIT, STRAIGHTEN_LIMIT, legacy_points,
 };
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::text::eq_ignore_case;
 
 use crate::coordinators::develop::EditHandle;
+use crate::workspace::panels::PanelKind;
 
 /// How long after the last change the recipe is saved.
 pub const EDIT_SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -680,6 +682,155 @@ impl RawField {
             Self::Exposure => (-RAW_EXPOSURE_LIMIT, RAW_EXPOSURE_LIMIT),
             Self::Temperature | Self::Tint => (-SLIDER_LIMIT, SLIDER_LIMIT),
             Self::Recovery => (0, RAW_RECOVERY_LIMIT),
+        }
+    }
+}
+
+/// A part of the picture colour grading tints.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GradeRange {
+    #[default]
+    Shadows,
+    Midtones,
+    Highlights,
+    Global,
+}
+
+impl GradeRange {
+    pub const ALL: [Self; 4] = [Self::Shadows, Self::Midtones, Self::Highlights, Self::Global];
+
+    /// The place of the range in the arrays of the grading of a recipe.
+    pub fn index(self) -> usize {
+        match self {
+            Self::Shadows => 0,
+            Self::Midtones => 1,
+            Self::Highlights => 2,
+            Self::Global => 3,
+        }
+    }
+}
+
+/// What colour grading changes about one range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GradeAxis {
+    Hue,
+    Saturation,
+    Luminance,
+}
+
+impl GradeAxis {
+    pub const ALL: [Self; 3] = [Self::Hue, Self::Saturation, Self::Luminance];
+}
+
+/// A slider of colour grading or film grain. Not an [`EditParam`]: the keys do not walk these and the Classic layout
+/// does not list them. Its values are the shown ones, which for some differ from the stored ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LookField {
+    Grade(GradeRange, GradeAxis),
+    GradeBlending,
+    GradeBalance,
+    GrainAmount,
+    GrainSize,
+    GrainRoughness,
+}
+
+impl LookField {
+    pub const ALL: [Self; 17] = [
+        Self::Grade(GradeRange::Shadows, GradeAxis::Hue),
+        Self::Grade(GradeRange::Shadows, GradeAxis::Saturation),
+        Self::Grade(GradeRange::Shadows, GradeAxis::Luminance),
+        Self::Grade(GradeRange::Midtones, GradeAxis::Hue),
+        Self::Grade(GradeRange::Midtones, GradeAxis::Saturation),
+        Self::Grade(GradeRange::Midtones, GradeAxis::Luminance),
+        Self::Grade(GradeRange::Highlights, GradeAxis::Hue),
+        Self::Grade(GradeRange::Highlights, GradeAxis::Saturation),
+        Self::Grade(GradeRange::Highlights, GradeAxis::Luminance),
+        Self::Grade(GradeRange::Global, GradeAxis::Hue),
+        Self::Grade(GradeRange::Global, GradeAxis::Saturation),
+        Self::Grade(GradeRange::Global, GradeAxis::Luminance),
+        Self::GradeBlending,
+        Self::GradeBalance,
+        Self::GrainAmount,
+        Self::GrainSize,
+        Self::GrainRoughness,
+    ];
+
+    /// The lowest and highest value a slider offers.
+    #[must_use]
+    pub fn range(self) -> (i32, i32) {
+        match self {
+            Self::Grade(_, GradeAxis::Hue) => (0, 359),
+            Self::Grade(_, GradeAxis::Saturation) | Self::GrainAmount | Self::GrainSize | Self::GrainRoughness => {
+                (0, SLIDER_LIMIT)
+            }
+            Self::Grade(_, GradeAxis::Luminance) | Self::GradeBalance => (-SLIDER_LIMIT, SLIDER_LIMIT),
+            Self::GradeBlending => (0, 2 * GRADING_BLENDING_LIMIT),
+        }
+    }
+
+    /// The value of an unedited photo.
+    #[must_use]
+    pub fn neutral(self) -> i32 {
+        match self {
+            Self::Grade(..) | Self::GradeBalance | Self::GrainAmount => 0,
+            Self::GradeBlending => GRADING_BLENDING_LIMIT,
+            Self::GrainSize => GRAIN_SIZE_DEFAULT,
+            Self::GrainRoughness => GRAIN_ROUGHNESS_DEFAULT,
+        }
+    }
+
+    /// The value of this slider in `recipe`.
+    #[must_use]
+    pub fn value(self, recipe: &EditRecipe) -> i32 {
+        let grading = &recipe.develop.grading;
+        let grain = recipe.develop.grain;
+        match self {
+            Self::Grade(range, axis) => {
+                let at = range.index();
+                match axis {
+                    GradeAxis::Hue => i32::from(grading.hue[at]),
+                    GradeAxis::Saturation => i32::from(grading.saturation[at]),
+                    GradeAxis::Luminance => i32::from(grading.luminance[at]),
+                }
+            }
+            Self::GradeBlending => i32::from(grading.blending) + GRADING_BLENDING_LIMIT,
+            Self::GradeBalance => i32::from(grading.balance),
+            Self::GrainAmount => i32::from(grain.amount),
+            Self::GrainSize => i32::from(grain.size) + GRAIN_SIZE_DEFAULT,
+            Self::GrainRoughness => i32::from(grain.roughness) + GRAIN_ROUGHNESS_DEFAULT,
+        }
+    }
+
+    /// `recipe` with this slider at `value`, inside its range. Grain without an amount keeps no size or roughness.
+    #[must_use]
+    pub fn set_to(self, mut recipe: EditRecipe, value: i32) -> EditRecipe {
+        let (min, max) = self.range();
+        let value = value.clamp(min, max);
+        let grading = &mut recipe.develop.grading;
+        let grain = &mut recipe.develop.grain;
+        match self {
+            Self::Grade(range, axis) => {
+                let at = range.index();
+                match axis {
+                    GradeAxis::Hue => grading.hue[at] = i16::try_from(value).unwrap_or(0),
+                    GradeAxis::Saturation => grading.saturation[at] = ColorMix::level(value),
+                    GradeAxis::Luminance => grading.luminance[at] = ColorMix::level(value),
+                }
+            }
+            Self::GradeBlending => grading.blending = ColorMix::level(value - GRADING_BLENDING_LIMIT),
+            Self::GradeBalance => grading.balance = ColorMix::level(value),
+            Self::GrainAmount => grain.amount = ColorMix::level(value),
+            Self::GrainSize => grain.size = ColorMix::level(value - GRAIN_SIZE_DEFAULT),
+            Self::GrainRoughness => grain.roughness = ColorMix::level(value - GRAIN_ROUGHNESS_DEFAULT),
+        }
+        recipe.clamped()
+    }
+
+    /// The panel that holds the slider.
+    pub fn panel(self) -> PanelKind {
+        match self {
+            Self::Grade(..) | Self::GradeBlending | Self::GradeBalance => PanelKind::Grading,
+            Self::GrainAmount | Self::GrainSize | Self::GrainRoughness => PanelKind::Effects,
         }
     }
 }

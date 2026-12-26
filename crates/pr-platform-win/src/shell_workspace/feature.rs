@@ -20,8 +20,8 @@ use pr_app::workspace::layout::{Chrome, WorkspaceLayout, WorkspaceModule, Worksp
 use pr_app::workspace::palette::WorkspacePalette;
 use pr_app::workspace::panels::filmstrip::Followed;
 use pr_app::workspace::panels::{
-    self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, crop, curve, develop, filmstrip, filter_bar, grid,
-    mask_overlay, navigator,
+    self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, crop, curve, develop, effects, filmstrip, filter_bar,
+    grid, look_rows, mask_overlay, navigator,
 };
 use pr_app::workspace::scene::{GroupId, ItemKind, Scene, WidgetId};
 use pr_app::workspace::snapshot::{PanelCache, compose, develop_values_visible, film_area, grid_area};
@@ -668,13 +668,22 @@ impl WorkspaceFeature {
             PanelAction::Develop(pressed)
             | PanelAction::ColourMix(pressed)
             | PanelAction::Sharpness(pressed)
-            | PanelAction::Effects(pressed)
             | PanelAction::Lens(pressed)
             | PanelAction::Geometry(pressed) => {
                 inner.update_view_model(|vm| panels::apply(vm, &action));
                 if let Ok(view_model) = inner.view_model().try_borrow() {
                     develop::keep_scroll(&mut self.ui.borrow_mut(), &view_model, pressed);
                 }
+            }
+            PanelAction::Effects(pressed) => {
+                inner.update_view_model(|vm| panels::apply(vm, &action));
+                if let Ok(view_model) = inner.view_model().try_borrow() {
+                    effects::keep_scroll(&mut self.ui.borrow_mut(), &view_model, pressed);
+                }
+            }
+            PanelAction::Grading(_) => {
+                inner.update_view_model(|vm| panels::apply(vm, &action));
+                look_rows::keep_scroll(&mut self.ui.borrow_mut());
             }
             _ => inner.update_view_model(|vm| panels::apply(vm, &action)),
         }
