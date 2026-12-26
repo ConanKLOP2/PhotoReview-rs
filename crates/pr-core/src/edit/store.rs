@@ -622,6 +622,7 @@ pub(super) fn parse_entry_up_to(item: &Value, newest: Option<u64>) -> Option<Edi
         geometry: set.geometry,
         lens: set.lens,
         raw: set.raw,
+        ai_noise: set.ai_noise,
         locals: None,
     };
     Some(EditEntry {
