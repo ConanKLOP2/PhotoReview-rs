@@ -1,0 +1,418 @@
+{
+  "models": [
+    {
+      "id": "birefnet",
+      "feature": "subject-mask",
+      "version": "v1",
+      "file": "birefnet-lite-1024.onnx",
+      "bytes": 224005088,
+      "sha256": "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333",
+      "inputs": [
+        {
+          "name": "input_image",
+          "shape": [
+            1,
+            3,
+            1024,
+            1024
+          ]
+        }
+      ],
+      "normalisation": {
+        "scale": 0.00392156862745098,
+        "mean": [
+          0.485,
+          0.456,
+          0.406
+        ],
+        "std": [
+          0.229,
+          0.224,
+          0.225
+        ]
+      },
+      "licence": "MIT (upstream statement, not verified)"
+    },
+    {
+      "id": "modnet",
+      "feature": "people-mask",
+      "version": "fa2fa546",
+      "file": "modnet.onnx",
+      "bytes": 25888640,
+      "sha256": "07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9",
+      "inputs": [
+        {
+          "name": "input",
+          "shape": [
+            1,
+            3,
+            512,
+            512
+          ]
+        }
+      ],
+      "normalisation": {
+        "scale": 0.00392156862745098,
+        "mean": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "std": [
+          0.5,
+          0.5,
+          0.5
+        ]
+      },
+      "licence": "Apache-2.0 (upstream statement, not verified)"
+    },
+    {
+      "id": "detr",
+      "feature": "segmentation",
+      "version": "ea24b2d4",
+      "file": "detr-panoptic.onnx",
+      "bytes": 172282717,
+      "sha256": "f41a80cd659d1ae2e4981f2423955d983d28657d747e965ddc980b7768042de1",
+      "inputs": [
+        {
+          "name": "pixel_values",
+          "shape": [
+            1,
+            3,
+            800,
+            1088
+          ]
+        },
+        {
+          "name": "pixel_mask",
+          "shape": [
+            1,
+            64,
+            64
+          ]
+        }
+      ],
+      "normalisation": {
+        "scale": 0.00392156862745098,
+        "mean": [
+          0.485,
+          0.456,
+          0.406
+        ],
+        "std": [
+          0.229,
+          0.224,
+          0.225
+        ]
+      },
+      "licence": "Apache-2.0 (upstream statement, not verified)"
+    },
+    {
+      "id": "detr16",
+      "feature": "segmentation",
+      "version": "ea24b2d4-fp16",
+      "file": "detr-panoptic-fp16.onnx",
+      "bytes": 86559030,
+      "sha256": "afd9f02d864302d690356fd4bfcb2feed2397a1190bf46a7306cb430464d734a",
+      "inputs": [
+        {
+          "name": "pixel_values",
+          "shape": [
+            1,
+            3,
+            800,
+            1088
+          ]
+        },
+        {
+          "name": "pixel_mask",
+          "shape": [
+            1,
+            64,
+            64
+          ]
+        }
+      ],
+      "normalisation": {
+        "scale": 0.00392156862745098,
+        "mean": [
+          0.485,
+          0.456,
+          0.406
+        ],
+        "std": [
+          0.229,
+          0.224,
+          0.225
+        ]
+      },
+      "licence": "Apache-2.0 (upstream statement, not verified)"
+    },
+    {
+      "id": "lama",
+      "feature": "erase",
+      "version": "c3c0c9e4",
+      "file": "lama.onnx",
+      "bytes": 208044816,
+      "sha256": "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6",
+      "inputs": [
+        {
+          "name": "image",
+          "shape": [
+            1,
+            3,
+            512,
+            512
+          ]
+        },
+        {
+          "name": "mask",
+          "shape": [
+            1,
+            1,
+            512,
+            512
+          ]
+        }
+      ],
+      "normalisation": {
+        "scale": 0.00392156862745098,
+        "mean": [
+          0,
+          0,
+          0
+        ],
+        "std": [
+          1,
+          1,
+          1
+        ]
+      },
+      "licence": "Apache-2.0 (upstream statement, not verified)"
+    },
+    {
+      "id": "migan",
+      "feature": "erase",
+      "version": "406830d0",
+      "file": "migan.onnx",
+      "bytes": 28079181,
+      "sha256": "6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b",
+      "inputs": [
+        {
+          "name": "image",
+          "shape": [
+            1,
+            3,
+            512,
+            512
+          ]
+        },
+        {
+          "name": "mask",
+          "shape": [
+            1,
+            1,
+            512,
+            512
+          ]
+        }
+      ],
+      "normalisation": {
+        "scale": 1,
+        "mean": [
+          0,
+          0,
+          0
+        ],
+        "std": [
+          1,
+          1,
+          1
+        ]
+      },
+      "licence": "MIT (upstream statement, not verified)"
+    },
+    {
+      "id": "rawnind",
+      "feature": "raw-denoise",
+      "version": "61150328",
+      "file": "rawnind-linear.onnx",
+      "bytes": 31050932,
+      "sha256": "3d98a61964ffd6edd1454863f783614b4f1aa8d9426baf73d79750b6ac9b7de1",
+      "inputs": [
+        {
+          "name": "lin_rec2020",
+          "shape": [
+            1,
+            3,
+            512,
+            512
+          ]
+        }
+      ],
+      "normalisation": {
+        "scale": 1,
+        "mean": [
+          0,
+          0,
+          0
+        ],
+        "std": [
+          1,
+          1,
+          1
+        ]
+      },
+      "licence": "unknown"
+    },
+    {
+      "id": "nafnet",
+      "feature": "denoise",
+      "version": "5.8.0",
+      "file": "nafnet.onnx",
+      "bytes": 117341957,
+      "sha256": "8b437280db2f9f0ef5c733fa0fec70fc10012a62d19dac24a25b80ec8c529230",
+      "inputs": [
+        {
+          "name": "input",
+          "shape": [
+            1,
+            3,
+            768,
+            768
+          ]
+        }
+      ],
+      "normalisation": {
+        "scale": 0.00392156862745098,
+        "mean": [
+          0,
+          0,
+          0
+        ],
+        "std": [
+          1,
+          1,
+          1
+        ]
+      },
+      "licence": "MIT"
+    }
+  ],
+  "downloads": [
+    {
+      "file": "birefnet-lite-1024.onnx",
+      "url": "https://github.com/ZhengPeng7/BiRefNet/releases/download/v1/BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx",
+      "bytes": 224005088,
+      "sha256": "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333"
+    },
+    {
+      "file": "modnet.onnx",
+      "url": "https://huggingface.co/Xenova/modnet/resolve/fa2fa546052fba4c08921230a26cc69a333fca12/onnx/model.onnx",
+      "bytes": 25888640,
+      "sha256": "07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9"
+    },
+    {
+      "file": "detr-panoptic.onnx",
+      "url": "https://huggingface.co/Xenova/detr-resnet-50-panoptic/resolve/ea24b2d4e0bfae31f0a1299ba3fb892a2df064de/onnx/model.onnx",
+      "bytes": 172282717,
+      "sha256": "f41a80cd659d1ae2e4981f2423955d983d28657d747e965ddc980b7768042de1"
+    },
+    {
+      "file": "detr-panoptic-fp16.onnx",
+      "url": "https://huggingface.co/Xenova/detr-resnet-50-panoptic/resolve/ea24b2d4e0bfae31f0a1299ba3fb892a2df064de/onnx/model_fp16.onnx",
+      "bytes": 86559030,
+      "sha256": "afd9f02d864302d690356fd4bfcb2feed2397a1190bf46a7306cb430464d734a"
+    },
+    {
+      "file": "lama.onnx",
+      "url": "https://huggingface.co/Carve/LaMa-ONNX/resolve/c3c0c9e468934d62e79c329e35d82dd09ff8c444/lama_fp32.onnx",
+      "bytes": 208044816,
+      "sha256": "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6"
+    },
+    {
+      "file": "migan.onnx",
+      "url": "https://huggingface.co/andraniksargsyan/migan/resolve/406830d0fa60666da0071c342ad2fbc8f30c5c64/migan_pipeline_v2.onnx",
+      "bytes": 28079181,
+      "sha256": "6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b"
+    },
+    {
+      "file": "rawnind-linear.onnx",
+      "url": "https://huggingface.co/contactakashagarwal1/afterclick-rawnind-linear-onnx/resolve/61150328f0f542cfba98a421a2b459759f54906f/rawnind_linear_utnet2.onnx",
+      "bytes": 31050932,
+      "sha256": "3d98a61964ffd6edd1454863f783614b4f1aa8d9426baf73d79750b6ac9b7de1"
+    },
+    {
+      "file": "nafnet.dtmodel",
+      "url": "https://github.com/darktable-org/darktable-ai/releases/download/release-5.8.0/denoise-nafnet.dtmodel",
+      "bytes": 108413592,
+      "sha256": "a418e4971d79a6be09b0423a664b4f6b4ceb601538ed75c8164a65d58b20eac6",
+      "extract": [
+        {
+          "entry": "denoise-nafnet/model.onnx",
+          "to": "models/nafnet.onnx",
+          "bytes": 117341957,
+          "sha256": "8b437280db2f9f0ef5c733fa0fec70fc10012a62d19dac24a25b80ec8c529230"
+        }
+      ]
+    },
+    {
+      "file": "onnxruntime.nupkg",
+      "url": "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/1.24.4/microsoft.ml.onnxruntime.directml.1.24.4.nupkg",
+      "bytes": 12458649,
+      "sha256": "57e9f11b73437bef7a309496135d4c1f96b1a8e9ddba60013fa27bfc1d788681",
+      "extract": [
+        {
+          "entry": "runtimes/win-x64/native/onnxruntime.dll",
+          "to": "runtime/onnxruntime.dll",
+          "bytes": 17328152,
+          "sha256": "e7eedec6a6f26dc39dc948276a75ef6d2bee3fff944d874ceed0bbd3b97bff40"
+        },
+        {
+          "entry": "LICENSE",
+          "to": "runtime/onnxruntime-LICENSE.txt",
+          "bytes": 1094,
+          "sha256": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"
+        },
+        {
+          "entry": "ThirdPartyNotices.txt",
+          "to": "runtime/onnxruntime-ThirdPartyNotices.txt",
+          "bytes": 331175,
+          "sha256": "fb0af774b4d7cffc5b9d046f2aaeade2f37df2f80abf8033c95dfffcc77a8866"
+        }
+      ]
+    },
+    {
+      "file": "directml.nupkg",
+      "url": "https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/1.15.4/microsoft.ai.directml.1.15.4.nupkg",
+      "bytes": 202292617,
+      "sha256": "4e7cb7ddce8cf837a7a75dc029209b520ca0101470fcdf275c1f49736a3615b9",
+      "extract": [
+        {
+          "entry": "bin/x64-win/DirectML.dll",
+          "to": "runtime/DirectML.dll",
+          "bytes": 18527776,
+          "sha256": "9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1"
+        },
+        {
+          "entry": "LICENSE.txt",
+          "to": "runtime/DirectML-LICENSE.txt",
+          "bytes": 10439,
+          "sha256": "a05138e3a085ff60a44881eedfa58dccb03ecc1d7b1f6ae888418e8c2fec4b8d"
+        },
+        {
+          "entry": "LICENSE-CODE.txt",
+          "to": "runtime/DirectML-LICENSE-CODE.txt",
+          "bytes": 1093,
+          "sha256": "903df5512f7d02609fed0c780a9b704f5a3eeb6e4d84ebe42a29845c81899a3c"
+        },
+        {
+          "entry": "ThirdPartyNotices.txt",
+          "to": "runtime/DirectML-ThirdPartyNotices.txt",
+          "bytes": 4577,
+          "sha256": "2c95795c13ff48a58b6ed916f37901c23d964b5d9d601af422f17ad2172e7950"
+        }
+      ]
+    }
+  ]
+}

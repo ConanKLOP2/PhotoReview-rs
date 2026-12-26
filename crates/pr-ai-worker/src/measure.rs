@@ -71,7 +71,7 @@ fn bytes(count: usize) -> Vec<u8> {
     (0..count).map(|k| if (k / 97) % 5 == 0 { 0 } else { 255 }).collect()
 }
 
-fn synthetic(session: &Session, shapes: &Shapes) -> Result<Vec<(String, DynValue)>, String> {
+fn synthetic(session: &Session, shapes: &[(String, Vec<i64>)]) -> Result<Vec<(String, DynValue)>, String> {
     let mut inputs = Vec::new();
     for outlet in session.inputs() {
         let name = outlet.name();
