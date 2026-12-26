@@ -39,10 +39,13 @@ fn kept_and_undo(code: &str) -> String {
     pick(
         code,
         || {
-            "\nCrop, rotation and straightening stay as they are.\n\nCtrl+Z takes it back while the app stays open."
+            "\nCrop, rotation, straightening and perspective stay as they are.\n\nCtrl+Z takes it back while the app stays open."
                 .to_owned()
         },
-        || "\nPhần cắt, xoay và chỉnh nghiêng được giữ nguyên.\n\nCtrl+Z hoàn tác được khi ứng dụng còn mở.".to_owned(),
+        || {
+            "\nPhần cắt, xoay, chỉnh nghiêng và phối cảnh được giữ nguyên.\n\nCtrl+Z hoàn tác được khi ứng dụng còn mở."
+                .to_owned()
+        },
     )
 }
 

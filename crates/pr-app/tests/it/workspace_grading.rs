@@ -239,6 +239,12 @@ fn every_slider_is_set_dragged_cancelled_and_cleared_one_step_each() {
     for field in LookField::ALL {
         let start = match field {
             LookField::GrainSize | LookField::GrainRoughness => grained(30),
+            // An offset needs a picture that is moved.
+            LookField::PerspOffsetX | LookField::PerspOffsetY => {
+                let mut recipe = EditRecipe::default();
+                recipe.geometry.perspective.scale = 20;
+                recipe
+            }
             _ => EditRecipe::default(),
         };
         let (mut env, _) = editing_with(start.clone());

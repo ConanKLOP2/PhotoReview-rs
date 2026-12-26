@@ -1,4 +1,4 @@
-//! Rust-only, no C# counterpart: the texts of the colour grading and film grain sliders, in English and Vietnamese.
+//! Rust-only, no C# counterpart: the texts of the colour grading, film grain and perspective sliders, in English and Vietnamese.
 
 use crate::viewmodels::edit::{GradeAxis, GradeRange, LookField};
 
@@ -11,6 +11,8 @@ pub enum LookText {
     Range(GradeRange),
     /// The heading in the Effects panel, and the history step of several values of it.
     Grain,
+    /// The title of the panel, and the history step of several values of it.
+    PanelPerspective,
     /// The row of a slider, under its tab or heading.
     Row { field: LookField, value: i32 },
     /// The same value on its own, as the history names it.
@@ -29,10 +31,17 @@ pub fn text_for(language_code: &str, text: LookText) -> String {
 
 /// `value` as shown: with its sign where the slider goes both ways around 0.
 fn number(field: LookField, value: i32) -> String {
-    if field.range().0 < 0 && value > 0 {
-        format!("+{value}")
-    } else {
-        value.to_string()
+    let sign = if field.range().0 < 0 && value > 0 { "+" } else { "" };
+    match field {
+        // Stored in hundredths of a degree.
+        LookField::PerspVertical | LookField::PerspHorizontal => {
+            let minus = if value < 0 { "-" } else { "" };
+            let magnitude = value.unsigned_abs();
+            format!("{sign}{minus}{}.{:02}°", magnitude / 100, magnitude % 100)
+        }
+        // 0 is the picture at its own size.
+        LookField::PerspScale => format!("{}%", value.saturating_add(100)),
+        _ => format!("{sign}{value}"),
     }
 }
 
@@ -41,6 +50,7 @@ fn english(text: LookText) -> String {
         LookText::PanelGrading => "Colour grading".to_owned(),
         LookText::Range(range) => english_range(range).to_owned(),
         LookText::Grain => "Grain".to_owned(),
+        LookText::PanelPerspective => "Perspective".to_owned(),
         LookText::Row { field, value } => {
             let name = match field {
                 LookField::Grade(_, GradeAxis::Hue) => "Hue",
@@ -51,6 +61,12 @@ fn english(text: LookText) -> String {
                 LookField::GrainAmount => "Amount",
                 LookField::GrainSize => "Size",
                 LookField::GrainRoughness => "Roughness",
+                LookField::PerspVertical => "Vertical",
+                LookField::PerspHorizontal => "Horizontal",
+                LookField::PerspAspect => "Aspect",
+                LookField::PerspScale => "Scale",
+                LookField::PerspOffsetX => "Offset X",
+                LookField::PerspOffsetY => "Offset Y",
             };
             format!("{name} {}", number(field, value))
         }
@@ -69,6 +85,12 @@ fn english(text: LookText) -> String {
                 LookField::GrainAmount => "Grain amount".to_owned(),
                 LookField::GrainSize => "Grain size".to_owned(),
                 LookField::GrainRoughness => "Grain roughness".to_owned(),
+                LookField::PerspVertical => "Perspective vertical".to_owned(),
+                LookField::PerspHorizontal => "Perspective horizontal".to_owned(),
+                LookField::PerspAspect => "Perspective aspect".to_owned(),
+                LookField::PerspScale => "Perspective scale".to_owned(),
+                LookField::PerspOffsetX => "Perspective offset X".to_owned(),
+                LookField::PerspOffsetY => "Perspective offset Y".to_owned(),
             };
             format!("{name} {}", number(field, value))
         }
@@ -95,6 +117,7 @@ fn vietnamese(text: LookText) -> String {
         }
         .to_owned(),
         LookText::Grain => "Hạt phim".to_owned(),
+        LookText::PanelPerspective => "Phối cảnh".to_owned(),
         LookText::Row { field, value } => {
             let name = match field {
                 LookField::Grade(_, GradeAxis::Hue) => "Màu sắc",
@@ -105,6 +128,12 @@ fn vietnamese(text: LookText) -> String {
                 LookField::GrainAmount => "Lượng",
                 LookField::GrainSize => "Cỡ",
                 LookField::GrainRoughness => "Độ thô",
+                LookField::PerspVertical => "Dọc",
+                LookField::PerspHorizontal => "Ngang",
+                LookField::PerspAspect => "Tỷ lệ khung",
+                LookField::PerspScale => "Phóng",
+                LookField::PerspOffsetX => "Dời ngang",
+                LookField::PerspOffsetY => "Dời dọc",
             };
             format!("{name} {}", number(field, value))
         }
@@ -129,6 +158,12 @@ fn vietnamese(text: LookText) -> String {
                 LookField::GrainAmount => "Lượng hạt phim".to_owned(),
                 LookField::GrainSize => "Cỡ hạt phim".to_owned(),
                 LookField::GrainRoughness => "Độ thô hạt phim".to_owned(),
+                LookField::PerspVertical => "Phối cảnh dọc".to_owned(),
+                LookField::PerspHorizontal => "Phối cảnh ngang".to_owned(),
+                LookField::PerspAspect => "Tỷ lệ khung phối cảnh".to_owned(),
+                LookField::PerspScale => "Phóng phối cảnh".to_owned(),
+                LookField::PerspOffsetX => "Dời ngang phối cảnh".to_owned(),
+                LookField::PerspOffsetY => "Dời dọc phối cảnh".to_owned(),
             };
             format!("{name} {}", number(field, value))
         }

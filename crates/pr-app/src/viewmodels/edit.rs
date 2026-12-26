@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use pr_core::edit::recipe::{
     CROP_OFFSET_LIMIT, CROP_SIZE_FULL, CURVE_UNIT, ColorMix, CropRecipe, Curves, DevelopTone, EXPOSURE_LIMIT,
-    EditRecipe, GRADING_BLENDING_LIMIT, GRAIN_ROUGHNESS_DEFAULT, GRAIN_SIZE_DEFAULT, LENS_MIDPOINT_LIMIT, PointCurve,
-    RAW_EXPOSURE_LIMIT, RAW_RECOVERY_LIMIT, RawRecipe, SHARPEN_LIMIT, SHARPEN_RADIUS_MAX, SHARPEN_RADIUS_MIN,
-    SLIDER_LIMIT, STRAIGHTEN_LIMIT, legacy_points,
+    EditRecipe, GRADING_BLENDING_LIMIT, GRAIN_ROUGHNESS_DEFAULT, GRAIN_SIZE_DEFAULT, LENS_MIDPOINT_LIMIT,
+    PERSPECTIVE_ANGLE_LIMIT, Perspective, PointCurve, RAW_EXPOSURE_LIMIT, RAW_RECOVERY_LIMIT, RawRecipe, SHARPEN_LIMIT,
+    SHARPEN_RADIUS_MAX, SHARPEN_RADIUS_MIN, SLIDER_LIMIT, STRAIGHTEN_LIMIT, legacy_points,
 };
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::text::eq_ignore_case;
@@ -722,7 +722,12 @@ impl GradeAxis {
     pub const ALL: [Self; 3] = [Self::Hue, Self::Saturation, Self::Luminance];
 }
 
-/// A slider of colour grading or film grain. Not an [`EditParam`]: the keys do not walk these and the Classic layout
+/// The perspective values move the picture, so that there is room for an offset.
+pub fn perspective_moves(values: Perspective) -> bool {
+    values.vertical != 0 || values.horizontal != 0 || values.aspect != 0 || values.scale > 0
+}
+
+/// A slider of colour grading, film grain or perspective. Not an [`EditParam`]: the keys do not walk these and the Classic layout
 /// does not list them. Its values are the shown ones, which for some differ from the stored ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LookField {
@@ -732,10 +737,17 @@ pub enum LookField {
     GrainAmount,
     GrainSize,
     GrainRoughness,
+    /// The perspective values are those of the photo as the screen shows it. The angles are in hundredths of a degree.
+    PerspVertical,
+    PerspHorizontal,
+    PerspAspect,
+    PerspScale,
+    PerspOffsetX,
+    PerspOffsetY,
 }
 
 impl LookField {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 23] = [
         Self::Grade(GradeRange::Shadows, GradeAxis::Hue),
         Self::Grade(GradeRange::Shadows, GradeAxis::Saturation),
         Self::Grade(GradeRange::Shadows, GradeAxis::Luminance),
@@ -753,6 +765,12 @@ impl LookField {
         Self::GrainAmount,
         Self::GrainSize,
         Self::GrainRoughness,
+        Self::PerspVertical,
+        Self::PerspHorizontal,
+        Self::PerspAspect,
+        Self::PerspScale,
+        Self::PerspOffsetX,
+        Self::PerspOffsetY,
     ];
 
     /// The lowest and highest value a slider offers.
@@ -765,6 +783,12 @@ impl LookField {
             }
             Self::Grade(_, GradeAxis::Luminance) | Self::GradeBalance => (-SLIDER_LIMIT, SLIDER_LIMIT),
             Self::GradeBlending => (0, 2 * GRADING_BLENDING_LIMIT),
+            Self::PerspVertical | Self::PerspHorizontal => {
+                let limit = i32::from(PERSPECTIVE_ANGLE_LIMIT);
+                (-limit, limit)
+            }
+            Self::PerspAspect | Self::PerspOffsetX | Self::PerspOffsetY => (-SLIDER_LIMIT, SLIDER_LIMIT),
+            Self::PerspScale => (0, SLIDER_LIMIT),
         }
     }
 
@@ -772,7 +796,15 @@ impl LookField {
     #[must_use]
     pub fn neutral(self) -> i32 {
         match self {
-            Self::Grade(..) | Self::GradeBalance | Self::GrainAmount => 0,
+            Self::Grade(..)
+            | Self::GradeBalance
+            | Self::GrainAmount
+            | Self::PerspVertical
+            | Self::PerspHorizontal
+            | Self::PerspAspect
+            | Self::PerspScale
+            | Self::PerspOffsetX
+            | Self::PerspOffsetY => 0,
             Self::GradeBlending => GRADING_BLENDING_LIMIT,
             Self::GrainSize => GRAIN_SIZE_DEFAULT,
             Self::GrainRoughness => GRAIN_ROUGHNESS_DEFAULT,
@@ -784,6 +816,7 @@ impl LookField {
     pub fn value(self, recipe: &EditRecipe) -> i32 {
         let grading = &recipe.develop.grading;
         let grain = recipe.develop.grain;
+        let seen = recipe.geometry.perspective.turned(recipe.geometry.turns);
         match self {
             Self::Grade(range, axis) => {
                 let at = range.index();
@@ -798,6 +831,12 @@ impl LookField {
             Self::GrainAmount => i32::from(grain.amount),
             Self::GrainSize => i32::from(grain.size) + GRAIN_SIZE_DEFAULT,
             Self::GrainRoughness => i32::from(grain.roughness) + GRAIN_ROUGHNESS_DEFAULT,
+            Self::PerspVertical => i32::from(seen.vertical),
+            Self::PerspHorizontal => i32::from(seen.horizontal),
+            Self::PerspAspect => i32::from(seen.aspect),
+            Self::PerspScale => i32::from(seen.scale),
+            Self::PerspOffsetX => i32::from(seen.offset_x),
+            Self::PerspOffsetY => i32::from(seen.offset_y),
         }
     }
 
@@ -822,6 +861,26 @@ impl LookField {
             Self::GrainAmount => grain.amount = ColorMix::level(value),
             Self::GrainSize => grain.size = ColorMix::level(value - GRAIN_SIZE_DEFAULT),
             Self::GrainRoughness => grain.roughness = ColorMix::level(value - GRAIN_ROUGHNESS_DEFAULT),
+            Self::PerspVertical
+            | Self::PerspHorizontal
+            | Self::PerspAspect
+            | Self::PerspScale
+            | Self::PerspOffsetX
+            | Self::PerspOffsetY => {
+                // Changed as the screen shows it, then turned back to the photo before its turn.
+                let turns = recipe.geometry.turns.rem_euclid(4);
+                let mut seen = recipe.geometry.perspective.turned(turns);
+                let angle = i16::try_from(value).unwrap_or(0);
+                match self {
+                    Self::PerspVertical => seen.vertical = angle,
+                    Self::PerspHorizontal => seen.horizontal = angle,
+                    Self::PerspAspect => seen.aspect = ColorMix::level(value),
+                    Self::PerspScale => seen.scale = ColorMix::level(value),
+                    Self::PerspOffsetX => seen.offset_x = ColorMix::level(value),
+                    _ => seen.offset_y = ColorMix::level(value),
+                }
+                recipe.geometry.perspective = seen.turned(4 - turns);
+            }
         }
         recipe.clamped()
     }
@@ -831,6 +890,12 @@ impl LookField {
         match self {
             Self::Grade(..) | Self::GradeBlending | Self::GradeBalance => PanelKind::Grading,
             Self::GrainAmount | Self::GrainSize | Self::GrainRoughness => PanelKind::Effects,
+            Self::PerspVertical
+            | Self::PerspHorizontal
+            | Self::PerspAspect
+            | Self::PerspScale
+            | Self::PerspOffsetX
+            | Self::PerspOffsetY => PanelKind::Perspective,
         }
     }
 }
