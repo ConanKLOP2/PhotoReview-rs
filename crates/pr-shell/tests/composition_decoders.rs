@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use pr_core::abstractions::PhysicalSourceReader;
 use pr_core::model::enums::DecoderBackend;
+use pr_imaging::decode_types::{DecodeBox, DecodeRequest};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
+use pr_imaging::develop::ProfileState;
 use pr_imaging::factory::DecoderProvider;
 use pr_imaging::memory_headroom::MemoryInfo;
 use pr_imaging::pixel_memory::PixelBufferImageCodec;
@@ -18,8 +20,9 @@ use pr_imaging_raw::{RawFormat, RawPreviewFallback};
 use pr_libraw::decoder::{LibRawApi, LibRawSession};
 use pr_shell::composition::decoders::{
     CompositionLog, DecoderDeps, DecoderProbes, LibRawPreviewFallback, ProbeFn, ProbeResult,
-    create_decoder_providers_with,
+    create_decoder_providers_with, linear_decoder,
 };
+use pr_test_support::TempRoot;
 use pr_turbojpeg::decoder::{EnglishTurboJpegTexts, FineScaleError};
 
 /// A `LibRawApi` that must never be reached.
@@ -525,4 +528,65 @@ fn read_jpeg_thumbnail_orf_without_headroom_is_refused_before_unpacking() {
         .expect_err("no headroom");
 
     assert!(matches!(error, DecodeError::InvalidOperation { .. }), "{error:?}");
+}
+
+/// A little-endian DNG of a 1000 x 800 raw image in a SubIFD, whose `OpcodeList3` is one distortion warp.
+fn dng_with_a_warp() -> Vec<u8> {
+    // One opcode: the count, then id, version 1.3, flags, length, one plane of six terms and the centre.
+    let mut list: Vec<u8> = [1_u32, 1, 0x0103_0000, 0, 68, 1]
+        .into_iter()
+        .flat_map(u32::to_be_bytes)
+        .collect();
+    for value in [1.0_f64, -0.05, 0.01, 0.0, 0.0, 0.0, 0.5, 0.5] {
+        list.extend(value.to_be_bytes());
+    }
+    let ifd = |bytes: &mut Vec<u8>, entries: &[(u16, u16, u32, u32)]| {
+        bytes.extend(u16::try_from(entries.len()).expect("entries").to_le_bytes());
+        for &(tag, field_type, count, value) in entries {
+            bytes.extend(tag.to_le_bytes());
+            bytes.extend(field_type.to_le_bytes());
+            bytes.extend(count.to_le_bytes());
+            // A SHORT lies in the first two bytes of the field, which little-endian gives.
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend(0_u32.to_le_bytes());
+    };
+    let mut bytes = b"II".to_vec();
+    bytes.extend(42_u16.to_le_bytes());
+    bytes.extend(8_u32.to_le_bytes());
+    // IFD0 takes 2 + 2 * 12 + 4 bytes, the raw IFD 2 + 5 * 12 + 4; the list follows.
+    let raw_at = 8 + 30;
+    let list_at = raw_at + 66;
+    ifd(&mut bytes, &[(0x00FE, 4, 1, 1), (0x014A, 4, 1, raw_at)]);
+    let length = u32::try_from(list.len()).expect("length");
+    ifd(
+        &mut bytes,
+        &[
+            (0x00FE, 4, 1, 0),
+            (0x0100, 4, 1, 1000),
+            (0x0101, 4, 1, 800),
+            (0x0106, 3, 1, 32803),
+            (0xC74E, 7, length, list_at),
+        ],
+    );
+    bytes.extend(list);
+    bytes
+}
+
+// New test (Rust-only): the decoder the shell builds reads the lens profile of a DNG, by its extension.
+#[test]
+fn the_linear_decoder_reads_the_lens_profile_of_a_dng_only() {
+    let root = TempRoot::new("lens-profile");
+    let decoder = linear_decoder(&deps());
+    let state = |name: &str| {
+        let path = root.join(name);
+        std::fs::write(&path, dng_with_a_warp()).expect("write");
+        decoder.lens_profile(&DecodeRequest::with_box(path, DecodeBox::UNBOUNDED), 1000, 800)
+    };
+
+    for name in ["lower.dng", "upper.DNG"] {
+        let found = state(name);
+        assert!(matches!(found, ProfileState::Usable(_)), "{name}: {found:?}");
+    }
+    assert_eq!(state("other.nef"), ProfileState::None);
 }

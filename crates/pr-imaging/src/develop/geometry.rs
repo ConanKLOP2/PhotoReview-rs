@@ -379,9 +379,10 @@ impl Map<'_> {
         let fixed = |value: f64| (value * ONE_PIXEL).round() as i64 + HALF_PHASE;
         let sample = |(x, y): (f64, f64)| self.sample_at(fixed(x), fixed(y), inner, weights);
         for to in run.chunks_exact_mut(PIXEL) {
-            let green = warp.green(x as f64 / ONE_PIXEL, y as f64 / ONE_PIXEL);
+            let corrected = (x as f64 / ONE_PIXEL, y as f64 / ONE_PIXEL);
+            let green = warp.green(corrected.0, corrected.1);
             let mut pixel = sample(green);
-            if let Some([red, blue]) = warp.edges(green) {
+            if let Some([red, blue]) = warp.edges(corrected, green) {
                 pixel[2] = sample(red)[2];
                 pixel[0] = sample(blue)[0];
             }

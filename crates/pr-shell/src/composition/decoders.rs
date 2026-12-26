@@ -8,10 +8,14 @@ use std::sync::Arc;
 use pr_core::abstractions::SourceReader;
 use pr_core::model::enums::DecoderBackend;
 use pr_core::sync::CancelToken;
+use pr_imaging::decode_types::DecodeRequest;
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder, PlatformImageCodec};
+use pr_imaging::develop::{ProfileRefusal, ProfileState};
 use pr_imaging::factory::DecoderProvider;
 use pr_imaging::memory_headroom::MemoryInfoSource;
-use pr_imaging::raw_linear::LinearRawDecoder;
+use pr_imaging::raw_linear::{HighlightMode, LinearImage, LinearRawDecoder};
+use pr_imaging_raw::dng_opcodes::read_lens_profile;
+use pr_imaging_raw::header_source::SourceRawHeaderSource;
 use pr_imaging_raw::{RawFormat, RawPreviewFallback};
 use pr_libraw::decoder::{LibRawApi, LibRawDecoder};
 use pr_platform_win::wic::decoder::WicDirectDecoder;
@@ -153,16 +157,48 @@ impl fmt::Debug for DecoderDeps {
     }
 }
 
-/// Rust-only: the LibRaw decoder of 16-bit linear sensor data.
+/// Rust-only: the LibRaw decoder of 16-bit linear sensor data, which also reads the lens profile of a DNG.
 pub fn linear_decoder(deps: &DecoderDeps) -> Arc<dyn LinearRawDecoder> {
-    Arc::new(
-        LibRawDecoder::new(
+    Arc::new(ProfiledLinear {
+        sensor: LibRawDecoder::new(
             Arc::clone(&deps.codec),
             Arc::clone(&deps.libraw_api),
             Arc::clone(&deps.memory_info),
         )
         .with_shared_file_read(),
-    )
+        source_reader: Arc::clone(&deps.source_reader),
+    })
+}
+
+/// See [`linear_decoder`].
+struct ProfiledLinear {
+    sensor: LibRawDecoder,
+    source_reader: Arc<dyn SourceReader>,
+}
+
+impl LinearRawDecoder for ProfiledLinear {
+    fn decode_linear(
+        &self,
+        request: &DecodeRequest,
+        highlight: HighlightMode,
+        cancel: &CancelToken,
+    ) -> Result<LinearImage, DecodeError> {
+        self.sensor.decode_linear(request, highlight, cancel)
+    }
+
+    fn lens_profile(&self, request: &DecodeRequest, width: i32, height: i32) -> ProfileState {
+        let dng = request
+            .path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("dng"));
+        if !dng {
+            return ProfileState::None;
+        }
+        match SourceRawHeaderSource::open(&request.path, self.source_reader.as_ref(), request.priority) {
+            Ok(mut source) => read_lens_profile(&mut source, width, height),
+            Err(_) => ProfileState::Refused(ProfileRefusal::Unreadable),
+        }
+    }
 }
 
 /// Rust-only: what "develop from sensor data" needs; without LibRaw it carries the reason of the probe.

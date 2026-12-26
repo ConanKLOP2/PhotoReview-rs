@@ -58,7 +58,7 @@ mod workspace;
 pub use batch_edit::BatchEditEvent;
 pub use collections::{CollectionDone, CollectionsEvent};
 pub use commands::{ExternalEditorBug, ExternalEditorFailure, ExternalEditorLauncher, ProcessEditorLauncher};
-pub use edit::{EditEvent, RawPanelInfo};
+pub use edit::{EditEvent, LensProfileInfo, RawPanelInfo};
 pub use keywords::{KeywordPrompt, KeywordTarget};
 pub use library_roots::{FoundView, LibraryDeps, LibraryEvent, RootAction, RootRow, RootsView};
 pub use list_view::{MAX_LIST_PHOTOS, list_view_allows};
