@@ -28,4 +28,5 @@ pub mod ram_budget;
 pub mod raw_linear;
 pub mod service;
 pub mod tiff;
+pub mod watermark;
 pub mod webp_heic;

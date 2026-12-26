@@ -9,6 +9,18 @@
 //! The rules of [`JsonStore`] hold. A missing value is its default, a number is clamped, and unknown keys stay. An
 //! entry with a format this build does not know was written by a newer one: as `last` it reads as the defaults, as a
 //! preset it is neither offered nor replaced nor deleted.
+//!
+//! An entry may hold a watermark (E5); switched off it keeps its values:
+//!
+//! ```json
+//! "watermark":{"on":true,"kind":"text","text":"Me","image":"","color":"white","shadow":true,
+//!              "anchor":"br","text_size":4,"image_size":20,"opacity":60,"margin":3}
+//! ```
+//!
+//! A kind, colour or anchor this build does not know reads as no watermark in `last` and hides a preset.
+//!
+//! A watermark that is switched on with nothing to draw (no text, no picture file) is not read as none: `last` keeps
+//! it, so that the export is refused, and a preset is hidden and kept.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -30,18 +42,174 @@ const NAME: &str = "name";
 const FORMAT: &str = "format";
 const QUALITY: &str = "quality";
 const LONGEST_SIDE: &str = "longest_side";
+const WATERMARK: &str = "watermark";
+const ON: &str = "on";
+const KIND: &str = "kind";
+const KIND_TEXT: &str = "text";
+const KIND_IMAGE: &str = "image";
+const TEXT: &str = "text";
+const IMAGE: &str = "image";
+const COLOR: &str = "color";
+const WHITE: &str = "white";
+const BLACK: &str = "black";
+const SHADOW: &str = "shadow";
+const ANCHOR: &str = "anchor";
+const TEXT_SIZE: &str = "text_size";
+const IMAGE_SIZE: &str = "image_size";
+const OPACITY: &str = "opacity";
+const MARGIN: &str = "margin";
+
+/// The most characters of the text of a watermark.
+pub const MAX_WATERMARK_TEXT: usize = 200;
 
 /// The most presets the file takes.
 pub const MAX_PRESETS: usize = 50;
 
+/// Where a watermark sits on the picture.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WatermarkAnchor {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    MiddleLeft,
+    Center,
+    MiddleRight,
+    BottomLeft,
+    BottomCenter,
+    #[default]
+    BottomRight,
+}
+
+impl WatermarkAnchor {
+    /// Row by row from the top left.
+    pub const ALL: [Self; 9] = [
+        Self::TopLeft,
+        Self::TopCenter,
+        Self::TopRight,
+        Self::MiddleLeft,
+        Self::Center,
+        Self::MiddleRight,
+        Self::BottomLeft,
+        Self::BottomCenter,
+        Self::BottomRight,
+    ];
+
+    /// The name in the file.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::TopLeft => "tl",
+            Self::TopCenter => "tc",
+            Self::TopRight => "tr",
+            Self::MiddleLeft => "ml",
+            Self::Center => "mc",
+            Self::MiddleRight => "mr",
+            Self::BottomLeft => "bl",
+            Self::BottomCenter => "bc",
+            Self::BottomRight => "br",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|anchor| anchor.key() == key)
+    }
+}
+
+/// What a watermark draws.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WatermarkSource {
+    /// One line of text, white or black, with an optional shadow in the other colour.
+    Text { text: String, white: bool, shadow: bool },
+    /// The picture file at `path`, which is only read.
+    Image { path: String },
+}
+
+/// A text or a picture drawn on an exported photo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Watermark {
+    pub source: WatermarkSource,
+    pub anchor: WatermarkAnchor,
+    /// Percent of the shorter side of the picture: the height of the letters of a text, the width of a picture.
+    pub size: i32,
+    /// Percent.
+    pub opacity: i32,
+    /// The distance from the edges, in percent of the shorter side of the picture.
+    pub margin: i32,
+}
+
+impl Watermark {
+    pub const TEXT_SIZE: i32 = 4;
+    pub const IMAGE_SIZE: i32 = 20;
+    pub const OPACITY: i32 = 60;
+    pub const MARGIN: i32 = 3;
+
+    /// With a trimmed text and the numbers the file takes; `None` when there is nothing to draw: a text that is empty,
+    /// longer than [`MAX_WATERMARK_TEXT`] characters or with a control character, or no picture file.
+    #[must_use]
+    pub fn clamped(&self) -> Option<Self> {
+        let (source, largest) = match &self.source {
+            WatermarkSource::Text { text, white, shadow } => {
+                let text = text.trim();
+                if text.is_empty() || text.chars().count() > MAX_WATERMARK_TEXT || text.chars().any(char::is_control) {
+                    return None;
+                }
+                let source = WatermarkSource::Text {
+                    text: text.to_owned(),
+                    white: *white,
+                    shadow: *shadow,
+                };
+                (source, 20)
+            }
+            WatermarkSource::Image { path } => {
+                if path.is_empty() || path.chars().any(char::is_control) {
+                    return None;
+                }
+                (WatermarkSource::Image { path: path.clone() }, 100)
+            }
+        };
+        Some(Self {
+            source,
+            anchor: self.anchor,
+            size: self.size.clamp(1, largest),
+            opacity: self.opacity.clamp(1, 100),
+            margin: self.margin.clamp(0, 20),
+        })
+    }
+
+    /// Into the object of the file; the keys of the other kind stay.
+    fn write(&self, stored: &mut Map<String, Value>) {
+        stored.insert(ON.into(), true.into());
+        match &self.source {
+            WatermarkSource::Text { text, white, shadow } => {
+                stored.insert(KIND.into(), KIND_TEXT.into());
+                stored.insert(TEXT.into(), text.as_str().into());
+                stored.insert(COLOR.into(), if *white { WHITE } else { BLACK }.into());
+                stored.insert(SHADOW.into(), (*shadow).into());
+                stored.insert(TEXT_SIZE.into(), self.size.into());
+            }
+            WatermarkSource::Image { path } => {
+                stored.insert(KIND.into(), KIND_IMAGE.into());
+                stored.insert(IMAGE.into(), path.as_str().into());
+                stored.insert(IMAGE_SIZE.into(), self.size.into());
+            }
+        }
+        stored.insert(ANCHOR.into(), self.anchor.key().into());
+        stored.insert(OPACITY.into(), self.opacity.into());
+        stored.insert(MARGIN.into(), self.margin.into());
+    }
+}
+
 /// The options of one export.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportOptions {
     pub format: ExportFormat,
     /// Of a JPEG; the other formats do not lose anything.
     pub quality: i32,
     /// A photo with a longer side is made smaller; a smaller one is never enlarged.
     pub longest_side: Option<i32>,
+    /// `None`: no watermark.
+    pub watermark: Option<Arc<Watermark>>,
 }
 
 impl Default for ExportOptions {
@@ -50,6 +218,7 @@ impl Default for ExportOptions {
             format: ExportFormat::Jpeg,
             quality: 92,
             longest_side: None,
+            watermark: None,
         }
     }
 }
@@ -65,16 +234,18 @@ impl ExportOptions {
                 .longest_side
                 .filter(|side| *side > 0)
                 .map(|side| side.clamp(16, 65_535)),
+            watermark: self.watermark.and_then(|mark| mark.clamped().map(Arc::new)),
         }
     }
 }
 
 /// Some of the options, chosen on their own: what was not chosen is left as it is.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExportChanges {
     pub format: Option<ExportFormat>,
     pub quality: Option<i32>,
     pub longest_side: Option<Option<i32>>,
+    pub watermark: Option<Option<Arc<Watermark>>>,
 }
 
 impl ExportChanges {
@@ -85,21 +256,23 @@ impl ExportChanges {
             format: Some(options.format),
             quality: Some(options.quality),
             longest_side: Some(options.longest_side),
+            watermark: Some(options.watermark),
         }
     }
 
     #[must_use]
-    pub fn is_empty(self) -> bool {
-        self == Self::default()
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
     }
 
     /// `options` with these values.
     #[must_use]
-    pub fn over(self, options: ExportOptions) -> ExportOptions {
+    pub fn over(&self, options: ExportOptions) -> ExportOptions {
         ExportOptions {
             format: self.format.unwrap_or(options.format),
             quality: self.quality.unwrap_or(options.quality),
             longest_side: self.longest_side.unwrap_or(options.longest_side),
+            watermark: self.watermark.clone().unwrap_or(options.watermark),
         }
     }
 
@@ -110,10 +283,11 @@ impl ExportChanges {
             format: newer.format.or(self.format),
             quality: newer.quality.or(self.quality),
             longest_side: newer.longest_side.or(self.longest_side),
+            watermark: newer.watermark.or(self.watermark),
         }
     }
 
-    fn write(self, item: &mut Map<String, Value>) {
+    fn write(&self, item: &mut Map<String, Value>) {
         let values = self.over(ExportOptions::default()).clamped();
         if self.format.is_some() {
             item.insert(FORMAT.into(), values.format.key().into());
@@ -123,6 +297,24 @@ impl ExportChanges {
         }
         if self.longest_side.is_some() {
             item.insert(LONGEST_SIDE.into(), values.longest_side.unwrap_or(0).into());
+        }
+        if self.watermark.is_none() {
+            return;
+        }
+        match values.watermark {
+            Some(mark) => {
+                let stored = item.entry(WATERMARK).or_insert_with(|| Value::Object(Map::new()));
+                if let Some(stored) = stored.as_object_mut() {
+                    mark.write(stored);
+                }
+            }
+            // Switched off, its values stay; an entry that never had one gets no key.
+            None => {
+                let on = item.get_mut(WATERMARK).and_then(|stored| stored.get_mut(ON));
+                if let Some(on) = on.filter(|on| **on == Value::Bool(true)) {
+                    *on = false.into();
+                }
+            }
         }
     }
 }
@@ -180,8 +372,76 @@ fn integer(fields: &Map<String, Value>, key: &str) -> Result<Option<i64>, StoreE
         .ok_or(StoreError::Damaged)
 }
 
-/// The options of an entry; `None` for an unknown format.
-fn options(fields: &Map<String, Value>) -> Result<Option<ExportOptions>, StoreError> {
+fn boolean(fields: &Map<String, Value>, key: &str, default: bool) -> Result<bool, StoreError> {
+    match fields.get(key) {
+        None => Ok(default),
+        Some(value) => value.as_bool().ok_or(StoreError::Damaged),
+    }
+}
+
+fn string<'a>(fields: &'a Map<String, Value>, key: &str, default: &'a str) -> Result<&'a str, StoreError> {
+    match fields.get(key) {
+        None => Ok(default),
+        Some(value) => value.as_str().ok_or(StoreError::Damaged),
+    }
+}
+
+/// A number of a watermark, before [`Watermark::clamped`].
+fn percent(fields: &Map<String, Value>, key: &str, default: i32) -> Result<i32, StoreError> {
+    Ok(integer(fields, key)?.map_or(default, |value| i32::try_from(value.clamp(0, 1000)).unwrap_or(default)))
+}
+
+/// The watermark of an entry, `Some(None)` when it has none or it is switched off; `None` when its kind, colour or
+/// anchor is unknown here. One that is on with nothing to draw comes as it is stored.
+fn watermark(fields: &Map<String, Value>) -> Result<Option<Option<Arc<Watermark>>>, StoreError> {
+    let Some(value) = fields.get(WATERMARK) else {
+        return Ok(Some(None));
+    };
+    let stored = value.as_object().ok_or(StoreError::Damaged)?;
+    let on = boolean(stored, ON, false)?;
+    let kind = string(stored, KIND, KIND_TEXT)?;
+    let text = string(stored, TEXT, "")?;
+    let image = string(stored, IMAGE, "")?;
+    let color = string(stored, COLOR, WHITE)?;
+    let shadow = boolean(stored, SHADOW, true)?;
+    let anchor = string(stored, ANCHOR, WatermarkAnchor::default().key())?;
+    let text_size = percent(stored, TEXT_SIZE, Watermark::TEXT_SIZE)?;
+    let image_size = percent(stored, IMAGE_SIZE, Watermark::IMAGE_SIZE)?;
+    let opacity = percent(stored, OPACITY, Watermark::OPACITY)?;
+    let margin = percent(stored, MARGIN, Watermark::MARGIN)?;
+
+    let white = match color {
+        WHITE => true,
+        BLACK => false,
+        _ => return Ok(None),
+    };
+    let (source, size) = match kind {
+        KIND_TEXT => {
+            let source = WatermarkSource::Text {
+                text: text.to_owned(),
+                white,
+                shadow,
+            };
+            (source, text_size)
+        }
+        KIND_IMAGE => (WatermarkSource::Image { path: image.to_owned() }, image_size),
+        _ => return Ok(None),
+    };
+    let Some(anchor) = WatermarkAnchor::parse(anchor) else {
+        return Ok(None);
+    };
+    let mark = Watermark {
+        source,
+        anchor,
+        size,
+        opacity,
+        margin,
+    };
+    Ok(Some(on.then(|| Arc::new(mark.clamped().unwrap_or(mark)))))
+}
+
+/// The options of an entry; `None` for an unknown format. The flag: its watermark is unknown here and reads as none.
+fn options(fields: &Map<String, Value>) -> Result<Option<(ExportOptions, bool)>, StoreError> {
     let defaults = ExportOptions::default();
     let format = match fields.get(FORMAT) {
         None => Some(defaults.format),
@@ -194,13 +454,19 @@ fn options(fields: &Map<String, Value>) -> Result<Option<ExportOptions>, StoreEr
         None => defaults.longest_side,
         Some(value) => i32::try_from(value.clamp(0, 65_535)).ok(),
     };
+    let mark = watermark(fields)?;
+    let unknown_mark = mark.is_none();
     Ok(format.map(|format| {
-        ExportOptions {
+        let mut options = ExportOptions {
             format,
             quality,
             longest_side,
+            watermark: None,
         }
-        .clamped()
+        .clamped();
+        // Set after the clamp, which would drop a mark that has nothing to draw.
+        options.watermark = mark.flatten();
+        (options, unknown_mark)
     }))
 }
 
@@ -213,7 +479,11 @@ fn parse_preset(item: &Value) -> Result<Stored, StoreError> {
         .ok_or(StoreError::Damaged)?;
     Ok(Stored {
         name,
-        options: options(fields)?,
+        options: options(fields)?
+            .filter(|(options, unknown_mark)| {
+                !unknown_mark && options.watermark.as_ref().is_none_or(|mark| mark.clamped().is_some())
+            })
+            .map(|(options, _)| options),
     })
 }
 
@@ -221,7 +491,7 @@ fn parse_preset(item: &Value) -> Result<Stored, StoreError> {
 fn parse(fields: &Map<String, Value>) -> Result<Parsed, StoreError> {
     let last = match fields.get(LAST) {
         None => Some(ExportOptions::default()),
-        Some(last) => options(last.as_object().ok_or(StoreError::Damaged)?)?,
+        Some(last) => options(last.as_object().ok_or(StoreError::Damaged)?)?.map(|(options, _)| options),
     };
     let presets = match fields.get(PRESETS) {
         None => Vec::new(),
@@ -235,9 +505,9 @@ fn parse(fields: &Map<String, Value>) -> Result<Parsed, StoreError> {
     Ok(Parsed { last, presets })
 }
 
-fn fill(item: &mut Map<String, Value>, name: &str, options: ExportOptions) {
+fn fill(item: &mut Map<String, Value>, name: &str, options: &ExportOptions) {
     item.insert(NAME.into(), name.into());
-    ExportChanges::all(options).write(item);
+    ExportChanges::all(options.clone()).write(item);
 }
 
 /// `export.json`. Names are compared ignoring case.
@@ -326,17 +596,17 @@ impl ExportStore {
                 .enumerate()
                 .find(|(_, stored)| ignore_case_key(&stored.name) == key);
             if let Some((_, stored)) = found {
-                let Some(old) = stored.options else {
+                let Some(old) = &stored.options else {
                     return Err(StoreError::Newer);
                 };
-                if stored.name == name && old == options {
+                if stored.name == name && *old == options {
                     outcome = ExportSaveOutcome::Unchanged;
                     return Ok(false);
                 }
-                if replacing.is_none_or(|replacing| replacing.name != stored.name || replacing.options != old) {
+                if replacing.is_none_or(|replacing| replacing.name != stored.name || replacing.options != *old) {
                     outcome = ExportSaveOutcome::NameTaken(ExportPreset {
                         name: stored.name.clone(),
-                        options: old,
+                        options: old.clone(),
                     });
                     return Ok(false);
                 }
@@ -353,10 +623,10 @@ impl ExportStore {
                 .and_then(|(at, _)| list.get_mut(at))
                 .and_then(Value::as_object_mut)
             {
-                Some(item) => fill(item, &name, options),
+                Some(item) => fill(item, &name, &options),
                 None => {
                     let mut item = Map::new();
-                    fill(&mut item, &name, options);
+                    fill(&mut item, &name, &options);
                     list.push(Value::Object(item));
                 }
             }

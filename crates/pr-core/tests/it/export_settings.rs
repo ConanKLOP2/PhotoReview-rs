@@ -7,6 +7,7 @@ use std::sync::Arc;
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::{
     ExportChanges, ExportOptions, ExportPreset, ExportSaveOutcome, ExportSettings, ExportStore, MAX_PRESETS,
+    MAX_WATERMARK_TEXT, Watermark, WatermarkAnchor, WatermarkSource,
 };
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
@@ -47,6 +48,7 @@ fn web() -> ExportOptions {
         format: ExportFormat::Jpeg,
         quality: 85,
         longest_side: Some(2048),
+        watermark: None,
     }
 }
 
@@ -55,6 +57,7 @@ fn print() -> ExportOptions {
         format: ExportFormat::Tiff16,
         quality: 100,
         longest_side: None,
+        watermark: None,
     }
 }
 
@@ -132,6 +135,7 @@ fn numbers_are_clamped_and_missing_values_are_the_defaults() {
         format: ExportFormat::Jpeg,
         quality,
         longest_side,
+        watermark: None,
     };
     assert_eq!(loaded.last, ExportOptions::default());
     assert_eq!(
@@ -148,7 +152,7 @@ fn numbers_are_clamped_and_missing_values_are_the_defaults() {
 #[test]
 fn unknown_keys_survive_a_rewrite() {
     let fixture = Fixture::with(
-        r#"{"version":1,"other":7,"last":{"format":"jpeg","watermark":"a"},
+        r#"{"version":1,"other":7,"last":{"format":"jpeg","future":"a"},
             "presets":[{"name":"Web","format":"jpeg","quality":85,"longest_side":2048,"watermark":{"text":"b"}}]}"#,
     );
     let store = fixture.store();
@@ -159,7 +163,7 @@ fn unknown_keys_survive_a_rewrite() {
 
     let written = fixture.json();
     assert_eq!(written["other"], json!(7));
-    assert_eq!(written["last"]["watermark"], json!("a"));
+    assert_eq!(written["last"]["future"], json!("a"));
     assert_eq!(written["presets"][0]["watermark"], json!({"text": "b"}));
     assert_eq!(written["presets"][0]["name"], json!("web"));
     assert_eq!(written["presets"][0]["format"], json!("tiff16"));
@@ -279,4 +283,204 @@ fn the_fifty_first_preset_is_refused_and_a_replace_still_works() {
         ExportSaveOutcome::Saved
     );
     assert_eq!(store.load().expect("load").presets.len(), 50);
+}
+
+fn text_mark() -> Watermark {
+    Watermark {
+        source: WatermarkSource::Text {
+            text: "Ảnh của tôi".to_owned(),
+            white: false,
+            shadow: false,
+        },
+        anchor: WatermarkAnchor::TopCenter,
+        size: 7,
+        opacity: 80,
+        margin: 5,
+    }
+}
+
+fn picture_mark() -> Watermark {
+    Watermark {
+        source: WatermarkSource::Image {
+            path: r"C:\logos\me.png".to_owned(),
+        },
+        anchor: WatermarkAnchor::MiddleLeft,
+        size: 35,
+        opacity: 100,
+        margin: 0,
+    }
+}
+
+fn marked(mark: Watermark) -> ExportOptions {
+    ExportOptions {
+        watermark: Some(Arc::new(mark)),
+        ..web()
+    }
+}
+
+#[test]
+fn a_watermark_round_trips_and_keeps_its_values_when_switched_off() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+
+    store
+        .remember(ExportChanges::all(marked(text_mark())))
+        .expect("remember");
+    store.save_preset("Logo", marked(picture_mark()), None).expect("save");
+
+    let loaded = fixture.store().load().expect("load");
+    assert_eq!(loaded.last, marked(text_mark()));
+    assert_eq!(loaded.presets, [preset("Logo", marked(picture_mark()))]);
+    let mut stored = json!({
+        "on": true, "kind": "text", "text": "Ảnh của tôi", "color": "black", "shadow": false,
+        "anchor": "tc", "text_size": 7, "opacity": 80, "margin": 5,
+    });
+    assert_eq!(fixture.json()["last"]["watermark"], stored);
+    assert_eq!(
+        fixture.json()["presets"][0]["watermark"],
+        json!({
+            "on": true, "kind": "image", "image": r"C:\logos\me.png",
+            "anchor": "ml", "image_size": 35, "opacity": 100, "margin": 0,
+        })
+    );
+
+    let off = ExportChanges {
+        watermark: Some(None),
+        ..ExportChanges::default()
+    };
+    store.remember(off).expect("off");
+
+    assert_eq!(fixture.store().load().expect("load").last, web());
+    stored["on"] = json!(false);
+    assert_eq!(fixture.json()["last"]["watermark"], stored);
+
+    // The other kind keeps the values of this one.
+    let on = ExportChanges {
+        watermark: Some(Some(Arc::new(picture_mark()))),
+        ..ExportChanges::default()
+    };
+    store.remember(on).expect("on");
+    let written = fixture.json();
+    assert_eq!(written["last"]["watermark"]["kind"], json!("image"));
+    assert_eq!(written["last"]["watermark"]["text"], json!("Ảnh của tôi"));
+    assert_eq!(written["last"]["watermark"]["text_size"], json!(7));
+}
+
+#[test]
+fn every_anchor_is_read_back() {
+    for anchor in WatermarkAnchor::ALL {
+        assert_eq!(WatermarkAnchor::parse(anchor.key()), Some(anchor));
+    }
+    assert_eq!(WatermarkAnchor::parse("middle"), None);
+}
+
+#[test]
+fn a_watermark_has_defaults_and_its_numbers_are_clamped() {
+    let fixture = Fixture::with(
+        r#"{"version":1,"last":{"watermark":{"on":true,"text":"  Me  "}},"presets":[
+            {"name":"big","watermark":{"on":true,"text":"a","text_size":99,"opacity":500,"margin":99}},
+            {"name":"small","watermark":{"on":true,"kind":"image","image":"l.png","image_size":-3,"opacity":0,"margin":-1}}]}"#,
+    );
+
+    let loaded = fixture.store().load().expect("load");
+
+    let text = |text: &str, size, opacity, margin| Watermark {
+        source: WatermarkSource::Text {
+            text: text.to_owned(),
+            white: true,
+            shadow: true,
+        },
+        anchor: WatermarkAnchor::BottomRight,
+        size,
+        opacity,
+        margin,
+    };
+    assert_eq!(loaded.last.watermark.as_deref(), Some(&text("Me", 4, 60, 3)));
+    assert_eq!(
+        loaded.presets[0].options.watermark.as_deref(),
+        Some(&text("a", 20, 100, 20))
+    );
+    let picture = loaded.presets[1].options.watermark.as_deref().expect("a watermark");
+    assert_eq!((picture.size, picture.opacity, picture.margin), (1, 1, 0));
+}
+
+#[test]
+fn a_watermark_with_nothing_to_draw_is_none() {
+    let longest = "ă".repeat(MAX_WATERMARK_TEXT);
+    let mut mark = text_mark();
+    for (text, drawn) in [
+        (longest.clone(), true),
+        (format!("{longest}a"), false),
+        ("   ".to_owned(), false),
+        ("a\nb".to_owned(), false),
+    ] {
+        mark.source = WatermarkSource::Text {
+            text: text.clone(),
+            white: true,
+            shadow: true,
+        };
+        assert_eq!(mark.clamped().is_some(), drawn, "{text:?}");
+    }
+    mark.source = WatermarkSource::Image { path: String::new() };
+    assert_eq!(mark.clamped(), None);
+    assert_eq!(marked(mark).clamped().watermark, None);
+}
+
+#[test]
+fn an_unknown_kind_is_off_in_last_and_hides_the_preset() {
+    let text = r#"{"version":1,"last":{"quality":50,"watermark":{"on":true,"kind":"qr"}},"presets":[
+        {"name":"New","watermark":{"on":true,"kind":"qr"}},
+        {"name":"Far","watermark":{"on":true,"text":"a","anchor":"xx"}}]}"#;
+    let fixture = Fixture::with(text);
+    let store = fixture.store();
+
+    let loaded = store.load().expect("load");
+
+    assert_eq!(loaded.last.quality, 50);
+    assert_eq!(loaded.last.watermark, None);
+    assert!(loaded.presets.is_empty());
+    assert!(matches!(store.save_preset("new", web(), None), Err(StoreError::Newer)));
+    assert!(matches!(store.delete_preset("far"), Err(StoreError::Newer)));
+    let quality = ExportChanges {
+        quality: Some(75),
+        ..ExportChanges::default()
+    };
+    store.remember(quality).expect("remember");
+    assert_eq!(fixture.json()["last"]["watermark"], json!({"on": true, "kind": "qr"}));
+}
+
+#[test]
+fn a_watermark_that_is_on_with_nothing_to_draw_is_not_read_as_none() {
+    let long = "a".repeat(MAX_WATERMARK_TEXT + 1);
+    let text = format!(
+        r#"{{"version":1,"last":{{"watermark":{{"on":true,"text":"{long}"}}}},"presets":[
+        {{"name":"Empty","watermark":{{"on":true,"kind":"image"}}}},
+        {{"name":"Off","watermark":{{"on":false,"text":""}}}}]}}"#
+    );
+    let fixture = Fixture::with(&text);
+
+    let loaded = fixture.store().load().expect("load");
+
+    let mark = loaded.last.watermark.expect("kept, so that the export is refused");
+    assert_eq!(mark.clamped(), None);
+    assert_eq!(loaded.presets, [preset("Off", ExportOptions::default())]);
+    assert!(matches!(fixture.store().delete_preset("Empty"), Err(StoreError::Newer)));
+    let changes = ExportChanges {
+        quality: Some(50),
+        ..ExportChanges::default()
+    };
+    fixture.store().remember(changes).expect("remember");
+    assert_eq!(fixture.json()["last"]["watermark"], json!({"on": true, "text": long}));
+}
+
+#[test]
+fn a_watermark_of_another_shape_is_damaged() {
+    for watermark in [r#""a""#, r#"{"on":1}"#, r#"{"text":5}"#, r#"{"opacity":"half"}"#] {
+        let fixture = Fixture::with(&format!(r#"{{"version":1,"last":{{"watermark":{watermark}}}}}"#));
+
+        assert!(
+            matches!(fixture.store().load(), Err(StoreError::Damaged)),
+            "{watermark}"
+        );
+    }
 }

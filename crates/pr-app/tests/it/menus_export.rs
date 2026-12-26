@@ -15,6 +15,7 @@ fn state(running: bool) -> ExportMenuState {
             format: ExportFormat::Jpeg,
             quality: 85,
             longest_side: Some(2560),
+            watermark: None,
         },
         presets: Vec::new(),
         running,
@@ -163,7 +164,10 @@ fn presets_have_a_submenu_only_when_there_are_some_and_the_equal_one_is_checked(
         name: name.to_owned(),
         options,
     };
-    shown.presets = vec![preset("Print", ExportOptions::default()), preset("Web", shown.options)];
+    shown.presets = vec![
+        preset("Print", ExportOptions::default()),
+        preset("Web", shown.options.clone()),
+    ];
     let items = export::entries(&shown, &AppSettings::default(), RouteState::new(false, true));
 
     assert_eq!(find(&items, "Export.PresetMenu").text, "Preset xuất");

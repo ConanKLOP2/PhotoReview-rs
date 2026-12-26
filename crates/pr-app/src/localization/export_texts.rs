@@ -60,6 +60,42 @@ pub fn presets_menu(code: &str) -> String {
     pick(code, "Presets", "Preset xuất")
 }
 
+/// Why an export with a watermark made no file.
+pub fn watermark_failed(code: &str, detail: &str) -> String {
+    pick(
+        code,
+        &format!("The watermark could not be drawn: {detail}"),
+        &format!("Không vẽ được watermark: {detail}"),
+    )
+}
+
+/// Shown when `export.json` cannot be read: a stored watermark is not known then.
+pub fn settings_not_read(code: &str) -> String {
+    pick(
+        code,
+        "Export settings could not be read: exports use the defaults, without a watermark",
+        "Không đọc được thiết lập xuất: dùng mặc định, không đóng watermark",
+    )
+}
+
+/// Shown when a read of `export.json` failed and may work the next time.
+pub fn settings_read_again(code: &str) -> String {
+    pick(
+        code,
+        "Export settings could not be read: each export reads them again",
+        "Không đọc được thiết lập xuất: mỗi lần xuất sẽ đọc lại",
+    )
+}
+
+/// Why an export made no file when `export.json` could not be read.
+pub fn settings_unreadable(code: &str) -> String {
+    pick(
+        code,
+        "Export settings could not be read, so nothing was exported. Try again",
+        "Không đọc được thiết lập xuất nên chưa xuất ảnh. Hãy thử lại",
+    )
+}
+
 /// Shown once when `export.json` cannot be written.
 pub fn settings_not_saved(code: &str) -> String {
     pick(

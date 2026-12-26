@@ -105,4 +105,5 @@ mod w4_mutation_killers4;
 mod w4_mutation_killers5;
 mod w4_pixels_killers2;
 mod w4_service_killers;
+mod watermark;
 mod webp_heic;

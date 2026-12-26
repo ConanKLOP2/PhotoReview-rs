@@ -1,8 +1,8 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E6): the production [`JpegExporter`].
 //!
 //! Full-resolution pixels in sRGB (the `WicDirect` backend converts embedded profiles; a RAW goes through the full
-//! decoder when that is switched on), then tone and crop (E2/E7a), then the longest side, then encode and publish (E6a).
-//! The source photo is only read.
+//! decoder when that is switched on), then tone and crop (E2/E7a), then the longest side, then the watermark, then
+//! encode and publish (E6a). The source photo is only read. A watermark that cannot be drawn refuses the export.
 //!
 //! A RAW developed from its sensor data is decoded in full here and never exported from its preview: without the decoder,
 //! or when it fails, the export is refused. So is one whose edit asks for a lens profile the file does not give, or for the
@@ -24,6 +24,7 @@ use pr_app::coordinators::lens_lookup::{LensAnswers, LensFound};
 use pr_core::abstractions::{FileSystem, SourceReadPriority};
 use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_raw_path};
 use pr_core::edit::export_format::ExportFormat;
+use pr_core::edit::export_settings::Watermark;
 use pr_core::edit::recipe::RawRecipe;
 use pr_core::edit::store::identify;
 use pr_core::sync::CancelToken;
@@ -35,6 +36,7 @@ use pr_imaging::develop::{LensProfile, Look, ProfileState, RenderScale};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
 use pr_imaging::raw_linear::{HighlightMode, LinearRawDecoder};
 use pr_imaging::service::{PreviewImage, PreviewImageService};
+use pr_imaging::watermark::{WatermarkRaster, stamp};
 use pr_platform_win::wic::export::{
     ExportContent, ExportError, encode_export_jpeg, publish_export, publish_version_export,
 };
@@ -42,6 +44,7 @@ use pr_platform_win::wic::export_exif::ExportExif;
 use pr_platform_win::wic::export_png::PngContent;
 use pr_platform_win::wic::export_tiff::TiffContent;
 use pr_platform_win::wic::scaler::resize;
+use pr_platform_win::wic::watermark::WicWatermarkRaster;
 
 /// Buffer of the source read.
 const READ_BUFFER: usize = 1024 * 1024;
@@ -148,6 +151,27 @@ struct Loaded {
     lens: Option<LensFound>,
 }
 
+/// The watermark overlay drawn last, for pictures of `size`.
+struct Overlay {
+    mark: Arc<Watermark>,
+    size: (i32, i32),
+    pixels: PixelBuffer,
+}
+
+/// What [`WicJpegExporter::finish`] takes besides the render of a request.
+struct Finish<'a> {
+    exif: &'a ExportExif,
+    preview_only: bool,
+    /// Kept for the requests of one [`JpegExporter::export_each`].
+    overlay: &'a mut Option<Overlay>,
+}
+
+fn copy_of(pixels: &PixelBuffer) -> Result<PixelBuffer, PixelBufferError> {
+    let mut copy = PixelBuffer::allocate(pixels.width(), pixels.height(), pixels.layout())?;
+    copy.bytes_mut()?.copy_from_slice(pixels.bytes()?);
+    Ok(copy)
+}
+
 /// The edit of `request`, with the lens profiles of the photo it asks for. Refused when it asks for the correction of
 /// the lens database and there is none: the export would be another picture than the screen showed.
 fn look_of<'a>(request: &'a ExportRequest, loaded: &Loaded) -> Result<Cow<'a, Look>, ExportFailure> {
@@ -185,6 +209,7 @@ pub struct WicJpegExporter {
     lens: Option<Arc<LensAnswers>>,
     renderer: ExportRenderer,
     encoder: PhotoEncoder,
+    raster: Box<dyn WatermarkRaster>,
 }
 
 impl std::fmt::Debug for WicJpegExporter {
@@ -227,7 +252,9 @@ impl WicJpegExporter {
         full_raw: FullRawDecode,
         cached: CachedBytes,
     ) -> Self {
+        let raster = Box::new(WicWatermarkRaster::new(Arc::clone(&file_system), Arc::clone(&decoder)));
         Self {
+            raster,
             file_system,
             decoder,
             full_raw,
@@ -277,6 +304,12 @@ impl WicJpegExporter {
     #[must_use]
     pub fn with_encoder(self, encoder: PhotoEncoder) -> Self {
         Self { encoder, ..self }
+    }
+
+    /// Replaces the raster of the watermark (tests).
+    #[must_use]
+    pub fn with_raster(self, raster: Box<dyn WatermarkRaster>) -> Self {
+        Self { raster, ..self }
     }
 
     /// The whole file: from RAM when it is there, else read once.
@@ -495,13 +528,47 @@ impl WicJpegExporter {
         rendered
     }
 
-    /// Resizes, encodes and publishes what [`Self::render`] gave.
+    /// `picture` with `mark` drawn on it. A picture that something else still holds (the decoded or a cached one) is
+    /// copied first.
+    fn watermarked(
+        &self,
+        picture: Arc<PixelBuffer>,
+        mark: &Arc<Watermark>,
+        kept: &mut Option<Overlay>,
+    ) -> Result<Arc<PixelBuffer>, ExportFailure> {
+        // Switched on with nothing to draw, which only a hand-written `export.json` gives.
+        if mark.clamped().is_none() {
+            return Err(ExportFailure::Watermark(
+                "it has no picture file, or its text is empty, too long or holds a control character".to_owned(),
+            ));
+        }
+        let size = (picture.width(), picture.height());
+        let overlay = match kept.take().filter(|drawn| drawn.size == size && drawn.mark == *mark) {
+            Some(overlay) => overlay,
+            None => Overlay {
+                mark: Arc::clone(mark),
+                size,
+                pixels: self
+                    .raster
+                    .raster(mark, size.0, size.1)
+                    .map_err(ExportFailure::Watermark)?,
+            },
+        };
+        let mut picture = match Arc::try_unwrap(picture) {
+            Ok(picture) => picture,
+            Err(shared) => copy_of(&shared).map_err(|error| ExportFailure::Process(error.to_string()))?,
+        };
+        stamp(&mut picture, &overlay.pixels, mark).map_err(|error| ExportFailure::Process(error.to_string()))?;
+        *kept = Some(overlay);
+        Ok(Arc::new(picture))
+    }
+
+    /// Resizes, marks, encodes and publishes what [`Self::render`] gave.
     fn finish(
         &self,
         request: &ExportRequest,
         rendered: Result<Arc<PixelBuffer>, LookError>,
-        exif: &ExportExif,
-        preview_only: bool,
+        with: Finish<'_>,
         cancel: &CancelToken,
         stage: &dyn Fn(ExportStage),
     ) -> Result<Exported, ExportFailure> {
@@ -518,10 +585,14 @@ impl WicJpegExporter {
             }
             None => current,
         };
+        let output = match &request.options.watermark {
+            Some(mark) => self.watermarked(output, mark, with.overlay)?,
+            None => output,
+        };
         check(cancel)?;
         let (width, height) = (output.width(), output.height());
         // A JPEG and a PNG do not need the pixels while the file is written, flushed and read back; a TIFF is made from them.
-        let content = (self.encoder)(output, &request.options, exif, cancel).map_err(export_failure)?;
+        let content = (self.encoder)(output, &request.options, with.exif, cancel).map_err(export_failure)?;
         check(cancel)?;
 
         stage(ExportStage::Writing);
@@ -536,7 +607,7 @@ impl WicJpegExporter {
             width,
             height,
             bytes: i64::try_from(content.byte_len()).unwrap_or(i64::MAX),
-            preview_only,
+            preview_only: with.preview_only,
         })
     }
 
@@ -545,6 +616,7 @@ impl WicJpegExporter {
         &self,
         request: &ExportRequest,
         loaded: Loaded,
+        overlay: &mut Option<Overlay>,
         cancel: &CancelToken,
         stage: &dyn Fn(ExportStage),
     ) -> Result<Exported, ExportFailure> {
@@ -557,7 +629,12 @@ impl WicJpegExporter {
             ..
         } = loaded;
         let rendered = self.render(&look, pixels, scale, cancel, stage);
-        self.finish(request, rendered, &exif, preview_only, cancel, stage)
+        let with = Finish {
+            exif: &exif,
+            preview_only,
+            overlay,
+        };
+        self.finish(request, rendered, with, cancel, stage)
     }
 }
 
@@ -569,7 +646,7 @@ impl JpegExporter for WicJpegExporter {
         stage: &dyn Fn(ExportStage),
     ) -> Result<Exported, ExportFailure> {
         let loaded = self.load(&request.source, std::slice::from_ref(request), cancel, stage)?;
-        self.export_loaded(request, loaded, cancel, stage)
+        self.export_loaded(request, loaded, &mut None, cancel, stage)
     }
 
     fn export_each(
@@ -596,6 +673,7 @@ impl JpegExporter for WicJpegExporter {
             Err(failure) => return vec![Err(failure); requests.len()],
         };
         let mut share = true;
+        let mut overlay = None;
         let mut results = Vec::with_capacity(requests.len());
         for (index, request) in requests.iter().enumerate() {
             let reload = || self.load(path, requests, cancel, stage);
@@ -608,7 +686,7 @@ impl JpegExporter for WicJpegExporter {
             };
             let more = index + 1 < requests.len();
             if !(share && more) {
-                results.push(self.export_loaded(request, loaded, cancel, stage));
+                results.push(self.export_loaded(request, loaded, &mut overlay, cancel, stage));
                 continue;
             }
             // Shared, so the renderer copies and the decoded picture stays as it is for the next request.
@@ -620,15 +698,35 @@ impl JpegExporter for WicJpegExporter {
                     continue;
                 }
             };
-            let rendered = self.render(&look, Arc::clone(&loaded.pixels), loaded.scale, cancel, stage);
+            let mut rendered = self.render(&look, Arc::clone(&loaded.pixels), loaded.scale, cancel, stage);
+            // A watermark is painted on a copy of a picture the renderer gave back as it was. It is made here, so that
+            // no memory for it reads the photo again, like no memory for a render.
+            if request.options.watermark.is_some() {
+                rendered = rendered.and_then(|picture| {
+                    let side = request.options.longest_side;
+                    if Arc::ptr_eq(&picture, &loaded.pixels)
+                        && fit_longest_side(picture.width(), picture.height(), side).is_none()
+                    {
+                        copy_of(&picture).map(Arc::new).map_err(LookError::Pixels)
+                    } else {
+                        Ok(picture)
+                    }
+                });
+            }
             if matches!(rendered, Err(LookError::Pixels(PixelBufferError::OutOfMemory { .. }))) {
                 // No room beside the picture: from here on each request has its own, which may be painted over.
                 share = false;
                 drop(loaded);
-                results.push(reload().and_then(|loaded| self.export_loaded(request, loaded, cancel, stage)));
+                results
+                    .push(reload().and_then(|loaded| self.export_loaded(request, loaded, &mut overlay, cancel, stage)));
                 continue;
             }
-            results.push(self.finish(request, rendered, &loaded.exif, loaded.preview_only, cancel, stage));
+            let with = Finish {
+                exif: &loaded.exif,
+                preview_only: loaded.preview_only,
+                overlay: &mut overlay,
+            };
+            results.push(self.finish(request, rendered, with, cancel, stage));
             held = Some(loaded);
         }
         results

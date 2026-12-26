@@ -12,3 +12,4 @@ pub mod export_png;
 pub mod export_tiff;
 pub mod interop;
 pub mod scaler;
+pub mod watermark;
