@@ -1,8 +1,8 @@
 //! Rust-only, no C# counterpart (ADR-D-2026-12-24, `docs/WORKSPACE-PLAN.md` sections 1.1 and 1.9, step W4): the state of
 //! the workspace layout.
 //!
-//! Only the layout choice, the panel flags, the cell size and three wishes are stored; module and view are derived from
-//! what the window already shows:
+//! Only the layout choice, the panel flags, the cell size, the closed sections and three wishes are stored; module and
+//! view are derived from what the window already shows:
 //! - module: Develop while edit mode is open, else Library;
 //! - view: the open survey (`Compare` when it stands in for a two-photo compare), else Compare, else the grid flag, else
 //!   Loupe. The grid flag stays set under Compare and Survey, so closing them returns to the previous view.
@@ -16,7 +16,9 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use pr_core::abstractions::UiAction;
-use pr_core::settings::workspace_settings::{LayoutChoice, MAX_CELL_DIP, MIN_CELL_DIP, WorkspaceSettings};
+use pr_core::settings::workspace_settings::{
+    ClosedSections, LayoutChoice, MAX_CELL_DIP, MIN_CELL_DIP, WorkspaceSettings,
+};
 use pr_core::text::eq_ignore_case;
 use pr_imaging::preload::policy::LOW_RESOURCE_CACHE_BYTES;
 
@@ -558,6 +560,21 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         self.workspace.settings.cell_dip = dip;
+        self.queue_workspace_save();
+        workspace_change()
+    }
+
+    /// The sections that are closed: the stored ones, else those of a new install.
+    pub fn closed_sections(&self) -> ClosedSections {
+        self.workspace.settings.closed.unwrap_or_else(ClosedSections::initial)
+    }
+
+    /// Remembers the closed sections; written only when they change.
+    pub fn set_closed_sections(&mut self, set: ClosedSections) -> ChangeSet {
+        if self.is_closed || set == self.closed_sections() {
+            return ChangeSet::default();
+        }
+        self.workspace.settings.closed = Some(set);
         self.queue_workspace_save();
         workspace_change()
     }

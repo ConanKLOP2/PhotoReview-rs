@@ -1250,3 +1250,21 @@ fn a_rating_and_a_move_reach_the_index_of_a_library_folder() {
 
     assert!(!rig.roots().rows[0].needs_update);
 }
+
+#[test]
+fn a_closed_searches_section_still_lists_a_library_filter_with_no_folder_open() {
+    let mut rig = Rig::unopened(&[best()]);
+
+    // A closed section is not among the wanted panels.
+    rig.env.vm.want_panels(&[]);
+    rig.env.settle();
+
+    assert_eq!(rig.view().rows.len(), 1);
+    let built = rig.built(PanelKind::Searches, "en");
+    assert!(
+        built
+            .items
+            .iter()
+            .any(|item| matches!(item.kind, ItemKind::Header { .. }))
+    );
+}
