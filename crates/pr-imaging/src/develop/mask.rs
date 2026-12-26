@@ -11,6 +11,8 @@
 //!   and `1 - S((d - i) / (1 - i))` between.
 //! - Brush: see [`BrushRaster`].
 //! - An inverted mask has `1 - weight`.
+//! - A range multiplies that by the weight of its [`RangePlane`], or by `1 -` it when the range is inverted; a colour
+//!   range without a colour gives 0 either way.
 //!
 //! **What.** Each mask has one [`LocalTable`], made from its own values only, never from the global ones. The masks change a
 //! pixel one after another in list order, in the wide range, before the global tone. Saturation is not per channel: the
@@ -20,15 +22,17 @@
 //! each is at a place ([`MaskStage::amount_at`]); the local contrast and detail stages apply it.
 
 use std::collections::TryReserveError;
+use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use pr_core::edit::local::{
     BRUSH_RADIUS_MAX, BRUSH_RADIUS_MIN, LOCAL_FEATHER_MAX, LOCALS_SCALE, MASK_ANGLE_LIMIT, MASK_RADIUS_MAX, Mask,
-    MaskTone, Point, Shape, Stroke,
+    MaskTone, Point, Range, RangeKind, Shape, Stroke,
 };
 
 use super::lut::{brighten, darken, inverse, linear_to_srgb, srgb_to_linear, white_balance_stops};
+use super::range::RangePlane;
 use super::wide::{LocalStage, RUN_PIXELS, WIDE_MAX, WIDE_WHITE, WideRun, change_each};
 use super::{EXPOSURE_LIMIT, SLIDER_LIMIT};
 
@@ -90,6 +94,32 @@ impl DetailValue {
             Self::Clarity => tone.clarity,
         };
         value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT)
+    }
+}
+
+/// Why a [`MaskStage`] cannot be built.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MaskError {
+    /// A table or a brush raster cannot be allocated.
+    Memory(TryReserveError),
+    /// A mask with a range for which no plane was given; it is never drawn without its range.
+    NoRangePlane,
+}
+
+impl fmt::Display for MaskError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Memory(error) => fmt::Display::fmt(error, f),
+            Self::NoRangePlane => f.write_str("the range of a mask has no weights"),
+        }
+    }
+}
+
+impl std::error::Error for MaskError {}
+
+impl From<TryReserveError> for MaskError {
+    fn from(error: TryReserveError) -> Self {
+        Self::Memory(error)
     }
 }
 
@@ -228,6 +258,39 @@ pub struct MaskWeight {
     /// Shared with the stages built from this one.
     area: Arc<WeightArea>,
     invert: bool,
+    range: Option<PlacedRange>,
+}
+
+/// The range of one mask on a source of one size.
+#[derive(Debug, Clone)]
+struct PlacedRange {
+    plane: Arc<RangePlane>,
+    /// The upright picture the positions are of; the plane may be of a smaller copy.
+    source: (i32, i32),
+    /// The factor is `base + slope * weight of the plane`.
+    base: f64,
+    slope: f64,
+}
+
+impl PlacedRange {
+    fn of(range: &Range, plane: Arc<RangePlane>, source: (i32, i32)) -> Self {
+        // Here, and only here, the range is turned: nothing sampled selects nothing, inverted or not.
+        let (base, slope) = match &range.kind {
+            RangeKind::Color { colors, .. } if colors.is_empty() => (0.0, 0.0),
+            _ if range.invert => (1.0, -1.0),
+            _ => (0.0, 1.0),
+        };
+        Self {
+            plane,
+            source,
+            base,
+            slope,
+        }
+    }
+
+    fn at(&self, x: f64, y: f64) -> f64 {
+        self.base + self.slope * sample_plane(self.plane.bytes(), self.plane.size(), self.source, x, y)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -313,6 +376,7 @@ impl MaskWeight {
         Ok(Self {
             area: Arc::new(area),
             invert,
+            range: None,
         })
     }
 
@@ -350,7 +414,11 @@ impl MaskWeight {
             WeightArea::Painting(raster) => raster.sample(x, y),
             WeightArea::All => 1.0,
         };
-        if self.invert { 1.0 - weight } else { weight }
+        let weight = if self.invert { 1.0 - weight } else { weight };
+        match &self.range {
+            Some(range) => weight * range.at(x, y),
+            None => weight,
+        }
     }
 }
 
@@ -384,14 +452,25 @@ pub struct BuildCost {
 impl MaskStage {
     /// The masks that are on and have a value, for an upright source of `width` x `height` pixels. `Err` when a table or a
     /// brush raster cannot be allocated.
-    pub fn new(masks: &[Arc<Mask>], width: i32, height: i32) -> Result<Self, TryReserveError> {
+    pub fn new(masks: &[Arc<Mask>], width: i32, height: i32) -> Result<Self, MaskError> {
         Self::default().update(masks, width, height)
     }
 
     /// [`Self::new`] of `masks`, taking over from this stage what did not change: the table of a mask with the same values,
     /// the weight of a mask with the same shape on the same size, and, of a brush that gained a point or a stroke, the
     /// raster to draw on.
-    pub fn update(&self, masks: &[Arc<Mask>], width: i32, height: i32) -> Result<Self, TryReserveError> {
+    pub fn update(&self, masks: &[Arc<Mask>], width: i32, height: i32) -> Result<Self, MaskError> {
+        self.update_ranged(masks, width, height, &|_| None)
+    }
+
+    /// [`Self::update`] of masks that may have a range; `planes` gives the weights of each kind of them.
+    pub fn update_ranged(
+        &self,
+        masks: &[Arc<Mask>],
+        width: i32,
+        height: i32,
+        planes: &dyn Fn(&RangeKind) -> Option<Arc<RangePlane>>,
+    ) -> Result<Self, MaskError> {
         let size = (width, height);
         let mut placed = Vec::new();
         let mut cost = BuildCost::default();
@@ -426,9 +505,14 @@ impl MaskStage {
             if table.is_none() && saturation == 0 && !detail {
                 continue;
             }
+            let mut weight = self.weight_of(mask, size, &mut cost)?;
+            if let Some(range) = &mask.range {
+                let plane = planes(&range.kind).ok_or(MaskError::NoRangePlane)?;
+                weight.range = Some(PlacedRange::of(range, plane, size));
+            }
             placed.push(PlacedMask {
                 source: Arc::clone(mask),
-                weight: self.weight_of(mask, size, &mut cost)?,
+                weight,
                 table,
                 saturation,
             });
@@ -447,7 +531,11 @@ impl MaskStage {
         let invert = mask.invert;
         if let Some(old) = old.iter().find(|old| old.source.shape == mask.shape) {
             let area = Arc::clone(&old.weight.area);
-            return Ok(MaskWeight { area, invert });
+            return Ok(MaskWeight {
+                area,
+                invert,
+                range: None,
+            });
         }
         cost.weights += 1;
         let (width, height) = size;
@@ -474,6 +562,7 @@ impl MaskStage {
         Ok(MaskWeight {
             area: Arc::new(area),
             invert,
+            range: None,
         })
     }
 
@@ -516,6 +605,18 @@ impl MaskStage {
     /// Bytes of the brush rasters this stage holds.
     pub fn raster_bytes(&self) -> usize {
         self.masks.iter().map(|mask| mask.weight.area.raster_bytes()).sum()
+    }
+
+    /// Bytes of the range planes this stage holds; one that several masks share counts once. They are not part of
+    /// [`Self::raster_bytes`], so that they never take from a brush what it draws on.
+    pub fn range_bytes(&self) -> usize {
+        let mut seen: Vec<&Arc<RangePlane>> = Vec::new();
+        for range in self.masks.iter().filter_map(|mask| mask.weight.range.as_ref()) {
+            if !seen.iter().any(|plane| Arc::ptr_eq(plane, &range.plane)) {
+                seen.push(&range.plane);
+            }
+        }
+        seen.iter().map(|plane| plane.bytes().len()).sum()
     }
 
     /// What [`Self::new`] or [`Self::update`] computed for this stage.
@@ -584,7 +685,8 @@ impl MaskStage {
         for mask in &self.masks {
             let noise = DetailValue::Noise.of(mask.source.tone);
             if noise != 0 {
-                format!("{:?}", (&mask.source.shape, mask.source.invert, noise)).hash(&mut hasher);
+                let source = &mask.source;
+                format!("{:?}", (&source.shape, source.invert, &source.range, noise)).hash(&mut hasher);
             }
         }
         hasher.finish() | 1

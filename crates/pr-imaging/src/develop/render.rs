@@ -6,6 +6,9 @@
 //! Every run that is painted comes with its position in the result and in the source ([`SourceRun`]). A detail stage needs
 //! the neighbours of a pixel, so it runs over the finished buffer, and the vignette then follows it in one more pass.
 //!
+//! A mask with a range takes a map of the colours of the source ([`RangeMap`]) before noise reduction and before
+//! anything is painted.
+//!
 //! The spots of the look ([`apply_spots`]) come before everything else: every other stage sees a copy of the source
 //! with them applied ([`healed_base`]), which the plane cache keeps for the screen. [`render_look_owned`] applies them in
 //! place when nothing else holds the picture.
@@ -34,6 +37,7 @@ use std::any::Any;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use pr_core::edit::local::{Mask, MaskTone, RangeKind};
 use pr_core::sync::CancelToken;
 
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout};
@@ -46,12 +50,13 @@ use super::lens::{Defringe, Falloff, Warp};
 use super::lut::ToneLut;
 use super::mask::{DetailValue, MaskStage};
 use super::mix::MixTable;
-use super::plane_cache::{self, PlaneKey};
+use super::plane_cache::{self, PlaneKey, RangePlanes};
 use super::presence::{self, Clarity, Dehaze, Texture, add_detail};
+use super::range::RangeMap;
 use super::spot::{Spot, apply_spots};
 use super::vignette::VignetteMap;
 use super::wide::{LocalStage, RUN_PIXELS, WideLut, WideRun, wide_of};
-use super::{CropRecipe, CropRect, Detail, Geometry, Look, Presence, RenderScale, ToneRecipe, geometry};
+use super::{CropRecipe, CropRect, Detail, Geometry, Look, Presence, RawRecipe, RenderScale, ToneRecipe, geometry};
 
 /// An image of at least this many pixels is split between threads.
 pub const PARALLEL_MIN_PIXELS: i64 = 1 << 20;
@@ -292,7 +297,8 @@ pub fn render_look_owned(
     cancel: &CancelToken,
 ) -> Result<Arc<PixelBuffer>, LookError> {
     let src = heal_owned(src, look, cancel)?;
-    let plan = Plan::of(&src, look, scale)?;
+    // Nothing of the ranges is kept: this buffer may be painted over under its id.
+    let plan = Plan::of(&src, look, scale, false)?;
     let packed = src.stride() == src.width().saturating_mul(BYTES_PER_PIXEL);
     let rendered = if plan.work() == Work::InPlace && packed {
         match Arc::try_unwrap(src) {
@@ -495,8 +501,9 @@ enum Work {
 }
 
 impl Plan {
-    /// `Err` when the masks cannot be allocated.
-    fn of(src: &PixelBuffer, look: &Look, scale: RenderScale) -> Result<Self, PixelBufferError> {
+    /// `Err` when the masks or their ranges cannot be allocated. `cached`: `src` keeps its content, so what the ranges
+    /// take from it may be kept, see [`plane_cache`].
+    fn of(src: &PixelBuffer, look: &Look, scale: RenderScale, cached: bool) -> Result<Self, PixelBufferError> {
         let table = ToneLut::from_look(&look.tone, &look.develop);
         let mix = MixTable::of(&look.develop.mix);
         let color = ColorTable::of(&look.develop);
@@ -505,18 +512,24 @@ impl Plan {
             presence.texture = 0;
         }
         let falloff = Falloff::of(&look.lens, look.lens_profile(), src.width(), src.height());
-        let masks =
-            match &look.locals {
-                Some(locals) => {
-                    let stage = plane_cache::masks(|kept| kept.update(&locals.masks, src.width(), src.height()))
+        let masks = match &look.locals {
+            Some(locals) => {
+                let ranges = ranges_of(src, &locals.masks, look.raw.clamped(), cached)?;
+                let plane = |kind: &RangeKind| {
+                    let found = ranges.iter().find(|(held, _)| held == kind);
+                    found.map(|(_, plane)| Arc::clone(plane))
+                };
+                let stage =
+                    plane_cache::masks(|kept| kept.update_ranged(&locals.masks, src.width(), src.height(), &plane))
+                        // Every range has its plane, so only memory can be missing.
                         .map_err(|_| PixelBufferError::OutOfMemory {
                             // At least a byte a pixel.
                             byte_count: i64::from(src.width()) * i64::from(src.height()),
                         })?;
-                    (!stage.is_empty()).then_some(stage)
-                }
-                None => None,
-            };
+                (!stage.is_empty()).then_some(stage)
+            }
+            None => None,
+        };
         let saturates = look
             .locals
             .as_ref()
@@ -691,6 +704,26 @@ impl Plan {
     }
 }
 
+/// What the ranges of `masks` take from `src`, the upright source before anything is painted; nothing, and no work,
+/// without a range on a mask that is on and has a value.
+fn ranges_of(
+    src: &PixelBuffer,
+    masks: &[Arc<Mask>],
+    raw: RawRecipe,
+    cached: bool,
+) -> Result<RangePlanes, PixelBufferError> {
+    let kinds: Vec<&RangeKind> = masks
+        .iter()
+        .filter(|mask| mask.on && mask.tone != MaskTone::default())
+        .filter_map(|mask| mask.range.as_ref())
+        .map(|range| &range.kind)
+        .collect();
+    if kinds.is_empty() {
+        return Ok(RangePlanes::new());
+    }
+    plane_cache::range_planes(src.id(), raw, &kinds, cached, || RangeMap::of(src, &raw))
+}
+
 /// The work of [`render_look`]. After a cancel the buffer is incomplete or missing, so only a caller that asks the token
 /// may cancel.
 fn shape_and_paint(
@@ -707,7 +740,7 @@ fn shape_and_paint(
         Err(LookError::Pixels(error)) => return Err(error),
     };
     let base = healed.as_deref().unwrap_or(src);
-    let mut plan = Plan::of(base, look, scale)?;
+    let mut plan = Plan::of(base, look, scale, true)?;
     if local.is_some() {
         plan.wide = Some(WideLut::from_look(&look.tone, &look.develop));
     }
@@ -1299,7 +1332,7 @@ mod tests {
         seen(&look, rect.height, rect.width);
 
         let mut buffer = PixelBuffer::allocate(1300, 1100, PixelLayout::Bgr32).expect("allocate");
-        let positions = Plan::of(&source, &Look::default(), RenderScale::FULL)
+        let positions = Plan::of(&source, &Look::default(), RenderScale::FULL, true)
             .expect("plan")
             .positions;
         paint_buffer(&mut buffer, painter, positions, &cancel).expect("paint");
@@ -1313,7 +1346,7 @@ mod tests {
             },
             ..look
         };
-        let plan = Plan::of(&source, &turned, RenderScale::FULL).expect("plan");
+        let plan = Plan::of(&source, &turned, RenderScale::FULL, true).expect("plan");
         let (width, height) = geometry::turned_size(plan.rect.width, plan.rect.height, 1);
         let mut shaped = PixelBuffer::allocate(width, height, PixelLayout::Bgr32).expect("allocate");
         paint_buffer(&mut shaped, painter, plan.positions, &cancel).expect("paint");

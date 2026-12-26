@@ -208,11 +208,20 @@ impl Tables {
 }
 
 /// The curve of the 8-bit RAW decode, continued above white.
-fn encode(linear: f64) -> f64 {
+pub(super) fn encode(linear: f64) -> f64 {
     if linear < 0.018 {
         4.5 * linear
     } else {
         1.099 * linear.powf(0.45) - 0.099
+    }
+}
+
+/// The inverse of [`encode`].
+pub(super) fn decode(encoded: f64) -> f64 {
+    if encoded < 4.5 * 0.018 {
+        encoded / 4.5
+    } else {
+        ((encoded + 0.099) / 1.099).powf(1.0 / 0.45)
     }
 }
 

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape, Spot, SpotMode, Stroke};
+use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Range, RangeKind, Shape, Spot, SpotMode, Stroke};
 use pr_imaging::develop::lut::ToneLut;
 use pr_imaging::develop::plane_cache::PlaneCache;
 use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
@@ -589,6 +589,47 @@ fn render_time_of_a_brush_mask() {
                 lease.run(|| render(&painted(&strokes, 20)));
             });
             println!("    {count} strokes painting {painting}");
+        }
+    }
+}
+
+/// Masks limited by brightness or by colour at about 2 and 45 megapixels: `first` makes the map and the planes, `drag`
+/// finds them while a tone slider moves.
+#[test]
+#[ignore = "slow: timing for the ADR, allocates about 600 MB"]
+fn render_time_of_1_and_8_range_masks() {
+    let color = RangeKind::Color {
+        tolerance: 30,
+        colors: vec![[200, 100, 50], [40, 90, 160]],
+    };
+    for (width, height) in [(1732, 1155), (8256, 5504)] {
+        let source = varied(width, height, PixelLayout::Bgr32);
+        println!("{width}x{height}:");
+        for (name, kind) in [("luma", RangeKind::default_luma()), ("colour", color.clone())] {
+            for count in [1, 8] {
+                let mut look = masked(count, 0);
+                let mut locals = look.locals.as_deref().cloned().expect("masks");
+                for mask in &mut locals.masks {
+                    Arc::make_mut(mask).range = Some(Range {
+                        invert: false,
+                        kind: kind.clone(),
+                    });
+                }
+                look.locals = Some(Arc::new(locals));
+                let render = |look: &Look| {
+                    std::hint::black_box(render_look(&source, look).expect("render"));
+                };
+                println!("    {count} {name} masks first {}", measure(|| render(&look)));
+                let cache = Arc::new(PlaneCache::default());
+                let lease = cache.lease();
+                lease.run(|| render(&look));
+                let mut dragged = look.clone();
+                let drag = measure(|| {
+                    dragged.tone.exposure += 1;
+                    lease.run(|| render(&dragged));
+                });
+                println!("    {count} {name} masks drag  {drag}");
+            }
         }
     }
 }

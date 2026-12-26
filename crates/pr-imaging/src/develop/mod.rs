@@ -12,7 +12,7 @@
 //! ([`presence`], from the planes of [`analysis`], which [`plane_cache`] keeps for the screen), the corner light of the
 //! lens, and masks ([`mask`]: weights, tables and brush raster). [`spot`] removes round spots, before every other
 //! stage. [`raw_base`] makes the 8-bit base of a RAW photo from its linear sensor data. [`neutral`] finds the white balance
-//! that makes a spot of the base grey.
+//! that makes a spot of the base grey. [`range`] is what a mask limited by brightness or colour takes from the photo.
 
 pub mod analysis;
 pub mod color;
@@ -26,6 +26,7 @@ pub mod neutral;
 pub mod plane_cache;
 pub mod presence;
 pub mod proxy;
+pub mod range;
 pub mod raw_base;
 pub mod render;
 pub mod spot;
@@ -119,6 +120,9 @@ impl ToneRecipe {
 /// surface detail, corner light of the lens, masks, tone (with the curve of all channels, then the curve of each), colour
 /// mix, vibrance and saturation, sharpening; lens geometry
 /// with straighten, crop, quarter turn; vignette.
+///
+/// A mask with a range is narrowed by a map of the colours of the photo ([`range`]), taken from the upright source with
+/// its spots applied, before noise reduction and every other stage, so that none of them moves what the range selects.
 ///
 /// Everything from haze removal to the masks belongs to a place of the whole upright photo as it was captured, so crop,
 /// turns and lens geometry do not move it on what the photo shows. Two stages that need the neighbours of a pixel run

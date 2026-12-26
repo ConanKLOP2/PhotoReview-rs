@@ -1,5 +1,4 @@
-//! The stored form of range masks and masks of the whole photo (locals version 5, not enabled yet). Rust-only, no C#
-//! counterpart.
+//! The stored form of range masks and masks of the whole photo (locals version 5). Rust-only, no C# counterpart.
 
 use std::sync::Arc;
 
@@ -92,12 +91,13 @@ fn a_range_on_a_mask_that_is_off_needs_version_5_too() {
 }
 
 #[test]
-fn this_build_neither_writes_nor_reads_version_5() {
-    assert_eq!(NEWEST_LOCALS_VERSION, 4);
+fn this_build_writes_and_reads_version_5_which_a_build_of_version_4_does_not() {
+    assert_eq!(NEWEST_LOCALS_VERSION, 5);
     for locals in [one(linear(), Some(luma())), one(Shape::All, None)] {
-        assert_eq!(locals.encode(), Err(EncodeError::Unsupported(5)));
-        let text = locals.encode_for(5).expect("encode");
-        assert_eq!(Locals::decode(text.as_bytes()), Err(Unreadable));
+        assert_eq!(locals.encode_for(4), Err(EncodeError::Unsupported(5)));
+        let text = locals.encode().expect("encode");
+        assert_eq!(Locals::decode(text.as_bytes()), Ok(locals));
+        assert_eq!(Locals::decode_for(text.as_bytes(), 4), Err(Unreadable));
         // Under the number of an earlier version, whose build would not have known them.
         let early = text.replace("\"v\":5", "\"v\":4");
         assert_eq!(Locals::decode(early.as_bytes()), Err(Unreadable));
@@ -129,7 +129,7 @@ fn a_range_decides_the_version_over_everything_an_earlier_one_holds() {
     });
     for locals in [detail, one(brush, Some(luma())), spot] {
         assert_eq!(locals.needed_version(), 5);
-        assert_eq!(locals.encode(), Err(EncodeError::Unsupported(5)));
+        assert_eq!(locals.encode_for(4), Err(EncodeError::Unsupported(5)));
     }
 }
 
