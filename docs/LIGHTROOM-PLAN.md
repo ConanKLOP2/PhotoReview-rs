@@ -368,10 +368,16 @@ Left out of the third round:
 - Automatic upright without drawn lines and the one-button modes (line detection; the usual code is AGPL); empty corners after a perspective correction; stored guide lines; perspective in presets, copy and paste or batches; a key for the guide tool.
 - Keyboard steps for perspective, grading and grain; colour wheels; grading and grain per mask; parametric curve regions; ready-made curves; moving a curve point by key or by number; double click on the curve graph.
 - Writing grading, grain, channel curves and perspective to XMP (reported as left out).
-- Range masks by depth or by AI selection, a sampling rectangle, edge-aware refinement, several shapes in one mask, ranges in presets, XMP or Classic. Highlight recovery is not undone for a range.
+- Range masks by depth or by AI selection (the picture masks of subject and sky are not ranges), a sampling rectangle, edge-aware refinement, several shapes in one mask, ranges in presets, XMP or Classic. Highlight recovery is not undone for a range.
 - A second 16-bit renderer; keeping the 16 bits of PNG and TIFF sources; colour spaces other than sRGB; TIFF compression; transparency; an ICC profile in JPEG.
 - Export file name patterns, another target folder, output sharpening, keywords and rating in exports, a preview; watermark rotation, tiling, font choice or several watermarks; formats, texts and watermark for blends and panoramas.
 - Search and filters by title, caption or creator; city and country in exports; IPTC-IIM; XMP inside DNG, RAW or TIFF; several templates; a template on import; multi-line fields; shared values of a selection.
+
+Local AI tools, Auto and portraits ([AI](adr/ADR-D-2026-12-26-local-ai.md), [Auto and portraits](adr/ADR-D-2026-12-27-portrait-and-auto.md)) are on `master`. Left out of them:
+
+- Selecting people or parts of a person, click to select, taking lips or hair out of a selected subject, removing from a selection.
+- AI noise reduction of JPEG, "try on this area", AI masks or removals in presets, copy and paste, batches or XMP, download addresses for the models.
+- An automatic skin selection, a wide softening filter, copying spots to other photos, anything that reshapes a face or body.
 
 Accepted limits: an older build shows and exports without curve points, grading and grain and says nothing; a text removed from a sidecar stays inside the photo's own JPEG.
 
