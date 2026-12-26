@@ -13,7 +13,7 @@ use std::rc::{Rc, Weak};
 use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::services::render::{DrawContext, TextRenderer};
 use pr_app::viewmodels::main::{ChangeSet, MainViewModel};
-use pr_app::workspace::builder::{GROUP_FILM, GROUP_GRID, HEADER_INDEX, PanelUi};
+use pr_app::workspace::builder::{GROUP_FILM, GROUP_GRID, GROUP_RIGHT, HEADER_INDEX, PanelUi};
 use pr_app::workspace::frame::{self, FrameAction, FrameInfo, SWITCH_GAP, SWITCH_WIDTH};
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::{Chrome, WorkspaceLayout, WorkspaceModule, WorkspaceView, compute};
@@ -21,7 +21,7 @@ use pr_app::workspace::palette::WorkspacePalette;
 use pr_app::workspace::panels::filmstrip::Followed;
 use pr_app::workspace::panels::{
     self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, crop, curve, develop, effects, filmstrip, filter_bar,
-    grid, look_rows, mask_overlay, navigator, upright_guides,
+    grid, look_rows, mask_overlay, navigator, tool_strip, upright_guides,
 };
 use pr_app::workspace::scene::{GroupId, ItemKind, Scene, WidgetId};
 use pr_app::workspace::snapshot::{PanelCache, compose, develop_values_visible, film_area, grid_area};
@@ -183,6 +183,9 @@ pub(crate) struct WorkspaceFeature {
     followed: Cell<Option<Followed>>,
     /// The same for the grid; `None` while it is not shown, so that showing it again reveals the photo.
     grid_followed: Cell<Option<grid::Followed>>,
+    /// The tool that was open at the last full refresh or panel command: a tool opened some other way (a key) gets its
+    /// section scrolled into view.
+    tool_followed: Cell<Option<tool_strip::Tool>>,
     /// Thumbnail uploads left in the running frame (grid and filmstrip share them).
     uploads_left: Cell<usize>,
     /// A cell was right-clicked: its menu opens once the photo is the target of the commands.
@@ -251,6 +254,7 @@ impl MainWindow {
                 layout_subscription: Cell::new(None),
                 followed: Cell::new(None),
                 grid_followed: Cell::new(None),
+                tool_followed: Cell::new(None),
                 uploads_left: Cell::new(0),
                 pending_menu: RefCell::new(None),
                 drag: DragPacer::new(Rc::clone(&clock), on_frame),
@@ -503,12 +507,21 @@ impl WorkspaceFeature {
                 self.schedule_refresh();
             }
         }
-        let changed = {
+        let (changed, tool) = {
             let Ok(view_model) = inner.view_model().try_borrow() else {
                 return;
             };
-            self.cache.borrow_mut().refresh(&view_model, &shell, &visible)
+            (
+                self.cache.borrow_mut().refresh(&view_model, &shell, &visible),
+                tool_strip::open_tool(&view_model),
+            )
         };
+        if self.tool_followed.replace(tool) != tool
+            && let Some(section) = tool.and_then(tool_strip::section)
+        {
+            self.ui.borrow_mut().show_section(section, false);
+            self.window.invalidate();
+        }
         let values_shown = layout
             .as_ref()
             .is_some_and(|layout| develop_values_visible(&info, layout));
@@ -615,6 +628,9 @@ impl WorkspaceFeature {
         let Some(kind) = PanelKind::from_owner(id.owner) else {
             return;
         };
+        if kind.settles_right_scroll() {
+            self.ui.borrow_mut().settle_scroll(GROUP_RIGHT);
+        }
         if id.index == HEADER_INDEX {
             if matches!(outcome, Outcome::Click { .. }) {
                 self.ui.borrow_mut().toggle(kind);
@@ -687,7 +703,34 @@ impl WorkspaceFeature {
                 inner.update_view_model(|vm| panels::apply(vm, &action));
                 look_rows::keep_scroll(&mut self.ui.borrow_mut());
             }
+            PanelAction::ToolStrip(pressed) => {
+                let tool = pressed.tool;
+                let section = tool_strip::section(tool);
+                let folded = section.filter(|&kind| self.ui.borrow().is_collapsed(kind));
+                if let Some(kind) = folded {
+                    self.ui.borrow_mut().toggle(kind);
+                }
+                inner.update_view_model(|vm| panels::apply(vm, &action));
+                // Now, not posted: the column can only go to a section that was read. Noise makes no change at all.
+                self.need.borrow_mut().request_full();
+                self.refresh();
+                let show = inner.view_model().try_borrow().is_ok_and(|view_model| {
+                    tool_strip::open_tool(&view_model) == Some(tool)
+                        || tool == tool_strip::Tool::Noise
+                        || (tool == tool_strip::Tool::Masks && view_model.masks().is_empty())
+                });
+                if let Some(kind) = section.filter(|_| show) {
+                    self.ui.borrow_mut().show_section(kind, true);
+                }
+                self.window.invalidate();
+            }
             _ => inner.update_view_model(|vm| panels::apply(vm, &action)),
+        }
+        // A click inside a section never moves that section under the pointer.
+        if kind != PanelKind::ToolStrip
+            && let Ok(view_model) = inner.view_model().try_borrow()
+        {
+            self.tool_followed.set(tool_strip::open_tool(&view_model));
         }
     }
 
@@ -803,6 +846,7 @@ impl WorkspaceFeature {
             .get(PanelKind::MaskOverlay)
             .and_then(|snapshot| panels::frame_action(&moves, snapshot));
         if let (Some(action), Some(inner)) = (all, self.inner.upgrade()) {
+            self.ui.borrow_mut().settle_scroll(GROUP_RIGHT);
             inner.update_view_model(|vm| panels::apply(vm, &action));
         }
     }

@@ -308,8 +308,8 @@ fn model() -> ModelFile {
     }
 }
 
-struct Rig {
-    env: MainEnv,
+pub(crate) struct Rig {
+    pub(crate) env: MainEnv,
     engine: Arc<Engine>,
     edits: Arc<Edits>,
 }
@@ -419,7 +419,7 @@ fn rig_on(
     }
 }
 
-fn rig() -> Rig {
+pub(crate) fn rig() -> Rig {
     rig_with(SMALL, SMALL, true)
 }
 

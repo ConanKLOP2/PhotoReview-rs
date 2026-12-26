@@ -236,8 +236,8 @@ impl WorkspaceStore for NoWorkspaceFile {
     }
 }
 
-struct Rig {
-    env: MainEnv,
+pub(crate) struct Rig {
+    pub(crate) env: MainEnv,
     engine: Arc<Engine>,
     linear: Arc<Linear>,
     blobs: Arc<BlobStore>,
@@ -321,7 +321,7 @@ fn rig_with(names: &[&str], stored: &[(&str, EditRecipe)], free_disk: u64) -> Ri
     }
 }
 
-fn rig() -> Rig {
+pub(crate) fn rig() -> Rig {
     rig_with(&["a.cr3", "b.cr3"], &[], u64::MAX)
 }
 

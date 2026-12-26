@@ -159,8 +159,16 @@ impl Composer<'_> {
         self.out.tips.extend(built.tips);
     }
 
-    /// Stacks the panels of `slot` in `column`, above the pinned ones of `footer`.
-    fn column(&mut self, ui: &mut PanelUi, column: RectD, slot: Slot, footer: Option<Slot>, group: GroupId) {
+    /// Stacks the panels of `slot` in `column`, under the pinned ones of `header` and above those of `footer`.
+    fn column(
+        &mut self,
+        ui: &mut PanelUi,
+        column: RectD,
+        slot: Slot,
+        header: Option<Slot>,
+        footer: Option<Slot>,
+        group: GroupId,
+    ) {
         let mut pinned = Vec::new();
         let mut pinned_height = 0.0;
         for &kind in panels::ALL.iter().filter(|kind| Some(kind.slot()) == footer) {
@@ -173,28 +181,53 @@ impl Composer<'_> {
             pinned.push(built);
         }
         let pinned_height = pinned_height.min(column.height);
+        let mut head = Vec::new();
+        let mut head_height = 0.0;
+        for &kind in panels::ALL.iter().filter(|kind| Some(kind.slot()) == header) {
+            let area = RectD {
+                y: column.y + head_height,
+                ..column
+            };
+            let built = self.build(kind, area, ui);
+            head_height += built.height;
+            head.push(built);
+        }
+        let head_height = head_height.min(column.height - pinned_height);
         let view = RectD {
-            height: column.height - pinned_height,
+            y: column.y + head_height,
+            height: (column.height - head_height - pinned_height).max(0.0),
             ..column
         };
+        for built in head {
+            self.add(built);
+        }
 
+        let wished = ui.wished();
+        let mut wished_top = None;
         let mut stacked = Vec::new();
         let mut height = 0.0;
         let mut reveal = None;
         for &kind in panels::ALL.iter().filter(|kind| kind.slot() == slot) {
             let area = RectD {
-                y: column.y + height,
+                y: view.y + height,
                 ..column
             };
             let built = self.build(kind, area, ui);
+            if wished == Some(kind) && built.height > 0.0 {
+                wished_top = Some(height);
+            }
             if let Some(row) = built.reveal.as_ref().filter(|_| self.may_reveal(kind)) {
                 reveal = Some((row.clone(), height + row.top));
             }
             height += built.height;
             stacked.push(built);
         }
-        if let Some((row, top)) = reveal {
-            ui.reveal(group, &row, top, height, view.height);
+        if let Some((row, top)) = &reveal {
+            ui.reveal(group, row, *top, height, view.height);
+        }
+        if let Some(top) = wished_top {
+            let key = reveal.as_ref().map(|(row, _)| row.key.as_str());
+            ui.grant_wish(group, top, height, view.height, key);
         }
         let scroll = ui.set_extent(group, height, view.height);
         self.out.scene.begin_group(group, view, PointD { x: 0.0, y: scroll });
@@ -205,7 +238,7 @@ impl Composer<'_> {
 
         for mut built in pinned {
             for item in &mut built.items {
-                item.rect.y += view.height;
+                item.rect.y += column.height - pinned_height;
             }
             self.add(built);
         }
@@ -312,10 +345,10 @@ pub fn compose(
         },
     };
     if let Some(left) = layout.left {
-        composer.column(ui, left, Slot::Left, Some(Slot::LeftFooter), GROUP_LEFT);
+        composer.column(ui, left, Slot::Left, None, Some(Slot::LeftFooter), GROUP_LEFT);
     }
     if let Some(right) = layout.right {
-        composer.column(ui, right, Slot::Right, None, GROUP_RIGHT);
+        composer.column(ui, right, Slot::Right, Some(Slot::RightHeader), None, GROUP_RIGHT);
     }
     // The panel's place is the whole strip, so that its header row can hold items.
     if let (Some(film), Some(cells)) = (layout.filmstrip, film_area(&layout)) {
