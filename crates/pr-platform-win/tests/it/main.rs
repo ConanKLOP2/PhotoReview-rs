@@ -100,6 +100,7 @@ mod w8_painter_killers;
 mod w8_settingswin2_killers;
 mod w8_settingswin3_killers;
 mod wic_availability;
+mod wic_base_picture;
 mod wic_cache_adapters;
 mod wic_coefficient_admission;
 mod wic_decoder;

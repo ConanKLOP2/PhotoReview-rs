@@ -1,16 +1,21 @@
 //! Rust-only: the engine of the AI tools with a fake worker. No model, runtime or process.
 #![cfg(windows)]
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
 use pr_ai::protocol::{Frame, Kind, RunRequest, Tensor, TensorData};
-use pr_app::coordinators::ai::{AiDevice, AiEngine, AiError, AiFeature, AiImage, AiStage, AiUnavailable};
+use pr_app::coordinators::ai::{AiDevice, AiEngine, AiError, AiFeature, AiNoiseRequest, AiStage, AiUnavailable};
 use pr_core::ai::models::{FOLDER_NAME, ModelFile, ModelStore};
+use pr_core::edit::blob_store::{BlobKey, BlobStore};
+use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::sync::CancelToken;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
+use pr_imaging::raw_linear::{HighlightMode, LinearImage};
 use pr_platform_win::ai_process::{Outcome, WORKER_EXE};
+use pr_platform_win::wic::base_picture::apply_denoised;
 use pr_shell::composition::ai::{
     AiSystem, AiWorker, CPU_LIMIT, GPU_LIMIT, RUNTIME_FILES, WorkerAiEngine, first_adapter,
 };
@@ -53,6 +58,8 @@ struct Rig {
     started: Arc<AtomicUsize>,
     /// Shared by every started worker.
     alive: Arc<AtomicBool>,
+    /// Free bytes of the disk; unknown when `None`.
+    free: Arc<Mutex<Option<u64>>>,
     // Removed last.
     root: TempRoot,
 }
@@ -87,9 +94,12 @@ fn rig_killed_by(build: u32, answer: Answer, kill: Kill) -> Rig {
     let started = Arc::new(AtomicUsize::new(0));
     let alive = Arc::new(AtomicBool::new(true));
     let (log, count, living) = (seen.clone(), started.clone(), alive.clone());
+    let free = Arc::new(Mutex::new(None));
+    let space = free.clone();
     let system = AiSystem {
         build,
         memory: Box::new(|| None),
+        disk: Box::new(move |_| *space.lock().unwrap_or_else(PoisonError::into_inner)),
         adapter: Box::new(|_: &CancelToken| None),
         start: Box::new(move || {
             count.fetch_add(1, Ordering::SeqCst);
@@ -109,6 +119,7 @@ fn rig_killed_by(build: u32, answer: Answer, kill: Kill) -> Rig {
         seen,
         started,
         alive,
+        free,
         root,
     }
 }
@@ -128,8 +139,26 @@ impl Rig {
         std::fs::write(folder.join(format!("{id}.onnx")), b"model").expect("write");
     }
 
-    fn noise(&self, image: &AiImage, device: AiDevice) -> Result<AiImage, AiError> {
-        self.engine.noise(image, device, &CancelToken::new(), &|_: AiStage| {})
+    fn blobs(&self) -> PathBuf {
+        self.root.path().join("edit-blobs")
+    }
+
+    fn request(&self, image: &Arc<LinearImage>) -> AiNoiseRequest {
+        AiNoiseRequest {
+            image: image.clone(),
+            highlight: HighlightMode::Clip,
+            folder: self.blobs(),
+        }
+    }
+
+    fn noise(&self, image: &Arc<LinearImage>, device: AiDevice) -> Result<BlobKey, AiError> {
+        self.engine
+            .noise(&self.request(image), device, &CancelToken::new(), &|_: AiStage| {})
+    }
+
+    /// The files in the blob folder; none when there is no folder.
+    fn stored(&self) -> usize {
+        std::fs::read_dir(self.blobs()).map_or(0, Iterator::count)
     }
 }
 
@@ -150,10 +179,15 @@ fn scaled(factor: f32) -> Answer {
     })
 }
 
-fn gradient() -> AiImage {
-    let (width, height) = (600u32, 512u32);
-    let data = (0..3 * width * height).map(|i| (i % 97) as f32 / 97.0).collect();
-    AiImage { width, height, data }
+fn gradient() -> Arc<LinearImage> {
+    let (width, height) = (600, 512);
+    let rgb = (0..3 * width * height).map(|i| (i % 97) as u16 * 500).collect();
+    Arc::new(LinearImage {
+        width,
+        height,
+        rgb,
+        scale: 1.0,
+    })
 }
 
 #[test]
@@ -161,15 +195,17 @@ fn noise_tiles_are_joined_and_brought_back_by_one_gain() {
     let rig = rig(19_045, scaled(160_000.0));
     rig.install();
     let image = gradient();
-    let out = rig.noise(&image, AiDevice::Gpu).expect("answer");
-    assert_eq!((out.width, out.height), (600, 512));
-    let worst = out
-        .data
-        .iter()
-        .zip(&image.data)
-        .map(|(a, b)| (a - b).abs())
-        .fold(0.0f32, f32::max);
-    assert!(worst < 1e-4, "{worst}");
+    let key = rig.noise(&image, AiDevice::Gpu).expect("answer");
+    // The blob alone: the picture it was encoded into is gone.
+    assert_eq!(rig.stored(), 1);
+    let blobs = BlobStore::new(Arc::new(PhysicalFileSystem), rig.blobs());
+    let mut out = LinearImage {
+        rgb: vec![0; image.rgb.len()],
+        ..LinearImage::clone(&image)
+    };
+    apply_denoised(&blobs, key, &mut out, HighlightMode::Clip, 100, &CancelToken::new()).expect("read");
+    let worst = out.rgb.iter().zip(&image.rgb).map(|(a, b)| a.abs_diff(*b)).max();
+    assert!(worst <= Some(1), "{worst:?}");
     let seen = rig.seen.lock().unwrap_or_else(PoisonError::into_inner);
     assert_eq!(seen.len(), 2);
     let (request, limit) = &seen[0];
@@ -189,8 +225,22 @@ fn an_answer_that_is_not_finite_ends_the_worker() {
     assert_eq!(rig.noise(&image, AiDevice::Cpu), Err(AiError::NotFinite));
     assert_eq!(rig.noise(&image, AiDevice::Cpu), Err(AiError::NotFinite));
     assert_eq!(rig.started.load(Ordering::SeqCst), 2);
+    assert_eq!(rig.stored(), 0);
     let seen = rig.seen.lock().unwrap_or_else(PoisonError::into_inner);
     assert_eq!(seen[0].1, CPU_LIMIT);
+}
+
+#[test]
+fn a_full_disk_is_said_before_the_model_is_asked() {
+    let rig = rig(19_045, scaled(1.0));
+    rig.install();
+    *rig.free.lock().unwrap_or_else(PoisonError::into_inner) = Some(1024);
+    assert_eq!(
+        rig.noise(&gradient(), AiDevice::Cpu),
+        Err(AiError::Failed("not enough free disk space".to_owned()))
+    );
+    assert_eq!(rig.started.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.stored(), 0);
 }
 
 #[test]
@@ -310,8 +360,10 @@ fn a_cancel_ends_the_running_request() {
     });
     let rig = rig_killed_by(19_045, answer, on_kill);
     rig.install();
-    let out = rig.engine.noise(&gradient(), AiDevice::Cpu, &cancel, &|_| {});
+    let request = rig.request(&gradient());
+    let out = rig.engine.noise(&request, AiDevice::Cpu, &cancel, &|_| {});
     assert_eq!(out, Err(AiError::Canceled));
+    assert_eq!(rig.stored(), 0);
     assert!(reached.load(Ordering::SeqCst), "the canceller was not called");
 }
 

@@ -10,6 +10,7 @@ mod support {
 }
 
 mod adaptive_preview;
+mod ai_noise_tiles;
 mod ai_steps;
 mod cache_atomic_file;
 mod cache_disk_store;

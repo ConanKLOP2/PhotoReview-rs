@@ -5,25 +5,30 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use pr_ai::manifest::ModelInput;
 use pr_ai::protocol::{Frame, Kind, RunRequest, Tensor, TensorData};
-use pr_ai::tiles::Tiling;
 use pr_app::coordinators::ai::{
-    AiAdapter, AiDevice, AiEngine, AiError, AiFeature, AiImage, AiMemory, AiStage, AiUnavailable, MIN_AI_BUILD,
+    AiAdapter, AiDevice, AiEngine, AiError, AiFeature, AiMemory, AiNoiseRequest, AiStage, AiUnavailable, MIN_AI_BUILD,
 };
-use pr_core::ai::models::{self, ListError, ModelFile, ModelStore};
+use pr_core::ai::models::{self, DiskSpace, ListError, ModelFile, ModelStore};
+use pr_core::edit::blob_store::{BlobKey, BlobStore};
+use pr_core::io::physical::{PhysicalFileSystem, new_guid_n};
 use pr_core::sync::CancelToken;
 use pr_imaging::ai::StepError;
+use pr_imaging::ai::base_file::BaseInfo;
 use pr_imaging::ai::holes::{self, MODEL_SIDE};
 use pr_imaging::ai::input::{Fit, Normalisation, TensorInput, prepare};
+use pr_imaging::ai::noise::{self, DenoiseError};
 use pr_imaging::ai::refine::{Mask, ProbMap, SKY, SKY_CLASS, SUBJECT, refine, sky_map};
 use pr_imaging::pixels::PixelBuffer;
 use pr_platform_win::ai_process::{AiProcess, Outcome, WORKER_EXE};
 use pr_platform_win::dark_title_bar::windows_build;
+use pr_platform_win::http::WindowsDiskSpace;
 use pr_platform_win::physical_memory::free_ram_and_commit;
+use pr_platform_win::wic::base_picture::{BaseWriter, needed_bytes};
 
 /// What the runtime needs beside the worker.
 pub const RUNTIME_FILES: [&str; 2] = ["DirectML.dll", "onnxruntime.dll"];
@@ -31,9 +36,6 @@ pub const RUNTIME_FILES: [&str; 2] = ["DirectML.dll", "onnxruntime.dll"];
 pub const GPU_LIMIT: Duration = Duration::from_secs(30);
 /// One tile on the processor.
 pub const CPU_LIMIT: Duration = Duration::from_secs(120);
-/// Side of the tiles of the noise model, and how far they overlap.
-const NOISE_TILE: u32 = 512;
-const NOISE_OVERLAP: u32 = 32;
 const SUBJECT_SIDE: u32 = 1024;
 /// How fast a cancel reaches the worker.
 const CANCEL_POLL: Duration = Duration::from_millis(50);
@@ -73,12 +75,15 @@ impl AiWorker for AiProcess {
 pub type WorkerStart = Box<dyn Fn() -> io::Result<Box<dyn AiWorker>> + Send + Sync>;
 pub type MemorySource = Box<dyn Fn() -> Option<AiMemory> + Send + Sync>;
 pub type AdapterSource = Box<dyn Fn(&CancelToken) -> Option<AiAdapter> + Send + Sync>;
+/// Free bytes on the disk of an existing folder.
+pub type DiskSource = Box<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
 
 /// What the engine asks of the machine.
 pub struct AiSystem {
     /// The Windows build number.
     pub build: u32,
     pub memory: MemorySource,
+    pub disk: DiskSource,
     pub adapter: AdapterSource,
     pub start: WorkerStart,
     /// Processor threads of the model.
@@ -232,6 +237,7 @@ impl WorkerAiEngine {
             memory: Box::new(|| {
                 free_ram_and_commit().map(|(free_ram, free_commit)| AiMemory { free_ram, free_commit })
             }),
+            disk: Box::new(|folder| WindowsDiskSpace.available_bytes(folder).ok()),
             adapter: Box::new(move |cancel: &CancelToken| query_adapter(&query_folder, &data_folder, cancel)),
             start: Box::new(move || {
                 AiProcess::start(&worker_folder).map(|process| Box::new(process) as Box<dyn AiWorker>)
@@ -477,75 +483,56 @@ impl WorkerAiEngine {
         Ok(filled)
     }
 
+    /// Denoises tile by tile into a PNG file and stores that; no picture of the answers is held whole.
     fn reduce_noise(
         &self,
-        image: &AiImage,
+        request: &AiNoiseRequest,
         device: AiDevice,
         cancel: &CancelToken,
         stage: &dyn Fn(AiStage),
-    ) -> Result<AiImage, AiError> {
-        let (width, height) = (image.width as usize, image.height as usize);
-        let plane = width.checked_mul(height).ok_or_else(|| failed("sizes do not fit"))?;
-        if image.width < NOISE_TILE || image.height < NOISE_TILE || plane.checked_mul(3) != Some(image.data.len()) {
-            return Err(failed("sizes do not fit"));
-        }
-        let tiling = Tiling::new(image.width, image.height, NOISE_TILE, NOISE_OVERLAP)
-            .ok_or_else(|| failed("sizes do not fit"))?;
+    ) -> Result<BlobKey, AiError> {
+        let image = &*request.image;
+        let width = u32::try_from(image.width).map_err(failed)?;
+        let height = u32::try_from(image.height).map_err(failed)?;
         let model = self.model(AiFeature::Noise)?;
-        let tiles = tiling.tiles();
-        let total = tiles.len();
-        let side = NOISE_TILE as usize;
-        // As large as the picture: running out of memory here must not end the app.
-        let mut joined = Vec::new();
-        joined
-            .try_reserve_exact(image.data.len())
-            .map_err(|_| AiError::OutOfMemory)?;
-        joined.resize(image.data.len(), 0.0f32);
-        for (done, tile) in tiles.iter().enumerate() {
-            check(cancel)?;
+        let folder = &request.folder;
+        std::fs::create_dir_all(folder).map_err(failed)?;
+        if (self.system.disk)(folder).is_some_and(|free| free < needed_bytes(width, height)) {
+            return Err(failed("not enough free disk space"));
+        }
+        let temp = folder.join(format!("{}.tmp", new_guid_n()));
+        let mut writer = BaseWriter::create(temp, width, height).map_err(failed)?;
+        let mut done = 0;
+        let mut run_tile = |data: Vec<f32>, total: usize| -> Result<Vec<f32>, AiError> {
             stage(AiStage::Working { done, total });
-            let (left, top) = (tile.x as usize, tile.y as usize);
-            let mut data = Vec::with_capacity(3 * side * side);
-            for colour in image.data.chunks_exact(plane) {
-                for row in top..top + side {
-                    data.extend_from_slice(&colour[row * width + left..row * width + left + side]);
-                }
-            }
+            let side = noise::TILE;
             let question = Question {
                 model,
-                tensors: vec![("lin_rec2020", floats([1, 3, NOISE_TILE, NOISE_TILE], data))],
+                tensors: vec![("lin_rec2020", floats([1, 3, side, side], data))],
                 ones: Vec::new(),
                 optimized: false,
                 opening: done == 0,
             };
             let reply = self.ask(question, device, cancel)?;
-            let (_, answer) = output(&reply, |shape| shape == [1, 3, NOISE_TILE, NOISE_TILE])?;
-            for (colour, values) in joined.chunks_exact_mut(plane).zip(answer.chunks_exact(side * side)) {
-                for (y, row) in (tile.y..).zip(values.chunks_exact(side)) {
-                    for (x, &value) in (tile.x..).zip(row) {
-                        colour[y as usize * width + x as usize] += tiling.weight(tile, x, y) * value;
-                    }
-                }
-            }
-        }
-        stage(AiStage::Refining);
-        // The model answers on a scale of its own: one gain for the whole picture, never one per tile.
-        let sum = |values: &[f32]| values.iter().map(|&v| f64::from(v)).sum::<f64>();
-        let answered = sum(&joined);
-        if answered != 0.0 {
-            let gain = sum(&image.data) / answered;
-            for value in &mut joined {
-                *value = (f64::from(*value) * gain) as f32;
-            }
-        }
-        if joined.iter().any(|v| !v.is_finite()) {
-            return Err(AiError::NotFinite);
-        }
-        Ok(AiImage {
-            width: image.width,
-            height: image.height,
-            data: joined,
+            let (_, answer) = output(&reply, |shape| shape == [1, 3, side, side])?;
+            done += 1;
+            Ok(answer.to_vec())
+        };
+        let scale = noise::denoise(image, cancel, &mut run_tile, &mut |rows: &[u16]| {
+            writer.write_rows(rows).map_err(failed)
         })
+        .map_err(|error| match error {
+            DenoiseError::Step(error) => step(error),
+            DenoiseError::Outside(error) => error,
+        })?;
+        stage(AiStage::Refining);
+        let blobs = BlobStore::new(Arc::new(PhysicalFileSystem), folder.clone());
+        let info = BaseInfo {
+            scale,
+            highlight: request.highlight,
+        };
+        check(cancel)?;
+        writer.finish(&blobs, info).map_err(failed)
     }
 }
 
@@ -609,12 +596,12 @@ impl AiEngine for WorkerAiEngine {
 
     fn noise(
         &self,
-        image: &AiImage,
+        request: &AiNoiseRequest,
         device: AiDevice,
         cancel: &CancelToken,
         stage: &dyn Fn(AiStage),
-    ) -> Result<AiImage, AiError> {
-        self.ending_on_error(self.reduce_noise(image, device, cancel, stage))
+    ) -> Result<BlobKey, AiError> {
+        self.ending_on_error(self.reduce_noise(request, device, cancel, stage))
     }
 
     fn end_worker(&self) {

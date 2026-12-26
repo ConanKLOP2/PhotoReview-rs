@@ -44,7 +44,7 @@ pub const MAX_BLOB_SIDE: u32 = 2048;
 /// Largest file of each kind, header included.
 pub const MAX_MASK_BYTES: u64 = 5 * 1024 * 1024;
 pub const MAX_PATCH_BYTES: u64 = 18 * 1024 * 1024;
-pub const MAX_BASE_BYTES: u64 = 512 * 1024 * 1024;
+pub const MAX_BASE_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// The name of a stored content: the SHA-256 of its file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
