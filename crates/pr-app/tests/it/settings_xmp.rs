@@ -185,6 +185,20 @@ fn the_switch_is_off_until_chosen_and_then_kept() {
 }
 
 #[test]
+fn a_switch_that_cannot_be_kept_goes_off_again_and_is_named() {
+    let mut rig = Rig::new(false, brighter());
+    // A damaged settings file is never overwritten.
+    std::fs::write(&rig.settings, "damaged").expect("settings");
+
+    rig.choose(&EditAction::ToggleSettingsXmp);
+    rig.settle();
+
+    assert!(!rig.menu().on);
+    let status = rig.env.vm.status_text();
+    assert!(status.contains("The XMP settings switch was not saved"), "{status}");
+}
+
+#[test]
 fn save_asks_names_what_is_left_out_and_writes_only_after_a_yes() {
     let mut rig = Rig::new(true, brighter());
     rig.env.dialog.confirm_answer.store(false, Ordering::SeqCst);
