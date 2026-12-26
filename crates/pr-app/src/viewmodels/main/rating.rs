@@ -647,6 +647,7 @@ impl MainViewModel {
         if let Some(rewrites) = &self.rewrites {
             rewrites.note(path, before, after);
         }
+        self.ai_file_rewritten(path, before, after);
         let mut result = ChangeSet::default();
         match self.presenter.restat_cached_path(path, before, after) {
             Ok(changes) => result.merge(self.finish_presenter_call(changes)),

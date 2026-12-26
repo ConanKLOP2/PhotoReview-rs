@@ -139,6 +139,10 @@ fn failed(error: impl std::fmt::Display) -> AiError {
     AiError::Failed(error.to_string())
 }
 
+fn storage(error: impl std::fmt::Display) -> AiError {
+    AiError::Storage(error.to_string())
+}
+
 fn step(error: StepError) -> AiError {
     match error {
         StepError::Canceled => AiError::Canceled,
@@ -310,6 +314,8 @@ impl WorkerAiEngine {
         let mut slot = self.slot();
         // An idle worker can have died, by a driver reset for one. That is no failure of this request.
         let mut kept = slot.take().filter(|worker| worker.is_alive());
+        // A request is asked a second time at most once.
+        let mut retried = false;
         loop {
             // One that survived a reset still holds the lost device: ask a new one before the card is blamed.
             let left_over = question.opening && kept.is_some();
@@ -345,7 +351,16 @@ impl WorkerAiEngine {
                 );
             }
             return match outcome {
-                Outcome::DeviceLost | Outcome::Crashed(_) if left_over => continue,
+                Outcome::DeviceLost | Outcome::Crashed(_) if left_over => {
+                    retried = true;
+                    continue;
+                }
+                // A sleep or a driver reset during the run looks like a hang or a lost card: a new worker is asked
+                // before the card is blamed.
+                Outcome::DeviceLost | Outcome::TimedOut if device == AiDevice::Gpu && !retried => {
+                    retried = true;
+                    continue;
+                }
                 Outcome::Done(reply) => {
                     *slot = Some(worker);
                     Ok(reply)
@@ -512,12 +527,12 @@ impl WorkerAiEngine {
         let height = u32::try_from(image.height).map_err(failed)?;
         let model = self.model(AiFeature::Noise)?;
         let folder = &request.folder;
-        std::fs::create_dir_all(folder).map_err(failed)?;
+        std::fs::create_dir_all(folder).map_err(storage)?;
         if (self.system.disk)(folder).is_some_and(|free| free < needed_bytes(width, height)) {
-            return Err(failed("not enough free disk space"));
+            return Err(storage("not enough free disk space"));
         }
         let temp = folder.join(format!("{}.tmp", new_guid_n()));
-        let mut writer = BaseWriter::create(temp, width, height).map_err(failed)?;
+        let mut writer = BaseWriter::create(temp, width, height).map_err(storage)?;
         let mut done = 0;
         let mut run_tile = |data: Vec<f32>, total: usize| -> Result<Vec<f32>, AiError> {
             stage(AiStage::Working { done, total });
@@ -536,7 +551,7 @@ impl WorkerAiEngine {
             Ok(answer.to_vec())
         };
         let scale = noise::denoise(image, cancel, &mut run_tile, &mut |rows: &[u16]| {
-            writer.write_rows(rows).map_err(failed)
+            writer.write_rows(rows).map_err(storage)
         })
         .map_err(|error| match error {
             DenoiseError::Step(error) => step(error),
@@ -550,7 +565,7 @@ impl WorkerAiEngine {
             source: SourceMark::of(image),
         };
         check(cancel)?;
-        writer.finish(&blobs, info).map_err(failed)
+        writer.finish(&blobs, info).map_err(storage)
     }
 }
 

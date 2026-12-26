@@ -332,6 +332,29 @@ fn rig_of(decoder: Grey, installed: bool) -> Rig {
 
 /// As [`rig_of`], over the photos `names`; `raw` is the stored edit of the first, developed from sensor data.
 fn rig_from(decoder: Grey, installed: bool, names: [&str; 2], raw: Option<EditRecipe>) -> Rig {
+    let edits = Arc::new(Edits::default());
+    let sensor = raw.map(|recipe| {
+        lock(&edits.recipes).insert(names[0].to_owned(), recipe);
+        let decoder: Arc<dyn LinearRawDecoder> = Arc::new(Linear);
+        let mixer: Arc<dyn DenoisedSource> = Arc::new(Mixer);
+        (decoder, Some(mixer))
+    });
+    let source = Arc::clone(&edits) as Arc<dyn EditSource>;
+    Rig {
+        edits,
+        ..rig_on(decoder, installed, source, names, sensor)
+    }
+}
+
+type SensorParts = (Arc<dyn LinearRawDecoder>, Option<Arc<dyn DenoisedSource>>);
+
+fn rig_on(
+    decoder: Grey,
+    installed: bool,
+    edits: Arc<dyn EditSource>,
+    names: [&str; 2],
+    sensor: Option<SensorParts>,
+) -> Rig {
     let mut env = MainEnv::with_options(EnvOptions {
         decoder: Arc::new(decoder),
         ..EnvOptions::default()
@@ -339,17 +362,15 @@ fn rig_from(decoder: Grey, installed: bool, names: [&str; 2], raw: Option<EditRe
     let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook, _: RenderScale, _: &CancelToken| {
         Ok::<_, LookError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
     });
-    let edits = Arc::new(Edits::default());
-    env.vm.set_develop(Arc::clone(&edits) as Arc<dyn EditSource>, renderer);
-    if let Some(recipe) = raw {
-        lock(&edits.recipes).insert(names[0].to_owned(), recipe);
+    env.vm.set_develop(edits, renderer);
+    if let Some((decoder, denoised)) = sensor {
         env.vm.set_raw_sensor(RawSensorBackend {
-            decoder: Arc::new(Linear),
+            decoder,
             memory: Arc::new(|| MemoryInfo {
                 total_available: 8 * GIB,
                 load: 0,
             }),
-            denoised: Some(Arc::new(Mixer)),
+            denoised,
             unavailable: None,
         });
     }
@@ -391,7 +412,11 @@ fn rig_from(decoder: Grey, installed: bool, names: [&str; 2], raw: Option<EditRe
     env.vm.toggle_removal_tool(&photo, epoch);
     settle(&mut env);
     assert!(env.vm.is_removing());
-    Rig { env, engine, edits }
+    Rig {
+        env,
+        engine,
+        edits: Arc::default(),
+    }
 }
 
 fn rig() -> Rig {
@@ -1009,4 +1034,157 @@ fn the_masks_panel_selects_no_mask_in_the_remove_tool() {
         }
         other => panic!("not the masks panel: {other:?}"),
     }
+}
+
+/// Sensor data of the size of a photo of `SMALL` size.
+struct Sensor;
+
+impl LinearRawDecoder for Sensor {
+    fn decode_linear(&self, _: &DecodeRequest, _: HighlightMode, _: &CancelToken) -> Result<LinearImage, DecodeError> {
+        Ok(LinearImage {
+            width: SMALL.0,
+            height: SMALL.1,
+            rgb: vec![32_768; 400 * 300 * 3],
+            scale: 1.0,
+        })
+    }
+}
+
+/// Every photo is developed from its sensor data.
+struct FromSensor;
+
+fn from_sensor() -> EditRecipe {
+    EditRecipe {
+        raw: RawRecipe {
+            source: 1,
+            ..RawRecipe::default()
+        },
+        ..EditRecipe::default()
+    }
+}
+
+impl EditSource for FromSensor {
+    fn lookup(&self, _photo: &str) -> EditAnswer {
+        EditAnswer::Edit(EditLook::of(&from_sensor()))
+    }
+
+    fn reset(&self) {}
+
+    fn open(&self, _photo: &str) -> Result<EditHandle, String> {
+        Ok(EditHandle {
+            recipe: from_sensor(),
+            fingerprint: picture_of(0),
+        })
+    }
+
+    fn save(&self, _photo: &str, _handle: &EditHandle) -> Result<(), StoreError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_fitted_raw_from_sensor_data_is_filled_from_the_whole_sensor() {
+    // Four times the pixels of this preview are far fewer than the sensor has.
+    let decoder = Grey {
+        preview: (40, 30),
+        original: SMALL,
+        whole: true,
+    };
+    let mut rig = rig_on(
+        decoder,
+        true,
+        Arc::new(FromSensor),
+        ["a.cr3", "b.cr3"],
+        Some((Arc::new(Sensor), None)),
+    );
+
+    remove_at(&mut rig.env, 0.5, 0.5);
+
+    assert_eq!(rig.env.vm.removals().len(), 1, "{:?}", note(&rig.env));
+    assert_eq!(patch_pixel(&rig.env.vm.removals()[0], 200, 150), [10, 200, 30, 255]);
+
+    rig.engine.green.store(90, Ordering::SeqCst);
+    let (photo, epoch) = target(&rig.env);
+    rig.env.vm.remake_removal(&photo, epoch, 0);
+    settle(&mut rig.env);
+    assert_eq!(patch_pixel(&rig.env.vm.removals()[0], 200, 150), [10, 90, 30, 255]);
+}
+
+#[test]
+fn a_removal_that_arrives_over_the_crop_frame_leaves_it_open() {
+    let mut rig = rig();
+    dab(&mut rig.env, 0.5, 0.5);
+    start_and_hold_the_job(&mut rig.env);
+    rig.env.vm.toggle_crop();
+    assert!(rig.env.vm.is_cropping());
+    let press = rig.env.vm.edit_gesture();
+
+    settle(&mut rig.env);
+
+    assert_eq!(rig.env.vm.removals().len(), 1);
+    assert!(rig.env.vm.is_cropping());
+    assert_eq!(rig.env.vm.edit_gesture(), press, "a held handle stays valid");
+}
+
+#[test]
+fn clearing_the_painting_stops_the_removal_that_was_asked_for() {
+    let mut rig = rig();
+    dab(&mut rig.env, 0.5, 0.5);
+    start_and_hold_the_job(&mut rig.env);
+    rig.env.vm.clear_painted();
+    settle(&mut rig.env);
+
+    assert!(rig.env.vm.removals().is_empty());
+    assert_eq!(rig.engine.calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn clearing_the_painting_during_the_download_keeps_the_download_alone() {
+    let mut rig = rig_with(SMALL, SMALL, false);
+    remove_at(&mut rig.env, 0.5, 0.5);
+    rig.env.vm.ai_download();
+    rig.env.vm.clear_painted();
+    settle(&mut rig.env);
+
+    assert!(rig.env.vm.removals().is_empty());
+    assert_eq!(rig.engine.calls.load(Ordering::SeqCst), 0);
+    // The model came: the next removal starts at once.
+    remove_at(&mut rig.env, 0.5, 0.5);
+    assert_eq!(rig.env.vm.removals().len(), 1);
+}
+
+#[test]
+fn undo_takes_painted_strokes_back_before_any_edit_step() {
+    let mut rig = rig();
+    remove_at(&mut rig.env, 0.5, 0.5);
+    dab(&mut rig.env, 0.2, 0.2);
+    dab(&mut rig.env, 0.8, 0.8);
+    let painted = |env: &MainEnv| env.vm.painted_strokes().len();
+
+    rig.env.vm.edit_undo();
+    assert_eq!((painted(&rig.env), rig.env.vm.removals().len()), (1, 1));
+    rig.env.vm.edit_redo();
+    assert_eq!(painted(&rig.env), 2);
+    rig.env.vm.edit_undo();
+    rig.env.vm.edit_undo();
+    assert_eq!((painted(&rig.env), states(&rig.env)), (0, 2));
+
+    rig.env.vm.edit_undo();
+    settle(&mut rig.env);
+    assert!(rig.env.vm.removals().is_empty());
+    rig.env.vm.edit_redo();
+    settle(&mut rig.env);
+    assert_eq!((painted(&rig.env), rig.env.vm.removals().len()), (0, 1));
+}
+
+#[test]
+fn undoing_a_stroke_that_was_sent_stops_its_removal() {
+    let mut rig = rig();
+    dab(&mut rig.env, 0.5, 0.5);
+    start_and_hold_the_job(&mut rig.env);
+    rig.env.vm.edit_undo();
+    settle(&mut rig.env);
+
+    assert!(rig.env.vm.removals().is_empty());
+    assert_eq!(rig.engine.calls.load(Ordering::SeqCst), 0);
 }

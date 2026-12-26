@@ -54,10 +54,12 @@ pub enum AiText {
     NoiseDone,
     NoiseSensorOn,
     NoiseLowerSlider,
+    PhotoChanged,
+    MaskAdded,
 }
 
 impl AiText {
-    pub const ALL: [Self; 42] = [
+    pub const ALL: [Self; 44] = [
         Self::SelectSubject,
         Self::SelectSky,
         Self::SubjectWait,
@@ -100,6 +102,8 @@ impl AiText {
         Self::NoiseDone,
         Self::NoiseSensorOn,
         Self::NoiseLowerSlider,
+        Self::PhotoChanged,
+        Self::MaskAdded,
     ];
 }
 
@@ -220,6 +224,14 @@ pub fn text_for(language_code: &str, text: AiText) -> String {
         AiText::NoiseLowerSlider => (
             "Consider lowering the noise sliders under Sharpness and noise.",
             "Nên giảm các thanh giảm nhiễu trong mục Độ nét và nhiễu.",
+        ),
+        AiText::PhotoChanged => (
+            "The photo file changed while the model worked: the result was not used",
+            "Tệp ảnh đã đổi trong lúc mô hình chạy nên không dùng kết quả",
+        ),
+        AiText::MaskAdded => (
+            "The mask is ready in the Masks list",
+            "Vùng chỉnh đã có trong danh sách Vùng chỉnh",
         ),
     };
     pick(language_code, english, vietnamese)
@@ -369,8 +381,8 @@ pub fn refusal_text(language_code: &str, refusal: AiRefusal) -> String {
     let (english, vietnamese) = match refusal {
         AiRefusal::Busy => ("Another AI job runs", "Đang chạy một việc AI khác"),
         AiRefusal::AppBusy => (
-            "Wait until the export or the blend has finished",
-            "Hãy đợi xuất ảnh hoặc ghép ảnh xong",
+            "Wait until the export, the blend or the change of the selected photos has finished",
+            "Hãy đợi xuất ảnh, ghép ảnh hoặc chỉnh các ảnh đã chọn xong",
         ),
         AiRefusal::Closed => ("The window is closing", "Cửa sổ đang đóng"),
     };
@@ -411,6 +423,10 @@ pub fn failure_text(language_code: &str, failure: &AiFailure) -> Option<String> 
         ),
         AiFailure::Model(AiError::Failed(detail)) => {
             let failed = pick(language_code, "The model failed", "Mô hình báo lỗi");
+            return Some(format!("{failed}: {detail}"));
+        }
+        AiFailure::Model(AiError::Storage(detail)) => {
+            let failed = pick(language_code, "The result could not be saved", "Không lưu được kết quả");
             return Some(format!("{failed}: {detail}"));
         }
     };

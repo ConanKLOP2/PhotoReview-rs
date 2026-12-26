@@ -15,13 +15,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use pr_core::abstractions::FileSystem;
+use pr_core::abstractions::{FileStat, FileSystem};
 use pr_core::ai::models::{DiskSpace, DownloadConsent, ModelError, ModelFile, ModelStore, ModelTransport};
 use pr_core::catalog::types::is_raw_path;
 use pr_core::edit::blob_store::{Blob, BlobKey, BlobKind, BlobShape, BlobStore};
 use pr_core::edit::local::{Locals, MAX_MASKS, Mask, MaskTone, Picture, PictureOrigin, Point, Shape};
 use pr_core::edit::recipe::{AiNoise, EditRecipe};
 use pr_core::sync::CancelToken;
+use pr_core::text::eq_ignore_case;
 use pr_imaging::ai::{holes, noise, refine};
 use pr_imaging::decode_types::PlatformImage;
 use pr_imaging::pixels::PixelBuffer;
@@ -201,6 +202,8 @@ enum Busy {
         /// The number of the job in [`AiJobs`].
         job: u64,
         model: Box<ModelFile>,
+        /// The stat the file is expected to have when the job ends: a rating written into it keeps the pixels.
+        stat: FileStat,
         /// The size of the upright photo the picture stands for.
         frame: (u32, u32),
         stage: AiStage,
@@ -568,23 +571,43 @@ impl MainViewModel {
 
     /// The noise reduction was taken out of the recipe: no job asked for it goes on. A download does.
     pub(super) fn cancel_noise(&mut self) -> ChangeSet {
-        if self.ai.offer.as_ref().is_some_and(|(ask, _)| ask.kind.is_noise()) {
+        self.cancel_asked(Kind::is_noise)
+    }
+
+    /// Painting was taken back: no removal that `wanted` names goes on. "Make again" keeps its own strokes.
+    pub(super) fn cancel_new_removal(&mut self, wanted: impl Fn(&RemovalAsk) -> bool) -> ChangeSet {
+        self.cancel_asked(|kind| matches!(kind, Kind::Removal(ask) if ask.replace.is_none() && wanted(ask)))
+    }
+
+    /// The question and the job of an `unwanted` kind end. A download goes on, with nothing to follow it.
+    fn cancel_asked(&mut self, unwanted: impl Fn(&Kind) -> bool) -> ChangeSet {
+        if self.ai.offer.as_ref().is_some_and(|(ask, _)| unwanted(&ask.kind)) {
             self.ai.offer = None;
         }
         match &mut self.ai.busy {
-            Some(Busy::Preparing { ask, cancel, .. }) if ask.kind.is_noise() => {
+            Some(Busy::Preparing { ask, cancel, .. }) if unwanted(&ask.kind) => {
                 cancel.cancel();
                 self.ai.busy = None;
             }
-            Some(Busy::Running { ask, .. }) if ask.kind.is_noise() => {
+            Some(Busy::Running { ask, .. }) if unwanted(&ask.kind) => {
                 if let Some(setup) = &self.ai.setup {
                     setup.jobs.cancel();
                 }
             }
-            Some(Busy::Fetching { ask, .. }) if ask.as_ref().is_some_and(|ask| ask.kind.is_noise()) => *ask = None,
+            Some(Busy::Fetching { ask, .. }) if ask.as_ref().is_some_and(|ask| unwanted(&ask.kind)) => *ask = None,
             _ => {}
         }
         self.crop_changed()
+    }
+
+    /// A write of this window changed the stat of `path`, not its pixels: a running job stays valid.
+    pub(super) fn ai_file_rewritten(&mut self, path: &str, before: FileStat, after: FileStat) {
+        if let Some(Busy::Running { ask, stat, .. }) = &mut self.ai.busy
+            && eq_ignore_case(&ask.photo, path)
+            && *stat == before
+        {
+            *stat = after;
+        }
     }
 
     /// A recipe without a noise reduction is shown (undone, reset or written elsewhere): a "Make again" still on its
@@ -714,7 +737,7 @@ impl MainViewModel {
         self.ai.noise_asked = ask.kind.is_noise();
         let refusal = if self.ai.busy.is_some() {
             Some(AiRefusal::Busy)
-        } else if self.is_exporting() || self.is_merging() {
+        } else if self.is_exporting() || self.is_merging() || self.batch_edit_running() {
             Some(AiRefusal::AppBusy)
         } else {
             None
@@ -734,7 +757,10 @@ impl MainViewModel {
         let raw = look.raw;
         let shown_noise = removal::shown_noise(&recipe);
         let values = BaseValues::of(&look);
-        let sensor = self.presenter.sensor_source();
+        let sensor = match &ask.kind {
+            Kind::Removal(_) => self.presenter.sensor_source().map(SensorSource::whole),
+            Kind::Mask { .. } | Kind::Noise { .. } => self.presenter.sensor_source(),
+        };
         let feature = ask.kind.feature();
         let size = self.ai_frame();
         if ask.kind.is_noise() && size.is_none() {
@@ -878,7 +904,7 @@ impl MainViewModel {
                 (AiRequest::Noise(request), None)
             }
         };
-        let app_busy = self.is_exporting() || self.is_merging();
+        let app_busy = self.is_exporting() || self.is_merging() || self.batch_edit_running();
         let Some(setup) = &self.ai.setup else {
             return changed;
         };
@@ -898,6 +924,7 @@ impl MainViewModel {
             ask,
             job: job.ticket().job,
             model: Box::new(model),
+            stat,
             frame,
             stage: AiStage::Starting,
             timing: Timing::default(),
@@ -951,7 +978,12 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         let Some(Busy::Running {
-            ask, job, model, frame, ..
+            ask,
+            job,
+            model,
+            stat: expected,
+            frame,
+            ..
         }) = self.ai.busy.take()
         else {
             return ChangeSet::default();
@@ -968,8 +1000,18 @@ impl MainViewModel {
             self.ai.note = ai_texts::failure_text(&code, &panicked);
             return result;
         };
-        let stat = self.file_system.get_file_stat(Path::new(&ask.photo));
-        if !answer.is_wanted(job, &ask.photo, stat) {
+        let found = self.file_system.get_file_stat(Path::new(&ask.photo));
+        // A file this window has written since holds the same pixels under a new stat.
+        let seen = if found == Some(expected) {
+            Some(answer.ticket.stat)
+        } else {
+            found
+        };
+        if !answer.is_wanted(job, &ask.photo, seen) {
+            // Only the file differs: a canceled job says nothing.
+            if answer.is_wanted(job, &ask.photo, Some(answer.ticket.stat)) {
+                result.merge(self.ai_note(AiText::PhotoChanged));
+            }
             return result;
         }
         match &answer.result {
@@ -1072,9 +1114,17 @@ impl MainViewModel {
         result
     }
 
+    /// A tool on the photo that an answer arriving late must not close: the crop frame, the spot tool, Guided upright
+    /// or the neutral point picker. The Remove tool is not one: a removal belongs to it.
+    pub(super) fn is_in_photo_tool(&self) -> bool {
+        self.is_cropping() || self.is_spotting() || self.is_guiding() || self.is_picking_neutral()
+    }
+
     /// The mask of `picture`, or that picture in the mask `replace` names, as one step; selected, with the overlay.
+    /// While [`Self::is_in_photo_tool`] or in the Remove tool it only joins the list, and a note says so.
     fn add_picture_mask(&mut self, replace: Option<(usize, BlobKey)>, picture: Picture) -> ChangeSet {
-        let mut result = self.close_crop();
+        let in_tool = self.is_in_photo_tool() || self.is_removing();
+        let mut result = ChangeSet::default();
         let count = self.masks().len();
         let index = match replace {
             Some((at, old)) => {
@@ -1098,6 +1148,7 @@ impl MainViewModel {
             }
             None => count,
         };
+        let key = picture.key;
         let change = move |locals: &mut Locals| {
             let shape = Shape::Picture(picture.clone());
             if replace.is_none() {
@@ -1112,17 +1163,21 @@ impl MainViewModel {
                 Arc::make_mut(mask).shape = shape;
             }
         };
-        if self.is_edit_dragging() {
-            // What the user holds stays selected.
+        // What the user holds stays selected.
+        let held = self.is_edit_dragging();
+        if held {
             result.merge(self.change_beneath_drag(|recipe| with_locals(recipe, &change)));
-            return result;
+        } else {
+            result.merge(self.change_masks(Gesture::Step, Held::MaskShape, &change));
         }
-        result.merge(self.change_masks(Gesture::Step, Held::MaskShape, &change));
-        if self
+        let taken = self
             .masks()
             .get(index)
-            .is_some_and(|mask| matches!(mask.shape, Shape::Picture(_)))
-        {
+            .is_some_and(|mask| matches!(&mask.shape, Shape::Picture(picture) if picture.key == key));
+        if taken && in_tool {
+            // Nothing on screen changes with a mask without values.
+            result.merge(self.ai_note(AiText::MaskAdded));
+        } else if taken && !held {
             result.merge(self.open_mask_tool(index, false, false));
             if let Some(tool) = self.edit.session.as_mut().and_then(|session| session.masking.as_mut()) {
                 tool.overlay = true;

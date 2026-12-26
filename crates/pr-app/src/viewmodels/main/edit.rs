@@ -2000,11 +2000,15 @@ impl MainViewModel {
     }
 
     /// Takes back the last edit step of the photo (Ctrl+Z in Develop). Only edits: the file undo is never reached from
-    /// here. Nothing happens without a recipe on screen.
+    /// here. Nothing happens without a recipe on screen. In the Remove tool the painting goes first, stroke by stroke.
     pub fn edit_undo(&mut self) -> ChangeSet {
         if !self.deferred.is_empty() {
             return ChangeSet::default();
         }
+        if let Some(changes) = self.undo_painted_stroke() {
+            return changes;
+        }
+        self.forget_undone_strokes();
         let Some(session) = self.edit.session.as_ref() else {
             return ChangeSet::default();
         };
@@ -2043,6 +2047,9 @@ impl MainViewModel {
     pub fn edit_redo(&mut self) -> ChangeSet {
         if !self.deferred.is_empty() {
             return ChangeSet::default();
+        }
+        if let Some(changes) = self.redo_painted_stroke() {
+            return changes;
         }
         let Some(session) = self.edit.session.as_ref() else {
             return ChangeSet::default();

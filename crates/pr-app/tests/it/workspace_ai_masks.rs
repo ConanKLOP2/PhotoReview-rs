@@ -14,23 +14,28 @@ use pr_app::coordinators::ai::{
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
 use pr_app::coordinators::export::{EXPORT_THREAD, ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
 use pr_app::coordinators::merge::{MergeFailure, MergeRequest, MergeStage, Merged, Merger};
+use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter, Rewritten, WriteReport, WriteRequest};
 use pr_app::input::primitives::{PointD, RectD};
 use pr_app::localization::ai_texts::{self, AiText};
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
+use pr_app::menus::edit::EditAction;
 use pr_app::viewmodels::main::{AiDeps, MaskKind, SelectKind, WorkspaceStore};
 use pr_app::workspace::builder::PanelBuilder;
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::WorkspaceView;
 use pr_app::workspace::panels::{self, PanelKind, ShellSnapshot};
 use pr_app::workspace::scene::{ItemKind, SceneItem};
+use pr_core::abstractions::FileSystem;
 use pr_core::ai::models::{DiskSpace, DownloadRequest, ModelError, ModelFile, ModelStore, ModelTransport};
 use pr_core::edit::blob_store::BlobKey;
 use pr_core::edit::blob_store::BlobStore;
 use pr_core::edit::local::{MAX_MASKS, PictureOrigin, Shape};
+use pr_core::edit::preset::PresetValues;
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
+use pr_core::metadata::{Rating, Replaced, XmpChange};
 use pr_core::model::enums::DecoderBackend;
 use pr_core::session::store::Sha256;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
@@ -882,4 +887,174 @@ fn the_remove_button_removes_the_model_of_its_row() {
 
     assert!(!rig.store.folder().join("sky.onnx").exists());
     assert!(rig.store.folder().join("subject.onnx").exists());
+}
+
+const BATCH_THREAD: &str = "PhotoReviewRs.BatchEdit";
+
+fn preset() -> EditAction {
+    EditAction::ApplyPreset(PresetValues {
+        temperature: 25,
+        ..PresetValues::default()
+    })
+}
+
+fn apply_to_selection(env: &mut MainEnv) {
+    let state = env.vm.edit_menu_state().expect("a quick edit menu");
+    env.vm.apply_edit_action(&state.photo, state.folder_epoch, &preset());
+}
+
+#[test]
+fn a_change_of_many_photos_does_not_start_while_an_ai_job_runs() {
+    let mut rig = rig(true);
+    start_and_hold_the_job(&mut rig.env, PictureOrigin::Subject);
+    select_both(&mut rig.env);
+
+    apply_to_selection(&mut rig.env);
+
+    assert!(lock(&rig.env.dialog.confirmations).is_empty());
+    assert_eq!(rig.env.runner.count_of(BATCH_THREAD), 0);
+    settle(&mut rig.env);
+}
+
+#[test]
+fn no_job_starts_while_many_photos_are_written() {
+    let mut rig = rig(true);
+    select_both(&mut rig.env);
+    apply_to_selection(&mut rig.env);
+    assert_eq!(rig.env.runner.count_of(BATCH_THREAD), 1);
+    rig.env.vm.toggle_edit_mode();
+    rig.env.settle_holding("the recipe is read", &[BATCH_THREAD], |env| {
+        env.vm.edit_recipe().is_some()
+    });
+    let (photo, epoch) = target(&rig.env);
+
+    rig.env.vm.select_ai_mask(&photo, epoch, PictureOrigin::Subject);
+
+    assert_eq!(note(&rig.env), Some(ai_texts::refusal_text("en", AiRefusal::AppBusy)));
+    assert_eq!(rig.env.runner.count_of(AI_THREAD), 0);
+    settle(&mut rig.env);
+}
+
+#[test]
+fn a_mask_that_arrives_in_the_remove_tool_leaves_the_tool_and_its_brush() {
+    let mut rig = rig(true);
+    start_and_hold_the_job(&mut rig.env, PictureOrigin::Subject);
+    let (photo, epoch) = target(&rig.env);
+    rig.env.vm.toggle_removal_tool(&photo, epoch);
+    rig.env.settle_holding("the tool is open", &[AI_THREAD], |_| false);
+    rig.env.vm.paint_brush(&photo, epoch, PointD { x: 0.5, y: 0.5 }, &[]);
+    let press = rig.env.vm.edit_gesture();
+
+    settle(&mut rig.env);
+
+    assert_eq!(rig.env.vm.masks().len(), 1);
+    assert!(rig.env.vm.is_removing());
+    assert_eq!(rig.env.vm.edit_gesture(), press, "the press is still taken");
+    assert_eq!(rig.env.vm.painted_strokes().len(), 1);
+    assert_eq!(note(&rig.env), Some(ai_texts::text_for("en", AiText::MaskAdded)));
+}
+
+#[test]
+fn a_mask_that_arrives_over_the_crop_frame_leaves_it_open() {
+    let mut rig = rig(true);
+    start_and_hold_the_job(&mut rig.env, PictureOrigin::Subject);
+    rig.env.vm.toggle_crop();
+    assert!(rig.env.vm.is_cropping());
+
+    settle(&mut rig.env);
+
+    assert_eq!(rig.env.vm.masks().len(), 1);
+    assert!(rig.env.vm.is_cropping());
+    assert!(!rig.env.vm.is_masking());
+}
+
+#[test]
+fn a_mask_that_arrives_in_guided_upright_leaves_it_open() {
+    let mut rig = rig(true);
+    start_and_hold_the_job(&mut rig.env, PictureOrigin::Subject);
+    let (photo, epoch) = target(&rig.env);
+    rig.env.vm.toggle_guided_upright(&photo, epoch);
+    assert!(rig.env.vm.is_guiding());
+
+    settle(&mut rig.env);
+
+    assert_eq!(rig.env.vm.masks().len(), 1);
+    assert!(rig.env.vm.is_guiding());
+    assert!(!rig.env.vm.is_masking());
+}
+
+#[test]
+fn a_mask_that_arrives_over_the_neutral_picker_leaves_it_open() {
+    let mut rig = rig(true);
+    start_and_hold_the_job(&mut rig.env, PictureOrigin::Subject);
+    let (photo, epoch) = target(&rig.env);
+    rig.env.vm.toggle_neutral_pick(&photo, epoch);
+    assert!(rig.env.vm.is_picking_neutral());
+
+    settle(&mut rig.env);
+
+    assert_eq!(rig.env.vm.masks().len(), 1);
+    assert!(rig.env.vm.is_picking_neutral());
+    assert!(!rig.env.vm.is_masking());
+}
+
+/// Writes a rating into the photo itself: the file grows, its pixels stay.
+struct IntoThePhoto;
+
+fn append_a_byte(path: &str) {
+    let mut bytes = std::fs::read(path).expect("read");
+    bytes.push(0);
+    std::fs::write(path, bytes).expect("write");
+}
+
+impl MetadataWriter for IntoThePhoto {
+    fn write(&self, _: &str, _: &XmpChange, _: Option<&XmpChange>) -> Result<Replaced, MetadataFailure> {
+        Ok(Replaced::Nothing)
+    }
+
+    fn write_places(&self, photo: &str, _: &WriteRequest<'_>) -> WriteReport {
+        let stat = || PhysicalFileSystem.get_file_stat(Path::new(photo)).expect("stat");
+        let before = stat();
+        append_a_byte(photo);
+        WriteReport {
+            sidecar: Some(Ok(Replaced::Nothing)),
+            jpeg: None,
+            rewritten: Some(Rewritten {
+                path: photo.to_owned(),
+                before,
+                after: stat(),
+            }),
+        }
+    }
+}
+
+#[test]
+fn a_rating_written_into_the_photo_during_the_job_keeps_the_result() {
+    let mut rig = rig(true);
+    rig.env.vm.set_metadata_writer(Arc::new(IntoThePhoto), true);
+    start_and_hold_the_job(&mut rig.env, PictureOrigin::Subject);
+    let (photo, _) = target(&rig.env);
+    let length = std::fs::metadata(&photo).expect("photo").len();
+
+    rig.env
+        .vm
+        .apply_metadata(XmpChange::Rating(Rating::new(3).expect("stars")), false);
+    rig.env.settle_holding("the rating is written", &[AI_THREAD], |_| false);
+    assert_eq!(std::fs::metadata(&photo).expect("photo").len(), length + 1);
+    settle(&mut rig.env);
+
+    assert_eq!(rig.env.vm.masks().len(), 1);
+}
+
+#[test]
+fn a_photo_changed_by_another_program_during_the_job_is_said() {
+    let mut rig = rig(true);
+    start_and_hold_the_job(&mut rig.env, PictureOrigin::Subject);
+    let (photo, _) = target(&rig.env);
+    append_a_byte(&photo);
+
+    settle(&mut rig.env);
+
+    assert!(rig.env.vm.masks().is_empty());
+    assert_eq!(note(&rig.env), Some(ai_texts::text_for("en", AiText::PhotoChanged)));
 }

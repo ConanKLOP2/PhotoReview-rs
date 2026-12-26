@@ -238,6 +238,16 @@ fn a_second_failure_ends_the_job() {
 }
 
 #[test]
+fn a_result_that_cannot_be_written_is_not_computed_again_on_the_processor() {
+    let rig = rig();
+    let error = AiError::Storage("disk".to_owned());
+    rig.fail(std::slice::from_ref(&error));
+    assert_eq!(rig.run(noise()).err(), Some(AiFailure::Model(error)));
+    assert_eq!(rig.calls(), [AiDevice::Gpu]);
+    assert!(!rig.files.file_exists(Path::new(STATE)));
+}
+
+#[test]
 fn full_memory_of_the_card_is_retried_but_not_noted() {
     let rig = rig();
     rig.fail(&[AiError::OutOfMemory]);

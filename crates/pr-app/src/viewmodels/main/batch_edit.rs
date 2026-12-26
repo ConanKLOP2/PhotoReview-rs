@@ -352,6 +352,8 @@ impl MainViewModel {
             || self.edit_outstanding()
             || self.is_exporting()
             || self.is_merging()
+            // Its answer is a change of one photo, which is refused while many are written.
+            || self.is_ai_running()
     }
 
     /// Paste, its lens part, a preset or Auto with photos selected.
@@ -496,7 +498,7 @@ impl MainViewModel {
     pub(super) fn begin_edit_undo(&mut self) -> ChangeSet {
         self.flush_edit();
         // An export or a blend reads each look as its photo starts: an Undo under it would mix the two.
-        let idle = !self.edit_outstanding() && !self.is_exporting() && !self.is_merging();
+        let idle = !self.edit_outstanding() && !self.is_exporting() && !self.is_merging() && !self.is_ai_running();
         let Some(source) = self.edit.source.clone().filter(|_| idle) else {
             self.release_active_turn();
             return self.show_operation_busy();
