@@ -1188,6 +1188,7 @@ pub(super) fn failure_reason(language: &str, failure: &ExportFailure) -> String 
             let reason = reason.map(|reason| text_for(language, FeatureText::LensProfileRefused(reason)));
             return export_texts::lens_profile_refused(language, reason.as_deref());
         }
+        ExportFailure::NoiseBase => FeatureText::RawNoiseLost,
         ExportFailure::Canceled => FeatureText::Export(ExportText::Canceled),
         ExportFailure::EditUnreadable => FeatureText::Export(ExportText::EditUnreadable),
         ExportFailure::PhotoMissing => FeatureText::PhotoMissing,

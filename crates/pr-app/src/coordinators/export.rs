@@ -166,6 +166,8 @@ pub enum ExportFailure {
     LensDatabase(LensRefusal),
     /// The edit asks for the lens profile inside the file; `None`: the file carries none.
     LensProfile(Option<ProfileRefusal>),
+    /// The edit names a stored noise reduction picture that cannot be mixed into the photo: not exported without it.
+    NoiseBase,
 }
 
 /// Reads a photo and writes its export.

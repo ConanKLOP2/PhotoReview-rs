@@ -2,7 +2,7 @@
 //! values. Shown for a RAW in edit mode, and as a hint for the other half of a RAW pair. Without a decoder of sensor
 //! data connected the panel adds nothing.
 
-use crate::coordinators::raw_sensor::RawState;
+use crate::coordinators::raw_sensor::{NOISE_BASE_LOST, RawState};
 use crate::input::primitives::RectD;
 use crate::localization::feature_texts::{self, FeatureText};
 use crate::viewmodels::edit::RawField;
@@ -86,6 +86,18 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     }
 }
 
+/// The line for a photo that was not developed. The reason of a lost noise reduction picture is in the UI language.
+pub(crate) fn raw_failed_text(language: &str, reason: &str) -> String {
+    let lost;
+    let reason = if reason == NOISE_BASE_LOST {
+        lost = feature_texts::text_for(language, FeatureText::RawNoiseLost);
+        lost.as_str()
+    } else {
+        reason
+    };
+    feature_texts::text_for(language, FeatureText::RawFailed { reason })
+}
+
 fn content(language: &str, info: RawPanelInfo, target: Target) -> Content {
     let text = |text: FeatureText<'_>| feature_texts::text_for(language, text);
     if info.pair_hint {
@@ -102,7 +114,7 @@ fn content(language: &str, info: RawPanelInfo, target: Target) -> Content {
     let state = info.state.as_ref().map(|state| match state {
         RawState::Developing => text(FeatureText::RawDeveloping),
         RawState::Reduced => text(FeatureText::RawReduced),
-        RawState::Failed(reason) => text(FeatureText::RawFailed { reason }),
+        RawState::Failed(reason) => raw_failed_text(language, reason),
     });
     let rows = if on {
         RawField::ALL

@@ -16,6 +16,7 @@ use pr_imaging::develop::render::healed_base;
 use super::edit::EditEvent;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::{EditLook, SensorSource};
+use crate::coordinators::raw_sensor::BaseValues;
 use crate::coordinators::raw_sensor::RawState;
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::range_texts::{self, RangeText};
@@ -57,7 +58,7 @@ pub(super) struct RangeState {
 fn read_map(base: &PlatformImage, sensor: Option<&SensorSource>, look: &EditLook) -> Option<RangeMap> {
     let developed;
     let pixels = if look.raw.is_on() {
-        developed = sensor?.base(&look.raw)?;
+        developed = sensor?.base(BaseValues::of(look))?;
         &developed
     } else {
         base.as_pixels()?

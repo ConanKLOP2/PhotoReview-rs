@@ -46,6 +46,8 @@ use std::sync::Arc;
 use pr_core::edit::local::{Locals, Mask, MaskTone, Removal, Spot};
 use pr_core::edit::recipe::EditRecipe;
 
+use crate::raw_linear::Denoise;
+
 pub use lens::{DatabaseProfile, LensProfile, PROFILE_REACH, ProfileRefusal, ProfileState};
 pub use patch::Healing;
 pub use pr_core::edit::recipe::{
@@ -149,6 +151,9 @@ pub struct Look {
     /// Of a RAW: the base that all of the above is applied to is made from the sensor data with these. The renderer
     /// does not read it: whoever renders gives it that base.
     pub raw: RawRecipe,
+    /// Of a RAW developed from its sensor data: the denoised picture mixed into that data before the base is made.
+    /// Like `raw`, it is not read by the renderer. Kept at strength 0 too, so that a drag of the strength can start there.
+    pub noise: Option<Denoise>,
     pub locals: Option<Arc<Locals>>,
     /// The lens profile of the file. It is data of the file, not of the recipe: [`Look::of`] has none, and whoever
     /// renders sets it from the decode of the sensor data. It counts only while `raw` asks for it.
@@ -174,8 +179,7 @@ impl Look {
             geometry,
             lens,
             raw,
-            // Like `raw`, it chooses the base picture, which whoever renders provides.
-            ai_noise: _,
+            ai_noise,
             locals,
         } = recipe.clamped();
         let locals = locals.filter(|locals| {
@@ -208,6 +212,11 @@ impl Look {
             crop,
             lens,
             raw,
+            // Without the sensor data there is nothing to mix it into.
+            noise: ai_noise.filter(|_| raw.is_on()).map(|noise| Denoise {
+                base: noise.base,
+                strength: noise.strength,
+            }),
             locals,
             profile: None,
             database: None,

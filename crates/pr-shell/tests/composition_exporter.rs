@@ -12,14 +12,17 @@ use pr_app::coordinators::export::{
 };
 use pr_app::coordinators::lens_lookup::{LensAnswers, LensBackend, LensRefusal};
 use pr_core::abstractions::{FileSystem, NullLog, SourceReadPriority};
+use pr_core::edit::blob_store::{BlobKey, BlobStore};
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::{Watermark, WatermarkAnchor, WatermarkSource};
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape, Spot, SpotMode};
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::identify;
+use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::lens::LensStore;
 use pr_core::metadata::{TextField, TextValues, read_text};
 use pr_core::sync::CancelToken;
+use pr_imaging::ai::base_file::BaseInfo;
 use pr_imaging::decode_types::{
     DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage, SourceBytes,
 };
@@ -32,11 +35,13 @@ use pr_imaging::develop::{
 use pr_imaging::exif_summary::{ExifRational, ExifSummary};
 use pr_imaging::metadata_reader::{ExifRead, ExifReader};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
-use pr_imaging::raw_linear::{HighlightMode, LinearImage, LinearRawDecoder};
+use pr_imaging::raw_linear::{Denoise, HighlightMode, LinearImage, LinearRawDecoder};
 use pr_imaging::tiff;
 use pr_imaging::watermark::{WatermarkRaster, stamp16};
+use pr_platform_win::wic::base_picture::BaseWriter;
 use pr_platform_win::wic::export::{ExportContent, ExportError};
 use pr_platform_win::wic::export_exif::ExportExif;
+use pr_shell::composition::decoders::denoised_source;
 use pr_shell::composition::exporter::{FullRawDecode, WicJpegExporter};
 use pr_test_support::{FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan, TempRoot};
 
@@ -1802,4 +1807,112 @@ fn a_photo_that_is_gone_is_not_exported_from_the_bytes_in_ram() {
 
     assert_eq!(result, Err(ExportFailure::PhotoMissing));
     assert!(disk.all_files().is_empty());
+}
+
+/// A stored denoised picture of [`sensor_data`] with every sample 40 000, in a blob store under `folder`.
+fn stored_noise(folder: &Path) -> BlobKey {
+    let blobs = BlobStore::new(Arc::new(PhysicalFileSystem), folder.to_path_buf());
+    let mut writer = BaseWriter::create(folder.join("picture.tmp"), 6, 4).expect("writer");
+    writer.write_rows(&[40_000; 6 * 4 * 3]).expect("rows");
+    let info = BaseInfo {
+        scale: 1.0,
+        highlight: HighlightMode::Blend,
+    };
+    writer.finish(&blobs, info).expect("stored")
+}
+
+fn with_noise(mut request: ExportRequest, base: BlobKey, strength: u8) -> ExportRequest {
+    request.edit.noise = Some(Denoise { base, strength });
+    request
+}
+
+/// An exporter of [`sensor_data`] that reads denoised pictures from `folder`; no engine and no model is there.
+fn denoising(folder: &Path, data: LinearImage) -> (WicJpegExporter, Encoded) {
+    let disk = disk();
+    disk.add_file(RAW_SOURCE, b"sensor");
+    let (exporter, encoded) = exporter(disk, Arc::default());
+    let exporter = exporter
+        .with_linear(Arc::new(Linear(Some(data), ProfileState::None)))
+        .with_denoised(denoised_source(Arc::new(PhysicalFileSystem), folder.to_path_buf()));
+    (exporter, encoded)
+}
+
+#[test]
+fn an_export_reads_the_stored_denoised_picture_at_its_strength_every_time() {
+    let root = TempRoot::new("export-noise");
+    let key = stored_noise(root.path());
+    let (exporter, encoded) = denoising(root.path(), sensor_data());
+    let request = with_noise(from_sensor(), key, 50);
+
+    run(&exporter, &request).expect("export");
+    run(&exporter, &request).expect("export again");
+
+    // Half way from 32 768 to 40 000, as the screen mixes it.
+    let mixed = LinearImage {
+        rgb: vec![36_384; 6 * 4 * 3],
+        ..sensor_data()
+    };
+    let base = make_base(&mixed, &request.edit.raw, i64::MAX).expect("base");
+    let expected = base.bytes().expect("bytes").to_vec();
+    assert_eq!(*lock(&encoded), [expected.clone(), expected]);
+}
+
+#[test]
+fn a_16_bit_export_holds_the_same_denoised_picture() {
+    let root = TempRoot::new("export-noise-16");
+    let key = stored_noise(root.path());
+    let disk = disk();
+    disk.add_file(RAW_SOURCE, b"sensor");
+    let (exporter, encoded) = exporter(disk.clone(), Arc::default());
+    let exporter = exporter
+        .with_linear(Arc::new(Linear(Some(sensor_data()), ProfileState::None)))
+        .with_denoised(denoised_source(Arc::new(PhysicalFileSystem), root.path().to_path_buf()));
+    let mut request = with_noise(from_sensor(), key, 100);
+    request.options.format = ExportFormat::Tiff16;
+
+    let exported = run(&exporter, &request).expect("export");
+
+    assert_eq!(exported.levels16, Some(true));
+    assert!(lock(&encoded).is_empty());
+    let mixed = LinearImage {
+        rgb: vec![40_000; 6 * 4 * 3],
+        ..sensor_data()
+    };
+    let expected = make_base16(mixed, &request.edit).expect("picture");
+    let file = read(&disk, r"C:\photos\Export\a.tif");
+    let samples: Vec<u16> = file[file.len() - 6 * 4 * 6..]
+        .chunks_exact(2)
+        .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
+        .collect();
+    assert_eq!(samples, expected.data());
+}
+
+#[test]
+fn a_photo_without_its_denoised_picture_is_refused_alone_in_a_batch() {
+    let root = TempRoot::new("export-noise-missing");
+    let key = stored_noise(root.path());
+    let missing = BlobKey::parse(&"0".repeat(64)).expect("key");
+    let (exporter, encoded) = denoising(root.path(), sensor_data());
+
+    let lost = with_noise(from_sensor(), missing, 50);
+    assert_eq!(run(&exporter, &lost), Err(ExportFailure::NoiseBase));
+    assert!(lock(&encoded).is_empty());
+
+    let results = each(&exporter, &[lost, with_noise(from_sensor(), key, 50)]);
+
+    assert_eq!(results[0], Err(ExportFailure::NoiseBase));
+    assert!(results[1].is_ok(), "{results:?}");
+    assert_eq!(lock(&encoded).len(), 1);
+}
+
+#[test]
+fn a_decode_of_another_size_than_the_denoised_picture_is_refused() {
+    let root = TempRoot::new("export-noise-size");
+    let key = stored_noise(root.path());
+    let (exporter, encoded) = denoising(root.path(), sensor_gradient());
+
+    let result = run(&exporter, &with_noise(from_sensor(), key, 50));
+
+    assert_eq!(result, Err(ExportFailure::NoiseBase));
+    assert!(lock(&encoded).is_empty());
 }

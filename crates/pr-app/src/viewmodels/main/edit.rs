@@ -47,7 +47,7 @@ use super::upright::Guides;
 use crate::coordinators::develop::{EditHandle, EditLook, EditSource, LOCALS_LOST, is_photo_changed};
 use crate::coordinators::latest_job::LatestJob;
 use crate::coordinators::lens_lookup::{LensAnswers, LensFound};
-use crate::coordinators::raw_sensor::RawState;
+use crate::coordinators::raw_sensor::{BaseValues, RawState};
 use crate::coordinators::zoom_detail::{IndicatorDelay, catch_job, default_indicator_delay};
 use crate::input::primitives::PointD;
 use crate::input::review_command::{ReviewCommand, ReviewCommandType};
@@ -66,6 +66,7 @@ use crate::viewmodels::edit::{
 use crate::viewmodels::edit_history::EditHistory;
 use crate::workspace::crop::{CropPart, dragged};
 use crate::workspace::panels::mask_overlay::PictureCache;
+use crate::workspace::panels::raw::raw_failed_text;
 use crate::workspace::panels::{PanelKind, edit_rows};
 
 /// What the RAW panel shows of the photo in edit mode.
@@ -423,8 +424,10 @@ fn before_look(recipe: &EditRecipe) -> EditLook {
             turns: look.geometry.turns,
             ..Geometry::default()
         },
-        // A RAW developed from its sensor data keeps that base.
+        // A RAW developed from its sensor data keeps that base, with its denoised picture: another one would take a
+        // decode and replace the thumbnail of the edited photo.
         raw: RawRecipe { profile: 0, ..look.raw },
+        noise: look.noise,
         ..EditLook::default()
     }
 }
@@ -1194,7 +1197,7 @@ impl MainViewModel {
             match state {
                 RawState::Developing => text_for(code, FeatureText::RawDeveloping),
                 RawState::Reduced => text_for(code, FeatureText::RawReduced),
-                RawState::Failed(reason) => text_for(code, FeatureText::RawFailed { reason }),
+                RawState::Failed(reason) => raw_failed_text(code, reason),
             }
         });
         self.set_edit_status(text)
@@ -1504,6 +1507,7 @@ impl MainViewModel {
         // What the sliders act on: with sensor values that is the sensor base, not the camera's preview.
         let raw = look.raw;
         picking.job = Some((id, raw));
+        let values = BaseValues::of(&look);
         let sensor = self.presenter.sensor_source();
         let inbox = self.inbox.clone();
         self.runner.run(
@@ -1512,7 +1516,7 @@ impl MainViewModel {
                 let read = || {
                     let developed;
                     let pixels = if raw.is_on() {
-                        developed = sensor.as_ref().and_then(|sensor| sensor.base(&raw));
+                        developed = sensor.as_ref().and_then(|sensor| sensor.base(values));
                         developed.as_ref()
                     } else {
                         base.as_pixels()
@@ -1599,7 +1603,7 @@ impl MainViewModel {
                 let measure = || -> Option<AutoFound> {
                     let developed;
                     let pixels = if look.raw.is_on() {
-                        developed = sensor.as_ref().and_then(|sensor| sensor.base(&look.raw));
+                        developed = sensor.as_ref().and_then(|sensor| sensor.base(BaseValues::of(&look)));
                         developed.as_ref()
                     } else {
                         base.as_pixels()
@@ -2878,5 +2882,36 @@ impl MainViewModel {
 
     pub(super) fn take_edit_waiters(&self) -> Vec<UiAction> {
         std::mem::take(&mut *self.edit.waiters.borrow_mut())
+    }
+}
+
+#[cfg(test)]
+mod before_look_tests {
+    use pr_core::edit::blob_store::BlobKey;
+    use pr_core::edit::recipe::AiNoise;
+
+    use super::*;
+
+    #[test]
+    fn before_keeps_the_sensor_base_with_its_denoised_picture() {
+        let recipe = EditRecipe {
+            exposure: 50,
+            raw: RawRecipe {
+                source: 1,
+                ..RawRecipe::default()
+            },
+            ai_noise: Some(Arc::new(AiNoise {
+                base: BlobKey::parse(&"ab".repeat(32)).expect("key"),
+                model: "rawnind".to_owned(),
+                version: "1".to_owned(),
+                strength: 60,
+            })),
+            ..EditRecipe::default()
+        };
+
+        let before = before_look(&recipe);
+
+        assert_eq!(BaseValues::of(&before), BaseValues::of(&EditLook::of(&recipe)));
+        assert_eq!(before.tone, EditLook::default().tone);
     }
 }

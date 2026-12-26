@@ -39,7 +39,7 @@ use pr_imaging::preload::scheduler::{EntriesSnapshotFn, PreloadScheduler, Snapsh
 use pr_imaging::service::PreviewImageService;
 
 use super::contracts::SharedServiceOptions;
-use super::decoders::{DecoderDeps, linear_decoder};
+use super::decoders::{DecoderDeps, denoised_source, linear_decoder};
 use super::exporter::{WicJpegExporter, full_raw_decode};
 use super::merger::{WicMerger, trim_previews};
 use super::platform::PlatformServices;
@@ -806,6 +806,7 @@ impl SharedServices {
                 cached,
             )
             .with_linear(linear_decoder(&self.decoder_deps()))
+            .with_denoised(denoised_source(self.file_system(), self.paths().edit_blobs_dir()))
             .with_lens(Arc::new(LensAnswers::new(self.lens_backend()))),
         ))
     }

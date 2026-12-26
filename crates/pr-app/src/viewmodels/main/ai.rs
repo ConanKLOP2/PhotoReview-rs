@@ -13,7 +13,6 @@ use pr_core::abstractions::FileSystem;
 use pr_core::ai::models::{DiskSpace, DownloadConsent, ModelError, ModelFile, ModelStore, ModelTransport};
 use pr_core::edit::blob_store::{Blob, BlobKey, BlobKind, BlobShape, BlobStore};
 use pr_core::edit::local::{Locals, MAX_MASKS, Mask, MaskTone, Picture, PictureOrigin, Shape};
-use pr_core::edit::recipe::RawRecipe;
 use pr_core::sync::CancelToken;
 use pr_imaging::ai::refine;
 use pr_imaging::decode_types::PlatformImage;
@@ -27,6 +26,7 @@ use crate::coordinators::ai::{
     AiRequest, AiStage, AiStateStore, AiUnavailable,
 };
 use crate::coordinators::develop::{EditLook, SensorSource};
+use crate::coordinators::raw_sensor::BaseValues;
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::ai_texts::{self, AiText};
 use crate::localization::workspace_texts::{self, WorkspaceText};
@@ -210,14 +210,14 @@ fn prepare(
     feature: AiFeature,
     base: &PlatformImage,
     sensor: Option<&SensorSource>,
-    raw: &RawRecipe,
+    values: BaseValues,
     cancel: &CancelToken,
 ) -> Result<Arc<PixelBuffer>, AiPrepareError> {
     engine
         .availability(feature, cancel)
         .map_err(AiPrepareError::Unavailable)?;
-    let picture = if raw.is_on() {
-        sensor.and_then(|sensor| sensor.base(raw))
+    let picture = if values.raw.is_on() {
+        sensor.and_then(|sensor| sensor.base(values))
     } else {
         base.as_pixels().cloned()
     };
@@ -393,7 +393,7 @@ impl MainViewModel {
             return self.ai_note(AiText::Unreadable);
         };
         let look = self.placed_look(EditLook::of(&recipe));
-        let raw = look.raw;
+        let values = BaseValues::of(&look);
         let sensor = self.presenter.sensor_source();
         let feature = feature_of(ask.origin);
         let Some(setup) = &self.ai.setup else {
@@ -412,7 +412,7 @@ impl MainViewModel {
             AI_THREAD,
             Box::new(move || {
                 let result = catch_job(
-                    || prepare(engine.as_ref(), feature, &base, sensor.as_ref(), &raw, &cancel),
+                    || prepare(engine.as_ref(), feature, &base, sensor.as_ref(), values, &cancel),
                     |text| {
                         AppLog::global().error(&format!("Preparing a picture for a model panicked: {text}"), None);
                         Err(AiPrepareError::Unreadable)

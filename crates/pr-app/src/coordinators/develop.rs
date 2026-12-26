@@ -19,7 +19,7 @@
 //! entries or the set of unedited photos, so an export and a save cannot see it; the lookups and renders of the real
 //! look go on behind it and their images are not put on screen while it is set.
 //!
-//! A look with sensor values ([`RawRecipe`]) is rendered on a base made from the
+//! A look with sensor values (`RawRecipe`) is rendered on a base made from the
 //! sensor data of the RAW (`RawSensor`) instead of the shown picture, which stays on screen until it is ready. A
 //! prefetch never decodes sensor data. When the base cannot be made the shown picture stays, with the reason
 //! ([`RawState::Failed`]).
@@ -51,7 +51,7 @@ use pr_core::catalog::generation::GenerationClock;
 use pr_core::edit::blob_store::BlobStore;
 use pr_core::edit::local::Locals;
 use pr_core::edit::local_store::{GetError, LocalStore, LocalsKey};
-use pr_core::edit::recipe::{EditRecipe, RawRecipe};
+use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::{
     EditBatch, EditBook, EditFailure, EditStore, EditTarget, Fingerprint, LocalsChange, Lookup, Match, PhotoIdentity,
     Seen, identify_with,
@@ -71,7 +71,7 @@ use pr_imaging::pixels::PixelBuffer;
 use pr_imaging::service::PreviewImageService;
 
 use super::lens_lookup::{LensAnswers, LensBackend, LensFound};
-use super::raw_sensor::{RawSensor, RawSensorBackend, RawState, SensorError};
+use super::raw_sensor::{BaseUse, BaseValues, RawSensor, RawSensorBackend, RawState, SensorError};
 use super::zoom_detail::{BackgroundRunner, CompletionInbox, WakeFn, catch_job, same_platform_image};
 use crate::misc::app_log::AppLog;
 
@@ -2699,14 +2699,12 @@ pub(crate) struct SensorSource {
 }
 
 impl SensorSource {
-    /// The base developed with `recipe`; `None` when there is none. May decode: call it on a worker only.
-    pub(crate) fn base(&self, recipe: &RawRecipe) -> Option<Arc<PixelBuffer>> {
+    /// The base developed with `values`; `None` when there is none. May decode: call it on a worker only.
+    pub(crate) fn base(&self, values: BaseValues) -> Option<Arc<PixelBuffer>> {
         let cancel = CancelToken::new();
-        // As a base of a drag: this read may end after the values changed, and must not take the thumbnail or the
-        // kept base at rest.
         let made = self
             .sensor
-            .base(&self.path, &self.key, recipe, self.max_pixels, true, &cancel);
+            .base(&self.path, &self.key, values, self.max_pixels, BaseUse::Read, &cancel);
         made.ok().map(|made| made.pixels)
     }
 }
@@ -2820,7 +2818,8 @@ fn develop(
         if !sensor.is_held(&key) {
             (raw.developing)();
         }
-        match sensor.base(path, &key, &look.raw, max_pixels, low, cancel) {
+        let usage = BaseUse::of_drag(low);
+        match sensor.base(path, &key, BaseValues::of(&look), max_pixels, usage, cancel) {
             Ok(made) => {
                 from_sensor = Some(SensorPicture {
                     size: made.sensor,
