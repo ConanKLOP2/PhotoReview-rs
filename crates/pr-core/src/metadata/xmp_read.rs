@@ -1,10 +1,14 @@
 //! Read XMP with `roxmltree`. Properties are matched by namespace URI, never by prefix, and only
 //! on an `rdf:Description` directly under `rdf:RDF` (nested structures are other programs' data).
 
+use std::sync::Arc;
+
 use roxmltree::{Attribute, Document, Node, ParsingOptions};
 
 use super::keywords::{self, KeywordLists};
 use super::model::{Flag, LabelNames, Rating, XmpError, XmpMetadata};
+use super::text_fields::TextValues;
+use super::xmp_text;
 
 /// Larger documents are refused.
 pub const MAX_XMP_BYTES: usize = 4 * 1024 * 1024;
@@ -251,6 +255,8 @@ pub(super) fn metadata(descriptions: &[Node<'_, '_>], names: &LabelNames) -> Res
         label: value(LABEL)?.and_then(|text| names.label_of(&text)),
         keywords,
         keywords_refused,
+        // Only [`read`] fills it: the checks of a patch compare the rest.
+        text: None,
     })
 }
 
@@ -260,8 +266,12 @@ pub(super) fn text_value(bytes: &[u8], property: Property) -> Result<Option<Stri
     single_value(&find(&descriptions(&document)?, property), property)
 }
 
-/// Read rating, flag, label and keywords. `xmpDM:good` is ignored.
+/// Read rating, flag, label, keywords and texts. `xmpDM:good` is ignored; a problem in a text never fails the read.
 pub fn read(bytes: &[u8], names: &LabelNames) -> Result<XmpMetadata, XmpError> {
     let document = parse(bytes)?;
-    metadata(&descriptions(&document)?, names)
+    let descriptions = descriptions(&document)?;
+    let mut read = metadata(&descriptions, names)?;
+    let text = xmp_text::values_of(&descriptions);
+    read.text = (text != TextValues::default()).then(|| Arc::new(text));
+    Ok(read)
 }

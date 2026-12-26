@@ -24,13 +24,18 @@ fn property_of(field: TextField) -> (Property, Container) {
     }
 }
 
+/// The XMP name of a field, for a refusal.
+pub(super) fn property_name(field: TextField) -> &'static str {
+    property_of(field).0.name
+}
+
 /// The text properties of a document. A rating, flag or label that is refused does not hide them.
 pub fn read_text(bytes: &[u8]) -> Result<TextValues, XmpError> {
     let document = xmp_read::parse(bytes)?;
     Ok(values_of(&xmp_read::descriptions(&document)?))
 }
 
-fn values_of(descriptions: &[Node<'_, '_>]) -> TextValues {
+pub(super) fn values_of(descriptions: &[Node<'_, '_>]) -> TextValues {
     let mut read = TextValues::default();
     for field in TextField::ALL {
         match field_values(descriptions, field) {

@@ -26,8 +26,10 @@ use super::jpeg_xmp::JpegXmpError;
 use super::keywords::{KeywordEdit, KeywordLists};
 use super::model::{Flag, Label, LabelNames, Rating, XmpChange, XmpError, XmpMetadata};
 use super::sidecar::{BackupStore, TEMPLATE, discard, is_sidecar_path, read_bytes, read_up_to, side_path, write_new};
+use super::text_fields::{TextEdit, TextField, TextValues};
 use super::xmp_patch::{is_writable, patch};
 use super::xmp_read::{self, LABEL, MAX_XMP_BYTES, PICK, RATING, text_value};
+use super::xmp_text::{property_name, read_text};
 
 /// One write, plus one retry when another program changed the file meanwhile.
 pub(super) const ATTEMPTS: u32 = 2;
@@ -109,7 +111,7 @@ fn written_text(change: &XmpChange, names: &LabelNames) -> Option<String> {
         XmpChange::Rating(rating) => Some(rating.stars().to_string()),
         XmpChange::Flag(flag) => Some(flag.pick_text().to_owned()),
         XmpChange::Label(label) => label.as_ref().map(|label| names.text_of(label).to_owned()),
-        XmpChange::Keywords(_) => None,
+        XmpChange::Keywords(_) | XmpChange::Text(_) => None,
     }
 }
 
@@ -119,7 +121,7 @@ fn current_text(bytes: &[u8], change: &XmpChange) -> Result<Option<String>, XmpE
         XmpChange::Rating(_) => RATING,
         XmpChange::Flag(_) => PICK,
         XmpChange::Label(_) => LABEL,
-        XmpChange::Keywords(_) => return Ok(None),
+        XmpChange::Keywords(_) | XmpChange::Text(_) => return Ok(None),
     };
     Ok(text_value(bytes, property)?.filter(|text| !text.is_empty()))
 }
@@ -128,6 +130,8 @@ fn current_text(bytes: &[u8], change: &XmpChange) -> Result<Option<String>, XmpE
 pub(super) enum Held {
     Text(Option<String>),
     Keywords(KeywordLists),
+    /// The text properties a change asks for, the other ones empty.
+    Fields(TextValues),
 }
 
 /// `bytes`: the document, `None` when there is none and so nothing is held.
@@ -140,6 +144,20 @@ pub(super) fn held(bytes: Option<&[u8]>, change: &XmpChange) -> Result<Held, Xmp
             }
             None => KeywordLists::default(),
         }),
+        XmpChange::Text(edit) => {
+            let document = match bytes {
+                Some(bytes) => read_text(bytes)?,
+                None => TextValues::default(),
+            };
+            let mut asked = TextValues::default();
+            for &(field, _) in &edit.set {
+                if document.is_refused(field) {
+                    return Err(XmpError::UnsupportedValue(property_name(field)));
+                }
+                asked.values[field.index()] = document.get(field).to_vec();
+            }
+            Held::Fields(asked)
+        }
         _ => Held::Text(match bytes {
             Some(bytes) => current_text(bytes, change)?,
             None => None,
@@ -152,7 +170,13 @@ impl Held {
     pub(super) fn is(&self, change: &XmpChange, names: &LabelNames) -> bool {
         match (self, change) {
             (Held::Keywords(lists), XmpChange::Keywords(edit)) => edit.holds(lists),
-            (Held::Keywords(_), _) | (Held::Text(_), XmpChange::Keywords(_)) => false,
+            (Held::Fields(values), XmpChange::Text(edit)) => edit
+                .set
+                .iter()
+                .all(|(field, wanted)| values.get(*field) == wanted.as_slice()),
+            (Held::Keywords(_) | Held::Fields(_), _) | (Held::Text(_), XmpChange::Keywords(_) | XmpChange::Text(_)) => {
+                false
+            }
             (Held::Text(text), change) => *text == written_text(change, names),
         }
     }
@@ -167,6 +191,7 @@ fn seeded(seed: &XmpMetadata, names: &LabelNames, date: &str) -> Result<Option<V
         seed.flag.map(XmpChange::Flag),
         seed.label.clone().map(|label| XmpChange::Label(Some(label))),
         Some(XmpChange::Keywords(KeywordEdit::adding(words))),
+        seed.text.as_deref().map(|text| XmpChange::Text(writable_texts(text))),
     ];
     let mut document = None;
     for change in changes.into_iter().flatten().filter(|change| !change.clears()) {
@@ -175,10 +200,29 @@ fn seeded(seed: &XmpMetadata, names: &LabelNames, date: &str) -> Result<Option<V
             Ok(Some(new)) => document = Some(new),
             Ok(None) => {}
             Err(_) if matches!(change, XmpChange::Label(_)) => {}
+            Err(XmpError::InvalidText) if matches!(change, XmpChange::Text(_)) => {}
             Err(error) => return Err(error),
         }
     }
     Ok(document)
+}
+
+/// The texts of `seed` that can be written, one entry a field that has any.
+fn writable_texts(seed: &TextValues) -> TextEdit {
+    let set = TextField::ALL
+        .into_iter()
+        .filter(|field| !seed.is_refused(*field))
+        .filter_map(|field| {
+            let values: Vec<String> = seed
+                .get(field)
+                .iter()
+                .filter(|value| is_writable(value))
+                .cloned()
+                .collect();
+            (!values.is_empty()).then_some((field, values))
+        })
+        .collect();
+    TextEdit { set }
 }
 
 /// `change` with the label text it writes under `names`, so that it says the same after the names change.
@@ -200,8 +244,25 @@ pub(super) fn restoring(change: &XmpChange, before: &Held, names: &LabelNames) -
                 written: XmpChange::Keywords(done),
             };
         }
+        // Only the fields that change, so that the undo leaves the other ones alone.
+        (XmpChange::Text(edit), Held::Fields(held)) => {
+            let done: Vec<(TextField, Vec<String>)> = edit
+                .set
+                .iter()
+                .filter(|(field, values)| held.get(*field) != values.as_slice())
+                .cloned()
+                .collect();
+            let old: Vec<(TextField, Vec<String>)> = done
+                .iter()
+                .map(|(field, _)| (*field, held.get(*field).to_vec()))
+                .collect();
+            return Replaced::Value {
+                previous: XmpChange::Text(TextEdit { set: old }),
+                written: XmpChange::Text(TextEdit { set: done }),
+            };
+        }
         (_, Held::Text(text)) => text.as_deref(),
-        (_, Held::Keywords(_)) => None,
+        (_, Held::Keywords(_) | Held::Fields(_)) => None,
     };
     let previous = match change {
         XmpChange::Rating(_) => match text {
@@ -220,7 +281,7 @@ pub(super) fn restoring(change: &XmpChange, before: &Held, names: &LabelNames) -
         .map(XmpChange::Flag),
         // The text itself, not the colour it names now: the names may change before the undo.
         XmpChange::Label(_) => Some(XmpChange::Label(text.map(|text| Label::Custom(text.to_owned())))),
-        XmpChange::Keywords(_) => None,
+        XmpChange::Keywords(_) | XmpChange::Text(_) => None,
     };
     previous.map_or(Replaced::Unknown, |previous| Replaced::Value {
         previous,

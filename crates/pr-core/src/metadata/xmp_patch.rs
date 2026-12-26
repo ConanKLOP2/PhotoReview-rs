@@ -8,6 +8,7 @@ use roxmltree::Node;
 use super::model::{LabelNames, XmpChange, XmpError};
 use super::xmp_keywords;
 use super::xmp_read::{self, Found, GOOD, LABEL, MAX_XMP_BYTES, METADATA_DATE, PICK, Property, RATING};
+use super::xmp_text::patch_text;
 
 /// `(range of the original to drop, text to put there)`.
 pub(super) type Splice = (Range<usize>, String);
@@ -28,6 +29,8 @@ pub fn patch(
 
     let text = document.input_text();
     let (mut splices, keywords) = match change {
+        // Its own splicing and its own check of the result.
+        XmpChange::Text(edit) => return patch_text(bytes, edit, metadata_date),
         XmpChange::Keywords(edit) => match xmp_keywords::splices(text, &descriptions, edit)? {
             Some((splices, target)) => (splices, Some(target)),
             None => return Ok(None),

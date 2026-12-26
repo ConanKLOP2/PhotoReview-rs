@@ -247,6 +247,8 @@ impl PhotoRecord {
                     }
                 }
             }
+            // The index holds no text property.
+            XmpChange::Text(_) => {}
         }
     }
 

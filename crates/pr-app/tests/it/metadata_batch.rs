@@ -170,6 +170,7 @@ fn replaced(change: &XmpChange) -> Replaced {
             XmpChange::Flag(_) => XmpChange::Flag(Flag::Unflagged),
             XmpChange::Label(_) => XmpChange::Label(None),
             XmpChange::Keywords(edit) => XmpChange::Keywords(edit.inverse()),
+            XmpChange::Text(_) => unreachable!("no test here writes texts"),
         },
         written: change.clone(),
     }

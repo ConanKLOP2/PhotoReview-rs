@@ -1,7 +1,7 @@
-//! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): the texts of a rating, flag, label or keywords on the
-//! selected photos, and of its Undo, in English and Vietnamese.
+//! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): the texts of a rating, flag, label, keywords or photo
+//! information on the selected photos, and of its Undo, in English and Vietnamese.
 
-use pr_core::metadata::{Flag, KeywordEdit, Label, XmpChange};
+use pr_core::metadata::{Flag, KeywordEdit, Label, TextEdit, TextField, XmpChange};
 
 /// The words a question names before it cuts the list.
 const SHOWN_WORDS: usize = 5;
@@ -20,19 +20,67 @@ fn pick(language_code: &str, english: impl FnOnce() -> String, vietnamese: impl 
 }
 
 pub fn title(code: &str, change: &XmpChange) -> String {
-    if matches!(change, XmpChange::Keywords(_)) {
-        pick(code, || "Change keywords".to_owned(), || "Đổi từ khoá".to_owned())
-    } else {
-        pick(code, || "Rate photos".to_owned(), || "Đánh giá ảnh".to_owned())
-    }
+    let (english, vietnamese) = match change {
+        XmpChange::Keywords(_) => ("Change keywords", "Đổi từ khoá"),
+        XmpChange::Text(_) => ("Change photo information", "Đổi thông tin ảnh"),
+        XmpChange::Rating(_) | XmpChange::Flag(_) | XmpChange::Label(_) => ("Rate photos", "Đánh giá ảnh"),
+    };
+    pick(code, || english.to_owned(), || vietnamese.to_owned())
 }
 
 pub fn undo_title(code: &str, change: &XmpChange) -> String {
-    if matches!(change, XmpChange::Keywords(_)) {
-        pick(code, || "Undo keywords".to_owned(), || "Hoàn tác từ khoá".to_owned())
-    } else {
-        pick(code, || "Undo rating".to_owned(), || "Hoàn tác đánh giá".to_owned())
+    let (english, vietnamese) = match change {
+        XmpChange::Keywords(_) => ("Undo keywords", "Hoàn tác từ khoá"),
+        XmpChange::Text(_) => ("Undo photo information", "Hoàn tác thông tin ảnh"),
+        XmpChange::Rating(_) | XmpChange::Flag(_) | XmpChange::Label(_) => ("Undo rating", "Hoàn tác đánh giá"),
+    };
+    pick(code, || english.to_owned(), || vietnamese.to_owned())
+}
+
+fn field_name(code: &str, field: TextField) -> String {
+    let (english, vietnamese) = match field {
+        TextField::Title => ("title", "tiêu đề"),
+        TextField::Caption => ("caption", "chú thích"),
+        TextField::Creator => ("creator", "tác giả"),
+        TextField::Copyright => ("copyright", "bản quyền"),
+        TextField::UsageTerms => ("usage terms", "điều khoản sử dụng"),
+        TextField::City => ("city", "thành phố"),
+        TextField::Country => ("country", "quốc gia"),
+    };
+    pick(code, || english.to_owned(), || vietnamese.to_owned())
+}
+
+/// The question about texts: fields that get a value, fields that lose theirs, or both.
+fn text_question(code: &str, edit: &TextEdit, photos: usize) -> String {
+    let names = |removed: bool| {
+        edit.set
+            .iter()
+            .filter(|(_, values)| values.is_empty() == removed)
+            .map(|(field, _)| field_name(code, *field))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let (set, removed) = (names(false), names(true));
+    if set.is_empty() {
+        return pick(
+            code,
+            || format!("Remove {removed} from {photos} photos?"),
+            || format!("Bỏ {removed} khỏi {photos} ảnh?"),
+        );
     }
+    let mut text = pick(
+        code,
+        || format!("Set {set} on {photos} photos? Existing values are replaced."),
+        || format!("Đặt {set} cho {photos} ảnh? Giá trị đang có sẽ bị thay."),
+    );
+    if !removed.is_empty() {
+        text.push_str(&pick(
+            code,
+            || format!("\nRemoved: {removed}."),
+            || format!("\nBị bỏ: {removed}."),
+        ));
+    }
+    text
 }
 
 /// The question about keywords: words to add, or else words to remove.
@@ -90,6 +138,7 @@ fn value(code: &str, change: &XmpChange) -> String {
             pick(code, || format!("the label \"{text}\""), || format!("nhãn \"{text}\""))
         }
         XmpChange::Keywords(_) => fixed("keywords", "từ khoá"),
+        XmpChange::Text(_) => fixed("photo information", "thông tin ảnh"),
     }
 }
 
@@ -108,13 +157,10 @@ fn rewrite_line(code: &str, rewrites: usize) -> String {
 /// The one question of a batch. `rewrites`: JPEG files written into. `lone_jpeg`: with writing into JPEG files off,
 /// some of the photos are JPEG files that may have no RAW.
 pub fn confirm(code: &str, change: &XmpChange, photos: usize, rewrites: usize, lone_jpeg: bool) -> String {
-    let keywords = match change {
-        XmpChange::Keywords(edit) => Some(edit),
-        _ => None,
-    };
-    let mut text = match keywords {
-        Some(edit) => keyword_question(code, edit, photos),
-        None => {
+    let mut text = match change {
+        XmpChange::Keywords(edit) => keyword_question(code, edit, photos),
+        XmpChange::Text(edit) => text_question(code, edit, photos),
+        XmpChange::Rating(_) | XmpChange::Flag(_) | XmpChange::Label(_) => {
             let value = value(code, change);
             pick(
                 code,
@@ -125,19 +171,21 @@ pub fn confirm(code: &str, change: &XmpChange, photos: usize, rewrites: usize, l
     };
     text.push_str(&rewrite_line(code, rewrites));
     if lone_jpeg {
-        text.push_str(&if keywords.is_some() {
-            pick(
-                code,
-                || "\nKeywords cannot be written into JPEG files without a RAW.".to_owned(),
-                || "\nTệp JPEG không có RAW đi kèm thì không ghi từ khoá được.".to_owned(),
-            )
-        } else {
-            pick(
-                code,
-                || "\nJPEG files without a RAW cannot be rated.".to_owned(),
-                || "\nTệp JPEG không có RAW đi kèm thì không đánh giá được.".to_owned(),
-            )
-        });
+        let (english, vietnamese) = match change {
+            XmpChange::Keywords(_) => (
+                "\nKeywords cannot be written into JPEG files without a RAW.",
+                "\nTệp JPEG không có RAW đi kèm thì không ghi từ khoá được.",
+            ),
+            XmpChange::Text(_) => (
+                "\nJPEG files without a RAW cannot take it while writing into JPEG files is off.",
+                "\nKhi đang tắt ghi vào tệp JPEG, tệp JPEG không có RAW đi kèm không nhận được thay đổi này.",
+            ),
+            XmpChange::Rating(_) | XmpChange::Flag(_) | XmpChange::Label(_) => (
+                "\nJPEG files without a RAW cannot be rated.",
+                "\nTệp JPEG không có RAW đi kèm thì không đánh giá được.",
+            ),
+        };
+        text.push_str(&pick(code, || english.to_owned(), || vietnamese.to_owned()));
     }
     text.push_str(&pick(
         code,

@@ -1,8 +1,9 @@
-//! Rating, flag, label and keyword values of a document.
+//! Rating, flag, label, keyword and text values of a document.
 
 use std::sync::Arc;
 
 use super::keywords::KeywordEdit;
+use super::text_fields::{TextEdit, TextValues};
 
 /// A star rating, 0 (unrated) to 5. The "rejected" value -1 of other programs is never produced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -125,6 +126,8 @@ pub struct XmpMetadata {
     pub keywords: Arc<[String]>,
     /// The document holds keywords in a shape that is not understood: `keywords` is empty.
     pub keywords_refused: bool,
+    /// The text properties; `None` when no field has a value and none is refused.
+    pub text: Option<Arc<TextValues>>,
 }
 
 /// One field to change.
@@ -136,6 +139,8 @@ pub enum XmpChange {
     Label(Option<Label>),
     /// Words added or removed; the other words of the document stay.
     Keywords(KeywordEdit),
+    /// New values of the listed text properties; the other ones stay.
+    Text(TextEdit),
 }
 
 impl XmpChange {
@@ -143,6 +148,7 @@ impl XmpChange {
     pub fn clears(&self) -> bool {
         match self {
             XmpChange::Keywords(edit) => edit.add.is_empty() && edit.add_paths.is_empty(),
+            XmpChange::Text(edit) => edit.set.iter().all(|(_, values)| values.is_empty()),
             other => matches!(
                 other,
                 XmpChange::Rating(Rating::UNRATED) | XmpChange::Flag(Flag::Unflagged) | XmpChange::Label(None)

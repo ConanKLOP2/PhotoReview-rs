@@ -1,10 +1,11 @@
-//! Rating, flag, label and keyword writes. Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, R5a).
+//! Rating, flag, label, keyword and text writes. Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, R5a).
 //!
 //! The view model fixes the target photo at the key press and hands the change to this coordinator, which never reads or
 //! writes a file on the UI thread:
 //!
 //! - writes have their own queue, not the `FileActionGate`: one waiting value per photo and field, the last key wins;
-//!   a keyword change adds to or removes from a list, so each one waits and is written in order;
+//!   a keyword change adds to or removes from a list and a text change names only some fields, so each one waits and
+//!   is written in order;
 //! - one worker writes them one after another, and goes on whatever the user opens meanwhile;
 //! - a file action first waits for the writes of its photo's base name ([`MetadataCoordinator::has_writes_for`]) and
 //!   then holds them back ([`MetadataCoordinator::hold_for`]), so a write accepted during the action runs after it and,
@@ -38,8 +39,8 @@ use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::index::LibraryFollow;
 use pr_core::metadata::{
     BackupStore, BackupUsage, LabelNames, Replaced, SettingsBlock, SettingsExpected, SettingsRefusal, SettingsWrite,
-    SidecarError, SidecarWriter, TargetRefusal, WriteOutcome, XmpChange, XmpError, XmpMetadata, metadata_key, read,
-    read_jpeg_xmp, read_photo_sidecar, settings_target, sidecar_target,
+    SidecarError, SidecarWriter, TargetRefusal, TextValues, WriteOutcome, XmpChange, XmpError, XmpMetadata,
+    metadata_key, read, read_jpeg_xmp, read_photo_sidecar, settings_target, sidecar_target,
 };
 use pr_core::settings::metadata_settings::{MetadataSettings, MetadataSettingsFile};
 use pr_core::text::dotnet_path::get_file_name;
@@ -712,12 +713,15 @@ impl MetadataEvent {
         matches!(self.0, Done::Settings { .. })
     }
 
-    /// The photo and change of a label or of keywords that were written: what the file holds now is the writer's choice
-    /// (the label text, or words already there), so it is read again.
+    /// The photo and change of a label, of keywords or of texts that were written: what the file holds now is the
+    /// writer's choice (the label text, words already there, or a new sidecar), so it is read again.
     pub fn written_label(&self) -> Option<(String, XmpChange)> {
         match &self.0 {
             Done::Write { change, report }
-                if matches!(change.change, XmpChange::Label(_) | XmpChange::Keywords(_)) && report.succeeded() =>
+                if matches!(
+                    change.change,
+                    XmpChange::Label(_) | XmpChange::Keywords(_) | XmpChange::Text(_)
+                ) && report.succeeded() =>
             {
                 Some((change.photo.clone(), change.change.clone()))
             }
@@ -838,6 +842,7 @@ impl UndoRecord {
     fn absorb(&mut self, other: &Self) {
         let same = match (&self.asked, &other.asked) {
             (XmpChange::Keywords(mine), XmpChange::Keywords(theirs)) => mine == theirs,
+            (XmpChange::Text(mine), XmpChange::Text(theirs)) => mine == theirs,
             _ => self.written == other.written,
         };
         if !eq_ignore_case(&self.photo, &other.photo) || !same {
@@ -1013,6 +1018,7 @@ pub(crate) fn field(change: &XmpChange) -> ValueText {
         XmpChange::Flag(_) => ValueText::Flag,
         XmpChange::Label(_) => ValueText::Label,
         XmpChange::Keywords(_) => ValueText::Keywords,
+        XmpChange::Text(_) => ValueText::Info,
     }
 }
 
@@ -1038,19 +1044,35 @@ fn apply(values: &mut XmpMetadata, change: &XmpChange) {
             );
             values.keywords = words.into();
         }
+        XmpChange::Text(edit) => {
+            let mut text = values.text.as_deref().cloned().unwrap_or_default();
+            for (field, new) in &edit.set {
+                text.values[field.index()].clone_from(new);
+            }
+            values.text = (text != TextValues::default()).then(|| Arc::new(text));
+        }
     }
 }
 
-/// Lays a saved `change` over the known values of `key`. A keyword change only adds or removes, so without known values
-/// there is nothing to lay it over: a list with the new word alone would be wrong until the file is read.
-fn learn(saved: &mut HashMap<String, XmpMetadata>, key: String, change: &XmpChange) {
-    if matches!(change, XmpChange::Keywords(_)) {
-        if let Some(values) = saved.get_mut(&key) {
-            apply(values, change);
+/// Lays a saved `change` over the known values of `key`. A keyword change only adds or removes and a text change names
+/// only some fields, so without known values there is nothing to lay it over: the new word or field alone would be
+/// wrong until the file is read.
+fn learn(saved: &mut HashMap<String, Known>, key: String, change: &XmpChange) {
+    if matches!(change, XmpChange::Keywords(_) | XmpChange::Text(_)) {
+        if let Some(known) = saved.get_mut(&key).filter(|known| known.read) {
+            apply(&mut known.values, change);
         }
     } else {
-        apply(saved.entry(key).or_default(), change);
+        apply(&mut saved.entry(key).or_default().values, change);
     }
+}
+
+/// What is known of the values of one photo.
+#[derive(Default)]
+struct Known {
+    values: XmpMetadata,
+    /// A read brought them. A saved rating, flag or label alone says nothing about the other fields.
+    read: bool,
 }
 
 /// A retry cannot cure an undo that failed this way: the field was changed since, no sidecar is written for the photo,
@@ -1222,10 +1244,10 @@ impl Change {
         self.jpeg_key = self.jpeg.as_ref().map(|jpeg| metadata_key(&jpeg.path));
     }
 
-    /// What a newer change replaces: the same field of the same photo. A keyword change replaces nothing (its number
-    /// makes the slot its own): it only adds or removes, so the older one still has to be written.
+    /// What a newer change replaces: the same field of the same photo. A keyword or text change replaces nothing (its
+    /// number makes the slot its own): it changes only a part, so the older one still has to be written.
     fn slot(&self) -> (String, Discriminant<XmpChange>, u64) {
-        let own = if matches!(self.change, XmpChange::Keywords(_)) {
+        let own = if matches!(self.change, XmpChange::Keywords(_) | XmpChange::Text(_)) {
             self.seq
         } else {
             0
@@ -1235,7 +1257,7 @@ impl Change {
 
     /// Whether this change makes a failure of `change` of `photo` not worth telling.
     fn same_slot(&self, photo: &str, change: &XmpChange) -> bool {
-        !matches!(change, XmpChange::Keywords(_))
+        !matches!(change, XmpChange::Keywords(_) | XmpChange::Text(_))
             && field(&self.change) == field(change)
             && eq_ignore_case(&self.photo, photo)
     }
@@ -1328,7 +1350,7 @@ pub struct MetadataCoordinator {
     unsaved_settings: Vec<SettingsJob>,
     settings_undo: Option<SettingsUndo>,
     /// What the sidecars held at the last read, plus what this window saved since, by `metadata_key`.
-    saved: HashMap<String, XmpMetadata>,
+    saved: HashMap<String, Known>,
     /// By `metadata_key`: the last sequence number before its photo left; a read up to it saw another file.
     forgotten: HashMap<String, u64>,
     /// The newest requested read that has not reported back.
@@ -1641,7 +1663,7 @@ impl MetadataCoordinator {
                 if let Some(values) = values {
                     let key = metadata_key(&photo);
                     if self.forgotten.get(&key).is_none_or(|&left| seq > left) {
-                        self.saved.insert(key, values);
+                        self.saved.insert(key, Known { values, read: true });
                     }
                 }
                 return None;
@@ -1794,14 +1816,20 @@ impl MetadataCoordinator {
     pub fn value(&self, photo: &str) -> XmpMetadata {
         let key = metadata_key(photo);
         let known = self.saved.get(&key);
-        let mut values = known.cloned().unwrap_or_default();
+        let mut values = known.map(|known| known.values.clone()).unwrap_or_default();
+        let read = known.is_some_and(|known| known.read);
         for change in self.unsaved.iter().filter(|change| change.has_values_key(&key)) {
-            // As in `learn`: keywords are not laid over a list that was never read.
-            if known.is_some() || !matches!(change.change, XmpChange::Keywords(_)) {
+            // As in `learn`: keywords and texts are not laid over values that were never read.
+            if read || !matches!(change.change, XmpChange::Keywords(_) | XmpChange::Text(_)) {
                 apply(&mut values, &change.change);
             }
         }
         values
+    }
+
+    /// True when the values of `photo` were read, so that [`value`](Self::value) speaks for its files.
+    pub fn is_known(&self, photo: &str) -> bool {
+        self.saved.get(&metadata_key(photo)).is_some_and(|known| known.read)
     }
 
     /// True while an accepted change is not reported back.

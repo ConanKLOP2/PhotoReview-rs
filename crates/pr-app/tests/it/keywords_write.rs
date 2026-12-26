@@ -1,4 +1,4 @@
-//! Keyword changes through the write queue, the writer, Undo and the view model. Rust-only, no C# counterpart. The
+//! Keyword and text changes through the write queue, the writer, Undo and the view model. Rust-only, no C# counterpart. The
 //! coordinator tests run on an in-memory disk, the view model tests on files under a `TempRoot`; all are synthetic.
 
 use std::collections::HashSet;
@@ -17,8 +17,8 @@ use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::meta::{ExifMeta, XmpMeta};
 use pr_core::metadata::{
-    Flag, KeywordEdit, LabelNames, Rating, Replaced, SidecarError, XmpChange, XmpMetadata, patch, patch_jpeg, read,
-    read_jpeg_xmp,
+    Flag, KeywordEdit, LabelNames, Rating, Replaced, SidecarError, TextEdit, TextField, XmpChange, XmpMetadata, patch,
+    patch_jpeg, read, read_jpeg_xmp,
 };
 use pr_core::model::RawPairMode;
 use pr_test_support::{FakeFileSystem, FsOp};
@@ -481,6 +481,53 @@ fn a_keyword_write_reads_the_file_again_and_shows_what_it_holds() {
     assert_eq!(shown_words(&env, &shown), ["x", "y", "z", "other", "w"]);
 }
 
+#[test]
+fn a_text_write_reads_the_file_again_and_shows_what_it_holds() {
+    let mut env = MainEnv::with_options(EnvOptions {
+        settings: Box::new(|settings| {
+            settings.raw_support_enabled = true;
+            settings.raw_pair_mode = RawPairMode::PreferJpeg;
+        }),
+        ..EnvOptions::default()
+    });
+    let settings_file = env.paths.metadata_settings_file();
+    std::fs::create_dir_all(settings_file.parent().expect("data folder")).expect("data folder");
+    std::fs::write(&settings_file, r#"{"ratingEnabled":true,"jpegXmp":false}"#).expect("settings");
+    let file_system: Arc<dyn FileSystem> = Arc::new(PhysicalFileSystem);
+    let writer = Arc::new(SettingsMetadataWriter::new(
+        file_system,
+        Arc::new(RenameReplacer),
+        Arc::new(SystemClock),
+        settings_file,
+        env.root.join("xmp-backup"),
+    ));
+    env.vm.set_metadata_writer(writer.clone(), true);
+    env.vm.set_rating_store(writer);
+    env.settle();
+    let (folder, _) = env.images("album", &["1.jpg", "1.cr3"]);
+    env.open(&folder);
+    let shown = env.vm.catalog().current().expect("photo").path().to_owned();
+
+    env.vm.apply_metadata(text(&[(TextField::Title, &["T"])]), false);
+    env.settle();
+    assert_eq!(held(&env.vm.metadata_value(&shown), TextField::Title), ["T"]);
+
+    // Another program saves the sidecar.
+    let sidecar = Path::new(&folder).join("1.xmp");
+    let bytes = std::fs::read(&sidecar).expect("sidecar");
+    let city = text(&[(TextField::City, &["Hue"])]);
+    let saved = patch(&bytes, &city, &LabelNames::default(), DATE)
+        .expect("patch")
+        .expect("a change");
+    std::fs::write(&sidecar, saved).expect("sidecar");
+
+    env.vm.apply_metadata(text(&[(TextField::Title, &["U"])]), false);
+    env.settle();
+    let values = env.vm.metadata_value(&shown);
+    assert_eq!(held(&values, TextField::Title), ["U"]);
+    assert_eq!(held(&values, TextField::City), ["Hue"]);
+}
+
 /// Reads one word and refuses every write.
 struct Refusing;
 
@@ -600,4 +647,187 @@ fn the_batch_question_names_the_words() {
         batch_rating_texts::confirm("vi", &remove, 2, 0, false),
         "Bỏ \"a\" khỏi 2 ảnh?\n\nCtrl+Z hoàn tác được khi ứng dụng còn mở."
     );
+}
+
+// ---- text properties --------------------------------------------------------------------------------------------------------
+
+fn text(set: &[(TextField, &[&str])]) -> XmpChange {
+    XmpChange::Text(TextEdit {
+        set: set.iter().map(|(field, values)| (*field, strings(values))).collect(),
+    })
+}
+
+fn held(values: &XmpMetadata, field: TextField) -> Vec<String> {
+    values
+        .text
+        .as_deref()
+        .map(|text| text.get(field).to_vec())
+        .unwrap_or_default()
+}
+
+#[test]
+fn two_edits_of_different_fields_are_both_written() {
+    let mut rig = Rig::new(false);
+    rig.coordinator.submit(RAW, text(&[(TextField::Title, &["T"])]));
+    rig.coordinator.submit(RAW, text(&[(TextField::City, &["Hue"])]));
+    let (reports, failed) = rig.settle();
+    assert_eq!((reports, failed.len()), (2, 0));
+    let values = rig.values(SIDECAR);
+    assert_eq!(held(&values, TextField::Title), ["T"]);
+    assert_eq!(held(&values, TextField::City), ["Hue"]);
+}
+
+#[test]
+fn texts_are_shown_over_known_values_only() {
+    let mut rig = Rig::new(false);
+    rig.coordinator.submit(RAW, text(&[(TextField::Title, &["T"])]));
+    assert!(!rig.coordinator.is_known(RAW));
+    assert_eq!(rig.coordinator.value(RAW).text, None);
+    assert!(rig.settle().1.is_empty());
+    assert!(!rig.coordinator.is_known(RAW));
+
+    rig.coordinator.request_read(RAW);
+    rig.settle();
+    assert!(rig.coordinator.is_known(RAW));
+    rig.coordinator.submit(RAW, text(&[(TextField::City, &["Hue"])]));
+    let shown = rig.coordinator.value(RAW);
+    assert_eq!(held(&shown, TextField::Title), ["T"]);
+    assert_eq!(held(&shown, TextField::City), ["Hue"]);
+
+    rig.coordinator
+        .submit(RAW, text(&[(TextField::Title, &[]), (TextField::City, &[])]));
+    assert_eq!(rig.coordinator.value(RAW).text, None);
+    assert!(rig.settle().1.is_empty());
+    assert_eq!(rig.coordinator.value(RAW).text, None);
+}
+
+#[test]
+fn a_saved_rating_of_a_photo_not_read_does_not_make_its_texts_or_words_known() {
+    let mut rig = Rig::new(false);
+    rig.disk.add_file(SIDECAR, &sidecar_holding(&["x"]));
+    rig.coordinator
+        .submit(RAW, XmpChange::Rating(Rating::new(3).expect("rating")));
+    assert!(rig.settle().1.is_empty());
+    assert_eq!(rig.coordinator.value(RAW).rating, Rating::new(3));
+    assert!(!rig.coordinator.is_known(RAW));
+
+    rig.coordinator.submit(RAW, text(&[(TextField::Title, &["T"])]));
+    rig.coordinator.submit(RAW, add(&["k"]));
+    let waiting = rig.coordinator.value(RAW);
+    assert_eq!(waiting.text, None);
+    assert!(waiting.keywords.is_empty());
+    assert!(rig.settle().1.is_empty());
+    let saved = rig.coordinator.value(RAW);
+    assert_eq!(saved.text, None);
+    assert!(saved.keywords.is_empty());
+
+    rig.coordinator.request_read(RAW);
+    rig.settle();
+    assert!(rig.coordinator.is_known(RAW));
+    assert_eq!(held(&rig.coordinator.value(RAW), TextField::Title), ["T"]);
+    assert_eq!(rig.coordinator.value(RAW).keywords.to_vec(), ["x", "k"]);
+}
+
+#[test]
+fn one_undo_of_a_batch_gives_each_photo_its_own_old_text() {
+    let mut rig = Rig::new(false);
+    let photos = [r"C:\photos\1.cr3", r"C:\photos\2.cr3"];
+    for photo in photos {
+        rig.disk.add_file(photo, b"raw");
+    }
+    rig.coordinator.submit(photos[0], text(&[(TextField::City, &["Old"])]));
+    assert!(rig.settle().1.is_empty());
+
+    let batch: Vec<BatchChange> = photos
+        .iter()
+        .map(|photo| BatchChange {
+            photo: (*photo).to_owned(),
+            jpeg: None,
+        })
+        .collect();
+    rig.coordinator
+        .submit_batch(&batch, &text(&[(TextField::City, &["New"])]), 1);
+    assert!(rig.settle().1.is_empty());
+    assert_eq!(held(&rig.values(r"C:\photos\2.xmp"), TextField::City), ["New"]);
+
+    let records = rig.coordinator.take_undo_batch().expect("a batch");
+    rig.coordinator.submit_undo_batch(&records);
+    assert!(rig.settle().1.is_empty());
+    assert_eq!(held(&rig.values(r"C:\photos\1.xmp"), TextField::City), ["Old"]);
+    assert_eq!(rig.values(r"C:\photos\2.xmp").text, None);
+}
+
+#[test]
+fn a_sidecar_that_a_rating_creates_keeps_the_creator_of_the_jpeg() {
+    let mut rig = Rig::new(true);
+    let creator = text(&[(TextField::Creator, &["An"])]);
+    let holding = patch_jpeg(&jpeg(), &creator, &LabelNames::default(), DATE)
+        .expect("patch")
+        .expect("a change");
+    rig.disk.add_file(PAIR_JPEG, &holding);
+    let rating = XmpChange::Rating(Rating::new(3).expect("rating"));
+    rig.coordinator.submit_to(RAW, rating, 0, Some(PAIR_JPEG));
+    assert!(rig.settle().1.is_empty());
+    assert_eq!(held(&rig.values(SIDECAR), TextField::Creator), ["An"]);
+
+    rig.undo();
+    assert_eq!(held(&rig.values(SIDECAR), TextField::Creator), ["An"]);
+}
+
+#[test]
+fn a_text_written_again_after_the_jpeg_failed_is_undone_in_both_places() {
+    let mut rig = Rig::new(true);
+    // The JPEG has the city already and the sidecar does not, so the two places write different fields.
+    let city = text(&[(TextField::City, &["Hue"])]);
+    let holding = patch_jpeg(&jpeg(), &city, &LabelNames::default(), DATE)
+        .expect("patch")
+        .expect("a change");
+    rig.disk.add_file(PAIR_JPEG, &holding);
+    rig.disk.add_file(SIDECAR, &sidecar_holding(&["x"]));
+    lock(&rig.replacer.read_only).insert(PathBuf::from(PAIR_JPEG));
+    let title = text(&[(TextField::Title, &["T"]), (TextField::City, &["Hue"])]);
+    rig.coordinator.submit_to(RAW, title.clone(), 0, Some(PAIR_JPEG));
+    let (_, failed) = rig.settle();
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(
+        failed[0].message("en").starts_with("Photo information of a.cr3"),
+        "{}",
+        failed[0].message("en")
+    );
+
+    lock(&rig.replacer.read_only).clear();
+    rig.coordinator.submit_to(RAW, title, 0, Some(PAIR_JPEG));
+    assert!(rig.settle().1.is_empty());
+    rig.undo();
+    assert_eq!(rig.values(SIDECAR).text, None);
+    let shown = read_jpeg_xmp(rig.disk.as_ref(), PAIR_JPEG, &LabelNames::default()).expect("jpeg");
+    assert!(held(&shown, TextField::Title).is_empty());
+    assert_eq!(held(&shown, TextField::City), ["Hue"]);
+}
+
+#[test]
+fn the_questions_of_a_batch_of_texts_name_the_fields() {
+    let undo = "\n\nCtrl+Z takes it back while the app stays open.";
+    let set = text(&[(TextField::Title, &["T"])]);
+    let removal = text(&[(TextField::City, &[]), (TextField::Country, &[])]);
+    let both = text(&[(TextField::Title, &["T"]), (TextField::City, &[])]);
+    let confirm = |change: &XmpChange| batch_rating_texts::confirm("en", change, 3, 0, false);
+    assert_eq!(
+        confirm(&set),
+        format!("Set title on 3 photos? Existing values are replaced.{undo}")
+    );
+    assert_eq!(confirm(&removal), format!("Remove city, country from 3 photos?{undo}"));
+    assert_eq!(
+        confirm(&both),
+        format!("Set title on 3 photos? Existing values are replaced.\nRemoved: city.{undo}")
+    );
+    assert_eq!(
+        batch_rating_texts::confirm("vi", &set, 3, 0, true),
+        "Đặt tiêu đề cho 3 ảnh? Giá trị đang có sẽ bị thay.\nKhi đang tắt ghi vào tệp JPEG, tệp JPEG không có RAW \
+         đi kèm không nhận được thay đổi này.\n\nCtrl+Z hoàn tác được khi ứng dụng còn mở."
+    );
+    assert_eq!(batch_rating_texts::title("en", &set), "Change photo information");
+    assert_eq!(batch_rating_texts::title("vi", &set), "Đổi thông tin ảnh");
+    assert_eq!(batch_rating_texts::undo_title("en", &set), "Undo photo information");
+    assert_eq!(batch_rating_texts::undo_title("vi", &set), "Hoàn tác thông tin ảnh");
 }

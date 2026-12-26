@@ -14,6 +14,8 @@ pub enum ValueText {
     Flag,
     Label,
     Keywords,
+    /// The text properties of a photo.
+    Info,
 }
 
 /// Where a change goes: the XMP sidecar or the XMP inside the JPEG.
@@ -725,6 +727,7 @@ fn english_value(value: ValueText) -> &'static str {
         ValueText::Flag => "Flag",
         ValueText::Label => "Colour label",
         ValueText::Keywords => "Keywords",
+        ValueText::Info => "Photo information",
     }
 }
 
@@ -734,6 +737,7 @@ fn vietnamese_value(value: ValueText) -> &'static str {
         ValueText::Flag => "cờ",
         ValueText::Label => "nhãn màu",
         ValueText::Keywords => "từ khoá",
+        ValueText::Info => "thông tin ảnh",
     }
 }
 
@@ -1220,6 +1224,7 @@ mod tests {
             not_saved(ValueText::Flag),
             not_saved(ValueText::Label),
             not_saved(ValueText::Keywords),
+            not_saved(ValueText::Info),
             FeatureText::Undone {
                 value: ValueText::Rating,
                 file: "F.cr3",
