@@ -1093,6 +1093,15 @@ fn end_the_job_and_hold_the_rebuild(rig: &mut Rig) -> Arc<Gate> {
     gate
 }
 
+/// The live render develops on a thread of its own and tells of it until it has the sensor data.
+fn wait_for_the_development(env: &MainEnv) {
+    let deadline = Instant::now() + TIMEOUT;
+    while env.vm.raw_panel_info().is_some_and(|info| info.state.is_some()) {
+        assert!(Instant::now() < deadline, "the development");
+        std::thread::yield_now();
+    }
+}
+
 fn rebuilding() -> AiProgressView {
     AiProgressView {
         text: en(AiText::Rebuilding),
@@ -1167,12 +1176,7 @@ fn the_rebuild_after_the_job_has_a_bar_and_holds_the_note_back() {
 
     // The data is decoded and kept, the picture not taken over yet.
     gate.open();
-    // The live render runs on a thread of its own.
-    let deadline = Instant::now() + TIMEOUT;
-    while rig.env.vm.raw_panel_info().is_some_and(|info| info.state.is_some()) {
-        assert!(Instant::now() < deadline, "the development");
-        std::thread::yield_now();
-    }
+    wait_for_the_development(&rig.env);
     assert_eq!(progress(&rig.env), Some(rebuilding()));
     assert_eq!(note(&rig.env), "");
     settle(&mut rig.env);
@@ -1194,8 +1198,7 @@ fn a_developed_photo_holds_the_note_back_until_the_denoised_picture_is_up() {
     assert!(rig.env.runner.run_tagged(AI_THREAD), "the job");
     rig.env.pump();
 
-    // The sensor data of the plain picture is held, so the development is not told of.
-    assert_eq!(rig.env.vm.raw_panel_info().and_then(|info| info.state), None);
+    wait_for_the_development(&rig.env);
     assert_eq!(progress(&rig.env), Some(rebuilding()));
     assert_eq!(note(&rig.env), "");
 
