@@ -4,7 +4,8 @@
 //! picture is drawn over the photo and is no part of its look, so an export never has it.
 //!
 //! In the spot tool it shows the rings of the spots instead: a click places or selects one, also on a handle, and a drag
-//! of the handles of the selected one moves its target and its source.
+//! of the handles of the selected one moves its target and its source. While blemishes are proposed their rings take
+//! the place of those of the spots, and the ones left out are small crosses.
 //!
 //! The red picture of a mask with a range waits for the map of the photo's colours
 //! ([`crate::viewmodels::main`], `range_map`). It keeps the shape weight, the colour and the range weight of every pixel
@@ -366,6 +367,12 @@ pub fn spot_point(look: &EditLook, upright: (i32, i32), at: PointD) -> Point {
     Screen::new(look, upright).point_at(at)
 }
 
+/// The fraction of the shown photo at which a point of a spot appears; made once for many points.
+pub fn shown_spot_points(look: &EditLook, upright: (i32, i32)) -> impl Fn(Point) -> PointD {
+    let screen = Screen::new(look, upright);
+    move |point| screen.shown_at(place(point, screen.upright))
+}
+
 /// `point` of a spot moved by `by`, in fractions of the shown photo.
 pub fn moved_spot_point(point: Point, by: PointD, look: &EditLook, upright: (i32, i32)) -> Point {
     let screen = Screen::new(look, upright);
@@ -406,6 +413,15 @@ fn spot_ring(out: &mut Vec<(PointD, PointD)>, centre: Point, radius: i32, screen
     out.extend((0..SPOT_PIECES).map(|piece| (point(piece), point(piece + 1))));
 }
 
+/// A small cross at the centre of a circle of a spot of `radius`.
+fn spot_cross(out: &mut Vec<(PointD, PointD)>, centre: Point, radius: i32, screen: &Screen) {
+    let (x, y) = place(centre, screen.upright);
+    let arm = spot_radius(radius, screen.upright) / 2.0;
+    let line = |from, to| (screen.shown_at(from), screen.shown_at(to));
+    out.push(line((x - arm, y), (x + arm, y)));
+    out.push(line((x, y - arm), (x, y + arm)));
+}
+
 /// A line on screen, from the first point to the second.
 type Line = (PointD, PointD);
 
@@ -414,7 +430,15 @@ fn spot_marks(vm: &MainViewModel, rings: bool, screen: &Screen) -> (Vec<Line>, V
     let selected = vm.selected_spot();
     let mut lines = Vec::new();
     let mut handles = Vec::new();
-    if rings {
+    let proposals = vm.blemish_proposals();
+    for proposal in proposals {
+        if proposal.chosen {
+            spot_ring(&mut lines, proposal.center, proposal.radius, screen);
+        } else {
+            spot_cross(&mut lines, proposal.center, proposal.radius, screen);
+        }
+    }
+    if rings && proposals.is_empty() {
         for spot in vm.spots() {
             spot_ring(&mut lines, spot.target, spot.radius, screen);
         }
@@ -913,7 +937,10 @@ pub fn read(vm: &MainViewModel, shell: &ShellSnapshot) -> Snapshot {
             .iter()
             .filter_map(|&handle| Some((handle, screen.handle(&mask.shape, handle)?)))
             .collect();
-        let picture = tool.overlay.then(|| vm.mask_picture(&look, upright, &mask)).flatten();
+        let picture = vm
+            .mask_shown_in_red()
+            .then(|| vm.mask_picture(&look, upright, &mask))
+            .flatten();
         let brush = vm
             .brush()
             .filter(|_| pick.is_none())

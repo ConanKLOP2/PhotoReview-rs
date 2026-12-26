@@ -430,7 +430,7 @@ impl MainViewModel {
 
     /// Asks for the full-size picture: a removal fills from it, and on an unedited photo nothing else loads it. A RAW
     /// developed from its sensor data has its own.
-    fn require_full_picture(&mut self) -> ChangeSet {
+    pub(super) fn require_full_picture(&mut self) -> ChangeSet {
         if self.edit_recipe().is_none_or(|recipe| recipe.raw.is_on()) {
             return ChangeSet::default();
         }

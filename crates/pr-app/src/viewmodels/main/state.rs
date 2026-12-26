@@ -1624,6 +1624,7 @@ impl MainViewModel {
         result.merge(self.report_follow_failures());
         // Rust-only (W4): Develop may wait for a photo that is on screen now.
         result.merge(self.sync_develop_intent());
+        result.merge(self.sync_blemish_search());
         result
     }
 

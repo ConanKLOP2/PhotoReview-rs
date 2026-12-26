@@ -37,11 +37,16 @@ use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 use pr_imaging::develop::auto::{AutoTone, auto_balance, auto_tone};
+use pr_imaging::develop::blemish::Blemish;
 use pr_imaging::develop::neutral::{NeutralError, WhiteBalance, pick_white_balance};
 use pr_imaging::develop::range::RangeMap;
 use pr_imaging::develop::{ProfileRefusal, ProfileState};
 
 use super::batch_edit::with_lens;
+use super::blemishes::{
+    BlemishFinder, BlemishSources, BlemishView, Blemishes, SENSITIVITY_DEFAULT, find_blemish_places,
+    find_blemish_sources,
+};
 use super::curve::{CurveGrab, points_percent};
 use super::masks::{BrushSettings, MaskTool, SpotFinder, SpotSearch, SpotSettings, find_spot_source};
 use super::range_map::RangeState;
@@ -141,6 +146,13 @@ pub enum EditEvent {
     Saved { result: Result<(), StoreError> },
     /// The search for the source of the spot placed with `id` ended.
     SpotFound { id: u64, source: Option<Point> },
+    /// The search for blemishes with `id` ended; `None` when the picture could not be searched.
+    BlemishesFound { id: u64, found: Option<Vec<Blemish>> },
+    /// The sources of the chosen blemishes were searched.
+    BlemishSources {
+        id: u64,
+        sources: Option<Vec<Option<Point>>>,
+    },
     /// The pixels of the spot clicked with the neutral point picker were read.
     Picked {
         id: u64,
@@ -254,6 +266,8 @@ pub(super) struct Session {
     pub(super) masking: Option<MaskTool>,
     /// The spots that wait for their source, oldest first.
     pub(super) spot_searches: Vec<SpotSearch>,
+    /// "Find blemishes" of the spot tool.
+    pub(super) blemishes: Blemishes,
     /// The colours of the photo for the red picture of a range mask.
     pub(super) range: RangeState,
     /// The neutral point picker is open.
@@ -312,6 +326,10 @@ pub(super) struct EditMode {
     pub(super) brush: BrushSettings,
     pub(super) spot: SpotSettings,
     pub(super) spot_finder: SpotFinder,
+    pub(super) blemish_finder: BlemishFinder,
+    pub(super) blemish_sources: BlemishSources,
+    /// Of the next search for blemishes; kept while the window lives.
+    pub(super) blemish_sensitivity: u8,
     /// The sensor development notice last shown.
     shown_raw: Option<RawState>,
     /// [`MainViewModel::noise_waits`] as the panels last saw it.
@@ -341,6 +359,9 @@ impl Default for EditMode {
             brush: BrushSettings::default(),
             spot: SpotSettings::default(),
             spot_finder: Arc::new(find_spot_source),
+            blemish_finder: Arc::new(find_blemish_places),
+            blemish_sources: Arc::new(find_blemish_sources),
+            blemish_sensitivity: SENSITIVITY_DEFAULT,
             shown_raw: None,
             shown_noise_waits: false,
         }
@@ -804,11 +825,12 @@ impl MainViewModel {
         if !self.workspace_layout_on()
             || !self.deferred.is_empty()
             || self.batch_edit_running()
-            || self.pending_spots().is_empty()
+            || self.pending_spots().is_empty() && self.blemish_view() == BlemishView::Idle
         {
             return ChangeSet::default();
         }
         self.forget_spot_searches();
+        self.drop_blemishes();
         self.crop_changed()
     }
 
@@ -1791,6 +1813,7 @@ impl MainViewModel {
             if self.is_masking() {
                 before_changes.merge(self.interrupt_mask_drag());
                 self.forget_spot_searches();
+                self.cancel_blemish_job();
             } else {
                 self.edit_drag_end();
             }
@@ -2192,6 +2215,14 @@ impl MainViewModel {
         let Some(handle) = session.handle.as_mut() else {
             return ChangeSet::default();
         };
+        // The proposals are places on the picture as it was.
+        let removals = |recipe: &EditRecipe| recipe.locals.as_deref().map(|locals| locals.removals.clone());
+        if handle.recipe.geometry != recipe.geometry
+            || handle.recipe.crop != recipe.crop
+            || removals(&handle.recipe).unwrap_or_default() != removals(&recipe).unwrap_or_default()
+        {
+            session.blemishes = Blemishes::default();
+        }
         handle.recipe = recipe.clone();
         session.dirty = true;
         let dragging = session.drag.is_some();
@@ -2286,6 +2317,7 @@ impl MainViewModel {
             cropping: None,
             masking: None,
             spot_searches: Vec::new(),
+            blemishes: Blemishes::default(),
             range: RangeState::default(),
             picking: None,
             auto: None,
@@ -2504,6 +2536,8 @@ impl MainViewModel {
             }
             EditEvent::Saved { result } => self.on_edit_saved(result),
             EditEvent::SpotFound { id, source } => self.on_spot_found(id, source),
+            EditEvent::BlemishesFound { id, found } => self.on_blemishes_found(id, found),
+            EditEvent::BlemishSources { id, sources } => self.on_blemish_sources(id, sources),
             EditEvent::Picked { id, result } => self.on_neutral_picked(id, result),
             EditEvent::AutoMeasured { id, found } => self.on_auto_measured(id, found),
             EditEvent::RangeMapped { id, result } => self.on_range_mapped(id, result),
