@@ -155,7 +155,7 @@ fn path_start(line: &str) -> Option<usize> {
     (0..bytes.len()).find(|&at| match bytes.get(at..) {
         Some([b'\\', b'\\', ..]) => true,
         Some([drive, b':', b'\\' | b'/', ..]) => {
-            drive.is_ascii_alphabetic() && !at.checked_sub(1).is_some_and(|i| bytes[i].is_ascii_alphanumeric())
+            drive.is_ascii_alphabetic() && at.checked_sub(1).is_none_or(|i| !bytes[i].is_ascii_alphanumeric())
         }
         _ => false,
     })
