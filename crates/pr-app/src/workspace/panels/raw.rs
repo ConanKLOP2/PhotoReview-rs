@@ -1,17 +1,19 @@
 //! Rust-only (no C# counterpart): the RAW panel of Develop: the switch "develop from sensor data" and its four sensor
 //! values. Shown for a RAW in edit mode, and as a hint for the other half of a RAW pair. Without a decoder of sensor
-//! data connected the panel adds nothing.
+//! data connected the panel adds nothing. With the AI tools connected it also holds "Reduce noise with AI", which a
+//! photo that is no RAW shows unusable, with the reason.
 
 use crate::coordinators::raw_sensor::{NOISE_BASE_LOST, RawState};
 use crate::input::primitives::RectD;
+use crate::localization::ai_texts::{self, AiText};
 use crate::localization::feature_texts::{self, FeatureText};
 use crate::viewmodels::edit::RawField;
-use crate::viewmodels::main::{ChangeSet, MainViewModel, RawPanelInfo, Revisions};
+use crate::viewmodels::main::{AiNoiseView, ChangeSet, DEFAULT_NOISE_STRENGTH, MainViewModel, RawPanelInfo, Revisions};
 use crate::workspace::builder::{PanelBuilder, ROW};
 use crate::workspace::interact::Outcome;
 use crate::workspace::panels::ShellSnapshot;
 use crate::workspace::panels::develop::{self, Target};
-use crate::workspace::panels::edit_rows;
+use crate::workspace::panels::{edit_rows, masks};
 use crate::workspace::scene::ItemKind;
 
 /// The item ids, above the codes of the rows and buttons of the other Develop panels.
@@ -21,6 +23,18 @@ const STATE_CODE: u32 = 142;
 /// The sliders and their texts, plus the place of the value in [`RawField::ALL`].
 const SLIDER_CODE: u32 = 144;
 const LABEL_CODE: u32 = 150;
+
+/// Noise reduction. Its question, progress and note use the codes of [`masks::build_ai_status`].
+const NOISE_RUN_CODE: u32 = 160;
+const NOISE_STRENGTH_CODE: u32 = 161;
+const NOISE_LABEL_CODE: u32 = 162;
+const NOISE_REMAKE_CODE: u32 = 163;
+const NOISE_REMOVE_CODE: u32 = 164;
+/// Three rows each.
+const NOISE_HINT_CODE: u32 = 165;
+const NOISE_SENSOR_CODE: u32 = 168;
+const NOISE_TIME_CODE: u32 = 171;
+const NOISE_REASON_CODE: u32 = 177;
 
 /// Heights of one value's row, as those of the other sliders.
 const LABEL_HEIGHT: f64 = 18.0;
@@ -51,7 +65,11 @@ pub enum Content {
         state: Option<String>,
         /// One per value of [`RawField::ALL`] while on: its text and value.
         rows: Vec<(String, i32)>,
+        /// `None` without the AI tools.
+        noise: Option<Box<AiNoiseView>>,
     },
+    /// A photo that is no RAW: noise reduction is shown unusable.
+    NotRaw { target: Target },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -71,6 +89,17 @@ pub enum Command {
     DragEnd(Option<(RawField, i32)>),
     /// A double click on a slider.
     Clear(RawField),
+    /// "Reduce noise with AI" and "Make again".
+    Noise,
+    NoiseRemove,
+    /// A click on the strength slider, or its double click.
+    NoiseSet(i32),
+    NoiseDrag(i32),
+    /// The drag of the strength ended at the value; `None` when there is no release position.
+    NoiseDragEnd(Option<i32>),
+    AiDownload,
+    AiInstall,
+    AiCancel,
 }
 
 pub fn key(_revisions: &Revisions) -> Option<Revisions> {
@@ -78,11 +107,18 @@ pub fn key(_revisions: &Revisions) -> Option<Revisions> {
 }
 
 pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
-    let (Some(info), Some((_, target))) = (vm.raw_panel_info(), develop::open_recipe(vm)) else {
+    let Some((_, target)) = develop::open_recipe(vm) else {
         return Snapshot::default();
     };
+    let Some(info) = vm.raw_panel_info() else {
+        let not_raw = vm.ai_noise_refused();
+        return Snapshot {
+            content: not_raw.then_some(Content::NotRaw { target }),
+        };
+    };
+    let noise = vm.ai_noise_view().map(Box::new);
     Snapshot {
-        content: Some(vm.with_ctx(|ctx| content(ctx.texts.code(), info, target))),
+        content: Some(vm.with_ctx(|ctx| content(ctx.texts.code(), info, target, noise))),
     }
 }
 
@@ -98,7 +134,7 @@ pub(crate) fn raw_failed_text(language: &str, reason: &str) -> String {
     feature_texts::text_for(language, FeatureText::RawFailed { reason })
 }
 
-fn content(language: &str, info: RawPanelInfo, target: Target) -> Content {
+fn content(language: &str, info: RawPanelInfo, target: Target, noise: Option<Box<AiNoiseView>>) -> Content {
     let text = |text: FeatureText<'_>| feature_texts::text_for(language, text);
     if info.pair_hint {
         return Content::PairHint {
@@ -136,6 +172,7 @@ fn content(language: &str, info: RawPanelInfo, target: Target) -> Content {
         reason,
         state,
         rows,
+        noise,
     }
 }
 
@@ -157,6 +194,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             reason,
             state,
             rows,
+            noise,
         }) => {
             let area = out.row(ROW);
             out.push(
@@ -202,8 +240,55 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
                     true,
                 );
             }
+            if let Some(noise) = noise {
+                build_noise(noise, target, reason.is_none(), out);
+            }
+        }
+        Some(Content::NotRaw { target }) => {
+            let area = out.row(ROW);
+            let text = ai_texts::text_for(out.language(), AiText::NoiseReduce);
+            let button = ItemKind::Button { text, active: false };
+            out.push(target.index(NOISE_RUN_CODE), area, button, false);
+            let reason = ai_texts::text_for(out.language(), AiText::NoiseOnlyRaw);
+            masks::wrapped(out, target, NOISE_REASON_CODE, &reason);
         }
     }
+}
+
+fn build_noise(noise: &AiNoiseView, target: &Target, usable: bool, out: &mut PanelBuilder<'_>) {
+    let text = |out: &PanelBuilder<'_>, text| ai_texts::text_for(out.language(), text);
+    if let Some(strength) = noise.strength {
+        let label = ai_texts::noise_strength(out.language(), strength);
+        let ids = (target.index(NOISE_LABEL_CODE), target.index(NOISE_STRENGTH_CODE));
+        masks::slider(out, ids, &label, i32::from(strength), (0, 100));
+    }
+    let hint = text(out, AiText::NoiseStrongOnly);
+    masks::wrapped(out, target, NOISE_HINT_CODE, &hint);
+    let idle = noise.status.offer.is_none() && noise.status.progress.is_none();
+    if idle && usable {
+        if noise.turns_on_sensor {
+            let line = text(out, AiText::NoiseSensorToo);
+            masks::wrapped(out, target, NOISE_SENSOR_CODE, &line);
+        }
+        for (first, line) in (NOISE_TIME_CODE..).step_by(3).zip(&noise.estimate) {
+            masks::wrapped(out, target, first, line);
+        }
+    }
+    if noise.strength.is_some() {
+        if idle && usable {
+            masks::wide_button(out, target.index(NOISE_REMAKE_CODE), AiText::MakeAgain);
+        }
+        masks::wide_button(out, target.index(NOISE_REMOVE_CODE), AiText::Remove);
+    } else if idle {
+        let area = out.row(ROW);
+        let label = text(out, AiText::NoiseReduce);
+        let button = ItemKind::Button {
+            text: label,
+            active: false,
+        };
+        out.push(target.index(NOISE_RUN_CODE), area, button, usable);
+    }
+    masks::build_ai_status(&noise.status, target, out);
 }
 
 /// The value of the slider with `code`.
@@ -222,6 +307,12 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
         return None;
     };
     let code = target.code(id.index)?;
+    if let Some(command) = noise_command(code, outcome, item) {
+        return Some(Action {
+            target: target.clone(),
+            command,
+        });
+    }
     let command = match (field_of(code), *outcome) {
         (None, Outcome::Click { .. }) if code == SWITCH_CODE => Command::Toggle,
         (Some(field), Outcome::Click { at, .. }) => Command::Set(field, edit_rows::value_at(item?, at, field.range())?),
@@ -239,6 +330,33 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
         target: target.clone(),
         command,
     })
+}
+
+/// What `outcome` on the part of the noise reduction with `code` asks for.
+fn noise_command(code: u32, outcome: &Outcome, item: Option<RectD>) -> Option<Command> {
+    if code == NOISE_STRENGTH_CODE {
+        let at = |position| item.and_then(|item| edit_rows::value_at(item, position, (0, 100)));
+        return match *outcome {
+            Outcome::Click { at: position, .. } => at(position).map(Command::NoiseSet),
+            Outcome::Drag { at: position, .. } => at(position).map(Command::NoiseDrag),
+            // Without the item the drag still ends.
+            Outcome::DragEnd { at: position, .. } => Some(Command::NoiseDragEnd(at(position))),
+            Outcome::DragCancel(_) => Some(Command::NoiseDragEnd(None)),
+            Outcome::DoubleClick(_) => Some(Command::NoiseSet(i32::from(DEFAULT_NOISE_STRENGTH))),
+            _ => None,
+        };
+    }
+    if !matches!(outcome, Outcome::Click { .. }) {
+        return None;
+    }
+    match code {
+        NOISE_RUN_CODE | NOISE_REMAKE_CODE => Some(Command::Noise),
+        NOISE_REMOVE_CODE => Some(Command::NoiseRemove),
+        masks::DOWNLOAD_CODE => Some(Command::AiDownload),
+        masks::INSTALL_CODE => Some(Command::AiInstall),
+        masks::AI_CANCEL_CODE => Some(Command::AiCancel),
+        _ => None,
+    }
 }
 
 pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
@@ -264,5 +382,17 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
             changes
         }
         Command::Clear(field) => vm.raw_set(photo, epoch, field, 0),
+        Command::Noise => vm.reduce_noise(photo, epoch),
+        Command::NoiseRemove => vm.noise_remove(photo, epoch),
+        Command::NoiseSet(value) => vm.noise_set(photo, epoch, value),
+        Command::NoiseDrag(value) => vm.noise_drag(photo, epoch, value),
+        Command::NoiseDragEnd(last) => {
+            let mut changes = last.map(|value| vm.noise_drag(photo, epoch, value)).unwrap_or_default();
+            changes.merge(vm.edit_drag_end());
+            changes
+        }
+        Command::AiDownload => vm.ai_download(),
+        Command::AiInstall => vm.ai_install_from_file(),
+        Command::AiCancel => vm.cancel_ai(),
     }
 }

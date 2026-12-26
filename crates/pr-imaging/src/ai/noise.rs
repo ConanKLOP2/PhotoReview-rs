@@ -57,6 +57,12 @@ pub fn working_bytes(width: u32, height: u32) -> u64 {
         .saturating_mul(3 * 4)
 }
 
+/// How many tiles [`denoise`] gives the model for a `width` x `height` picture.
+#[must_use]
+pub fn tile_count(width: u32, height: u32) -> usize {
+    Tiling::new(width, height, TILE, OVERLAP).map_or(0, |tiling| tiling.tiles().len())
+}
+
 fn apply(matrix: &[[f32; 3]; 3], v: [f32; 3]) -> [f32; 3] {
     matrix.map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2])
 }

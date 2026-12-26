@@ -515,6 +515,7 @@ impl MainViewModel {
         if !self.takes_mask_commands(photo, folder_epoch) {
             return ChangeSet::default();
         }
+        self.ai.noise_asked = false;
         if self.removals().len() >= MAX_REMOVALS {
             return self.ai_note(AiText::RemoveTooMany);
         }

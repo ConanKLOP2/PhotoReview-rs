@@ -90,6 +90,19 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
     let Some(before) = before else {
         return text(WorkspaceText::HistoryStart);
     };
+    // The AI noise reduction, which may turn on development from sensor data with it.
+    let sensor_on = !before.raw.is_on() && after.raw.is_on();
+    let only_noise = EditRecipe {
+        ai_noise: after.ai_noise.clone(),
+        raw: if sensor_on { after.raw } else { before.raw },
+        ..before.clone()
+    };
+    if before.ai_noise != after.ai_noise && only_noise == *after {
+        return match (&before.ai_noise, &after.ai_noise) {
+            (Some(old), Some(new)) if old.base == new.base => ai_texts::noise_strength(language, new.strength),
+            _ => ai_texts::text_for(language, AiText::NoiseReduce),
+        };
+    }
     let only_locals = EditRecipe {
         locals: after.locals.clone(),
         ..before.clone()

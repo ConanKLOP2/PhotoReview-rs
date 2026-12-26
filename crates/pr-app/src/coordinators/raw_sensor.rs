@@ -276,6 +276,16 @@ impl RawSensor {
         }
     }
 
+    /// The denoised picture `base` was stored again: whether it had been found lost for `key`, and may be tried now.
+    pub(crate) fn retry_noise(&self, key: &str, base: BlobKey) -> bool {
+        let mut slot = self.slot();
+        let lost = slot.key == key && slot.lost == Some(base);
+        if lost {
+            slot.lost = None;
+        }
+        lost
+    }
+
     /// The file of `key` changed.
     pub(crate) fn forget(&self, key: &str) {
         let mut slot = self.slot();
@@ -423,6 +433,29 @@ impl RawSensor {
             });
         }
         Ok(made)
+    }
+
+    /// The data of the photo at `path` as decoded at full size; nothing of it is kept here. `None` when it cannot be
+    /// decoded.
+    pub(crate) fn plain(&self, path: &str, cancel: &CancelToken) -> Option<LinearImage> {
+        if self.backend.unavailable.is_some() {
+            return None;
+        }
+        let _turn = self.decoding.lock().unwrap_or_else(PoisonError::into_inner);
+        let request = DecodeRequest::with_box(path, DecodeBox::UNBOUNDED).with_priority(SourceReadPriority::Viewer);
+        match self
+            .backend
+            .decoder
+            .decode_linear(&request, HighlightMode::Blend, cancel)
+        {
+            Ok(image) => Some(image),
+            Err(DecodeError::Canceled) => None,
+            Err(error) => {
+                let detail = error.message();
+                AppLog::global().error(&format!("A RAW was not decoded for noise reduction: {detail}"), None);
+                None
+            }
+        }
     }
 
     /// The held data of the picture of `noise` at another strength: what a drag shows without a reduced pair, as a

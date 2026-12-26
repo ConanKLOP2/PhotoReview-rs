@@ -334,8 +334,29 @@ impl BlobStore {
     }
 
     /// The folder of the files.
-    pub(super) fn folder(&self) -> &Path {
+    pub fn folder(&self) -> &Path {
         &self.folder
+    }
+
+    /// The bytes the stored base pictures take. Only the header of each file is read; one that cannot be read counts as
+    /// nothing. It reads files: call it on a worker only.
+    pub fn base_bytes(&self) -> u64 {
+        let Ok(files) = self
+            .file_system
+            .enumerate_files(&self.folder, &format!("*.{EXTENSION}"))
+        else {
+            return 0;
+        };
+        files
+            .iter()
+            .filter_map(|path| {
+                let mut stream = self.file_system.open_read_shared(path, HEADER_LEN).ok()?;
+                let mut head = [0u8; HEADER_LEN];
+                stream.read_exact(&mut head).ok()?;
+                let header = Header::parse(&head).filter(|header| header.tag == TAG_BASE)?;
+                header.payload_len.checked_add(HEADER_LEN as u64)
+            })
+            .fold(0, u64::saturating_add)
     }
 
     /// There is a file of `key`; its content is not looked at.
