@@ -326,6 +326,41 @@ pub struct ExportPreset {
     pub options: ExportOptions,
 }
 
+/// What the export options dialog is opened with (E6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportDialogRequest {
+    pub options: ExportOptions,
+    /// The presets [`ExportStore::load`] offers.
+    pub presets: Vec<ExportPreset>,
+    /// The language code of the texts.
+    pub language: String,
+    /// What will be exported, already worded for the user.
+    pub scope: String,
+}
+
+/// One change of the presets made in the dialog, to be stored in the order of [`ExportDialogResult::preset_changes`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExportPresetChange {
+    /// The arguments of [`ExportStore::save_preset`].
+    Save {
+        name: String,
+        options: ExportOptions,
+        replacing: Option<ExportPreset>,
+    },
+    /// The argument of [`ExportStore::delete_preset`].
+    Delete { name: String },
+}
+
+/// How the export options dialog was left.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportDialogResult {
+    /// The chosen options; those of the request after Cancel.
+    pub options: ExportOptions,
+    /// Export now; otherwise at most keep the options.
+    pub run: bool,
+    pub preset_changes: Vec<ExportPresetChange>,
+}
+
 /// What `export.json` holds, as far as this build can use it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExportSettings {

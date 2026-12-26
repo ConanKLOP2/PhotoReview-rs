@@ -5,6 +5,7 @@ pub mod benchmark;
 pub mod clipboard;
 pub mod diagnostics;
 pub mod dialog_service;
+pub mod export_options;
 pub mod file_dialog;
 pub mod folder_dialog;
 pub mod native;

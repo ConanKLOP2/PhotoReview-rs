@@ -57,6 +57,7 @@ mod duplicate_cleanup;
 mod edit_history;
 mod edit_keys;
 mod explorer_command;
+mod export_dialog;
 mod file_action_core;
 mod file_action_journal_notice;
 mod file_action_move_copy;

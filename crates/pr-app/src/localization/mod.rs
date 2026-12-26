@@ -7,6 +7,7 @@ pub mod batch_rating_texts;
 pub mod batch_texts;
 pub mod curve_texts;
 pub mod export;
+pub mod export_dialog_texts;
 pub mod export_texts;
 pub mod feature_texts;
 pub mod keyword_texts;
