@@ -6,7 +6,7 @@ use pr_core::sync::CancelToken;
 
 use super::input::area_rgb;
 use super::{Rect, StepError, pixels};
-use crate::pixels::PixelBuffer;
+use crate::pixels::{PixelBuffer, PixelLayout};
 
 /// Side of the tensors the model reads and answers.
 pub const MODEL_SIDE: usize = 512;
@@ -189,41 +189,22 @@ fn grown(
                 rows.resize_with(y - top + 1, Vec::new);
             }
             let row = &mut rows[y - top];
-            // Runs arrive in order, so most spans extend the last one.
-            match row.last_mut() {
-                Some(last) if span.0 <= last.1 && last.0 <= span.1 => {
-                    *last = (last.0.min(span.0), last.1.max(span.1));
-                }
-                _ => row.push(span),
+            // A row stays sorted and without overlap, so it never holds more spans than the result.
+            let start = row.partition_point(|other| other.1 < span.0);
+            let end = start + row[start..].iter().take_while(|other| other.0 <= span.1).count();
+            if start == end {
+                row.insert(start, span);
+            } else {
+                row[start] = (row[start].0.min(span.0), row[end - 1].1.max(span.1));
+                row.drain(start + 1..end);
             }
         }
     }
     let mut out = Vec::new();
-    for (offset, mut row) in rows.into_iter().enumerate() {
+    for (offset, row) in rows.into_iter().enumerate() {
         cancel.check()?;
-        row.sort_unstable();
-        let mut spans = row.into_iter();
-        let Some(mut current) = spans.next() else {
-            continue;
-        };
         let y = top + offset;
-        for span in spans {
-            if span.0 <= current.1 {
-                current.1 = current.1.max(span.1);
-            } else {
-                out.push(Run {
-                    y,
-                    x0: current.0,
-                    x1: current.1,
-                });
-                current = span;
-            }
-        }
-        out.push(Run {
-            y,
-            x0: current.0,
-            x1: current.1,
-        });
+        out.extend(row.into_iter().map(|(x0, x1)| Run { y, x0, x1 }));
     }
     Ok(out)
 }
@@ -490,7 +471,7 @@ impl Removal {
     }
 
     /// Puts the model's answer (3 x 512 x 512, R, G, B in 0..255) into hole `index`. The picture changes only when this
-    /// returns `Ok`.
+    /// returns `Ok`. Alpha is kept, and no colour of a `Pbgra32` pixel exceeds it.
     pub fn apply(
         &self,
         picture: &mut PixelBuffer,
@@ -545,6 +526,7 @@ impl Removal {
         let (width, height) = (self.width, self.height);
         let (_, _, bytes) = pixels(picture)?;
         let grain = grain_of(bytes, self, hole, cancel)? as f32;
+        let premultiplied = picture.layout() == PixelLayout::Pbgra32;
         let b = hole.bounds;
         let (left, top) = (b.x.saturating_sub(1), b.y.saturating_sub(1));
         let area = Rect {
@@ -567,9 +549,10 @@ impl Removal {
                 let alpha = steps.min(ramp) as f32 / ramp as f32;
                 let added = grain * noise(seed, x, run.y);
                 let at = (run.y * width + x) * 4;
+                let most = if premultiplied { f32::from(bytes[at + 3]) } else { 255.0 };
                 let mix = |old: u8, new: f32| {
                     let old = f32::from(old);
-                    (old + alpha * ((new + added).clamp(0.0, 255.0) - old)).round() as u8
+                    (old + alpha * ((new + added).clamp(0.0, most) - old)).round() as u8
                 };
                 changed.push([mix(bytes[at], b), mix(bytes[at + 1], g), mix(bytes[at + 2], r)]);
             }

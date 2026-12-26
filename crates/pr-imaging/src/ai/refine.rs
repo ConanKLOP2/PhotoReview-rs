@@ -103,9 +103,9 @@ fn bilinear<T: Copy + Into<f64>>(plane: &[T], width: usize, x: (usize, usize, f6
     top + (bottom - top) * y.2
 }
 
-/// Mean over a window of side `2 * radius + 1`, smaller at the borders.
-fn box_mean(plane: &[f64], width: usize, radius: usize, cancel: &CancelToken) -> Result<Vec<f64>, StepError> {
-    fn line(values: impl Iterator<Item = f64>, radius: usize, sums: &mut Vec<f64>, mut set: impl FnMut(usize, f64)) {
+/// Mean over a window of side `2 * radius + 1`, smaller at the borders. The sums are in `f64`.
+fn box_mean(plane: &[f32], width: usize, radius: usize, cancel: &CancelToken) -> Result<Vec<f32>, StepError> {
+    fn line(values: impl Iterator<Item = f64>, radius: usize, sums: &mut Vec<f64>, mut set: impl FnMut(usize, f32)) {
         sums.clear();
         sums.push(0.0);
         let mut total = 0.0;
@@ -117,7 +117,7 @@ fn box_mean(plane: &[f64], width: usize, radius: usize, cancel: &CancelToken) ->
         for i in 0..count {
             let low = i.saturating_sub(radius);
             let high = i.saturating_add(radius + 1).min(count);
-            set(i, (sums[high] - sums[low]) / (high - low) as f64);
+            set(i, ((sums[high] - sums[low]) / (high - low) as f64) as f32);
         }
     }
     let height = plane.len() / width;
@@ -125,35 +125,41 @@ fn box_mean(plane: &[f64], width: usize, radius: usize, cancel: &CancelToken) ->
     let mut across = vec![0.0; plane.len()];
     for (row, out) in plane.chunks_exact(width).zip(across.chunks_exact_mut(width)) {
         cancel.check()?;
-        line(row.iter().copied(), radius, &mut sums, |x, mean| out[x] = mean);
+        line(row.iter().map(|&v| f64::from(v)), radius, &mut sums, |x, mean| {
+            out[x] = mean
+        });
     }
     let mut down = vec![0.0; plane.len()];
     for x in 0..width {
         cancel.check()?;
-        let column = (0..height).map(|y| across[y * width + x]);
+        let column = (0..height).map(|y| f64::from(across[y * width + x]));
         line(column, radius, &mut sums, |y, mean| down[y * width + x] = mean);
     }
     Ok(down)
 }
 
-/// The mean coefficients `a` (per colour) and `b` of the guided filter.
+/// The mean coefficients `a` (per colour) and `b` of the guided filter. The planes are `f32` to bound RAM: with the
+/// guide, about 100 bytes per cell of the grid at the peak.
 fn coefficients(
     guide: &[f32],
-    p: &[f64],
+    p: &[f32],
     width: usize,
     settings: &Refine,
     cancel: &CancelToken,
-) -> Result<[Vec<f64>; 4], StepError> {
+) -> Result<[Vec<f32>; 4], StepError> {
     let count = p.len();
     let radius = (settings.radius / settings.step).max(1) as usize;
-    let colour = |c: usize| guide[c * count..(c + 1) * count].iter().map(|&v| f64::from(v) / 255.0);
-    let mean = |plane: Vec<f64>| box_mean(&plane, width, radius, cancel);
-    let [r, g, b]: [Vec<f64>; 3] = [0, 1, 2].map(|c| colour(c).collect());
-    let product = |x: &[f64], y: &[f64]| mean(x.iter().zip(y).map(|(x, y)| x * y).collect());
-    let m_r = mean(r.clone())?;
-    let m_g = mean(g.clone())?;
-    let m_b = mean(b.clone())?;
-    let m_p = mean(p.to_vec())?;
+    let colour = |c: usize| guide[c * count..(c + 1) * count].iter().map(|&v| v / 255.0);
+    let mean = |plane: &[f32]| box_mean(plane, width, radius, cancel);
+    let [r, g, b]: [Vec<f32>; 3] = [0, 1, 2].map(|c| colour(c).collect());
+    let product = |x: &[f32], y: &[f32]| {
+        let both: Vec<f32> = x.iter().zip(y).map(|(x, y)| x * y).collect();
+        mean(&both)
+    };
+    let m_r = mean(&r)?;
+    let m_g = mean(&g)?;
+    let m_b = mean(&b)?;
+    let m_p = mean(p)?;
     let rp = product(&r, p)?;
     let gp = product(&g, p)?;
     let bp = product(&b, p)?;
@@ -163,16 +169,17 @@ fn coefficients(
     let gg = product(&g, &g)?;
     let gb = product(&g, &b)?;
     let bb = product(&b, &b)?;
-    let mut out: [Vec<f64>; 4] = std::array::from_fn(|_| vec![0.0; count]);
+    let mut out: [Vec<f32>; 4] = std::array::from_fn(|_| vec![0.0; count]);
     for (i, &mp) in m_p.iter().enumerate() {
-        let (mr, mg, mb) = (m_r[i], m_g[i], m_b[i]);
+        let at = |plane: &[f32]| f64::from(plane[i]);
+        let (mr, mg, mb, mp) = (at(&m_r), at(&m_g), at(&m_b), f64::from(mp));
         // The symmetric matrix of the colour variances plus epsilon, inverted by its cofactors.
-        let s_rr = rr[i] - mr * mr + settings.epsilon;
-        let s_rg = rg[i] - mr * mg;
-        let s_rb = rb[i] - mr * mb;
-        let s_gg = gg[i] - mg * mg + settings.epsilon;
-        let s_gb = gb[i] - mg * mb;
-        let s_bb = bb[i] - mb * mb + settings.epsilon;
+        let s_rr = at(&rr) - mr * mr + settings.epsilon;
+        let s_rg = at(&rg) - mr * mg;
+        let s_rb = at(&rb) - mr * mb;
+        let s_gg = at(&gg) - mg * mg + settings.epsilon;
+        let s_gb = at(&gb) - mg * mb;
+        let s_bb = at(&bb) - mb * mb + settings.epsilon;
         let i_rr = s_gg * s_bb - s_gb * s_gb;
         let i_rg = s_gb * s_rb - s_rg * s_bb;
         let i_rb = s_rg * s_gb - s_gg * s_rb;
@@ -180,7 +187,7 @@ fn coefficients(
         let i_gb = s_rb * s_rg - s_rr * s_gb;
         let i_bb = s_rr * s_gg - s_rg * s_rg;
         let determinant = s_rr * i_rr + s_rg * i_rg + s_rb * i_rb;
-        let (c_r, c_g, c_b) = (rp[i] - mr * mp, gp[i] - mg * mp, bp[i] - mb * mp);
+        let (c_r, c_g, c_b) = (at(&rp) - mr * mp, at(&gp) - mg * mp, at(&bp) - mb * mp);
         let (a_r, a_g, a_b) = if determinant > 0.0 {
             (
                 (i_rr * c_r + i_rg * c_g + i_rb * c_b) / determinant,
@@ -192,11 +199,13 @@ fn coefficients(
         };
         let values = [a_r, a_g, a_b, mp - a_r * mr - a_g * mg - a_b * mb];
         for (plane, value) in out.iter_mut().zip(values) {
-            plane[i] = value;
+            plane[i] = value as f32;
         }
     }
-    let [a_r, a_g, a_b, b] = out;
-    Ok([mean(a_r)?, mean(a_g)?, mean(a_b)?, mean(b)?])
+    drop((r, g, b, m_r, m_g, m_b, m_p, rp, gp, bp, rr, rg, rb, gg, gb, bb));
+    // Each plane of `out` is freed as soon as its mean is taken.
+    let [a_r, a_g, a_b, b] = out.map(|plane| mean(&plane));
+    Ok([a_r?, a_g?, a_b?, b?])
 }
 
 /// The mask of `map` over the picture; `region` is the part of the map that holds the picture
@@ -255,7 +264,7 @@ pub fn refine(
         let row = down.sample((y as f64 + 0.5) / small_height as f64);
         for x in 0..small_width {
             let column = across.sample((x as f64 + 0.5) / small_width as f64);
-            p.push(bilinear(map.values, map.width, column, row).clamp(0.0, 1.0));
+            p.push(bilinear(map.values, map.width, column, row).clamp(0.0, 1.0) as f32);
         }
     }
     let [a_r, a_g, a_b, b] = coefficients(&small_guide, &p, small_width, settings, cancel)?;
@@ -272,7 +281,7 @@ pub fn refine(
             let column = small_x.sample((x as f64 + 0.5) / width as f64);
             let at = y * width + x;
             let colour = |c: usize| f64::from(guide[c * plane + at]) / 255.0;
-            let value = |values: &[f64]| bilinear(values, small_width, column, row);
+            let value = |values: &[f32]| bilinear(values, small_width, column, row);
             let q = value(&a_r) * colour(0) + value(&a_g) * colour(1) + value(&a_b) * colour(2) + value(&b);
             let level = (q - f64::from(low)) / f64::from(high - low);
             data.push((level.clamp(0.0, 1.0) * 255.0).round() as u8);

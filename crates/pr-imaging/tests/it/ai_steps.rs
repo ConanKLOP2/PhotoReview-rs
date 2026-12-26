@@ -209,6 +209,18 @@ fn the_sky_loses_a_pixel_to_a_class_that_fits_better() {
     );
 }
 
+#[test]
+fn a_weak_query_and_a_weak_pixel_are_not_sky() {
+    let classes = 251;
+    // A query score of about 0.37 is too low, and so is a pixel value of about 0.12 from a sure query.
+    for (class_logit, mask_logit) in [(5.0, 20.0), (20.0, -2.0)] {
+        let mut logits = vec![0.0f32; classes];
+        logits[SKY_CLASS] = class_logit;
+        let map = sky_map(&logits, classes, &[mask_logit], (1, 1), &CancelToken::none()).unwrap();
+        assert_eq!(map, [0.0], "{class_logit} {mask_logit}");
+    }
+}
+
 fn answer(value: f32) -> Vec<f32> {
     vec![value; 3 * MODEL_SIDE * MODEL_SIDE]
 }
@@ -290,6 +302,40 @@ fn the_grain_of_the_ring_is_added_and_repeats_with_its_seed() {
     assert_ne!(first, fill(6));
     let row = &first[150 * 300 * 4 + 140 * 4..150 * 300 * 4 + 160 * 4];
     assert!(row.chunks_exact(4).any(|p| p[0] != row[0]));
+}
+
+#[test]
+fn a_premultiplied_colour_stays_within_its_alpha() {
+    let spot = rect(140, 140, 20, 20);
+    let removal = plan_of(300, 300, &[spot], 4).unwrap();
+    let mut out = PixelBuffer::allocate(300, 300, PixelLayout::Pbgra32).unwrap();
+    for (i, pixel) in out.bytes_mut().unwrap().chunks_exact_mut(4).enumerate() {
+        let (x, y) = (i % 300, i / 300);
+        // Bright and opaque around the area, dim and translucent inside it, one pixel clear.
+        let [colour, alpha] = match (near(spot, 4, x, y), (x, y)) {
+            (_, (150, 150)) => [0, 0],
+            (true, _) => [100, 100],
+            (false, _) => [200, 255],
+        };
+        pixel.copy_from_slice(&[colour, colour, colour, alpha]);
+    }
+    let before = out.bytes().unwrap().to_vec();
+    removal
+        .apply(&mut out, 0, &answer(120.0), 3, &CancelToken::none())
+        .unwrap();
+    assert_eq!(out.bytes().unwrap(), before);
+}
+
+#[test]
+fn two_painted_columns_grow_apart_in_the_same_hole() {
+    let removal = plan_of(300, 300, &[rect(100, 100, 2, 20), rect(120, 100, 2, 20)], 4).unwrap();
+    let bounds: Vec<Rect> = removal.holes().iter().map(|h| h.bounds).collect();
+    assert_eq!(bounds, [rect(96, 96, 30, 28)]);
+    for y in [96, 110, 123] {
+        let covered: Vec<usize> = (0..300).filter(|&x| removal.covers(x, y)).collect();
+        let expected: Vec<usize> = (96..106).chain(116..126).collect();
+        assert_eq!(covered, expected, "row {y}");
+    }
 }
 
 #[test]
