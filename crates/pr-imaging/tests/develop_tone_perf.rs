@@ -82,6 +82,7 @@ fn every_stage() -> Look {
         lens: LensRecipe::default(),
         raw: RawRecipe::default(),
         locals: None,
+        profile: None,
     }
 }
 
