@@ -2782,6 +2782,12 @@ pub(crate) struct SensorSource {
 }
 
 impl SensorSource {
+    /// Without the limit of the render on screen: a removal fills the whole picture, also while the photo is fitted.
+    pub(crate) fn whole(mut self) -> Self {
+        self.max_pixels = i64::MAX;
+        self
+    }
+
     /// The base developed with `values`; `None` when there is none. May decode: call it on a worker only.
     pub(crate) fn base(&self, values: BaseValues) -> Option<Arc<PixelBuffer>> {
         let cancel = CancelToken::new();

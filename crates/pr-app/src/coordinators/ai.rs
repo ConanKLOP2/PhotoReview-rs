@@ -181,6 +181,8 @@ pub enum AiError {
     OutOfMemory,
     /// The model file is not the listed one.
     ModelDamaged,
+    /// The result could not be written here: the processor would fail the same way.
+    Storage(String),
     Failed(String),
 }
 
@@ -383,7 +385,7 @@ pub fn run_ai(
     let mut result = call(engine, request, device, cancel, stage);
     if let (Some(adapter), Err(error)) = (&gpu, &result)
         && !cancel.is_canceled()
-        && !matches!(error, AiError::Canceled | AiError::ModelDamaged)
+        && !matches!(error, AiError::Canceled | AiError::ModelDamaged | AiError::Storage(_))
     {
         if matches!(
             error,

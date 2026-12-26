@@ -238,7 +238,7 @@ fn a_full_disk_is_said_before_the_model_is_asked() {
     *rig.free.lock().unwrap_or_else(PoisonError::into_inner) = Some(1024);
     assert_eq!(
         rig.noise(&gradient(), AiDevice::Cpu),
-        Err(AiError::Failed("not enough free disk space".to_owned()))
+        Err(AiError::Storage("not enough free disk space".to_owned()))
     );
     assert_eq!(rig.started.load(Ordering::SeqCst), 0);
     assert_eq!(rig.stored(), 0);
@@ -332,11 +332,25 @@ fn a_new_worker_that_loses_the_device_too_ends_the_job() {
 }
 
 #[test]
-fn a_device_lost_during_a_job_is_not_asked_again() {
-    let rig = rig(19_045, failing_at(&[1], Outcome::DeviceLost));
+fn a_tile_that_loses_the_device_or_times_out_is_asked_once_more_in_a_new_worker() {
+    for outcome in [Outcome::DeviceLost, Outcome::TimedOut] {
+        // The second of two tiles.
+        let rig = rig(19_045, failing_at(&[1], outcome));
+        rig.install();
+        rig.noise(&gradient(), AiDevice::Gpu).expect("answer");
+        assert_eq!(rig.started.load(Ordering::SeqCst), 2);
+        let seen = rig.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(seen.len(), 3);
+        assert!(seen.iter().all(|(request, _)| !request.cpu));
+    }
+}
+
+#[test]
+fn a_tile_that_fails_twice_ends_the_job() {
+    let rig = rig(19_045, failing_at(&[1, 2], Outcome::TimedOut));
     rig.install();
-    assert_eq!(rig.noise(&gradient(), AiDevice::Gpu), Err(AiError::DeviceLost));
-    assert_eq!(rig.started.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.noise(&gradient(), AiDevice::Gpu), Err(AiError::TimedOut));
+    assert_eq!(rig.started.load(Ordering::SeqCst), 2);
 }
 
 #[test]

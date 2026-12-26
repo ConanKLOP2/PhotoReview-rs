@@ -94,6 +94,8 @@ struct Painted {
     photo: String,
     folder_epoch: i64,
     strokes: Vec<Arc<Stroke>>,
+    /// The strokes Ctrl+Z took back, the last one on top.
+    undone: Vec<Arc<Stroke>>,
     /// The brush is held: the last stroke grows.
     open: bool,
     /// The number of the press that is painting; a press of another number begins a stroke.
@@ -499,6 +501,7 @@ impl MainViewModel {
             photo: photo.to_owned(),
             folder_epoch,
             strokes,
+            undone: Vec::new(),
             open,
             gesture: self.edit_gesture(),
         });
@@ -525,12 +528,54 @@ impl MainViewModel {
         }
     }
 
-    /// Takes the whole painting away.
+    /// Takes the whole painting away, and with it a removal of it that is still on its way.
     pub fn clear_painted(&mut self) -> ChangeSet {
         if self.removal.painted.take().is_none() {
             return ChangeSet::default();
         }
-        self.crop_changed()
+        self.cancel_new_removal(|_| true)
+    }
+
+    /// Ctrl+Z while something is painted in the Remove tool: the last stroke goes. The painting is no part of the edit
+    /// history. `None`: the key is the history's.
+    pub(super) fn undo_painted_stroke(&mut self) -> Option<ChangeSet> {
+        if !self.is_removing() || self.is_edit_dragging() || self.painted_strokes().is_empty() {
+            return None;
+        }
+        let painting = self.is_painting();
+        let painted = self.removal.painted.as_mut()?;
+        let stroke = painted.strokes.pop()?;
+        painted.open = false;
+        painted.undone.push(Arc::clone(&stroke));
+        // A brush still held would begin the stroke again.
+        if painting {
+            self.retire_press();
+        }
+        Some(self.cancel_new_removal(|ask| ask.strokes.iter().any(|sent| Arc::ptr_eq(sent, &stroke))))
+    }
+
+    /// Ctrl+Y in the Remove tool: the stroke last taken back returns. `None`: the key is the history's.
+    pub(super) fn redo_painted_stroke(&mut self) -> Option<ChangeSet> {
+        if !self.is_removing() || self.is_edit_dragging() {
+            return None;
+        }
+        let epoch = self.folder_load_epoch;
+        let photo = self.edit_photo()?.to_owned();
+        let painted = self
+            .removal
+            .painted
+            .as_mut()
+            .filter(|painted| painted.folder_epoch == epoch && painted.photo == photo)?;
+        let stroke = painted.undone.pop()?;
+        painted.strokes.push(stroke);
+        Some(self.crop_changed())
+    }
+
+    /// An edit step was taken back: what Ctrl+Y brings next is that step, not an older stroke.
+    pub(super) fn forget_undone_strokes(&mut self) {
+        if let Some(painted) = &mut self.removal.painted {
+            painted.undone.clear();
+        }
     }
 
     /// The photo of edit mode is left.
@@ -612,7 +657,8 @@ impl MainViewModel {
         pixels: Arc<Blob>,
         area: (Point, Point),
     ) -> ChangeSet {
-        let mut result = self.close_crop();
+        // No tool is closed for an answer: the crop frame may be open by now.
+        let mut result = ChangeSet::default();
         let removals = self.removals();
         let index = match ask.replace {
             // The removal was deleted or made again meanwhile.
@@ -706,7 +752,10 @@ impl MainViewModel {
         {
             tool.selected = index;
         }
-        self.retire_press();
+        // A handle or a line of another tool may be held.
+        if !self.is_in_photo_tool() {
+            self.retire_press();
+        }
         result.merge(self.crop_changed());
         result
     }
