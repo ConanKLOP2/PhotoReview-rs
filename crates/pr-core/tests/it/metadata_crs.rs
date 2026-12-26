@@ -493,3 +493,89 @@ fn grain_is_named_as_left_out() {
 
     assert_eq!(tone_settings(&recipe).1, [LeftOut::Grain]);
 }
+
+/// The app's own settings, with a curve, and `change` made to their text. The values, and so the digest, stay the same.
+fn ours_with(change: impl Fn(&str) -> String) -> SettingsState {
+    let own = block(ToneSettings {
+        exposure: 50,
+        curve: [10, -20, 0],
+        ..ToneSettings::default()
+    });
+    let written = put(PLAIN.as_bytes(), Some(&own));
+    assert_eq!(settings_state(&written), Ok(SettingsState::Ours(own)));
+    let changed = change(text(&written));
+    assert_ne!(changed.as_bytes(), written.as_slice(), "the change found its place");
+    settings_state(changed.as_bytes()).expect("still a document")
+}
+
+#[test]
+fn own_values_in_another_shape_are_no_longer_ours() {
+    let once = |from: &'static str, to: &'static str| move |text: &str| text.replacen(from, to, 1);
+    let shapes = [
+        (
+            "a list with an attribute",
+            ours_with(once("<rdf:Seq>", "<rdf:Seq rdf:ID=\"x\">")),
+        ),
+        ("a bag", ours_with(|text| text.replace("rdf:Seq>", "rdf:Bag>"))),
+        ("two lists", ours_with(once("</rdf:Seq>", "</rdf:Seq><rdf:Seq/>"))),
+        (
+            "a point with an attribute",
+            ours_with(once("<rdf:li>64", "<rdf:li xml:lang=\"en\">64")),
+        ),
+        (
+            "a point with an element",
+            ours_with(once("64, 67</rdf:li>", "64, 67<rdf:x/></rdf:li>")),
+        ),
+        (
+            "a curve with an attribute",
+            ours_with(once("<crs:ToneCurvePV2012>", "<crs:ToneCurvePV2012 rdf:ID=\"x\">")),
+        ),
+        (
+            "the namespace of saved settings",
+            ours_with(|text| {
+                text.replace(
+                    "http://ns.adobe.com/camera-raw-settings/1.0/",
+                    "http://ns.adobe.com/camera-raw-saved-settings/1.0/",
+                )
+            }),
+        ),
+        (
+            "a value on an inner element",
+            ours_with(|text| {
+                let value = " crs:Exposure2012=\"+0.50\"";
+                let moved = text.replacen("crs:Exposure2012=\"+0.50\"", "", 1);
+                let end = moved.rfind("</rdf:Description>").expect("the own description");
+                format!("{}<rdf:value{value}/>{}", &moved[..end], &moved[end..])
+            }),
+        ),
+    ];
+    for (name, state) in shapes {
+        assert_eq!(state, SettingsState::Foreign, "{name}");
+    }
+}
+
+#[test]
+fn a_digest_of_another_namespace_says_nothing() {
+    let state = ours_with(|text| {
+        text.replacen(
+            "xmp:Rating=\"3\"",
+            "xmp:Rating=\"3\" xmlns:o=\"urn:other\" o:SettingsDigest=\"x\"",
+            1,
+        )
+    });
+    assert!(matches!(state, SettingsState::Ours(_)), "{state:?}");
+}
+
+#[test]
+fn colour_noise_alone_is_named_and_neutral_channel_curves_are_not() {
+    let mut recipe = EditRecipe {
+        exposure: 10,
+        ..EditRecipe::default()
+    };
+    recipe.develop.detail.noise_color = 20;
+    assert_eq!(tone_settings(&recipe).1, [LeftOut::NoiseReduction]);
+
+    recipe.develop.detail.noise_color = 0;
+    recipe.develop.curves = Some(Arc::new(Curves::default()));
+    assert!(tone_settings(&recipe).1.is_empty());
+}
