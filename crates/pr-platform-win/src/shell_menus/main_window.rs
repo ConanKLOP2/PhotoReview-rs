@@ -295,6 +295,10 @@ impl ContextMenuActions for MainWindowMenuActions {
     fn export_menu(&self) -> Option<ExportMenuState> {
         self.read(MainViewModel::export_menu_state)
     }
+    fn apply_export_preset(&self, name: &str) -> ActionResult {
+        self.services.with_view_model(&mut |vm| vm.apply_export_preset(name));
+        Ok(())
+    }
     fn apply_export_action(&self, action: ExportMenuAction) -> ActionResult {
         self.services.with_view_model(&mut |vm| vm.apply_export_action(action));
         Ok(())

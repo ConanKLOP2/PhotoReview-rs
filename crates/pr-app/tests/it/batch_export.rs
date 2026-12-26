@@ -9,13 +9,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, render_platform_image};
-use pr_app::coordinators::export::{EXPORT_THREAD, ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
+use pr_app::coordinators::export::{
+    EXPORT_SETTINGS_THREAD, EXPORT_THREAD, ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter,
+};
 use pr_app::localization::feature_texts::{self, ExportText, FeatureText};
 use pr_app::localization::{batch_export_texts, batch_texts};
 use pr_app::viewmodels::main::{SelectKind, WorkspaceStore};
 use pr_app::workspace::layout::WorkspaceView;
 use pr_core::edit::export_format::ExportFormat;
+use pr_core::edit::export_settings::{ExportChanges, ExportStore};
 use pr_core::file_actions::batch::BatchStop;
+use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
 use pr_core::model::RawPairMode;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
@@ -501,4 +505,32 @@ fn ctrl_z_after_an_export_says_so_before_it_takes_an_older_delete() {
     rig.env.settle();
 
     assert_eq!(rig.env.bin.restore_calls(), 1);
+}
+
+#[test]
+fn a_batch_before_the_options_were_read_asks_and_exports_with_the_stored_ones() {
+    let mut rig = Rig::with_three();
+    let file = rig.env.paths.export_file();
+    let store = Arc::new(ExportStore::new(Arc::new(PhysicalFileSystem), file));
+    let changes = ExportChanges {
+        format: Some(ExportFormat::Tiff8),
+        ..ExportChanges::default()
+    };
+    store.remember(changes).expect("seed export.json");
+    // Connected with the photo already on screen: nothing has read it.
+    rig.env.vm.set_export_store(store);
+    assert_eq!(rig.env.runner.count_of(EXPORT_SETTINGS_THREAD), 0);
+
+    rig.export();
+
+    assert!(
+        rig.confirmations()[0].1.contains("TIFF"),
+        "{}",
+        rig.confirmations()[0].1
+    );
+    let formats: Vec<ExportFormat> = lock(&rig.exporter.requests)
+        .iter()
+        .map(|request| request.options.format)
+        .collect();
+    assert_eq!(formats, [ExportFormat::Tiff8; 3]);
 }

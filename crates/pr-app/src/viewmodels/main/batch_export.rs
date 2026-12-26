@@ -17,7 +17,9 @@ use pr_core::text::{eq_ignore_case, ignore_case_key};
 use super::export::failure_reason;
 use super::notify_move::SinkAction;
 use super::state::{ChangeSet, EventStatus, MainEvent, MainViewModel};
-use crate::coordinators::export::{EXPORT_THREAD, ExportEvent, ExportFailure, ExportOptions, Exported, JpegExporter};
+use crate::coordinators::export::{
+    ChosenOptions, EXPORT_THREAD, ExportEvent, ExportFailure, ExportOptions, Exported, JpegExporter,
+};
 use crate::coordinators::presenter::state::PresentRequest;
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::feature_texts::ExportText;
@@ -116,10 +118,12 @@ impl MainViewModel {
             previews: Vec::new(),
         });
         let file_system = Arc::clone(&self.file_system);
+        let chosen = self.chosen_options();
         let inbox = self.inbox.clone();
         self.runner.run(
             EXPORT_THREAD,
             Box::new(move || {
+                let options = chosen.resolve();
                 let stats = catch_job(
                     || {
                         Ok(sources
@@ -129,7 +133,11 @@ impl MainViewModel {
                     },
                     Err,
                 );
-                inbox.send(MainEvent::Export(ExportEvent::Planned { id: ticket, stats }));
+                inbox.send(MainEvent::Export(ExportEvent::Planned {
+                    id: ticket,
+                    stats,
+                    options,
+                }));
             }),
         );
         self.show_export_progress()
@@ -157,6 +165,7 @@ impl MainViewModel {
         &mut self,
         ticket: u64,
         stats: Result<Vec<Option<FileStat>>, String>,
+        options: ExportOptions,
     ) -> ChangeSet {
         let Some(run) = self
             .export
@@ -189,7 +198,8 @@ impl MainViewModel {
         for (item, stat) in run.items.iter_mut().zip(stats) {
             item.seen = stat;
         }
-        let format = run.options.format;
+        run.options = options;
+        let format = options.format;
         let all = run.items.len();
         run.items.retain(|item| item.seen.is_some());
         let photos = run.items.len();
@@ -242,7 +252,7 @@ impl MainViewModel {
         let source = item.source.clone();
         let planned = item.seen.map(|seen| (Arc::clone(&self.file_system), seen));
         let (options, cancel) = (run.options, run.cancel.clone());
-        self.start_export_job(exporter, source, options, cancel, planned);
+        self.start_export_job(exporter, source, ChosenOptions::Known(options), cancel, planned);
         self.show_export_progress()
     }
 

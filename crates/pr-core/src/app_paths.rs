@@ -101,6 +101,11 @@ impl AppPaths {
         self.user_root().join("presets.json")
     }
 
+    /// Rust-only: the last export options and the named export presets, shared by every window.
+    pub fn export_file(&self) -> PathBuf {
+        self.user_root().join("export.json")
+    }
+
     /// Rust-only: layout choice and panel flags, next to `config.json`.
     pub fn workspace_file(&self) -> PathBuf {
         self.config_file
@@ -276,6 +281,7 @@ mod tests {
         assert_eq!(p.edits_file(), app.join("edits.json"));
         assert_eq!(p.edit_locals_dir(), app.join("edit-locals"));
         assert_eq!(p.presets_file(), app.join("presets.json"));
+        assert_eq!(p.export_file(), app.join("export.json"));
         assert_eq!(p.workspace_file(), app.join("workspace.json"));
         let isolated = AppPaths::new(&local(), Some(r"D:\data"), true);
         assert_eq!(isolated.xmp_backup_dir(), PathBuf::from(r"D:\data\xmp-backup"));
@@ -285,6 +291,7 @@ mod tests {
         assert_eq!(isolated.edits_file(), PathBuf::from(r"D:\data\edits.json"));
         assert_eq!(isolated.edit_locals_dir(), PathBuf::from(r"D:\data\edit-locals"));
         assert_eq!(isolated.presets_file(), PathBuf::from(r"D:\data\presets.json"));
+        assert_eq!(isolated.export_file(), PathBuf::from(r"D:\data\export.json"));
         assert_eq!(isolated.workspace_file(), PathBuf::from(r"D:\data\workspace.json"));
     }
 

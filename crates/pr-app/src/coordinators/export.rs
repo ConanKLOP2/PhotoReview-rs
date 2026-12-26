@@ -8,11 +8,14 @@
 //! shows, and only of the picture they were made for.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use pr_core::abstractions::FileStat;
-use pr_core::edit::export_format::ExportFormat;
+pub use pr_core::edit::export_settings::ExportOptions;
+use pr_core::edit::export_settings::{ExportChanges, ExportSettings, ExportStore};
 use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange};
 use pr_core::edit::versions::Version;
+use pr_core::library::json_store::StoreError;
 use pr_core::sync::CancelToken;
 
 use super::develop::{EditAnswer, EditLook, EditSource};
@@ -20,30 +23,42 @@ use super::develop::{EditAnswer, EditLook, EditSource};
 /// Thread name of the export job.
 pub const EXPORT_THREAD: &str = "PhotoReviewRs.Export";
 
+/// Thread name of the reads and writes of `export.json`.
+pub const EXPORT_SETTINGS_THREAD: &str = "PhotoReviewRs.ExportSettings";
+
 /// The JPEG qualities the menu offers.
 pub const QUALITY_CHOICES: [i32; 4] = [100, 92, 85, 75];
 
 /// The longest sides the menu offers; `None` keeps the size of the photo.
 pub const LONG_SIDE_CHOICES: [Option<i32>; 5] = [None, Some(4096), Some(2560), Some(2048), Some(1600)];
 
-/// The options of one export. Kept for the session only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ExportOptions {
-    pub format: ExportFormat,
-    /// Of a JPEG; the other formats do not lose anything.
-    pub quality: i32,
-    /// A photo with a longer side is made smaller; a smaller one is never enlarged.
-    pub longest_side: Option<i32>,
+/// The options of a job: known, or still in the store because its first read has not answered.
+#[derive(Debug)]
+pub enum ChosenOptions {
+    Known(ExportOptions),
+    /// `changes`: what was chosen meanwhile.
+    Stored {
+        store: Arc<ExportStore>,
+        changes: ExportChanges,
+    },
 }
 
-impl Default for ExportOptions {
-    fn default() -> Self {
-        Self {
-            format: ExportFormat::Jpeg,
-            quality: 92,
-            longest_side: None,
+impl ChosenOptions {
+    /// Reads the store when the options are not known: call it on a worker only. A store that cannot be read gives the
+    /// defaults with the changes.
+    pub fn resolve(self) -> ExportOptions {
+        match self {
+            Self::Known(options) => options,
+            Self::Stored { store, changes } => changes.over(store.load().map(|read| read.last).unwrap_or_default()),
         }
     }
+}
+
+/// What a job of `export.json` reports to the view model.
+#[derive(Debug)]
+pub enum ExportSettingsEvent {
+    Loaded(Result<ExportSettings, StoreError>),
+    Written(Result<(), StoreError>),
 }
 
 /// The edit an export applies: what the screen shows.
@@ -149,6 +164,8 @@ pub enum ExportEvent {
     Planned {
         id: u64,
         stats: Result<Vec<Option<FileStat>>, String>,
+        /// The options of the whole batch.
+        options: ExportOptions,
     },
     Stage {
         id: u64,

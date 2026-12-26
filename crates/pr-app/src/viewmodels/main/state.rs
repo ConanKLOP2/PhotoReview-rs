@@ -52,7 +52,7 @@ use super::workspace::{WorkspaceEvent, WorkspaceState};
 use crate::coordinators::batch_files::BatchFilesEvent;
 use crate::coordinators::develop::{EditSource, ToneRenderer};
 use crate::coordinators::duplicate_cleanup::{DuplicateCleanupController, DuplicateCleanupEvent};
-use crate::coordinators::export::ExportEvent;
+use crate::coordinators::export::{ExportEvent, ExportSettingsEvent};
 use crate::coordinators::file_action_gate::{FileActionGate, GateTurn};
 use crate::coordinators::file_actions::recycle::{FileActionController, FileActionEvent, TextSource};
 use crate::coordinators::folder_load::state::{FolderLoadCoordinator, FolderLoadEvent};
@@ -730,6 +730,8 @@ pub enum MainEvent {
     Library(LibraryEvent),
     /// Rust-only (E6): the running JPEG export moved on or ended.
     Export(ExportEvent),
+    /// Rust-only (E4): `export.json` was read or written.
+    ExportSettings(ExportSettingsEvent),
     /// Rust-only: the blend was planned, moved on or ended.
     Merge(MergeEvent),
     /// Rust-only (E4): a recipe was read or stored, or the save delay elapsed.
@@ -1570,6 +1572,7 @@ impl MainViewModel {
             && self.searches.idle()
             && self.roots.idle()
             && !self.is_exporting()
+            && self.export_settings_idle()
             && !self.is_merging()
             && !self.edit_busy()
             && !self.workspace_outstanding()
@@ -1635,6 +1638,7 @@ impl MainViewModel {
             MainEvent::Searches(event) => self.handle_searches_event(event),
             MainEvent::Library(event) => self.handle_library_event(event),
             MainEvent::Export(event) => self.handle_export_event(event),
+            MainEvent::ExportSettings(event) => self.handle_export_settings_event(event),
             MainEvent::Merge(event) => self.handle_merge_event(event),
             MainEvent::Edit(event) => self.handle_edit_event(event),
             MainEvent::Versions(event) => self.handle_versions_event(event),
@@ -1716,6 +1720,10 @@ impl MainViewModel {
             .contains(crate::viewmodels::viewer_state::ViewerProperty::DisplayZoomPercent)
         {
             result.merge(self.refresh_overlay());
+        }
+        // Rust-only (E4): the export options are read once a photo is on screen, not on the startup path.
+        if changes.contains(PresenterChanges::CURRENT_IMAGE) {
+            self.read_export_settings();
         }
         // Rust-only (E4): edit mode follows the photo on screen. Every presentation passes here.
         result.merge(self.sync_edit_mode());

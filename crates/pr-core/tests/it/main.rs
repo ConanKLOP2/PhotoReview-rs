@@ -35,6 +35,7 @@ mod edit_recipe;
 mod edit_srgb_icc;
 mod edit_store;
 mod edit_versions;
+mod export_settings;
 mod external_editor_rules;
 mod file_action_errors;
 mod file_action_types;

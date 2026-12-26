@@ -559,6 +559,11 @@ impl MainViewModel {
             self.keep_export_waiter(waiter);
             return false;
         }
+        // Rust-only (E4): the export options are being written.
+        if self.export_settings_writing() {
+            self.keep_export_settings_waiter(waiter);
+            return false;
+        }
         // Rust-only: so does a running blend.
         if self.is_merging() {
             self.keep_merge_waiter(waiter);
@@ -1240,6 +1245,8 @@ impl MainViewModel {
                 || self.edit_retry_waiting()
                 // Rust-only (W4).
                 || self.workspace_outstanding()
+                // Rust-only (E4): the export options.
+                || self.export_settings_writing()
                 || self.library_follow().is_some_and(|follow| follow.is_outstanding())
         };
         let defer = defer || exporting || merging || library;

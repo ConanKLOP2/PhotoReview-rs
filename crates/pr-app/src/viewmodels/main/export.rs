@@ -5,12 +5,17 @@
 //! - A window close cancels the export and waits for `Done`. File commands do not wait for an export.
 //! - The export of a selection is a queue over that one job (`batch_export`); it takes the current edit only.
 //! - Stored versions of the photo in edit mode are exported by one such job, which reports every file at its end.
+//! - The last options and the presets are in `export.json` (E4): read once a photo is on screen, written after a change,
+//!   one write at a time. A job started before the read answered reads the options itself.
 
 use std::cell::RefCell;
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
 use pr_core::abstractions::{FileStat, FileSystem, UiAction};
+use pr_core::edit::export_settings::{ExportChanges, ExportPreset, ExportStore};
+use pr_core::library::json_store::StoreError;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::eq_ignore_case;
@@ -20,12 +25,13 @@ use super::selection::PhotoCommand;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::EditLook;
 use crate::coordinators::export::{
-    EXPORT_THREAD, ExportEvent, ExportFailure, ExportOptions, ExportStage, Exported, JpegExporter, LONG_SIDE_CHOICES,
-    QUALITY_CHOICES, VersionExport, VersionExportJob, run_export, run_version_export,
+    ChosenOptions, EXPORT_SETTINGS_THREAD, EXPORT_THREAD, ExportEvent, ExportFailure, ExportOptions,
+    ExportSettingsEvent, ExportStage, Exported, JpegExporter, LONG_SIDE_CHOICES, QUALITY_CHOICES, VersionExport,
+    VersionExportJob, run_export, run_version_export,
 };
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::feature_texts::{ExportText, FeatureText, text_for};
-use crate::localization::{batch_export_texts, batch_texts, merge_texts};
+use crate::localization::{batch_export_texts, batch_texts, export_texts, merge_texts};
 use crate::menus::export::{ExportMenuAction, ExportMenuState};
 
 /// The export on its way.
@@ -36,6 +42,34 @@ struct Running {
     stage: ExportStage,
 }
 
+/// `export.json` of one window: what was read from it and what still has to be written.
+#[derive(Default)]
+struct Remembered {
+    store: Option<Arc<ExportStore>>,
+    /// The one read was started.
+    asked: bool,
+    /// It answered.
+    loaded: bool,
+    presets: Vec<ExportPreset>,
+    /// Chosen before the read answered: applied over what it brings.
+    early: ExportChanges,
+    /// Not handed to a write yet.
+    unwritten: ExportChanges,
+    /// The write on its way.
+    writing: Option<ExportChanges>,
+    failure_shown: bool,
+    /// Close waiters that wait for the write.
+    waiters: RefCell<Vec<UiAction>>,
+}
+
+/// What the log takes of a store error: the text of an I/O error may name a path.
+fn without_paths(error: &StoreError) -> String {
+    match error {
+        StoreError::Io(error) => format!("{:?}", error.kind()),
+        other => other.to_string(),
+    }
+}
+
 /// The exporter of one window and what it is doing.
 #[derive(Default)]
 pub(super) struct ExportState {
@@ -43,6 +77,7 @@ pub(super) struct ExportState {
     running: Option<Running>,
     next_id: u64,
     options: ExportOptions,
+    remembered: Remembered,
     /// The export of the selected photos (`batch_export`), from the key to its report.
     pub(super) batch: Option<BatchExport>,
     /// Close waiters that wait for the export to end.
@@ -53,6 +88,158 @@ impl MainViewModel {
     /// Connect the exporter. Without one there is no export command.
     pub fn set_exporter(&mut self, exporter: Arc<dyn JpegExporter>) {
         self.export.exporter = Some(exporter);
+    }
+
+    /// Connects `export.json`. Once, before the first photo; nothing is read until one is on screen.
+    pub fn set_export_store(&mut self, store: Arc<ExportStore>) {
+        self.export.remembered.store = Some(store);
+    }
+
+    /// Starts the one read of `export.json`, once a photo is on screen.
+    pub(super) fn read_export_settings(&mut self) {
+        if self.export.remembered.asked || self.is_closed || self.presenter.current_image().is_none() {
+            return;
+        }
+        let Some(store) = self.export.remembered.store.clone() else {
+            return;
+        };
+        self.export.remembered.asked = true;
+        let inbox = self.inbox.clone();
+        self.runner.run(
+            EXPORT_SETTINGS_THREAD,
+            Box::new(move || {
+                let result = catch_job(|| store.load(), |text| Err(StoreError::Io(io::Error::other(text))));
+                inbox.send(MainEvent::ExportSettings(ExportSettingsEvent::Loaded(result)));
+            }),
+        );
+    }
+
+    /// The options for a job that starts now.
+    pub(super) fn chosen_options(&self) -> ChosenOptions {
+        let remembered = &self.export.remembered;
+        match &remembered.store {
+            Some(store) if !remembered.loaded => ChosenOptions::Stored {
+                store: Arc::clone(store),
+                changes: remembered.early,
+            },
+            _ => ChosenOptions::Known(self.export.options),
+        }
+    }
+
+    fn change_export_options(&mut self, changes: ExportChanges) {
+        self.export.options = changes.over(self.export.options);
+        let remembered = &mut self.export.remembered;
+        if remembered.store.is_none() {
+            return;
+        }
+        if !remembered.loaded {
+            remembered.early = remembered.early.then(changes);
+        }
+        remembered.unwritten = remembered.unwritten.then(changes);
+        self.write_export_settings();
+    }
+
+    /// One write at a time: what is chosen while it runs goes into the next one.
+    fn write_export_settings(&mut self) {
+        let remembered = &mut self.export.remembered;
+        if remembered.writing.is_some() || remembered.unwritten.is_empty() {
+            return;
+        }
+        let Some(store) = remembered.store.clone() else {
+            return;
+        };
+        let changes = std::mem::take(&mut remembered.unwritten);
+        remembered.writing = Some(changes);
+        let inbox = self.inbox.clone();
+        self.runner.run(
+            EXPORT_SETTINGS_THREAD,
+            Box::new(move || {
+                let result = catch_job(
+                    || store.remember(changes),
+                    |text| Err(StoreError::Io(io::Error::other(text))),
+                );
+                inbox.send(MainEvent::ExportSettings(ExportSettingsEvent::Written(result)));
+            }),
+        );
+    }
+
+    pub(super) fn handle_export_settings_event(&mut self, event: ExportSettingsEvent) -> ChangeSet {
+        match event {
+            ExportSettingsEvent::Loaded(result) => {
+                let remembered = &mut self.export.remembered;
+                remembered.loaded = true;
+                match result {
+                    Ok(read) => {
+                        remembered.presets = read.presets;
+                        self.export.options = remembered.early.over(read.last);
+                    }
+                    Err(error) => {
+                        let text = format!("Export settings could not be read: {}", without_paths(&error));
+                        self.log.error(&text, None);
+                    }
+                }
+                ChangeSet::default()
+            }
+            ExportSettingsEvent::Written(result) => {
+                let sent = self.export.remembered.writing.take().unwrap_or_default();
+                let mut changes = ChangeSet::default();
+                match result {
+                    Ok(()) => self.write_export_settings(),
+                    Err(error) => {
+                        let text = format!("Export settings could not be saved: {}", without_paths(&error));
+                        self.log.error(&text, None);
+                        // Kept for the next write; only a newer choice starts one.
+                        let remembered = &mut self.export.remembered;
+                        let newer = !remembered.unwritten.is_empty();
+                        remembered.unwritten = sent.then(remembered.unwritten);
+                        if !std::mem::replace(&mut remembered.failure_shown, true) {
+                            let text = self.with_ctx(|ctx| export_texts::settings_not_saved(ctx.texts.code()));
+                            changes = self.set_failure_status(&text);
+                        }
+                        if newer {
+                            self.write_export_settings();
+                        }
+                    }
+                }
+                if self.export.remembered.writing.is_none() {
+                    let waiters = std::mem::take(self.export.remembered.waiters.get_mut());
+                    for waiter in waiters {
+                        self.when_file_action_idle(waiter);
+                    }
+                }
+                changes
+            }
+        }
+    }
+
+    /// A window close waits for this.
+    pub(super) fn export_settings_writing(&self) -> bool {
+        self.export.remembered.writing.is_some()
+    }
+
+    pub(super) fn keep_export_settings_waiter(&self, waiter: UiAction) {
+        self.export.remembered.waiters.borrow_mut().push(waiter);
+    }
+
+    /// No read and no write of `export.json` is on its way.
+    pub(super) fn export_settings_idle(&self) -> bool {
+        let remembered = &self.export.remembered;
+        remembered.writing.is_none() && (!remembered.asked || remembered.loaded)
+    }
+
+    /// Makes the preset of this name the current options; nothing is exported. Nothing happens for a name not read.
+    pub fn apply_export_preset(&mut self, name: &str) -> ChangeSet {
+        let options = self
+            .export
+            .remembered
+            .presets
+            .iter()
+            .find(|preset| eq_ignore_case(&preset.name, name))
+            .map(|preset| preset.options);
+        if let Some(options) = options {
+            self.change_export_options(ExportChanges::all(options));
+        }
+        ChangeSet::default()
     }
 
     /// True from the key that starts an export until its end was applied.
@@ -97,7 +284,7 @@ impl MainViewModel {
         let Some(source) = self.export_source() else {
             return ChangeSet::default();
         };
-        let options = self.export.options;
+        let options = self.chosen_options();
         self.start_export_job(exporter, source, options, CancelToken::new(), None);
         self.show_export_progress()
     }
@@ -108,7 +295,7 @@ impl MainViewModel {
         &mut self,
         exporter: Arc<dyn JpegExporter>,
         source: String,
-        options: ExportOptions,
+        options: ChosenOptions,
         cancel: CancelToken,
         planned: Option<(Arc<dyn FileSystem>, FileStat)>,
     ) {
@@ -142,7 +329,7 @@ impl MainViewModel {
                             edits.as_deref(),
                             unsaved,
                             source,
-                            options,
+                            options.resolve(),
                             &cancel,
                             &|stage| progress.send(MainEvent::Export(ExportEvent::Stage { id, stage })),
                         )
@@ -223,6 +410,7 @@ impl MainViewModel {
             unsaved,
             options: self.export.options,
         };
+        let options = self.chosen_options();
         // The export decodes the sensor data itself.
         self.presenter.release_raw_sensor();
         let id = self.next_export_id();
@@ -241,6 +429,10 @@ impl MainViewModel {
                 let progress = inbox.clone();
                 let results = catch_job(
                     || {
+                        let job = VersionExportJob {
+                            options: options.resolve(),
+                            ..job
+                        };
                         run_version_export(exporter.as_ref(), &store, edits.as_deref(), job, &cancel, &|stage| {
                             progress.send(MainEvent::Export(ExportEvent::Stage { id, stage }))
                         })
@@ -307,6 +499,7 @@ impl MainViewModel {
         Some(ExportMenuState {
             language: self.with_ctx(|ctx| ctx.texts.code().to_owned()),
             options: self.export.options,
+            presets: self.export.remembered.presets.clone(),
             running: self.is_exporting(),
         })
     }
@@ -318,15 +511,24 @@ impl MainViewModel {
             ExportMenuAction::Cancel => {
                 self.cancel_export();
             }
-            ExportMenuAction::Format(format) => self.export.options.format = format,
+            ExportMenuAction::Format(format) => self.change_export_options(ExportChanges {
+                format: Some(format),
+                ..ExportChanges::default()
+            }),
             ExportMenuAction::Quality(quality) => {
                 if QUALITY_CHOICES.contains(&quality) {
-                    self.export.options.quality = quality;
+                    self.change_export_options(ExportChanges {
+                        quality: Some(quality),
+                        ..ExportChanges::default()
+                    });
                 }
             }
             ExportMenuAction::LongestSide(side) => {
                 if LONG_SIDE_CHOICES.contains(&side) {
-                    self.export.options.longest_side = side;
+                    self.change_export_options(ExportChanges {
+                        longest_side: Some(side),
+                        ..ExportChanges::default()
+                    });
                 }
             }
         }
@@ -335,8 +537,8 @@ impl MainViewModel {
 
     pub(super) fn handle_export_event(&mut self, event: ExportEvent) -> ChangeSet {
         match event {
-            ExportEvent::Planned { id, stats } => {
-                let changes = self.on_batch_export_planned(id, stats);
+            ExportEvent::Planned { id, stats, options } => {
+                let changes = self.on_batch_export_planned(id, stats, options);
                 self.release_export_waiters();
                 changes
             }

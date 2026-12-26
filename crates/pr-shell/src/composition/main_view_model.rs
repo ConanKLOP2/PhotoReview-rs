@@ -16,6 +16,7 @@ use pr_app::viewmodels::main::{LibraryDeps, MainViewModel};
 use pr_core::abstractions::{DialogService, UiScheduler};
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::catalog::types::CatalogEntry;
+use pr_core::edit::export_settings::ExportStore;
 use pr_core::edit::preset::PresetStore;
 use pr_core::edit::store::EditStore;
 use pr_core::library::collections::CollectionStore;
@@ -429,6 +430,11 @@ pub fn create_main_view_model(
     )));
     // Rust-only (E6): Ctrl+E and the "Export" menu.
     view_model.set_exporter(services.jpeg_exporter()?);
+    // Rust-only (E4): the last export options and presets, read once a photo is on screen.
+    view_model.set_export_store(Arc::new(ExportStore::new(
+        services.file_system(),
+        services.paths().export_file(),
+    )));
     // Rust-only: "Blend exposures" of the workspace.
     view_model.set_merger(services.merger()?);
     if let Some(gate) = index_gate {

@@ -24,6 +24,8 @@ use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::WorkspaceView;
 use pr_app::workspace::panels::{self, PanelAction, PanelKind, ShellSnapshot};
 use pr_app::workspace::scene::{ItemKind, SceneItem};
+use pr_core::edit::export_format::ExportFormat;
+use pr_core::edit::export_settings::{ExportChanges, ExportStore};
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
 use pr_core::edit::local_store::{LocalStore, LocalsKey};
 use pr_core::edit::recipe::{CropRecipe, EditRecipe};
@@ -1315,4 +1317,27 @@ fn a_spot_searched_when_a_version_without_masks_is_applied_is_still_added() {
     assert!(rig.env.vm.pending_spots().is_empty());
     assert_eq!(rig.env.vm.spots().len(), 1);
     assert_eq!(rig.recipe().temperature, 3);
+}
+
+#[test]
+fn a_version_export_before_the_options_were_read_uses_the_stored_ones() {
+    let (mut rig, exporter, _) = exporting(None);
+    let store = Arc::new(ExportStore::new(
+        Arc::new(PhysicalFileSystem),
+        rig.env.paths.export_file(),
+    ));
+    let changes = ExportChanges {
+        format: Some(ExportFormat::Png16),
+        ..ExportChanges::default()
+    };
+    store.remember(changes).expect("seed export.json");
+    rig.env.vm.set_export_store(store);
+    let view = rig.env.vm.versions_view().expect("view");
+
+    rig.env.vm.export_version(&view.photo, view.folder_epoch, 3);
+    settle(&mut rig.env);
+
+    let requests = lock(&exporter.requests).clone();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].options.format, ExportFormat::Png16);
 }
