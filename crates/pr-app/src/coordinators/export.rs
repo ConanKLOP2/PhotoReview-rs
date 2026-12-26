@@ -32,7 +32,7 @@ pub const QUALITY_CHOICES: [i32; 4] = [100, 92, 85, 75];
 /// The longest sides the menu offers; `None` keeps the size of the photo.
 pub const LONG_SIDE_CHOICES: [Option<i32>; 5] = [None, Some(4096), Some(2560), Some(2048), Some(1600)];
 
-/// The options of a job: known, or still in the store because its first read has not answered.
+/// The options of a job: known, or still in the store because its first read has not answered or has failed.
 #[derive(Debug)]
 pub enum ChosenOptions {
     Known(ExportOptions),
@@ -44,14 +44,24 @@ pub enum ChosenOptions {
 }
 
 impl ChosenOptions {
-    /// Reads the store when the options are not known: call it on a worker only. A store that cannot be read gives the
-    /// defaults with the changes.
-    pub fn resolve(self) -> ExportOptions {
+    /// Reads the store when the options are not known: call it on a worker only. A damaged or newer file gives the
+    /// defaults with the changes; a failure that [`may_read_later`] is returned.
+    pub fn resolve(self) -> Result<ExportOptions, StoreError> {
         match self {
-            Self::Known(options) => options,
-            Self::Stored { store, changes } => changes.over(store.load().map(|read| read.last).unwrap_or_default()),
+            Self::Known(options) => Ok(options),
+            Self::Stored { store, changes } => match store.load() {
+                Ok(read) => Ok(changes.over(read.last)),
+                Err(error) if may_read_later(&error) => Err(error),
+                Err(_) => Ok(changes.over(ExportOptions::default())),
+            },
         }
     }
+}
+
+/// A read of `export.json` that failed this way may work the next time: until then a stored watermark is not known,
+/// so nothing is exported.
+pub fn may_read_later(error: &StoreError) -> bool {
+    matches!(error, StoreError::Busy | StoreError::Io(_))
 }
 
 /// What a job of `export.json` reports to the view model.
@@ -122,6 +132,10 @@ pub enum ExportFailure {
     Decode(String),
     Process(String),
     Write(String),
+    /// The watermark that was asked for cannot be drawn: nothing is exported without it.
+    Watermark(String),
+    /// `export.json` could not be read, so a stored watermark would be missing: nothing is exported.
+    SettingsUnreadable,
 }
 
 /// Reads a photo and writes its export.
@@ -164,8 +178,8 @@ pub enum ExportEvent {
     Planned {
         id: u64,
         stats: Result<Vec<Option<FileStat>>, String>,
-        /// The options of the whole batch.
-        options: ExportOptions,
+        /// The options of the whole batch; `None`: `export.json` could not be read.
+        options: Option<ExportOptions>,
     },
     Stage {
         id: u64,
@@ -313,7 +327,7 @@ pub fn run_version_export(
     let request = |edit, version| ExportRequest {
         source: source.clone(),
         edit,
-        options,
+        options: options.clone(),
         version,
     };
     // Each file: its version, and `Some` when it has no request.

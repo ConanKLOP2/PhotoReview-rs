@@ -19,10 +19,11 @@ use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
 use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::localization::feature_texts::{self, ExportText, FeatureText};
-use pr_app::localization::{batch_edit_texts, batch_export_texts, batch_rating_texts, batch_texts};
+use pr_app::localization::{batch_edit_texts, batch_export_texts, batch_rating_texts, batch_texts, export_texts};
 use pr_app::menus::edit::EditAction;
 use pr_app::viewmodels::main::{MainEvent, SelectKind, WorkspaceStore};
 use pr_app::workspace::layout::WorkspaceView;
+use pr_core::edit::export_settings::ExportStore;
 use pr_core::edit::preset::PresetValues;
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
@@ -567,7 +568,7 @@ fn a_report_of_another_export_is_ignored() {
     rig.env.inbox.send(MainEvent::Export(ExportEvent::Planned {
         id: u64::MAX,
         stats: Ok(Vec::new()),
-        options: ExportOptions::default(),
+        options: Some(ExportOptions::default()),
     }));
     rig.env.pump();
 
@@ -575,6 +576,34 @@ fn a_report_of_another_export_is_ignored() {
     assert!(rig.env.vm.is_exporting());
     rig.env.settle();
     assert_eq!(lock(&rig.exporter.calls).len(), 3);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_batch_with_unreadable_export_settings_asks_and_exports_nothing() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let mut rig = Rig::with_three();
+    let file = rig.env.paths.export_file();
+    std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
+    std::fs::write(&file, r#"{"version":1}"#).expect("export.json");
+    rig.env
+        .vm
+        .set_export_store(Arc::new(ExportStore::new(Arc::new(PhysicalFileSystem), file.clone())));
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&file)
+        .expect("hold the file");
+
+    rig.env.vm.export_current();
+    rig.env.settle();
+    drop(held);
+
+    assert_eq!(rig.confirmations(), Vec::new());
+    assert!(lock(&rig.exporter.calls).is_empty());
+    assert!(!rig.env.vm.is_exporting());
+    assert_eq!(rig.status(), export_texts::settings_unreadable("en"));
 }
 
 #[test]

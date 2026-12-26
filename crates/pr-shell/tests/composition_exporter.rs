@@ -13,6 +13,7 @@ use pr_app::coordinators::export::{
 use pr_app::coordinators::lens_lookup::{LensAnswers, LensBackend};
 use pr_core::abstractions::{FileSystem, NullLog, SourceReadPriority};
 use pr_core::edit::export_format::ExportFormat;
+use pr_core::edit::export_settings::{Watermark, WatermarkAnchor, WatermarkSource};
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape, Spot, SpotMode};
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::identify;
@@ -31,6 +32,7 @@ use pr_imaging::exif_summary::{ExifRational, ExifSummary};
 use pr_imaging::metadata_reader::{ExifRead, ExifReader};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
 use pr_imaging::raw_linear::{HighlightMode, LinearImage, LinearRawDecoder};
+use pr_imaging::watermark::WatermarkRaster;
 use pr_platform_win::wic::export::{ExportContent, ExportError};
 use pr_platform_win::wic::export_exif::ExportExif;
 use pr_shell::composition::exporter::{FullRawDecode, WicJpegExporter};
@@ -1333,4 +1335,199 @@ fn an_export_corrects_by_the_lens_database_as_the_screen_does_and_refuses_withou
         assert!(results[1].is_ok(), "{results:?}");
         assert_eq!(lock(&encoded).len(), 1);
     }
+}
+
+/// What the fake raster was asked to draw: the mark and the size of the picture.
+type Drawn = Arc<Mutex<Vec<(Watermark, i32, i32)>>>;
+
+/// Gives one white pixel for every watermark, or refuses.
+struct Raster {
+    refuses: bool,
+    calls: Drawn,
+}
+
+impl WatermarkRaster for Raster {
+    fn raster(&self, mark: &Watermark, width: i32, height: i32) -> Result<PixelBuffer, String> {
+        lock(&self.calls).push((mark.clone(), width, height));
+        if self.refuses {
+            return Err("no picture".to_owned());
+        }
+        let mut pixel = PixelBuffer::allocate(1, 1, PixelLayout::Pbgra32).expect("allocate");
+        pixel.bytes_mut().expect("bytes").fill(u8::MAX);
+        Ok(pixel)
+    }
+}
+
+/// The request with a watermark in the bottom right corner at 60 percent.
+fn marked(mut request: ExportRequest) -> ExportRequest {
+    request.options.watermark = Some(Arc::new(Watermark {
+        source: WatermarkSource::Image {
+            path: r"C:\logos\me.png".to_owned(),
+        },
+        anchor: WatermarkAnchor::BottomRight,
+        size: 20,
+        opacity: 60,
+        margin: 3,
+    }));
+    request
+}
+
+/// The flat grey picture with the mark of [`marked`] on it once: white at 60 percent over 100 is 193.
+fn marked_once(bytes: &[u8]) {
+    let (rest, last) = bytes.split_at(bytes.len() - 4);
+    assert_eq!(last, [193, 193, 193, GREY]);
+    assert!(rest.iter().all(|&byte| byte == GREY));
+}
+
+/// [`exporter`] with a fake raster that records its calls.
+fn with_raster(exporter: WicJpegExporter, refuses: bool) -> (WicJpegExporter, Drawn) {
+    let calls = Drawn::default();
+    let raster = Raster {
+        refuses,
+        calls: Arc::clone(&calls),
+    };
+    (exporter.with_raster(Box::new(raster)), calls)
+}
+
+#[test]
+fn a_watermark_leaves_the_decoded_picture_unchanged() {
+    let disk = disk();
+    disk.add_file(RAW_SOURCE, b"original");
+    let decoded = picture(16, 8, false).expect("picture");
+    let held = Arc::clone(&decoded);
+    // A RAW with the full decode on: its picture comes from the closure, which keeps holding it, like a cache.
+    let full: FullRawDecode = Box::new(move |_: &str, _: &CancelToken| Some(Ok(Arc::clone(&held))));
+    let encoded = Encoded::default();
+    let seen = Arc::clone(&encoded);
+    let exporter = WicJpegExporter::new(disk, Arc::new(Decoder::default()), full, Box::new(|_: &str| None))
+        .with_encoder(Box::new(
+            move |pixels: Arc<PixelBuffer>, _: &ExportOptions, _: &ExportExif, _: &CancelToken| {
+                lock(&seen).push(pixels.bytes().expect("bytes").to_vec());
+                jpeg_content()
+            },
+        ));
+    let (exporter, _) = with_raster(exporter, false);
+
+    run(&exporter, &marked(request(RAW_SOURCE))).expect("export");
+
+    marked_once(&lock(&encoded)[0]);
+    let kept = decoded.platform_image().as_pixels().expect("pixels");
+    assert!(kept.bytes().expect("bytes").iter().all(|&byte| byte == GREY));
+}
+
+#[test]
+fn every_file_of_one_decode_is_marked_once_from_one_raster() {
+    let decoder = Arc::new(Decoder::default());
+    let (exporter, encoded) = exporter(disk(), decoder.clone());
+    let (exporter, calls) = with_raster(exporter, false);
+    let requests = [
+        marked(request(SOURCE)),
+        marked(of_version(2, b"original", ExportEdit::default())),
+        marked(of_version(3, b"original", ExportEdit::default())),
+    ];
+
+    let results = each(&exporter, &requests);
+
+    assert_eq!(results, [written("a.jpg"), written("a v2.jpg"), written("a v3.jpg")]);
+    let encoded = lock(&encoded);
+    assert_eq!(encoded.len(), 3);
+    encoded.iter().for_each(|bytes| marked_once(bytes));
+    assert_eq!(lock(&calls).len(), 1);
+    assert_eq!(*lock(&decoder.calls), 1);
+}
+
+#[test]
+fn another_size_or_another_mark_of_one_decode_is_drawn_anew() {
+    let (exporter, _) = exporter(disk(), Arc::default());
+    let (exporter, calls) = with_raster(exporter, false);
+    // An edited file comes out smaller, like a crop.
+    let exporter = exporter.with_renderer(Box::new(
+        |pixels: Arc<PixelBuffer>, look: &Look, _: RenderScale, _: &CancelToken| {
+            if look.tone.exposure == 0 {
+                return Ok(pixels);
+            }
+            let mut small = PixelBuffer::allocate(8, 4, PixelLayout::Bgr32).expect("allocate");
+            small.bytes_mut().expect("bytes").fill(GREY);
+            Ok(Arc::new(small))
+        },
+    ));
+    let mut requests = [
+        marked(request(SOURCE)),
+        marked(of_version(2, b"original", ExportEdit::default())),
+        marked(of_version(3, b"original", exposed(100))),
+    ];
+    for request in &mut requests[1..] {
+        Arc::make_mut(request.options.watermark.as_mut().expect("a mark")).opacity = 100;
+    }
+
+    let results = each(&exporter, &requests);
+
+    assert_eq!(results, [written("a.jpg"), written("a v2.jpg"), written("a v3.jpg")]);
+    let mark = |at: usize| requests[at].options.watermark.as_deref().expect("a mark").clone();
+    assert_eq!(*lock(&calls), [(mark(0), 16, 8), (mark(1), 16, 8), (mark(2), 8, 4)]);
+}
+
+#[test]
+#[ignore = "native: needs WIC"]
+fn the_watermark_is_drawn_on_the_resized_picture() {
+    let (exporter, encoded) = exporter(disk(), Arc::default());
+    let (exporter, calls) = with_raster(exporter, false);
+    let mut small = marked(request(SOURCE));
+    small.options.longest_side = Some(8);
+
+    run(&exporter, &small).expect("export");
+
+    let mark = small.options.watermark.as_deref().expect("a mark").clone();
+    assert_eq!(*lock(&calls), [(mark, 8, 4)]);
+    let encoded = lock(&encoded);
+    let bytes = &encoded[0];
+    assert_eq!(bytes.len(), 8 * 4 * 4);
+    // One white pixel at 60 percent in the corner, not scaled with the picture.
+    assert_eq!(bytes[bytes.len() - 4..][..3], [193, 193, 193]);
+    assert_eq!(bytes[..3], [GREY; 3]);
+}
+
+#[test]
+fn without_a_watermark_nothing_is_drawn() {
+    let (exporter, encoded) = exporter(disk(), Arc::default());
+    let (exporter, calls) = with_raster(exporter, true);
+
+    run(&exporter, &request(SOURCE)).expect("export");
+
+    assert!(lock(&encoded)[0].iter().all(|&byte| byte == GREY));
+    assert!(lock(&calls).is_empty());
+}
+
+#[test]
+fn a_watermark_that_cannot_be_drawn_leaves_no_file_and_no_folder() {
+    let disk = disk();
+    let (refusing, encoded) = exporter(disk.clone(), Arc::default());
+    let (refusing, _) = with_raster(refusing, true);
+
+    let result = run(&refusing, &marked(request(SOURCE)));
+
+    assert_eq!(result, Err(ExportFailure::Watermark("no picture".to_owned())));
+
+    // Switched on with nothing to draw: refused before the raster is asked.
+    let (empty, empty_encoded) = exporter(disk.clone(), Arc::default());
+    let (empty, asked) = with_raster(empty, false);
+    let mut blank = marked(request(SOURCE));
+    Arc::make_mut(blank.options.watermark.as_mut().expect("a mark")).source =
+        WatermarkSource::Image { path: String::new() };
+    let result = run(&empty, &blank);
+    assert!(matches!(result, Err(ExportFailure::Watermark(_))), "{result:?}");
+    assert!(lock(&asked).is_empty());
+    assert!(lock(&empty_encoded).is_empty());
+
+    // The raster of the product: a picture that is missing or too large is refused before anything is decoded.
+    let (product, product_encoded) = exporter(disk.clone(), Arc::default());
+    let missing = run(&product, &marked(request(SOURCE)));
+    assert!(matches!(missing, Err(ExportFailure::Watermark(_))), "{missing:?}");
+    disk.add_file(r"C:\logos\me.png", &vec![0; 20 * 1024 * 1024 + 1]);
+    let large = run(&product, &marked(request(SOURCE)));
+    assert!(matches!(large, Err(ExportFailure::Watermark(_))), "{large:?}");
+
+    assert!(lock(&encoded).is_empty());
+    assert!(lock(&product_encoded).is_empty());
+    assert!(!disk.directory_exists(Path::new(FOLDER)));
 }

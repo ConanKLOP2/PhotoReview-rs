@@ -6,7 +6,7 @@
 //! - The export of a selection is a queue over that one job (`batch_export`); it takes the current edit only.
 //! - Stored versions of the photo in edit mode are exported by one such job, which reports every file at its end.
 //! - The last options and the presets are in `export.json` (E4): read once a photo is on screen, written after a change,
-//!   one write at a time. A job started before the read answered reads the options itself.
+//!   one write at a time. A job started before the read answered, or after it failed, reads the options itself.
 
 use std::cell::RefCell;
 use std::io;
@@ -27,7 +27,7 @@ use crate::coordinators::develop::EditLook;
 use crate::coordinators::export::{
     ChosenOptions, EXPORT_SETTINGS_THREAD, EXPORT_THREAD, ExportEvent, ExportFailure, ExportOptions,
     ExportSettingsEvent, ExportStage, Exported, JpegExporter, LONG_SIDE_CHOICES, QUALITY_CHOICES, VersionExport,
-    VersionExportJob, run_export, run_version_export,
+    VersionExportJob, may_read_later, run_export, run_version_export,
 };
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::feature_texts::{ExportText, FeatureText, text_for};
@@ -50,6 +50,8 @@ struct Remembered {
     asked: bool,
     /// It answered.
     loaded: bool,
+    /// It failed: what the file holds is still not known.
+    unread: bool,
     presets: Vec<ExportPreset>,
     /// Chosen before the read answered: applied over what it brings.
     early: ExportChanges,
@@ -118,24 +120,24 @@ impl MainViewModel {
     pub(super) fn chosen_options(&self) -> ChosenOptions {
         let remembered = &self.export.remembered;
         match &remembered.store {
-            Some(store) if !remembered.loaded => ChosenOptions::Stored {
+            Some(store) if !remembered.loaded || remembered.unread => ChosenOptions::Stored {
                 store: Arc::clone(store),
-                changes: remembered.early,
+                changes: remembered.early.clone(),
             },
-            _ => ChosenOptions::Known(self.export.options),
+            _ => ChosenOptions::Known(self.export.options.clone()),
         }
     }
 
     fn change_export_options(&mut self, changes: ExportChanges) {
-        self.export.options = changes.over(self.export.options);
+        self.export.options = changes.over(std::mem::take(&mut self.export.options));
         let remembered = &mut self.export.remembered;
         if remembered.store.is_none() {
             return;
         }
-        if !remembered.loaded {
-            remembered.early = remembered.early.then(changes);
+        if !remembered.loaded || remembered.unread {
+            remembered.early = std::mem::take(&mut remembered.early).then(changes.clone());
         }
-        remembered.unwritten = remembered.unwritten.then(changes);
+        remembered.unwritten = std::mem::take(&mut remembered.unwritten).then(changes);
         self.write_export_settings();
     }
 
@@ -149,7 +151,7 @@ impl MainViewModel {
             return;
         };
         let changes = std::mem::take(&mut remembered.unwritten);
-        remembered.writing = Some(changes);
+        remembered.writing = Some(changes.clone());
         let inbox = self.inbox.clone();
         self.runner.run(
             EXPORT_SETTINGS_THREAD,
@@ -172,13 +174,21 @@ impl MainViewModel {
                     Ok(read) => {
                         remembered.presets = read.presets;
                         self.export.options = remembered.early.over(read.last);
+                        ChangeSet::default()
                     }
                     Err(error) => {
+                        remembered.unread = true;
                         let text = format!("Export settings could not be read: {}", without_paths(&error));
                         self.log.error(&text, None);
+                        let told = if may_read_later(&error) {
+                            export_texts::settings_read_again
+                        } else {
+                            export_texts::settings_not_read
+                        };
+                        let text = self.with_ctx(|ctx| told(ctx.texts.code()));
+                        self.set_failure_status(&text)
                     }
                 }
-                ChangeSet::default()
             }
             ExportSettingsEvent::Written(result) => {
                 let sent = self.export.remembered.writing.take().unwrap_or_default();
@@ -191,7 +201,7 @@ impl MainViewModel {
                         // Kept for the next write; only a newer choice starts one.
                         let remembered = &mut self.export.remembered;
                         let newer = !remembered.unwritten.is_empty();
-                        remembered.unwritten = sent.then(remembered.unwritten);
+                        remembered.unwritten = sent.then(std::mem::take(&mut remembered.unwritten));
                         if !std::mem::replace(&mut remembered.failure_shown, true) {
                             let text = self.with_ctx(|ctx| export_texts::settings_not_saved(ctx.texts.code()));
                             changes = self.set_failure_status(&text);
@@ -235,7 +245,7 @@ impl MainViewModel {
             .presets
             .iter()
             .find(|preset| eq_ignore_case(&preset.name, name))
-            .map(|preset| preset.options);
+            .map(|preset| preset.options.clone());
         if let Some(options) = options {
             self.change_export_options(ExportChanges::all(options));
         }
@@ -250,7 +260,7 @@ impl MainViewModel {
     /// The exporter and the chosen options; `None` without an exporter.
     pub(super) fn exporter(&self) -> Option<(Arc<dyn JpegExporter>, ExportOptions)> {
         let exporter = self.export.exporter.clone()?;
-        Some((exporter, self.export.options))
+        Some((exporter, self.export.options.clone()))
     }
 
     /// A new id for an export job or for the planning of a batch.
@@ -324,12 +334,13 @@ impl MainViewModel {
                                 Some(_) => {}
                             }
                         }
+                        let options = options.resolve().map_err(|_| ExportFailure::SettingsUnreadable)?;
                         run_export(
                             exporter.as_ref(),
                             edits.as_deref(),
                             unsaved,
                             source,
-                            options.resolve(),
+                            options,
                             &cancel,
                             &|stage| progress.send(MainEvent::Export(ExportEvent::Stage { id, stage })),
                         )
@@ -408,7 +419,7 @@ impl MainViewModel {
             picture,
             only,
             unsaved,
-            options: self.export.options,
+            options: self.export.options.clone(),
         };
         let options = self.chosen_options();
         // The export decodes the sensor data itself.
@@ -429,10 +440,13 @@ impl MainViewModel {
                 let progress = inbox.clone();
                 let results = catch_job(
                     || {
-                        let job = VersionExportJob {
-                            options: options.resolve(),
-                            ..job
+                        let Ok(options) = options.resolve() else {
+                            return vec![VersionExport {
+                                version: None,
+                                result: Err(ExportFailure::SettingsUnreadable),
+                            }];
                         };
+                        let job = VersionExportJob { options, ..job };
                         run_version_export(exporter.as_ref(), &store, edits.as_deref(), job, &cancel, &|stage| {
                             progress.send(MainEvent::Export(ExportEvent::Stage { id, stage }))
                         })
@@ -498,7 +512,7 @@ impl MainViewModel {
         }
         Some(ExportMenuState {
             language: self.with_ctx(|ctx| ctx.texts.code().to_owned()),
-            options: self.export.options,
+            options: self.export.options.clone(),
             presets: self.export.remembered.presets.clone(),
             running: self.is_exporting(),
         })
@@ -739,6 +753,8 @@ pub(super) fn failure_reason(language: &str, failure: &ExportFailure) -> String 
         ExportFailure::Changed => return batch_export_texts::changed(language),
         ExportFailure::OtherPicture => return batch_export_texts::other_picture(language),
         ExportFailure::VersionGone => return batch_export_texts::version_gone(language),
+        ExportFailure::Watermark(detail) => return export_texts::watermark_failed(language, detail),
+        ExportFailure::SettingsUnreadable => return export_texts::settings_unreadable(language),
         ExportFailure::Canceled => FeatureText::Export(ExportText::Canceled),
         ExportFailure::EditUnreadable => FeatureText::Export(ExportText::EditUnreadable),
         ExportFailure::PhotoMissing => FeatureText::PhotoMissing,

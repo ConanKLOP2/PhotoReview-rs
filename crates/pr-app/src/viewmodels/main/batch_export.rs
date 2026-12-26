@@ -123,7 +123,7 @@ impl MainViewModel {
         self.runner.run(
             EXPORT_THREAD,
             Box::new(move || {
-                let options = chosen.resolve();
+                let options = chosen.resolve().ok();
                 let stats = catch_job(
                     || {
                         Ok(sources
@@ -165,7 +165,7 @@ impl MainViewModel {
         &mut self,
         ticket: u64,
         stats: Result<Vec<Option<FileStat>>, String>,
-        options: ExportOptions,
+        options: Option<ExportOptions>,
     ) -> ChangeSet {
         let Some(run) = self
             .export
@@ -189,6 +189,11 @@ impl MainViewModel {
                 return self.set_failure_status(&text);
             }
         };
+        let Some(options) = options else {
+            self.export.batch = None;
+            let text = self.with_ctx(|ctx| failure_reason(ctx.texts.code(), &ExportFailure::SettingsUnreadable));
+            return self.set_failure_status(&text);
+        };
         if !self.export_set_unchanged(epoch, list, &selected) {
             return self.refuse_changed_export();
         }
@@ -198,8 +203,8 @@ impl MainViewModel {
         for (item, stat) in run.items.iter_mut().zip(stats) {
             item.seen = stat;
         }
-        run.options = options;
         let format = options.format;
+        run.options = options;
         let all = run.items.len();
         run.items.retain(|item| item.seen.is_some());
         let photos = run.items.len();
@@ -251,7 +256,7 @@ impl MainViewModel {
         let exporter = Arc::clone(&run.exporter);
         let source = item.source.clone();
         let planned = item.seen.map(|seen| (Arc::clone(&self.file_system), seen));
-        let (options, cancel) = (run.options, run.cancel.clone());
+        let (options, cancel) = (run.options.clone(), run.cancel.clone());
         self.start_export_job(exporter, source, ChosenOptions::Known(options), cancel, planned);
         self.show_export_progress()
     }

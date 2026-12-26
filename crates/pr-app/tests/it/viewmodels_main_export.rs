@@ -21,7 +21,7 @@ use pr_app::menus::export::ExportMenuAction;
 use pr_core::abstractions::UiAction;
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_name::MERGED_FOLDER;
-use pr_core::edit::export_settings::{ExportChanges, ExportStore};
+use pr_core::edit::export_settings::{ExportChanges, ExportStore, Watermark, WatermarkAnchor, WatermarkSource};
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
 use pr_core::io::physical::PhysicalFileSystem;
@@ -435,6 +435,25 @@ fn each_failure_shows_a_failure_status() {
 }
 
 #[test]
+fn a_watermark_that_cannot_be_drawn_is_named_in_both_languages() {
+    let mut rig = Rig::new();
+    *lock(&rig.exporter.failure) = Some(ExportFailure::Watermark("no picture".to_owned()));
+
+    rig.env.vm.export_current();
+    rig.env.settle();
+
+    let reason = export_texts::watermark_failed("en", "no picture");
+    assert_eq!(reason, "The watermark could not be drawn: no picture");
+    assert_eq!(export_texts::watermark_failed("vi", "x"), "Không vẽ được watermark: x");
+    let line = sentence(ExportText::Failed {
+        file: "1.jpg",
+        reason: &reason,
+    });
+    assert_eq!(rig.env.vm.status_text(), line);
+    assert!(rig.env.vm.status_needs_attention());
+}
+
+#[test]
 fn a_panicking_exporter_releases_the_running_export() {
     let mut rig = Rig::new();
     rig.exporter.panics.store(true, Ordering::SeqCst);
@@ -521,7 +540,8 @@ fn chosen_quality_and_longest_side_reach_the_next_request() {
         ExportOptions {
             format: ExportFormat::Tiff16,
             quality: 75,
-            longest_side: Some(2048)
+            longest_side: Some(2048),
+            watermark: None,
         }
     );
 }
@@ -652,6 +672,7 @@ fn a_quality_chosen_before_the_read_keeps_the_stored_format() {
         format: ExportFormat::Tiff16,
         quality: 75,
         longest_side: None,
+        watermark: None,
     };
     assert_eq!(rig.options(), expected);
     let file = settings_file(&rig.env);
@@ -707,6 +728,79 @@ fn choices_made_during_a_write_go_into_one_next_write() {
 }
 
 #[test]
+fn settings_that_cannot_be_read_are_told() {
+    let mut rig = Rig::with_settings(|file| {
+        std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
+        std::fs::write(file, "not json").expect("a damaged export.json");
+    });
+    rig.env.settle();
+
+    assert_eq!(rig.env.vm.status_text(), export_texts::settings_not_read("en"));
+    assert_eq!(rig.options(), ExportOptions::default());
+}
+
+/// As a program that keeps `export.json` to itself does: the file cannot be read while this is held.
+#[cfg(windows)]
+fn hold_alone(file: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(file)
+        .expect("hold the file")
+}
+
+#[cfg(windows)]
+#[test]
+fn nothing_is_exported_while_the_settings_cannot_be_read() {
+    let mut rig = Rig::with_settings(stored_tiff);
+    let held = hold_alone(&settings_file(&rig.env));
+    rig.env.settle();
+    assert_eq!(rig.env.vm.status_text(), export_texts::settings_read_again("en"));
+    rig.choose(ExportMenuAction::Quality(75));
+    rig.env.settle();
+
+    rig.env.vm.export_current();
+    rig.env.settle();
+
+    assert!(rig.exporter.requests().is_empty());
+    let reason = export_texts::settings_unreadable("en");
+    assert!(
+        rig.env.vm.status_text().contains(&reason),
+        "{}",
+        rig.env.vm.status_text()
+    );
+
+    drop(held);
+    rig.env.vm.export_current();
+    rig.env.settle();
+
+    let requests = rig.exporter.requests();
+    assert_eq!(requests.len(), 1);
+    // The stored format, and what was chosen after the failed read.
+    assert_eq!(requests[0].options.format, ExportFormat::Tiff16);
+    assert_eq!(requests[0].options.quality, 75);
+}
+
+#[cfg(windows)]
+#[test]
+fn an_export_before_a_read_that_fails_writes_nothing() {
+    let mut rig = Rig::with_settings(stored_tiff);
+    rig.hold_settings();
+    let held = hold_alone(&settings_file(&rig.env));
+
+    rig.env.vm.export_current();
+    rig.env
+        .settle_holding("the export to end", &[EXPORT_SETTINGS_THREAD], |env| {
+            !env.vm.is_exporting()
+        });
+    drop(held);
+
+    assert!(rig.exporter.requests().is_empty());
+}
+
+#[test]
 fn a_failed_write_keeps_the_choice_and_is_shown_once() {
     let mut rig = Rig::with_settings(|file| {
         std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
@@ -734,9 +828,20 @@ fn a_preset_becomes_the_options_by_its_name_and_an_unknown_name_does_nothing() {
         format: ExportFormat::Jpeg,
         quality: 60,
         longest_side: Some(3000),
+        watermark: Some(Arc::new(Watermark {
+            source: WatermarkSource::Text {
+                text: "Me".to_owned(),
+                white: true,
+                shadow: true,
+            },
+            anchor: WatermarkAnchor::BottomRight,
+            size: 4,
+            opacity: 60,
+            margin: 3,
+        })),
     };
     let mut rig = Rig::with_settings(|file| {
-        store_at(file).save_preset("Web", web, None).expect("save");
+        store_at(file).save_preset("Web", web.clone(), None).expect("save");
     });
     rig.env.settle();
 
