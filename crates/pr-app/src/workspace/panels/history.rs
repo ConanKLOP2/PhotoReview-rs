@@ -173,6 +173,13 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
             _ => {}
         }
     }
+    // Drawn points are no parameter.
+    let mut only_curve = before.clone();
+    only_curve.develop.curve = after.develop.curve;
+    only_curve.develop.curves.clone_from(&after.develop.curves);
+    if before.develop.curves != after.develop.curves && only_curve == *after {
+        return text(WorkspaceText::PanelCurve);
+    }
     // Without corner light there is no midpoint: taking the light away is one change.
     let midpoint_dropped = before.lens.falloff != 0 && after.lens.falloff == 0;
     let (crop, values): (Vec<EditParam>, Vec<EditParam>) = EditParam::ALL

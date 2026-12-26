@@ -18,6 +18,7 @@
 //! | `export` | Rust-only (E6): the JPEG export |
 //! | `merge` | Rust-only: "Blend exposures" of the selected photos |
 //! | `edit` | Rust-only (E4): edit mode and its delayed saves |
+//! | `curve` | Rust-only: the tone curve drawn with the mouse in the workspace |
 //! | `versions` | Rust-only: the stored versions of the edits of the photo in edit mode |
 //! | `batch` | Rust-only (multi-select): the Delete of the selected photos and its Undo |
 //! | `batch_export` | Rust-only (multi-select): the export of the selected photos |
@@ -33,6 +34,7 @@ mod batch_export;
 mod batch_rating;
 mod collections;
 pub mod commands;
+mod curve;
 mod edit;
 mod export;
 mod keywords;

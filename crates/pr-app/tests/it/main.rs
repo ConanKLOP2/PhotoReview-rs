@@ -306,6 +306,7 @@ mod workspace_brush;
 mod workspace_click_zoom;
 mod workspace_colour_mix;
 mod workspace_crop;
+mod workspace_curve;
 mod workspace_data_panels;
 mod workspace_develop;
 mod workspace_filmstrip;
