@@ -58,6 +58,7 @@ fn mask(place: Where, Added(sharpness, noise, clarity): Added) -> Arc<Mask> {
             from: Point { x: from, y: 0 },
             to: Point { x: to, y: 0 },
         },
+        range: None,
         tone: MaskTone {
             sharpness,
             noise,

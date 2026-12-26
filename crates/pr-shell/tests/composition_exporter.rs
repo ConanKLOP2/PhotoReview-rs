@@ -348,6 +348,7 @@ fn an_export_of_a_photo_with_only_a_mask_equals_the_screen_render() {
             from: Point { x: 0, y: 0 },
             to: Point { x: 100_000, y: 0 },
         },
+        range: None,
         tone: MaskTone {
             exposure: 100,
             saturation: 40,
@@ -433,6 +434,7 @@ fn an_export_with_lens_mask_presence_tone_crop_and_turn_equals_the_screen_render
             from: Point { x: 0, y: 0 },
             to: Point { x: 100_000, y: 0 },
         },
+        range: None,
         tone: MaskTone {
             exposure: 100,
             saturation: 40,
@@ -1051,6 +1053,7 @@ fn spots_masks_and_lens_values_are_exported_on_the_sensor_picture() {
             from: Point { x: 50_000, y: 0 },
             to: Point { x: 50_000, y: 60_000 },
         },
+        range: None,
         tone: MaskTone {
             exposure: 100,
             ..MaskTone::default()

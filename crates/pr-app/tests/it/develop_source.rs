@@ -587,6 +587,7 @@ fn masked() -> EditRecipe {
             from: Point { x: 0, y: 0 },
             to: Point { x: 0, y: 50_000 },
         },
+        range: None,
         tone: MaskTone {
             exposure: -50,
             ..MaskTone::default()

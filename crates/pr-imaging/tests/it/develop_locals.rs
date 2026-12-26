@@ -32,6 +32,7 @@ fn left_mask(tone: MaskTone) -> Mask {
             from: Point { x: 20_000, y: 0 },
             to: Point { x: 50_000, y: 0 },
         },
+        range: None,
         tone,
     }
 }

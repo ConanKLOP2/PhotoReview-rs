@@ -386,6 +386,7 @@ fn masked(count: i32, first: i32) -> Look {
                     angle: 3_000,
                     feather: 50,
                 },
+                range: None,
                 tone: MaskTone {
                     exposure: 20 + 10 * index + if index == 0 { first } else { 0 },
                     shadows: 30,
@@ -534,6 +535,7 @@ fn painted(strokes: &[Arc<Stroke>], exposure: i32) -> Look {
         shape: Shape::Brush {
             strokes: strokes.to_vec(),
         },
+        range: None,
         tone: MaskTone {
             exposure,
             shadows: 30,

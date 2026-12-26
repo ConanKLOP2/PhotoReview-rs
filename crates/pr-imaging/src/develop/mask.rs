@@ -251,13 +251,15 @@ enum WeightArea {
     },
     /// A brush that changed from one stage to the next keeps what drawing on needs: 3 bytes a pixel.
     Painting(Box<BrushRaster>),
+    /// The whole photo.
+    All,
 }
 
 impl WeightArea {
     /// Bytes of the raster planes it holds.
     fn raster_bytes(&self) -> usize {
         match self {
-            Self::Linear { .. } | Self::Radial { .. } => 0,
+            Self::Linear { .. } | Self::Radial { .. } | Self::All => 0,
             Self::Brush { mask, .. } => mask.len(),
             Self::Painting(raster) => raster.mask.len() + raster.under.len() + raster.top.len(),
         }
@@ -306,6 +308,7 @@ impl MaskWeight {
                     mask: raster.mask,
                 }
             }
+            Shape::All => WeightArea::All,
         };
         Ok(Self {
             area: Arc::new(area),
@@ -345,6 +348,7 @@ impl MaskWeight {
             }
             WeightArea::Brush { source, size, mask } => sample_plane(mask, *size, *source, x, y),
             WeightArea::Painting(raster) => raster.sample(x, y),
+            WeightArea::All => 1.0,
         };
         if self.invert { 1.0 - weight } else { weight }
     }

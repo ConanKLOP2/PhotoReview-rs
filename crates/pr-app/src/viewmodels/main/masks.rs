@@ -176,7 +176,7 @@ fn brush_load(masks: &[Arc<Mask>]) -> (usize, usize) {
         .iter()
         .filter_map(|mask| match &mask.shape {
             Shape::Brush { strokes } => Some(strokes),
-            Shape::Linear { .. } | Shape::Radial { .. } => None,
+            Shape::Linear { .. } | Shape::Radial { .. } | Shape::All => None,
         })
         .flatten()
         .fold((0, 0), |(strokes, points), stroke| {
@@ -271,6 +271,7 @@ fn new_mask(kind: MaskKind) -> Mask {
         on: true,
         invert: false,
         shape,
+        range: None,
         tone: MaskTone::default(),
     }
 }

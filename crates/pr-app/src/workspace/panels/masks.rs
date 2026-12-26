@@ -187,7 +187,8 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
                 name: match mask.shape {
                     Shape::Brush { .. } => workspace_texts::brush_name(code, at + 1),
                     Shape::Radial { .. } => workspace_texts::mask_name(code, true, at + 1),
-                    Shape::Linear { .. } => workspace_texts::mask_name(code, false, at + 1),
+                    // Nothing creates a mask of the whole photo yet; its name comes with the step that does.
+                    Shape::Linear { .. } | Shape::All => workspace_texts::mask_name(code, false, at + 1),
                 },
                 on: mask.on,
                 selected: mask_tool.is_some_and(|tool| tool.selected == at),
