@@ -13,16 +13,23 @@
 //!
 //! The three steps are one table per channel, 4096 entries spread evenly over `sqrt(sample)` so that the dark end, where
 //! the curve is steep, gets the most of them. A reduced base averages the samples, that is in linear light.
+//!
+//! [`make_base16`] is the same development with 16 bits a channel, for an export of a look that holds nothing else than
+//! sensor values, a crop and quarter turns ([`sensor_values_only`]): it has one entry for every sample value.
 
 use std::fmt;
 
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout};
 use crate::raw_linear::LinearImage;
 
+use super::Look;
+use super::geometry::{pixel_steps, turned_size};
 use super::lut::{Shape, white_balance_stops};
 use super::render::worker_count;
 
 pub use pr_core::edit::recipe::{RAW_EXPOSURE_LIMIT, RAW_RECOVERY_LIMIT, RawRecipe};
+
+use pr_core::edit::recipe::CropRect;
 
 const PIXEL: usize = BYTES_PER_PIXEL as usize;
 
@@ -163,6 +170,33 @@ pub fn reduce_linear(image: &LinearImage, max_pixels: i64) -> Result<Option<Line
     }))
 }
 
+/// The development of one recipe, the same for a table of any width.
+struct Development {
+    shape: Shape,
+    /// The linear gain of each channel in the order blue, green, red.
+    gains: [f64; 3],
+}
+
+impl Development {
+    /// `recipe` is clamped already.
+    fn new(scale: f32, recipe: RawRecipe) -> Self {
+        let scale = f64::from(scale);
+        let exposure = f64::from(recipe.exposure) / 100.0;
+        let stops = white_balance_stops(recipe.temperature, recipe.tint);
+        let largest = stops.into_iter().fold(f64::NEG_INFINITY, f64::max);
+        let white = encode(scale * (exposure + largest).exp2()).max(1.0);
+        Self {
+            shape: Shape::highlights_only(white, -recipe.recovery),
+            gains: stops.map(|stop| scale * (exposure + stop).exp2()),
+        }
+    }
+
+    /// The encoded value, `0..=1`, of the sample `share` of 65535 in a channel of `gain`.
+    fn value(&self, share: f64, gain: f64) -> f64 {
+        self.shape.tone(encode(share * gain))
+    }
+}
+
 /// One table per channel in the order blue, green, red, indexed by the square root of a sample.
 struct Tables {
     channels: [[u8; ENTRIES]; 3],
@@ -173,20 +207,14 @@ struct Tables {
 impl Tables {
     /// `recipe` is clamped already.
     fn new(scale: f32, recipe: RawRecipe) -> Self {
-        let scale = f64::from(scale);
-        let exposure = f64::from(recipe.exposure) / 100.0;
-        let stops = white_balance_stops(recipe.temperature, recipe.tint);
-        let largest = stops.into_iter().fold(f64::NEG_INFINITY, f64::max);
-        let white = encode(scale * (exposure + largest).exp2()).max(1.0);
-        let shape = Shape::highlights_only(white, -recipe.recovery);
+        let development = Development::new(scale, recipe);
         let last = (ENTRIES - 1) as f64;
-        let channels = stops.map(|stop| {
-            let gain = scale * (exposure + stop).exp2();
+        let channels = development.gains.map(|gain| {
             let mut table = [0u8; ENTRIES];
             for (index, slot) in table.iter_mut().enumerate() {
                 let root = index as f64 / last;
                 // The toned value is in 0..=1, so the conversion cannot truncate.
-                *slot = (shape.tone(encode(root * root * gain)) * 255.0).round() as u8;
+                *slot = (development.value(root * root, gain) * 255.0).round() as u8;
             }
             table
         });
@@ -273,5 +301,219 @@ impl Painter<'_> {
                 to.copy_from_slice(&self.tables.pixel(mean));
             }
         }
+    }
+}
+
+/// An upright picture of 16 bits a channel: red, green, blue, row by row.
+pub struct RgbU16 {
+    width: i32,
+    height: i32,
+    data: Vec<u16>,
+}
+
+impl RgbU16 {
+    /// `None` unless both sides are positive and `data` holds three samples for each pixel.
+    pub fn new(width: i32, height: i32, data: Vec<u16>) -> Option<Self> {
+        let pixels = usize::try_from(width)
+            .ok()?
+            .checked_mul(usize::try_from(height).ok()?)?;
+        (pixels > 0 && pixels.checked_mul(SAMPLES) == Some(data.len())).then_some(Self { width, height, data })
+    }
+
+    pub fn width(&self) -> i32 {
+        self.width
+    }
+
+    pub fn height(&self) -> i32 {
+        self.height
+    }
+
+    pub fn data(&self) -> &[u16] {
+        &self.data
+    }
+
+    pub fn data_mut(&mut self) -> &mut [u16] {
+        &mut self.data
+    }
+}
+
+impl fmt::Debug for RgbU16 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "RgbU16({} x {})", self.width, self.height)
+    }
+}
+
+/// `look` changes nothing but what [`make_base16`] does: the sensor values, the crop and quarter turns. No lens
+/// correction, neither of the file nor of the database, is asked for or given.
+pub fn sensor_values_only(look: &Look) -> bool {
+    let mut rest = look.clone();
+    rest.raw = RawRecipe::default();
+    rest.crop = None;
+    rest.geometry.turns = 0;
+    look.raw.is_on() && look.raw.profile == 0 && look.profile.is_none() && look.database.is_none() && rest.is_neutral()
+}
+
+/// The picture of `image` developed by the sensor values of `look`, cropped and turned as `look` says, at full size and
+/// with 16 bits a channel. Every other value of `look` is ignored: ask [`sensor_values_only`] first. The samples of
+/// `image` are reused; only a quarter turn takes a second buffer.
+pub fn make_base16(image: LinearImage, look: &Look) -> Result<RgbU16, RawBaseError> {
+    let (width, height) = checked_sides(&image)?;
+    let sides = (image.width, image.height);
+    let development = Development::new(image.scale, look.raw.clamped());
+    // Every value is in 0..=1, so the conversion cannot truncate.
+    let channels = development.gains.map(|gain| {
+        (0..=u16::MAX)
+            .map(|sample| (development.value(f64::from(sample) / 65_535.0, gain) * 65_535.0).round() as u16)
+            .collect::<Vec<u16>>()
+    });
+    let mut data = image.rgb;
+    let [blues, greens, reds] = &channels;
+    for_rows(&mut data, width * SAMPLES, width * height, |_, band| {
+        for pixel in band.chunks_exact_mut(SAMPLES) {
+            pixel[0] = reds[usize::from(pixel[0])];
+            pixel[1] = greens[usize::from(pixel[1])];
+            pixel[2] = blues[usize::from(pixel[2])];
+        }
+    });
+
+    let rect = look.crop.map_or(
+        CropRect {
+            x: 0,
+            y: 0,
+            width: sides.0,
+            height: sides.1,
+        },
+        |crop| crop.rect(sides.0, sides.1),
+    );
+    let turns = look.geometry.clamped().turns;
+    let (out_width, out_height) = turned_size(rect.width, rect.height, turns);
+    // The rectangle lies inside the image.
+    let index = |value: i32| usize::try_from(value).unwrap_or(0);
+    if turns == 0 {
+        if !rect.is_full(sides.0, sides.1) {
+            let row = index(rect.width) * SAMPLES;
+            // Each row moves towards the start, past none that is still to be read.
+            for y in 0..index(rect.height) {
+                let from = ((index(rect.y) + y) * width + index(rect.x)) * SAMPLES;
+                data.copy_within(from..from + row, y * row);
+            }
+            data.truncate(row * index(rect.height));
+            // The rest of the sensor picture is not needed while the file is written.
+            data.shrink_to_fit();
+        }
+    } else {
+        let (origin, right, down) = pixel_steps(rect, turns);
+        let length = index(out_width) * index(out_height) * SAMPLES;
+        let mut turned = reserved(length)?;
+        turned.resize(length, 0);
+        // A step of one column and of one row of the result, in pixels of the source.
+        let stride = i64::try_from(width).unwrap_or(i64::MAX);
+        let across = right.1 * stride + right.0;
+        let first = origin.1 * stride + origin.0;
+        let next_row = down.1 * stride + down.0;
+        let row = index(out_width) * SAMPLES;
+        for_rows(
+            &mut turned,
+            row,
+            index(out_width) * index(out_height),
+            |first_row, band| {
+                for (y, line) in band.chunks_exact_mut(row).enumerate() {
+                    let mut at = first + i64::try_from(first_row + y).unwrap_or(0) * next_row;
+                    for to in line.chunks_exact_mut(SAMPLES) {
+                        let start = usize::try_from(at).unwrap_or(0) * SAMPLES;
+                        to.copy_from_slice(&data[start..start + SAMPLES]);
+                        at += across;
+                    }
+                }
+            },
+        );
+        data = turned;
+    }
+    Ok(RgbU16 {
+        width: out_width,
+        height: out_height,
+        data,
+    })
+}
+
+/// An empty vector with room for `length` samples.
+fn reserved(length: usize) -> Result<Vec<u16>, RawBaseError> {
+    let mut samples: Vec<u16> = Vec::new();
+    samples.try_reserve_exact(length).map_err(|_| {
+        RawBaseError::Pixels(PixelBufferError::OutOfMemory {
+            byte_count: i64::try_from(length.saturating_mul(2)).unwrap_or(i64::MAX),
+        })
+    })?;
+    Ok(samples)
+}
+
+/// `picture` reduced to `width` x `height`, neither larger than its own: every pixel of the result is the mean of the
+/// area of the picture it covers, in the encoded values.
+pub fn reduce_rgb16(picture: &RgbU16, width: i32, height: i32) -> Result<RgbU16, RawBaseError> {
+    if width <= 0 || height <= 0 || width > picture.width || height > picture.height {
+        return Err(RawBaseError::InvalidImage);
+    }
+    // All sides are positive.
+    let side = |value: i32| u64::from(value.unsigned_abs());
+    let from = (side(picture.width), side(picture.height));
+    let to = (side(width), side(height));
+    let row = usize::try_from(width).unwrap_or(0) * SAMPLES;
+    let length = row * usize::try_from(height).unwrap_or(0);
+    let mut data = reserved(length)?;
+    data.resize(length, 0);
+    let line = usize::try_from(picture.width).unwrap_or(0) * SAMPLES;
+    // In units of one `to`th of a source pixel a source pixel is `to` long and a pixel of the result `from`.
+    let covered = |at: u64, from: u64, to: u64| {
+        let (start, end) = (at * from, (at + 1) * from);
+        (start / to..end.div_ceil(to))
+            .map(move |source| (source, ((source + 1) * to).min(end) - (source * to).max(start)))
+    };
+    let total = from.0 * from.1;
+    let pixels = usize::try_from(picture.width).unwrap_or(0) * usize::try_from(picture.height).unwrap_or(0);
+    for_rows(&mut data, row, pixels, |first_row, band| {
+        let mut sums = vec![0u64; row];
+        for (y, target) in band.chunks_exact_mut(row).enumerate() {
+            sums.fill(0);
+            for (source_row, row_weight) in covered((first_row + y) as u64, from.1, to.1) {
+                let start = usize::try_from(source_row).unwrap_or(0) * line;
+                let samples = &picture.data[start..start + line];
+                for (x, sum) in sums.chunks_exact_mut(SAMPLES).enumerate() {
+                    for (column, weight) in covered(x as u64, from.0, to.0) {
+                        let at = usize::try_from(column).unwrap_or(0) * SAMPLES;
+                        for (total, &sample) in sum.iter_mut().zip(&samples[at..at + SAMPLES]) {
+                            *total += u64::from(sample) * weight * row_weight;
+                        }
+                    }
+                }
+            }
+            for (to, &sum) in target.iter_mut().zip(&sums) {
+                // The mean of `u16` samples fits a `u16`.
+                *to = u16::try_from((sum + total / 2) / total).unwrap_or(u16::MAX);
+            }
+        }
+    });
+    Ok(RgbU16 { width, height, data })
+}
+
+/// Runs `work` over bands of whole rows of `row` samples of `data`, with the first row of each, on as many threads as
+/// the `pixels` of the work are worth.
+fn for_rows(data: &mut [u16], row: usize, pixels: usize, work: impl Fn(usize, &mut [u16]) + Sync) {
+    // `chunks_mut(0)` panics.
+    if row == 0 || data.is_empty() {
+        return;
+    }
+    let rows = data.len() / row;
+    let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let threads = worker_count(i64::try_from(pixels).unwrap_or(i64::MAX), row, available);
+    if threads <= 1 {
+        work(0, data);
+    } else {
+        let band_rows = rows.div_ceil(threads).max(1);
+        std::thread::scope(|scope| {
+            for (index, band) in data.chunks_mut(row * band_rows).enumerate() {
+                let work = &work;
+                scope.spawn(move || work(index * band_rows, band));
+            }
+        });
     }
 }

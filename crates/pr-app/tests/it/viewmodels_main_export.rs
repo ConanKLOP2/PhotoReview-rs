@@ -64,6 +64,11 @@ impl JpegExporter for Exporter {
                 height: 4000,
                 bytes: 12,
                 preview_only: request.source.ends_with("raw.jpg"),
+                levels16: request
+                    .options
+                    .format
+                    .sixteen()
+                    .then_some(request.source.ends_with("raw.jpg")),
             }),
         }
     }
@@ -388,6 +393,35 @@ fn successful_export_status_names_the_file_and_the_pixel_size() {
     let status = rig.env.vm.status_text();
     assert!(status.starts_with("Exported 1.jpg (6000 × 4000, "), "{status}");
     assert!(!rig.env.vm.is_exporting());
+}
+
+#[test]
+fn a_16_bit_export_says_whether_the_file_holds_16_bits() {
+    // The fake exporter reports 16-bit samples for `raw.jpg` only.
+    for (file, format, note) in [
+        ("raw.jpg", ExportFormat::Tiff16, Some("Saved in 16 bit.")),
+        ("1.jpg", ExportFormat::Png16, Some("Saved with 8-bit levels.")),
+        ("1.jpg", ExportFormat::Tiff8, None),
+    ] {
+        let mut env = MainEnv::new();
+        env.vm.set_exporter(Arc::new(Exporter {
+            requests: Mutex::new(Vec::new()),
+            failure: Mutex::new(None),
+            panics: AtomicBool::new(false),
+        }));
+        let (folder, _) = env.images("album", &[file]);
+        env.open(&folder);
+        env.vm.apply_export_action(ExportMenuAction::Format(format));
+
+        env.vm.export_current();
+        env.settle();
+
+        let status = env.vm.status_text();
+        match note {
+            Some(note) => assert!(status.ends_with(note), "{status}"),
+            None => assert!(!status.contains("Saved"), "{status}"),
+        }
+    }
 }
 
 #[test]

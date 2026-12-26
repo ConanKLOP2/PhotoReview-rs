@@ -5,6 +5,7 @@ use std::fmt;
 use std::io::Write;
 
 use pr_core::catalog::explorer_types::Guid;
+use pr_imaging::develop::raw_base::RgbU16;
 
 pub use pr_imaging::decode_types::DecodeBox;
 pub use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
@@ -486,6 +487,33 @@ pub fn encode_png_rgb(
     native::encode_rgb_png(pixels, sixteen, canceled)
 }
 
+/// [`encode_png_rgb`] of the samples of `picture`, at 16 bits a channel.
+pub fn encode_png_rgb16(picture: &RgbU16, canceled: &dyn Fn() -> bool) -> Result<Option<Vec<u8>>, EncodeError> {
+    let byte_count = i64::try_from(picture.data().len().saturating_mul(2)).unwrap_or(i64::MAX);
+    if byte_count > i64::from(u32::MAX) {
+        return Err(EncodeError::TooLarge { byte_count });
+    }
+    native::encode_rgb16_png(picture, canceled)
+}
+
+/// The red, green and blue samples of `source` as `rows` takes them: in the byte order of the machine, which WIC reads.
+/// `None` for 8-bit rows or a `destination` that is too short.
+pub fn rgb16_to_png_row(rows: PngRows, source: &[u16], destination: &mut [u8]) -> Option<()> {
+    if rows == PngRows::Bgr24 || destination.len() < source.len() * 2 {
+        return None;
+    }
+    for (from, to) in source.chunks_exact(3).zip(destination.chunks_exact_mut(6)) {
+        let mut pixel = [from[0], from[1], from[2]];
+        if rows == PngRows::Bgr48 {
+            pixel.reverse();
+        }
+        for (sample, bytes) in pixel.into_iter().zip(to.chunks_exact_mut(2)) {
+            bytes.copy_from_slice(&sample.to_ne_bytes());
+        }
+    }
+    Some(())
+}
+
 /// `WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT` (`0x88982F80`): the PNG encoder offered another format than the one asked for.
 pub const WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT: i32 = 0x8898_2F80_u32 as i32;
 
@@ -575,10 +603,10 @@ pub(crate) mod native {
     use super::{
         BAND_BYTES, CONTAINER_FORMAT_PNG, CacheImageError, DPI, DecodeBox, E_FAIL, EncodeError, EncodePath,
         IMAGE_QUALITY_PROPERTY, PIXEL_FORMAT_24BPP_BGR, PIXEL_FORMAT_48BPP_RGB, PROPBAG2_TYPE_DATA, PixelBuffer,
-        PixelLayout, PngRows, VENDOR_MICROSOFT, VT_R4, WIC_BITMAP_ENCODER_NO_CACHE,
+        PixelLayout, PngRows, RgbU16, VENDOR_MICROSOFT, VT_R4, WIC_BITMAP_ENCODER_NO_CACHE,
         WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT, WicCacheImageInfo, bgrx32_to_bgr24, bgrx32_to_png_row, check_payload_len,
         guid_from_windows, guid_to_windows, image_quality_value, is_out_of_memory, plan_decode, plan_encode_path,
-        png_rows, rows_per_band, source_format, target_layout,
+        png_rows, rgb16_to_png_row, rows_per_band, source_format, target_layout,
     };
     use crate::wic::interop::{self, Com, ComStream, WicError};
     use pr_core::catalog::explorer_types::Guid;
@@ -882,13 +910,45 @@ pub(crate) mod native {
         sixteen: bool,
         canceled: &dyn Fn() -> bool,
     ) -> Result<Option<Vec<u8>>, EncodeError> {
+        let row = |rows: PngRows, y: usize, target: &mut [u8]| -> Result<(), EncodeError> {
+            let source = pixels.get_row(y as i32).map_err(|_| EncodeError::Disposed)?;
+            bgrx32_to_png_row(rows, source, target).map_err(|_| EncodeError::Com { hresult: E_FAIL })
+        };
+        encode_rows(pixels.width(), pixels.height(), sixteen, &row, canceled)
+    }
+
+    /// See [`super::encode_png_rgb16`].
+    pub(crate) fn encode_rgb16_png(
+        picture: &RgbU16,
+        canceled: &dyn Fn() -> bool,
+    ) -> Result<Option<Vec<u8>>, EncodeError> {
+        // Both sides of a picture are positive.
+        let samples = picture.width() as usize * 3;
+        let row = |rows: PngRows, y: usize, target: &mut [u8]| -> Result<(), EncodeError> {
+            let source = picture.data().get(y * samples..(y + 1) * samples);
+            source
+                .and_then(|source| rgb16_to_png_row(rows, source, target))
+                .ok_or(EncodeError::Com { hresult: E_FAIL })
+        };
+        encode_rows(picture.width(), picture.height(), true, &row, canceled)
+    }
+
+    /// Fills one row of the PNG, given its number, in the layout of the rows.
+    type RowWriter<'a> = dyn Fn(PngRows, usize, &mut [u8]) -> Result<(), EncodeError> + 'a;
+
+    /// The PNG of `width` x `height` pixels whose rows `row` writes.
+    fn encode_rows(
+        width: i32,
+        height: i32,
+        sixteen: bool,
+        row: &RowWriter<'_>,
+        canceled: &dyn Fn() -> bool,
+    ) -> Result<Option<Vec<u8>>, EncodeError> {
         // Release order (reverse of declaration): options, frame, encoder, factory, stream.
         let stream = ComStream::writable_memory();
         let factory = interop::create_factory().map_err(|e| encode_error(&e))?;
         let istream = stream.istream();
         let (encoder, frame, options) = new_frame(&factory, &CONTAINER_FORMAT_PNG, &istream)?;
-        let width = pixels.width();
-        let height = pixels.height();
         let mut accepted = guid_to_windows(if sixteen {
             &PIXEL_FORMAT_48BPP_RGB
         } else {
@@ -909,7 +969,7 @@ pub(crate) mod native {
         let total = height as usize;
         let row_bytes = width as usize * rows.pixel_bytes();
         let stride = u32::try_from(row_bytes).map_err(|_| EncodeError::TooLarge {
-            byte_count: pixels.byte_count(),
+            byte_count: i64::try_from(row_bytes).unwrap_or(i64::MAX),
         })?;
         let rows_per = (BAND_BYTES / row_bytes.max(1)).clamp(1, total.max(1));
         let mut band = vec![0u8; rows_per * row_bytes];
@@ -918,8 +978,7 @@ pub(crate) mod native {
             let lines = rows_per.min(total - y);
             let filled = &mut band[..lines * row_bytes];
             for (r, target) in filled.chunks_exact_mut(row_bytes).enumerate() {
-                let source = pixels.get_row((y + r) as i32).map_err(|_| EncodeError::Disposed)?;
-                bgrx32_to_png_row(rows, source, target).map_err(|_| EncodeError::Com { hresult: E_FAIL })?;
+                row(rows, y + r, target)?;
             }
             if canceled() {
                 return Ok(None);

@@ -216,7 +216,7 @@ fn straightened_steps(
 
 /// The pixel of the straightened photo under the pixel `(x, y)` of the result: `origin + x * right + y * down`, given as
 /// `(origin, right, down)`.
-fn pixel_steps(rect: CropRect, turns: i32) -> ((i64, i64), (i64, i64), (i64, i64)) {
+pub(super) fn pixel_steps(rect: CropRect, turns: i32) -> ((i64, i64), (i64, i64), (i64, i64)) {
     let (width, height) = (i64::from(rect.width), i64::from(rect.height));
     let (left, top) = (i64::from(rect.x), i64::from(rect.y));
     match turns {

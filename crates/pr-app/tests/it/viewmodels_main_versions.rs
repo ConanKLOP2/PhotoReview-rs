@@ -784,6 +784,7 @@ impl JpegExporter for VersionExporter {
             height: 40,
             bytes: 12,
             preview_only: false,
+            levels16: None,
         })
     }
 }

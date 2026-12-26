@@ -1981,6 +1981,7 @@ impl JpegExporter for Exports {
             height: 1,
             bytes: 1,
             preview_only: false,
+            levels16: None,
         })
     }
 }

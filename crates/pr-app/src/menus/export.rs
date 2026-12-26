@@ -119,7 +119,7 @@ pub fn entries(state: &ExportMenuState, settings: &AppSettings, route: RouteStat
         let mut note = item(
             "Export.Format16Note".to_owned(),
             MenuItemKind::Command,
-            export_texts::sixteen_note(&state.language),
+            export_texts::sixteen_menu_note(&state.language),
         );
         note.is_enabled = false;
         format.children.push(note);

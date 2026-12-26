@@ -1,6 +1,18 @@
 //! Tests for `pr_imaging::develop::raw_base` (Rust-only feature): there is no C# test to port.
 
-use pr_imaging::develop::raw_base::{RawBaseError, RawRecipe, make_base, reduce_linear};
+use std::sync::Arc;
+
+use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Range, RangeKind, Shape, Spot, SpotMode};
+use pr_core::edit::recipe::EditRecipe;
+use pr_core::sync::CancelToken;
+use pr_imaging::develop::raw_base::{
+    RawBaseError, RawRecipe, RgbU16, make_base, make_base16, reduce_linear, reduce_rgb16, sensor_values_only,
+};
+use pr_imaging::develop::render::render_look_owned;
+use pr_imaging::develop::{
+    CURVE_UNIT, ColorMix, CropRecipe, Curves, Detail, DevelopTone, Geometry, Grading, Grain, LensRecipe, Look,
+    Perspective, PointCurve, Presence, RenderScale, Vignette,
+};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_imaging::raw_linear::LinearImage;
 
@@ -287,4 +299,371 @@ fn reduced_sensor_data_is_the_mean_of_its_blocks_in_linear_light() {
         reduce_linear(&image(3, 1, 1.0, &[[1, 2, 3]]), 1),
         Err(RawBaseError::InvalidImage)
     );
+}
+
+/// A look of sensor values only.
+fn sensor_look(raw: RawRecipe) -> Look {
+    Look { raw, ..Look::default() }
+}
+
+/// `picture` (red, green, blue of 16 bits) and `base` (BGRX of 8 bits) are the same picture within one level.
+fn assert_within_one_level(picture: &RgbU16, base: &PixelBuffer, context: &str) {
+    assert_eq!(
+        (picture.width(), picture.height()),
+        (base.width(), base.height()),
+        "{context}"
+    );
+    let bytes = bytes_of(base);
+    assert_eq!(picture.data().len() / 3, bytes.len() / 4, "{context}");
+    for (at, (deep, shallow)) in picture.data().chunks_exact(3).zip(bytes.chunks_exact(4)).enumerate() {
+        for (channel, &sample) in deep.iter().enumerate() {
+            // 257 is odd: the rounding has no tie.
+            let level = (u32::from(sample) + 128) / 257;
+            let eight = u32::from(shallow[2 - channel]);
+            assert!(
+                level.abs_diff(eight) <= 1,
+                "{context}: pixel {at}, channel {channel}: {level} and {eight}"
+            );
+        }
+    }
+}
+
+#[test]
+fn sixteen_bits_agree_with_the_8_bit_base_within_one_level() {
+    for (scale, settings) in [
+        (1.0, recipe(0, 0, 0, 0)),
+        (1.0, recipe(150, 0, 0, 0)),
+        (1.0, recipe(-200, 0, 0, 0)),
+        (1.0, recipe(0, 60, -40, 0)),
+        (1.0, recipe(0, -100, 100, 0)),
+        (2.0, recipe(0, 0, 0, 100)),
+        (2.0, recipe(-100, 50, 0, 40)),
+        (8.0, recipe(300, 100, 100, 100)),
+    ] {
+        let base = make_base(&ramp(scale), &settings, 65_536).expect("base");
+        let picture = make_base16(ramp(scale), &sensor_look(settings)).expect("picture");
+
+        assert_within_one_level(&picture, &base, &format!("{settings:?}, scale {scale}"));
+    }
+}
+
+#[test]
+fn a_gradient_keeps_more_than_256_values_a_channel() {
+    let gradient = LinearImage {
+        width: 1024,
+        height: 1,
+        rgb: (0..1024u16).flat_map(|step| [step * 64; 3]).collect(),
+        scale: 1.0,
+    };
+
+    let picture = make_base16(gradient, &sensor_look(recipe(0, 0, 0, 0))).expect("picture");
+
+    for channel in 0..3 {
+        let mut values: Vec<u16> = picture.data().iter().skip(channel).step_by(3).copied().collect();
+        values.dedup();
+        assert_eq!(values.len(), 1024, "channel {channel}");
+    }
+}
+
+#[test]
+fn a_crop_and_each_turn_give_the_geometry_of_the_8_bit_picture() {
+    // Neighbours are at least three levels apart, so a pixel out of place shows.
+    let pattern = || LinearImage {
+        width: 7,
+        height: 5,
+        rgb: (0..35u16).flat_map(|at| [8_000 + at * 1_500; 3]).collect(),
+        scale: 1.0,
+    };
+    let crop = CropRecipe {
+        ratio_width: 1,
+        ratio_height: 1,
+        size: 800,
+        offset_x: 500,
+        offset_y: -500,
+    };
+    let neutral = recipe(0, 0, 0, 0);
+    for crop in [None, Some(crop)] {
+        for turns in 0..4 {
+            let look = Look {
+                crop,
+                geometry: Geometry {
+                    turns,
+                    ..Geometry::default()
+                },
+                ..sensor_look(neutral)
+            };
+            let base = make_base(&pattern(), &neutral, i64::MAX).expect("base");
+            let shown =
+                render_look_owned(Arc::new(base), &look, RenderScale::FULL, &CancelToken::new()).expect("render");
+
+            let picture = make_base16(pattern(), &look).expect("picture");
+
+            assert_within_one_level(&picture, &shown, &format!("crop {crop:?}, turns {turns}"));
+        }
+    }
+}
+
+#[test]
+fn only_sensor_values_a_crop_and_quarter_turns_take_16_bits() {
+    let raw = EditRecipe {
+        raw: recipe(50, 20, -10, 30),
+        ..EditRecipe::default()
+    };
+    let with = |change: &dyn Fn(&mut EditRecipe)| {
+        let mut changed = raw.clone();
+        change(&mut changed);
+        Look::of(&changed)
+    };
+    let crop = CropRecipe {
+        size: 500,
+        ..CropRecipe::default()
+    };
+
+    assert!(sensor_values_only(&with(&|_| {})));
+    assert!(sensor_values_only(&with(&|recipe| recipe.crop = Some(crop))));
+    for turns in 1..4 {
+        assert!(sensor_values_only(&with(&|recipe| {
+            recipe.geometry.turns = turns;
+            recipe.crop = Some(crop);
+        })));
+    }
+
+    let curves = Curves {
+        all: PointCurve(vec![(0, 0), (CURVE_UNIT / 2, 7_000), (CURVE_UNIT, CURVE_UNIT)]),
+        ..Curves::default()
+    };
+    let ranged = Mask {
+        on: true,
+        invert: false,
+        shape: Shape::All,
+        range: Some(Range {
+            invert: false,
+            kind: RangeKind::Luma {
+                from: 0,
+                to: 50,
+                soft_from: 0,
+                soft_to: 0,
+            },
+        }),
+        tone: MaskTone {
+            exposure: 100,
+            ..MaskTone::default()
+        },
+    };
+    let spot = Spot {
+        mode: SpotMode::Clone,
+        target: Point { x: 12_500, y: 50_000 },
+        source: Point { x: 25_000, y: 50_000 },
+        radius: 3_000,
+        feather: 0,
+        opacity: 100,
+    };
+    let develop = |change: &dyn Fn(&mut DevelopTone)| with(&|recipe| change(&mut recipe.develop));
+    let lens = |lens: LensRecipe| with(&|recipe| recipe.lens = lens);
+    let others = [
+        (
+            "sensor development off",
+            with(&|recipe| recipe.raw = RawRecipe::default()),
+        ),
+        ("exposure", with(&|recipe| recipe.exposure = 10)),
+        ("temperature", with(&|recipe| recipe.temperature = 10)),
+        ("tint", with(&|recipe| recipe.tint = 10)),
+        ("contrast", with(&|recipe| recipe.contrast = 10)),
+        ("highlights", develop(&|tone| tone.highlights = 10)),
+        ("shadows", develop(&|tone| tone.shadows = 10)),
+        ("whites", develop(&|tone| tone.whites = 10)),
+        ("blacks", develop(&|tone| tone.blacks = 10)),
+        ("vibrance", develop(&|tone| tone.vibrance = 10)),
+        ("saturation", develop(&|tone| tone.saturation = 10)),
+        ("tone curve", develop(&|tone| tone.curve = [0, 10, 0])),
+        (
+            "point curves",
+            develop(&|tone| tone.curves = Some(Arc::new(curves.clone()))),
+        ),
+        (
+            "colour mix",
+            develop(&|tone| {
+                let mut mix = ColorMix::default();
+                mix.saturation[0] = 10;
+                tone.mix = mix;
+            }),
+        ),
+        (
+            "grading",
+            develop(&|tone| {
+                let mut grading = Grading::default();
+                grading.saturation[0] = 10;
+                tone.grading = grading;
+            }),
+        ),
+        (
+            "grain",
+            develop(&|tone| {
+                tone.grain = Grain {
+                    amount: 10,
+                    ..Grain::default()
+                };
+            }),
+        ),
+        (
+            "presence",
+            develop(&|tone| {
+                tone.presence = Presence {
+                    clarity: 10,
+                    ..Presence::default()
+                };
+            }),
+        ),
+        (
+            "detail",
+            develop(&|tone| {
+                tone.detail = Detail {
+                    noise_color: 10,
+                    ..Detail::default()
+                };
+            }),
+        ),
+        (
+            "vignette",
+            develop(&|tone| {
+                tone.vignette = Vignette {
+                    amount: -20,
+                    ..Vignette::default()
+                };
+            }),
+        ),
+        ("straighten", with(&|recipe| recipe.geometry.straighten = 100)),
+        (
+            "perspective",
+            with(&|recipe| {
+                recipe.geometry.perspective = Perspective {
+                    vertical: 100,
+                    ..Perspective::default()
+                };
+            }),
+        ),
+        (
+            "distortion",
+            lens(LensRecipe {
+                distortion: 10,
+                ..LensRecipe::default()
+            }),
+        ),
+        (
+            "colour edges",
+            lens(LensRecipe {
+                ca_red: 10,
+                ..LensRecipe::default()
+            }),
+        ),
+        (
+            "corner light",
+            lens(LensRecipe {
+                falloff: 10,
+                ..LensRecipe::default()
+            }),
+        ),
+        (
+            "defringe",
+            lens(LensRecipe {
+                defringe: 10,
+                ..LensRecipe::default()
+            }),
+        ),
+        (
+            "lens database",
+            lens(LensRecipe {
+                database: 1,
+                ..LensRecipe::default()
+            }),
+        ),
+        ("lens profile of the file", with(&|recipe| recipe.raw.profile = 1)),
+        (
+            "range mask",
+            with(&|recipe| {
+                recipe.locals = Some(Arc::new(Locals {
+                    masks: vec![Arc::new(ranged.clone())],
+                    spots: Vec::new(),
+                }));
+            }),
+        ),
+        (
+            "spot",
+            with(&|recipe| {
+                recipe.locals = Some(Arc::new(Locals {
+                    masks: Vec::new(),
+                    spots: vec![spot],
+                }));
+            }),
+        ),
+    ];
+    for (name, look) in others {
+        assert!(!sensor_values_only(&look), "{name}");
+    }
+}
+
+#[test]
+fn a_reduction_takes_the_mean_of_the_area_of_each_pixel() {
+    let flat = RgbU16::new(7, 5, vec![12_345; 7 * 5 * 3]).expect("picture");
+    let reduced = reduce_rgb16(&flat, 3, 2).expect("reduced");
+    assert_eq!((reduced.width(), reduced.height()), (3, 2));
+    assert_eq!(reduced.data(), [12_345; 3 * 2 * 3]);
+
+    // The middle pixel counts half to each side.
+    let ramp = RgbU16::new(3, 1, vec![0, 0, 30_000, 300, 600, 30_300, 600, 1_200, 30_600]).expect("picture");
+    let reduced = reduce_rgb16(&ramp, 2, 1).expect("reduced");
+    assert_eq!(reduced.data(), [100, 200, 30_100, 500, 1_000, 30_500]);
+
+    let square = RgbU16::new(2, 2, vec![0, 0, 0, 1, 2, 65_535, 1, 2, 65_535, 1, 2, 65_535]).expect("picture");
+    assert_eq!(reduce_rgb16(&square, 1, 1).expect("reduced").data(), [1, 2, 49_151]);
+}
+
+/// Enough pixels for the rows to be shared between threads, and every row differs.
+#[test]
+fn a_large_16_bit_picture_is_turned_and_reduced_on_every_row() {
+    const WIDTH: usize = 1024;
+    const HEIGHT: usize = 1100;
+    // Rows are 50 apart and columns 1, so a pixel of another row or column shows.
+    let samples: Vec<u16> = (0..HEIGHT)
+        .flat_map(|y| (0..WIDTH).flat_map(move |x| [0, 1, 2].map(|channel| (y * 50 + x + channel) as u16)))
+        .collect();
+    let sensor = || LinearImage {
+        width: WIDTH as i32,
+        height: HEIGHT as i32,
+        rgb: samples.clone(),
+        scale: 1.0,
+    };
+    let mut look = sensor_look(recipe(0, 0, 0, 0));
+    let upright = make_base16(sensor(), &look).expect("upright");
+    look.geometry.turns = 1;
+    let turned = make_base16(sensor(), &look).expect("turned");
+
+    assert_eq!((turned.width(), turned.height()), (HEIGHT as i32, WIDTH as i32));
+    let expected: Vec<u16> = (0..WIDTH)
+        .flat_map(|y| (0..HEIGHT).map(move |x| ((HEIGHT - 1 - x) * WIDTH + y) * 3))
+        .flat_map(|at| upright.data()[at..at + 3].iter().copied())
+        .collect();
+    // Not `assert_eq!`: a failure would print millions of samples.
+    assert!(turned.data() == expected, "a turned row is out of place");
+
+    let full = RgbU16::new(WIDTH as i32, HEIGHT as i32, samples).expect("picture");
+    let reduced = reduce_rgb16(&full, WIDTH as i32, (HEIGHT / 2) as i32).expect("reduced");
+    // The mean of the rows `2 y` and `2 y + 1`.
+    let means: Vec<u16> = (0..HEIGHT / 2)
+        .flat_map(|y| (0..WIDTH).flat_map(move |x| [0, 1, 2].map(|channel| (y * 100 + 25 + x + channel) as u16)))
+        .collect();
+    assert!(reduced.data() == means, "a reduced row is out of place");
+}
+
+#[test]
+fn a_reduction_never_enlarges() {
+    let picture = RgbU16::new(2, 2, vec![0; 12]).expect("picture");
+    for (width, height) in [(3, 2), (2, 3), (0, 1), (1, 0)] {
+        assert!(
+            matches!(reduce_rgb16(&picture, width, height), Err(RawBaseError::InvalidImage)),
+            "{width} x {height}"
+        );
+    }
+    assert!(RgbU16::new(2, 2, vec![0; 11]).is_none());
+    assert!(RgbU16::new(0, 2, Vec::new()).is_none());
 }

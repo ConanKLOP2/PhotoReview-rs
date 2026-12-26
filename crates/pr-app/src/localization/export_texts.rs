@@ -40,9 +40,29 @@ pub const fn file_kind(format: ExportFormat) -> &'static str {
 pub fn sixteen_note(code: &str) -> String {
     pick(
         code,
-        "16 bit: the same 8-bit levels in a larger file",
-        "16 bit: vẫn là mức 8 bit, file lớn hơn",
+        "True 16 bit only for a RAW developed from sensor data with sensor values, crop and quarter turns; otherwise \
+         8-bit levels in a larger file.",
+        "16 bit thật chỉ khi RAW phát triển từ cảm biến và chỉ dùng thông số cảm biến, crop, xoay 90 độ; còn lại là \
+         mức 8 bit trong file lớn hơn.",
     )
+}
+
+/// [`sixteen_note`] for the menu, which is as wide as its longest entry.
+pub fn sixteen_menu_note(code: &str) -> String {
+    pick(
+        code,
+        "16 bit is real only for a RAW with sensor values",
+        "16 bit chỉ thật với RAW dùng thông số cảm biến",
+    )
+}
+
+/// What the status of a finished export in a 16-bit format adds; `deep`: the file holds samples of 16 bits.
+pub fn depth_done(code: &str, deep: bool) -> String {
+    if deep {
+        pick(code, "Saved in 16 bit.", "Đã lưu 16 bit.")
+    } else {
+        pick(code, "Saved with 8-bit levels.", "Đã lưu với mức 8 bit.")
+    }
 }
 
 /// The entry that exports while a TIFF format is chosen.

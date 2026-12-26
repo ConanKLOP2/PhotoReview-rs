@@ -11,9 +11,10 @@ use std::sync::Arc;
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::srgb_icc::srgb_icc;
 use pr_core::sync::CancelToken;
+use pr_imaging::develop::raw_base::RgbU16;
 use pr_imaging::pixels::PixelBuffer;
 
-use crate::wic::cache_image::encode_png_rgb;
+use crate::wic::cache_image::{encode_png_rgb, encode_png_rgb16};
 use crate::wic::export::{ExportContent, ExportError};
 use crate::wic::export_exif::ExportExif;
 
@@ -50,6 +51,13 @@ impl PngContent {
         // Not needed while the file is written and read back.
         drop(pixels);
         Self::from_encoded(encoded, sixteen, exif)
+    }
+
+    /// [`Self::new`] of the samples of `picture`, at 16 bits a channel.
+    pub fn deep(picture: RgbU16, exif: &ExportExif, cancel: &CancelToken) -> Result<Self, ExportError> {
+        let encoded = encode_png_rgb16(&picture, &|| cancel.is_canceled())?.ok_or(ExportError::Canceled)?;
+        drop(picture);
+        Self::from_encoded(encoded, true, exif)
     }
 
     /// The export of `encoded`, the PNG an encoder made of an RGB picture. Refused when it is not one of that depth or a

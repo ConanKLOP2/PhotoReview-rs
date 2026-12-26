@@ -6,10 +6,10 @@ pub enum ExportFormat {
     #[default]
     Jpeg,
     Png8,
-    /// The 8-bit levels of the rendered picture, each in 16 bits.
+    /// 16 bits a channel: true ones for a RAW with sensor values, a crop and quarter turns only, else 8-bit levels.
     Png16,
     Tiff8,
-    /// The 8-bit levels of the rendered picture, each in 16 bits.
+    /// 16 bits a channel: true ones for a RAW with sensor values, a crop and quarter turns only, else 8-bit levels.
     Tiff16,
 }
 

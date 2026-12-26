@@ -24,7 +24,7 @@ use pr_imaging::decode_types::{
     DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage, SourceBytes,
 };
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
-use pr_imaging::develop::raw_base::make_base;
+use pr_imaging::develop::raw_base::{make_base, make_base16, reduce_rgb16};
 use pr_imaging::develop::render::{render_look, render_look_owned};
 use pr_imaging::develop::{
     CropRecipe, LensProfile, LensRecipe, Look, ProfileRefusal, ProfileState, RawRecipe, RenderScale, ToneRecipe,
@@ -34,7 +34,7 @@ use pr_imaging::metadata_reader::{ExifRead, ExifReader};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
 use pr_imaging::raw_linear::{HighlightMode, LinearImage, LinearRawDecoder};
 use pr_imaging::tiff;
-use pr_imaging::watermark::WatermarkRaster;
+use pr_imaging::watermark::{WatermarkRaster, stamp16};
 use pr_platform_win::wic::export::{ExportContent, ExportError};
 use pr_platform_win::wic::export_exif::ExportExif;
 use pr_shell::composition::exporter::{FullRawDecode, WicJpegExporter};
@@ -1102,9 +1102,106 @@ fn a_raw_from_sensor_data_is_exported_at_full_size_and_never_from_its_preview() 
     let exported = run(&exporter, &request).expect("export");
 
     assert_eq!((exported.width, exported.height, exported.preview_only), (6, 4, false));
+    assert_eq!(exported.levels16, None);
     assert_eq!(*lock(&preview.calls), 0);
     let base = make_base(&sensor_data(), &request.edit.raw, i64::MAX).expect("base");
     assert_eq!(*lock(&encoded), [base.bytes().expect("bytes").to_vec()]);
+}
+
+/// 40 x 30 with every sample different.
+fn sensor_gradient() -> LinearImage {
+    LinearImage {
+        width: 40,
+        height: 30,
+        rgb: (0..3_600u16).map(|at| at * 17).collect(),
+        scale: 1.0,
+    }
+}
+
+#[test]
+fn a_16_bit_export_of_sensor_values_and_a_turn_writes_16_bit_samples() {
+    let disk = disk();
+    disk.add_file(RAW_SOURCE, b"sensor");
+    let (exporter, encoded) = exporter(disk.clone(), Arc::default());
+    let exporter = exporter.with_linear(Arc::new(Linear(Some(sensor_gradient()), ProfileState::None)));
+    let (exporter, drawn) = with_raster(exporter, false);
+    let mut request = marked(from_sensor());
+    request.edit.geometry.turns = 1;
+    request.options.format = ExportFormat::Tiff16;
+    request.options.longest_side = Some(20);
+
+    let exported = run(&exporter, &request).expect("export");
+
+    assert_eq!(
+        (exported.width, exported.height, exported.levels16),
+        (15, 20, Some(true))
+    );
+    let mark = request.options.watermark.as_deref().expect("mark");
+    assert_eq!(*lock(&drawn), [(mark.clone(), 15, 20)]);
+    let developed = make_base16(sensor_gradient(), &request.edit).expect("picture");
+    let mut expected = reduce_rgb16(&developed, 15, 20).expect("reduced");
+    let mut white = PixelBuffer::allocate(1, 1, PixelLayout::Pbgra32).expect("allocate");
+    white.bytes_mut().expect("bytes").fill(u8::MAX);
+    stamp16(&mut expected, &white, mark).expect("stamp");
+    let file = read(&disk, r"C:\photos\Export\a.tif");
+    let samples: Vec<u16> = file[file.len() - 15 * 20 * 6..]
+        .chunks_exact(2)
+        .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
+        .collect();
+    assert_eq!(samples, expected.data());
+    // Not 8-bit levels in 16 bits.
+    assert!(samples.iter().any(|sample| sample % 257 != 0));
+    // The 16-bit writers, not the encoder of the 8-bit picture.
+    assert!(lock(&encoded).is_empty());
+}
+
+#[test]
+fn a_16_bit_version_is_checked_against_the_file_not_the_bytes_in_ram() {
+    let disk = disk();
+    disk.add_file(RAW_SOURCE, b"sensor");
+    let exporter = WicJpegExporter::new(
+        disk.clone(),
+        Arc::new(Decoder::default()),
+        Box::new(|_: &str, _: &CancelToken| None),
+        Box::new(|_: &str| Some(SourceBytes::from(b"the picture before".to_vec()))),
+    )
+    .with_linear(Arc::new(Linear(Some(sensor_data()), ProfileState::None)));
+    let version_of = |content: &[u8]| {
+        let mut request = from_sensor();
+        request.options.format = ExportFormat::Tiff16;
+        request.version = of_version(2, content, ExportEdit::default()).version;
+        request
+    };
+
+    let old = run(&exporter, &version_of(b"the picture before"));
+
+    assert_eq!(old, Err(ExportFailure::OtherPicture));
+    let mut files = disk.all_files();
+    files.sort();
+    assert_eq!(files, [PathBuf::from(RAW_SOURCE), PathBuf::from(SOURCE)]);
+
+    let new = run(&exporter, &version_of(b"sensor")).expect("export");
+
+    assert_eq!(new.levels16, Some(true));
+}
+
+#[test]
+fn a_16_bit_export_with_more_than_sensor_values_keeps_8_bit_levels() {
+    let disk = disk();
+    disk.add_file(RAW_SOURCE, b"sensor");
+    let (exporter, encoded) = exporter(disk, Arc::default());
+    let exporter = exporter.with_linear(Arc::new(Linear(Some(sensor_data()), ProfileState::None)));
+    let mut request = from_sensor();
+    request.edit.lens = LensRecipe {
+        distortion: 10,
+        ..LensRecipe::default()
+    };
+    request.options.format = ExportFormat::Tiff16;
+
+    let exported = run(&exporter, &request).expect("export");
+
+    assert_eq!(exported.levels16, Some(false));
+    assert_eq!(lock(&encoded).len(), 1);
 }
 
 #[test]

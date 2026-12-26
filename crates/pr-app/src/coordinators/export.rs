@@ -120,6 +120,9 @@ pub struct Exported {
     pub bytes: i64,
     /// The pixels are only the preview embedded in a RAW, not the photo itself.
     pub preview_only: bool,
+    /// Of a 16-bit format: whether the samples of the file are of 16 bits, not 8-bit levels in a larger file. `None` for
+    /// an 8-bit format.
+    pub levels16: Option<bool>,
 }
 
 /// How far an export is.
