@@ -13,7 +13,7 @@ use std::time::Duration;
 use pr_app::coordinators::batch_files::BatchFilesEvent;
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditSource, render_platform_image};
 use pr_app::coordinators::export::{
-    EXPORT_THREAD, ExportEvent, ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter,
+    EXPORT_THREAD, ExportEvent, ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter,
 };
 use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
 use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
@@ -567,6 +567,7 @@ fn a_report_of_another_export_is_ignored() {
     rig.env.inbox.send(MainEvent::Export(ExportEvent::Planned {
         id: u64::MAX,
         stats: Ok(Vec::new()),
+        options: ExportOptions::default(),
     }));
     rig.env.pump();
 

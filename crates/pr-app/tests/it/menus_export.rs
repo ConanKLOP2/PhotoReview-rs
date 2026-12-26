@@ -5,6 +5,7 @@ use pr_app::input::shortcut_router::{RouteState, SurveyKeys};
 use pr_app::menus::export::{self, ExportMenuAction, ExportMenuState};
 use pr_app::menus::model::{MenuItemKind, MenuItemModel};
 use pr_core::edit::export_format::ExportFormat;
+use pr_core::edit::export_settings::ExportPreset;
 use pr_core::settings::app_settings::AppSettings;
 
 fn state(running: bool) -> ExportMenuState {
@@ -15,6 +16,7 @@ fn state(running: bool) -> ExportMenuState {
             quality: 85,
             longest_side: Some(2560),
         },
+        presets: Vec::new(),
         running,
     }
 }
@@ -146,4 +148,51 @@ fn the_format_names_the_run_entry_and_only_jpeg_has_a_quality() {
             assert_eq!(shown.text, "16 bit: vẫn là mức 8 bit, file lớn hơn");
         }
     }
+}
+
+#[test]
+fn presets_have_a_submenu_only_when_there_are_some_and_the_equal_one_is_checked() {
+    assert!(
+        !flatten(&entries(false))
+            .iter()
+            .any(|item| item.id == "Export.PresetMenu")
+    );
+
+    let mut shown = state(false);
+    let preset = |name: &str, options| ExportPreset {
+        name: name.to_owned(),
+        options,
+    };
+    shown.presets = vec![preset("Print", ExportOptions::default()), preset("Web", shown.options)];
+    let items = export::entries(&shown, &AppSettings::default(), RouteState::new(false, true));
+
+    assert_eq!(find(&items, "Export.PresetMenu").text, "Preset xuất");
+    assert_eq!(find(&items, "Export.Preset.0").text, "Print");
+    assert!(!find(&items, "Export.Preset.0").is_checked);
+    assert!(find(&items, "Export.Preset.1").is_checked);
+    assert_eq!(export::preset_index("Export.Preset.1"), Some(1));
+    for id in [
+        "Export.PresetMenu",
+        "Export.Preset.",
+        "Export.Preset.x",
+        "Export.Quality.85",
+    ] {
+        assert_eq!(export::preset_index(id), None, "{id}");
+    }
+}
+
+#[test]
+fn a_value_outside_the_lists_is_shown_as_one_more_checked_entry() {
+    let mut shown = state(false);
+    shown.options.quality = 60;
+    shown.options.longest_side = Some(3000);
+    let items = export::entries(&shown, &AppSettings::default(), RouteState::new(false, true));
+
+    let quality = find(&items, "Export.QualityMenu");
+    assert_eq!(quality.children.len(), QUALITY_CHOICES.len() + 1);
+    assert!(find(&items, "Export.Quality.60").is_checked);
+    let side = find(&items, "Export.LongSideMenu");
+    assert_eq!(side.children.len(), LONG_SIDE_CHOICES.len() + 1);
+    assert_eq!(find(&items, "Export.LongSide.3000").text, "3000 px");
+    assert!(find(&items, "Export.LongSide.3000").is_checked);
 }

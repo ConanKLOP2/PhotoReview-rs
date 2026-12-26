@@ -2,6 +2,7 @@
 //! appended after the C# items and the other Rust-only submenus, so the C# menu stays as it is.
 
 use pr_core::edit::export_format::ExportFormat;
+use pr_core::edit::export_settings::ExportPreset;
 use pr_core::settings::app_settings::AppSettings;
 
 use crate::coordinators::export::{ExportOptions, LONG_SIDE_CHOICES, QUALITY_CHOICES};
@@ -22,12 +23,15 @@ const CANCEL_ID: &str = "Export.Cancel";
 const FORMAT_PREFIX: &str = "Export.Format.";
 const QUALITY_PREFIX: &str = "Export.Quality.";
 const LONG_SIDE_PREFIX: &str = "Export.LongSide.";
+const PRESET_PREFIX: &str = "Export.Preset.";
 
 /// What the menu is built from, taken when it opens.
 #[derive(Debug, Clone)]
 pub struct ExportMenuState {
     pub language: String,
     pub options: ExportOptions,
+    /// The saved export presets; with none the menu has no entry for them.
+    pub presets: Vec<ExportPreset>,
     /// An export is running: it can be cancelled, not started.
     pub running: bool,
 }
@@ -105,9 +109,12 @@ pub fn entries(state: &ExportMenuState, settings: &AppSettings, route: RouteStat
         text(ExportText::Quality),
     );
     quality.is_enabled = state.options.format == ExportFormat::Jpeg;
+    // A value from a preset or the file that the list does not have is shown after it.
+    let other_quality = Some(state.options.quality).filter(|value| !QUALITY_CHOICES.contains(value));
     quality.children = QUALITY_CHOICES
-        .iter()
-        .map(|&value| {
+        .into_iter()
+        .chain(other_quality)
+        .map(|value| {
             let mut entry = item(
                 format!("{QUALITY_PREFIX}{value}"),
                 MenuItemKind::Toggle,
@@ -123,9 +130,11 @@ pub fn entries(state: &ExportMenuState, settings: &AppSettings, route: RouteStat
         MenuItemKind::Submenu,
         text(ExportText::LongestSide),
     );
+    let other_side = Some(state.options.longest_side).filter(|side| !LONG_SIDE_CHOICES.contains(side));
     long_side.children = LONG_SIDE_CHOICES
-        .iter()
-        .map(|&side| {
+        .into_iter()
+        .chain(other_side)
+        .map(|side| {
             let label = side.map_or_else(|| text(ExportText::OriginalSize), |side| format!("{side} px"));
             let mut entry = item(
                 format!("{LONG_SIDE_PREFIX}{}", side.unwrap_or(0)),
@@ -146,7 +155,35 @@ pub fn entries(state: &ExportMenuState, settings: &AppSettings, route: RouteStat
         quality,
         long_side,
     ];
+    if !state.presets.is_empty() {
+        let mut presets = item(
+            "Export.PresetMenu".to_owned(),
+            MenuItemKind::Submenu,
+            export_texts::presets_menu(&state.language),
+        );
+        presets.children = state
+            .presets
+            .iter()
+            .enumerate()
+            .map(|(index, preset)| {
+                let mut entry = item(
+                    format!("{PRESET_PREFIX}{index}"),
+                    MenuItemKind::Toggle,
+                    preset.name.clone(),
+                );
+                entry.is_checked = state.options == preset.options;
+                entry
+            })
+            .collect();
+        menu.children.push(presets);
+    }
     vec![separator("Separator.Export".to_owned()), menu]
+}
+
+/// The place in [`ExportMenuState::presets`] of a preset entry. The one who showed the menu keeps the names it was
+/// built from: the list may change while it is open.
+pub fn preset_index(id: &str) -> Option<usize> {
+    id.strip_prefix(PRESET_PREFIX)?.parse().ok()
 }
 
 /// What the entry `id` does; `None` for every other id and for a value the menu does not offer.

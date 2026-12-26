@@ -12,14 +12,16 @@ use pr_app::coordinators::develop::{
     EditAnswer, EditHandle, EditLook, EditSource, StoreEditSource, render_platform_image,
 };
 use pr_app::coordinators::export::{
-    EXPORT_THREAD, ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter,
-    fit_longest_side,
+    EXPORT_SETTINGS_THREAD, EXPORT_THREAD, ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage,
+    Exported, JpegExporter, fit_longest_side,
 };
+use pr_app::localization::export_texts;
 use pr_app::localization::feature_texts::{self, ExportText, FeatureText};
 use pr_app::menus::export::ExportMenuAction;
 use pr_core::abstractions::UiAction;
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_name::MERGED_FOLDER;
+use pr_core::edit::export_settings::{ExportChanges, ExportStore};
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
 use pr_core::io::physical::PhysicalFileSystem;
@@ -562,4 +564,189 @@ fn fit_longest_side_never_enlarges_keeps_the_ratio_and_stays_at_least_one_pixel(
     assert_eq!(fit_longest_side(10_000, 1, Some(100)), Some((100, 1)));
     assert_eq!(fit_longest_side(i32::MAX, i32::MAX, Some(4096)), Some((4096, 4096)));
     assert_eq!(fit_longest_side(0, 5000, Some(100)), None);
+}
+
+// ---- export.json ----
+
+fn settings_file(env: &MainEnv) -> PathBuf {
+    env.paths.export_file()
+}
+
+fn store_at(file: &Path) -> Arc<ExportStore> {
+    Arc::new(ExportStore::new(Arc::new(PhysicalFileSystem), file.to_path_buf()))
+}
+
+fn stored_tiff(file: &Path) {
+    let changes = ExportChanges {
+        format: Some(ExportFormat::Tiff16),
+        ..ExportChanges::default()
+    };
+    store_at(file).remember(changes).expect("seed export.json");
+}
+
+impl Rig {
+    /// As [`Rig::new`] with `export.json` of the environment connected before the folder opens; `seed` fills it first.
+    fn with_settings(seed: impl FnOnce(&Path)) -> Self {
+        let mut env = MainEnv::new();
+        let file = settings_file(&env);
+        seed(&file);
+        env.vm.set_export_store(store_at(&file));
+        let exporter = Arc::new(Exporter {
+            requests: Mutex::new(Vec::new()),
+            failure: Mutex::new(None),
+            panics: AtomicBool::new(false),
+        });
+        env.vm.set_exporter(exporter.clone());
+        let (folder, _) = env.images("album", &["1.jpg", "2.jpg"]);
+        env.vm
+            .open_folder(&folder, None)
+            .unwrap_or_else(|error| panic!("open {folder}: {error}"));
+        Self { env, exporter }
+    }
+
+    /// The first photo on screen, the read of `export.json` still queued.
+    fn hold_settings(&mut self) {
+        self.env
+            .settle_holding("the settings to stay unread", &[EXPORT_SETTINGS_THREAD], |_| false);
+        assert_eq!(self.env.runner.count_of(EXPORT_SETTINGS_THREAD), 1);
+    }
+
+    fn options(&self) -> ExportOptions {
+        self.env.vm.export_menu_state().expect("an export menu").options
+    }
+
+    fn choose(&mut self, action: ExportMenuAction) {
+        self.env.vm.apply_export_action(action);
+    }
+}
+
+#[test]
+fn a_choice_survives_a_new_view_model() {
+    let mut rig = Rig::with_settings(|_| {});
+    rig.env.settle();
+    assert!(!settings_file(&rig.env).exists(), "a read makes no file");
+
+    rig.choose(ExportMenuAction::Quality(75));
+    rig.choose(ExportMenuAction::LongestSide(Some(2048)));
+    rig.env.settle();
+
+    let file = settings_file(&rig.env);
+    let mut next = MainEnv::new();
+    next.vm.set_export_store(store_at(&file));
+    next.vm.set_exporter(rig.exporter.clone());
+    let (folder, _) = next.images("album", &["1.jpg"]);
+    next.open(&folder);
+    let options = next.vm.export_menu_state().expect("menu").options;
+    assert_eq!((options.quality, options.longest_side), (75, Some(2048)));
+}
+
+#[test]
+fn a_quality_chosen_before_the_read_keeps_the_stored_format() {
+    let mut rig = Rig::with_settings(stored_tiff);
+    rig.hold_settings();
+
+    rig.choose(ExportMenuAction::Quality(75));
+    rig.env.settle();
+
+    let expected = ExportOptions {
+        format: ExportFormat::Tiff16,
+        quality: 75,
+        longest_side: None,
+    };
+    assert_eq!(rig.options(), expected);
+    let file = settings_file(&rig.env);
+    assert_eq!(store_at(&file).load().expect("load").last, expected);
+}
+
+#[test]
+fn an_export_before_the_read_uses_the_stored_options() {
+    let mut rig = Rig::with_settings(stored_tiff);
+    rig.hold_settings();
+
+    rig.env.vm.export_current();
+    rig.env
+        .settle_holding("the export to run", &[EXPORT_SETTINGS_THREAD], |env| {
+            !env.vm.is_exporting()
+        });
+
+    let requests = rig.exporter.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].options.format, ExportFormat::Tiff16);
+}
+
+#[test]
+fn a_close_waits_for_the_write() {
+    let mut rig = Rig::with_settings(|_| {});
+    rig.env.settle();
+    rig.choose(ExportMenuAction::Quality(75));
+    let (ran, close) = waiter();
+
+    assert!(rig.env.vm.defer_close_for_file_action());
+    assert!(!rig.env.vm.when_file_action_idle(close));
+    assert!(!ran.load(Ordering::SeqCst));
+    rig.env.settle();
+
+    assert!(ran.load(Ordering::SeqCst));
+    let file = settings_file(&rig.env);
+    assert_eq!(store_at(&file).load().expect("load").last.quality, 75);
+}
+
+#[test]
+fn choices_made_during_a_write_go_into_one_next_write() {
+    let mut rig = Rig::with_settings(|_| {});
+    rig.env.settle();
+
+    rig.choose(ExportMenuAction::Quality(75));
+    rig.choose(ExportMenuAction::Quality(85));
+    rig.choose(ExportMenuAction::Quality(100));
+    assert_eq!(rig.env.runner.count_of(EXPORT_SETTINGS_THREAD), 1);
+    rig.env.settle();
+
+    let file = settings_file(&rig.env);
+    assert_eq!(store_at(&file).load().expect("load").last.quality, 100);
+}
+
+#[test]
+fn a_failed_write_keeps_the_choice_and_is_shown_once() {
+    let mut rig = Rig::with_settings(|file| {
+        std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
+        std::fs::write(file, "not json").expect("a damaged export.json");
+    });
+    rig.env.settle();
+
+    rig.choose(ExportMenuAction::Quality(75));
+    rig.env.settle();
+
+    let message = export_texts::settings_not_saved("en");
+    assert_eq!(rig.env.vm.status_text(), message);
+    assert_eq!(rig.options().quality, 75);
+    rig.env.vm.set_status_text("");
+    rig.choose(ExportMenuAction::Quality(85));
+    rig.env.settle();
+    assert_ne!(rig.env.vm.status_text(), message);
+    let file = settings_file(&rig.env);
+    assert_eq!(std::fs::read_to_string(file).expect("file"), "not json");
+}
+
+#[test]
+fn a_preset_becomes_the_options_by_its_name_and_an_unknown_name_does_nothing() {
+    let web = ExportOptions {
+        format: ExportFormat::Jpeg,
+        quality: 60,
+        longest_side: Some(3000),
+    };
+    let mut rig = Rig::with_settings(|file| {
+        store_at(file).save_preset("Web", web, None).expect("save");
+    });
+    rig.env.settle();
+
+    rig.env.vm.apply_export_preset("gone");
+    assert_eq!(rig.options(), ExportOptions::default());
+    rig.env.vm.apply_export_preset("web");
+    rig.env.settle();
+
+    assert_eq!(rig.options(), web);
+    assert!(rig.exporter.requests().is_empty(), "nothing is exported");
+    let file = settings_file(&rig.env);
+    assert_eq!(store_at(&file).load().expect("load").last, web);
 }

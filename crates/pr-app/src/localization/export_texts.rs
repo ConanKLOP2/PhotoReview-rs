@@ -1,4 +1,4 @@
-//! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`): the texts of the export formats, in English and Vietnamese.
+//! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`): the texts of the export formats and presets, in English and Vietnamese.
 
 use pr_core::edit::export_format::ExportFormat;
 
@@ -53,4 +53,18 @@ pub fn run_tiff(code: &str) -> String {
 /// The entry that exports while a PNG format is chosen.
 pub fn run_png(code: &str) -> String {
     pick(code, "Export as PNG", "Xuất thành PNG")
+}
+
+/// The name of the submenu of the export presets.
+pub fn presets_menu(code: &str) -> String {
+    pick(code, "Presets", "Preset xuất")
+}
+
+/// Shown once when `export.json` cannot be written.
+pub fn settings_not_saved(code: &str) -> String {
+    pick(
+        code,
+        "Export settings could not be saved",
+        "Không lưu được thiết lập xuất",
+    )
 }

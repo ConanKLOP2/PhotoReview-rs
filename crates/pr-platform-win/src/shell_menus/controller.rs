@@ -136,6 +136,10 @@ pub trait ContextMenuActions {
     fn apply_export_action(&self, _action: ExportMenuAction) -> ActionResult {
         Ok(())
     }
+    /// Rust-only (E4): `MainViewModel::apply_export_preset`.
+    fn apply_export_preset(&self, _name: &str) -> ActionResult {
+        Ok(())
+    }
     /// Rust-only (workspace plan): `MainViewModel::workspace_menu_language`; `None` (Classic) adds nothing to the menu.
     fn workspace_menu(&self) -> Option<String> {
         None
@@ -178,6 +182,8 @@ pub struct ContextMenuController {
     collection_target: RefCell<Option<(String, i64, CollectionMenu)>>,
     /// The "Quick edit" submenu of the last built model, and the photo and folder it was made for.
     edit_target: RefCell<Option<(String, i64, EditMenu)>>,
+    /// The preset names of the "Export" submenu of the last built model, in the order of its entries.
+    export_presets: RefCell<Vec<String>>,
 }
 
 impl ContextMenuController {
@@ -197,6 +203,7 @@ impl ContextMenuController {
             library_target: RefCell::new(None),
             collection_target: RefCell::new(None),
             edit_target: RefCell::new(None),
+            export_presets: RefCell::new(Vec::new()),
         }
     }
 
@@ -259,7 +266,12 @@ impl ContextMenuController {
             (state.photo, state.folder_epoch, menu)
         });
         *self.edit_target.borrow_mut() = edit_menu;
-        if let Some(state) = self.actions.export_menu() {
+        let export_menu = self.actions.export_menu();
+        *self.export_presets.borrow_mut() = export_menu
+            .iter()
+            .flat_map(|state| state.presets.iter().map(|preset| preset.name.clone()))
+            .collect();
+        if let Some(state) = export_menu {
             items.extend(export::entries(&state, &settings, route));
         }
         if let Some(language) = self.actions.workspace_menu() {
@@ -342,6 +354,11 @@ impl ContextMenuController {
             .and_then(|(photo, epoch, menu)| menu.action(id).map(|action| (photo.clone(), *epoch, action.clone())));
         if let Some((photo, epoch, action)) = edit {
             return self.run(|| actions.apply_edit_action(&photo, epoch, &action));
+        }
+        // Cloned out first: the action re-enters the window.
+        let preset = export::preset_index(id).and_then(|index| self.export_presets.borrow().get(index).cloned());
+        if let Some(name) = preset {
+            return self.run(|| actions.apply_export_preset(&name));
         }
         if let Some(action) = export::action(id) {
             return match action {

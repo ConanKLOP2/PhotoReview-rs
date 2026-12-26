@@ -22,6 +22,7 @@ use pr_app::menus::edit::{EditAction, EditMenuState};
 use pr_app::menus::export::{ExportMenuAction, ExportMenuState};
 use pr_app::menus::model::{MenuItemKind, MenuItemModel};
 use pr_core::abstractions::Log;
+use pr_core::edit::export_settings::ExportPreset;
 use pr_core::metadata::{Rating, XmpChange, XmpMetadata};
 use pr_core::settings::app_settings::{AppSettings, EnglishSettingsTexts};
 use pr_core::settings::context_menu::{ContextMenuItemId, apply_hidden};
@@ -124,6 +125,8 @@ struct FakeActions {
     edit: RefCell<Option<EditMenuState>>,
     /// The "Export" submenu is offered.
     export: Cell<bool>,
+    /// The export presets of that submenu.
+    presets: RefCell<Vec<ExportPreset>>,
     /// The workspace layout is on.
     workspace: Cell<bool>,
     /// The state the router is asked with; `None`: the trait default.
@@ -149,6 +152,7 @@ impl FakeActions {
             collections: RefCell::new(None),
             edit: RefCell::new(None),
             export: Cell::new(false),
+            presets: RefCell::new(Vec::new()),
             workspace: Cell::new(false),
             route: Cell::new(None),
         }
@@ -195,11 +199,15 @@ impl ContextMenuActions for FakeActions {
         self.export.get().then(|| ExportMenuState {
             language: "en".to_owned(),
             options: ExportOptions::default(),
+            presets: self.presets.borrow().clone(),
             running: false,
         })
     }
     fn apply_export_action(&self, action: ExportMenuAction) -> ActionResult {
         self.record(&format!("Export:{action:?}"))
+    }
+    fn apply_export_preset(&self, name: &str) -> ActionResult {
+        self.record(&format!("ExportPreset:{name}"))
     }
     fn workspace_menu(&self) -> Option<String> {
         self.workspace.get().then(|| "en".to_owned())
@@ -512,6 +520,26 @@ fn the_export_entry_runs_the_export_command_and_is_dropped_when_the_photo_change
     env.host.choose("Export.Quality.75");
     env.controller.show(pt(1.0, 1.0));
     assert_eq!(env.actions.log(), strs(&["Export:Quality(75)"]));
+}
+
+// Rust-only (E4).
+#[test]
+fn an_export_preset_entry_is_resolved_to_the_name_of_the_menu_that_was_shown() {
+    let env = create(nothing_hidden());
+    env.actions.export.set(true);
+    let preset = |name: &str| ExportPreset {
+        name: name.to_owned(),
+        options: ExportOptions::default(),
+    };
+    *env.actions.presets.borrow_mut() = vec![preset("Print"), preset("Web")];
+    env.controller.build_model().unwrap();
+    // The list changed since: the entry still means what was shown.
+    *env.actions.presets.borrow_mut() = vec![preset("Web")];
+
+    env.controller.execute("Export.Preset.1").unwrap();
+    env.controller.execute("Export.Preset.2").unwrap();
+
+    assert_eq!(env.actions.log(), strs(&["ExportPreset:Web"]));
 }
 
 // Rust-only (workspace plan).
