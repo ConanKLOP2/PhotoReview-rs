@@ -51,10 +51,9 @@ not used (`pr-ai-worker` test `exe_imports`, run by the workflow on the shipped 
 `libraw.dll`: a copy planted beside the app can still be loaded. The worker has no version resource and no size bounds.
 Before a release:
 
-- confirm the authors to credit for the four models in `THIRD-PARTY-NOTICES.md`, and the RawNIND licence
-  (`assets/ai/models.json` says CC BY 4.0, `tools/ai/trial-inputs.json` says unknown);
-- decide where the model files are published: without a `url` in `assets/ai/models.json` a user can only use
-  **Install from file**, and the app does not say which file it expects.
+- keep the pre-release `ai-models-v1`, which `assets/ai/models.json` points at: never replace its files, never make it the
+  latest release (the update check would offer it), and give changed models a new tag;
+- get legal advice on the training data before the app is sold ([ADR](adr/ADR-D-2026-12-26-local-ai.md)).
 
 ## Build and verify locally
 

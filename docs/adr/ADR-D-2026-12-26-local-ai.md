@@ -36,7 +36,7 @@ The models run in `PhotoReviewAi.exe` with ONNX Runtime and DirectML, not in the
 ## Models
 
 Listed in [`assets/ai/models.json`](../../assets/ai/models.json) and compiled into the app. Licences are the upstream
-statements and were not verified beyond them.
+statements, read at the sources on 2026-12-27; for RawNIND the authors' README states "dual licensed GPL3 + CC-BY-4.0".
 
 | Model | Task | File, size | Licence of the weights | Training data (open question) |
 |---|---|---|---|---|
@@ -46,14 +46,16 @@ statements and were not verified beyond them.
 | RawNIND (linear) | noise reduction of RAW | `rawnind-linear.onnx`, 31 MB | CC BY 4.0 | the RawNIND data is CC BY-SA |
 
 Whether the terms of the training data bind the weights has no conclusion. Legal advice is needed before the app is sold.
-The authors to credit are to be confirmed, and [`tools/ai/trial-inputs.json`](../../tools/ai/trial-inputs.json) records the RawNIND licence as unknown.
+The authors to credit are in [the third-party notices](../../THIRD-PARTY-NOTICES.md).
 
 ## Download on demand and checks of files
 
 - No model ships with the app and none is fetched without the user's click in a question that names the model, the host,
   the size, the licence, the credit and the expected wait.
-- **No model has a download address yet** (publishing the files is the owner's step), so today only **Install from file**
-  works.
+- The four files are published unchanged in the pre-release `ai-models-v1` of this repository (approved by the owner,
+  2026-12-27), with their licence texts in `MODEL-NOTICES.txt`. It stays a pre-release: the update check asks for the
+  latest full release and must never take the models for a version of the app. A changed model gets a new tag; files of
+  a published tag are never replaced. **Install from file** works without a connection.
 - Downloads are HTTPS only, from GitHub hosts only, without cookies, with a size limit and a free-space check, and can
   resume. The SHA-256 is checked before the file gets its final name, on "Install from file", and again by the worker
   before it opens the file.
