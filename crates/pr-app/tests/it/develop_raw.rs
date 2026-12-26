@@ -17,7 +17,7 @@ use pr_app::coordinators::raw_sensor::{RawSensorBackend, RawState};
 use pr_app::input::primitives::PointD;
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
 use pr_app::viewmodels::edit::{EditParam, RawField};
-use pr_app::viewmodels::main::WorkspaceStore;
+use pr_app::viewmodels::main::{MaskKind, WorkspaceStore};
 use pr_app::viewport::fit::ZoomDetailRefreshResult;
 use pr_app::workspace::layout::WorkspaceView;
 use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, raw};
@@ -852,6 +852,27 @@ fn click_middle(rig: &mut Rig) {
     rig.settle();
     rig.env.vm.pick_neutral(&photo, folder, PointD { x: 0.5, y: 0.5 });
     rig.settle();
+}
+
+#[test]
+fn a_mask_by_brightness_leaves_the_line_of_a_failed_development() {
+    let linear = Linear::default();
+    linear.fail.store(true, Ordering::SeqCst);
+    let mut rig = workspace(&["a.cr3"], ("a.cr3", &from_sensor()), linear);
+    rig.env.vm.toggle_edit_mode();
+    rig.settle();
+    assert_eq!(rig.state(), Some(RawState::Failed("broken".to_owned())));
+
+    let (photo, folder) = rig.target();
+    rig.env.vm.add_mask(&photo, folder, MaskKind::Luminance);
+    rig.settle();
+
+    assert_eq!(rig.env.vm.masks().len(), 1);
+    assert!(
+        rig.env.vm.status_text().contains("broken"),
+        "{}",
+        rig.env.vm.status_text()
+    );
 }
 
 #[test]

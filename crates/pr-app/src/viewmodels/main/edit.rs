@@ -33,11 +33,13 @@ use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 use pr_imaging::develop::neutral::{NeutralError, WhiteBalance, pick_white_balance};
+use pr_imaging::develop::range::RangeMap;
 use pr_imaging::develop::{ProfileRefusal, ProfileState};
 
 use super::batch_edit::with_lens;
 use super::curve::{CurveGrab, points_percent};
 use super::masks::{BrushSettings, MaskTool, SpotFinder, SpotSearch, find_spot_source};
+use super::range_map::RangeState;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::{EditHandle, EditLook, EditSource, LOCALS_LOST, is_photo_changed};
 use crate::coordinators::latest_job::LatestJob;
@@ -48,6 +50,7 @@ use crate::input::primitives::PointD;
 use crate::input::review_command::{ReviewCommand, ReviewCommandType};
 use crate::localization::curve_texts::{self, CurveText};
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::localization::range_texts;
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::edit::{EditAction, EditMenuState};
 use crate::overlay::edit_panel::ROW_IDS;
@@ -131,6 +134,8 @@ pub enum EditEvent {
         id: u64,
         result: Result<WhiteBalance, NeutralError>,
     },
+    /// The colours of the photo were read for a range mask; `None` when they could not be.
+    RangeMapped { id: u64, result: Option<RangeMap> },
     /// The running preset job ended.
     Presets {
         /// What the save did; `None` for a job that only reads.
@@ -206,6 +211,8 @@ pub(super) struct Session {
     pub(super) masking: Option<MaskTool>,
     /// The spots that wait for their source, oldest first.
     pub(super) spot_searches: Vec<SpotSearch>,
+    /// The colours of the photo for the red picture of a range mask.
+    pub(super) range: RangeState,
     /// The neutral point picker is open.
     pub(super) picking: Option<Picking>,
     /// The frame and the size of the whole photo as last seen on screen: it stays while a turned photo is rendered.
@@ -1936,6 +1943,7 @@ impl MainViewModel {
             cropping: None,
             masking: None,
             spot_searches: Vec::new(),
+            range: RangeState::default(),
             picking: None,
             frame: Cell::new(None),
             gesture: open_id,
@@ -2036,7 +2044,13 @@ impl MainViewModel {
         }
         // The chosen parameter of the photo is not what the mask tool changes.
         if masking {
-            return self.clear_edit_status();
+            return match self.range_status() {
+                Some(text) => {
+                    let text = self.with_ctx(|ctx| range_texts::text_for(ctx.texts.code(), text));
+                    self.set_edit_status(text)
+                }
+                None => self.clear_edit_status(),
+            };
         }
         let text = self.with_ctx(|ctx| {
             let code = ctx.texts.code();
@@ -2054,7 +2068,12 @@ impl MainViewModel {
         self.set_status_text(&text)
     }
 
-    fn clear_edit_status(&mut self) -> ChangeSet {
+    /// The status line is still the one edit mode wrote, and it reads `text`.
+    pub(super) fn shows_edit_line(&self, text: &str) -> bool {
+        self.edit.shown_status == text && self.event_status.text == text
+    }
+
+    pub(super) fn clear_edit_status(&mut self) -> ChangeSet {
         let shown = std::mem::take(&mut self.edit.shown_status);
         if shown.is_empty() || self.event_status.text != shown {
             return ChangeSet::default();
@@ -2102,7 +2121,8 @@ impl MainViewModel {
             return self.leave_edit_mode();
         };
         if eq_ignore_case(&session.photo, shown) {
-            return ChangeSet::default();
+            // The picture on screen may be another one now.
+            return self.sync_range_map();
         }
         let (photo, param, mix_axis) = (shown.to_owned(), session.param, session.mix_axis);
         let curve_channel = session.curve_channel;
@@ -2133,6 +2153,7 @@ impl MainViewModel {
             EditEvent::Saved { result } => self.on_edit_saved(result),
             EditEvent::SpotFound { id, source } => self.on_spot_found(id, source),
             EditEvent::Picked { id, result } => self.on_neutral_picked(id, result),
+            EditEvent::RangeMapped { id, result } => self.on_range_mapped(id, result),
             EditEvent::Presets { saved, list } => self.on_presets_done(saved, list),
         }
     }

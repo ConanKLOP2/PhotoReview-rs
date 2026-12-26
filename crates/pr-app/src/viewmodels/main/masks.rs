@@ -15,7 +15,8 @@ use std::sync::Arc;
 
 use pr_core::edit::local::{
     BRUSH_RADIUS_MAX, BRUSH_RADIUS_MIN, LOCAL_FEATHER_MAX, Locals, MAX_BRUSH_POINTS, MAX_MASKS, MAX_SPOTS, Mask,
-    MaskTone, Point, SPOT_RADIUS_MAX, SPOT_RADIUS_MIN, Shape, Spot, SpotMode, Stroke,
+    MaskTone, Point, RANGE_VALUE_MAX, Range, RangeKind, SPOT_RADIUS_MAX, SPOT_RADIUS_MIN, Shape, Spot, SpotMode,
+    Stroke,
 };
 use pr_core::edit::recipe::{EditRecipe, SLIDER_LIMIT};
 use pr_core::sync::CancelToken;
@@ -134,6 +135,8 @@ pub enum MaskKind {
     Radial,
     /// Painted on the photo.
     Brush,
+    /// The whole photo, limited by brightness.
+    Luminance,
 }
 
 /// Most brush strokes of one photo, over all masks: with [`MAX_BRUSH_POINTS`] they always fit the stored form.
@@ -204,6 +207,22 @@ pub enum MaskValue {
     Tone(usize),
     /// Of a radial mask only.
     Feather,
+    /// Of a luminance range only.
+    Range(RangeValue),
+}
+
+/// The values of a luminance range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RangeValue {
+    From,
+    To,
+    SoftFrom,
+    SoftTo,
+}
+
+impl RangeValue {
+    /// In the order of the sliders.
+    pub const ALL: [Self; 4] = [Self::From, Self::To, Self::SoftFrom, Self::SoftTo];
 }
 
 /// A drag of the selected mask on the photo. Positions are fractions 0..=1 of the photo as it is shown.
@@ -251,6 +270,39 @@ fn with_locals(recipe: EditRecipe, change: impl FnOnce(&mut Locals)) -> EditReci
     }
 }
 
+fn new_luma_range() -> Range {
+    Range {
+        invert: false,
+        kind: RangeKind::default_luma(),
+    }
+}
+
+/// `From` above `To` takes `To` along, and the other way round.
+fn set_range_value(range: &mut Range, which: RangeValue, to: i32) {
+    let RangeKind::Luma {
+        from,
+        to: upper,
+        soft_from,
+        soft_to,
+    } = &mut range.kind
+    else {
+        return;
+    };
+    let value = to.clamp(0, RANGE_VALUE_MAX);
+    match which {
+        RangeValue::From => {
+            *from = value;
+            *upper = (*upper).max(value);
+        }
+        RangeValue::To => {
+            *upper = value;
+            *from = (*from).min(value);
+        }
+        RangeValue::SoftFrom => *soft_from = value,
+        RangeValue::SoftTo => *soft_to = value,
+    }
+}
+
 /// Where a new mask lies until it is dragged: a gradient down from the upper part, an ellipse in the middle.
 fn new_mask(kind: MaskKind) -> Mask {
     let shape = match kind {
@@ -266,12 +318,13 @@ fn new_mask(kind: MaskKind) -> Mask {
             feather: DEFAULT_FEATHER,
         },
         MaskKind::Brush => Shape::Brush { strokes: Vec::new() },
+        MaskKind::Luminance => Shape::All,
     };
     Mask {
         on: true,
         invert: false,
         shape,
-        range: None,
+        range: (kind == MaskKind::Luminance).then(new_luma_range),
         tone: MaskTone::default(),
     }
 }
@@ -332,7 +385,8 @@ impl MainViewModel {
 
     /// The red picture of `mask` over the photo of [`Self::mask_frame`]; made anew only when its place changed.
     pub(crate) fn mask_picture(&self, look: &EditLook, upright: (i32, i32), mask: &Mask) -> Option<Picture> {
-        self.edit.mask_picture.get(look, upright, mask)
+        let map = mask.range.as_ref().and_then(|_| self.range_map());
+        self.edit.mask_picture.get(look, upright, mask, map.as_deref())
     }
 
     /// Adds a mask of `kind` on the `photo` and folder load the button was built for, and opens the tool on it. Refused
@@ -351,8 +405,9 @@ impl MainViewModel {
             locals.masks.push(Arc::new(new_mask(kind)));
         }));
         if self.masks().len() > count {
-            // A brush is painted, not placed.
-            result.merge(self.open_mask_tool(count, kind != MaskKind::Brush, false));
+            // A brush is painted, not placed, and the whole photo has no place.
+            let placed = matches!(kind, MaskKind::Linear | MaskKind::Radial);
+            result.merge(self.open_mask_tool(count, placed, false));
             // A press on a row of the shorter list must not be released as one of this list.
             self.retire_press();
         }
@@ -383,6 +438,36 @@ impl MainViewModel {
         self.change_mask(photo, folder_epoch, index, |mask| mask.invert = !mask.invert)
     }
 
+    /// Limits the mask `index` by brightness, or takes its range away, as one step. A mask of the whole photo keeps
+    /// its range: without it, it would not be limited at all.
+    pub fn limit_mask(&mut self, photo: &str, folder_epoch: i64, index: usize, luminance: bool) -> ChangeSet {
+        self.change_mask(photo, folder_epoch, index, |mask| {
+            if matches!(mask.shape, Shape::All) {
+                return;
+            }
+            if !luminance {
+                mask.range = None;
+            } else if !matches!(
+                mask.range,
+                Some(Range {
+                    kind: RangeKind::Luma { .. },
+                    ..
+                })
+            ) {
+                mask.range = Some(new_luma_range());
+            }
+        })
+    }
+
+    /// Swaps what the range of the mask `index` selects.
+    pub fn invert_mask_range(&mut self, photo: &str, folder_epoch: i64, index: usize) -> ChangeSet {
+        self.change_mask(photo, folder_epoch, index, |mask| {
+            if let Some(range) = &mut mask.range {
+                range.invert = !range.invert;
+            }
+        })
+    }
+
     /// Removes the mask `index`, as one step.
     pub fn delete_mask(&mut self, photo: &str, folder_epoch: i64, index: usize) -> ChangeSet {
         let count = self.masks().len();
@@ -390,7 +475,7 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         let selected = self.mask_tool().filter(|tool| !tool.spots).map(|tool| tool.selected);
-        let result = self.change_masks(Gesture::Step, Held::MaskShape, |locals| {
+        let mut result = self.change_masks(Gesture::Step, Held::MaskShape, |locals| {
             if index < locals.masks.len() {
                 locals.masks.remove(index);
             }
@@ -403,6 +488,7 @@ impl MainViewModel {
                 tool.fresh = false;
             }
             self.retire_press();
+            result.merge(self.sync_range_map());
         }
         result
     }
@@ -436,6 +522,11 @@ impl MainViewModel {
                 MaskValue::Feather => {
                     if let Shape::Radial { feather, .. } = &mut mask.shape {
                         *feather = to.clamp(0, LOCAL_FEATHER_MAX);
+                    }
+                }
+                MaskValue::Range(which) => {
+                    if let Some(range) = &mut mask.range {
+                        set_range_value(range, which, to);
                     }
                 }
             }
@@ -651,6 +742,7 @@ impl MainViewModel {
             session.spot_searches.clear();
         }
         self.edit.mask_picture.clear();
+        result.merge(self.sync_range_map());
         result.merge(self.crop_changed());
         result
     }
@@ -997,6 +1089,7 @@ impl MainViewModel {
         if opens {
             result.merge(self.toggle_fit());
         }
+        result.merge(self.sync_range_map());
         result.merge(self.crop_changed());
         result
     }
