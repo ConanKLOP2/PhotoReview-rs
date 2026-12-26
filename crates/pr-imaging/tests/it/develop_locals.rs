@@ -42,6 +42,7 @@ fn recipe(mask: Mask) -> EditRecipe {
         locals: Some(Arc::new(Locals {
             masks: vec![Arc::new(mask)],
             spots: Vec::new(),
+            removals: Vec::new(),
         })),
         ..EditRecipe::default()
     }
@@ -181,6 +182,7 @@ fn a_brush_mask_read_from_its_stored_form_is_rendered_where_it_was_painted() {
     let stored = Locals {
         masks: vec![Arc::new(painted)],
         spots: Vec::new(),
+        removals: Vec::new(),
     }
     .encode()
     .expect("encode");

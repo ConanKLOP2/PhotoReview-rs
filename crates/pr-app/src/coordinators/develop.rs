@@ -28,8 +28,9 @@
 //! for (a zoom, or a Refresh at Fit), it is made without a limit; until that render is there, the notice says that the
 //! data is reduced ([`RawState::Reduced`]).
 //!
-//! `edits.json` holds only the key of the local adjustments of a photo; [`StoreEditSource`] loads their file with the
-//! recipe. A recipe whose file cannot be loaded is unreadable: it is neither shown, exported nor edited.
+//! `edits.json` holds only the key of the local adjustments of a photo; [`StoreEditSource`] loads their file, and the
+//! pictures it names, with the recipe. A recipe whose file or pictures cannot be loaded is unreadable: it is neither
+//! shown, exported nor edited.
 //!
 //! The analysis planes of local contrast, the picture with its spots applied and the mask tables are kept ([`PlaneCache`])
 //! for the renders of the image on screen only, and freed when the photo is left or changed. The reduced copy of a drag
@@ -44,6 +45,7 @@ use std::time::Duration;
 
 use pr_core::abstractions::FileSystem;
 use pr_core::catalog::generation::GenerationClock;
+use pr_core::edit::blob_store::BlobStore;
 use pr_core::edit::local::{Locals, Spot};
 use pr_core::edit::local_store::{GetError, LocalStore, LocalsKey};
 use pr_core::edit::recipe::{EditRecipe, RawRecipe};
@@ -91,6 +93,10 @@ pub const LOCALS_LOST: &str = "the local edits of this photo are missing or dama
 /// The folder of the local adjustments, beside `edits.json`
 /// ([`AppPaths::edit_locals_dir`](pr_core::app_paths::AppPaths::edit_locals_dir)).
 const LOCALS_FOLDER: &str = "edit-locals";
+
+/// The folder of the pictures of an edit, beside `edits.json`
+/// ([`AppPaths::edit_blobs_dir`](pr_core::app_paths::AppPaths::edit_blobs_dir)).
+const BLOBS_FOLDER: &str = "edit-blobs";
 
 /// Why the file of local adjustments gave none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,15 +147,15 @@ pub trait EditSource: Send + Sync {
     fn lookup(&self, photo: &str) -> EditAnswer;
     /// Forgets what was read, so that the next lookup reads again. Called on the UI thread: it must not block.
     fn reset(&self);
-    /// Removes files of local adjustments that nothing names any more
-    /// ([`LocalStore::remove_unused`]), the first time it is called. Call it on a worker only, after its job.
+    /// Removes files of local adjustments, and pictures of an edit, that nothing names any more
+    /// ([`LocalStore::remove_unused_with_blobs`]), the first time it is called. Call it on a worker only, after its job.
     fn remove_unused_locals(&self) {}
-    /// Writes the file of `locals`, if it is not there, and returns its key, which `edits.json` may then name. Call it
-    /// on a worker only.
+    /// Writes the pictures and the file of `locals`, if they are not there, and returns its key, which `edits.json` may
+    /// then name. Call it on a worker only.
     fn store_locals(&self, _locals: &Arc<Locals>) -> Result<LocalsKey, StoreError> {
         Err(StoreError::Io(io::Error::from(io::ErrorKind::Unsupported)))
     }
-    /// [`LocalStore::restore`]: call it under the lock of `edits.json` before `key` is written there.
+    /// [`LocalStore::restore_with`]: call it under the lock of `edits.json` before `key` is written there.
     fn restore_locals(&self, _key: LocalsKey, _locals: &Locals) -> io::Result<()> {
         Err(io::Error::from(io::ErrorKind::Unsupported))
     }
@@ -294,6 +300,7 @@ pub struct StoreEditSource {
     /// damaged or from a newer version.
     book: Mutex<Arc<OnceLock<Option<EditBook>>>>,
     locals: LocalStore,
+    blobs: BlobStore,
     /// The files of local adjustments read in this session, the failed ones too: none is read at each showing. A file
     /// is named by its content, so what was loaded stays right.
     loaded: Mutex<HashMap<LocalsKey, Result<Arc<Locals>, LocalsFault>>>,
@@ -313,11 +320,14 @@ impl std::fmt::Debug for StoreEditSource {
 }
 
 impl StoreEditSource {
-    /// Reads nothing yet. The local adjustments are in the folder `edit-locals` beside `edits_file`.
+    /// Reads nothing yet. The local adjustments are in the folder `edit-locals` beside `edits_file`, their pictures in
+    /// `edit-blobs` beside it.
     pub fn new(file_system: Arc<dyn FileSystem>, edits_file: PathBuf, cached: CachedBytes) -> Self {
         let folder = edits_file.with_file_name(LOCALS_FOLDER);
+        let blobs = edits_file.with_file_name(BLOBS_FOLDER);
         Self {
             locals: LocalStore::new(Arc::clone(&file_system), folder),
+            blobs: BlobStore::new(Arc::clone(&file_system), blobs),
             loaded: Mutex::default(),
             held: Mutex::default(),
             swept: AtomicBool::new(false),
@@ -373,7 +383,7 @@ impl StoreEditSource {
 
     /// The local adjustments of `key` as their file holds them now.
     fn read_locals(&self, key: LocalsKey) -> Result<Arc<Locals>, LocalsFault> {
-        let read = self.locals.get(key).map(Arc::new).map_err(|error| {
+        let read = self.locals.get_with(&self.blobs, key).map(Arc::new).map_err(|error| {
             let file = self.locals.path(key);
             AppLog::global().error(
                 &format!("Local edits are not usable file={}", file.display()),
@@ -514,9 +524,9 @@ impl EditSource for StoreEditSource {
             None if self.held.lock().unwrap_or_else(PoisonError::into_inner).contains(&mark) => LocalsChange::Clear,
             None => LocalsChange::Keep,
         };
-        // Another window may have removed the file as unused before this reference is written.
+        // Another window may have removed the files as unused before this reference is written.
         let check = || match stored {
-            Some((key, locals)) => self.locals.restore(key, locals),
+            Some((key, locals)) => self.locals.restore_with(&self.blobs, key, locals),
             None => Ok(()),
         };
         self.store
@@ -531,7 +541,10 @@ impl EditSource for StoreEditSource {
         if self.swept.swap(true, Ordering::Relaxed) {
             return;
         }
-        match self.locals.remove_unused(&self.store, DateTimeUtc::now()) {
+        match self
+            .locals
+            .remove_unused_with_blobs(&self.store, &self.blobs, DateTimeUtc::now())
+        {
             Ok(0) => {}
             Ok(count) => AppLog::global().info(&format!("Unused local edit files removed count={count}")),
             Err(error) => AppLog::global().error("Unused local edit files were not removed", Some(&error)),
@@ -541,7 +554,7 @@ impl EditSource for StoreEditSource {
     fn store_locals(&self, locals: &Arc<Locals>) -> Result<LocalsKey, StoreError> {
         let key = self
             .locals
-            .put(locals)
+            .put_with(&self.blobs, locals)
             .map_err(|error| StoreError::Io(io::Error::other(error)))?;
         self.loaded
             .lock()
@@ -551,7 +564,7 @@ impl EditSource for StoreEditSource {
     }
 
     fn restore_locals(&self, key: LocalsKey, locals: &Locals) -> io::Result<()> {
-        self.locals.restore(key, locals)
+        self.locals.restore_with(&self.blobs, key, locals)
     }
 
     fn load_locals(&self, key: LocalsKey) -> Result<Arc<Locals>, String> {

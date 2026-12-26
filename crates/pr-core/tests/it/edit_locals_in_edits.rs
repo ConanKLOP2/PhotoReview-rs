@@ -84,6 +84,7 @@ fn masked() -> EditRecipe {
         locals: Some(Arc::new(Locals {
             masks: vec![Arc::new(mask)],
             spots: Vec::new(),
+            removals: Vec::new(),
         })),
         ..EditRecipe::default()
     }

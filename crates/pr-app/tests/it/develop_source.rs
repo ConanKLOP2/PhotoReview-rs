@@ -16,7 +16,8 @@ use pr_app::coordinators::export::{
 };
 use pr_app::coordinators::zoom_detail::same_platform_image;
 use pr_core::abstractions::FileSystem;
-use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
+use pr_core::edit::blob_store::{Blob, BlobKind, BlobShape, BlobStore};
+use pr_core::edit::local::{Locals, Mask, MaskTone, Picture, PictureOrigin, Point, Shape};
 use pr_core::edit::local_store::{LocalStore, LocalsKey};
 use pr_core::edit::preset::PresetValues;
 use pr_core::edit::recipe::{CropRecipe, DevelopTone, EditRecipe};
@@ -597,6 +598,7 @@ fn masked() -> EditRecipe {
         locals: Some(Arc::new(Locals {
             masks: vec![Arc::new(mask)],
             spots: Vec::new(),
+            removals: Vec::new(),
         })),
         ..brighter()
     }
@@ -979,4 +981,48 @@ fn paste_on_a_rewritten_tiff(reset: bool) {
     let handle = source.open(&path).expect("open");
     assert_eq!(handle.recipe.exposure, 20);
     assert_eq!(names(&root, &path, &handle), ["one", "two"]);
+}
+
+#[test]
+fn a_mask_picture_is_saved_beside_the_edits_and_a_photo_whose_picture_is_gone_is_not_edited() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    let blob = Blob {
+        kind: BlobKind::Mask,
+        shape: BlobShape {
+            width: 1,
+            height: 1,
+            source_width: 2,
+            source_height: 2,
+        },
+        pixels: vec![255],
+    };
+    let blobs = BlobStore::new(Arc::new(PhysicalFileSystem), root.join("edit-blobs"));
+    let key = blobs.put(&blob).expect("key");
+    std::fs::remove_file(blobs.path(key)).expect("not stored yet");
+    let mut recipe = masked();
+    let locals = Arc::make_mut(recipe.locals.as_mut().expect("masks"));
+    Arc::make_mut(&mut locals.masks[0]).shape = Shape::Picture(Picture {
+        key,
+        origin: PictureOrigin::Subject,
+        model: "m".to_owned(),
+        version: "1".to_owned(),
+        frame: (2, 2),
+        pixels: Some(Arc::new(blob.clone())),
+    });
+    let first = source(&root, no_cache());
+    let mut handle = first.open(&path).expect("open");
+    handle.recipe = recipe.clone();
+    first.save(&path, &handle).expect("save");
+    assert!(blobs.exists(key));
+
+    let opened = source(&root, no_cache()).open(&path).expect("open").recipe;
+    assert_eq!(opened, recipe);
+    let loaded = opened.locals.as_deref().and_then(|locals| locals.blobs().next());
+    assert_eq!(loaded, Some((BlobKind::Mask, key, Some(&blob))));
+
+    std::fs::remove_file(blobs.path(key)).expect("remove");
+    let later = source(&root, no_cache());
+    assert_eq!(later.open(&path), Err(LOCALS_LOST.to_owned()));
+    assert_eq!(later.lookup(&path), EditAnswer::Unreadable);
 }

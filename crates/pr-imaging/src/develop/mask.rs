@@ -316,13 +316,15 @@ enum WeightArea {
     Painting(Box<BrushRaster>),
     /// The whole photo.
     All,
+    /// Nowhere, inverted or not: a mask picture, which is not drawn yet.
+    Nowhere,
 }
 
 impl WeightArea {
     /// Bytes of the raster planes it holds.
     fn raster_bytes(&self) -> usize {
         match self {
-            Self::Linear { .. } | Self::Radial { .. } | Self::All => 0,
+            Self::Linear { .. } | Self::Radial { .. } | Self::All | Self::Nowhere => 0,
             Self::Brush { mask, .. } => mask.len(),
             Self::Painting(raster) => raster.mask.len() + raster.under.len() + raster.top.len(),
         }
@@ -372,6 +374,7 @@ impl MaskWeight {
                 }
             }
             Shape::All => WeightArea::All,
+            Shape::Picture(_) => WeightArea::Nowhere,
         };
         Ok(Self {
             area: Arc::new(area),
@@ -413,6 +416,7 @@ impl MaskWeight {
             WeightArea::Brush { source, size, mask } => sample_plane(mask, *size, *source, x, y),
             WeightArea::Painting(raster) => raster.sample(x, y),
             WeightArea::All => 1.0,
+            WeightArea::Nowhere => return 0.0,
         };
         let weight = if self.invert { 1.0 - weight } else { weight };
         match &self.range {

@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
-use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
+use pr_core::edit::blob_store::BlobKey;
+use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Removal, Shape};
 use pr_core::edit::recipe::{
     CropRecipe, Curves, DevelopTone, EditRecipe, Geometry, Grading, Grain, PointCurve, RawRecipe,
 };
@@ -220,6 +221,7 @@ fn what_cannot_be_written_is_named_and_not_written() {
         locals: Some(Arc::new(Locals {
             masks: vec![Arc::new(mask)],
             spots: Vec::new(),
+            removals: Vec::new(),
         })),
         ..EditRecipe::default()
     };
@@ -248,6 +250,32 @@ fn what_cannot_be_written_is_named_and_not_written() {
     let mut tilted = EditRecipe::default();
     tilted.geometry.perspective.vertical = 100;
     assert_eq!(tone_settings(&tilted).1, [LeftOut::Perspective]);
+}
+
+#[test]
+fn a_removal_that_is_on_is_named_as_left_out() {
+    let recipe = |on: bool| {
+        let removal = Removal {
+            on,
+            strokes: Vec::new(),
+            patch: BlobKey::parse(&"ab".repeat(32)).expect("key"),
+            pixels: None,
+            area: (Point { x: 0, y: 0 }, Point { x: 100, y: 100 }),
+            opacity: 100,
+            feather: 0,
+            raw: RawRecipe::default(),
+        };
+        EditRecipe {
+            locals: Some(Arc::new(Locals {
+                removals: vec![Arc::new(removal)],
+                ..Locals::default()
+            })),
+            ..EditRecipe::default()
+        }
+    };
+
+    assert_eq!(tone_settings(&recipe(true)).1, [LeftOut::Spots]);
+    assert!(tone_settings(&recipe(false)).1.is_empty());
 }
 
 #[test]

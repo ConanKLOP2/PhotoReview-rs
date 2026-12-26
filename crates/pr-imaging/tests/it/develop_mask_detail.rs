@@ -74,6 +74,7 @@ fn recipe(Global(sharpen, noise, clarity): Global, masks: Vec<Arc<Mask>>) -> Edi
             Arc::new(Locals {
                 masks,
                 spots: Vec::new(),
+                removals: Vec::new(),
             })
         }),
         ..EditRecipe::default()

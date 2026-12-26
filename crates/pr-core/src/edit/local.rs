@@ -20,7 +20,7 @@
 //!
 //! `v` is the smallest version the content needs: 1 linear and radial masks, 2 spots, 3 brush, 4 a mask that changes
 //! sharpness, noise or local contrast (`sharpness`, `noise`, `clarity` in its `tone`), 5 a mask with a `range` or
-//! the shape `{"type": "all"}`. A build reads nothing
+//! the shape `{"type": "all"}`, 6 a mask of the shape `picture` or a removal. A build reads nothing
 //! above [`NEWEST_LOCALS_VERSION`], which rises only together with the code that draws the content. Another version, key
 //! or type, or more than a limit, makes the whole object [`Unreadable`]: nothing is ever left out of it. A number out of
 //! its range is clamped.
@@ -32,20 +32,33 @@
 //! {"type": "luma", "invert": false, "from": 0, "to": 100, "soft_from": 10, "soft_to": 10}
 //! {"type": "color", "invert": false, "tolerance": 30, "colors": [[200, 100, 50]]}
 //! ```
+//!
+//! The pictures of an edit stay in [`blob_store`](super::blob_store); only their keys are here. A `picture` shape names
+//! its mask, a removal its patch. `area` is the rectangle of the patch as two positions; `raw` (the sensor values the
+//! patch was made for) is left out for a photo that is not developed from sensor data.
+//!
+//! ```json
+//! {"type": "picture", "blob": "<64 hex>", "origin": "sky", "model": "name", "version": "1", "frame": [6000, 4000]}
+//! {"v": 6, "removals": [{"on": true, "strokes": [], "patch": "<64 hex>", "area": [[0, 0], [100, 100]],
+//!  "opacity": 100, "feather": 0,
+//!  "raw": {"source": 1, "exposure": 0, "temperature": 0, "tint": 0, "recovery": 0, "profile": 0}}]}
+//! ```
 
 use std::fmt::{self, Write as _};
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
-use super::recipe::{EXPOSURE_LIMIT, SLIDER_LIMIT};
+use super::blob_store::{Blob, BlobKey, BlobKind};
+use super::recipe::{EXPOSURE_LIMIT, RawRecipe, SLIDER_LIMIT};
 
 /// The newest version of the stored form this build draws, so reads and writes.
-pub const NEWEST_LOCALS_VERSION: u32 = 5;
+pub const NEWEST_LOCALS_VERSION: u32 = 6;
 const VERSION_SPOTS: u32 = 2;
 const VERSION_BRUSH: u32 = 3;
 const VERSION_DETAIL: u32 = 4;
 const VERSION_RANGE: u32 = 5;
+const VERSION_PICTURES: u32 = 6;
 
 /// Largest stored form.
 pub const MAX_LOCALS_BYTES: usize = 256 * 1024;
@@ -53,7 +66,11 @@ pub const MAX_LOCALS_BYTES: usize = 256 * 1024;
 pub const MAX_MASKS: usize = 8;
 /// Most spots of one photo.
 pub const MAX_SPOTS: usize = 64;
-/// Most brush points of one photo, over all masks and strokes.
+/// Most removals of one photo.
+pub const MAX_REMOVALS: usize = 16;
+/// Longest id or version of a model, in bytes.
+pub const MAX_MODEL_NAME: usize = 64;
+/// Most brush points of one photo, over all masks, removals and strokes.
 pub const MAX_BRUSH_POINTS: usize = 8000;
 /// Most sampled colours of one colour range.
 pub const MAX_RANGE_COLORS: usize = 5;
@@ -80,6 +97,19 @@ pub const SPOT_RADIUS_MAX: i32 = 3_000;
 const V: &str = "v";
 const MASKS: &str = "masks";
 const SPOTS: &str = "spots";
+const REMOVALS: &str = "removals";
+const PICTURE: &str = "picture";
+const BLOB: &str = "blob";
+const ORIGIN: &str = "origin";
+const SUBJECT: &str = "subject";
+const SKY: &str = "sky";
+const MODEL: &str = "model";
+const MODEL_VERSION: &str = "version";
+const FRAME: &str = "frame";
+const PATCH: &str = "patch";
+const AREA: &str = "area";
+const RAW: &str = "raw";
+const RAW_KEYS: [&str; 6] = ["source", "exposure", "temperature", "tint", "recovery", "profile"];
 const ON: &str = "on";
 const INVERT: &str = "invert";
 const SHAPE: &str = "shape";
@@ -170,6 +200,94 @@ pub enum Shape {
     Brush { strokes: Vec<Arc<Stroke>> },
     /// The whole photo.
     All,
+    /// A mask picture made by a model.
+    Picture(Picture),
+}
+
+/// What a mask picture shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureOrigin {
+    Subject,
+    Sky,
+}
+
+/// The mask of a [`Shape::Picture`]. Two are equal when everything but the loaded pixels is.
+#[derive(Clone)]
+pub struct Picture {
+    pub key: BlobKey,
+    pub origin: PictureOrigin,
+    /// Id of the model that made it; `1..=`[`MAX_MODEL_NAME`] bytes, as is `version`.
+    pub model: String,
+    pub version: String,
+    /// Width and height of the source frame it was made from, each at least 1.
+    pub frame: (u32, u32),
+    /// The content of `key`; `None` until [`LocalStore::get_with`](super::local_store::LocalStore::get_with) loads it.
+    pub pixels: Option<Arc<Blob>>,
+}
+
+impl PartialEq for Picture {
+    fn eq(&self, other: &Self) -> bool {
+        (self.key, self.origin, &self.model, &self.version, self.frame)
+            == (other.key, other.origin, &other.model, &other.version, other.frame)
+    }
+}
+
+impl Eq for Picture {}
+
+impl fmt::Debug for Picture {
+    /// Without the pixels: the text of a shape is hashed and logged.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Picture")
+            .field("key", &self.key)
+            .field("origin", &self.origin)
+            .field("model", &self.model)
+            .field("version", &self.version)
+            .field("frame", &self.frame)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One removed object: the patch that covers what was painted over. Two are equal when everything but the loaded pixels
+/// is.
+#[derive(Clone)]
+pub struct Removal {
+    pub on: bool,
+    /// What was painted, in the order it was.
+    pub strokes: Vec<Arc<Stroke>>,
+    pub patch: BlobKey,
+    /// The content of `patch`, as [`Picture::pixels`].
+    pub pixels: Option<Arc<Blob>>,
+    /// Top left and bottom right of the patch; the second is not left of or above the first.
+    pub area: (Point, Point),
+    /// `1..=100`.
+    pub opacity: i32,
+    /// `0..=`[`LOCAL_FEATHER_MAX`].
+    pub feather: i32,
+    /// The sensor values of the photo the patch was made from.
+    pub raw: RawRecipe,
+}
+
+impl PartialEq for Removal {
+    fn eq(&self, other: &Self) -> bool {
+        (self.on, &self.strokes, self.patch, self.area) == (other.on, &other.strokes, other.patch, other.area)
+            && (self.opacity, self.feather, self.raw) == (other.opacity, other.feather, other.raw)
+    }
+}
+
+impl Eq for Removal {}
+
+impl fmt::Debug for Removal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Removal")
+            .field("on", &self.on)
+            .field("strokes", &self.strokes)
+            .field("patch", &self.patch)
+            .field("area", &self.area)
+            .field("opacity", &self.opacity)
+            .field("feather", &self.feather)
+            .field("raw", &self.raw)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What narrows a mask by the photo itself.
@@ -335,6 +453,7 @@ pub struct Spot {
 pub struct Locals {
     pub masks: Vec<Arc<Mask>>,
     pub spots: Vec<Spot>,
+    pub removals: Vec<Arc<Removal>>,
 }
 
 /// The stored form is damaged, holds something this build does not know, or exceeds a limit.
@@ -354,7 +473,10 @@ impl std::error::Error for Unreadable {}
 pub enum EncodeError {
     TooManyMasks,
     TooManySpots,
+    TooManyRemovals,
     TooManyPoints,
+    /// A model id or version that is empty or longer than [`MAX_MODEL_NAME`].
+    BadModelName,
     /// A stroke without a point.
     EmptyStroke,
     /// More than [`MAX_RANGE_COLORS`] in one mask.
@@ -370,6 +492,8 @@ impl fmt::Display for EncodeError {
         match self {
             Self::TooManyMasks => write!(f, "more than {MAX_MASKS} masks"),
             Self::TooManySpots => write!(f, "more than {MAX_SPOTS} spots"),
+            Self::TooManyRemovals => write!(f, "more than {MAX_REMOVALS} removals"),
+            Self::BadModelName => f.write_str("the name of a model cannot be stored"),
             Self::TooManyPoints => write!(f, "more than {MAX_BRUSH_POINTS} brush points"),
             Self::EmptyStroke => f.write_str("a brush stroke has no points"),
             Self::TooManyColors => write!(f, "more than {MAX_RANGE_COLORS} colours in a colour range"),
@@ -383,12 +507,27 @@ impl std::error::Error for EncodeError {}
 
 impl Locals {
     pub fn is_empty(&self) -> bool {
-        self.masks.is_empty() && self.spots.is_empty()
+        self.masks.is_empty() && self.spots.is_empty() && self.removals.is_empty()
+    }
+
+    /// The pictures of [`blob_store`](super::blob_store) the content names: their kind, key and pixels when loaded.
+    pub fn blobs(&self) -> impl Iterator<Item = (BlobKind, BlobKey, Option<&Blob>)> {
+        let masks = self.masks.iter().filter_map(|mask| match &mask.shape {
+            Shape::Picture(picture) => Some((BlobKind::Mask, picture.key, picture.pixels.as_deref())),
+            Shape::Linear { .. } | Shape::Radial { .. } | Shape::Brush { .. } | Shape::All => None,
+        });
+        let patches = self
+            .removals
+            .iter()
+            .map(|removal| (BlobKind::Patch, removal.patch, removal.pixels.as_deref()));
+        masks.chain(patches)
     }
 
     /// The smallest version that can hold the content.
     pub fn needed_version(&self) -> u32 {
-        if self
+        if !self.removals.is_empty() || self.masks.iter().any(|mask| matches!(mask.shape, Shape::Picture(_))) {
+            VERSION_PICTURES
+        } else if self
             .masks
             .iter()
             .any(|mask| mask.range.is_some() || matches!(mask.shape, Shape::All))
@@ -418,16 +557,15 @@ impl Locals {
         if self.spots.len() > MAX_SPOTS {
             return Err(EncodeError::TooManySpots);
         }
+        if self.removals.len() > MAX_REMOVALS {
+            return Err(EncodeError::TooManyRemovals);
+        }
         let mut points: usize = 0;
-        for mask in &self.masks {
-            if let Shape::Brush { strokes } = &mask.shape {
-                for stroke in strokes {
-                    if stroke.points.is_empty() {
-                        return Err(EncodeError::EmptyStroke);
-                    }
-                    points = points.saturating_add(stroke.points.len());
-                }
+        for stroke in self.strokes() {
+            if stroke.points.is_empty() {
+                return Err(EncodeError::EmptyStroke);
             }
+            points = points.saturating_add(stroke.points.len());
         }
         if points > MAX_BRUSH_POINTS {
             return Err(EncodeError::TooManyPoints);
@@ -440,6 +578,13 @@ impl Locals {
         };
         if self.masks.iter().any(too_many_colors) {
             return Err(EncodeError::TooManyColors);
+        }
+        let bad_name = |mask: &Arc<Mask>| {
+            matches!(&mask.shape, Shape::Picture(picture)
+                if !is_model_name(&picture.model) || !is_model_name(&picture.version))
+        };
+        if self.masks.iter().any(bad_name) {
+            return Err(EncodeError::BadModelName);
         }
         let version = self.needed_version();
         if version > newest {
@@ -455,11 +600,26 @@ impl Locals {
             let spots = self.spots.iter().map(write_spot).collect();
             fields.insert(SPOTS.into(), Value::Array(spots));
         }
+        if !self.removals.is_empty() {
+            let removals = self.removals.iter().map(|removal| write_removal(removal)).collect();
+            fields.insert(REMOVALS.into(), Value::Array(removals));
+        }
         let text = Value::Object(fields).to_string();
         if text.len() > MAX_LOCALS_BYTES {
             return Err(EncodeError::TooLarge);
         }
         Ok(text)
+    }
+
+    /// Every brush stroke, of the masks and of the removals.
+    pub fn strokes(&self) -> impl Iterator<Item = &Arc<Stroke>> {
+        let masks = self.masks.iter().filter_map(|mask| match &mask.shape {
+            Shape::Brush { strokes } => Some(strokes),
+            Shape::Linear { .. } | Shape::Radial { .. } | Shape::All | Shape::Picture(_) => None,
+        });
+        masks
+            .chain(self.removals.iter().map(|removal| &removal.strokes))
+            .flatten()
     }
 
     /// The content of a stored form.
@@ -475,6 +635,10 @@ impl Locals {
         let value: Value = serde_json::from_slice(bytes).map_err(|_| Unreadable)?;
         read_locals(&value, newest).ok_or(Unreadable)
     }
+}
+
+fn is_model_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= MAX_MODEL_NAME
 }
 
 fn write_point(point: Point) -> Value {
@@ -525,7 +689,53 @@ fn write_shape(shape: &Shape) -> Value {
             json!({TYPE: BRUSH, STROKES: strokes})
         }
         Shape::All => json!({TYPE: ALL}),
+        Shape::Picture(picture) => json!({
+            TYPE: PICTURE,
+            BLOB: picture.key.to_hex(),
+            ORIGIN: match picture.origin {
+                PictureOrigin::Subject => SUBJECT,
+                PictureOrigin::Sky => SKY,
+            },
+            MODEL: picture.model,
+            MODEL_VERSION: picture.version,
+            FRAME: [picture.frame.0.max(1), picture.frame.1.max(1)],
+        }),
     }
+}
+
+fn write_removal(removal: &Removal) -> Value {
+    let strokes: Vec<Value> = removal.strokes.iter().map(|stroke| write_stroke(stroke)).collect();
+    let (from, to) = removal.area;
+    let to = Point {
+        x: to.x.max(from.x),
+        y: to.y.max(from.y),
+    };
+    let mut value = json!({
+        ON: removal.on,
+        STROKES: strokes,
+        PATCH: removal.patch.to_hex(),
+        AREA: [write_point(from), write_point(to)],
+        OPACITY: removal.opacity.clamp(1, 100),
+        FEATHER: removal.feather.clamp(0, LOCAL_FEATHER_MAX),
+    });
+    let raw = removal.raw.clamped();
+    if raw != RawRecipe::default() {
+        let values = [
+            raw.source,
+            raw.exposure,
+            raw.temperature,
+            raw.tint,
+            raw.recovery,
+            raw.profile,
+        ];
+        let fields: Map<String, Value> = RAW_KEYS
+            .iter()
+            .zip(values)
+            .map(|(key, value)| ((*key).to_owned(), value.into()))
+            .collect();
+        value[RAW] = Value::Object(fields);
+    }
+    value
 }
 
 fn write_range(range: &Range) -> Value {
@@ -662,6 +872,92 @@ fn read_stroke(value: &Value, budget: &mut usize) -> Option<Stroke> {
     })
 }
 
+/// The required strokes of `fields`.
+fn read_strokes(fields: &Map<String, Value>, budget: &mut usize) -> Option<Vec<Arc<Stroke>>> {
+    fields
+        .get(STROKES)?
+        .as_array()?
+        .iter()
+        .map(|stroke| read_stroke(stroke, budget).map(Arc::new))
+        .collect()
+}
+
+fn read_blob_key(fields: &Map<String, Value>, key: &str) -> Option<BlobKey> {
+    BlobKey::parse(fields.get(key)?.as_str()?)
+}
+
+fn read_model_name(fields: &Map<String, Value>, key: &str) -> Option<String> {
+    let name = fields.get(key)?.as_str()?;
+    is_model_name(name).then(|| name.to_owned())
+}
+
+fn read_picture(value: &Value) -> Option<Picture> {
+    let fields = object(value, &[TYPE, BLOB, ORIGIN, MODEL, MODEL_VERSION, FRAME])?;
+    let [width, height] = fields.get(FRAME)?.as_array()?.as_slice() else {
+        return None;
+    };
+    let side = |value: &Value| u32::try_from(number(value, 1, i32::MAX)?).ok();
+    Some(Picture {
+        key: read_blob_key(fields, BLOB)?,
+        origin: match fields.get(ORIGIN)?.as_str()? {
+            SUBJECT => PictureOrigin::Subject,
+            SKY => PictureOrigin::Sky,
+            _ => return None,
+        },
+        model: read_model_name(fields, MODEL)?,
+        version: read_model_name(fields, MODEL_VERSION)?,
+        frame: (side(width)?, side(height)?),
+        pixels: None,
+    })
+}
+
+fn read_raw(value: &Value) -> Option<RawRecipe> {
+    let fields = object(value, &RAW_KEYS)?;
+    let mut values = [0; 6];
+    for (value, key) in values.iter_mut().zip(RAW_KEYS) {
+        *value = integer(fields, key, i32::MIN, i32::MAX)?;
+    }
+    let [source, exposure, temperature, tint, recovery, profile] = values;
+    Some(
+        RawRecipe {
+            source,
+            exposure,
+            temperature,
+            tint,
+            recovery,
+            profile,
+        }
+        .clamped(),
+    )
+}
+
+fn read_removal(value: &Value, budget: &mut usize) -> Option<Removal> {
+    let fields = object(value, &[ON, STROKES, PATCH, AREA, OPACITY, FEATHER, RAW])?;
+    let [from, to] = fields.get(AREA)?.as_array()?.as_slice() else {
+        return None;
+    };
+    let (from, to) = (read_point(from)?, read_point(to)?);
+    Some(Removal {
+        on: flag(fields, ON)?,
+        strokes: read_strokes(fields, budget)?,
+        patch: read_blob_key(fields, PATCH)?,
+        pixels: None,
+        area: (
+            from,
+            Point {
+                x: to.x.max(from.x),
+                y: to.y.max(from.y),
+            },
+        ),
+        opacity: integer(fields, OPACITY, 1, 100)?,
+        feather: integer(fields, FEATHER, 0, LOCAL_FEATHER_MAX)?,
+        raw: match fields.get(RAW) {
+            None => RawRecipe::default(),
+            Some(value) => read_raw(value)?,
+        },
+    })
+}
+
 fn read_shape(value: &Value, budget: &mut usize) -> Option<Shape> {
     match value.get(TYPE)?.as_str()? {
         LINEAR => {
@@ -683,14 +979,11 @@ fn read_shape(value: &Value, budget: &mut usize) -> Option<Shape> {
         }
         BRUSH => {
             let fields = object(value, &[TYPE, STROKES])?;
-            let strokes = fields
-                .get(STROKES)?
-                .as_array()?
-                .iter()
-                .map(|stroke| read_stroke(stroke, budget).map(Arc::new))
-                .collect::<Option<Vec<_>>>()?;
-            Some(Shape::Brush { strokes })
+            Some(Shape::Brush {
+                strokes: read_strokes(fields, budget)?,
+            })
         }
+        PICTURE => read_picture(value).map(Shape::Picture),
         ALL => {
             object(value, &[TYPE])?;
             Some(Shape::All)
@@ -779,7 +1072,7 @@ fn read_spot(value: &Value) -> Option<Spot> {
 }
 
 fn read_locals(value: &Value, newest: u32) -> Option<Locals> {
-    let fields = object(value, &[V, MASKS, SPOTS])?;
+    let fields = object(value, &[V, MASKS, SPOTS, REMOVALS])?;
     let version = fields.get(V)?.as_u64()?;
     if version == 0 || version > u64::from(newest) {
         return None;
@@ -793,6 +1086,10 @@ fn read_locals(value: &Value, newest: u32) -> Option<Locals> {
         spots: list(fields, SPOTS, MAX_SPOTS)?
             .iter()
             .map(read_spot)
+            .collect::<Option<Vec<_>>>()?,
+        removals: list(fields, REMOVALS, MAX_REMOVALS)?
+            .iter()
+            .map(|removal| read_removal(removal, &mut budget).map(Arc::new))
             .collect::<Option<Vec<_>>>()?,
     };
     // Content of a later version under an earlier number: an older build would not have known its keys.

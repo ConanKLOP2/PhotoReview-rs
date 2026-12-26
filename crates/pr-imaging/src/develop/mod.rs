@@ -240,6 +240,7 @@ impl Look {
                 Arc::new(Locals {
                     masks: locals.masks.clone(),
                     spots: Vec::new(),
+                    removals: locals.removals.clone(),
                 })
             });
         Self { locals, ..self.clone() }

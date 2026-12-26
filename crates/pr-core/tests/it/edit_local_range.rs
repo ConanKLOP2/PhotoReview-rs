@@ -29,6 +29,7 @@ fn one(shape: Shape, range: Option<Range>) -> Locals {
             tone: MaskTone::default(),
         })],
         spots: Vec::new(),
+        removals: Vec::new(),
     }
 }
 
@@ -92,7 +93,7 @@ fn a_range_on_a_mask_that_is_off_needs_version_5_too() {
 
 #[test]
 fn this_build_writes_and_reads_version_5_which_a_build_of_version_4_does_not() {
-    assert_eq!(NEWEST_LOCALS_VERSION, 5);
+    assert_eq!(NEWEST_LOCALS_VERSION, 6);
     for locals in [one(linear(), Some(luma())), one(Shape::All, None)] {
         assert_eq!(locals.encode_for(4), Err(EncodeError::Unsupported(5)));
         let text = locals.encode().expect("encode");
@@ -367,6 +368,7 @@ fn content_of_versions_1_to_4_keeps_its_bytes() {
             Locals {
                 masks: vec![gradient.clone(), ellipse.clone()],
                 spots: Vec::new(),
+                removals: Vec::new(),
             },
             r#"{"masks":[{"invert":false,"on":true,"shape":{"from":[0,0],"to":[100000,0],"type":"linear"},"tone":{"exposure":-50}},{"invert":true,"on":false,"shape":{"angle":-18000,"center":[-100000,200000],"feather":100,"rx":1,"ry":300000,"type":"radial"},"tone":{"blacks":7,"contrast":3,"exposure":200,"highlights":-4,"saturation":-100,"shadows":5,"temperature":1,"tint":-2,"whites":-6}}],"v":1}"#,
         ),
@@ -374,6 +376,7 @@ fn content_of_versions_1_to_4_keeps_its_bytes() {
             Locals {
                 masks: Vec::new(),
                 spots: vec![spot(SpotMode::Clone)],
+                removals: Vec::new(),
             },
             r#"{"spots":[{"feather":25,"mode":"clone","opacity":100,"radius":1000,"source":[3,4],"target":[1,2]}],"v":2}"#,
         ),
@@ -381,6 +384,7 @@ fn content_of_versions_1_to_4_keeps_its_bytes() {
             Locals {
                 masks: vec![gradient, ellipse, brush],
                 spots: vec![spot(SpotMode::Heal), spot(SpotMode::Clone)],
+                removals: Vec::new(),
             },
             r#"{"masks":[{"invert":false,"on":true,"shape":{"from":[0,0],"to":[100000,0],"type":"linear"},"tone":{"exposure":-50}},{"invert":true,"on":false,"shape":{"angle":-18000,"center":[-100000,200000],"feather":100,"rx":1,"ry":300000,"type":"radial"},"tone":{"blacks":7,"contrast":3,"exposure":200,"highlights":-4,"saturation":-100,"shadows":5,"temperature":1,"tint":-2,"whites":-6}},{"invert":false,"on":true,"shape":{"strokes":[{"erase":false,"flow":100,"hardness":50,"points":"10,20,5,-2,-100015,199982","radius":1000}],"type":"brush"},"tone":{}}],"spots":[{"feather":25,"mode":"heal","opacity":100,"radius":1000,"source":[3,4],"target":[1,2]},{"feather":25,"mode":"clone","opacity":100,"radius":1000,"source":[3,4],"target":[1,2]}],"v":3}"#,
         ),
@@ -388,6 +392,7 @@ fn content_of_versions_1_to_4_keeps_its_bytes() {
             Locals {
                 masks: vec![detail],
                 spots: Vec::new(),
+                removals: Vec::new(),
             },
             r#"{"masks":[{"invert":false,"on":true,"shape":{"angle":0,"center":[50000,50000],"feather":0,"rx":10000,"ry":10000,"type":"radial"},"tone":{"noise":40}}],"v":4}"#,
         ),

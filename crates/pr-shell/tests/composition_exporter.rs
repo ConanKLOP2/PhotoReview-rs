@@ -441,6 +441,7 @@ fn an_export_of_a_photo_with_only_a_mask_equals_the_screen_render() {
         locals: Some(Arc::new(Locals {
             masks: vec![Arc::new(mask)],
             spots: Vec::new(),
+            removals: Vec::new(),
         })),
         ..EditRecipe::default()
     };
@@ -482,6 +483,7 @@ fn a_photo_with_only_spots_is_rendered_and_exported_as_on_screen() {
         locals: Some(Arc::new(Locals {
             masks: Vec::new(),
             spots: vec![spot],
+            removals: Vec::new(),
         })),
         ..EditRecipe::default()
     });
@@ -533,6 +535,7 @@ fn an_export_with_lens_mask_presence_tone_crop_and_turn_equals_the_screen_render
         locals: Some(Arc::new(Locals {
             masks: vec![Arc::new(mask)],
             spots: Vec::new(),
+            removals: Vec::new(),
         })),
         ..EditRecipe::default()
     };
@@ -1269,6 +1272,7 @@ fn spots_masks_and_lens_values_are_exported_on_the_sensor_picture() {
         locals: Some(Arc::new(Locals {
             masks: vec![Arc::new(mask)],
             spots: vec![spot],
+            removals: Vec::new(),
         })),
         ..EditRecipe::default()
     };

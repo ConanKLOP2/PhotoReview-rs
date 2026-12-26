@@ -188,6 +188,7 @@ fn with_spots(spots: Vec<Spot>) -> EditRecipe {
         locals: Some(Arc::new(Locals {
             masks: Vec::new(),
             spots,
+            removals: Vec::new(),
         })),
         ..EditRecipe::default()
     }

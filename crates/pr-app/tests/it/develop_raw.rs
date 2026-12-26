@@ -606,6 +606,7 @@ fn with_local_edits() -> EditRecipe {
         locals: Some(Arc::new(Locals {
             masks: vec![Arc::new(mask)],
             spots: vec![spot],
+            removals: Vec::new(),
         })),
         ..from_sensor()
     }

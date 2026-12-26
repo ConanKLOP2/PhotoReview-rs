@@ -1371,6 +1371,7 @@ fn reset_in_the_classic_layout_keeps_the_masks() {
     let locals = Some(Arc::new(Locals {
         masks: vec![Arc::new(mask)],
         spots: Vec::new(),
+        removals: Vec::new(),
     }));
     let (mut env, store) = album();
     let recipe = EditRecipe {

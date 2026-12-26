@@ -88,6 +88,7 @@ fn look(masks: Vec<Arc<Mask>>) -> Look {
         locals: Some(Arc::new(Locals {
             masks,
             spots: Vec::new(),
+            removals: Vec::new(),
         })),
         ..Look::default()
     }

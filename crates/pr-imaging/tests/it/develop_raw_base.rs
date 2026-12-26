@@ -584,6 +584,7 @@ fn only_sensor_values_a_crop_and_quarter_turns_take_16_bits() {
                 recipe.locals = Some(Arc::new(Locals {
                     masks: vec![Arc::new(ranged.clone())],
                     spots: Vec::new(),
+                    removals: Vec::new(),
                 }));
             }),
         ),
@@ -593,6 +594,7 @@ fn only_sensor_values_a_crop_and_quarter_turns_take_16_bits() {
                 recipe.locals = Some(Arc::new(Locals {
                     masks: Vec::new(),
                     spots: vec![spot],
+                    removals: Vec::new(),
                 }));
             }),
         ),

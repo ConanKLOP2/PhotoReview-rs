@@ -41,7 +41,11 @@ fn clone_to(x: i32) -> Spot {
 
 fn recipe(masks: Vec<Arc<Mask>>, spots: Vec<Spot>) -> EditRecipe {
     EditRecipe {
-        locals: Some(Arc::new(Locals { masks, spots })),
+        locals: Some(Arc::new(Locals {
+            masks,
+            spots,
+            removals: Vec::new(),
+        })),
         ..EditRecipe::default()
     }
 }
