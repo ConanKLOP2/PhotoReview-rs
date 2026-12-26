@@ -21,4 +21,5 @@ pub mod service;
 pub mod settings_xmp_texts;
 pub mod source;
 pub mod translation_problems;
+pub mod upright_texts;
 pub mod workspace_texts;

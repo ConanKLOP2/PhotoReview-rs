@@ -13,7 +13,7 @@ use pr_app::viewmodels::edit::{CurveChannel, CurvePoint};
 use pr_app::workspace::crop::{CropPart, grid_lines};
 use pr_app::workspace::layout::{FILMSTRIP_HEADER, WorkspaceLayout};
 use pr_app::workspace::palette::WorkspacePalette;
-use pr_app::workspace::panels::{PanelKind, crop, curve, mask_overlay, navigator};
+use pr_app::workspace::panels::{PanelKind, crop, curve, mask_overlay, navigator, upright_guides};
 use pr_app::workspace::scene::{HistogramBins, IconKind, ItemKind, SLIDER_KNOB_WIDTH, Scene, SceneItem, WidgetId};
 use pr_core::edit::recipe::CURVE_UNIT;
 use pr_imaging::pixels::PixelBuffer;
@@ -248,6 +248,38 @@ pub fn paint_crop(context: &mut dyn DrawContext, area: RectD, frame: &crop::Fram
             let y = edge_line(kept.y, kept.height, part.vertical);
             context.fill_rectangle(rect(x, y, width, MARK_THICKNESS), palette.text);
         }
+    }
+    // Pushed above; a failure would only surface at `EndDraw`, which reports it.
+    let _ = context.pop_clip();
+}
+
+/// The guide lines over the photo, with a square at each end.
+pub fn paint_guides(context: &mut dyn DrawContext, area: RectD, frame: &upright_guides::Frame) {
+    const WIDTH: f64 = 2.0;
+    const END: f64 = 8.0;
+    /// More steps than a line across the screen needs.
+    const MOST_STEPS: f64 = 8000.0;
+    let accent = WorkspacePalette::default().accent;
+    let photo = upright_guides::photo_rect(area, frame);
+    context.push_clip(area);
+    let square = |context: &mut dyn DrawContext, x: f64, y: f64, side: f64| {
+        context.fill_rectangle(rect(x - side / 2.0, y - side / 2.0, side, side), accent);
+    };
+    for &(from, to) in &frame.lines {
+        let (from, to) = (mask_overlay::point_on(photo, from), mask_overlay::point_on(photo, to));
+        // Between 1 and `MOST_STEPS` (a NaN becomes 0).
+        let steps = (to.x - from.x).hypot(to.y - from.y).ceil().clamp(1.0, MOST_STEPS) as u32;
+        for step in 0..=steps {
+            let t = f64::from(step) / f64::from(steps);
+            square(
+                context,
+                from.x + (to.x - from.x) * t,
+                from.y + (to.y - from.y) * t,
+                WIDTH,
+            );
+        }
+        square(context, from.x, from.y, END);
+        square(context, to.x, to.y, END);
     }
     // Pushed above; a failure would only surface at `EndDraw`, which reports it.
     let _ = context.pop_clip();

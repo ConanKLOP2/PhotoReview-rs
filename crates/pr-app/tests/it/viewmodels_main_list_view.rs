@@ -189,6 +189,7 @@ fn a_list_refuses_exactly_the_commands_for_sibling_folders() {
         C::AddKeywords,
         C::MaskKey,
         C::ApplyMetadataTemplate,
+        C::GuideKey,
     ];
     for (value, kind) in all.into_iter().enumerate() {
         // The table is complete: the values are contiguous and in order.

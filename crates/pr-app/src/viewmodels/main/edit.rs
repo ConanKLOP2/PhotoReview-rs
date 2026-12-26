@@ -41,6 +41,7 @@ use super::curve::{CurveGrab, points_percent};
 use super::masks::{BrushSettings, MaskTool, SpotFinder, SpotSearch, find_spot_source};
 use super::range_map::RangeState;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
+use super::upright::Guides;
 use crate::coordinators::develop::{EditHandle, EditLook, EditSource, LOCALS_LOST, is_photo_changed};
 use crate::coordinators::latest_job::LatestJob;
 use crate::coordinators::lens_lookup::{LensAnswers, LensFound};
@@ -226,6 +227,8 @@ pub(super) struct Session {
     pub(super) range: RangeState,
     /// The neutral point picker is open.
     pub(super) picking: Option<Picking>,
+    /// The guided upright tool and its lines.
+    pub(super) guides: Guides,
     /// The frame and the size of the whole photo as last seen on screen: it stays while a turned photo is rendered.
     frame: Cell<Option<(CropRect, (i32, i32))>>,
     /// A drag begun under another number is stale: another photo, or a drag cancelled or interrupted by a key while
@@ -1229,12 +1232,13 @@ impl MainViewModel {
         };
         let mut result = self.close_masks();
         result.merge(self.close_neutral_pick());
+        result.merge(self.close_guided_upright());
         result.merge(self.interrupt_drag());
         if let Some(session) = self.edit.session.as_mut() {
             session.set_param(EditParam::CropSize);
         }
         self.remember_crop(recipe.crop);
-        let screen = self.crop_look(&recipe);
+        let screen = self.tool_look(&recipe);
         result.merge(self.show_look(screen));
         // The whole frame must be in reach.
         result.merge(self.toggle_fit());
@@ -1323,20 +1327,28 @@ impl MainViewModel {
         })
     }
 
-    /// While the crop frame is open the screen shows the photo with `recipe`'s look, uncropped.
-    fn crop_look(&self, recipe: &EditRecipe) -> Option<EditLook> {
-        self.is_cropping().then(|| {
+    /// The look on screen while a tool works on the photo; `None` without one. The crop frame lies on the whole photo;
+    /// guide lines are drawn on the photo before its straightening and perspective.
+    pub(super) fn tool_look(&self, recipe: &EditRecipe) -> Option<EditLook> {
+        let guiding = self.is_guiding();
+        (guiding || self.is_cropping()).then(|| {
             let mut look = EditLook {
                 crop: None,
                 ..EditLook::of(recipe)
             };
+            if guiding {
+                look.geometry = Geometry {
+                    turns: look.geometry.turns,
+                    ..Geometry::default()
+                };
+            }
             // A vignette of the whole frame would not be the one of the cropped photo.
             look.develop.vignette = Vignette::default();
             look
         })
     }
 
-    fn show_look(&mut self, look: Option<EditLook>) -> ChangeSet {
+    pub(super) fn show_look(&mut self, look: Option<EditLook>) -> ChangeSet {
         let changes = self.presenter.set_display_look(look);
         if changes.is_empty() {
             return ChangeSet::default();
@@ -1373,6 +1385,7 @@ impl MainViewModel {
         }
         let mut result = self.close_crop();
         result.merge(self.close_masks());
+        result.merge(self.close_guided_upright());
         result.merge(self.interrupt_drag());
         result.merge(self.set_before_after(false));
         let Some(session) = self.edit.session.as_mut() else {
@@ -1506,7 +1519,7 @@ impl MainViewModel {
 
     /// The unedited photo is on screen, turned as the edit turns it.
     pub fn is_before_shown(&self) -> bool {
-        !self.is_cropping() && self.presenter.display_look().is_some()
+        !self.is_cropping() && !self.is_guiding() && self.presenter.display_look().is_some()
     }
 
     /// Before/After: the unedited photo, or the edited one again.
@@ -1527,6 +1540,7 @@ impl MainViewModel {
             }
             // The frame would lie on a photo without its edit.
             before_changes = self.close_crop();
+            before_changes.merge(self.close_guided_upright());
             if self.is_masking() {
                 before_changes.merge(self.interrupt_mask_drag());
                 self.forget_spot_searches();
@@ -1924,8 +1938,8 @@ impl MainViewModel {
         // Rust-only (multi-select, D17): an edit has no Library Undo.
         self.drop_batch_undos();
         self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
-        // A change is shown: Before/After ends. The crop frame lies on the whole photo.
-        let screen = self.crop_look(&recipe);
+        // A change is shown: Before/After ends. A tool on the photo keeps its own look.
+        let screen = self.tool_look(&recipe);
         if dragging {
             self.presenter.set_edit_dragging(true);
         }
@@ -2012,6 +2026,7 @@ impl MainViewModel {
             spot_searches: Vec::new(),
             range: RangeState::default(),
             picking: None,
+            guides: Guides::default(),
             frame: Cell::new(None),
             gesture: open_id,
             area_gesture: open_id,
@@ -2082,7 +2097,7 @@ impl MainViewModel {
     }
 
     /// The chosen parameter and its value; during Before/After the Before line stays instead.
-    fn show_edit_status(&mut self) -> ChangeSet {
+    pub(super) fn show_edit_status(&mut self) -> ChangeSet {
         let Some(session) = self.edit.session.as_ref() else {
             return ChangeSet::default();
         };
@@ -2104,6 +2119,10 @@ impl MainViewModel {
         // The preview on screen must not pass for the developed photo, whatever tool is open.
         if let Some(state @ (RawState::Developing | RawState::Failed(_))) = self.presenter.raw_state() {
             return self.show_raw_state(&state);
+        }
+        if self.is_guiding() {
+            let text = self.guide_status();
+            return self.set_edit_status(text);
         }
         if session.picking.is_some() {
             let text = self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::PickNeutralHint));
@@ -2248,7 +2267,10 @@ impl MainViewModel {
                 // The photo was read anew under the crop frame.
                 if self.is_cropping() {
                     self.remember_crop(handle.recipe.crop);
-                    let screen = self.crop_look(&handle.recipe);
+                    let screen = self.tool_look(&handle.recipe);
+                    result.merge(self.show_look(screen));
+                } else if self.is_guiding() {
+                    let screen = self.tool_look(&handle.recipe);
                     result.merge(self.show_look(screen));
                 } else if self.is_before_shown() {
                     result.merge(self.show_look(Some(before_look(&handle.recipe))));

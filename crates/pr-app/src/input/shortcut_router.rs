@@ -52,6 +52,8 @@ pub enum WorkspaceKeys {
     Mask,
     /// The neutral point picker is open: Develop's keys, and Enter closes it.
     Pick,
+    /// The guided upright tool is open: Develop's keys, but Enter is its "Done" and no key deletes or rates a photo.
+    Upright,
 }
 
 /// The per-event flags of C# `TryResolve`: `isFullscreen`, `hasImage`, `hasComparePair`, `isCompareVisible`,
@@ -323,7 +325,7 @@ impl ShortcutRouter {
             && state.survey != SurveyKeys::Open
             && !matches!(
                 state.workspace,
-                WorkspaceKeys::Crop | WorkspaceKeys::Mask | WorkspaceKeys::Pick
+                WorkspaceKeys::Crop | WorkspaceKeys::Mask | WorkspaceKeys::Pick | WorkspaceKeys::Upright
             )
             && (!state.is_edit_mode || state.workspace != WorkspaceKeys::Off)
             && modifiers == KeyModifiers::CONTROL
@@ -448,7 +450,11 @@ impl ShortcutRouter {
         let ctrl_shift = modifiers == KeyModifiers::CONTROL | KeyModifiers::SHIFT;
         let develop = matches!(
             state.workspace,
-            WorkspaceKeys::Develop | WorkspaceKeys::Crop | WorkspaceKeys::Mask | WorkspaceKeys::Pick
+            WorkspaceKeys::Develop
+                | WorkspaceKeys::Crop
+                | WorkspaceKeys::Mask
+                | WorkspaceKeys::Pick
+                | WorkspaceKeys::Upright
         );
         let grid = state.workspace == WorkspaceKeys::Grid;
         let found = |command: ReviewCommand| Some(Some(command));
@@ -468,6 +474,11 @@ impl ShortcutRouter {
         }
         if state.workspace == WorkspaceKeys::Mask
             && let Some(answer) = self.mask_command(key, modifiers)
+        {
+            return Some(answer);
+        }
+        if state.workspace == WorkspaceKeys::Upright
+            && let Some(answer) = self.guide_command(key, modifiers)
         {
             return Some(answer);
         }
@@ -618,6 +629,22 @@ impl ShortcutRouter {
             }
             KeyId::O if bare && self.over_default(key) => Some(Some(ReviewCommand::MASK_OVERLAY)),
             KeyId::E if bare && self.is_free(key) => Some(Some(ReviewCommand::MASK_ERASE)),
+            _ => None,
+        }
+    }
+
+    /// The keys the open guided upright tool takes from every binding of the user, in the form of
+    /// [`workspace_command`](Self::workspace_command). Enter is "Done"; Backspace and the recycle key take the last line
+    /// away; a key that would rate, flag or label is refused.
+    fn guide_command(&self, key: KeyId, modifiers: KeyModifiers) -> Option<Option<ReviewCommand>> {
+        let bare = modifiers == KeyModifiers::NONE;
+        match key {
+            KeyId::ENTER if bare => Some(Some(ReviewCommand::GUIDE_DONE)),
+            KeyId::BACK if bare => Some(Some(ReviewCommand::GUIDE_DELETE)),
+            // Would reset every edit.
+            KeyId::BACK if modifiers == KeyModifiers::SHIFT => Some(None),
+            _ if bare && self.bindings.recycle == Some(key) => Some(Some(ReviewCommand::GUIDE_DELETE)),
+            _ if self.rating_command(key, modifiers).is_some() => Some(Some(ReviewCommand::GUIDE_NO_RATING)),
             _ => None,
         }
     }

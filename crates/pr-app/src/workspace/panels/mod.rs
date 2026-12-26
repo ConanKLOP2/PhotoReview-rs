@@ -56,6 +56,7 @@ pub mod rating;
 pub mod raw;
 pub mod searches;
 pub mod sharpness;
+pub mod upright_guides;
 pub mod versions;
 
 /// What the drag moves of one frame ask of the panel of `snapshot`, as one action: a painting press keeps every
@@ -239,6 +240,7 @@ registry! {
     Crop => crop, Photo;
     MaskOverlay => mask_overlay, Photo;
     NeutralPick => neutral_pick, Photo;
+    UprightGuides => upright_guides, Photo;
     ToolRating => tool_rating, Toolbar;
     ToolSort => tool_sort, Toolbar;
     ToolZoom => tool_zoom, Toolbar;
@@ -282,7 +284,8 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
                 | PanelKind::Masks
                 | PanelKind::Crop
                 | PanelKind::MaskOverlay
-                | PanelKind::NeutralPick => !library,
+                | PanelKind::NeutralPick
+                | PanelKind::UprightGuides => !library,
                 PanelKind::Folders
                 | PanelKind::LibraryRoots
                 | PanelKind::Filters

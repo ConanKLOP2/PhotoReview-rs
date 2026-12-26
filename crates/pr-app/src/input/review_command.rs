@@ -163,6 +163,9 @@ pub enum ReviewCommandType {
     MaskKey = 65,
     /// Rust-only: sets the texts of the metadata template on the photo or the selection.
     ApplyMetadataTemplate = 66,
+    /// Rust-only: a key of the open guided upright tool; `action_index` 0 takes the last line away, 1 is "Done", 2 is a
+    /// refused rating key.
+    GuideKey = 67,
 }
 
 impl ReviewCommandType {
@@ -170,7 +173,7 @@ impl ReviewCommandType {
     /// Recycle, RunAction, Undo, MoveToFolder, CopyToFolder, ToggleInfoOverlay, Fullscreen, ToggleCompare, ClickZoom,
     /// ToggleKeepZoom, OpenFolder, CustomZoom, ToggleCaptureMember, Refresh, OpenInDefaultEditor, RenameFile; and for the
     /// Rust-only SetRating, SetFlag, SetLabel, ToggleQuickCollection, MarkForSurvey, ToggleSurvey, SurveyPrevious,
-    /// SurveyNext, SurveyDrop, ExportJpeg, ToggleEdit, EditSelect, EditReset, EditTurn, AddKeywords, MaskKey, ApplyMetadataTemplate, and every workspace
+    /// SurveyNext, SurveyDrop, ExportJpeg, ToggleEdit, EditSelect, EditReset, EditTurn, AddKeywords, MaskKey, ApplyMetadataTemplate, GuideKey, and every workspace
     /// command except GridMove and CellSize. Every other kind is false, EditAdjust included (`[` and `]` repeat).
     pub fn ignores_auto_repeat(self) -> bool {
         matches!(
@@ -223,6 +226,7 @@ impl ReviewCommandType {
                 | Self::AddKeywords
                 | Self::MaskKey
                 | Self::ApplyMetadataTemplate
+                | Self::GuideKey
         )
     }
 
@@ -507,6 +511,18 @@ impl ReviewCommand {
     pub const MASK_LARGER: Self = Self::mask_key(4);
     pub const MASK_ERASE: Self = Self::mask_key(5);
     pub const MASK_NO_RATING: Self = Self::mask_key(6);
+    // Rust-only: the keys of the open guided upright tool.
+    pub const GUIDE_DELETE: Self = Self::guide_key(0);
+    pub const GUIDE_DONE: Self = Self::guide_key(1);
+    pub const GUIDE_NO_RATING: Self = Self::guide_key(2);
+
+    const fn guide_key(action_index: i32) -> Self {
+        Self {
+            kind: ReviewCommandType::GuideKey,
+            action_index,
+            force_picker: false,
+        }
+    }
 
     const fn mask_key(action_index: i32) -> Self {
         Self {
