@@ -472,7 +472,7 @@ fn one_unreadable_file_of_local_adjustments_keeps_every_picture() {
     }
     age_folder(&root.join("edit-blobs"));
     // Of a later version, and young: it stays, and what it names cannot be told.
-    let newer = br#"{"v":7}"#;
+    let newer = br#"{"v":8}"#;
     fs::write(locals.path(LocalsKey::of(newer)), newer).expect("write");
 
     assert_eq!(sweep(&stores), 0);

@@ -83,10 +83,41 @@ pub fn find_spot_source(
     }
 }
 
+/// What the next spot is like. Kept while the window lives; not part of any recipe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpotSettings {
+    /// As [`Spot::radius`].
+    pub radius: i32,
+    /// As [`Spot::feather`].
+    pub feather: i32,
+    /// As [`Spot::opacity`].
+    pub opacity: i32,
+}
+
+impl Default for SpotSettings {
+    fn default() -> Self {
+        Self {
+            radius: RADIUS_DEFAULT,
+            feather: FEATHER_DEFAULT,
+            opacity: OPACITY_MAX,
+        }
+    }
+}
+
+/// The radius one size of `[`, `]` or the wheel away: about an eighth, larger when `way` is above zero.
+fn stepped_radius(radius: i32, way: i32) -> i32 {
+    let step = (radius / 8).max(50);
+    radius
+        .saturating_add(step.saturating_mul(way.signum()))
+        .clamp(SPOT_RADIUS_MIN, SPOT_RADIUS_MAX)
+}
+
 /// A clicked place that waits for its source. Dropping it stops the search.
 pub(super) struct SpotSearch {
     id: u64,
     target: Point,
+    /// What the spot was to be like at the click.
+    settings: SpotSettings,
     cancel: CancelToken,
 }
 
@@ -99,6 +130,8 @@ impl Drop for SpotSearch {
 /// A value of a spot that has a slider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpotValue {
+    /// The radius.
+    Size,
     Feather,
     Opacity,
 }
@@ -1035,11 +1068,20 @@ impl MainViewModel {
         self.spots().get(at).map(|&spot| (at, spot))
     }
 
-    /// The targets of the spots that wait for their source.
-    pub fn pending_spots(&self) -> Vec<Point> {
+    /// The targets and radii of the spots that wait for their source.
+    pub fn pending_spots(&self) -> Vec<(Point, i32)> {
         self.edit.session.as_ref().map_or_else(Vec::new, |session| {
-            session.spot_searches.iter().map(|search| search.target).collect()
+            session
+                .spot_searches
+                .iter()
+                .map(|search| (search.target, search.settings.radius))
+                .collect()
         })
+    }
+
+    /// What the next spot is like.
+    pub fn spot_settings(&self) -> SpotSettings {
+        self.edit.spot
     }
 
     /// Test seam: replaces the search for the source of a spot.
@@ -1065,7 +1107,7 @@ impl MainViewModel {
 
     /// A click on the photo at the fraction `at` of the picture on screen, in the spot tool: on the target of a spot it
     /// selects that one, anywhere else it places a new one, which appears when its source is found. Refused like a mask
-    /// drag, and for a 65th spot.
+    /// drag, and beyond [`MAX_SPOTS`].
     pub fn place_spot(&mut self, photo: &str, folder_epoch: i64, at: PointD) -> ChangeSet {
         if !self.takes_mask_commands(photo, folder_epoch) || !self.is_spotting() || self.close_deferred.get() {
             return ChangeSet::default();
@@ -1088,7 +1130,7 @@ impl MainViewModel {
         // A second click on a ring that still waits would stack a second spot on it.
         if pending
             .iter()
-            .any(|&waiting| spot_covers(waiting, RADIUS_DEFAULT, target, upright))
+            .any(|&(waiting, radius)| spot_covers(waiting, radius, target, upright))
         {
             return result;
         }
@@ -1099,6 +1141,7 @@ impl MainViewModel {
         let Some(base) = self.presenter.unedited_image() else {
             return result;
         };
+        let settings = self.edit.spot;
         let id = self.edit.take_id();
         let cancel = CancelToken::new();
         let Some(session) = self.edit.session.as_mut() else {
@@ -1107,6 +1150,7 @@ impl MainViewModel {
         session.spot_searches.push(SpotSearch {
             id,
             target,
+            settings,
             cancel: cancel.clone(),
         });
         let finder = Arc::clone(&self.edit.spot_finder);
@@ -1115,7 +1159,7 @@ impl MainViewModel {
             SPOT_THREAD,
             Box::new(move || {
                 let source = catch_job(
-                    || finder(&base, &look, target, RADIUS_DEFAULT, &cancel),
+                    || finder(&base, &look, target, settings.radius, &cancel),
                     |text| {
                         AppLog::global().error(&format!("The source search of a spot panicked: {text}"), None);
                         None
@@ -1136,7 +1180,8 @@ impl MainViewModel {
         let Some(at) = session.spot_searches.iter().position(|search| search.id == id) else {
             return ChangeSet::default();
         };
-        let target = session.spot_searches.remove(at).target;
+        let search = session.spot_searches.remove(at);
+        let (target, settings) = (search.target, search.settings);
         let mut result = self.crop_changed();
         if self.close_deferred.get() {
             return result;
@@ -1154,9 +1199,9 @@ impl MainViewModel {
             mode: SpotMode::Heal,
             target,
             source,
-            radius: RADIUS_DEFAULT,
-            feather: FEATHER_DEFAULT,
-            opacity: OPACITY_MAX,
+            radius: settings.radius,
+            feather: settings.feather,
+            opacity: settings.opacity,
         };
         let add = |locals: &mut Locals| locals.spots.push(spot);
         if self.is_edit_dragging() {
@@ -1212,12 +1257,13 @@ impl MainViewModel {
         self.change_spot(Gesture::Step, Held::MaskShape, index, |spot| spot.mode = mode)
     }
 
-    /// Sets a value of the spot `index`; `drag`: the slider is held, ended by [`Self::edit_drag_end`].
+    /// Sets a value of the spot `index`, and of the next spot; without an index of the next one only. `drag`: the slider
+    /// is held, ended by [`Self::edit_drag_end`].
     pub fn set_spot_value(
         &mut self,
         photo: &str,
         folder_epoch: i64,
-        index: usize,
+        index: Option<usize>,
         value: SpotValue,
         to: i32,
         drag: bool,
@@ -1225,11 +1271,29 @@ impl MainViewModel {
         if !self.takes_mask_commands(photo, folder_epoch) || !self.is_spotting() {
             return ChangeSet::default();
         }
-        let gesture = if drag { self.drag_gesture() } else { Gesture::Step };
-        self.change_spot(gesture, Held::MaskSlider, index, |spot| match value {
-            SpotValue::Feather => spot.feather = to.clamp(0, LOCAL_FEATHER_MAX),
-            SpotValue::Opacity => spot.opacity = to.clamp(1, OPACITY_MAX),
-        })
+        let to = match value {
+            SpotValue::Size => to.clamp(SPOT_RADIUS_MIN, SPOT_RADIUS_MAX),
+            SpotValue::Feather => to.clamp(0, LOCAL_FEATHER_MAX),
+            SpotValue::Opacity => to.clamp(1, OPACITY_MAX),
+        };
+        let next = &mut self.edit.spot;
+        match value {
+            SpotValue::Size => next.radius = to,
+            SpotValue::Feather => next.feather = to,
+            SpotValue::Opacity => next.opacity = to,
+        }
+        let mut result = ChangeSet::default();
+        if let Some(index) = index {
+            let gesture = if drag { self.drag_gesture() } else { Gesture::Step };
+            result = self.change_spot(gesture, Held::MaskSlider, index, |spot| match value {
+                SpotValue::Size => spot.radius = to,
+                SpotValue::Feather => spot.feather = to,
+                SpotValue::Opacity => spot.opacity = to,
+            });
+        }
+        // The ring under the pointer shows the next size also where no spot changed.
+        result.merge(self.crop_changed());
+        result
     }
 
     /// The target, or the `source`, of the selected spot is `by` (fractions of the photo shown) from where the drag
@@ -1254,19 +1318,34 @@ impl MainViewModel {
         })
     }
 
-    /// `[` and `]`: the selected spot smaller (`way` below zero) or larger.
+    /// `[` and `]`: the selected spot smaller (`way` below zero) or larger, and the next one like it; without a
+    /// selected spot the next one only.
     fn resize_spot(&mut self, way: i32) -> ChangeSet {
-        let (Some(photo), Some((index, _))) = (self.edit_photo().map(str::to_owned), self.selected_spot()) else {
+        let Some((index, spot)) = self.selected_spot() else {
+            return self.resize_next_spot(way.signum());
+        };
+        let Some(photo) = self.edit_photo().map(str::to_owned) else {
             return ChangeSet::default();
         };
         if !self.takes_mask_commands(&photo, self.folder_load_epoch) {
             return ChangeSet::default();
         }
-        self.change_spot(Gesture::Step, Held::MaskShape, index, |spot| {
-            let step = (spot.radius / 8).max(50);
-            let radius = spot.radius.saturating_add(step.saturating_mul(way.signum()));
-            spot.radius = radius.clamp(SPOT_RADIUS_MIN, SPOT_RADIUS_MAX);
-        })
+        let radius = stepped_radius(spot.radius, way);
+        self.edit.spot.radius = radius;
+        let mut result = self.change_spot(Gesture::Step, Held::MaskShape, index, |spot| spot.radius = radius);
+        result.merge(self.crop_changed());
+        result
+    }
+
+    /// The next spot `steps` sizes larger (below zero: smaller). No edit: no spot changes.
+    pub fn resize_next_spot(&mut self, steps: i32) -> ChangeSet {
+        if !self.is_spotting() {
+            return ChangeSet::default();
+        }
+        for _ in 0..steps.unsigned_abs().min(100) {
+            self.edit.spot.radius = stepped_radius(self.edit.spot.radius, steps);
+        }
+        self.crop_changed()
     }
 
     /// Backspace: a spot still searched is the newest one, so it goes first; then the selected one.

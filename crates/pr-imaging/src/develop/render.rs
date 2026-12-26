@@ -38,7 +38,7 @@ use std::any::Any;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use pr_core::edit::local::{Mask, MaskTone, RangeKind};
+use pr_core::edit::local::{Mask, MaskTone, RangeKind, Spot as StoredSpot};
 use pr_core::sync::CancelToken;
 
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout};
@@ -337,7 +337,11 @@ pub fn healed_base(
     if healing.is_empty() {
         return Ok(None);
     }
-    plane_cache::healed(src.id(), &healing, || healed_copy(src, look, cancel)).map(Some)
+    plane_cache::healed(src.id(), &healing, |kept| match kept {
+        Some((kept, tail)) => grown_copy(kept, tail, cancel),
+        None => healed_copy(src, look, cancel),
+    })
+    .map(Some)
 }
 
 /// A new buffer holding `src` healed by `look`.
@@ -350,7 +354,18 @@ fn healed_copy(src: &PixelBuffer, look: &Look, cancel: &CancelToken) -> Result<P
 /// The patches of the removals of `look`, then its spots, over `image`.
 fn heal(image: &mut PixelBuffer, look: &Look, cancel: &CancelToken) -> Result<(), LookError> {
     apply_removals(image, look.removals(), look.raw.clamped(), cancel)?;
-    let spots: Vec<Spot> = look.spots().iter().map(Spot::from).collect();
+    apply_stored(image, look.spots(), cancel)
+}
+
+/// A new buffer holding the healed picture `kept` with the spots `tail` it lacked.
+fn grown_copy(kept: &PixelBuffer, tail: &[StoredSpot], cancel: &CancelToken) -> Result<PixelBuffer, LookError> {
+    let mut copy = render_region(kept, whole(kept), None, cancel)?;
+    apply_stored(&mut copy, tail, cancel)?;
+    Ok(copy)
+}
+
+fn apply_stored(image: &mut PixelBuffer, spots: &[StoredSpot], cancel: &CancelToken) -> Result<(), LookError> {
+    let spots: Vec<Spot> = spots.iter().map(Spot::from).collect();
     apply_spots(image, &spots, cancel)
 }
 

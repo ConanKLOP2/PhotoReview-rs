@@ -26,7 +26,6 @@ use pr_core::edit::recipe::RawRecipe;
 use pr_imaging::develop::PointMap;
 use pr_imaging::develop::mask::{BrushRaster, MaskWeight};
 use pr_imaging::develop::range::{RangeMap, range_weight};
-use pr_imaging::develop::spot::RADIUS_DEFAULT;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
 use crate::coordinators::develop::EditLook;
@@ -51,7 +50,7 @@ const MIN_RADIUS: i32 = LOCALS_SCALE / 100;
 /// Pieces of a straight line and of a ring: under a lens correction they are not straight on screen.
 const LINE_PIECES: u32 = 16;
 const RING_PIECES: u32 = 72;
-/// Pieces of the ring of a spot; up to 65 of them are drawn.
+/// Pieces of the ring of a spot; one more than the spots of a photo are drawn at most.
 const SPOT_PIECES: u32 = 24;
 /// The item code of the photo; a handle has its place in [`MaskHandle::ALL`] above it.
 const AREA_CODE: u32 = 0;
@@ -424,8 +423,8 @@ fn spot_marks(vm: &MainViewModel, rings: bool, screen: &Screen) -> (Vec<Line>, V
         }
     }
     // A spot that waits for its source shows where it was asked for.
-    for target in vm.pending_spots() {
-        spot_ring(&mut lines, target, RADIUS_DEFAULT, screen);
+    for (target, radius) in vm.pending_spots() {
+        spot_ring(&mut lines, target, radius, screen);
     }
     if let Some((_, spot)) = selected {
         let on_screen = |point| screen.shown_at(place(point, screen.upright));
@@ -781,7 +780,8 @@ pub struct Frame {
     pub handles: Vec<(MaskHandle, PointD)>,
     /// The spot tool: a click on the photo places a spot.
     pub spots: bool,
-    /// The photo is painted on: the radius of the brush as a fraction of the photo's width on screen.
+    /// The photo takes the wheel and shows a ring under the pointer: the radius of the brush, or of the next spot, as a
+    /// fraction of the photo's width on screen.
     pub brush: Option<f64>,
     /// Colours are picked for the mask of this index: a click on the photo takes one.
     pub pick: Option<usize>,
@@ -819,6 +819,8 @@ pub enum Command {
     DragEnd,
     /// A click on the photo in the spot tool, at this fraction of it.
     Spot(PointD),
+    /// The wheel over the photo in the spot tool, in sizes of the next spot.
+    SpotSize(i32),
     /// The target, or the source, of the selected spot is this far from where it was pressed.
     MoveSpot {
         source: bool,
@@ -859,6 +861,11 @@ pub fn read(vm: &MainViewModel, shell: &ShellSnapshot) -> Snapshot {
             gesture: vm.edit_gesture()?,
         };
         let screen = Screen::new(&look, upright);
+        // The radius of the brush or of a spot as a fraction of the photo's width on screen.
+        let brush_on_screen = |radius: i32| {
+            let pixels = f64::from(radius) * long_side(upright) / f64::from(LOCALS_SCALE);
+            pixels / f64::from(screen.shown.0.max(1))
+        };
         if tool.spots {
             let (lines, handles) = spot_marks(vm, tool.overlay, &screen);
             let area = Target {
@@ -873,15 +880,10 @@ pub fn read(vm: &MainViewModel, shell: &ShellSnapshot) -> Snapshot {
                 lines,
                 handles,
                 spots: true,
-                brush: None,
+                brush: Some(brush_on_screen(vm.spot_settings().radius)),
                 pick: None,
             });
         }
-        // The radius of the brush as a fraction of the photo's width on screen.
-        let brush_on_screen = |radius: i32| {
-            let pixels = f64::from(radius) * long_side(upright) / f64::from(LOCALS_SCALE);
-            pixels / f64::from(screen.shown.0.max(1))
-        };
         if tool.removing {
             // The Remove tool: what is painted and not removed yet.
             let picture = tool
@@ -969,7 +971,12 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
                 width: 2.0 * GRIP,
                 height: 2.0 * GRIP,
             },
-            ItemKind::DragArea,
+            // A new spot is selected under the pointer: the wheel and the ring of the next one stay there.
+            if frame.spots {
+                ItemKind::PaintArea
+            } else {
+                ItemKind::DragArea
+            },
             true,
         );
     }
@@ -996,14 +1003,6 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
             let at = share_of(item?, at);
             (Command::Pick { index: frame.pick?, at }, target)
         }
-        Outcome::Click { id, at, .. } if frame.brush.is_some() => {
-            let (_, target) = of(id.index)?;
-            (Command::Dab(share_of(item?, at)), target)
-        }
-        Outcome::BrushSize { id, steps } if frame.brush.is_some() => {
-            let (_, target) = of(id.index)?;
-            (Command::Resize(steps), target)
-        }
         Outcome::Click { id, at, .. } if frame.spots => {
             let (code, target) = of(id.index)?;
             let item = item?;
@@ -1018,6 +1017,18 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
                 })
             };
             (command, target)
+        }
+        Outcome::BrushSize { id, steps } if frame.spots => {
+            let (_, target) = of(id.index)?;
+            (Command::SpotSize(steps), target)
+        }
+        Outcome::Click { id, at, .. } if frame.brush.is_some() => {
+            let (_, target) = of(id.index)?;
+            (Command::Dab(share_of(item?, at)), target)
+        }
+        Outcome::BrushSize { id, steps } if frame.brush.is_some() => {
+            let (_, target) = of(id.index)?;
+            (Command::Resize(steps), target)
         }
         Outcome::Drag { id, from, at } => {
             let (code, target) = of(id.index)?;
@@ -1070,8 +1081,9 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
 pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
     // The scene on screen may be older than a photo change or a cancelled drag.
     let gesture = Some(action.target.gesture);
-    // A click is on the photo also after a spot arrived under the press.
-    let on_area = matches!(action.command, Command::Spot(_)) && vm.spot_area_gesture() == gesture;
+    // A click or the wheel is on the photo also after a spot arrived.
+    let on_area =
+        matches!(action.command, Command::Spot(_) | Command::SpotSize(_)) && vm.spot_area_gesture() == gesture;
     if vm.edit_gesture() != gesture && !on_area {
         return ChangeSet::default();
     }
@@ -1080,6 +1092,7 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         Command::Drag(drag) => vm.drag_mask(photo, epoch, *drag),
         Command::DragEnd => vm.mask_drag_end(),
         Command::Spot(at) => vm.place_spot(photo, epoch, *at),
+        Command::SpotSize(steps) => vm.resize_next_spot(*steps),
         Command::MoveSpot { source, by } => vm.drag_spot(photo, epoch, *source, *by),
         Command::Paint { from, to } => vm.paint_brush(photo, epoch, *from, to),
         Command::Dab(at) => vm.dab_brush(photo, epoch, *at),

@@ -237,3 +237,60 @@ fn under_a_lease_only_the_table_of_a_changed_mask_is_built_again() {
     check(50, 10_000, 25, 2);
     check(70, 10_000, 25, 3);
 }
+
+/// A spot of 12 pixels whose target and source overlap the ones of [`clone_to`] at 25 000.
+fn over(mode: SpotMode, target: i32, source: i32) -> Spot {
+    Spot {
+        mode,
+        target: Point { x: target, y: 52_000 },
+        source: Point { x: source, y: 50_000 },
+        radius: 3_000,
+        feather: 25,
+        opacity: 100,
+    }
+}
+
+#[test]
+fn spots_added_at_the_end_are_applied_to_the_kept_picture_with_the_same_bytes() {
+    let source = source();
+    let cache = Arc::new(PlaneCache::default());
+    let lease = cache.lease();
+    let spots = [
+        clone_to(25_000),
+        over(SpotMode::Heal, 27_000, 25_500),
+        over(SpotMode::Clone, 29_000, 26_000),
+        over(SpotMode::Heal, 26_000, 28_000),
+    ];
+    let look = |count: usize| Look::of(&recipe(Vec::new(), spots[..count].to_vec()));
+
+    // One spot at a time, then two at once.
+    for (count, grown) in [(1, 0), (2, 1), (4, 2)] {
+        let shown = lease.run(|| rendered(&source, &look(count)));
+        assert_eq!(shown, rendered(&source, &look(count)), "{count}");
+        assert_eq!(shown, bytes(&healed_by_hand(&look(count))), "{count}");
+        assert_eq!(cache.grown_heals(), grown, "{count}");
+    }
+    assert_eq!(cache.heals(), 3);
+    let (two, four) = (look(2), look(4));
+    assert_eq!(four.healing().tail_of(&two.healing()), Some(&four.spots()[2..]));
+    assert_eq!(two.healing().tail_of(&four.healing()), None);
+}
+
+#[test]
+fn a_changed_or_removed_spot_heals_from_the_source() {
+    let source = source();
+    let cache = Arc::new(PlaneCache::default());
+    let lease = cache.lease();
+    let second = over(SpotMode::Heal, 27_000, 25_500);
+    let first = Look::of(&recipe(Vec::new(), vec![clone_to(25_000), second]));
+    lease.run(|| rendered(&source, &first));
+
+    // The first spot changed under a new one, then the last one taken back.
+    let changed = vec![clone_to(26_000), second, over(SpotMode::Clone, 29_000, 26_000)];
+    for spots in [changed, vec![clone_to(26_000), second]] {
+        let look = Look::of(&recipe(Vec::new(), spots));
+        assert_eq!(look.healing().tail_of(&first.healing()), None);
+        assert_eq!(lease.run(|| rendered(&source, &look)), rendered(&source, &look));
+    }
+    assert_eq!((cache.heals(), cache.grown_heals()), (3, 0));
+}

@@ -71,6 +71,15 @@ impl Healing {
         }
     }
 
+    /// The spots to apply to the picture of `old` to get the one of `self`: the same removals and sensor values, and
+    /// the spots of `old` come first. Empty when the two are equal; `None` when only the source can give it.
+    pub fn tail_of(&self, old: &Self) -> Option<&[Spot]> {
+        if self.removals != old.removals || self.raw != old.raw {
+            return None;
+        }
+        self.spots.strip_prefix(old.spots.as_slice())
+    }
+
     /// The source is the healed picture.
     pub fn is_empty(&self) -> bool {
         self.spots.is_empty() && self.removals.is_empty()

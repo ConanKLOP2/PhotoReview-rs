@@ -1,13 +1,14 @@
 //! Rust-only (no C# counterpart): the Retouch panel of Develop, above the Masks panel: the button of the spot tool and,
-//! while it is open, the number of spots, the switches of the selected one, the rings' visibility and "Done". The rings
+//! while it is open, the number of spots, the sliders of the selected one (without one of the next), its switches, the
+//! rings' visibility and "Done". The rings
 //! and handles on the photo are [`super::mask_overlay`].
 
-use pr_core::edit::local::{LOCAL_FEATHER_MAX, SpotMode};
-use pr_imaging::develop::spot::{FEATHER_DEFAULT, OPACITY_MAX};
+use pr_core::edit::local::{LOCAL_FEATHER_MAX, SPOT_RADIUS_MAX, SPOT_RADIUS_MIN, SpotMode};
+use pr_imaging::develop::spot::{FEATHER_DEFAULT, OPACITY_MAX, RADIUS_DEFAULT};
 
 use crate::input::primitives::RectD;
 use crate::localization::workspace_texts::{self, WorkspaceText};
-use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions, SpotValue};
+use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions, SpotSettings, SpotValue};
 use crate::workspace::builder::{GAP, PanelBuilder, ROW};
 use crate::workspace::interact::Outcome;
 use crate::workspace::panels::develop::{self, Target};
@@ -27,15 +28,14 @@ const OPACITY_CODE: u32 = 9;
 const OPACITY_LABEL_CODE: u32 = 10;
 const OVERLAY_CODE: u32 = 11;
 const DONE_CODE: u32 = 12;
+const SIZE_CODE: u32 = 13;
+const SIZE_LABEL_CODE: u32 = 14;
 
 /// The selected spot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedSpot {
     pub index: usize,
     pub mode: SpotMode,
-    /// The text and the value.
-    pub feather: (String, i32),
-    pub opacity: (String, i32),
 }
 
 /// The open spot tool.
@@ -43,6 +43,10 @@ pub struct SelectedSpot {
 pub struct Spotting {
     /// The number of spots and the limit.
     pub count: String,
+    /// The text and the value, of the selected spot or else of the next one; so are the two below.
+    pub size: (String, i32),
+    pub feather: (String, i32),
+    pub opacity: (String, i32),
     pub selected: Option<SelectedSpot>,
     /// Whether the rings are shown.
     pub overlay: bool,
@@ -68,10 +72,11 @@ pub enum Command {
     Spot,
     SpotMode(usize, SpotMode),
     SpotDelete(usize),
-    SpotSet(usize, SpotValue, i32),
-    SpotDrag(usize, SpotValue, i32),
+    /// The spot, `None` for the next one only.
+    SpotSet(Option<usize>, SpotValue, i32),
+    SpotDrag(Option<usize>, SpotValue, i32),
     /// The drag ended at the value; `None` when there is no release position.
-    SpotDragEnd(Option<(usize, SpotValue, i32)>),
+    SpotDragEnd(Option<(Option<usize>, SpotValue, i32)>),
     Overlay,
     Done,
 }
@@ -93,14 +98,23 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
                 let name = workspace_texts::text_for(code, text);
                 (format!("{name} {value}"), value)
             };
+            let shown = spot.map_or_else(
+                || vm.spot_settings(),
+                |(_, spot)| SpotSettings {
+                    radius: spot.radius,
+                    feather: spot.feather,
+                    opacity: spot.opacity,
+                },
+            );
+            // In percent of the long side of the photo.
+            let size = f64::from(shown.radius) / 1000.0;
+            let name = workspace_texts::text_for(code, WorkspaceText::SpotSize);
             Spotting {
                 count: workspace_texts::spot_count(code, spot_count),
-                selected: spot.map(|(index, spot)| SelectedSpot {
-                    index,
-                    mode: spot.mode,
-                    feather: value(WorkspaceText::MaskFeather, spot.feather),
-                    opacity: value(WorkspaceText::SpotOpacity, spot.opacity),
-                }),
+                size: (format!("{name}: {size:.1} %"), shown.radius),
+                feather: value(WorkspaceText::MaskFeather, shown.feather),
+                opacity: value(WorkspaceText::SpotOpacity, shown.opacity),
+                selected: spot.map(|(index, spot)| SelectedSpot { index, mode: spot.mode }),
                 overlay: tool.overlay,
             }
         })
@@ -131,7 +145,30 @@ fn build_spots(spotting: &Spotting, target: &Target, out: &mut PanelBuilder<'_>)
     out.label(target.index(HINT_CODE), hint);
     out.label(target.index(COUNT_CODE), spotting.count.clone());
     if let Some(spot) = &spotting.selected {
-        build_selected(spot, target, out);
+        build_modes(spot, target, out);
+    }
+    let ids = (target.index(SIZE_LABEL_CODE), target.index(SIZE_CODE));
+    masks::slider(
+        out,
+        ids,
+        &spotting.size.0,
+        spotting.size.1,
+        (SPOT_RADIUS_MIN, SPOT_RADIUS_MAX),
+    );
+    let ids = (target.index(FEATHER_LABEL_CODE), target.index(FEATHER_CODE));
+    masks::slider(
+        out,
+        ids,
+        &spotting.feather.0,
+        spotting.feather.1,
+        (0, LOCAL_FEATHER_MAX),
+    );
+    let ids = (target.index(OPACITY_LABEL_CODE), target.index(OPACITY_CODE));
+    masks::slider(out, ids, &spotting.opacity.0, spotting.opacity.1, (1, OPACITY_MAX));
+    if spotting.selected.is_some() {
+        let area = out.row(ROW);
+        let text = out.text(WorkspaceText::MaskDelete);
+        masks::button(out, target.index(DELETE_CODE), area, text, false);
     }
     let area = out.row(ROW);
     let text = out.text(WorkspaceText::SpotShowRings);
@@ -149,7 +186,7 @@ fn build_spots(spotting: &Spotting, target: &Target, out: &mut PanelBuilder<'_>)
     masks::button(out, target.index(DONE_CODE), area, text, false);
 }
 
-fn build_selected(spot: &SelectedSpot, target: &Target, out: &mut PanelBuilder<'_>) {
+fn build_modes(spot: &SelectedSpot, target: &Target, out: &mut PanelBuilder<'_>) {
     let area = out.row(ROW);
     let width = ((area.width - GAP) / 2.0).max(0.0);
     let left = RectD { width, ..area };
@@ -163,18 +200,12 @@ fn build_selected(spot: &SelectedSpot, target: &Target, out: &mut PanelBuilder<'
     masks::button(out, target.index(HEAL_CODE), left, text, heals);
     let text = out.text(WorkspaceText::SpotClone);
     masks::button(out, target.index(CLONE_CODE), right, text, !heals);
-    let ids = (target.index(FEATHER_LABEL_CODE), target.index(FEATHER_CODE));
-    masks::slider(out, ids, &spot.feather.0, spot.feather.1, (0, LOCAL_FEATHER_MAX));
-    let ids = (target.index(OPACITY_LABEL_CODE), target.index(OPACITY_CODE));
-    masks::slider(out, ids, &spot.opacity.0, spot.opacity.1, (1, OPACITY_MAX));
-    let area = out.row(ROW);
-    let text = out.text(WorkspaceText::MaskDelete);
-    masks::button(out, target.index(DELETE_CODE), area, text, false);
 }
 
 /// The value a slider code belongs to, with its range and the value a double click gives.
 fn slider_of(code: u32) -> Option<(SpotValue, (i32, i32), i32)> {
     match code {
+        SIZE_CODE => Some((SpotValue::Size, (SPOT_RADIUS_MIN, SPOT_RADIUS_MAX), RADIUS_DEFAULT)),
         FEATHER_CODE => Some((SpotValue::Feather, (0, LOCAL_FEATHER_MAX), FEATHER_DEFAULT)),
         OPACITY_CODE => Some((SpotValue::Opacity, (1, OPACITY_MAX), OPACITY_MAX)),
         _ => None,
@@ -191,7 +222,7 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
     let code = target.code(id.index)?;
     let selected = || -> Option<usize> { Some(snapshot.spotting.as_ref()?.selected.as_ref()?.index) };
     let command = if let Some((value, range, neutral)) = slider_of(code) {
-        let index = selected()?;
+        let index = snapshot.spotting.as_ref()?.selected.as_ref().map(|spot| spot.index);
         let at = |position| item.and_then(|item| edit_rows::value_at(item, position, range));
         match *outcome {
             Outcome::Click { at: position, .. } => Command::SpotSet(index, value, at(position)?),
