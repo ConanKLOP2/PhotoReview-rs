@@ -9,7 +9,7 @@ use pr_core::edit::local::{
 use serde_json::{Value, json};
 
 /// The newest version the format has.
-const ALL: u32 = 5;
+const ALL: u32 = 6;
 
 fn at(x: i32, y: i32) -> Point {
     Point { x, y }
@@ -95,6 +95,7 @@ fn gradients() -> Locals {
     Locals {
         masks: vec![linear(), radial()],
         spots: Vec::new(),
+        removals: Vec::new(),
     }
 }
 
@@ -103,6 +104,7 @@ fn everything() -> Locals {
     Locals {
         masks: vec![linear(), radial(), brush(vec![stroke(points)])],
         spots: vec![spot(SpotMode::Heal), spot(SpotMode::Clone)],
+        removals: Vec::new(),
     }
 }
 
@@ -127,6 +129,7 @@ fn the_stored_form_is_compact_and_leaves_out_zero_values() {
     let locals = Locals {
         masks: vec![linear()],
         spots: Vec::new(),
+        removals: Vec::new(),
     };
     assert_eq!(
         locals.encode().expect("encode"),
@@ -150,6 +153,7 @@ fn spots_and_brush_round_trip_for_a_build_that_draws_them() {
     let spots = Locals {
         masks: Vec::new(),
         spots: vec![spot(SpotMode::Clone)],
+        removals: Vec::new(),
     };
     assert_eq!(spots.needed_version(), 2);
     assert_eq!(read(&document(&spots), 2), Ok(spots));
@@ -157,13 +161,13 @@ fn spots_and_brush_round_trip_for_a_build_that_draws_them() {
 
 #[test]
 fn brush_masks_are_stored_as_version_3_and_nothing_newer_is_read() {
-    assert_eq!(NEWEST_LOCALS_VERSION, 5);
+    assert_eq!(NEWEST_LOCALS_VERSION, 6);
     let text = everything().encode().expect("encode");
     assert_eq!(document(&everything())["v"], 3);
     assert_eq!(Locals::decode(text.as_bytes()), Ok(everything()));
     assert_eq!(Locals::decode_for(text.as_bytes(), 2), Err(Unreadable));
     assert_eq!(everything().encode_for(2), Err(EncodeError::Unsupported(3)));
-    assert_eq!(Locals::decode(br#"{"v":6}"#), Err(Unreadable));
+    assert_eq!(Locals::decode(br#"{"v":7}"#), Err(Unreadable));
 }
 
 #[test]
@@ -171,6 +175,7 @@ fn spots_are_stored_as_version_2_which_a_build_of_version_1_does_not_read() {
     let spots = Locals {
         masks: Vec::new(),
         spots: vec![spot(SpotMode::Heal)],
+        removals: Vec::new(),
     };
     let text = spots.encode().expect("encode");
     assert_eq!(document(&spots)["v"], 2);
@@ -186,7 +191,7 @@ fn a_version_below_what_the_content_needs_is_unreadable() {
     assert_eq!(read(&value, ALL), Err(Unreadable));
     value["v"] = json!(0);
     assert_eq!(read(&value, ALL), Err(Unreadable));
-    value["v"] = json!(6);
+    value["v"] = json!(7);
     assert_eq!(read(&value, ALL), Err(Unreadable));
 }
 
@@ -313,6 +318,7 @@ fn the_writer_clamps_too() {
             feather: -1,
             opacity: 0,
         }],
+        removals: Vec::new(),
     };
     let value = document(&locals);
     let stored = json!([-100_000, 200_000]);
@@ -370,6 +376,7 @@ fn stored_text_keeps_its_meaning() {
             },
         )],
         spots: Vec::new(),
+        removals: Vec::new(),
     };
     assert_eq!(Locals::decode(radial), Ok(expected));
 
@@ -413,6 +420,7 @@ fn stored_text_keeps_its_meaning() {
                 opacity: 46,
             },
         ],
+        removals: Vec::new(),
     };
     assert_eq!(Locals::decode_for(later, ALL), Ok(expected));
 }
@@ -422,6 +430,7 @@ fn masks_spots_and_points_over_a_limit_are_refused_not_trimmed() {
     let mut locals = Locals {
         masks: vec![linear(); MAX_MASKS],
         spots: vec![spot(SpotMode::Heal); MAX_SPOTS],
+        removals: Vec::new(),
     };
     let full = document(&locals);
     assert!(read(&full, ALL).is_ok());
@@ -442,6 +451,7 @@ fn masks_spots_and_points_over_a_limit_are_refused_not_trimmed() {
     let mut painted = Locals {
         masks: vec![brush(vec![stroke(half.clone())]), brush(vec![stroke(half)])],
         spots: Vec::new(),
+        removals: Vec::new(),
     };
     let mut value = document(&painted);
     assert!(read(&value, ALL).is_ok());
@@ -454,6 +464,7 @@ fn masks_spots_and_points_over_a_limit_are_refused_not_trimmed() {
     let empty = Locals {
         masks: vec![brush(vec![stroke(Vec::new())])],
         spots: Vec::new(),
+        removals: Vec::new(),
     };
     assert_eq!(empty.encode_for(ALL), Err(EncodeError::EmptyStroke));
 }
@@ -464,6 +475,7 @@ fn content_over_the_size_limit_is_refused() {
     let locals = Locals {
         masks: vec![brush(vec![stroke(vec![at(1, 1)]); MAX_BRUSH_POINTS])],
         spots: Vec::new(),
+        removals: Vec::new(),
     };
     assert_eq!(locals.encode_for(ALL), Err(EncodeError::TooLarge));
 
@@ -486,6 +498,7 @@ fn sharpness_noise_and_local_contrast_of_a_mask_need_version_4() {
     let one = |tone: MaskTone| Locals {
         masks: vec![mask(radial.clone(), tone)],
         spots: Vec::new(),
+        removals: Vec::new(),
     };
     let sharpness = MaskTone {
         sharpness: -250,

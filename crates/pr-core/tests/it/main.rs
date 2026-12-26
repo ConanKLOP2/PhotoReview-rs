@@ -29,6 +29,7 @@ mod diagnostics_review_metrics;
 mod edit_blob_store;
 mod edit_export_name;
 mod edit_local;
+mod edit_local_pictures;
 mod edit_local_range;
 mod edit_local_store;
 mod edit_locals_in_edits;

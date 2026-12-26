@@ -528,6 +528,7 @@ fn everything_and_newer() -> EditRecipe {
         locals: Some(Arc::new(Locals {
             masks: vec![Arc::new(mask)],
             spots: Vec::new(),
+            removals: Vec::new(),
         })),
         ..before
     }

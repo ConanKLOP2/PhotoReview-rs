@@ -10,7 +10,9 @@
 //! - a patch: BGRA, 4 bytes a pixel, row by row;
 //! - a base picture: bytes this store does not look into, written and read in chunks.
 //!
-//! A file is never changed, only moved into place whole, so writing needs no lock. Nothing removes unused files yet.
+//! A file is never changed, only moved into place whole, so writing needs no lock.
+//! [`LocalStore::remove_unused_with_blobs`](super::local_store::LocalStore::remove_unused_with_blobs) removes the files
+//! nothing names, so a writer of a reference has to call [`BlobStore::restore`] under the lock of `edits.json`.
 
 use std::borrow::Cow;
 use std::fmt::{self, Write as _};
@@ -329,6 +331,16 @@ impl BlobStore {
     /// The file of `key`.
     pub fn path(&self, key: BlobKey) -> PathBuf {
         self.folder.join(format!("{}.{EXTENSION}", key.to_hex()))
+    }
+
+    /// The folder of the files.
+    pub(super) fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// There is a file of `key`; its content is not looked at.
+    pub fn exists(&self, key: BlobKey) -> bool {
+        self.file_system.file_exists(&self.path(key))
     }
 
     /// Stores a mask or a patch durably and returns its key. A damaged file of that key is replaced; an intact one is

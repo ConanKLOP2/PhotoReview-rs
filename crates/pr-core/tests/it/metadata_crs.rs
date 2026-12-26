@@ -220,6 +220,7 @@ fn what_cannot_be_written_is_named_and_not_written() {
         locals: Some(Arc::new(Locals {
             masks: vec![Arc::new(mask)],
             spots: Vec::new(),
+            removals: Vec::new(),
         })),
         ..EditRecipe::default()
     };
