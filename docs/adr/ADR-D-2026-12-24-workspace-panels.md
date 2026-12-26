@@ -7,7 +7,7 @@
 - Every panel and toolbar segment is registered once (`pr_app::workspace::panels`). A panel without content adds no items, so no empty header is shown. Folder-wide snapshots are cached by the revisions they depend on; a closed panel is not read.
 - The view model is read in a posted refresh only. Painting and hit testing use the snapshots.
 - New worker data is counted per panel, so it does not read another panel's folder-wide snapshot again.
-- Collapsed sections and scroll offsets last for the window's session only; `workspace.json` does not change. A scroll offset survives content that is shorter for a moment (the details of a photo still loading).
+- Closed sections are kept in `workspace.json`; scroll offsets last for the window's session only (see "Polish" below). A scroll offset survives content that is shorter for a moment (the details of a photo still loading).
 - A panel's `action` also gets the rectangle of the item, and a click carries the release position, so a slider or the navigator can turn a pointer position into a value.
 - The overlay's edit panel is hidden only while the Develop panel is on screen, open and every value row is wholly inside the visible part of its column. With the right panel closed (F8, narrow window), the section collapsed or a row cut off or scrolled away (low window) it stays, so the values being changed are always visible. The plan said "the step that adds that panel hides it".
 - The photo details show the nine values of the photo, whatever the setting of the information line says.
@@ -95,3 +95,31 @@ Seen on screen by the author with generated photos: Library and Develop, grid, c
 - the four themes in Classic, and Classic after switching back;
 - real camera files, a folder of thousands of photos, survey, hover texts;
 - file actions from the grid (a copy of a folder first).
+
+## Polish (2026-12-27)
+
+Decided without the owner (rows P-569 and P-570).
+
+- **Tool strip.** A strip pinned at the top of the right column of Develop: Crop, Spot, Remove, Masks, Neutral, Noise. One
+  click opens the tool and scrolls to its section, also when the tool is opened by key. A click in a section does not move
+  it under the pointer. Library and Classic are unchanged.
+- **Buttons.** Buttons of the side columns have a background and rounded corners, react to hover and press, and an active
+  one is brighter; one primary style marks the main action. Wrapped hint lines sit 16 DIP apart, long hints are tooltips,
+  and the three "delete" actions have their own labels.
+- **Retouch panel.** The spot tool has its own Develop panel above Masks; `Q` opens and closes it unless the user bound `Q`.
+- **Remembered sections.** Closed sections are stored in `workspace.json` (`"closed"`, `version` stays 1; a file without
+  the key is rewritten unchanged until a section is toggled). A new install, or a file without the key, starts with Curve,
+  Colour mix, Colour grading, Lens corrections, Geometry, Perspective and AI models closed (before, everything was open).
+  Ctrl+click on a header closes the other sections of its column, also those only the other module shows. A closed
+  Histogram, Folders or AI models section keeps its header without running its worker. Library and Develop keep their own
+  column scroll offsets.
+- **Gliding columns.** A wheel notch over a side column moves 96 DIP in a 120 ms glide (the grid and filmstrip stay at 48
+  DIP, at once); touchpad deltas and "Save CPU and RAM" move at once. A column taller than its view shows a 3 DIP mark that
+  cannot be clicked. While gliding no panel is read and no tooltip rebuilt.
+- **Progress bars.** AI jobs and model downloads have a bar (a share when the count is known, else a moving one, at most
+  30 redraws a second; still with "Save CPU and RAM"), and Cancel stays in one place. After noise reduction the RAW panel
+  says "Rebuilding the picture" until the denoised picture is on screen.
+- **Drags.** While a slider, brush stroke, crop frame or navigator is dragged, the panels are read in the step itself
+  instead of a later background job, so they do not lag a frame (the gain follows from the message loop, not measured).
+
+Not seen on screen: Vietnamese, 125 % to 200 %, small windows.

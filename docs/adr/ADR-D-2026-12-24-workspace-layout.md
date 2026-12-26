@@ -29,7 +29,7 @@ The owner asked for a switch to a layout like a photo workspace: side panels, gr
 
 ### Settings file
 
-- `workspace.json` next to `config.json`: `{"version":1,"layout":"classic","panels":{"top":true,"left":true,"right":true,"film":true},"cell":180}`; the cell size is clamped to 120..280.
+- `workspace.json` next to `config.json`: `{"version":1,"layout":"classic","panels":{"top":true,"left":true,"right":true,"film":true},"cell":180}`; the cell size is clamped to 120..280. Later keys, written only when set: `saveCpuAndRam` and `closed` (the closed panel sections, see [the panels ADR](ADR-D-2026-12-24-workspace-panels.md)).
 - A missing field takes its default and an unknown one is ignored. Any damage (not a JSON object, a known field of the wrong type or with an unknown value) or a newer version gives all defaults.
 - A newer file, or one that cannot be read, is never overwritten. Writes are atomic; with several windows the last one wins.
 
