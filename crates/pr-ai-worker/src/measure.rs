@@ -1,10 +1,11 @@
 //! `measure`: load and run times of one model on one device, on synthetic input. `adapters`: the graphics adapters.
 
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Instant;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use ort::session::Session;
 use ort::value::{DynValue, Tensor as OrtTensor, TensorElementType, ValueType};
@@ -18,6 +19,8 @@ use crate::{Args, EXIT_MODEL, EXIT_OUTPUT, EXIT_RUN, EXIT_USAGE, Failure, Log};
 /// The first run, then five whose median is reported.
 const RUNS: usize = 6;
 const MAX_ELEMENTS: usize = 1 << 26;
+/// A stuck Windows query must not cost the report its measurements.
+const QUERY_LIMIT: Duration = Duration::from_secs(30);
 
 type Shapes = Vec<(String, Vec<i64>)>;
 
@@ -68,7 +71,9 @@ fn floats(count: usize) -> Vec<f32> {
 
 /// A mask with stripes.
 fn bytes(count: usize) -> Vec<u8> {
-    (0..count).map(|k| if (k / 97) % 5 == 0 { 0 } else { 255 }).collect()
+    (0..count)
+        .map(|k| if (k / 97).is_multiple_of(5) { 0 } else { 255 })
+        .collect()
 }
 
 fn synthetic(session: &Session, shapes: &[(String, Vec<i64>)]) -> Result<Vec<(String, DynValue)>, String> {
@@ -176,6 +181,24 @@ fn median(values: &[f64]) -> Option<f64> {
     sorted.get(sorted.len() / 2).copied()
 }
 
+/// What `command` prints, or `None` if it has not closed its output within `limit`. The process is gone on return.
+fn output_within(command: &mut Command, limit: Duration) -> Option<Vec<u8>> {
+    let mut child = command.stdout(Stdio::piped()).spawn().ok()?;
+    let (send, receive) = mpsc::channel();
+    if let Some(mut stdout) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if stdout.read_to_end(&mut bytes).is_ok() {
+                let _ = send.send(bytes);
+            }
+        });
+    }
+    let bytes = receive.recv_timeout(limit).ok();
+    let _ = child.kill();
+    let _ = child.wait();
+    bytes
+}
+
 /// Runs a script in Windows PowerShell (by its full path) and reads the JSON it prints. Its texts are in single quotes.
 fn powershell_json(script: &str) -> Option<Value> {
     let root = std::env::var_os("SystemRoot")?;
@@ -183,13 +206,13 @@ fn powershell_json(script: &str) -> Option<Value> {
     let script = format!(
         "$ErrorActionPreference='SilentlyContinue'; [Console]::OutputEncoding=New-Object Text.UTF8Encoding $false; {script}"
     );
-    let output = Command::new(exe)
+    let mut command = Command::new(exe);
+    command
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    serde_json::from_slice(output.stdout.trim_ascii()).ok()
+        .stderr(Stdio::null());
+    let output = output_within(&mut command, QUERY_LIMIT)?;
+    serde_json::from_slice(output.trim_ascii()).ok()
 }
 
 /// What Windows says about this process while the session is still alive. Counter class names are not localised.
@@ -391,6 +414,23 @@ mod tests {
         assert_eq!(element_count(&[1, -1]), None);
         assert_eq!(element_count(&[0]), None);
         assert_eq!(element_count(&[MAX_ELEMENTS as i64, 2]), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_query_that_does_not_end_is_given_up() {
+        use std::process::{Command, Stdio};
+        use std::time::Duration;
+
+        let mut echo = Command::new("cmd");
+        echo.args(["/d", "/c", "echo", "ok"]);
+        let printed = super::output_within(&mut echo, Duration::from_secs(60));
+        assert_eq!(printed.as_deref().map(<[u8]>::trim_ascii), Some(&b"ok"[..]));
+
+        // Waits for a line on a pipe that nobody writes to.
+        let mut stuck = Command::new("cmd");
+        stuck.args(["/d", "/c", "set /p x="]).stdin(Stdio::piped());
+        assert_eq!(super::output_within(&mut stuck, Duration::ZERO), None);
     }
 
     #[test]
