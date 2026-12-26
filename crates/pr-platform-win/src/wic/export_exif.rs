@@ -10,15 +10,15 @@ use pr_imaging::exif_parser::{self, MAX_IFD_ENTRIES};
 use pr_imaging::tiff;
 
 const ASCII: u16 = 2;
-const SHORT: u16 = 3;
-const LONG: u16 = 4;
-const RATIONAL: u16 = 5;
-const UNDEFINED: u16 = 7;
+pub(crate) const SHORT: u16 = 3;
+pub(crate) const LONG: u16 = 4;
+pub(crate) const RATIONAL: u16 = 5;
+pub(crate) const UNDEFINED: u16 = 7;
 const SRATIONAL: u16 = 10;
 const IFD: u16 = 13;
 
 const TAG_ORIENTATION: u16 = 0x0112;
-const TAG_EXIF_IFD: u16 = 0x8769;
+pub(crate) const TAG_EXIF_IFD: u16 = 0x8769;
 const TAG_EXIF_VERSION: u16 = 0x9000;
 const TAG_COLOR_SPACE: u16 = 0xA001;
 const TAG_PIXEL_WIDTH: u16 = 0xA002;
@@ -72,14 +72,14 @@ const DATE_AND_LENS_TAGS: &[u16] = &[
 
 /// One output tag, its bytes already little-endian.
 #[derive(Debug, Clone)]
-struct Field {
-    field_type: u16,
-    count: u32,
-    bytes: Vec<u8>,
+pub(crate) struct Field {
+    pub(crate) field_type: u16,
+    pub(crate) count: u32,
+    pub(crate) bytes: Vec<u8>,
 }
 
 impl Field {
-    fn short(value: u16) -> Self {
+    pub(crate) fn short(value: u16) -> Self {
         Self {
             field_type: SHORT,
             count: 1,
@@ -87,7 +87,7 @@ impl Field {
         }
     }
 
-    fn long(value: u32) -> Self {
+    pub(crate) fn long(value: u32) -> Self {
         Self {
             field_type: LONG,
             count: 1,
@@ -97,7 +97,7 @@ impl Field {
 }
 
 /// Tags in ascending order, as TIFF requires.
-type Fields = BTreeMap<u16, Field>;
+pub(crate) type Fields = BTreeMap<u16, Field>;
 
 fn is_tiff_magic(magic: u16) -> bool {
     // TIFF, Olympus ORF (two spellings) and Panasonic RW2.
@@ -189,7 +189,7 @@ fn read_ifd(
 }
 
 /// Bytes of an IFD with its out-of-line values (each padded to an even length).
-fn ifd_size(fields: &Fields) -> usize {
+pub(crate) fn ifd_size(fields: &Fields) -> usize {
     let values: usize = fields
         .values()
         .filter(|field| field.bytes.len() > 4)
@@ -199,10 +199,10 @@ fn ifd_size(fields: &Fields) -> usize {
 }
 
 /// Appends an IFD to the TIFF block `out` (offsets are relative to its start). The next-IFD pointer is always 0.
-fn write_ifd(out: &mut Vec<u8>, fields: &Fields) {
+pub(crate) fn write_ifd(out: &mut Vec<u8>, fields: &Fields) {
     let data_start = out.len() + 2 + fields.len() * 12 + 4;
     let mut data = Vec::new();
-    // At most the whitelist plus the fixed tags: far below u16::MAX.
+    // At most the whitelist plus the fixed tags of a writer: far below u16::MAX.
     out.extend_from_slice(&(fields.len() as u16).to_le_bytes());
     for (tag, field) in fields {
         out.extend_from_slice(&tag.to_le_bytes());
@@ -213,7 +213,7 @@ fn write_ifd(out: &mut Vec<u8>, fields: &Fields) {
             inline.iter_mut().zip(&field.bytes).for_each(|(to, from)| *to = *from);
             out.extend_from_slice(&inline);
         } else {
-            // Values are capped at about 256 bytes each, so the offset fits.
+            // The values of a header are a few KiB (a TIFF adds its strip tables, far below 4 GiB), so the offset fits.
             out.extend_from_slice(&((data_start + data.len()) as u32).to_le_bytes());
             data.extend_from_slice(&field.bytes);
             if data.len() % 2 != 0 {
@@ -260,9 +260,8 @@ impl ExportExif {
         self
     }
 
-    /// The little-endian TIFF block of an export of `width` x `height` pixels. It always fits one APP1 segment.
-    #[must_use]
-    pub fn block(&self, width: u32, height: u32) -> Vec<u8> {
+    /// What is written of IFD0 (without the Exif pointer) and of the Exif IFD for an export of `width` x `height` pixels.
+    pub(crate) fn fields(&self, width: u32, height: u32) -> (Fields, Fields) {
         let mut main = self.main.clone();
         let mut exif = self.exif.clone();
         exif.insert(
@@ -277,6 +276,13 @@ impl ExportExif {
         exif.insert(TAG_PIXEL_WIDTH, Field::long(width));
         exif.insert(TAG_PIXEL_HEIGHT, Field::long(height));
         main.insert(TAG_ORIENTATION, Field::short(1));
+        (main, exif)
+    }
+
+    /// The little-endian TIFF block of an export of `width` x `height` pixels. It always fits one APP1 segment.
+    #[must_use]
+    pub fn block(&self, width: u32, height: u32) -> Vec<u8> {
+        let (mut main, exif) = self.fields(width, height);
         // Inline, so filling in the real offset below does not change the size of IFD0.
         main.insert(TAG_EXIF_IFD, Field::long(0));
         let exif_offset = 8 + ifd_size(&main);

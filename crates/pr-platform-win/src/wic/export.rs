@@ -1,4 +1,4 @@
-//! Rust-only JPEG export (docs/LIGHTROOM-PLAN.md, E6): encode to memory, then publish without ever overwriting.
+//! Rust-only export (docs/LIGHTROOM-PLAN.md, E6): encode, then publish without ever overwriting.
 //!
 //! Publishing lets an [`ExportContent`] write itself into a temp file in the destination folder, checks the file
 //! against a second writing, block by block, and renames it to the first free name. The source photo is never opened,
@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use pr_core::abstractions::{AppendStream, FileSystem, ReadSeek};
+use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_name::{MAX_EXPORT_ATTEMPTS, export_file_name, export_folder, export_version_file_name};
 use pr_core::file_actions::errors::is_destination_exists;
 use pr_core::sync::{CancelToken, Canceled};
@@ -29,9 +30,9 @@ const WRITE_BLOCK: usize = 64 * 1024;
 pub enum ExportError {
     Canceled,
     Encode(EncodeError),
-    /// The content to publish is not a complete file: the encoder output is not a complete JPEG, or the EXIF block
-    /// could not be put into it.
-    BadJpeg,
+    /// The content to publish is not a complete file: the encoder output is not a complete picture file, or the EXIF
+    /// block could not be put into it.
+    BadContent,
     /// The source path names no file in a folder, or its name is not valid Unicode.
     SourcePath,
     /// Every candidate name is taken.
@@ -46,7 +47,7 @@ impl fmt::Display for ExportError {
         match self {
             Self::Canceled => f.write_str("The export was cancelled."),
             Self::Encode(error) => write!(f, "{error}"),
-            Self::BadJpeg => f.write_str("The encoded image is not a complete JPEG."),
+            Self::BadContent => f.write_str("The encoded image is not a complete picture file."),
             Self::SourcePath => f.write_str("No export name can be made from the photo's path."),
             Self::NoFreeName => f.write_str("No free file name is left in the Export folder."),
             Self::Verify => f.write_str("The written file differs from the encoded image."),
@@ -87,6 +88,8 @@ pub trait ExportContent {
     fn write_to(&self, out: &mut dyn Write) -> io::Result<()>;
     /// Whether this is a whole file. One that is not is refused before anything is written.
     fn is_complete(&self) -> bool;
+    /// The extension of the file's name, without the dot.
+    fn extension(&self) -> &'static str;
 }
 
 /// A JPEG held in memory.
@@ -102,6 +105,10 @@ impl ExportContent for Vec<u8> {
     fn is_complete(&self) -> bool {
         is_complete_jpeg(self)
     }
+
+    fn extension(&self) -> &'static str {
+        ExportFormat::Jpeg.extension()
+    }
 }
 
 /// Encodes upright sRGB `pixels` as a JPEG in memory and adds the capture date and camera EXIF of `exif` (read from the
@@ -111,12 +118,12 @@ pub fn encode_export_jpeg(pixels: &PixelBuffer, quality: i32, exif: &ExportExif)
     let mut encoded = Vec::new();
     cache_image::encode_jpeg(pixels, &mut encoded, quality)?;
     if !is_complete_jpeg(&encoded) {
-        return Err(ExportError::BadJpeg);
+        return Err(ExportError::BadContent);
     }
     // A successful encode means both dimensions are positive.
-    let width = u32::try_from(pixels.width()).map_err(|_| ExportError::BadJpeg)?;
-    let height = u32::try_from(pixels.height()).map_err(|_| ExportError::BadJpeg)?;
-    insert_exif(&encoded, &exif.block(width, height)).ok_or(ExportError::BadJpeg)
+    let width = u32::try_from(pixels.width()).map_err(|_| ExportError::BadContent)?;
+    let height = u32::try_from(pixels.height()).map_err(|_| ExportError::BadContent)?;
+    insert_exif(&encoded, &exif.block(width, height)).ok_or(ExportError::BadContent)
 }
 
 /// Publishes `content` as a new file in the `Export` folder beside `source` and returns its path. An existing file or
@@ -129,10 +136,11 @@ pub fn publish_export(
     cancel: &CancelToken,
 ) -> Result<PathBuf, ExportError> {
     let folder = export_folder(source).ok_or(ExportError::SourcePath)?;
+    let extension = content.extension();
     publish_new_file(
         file_system,
         &folder,
-        &|attempt| export_file_name(source, attempt),
+        &|attempt| export_file_name(source, extension, attempt),
         content,
         cancel,
     )
@@ -147,10 +155,11 @@ pub fn publish_version_export(
     cancel: &CancelToken,
 ) -> Result<PathBuf, ExportError> {
     let folder = export_folder(source).ok_or(ExportError::SourcePath)?;
+    let extension = content.extension();
     publish_new_file(
         file_system,
         &folder,
-        &|attempt| export_version_file_name(source, version, attempt),
+        &|attempt| export_version_file_name(source, version, extension, attempt),
         content,
         cancel,
     )
@@ -169,7 +178,7 @@ pub fn publish_new_file(
     cancel: &CancelToken,
 ) -> Result<PathBuf, ExportError> {
     if !content.is_complete() {
-        return Err(ExportError::BadJpeg);
+        return Err(ExportError::BadContent);
     }
     if names(1).is_none() {
         return Err(ExportError::SourcePath);

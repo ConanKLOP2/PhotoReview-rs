@@ -1,6 +1,7 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E6): the "Export" submenu of the right-click menu. It is
 //! appended after the C# items and the other Rust-only submenus, so the C# menu stays as it is.
 
+use pr_core::edit::export_format::ExportFormat;
 use pr_core::settings::app_settings::AppSettings;
 
 use crate::coordinators::export::{ExportOptions, LONG_SIDE_CHOICES, QUALITY_CHOICES};
@@ -8,6 +9,7 @@ use crate::input::key_id::KeyId;
 use crate::input::primitives::KeyModifiers;
 use crate::input::review_command::ReviewCommand;
 use crate::input::shortcut_router::{RouteState, ShortcutRouter};
+use crate::localization::export_texts;
 use crate::localization::feature_texts::{ExportText, FeatureText, text_for};
 use crate::menus::builder::separator;
 use crate::menus::model::{MenuItemKind, MenuItemModel};
@@ -17,6 +19,7 @@ pub const SUBMENU_ID: &str = "Export";
 /// Id of the entry that exports the photo the menu was opened on.
 pub const RUN_ID: &str = "Export.Run";
 const CANCEL_ID: &str = "Export.Cancel";
+const FORMAT_PREFIX: &str = "Export.Format.";
 const QUALITY_PREFIX: &str = "Export.Quality.";
 const LONG_SIDE_PREFIX: &str = "Export.LongSide.";
 
@@ -34,6 +37,7 @@ pub struct ExportMenuState {
 pub enum ExportMenuAction {
     Run,
     Cancel,
+    Format(ExportFormat),
     Quality(i32),
     LongestSide(Option<i32>),
 }
@@ -55,7 +59,11 @@ fn item(id: String, kind: MenuItemKind, text: String) -> MenuItemModel {
 pub fn entries(state: &ExportMenuState, settings: &AppSettings, route: RouteState) -> Vec<MenuItemModel> {
     let text = |text| text_for(&state.language, FeatureText::Export(text));
 
-    let mut run = item(RUN_ID.to_owned(), MenuItemKind::Command, text(ExportText::Run));
+    let run_text = match state.options.format {
+        ExportFormat::Jpeg => text(ExportText::Run),
+        ExportFormat::Tiff8 | ExportFormat::Tiff16 => export_texts::run_tiff(&state.language),
+    };
+    let mut run = item(RUN_ID.to_owned(), MenuItemKind::Command, run_text);
     let router = ShortcutRouter::from_settings(&settings.shortcuts, &settings.actions);
     let routed = router.try_resolve(KeyId::E, KeyId::NONE, KeyModifiers::CONTROL, route);
     run.shortcut_text = (routed == Some(ReviewCommand::EXPORT_JPEG)).then(|| "Ctrl+E".to_owned());
@@ -63,11 +71,39 @@ pub fn entries(state: &ExportMenuState, settings: &AppSettings, route: RouteStat
     let mut cancel = item(CANCEL_ID.to_owned(), MenuItemKind::Command, text(ExportText::Cancel));
     cancel.is_enabled = state.running;
 
+    let mut format = item(
+        "Export.FormatMenu".to_owned(),
+        MenuItemKind::Submenu,
+        export_texts::format_menu(&state.language),
+    );
+    format.children = ExportFormat::ALL
+        .iter()
+        .map(|&value| {
+            let mut entry = item(
+                format!("{FORMAT_PREFIX}{}", value.key()),
+                MenuItemKind::Toggle,
+                export_texts::format_name(value).to_owned(),
+            );
+            entry.is_checked = state.options.format == value;
+            entry
+        })
+        .collect();
+    if state.options.format.sixteen() {
+        let mut note = item(
+            "Export.Format16Note".to_owned(),
+            MenuItemKind::Command,
+            export_texts::sixteen_note(&state.language),
+        );
+        note.is_enabled = false;
+        format.children.push(note);
+    }
+
     let mut quality = item(
         "Export.QualityMenu".to_owned(),
         MenuItemKind::Submenu,
         text(ExportText::Quality),
     );
+    quality.is_enabled = state.options.format == ExportFormat::Jpeg;
     quality.children = QUALITY_CHOICES
         .iter()
         .map(|&value| {
@@ -105,6 +141,7 @@ pub fn entries(state: &ExportMenuState, settings: &AppSettings, route: RouteStat
         run,
         cancel,
         separator("Separator.Export.Options".to_owned()),
+        format,
         quality,
         long_side,
     ];
@@ -118,6 +155,9 @@ pub fn action(id: &str) -> Option<ExportMenuAction> {
     }
     if id == CANCEL_ID {
         return Some(ExportMenuAction::Cancel);
+    }
+    if let Some(key) = id.strip_prefix(FORMAT_PREFIX) {
+        return ExportFormat::parse(key).map(ExportMenuAction::Format);
     }
     if let Some(text) = id.strip_prefix(QUALITY_PREFIX) {
         return QUALITY_CHOICES

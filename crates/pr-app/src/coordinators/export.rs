@@ -1,4 +1,4 @@
-//! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E6; ADR-D-2026-12-22): what one JPEG export is.
+//! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E6; ADR-D-2026-12-22): what one export is.
 //!
 //! An export takes the saved edit of a photo ([`saved_edit`]) and hands it, with the chosen options, to a
 //! [`JpegExporter`] that reads, processes and writes the file. Everything here runs on a worker; the view model owns the
@@ -10,6 +10,7 @@
 use std::path::PathBuf;
 
 use pr_core::abstractions::FileStat;
+use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange};
 use pr_core::edit::versions::Version;
 use pr_core::sync::CancelToken;
@@ -28,6 +29,8 @@ pub const LONG_SIDE_CHOICES: [Option<i32>; 5] = [None, Some(4096), Some(2560), S
 /// The options of one export. Kept for the session only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExportOptions {
+    pub format: ExportFormat,
+    /// Of a JPEG; the other formats do not lose anything.
     pub quality: i32,
     /// A photo with a longer side is made smaller; a smaller one is never enlarged.
     pub longest_side: Option<i32>,
@@ -36,6 +39,7 @@ pub struct ExportOptions {
 impl Default for ExportOptions {
     fn default() -> Self {
         Self {
+            format: ExportFormat::Jpeg,
             quality: 92,
             longest_side: None,
         }
@@ -105,7 +109,7 @@ pub enum ExportFailure {
     Write(String),
 }
 
-/// Reads a photo and writes its JPEG.
+/// Reads a photo and writes its export.
 pub trait JpegExporter: Send + Sync {
     /// Reads and writes files: call it on a worker only. `stage` is told when the next step starts.
     fn export(

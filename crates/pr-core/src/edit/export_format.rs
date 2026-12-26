@@ -1,0 +1,46 @@
+//! Rust-only file formats of an export (docs/LIGHTROOM-PLAN.md). Pure.
+
+/// What a photo is exported as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExportFormat {
+    #[default]
+    Jpeg,
+    Tiff8,
+    /// The 8-bit levels of the rendered picture, each in 16 bits.
+    Tiff16,
+}
+
+impl ExportFormat {
+    pub const ALL: [Self; 3] = [Self::Jpeg, Self::Tiff8, Self::Tiff16];
+
+    /// The stable name used in menu ids.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Jpeg => "jpeg",
+            Self::Tiff8 => "tiff8",
+            Self::Tiff16 => "tiff16",
+        }
+    }
+
+    /// The format whose [`Self::key`] is `key`.
+    #[must_use]
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|format| format.key() == key)
+    }
+
+    /// The extension of the file, without the dot.
+    #[must_use]
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Jpeg => "jpg",
+            Self::Tiff8 | Self::Tiff16 => "tif",
+        }
+    }
+
+    /// Whether a channel takes 16 bits.
+    #[must_use]
+    pub const fn sixteen(self) -> bool {
+        matches!(self, Self::Tiff16)
+    }
+}

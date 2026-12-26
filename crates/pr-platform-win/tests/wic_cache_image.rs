@@ -1149,8 +1149,9 @@ mod export {
     use pr_imaging::exif_parser;
     use pr_imaging::pixels::{PixelBuffer, PixelLayout};
     use pr_platform_win::wic::cache_image::{EncodeError, decode};
-    use pr_platform_win::wic::export::{ExportError, encode_export_jpeg};
+    use pr_platform_win::wic::export::{ExportContent, ExportError, encode_export_jpeg};
     use pr_platform_win::wic::export_exif::ExportExif;
+    use pr_platform_win::wic::export_tiff::TiffContent;
     use pr_test_support::raw;
 
     fn gradient() -> PixelBuffer {
@@ -1181,5 +1182,29 @@ mod export {
             encode_export_jpeg(&gradient(), 0, &none),
             Err(ExportError::Encode(EncodeError::QualityOutOfRange { quality: 0 }))
         ));
+    }
+
+    #[test]
+    #[ignore = "native: needs WIC"]
+    fn export_tiff_decodes_to_the_same_pixels_in_8_and_16_bits() {
+        let source = raw::jpeg_with_exif(&[0xFF, 0xD8, 0xFF, 0xD9], &raw::camera_exif_tiff());
+        let exif = ExportExif::of(&source);
+        for (width, height) in [(1, 1), (3, 5), (301, 97)] {
+            let pixels = std::sync::Arc::new(super::pattern(width, height, PixelLayout::Bgr32, 3, false));
+            for sixteen in [false, true] {
+                let content = TiffContent::new(std::sync::Arc::clone(&pixels), sixteen, &exif).expect("tiff");
+                let mut file = Vec::new();
+                content.write_to(&mut file).expect("write");
+
+                let (decoded, _) =
+                    decode(&file, Some(PixelLayout::Bgr32), DecodeBox::UNBOUNDED, width, height).expect("decode");
+
+                let colours = |buffer: &PixelBuffer| -> Vec<u8> {
+                    let bytes = buffer.bytes().expect("bytes");
+                    bytes.chunks_exact(4).flat_map(|pixel| pixel[..3].to_vec()).collect()
+                };
+                assert_eq!(colours(&decoded), colours(&pixels), "{width}x{height} {sixteen}");
+            }
+        }
     }
 }

@@ -318,6 +318,7 @@ impl MainViewModel {
             ExportMenuAction::Cancel => {
                 self.cancel_export();
             }
+            ExportMenuAction::Format(format) => self.export.options.format = format,
             ExportMenuAction::Quality(quality) => {
                 if QUALITY_CHOICES.contains(&quality) {
                     self.export.options.quality = quality;

@@ -189,6 +189,7 @@ impl MainViewModel {
         for (item, stat) in run.items.iter_mut().zip(stats) {
             item.seen = stat;
         }
+        let format = run.options.format;
         let all = run.items.len();
         run.items.retain(|item| item.seen.is_some());
         let photos = run.items.len();
@@ -200,7 +201,7 @@ impl MainViewModel {
             self.dialog_service.show_error(&title, &text);
             return self.set_failure_status(&text);
         }
-        let question = self.with_ctx(|ctx| batch_export_texts::confirm(ctx.texts.code(), photos, missing));
+        let question = self.with_ctx(|ctx| batch_export_texts::confirm(ctx.texts.code(), photos, missing, format));
         let folder_before = self.clock.current_folder();
         if !self.dialog_service.show_confirmation(&title, &question) {
             self.export.batch = None;

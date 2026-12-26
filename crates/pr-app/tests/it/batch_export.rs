@@ -14,6 +14,7 @@ use pr_app::localization::feature_texts::{self, ExportText, FeatureText};
 use pr_app::localization::{batch_export_texts, batch_texts};
 use pr_app::viewmodels::main::{SelectKind, WorkspaceStore};
 use pr_app::workspace::layout::WorkspaceView;
+use pr_core::edit::export_format::ExportFormat;
 use pr_core::file_actions::batch::BatchStop;
 use pr_core::library::json_store::StoreError;
 use pr_core::model::RawPairMode;
@@ -195,7 +196,10 @@ fn one_question_then_every_selected_photo_is_exported_and_the_set_stays() {
 
     assert_eq!(
         rig.confirmations(),
-        [(batch_export_texts::title("en"), batch_export_texts::confirm("en", 3, 0))]
+        [(
+            batch_export_texts::title("en"),
+            batch_export_texts::confirm("en", 3, 0, ExportFormat::Jpeg)
+        )]
     );
     assert_eq!(rig.exported(), ["0.jpg", "1.jpg", "2.jpg"]);
     assert_eq!(rig.env.vm.status_text(), batch_export_texts::summary("en", 3, 0, 0));
@@ -306,7 +310,10 @@ fn a_missing_photo_is_left_out_of_the_question() {
 
     rig.export();
 
-    assert_eq!(rig.confirmations()[0].1, batch_export_texts::confirm("en", 2, 1));
+    assert_eq!(
+        rig.confirmations()[0].1,
+        batch_export_texts::confirm("en", 2, 1, ExportFormat::Jpeg)
+    );
     assert_eq!(rig.exported(), ["0.jpg", "2.jpg"]);
 }
 
