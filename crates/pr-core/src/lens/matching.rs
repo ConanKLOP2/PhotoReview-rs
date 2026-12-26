@@ -2,9 +2,11 @@
 //!
 //! A lens must sit on the camera's mount or on one that mount takes; a compact's mount (its name starts with a lower
 //! case letter) takes only its own lens. A name equal after the rules of `names` wins; else the entries that agree and
-//! share the most words. Several different names that are equally good are reported, never picked from. Entries of one
-//! name differ in the crop factor they were calibrated at: the largest one not above the camera's is used, and one
-//! made on a sensor smaller than the camera's is refused, as it says nothing about the outer part of the larger frame.
+//! share the most words. Numbers alone name no lens: two equal names without a word are a match only when the maker is
+//! written. Several different names that are equally good are reported, never picked from. Entries of one maker are one
+//! lens when their stored or their shown names are equal. They differ in the crop factor they were calibrated at: each
+//! part of the correction comes from the largest one not above the camera's that has it, and one made on a sensor
+//! smaller than the camera's is refused, as it says nothing about the outer part of the larger frame.
 
 use super::database::{Camera, Lens, LensDatabase, same};
 use super::names::{Signature, first_word, model_key};
@@ -136,11 +138,12 @@ fn named<'a>(camera: &Camera, fitting: &[&'a Lens], written: &str) -> Result<Vec
     for &lens in fitting {
         let maker = first_word(&lens.maker);
         let photo = Signature::of(written, &maker);
+        let maker_written = (written.split(|c: char| !c.is_alphabetic())).any(|word| word.to_lowercase() == maker);
         let mut shared: Option<usize> = None;
         for name in [Some(&lens.model), lens.english.as_ref()].into_iter().flatten() {
             let entry = Signature::of(name, &maker);
             let agreement = photo.agreement(&entry);
-            if agreement.is_some() && photo == entry {
+            if agreement.is_some_and(|count| count > 0 || maker_written) && photo.same_name(&entry) {
                 exact.push(lens);
                 break;
             }
@@ -166,20 +169,26 @@ fn named<'a>(camera: &Camera, fitting: &[&'a Lens], written: &str) -> Result<Vec
         }
     }
     // The body's maker word is not part of a lens name: "Canon EF" on a Canon.
-    let group = |lens: &Lens| {
+    let keys = |lens: &Lens| {
         let maker = first_word(&lens.maker);
-        let signature = Signature::of(&lens.model, &maker);
-        (maker, signature)
+        let stored = Signature::of(&lens.model, &maker);
+        let shown = Signature::of(lens.shown_name(), &maker);
+        (maker, stored, shown)
     };
-    let mut groups: Vec<((String, Signature), &str)> = Vec::new();
+    let same_lens = |one: &Lens, other: &Lens| {
+        let (one, other) = (keys(one), keys(other));
+        one.0 == other.0 && (one.1 == other.1 || one.2 == other.2)
+    };
+    let mut groups: Vec<&Lens> = Vec::new();
     for &lens in &chosen {
-        let key = group(lens);
-        if !groups.iter().any(|(known, _)| *known == key) {
-            groups.push((key, lens.shown_name()));
+        if !groups.iter().any(|known| same_lens(known, lens)) {
+            groups.push(lens);
         }
     }
     match groups.as_slice() {
-        [(key, _)] => Ok(fitting.iter().copied().filter(|lens| group(lens) == *key).collect()),
+        [_] => Ok((fitting.iter().copied())
+            .filter(|lens| chosen.iter().any(|one| same_lens(one, lens)))
+            .collect()),
         [] => {
             let mut names: Vec<String> = (numbers_only.iter()).map(|lens| lens.shown_name().to_owned()).collect();
             names.sort();
@@ -187,7 +196,7 @@ fn named<'a>(camera: &Camera, fitting: &[&'a Lens], written: &str) -> Result<Vec
             Err(names)
         }
         _ => {
-            let mut names: Vec<String> = groups.iter().map(|(_, name)| (*name).to_owned()).collect();
+            let mut names: Vec<String> = groups.iter().map(|lens| lens.shown_name().to_owned()).collect();
             names.sort();
             Err(names)
         }
@@ -227,15 +236,24 @@ fn choose(camera: &Camera, mut entries: Vec<&Lens>, photo: &PhotoLens<'_>) -> Le
         };
     }
     entries.sort_by(|a, b| b.crop.total_cmp(&a.crop));
+    // The first entry that has anything, filled up with the parts only later ones have.
+    let mut merged: Option<(&Lens, LensProfile)> = None;
     for lens in entries {
-        if let Some(profile) = lens.profile(camera_crop, photo) {
-            return LensAnswer::Found(LensMatch {
-                name: lens.shown_name().to_owned(),
-                camera_crop,
-                calibration_crop: lens.crop_factor(),
-                profile,
-            });
+        let Some(profile) = lens.profile(camera_crop, photo) else {
+            continue;
+        };
+        match &mut merged {
+            Some((_, known)) => known.fill_from(profile),
+            None => merged = Some((lens, profile)),
         }
     }
-    LensAnswer::NoCalibrationAtFocal { name }
+    let Some((lens, profile)) = merged else {
+        return LensAnswer::NoCalibrationAtFocal { name };
+    };
+    LensAnswer::Found(LensMatch {
+        name: lens.shown_name().to_owned(),
+        camera_crop,
+        calibration_crop: lens.crop_factor(),
+        profile,
+    })
 }

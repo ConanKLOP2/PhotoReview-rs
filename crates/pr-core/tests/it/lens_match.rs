@@ -165,6 +165,107 @@ fn a_calibration_of_a_smaller_sensor_and_a_fisheye_are_refused_with_the_reason()
     );
 }
 
+#[test]
+fn numbers_alone_are_no_exact_match_unless_the_maker_is_written() {
+    let database = acme(&lens("Acme 50mm f/2", "Acme A", "1.5", ""));
+    assert_eq!(ask(&database, "Acme One", "50mm f/2"), LensAnswer::NoLens);
+    assert_eq!(found(ask(&database, "Acme One", "Acme 50mm f/2")).0, "Acme 50mm f/2");
+}
+
+#[test]
+fn a_model_code_tells_lenses_apart_and_a_year_code_does_not() {
+    let database = acme(&lens("E 50mm f/2 A056", "Acme A", "1.5", ""));
+    assert_eq!(
+        found(ask(&database, "Acme One", "E 50mm f/2 A056")).0,
+        "E 50mm f/2 A056"
+    );
+    assert_eq!(ask(&database, "Acme One", "E 50mm f/2 A065"), LensAnswer::NoLens);
+    let database = acme(&lens("E 50mm f/2", "Acme A", "1.5", ""));
+    assert_eq!(found(ask(&database, "Acme One", "E 50mm f/2 013")).0, "E 50mm f/2");
+    assert_eq!(ask(&database, "Acme One", "E 50mm f/2 A065"), LensAnswer::NoLens);
+}
+
+#[test]
+fn two_stated_sigma_lines_must_be_the_same() {
+    let database = acme(&lens("XY 50mm f/2 | C", "Acme A", "1.5", ""));
+    for written in ["XY 50mm f/2", "XY 50mm f/2 | Contemporary 016", "XY 50mm f/2 [C]"] {
+        assert_eq!(
+            found(ask(&database, "Acme One", written)).0,
+            "XY 50mm f/2 | C",
+            "{written}"
+        );
+    }
+    for written in ["XY 50mm f/2 | Sports 014", "XY 50mm f/2 | A", "XY 50mm f/2 [S]"] {
+        assert_eq!(ask(&database, "Acme One", written), LensAnswer::NoLens, "{written}");
+    }
+}
+
+#[test]
+fn a_stabiliser_that_the_camera_does_not_write_is_another_lens() {
+    let database = acme(&lens("XY 50mm f/2 IS", "Acme A", "1.5", ""));
+    assert_eq!(ask(&database, "Acme One", "XY 50mm f/2"), LensAnswer::NoLens);
+    assert_eq!(found(ask(&database, "Acme One", "XY 50mm f/2 IS")).0, "XY 50mm f/2 IS");
+    let database = acme(&lens("XY 50mm f/2 OIS", "Acme A", "1.5", ""));
+    assert_eq!(found(ask(&database, "Acme One", "XY 50mm f/2")).0, "XY 50mm f/2 OIS");
+}
+
+#[test]
+fn entries_that_show_one_name_are_one_lens() {
+    let shown = r#"<model lang="en">XY 50mm f/2 G</model>"#;
+    let database = acme(&format!(
+        "{}{}",
+        lens("XY 50mm f/2 G 176", "Acme A", "1.5", shown),
+        lens("XY 50mm f/2 G", "Acme A", "1.0", shown)
+    ));
+    let (name, crop) = found(ask(&database, "Acme One", "XY 50mm f/2 G"));
+    assert_eq!(name, "XY 50mm f/2 G");
+    assert!((crop - 1.5).abs() < 1e-6, "{crop}");
+}
+
+#[test]
+fn a_part_that_only_a_smaller_crop_entry_has_is_taken_from_it() {
+    let entry = |crop: &str, calibration: &str| {
+        format!(
+            r#"<lens><maker>Acme</maker><model>XY 50mm f/2</model><mount>Acme A</mount><cropfactor>{crop}</cropfactor>
+            <calibration>{calibration}</calibration></lens>"#
+        )
+    };
+    let database = acme(&format!(
+        "{}{}",
+        entry(
+            "1.0",
+            r#"<distortion model="poly3" focal="50" k1="0.05"/>
+            <tca model="linear" focal="50" kr="1.001" kb="0.999"/>
+            <vignetting model="pa" focal="50" aperture="2" distance="10" k1="-0.1" k2="0" k3="0"/>"#
+        ),
+        entry("1.5", r#"<distortion model="poly3" focal="50" k1="0.01"/>"#)
+    ));
+    let LensAnswer::Found(found) = ask(&database, "Acme One", "XY 50mm f/2") else {
+        panic!("not found");
+    };
+    assert!((found.calibration_crop - 1.5).abs() < 1e-6);
+    assert!(found.profile.has_distortion() && found.profile.has_colour_edges() && found.profile.has_vignetting());
+    // The distortion stays the one of the nearer entry: at the centre 1 - k1.
+    assert!((found.profile.distortion(0.0) - 0.99).abs() < 1e-6);
+    assert!((found.profile.red(0.5) - 1.001).abs() < 1e-6);
+}
+
+#[test]
+fn a_real_name_of_numbers_only_is_not_taken_for_a_lens_that_has_no_word() {
+    let answer = shipped().answer(&PhotoLens {
+        camera_maker: Some("NIKON CORPORATION"),
+        camera_model: Some("NIKON D750"),
+        lens: Some("50.0 mm f/1.8"),
+        focal_length: Some(50.0),
+        aperture: Some(4.0),
+        distance: None,
+    });
+    let LensAnswer::Ambiguous(names) = answer else {
+        panic!("{answer:?}");
+    };
+    assert!(names.iter().any(|name| name == "Nikkor AF-S 50mm f/1.8G"), "{names:?}");
+}
+
 /// What a row of the table expects.
 enum Want {
     Found(&'static str),
@@ -405,6 +506,39 @@ fn real_names_of_common_cameras_find_their_entry_or_say_why_not() {
             NoLens,
         ),
         ("GoPro", "HERO4 Black", "", 3.0, NotRectilinear),
+        // One lens stored under two model names.
+        (
+            NIKON,
+            "NIKON D750",
+            "AF-S Nikkor 50mm f/1.8G",
+            50.0,
+            Found("Nikkor AF-S 50mm f/1.8G"),
+        ),
+        // Model codes tell the Tamron generations apart.
+        (
+            "SONY",
+            "ILCE-7M3",
+            "E 70-180mm F2.8 A056",
+            100.0,
+            Found("Tamron 70-180mm f/2.8 Di III VXD A056"),
+        ),
+        (
+            "SONY",
+            "ILCE-7M3",
+            "E 70-180mm F2.8 A065",
+            100.0,
+            Found("Tamron 70-180mm f/2.8 Di III VC VXD G2"),
+        ),
+        ("SONY", "ILCE-7M3", "E 28-75mm F2.8 A063", 28.0, NoLens),
+        // Only the Contemporary and the stabilised lens are in the database.
+        (
+            CANON,
+            "Canon EOS 80D",
+            "150-600mm F5-6.3 DG OS HSM | Sports 014",
+            300.0,
+            NoLens,
+        ),
+        (CANON, "Canon EOS 80D", "EF75-300mm f/4-5.6", 100.0, NoLens),
     ];
     let database = shipped();
     let mut wrong = Vec::new();

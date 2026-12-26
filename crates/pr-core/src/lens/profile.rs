@@ -46,6 +46,13 @@ pub struct LensProfile {
 }
 
 impl LensProfile {
+    /// Takes from `other` the parts that this profile lacks.
+    pub(super) fn fill_from(&mut self, other: Self) {
+        self.distortion = self.distortion.or(other.distortion);
+        self.colour = self.colour.or(other.colour);
+        self.falloff = self.falloff.or(other.falloff);
+    }
+
     pub fn has_distortion(&self) -> bool {
         self.distortion.is_some()
     }

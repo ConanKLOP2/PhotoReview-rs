@@ -2,16 +2,24 @@
 //!
 //! A lens name is cut into words (letters), numbers (digits with a decimal point) and generations (Roman numerals).
 //! Case, spaces, punctuation and the order of the words do not count. The rules:
-//! * `f`, `mm`, `mk`, `mark`, the Sigma line names `art`, `contemporary`, `sports` and `[A]`, `[C]`, `[S]` are left
-//!   out, and so is the lens maker's first word; `1:2.8` counts as `2.8`; `MkII` counts as `II`.
-//! * `4.0` is `4`. A number of three or more digits with a leading zero is a year code (`013`) and is left out.
+//! * `f`, `mm`, `mk`, `mark` are left out, and so is the lens maker's first word; `1:2.8` counts as `2.8`; `MkII`
+//!   counts as `II`.
+//! * The Sigma lines (`art`, `[A]`, `| A`; `contemporary`, `| C`; `sports`, `| S`) are no words: two names that both
+//!   state a line must state the same one, a name without one goes with any.
+//! * `4.0` is `4`. A number of three or more digits with a leading zero that stands alone is a year code (`013`) and is
+//!   left out; directly after a letter it is a model code (`A056`) and counts.
 //! * `+` and `*` are words: a converter and a star lens are other lenses.
 //! * A name without a Roman numeral is of generation I, so `I/II` in the database covers both.
+//! * A camera writes that a lens is stabilised, so a written name with words but without the entry's stabiliser word is
+//!   another lens. `OIS` is exempt: Panasonic leaves it out.
 
 /// Words that make another lens when the camera writes them and the database entry does not.
 const TELLING: [&str; 15] = [
     "+", "*", "dc", "dg", "di", "ez", "is", "macro", "ois", "os", "oss", "pz", "stm", "vc", "vr",
 ];
+
+/// Words of the database entry that the camera writes too, when the lens has them.
+const STABILISER: [&str; 5] = ["is", "os", "oss", "vc", "vr"];
 
 /// A lens name in comparable form. Every list is sorted and without repeats.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -19,22 +27,29 @@ pub(super) struct Signature {
     numbers: Vec<String>,
     words: Vec<String>,
     generations: Vec<u8>,
+    /// `a`, `c`, `s` of the Sigma lines.
+    lines: Vec<char>,
 }
 
 impl Signature {
     /// Of `name`, without the word `maker` (see [`first_word`]).
     pub(super) fn of(name: &str, maker: &str) -> Self {
         let mut lower = name.to_lowercase();
-        for line in ["[a]", "[c]", "[s]"] {
-            lower = lower.replace(line, " ");
-        }
         let mut signature = Self::default();
+        for line in ['a', 'c', 's'] {
+            let tag = format!("[{line}]");
+            if lower.contains(&tag) {
+                lower = lower.replace(&tag, " ");
+                signature.lines.push(line);
+            }
+        }
         let mut chars = lower.chars().peekable();
+        let mut letter_before = false;
         while let Some(c) = chars.next() {
+            let after_letter = std::mem::replace(&mut letter_before, false);
             if c.is_ascii_digit() {
                 let mut number = String::from(c);
-                loop {
-                    let Some(&next) = chars.peek() else { break };
+                while let Some(&next) = chars.peek() {
                     let decimal = next == '.' && {
                         let mut ahead = chars.clone();
                         ahead.next();
@@ -50,13 +65,24 @@ impl Signature {
                 if number == "1" && chars.peek() == Some(&':') {
                     continue;
                 }
-                signature.add_number(number);
+                signature.add_number(number, after_letter);
             } else if c.is_alphabetic() {
+                letter_before = true;
                 let mut word = String::from(c);
                 while let Some(next) = chars.next_if(|next| next.is_alphabetic()) {
                     word.push(next);
                 }
                 signature.add_word(word, maker);
+            } else if c == '|' {
+                while chars.next_if(|next| next.is_whitespace()).is_some() {}
+                let mut ahead = chars.clone();
+                let letter = ahead.next().filter(|one| {
+                    matches!(one, 'a' | 'c' | 's') && !ahead.peek().copied().is_some_and(char::is_alphabetic)
+                });
+                if let Some(line) = letter {
+                    signature.lines.push(line);
+                    chars = ahead;
+                }
             } else if c == '+' || c == '*' {
                 signature.words.push(String::from(c));
             }
@@ -70,14 +96,21 @@ impl Signature {
         signature.words.dedup();
         signature.generations.sort_unstable();
         signature.generations.dedup();
+        signature.lines.sort_unstable();
+        signature.lines.dedup();
         signature
     }
 
-    fn add_number(&mut self, mut number: String) {
+    /// Equal in everything but the Sigma line, which one side may leave out.
+    pub(super) fn same_name(&self, other: &Self) -> bool {
+        self.numbers == other.numbers && self.words == other.words && self.generations == other.generations
+    }
+
+    fn add_number(&mut self, mut number: String, after_letter: bool) {
         if number.contains('.') {
             let length = number.trim_end_matches('0').trim_end_matches('.').len();
             number.truncate(length);
-        } else if number.len() >= 3 && number.starts_with('0') {
+        } else if number.len() >= 3 && number.starts_with('0') && !after_letter {
             return;
         }
         self.numbers.push(number);
@@ -89,22 +122,37 @@ impl Signature {
             self.generations.push(generation);
             return;
         }
-        let left_out = matches!(
-            word.as_str(),
-            "f" | "mm" | "mk" | "mark" | "art" | "contemporary" | "sports"
-        );
-        if !left_out && word != maker {
+        let line = match word.as_str() {
+            "art" => Some('a'),
+            "contemporary" => Some('c'),
+            "sports" => Some('s'),
+            _ => None,
+        };
+        if let Some(line) = line {
+            self.lines.push(line);
+            return;
+        }
+        if !matches!(word.as_str(), "f" | "mm" | "mk" | "mark") && word != maker {
             self.words.push(word);
         }
     }
 
     /// How many words the name `self`, as the camera writes it, shares with the database name `entry` when both can be
-    /// the same lens: all numbers agree, a generation agrees, and the words of one are all in the other.
+    /// the same lens: all numbers agree, a generation agrees, the lines do not differ, the words of one are all in the
+    /// other and no stabiliser word is unwritten.
     pub(super) fn agreement(&self, entry: &Self) -> Option<usize> {
         if self.numbers.is_empty() || self.numbers != entry.numbers {
             return None;
         }
         if !self.generations.iter().any(|one| entry.generations.contains(one)) {
+            return None;
+        }
+        let both_state_a_line = !self.lines.is_empty() && !entry.lines.is_empty();
+        if both_state_a_line && !self.lines.iter().any(|one| entry.lines.contains(one)) {
+            return None;
+        }
+        let unwritten = |word: &String| !self.words.contains(word) && STABILISER.contains(&word.as_str());
+        if !self.words.is_empty() && entry.words.iter().any(unwritten) {
             return None;
         }
         let shared = self.words.iter().filter(|word| entry.words.contains(word)).count();
