@@ -47,6 +47,7 @@ mod develop_spot;
 mod develop_spot_render;
 mod develop_texture;
 mod develop_tone;
+mod develop_upright;
 mod develop_vignette;
 mod develop_wide;
 mod embedded_thumbnail;
