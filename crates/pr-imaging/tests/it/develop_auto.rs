@@ -183,7 +183,7 @@ fn a_night_picture_stays_dark() {
 fn snow_stays_bright() {
     let source = ramp(256, 64, 190, 240);
     let found = tone(&source);
-    assert!((-50..0).contains(&found.exposure), "{found:?}");
+    assert_eq!(found.exposure, 0, "{found:?}");
     assert_eq!((found.contrast, found.blacks), (0, 0), "{found:?}");
     let after = mean(&rendered(&source, &look_of(found)));
     assert!(after > 185.0, "{after}");
@@ -211,7 +211,7 @@ fn snow_with_dark_things_in_it_stays_bright() {
         grey(if x < 30 { 40 + x % 21 } else { 200 + (x - 30) * 30 / 169 })
     });
     let found = tone(&source);
-    assert!((-50..0).contains(&found.exposure), "{found:?}");
+    assert_eq!(found.exposure, 0, "{found:?}");
     assert_eq!(found.contrast, 0, "{found:?}");
     let mut after = rendered(&source, &look_of(found));
     after.sort_unstable();
@@ -247,12 +247,23 @@ fn a_white_and_an_off_white_ground_stay_white() {
 
 #[test]
 fn the_darkening_fades_in_below_a_white_ground() {
-    let exposure = |level: i32| tone(&on_ground(level)).exposure;
-    let (light_grey, between, white) = (exposure(230), exposure(235), exposure(240));
+    // Lights that lose detail beside a ground of the level `level`.
+    let exposure = |level: i32| {
+        tone(&picture(256, 64, |x, _| {
+            grey(match x {
+                0..120 => level,
+                120..132 => 252,
+                _ => 100 + (x - 132) * 20 / 123,
+            })
+        }))
+        .exposure
+    };
+    let (light_grey, between, white) = (exposure(235), exposure(238), exposure(240));
     assert!(
         light_grey < between && between < white,
         "{light_grey} {between} {white}"
     );
+    assert_eq!(white, 0);
 }
 
 #[test]
@@ -297,7 +308,7 @@ fn each_slider_moves_in_its_direction() {
     });
     let found = tone(&pale);
     assert!(found.vibrance > 0, "{found:?}");
-    assert_eq!(found.saturation, found.vibrance / 6, "{found:?}");
+    assert_eq!(found.saturation, 0, "{found:?}");
     let found = tone(&picture(256, 64, |x, _| grey(usual_level(x))));
     assert_eq!((found.vibrance, found.saturation), (0, 0), "{found:?}");
 }
@@ -381,13 +392,13 @@ fn balanced(source: &PixelBuffer) -> (f64, WhiteBalance) {
 
 #[test]
 fn a_cast_on_a_textured_picture_is_taken_away_in_both_directions() {
-    // Towards red, towards blue, and a stronger one towards blue, which still gets the whole share.
-    for (red, blue, sign) in [(1.25, 0.8, -1), (0.8, 1.25, 1), (0.75, 1.3, 1)] {
+    // Towards red, towards blue, and a strong one towards blue (16 degrees), which gets the whole share.
+    for (red, blue, sign, left) in [(1.25, 0.8, -1, 4.0), (0.8, 1.25, 1, 4.0), (0.68, 1.42, 1, 4.5)] {
         let source = cast_blocks(red, blue);
         let before = cast_angle(&pixels(&source));
         let (after, found) = balanced(&source);
         assert!(before > 8.0, "{before}");
-        assert!(after < 4.0, "{before} -> {after} by {found:?}");
+        assert!(after < left, "{before} -> {after} by {found:?}");
         assert_eq!(found.temperature.signum(), sign, "{found:?}");
     }
 }
@@ -403,7 +414,7 @@ fn clipped_lamps_do_not_change_the_balance() {
     }
     let found = balance(&source).expect("a balance");
     // With the edges of the lamps it would be zero.
-    assert!((-55..=-47).contains(&found.temperature), "{found:?}");
+    assert!((-48..=-40).contains(&found.temperature), "{found:?}");
     assert!(found.tint.abs() <= 4, "{found:?}");
 }
 
@@ -427,7 +438,8 @@ fn strong_edges_weigh_more_than_many_faint_ones() {
     });
     let found = balance(&source).expect("a balance");
     // With the plain mean of the gradients the checks would decide: temperature -9, tint at its limit.
-    assert!((48..=56).contains(&found.temperature), "{found:?}");
+    // Few edges agree here, so the move of the colours is limited.
+    assert!((42..=48).contains(&found.temperature), "{found:?}");
     assert!(found.tint.abs() <= 5, "{found:?}");
 }
 
@@ -575,6 +587,285 @@ fn the_crop_counts_and_the_current_values_do_not() {
     edited.tone.temperature = -40;
     edited.develop.highlights = -80;
     assert_eq!(tone_of(&source, &edited), whole);
+}
+
+/// The mean of `max - min` of the pixels, 1 is full.
+fn chroma(pixels: &[[u8; 3]]) -> f64 {
+    let spread: u32 = pixels
+        .iter()
+        .map(|&[red, green, blue]| u32::from(red.max(green).max(blue) - red.min(green).min(blue)))
+        .sum();
+    f64::from(spread) / (pixels.len() as f64 * 255.0)
+}
+
+/// The pixels below 250 in every channel that the render brings to 254 or above in one.
+fn new_white(before: &[[u8; 3]], after: &[[u8; 3]]) -> usize {
+    before
+        .iter()
+        .zip(after)
+        .filter(|(from, to)| from.iter().all(|&value| value < 250) && to.iter().any(|&value| value >= 254))
+        .count()
+}
+
+/// The level at `per_mille` of the green channel.
+fn level_at(pixels: &[[u8; 3]], per_mille: usize) -> i32 {
+    let mut levels: Vec<u8> = pixels.iter().map(|pixel| pixel[1]).collect();
+    levels.sort_unstable();
+    i32::from(levels[(levels.len() * per_mille).div_ceil(1000) - 1])
+}
+
+#[test]
+fn a_bright_airy_picture_keeps_its_light() {
+    let source = ramp(256, 64, 110, 244);
+    let found = tone(&source);
+    assert_eq!(found.exposure, 0, "{found:?}");
+    let before = pixels(&source);
+    let after = rendered(&source, &look_of(found));
+    assert!(level_at(&after, 500) >= level_at(&before, 500) - 12, "{found:?}");
+    assert!(level_at(&after, 995) >= level_at(&before, 995) - 5, "{found:?}");
+}
+
+#[test]
+fn lost_lights_are_darkened_a_little_and_stay_light() {
+    let source = ramp(256, 64, 130, 255);
+    let found = tone(&source);
+    assert!((-35..0).contains(&found.exposure), "{found:?}");
+    let after = rendered(&source, &look_of(found));
+    assert!(level_at(&after, 995) >= 245, "{found:?}");
+}
+
+#[test]
+fn a_coloured_picture_gets_little_more_colour() {
+    let source = picture(256, 64, |x, y| {
+        if y % 2 == 0 {
+            grey(usual_level(x))
+        } else {
+            let level = 50 + x * 150 / 255;
+            [level + 30, level, level - 30].map(|value| u8::try_from(value).expect("a level"))
+        }
+    });
+    let found = tone(&source);
+    assert!((1..=15).contains(&found.vibrance), "{found:?}");
+    assert_eq!(found.saturation, 0, "{found:?}");
+    let gain = chroma(&rendered(&source, &look_of(found))) / chroma(&pixels(&source));
+    assert!((1.04..=1.12).contains(&gain), "{gain} by {found:?}");
+}
+
+#[test]
+fn a_muted_scene_stays_muted() {
+    let source = picture(256, 64, |x, y| {
+        let level = 20 + (usual_level(x) - 6) * 200 / 244;
+        let tint = if y % 2 == 0 { 6 } else { -6 };
+        [level + tint, level, level - tint].map(|value| u8::try_from(value).expect("a level"))
+    });
+    let found = tone(&source);
+    assert!((1..=8).contains(&found.vibrance), "{found:?}");
+}
+
+#[test]
+fn colour_and_whites_together_clip_nothing_new_to_speak_of() {
+    let source = picture(256, 64, |x, _| {
+        let level = usual_level(x);
+        let tint = level / 6;
+        [level + tint, level, level - tint].map(|value| u8::try_from(value.min(255)).expect("a level"))
+    });
+    let found = tone(&source);
+    let before = pixels(&source);
+    let clipped = new_white(&before, &rendered(&source, &look_of(found)));
+    assert!(clipped <= before.len() * 3 / 1000, "{clipped} by {found:?}");
+}
+
+#[test]
+fn a_mild_warm_mood_keeps_at_least_half_of_it() {
+    let source = cast_blocks(1.1, 0.92);
+    let before = cast_angle(&pixels(&source));
+    let (after, found) = balanced(&source);
+    assert!(found.temperature < 0, "{found:?}");
+    assert!(after >= before / 2.0, "{before} -> {after} by {found:?}");
+}
+
+#[test]
+fn a_cast_of_ten_degrees_moves_the_colours_only_so_far() {
+    let found = balance(&cast_blocks(1.25, 0.8)).expect("a balance");
+    // The whole share would be -51.
+    assert!((-46..=-42).contains(&found.temperature), "{found:?}");
+}
+
+#[test]
+fn a_full_range_needs_no_contrast() {
+    // Narrow quartiles, but tones down to 5 and up to 246.
+    let source = picture(256, 64, |x, _| {
+        grey(match x {
+            0..8 => 5,
+            248.. => 246,
+            _ => 100 + (x - 8) * 60 / 239,
+        })
+    });
+    let found = tone(&source);
+    assert_eq!(found.contrast, 0, "{found:?}");
+}
+
+#[test]
+fn a_good_coloured_picture_changes_hardly_at_all() {
+    let source = picture(256, 64, |x, y| {
+        let level = 40 + (usual_level(x) - 6) * 210 / 244;
+        let tint = if y % 2 == 0 { -26 } else { 26 };
+        [level + tint, level, level - tint].map(|value| u8::try_from(value.clamp(0, 255)).expect("a level"))
+    });
+    let found = tone(&source);
+    let before = pixels(&source);
+    let after = rendered(&source, &look_of(found));
+    let changed: u32 = before
+        .iter()
+        .flatten()
+        .zip(after.iter().flatten())
+        .map(|(&from, &to)| u32::from(from.abs_diff(to)))
+        .sum();
+    let mean_change = f64::from(changed) / (before.len() as f64 * 3.0);
+    assert!(mean_change <= 6.0, "{mean_change} by {found:?}");
+}
+
+#[test]
+fn the_darkening_grows_step_by_step_with_the_lost_lights() {
+    // Columns at 252: each is 0.4 % of the picture.
+    let exposures: Vec<i32> = (3..=12)
+        .map(|lost| {
+            tone(&picture(256, 64, |x, _| {
+                grey(if x >= 256 - lost { 252 } else { 100 + x * 140 / 255 })
+            }))
+            .exposure
+        })
+        .collect();
+    assert_eq!(
+        (exposures.first(), exposures.last()),
+        (Some(&0), Some(&-35)),
+        "{exposures:?}"
+    );
+    assert!(
+        exposures.windows(2).all(|pair| (0..=8).contains(&(pair[0] - pair[1]))),
+        "{exposures:?}"
+    );
+}
+
+#[test]
+fn the_balance_grows_without_a_jump_with_the_cast() {
+    // Past the angle from which the move of the colours is no longer limited, towards red and towards blue.
+    for towards_red in [true, false] {
+        let temperatures: Vec<i32> = (0..=45)
+            .map(|step| {
+                let gain = 1.0 + f64::from(step) / 100.0;
+                let red = if towards_red { gain } else { 1.0 / gain };
+                balance(&cast_blocks(red, 1.0 / red)).expect("a balance").temperature
+            })
+            .collect();
+        assert!(
+            temperatures.windows(2).all(|pair| (pair[0] - pair[1]).abs() <= 8),
+            "{temperatures:?}"
+        );
+    }
+}
+
+/// The exposure of a detailed picture whose darkest column of cells is at `low`, the rest from `low + 50` to
+/// `low + 110`, with detail in the first `columns` of its 16 columns of cells.
+fn textured_exposure(low: i32, columns: i32) -> i32 {
+    tone(&picture(256, 64, |x, y| {
+        let base = if x < 8 { low } else { low + 50 + (x - 8) * 60 / 247 };
+        let detail = if x < columns * 16 && (x / 4 + y / 4) % 2 == 1 {
+            20
+        } else {
+            0
+        };
+        grey(base + detail)
+    }))
+    .exposure
+}
+
+#[test]
+fn the_darkening_of_a_faded_picture_comes_in_with_the_black_point() {
+    let exposures: Vec<i32> = (62..=82).map(|low| textured_exposure(low, 16)).collect();
+    assert_eq!(exposures[0], 0, "{exposures:?}");
+    assert!(exposures[20] < -40, "{exposures:?}");
+    assert!(
+        exposures.windows(2).all(|pair| (pair[0] - pair[1]).abs() <= 12),
+        "{exposures:?}"
+    );
+}
+
+#[test]
+fn the_darkening_of_a_faded_picture_comes_in_with_the_detail() {
+    // 56 %, 62.5 % and 100 % of the cells.
+    let (below, above, all) = (
+        textured_exposure(82, 9),
+        textured_exposure(82, 10),
+        textured_exposure(82, 16),
+    );
+    assert_eq!(below, 0);
+    assert!((-12..0).contains(&above), "{above}");
+    assert!(all < -40, "{all}");
+}
+
+/// Dark, middle and light bands, with the last `lost` columns at 252: each is 0.4 % of the picture.
+fn bands(lost: i32) -> PixelBuffer {
+    picture(256, 64, |x, _| {
+        grey(match x {
+            _ if x >= 256 - lost => 252,
+            0..70 => 20 + x * 70 / 69,
+            70..140 => 140 + (x - 70) * 60 / 69,
+            _ => 200 + (x - 140) * 48 / 115,
+        })
+    })
+}
+
+#[test]
+fn highlights_do_not_darken_a_picture_that_loses_nothing() {
+    let source = bands(0);
+    let found = tone(&source);
+    assert_eq!(found.exposure, 0, "{found:?}");
+    let before = pixels(&source);
+    let after = rendered(&source, &look_of(found));
+    assert!(level_at(&after, 500) >= level_at(&before, 500) - 14, "{found:?}");
+}
+
+#[test]
+fn highlights_grow_into_a_darkening_with_the_lost_lights() {
+    // 5 columns are 1.95 % of the picture, 6 are 2.34 %: just below and just above the share that counts as lost.
+    let median = |lost: i32| {
+        let source = bands(lost);
+        level_at(&rendered(&source, &look_of(tone(&source))), 500)
+    };
+    let (below, above) = (median(5), median(6));
+    assert!((below - above).abs() <= 4, "{below} -> {above}");
+}
+
+#[test]
+fn a_darkening_is_taken_back_until_the_lights_stay_light() {
+    // The contrast changes with the exposure, so the first answer is not enough.
+    let source = picture(256, 64, |x, _| {
+        grey(match x {
+            0..120 => 235,
+            120..132 => 252,
+            _ => 100 + (x - 132) * 20 / 123,
+        })
+    });
+    let found = tone(&source);
+    assert!(found.exposure < 0, "{found:?}");
+    let after = rendered(&source, &look_of(found));
+    assert!(level_at(&after, 995) >= 245, "{found:?}");
+}
+
+#[test]
+fn a_few_nearly_white_lamps_do_not_keep_a_dark_picture_dark() {
+    // Most of it very dark, with two columns (0.4 %) just below white.
+    let source = picture(512, 32, |x, _| {
+        if x >= 510 {
+            grey(253)
+        } else {
+            let light = -0.04 * (1.0 - (f64::from(x) + 0.5) / 510.0).ln();
+            [lit(255, light).min(249); 3]
+        }
+    });
+    let found = tone(&source);
+    assert!(found.exposure > 100, "{found:?}");
 }
 
 #[test]
