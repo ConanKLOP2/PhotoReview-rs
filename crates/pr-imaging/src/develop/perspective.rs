@@ -9,10 +9,10 @@
 use super::Geometry;
 
 /// The focal length, in hundredths of the half diagonal, that 0 stands for.
-const DEFAULT_FOCAL: i16 = 125;
+pub(super) const DEFAULT_FOCAL: i16 = 125;
 
 /// A corner of the photo nearer to the horizon than this, as a share of the centre, is not corrected.
-const LEAST_W: f64 = 0.1;
+pub(super) const LEAST_W: f64 = 0.1;
 
 /// Rounding left in the solution of the frame.
 const TOLERANCE: f64 = 1e-9;
@@ -89,17 +89,26 @@ fn solve(width: i32, height: i32, geometry: Geometry) -> Option<Frame> {
 fn camera(geometry: Geometry) -> Matrix {
     let values = geometry.perspective;
     let focal = if values.focal == 0 { DEFAULT_FOCAL } else { values.focal };
-    let focal = f64::from(focal) / 100.0;
-    let angle = |hundredths: i32| (f64::from(hundredths) / 100.0).to_radians().sin_cos();
-    let (sin_p, cos_p) = angle(values.vertical.into());
-    let (sin_q, cos_q) = angle(values.horizontal.into());
-    let (sin_t, cos_t) = angle(geometry.straighten);
-    let stretch = (f64::from(values.aspect) / 200.0).exp2();
+    let angle = |hundredths: i32| (f64::from(hundredths) / 100.0).to_radians();
+    turned_camera(
+        (angle(values.vertical.into()), angle(values.horizontal.into())),
+        angle(geometry.straighten),
+        f64::from(focal) / 100.0,
+        values.aspect,
+    )
+}
+
+/// [`camera`] of values that are not rounded: the angles in radians, the focal length in half diagonals.
+pub(super) fn turned_camera((vertical, horizontal): (f64, f64), straighten: f64, focal: f64, aspect: i8) -> Matrix {
+    let (sin_p, cos_p) = vertical.sin_cos();
+    let (sin_q, cos_q) = horizontal.sin_cos();
+    let (sin_t, cos_t) = straighten.sin_cos();
+    let stretch = (f64::from(aspect) / 200.0).exp2();
     let (kx, ky) = (focal * cos_p * cos_q * stretch, focal * cos_p * cos_q / stretch);
     let across = [cos_q * kx, -sin_q * sin_p * kx, -sin_q * cos_p * focal * kx];
     let down = [0.0, cos_p * ky, -sin_p * focal * ky];
     let depth = [sin_q, cos_q * sin_p, cos_q * cos_p * focal];
-    // At least a focal length of 1 and two angles of at most 25 degrees.
+    // Positive: a focal length of at least 1 and two angles below a right angle.
     let middle = depth[2];
     [
         std::array::from_fn(|i| (cos_t * across[i] - sin_t * down[i]) / middle),
