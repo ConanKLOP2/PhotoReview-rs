@@ -101,8 +101,8 @@ fn is_current(change: &XmpChange, values: &XmpMetadata) -> bool {
         XmpChange::Rating(rating) => values.rating.unwrap_or(Rating::UNRATED) == *rating,
         XmpChange::Flag(flag) => values.flag.unwrap_or(Flag::Unflagged) == *flag,
         XmpChange::Label(label) => values.label == *label,
-        // No entry of this menu changes keywords.
-        XmpChange::Keywords(_) => false,
+        // No entry of this menu changes keywords or texts.
+        XmpChange::Keywords(_) | XmpChange::Text(_) => false,
     }
 }
 

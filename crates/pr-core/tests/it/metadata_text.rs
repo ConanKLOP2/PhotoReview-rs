@@ -1,9 +1,24 @@
-//! The text properties of XMP (`pr_core::metadata`): typed limits, reading and patching. Rust-only, no C# test to
+//! The text properties of XMP (`pr_core::metadata`): typed limits, reading, patching and writing to disk. Rust-only, no C# test to
 //! mirror. All documents are synthetic.
 
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use pr_core::abstractions::SystemClock;
 use pr_core::metadata::{
-    LabelNames, TextEdit, TextError, TextField, XmpError, parse_text, patch_text, read, read_text,
+    BackupStore, JpegXmpError, LabelNames, Rating, Replaced, SidecarError, SidecarWriter, TextEdit, TextError,
+    TextField, WriteOutcome, XmpChange, XmpError, XmpMetadata, parse_text, patch, patch_text, read, read_jpeg_xmp,
+    read_text,
 };
+use pr_core::settings::metadata_settings::MIN_BACKUP_CAP_BYTES;
+use pr_test_support::FakeFileSystem;
+
+use crate::metadata_writer::FakeReplacer;
+
+const IMAGE: &str = r"C:\photos\a.cr3";
+const SIDECAR: &str = r"C:\photos\a.xmp";
+const JPEG: &str = r"C:\photos\a.jpg";
+const BACKUPS: &str = r"C:\data\xmp-backup";
 
 const DATE: &str = "2030-01-02T03:04:05+07:00";
 const OLD_DATE: &str = "2020-05-06T07:08:09+07:00";
@@ -189,7 +204,12 @@ fn all_fields_at_once_keep_the_rest_of_the_packet() {
         assert_eq!(values(&out, field), strings(&sample), "{field:?}: {out}");
     }
     let names = LabelNames::default();
-    assert_eq!(read(out.as_bytes(), &names), read(start.as_bytes(), &names));
+    let without_texts = |text: &str| {
+        let mut values = read(text.as_bytes(), &names).unwrap();
+        values.text = None;
+        values
+    };
+    assert_eq!(without_texts(&out), without_texts(&start));
     assert!(out.starts_with('\u{feff}'));
     assert!(!out.replace("\r\n", "").contains('\n'), "{out}");
     assert!(out.contains(&format!("xmp:MetadataDate=\"{DATE}\"")));
@@ -416,4 +436,233 @@ fn input_cut_at_every_position_never_panics() {
         let _ = read_text(cut);
         let _ = patch_text(cut, &set, DATE);
     }
+}
+
+// ---- through the writer -----------------------------------------------------------------------------------------------------
+
+fn change(set: &[(TextField, &[&str])]) -> XmpChange {
+    XmpChange::Text(edit(set))
+}
+
+fn stars(count: u8) -> XmpChange {
+    XmpChange::Rating(Rating::new(count).unwrap())
+}
+
+fn disk() -> (Arc<FakeFileSystem>, SidecarWriter) {
+    let disk = Arc::new(FakeFileSystem::new());
+    disk.add_file(IMAGE, b"raw");
+    disk.add_dir(r"C:\data");
+    let replacer = Arc::new(FakeReplacer {
+        disk: disk.clone(),
+        ..Default::default()
+    });
+    let backups = BackupStore::new(disk.clone(), PathBuf::from(BACKUPS), MIN_BACKUP_CAP_BYTES);
+    let writer = SidecarWriter::new(disk.clone(), replacer, Arc::new(SystemClock), backups);
+    (disk, writer)
+}
+
+fn write(
+    writer: &SidecarWriter,
+    change: &XmpChange,
+    expected: Option<&XmpChange>,
+) -> Result<(WriteOutcome, Replaced), SidecarError> {
+    let names = LabelNames::default();
+    writer.write_replacing(Path::new(IMAGE), Path::new(SIDECAR), change, &names, expected)
+}
+
+fn backup_count(disk: &FakeFileSystem) -> usize {
+    disk.all_files()
+        .into_iter()
+        .filter(|path| path.starts_with(BACKUPS) && path.extension().is_some_and(|e| e == "xmp"))
+        .count()
+}
+
+fn read_disk(disk: &FakeFileSystem) -> XmpMetadata {
+    read(&disk.file_content(SIDECAR).expect("sidecar"), &LabelNames::default()).unwrap()
+}
+
+fn held(values: &XmpMetadata, field: TextField) -> Vec<String> {
+    values
+        .text
+        .as_deref()
+        .map(|text| text.get(field).to_vec())
+        .unwrap_or_default()
+}
+
+/// A JPEG without XMP.
+fn jpeg() -> Vec<u8> {
+    let segment = |code: u8, payload: &[u8]| {
+        let length = u16::try_from(payload.len() + 2).unwrap();
+        [&[0xFF, code][..], &length.to_be_bytes(), payload].concat()
+    };
+    [
+        vec![0xFF, 0xD8],
+        segment(0xC0, &[8, 0, 1, 0, 1, 1, 1, 0x11, 0]),
+        segment(0xDA, &[1, 1, 0, 0, 63, 0]),
+        vec![7, 0xFF, 0xD9],
+    ]
+    .concat()
+}
+
+#[test]
+fn reading_a_document_gives_its_texts_and_none_without_any() {
+    let names = LabelNames::default();
+    assert_eq!(read(TEMPLATE.as_bytes(), &names).unwrap().text, None);
+    let read = read(several_descriptions().as_bytes(), &names).unwrap();
+    assert_eq!(held(&read, TextField::City), ["Hue"]);
+}
+
+#[test]
+fn a_rating_of_a_document_without_texts_changes_only_the_rating() {
+    let out = patch(TEMPLATE.as_bytes(), &stars(3), &LabelNames::default(), DATE)
+        .unwrap()
+        .unwrap();
+    let expected = TEMPLATE.replace("1970-01-01T00:00:00Z\">", &format!("{DATE}\"\r\n    xmp:Rating=\"3\">"));
+    assert_eq!(String::from_utf8(out).unwrap(), expected);
+}
+
+#[test]
+fn a_new_sidecar_is_created_without_a_backup_and_an_update_keeps_one() {
+    let (disk, writer) = disk();
+    let (outcome, _) = write(&writer, &change(&[(TextField::Title, &["T"])]), None).unwrap();
+    assert_eq!((outcome, backup_count(&disk)), (WriteOutcome::Created, 0));
+    let (outcome, _) = write(&writer, &change(&[(TextField::City, &["Hue"])]), None).unwrap();
+    assert_eq!((outcome, backup_count(&disk)), (WriteOutcome::Updated, 1));
+    let values = read_disk(&disk);
+    assert_eq!(held(&values, TextField::Title), ["T"]);
+    assert_eq!(held(&values, TextField::City), ["Hue"]);
+}
+
+#[test]
+fn a_removal_alone_creates_no_sidecar() {
+    let (disk, writer) = disk();
+    let removal = change(&[(TextField::Title, &[]), (TextField::City, &[])]);
+    assert!(removal.clears());
+    assert!(!change(&[(TextField::Title, &[]), (TextField::City, &["x"])]).clears());
+    assert_eq!(
+        write(&writer, &removal, None).unwrap(),
+        (WriteOutcome::Unchanged, Replaced::Nothing)
+    );
+    assert_eq!(disk.file_content(SIDECAR), None);
+}
+
+#[test]
+fn an_undo_takes_back_only_the_fields_that_changed() {
+    let (disk, writer) = disk();
+    write(
+        &writer,
+        &change(&[(TextField::Title, &["Old"]), (TextField::City, &["Hue"])]),
+        None,
+    )
+    .unwrap();
+    let asked = change(&[(TextField::Title, &["New"]), (TextField::City, &["Hue"])]);
+    let (_, replaced) = write(&writer, &asked, None).unwrap();
+    let previous = change(&[(TextField::Title, &["Old"])]);
+    let written = change(&[(TextField::Title, &["New"])]);
+    assert_eq!(
+        replaced,
+        Replaced::Value {
+            previous: previous.clone(),
+            written: written.clone()
+        }
+    );
+
+    write(&writer, &previous, Some(&written)).unwrap();
+    let values = read_disk(&disk);
+    assert_eq!(held(&values, TextField::Title), ["Old"]);
+    assert_eq!(held(&values, TextField::City), ["Hue"]);
+}
+
+#[test]
+fn an_undo_after_an_outside_edit_leaves_the_file() {
+    let (disk, writer) = disk();
+    let written = change(&[(TextField::Title, &["Mine"])]);
+    write(&writer, &written, None).unwrap();
+    let theirs = patched(
+        std::str::from_utf8(&disk.file_content(SIDECAR).unwrap()).unwrap(),
+        &edit(&[(TextField::Title, &["Theirs"])]),
+    );
+    disk.add_file(SIDECAR, theirs.as_bytes());
+    let result = write(&writer, &change(&[(TextField::Title, &[])]), Some(&written));
+    assert!(matches!(result, Err(SidecarError::NotExpected)), "{result:?}");
+    assert_eq!(disk.file_content(SIDECAR).unwrap(), theirs.as_bytes());
+}
+
+#[test]
+fn a_refused_field_is_never_written_and_the_others_still_are() {
+    let (disk, writer) = disk();
+    let odd = document("", "<dc:title><rdf:Bag/></dc:title>");
+    disk.add_file(SIDECAR, odd.as_bytes());
+    let values = read_disk(&disk);
+    assert!(values.text.as_deref().unwrap().is_refused(TextField::Title));
+
+    let result = write(&writer, &change(&[(TextField::Title, &["T"])]), None);
+    assert!(
+        matches!(result, Err(SidecarError::Xmp(XmpError::UnsupportedValue("dc:title")))),
+        "{result:?}"
+    );
+    assert_eq!(disk.file_content(SIDECAR).unwrap(), odd.as_bytes());
+    write(&writer, &change(&[(TextField::City, &["Hue"])]), None).unwrap();
+    assert_eq!(held(&read_disk(&disk), TextField::City), ["Hue"]);
+}
+
+#[test]
+fn a_sidecar_that_a_rating_creates_starts_with_the_texts_that_can_be_written() {
+    let (disk, writer) = disk();
+    let mut seed = read(
+        patched(TEMPLATE, &edit(&[(TextField::Creator, &["An", "Bo"])])).as_bytes(),
+        &LabelNames::default(),
+    )
+    .unwrap();
+    let mut texts = seed.text.as_deref().cloned().unwrap();
+    texts.values[TextField::Title.index()] = strings(&[" not trimmed "]);
+    texts.values[TextField::City.index()] = strings(&["Hue"]);
+    texts.refused = 1 << TextField::City.index();
+    seed.text = Some(Arc::new(texts));
+
+    let names = LabelNames::default();
+    writer
+        .write_seeded(Path::new(IMAGE), Path::new(SIDECAR), &stars(2), &names, None, &seed)
+        .unwrap();
+    let values = read_disk(&disk);
+    assert_eq!(values.rating, Rating::new(2));
+    assert_eq!(held(&values, TextField::Creator), ["An", "Bo"]);
+    assert_eq!(held(&values, TextField::Title), Vec::<String>::new());
+    assert_eq!(held(&values, TextField::City), Vec::<String>::new());
+}
+
+#[test]
+fn a_jpeg_takes_a_text_and_gives_it_back() {
+    let (disk, writer) = disk();
+    disk.add_file(JPEG, &jpeg());
+    let names = LabelNames::default();
+    let caption = change(&[(TextField::Caption, &["C"])]);
+    let (outcome, replaced) = writer
+        .write_jpeg_replacing(Path::new(JPEG), &caption, &names, None)
+        .unwrap();
+    assert_eq!(outcome, WriteOutcome::Updated);
+    let shown = read_jpeg_xmp(disk.as_ref(), JPEG, &names).unwrap();
+    assert_eq!(held(&shown, TextField::Caption), ["C"]);
+
+    let Replaced::Value { previous, written } = replaced else {
+        panic!("{replaced:?}")
+    };
+    writer
+        .write_jpeg_replacing(Path::new(JPEG), &previous, &names, Some(&written))
+        .unwrap();
+    assert_eq!(read_jpeg_xmp(disk.as_ref(), JPEG, &names).unwrap().text, None);
+}
+
+#[test]
+fn a_text_too_large_for_a_jpeg_changes_nothing() {
+    let (disk, writer) = disk();
+    disk.add_file(JPEG, &jpeg());
+    let long = "x".repeat(70_000);
+    let caption = change(&[(TextField::Caption, &[long.as_str()])]);
+    let result = writer.write_jpeg_replacing(Path::new(JPEG), &caption, &LabelNames::default(), None);
+    assert!(
+        matches!(result, Err(SidecarError::Jpeg(JpegXmpError::SegmentTooLarge))),
+        "{result:?}"
+    );
+    assert_eq!(disk.file_content(JPEG).unwrap(), jpeg());
 }
