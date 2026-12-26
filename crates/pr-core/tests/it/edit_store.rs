@@ -1144,16 +1144,16 @@ fn unknown_develop_keys_survive_a_reset() {
     let mine = entry(
         r"C:\a.jpg",
         b"x",
-        r#","exposure":5,"develop":{"grain":7,"highlights":5}"#,
+        r#","exposure":5,"develop":{"future_value":7,"highlights":5}"#,
     );
     f.put(format!(r#"{{"version":1,"edits":[{mine}]}}"#).as_bytes());
 
     f.save(r"C:\a.jpg", b"x", EditRecipe::default());
 
     let value = f.json();
-    assert_eq!(value["edits"][0]["develop"], json!({"grain": 7}));
+    assert_eq!(value["edits"][0]["develop"], json!({"future_value": 7}));
     assert_eq!(value["edits"][0]["exposure"], 0);
-    assert_eq!(value["develop_backup"][0]["develop"], json!({"grain": 7}));
+    assert_eq!(value["develop_backup"][0]["develop"], json!({"future_value": 7}));
     assert_eq!(f.found(r"C:\a.jpg", b"x"), Match::Exact(EditRecipe::default()));
 }
 
@@ -1161,7 +1161,7 @@ fn unknown_develop_keys_survive_a_reset() {
 fn an_adopt_does_not_replace_a_gone_entry_with_unknown_keys() {
     let f = Fixture::new();
     let (b, away) = (f.photo("b.jpg", b"x"), f.path("away.jpg"));
-    let gone = entry(&b, b"x", r#","gone":true,"exposure":9,"develop":{"grain":7}"#);
+    let gone = entry(&b, b"x", r#","gone":true,"exposure":9,"develop":{"future_value":7}"#);
     let source = entry(&away, b"x", r#","exposure":5"#);
     f.put(format!(r#"{{"version":1,"edits":[{gone},{source}]}}"#).as_bytes());
 
@@ -1169,14 +1169,14 @@ fn an_adopt_does_not_replace_a_gone_entry_with_unknown_keys() {
 
     let value = f.json();
     assert_eq!(value["edits"].as_array().map(Vec::len), Some(3));
-    assert_eq!(value["edits"][0]["develop"], json!({"grain": 7}));
+    assert_eq!(value["edits"][0]["develop"], json!({"future_value": 7}));
     assert_eq!(value["edits"][2]["develop"], json!({}));
     assert_eq!(f.found(&b, b"x"), Match::Exact(exposure(5)));
 
     // The reset stays as a live entry, so the gone one does not answer.
     f.save(&b, b"x", EditRecipe::default());
     assert_eq!(f.found(&b, b"x"), Match::Exact(EditRecipe::default()));
-    assert_eq!(f.json()["edits"][0]["develop"], json!({"grain": 7}));
+    assert_eq!(f.json()["edits"][0]["develop"], json!({"future_value": 7}));
 }
 
 #[test]
@@ -1382,7 +1382,7 @@ fn a_photo_in_a_batch_is_written_as_a_lookup_and_a_save_write_it() {
     };
     let unknown_keys: Setup = |f| {
         let (a, b) = (f.path("a.jpg"), f.photo("b.jpg", b"x"));
-        let source = entry(&a, b"x", r#","exposure":5,"develop":{"grain":7}"#);
+        let source = entry(&a, b"x", r#","exposure":5,"develop":{"future_value":7}"#);
         f.put(format!(r#"{{"version":1,"edits":[{source}]}}"#).as_bytes());
         (b, b"x".to_vec())
     };
@@ -1442,7 +1442,7 @@ fn an_earlier_copy_of_a_batch_does_not_change_what_a_later_one_takes() {
             let f = Fixture::new();
             let c = f.path("c.jpg");
             let (a, b) = (f.photo("a.jpg", b"x"), f.photo("b.jpg", b"x"));
-            let source = entry(&c, b"x", r#","exposure":5,"develop":{"grain":7}"#);
+            let source = entry(&c, b"x", r#","exposure":5,"develop":{"future_value":7}"#);
             let stale = entry(&b, b"x", &format!(r#","exposure":2,"develop":{develop},"gone":true"#));
             f.put(format!(r#"{{"version":1,"edits":[{source},{stale}]}}"#).as_bytes());
             let mut targets = [target(&a, b"x"), target(&b, b"x")];
@@ -1464,7 +1464,7 @@ fn an_earlier_copy_of_a_batch_does_not_change_what_a_later_one_takes() {
                     .iter()
                     .find(|item| item["path"] == path.as_str() && item.get("gone").is_none())
                     .expect("copy");
-                assert_eq!(copy["develop"], json!({"grain": 7}), "{develop} {b_first}");
+                assert_eq!(copy["develop"], json!({"future_value": 7}), "{develop} {b_first}");
             }
         }
     }

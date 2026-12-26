@@ -215,7 +215,7 @@ fn a_value_that_changes_no_pixel_leaves_the_look_neutral() {
         },
         ..DevelopTone::default()
     };
-    assert!(look_of(idle).is_neutral());
+    assert!(look_of(idle.clone()).is_neutral());
 
     let active = DevelopTone {
         vignette: Vignette {
@@ -228,7 +228,7 @@ fn a_value_that_changes_no_pixel_leaves_the_look_neutral() {
         },
         ..DevelopTone::default()
     };
-    assert_eq!(look_of(active).develop, active);
+    assert_eq!(look_of(active.clone()).develop, active);
 }
 
 #[test]

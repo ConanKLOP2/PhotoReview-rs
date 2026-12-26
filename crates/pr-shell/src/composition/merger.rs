@@ -537,7 +537,7 @@ impl WicMerger {
             let look = Look {
                 geometry: Geometry {
                     turns: photo.turns,
-                    straighten: 0,
+                    ..Geometry::default()
                 },
                 ..Look::default()
             };

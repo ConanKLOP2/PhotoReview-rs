@@ -122,7 +122,7 @@ pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> O
         SAVE => EditAction::SavePreset,
         index => {
             let place = usize::try_from(index.checked_sub(PRESET)?).ok()?;
-            EditAction::ApplyPreset(view.presets.get(place)?.values)
+            EditAction::ApplyPreset(view.presets.get(place)?.values.clone())
         }
     };
     Some(Action {

@@ -72,7 +72,7 @@ fn files(root: &TempRoot) -> (PathBuf, PathBuf) {
 }
 
 fn previous_recipe(recipe: &EditRecipe) -> old::EditRecipe {
-    let tone = recipe.develop;
+    let tone = &recipe.develop;
     old::EditRecipe {
         exposure: recipe.exposure,
         temperature: recipe.temperature,
@@ -258,7 +258,7 @@ fn unknown_keys_survive_save_adopt_and_reset_and_the_previous_build_reads_the_re
     let mut value = json_of(&file);
     value["extra"] = json!(1);
     value["edits"][0]["note"] = json!(2);
-    value["edits"][0]["develop"]["grain"] = json!(3);
+    value["edits"][0]["develop"]["future_value"] = json!(3);
     fs::write(&file, value.to_string()).expect("write");
 
     let changed = EditRecipe {
@@ -284,7 +284,7 @@ fn unknown_keys_survive_save_adopt_and_reset_and_the_previous_build_reads_the_re
     assert_eq!(entries.len(), 2);
     for entry in entries {
         assert_eq!(entry["note"], 2, "{entry}");
-        assert_eq!(entry["develop"]["grain"], 3, "{entry}");
+        assert_eq!(entry["develop"]["future_value"], 3, "{entry}");
     }
 }
 
@@ -367,7 +367,7 @@ fn a_preset_replaced_by_the_previous_build_keeps_unknown_keys_and_loses_the_newe
     let file = root.path().join("presets.json");
     // As a later build would write it: a value this one does not know, under the next marker.
     let stored = json!({"version": 1, "presets": [{"name": "Warm", "exposure": 5, "temperature": 0, "tint": 0,
-        "contrast": 0, "develop": {"sharpen": 40, "grain": 9,
+        "contrast": 0, "develop": {"sharpen": 40, "future_value": 9,
             "stamp": {"exposure": 5, "temperature": 0, "tint": 0, "contrast": 0, "fields": 3}}}]});
     fs::write(&file, stored.to_string()).expect("write");
 
@@ -380,13 +380,13 @@ fn a_preset_replaced_by_the_previous_build_keeps_unknown_keys_and_loses_the_newe
     older.save("Warm", replacement, loaded.first()).expect("replace");
 
     let develop = json_of(&file)["presets"][0]["develop"].clone();
-    assert_eq!(develop["grain"], 9);
+    assert_eq!(develop["future_value"], 9);
     // Without the marker a later build drops what it left over.
     assert_eq!(
         develop["stamp"],
         json!({"exposure": 8, "temperature": 0, "tint": 0, "contrast": 0})
     );
-    let values = presets(&file).load().expect("load")[0].values;
+    let values = presets(&file).load().expect("load")[0].values.clone();
     assert_eq!(
         values,
         PresetValues {

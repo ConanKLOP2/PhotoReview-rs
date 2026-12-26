@@ -429,24 +429,24 @@ fn finish(buffer: &mut PixelBuffer, plan: &Plan, cancel: &CancelToken) -> Result
         }
         detail.apply(buffer, cancel)?;
     }
-    let Some(vignette) = &plan.vignette else {
-        return Ok(());
-    };
-    if cancel.is_canceled() {
-        return Ok(());
+    if let Some(vignette) = &plan.vignette {
+        if cancel.is_canceled() {
+            return Ok(());
+        }
+        let lut = ToneLut::identity();
+        let painter = Painter {
+            lut: &lut,
+            wide: None,
+            mix: None,
+            color: None,
+            local_color: None,
+            vignette: Some(vignette),
+            #[cfg(test)]
+            probe: None,
+        };
+        paint_buffer(buffer, painter, plan.positions, cancel)?;
     }
-    let lut = ToneLut::identity();
-    let painter = Painter {
-        lut: &lut,
-        wide: None,
-        mix: None,
-        color: None,
-        local_color: None,
-        vignette: Some(vignette),
-        #[cfg(test)]
-        probe: None,
-    };
-    paint_buffer(buffer, painter, plan.positions, cancel)
+    Ok(())
 }
 
 /// What a [`Look`] asks of one picture.

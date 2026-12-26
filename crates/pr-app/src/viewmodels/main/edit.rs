@@ -335,7 +335,7 @@ fn before_look(recipe: &EditRecipe) -> EditLook {
     EditLook {
         geometry: Geometry {
             turns: look.geometry.turns,
-            straighten: 0,
+            ..Geometry::default()
         },
         // A RAW developed from its sensor data keeps that base.
         raw: RawRecipe { profile: 0, ..look.raw },
@@ -459,7 +459,7 @@ impl MainViewModel {
                 result
             }
             EditAction::Paste => {
-                let clipboard = self.edit.clipboard;
+                let clipboard = self.edit.clipboard.clone();
                 self.change_edit(Gesture::Step, move |_, recipe| {
                     clipboard.paste(&recipe).unwrap_or(recipe)
                 })
@@ -471,7 +471,7 @@ impl MainViewModel {
                 self.change_edit(Gesture::Step, move |_, recipe| EditRecipe { lens, ..recipe })
             }
             EditAction::ApplyPreset(values) => {
-                let values = *values;
+                let values = values.clone();
                 self.change_edit(Gesture::Step, move |_, recipe| values.apply_to(&recipe))
             }
             // The values are taken before the name box opens.
@@ -2237,7 +2237,7 @@ impl MainViewModel {
                                 name,
                                 values,
                                 replacing,
-                            } => Some(store.save(name, *values, replacing.as_deref())),
+                            } => Some(store.save(name, values.clone(), replacing.as_deref())),
                         };
                         (saved, store.load())
                     },

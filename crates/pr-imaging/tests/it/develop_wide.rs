@@ -181,7 +181,7 @@ fn a_stage_that_changes_nothing_renders_as_without_it() {
             develop.detail.sharpen = 50;
             let look = Look {
                 tone,
-                develop,
+                develop: develop.clone(),
                 ..Look::default()
             };
             let expected = render_look(&source, &look).expect("render").expect("edited");

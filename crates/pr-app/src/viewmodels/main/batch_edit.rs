@@ -69,7 +69,7 @@ pub struct BatchEditEvent {
 }
 
 /// What a batch gives to each photo.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum Change {
     Preset(PresetValues),
     Paste(PresetValues),
@@ -77,14 +77,17 @@ enum Change {
 }
 
 impl Change {
-    fn apply_to(self, recipe: &EditRecipe) -> EditRecipe {
+    fn apply_to(&self, recipe: &EditRecipe) -> EditRecipe {
         match self {
             Self::Preset(values) | Self::Paste(values) => values.apply_to(recipe),
-            Self::Lens(lens) => EditRecipe { lens, ..recipe.clone() },
+            Self::Lens(lens) => EditRecipe {
+                lens: *lens,
+                ..recipe.clone()
+            },
         }
     }
 
-    fn title(self, code: &str) -> String {
+    fn title(&self, code: &str) -> String {
         match self {
             Self::Preset(_) => batch_edit_texts::preset_title(code),
             Self::Paste(_) => batch_edit_texts::paste_title(code),
@@ -92,7 +95,7 @@ impl Change {
         }
     }
 
-    fn question(self, code: &str, photos: usize) -> String {
+    fn question(&self, code: &str, photos: usize) -> String {
         match self {
             Self::Preset(_) => batch_edit_texts::confirm_preset(code, photos),
             Self::Paste(_) => batch_edit_texts::confirm_paste(code, photos),
@@ -218,7 +221,7 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let change = match action {
-            EditAction::ApplyPreset(values) => Some(Change::Preset(*values)),
+            EditAction::ApplyPreset(values) => Some(Change::Preset(values.clone())),
             EditAction::Paste => self.copied_values().map(Change::Paste),
             EditAction::PasteLens => self.copied_lens().map(Change::Lens),
             EditAction::Toggle

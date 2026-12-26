@@ -56,7 +56,7 @@ const FIELDS_PRESENCE: u64 = 3;
 const FIELDS_HAZE_TEXTURE: u64 = 4;
 
 /// The values a preset or a copy carries. Applying them sets all of them; nothing is added to what was there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PresetValues {
     /// Hundredths of an EV.
     pub exposure: i32,
@@ -75,21 +75,21 @@ impl PresetValues {
             temperature: recipe.temperature,
             tint: recipe.tint,
             contrast: recipe.contrast,
-            develop: recipe.develop,
+            develop: recipe.develop.clone(),
         }
         .clamped()
     }
 
     /// Every value inside its range.
     #[must_use]
-    pub fn clamped(self) -> Self {
+    pub fn clamped(&self) -> Self {
         // The ranges are those of a recipe, defined in one place.
         let recipe = EditRecipe {
             exposure: self.exposure,
             temperature: self.temperature,
             tint: self.tint,
             contrast: self.contrast,
-            develop: self.develop,
+            develop: self.develop.clone(),
             ..EditRecipe::default()
         }
         .clamped();
@@ -105,7 +105,7 @@ impl PresetValues {
     /// `recipe` with these values; its crop, turns, straighten angle, lens corrections, sensor development and local
     /// adjustments are returned as they are.
     #[must_use]
-    pub fn apply_to(self, recipe: &EditRecipe) -> EditRecipe {
+    pub fn apply_to(&self, recipe: &EditRecipe) -> EditRecipe {
         let values = self.clamped();
         EditRecipe {
             exposure: values.exposure,
@@ -123,7 +123,7 @@ impl PresetValues {
 }
 
 /// What was copied from a photo, kept in memory by its owner; neither the Windows clipboard nor a file.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct EditClipboard {
     copied: Option<(PresetValues, LensRecipe)>,
 }
@@ -137,7 +137,7 @@ impl EditClipboard {
     /// The lens corrections of the copied photo, which [`Self::paste`] leaves out: they fit a lens, not a picture.
     #[must_use]
     pub fn lens(&self) -> Option<LensRecipe> {
-        self.copied.map(|(_, lens)| lens)
+        self.copied.as_ref().map(|(_, lens)| *lens)
     }
 
     /// Whether nothing has been copied yet.
@@ -149,7 +149,7 @@ impl EditClipboard {
     /// adjustments; `None` when nothing has been copied.
     #[must_use]
     pub fn paste(&self, target: &EditRecipe) -> Option<EditRecipe> {
-        self.copied.map(|(values, _)| values.apply_to(target))
+        self.copied.as_ref().map(|(values, _)| values.apply_to(target))
     }
 }
 
@@ -195,12 +195,12 @@ fn first_values(fields: &Map<String, Value>) -> Option<PresetValues> {
 
 /// The `develop` values that go with `first`; `None` when this build cannot use them (a newer `process`, a wrong type).
 /// Without a stamp equal to `first` they were written for other values and count as 0.
-fn read_develop(item: &Map<String, Value>, first: PresetValues) -> Option<DevelopTone> {
+fn read_develop(item: &Map<String, Value>, first: &PresetValues) -> Option<DevelopTone> {
     let Some(develop) = item.get(DEVELOP) else {
         return Some(DevelopTone::default());
     };
     let stamp = develop.get(STAMP).and_then(Value::as_object);
-    if stamp.and_then(first_values) != Some(first) {
+    if stamp.and_then(first_values).as_ref() != Some(first) {
         return Some(DevelopTone::default());
     }
     let mut tone = develop_json::read(develop).ok()?.tone;
@@ -231,7 +231,8 @@ struct Stored {
 fn parse_preset(item: &Value) -> Option<Stored> {
     let fields = item.as_object()?;
     let first = first_values(fields)?;
-    let develop = read_develop(fields, first);
+    let develop = read_develop(fields, &first);
+    let readable = develop.is_some();
     Some(Stored {
         preset: Preset {
             // As `save` stores it, so a hand-written " Warm " is the preset "Warm" and can be replaced.
@@ -241,7 +242,7 @@ fn parse_preset(item: &Value) -> Option<Stored> {
                 ..first
             },
         },
-        readable: develop.is_some(),
+        readable,
     })
 }
 
@@ -257,13 +258,13 @@ fn parse(fields: &Map<String, Value>) -> Result<Vec<Stored>, StoreError> {
 }
 
 /// Writes what this build knows about a preset into `item`; other fields stay.
-fn fill(item: &mut Map<String, Value>, name: &str, values: PresetValues) {
+fn fill(item: &mut Map<String, Value>, name: &str, values: &PresetValues) {
     item.insert(NAME.into(), name.into());
     fill_first(item, values);
     fill_develop(item, values);
 }
 
-fn fill_first(item: &mut Map<String, Value>, values: PresetValues) {
+fn fill_first(item: &mut Map<String, Value>, values: &PresetValues) {
     item.insert(EXPOSURE.into(), values.exposure.into());
     item.insert(TEMPERATURE.into(), values.temperature.into());
     item.insert(TINT.into(), values.tint.into());
@@ -271,7 +272,7 @@ fn fill_first(item: &mut Map<String, Value>, values: PresetValues) {
 }
 
 /// A preset that never had new values gets no `develop` key. Unknown keys inside one stay.
-fn fill_develop(item: &mut Map<String, Value>, values: PresetValues) {
+fn fill_develop(item: &mut Map<String, Value>, values: &PresetValues) {
     let neutral = values.develop.is_neutral();
     if neutral && !item.contains_key(DEVELOP) {
         return;
@@ -289,7 +290,7 @@ fn fill_develop(item: &mut Map<String, Value>, values: PresetValues) {
     };
     develop.remove(STAMP);
     let set = DevelopSet {
-        tone: values.develop,
+        tone: values.develop.clone(),
         ..DevelopSet::default()
     };
     develop_json::write(develop, &set);
@@ -298,7 +299,7 @@ fn fill_develop(item: &mut Map<String, Value>, values: PresetValues) {
     } else {
         let mut stamp = Map::new();
         fill_first(&mut stamp, values);
-        let tone = values.develop;
+        let tone = &values.develop;
         let marker = if tone.presence.dehaze != 0 || tone.presence.texture != 0 {
             Some(FIELDS_HAZE_TEXTURE)
         } else if !tone.presence.is_neutral() {
@@ -395,10 +396,10 @@ impl PresetStore {
                 .and_then(|(at, _)| list.get_mut(at))
                 .and_then(Value::as_object_mut)
             {
-                Some(item) => fill(item, &name, values),
+                Some(item) => fill(item, &name, &values),
                 None => {
                     let mut item = Map::new();
-                    fill(&mut item, &name, values);
+                    fill(&mut item, &name, &values);
                     list.push(Value::Object(item));
                 }
             }
