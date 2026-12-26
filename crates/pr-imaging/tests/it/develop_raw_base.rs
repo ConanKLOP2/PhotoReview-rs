@@ -16,6 +16,7 @@ fn recipe(exposure: i32, temperature: i32, tint: i32, recovery: i32) -> RawRecip
         temperature,
         tint,
         recovery,
+        profile: 0,
     }
 }
 
@@ -226,6 +227,7 @@ fn source_zero_gives_the_neutral_picture_and_values_are_clamped() {
         temperature: i32::MIN,
         tint: i32::MAX,
         recovery: -5,
+        profile: -1,
     };
     assert_eq!(wild.clamped(), recipe(300, -100, 100, 0));
 }

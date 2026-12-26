@@ -33,7 +33,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value};
 
-use super::develop_json::{self, VERSION_LOCALS_PROCESS};
+use super::develop_json::{self, NEWEST_VERSION_PROCESS};
 use super::recipe::EditRecipe;
 use super::store::{
     EditEntry, EditStore, Fingerprint, LocalsChange, PhotoIdentity, fill, fill_locals, hex, parse, parse_entry_up_to,
@@ -122,7 +122,7 @@ impl Record {
 }
 
 fn parse_record(item: &Value) -> Option<Record> {
-    let entry = parse_entry_up_to(item, Some(VERSION_LOCALS_PROCESS))?;
+    let entry = parse_entry_up_to(item, Some(NEWEST_VERSION_PROCESS))?;
     let fields = item.as_object()?;
     let locals = match entry.locals {
         Some(key) => LocalsChange::Set(key),
