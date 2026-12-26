@@ -188,6 +188,7 @@ fn what_cannot_be_written_is_named_and_not_written() {
             from: Point::default(),
             to: Point { x: 0, y: 50_000 },
         },
+        range: None,
         tone: MaskTone {
             exposure: -50,
             ..MaskTone::default()

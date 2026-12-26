@@ -578,6 +578,7 @@ fn with_local_edits() -> EditRecipe {
             angle: 0,
             feather: 50,
         },
+        range: None,
         tone: MaskTone {
             exposure: 100,
             ..MaskTone::default()

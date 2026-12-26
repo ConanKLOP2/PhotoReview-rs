@@ -32,6 +32,7 @@ fn mask(from: i32, to: i32, tone: MaskTone) -> Option<Arc<Locals>> {
             from: Point { x: from, y: 0 },
             to: Point { x: to, y: 0 },
         },
+        range: None,
         tone,
     };
     Some(Arc::new(Locals {

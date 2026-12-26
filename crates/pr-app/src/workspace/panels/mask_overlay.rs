@@ -96,7 +96,7 @@ impl MaskHandle {
                 Self::Center,
                 Self::Turn,
             ],
-            Shape::Brush { .. } => &[],
+            Shape::Brush { .. } | Shape::All => &[],
         }
     }
 
@@ -258,7 +258,7 @@ pub fn moved_handle(shape: &Shape, handle: MaskHandle, at: (f64, f64), size: (i3
                 _ => {}
             }
         }
-        Shape::Brush { .. } => {}
+        Shape::Brush { .. } | Shape::All => {}
     }
     next
 }
@@ -278,7 +278,7 @@ fn placed(shape: &Shape, from: (f64, f64), to: (f64, f64), size: (i32, i32)) -> 
             angle: 0,
             feather,
         },
-        Shape::Brush { .. } => shape.clone(),
+        Shape::Brush { .. } | Shape::All => shape.clone(),
     }
 }
 

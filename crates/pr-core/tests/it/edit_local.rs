@@ -20,6 +20,7 @@ fn mask(shape: Shape, tone: MaskTone) -> Arc<Mask> {
         on: true,
         invert: false,
         shape,
+        range: None,
         tone,
     })
 }
@@ -49,6 +50,7 @@ fn radial() -> Arc<Mask> {
             angle: -18_000,
             feather: 100,
         },
+        range: None,
         tone: MaskTone {
             exposure: 200,
             temperature: 1,
@@ -390,6 +392,7 @@ fn stored_text_keeps_its_meaning() {
                     points: vec![at(10, 20), at(15, 18)],
                 })],
             },
+            range: None,
             tone: MaskTone::default(),
         })],
         spots: vec![

@@ -23,6 +23,7 @@ fn locals(exposure: i32) -> Locals {
                 from: Point { x: 0, y: 0 },
                 to: Point { x: 0, y: 50_000 },
             },
+            range: None,
             tone: MaskTone {
                 exposure,
                 ..MaskTone::default()

@@ -182,6 +182,7 @@ fn a_run_with_masks_corner_light_and_the_stages_after_the_tone_is_its_pixels() {
                 on: true,
                 invert: saturation == 60,
                 shape,
+                range: None,
                 tone: MaskTone {
                     exposure,
                     saturation,

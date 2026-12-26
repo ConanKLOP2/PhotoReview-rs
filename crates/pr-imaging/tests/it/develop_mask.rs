@@ -24,6 +24,7 @@ fn everywhere(tone: MaskTone) -> Arc<Mask> {
             from: point(0, 0),
             to: point(0, 0),
         },
+        range: None,
         tone,
     })
 }
@@ -240,6 +241,7 @@ fn a_mask_changes_the_picture_only_where_it_acts() {
             from: point(25_000, 0),
             to: point(75_000, 0),
         },
+        range: None,
         tone: exposure(-100),
     });
     let stage = MaskStage::new(&[mask], source.width(), source.height()).expect("allocate");
@@ -637,4 +639,28 @@ fn a_stage_holds_no_more_raster_bytes_than_the_cache_may_keep() {
     assert!(next.cost().drawing < whole, "{} of {whole}", next.cost().drawing);
     assert!(next.raster_bytes() <= RASTER_CACHE_BYTES);
     assert!(same(&next, &painted));
+}
+
+#[test]
+fn a_mask_of_the_whole_photo_weighs_one_everywhere_and_holds_no_raster() {
+    for (invert, expected) in [(false, 1.0), (true, 0.0)] {
+        let weight = MaskWeight::of(&Shape::All, invert, 40, 30).expect("weight");
+        for (x, y) in [(0.0, 0.0), (39.0, 29.0), (-100.0, 500.0)] {
+            assert_eq!(weight.at(x, y), expected, "{invert} {x} {y}");
+        }
+    }
+    let tone = MaskTone {
+        exposure: 50,
+        ..MaskTone::default()
+    };
+    let all = Arc::new(Mask {
+        on: true,
+        invert: false,
+        shape: Shape::All,
+        range: None,
+        tone,
+    });
+    let stage = MaskStage::new(&[all], 40, 30).expect("stage");
+    assert!(stage.paints());
+    assert_eq!(stage.raster_bytes(), 0);
 }

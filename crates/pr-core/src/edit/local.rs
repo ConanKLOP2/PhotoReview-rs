@@ -19,10 +19,19 @@
 //! the difference from the point before it. `masks`, `spots` and a zero tone value may be left out.
 //!
 //! `v` is the smallest version the content needs: 1 linear and radial masks, 2 spots, 3 brush, 4 a mask that changes
-//! sharpness, noise or local contrast (`sharpness`, `noise`, `clarity` in its `tone`). A build reads nothing
+//! sharpness, noise or local contrast (`sharpness`, `noise`, `clarity` in its `tone`), 5 a mask with a `range` or
+//! the shape `{"type": "all"}`. A build reads nothing
 //! above [`NEWEST_LOCALS_VERSION`], which rises only together with the code that draws the content. Another version, key
 //! or type, or more than a limit, makes the whole object [`Unreadable`]: nothing is ever left out of it. A number out of
 //! its range is clamped.
+//!
+//! A mask may have a `range`, which narrows it by the brightness or the colour of the photo (colours as
+//! `[red, green, blue]`); the key is left out without one, and every field inside it is required:
+//!
+//! ```json
+//! {"type": "luma", "invert": false, "from": 0, "to": 100, "soft_from": 10, "soft_to": 10}
+//! {"type": "color", "invert": false, "tolerance": 30, "colors": [[200, 100, 50]]}
+//! ```
 
 use std::fmt::{self, Write as _};
 use std::sync::Arc;
@@ -36,6 +45,7 @@ pub const NEWEST_LOCALS_VERSION: u32 = 4;
 const VERSION_SPOTS: u32 = 2;
 const VERSION_BRUSH: u32 = 3;
 const VERSION_DETAIL: u32 = 4;
+const VERSION_RANGE: u32 = 5;
 
 /// Largest stored form.
 pub const MAX_LOCALS_BYTES: usize = 256 * 1024;
@@ -45,6 +55,10 @@ pub const MAX_MASKS: usize = 8;
 pub const MAX_SPOTS: usize = 64;
 /// Most brush points of one photo, over all masks and strokes.
 pub const MAX_BRUSH_POINTS: usize = 8000;
+/// Most sampled colours of one colour range.
+pub const MAX_RANGE_COLORS: usize = 5;
+/// The largest value of a luma range (brightness, softness) and of the tolerance of a colour range; the smallest is 0.
+pub const RANGE_VALUE_MAX: i32 = 100;
 
 /// A coordinate of this value is the full width or height; a length of this value is the long side.
 pub const LOCALS_SCALE: i32 = 100_000;
@@ -74,6 +88,14 @@ const TYPE: &str = "type";
 const LINEAR: &str = "linear";
 const RADIAL: &str = "radial";
 const BRUSH: &str = "brush";
+const ALL: &str = "all";
+const RANGE: &str = "range";
+const LUMA: &str = "luma";
+const COLOR: &str = "color";
+const SOFT_FROM: &str = "soft_from";
+const SOFT_TO: &str = "soft_to";
+const TOLERANCE: &str = "tolerance";
+const COLORS: &str = "colors";
 const FROM: &str = "from";
 const TO: &str = "to";
 const CENTER: &str = "center";
@@ -146,6 +168,56 @@ pub enum Shape {
     },
     /// Strokes in the order they were painted.
     Brush { strokes: Vec<Arc<Stroke>> },
+    /// The whole photo.
+    All,
+}
+
+/// What narrows a mask by the photo itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Range {
+    pub invert: bool,
+    pub kind: RangeKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RangeKind {
+    /// By brightness; all four are `0..=`[`RANGE_VALUE_MAX`].
+    Luma {
+        from: i32,
+        /// Not below `from`.
+        to: i32,
+        /// Width of the soft edge below `from`.
+        soft_from: i32,
+        /// Width of the soft edge above `to`.
+        soft_to: i32,
+    },
+    /// By likeness to sampled colours.
+    Color {
+        /// `0..=`[`RANGE_VALUE_MAX`].
+        tolerance: i32,
+        /// Red, green, blue; at most [`MAX_RANGE_COLORS`]. Without one the weight is 0.
+        colors: Vec<[u8; 3]>,
+    },
+}
+
+impl RangeKind {
+    /// The luma range a new mask starts with: every brightness.
+    pub fn default_luma() -> Self {
+        Self::Luma {
+            from: 0,
+            to: RANGE_VALUE_MAX,
+            soft_from: 10,
+            soft_to: 10,
+        }
+    }
+
+    /// The colour range a new mask starts with: no colour sampled yet.
+    pub fn default_color() -> Self {
+        Self::Color {
+            tolerance: 30,
+            colors: Vec::new(),
+        }
+    }
 }
 
 /// The values a mask applies; all zero changes nothing.
@@ -232,6 +304,7 @@ pub struct Mask {
     pub on: bool,
     pub invert: bool,
     pub shape: Shape,
+    pub range: Option<Range>,
     pub tone: MaskTone,
 }
 
@@ -284,6 +357,8 @@ pub enum EncodeError {
     TooManyPoints,
     /// A stroke without a point.
     EmptyStroke,
+    /// More than [`MAX_RANGE_COLORS`] in one mask.
+    TooManyColors,
     /// More than [`MAX_LOCALS_BYTES`].
     TooLarge,
     /// The content needs this version, which the build does not draw.
@@ -297,6 +372,7 @@ impl fmt::Display for EncodeError {
             Self::TooManySpots => write!(f, "more than {MAX_SPOTS} spots"),
             Self::TooManyPoints => write!(f, "more than {MAX_BRUSH_POINTS} brush points"),
             Self::EmptyStroke => f.write_str("a brush stroke has no points"),
+            Self::TooManyColors => write!(f, "more than {MAX_RANGE_COLORS} colours in a colour range"),
             Self::TooLarge => f.write_str("the local adjustments are too large to store"),
             Self::Unsupported(version) => write!(f, "this build cannot store version {version} local adjustments"),
         }
@@ -312,7 +388,13 @@ impl Locals {
 
     /// The smallest version that can hold the content.
     pub fn needed_version(&self) -> u32 {
-        if self.masks.iter().any(|mask| mask.tone.has_detail()) {
+        if self
+            .masks
+            .iter()
+            .any(|mask| mask.range.is_some() || matches!(mask.shape, Shape::All))
+        {
+            VERSION_RANGE
+        } else if self.masks.iter().any(|mask| mask.tone.has_detail()) {
             VERSION_DETAIL
         } else if self.masks.iter().any(|mask| matches!(mask.shape, Shape::Brush { .. })) {
             VERSION_BRUSH
@@ -349,6 +431,15 @@ impl Locals {
         }
         if points > MAX_BRUSH_POINTS {
             return Err(EncodeError::TooManyPoints);
+        }
+        let too_many_colors = |mask: &Arc<Mask>| {
+            matches!(
+                &mask.range,
+                Some(Range { kind: RangeKind::Color { colors, .. }, .. }) if colors.len() > MAX_RANGE_COLORS
+            )
+        };
+        if self.masks.iter().any(too_many_colors) {
+            return Err(EncodeError::TooManyColors);
         }
         let version = self.needed_version();
         if version > newest {
@@ -433,6 +524,32 @@ fn write_shape(shape: &Shape) -> Value {
             let strokes: Vec<Value> = strokes.iter().map(|stroke| write_stroke(stroke)).collect();
             json!({TYPE: BRUSH, STROKES: strokes})
         }
+        Shape::All => json!({TYPE: ALL}),
+    }
+}
+
+fn write_range(range: &Range) -> Value {
+    let share = |value: i32| value.clamp(0, RANGE_VALUE_MAX);
+    match &range.kind {
+        RangeKind::Luma {
+            from,
+            to,
+            soft_from,
+            soft_to,
+        } => json!({
+            TYPE: LUMA,
+            INVERT: range.invert,
+            FROM: share(*from),
+            TO: share(*to).max(share(*from)),
+            SOFT_FROM: share(*soft_from),
+            SOFT_TO: share(*soft_to),
+        }),
+        RangeKind::Color { tolerance, colors } => json!({
+            TYPE: COLOR,
+            INVERT: range.invert,
+            TOLERANCE: share(*tolerance),
+            COLORS: colors,
+        }),
     }
 }
 
@@ -443,7 +560,11 @@ fn write_mask(mask: &Mask) -> Value {
         .filter(|(_, value)| *value != 0)
         .map(|(key, value)| ((*key).to_owned(), value.into()))
         .collect();
-    json!({ON: mask.on, INVERT: mask.invert, SHAPE: write_shape(&mask.shape), TONE: tone})
+    let mut value = json!({ON: mask.on, INVERT: mask.invert, SHAPE: write_shape(&mask.shape), TONE: tone});
+    if let Some(range) = &mask.range {
+        value[RANGE] = write_range(range);
+    }
+    value
 }
 
 fn write_spot(spot: &Spot) -> Value {
@@ -570,12 +691,58 @@ fn read_shape(value: &Value, budget: &mut usize) -> Option<Shape> {
                 .collect::<Option<Vec<_>>>()?;
             Some(Shape::Brush { strokes })
         }
+        ALL => {
+            object(value, &[TYPE])?;
+            Some(Shape::All)
+        }
+        _ => None,
+    }
+}
+
+fn read_color(value: &Value) -> Option<[u8; 3]> {
+    let [red, green, blue] = value.as_array()?.as_slice() else {
+        return None;
+    };
+    let channel = |value: &Value| u8::try_from(number(value, 0, i32::from(u8::MAX))?).ok();
+    Some([channel(red)?, channel(green)?, channel(blue)?])
+}
+
+fn read_range(value: &Value) -> Option<Range> {
+    match value.get(TYPE)?.as_str()? {
+        LUMA => {
+            let fields = object(value, &[TYPE, INVERT, FROM, TO, SOFT_FROM, SOFT_TO])?;
+            let from = integer(fields, FROM, 0, RANGE_VALUE_MAX)?;
+            Some(Range {
+                invert: flag(fields, INVERT)?,
+                kind: RangeKind::Luma {
+                    from,
+                    to: integer(fields, TO, 0, RANGE_VALUE_MAX)?.max(from),
+                    soft_from: integer(fields, SOFT_FROM, 0, RANGE_VALUE_MAX)?,
+                    soft_to: integer(fields, SOFT_TO, 0, RANGE_VALUE_MAX)?,
+                },
+            })
+        }
+        COLOR => {
+            let fields = object(value, &[TYPE, INVERT, TOLERANCE, COLORS])?;
+            // Not `list`: the key is required.
+            let colors = fields.get(COLORS)?.as_array()?;
+            if colors.len() > MAX_RANGE_COLORS {
+                return None;
+            }
+            Some(Range {
+                invert: flag(fields, INVERT)?,
+                kind: RangeKind::Color {
+                    tolerance: integer(fields, TOLERANCE, 0, RANGE_VALUE_MAX)?,
+                    colors: colors.iter().map(read_color).collect::<Option<Vec<_>>>()?,
+                },
+            })
+        }
         _ => None,
     }
 }
 
 fn read_mask(value: &Value, budget: &mut usize) -> Option<Mask> {
-    let fields = object(value, &[ON, INVERT, SHAPE, TONE])?;
+    let fields = object(value, &[ON, INVERT, SHAPE, RANGE, TONE])?;
     let tone = object(fields.get(TONE)?, &TONE_KEYS)?;
     let mut values = [0; 12];
     for (value, key) in values.iter_mut().zip(TONE_KEYS) {
@@ -587,6 +754,10 @@ fn read_mask(value: &Value, budget: &mut usize) -> Option<Mask> {
         on: flag(fields, ON)?,
         invert: flag(fields, INVERT)?,
         shape: read_shape(fields.get(SHAPE)?, budget)?,
+        range: match fields.get(RANGE) {
+            None => None,
+            Some(value) => Some(read_range(value)?),
+        },
         tone: MaskTone::from_values(values),
     })
 }

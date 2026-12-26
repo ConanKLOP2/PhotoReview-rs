@@ -206,6 +206,7 @@ fn mask(exposure: i32, x: i32) -> Arc<Mask> {
             from: Point { x, y: 0 },
             to: Point { x: 100_000, y: 0 },
         },
+        range: None,
         tone: MaskTone {
             exposure,
             ..MaskTone::default()

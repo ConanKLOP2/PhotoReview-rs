@@ -917,3 +917,22 @@ fn sharpness_noise_and_local_contrast_of_a_mask_go_both_ways_and_are_in_the_pane
     // Every slider but exposure (-200) goes down to -100.
     assert_eq!(lowest, 11);
 }
+
+#[test]
+fn a_mask_of_the_whole_photo_has_no_handles_and_no_drag_moves_it() {
+    assert!(MaskHandle::of(&Shape::All).is_empty());
+    let size = (6000, 4000);
+    let look = EditLook::default();
+    for handle in MaskHandle::ALL {
+        assert_eq!(handle_position(&Shape::All, handle, size), None);
+        assert_eq!(
+            mask_overlay::moved_handle(&Shape::All, handle, (10.0, 20.0), size),
+            Shape::All
+        );
+    }
+    let place = MaskDrag::Place {
+        from: PointD { x: 0.1, y: 0.2 },
+        to: PointD { x: 0.8, y: 0.9 },
+    };
+    assert_eq!(dragged_shape(&Shape::All, place, &look, size), Shape::All);
+}
