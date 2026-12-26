@@ -148,6 +148,7 @@ impl Worker<'_> {
             device: key.device,
             threads: key.threads,
             optimized_copy: request.optimized,
+            lean: request.lean,
         };
         session::open(&spec, &mut log)
             .map(|opened| opened.session)

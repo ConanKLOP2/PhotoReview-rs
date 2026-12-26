@@ -38,6 +38,8 @@ pub(crate) struct SessionSpec<'a> {
     pub(crate) device: Device,
     pub(crate) threads: Option<usize>,
     pub(crate) optimized_copy: bool,
+    /// Without the memory arena of the runtime, on the processor.
+    pub(crate) lean: bool,
 }
 
 #[derive(Debug)]
@@ -98,6 +100,12 @@ fn build(
         };
         builder = builder
             .with_execution_providers([provider.build().error_on_failure()])
+            .map_err(text)?;
+    }
+    if spec.lean && spec.device == Device::Cpu {
+        // The arena keeps every freed block: 6.3 GB instead of 5.1 for the subject model, 3.4 instead of 2.2 for the sky.
+        builder = builder
+            .with_execution_providers([ep::CPU::default().with_arena_allocator(false).build()])
             .map_err(text)?;
     }
     if let Some(path) = save_to {

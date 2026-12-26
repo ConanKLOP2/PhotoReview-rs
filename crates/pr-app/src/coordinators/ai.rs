@@ -52,12 +52,12 @@ impl AiFeature {
         }
     }
 
-    /// Measured peak memory of the worker with this model, the upper end.
+    /// Measured peak memory of the worker with this model, the upper end (subject 5.1 GB; sky 2.2 GB, more for wide photos).
     #[must_use]
     pub fn peak_bytes(self) -> u64 {
         match self {
-            Self::Subject => 2048 * MIB,
-            Self::Sky => 1844 * MIB,
+            Self::Subject => 5300 * MIB,
+            Self::Sky => 2900 * MIB,
             Self::Fill => 922 * MIB,
             Self::Noise => 512 * MIB,
         }

@@ -22,7 +22,7 @@ pub(crate) const EXIT_RUN: u8 = 13;
 pub(crate) const EXIT_OUTPUT: u8 = 14;
 pub(crate) const EXIT_SCORE: u8 = 15;
 
-const SWITCHES: [&str; 2] = ["cpu", "optimized"];
+const SWITCHES: [&str; 3] = ["cpu", "optimized", "lean"];
 const OPTIONS: [&str; 14] = [
     "model",
     "out",
