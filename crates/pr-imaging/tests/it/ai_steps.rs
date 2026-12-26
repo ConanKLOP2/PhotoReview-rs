@@ -328,12 +328,20 @@ fn a_premultiplied_colour_stays_within_its_alpha() {
 
 #[test]
 fn two_painted_columns_grow_apart_in_the_same_hole() {
-    let removal = plan_of(300, 300, &[rect(100, 100, 2, 20), rect(120, 100, 2, 20)], 4).unwrap();
+    // The bar below grows into a span that bridges both grown columns where their rows meet.
+    let areas = [rect(100, 100, 2, 20), rect(120, 100, 2, 20), rect(100, 124, 14, 1)];
+    let removal = plan_of(300, 300, &areas, 4).unwrap();
     let bounds: Vec<Rect> = removal.holes().iter().map(|h| h.bounds).collect();
-    assert_eq!(bounds, [rect(96, 96, 30, 28)]);
-    for y in [96, 110, 123] {
+    assert_eq!(bounds, [rect(96, 96, 30, 33)]);
+    let apart: Vec<usize> = (96..106).chain(116..126).collect();
+    for (y, expected) in [
+        (96, apart.clone()),
+        (110, apart.clone()),
+        (119, apart),
+        (122, (96..126).collect()),
+        (125, (96..118).collect()),
+    ] {
         let covered: Vec<usize> = (0..300).filter(|&x| removal.covers(x, y)).collect();
-        let expected: Vec<usize> = (96..106).chain(116..126).collect();
         assert_eq!(covered, expected, "row {y}");
     }
 }
