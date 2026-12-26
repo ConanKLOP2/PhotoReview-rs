@@ -11,6 +11,11 @@
 //! for any other picture, and the values are those of the tone sliders, not of the sensor values. The white balance is
 //! relative to the one of the camera.
 //!
+//! What is good already stays: a bright photo is darkened only when detail is lost at the top, contrast is added only
+//! as far as the range is unused, colour is raised a little, nothing new is clipped on the rendered picture, and a mild
+//! cast, which may be the mood of the scene, is only partly taken away. Faded photos are the exception for the exposure,
+//! and a photo that is only just faded is treated in part as one.
+//!
 //! Measured on 64 real photos: the tone values suit photos that are not faded. For the white balance, of the estimators
 //! tried against casts of 7 to 18 degrees that were put on the photos, grey edge was best (median angle left 3.6 to 4.3
 //! degrees); sunsets measure 15 to 43 degrees towards red. A faded photo and fog both have a high black point, but only
@@ -24,7 +29,8 @@ use pr_core::sync::CancelToken;
 
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelLayout};
 
-use super::lut::{ToneLut, srgb_to_linear};
+use super::color::ColorTable;
+use super::lut::{ToneLut, srgb_to_linear, white_balance_stops};
 use super::neutral::{WhiteBalance, neutral_balance};
 use super::proxy::shrink;
 use super::render::{LookError, render_look_cancellable, unpremultiply};
@@ -61,6 +67,18 @@ const HIGH_KEY_SPREAD: i32 = 90;
 const HIGH_KEY_MEDIAN: i32 = 200;
 /// The part of a darkening a high key picture gets.
 const HIGH_KEY_EXPOSURE_SHARE: f64 = 0.25;
+/// Detail is lost at the top when more than this share of the pixels is at [`LOST_LUMA`] or above; the darkening that
+/// is allowed grows from nothing there to [`DARKEN_MOST`] at twice the share. Without it a photo is not darkened.
+const LOST_LUMA: usize = 250;
+const LOST_SHARE: f64 = 0.02;
+/// In hundredths of an EV.
+const DARKEN_MOST: f64 = 35.0;
+/// A darkening leaves this point of the lights within [`TOP_SLACK`] of where it was, or at [`TOP_ENOUGH`].
+const TOP_PER_MILLE: usize = 995;
+const TOP_SLACK: i32 = 5;
+const TOP_ENOUGH: i32 = 245;
+/// The levels the median may lose to the highlights while no detail is lost at the top.
+const MEDIAN_SLACK: i32 = 12;
 /// A white ground or sky is neither darkened nor flattened to grey. It is measured as the level that the lightest fifth
 /// of the pixels reaches, and fades in over the ramp below [`WHITE_GROUND_LUMA`]: off-white paper or studio grounds are
 /// rarely at 255, and one level of them must not change the picture by a whole stop.
@@ -75,9 +93,11 @@ const HAZE_CONTRAST_MAX: f64 = 10.0;
 const HAZE_POINTS_MOST: i32 = 20;
 
 /// The most of the pixels that the values may push to white, in per mille.
-const CLIP_PER_MILLE: usize = 5;
-/// An input level from which a pixel counts as white already.
-const CLIPPED_INPUT: u8 = 254;
+const CLIP_PER_MILLE: usize = 3;
+/// A level from which the values have made a pixel white ...
+const CLIPPED_OUTPUT: u8 = 254;
+/// ... unless it was this near white before: a lamp or a window must not keep a dark photo dark.
+const NEARLY_WHITE: u8 = 250;
 
 /// Highlights go down from this share of lights, fully at this much above it.
 const HIGHLIGHTS_FROM: f64 = 0.20;
@@ -99,6 +119,11 @@ const QUARTILES_SLACK: i32 = 15;
 const CONTRAST_GAIN: f64 = 40.0;
 const CONTRAST_MIN: f64 = -15.0;
 const CONTRAST_MAX: f64 = 25.0;
+/// Tones from below the first level to above the second use the whole range, which needs no contrast. More of it is
+/// added the more levels are unused, all of it from [`UNUSED_FULL`].
+const RANGE_DARK: i32 = 10;
+const RANGE_LIGHT: i32 = 240;
+const UNUSED_FULL: i32 = 40;
 
 /// Per mille of the pixels below the white point and below the black point.
 const WHITE_PER_MILLE: usize = 997;
@@ -116,12 +141,15 @@ const FLAT_SPREAD: i32 = 4;
 
 /// Mean chroma (`max - min` of a pixel, 1 is full) below which the photo is grey or black and white.
 const GREY_CHROMA: f64 = 0.02;
-/// Vibrance falls from its most at the first mean chroma to nothing at the second.
-const PALE_CHROMA: f64 = 0.05;
-const COLOURFUL_CHROMA: f64 = 0.25;
-const VIBRANCE_MOST: f64 = 30.0;
-/// Saturation is this part of the vibrance, so at most 5.
-const VIBRANCE_PER_SATURATION: i32 = 6;
+/// Vibrance falls from its most at the first mean chroma to nothing at the second, the usual one. Saturation stays.
+const PALE_CHROMA: f64 = 0.08;
+const USUAL_CHROMA: f64 = 0.22;
+const VIBRANCE_MOST: f64 = 12.0;
+/// A muted scene (fog, overcast, dusk) has little chroma everywhere: nearly all pixels are below [`MUTED_FROM`], and
+/// it gets at most [`MUTED_VIBRANCE`]. The limit rises to [`VIBRANCE_MOST`] over [`MUTED_OVER`].
+const MUTED_VIBRANCE: f64 = 8.0;
+const MUTED_FROM: f64 = 0.18;
+const MUTED_OVER: f64 = 0.07;
 
 /// A faded photo has all tones lifted (a black point from [`HAZE_DARKEST`]), its black and white points closer than
 /// [`FADED_SPREAD`] and, unlike fog, detail everywhere: in this share of the square cells of side [`DETAIL_CELL`], 10 to
@@ -130,7 +158,12 @@ const VIBRANCE_PER_SATURATION: i32 = 6;
 const FADED_SPREAD: i32 = 160;
 const DETAIL_CELL: usize = 16;
 const DETAIL_SPREAD: usize = 10;
-const DETAIL_PERCENT: usize = 60;
+const DETAIL_PERCENT: f64 = 60.0;
+/// The darkening and the guards of a faded photo fade in from each of the three limits over these, so that one level or
+/// one cell more does not change the picture at once.
+const FADED_DARK_OVER: f64 = 6.0;
+const FADED_SPREAD_OVER: f64 = 16.0;
+const DETAIL_OVER: f64 = 20.0;
 /// What a faded photo may get: more of the black and white points, towards a black point a little above the usual one.
 const FADED_BLACK_TARGET: i32 = 12;
 const FADED_BLACKS_MOST: i32 = 80;
@@ -153,6 +186,22 @@ const EDGE_MIN_PIXELS: usize = 64;
 const CAST_SHARE: f64 = 0.8;
 /// Angles between the estimate and grey, in degrees. Below the first there is nothing to do.
 const CAST_NONE: f64 = 1.5;
+/// A small cast is often the mood of the scene: up to this angle half of the share is taken, all of it from
+/// [`CAST_SMALL_OVER`] further.
+const CAST_SMALL: f64 = 6.0;
+const CAST_SMALL_OVER: f64 = 2.0;
+/// The furthest the mean colour of the picture moves, in units of Lab a and b ...
+const MOVE_MOST: f64 = 6.0;
+/// ... unless the estimate is above this angle, fully this much further, and many edges agree with it: edges within
+/// [`AGREE_ANGLE`] of its colour, from the first share of all edges, fully at this much above it.
+const CAST_CLEAR: f64 = 12.0;
+const CAST_CLEAR_OVER: f64 = 4.0;
+const AGREE_ANGLE: f64 = 10.0;
+const AGREE_FROM: f64 = 0.4;
+const AGREE_OVER: f64 = 0.2;
+/// A cast this strong is not limited, whatever the edges say; the limit fades out over the second value.
+const CAST_STRONG: f64 = 16.0;
+const CAST_STRONG_OVER: f64 = 2.0;
 /// Towards yellow or red the share falls from all at the first angle to half at the second, and above the third it is
 /// the colour of the scene (a sunset), not a cast.
 const WARM_FULL: f64 = 10.0;
@@ -199,34 +248,53 @@ pub fn auto_tone(base: &PixelBuffer, look: &Look, cancel: &CancelToken) -> Resul
         && (before.percentile(950) - before.percentile(50) < HIGH_KEY_SPREAD
             || before.percentile(500) >= HIGH_KEY_MEDIAN);
     let ground = before.percentile(WHITE_GROUND_PER_MILLE);
-    // 1 below the ramp, 0 from the white ground level.
-    let darkening = (f64::from(WHITE_GROUND_LUMA - ground) / f64::from(WHITE_GROUND_RAMP)).clamp(0.0, 1.0);
-    // Within the slider limits and only made smaller, so the cast is exact.
-    let soften = |value: i32| {
-        if value < 0 {
-            (f64::from(value) * darkening).round() as i32
-        } else {
-            value
-        }
+    let detail = if dark >= HAZE_DARKEST && light - dark < FADED_SPREAD && !high_key {
+        sample.detail_percent()
+    } else {
+        0.0
     };
-    let faded = dark >= HAZE_DARKEST && light - dark < FADED_SPREAD && !high_key && sample.textured();
+    let faded = detail >= DETAIL_PERCENT;
+    // 0 at each limit of `faded`, so also for every picture that is not.
+    let fadedness = ramp(f64::from(dark - HAZE_DARKEST), 0.0, FADED_DARK_OVER)
+        * ramp(f64::from(FADED_SPREAD - (light - dark)), 0.0, FADED_SPREAD_OVER)
+        * ramp(detail, DETAIL_PERCENT, DETAIL_OVER);
     let fog = !faded && light - dark < FOG_SPREAD;
-    let haze = fog && dark >= HAZE_DARKEST;
-
-    let mut tone = AutoTone {
-        exposure: soften(sample.exposure(night, high_key, haze)),
-        ..none
+    let scene = Scene {
+        night,
+        high_key,
+        fog,
+        haze: fog && dark >= HAZE_DARKEST,
+        faded,
+        darkening: (f64::from(WHITE_GROUND_LUMA - ground) / f64::from(WHITE_GROUND_RAMP)).clamp(0.0, 1.0),
+        unused: (dark - RANGE_DARK).max(0) + (RANGE_LIGHT - light).max(0),
     };
-    let exposed = sample.levels(tone);
-    let part = |share: f64, from: f64, over: f64| ((share - from) / over).clamp(0.0, 1.0);
+
+    let computed = sample.exposure(night, high_key, scene.haze);
+    let lost = ramp(before.share_from(LOST_LUMA), LOST_SHARE, LOST_SHARE);
+    // Within 0..=35, so the cast is exact.
+    let kept = computed.max(-((DARKEN_MOST * lost * scene.darkening).round() as i32));
+    // A faded photo is darkened as its brightness asks: that is part of bringing its tones back. Between two values
+    // within the exposure limits, so the cast is exact.
+    let exposure = kept + (fadedness * f64::from(scene.soften(computed) - kept)).round() as i32;
+    let mut tone = AutoTone { exposure, ..none };
+    // The highlights are pulled first: they are measured without a darkening.
+    let exposed = sample.levels(AutoTone {
+        // Never further from 0 than `exposure`, so the cast is exact.
+        exposure: if exposure < 0 {
+            (fadedness * f64::from(exposure)).round() as i32
+        } else {
+            exposure
+        },
+        ..none
+    });
     // Within 0..=80 and 0..=60, so the casts are exact.
     let keep = if high_key { HIGH_KEY_HIGHLIGHTS_SHARE } else { 1.0 };
     tone.highlights =
-        -((part(exposed.share_from(LIGHT_LUMA), HIGHLIGHTS_FROM, HIGHLIGHTS_OVER) * HIGHLIGHTS_MOST * keep).round()
+        -((ramp(exposed.share_from(LIGHT_LUMA), HIGHLIGHTS_FROM, HIGHLIGHTS_OVER) * HIGHLIGHTS_MOST * keep).round()
             as i32);
     let lift = if night { NIGHT_SHADOWS_SHARE } else { 1.0 };
     tone.shadows =
-        (part(exposed.share_below(DARK_LUMA), SHADOWS_FROM, SHADOWS_OVER) * SHADOWS_MOST * lift).round() as i32;
+        (ramp(exposed.share_below(DARK_LUMA), SHADOWS_FROM, SHADOWS_OVER) * SHADOWS_MOST * lift).round() as i32;
     check(cancel)?;
 
     // With the highlights already down, so that what they bring back does not limit the exposure.
@@ -241,50 +309,55 @@ pub fn auto_tone(base: &PixelBuffer, look: &Look, cancel: &CancelToken) -> Resul
     }
     check(cancel)?;
 
-    let toned = sample.levels(tone);
-    let quartiles = toned.percentile(750) - toned.percentile(250);
-    // Night and high key pictures have their quartiles close together on purpose.
-    if !night && !high_key && quartiles > 0 && (quartiles - USUAL_QUARTILES).abs() > QUARTILES_SLACK {
-        let wanted = (f64::from(USUAL_QUARTILES) / f64::from(quartiles) - 1.0) * CONTRAST_GAIN;
-        let most = if haze { HAZE_CONTRAST_MAX } else { CONTRAST_MAX };
-        tone.contrast = wanted.clamp(CONTRAST_MIN, most).round() as i32;
+    let mut full = sample.stretched(tone, &scene, allowed, cancel)?;
+    // Judged after all the steps, since the whites bring back a part of what a darkening takes. A faded photo is let
+    // off both limits, a photo that loses its lights off the one of the median; one that is only partly so gets that
+    // part of the way from the value that holds the limit to the one wanted without it.
+    let top_floor = (before.percentile(TOP_PER_MILLE) - TOP_SLACK).min(TOP_ENOUGH);
+    let median_floor = before.percentile(500) - MEDIAN_SLACK;
+    let wanted = tone;
+    // Contrast, whites and blacks follow the other two values, so the result is judged again after each change. Every
+    // round brings one of the two nearer to 0, which ends the loop.
+    loop {
+        let shown = sample.levels(full);
+        let mut next = tone;
+        if tone.highlights < 0 && shown.percentile(500) < median_floor {
+            let held = first(wanted.highlights, 0, |highlights| {
+                sample.levels(AutoTone { highlights, ..full }).percentile(500) >= median_floor
+            });
+            next.highlights = part_way(held, wanted.highlights, fadedness.max(lost)).max(tone.highlights);
+        }
+        if tone.exposure < 0 && shown.percentile(TOP_PER_MILLE) < top_floor {
+            let highlights = next.highlights;
+            let held = first(wanted.exposure, 0, |exposure| {
+                let tried = AutoTone {
+                    exposure,
+                    highlights,
+                    ..full
+                };
+                sample.levels(tried).percentile(TOP_PER_MILLE) >= top_floor
+            });
+            next.exposure = part_way(held, wanted.exposure, fadedness).max(tone.exposure);
+        }
+        if next == tone {
+            break;
+        }
+        tone = next;
+        full = sample.stretched(tone, &scene, allowed, cancel)?;
     }
-    tone.contrast = soften(tone.contrast);
-    if tone.contrast > 0 {
-        tone.contrast = first(0, tone.contrast, |contrast| {
-            sample.new_clips(AutoTone {
-                contrast: contrast + 1,
-                ..tone
-            }) > allowed
-        });
-    }
-    check(cancel)?;
-
-    let (whites_most, blacks_most, black_target) = if faded {
-        (FADED_WHITES_MOST, FADED_BLACKS_MOST, FADED_BLACK_TARGET)
-    } else if haze {
-        (HAZE_POINTS_MOST, HAZE_POINTS_MOST, BLACK_TARGET)
-    } else {
-        (POINTS_MOST, POINTS_MOST, BLACK_TARGET)
-    };
-    sample.set_whites(&mut tone, fog, night, whites_most, allowed);
-    check(cancel)?;
-    let blacks_target = if fog {
-        let at_rest = sample.levels(tone).percentile(BLACK_PER_MILLE);
-        at_rest + (black_target - at_rest) / 2
-    } else {
-        black_target
-    };
-    sample.set_blacks(&mut tone, night, high_key, blacks_most, blacks_target);
-    check(cancel)?;
 
     let chroma = sample.mean_chroma();
     if chroma >= GREY_CHROMA {
-        let pale = ((COLOURFUL_CHROMA - chroma) / (COLOURFUL_CHROMA - PALE_CHROMA)).clamp(0.0, 1.0);
-        tone.vibrance = (pale * VIBRANCE_MOST).round() as i32;
-        tone.saturation = tone.vibrance / VIBRANCE_PER_SATURATION;
+        let pale = ((USUAL_CHROMA - chroma) / (USUAL_CHROMA - PALE_CHROMA)).clamp(0.0, 1.0);
+        let strongest = f64::from(sample.chroma_levels().percentile(950)) / 255.0;
+        let varied = ((strongest - MUTED_FROM) / MUTED_OVER).clamp(0.0, 1.0);
+        let most = MUTED_VIBRANCE + (VIBRANCE_MOST - MUTED_VIBRANCE) * varied;
+        // Within 0..=12, so the cast is exact.
+        full.vibrance = (pale * VIBRANCE_MOST).min(most).round() as i32;
     }
-    Ok(tone)
+    sample.take_back(&mut full, allowed);
+    check(cancel)?;
+    Ok(full)
 }
 
 /// The white balance for `base` as `look` crops and turns it, from the colour of its edges (grey edge). `None` when
@@ -292,17 +365,16 @@ pub fn auto_tone(base: &PixelBuffer, look: &Look, cancel: &CancelToken) -> Resul
 /// nothing to correct.
 pub fn auto_balance(base: &PixelBuffer, look: &Look, cancel: &CancelToken) -> Result<Option<WhiteBalance>, LookError> {
     let sample = Sample::of(base, look, cancel)?;
-    let colour = sample.edge_colour();
+    let edges = sample.edge_light();
     check(cancel)?;
-    Ok(colour.and_then(correction))
+    Ok(edges.and_then(|edges| correction(&edges)))
 }
 
-/// The sliders that take away the part of the cast `colour` (the light in linear values, blue first, each above 0).
-fn correction(colour: [f64; 3]) -> Option<WhiteBalance> {
+/// The sliders that take away the part of the cast that the edges show.
+fn correction(edges: &EdgeLight) -> Option<WhiteBalance> {
+    let colour = edges.colour;
     let [blue, _, red] = colour;
-    let length = colour.iter().map(|value| value * value).sum::<f64>().sqrt();
-    let cosine = colour.iter().sum::<f64>() / (length * 3.0f64.sqrt());
-    let angle = cosine.clamp(-1.0, 1.0).acos().to_degrees();
+    let angle = angle_between(colour, [1.0; 3]);
     let warm = red > blue;
     if angle > if warm { WARM_MOST } else { COOL_MOST } {
         return None;
@@ -313,17 +385,89 @@ fn correction(colour: [f64; 3]) -> Option<WhiteBalance> {
             tint: 0,
         });
     }
-    let share = if warm {
-        1.0 - ((angle - WARM_FULL) / (WARM_HALF - WARM_FULL)).clamp(0.0, 1.0) / 2.0
+    let warm_share = if warm {
+        1.0 - ramp(angle, WARM_FULL, WARM_HALF - WARM_FULL) / 2.0
     } else {
         1.0
     };
+    let mut share = CAST_SHARE * warm_share * (0.5 + 0.5 * ramp(angle, CAST_SMALL, CAST_SMALL_OVER));
+    // 1 when the move of the mean colour is not limited.
+    let free = (ramp(angle, CAST_CLEAR, CAST_CLEAR_OVER) * ramp(edges.agreement, AGREE_FROM, AGREE_OVER)).max(ramp(
+        angle,
+        CAST_STRONG,
+        CAST_STRONG_OVER,
+    ));
+    if free < 1.0 {
+        let before = mean_ab(
+            &edges.copy,
+            WhiteBalance {
+                temperature: 0,
+                tint: 0,
+            },
+        );
+        let moved = |share: f64| {
+            let after = mean_ab(&edges.copy, balance_of(colour, share));
+            (after[0] - before[0]).hypot(after[1] - before[1])
+        };
+        let thousandths = first(0, 1000, |part| moved(share * f64::from(part + 1) / 1000.0) > MOVE_MOST);
+        let limited = share * f64::from(thousandths) / 1000.0;
+        share = limited + (share - limited) * free;
+    }
+    Some(balance_of(colour, share))
+}
+
+/// 0 up to `from`, 1 from `from + over`, straight between.
+fn ramp(value: f64, from: f64, over: f64) -> f64 {
+    ((value - from) / over).clamp(0.0, 1.0)
+}
+
+/// The slider value that lies the part `share`, `0..=1`, of the way from `from` to `to`.
+fn part_way(from: i32, to: i32, share: f64) -> i32 {
+    // Between two slider values, so the cast is exact.
+    from + (share * f64::from(to - from)).round() as i32
+}
+
+/// The sliders for the part `share` of the light `colour`.
+fn balance_of(colour: [f64; 3], share: f64) -> WhiteBalance {
     // The sliders are linear in the logarithms of the ratios, so the power takes that part of the unclamped values.
-    let found = neutral_balance(colour.map(|value| value.powf(CAST_SHARE * share)));
-    Some(WhiteBalance {
+    let found = neutral_balance(colour.map(|value| value.powf(share)));
+    WhiteBalance {
         temperature: found.temperature.clamp(-TEMPERATURE_MOST, TEMPERATURE_MOST),
         tint: found.tint.clamp(-TINT_MOST, TINT_MOST),
-    })
+    }
+}
+
+/// The angle in degrees between two colours of linear light.
+fn angle_between(one: [f64; 3], other: [f64; 3]) -> f64 {
+    let dot = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+    (dot(one, other) / (dot(one, one) * dot(other, other)).sqrt())
+        .clamp(-1.0, 1.0)
+        .acos()
+        .to_degrees()
+}
+
+/// The mean a and b of CIE Lab (D65) over `copy`, pixels of linear light, blue first, under `balance`.
+fn mean_ab(copy: &[Option<[f64; 3]>], balance: WhiteBalance) -> [f64; 2] {
+    let gains = white_balance_stops(balance.temperature, balance.tint).map(f64::exp2);
+    let curve = |value: f64| {
+        if value > 216.0 / 24389.0 {
+            value.cbrt()
+        } else {
+            (24389.0 / 27.0 * value + 16.0) / 116.0
+        }
+    };
+    let mut sum = [0.0f64; 2];
+    let mut count = 0u32;
+    for pixel in copy.iter().flatten() {
+        let [blue, green, red]: [f64; 3] = std::array::from_fn(|channel| (pixel[channel] * gains[channel]).min(1.0));
+        let x = curve((0.4124 * red + 0.3576 * green + 0.1805 * blue) / 0.9505);
+        let y = curve(0.2126 * red + 0.7152 * green + 0.0722 * blue);
+        let z = curve((0.0193 * red + 0.1192 * green + 0.9505 * blue) / 1.089);
+        sum[0] += 500.0 * (x - y);
+        sum[1] += 200.0 * (y - z);
+        count += 1;
+    }
+    sum.map(|total| total / f64::from(count.max(1)))
 }
 
 /// One pass of a Gaussian blur of sigma 1 over the rows (`along_x`) or the columns of `plane`, `width` pixels a row.
@@ -414,7 +558,7 @@ fn extremes([blue, green, red]: [u8; 3]) -> (u8, u8) {
     (blue.min(green).min(red), blue.max(green).max(red))
 }
 
-/// How many pixels have each luma.
+/// How many pixels have each luma, or each value of another 8 bit measure.
 struct Levels {
     counts: [usize; 256],
     total: usize,
@@ -441,6 +585,41 @@ impl Levels {
     fn share_from(&self, level: usize) -> f64 {
         self.counts.iter().skip(level).sum::<usize>() as f64 / self.total.max(1) as f64
     }
+}
+
+/// What kind of picture is measured.
+struct Scene {
+    night: bool,
+    high_key: bool,
+    fog: bool,
+    haze: bool,
+    faded: bool,
+    /// 1 below the ramp of a white ground, 0 from its level.
+    darkening: f64,
+    /// Levels of the range that no tone uses, below [`RANGE_DARK`] and above [`RANGE_LIGHT`].
+    unused: i32,
+}
+
+impl Scene {
+    /// `value` as far as a white ground lets it go down. Within the slider limits and only made smaller, so the cast is
+    /// exact.
+    fn soften(&self, value: i32) -> i32 {
+        if value < 0 {
+            (f64::from(value) * self.darkening).round() as i32
+        } else {
+            value
+        }
+    }
+}
+
+/// What the edges say about the light.
+struct EdgeLight {
+    /// Its colour in linear values, blue first, each above 0, with a geometric mean of 1.
+    colour: [f64; 3],
+    /// The share of the edges that have about that colour.
+    agreement: f64,
+    /// The picture they were found in: see [`Sample::linear_copy`].
+    copy: Vec<Option<[f64; 3]>>,
 }
 
 /// The reduced, cropped and turned base: blue, green, red, not premultiplied.
@@ -490,10 +669,10 @@ impl Sample {
         Ok(Self { pixels, picture, width })
     }
 
-    /// Whether fine detail is in most of the picture: see [`DETAIL_CELL`]. Only cells that are whole and opaque count.
-    fn textured(&self) -> bool {
+    /// The percentage of the cells with fine detail: see [`DETAIL_CELL`]. Only cells that are whole and opaque count.
+    fn detail_percent(&self) -> f64 {
         if self.width == 0 {
-            return false;
+            return 0.0;
         }
         let height = self.picture.len() / self.width;
         let (mut cells, mut detailed) = (0usize, 0usize);
@@ -517,7 +696,11 @@ impl Sample {
                 }
             }
         }
-        cells > 0 && detailed * 100 >= cells * DETAIL_PERCENT
+        if cells == 0 {
+            0.0
+        } else {
+            (detailed * 100) as f64 / cells as f64
+        }
     }
 
     /// The picture in linear light, its long side at most [`EDGE_LONG_SIDE`], with its width: each pixel the mean of
@@ -561,9 +744,9 @@ impl Sample {
         (copy, clipped, columns)
     }
 
-    /// The colour of the light by grey edge, blue first, with a geometric mean of 1: per channel the power mean of the
-    /// gradient sizes. `None` when too few pixels have an edge, or a channel has none at all.
-    fn edge_colour(&self) -> Option<[f64; 3]> {
+    /// The colour of the light by grey edge: per channel the power mean of the gradient sizes. `None` when too few
+    /// pixels have an edge, or a channel has none at all.
+    fn edge_light(&self) -> Option<EdgeLight> {
         let (copy, clipped, width) = self.linear_copy();
         if width == 0 {
             return None;
@@ -573,7 +756,7 @@ impl Sample {
         // The blur and the gradient carry a clipped value this far.
         let spoiled = grown(&clipped, width, BLUR_REACH + 1);
         let mut sum = [0.0f64; 3];
-        let mut edges = 0usize;
+        let mut edges = Vec::new();
         for y in 1..height.saturating_sub(1) {
             for x in 1..width.saturating_sub(1) {
                 let mut near = [[0.0f64; 3]; 9];
@@ -594,19 +777,28 @@ impl Sample {
                     along_x.hypot(along_y)
                 });
                 if gradient.iter().any(|&size| size > EDGE_MIN) {
-                    edges += 1;
+                    edges.push(gradient);
                 }
                 for (total, size) in sum.iter_mut().zip(gradient) {
                     *total += size.powi(EDGE_POWER);
                 }
             }
         }
-        if edges < EDGE_MIN_PIXELS || sum.iter().any(|&total| total <= 0.0) {
+        if edges.len() < EDGE_MIN_PIXELS || sum.iter().any(|&total| total <= 0.0) {
             return None;
         }
         let colour = sum.map(|total| total.powf(1.0 / f64::from(EDGE_POWER)));
         let mean = colour.iter().product::<f64>().cbrt();
-        Some(colour.map(|value| value / mean))
+        let colour = colour.map(|value| value / mean);
+        let agreeing = edges
+            .iter()
+            .filter(|&&gradient| angle_between(gradient, colour) <= AGREE_ANGLE)
+            .count();
+        Some(EdgeLight {
+            colour,
+            agreement: agreeing as f64 / edges.len() as f64,
+            copy,
+        })
     }
 
     /// The tables of the values of `tone` that act on one channel: what the renderer paints with.
@@ -646,19 +838,103 @@ impl Sample {
         }
     }
 
-    /// The pixels that are not white and get a white channel by `tone`.
+    /// The pixels that are not nearly white and get a white channel by `tone`, colour included: what a render shows.
     fn new_clips(&self, tone: AutoTone) -> usize {
         let table = Self::table(tone);
+        let colour = ColorTable::of(&DevelopTone {
+            vibrance: tone.vibrance,
+            saturation: tone.saturation,
+            ..DevelopTone::default()
+        });
         self.pixels
             .iter()
             .filter(|&&pixel| {
+                if extremes(pixel).1 >= NEARLY_WHITE {
+                    return false;
+                }
                 let [blue, green, red] = pixel;
-                extremes(pixel).1 < CLIPPED_INPUT
-                    && (table.blue[usize::from(blue)] == u8::MAX
-                        || table.green[usize::from(green)] == u8::MAX
-                        || table.red[usize::from(red)] == u8::MAX)
+                let toned = [
+                    table.blue[usize::from(blue)],
+                    table.green[usize::from(green)],
+                    table.red[usize::from(red)],
+                ];
+                extremes(colour.as_ref().map_or(toned, |colour| colour.apply(toned))).1 >= CLIPPED_OUTPUT
             })
             .count()
+    }
+
+    /// Takes values back, one after the other, while more than `allowed` pixels become white.
+    fn take_back(&self, tone: &mut AutoTone, allowed: usize) {
+        let order: [fn(&mut AutoTone) -> &mut i32; 4] = [
+            |tone| &mut tone.vibrance,
+            |tone| &mut tone.whites,
+            |tone| &mut tone.exposure,
+            |tone| &mut tone.contrast,
+        ];
+        for value_of in order {
+            if self.new_clips(*tone) <= allowed {
+                return;
+            }
+            let start = *tone;
+            let most = *value_of(tone);
+            if most > 0 {
+                *value_of(tone) = first(0, most, |value| {
+                    let mut tried = start;
+                    *value_of(&mut tried) = value + 1;
+                    self.new_clips(tried) > allowed
+                });
+            }
+        }
+    }
+
+    /// Step 2: `tone` with the contrast, the whites and the blacks that go with its exposure.
+    fn stretched(
+        &self,
+        mut tone: AutoTone,
+        scene: &Scene,
+        allowed: usize,
+        cancel: &CancelToken,
+    ) -> Result<AutoTone, LookError> {
+        let toned = self.levels(tone);
+        let quartiles = toned.percentile(750) - toned.percentile(250);
+        // Night and high key pictures have their quartiles close together on purpose.
+        if !scene.night && !scene.high_key && quartiles > 0 && (quartiles - USUAL_QUARTILES).abs() > QUARTILES_SLACK {
+            let mut wanted = (f64::from(USUAL_QUARTILES) / f64::from(quartiles) - 1.0) * CONTRAST_GAIN;
+            if wanted > 0.0 {
+                wanted *= (f64::from(scene.unused) / f64::from(UNUSED_FULL)).min(1.0);
+            }
+            let most = if scene.haze { HAZE_CONTRAST_MAX } else { CONTRAST_MAX };
+            tone.contrast = wanted.clamp(CONTRAST_MIN, most).round() as i32;
+        }
+        tone.contrast = scene.soften(tone.contrast);
+        if tone.contrast > 0 {
+            tone.contrast = first(0, tone.contrast, |contrast| {
+                self.new_clips(AutoTone {
+                    contrast: contrast + 1,
+                    ..tone
+                }) > allowed
+            });
+        }
+        check(cancel)?;
+
+        let (whites_most, blacks_most, black_target) = if scene.faded {
+            (FADED_WHITES_MOST, FADED_BLACKS_MOST, FADED_BLACK_TARGET)
+        } else if scene.haze {
+            (HAZE_POINTS_MOST, HAZE_POINTS_MOST, BLACK_TARGET)
+        } else {
+            (POINTS_MOST, POINTS_MOST, BLACK_TARGET)
+        };
+        self.set_whites(&mut tone, scene.fog, scene.night, whites_most, allowed);
+        check(cancel)?;
+        let blacks_target = if scene.fog {
+            let at_rest = self.levels(tone).percentile(BLACK_PER_MILLE);
+            at_rest + (black_target - at_rest) / 2
+        } else {
+            black_target
+        };
+        self.set_blacks(&mut tone, scene.night, scene.high_key, blacks_most, blacks_target);
+        check(cancel)?;
+        Ok(tone)
     }
 
     /// Step 1: part of the way from the typical brightness to [`MIDDLE`], in hundredths of an EV.
@@ -724,6 +1000,19 @@ impl Sample {
             tone.blacks = first(-most, 0, |blacks| point(blacks + 1) > target);
         } else if at_rest < target - POINT_SLACK && !night {
             tone.blacks = first(0, most, |blacks| point(blacks) >= target);
+        }
+    }
+
+    /// How many pixels have each `max - min`.
+    fn chroma_levels(&self) -> Levels {
+        let mut counts = [0usize; 256];
+        for &pixel in &self.pixels {
+            let (low, high) = extremes(pixel);
+            counts[usize::from(high - low)] += 1;
+        }
+        Levels {
+            counts,
+            total: self.pixels.len(),
         }
     }
 
