@@ -55,6 +55,7 @@ pub mod photo_info;
 pub mod presets;
 pub mod rating;
 pub mod raw;
+pub mod removal;
 pub mod searches;
 pub mod sharpness;
 pub mod upright_guides;
@@ -236,6 +237,7 @@ registry! {
     Geometry => geometry, Right;
     Perspective => perspective, Right;
     Masks => masks, Right;
+    Removal => removal, Right;
     AiModels => ai_models, Right;
     History => history, Right;
     PhotoInfo => photo_info, Right;
@@ -288,6 +290,7 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
                 | PanelKind::Perspective
                 | PanelKind::History
                 | PanelKind::Masks
+                | PanelKind::Removal
                 | PanelKind::AiModels
                 | PanelKind::Crop
                 | PanelKind::MaskOverlay

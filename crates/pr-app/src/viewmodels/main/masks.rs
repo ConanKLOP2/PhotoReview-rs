@@ -185,7 +185,7 @@ pub enum BrushValue {
 }
 
 /// The strokes and the points of all brush masks and removals of `locals`.
-fn brush_load(locals: &Locals) -> (usize, usize) {
+pub(super) fn brush_load(locals: &Locals) -> (usize, usize) {
     locals.strokes().fold((0, 0), |(strokes, points), stroke| {
         (strokes + 1, points + stroke.points.len())
     })
@@ -202,6 +202,8 @@ pub struct MaskTool {
     pub fresh: bool,
     /// This is the spot tool.
     pub spots: bool,
+    /// This is the Remove tool; `selected` is a removal.
+    pub removing: bool,
     /// A click on the photo picks a colour for the range of the selected mask.
     pub picking: bool,
     /// A picked colour is added to the ones of the range instead of replacing them.
@@ -376,12 +378,15 @@ impl MainViewModel {
         let tool = self.edit.session.as_ref()?.masking?;
         let count = if tool.spots {
             self.spots().len()
+        } else if tool.removing {
+            self.removals().len()
         } else {
             self.masks().len()
         };
         // A step back can leave the tool on a mask without a colour range, or beyond the list.
         let picking = tool.picking
             && !tool.spots
+            && !tool.removing
             && tool.selected < count
             && self
                 .masks()
@@ -391,7 +396,7 @@ impl MainViewModel {
             picking,
             selected: tool.selected.min(count.saturating_sub(1)),
             // A reset can drop the added mask: nothing is left to place.
-            fresh: tool.fresh && tool.selected < count,
+            fresh: tool.fresh && !tool.removing && tool.selected < count,
             ..tool
         })
     }
@@ -406,7 +411,7 @@ impl MainViewModel {
 
     /// The index and the mask the open tool acts on.
     pub fn selected_mask(&self) -> Option<(usize, Arc<Mask>)> {
-        let at = self.mask_tool().filter(|tool| !tool.spots)?.selected;
+        let at = self.mask_tool().filter(|tool| !tool.spots && !tool.removing)?.selected;
         self.masks().get(at).map(|mask| (at, Arc::clone(mask)))
     }
 
@@ -673,7 +678,10 @@ impl MainViewModel {
         if !self.takes_mask_commands(photo, folder_epoch) || index >= count {
             return ChangeSet::default();
         }
-        let selected = self.mask_tool().filter(|tool| !tool.spots).map(|tool| tool.selected);
+        let selected = self
+            .mask_tool()
+            .filter(|tool| !tool.spots && !tool.removing)
+            .map(|tool| tool.selected);
         let mut result = self.change_masks(Gesture::Step, Held::MaskShape, |locals| {
             if index < locals.masks.len() {
                 locals.masks.remove(index);
@@ -773,8 +781,11 @@ impl MainViewModel {
         })
     }
 
-    /// The settings of the brush, while the selected mask of the open tool is a brush mask.
+    /// The settings of the brush, in the Remove tool and while the selected mask of the open tool is a brush mask.
     pub fn brush(&self) -> Option<BrushSettings> {
+        if self.is_removing() {
+            return Some(self.edit.brush);
+        }
         let (_, mask) = self.selected_mask()?;
         matches!(mask.shape, Shape::Brush { .. }).then_some(self.edit.brush)
     }
@@ -784,6 +795,9 @@ impl MainViewModel {
     /// it; a point closer to the one before it than the renderer draws is left out. Refused like a mask drag. Ended by
     /// [`Self::mask_drag_end`].
     pub fn paint_brush(&mut self, photo: &str, folder_epoch: i64, from: PointD, to: &[PointD]) -> ChangeSet {
+        if self.is_removing() {
+            return self.paint_removal(photo, folder_epoch, from, to);
+        }
         let Some((look, upright)) = self.mask_frame() else {
             return ChangeSet::default();
         };
@@ -902,6 +916,7 @@ impl MainViewModel {
 
     /// The drag on the photo ended.
     pub fn mask_drag_end(&mut self) -> ChangeSet {
+        self.end_painted_stroke();
         self.settle_placed_mask();
         self.edit_drag_end()
     }
@@ -909,6 +924,7 @@ impl MainViewModel {
     /// A key ends the drag while the button is still held. The handles count from the press, so what is left of it is
     /// stale.
     pub(super) fn interrupt_mask_drag(&mut self) -> ChangeSet {
+        self.end_painted_stroke();
         self.settle_placed_mask();
         self.interrupt_drag()
     }
@@ -977,6 +993,8 @@ impl MainViewModel {
             // Without a brush E keeps what it does in the workspace.
             ReviewCommand::MASK_ERASE => self.show_view(WorkspaceView::Loupe),
             ReviewCommand::MASK_DELETE if self.is_spotting() => self.delete_current_spot(),
+            // In the Remove tool Backspace takes the painting away; a removal is deleted in its row.
+            ReviewCommand::MASK_DELETE if self.is_removing() => self.clear_painted(),
             ReviewCommand::MASK_DELETE => {
                 let (Some(photo), Some((index, _))) = (self.edit_photo().map(str::to_owned), self.selected_mask())
                 else {
@@ -1291,7 +1309,7 @@ impl MainViewModel {
         // Another mask leaves picking; the selected one again does not.
         let same = self
             .mask_tool()
-            .filter(|tool| !spots && !tool.spots && tool.selected == selected);
+            .filter(|tool| !spots && !tool.spots && !tool.removing && tool.selected == selected);
         let Some(session) = self.edit.session.as_mut() else {
             return ChangeSet::default();
         };
@@ -1300,6 +1318,7 @@ impl MainViewModel {
             overlay,
             fresh,
             spots,
+            removing: false,
             picking: same.is_some_and(|tool| tool.picking),
             adding: same.is_some_and(|tool| tool.adding),
         });

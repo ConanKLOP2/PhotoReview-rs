@@ -23,6 +23,7 @@
 //! | `range_map` | Rust-only: the colours of the photo for the red picture of a range mask |
 //! | `versions` | Rust-only: the stored versions of the edits of the photo in edit mode |
 //! | `ai` | Rust-only: the AI masks and their model files |
+//! | `removal` | Rust-only: the Remove tool |
 //! | `batch` | Rust-only (multi-select): the Delete of the selected photos and its Undo |
 //! | `batch_export` | Rust-only (multi-select): the export of the selected photos |
 //! | `batch_edit` | Rust-only (multi-select): paste and presets on the selected photos, and their Undo |
@@ -52,6 +53,7 @@ pub mod notify_move;
 mod photo_info;
 mod range_map;
 mod rating;
+mod removal;
 pub mod rename;
 pub mod rename_prompt;
 mod searches;
@@ -64,7 +66,7 @@ mod upright;
 mod versions;
 mod workspace;
 
-pub use ai::{AiDeps, AiEvent, AiOfferView, AiPanelView, AiPrepareError};
+pub use ai::{AiDeps, AiEvent, AiOfferView, AiPanelView, AiPicture, AiPrepareError, StoredPicture};
 pub use batch_edit::BatchEditEvent;
 pub use collections::{CollectionDone, CollectionsEvent};
 pub use commands::{ExternalEditorBug, ExternalEditorFailure, ExternalEditorLauncher, ProcessEditorLauncher};
@@ -81,6 +83,7 @@ pub use navigation::{OpenFolderError, OpenPurpose, OwnershipRequest};
 pub use notify_move::{SinkLog, remember_move_copy_folder};
 pub use photo_info::{PhotoInfoPrompt, PhotoInfoRead, PhotoInfoTarget};
 pub(crate) use range_map::HeldRangeMap;
+pub use removal::{FillInput, RemovalValue, removal_raw_moved};
 pub use searches::{DraftView, FoundRow, RuleField, SearchAction, SearchDone, SearchRow, SearchesEvent, SearchesView};
 pub use selection::SelectKind;
 pub use state::{

@@ -32,10 +32,23 @@ pub enum AiText {
     RemoveTitle,
     PickTitle,
     ExportWaits,
+    RemoveTool,
+    RemoveHint,
+    RemoveWait,
+    ClearPaint,
+    RemoveSoft,
+    RemoveUseSpot,
+    RemoveTooLarge,
+    RemoveTooMany,
+    RemoveTooManyAreas,
+    NothingPainted,
+    NotFullSize,
+    RemoveNotStored,
+    RemoveStale,
 }
 
 impl AiText {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 35] = [
         Self::SelectSubject,
         Self::SelectSky,
         Self::SubjectWait,
@@ -58,6 +71,19 @@ impl AiText {
         Self::RemoveTitle,
         Self::PickTitle,
         Self::ExportWaits,
+        Self::RemoveTool,
+        Self::RemoveHint,
+        Self::RemoveWait,
+        Self::ClearPaint,
+        Self::RemoveSoft,
+        Self::RemoveUseSpot,
+        Self::RemoveTooLarge,
+        Self::RemoveTooMany,
+        Self::RemoveTooManyAreas,
+        Self::NothingPainted,
+        Self::NotFullSize,
+        Self::RemoveNotStored,
+        Self::RemoveStale,
     ];
 }
 
@@ -117,6 +143,46 @@ pub fn text_for(language_code: &str, text: AiText) -> String {
             "Wait until the AI job has finished, or cancel it",
             "Hãy đợi việc AI xong, hoặc huỷ nó",
         ),
+        AiText::RemoveTool => ("Remove object", "Xoá vật thể"),
+        AiText::RemoveHint => (
+            "Paint over the object and its shadow: what stays outside is drawn into the hole",
+            "Tô lên vật thể và cả bóng của nó: phần nằm ngoài sẽ bị vẽ lan vào chỗ xoá",
+        ),
+        AiText::RemoveWait => (
+            "About 3 to 6 s for each area, up to 26 s more the first time the model is loaded",
+            "Khoảng 3 đến 6 giây mỗi vùng, lần đầu nạp mô hình thêm tối đa 26 giây",
+        ),
+        AiText::ClearPaint => ("Clear painting", "Xoá nét tô"),
+        AiText::RemoveSoft => (
+            "The area is large and will look soft",
+            "Vùng tô lớn nên kết quả sẽ bị mờ",
+        ),
+        AiText::RemoveUseSpot => (
+            "For dust and tiny specks use the spot tool",
+            "Với bụi và đốm nhỏ, hãy dùng công cụ xoá vết",
+        ),
+        AiText::RemoveTooLarge => (
+            "The painted area covers more than 40 % of the photo: paint less",
+            "Vùng tô chiếm hơn 40 % ảnh: hãy tô ít hơn",
+        ),
+        AiText::RemoveTooMany => (
+            "No more objects can be removed from this photo",
+            "Không xoá thêm được vật thể trên ảnh này",
+        ),
+        AiText::RemoveTooManyAreas => (
+            "The painting has too many separate areas",
+            "Nét tô có quá nhiều vùng tách rời",
+        ),
+        AiText::NothingPainted => ("Paint over the object first", "Hãy tô lên vật thể trước"),
+        AiText::NotFullSize => (
+            "No full-size picture yet. Try again shortly; for a RAW, turn off Save CPU and RAM",
+            "Chưa có ảnh cỡ đầy đủ. Thử lại sau giây lát; với RAW, hãy tắt Tiết kiệm CPU và RAM",
+        ),
+        AiText::RemoveNotStored => ("The removal could not be stored", "Không lưu được kết quả xoá"),
+        AiText::RemoveStale => (
+            "What lies under this removal has changed: use Make again",
+            "Phần nằm dưới chỗ xoá này đã đổi: hãy bấm Tạo lại",
+        ),
     };
     pick(language_code, english, vietnamese)
 }
@@ -170,6 +236,12 @@ pub fn mask_name(language_code: &str, origin: PictureOrigin, number: usize) -> S
         PictureOrigin::Sky => pick(language_code, "Sky", "Bầu trời"),
     };
     format!("{kind} {number}")
+}
+
+/// The name of a removed object in the list; `number` counts from 1.
+pub fn removal_name(language_code: &str, number: usize) -> String {
+    let name = pick(language_code, "Removed object", "Vật đã xoá");
+    format!("{name} {number}")
 }
 
 /// What a running job does.

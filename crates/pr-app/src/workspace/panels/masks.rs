@@ -81,9 +81,9 @@ const SWATCH_END: u32 = 165;
 
 const SUBJECT_CODE: u32 = 180;
 const SKY_CODE: u32 = 181;
-const DOWNLOAD_CODE: u32 = 182;
-const INSTALL_CODE: u32 = 183;
-const AI_CANCEL_CODE: u32 = 184;
+pub(super) const DOWNLOAD_CODE: u32 = 182;
+pub(super) const INSTALL_CODE: u32 = 183;
+pub(super) const AI_CANCEL_CODE: u32 = 184;
 const REMAKE_CODE: u32 = 185;
 /// The first of the three rows of each wrapped text.
 const CORRECT_CODE: u32 = 186;
@@ -283,8 +283,8 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
             }
         })
     });
-    // The rows of the masks have no selection in the spot tool.
-    let mask_tool = tool.filter(|tool| !tool.spots);
+    // The selection of the spot and Remove tools is not one of a mask.
+    let mask_tool = tool.filter(|tool| !tool.spots && !tool.removing);
     let (rows, selected) = vm.with_ctx(|ctx| {
         let code = ctx.texts.code();
         let rows: Vec<Row> = masks
@@ -351,7 +351,10 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
         selected,
         spotting,
         overlay: tool.map(|tool| tool.overlay),
-        ai: vm.ai_view(),
+        // In the Remove tool its own panel says how the job stands.
+        ai: vm
+            .ai_view()
+            .map(|view| if vm.is_removing() { AiPanelView::default() } else { view }),
     }
 }
 
@@ -421,11 +424,11 @@ fn brush_values(code: &str, brush: BrushSettings) -> Brush {
     }
 }
 
-fn button(out: &mut PanelBuilder<'_>, id: u32, area: RectD, text: String, active: bool) {
+pub(super) fn button(out: &mut PanelBuilder<'_>, id: u32, area: RectD, text: String, active: bool) {
     out.push(id, area, ItemKind::Button { text, active }, true);
 }
 
-fn slider(out: &mut PanelBuilder<'_>, ids: (u32, u32), text: &str, value: i32, (min, max): (i32, i32)) {
+pub(super) fn slider(out: &mut PanelBuilder<'_>, ids: (u32, u32), text: &str, value: i32, (min, max): (i32, i32)) {
     let area = out.row(LABEL_HEIGHT + SLIDER_HEIGHT);
     out.push(
         ids.0,
@@ -570,12 +573,12 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
 }
 
 /// Three rows for a text that may be longer than the panel is wide; no row for those not needed.
-fn wrapped(out: &mut PanelBuilder<'_>, target: &Target, first: u32, text: &str) {
+pub(super) fn wrapped(out: &mut PanelBuilder<'_>, target: &Target, first: u32, text: &str) {
     out.wrapped_label([first, first + 1, first + 2].map(|code| target.index(code)), text);
 }
 
 /// A full-width button.
-fn wide_button(out: &mut PanelBuilder<'_>, id: u32, text: AiText) {
+pub(super) fn wide_button(out: &mut PanelBuilder<'_>, id: u32, text: AiText) {
     let area = out.row(ROW);
     let text = ai_texts::text_for(out.language(), text);
     button(out, id, area, text, false);
@@ -601,6 +604,11 @@ fn build_ai(ai: &AiPanelView, target: &Target, out: &mut PanelBuilder<'_>) {
         let tip = ai_texts::text_for(out.language(), wait);
         out.tooltip(target.index(code), tip);
     }
+    build_ai_status(ai, target, out);
+}
+
+/// The question about a missing model, the progress of a job and what it said.
+pub(super) fn build_ai_status(ai: &AiPanelView, target: &Target, out: &mut PanelBuilder<'_>) {
     if let Some(offer) = &ai.offer {
         for (first, line) in (OFFER_CODE..).step_by(3).zip(&offer.lines) {
             wrapped(out, target, first, line);

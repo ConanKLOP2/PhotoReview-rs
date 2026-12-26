@@ -47,6 +47,7 @@ use super::merge::MergeState;
 use super::navigation::{Deferred, OwnershipRequest, PendingOpen};
 use super::notify_move::SinkLog;
 use super::rating::{AfterWrites, RatingSwitch, RatingSwitchEvent};
+use super::removal::RemovalState;
 use super::searches::{SearchesEvent, SearchesState};
 use super::versions::{VersionsEvent, VersionsState};
 use super::workspace::{WorkspaceEvent, WorkspaceState};
@@ -1021,6 +1022,7 @@ pub struct MainViewModel {
     pub(super) versions: VersionsState,
     /// Rust-only: the AI masks and their model files.
     pub(super) ai: AiState,
+    pub(super) removal: RemovalState,
 
     // ---- Rust-only (W4): the workspace layout (`workspace`) ----
     pub(super) workspace: WorkspaceState,
@@ -1148,6 +1150,7 @@ impl MainViewModel {
             edit: EditMode::default(),
             versions: VersionsState::default(),
             ai: AiState::default(),
+            removal: RemovalState::default(),
             workspace: WorkspaceState::default(),
         }
     }
