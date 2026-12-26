@@ -11,6 +11,9 @@ try {
         @{ Name='action pin'; Text=$workflow.Replace('3d3c42e5aac5ba805825da76410c181273ba90b1','v7'); Error='Unpinned' },
         @{ Name='PR trigger'; Text=$workflow.Replace('  workflow_dispatch:',"  pull_request:`n  workflow_dispatch:"); Error='manual dispatch' },
         @{ Name='smoke gate'; Text=$workflow.Replace('continue-on-error: false','continue-on-error: true'); Error='Missing release gate' },
+        @{ Name='no AI worker build'; Text=$workflow.Replace('-p pr-ai-worker','-p pr-shell'); Error='Missing release gate' },
+        @{ Name='no AI worker import check'; Text=$workflow.Replace('-- exe_imports','-- serve'); Error='Missing release gate' },
+        @{ Name='no AI runtime smoke'; Text=$workflow.Replace("-ArgumentList 'check'","-ArgumentList 'adapters'"); Error='Missing release gate' },
         @{ Name='no native decoder tests'; Text=$workflow.Replace('-- --include-ignored','--'); Error='Missing release gate' },
         @{ Name='persisted credentials'; Text=$workflow.Replace('persist-credentials: false','persist-credentials: true'); Error='persist-credentials' },
         @{ Name='writing build job'; Text=$workflow.Replace('      checks: read',"      checks: read`n      packages: write"); Error='Only the publish job' },
@@ -104,7 +107,7 @@ try {
         if ([IO.File]::ReadAllText((Join-Path $scratch 'release-notes.md')) -cne "notice`n`ngenerated changes") { throw 'FAIL publish notes' }
         Write-Output 'ok publish creates the release from the downloaded assets'
     } finally { Pop-Location }
-    Write-Output 'release workflow selftest PASSED (9 rejection cases, real workflow, 8 preflight check-run cases, 3 publish cases)'
+    Write-Output 'release workflow selftest PASSED (11 rejection cases, real workflow, 8 preflight check-run cases, 3 publish cases)'
 } finally { Remove-ReleaseScratch $scratch ([IO.Path]::GetTempPath()) }
 # Explicit success code: child processes started by the rejection cases leave a non-zero $LASTEXITCODE behind, which the CI step would otherwise report as a failure.
 exit 0

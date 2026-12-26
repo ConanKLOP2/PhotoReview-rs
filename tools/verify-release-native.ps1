@@ -11,10 +11,12 @@ $review = Get-Content -LiteralPath (Join-Path $root 'native/release-review.json'
 foreach ($gate in @('native_notices_reviewed','libraw_source_offer_reviewed','application_license_reviewed','languages_runtime_validated')) {
     if ($review.$gate -isnot [bool] -or -not $review.$gate) { throw "Release review not completed: $gate (P-54/P-55)" }
 }
-$required = @('PhotoReviewRs.exe','libraw.dll','turbojpeg.dll','LibRaw-LICENSE.LGPL','LibRaw-LICENSE.CDDL',
+$required = @('PhotoReviewRs.exe','PhotoReviewAi.exe','onnxruntime.dll','DirectML.dll','libraw.dll','turbojpeg.dll','LibRaw-LICENSE.LGPL','LibRaw-LICENSE.CDDL',
     'LibRaw-NOTICE.txt','LibRaw-SOURCE.zip','TurboJPEG-NOTICE.txt','LICENSE','THIRD-PARTY-NOTICES.md','Languages/en.json','Languages/vi.json')
 $lensData = Get-ReleaseLensData $root
 $required += @($lensData.Keys)
+$aiLicences = @(foreach ($runtime in @('onnxruntime','directml')) { (Get-ReleaseAiLicences $runtime).Keys })
+$required += $aiLicences
 foreach ($name in $required) {
     $file = Join-Path $ReleaseDirectory $name
     if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -eq 0) { throw "Missing/empty release file: $name" }
@@ -30,6 +32,8 @@ foreach ($file in Get-ChildItem -LiteralPath $ReleaseDirectory -Recurse -File) {
 }
 Assert-ReleaseHash (Join-Path $ReleaseDirectory 'libraw.dll') (Read-ReleasePin (Join-Path $root 'native/libraw.sha256'))
 Assert-ReleaseHash (Join-Path $ReleaseDirectory 'turbojpeg.dll') (Read-ReleasePin (Join-Path $root 'native/turbojpeg.sha256'))
+Assert-ReleaseHash (Join-Path $ReleaseDirectory 'onnxruntime.dll') (Read-ReleasePin (Join-Path $root 'native/onnxruntime.sha256'))
+Assert-ReleaseHash (Join-Path $ReleaseDirectory 'DirectML.dll') (Read-ReleasePin (Join-Path $root 'native/directml.sha256'))
 Assert-ReleaseHash (Join-Path $ReleaseDirectory 'LibRaw-SOURCE.zip') (Read-ReleasePin (Join-Path $root 'native/libraw.package.sha256'))
 $map = @{
     'LibRaw-LICENSE.LGPL'='native/libraw/LICENSE.LGPL'; 'LibRaw-LICENSE.CDDL'='native/libraw/LICENSE.CDDL';
@@ -38,6 +42,7 @@ $map = @{
     'Languages/en.json'='assets/languages/en.json'; 'Languages/vi.json'='assets/languages/vi.json'
 }
 foreach ($name in $lensData.Keys) { $map[$name] = $lensData[$name] }
+foreach ($name in $aiLicences) { $map[$name] = "target/release-inputs/ai-licences/$name" }
 foreach ($name in $map.Keys) {
     Assert-ReleaseHash (Join-Path $ReleaseDirectory $name) ((Get-FileHash -LiteralPath (Join-Path $root $map[$name]) -Algorithm SHA256).Hash)
 }
@@ -47,4 +52,5 @@ $exe = Join-Path $ReleaseDirectory 'PhotoReviewRs.exe'
 $length = (Get-Item -LiteralPath $exe).Length
 if ($length -lt [long]$policy.min_bytes -or $length -gt [long]$policy.max_bytes) { throw "Implausible exe length: $length" }
 Assert-ReleasePe $exe $Version
+Assert-ReleaseAmd64 ([IO.File]::ReadAllBytes((Join-Path $ReleaseDirectory 'PhotoReviewAi.exe')))
 Write-Output 'PASS: release hashes, notices, layout, measured size, icon, manifest and exact version'

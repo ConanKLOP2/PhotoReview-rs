@@ -10,6 +10,7 @@ use pr_app::coordinators::ai::{
     AiAdapter, AiDevice, AiEngine, AiError, AiFailure, AiFeature, AiJobs, AiMemory, AiNoiseRequest, AiOutput,
     AiRefusal, AiRequest, AiStage, AiStateStore, AiUnavailable,
 };
+use pr_app::localization::ai_texts::failure_text;
 use pr_core::abstractions::{FileStat, FileSystem};
 use pr_core::edit::blob_store::BlobKey;
 use pr_core::sync::CancelToken;
@@ -268,6 +269,19 @@ fn what_is_missing_is_said_before_the_start() {
         assert_eq!(rig.run(noise()).err(), Some(AiFailure::Unavailable(reason)));
     }
     assert!(rig.calls().is_empty());
+}
+
+#[test]
+fn a_build_without_the_ai_files_does_not_ask_for_a_new_install() {
+    let missing = AiFailure::Unavailable(AiUnavailable::FilesMissing);
+    assert_eq!(
+        failure_text("en", &missing).as_deref(),
+        Some("This build of the app has no AI tools")
+    );
+    assert_eq!(
+        failure_text("vi", &missing).as_deref(),
+        Some("Bản này của ứng dụng không có công cụ AI")
+    );
 }
 
 #[test]

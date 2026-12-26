@@ -36,6 +36,8 @@ const BLOCK: usize = 64 * 1024;
 const PART: &str = ".part";
 const TAG: &str = ".part.etag";
 const COPY: &str = ".copy";
+/// How the worker's optimized copy of a model ends: `<sha256>.ort-<runtime>.<device>` and one of these.
+const OPTIMIZED: [&str; 3] = [".opt.onnx", ".opt.sha256", ".opt.partial"];
 const BUILTIN: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/ai/models.json"));
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -411,7 +413,8 @@ impl ModelStore {
         Ok(target)
     }
 
-    /// Deletes the files of one listed model and nothing else; a link is left alone and reported.
+    /// Deletes the files of one listed model, the worker's optimized copies of it, and nothing else; a link under one
+    /// of the model's own names is left alone and reported.
     pub fn remove(&self, id: &str) -> Result<(), ModelError> {
         let model = self.model(id)?;
         if !self.folder_exists()? {
@@ -421,6 +424,17 @@ impl ModelStore {
             let path = self.named(model, suffix);
             if plain_file(&path)?.is_some() {
                 remove_if_present(&path)?;
+            }
+        }
+        let prefix = format!("{}.ort-", model.sha256.to_ascii_lowercase());
+        for entry in fs::read_dir(&self.folder)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if name.starts_with(&prefix)
+                && OPTIMIZED.iter().any(|end| name.ends_with(end))
+                && entry.file_type()?.is_file()
+            {
+                remove_if_present(&entry.path())?;
             }
         }
         Ok(())

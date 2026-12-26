@@ -25,6 +25,12 @@ function Get-ReleaseLensData([string]$Root) {
     foreach ($file in $files) { $map["Lensfun/db/$($file.Name)"] = "assets/lensfun/db/$($file.Name)" }
     return $map
 }
+# The licence files of the AI runtime, taken from the pinned packages by fetch-release-native.ps1: shipped name = package entry.
+function Get-ReleaseAiLicences([string]$Runtime) {
+    if ($Runtime -ceq 'onnxruntime') { return @{ 'onnxruntime-LICENSE.txt'='LICENSE'; 'onnxruntime-ThirdPartyNotices.txt'='ThirdPartyNotices.txt' } }
+    if ($Runtime -ceq 'directml') { return @{ 'DirectML-LICENSE.txt'='LICENSE.txt'; 'DirectML-LICENSE-CODE.txt'='LICENSE-CODE.txt'; 'DirectML-ThirdPartyNotices.txt'='ThirdPartyNotices.txt' } }
+    return @{}
+}
 function Expand-ReleaseArchive([string]$Package, [string]$Destination) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $root = [IO.Path]::GetFullPath($Destination).TrimEnd('\') + '\'

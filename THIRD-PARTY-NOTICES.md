@@ -22,6 +22,39 @@ This project incorporates components from the open source software projects list
 
 ---
 
+## ONNX Runtime
+
+- **Project URL:** https://github.com/microsoft/onnxruntime
+- **Version:** 1.24.4, DirectML build (NuGet package `Microsoft.ML.OnnxRuntime.DirectML`), shipped unmodified as `onnxruntime.dll`.
+- **License:** MIT, Copyright (c) Microsoft Corporation. The package's texts ship as `onnxruntime-LICENSE.txt` and `onnxruntime-ThirdPartyNotices.txt`.
+- **Use:** runs the local AI models inside `PhotoReviewAi.exe`. It needs the Microsoft Visual C++ 2015-2022 x64 runtime, which does not ship with the app.
+
+---
+
+## DirectML
+
+- **Project URL:** https://github.com/microsoft/DirectML
+- **Version:** 1.15.4 (NuGet package `Microsoft.AI.DirectML`), shipped unmodified as `DirectML.dll`.
+- **License:** Microsoft Software License Terms, Microsoft DirectX Machine Learning (DirectML): redistributed only as part of this application, not on its own. The package's texts ship as `DirectML-LICENSE.txt`, `DirectML-LICENSE-CODE.txt` and `DirectML-ThirdPartyNotices.txt`.
+- **Use:** graphics card acceleration of the AI models.
+
+---
+
+## AI models (not included)
+
+No model file ships with the app. A model is used only after the user installs it, and only when its SHA-256 is the one the app lists (`assets/ai/models.json`).
+
+| Model | Used for | Licence | Files measured with come from |
+|---|---|---|---|
+| BiRefNet (lite) | select subject | MIT | https://github.com/ZhengPeng7/BiRefNet (release `v1`) |
+| DETR ResNet-50 panoptic | select sky | Apache-2.0 | https://huggingface.co/Xenova/detr-resnet-50-panoptic (ONNX export) |
+| LaMa | remove object | Apache-2.0 | https://huggingface.co/Carve/LaMa-ONNX |
+| RawNIND (linear) | AI noise reduction | CC BY 4.0 | https://huggingface.co/contactakashagarwal1/afterclick-rawnind-linear-onnx |
+
+Authors to credit: **[TO BE CONFIRMED BEFORE RELEASE]** for each of the four models.
+
+---
+
 ## DNG technology
 
 This product includes DNG technology under license by Adobe.

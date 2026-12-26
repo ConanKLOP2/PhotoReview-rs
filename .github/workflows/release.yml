@@ -108,6 +108,14 @@ jobs:
           if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Missing PhotoReviewRs.exe' }
           $v = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
           if ($v -cne $env:PHOTOREVIEW_RS_VERSION) { throw "Exe version $v differs from tag" }
+          # The AI worker is built on its own so that its crates cannot change the features of the app's dependencies.
+          cargo build --release --locked -p pr-ai-worker
+          if ($LASTEXITCODE -ne 0) { throw 'AI worker build failed' }
+          if (-not (Test-Path -LiteralPath 'target/release/PhotoReviewAi.exe' -PathType Leaf)) { throw 'Missing PhotoReviewAi.exe' }
+          # The shipped worker, not the debug one cargo test links.
+          $env:PHOTOREVIEW_RS_AI_EXE = Join-Path (Get-Location) 'target/release/PhotoReviewAi.exe'
+          cargo test -p pr-ai-worker --locked --test it -- exe_imports
+          if ($LASTEXITCODE -ne 0) { throw 'AI worker import checks failed' }
 
       - name: Fetch and verify pinned native inputs
         shell: pwsh
@@ -146,6 +154,17 @@ jobs:
           ./tools/stage-release.ps1 -Version $env:TAG.Substring(1)
           ./tools/verify-release-native.ps1 -ReleaseDirectory release-stage -Version $env:TAG.Substring(1)
 
+      # Needs no window, GPU or model: the staged worker loads the staged DirectML.dll and onnxruntime.dll.
+      - name: Smoke AI worker and runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Start-Process -FilePath (Join-Path (Resolve-Path 'release-stage') 'PhotoReviewAi.exe') -ArgumentList 'check' -PassThru -NoNewWindow
+          $processHandle = $p.Handle
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); $p.WaitForExit(); throw 'AI worker check timed out' }
+          $p.WaitForExit()
+          if ($p.ExitCode -ne 0) { throw "AI worker check exited $($p.ExitCode)" }
+
       # windows-latest has a non-interactive session; a Direct2D window smoke may fail here.
       # D-W10release-8: disable only with a maintainer-machine result supplied in smoke_result.
       - name: Smoke native exe
@@ -181,6 +200,7 @@ jobs:
           $sourceHash = (Get-Content -LiteralPath 'native/libraw.package.sha256' -Raw).Trim()
           $notice = 'Unsigned Windows x64 release. Installer-less zip; no file association changes. Automatic/manual update discovery is disabled pending the Rust feed decision. PhotoReviewRs is a separate app. Finish pending undo/recovery in the app that started it. LibRaw is dynamically linked; its licence, notice and corresponding-source archive are in the zip.'
           $notice += " LibRaw-SOURCE.zip is the unmodified LibRaw-0.22.2-Win64.zip, SHA-256 $sourceHash, included in this release zip as a durable corresponding-source asset."
+          $notice += ' The AI tools run in PhotoReviewAi.exe with ONNX Runtime 1.24.4 and DirectML 1.15.4 (their licences are in the zip). They need Windows 10 version 1903 or newer and the Microsoft Visual C++ 2015-2022 x64 runtime. No model is in the zip and none is published for download yet: a model is installed from a file inside the app; THIRD-PARTY-NOTICES.md names the models.'
           $smoke = if ($env:RUN_SMOKE -eq 'true') { 'Runner smoke: PhotoReviewRs.exe --smoke exited 0.' } else { "Maintainer smoke: $($env:SMOKE_RESULT)" }
           [IO.File]::WriteAllText((Join-Path (Get-Location) 'release-notes-head.md'), "$notice`n`n$smoke", [Text.UTF8Encoding]::new($false))
 

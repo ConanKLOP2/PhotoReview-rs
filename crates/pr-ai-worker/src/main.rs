@@ -1,6 +1,6 @@
 //! Worker process that runs the local AI models.
 //!
-//! Commands: `serve`, `measure`, `adapters`, `score`. The runtime is loaded from the folder of the executable only.
+//! Commands: `serve`, `check` (the runtime beside the executable loads), `measure`, `adapters`, `score`. The runtime is loaded from the folder of the executable only.
 //! The exit code of a handled failure names the step. A crash (a GPU driver can take the process down) has no such
 //! code: the last line of the log names the step then.
 
@@ -126,12 +126,16 @@ fn run(raw: &[String], exe_dir: &Path) -> Result<(), Failure> {
     let (command, rest) = raw.split_first().ok_or_else(|| {
         Failure::new(
             EXIT_USAGE,
-            "usage: PhotoReviewAi serve|measure|adapters|score [options]",
+            "usage: PhotoReviewAi serve|check|measure|adapters|score [options]",
         )
     })?;
     let args = Args::parse(rest)?;
     match command.as_str() {
         "serve" => serve::run(exe_dir),
+        "check" => {
+            session::check_runtime(exe_dir)?;
+            session::load_runtime(exe_dir, &mut Log::stderr()).map(drop)
+        }
         "measure" => measure::run(&args, exe_dir),
         "adapters" => measure::adapters(&args),
         "score" => score::run(&args),
@@ -178,6 +182,12 @@ mod tests {
         .unwrap_err();
         assert_eq!(failure.code, EXIT_RUNTIME_MISSING);
         assert!(failure.message.starts_with("runtime missing"), "{}", failure.message);
+    }
+
+    #[test]
+    fn check_without_the_runtime_answers_runtime_missing() {
+        let failure = run(&words("check"), Path::new("no-such-folder")).unwrap_err();
+        assert_eq!(failure.code, EXIT_RUNTIME_MISSING);
     }
 
     #[test]

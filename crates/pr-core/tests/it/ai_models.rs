@@ -454,6 +454,34 @@ fn remove_deletes_only_the_files_of_the_list() {
 }
 
 #[test]
+fn remove_deletes_the_optimized_copies_of_the_model() {
+    let root = TempRoot::new("ai-remove-copies");
+    let store = store(&root);
+    std::fs::create_dir_all(store.folder()).expect("folder");
+    let digest = model().sha256.to_ascii_lowercase();
+    let other = "0".repeat(64);
+    let kept = [
+        format!("{other}.ort-0a1b2c3d.cpu.opt.onnx"),
+        format!("{digest}.ort-0a1b2c3d.cpu.txt"),
+        format!("{digest}.opt.onnx"),
+    ];
+    let copies = [
+        format!("{digest}.ort-0a1b2c3d.cpu.opt.onnx"),
+        format!("{digest}.ort-0a1b2c3d.cpu.opt.sha256"),
+        format!("{digest}.ort-99999999.dml1.opt.partial"),
+    ];
+    for name in kept.iter().chain(&copies) {
+        std::fs::write(store.folder().join(name), b"x").expect("file");
+    }
+
+    store.remove("m").expect("remove");
+
+    let mut left = kept.to_vec();
+    left.sort();
+    assert_eq!(names(&store), left);
+}
+
+#[test]
 fn the_list_refuses_what_a_download_must_not_do() {
     models::builtin().expect("the shipped list is valid");
     type Change = fn(&mut ModelFile);
