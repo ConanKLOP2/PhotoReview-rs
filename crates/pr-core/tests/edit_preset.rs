@@ -217,7 +217,7 @@ fn new_values_out_of_range_are_clamped() {
         ..DevelopTone::default()
     };
     let values = PresetValues {
-        develop: wild,
+        develop: wild.clone(),
         ..PresetValues::default()
     };
     assert_eq!(values.clamped().develop, wild.clamped());
@@ -300,19 +300,19 @@ fn a_develop_object_without_a_stamp_counts_as_absent() {
 #[test]
 fn unknown_keys_inside_develop_survive_a_replacement() {
     let f = Fixture::new();
-    f.put(br#"{"version":1,"presets":[{"name":"a","develop":{"grain":3,"stamp":{}}}]}"#);
+    f.put(br#"{"version":1,"presets":[{"name":"a","develop":{"future_value":3,"stamp":{}}}]}"#);
     let store = f.store();
     let loaded = store.load().expect("load");
 
     store.save("a", developed(2), Some(&loaded[0])).expect("replace");
-    assert_eq!(json(&f.text())["presets"][0]["develop"]["grain"], 3);
+    assert_eq!(json(&f.text())["presets"][0]["develop"]["future_value"], 3);
 
     let old = preset("a", developed(2));
     store.save("a", values(2, 0, 0, 0), Some(&old)).expect("reset");
     let develop = json(&f.text())["presets"][0]["develop"].clone();
     assert_eq!(
         develop,
-        json(r#"{"grain":3,"stamp":{"exposure":2,"temperature":0,"tint":0,"contrast":0}}"#)
+        json(r#"{"future_value":3,"stamp":{"exposure":2,"temperature":0,"tint":0,"contrast":0}}"#)
     );
 }
 
@@ -762,7 +762,7 @@ fn each_group_of_pixel_values_alone_writes_the_marker() {
             develop,
             ..PresetValues::default()
         };
-        save(&f.store(), "a", values);
+        save(&f.store(), "a", values.clone());
 
         assert_eq!(json(&f.text())["presets"][0]["develop"]["stamp"]["fields"], 2);
         assert_eq!(f.store().load().expect("load"), [preset("a", values)]);
@@ -783,7 +783,7 @@ fn local_contrast_is_saved_under_its_own_marker_and_loaded_again() {
         ..PresetValues::default()
     };
 
-    save(&f.store(), "a", values);
+    save(&f.store(), "a", values.clone());
 
     let develop = json(&f.text())["presets"][0]["develop"].clone();
     assert_eq!(develop["clarity"], 35);
@@ -825,7 +825,7 @@ fn haze_removal_and_surface_detail_are_saved_under_their_own_marker_and_loaded_a
             ..PresetValues::default()
         };
 
-        save(&f.store(), "a", values);
+        save(&f.store(), "a", values.clone());
 
         assert_eq!(json(&f.text())["presets"][0]["develop"]["stamp"]["fields"], 4);
         assert_eq!(f.store().load().expect("load"), [preset("a", values)]);
@@ -871,7 +871,7 @@ fn a_preset_replaced_by_the_released_build_drops_the_stale_pixel_values() {
         ..DevelopTone::default()
     };
     let mut value = json(&f.text());
-    replaced_by_released_build(&mut value["presets"][0], values(8, 0, 0, 0), old_tone);
+    replaced_by_released_build(&mut value["presets"][0], values(8, 0, 0, 0), old_tone.clone());
     f.put(value.to_string().as_bytes());
 
     let loaded = PresetValues {

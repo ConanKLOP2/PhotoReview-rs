@@ -281,7 +281,7 @@ fn paint_looks() -> [(&'static str, Look); 3] {
         (
             "colour",
             Look {
-                develop: saturated,
+                develop: saturated.clone(),
                 ..Look::default()
             },
         ),

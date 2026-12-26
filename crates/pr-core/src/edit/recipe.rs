@@ -162,7 +162,7 @@ impl Presence {
 }
 
 /// The light, colour and curve values added after the first four sliders, each `-100..=100`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DevelopTone {
     pub highlights: i32,
     pub shadows: i32,
@@ -181,7 +181,7 @@ pub struct DevelopTone {
 impl DevelopTone {
     /// Every value inside its range.
     #[must_use]
-    pub fn clamped(self) -> Self {
+    pub fn clamped(&self) -> Self {
         let clamp = |value: i32| value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
         Self {
             highlights: clamp(self.highlights),
@@ -606,7 +606,7 @@ impl EditRecipe {
             locals: _,
         } = self;
         DevelopSet {
-            tone: *develop,
+            tone: develop.clone(),
             geometry: *geometry,
             lens: *lens,
             raw: *raw,

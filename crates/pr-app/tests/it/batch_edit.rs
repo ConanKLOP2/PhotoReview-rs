@@ -392,7 +392,7 @@ fn a_preset_needs_nothing_copied() {
         ..PresetValues::default()
     };
 
-    rig.apply(&EditAction::ApplyPreset(values));
+    rig.apply(&EditAction::ApplyPreset(values.clone()));
 
     assert_eq!(
         rig.questions(),

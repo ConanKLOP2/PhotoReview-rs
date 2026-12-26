@@ -306,13 +306,12 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
 /// local adjustments ([`locals_process`]).
 fn needed_process(set: &DevelopSet) -> u64 {
     let raw = set.raw.clamped();
-    if raw.profile > 0 {
-        PROFILE_PROCESS
-    } else if raw.is_on() {
-        RAW_PROCESS
-    } else {
-        1
-    }
+    // Every need is listed here; the highest wins, so the order says nothing.
+    [(raw.is_on(), RAW_PROCESS), (raw.profile > 0, PROFILE_PROCESS)]
+        .into_iter()
+        .filter_map(|(needed, process)| needed.then_some(process))
+        .max()
+        .unwrap_or(1)
 }
 
 /// Whether the object holds something this build must not lose.
@@ -452,9 +451,27 @@ mod tests {
     }
 
     #[test]
+    fn the_process_is_the_highest_one_a_value_needs() {
+        let with = |source, profile| DevelopSet {
+            raw: RawRecipe {
+                source,
+                profile,
+                ..RawRecipe::default()
+            },
+            ..DevelopSet::default()
+        };
+
+        assert_eq!(needed_process(&with(1, 1)), PROFILE_PROCESS);
+        assert_eq!(needed_process(&with(1, 0)), RAW_PROCESS);
+        // Without sensor development the profile means nothing.
+        assert_eq!(needed_process(&with(0, 1)), 1);
+        assert_eq!(needed_process(&DevelopSet::default()), 1);
+    }
+
+    #[test]
     fn unknown_keys_survive_a_write_and_are_reported() {
         let mut fields = Map::new();
-        fields.insert("grain".into(), 7.into());
+        fields.insert("future_value".into(), 7.into());
         fields.insert("process".into(), 1.into());
         assert!(has_unknown_keys(&fields));
         let set = all_values();
@@ -462,7 +479,7 @@ mod tests {
         write(&mut fields, &set);
         write(&mut fields, &DevelopSet::default());
 
-        assert_eq!(Value::Object(fields), json!({"grain": 7}));
+        assert_eq!(Value::Object(fields), json!({"future_value": 7}));
         assert!(!has_unknown_keys(&written(&set)));
     }
 

@@ -173,7 +173,7 @@ fn apply_menu(menu: &mut EditMenu, state: &EditMenuState) -> Option<MenuItemMode
             MenuItemKind::Command,
             shorten(&preset.name),
             state.ready,
-            EditAction::ApplyPreset(preset.values),
+            EditAction::ApplyPreset(preset.values.clone()),
         ));
     }
     let left_out = state.presets.len().saturating_sub(MAX_VALUES);

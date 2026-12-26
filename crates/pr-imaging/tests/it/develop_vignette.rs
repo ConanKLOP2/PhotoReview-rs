@@ -235,6 +235,14 @@ fn the_vignette_comes_after_sharpening() {
             assert_eq!(at(&with, x, y), map.apply(x, y, at(without, x, y)), "at {x},{y}");
         }
     }
+    let owned = render_look_owned(
+        Arc::new(patterned(96, 64)),
+        &both,
+        RenderScale::FULL,
+        &CancelToken::none(),
+    )
+    .expect("render");
+    assert_same(&owned, &with, "owned");
 }
 
 #[test]

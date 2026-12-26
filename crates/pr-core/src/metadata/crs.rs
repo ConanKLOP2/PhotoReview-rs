@@ -29,7 +29,7 @@ const PROCESS_VERSION: &str = "11.0";
 const CURVE_REACH: i32 = 12;
 
 /// The values of one photo that another program can take over. Each has the range of the recipe.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct ToneSettings {
     /// Hundredths of an EV.
     pub exposure: i32,

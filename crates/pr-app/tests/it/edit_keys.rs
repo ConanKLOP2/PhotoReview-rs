@@ -380,7 +380,7 @@ fn every_light_and_colour_value_has_its_own_field_steps_and_range() {
         assert_eq!(param.range(), (-100, 100));
         recipe = param.set_to(recipe, value);
     }
-    let tone = recipe.develop;
+    let tone = &recipe.develop;
     assert_eq!(
         [
             tone.highlights,
