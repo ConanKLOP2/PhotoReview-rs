@@ -17,7 +17,7 @@
 //! The released build replaces a preset by writing a new stamp of the four values and keeps the `develop` keys it does
 //! not know. So a stamp of a preset with colour mix, sharpening, noise reduction or vignette also holds `"fields": 2`,
 //! and without it those values count as 0. Local contrast came later and needs `"fields": 3` in the same way, haze removal
-//! and surface detail `"fields": 4`, the curves of free points `"fields": 5`.
+//! and surface detail `"fields": 4`, the curves of free points `"fields": 5`, colour grading `"fields": 6`.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -27,7 +27,7 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 
 use super::develop_json;
-use super::recipe::{ColorMix, Detail, DevelopSet, DevelopTone, EditRecipe, LensRecipe, Presence, Vignette};
+use super::recipe::{ColorMix, Detail, DevelopSet, DevelopTone, EditRecipe, Grading, LensRecipe, Presence, Vignette};
 use super::store::slider;
 use crate::abstractions::FileSystem;
 use crate::library::json_store::{JsonStore, StoreError};
@@ -56,6 +56,8 @@ const FIELDS_PRESENCE: u64 = 3;
 const FIELDS_HAZE_TEXTURE: u64 = 4;
 /// The marker of the curves of free points; it covers the values of the earlier ones.
 const FIELDS_CURVES: u64 = 5;
+/// The marker of colour grading; it covers the values of the earlier ones.
+const FIELDS_GRADING: u64 = 6;
 
 /// The values a preset or a copy carries. Applying them sets all of them; nothing is added to what was there.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -207,11 +209,18 @@ fn read_develop(item: &Map<String, Value>, first: &PresetValues) -> Option<Devel
     }
     let marker = stamp.and_then(|stamp| stamp.get(FIELDS)).and_then(Value::as_u64);
     let mut develop = develop.clone();
-    let stale = marker.is_none_or(|marker| marker < FIELDS_CURVES);
-    if let Some(fields) = develop.as_object_mut().filter(|_| stale) {
-        // Before reading: left-over points would take the place of the curve the older build wrote, then be dropped.
-        for key in develop_json::CURVE_KEYS {
-            fields.remove(key);
+    if let Some(fields) = develop.as_object_mut() {
+        // Before reading: left-over points would take the place of the curve the older build wrote, and a left-over of
+        // a wrong shape would make the preset unreadable.
+        if marker.is_none_or(|marker| marker < FIELDS_CURVES) {
+            for key in develop_json::CURVE_KEYS {
+                fields.remove(key);
+            }
+        }
+        if marker.is_none_or(|marker| marker < FIELDS_GRADING) {
+            for key in develop_json::GRADE_KEYS {
+                fields.remove(key);
+            }
         }
     }
     let mut tone = develop_json::read(&develop).ok()?.tone;
@@ -310,7 +319,9 @@ fn fill_develop(item: &mut Map<String, Value>, values: &PresetValues) {
         let mut stamp = Map::new();
         fill_first(&mut stamp, values);
         let tone = &values.develop;
-        let marker = if tone.curves.is_some() {
+        let marker = if tone.grading != Grading::default() {
+            Some(FIELDS_GRADING)
+        } else if tone.curves.is_some() {
             Some(FIELDS_CURVES)
         } else if tone.presence.dehaze != 0 || tone.presence.texture != 0 {
             Some(FIELDS_HAZE_TEXTURE)

@@ -40,6 +40,7 @@ fn left_out_name(code: &str, what: LeftOut) -> String {
         LeftOut::Spots => ("spot removal", "xoá điểm"),
         LeftOut::ChannelCurves => ("channel curves", "đường cong từng kênh màu"),
         LeftOut::ColourMix => ("colour mix", "trộn màu"),
+        LeftOut::ColourGrading => ("colour grading", "phân cấp màu"),
         LeftOut::Clarity => ("local contrast", "tương phản cục bộ"),
         LeftOut::Dehaze => ("haze removal", "khử mù"),
         LeftOut::Texture => ("surface detail", "chi tiết bề mặt"),

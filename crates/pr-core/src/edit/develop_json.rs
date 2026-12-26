@@ -1,6 +1,8 @@
 //! Rust-only, no C# counterpart (ADR-D-2026-12-24): the `develop` object that an entry of `edits.json` or a preset holds
 //! beside the four first values.
 //!
+//! `grade_hue`, `grade_saturation` and `grade_luminance` are arrays of the four ranges of a [`Grading`].
+//!
 //! `curve_points`, `curve_red`, `curve_green` and `curve_blue` are flat arrays `[x0, y0, x1, y1, ...]` of a
 //! [`PointCurve`].
 //!
@@ -23,8 +25,8 @@ use serde_json::{Map, Value};
 
 use super::local_store::LocalsKey;
 use super::recipe::{
-    COLOR_BANDS, CURVE_POINTS_MAX, CURVE_UNIT, ColorMix, Curves, Detail, DevelopSet, DevelopTone, Geometry, LensRecipe,
-    PointCurve, Presence, RawRecipe, Vignette,
+    COLOR_BANDS, CURVE_POINTS_MAX, CURVE_UNIT, ColorMix, Curves, Detail, DevelopSet, DevelopTone, GRADING_RANGES,
+    Geometry, Grading, LensRecipe, PointCurve, Presence, RawRecipe, Vignette,
 };
 
 /// The newest `process` this build renders.
@@ -59,6 +61,19 @@ const STRAIGHTEN: &str = "straighten";
 const HSL_HUE: &str = "hsl_hue";
 const HSL_SATURATION: &str = "hsl_saturation";
 const HSL_LUMINANCE: &str = "hsl_luminance";
+const GRADE_HUE: &str = "grade_hue";
+const GRADE_SATURATION: &str = "grade_saturation";
+const GRADE_LUMINANCE: &str = "grade_luminance";
+const GRADE_BLENDING: &str = "grade_blending";
+const GRADE_BALANCE: &str = "grade_balance";
+/// The keys of colour grading.
+pub(super) const GRADE_KEYS: [&str; 5] = [
+    GRADE_HUE,
+    GRADE_SATURATION,
+    GRADE_LUMINANCE,
+    GRADE_BLENDING,
+    GRADE_BALANCE,
+];
 const SHARPEN: &str = "sharpen";
 const SHARPEN_RADIUS: &str = "sharpen_radius";
 const SHARPEN_THRESHOLD: &str = "sharpen_threshold";
@@ -85,7 +100,7 @@ const RAW_RECOVERY: &str = "raw_recovery";
 const LENS_PROFILE: &str = "lens_profile";
 const PROCESS: &str = "process";
 const LOCALS: &str = "locals";
-const KNOWN: [&str; 42] = [
+const KNOWN: [&str; 47] = [
     HIGHLIGHTS,
     SHADOWS,
     WHITES,
@@ -102,6 +117,11 @@ const KNOWN: [&str; 42] = [
     HSL_HUE,
     HSL_SATURATION,
     HSL_LUMINANCE,
+    GRADE_HUE,
+    GRADE_SATURATION,
+    GRADE_LUMINANCE,
+    GRADE_BLENDING,
+    GRADE_BALANCE,
     SHARPEN,
     SHARPEN_RADIUS,
     SHARPEN_THRESHOLD,
@@ -162,6 +182,15 @@ pub(super) fn read_up_to(develop: &Value, newest: u64) -> Result<DevelopSet, Unr
             hue: numbers::<COLOR_BANDS>(fields, HSL_HUE)?.map(ColorMix::level),
             saturation: numbers::<COLOR_BANDS>(fields, HSL_SATURATION)?.map(ColorMix::level),
             luminance: numbers::<COLOR_BANDS>(fields, HSL_LUMINANCE)?.map(ColorMix::level),
+        },
+        grading: Grading {
+            // Inside one turn first, so the narrowing cannot fail.
+            hue: numbers::<GRADING_RANGES>(fields, GRADE_HUE)?
+                .map(|hue| i16::try_from(hue.rem_euclid(360)).unwrap_or(0)),
+            saturation: numbers::<GRADING_RANGES>(fields, GRADE_SATURATION)?.map(ColorMix::level),
+            luminance: numbers::<GRADING_RANGES>(fields, GRADE_LUMINANCE)?.map(ColorMix::level),
+            blending: ColorMix::level(value(GRADE_BLENDING)?),
+            balance: ColorMix::level(value(GRADE_BALANCE)?),
         },
         detail: Detail {
             sharpen: value(SHARPEN)?,
@@ -263,6 +292,8 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
         (SATURATION, tone.saturation),
         (TURNS, geometry.turns),
         (STRAIGHTEN, geometry.straighten),
+        (GRADE_BLENDING, i32::from(tone.grading.blending)),
+        (GRADE_BALANCE, i32::from(tone.grading.balance)),
         (SHARPEN, tone.detail.sharpen),
         (SHARPEN_RADIUS, tone.detail.radius),
         (SHARPEN_THRESHOLD, tone.detail.threshold),
@@ -319,6 +350,17 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
             fields.remove(key);
         } else {
             fields.insert(key.into(), bands.to_vec().into());
+        }
+    }
+    for (key, ranges) in [
+        (GRADE_HUE, tone.grading.hue.map(i32::from)),
+        (GRADE_SATURATION, tone.grading.saturation.map(i32::from)),
+        (GRADE_LUMINANCE, tone.grading.luminance.map(i32::from)),
+    ] {
+        if ranges == [0; GRADING_RANGES] {
+            fields.remove(key);
+        } else {
+            fields.insert(key.into(), ranges.to_vec().into());
         }
     }
     // Absent means the first process.
@@ -433,6 +475,13 @@ mod tests {
                 saturation: [-9, -10, -11, -12, -13, -14, -15, -16],
                 luminance: [17, 18, 19, 20, 21, 22, 23, 24],
             },
+            grading: Grading {
+                hue: [40, 41, 42, 359],
+                saturation: [43, 44, 45, 46],
+                luminance: [-47, 48, -49, 50],
+                blending: -45,
+                balance: 52,
+            },
             detail: Detail {
                 sharpen: 25,
                 radius: -3,
@@ -492,21 +541,25 @@ mod tests {
         let object = Value::Object(written(&set));
 
         assert_eq!(read(&object), Ok(set));
-        assert_eq!(
-            object,
-            json!({"highlights": -40, "shadows": 30, "whites": 20, "blacks": -10, "vibrance": 50,
+        // As text: `json!` stops at so many entries.
+        let expected: Value = serde_json::from_str(
+            r#"{"highlights": -40, "shadows": 30, "whites": 20, "blacks": -10, "vibrance": 50,
                 "saturation": -60, "curve": [1, -2, 3], "turns": 3, "straighten": -120,
                 "hsl_hue": [1, 2, 3, 4, 5, 6, 7, 8],
                 "hsl_saturation": [-9, -10, -11, -12, -13, -14, -15, -16],
                 "hsl_luminance": [17, 18, 19, 20, 21, 22, 23, 24],
+                "grade_hue": [40, 41, 42, 359], "grade_saturation": [43, 44, 45, 46],
+                "grade_luminance": [-47, 48, -49, 50], "grade_blending": -45, "grade_balance": 52,
                 "sharpen": 25, "sharpen_radius": -3, "sharpen_threshold": 26, "noise_luminance": 27,
                 "noise_color": 28, "vignette": -29, "vignette_midpoint": 31, "vignette_feather": -32, "clarity": -33,
                 "dehaze": 34, "texture": -35, "lens_distortion": -34, "lens_ca_red": 35, "lens_ca_blue": -36,
                 "lens_falloff": 37, "lens_falloff_mid": -38, "lens_defringe": 39, "lens_database": 1,
                 "raw_source": 1,
                 "raw_exposure": -150, "raw_temperature": 12, "raw_tint": -13, "raw_recovery": 60, "lens_profile": 1,
-                "process": 4})
-        );
+                "process": 4}"#,
+        )
+        .expect("json");
+        assert_eq!(object, expected);
     }
 
     #[test]
@@ -640,6 +693,52 @@ mod tests {
                 assert_eq!(read(&Value::Object(fields.clone())), Err(Unreadable), "{fields:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_grading_array_of_another_length_or_type_is_unreadable() {
+        for key in [GRADE_HUE, GRADE_SATURATION, GRADE_LUMINANCE] {
+            for value in [
+                json!([0, 0, 0]),
+                json!([0, 0, 0, 0, 0]),
+                json!([0, 0, "1", 0]),
+                json!(3),
+                json!(null),
+            ] {
+                let mut fields = Map::new();
+                fields.insert(key.into(), value);
+                assert_eq!(read(&Value::Object(fields.clone())), Err(Unreadable), "{fields:?}");
+            }
+        }
+        for key in [GRADE_BLENDING, GRADE_BALANCE] {
+            let mut fields = Map::new();
+            fields.insert(key.into(), "1".into());
+            assert_eq!(read(&Value::Object(fields.clone())), Err(Unreadable), "{fields:?}");
+        }
+    }
+
+    #[test]
+    fn the_grading_values_are_clamped_and_a_hue_goes_round() {
+        let object = json!({"grade_hue": [-1, 360, 725, i64::MIN], "grade_saturation": [-5, 101, 0, u64::MAX],
+            "grade_luminance": [i64::MIN, 101, -101, 0], "grade_blending": 1000, "grade_balance": -1000});
+
+        let grading = read(&object).expect("readable").tone.grading;
+
+        assert_eq!(grading.hue, [359, 0, 5, 232]);
+        assert_eq!(grading.saturation, [0, 100, 0, 100]);
+        assert_eq!(grading.luminance, [-100, 100, -100, 0]);
+        assert_eq!((grading.blending, grading.balance), (50, -100));
+    }
+
+    #[test]
+    fn a_hue_alone_is_kept_without_a_higher_process() {
+        let mut set = DevelopSet::default();
+        set.tone.grading.hue[1] = 200;
+
+        let object = Value::Object(written(&set));
+
+        assert_eq!(object, json!({"grade_hue": [0, 200, 0, 0]}));
+        assert_eq!(read(&object), Ok(set));
     }
 
     #[test]

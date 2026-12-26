@@ -26,6 +26,7 @@ mod develop_dehaze;
 mod develop_detail;
 mod develop_geometry;
 mod develop_golden;
+mod develop_grade;
 mod develop_lens;
 mod develop_lens_database;
 mod develop_lens_profile;
