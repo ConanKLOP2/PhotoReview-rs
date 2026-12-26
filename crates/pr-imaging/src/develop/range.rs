@@ -226,7 +226,7 @@ fn smooth(t: f64) -> f64 {
 }
 
 /// `L`, `a`, `b` of OKLab, the published formulas.
-fn oklab([blue, green, red]: [u8; 3]) -> [f64; 3] {
+pub(super) fn oklab([blue, green, red]: [u8; 3]) -> [f64; 3] {
     let [r, g, b] = [red, green, blue].map(|value| LINEAR[usize::from(value)]);
     let l = (0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b).cbrt();
     let m = (0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b).cbrt();

@@ -6,7 +6,8 @@
 //! small blemishes on fairly even surroundings: a line or a strong edge through a spot smears.
 //!
 //! [`apply_spots`] changes the image in place, spot after spot, so a later spot reads the result of an earlier one.
-//! [`find_source`] chooses a source once; the caller stores it, and it is never searched again for the same spot.
+//! [`find_source`] and [`find_source_avoiding`] choose a source once; the caller stores it, and it is never searched
+//! again for the same spot.
 
 use pr_core::edit::local;
 use pr_core::sync::CancelToken;
@@ -50,6 +51,16 @@ const DIRECTIONS: usize = 16;
 const DISTANCES: [f64; 3] = [2.5, 3.25, 4.0];
 /// Outer edge, in radii, of the ring around a disc whose pixels [`find_source`] compares.
 const RING: f64 = 1.4;
+/// Cells from the middle cell to the edge of the grid of [`inner_penalty`], which has `2 * CELL_REACH + 1` to a side.
+const CELL_REACH: i64 = 2;
+/// Side of that grid.
+const CELLS: usize = 2 * CELL_REACH as usize + 1;
+/// On a smaller disc (radius in pixels) the cells hold too few pixels to tell anything.
+const INNER_MIN_RADIUS: f64 = 5.0;
+/// Weight of [`inner_penalty`] against the ring difference.
+const INNER_WEIGHT: f64 = 4.0;
+/// Parts of the ring around a candidate, centred on the eight directions of the pixel grid.
+const SECTORS: usize = 8;
 
 /// How a spot takes the source pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -233,11 +244,23 @@ pub fn apply_spots(image: &mut PixelBuffer, spots: &[Spot], cancel: &CancelToken
     Ok(())
 }
 
-/// A source for a heal or clone of the disc of `radius` at `target`, or `None` when the photo has no room for one. The
-/// candidates lie in 16 directions at 2.5, 3.25 and 4 radii; a candidate disc is inside the photo and the ring around it
-/// (1.0 to 1.4 radii) does not touch the target disc. The one whose ring differs least (mean squared difference) from the
-/// ring around the target wins; of equals the nearest, then the first clockwise from the right.
+/// [`find_source_avoiding`] with nothing to avoid.
 pub fn find_source(image: &PixelBuffer, target: SpotPoint, radius: i32) -> Result<Option<SpotPoint>, PixelBufferError> {
+    find_source_avoiding(image, target, radius, &[])
+}
+
+/// A source for a heal or clone of the disc of `radius` at `target`, or `None` when the photo has no room for one. The
+/// candidates lie in 16 directions at 2.5, 3.25 and 4 radii; a candidate disc is inside the photo, the ring around it
+/// (1.0 to 1.4 radii) does not touch the target disc and the disc itself overlaps no disc of `avoid` (centre and radius
+/// as of a spot). The lowest score wins: how much the ring differs (mean squared difference) from the ring around the
+/// target, plus four times how far the inside of the candidate leaves the colours of its own ring, so that
+/// a disc holding another blemish loses. Of equals the nearest wins, then the first clockwise from the right.
+pub fn find_source_avoiding(
+    image: &PixelBuffer,
+    target: SpotPoint,
+    radius: i32,
+    avoid: &[(SpotPoint, i32)],
+) -> Result<Option<SpotPoint>, PixelBufferError> {
     let size = Size::of(image);
     let view = View {
         bytes: image.bytes()?,
@@ -260,14 +283,23 @@ pub fn find_source(image: &PixelBuffer, target: SpotPoint, radius: i32) -> Resul
             let (x, y) = (disc.x + across, disc.y + down);
             let inside = x - reach >= 0 && y - reach >= 0 && x + reach < size.width && y + reach < size.height;
             let clear = (across as f64).hypot(down as f64) >= disc.radius + outer;
-            if !inside || !clear {
+            let taken = avoid.iter().any(|&(point, other)| {
+                let other = size.disc(point.clamped(), other.clamp(RADIUS_MIN, RADIUS_MAX));
+                ((x - other.x) as f64).hypot((y - other.y) as f64) < disc.radius + other.radius
+            });
+            if !inside || !clear || taken {
                 continue;
             }
             let Some(difference) = ring_difference(view, disc, outer, (across, down), channels) else {
                 continue;
             };
-            if best.is_none_or(|(least, _, _)| difference < least) {
-                best = Some((difference, x, y));
+            // The penalty is not negative: a ring that already differs as much as the best score cannot win.
+            if best.is_some_and(|(least, _, _)| difference >= least) {
+                continue;
+            }
+            let score = difference + INNER_WEIGHT * inner_penalty(view, Disc { x, y, ..disc }, outer, channels);
+            if best.is_none_or(|(least, _, _)| score < least) {
+                best = Some((score, x, y));
             }
         }
     }
@@ -300,6 +332,93 @@ fn ring_difference(view: View<'_>, disc: Disc, outer: f64, shift: (i64, i64), ch
         }
     }
     (count > 0).then(|| total as f64 / count as f64)
+}
+
+/// How far the inside of `disc`, which lies wholly inside the photo, leaves the colours that the ring around it shows:
+/// the disc is cut by a grid of 5 x 5 square cells, of which those with their centre inside count, and the ring into
+/// eight sectors. The answer is the largest squared distance, summed over the channels, of a cell's mean from the range
+/// of the sectors' means, so that an edge, a gradient or a highlight that the ring crosses too costs nothing. 0 for a
+/// small disc and without a ring pixel inside the photo.
+fn inner_penalty(view: View<'_>, disc: Disc, outer: f64, channels: usize) -> f64 {
+    if disc.radius < INNER_MIN_RADIUS {
+        return 0.0;
+    }
+    let step = 2.0 * disc.radius / CELLS as f64;
+    let cell = |offset: i64| {
+        (offset as f64 / step)
+            .round()
+            .clamp(-(CELL_REACH as f64), CELL_REACH as f64) as i64
+    };
+    let index = |column: i64, row: i64| usize::try_from((row + CELL_REACH) * CELLS as i64 + column + CELL_REACH);
+    let mut cells = [([0u64; PIXEL], 0u64); CELLS * CELLS];
+    let mut sectors = [([0u64; PIXEL], 0u64); SECTORS];
+    let reach = outer.floor() as i64;
+    for down in -reach..=reach {
+        for across in -reach..=reach {
+            let distance = (across as f64).hypot(down as f64);
+            let (x, y) = (disc.x + across, disc.y + down);
+            if distance > outer || !view.size.contains(x, y) {
+                continue;
+            }
+            let part = if distance > disc.radius {
+                sectors.get_mut(sector(across, down))
+            } else {
+                let (column, row) = (cell(across), cell(down));
+                if (column as f64).hypot(row as f64) * step > disc.radius {
+                    continue;
+                }
+                index(column, row).ok().and_then(|at| cells.get_mut(at))
+            };
+            let Some((sum, count)) = part else {
+                continue;
+            };
+            for (total, value) in sum.iter_mut().zip(view.pixel(x, y)) {
+                *total += u64::from(value);
+            }
+            *count += 1;
+        }
+    }
+    let (mut low, mut high) = ([f64::INFINITY; PIXEL], [f64::NEG_INFINITY; PIXEL]);
+    for (sum, count) in sectors.iter().filter(|(_, count)| *count > 0) {
+        for ((low, high), &total) in low.iter_mut().zip(&mut high).zip(sum) {
+            let mean = total as f64 / *count as f64;
+            (*low, *high) = (low.min(mean), high.max(mean));
+        }
+    }
+    // Without a ring pixel there is no range.
+    if low[0] > high[0] {
+        return 0.0;
+    }
+    cells
+        .iter()
+        .filter(|(_, count)| *count > 0)
+        .map(|(sum, count)| {
+            sum.iter()
+                .zip(low)
+                .zip(high)
+                .take(channels)
+                .map(|((&total, low), high)| {
+                    let mean = total as f64 / *count as f64;
+                    let outside = (low - mean).max(mean - high).max(0.0);
+                    outside * outside
+                })
+                .sum::<f64>()
+        })
+        .fold(0.0, f64::max)
+}
+
+/// The sector of the ring that holds the offset, below [`SECTORS`].
+fn sector(across: i64, down: i64) -> usize {
+    let (wide, high) = (across.unsigned_abs() as f64, down.unsigned_abs() as f64);
+    // The tangent of half a sector.
+    let half = std::f64::consts::SQRT_2 - 1.0;
+    if high <= half * wide {
+        usize::from(across > 0)
+    } else if wide <= half * high {
+        2 + usize::from(down > 0)
+    } else {
+        4 + usize::from(across > 0) + 2 * usize::from(down > 0)
+    }
 }
 
 /// The part of the blend at `distance` from the centre: 1 up to `inner`, then a smooth fall to 0 at `radius`.
@@ -556,5 +675,63 @@ impl Area {
 
     fn height(self) -> usize {
         usize::try_from(self.bottom - self.top + 1).unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [`inner_penalty`] of the disc of `radius` at (100, 100) of a grey 200 x 200 image.
+    fn penalty(radius: f64, grey: impl Fn(i64, i64) -> u8) -> f64 {
+        let size = Size {
+            width: 200,
+            height: 200,
+        };
+        let bytes: Vec<u8> = (0..size.height)
+            .flat_map(|y| (0..size.width).map(move |x| (x, y)))
+            .flat_map(|(x, y)| {
+                let value = grey(x, y);
+                [value, value, value, 255]
+            })
+            .collect();
+        let view = View { bytes: &bytes, size };
+        let disc = Disc { x: 100, y: 100, radius };
+        inner_penalty(view, disc, radius * RING, 3)
+    }
+
+    #[test]
+    fn structure_that_the_ring_shows_costs_nothing() {
+        let ramp = |x: i64, _: i64| u8::try_from(x).expect("a byte");
+        assert_eq!(penalty(12.0, ramp), 0.0);
+        assert_eq!(penalty(12.0, |x, y| u8::try_from((x + y) / 2).expect("a byte")), 0.0);
+        assert_eq!(penalty(12.0, |_, y| if y < 105 { 60 } else { 180 }), 0.0);
+    }
+
+    #[test]
+    fn a_band_that_runs_on_through_the_ring_costs_little_beside_a_dot() {
+        let band = penalty(12.0, |_, y| if (96..=104).contains(&y) { 180 } else { 120 });
+        let dot = penalty(12.0, |x, y| {
+            if (x - 100).pow(2) + (y - 100).pow(2) <= 20 {
+                180
+            } else {
+                120
+            }
+        });
+        // The sectors that the band crosses hold a part of its surroundings too.
+        assert!(band * 20.0 < dot, "{band} against {dot}");
+    }
+
+    #[test]
+    fn a_dot_inside_a_clean_ring_costs_unless_the_disc_is_small() {
+        let dotted = |x: i64, y: i64| {
+            if (x - 100).pow(2) + (y - 100).pow(2) <= 4 {
+                10
+            } else {
+                120
+            }
+        };
+        assert!(penalty(12.0, dotted) > 1_000.0);
+        assert_eq!(penalty(4.9, dotted), 0.0);
     }
 }

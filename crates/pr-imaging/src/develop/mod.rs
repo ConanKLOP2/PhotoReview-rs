@@ -11,13 +11,14 @@
 //! [`wide`] is the tone stage for pixels that also change by their place: haze removal, local contrast and surface detail
 //! ([`presence`], from the planes of [`analysis`], which [`plane_cache`] keeps for the screen), the corner light of the
 //! lens, and masks ([`mask`]: weights, tables and brush raster). The patches of removed objects (`patch`) are drawn and
-//! [`spot`] then removes round spots, both before every other stage. [`raw_base`] makes the 8-bit base of a RAW photo
-//! from its linear sensor data. [`neutral`] finds the white balance that makes a spot of the base grey, [`auto`] light,
+//! [`spot`] then removes round spots, both before every other stage ([`blemish`] proposes places for them).
+//! [`raw_base`] makes the 8-bit base of a RAW photo from its linear sensor data. [`neutral`] finds the white balance that makes a spot of the base grey, [`auto`] light,
 //! colour and white balance for the whole photo. [`range`] is what a mask limited by brightness or colour takes from
 //! the photo. [`upright`] finds the perspective from lines drawn on the photo.
 
 pub mod analysis;
 pub mod auto;
+pub mod blemish;
 pub mod color;
 pub mod detail;
 pub mod geometry;
