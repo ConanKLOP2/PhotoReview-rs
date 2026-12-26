@@ -16,6 +16,7 @@ use pr_core::edit::export_settings::{
 fn request(options: ExportOptions, presets: Vec<ExportPreset>) -> ExportDialogRequest {
     ExportDialogRequest {
         options,
+        mark: None,
         presets,
         language: "en".to_owned(),
         scope: "1 photo: a.jpg".to_owned(),
@@ -350,4 +351,19 @@ fn the_texts_exist_in_both_languages() {
         export_dialog_texts::error("vi", ExportDialogError::Size(MarkKind::Text)),
         "Cỡ: 1 đến 20"
     );
+}
+
+#[test]
+fn a_watermark_that_is_off_keeps_its_values_for_when_it_is_chosen_again() {
+    let mark = text_mark();
+    let mut request = request(ExportOptions::default(), Vec::new());
+    request.mark = Some(Arc::new(mark.clone()));
+
+    let mut model = ExportDialogModel::new(&request);
+
+    assert_eq!(model.form.mark, MarkKind::None);
+    assert_eq!(model.options(), Some(ExportOptions::default()));
+    model.form.mark = MarkKind::Text;
+    let chosen = model.options().and_then(|options| options.watermark);
+    assert_eq!(chosen.as_deref(), Some(&mark));
 }

@@ -6,6 +6,8 @@ use pr_core::edit::recipe::{CURVE_MIN_GAP, CURVE_POINTS_MAX, CURVE_UNIT, EditRec
 
 use super::edit::{Gesture, Held};
 use super::state::{ChangeSet, MainViewModel};
+use crate::input::shortcut_router::WorkspaceKeys;
+use crate::localization::curve_texts::{self, CurveText};
 use crate::viewmodels::edit::{CurveChannel, CurvePoint, EditParam};
 
 /// What a drag of the graph holds, as found where it began.
@@ -86,6 +88,68 @@ impl MainViewModel {
     /// The point selected last and its channel; it counts only while the channel has exactly that point.
     pub fn curve_selection(&self) -> Option<(CurveChannel, CurvePoint)> {
         self.edit.session.as_ref().and_then(|session| session.curve_selected)
+    }
+
+    /// The graph shows a selected point, so the recycle key is about that point.
+    pub fn curve_point_armed(&self) -> bool {
+        matches!(
+            self.workspace_keys(),
+            WorkspaceKeys::Develop | WorkspaceKeys::Crop | WorkspaceKeys::Pick
+        ) && !self.is_before_shown()
+            && self.selected_curve_point().is_some()
+    }
+
+    /// The index of the selected point on the shown channel, and how many points that has.
+    fn selected_curve_point(&self) -> Option<(usize, usize)> {
+        let (channel, selected) = self.curve_selection()?;
+        if channel != self.curve_channel() {
+            return None;
+        }
+        let points = channel.points(&self.edit_recipe()?.develop);
+        let index = points.iter().position(|&point| point == selected)?;
+        Some((index, points.len()))
+    }
+
+    /// The recycle key with a selected point. An end point stays, and the status line says so.
+    pub(super) fn curve_delete_key(&mut self) -> ChangeSet {
+        if !self.curve_point_armed() {
+            return ChangeSet::default();
+        }
+        let Some((index, count)) = self.selected_curve_point() else {
+            return ChangeSet::default();
+        };
+        if index == 0 || index.saturating_add(1) >= count {
+            let text = self.with_ctx(|ctx| curve_texts::text_for(ctx.texts.code(), CurveText::EndPointStays));
+            return self.set_edit_status(text);
+        }
+        let Some(photo) = self.edit_photo().map(str::to_owned) else {
+            return ChangeSet::default();
+        };
+        self.curve_delete_selected(&photo, self.folder_load_epoch)
+    }
+
+    /// Forgets the selected point; true when there was one.
+    pub(super) fn drop_curve_selection(&mut self) -> bool {
+        let dropped = self
+            .edit
+            .session
+            .as_mut()
+            .and_then(|session| session.curve_selected.take())
+            .is_some();
+        if dropped {
+            // The graph is drawn without its mark.
+            self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
+        }
+        dropped
+    }
+
+    /// The panel of the curve is not on screen: a point selected on it takes no key any more.
+    pub(crate) fn curve_panel_hidden(&mut self) -> ChangeSet {
+        if self.drop_curve_selection() {
+            self.crop_changed()
+        } else {
+            ChangeSet::default()
+        }
     }
 
     /// Shows the tab of `channel`; the recipe stays.

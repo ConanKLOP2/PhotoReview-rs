@@ -77,6 +77,8 @@ pub struct RouteState {
     pub is_edit_mode: bool,
     /// Rust-only (W4): the workspace keys.
     pub workspace: WorkspaceKeys,
+    /// Rust-only: a point of the tone curve is selected on screen: the recycle key is about it, not the photo.
+    pub curve_point: bool,
 }
 
 impl RouteState {
@@ -94,6 +96,7 @@ impl RouteState {
             survey: SurveyKeys::Off,
             is_edit_mode: false,
             workspace: WorkspaceKeys::Off,
+            curve_point: false,
         }
     }
 }
@@ -503,6 +506,10 @@ impl ShortcutRouter {
         }
         if !state.has_image {
             return None;
+        }
+        // The selected point of the tone curve goes, not the photo.
+        if state.curve_point && bare && is(b.recycle) {
+            return found(ReviewCommand::CURVE_DELETE);
         }
         // Library only: the Loupe and the grid have a selection.
         if modifiers == KeyModifiers::CONTROL

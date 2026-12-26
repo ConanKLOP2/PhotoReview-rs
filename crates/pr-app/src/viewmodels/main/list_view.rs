@@ -109,6 +109,7 @@ pub fn list_view_allows(kind: ReviewCommandType) -> bool {
             | C::RenameFile
             | C::MaskKey
             | C::GuideKey
+            | C::CurveDelete
             | C::ApplyMetadataTemplate
     )
 }

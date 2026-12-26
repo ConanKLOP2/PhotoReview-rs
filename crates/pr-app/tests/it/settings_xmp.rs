@@ -8,10 +8,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
 use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter, SettingsMetadataWriter, SettingsRequest};
 use pr_app::menus::edit::{EditAction, SettingsXmpMenu};
+use pr_app::viewmodels::edit::EditParam;
 use pr_core::abstractions::{FileReplacer, SystemClock};
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
@@ -406,4 +408,30 @@ fn a_switch_off_on_disk_that_this_window_did_not_make_refuses_the_write() {
         "{refused:?}"
     );
     assert!(!root.join("a.xmp").exists());
+}
+
+#[test]
+fn saving_an_edit_without_tone_values_says_the_earlier_settings_stay() {
+    let mut rig = Rig::new(true, brighter());
+    rig.env
+        .vm
+        .set_edit_delay(Arc::new(|_: Duration, cancel: &CancelToken| !cancel.is_canceled()));
+    rig.choose(&EditAction::SaveSettingsXmp);
+    rig.settle();
+    let saved = rig.sidecar("a.xmp").expect("a sidecar");
+
+    // White balance alone is named as left out; with it gone too there is nothing to name.
+    for (param, named) in [(EditParam::Exposure, true), (EditParam::Temperature, false)] {
+        let state = rig.env.vm.edit_menu_state().expect("a quick edit menu");
+        rig.env.vm.edit_set(&state.photo, state.folder_epoch, param, 0);
+        rig.settle();
+        rig.choose(&EditAction::SaveSettingsXmp);
+        rig.settle();
+
+        let status = rig.env.vm.status_text();
+        assert_eq!(status.contains("cannot be written: white balance."), named, "{status}");
+        assert!(status.contains("Remove saved settings"), "{status}");
+        assert_eq!(rig.confirmations(), 1);
+        assert_eq!(rig.sidecar("a.xmp"), Some(saved.clone()));
+    }
 }

@@ -307,6 +307,7 @@ fn the_id_the_dialog_ends_with_picks_the_result() {
     let content = dialog::ExportOptionsContent::new(
         ExportDialogRequest {
             options: ExportOptions::default(),
+            mark: None,
             presets: Vec::new(),
             language: "en".to_owned(),
             scope: "2 photos".to_owned(),

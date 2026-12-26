@@ -16,6 +16,8 @@ pub enum CurveText {
     /// What the graph takes while no point is selected.
     Hint,
     DeletePoint,
+    /// Why the recycle key leaves a selected end point where it is.
+    EndPointStays,
     ResetChannel,
     ResetCurve,
     /// A row of the Classic panel for a value of the older curve while drawn points take its place.
@@ -47,6 +49,7 @@ fn english(text: CurveText) -> String {
         CurveText::Values { input, output } => format!("Input {input}  Output {output}"),
         CurveText::Hint => "Click adds a point, right-click deletes".to_owned(),
         CurveText::DeletePoint => "Delete point".to_owned(),
+        CurveText::EndPointStays => "The end points of the curve cannot be deleted".to_owned(),
         CurveText::ResetChannel => "Reset channel".to_owned(),
         CurveText::ResetCurve => "Reset curve".to_owned(),
         CurveText::PointsRow { percent } => format!("Curve {percent}%: points"),
@@ -63,6 +66,7 @@ fn vietnamese(text: CurveText) -> String {
         CurveText::Values { input, output } => format!("Vào {input}  Ra {output}"),
         CurveText::Hint => "Bấm để thêm, bấm chuột phải để xoá".to_owned(),
         CurveText::DeletePoint => "Xoá điểm".to_owned(),
+        CurveText::EndPointStays => "Không xoá được hai điểm đầu mút của đường cong".to_owned(),
         CurveText::ResetChannel => "Đặt lại kênh".to_owned(),
         CurveText::ResetCurve => "Đặt lại đường cong".to_owned(),
         CurveText::PointsRow { percent } => format!("Đường cong {percent}%: điểm"),

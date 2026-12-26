@@ -166,6 +166,8 @@ pub enum ReviewCommandType {
     /// Rust-only: a key of the open guided upright tool; `action_index` 0 takes the last line away, 1 is "Done", 2 is a
     /// refused rating key.
     GuideKey = 67,
+    /// Rust-only: the recycle key while a point of the tone curve is selected; it takes that point away.
+    CurveDelete = 68,
 }
 
 impl ReviewCommandType {
@@ -173,7 +175,7 @@ impl ReviewCommandType {
     /// Recycle, RunAction, Undo, MoveToFolder, CopyToFolder, ToggleInfoOverlay, Fullscreen, ToggleCompare, ClickZoom,
     /// ToggleKeepZoom, OpenFolder, CustomZoom, ToggleCaptureMember, Refresh, OpenInDefaultEditor, RenameFile; and for the
     /// Rust-only SetRating, SetFlag, SetLabel, ToggleQuickCollection, MarkForSurvey, ToggleSurvey, SurveyPrevious,
-    /// SurveyNext, SurveyDrop, ExportJpeg, ToggleEdit, EditSelect, EditReset, EditTurn, AddKeywords, MaskKey, ApplyMetadataTemplate, GuideKey, and every workspace
+    /// SurveyNext, SurveyDrop, ExportJpeg, ToggleEdit, EditSelect, EditReset, EditTurn, AddKeywords, MaskKey, ApplyMetadataTemplate, GuideKey, CurveDelete, and every workspace
     /// command except GridMove and CellSize. Every other kind is false, EditAdjust included (`[` and `]` repeat).
     pub fn ignores_auto_repeat(self) -> bool {
         matches!(
@@ -227,6 +229,7 @@ impl ReviewCommandType {
                 | Self::MaskKey
                 | Self::ApplyMetadataTemplate
                 | Self::GuideKey
+                | Self::CurveDelete
         )
     }
 
@@ -515,6 +518,9 @@ impl ReviewCommand {
     pub const GUIDE_DELETE: Self = Self::guide_key(0);
     pub const GUIDE_DONE: Self = Self::guide_key(1);
     pub const GUIDE_NO_RATING: Self = Self::guide_key(2);
+
+    // Rust-only: the recycle key while a point of the tone curve is selected.
+    pub const CURVE_DELETE: Self = Self::new(ReviewCommandType::CurveDelete);
 
     const fn guide_key(action_index: i32) -> Self {
         Self {

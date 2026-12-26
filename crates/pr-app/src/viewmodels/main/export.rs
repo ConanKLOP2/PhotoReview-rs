@@ -826,6 +826,7 @@ impl MainViewModel {
         ExportDialogAsk {
             request: ExportDialogRequest {
                 options: self.export.options.clone(),
+                mark: self.export.remembered.mark.clone(),
                 presets: self.export.remembered.presets.clone(),
                 language,
                 scope: text,

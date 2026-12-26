@@ -37,8 +37,8 @@ fn left_out_name(code: &str, what: LeftOut) -> String {
         LeftOut::Turns => ("rotation", "xoay"),
         LeftOut::Straighten => ("straighten", "chỉnh thẳng"),
         LeftOut::Perspective => ("perspective", "phối cảnh"),
-        LeftOut::Masks => ("masks and brush", "mặt nạ và cọ"),
-        LeftOut::Spots => ("spot removal", "xoá điểm"),
+        LeftOut::Masks => ("masks and brush", "vùng chỉnh và cọ"),
+        LeftOut::Spots => ("spot removal", "xoá vết"),
         LeftOut::ChannelCurves => ("channel curves", "đường cong từng kênh màu"),
         LeftOut::ColourMix => ("colour mix", "trộn màu"),
         LeftOut::ColourGrading => ("colour grading", "phân cấp màu"),
@@ -89,21 +89,28 @@ pub fn question(code: &str, file: &str, left_out: &[LeftOut]) -> String {
     text
 }
 
-/// No value of the photo can be written.
+/// No value of the photo can be written. The sidecar is not read for this, so it only may hold earlier settings.
 pub fn nothing_to_write(code: &str, left_out: &[LeftOut]) -> String {
-    if left_out.is_empty() {
-        return fixed(
+    let mut text = if left_out.is_empty() {
+        fixed(
             code,
             "No settings to save: the tone values are all zero.",
             "Không có gì để lưu: mọi thông số tông màu đều bằng 0.",
-        );
-    }
-    let names = listed(code, left_out);
-    fixed(
+        )
+    } else {
+        let names = listed(code, left_out);
+        fixed(
+            code,
+            &format!("No settings to save: these cannot be written: {names}."),
+            &format!("Không có gì để lưu: không ghi được: {names}."),
+        )
+    };
+    text.push_str(&fixed(
         code,
-        &format!("No settings to save: these cannot be written: {names}."),
-        &format!("Không có gì để lưu: không ghi được: {names}."),
-    )
+        " Settings saved earlier, if any, stay in the XMP file; \"Remove saved settings\" takes them out.",
+        " Thông số đã lưu trước đó (nếu có) vẫn còn trong tệp XMP; dùng \"Gỡ thông số đã lưu\" để gỡ.",
+    ));
+    text
 }
 
 /// Why the photo gets no settings.

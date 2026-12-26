@@ -122,10 +122,13 @@ impl ExportForm {
             Some(side) if self.side == SIDE_OTHER => side.to_string(),
             _ => String::new(),
         };
-        let Some(mark) = &options.watermark else {
-            self.mark = MarkKind::None;
-            return;
-        };
+        match &options.watermark {
+            Some(mark) => self.show_mark(mark),
+            None => self.mark = MarkKind::None,
+        }
+    }
+
+    fn show_mark(&mut self, mark: &Watermark) {
         match &mark.source {
             WatermarkSource::Text { text, white, shadow } => {
                 self.mark = MarkKind::Text;
@@ -240,6 +243,10 @@ impl ExportDialogModel {
     #[must_use]
     pub fn new(request: &ExportDialogRequest) -> Self {
         let mut form = ExportForm::blank();
+        // A watermark that is off keeps its values in the controls, for when it is chosen again.
+        if let Some(mark) = &request.mark {
+            form.show_mark(mark);
+        }
         form.show(&request.options);
         Self {
             form,

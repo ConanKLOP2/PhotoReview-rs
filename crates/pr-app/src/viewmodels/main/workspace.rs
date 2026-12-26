@@ -602,6 +602,7 @@ impl MainViewModel {
             ReviewCommandType::ToggleCrop => self.toggle_crop(),
             ReviewCommandType::MaskKey => self.apply_mask_key(command),
             ReviewCommandType::GuideKey => self.apply_guide_key(command),
+            ReviewCommandType::CurveDelete => self.curve_delete_key(),
             _ => ChangeSet::default(),
         }
     }

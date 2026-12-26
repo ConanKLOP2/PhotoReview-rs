@@ -997,7 +997,7 @@ impl MainViewModel {
     }
 
     /// Says why the open tool does not take a key.
-    fn refuse_in_tool(&mut self, refusal: WorkspaceText) -> ChangeSet {
+    pub(super) fn refuse_in_tool(&mut self, refusal: WorkspaceText) -> ChangeSet {
         let text = self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), refusal));
         self.set_edit_status(text)
     }
