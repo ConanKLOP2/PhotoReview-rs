@@ -12,6 +12,7 @@
 //!
 //! Text lengths follow C# UTF-16 semantics: [`MAX_TEXT_LENGTH`] counts UTF-16 code units, not Unicode scalar values.
 
+use pr_core::lens::PhotoLens;
 use pr_core::time::DateTimeUtc;
 
 /// Longest camera/lens text kept, in UTF-16 code units (C# `ExifSummary.MaxTextLength`).
@@ -69,6 +70,18 @@ impl ExifSummary {
             && self.focal_length.is_none()
             && self.f_number.is_none()
             && self.exposure_time.is_none()
+    }
+
+    /// What lens correction asks about this photo. The subject distance is not read, so it is left open.
+    pub fn photo_lens(&self) -> PhotoLens<'_> {
+        PhotoLens {
+            camera_maker: self.camera_make.as_deref(),
+            camera_model: self.camera_model.as_deref(),
+            lens: self.lens_model.as_deref(),
+            focal_length: self.focal_length.map(ExifRational::value),
+            aperture: self.f_number.map(ExifRational::value),
+            distance: None,
+        }
     }
 
     /// Builds a sanitised summary from raw tag values; `None` when nothing usable is left. Never panics.
