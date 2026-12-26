@@ -113,3 +113,36 @@ pub fn settings_not_saved(code: &str) -> String {
         "Không lưu được thiết lập xuất",
     )
 }
+
+/// The entry of the Export submenu that opens the options dialog.
+pub fn with_options(code: &str) -> String {
+    pick(code, "Export with options…", "Xuất với tùy chọn…")
+}
+
+/// The button of the workspace panels that opens the options dialog.
+pub fn options_button(code: &str) -> String {
+    pick(code, "Export options…", "Tùy chọn xuất…")
+}
+
+/// The entry of the Export submenu that switches the set up watermark on and off.
+pub fn watermark_toggle(code: &str) -> String {
+    pick(code, "Watermark", "Watermark")
+}
+
+/// Another window stored a preset of this name while the dialog was open.
+pub fn preset_name_taken(code: &str, name: &str) -> String {
+    pick(
+        code,
+        &format!("The preset \"{name}\" was changed meanwhile and was not replaced"),
+        &format!("Preset \"{name}\" vừa bị thay đổi nên chưa được thay"),
+    )
+}
+
+/// A preset could not be saved or deleted.
+pub fn presets_not_saved(code: &str) -> String {
+    pick(
+        code,
+        "The export presets could not be saved",
+        "Không lưu được preset xuất",
+    )
+}

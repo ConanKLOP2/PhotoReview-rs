@@ -71,16 +71,7 @@ impl MainViewModel {
         if self.is_merging() {
             return self.show_export_waits();
         }
-        if self.is_file_action_in_progress()
-            || !self.queued_file_commands.is_empty()
-            || !self.deferred.is_empty()
-            || self.pending_open.is_some()
-            || self.folder_coordinator.pending_order()
-            || self.is_library_view_pending()
-            || self.metadata_outstanding()
-            || self.collections_outstanding()
-            || self.edit_outstanding()
-        {
+        if self.selection_export_waits() {
             return self.show_operation_busy();
         }
         let selected = self.selected_photos();
@@ -141,6 +132,19 @@ impl MainViewModel {
             }),
         );
         self.show_export_progress()
+    }
+
+    /// Something is under way that an export of the selection must not overtake.
+    pub(super) fn selection_export_waits(&self) -> bool {
+        self.is_file_action_in_progress()
+            || !self.queued_file_commands.is_empty()
+            || !self.deferred.is_empty()
+            || self.pending_open.is_some()
+            || self.folder_coordinator.pending_order()
+            || self.is_library_view_pending()
+            || self.metadata_outstanding()
+            || self.collections_outstanding()
+            || self.edit_outstanding()
     }
 
     /// The status line of a batch around `line`, that of its running job; `line` itself without a batch.

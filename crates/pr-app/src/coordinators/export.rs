@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use pr_core::abstractions::FileStat;
 pub use pr_core::edit::export_settings::ExportOptions;
-use pr_core::edit::export_settings::{ExportChanges, ExportSettings, ExportStore};
+use pr_core::edit::export_settings::{ExportChanges, ExportPresetChange, ExportSettings, ExportStore};
 use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange};
 use pr_core::edit::versions::Version;
 use pr_core::library::json_store::StoreError;
@@ -69,6 +69,25 @@ pub fn may_read_later(error: &StoreError) -> bool {
 pub enum ExportSettingsEvent {
     Loaded(Result<ExportSettings, StoreError>),
     Written(Result<(), StoreError>),
+    /// The preset changes of the options dialog were tried, in their order.
+    PresetsStored {
+        /// The first change that was not made.
+        problem: Option<PresetProblem>,
+        /// Those that were, for a file that cannot be read back.
+        made: Vec<ExportPresetChange>,
+        /// The file after them.
+        read: Result<ExportSettings, StoreError>,
+    },
+}
+
+/// Why a preset change of the options dialog was not made.
+#[derive(Debug)]
+pub enum PresetProblem {
+    /// Another preset took the name meanwhile.
+    NameTaken(String),
+    /// No room for one more, or no usable name.
+    Refused,
+    Failed(StoreError),
 }
 
 /// The edit an export applies: what the screen shows.

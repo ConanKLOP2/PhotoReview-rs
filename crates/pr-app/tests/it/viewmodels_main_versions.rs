@@ -25,7 +25,7 @@ use pr_app::workspace::layout::WorkspaceView;
 use pr_app::workspace::panels::{self, PanelAction, PanelKind, ShellSnapshot};
 use pr_app::workspace::scene::{ItemKind, SceneItem};
 use pr_core::edit::export_format::ExportFormat;
-use pr_core::edit::export_settings::{ExportChanges, ExportStore};
+use pr_core::edit::export_settings::{ExportChanges, ExportDialogResult, ExportOptions, ExportStore};
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
 use pr_core::edit::local_store::{LocalStore, LocalsKey};
 use pr_core::edit::recipe::{CropRecipe, EditRecipe};
@@ -931,6 +931,53 @@ fn export_enabled(rig: &Rig) -> Vec<bool> {
 }
 
 const EXPORT_GLYPH: &str = "\u{2193}";
+
+fn answer_export(rig: &Rig) {
+    let result = ExportDialogResult {
+        options: ExportOptions {
+            quality: 75,
+            ..ExportOptions::default()
+        },
+        run: true,
+        preset_changes: Vec::new(),
+    };
+    *lock(&rig.env.dialog.export_answer) = Some(result);
+}
+
+#[test]
+fn the_export_options_button_exports_all_versions_with_the_chosen_options() {
+    let (mut rig, exporter, _) = exporting(None);
+    rig.list();
+    answer_export(&rig);
+
+    rig.press("Export options…");
+
+    let shown = lock(&rig.env.dialog.export_requests).clone();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].scope, "All versions of a.jpg");
+    let requests = lock(&exporter.requests).clone();
+    assert_eq!(requests.len(), 3);
+    assert!(requests.iter().all(|request| request.options.quality == 75));
+}
+
+#[test]
+fn a_photo_left_while_the_options_of_its_versions_are_open_is_not_exported() {
+    let (mut rig, exporter, _) = exporting(None);
+    rig.list();
+    let view = rig.env.vm.versions_view().expect("view");
+    let (_, asked) = rig.env.vm.begin_version_export_options(&view.photo, view.folder_epoch);
+    let asked = asked.expect("a dialog");
+    answer_export(&rig);
+    let result = lock(&rig.env.dialog.export_answer).clone();
+
+    rig.env.vm.next();
+    settle(&mut rig.env);
+    rig.env.vm.finish_export_options(asked, result);
+    settle(&mut rig.env);
+
+    assert!(lock(&exporter.requests).is_empty());
+    assert_eq!(rig.env.vm.status_text(), text_for("en", FeatureText::ActionNotRun));
+}
 
 #[test]
 fn the_panel_exports_the_version_of_the_row_that_is_clicked() {

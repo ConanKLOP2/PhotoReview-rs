@@ -26,6 +26,7 @@ use pr_app::workspace::scene::{ItemKind, SceneItem, WidgetId};
 use pr_app::workspace::snapshot::{PanelCache, compose};
 use pr_app::workspace::toolbar;
 use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
+use pr_core::edit::export_settings::{ExportDialogResult, ExportOptions};
 use pr_core::edit::preset::{PresetStore, PresetValues};
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
@@ -850,6 +851,42 @@ fn without_a_photo_there_is_no_export_button() {
         panels::build(&panels::read(kind, &env.vm, &ShellSnapshot::default()), &mut builder);
         assert!(builder.finish(false).items.is_empty(), "{kind:?}");
     }
+}
+
+fn keep_the_options(rig: &Rig, run: bool) {
+    let result = ExportDialogResult {
+        options: ExportOptions::default(),
+        run,
+        preset_changes: Vec::new(),
+    };
+    *lock(&rig.env.dialog.export_answer) = Some(result);
+}
+
+#[test]
+fn the_export_options_button_opens_the_dialog_for_the_photo_it_was_drawn_for() {
+    let mut rig = Rig::new();
+    keep_the_options(&rig, true);
+    let stale = rig.click(PanelKind::Export, 1).expect("button");
+    rig.next();
+
+    rig.apply(&stale);
+    assert_eq!(rig.env.vm.status_text(), not_run());
+    assert!(lock(&rig.env.dialog.export_requests).is_empty());
+
+    rig.press_text(PanelKind::Export, "Export options…");
+    assert_eq!(lock(&rig.env.dialog.export_requests).len(), 1);
+    assert_eq!(rig.exported(), ["2.jpg"]);
+}
+
+#[test]
+fn the_export_buttons_are_named_in_vietnamese() {
+    let rig = Rig::with(Setup {
+        language: "vi",
+        ..Setup::default()
+    });
+
+    assert!(rig.item(PanelKind::Export, "Xuất ảnh").enabled);
+    assert!(rig.item(PanelKind::Export, "Tùy chọn xuất…").enabled);
 }
 
 // ---- geometry ---------------------------------------------------------------------------------------------------------------

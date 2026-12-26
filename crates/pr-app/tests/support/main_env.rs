@@ -46,6 +46,7 @@ use pr_core::catalog::generation::GenerationClock;
 use pr_core::catalog::natural_cmp::ManagedNaturalComparer;
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::diagnostics::metrics::ReviewMetrics;
+use pr_core::edit::export_settings::{ExportDialogRequest, ExportDialogResult};
 use pr_core::file_actions::journal::OperationJournal;
 use pr_core::file_actions::service::FileActionService;
 use pr_core::file_actions::undo::{EnglishUndoTexts, FileActionGate as ServiceGate, MoveOverride, UndoService};
@@ -352,6 +353,9 @@ pub struct TestDialog {
     pub text_answer: Mutex<Option<String>>,
     /// `(title, initial)` of each time it was shown.
     pub text_prompts: Mutex<Vec<(String, String)>>,
+    /// How the export options dialog is left; `None` is Cancel with nothing changed.
+    pub export_answer: Mutex<Option<ExportDialogResult>>,
+    pub export_requests: Mutex<Vec<ExportDialogRequest>>,
 }
 
 impl std::fmt::Debug for TestDialog {
@@ -385,6 +389,8 @@ impl TestDialog {
             diagnostics_shown: AtomicUsize::new(0),
             text_answer: Mutex::new(None),
             text_prompts: Mutex::new(Vec::new()),
+            export_answer: Mutex::new(None),
+            export_requests: Mutex::new(Vec::new()),
         })
     }
 
@@ -420,6 +426,11 @@ impl DialogService for TestDialog {
         lock(&self.editor_choices).push((editors.to_vec(), current_id.map(str::to_owned)));
         lock(&self.chosen_editor).clone()
     }
+    fn show_export_options(&self, request: &ExportDialogRequest) -> Option<ExportDialogResult> {
+        lock(&self.export_requests).push(request.clone());
+        lock(&self.export_answer).clone()
+    }
+
     fn show_confirmation(&self, title: &str, message: &str) -> bool {
         lock(&self.confirmations).push((title.to_owned(), message.to_owned()));
         if let Some(hook) = lock(&self.on_confirm).as_mut() {
