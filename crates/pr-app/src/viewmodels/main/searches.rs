@@ -481,8 +481,12 @@ impl MainViewModel {
         runs_on_view(search) || (search.scope != Scope::View && self.library_connected())
     }
 
-    /// The panel is on screen: reads the list once for every folder load.
-    pub(crate) fn want_saved_searches(&mut self) {
+    /// Reads the list once for every folder load, for the open panel and in the workspace's Library also for the
+    /// closed one: whether there is a header depends on the list, as a filter over the library needs no open folder.
+    pub(crate) fn want_saved_searches(&mut self, visible: bool) {
+        if !visible && !(self.workspace_layout_on() && !self.is_edit_mode()) {
+            return;
+        }
         // The scope of a filter is checked against the library folders.
         if self.searches.store.is_some() {
             self.want_library_roots();

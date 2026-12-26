@@ -277,6 +277,10 @@ impl MainWindow {
             }
         }));
         feature.layout_subscription.set(Some(id));
+        // Before the first refresh: the workers of a closed section are not wanted.
+        if let Ok(view_model) = self.view_model().try_borrow() {
+            feature.ui.borrow_mut().set_closed(view_model.closed_sections());
+        }
         feature.sync();
         if feature.chrome.get().settings.layout == LayoutChoice::Workspace {
             feature.schedule_refresh();
@@ -641,14 +645,31 @@ impl WorkspaceFeature {
             self.ui.borrow_mut().settle_scroll(GROUP_RIGHT);
         }
         if id.index == HEADER_INDEX {
-            if matches!(outcome, Outcome::Click { .. }) {
-                self.ui.borrow_mut().toggle(kind);
+            if let Outcome::Click { ctrl, .. } = outcome {
+                {
+                    let mut ui = self.ui.borrow_mut();
+                    if ctrl {
+                        ui.only(kind);
+                        ui.show_section(kind, true);
+                    } else {
+                        ui.toggle(kind);
+                    }
+                }
                 self.window.invalidate();
                 self.schedule_refresh();
+                self.store_closed_sections();
             }
             return;
         }
         self.run_panel(kind, outcome, item);
+    }
+
+    fn store_closed_sections(&self) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let closed = self.ui.borrow().closed();
+        inner.update_view_model(|vm| vm.set_closed_sections(closed));
     }
 
     /// Ctrl+wheel: only the grid has a size to change.
@@ -730,6 +751,9 @@ impl WorkspaceFeature {
                 });
                 if let Some(kind) = section.filter(|_| show) {
                     self.ui.borrow_mut().show_section(kind, true);
+                }
+                if folded.is_some() {
+                    self.store_closed_sections();
                 }
                 self.window.invalidate();
             }

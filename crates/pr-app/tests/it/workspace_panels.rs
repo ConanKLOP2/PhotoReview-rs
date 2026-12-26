@@ -15,7 +15,7 @@ use pr_app::localization::workspace_texts::{self, WorkspaceText};
 use pr_app::viewmodels::edit::EditParam;
 use pr_app::viewmodels::main::WorkspaceStore;
 use pr_app::workspace::builder::{
-    Built, CHAR_WIDTH, GAP, GROUP_FILM, GROUP_RIGHT, HEADER_INDEX, LINE, PAD, PanelBuilder, PanelUi, ROW,
+    Built, CHAR_WIDTH, GAP, GROUP_FILM, GROUP_LEFT, GROUP_RIGHT, HEADER_INDEX, LINE, PAD, PanelBuilder, PanelUi, ROW,
 };
 use pr_app::workspace::frame::{FrameInfo, SWITCH_WIDTH};
 use pr_app::workspace::interact::{Outcome, PointerEvent, PointerMachine};
@@ -29,7 +29,9 @@ use pr_app::workspace::toolbar::arrange;
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
 use pr_core::library::json_store::StoreError;
-use pr_core::settings::workspace_settings::{LayoutChoice, PanelFlags, WorkspaceSettings};
+use pr_core::settings::workspace_settings::{
+    ClosedSections, LayoutChoice, PanelFlags, SECTION_NAMES, WorkspaceSettings,
+};
 use pr_core::sync::CancelToken;
 use pr_core::time::DateTimeUtc;
 use pr_imaging::decode_types::PlatformImage;
@@ -234,7 +236,8 @@ fn a_collapsed_section_keeps_only_its_header() {
     assert_eq!(closed.items[0].id.index, HEADER_INDEX);
     assert!(matches!(closed.items[0].kind, ItemKind::Header { open: false, .. }));
     assert!(closed.height < open.height);
-    assert!(closed.tips.is_empty());
+    // The header keeps its hover text.
+    assert_eq!(closed.tips, [(closed.items[0].id, panels::header_tip("en").to_owned())]);
 }
 
 #[test]
@@ -646,7 +649,7 @@ fn a_held_column_is_let_go_when_the_photo_the_window_or_the_module_changes() {
     compose(&info, &cache, &mut ui, window, 1.0, None);
     let limit = right_limit(&info, &cache, window);
     assert!(limit < short, "{limit} {short}");
-    assert_eq!(ui.scroll(GROUP_RIGHT), limit, "Library");
+    assert_eq!(ui.scroll(GROUP_RIGHT), 0.0, "Library has its own offset");
 }
 
 #[test]
@@ -1020,4 +1023,152 @@ fn the_toolbar_gives_the_views_what_the_segments_leave() {
     assert!(narrow(400.0).sort.is_none() && narrow(400.0).rating.is_some());
     assert!(narrow(300.0).rating.is_none() && narrow(300.0).zoom.is_some());
     assert!(narrow(200.0).zoom.is_none());
+}
+
+#[test]
+fn the_default_closed_sections_start_no_worker() {
+    let env = env();
+    let mut ui = PanelUi::default();
+    assert_eq!(ui.closed(), ClosedSections::default());
+
+    ui.set_closed(env.vm.closed_sections());
+
+    let closed: Vec<PanelKind> = panels::ALL
+        .iter()
+        .copied()
+        .filter(|&kind| ui.is_collapsed(kind))
+        .collect();
+    assert_eq!(
+        closed,
+        [
+            PanelKind::Curve,
+            PanelKind::ColourMix,
+            PanelKind::Grading,
+            PanelKind::Lens,
+            PanelKind::Geometry,
+            PanelKind::Perspective,
+            PanelKind::AiModels,
+        ]
+    );
+    assert_eq!(ui.closed(), ClosedSections::initial());
+    assert_eq!(
+        ui.open_panels(&[PanelKind::Develop, PanelKind::Lens]),
+        [PanelKind::Develop]
+    );
+}
+
+#[test]
+fn only_one_section_stays_open_and_the_other_column_is_left_alone() {
+    let mut ui = PanelUi::default();
+    ui.toggle(PanelKind::Navigator);
+    ui.toggle(PanelKind::Curve);
+
+    ui.only(PanelKind::Curve);
+
+    for &kind in panels::ALL {
+        let expected = match kind {
+            PanelKind::Curve => false,
+            PanelKind::Navigator => true,
+            _ => kind.slot() == Slot::Right && kind.section_name().is_some(),
+        };
+        assert_eq!(ui.is_collapsed(kind), expected, "{kind:?}");
+    }
+}
+
+#[test]
+fn each_module_keeps_its_own_offsets_of_the_columns() {
+    let mut ui = PanelUi::default();
+    let mut at = |module, view, delta: [f64; 2]| {
+        ui.follow_context(module, view, None);
+        [(GROUP_LEFT, delta[0]), (GROUP_RIGHT, delta[1])].map(|(group, delta)| {
+            ui.set_extent(group, 500.0, 200.0);
+            ui.scroll_by(group, delta);
+            ui.scroll(group)
+        })
+    };
+    let (library, develop) = (WorkspaceModule::Library, WorkspaceModule::Develop);
+    let loupe = WorkspaceView::Loupe;
+
+    assert_eq!(at(develop, loupe, [10.0, 40.0]), [10.0, 40.0]);
+    assert_eq!(at(library, loupe, [0.0, 0.0]), [0.0, 0.0]);
+    assert_eq!(at(library, loupe, [20.0, 70.0]), [20.0, 70.0]);
+    assert_eq!(at(develop, loupe, [0.0, 0.0]), [10.0, 40.0]);
+    assert_eq!(at(library, loupe, [0.0, 0.0]), [20.0, 70.0]);
+    // Another view of the same module keeps them.
+    assert_eq!(at(library, WorkspaceView::Grid, [0.0, 0.0]), [20.0, 70.0]);
+}
+
+#[test]
+fn every_section_header_has_a_stored_name_and_the_hover_text() {
+    let names: Vec<&str> = panels::ALL.iter().filter_map(|kind| kind.section_name()).collect();
+    assert_eq!(names, SECTION_NAMES);
+
+    let mut env = env();
+    for module in [WorkspaceModule::Library, WorkspaceModule::Develop] {
+        env.vm.show_module(module);
+        settle(&mut env);
+        let client = size(1024.0, 720.0);
+        let (info, cache) = refreshed(&env, client, 1.0);
+        let composed = compose(&info, &cache, &mut PanelUi::default(), client, 1.0, None);
+        let headers: Vec<WidgetId> = panel_items(&composed)
+            .iter()
+            .filter(|(item, _)| item.id.index == HEADER_INDEX)
+            .map(|(item, _)| item.id)
+            .collect();
+        assert!(!headers.is_empty(), "{module:?}");
+        for id in headers {
+            let kind = PanelKind::from_owner(id.owner).expect("a panel");
+            assert!(kind.section_name().is_some(), "{kind:?}");
+            let tip = (id, panels::header_tip("en").to_owned());
+            assert!(composed.tips.contains(&tip), "{kind:?}");
+        }
+    }
+    assert_eq!(panels::header_tip("vi-VN"), "Ctrl+bấm: đóng các mục khác");
+}
+
+#[test]
+fn a_closed_section_keeps_its_header_without_its_worker() {
+    // The headers of a fresh window with `closed` applied before the first ask of the workers.
+    let headers = |module: WorkspaceModule, view: WorkspaceView, closed: ClosedSections| -> Vec<(PanelKind, bool)> {
+        let mut env = env();
+        env.vm.show_module(module);
+        // Asking for the loupe would leave Develop.
+        if view == WorkspaceView::Grid {
+            env.vm.show_view(view);
+            settle(&mut env);
+        }
+        let client = size(1024.0, 720.0);
+        let mut ui = PanelUi::default();
+        ui.set_closed(closed);
+        let info = env.vm.workspace_frame_info();
+        let visible = panels::visible(&info.chrome, &compute(client, 1.0, &info.chrome));
+        env.vm.want_panels(&ui.open_panels(&visible));
+        settle(&mut env);
+        let (info, cache) = refreshed(&env, client, 1.0);
+        let composed = compose(&info, &cache, &mut ui, client, 1.0, None);
+        panel_items(&composed)
+            .iter()
+            .filter_map(|(item, _)| match item.kind {
+                ItemKind::Header { open, .. } => PanelKind::from_owner(item.id.owner).map(|kind| (kind, open)),
+                _ => None,
+            })
+            .collect()
+    };
+    let all = ClosedSections::from_names(SECTION_NAMES.iter().copied());
+    for (module, lost) in [
+        (WorkspaceModule::Library, PanelKind::Folders),
+        (WorkspaceModule::Develop, PanelKind::Histogram),
+        (WorkspaceModule::Develop, PanelKind::AiModels),
+    ] {
+        let open = headers(module, WorkspaceView::Loupe, ClosedSections::default());
+        let closed = headers(module, WorkspaceView::Loupe, all);
+        assert!(closed.contains(&(lost, false)), "{module:?} {lost:?}: {closed:?}");
+        assert!(closed.iter().all(|&(_, open)| !open), "{closed:?}");
+        for (kind, _) in open {
+            assert!(closed.contains(&(kind, false)), "{module:?} {kind:?}");
+        }
+    }
+    // The grid has no histogram, closed or not.
+    let grid = headers(WorkspaceModule::Library, WorkspaceView::Grid, all);
+    assert!(grid.iter().all(|&(kind, _)| kind != PanelKind::Histogram), "{grid:?}");
 }

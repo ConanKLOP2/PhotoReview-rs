@@ -21,7 +21,9 @@ use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
-use pr_core::settings::workspace_settings::{LayoutChoice, MAX_CELL_DIP, MIN_CELL_DIP, WorkspaceSettings};
+use pr_core::settings::workspace_settings::{
+    ClosedSections, LayoutChoice, MAX_CELL_DIP, MIN_CELL_DIP, WorkspaceSettings,
+};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
 use pr_imaging::develop::RenderScale;
@@ -604,6 +606,36 @@ fn a_failed_write_does_not_hold_the_close() {
 
     assert!(!rig.env.vm.defer_close_for_file_action());
     assert!(!rig.env.vm.workspace_chrome().settings.panels.film);
+}
+
+#[test]
+fn the_closed_sections_are_written_only_when_they_change() {
+    let mut rig = Rig::workspace();
+    assert_eq!(rig.env.vm.closed_sections(), ClosedSections::initial());
+    assert!(rig.env.vm.set_closed_sections(ClosedSections::initial()).is_empty());
+    assert_eq!(rig.env.runner.count_of(SAVE), 0);
+
+    let closed = ClosedSections::from_names(["details"]);
+    assert!(rig.env.vm.set_closed_sections(closed).workspace);
+    rig.settle();
+    assert!(rig.env.vm.set_closed_sections(closed).is_empty());
+    rig.settle();
+
+    let saved: Vec<Option<ClosedSections>> = lock(&rig.store.saved).iter().map(|saved| saved.closed).collect();
+    assert_eq!(saved, [Some(closed)]);
+}
+
+#[test]
+fn a_failed_write_keeps_the_closed_sections_of_this_window() {
+    let mut rig = Rig::workspace();
+    rig.store.fail.store(true, Ordering::SeqCst);
+    let closed = ClosedSections::from_names(["rating"]);
+
+    rig.env.vm.set_closed_sections(closed);
+    rig.settle();
+
+    assert_eq!(rig.env.vm.closed_sections(), closed);
+    assert!(!rig.env.vm.defer_close_for_file_action());
 }
 
 /// A folder of three photos opened with the first one on screen while its Explorer order is still pending.

@@ -1,14 +1,16 @@
 //! Rust-only (no C# counterpart): how a panel adds its items (ADR-D-2026-12-24, plan section 1.5, step W6). Each panel
-//! gets one builder that stacks rows from the top of its place; [`PanelUi`] keeps what the user did to the panels
-//! (collapsed sections, scrolling) for this window only.
+//! gets one builder that stacks rows from the top of its place; [`PanelUi`] keeps what the user did to the panels:
+//! the collapsed sections, which the view model stores, and the scrolling, for this window only.
 
 use std::collections::HashSet;
+
+use pr_core::settings::workspace_settings::ClosedSections;
 
 use crate::input::primitives::RectD;
 use crate::localization::workspace_texts::{self, WorkspaceText};
 
 use super::layout::{WorkspaceModule, WorkspaceView};
-use super::panels::PanelKind;
+use super::panels::{self, PanelKind};
 use super::scene::{GroupId, ItemKind, SceneItem, WidgetId};
 
 /// Height of a text row, DIP.
@@ -142,6 +144,12 @@ impl<'a> PanelBuilder<'a> {
         self.title = Some(title);
     }
 
+    /// Names the section and adds its header now, rows or not: [`finish`](Self::finish) keeps it for a closed section.
+    pub(super) fn keep_header(&mut self, title: String) {
+        self.section(title);
+        self.open_header();
+    }
+
     fn open_header(&mut self) {
         if self.header {
             return;
@@ -165,6 +173,7 @@ impl<'a> PanelBuilder<'a> {
             },
             true,
         );
+        self.tooltip(HEADER_INDEX, panels::header_tip(self.language).to_owned());
         self.y += HEADER + GAP;
     }
 
@@ -269,7 +278,7 @@ impl<'a> PanelBuilder<'a> {
     /// Ends the panel; `collapsed` keeps only its header.
     pub fn finish(mut self, collapsed: bool) -> Built {
         let has_content = self.items.iter().any(|item| item.id.index != HEADER_INDEX);
-        if !has_content {
+        if !has_content && !(collapsed && self.header) {
             return Built {
                 extent: self.extent,
                 ..Built::default()
@@ -281,7 +290,7 @@ impl<'a> PanelBuilder<'a> {
             if let Some(ItemKind::Header { open, .. }) = self.items.first_mut().map(|item| &mut item.kind) {
                 *open = false;
             }
-            self.tips.clear();
+            self.tips.retain(|(id, _)| id.index == HEADER_INDEX);
             self.reveal = None;
             height = HEADER + GAP;
         }
@@ -295,7 +304,7 @@ impl<'a> PanelBuilder<'a> {
     }
 }
 
-/// What the user did to the panels. Not stored: a new window starts with every section open.
+/// What the user did to the panels. The default has every section open.
 #[derive(Debug, Default)]
 pub struct PanelUi {
     collapsed: HashSet<PanelKind>,
@@ -314,6 +323,8 @@ pub struct PanelUi {
     revealed: [Option<String>; GROUPS],
     /// The section the right column is to show, and whether also when it is in sight already.
     wish: Option<(PanelKind, bool)>,
+    /// The offsets asked of the left and right column in the module that is not on screen.
+    parked: [f64; 2],
     version: u64,
 }
 
@@ -326,6 +337,38 @@ impl PanelUi {
     pub fn toggle(&mut self, kind: PanelKind) {
         if !self.collapsed.remove(&kind) {
             self.collapsed.insert(kind);
+        }
+        self.held = [0.0; GROUPS];
+        self.wish = None;
+        self.version = self.version.wrapping_add(1);
+    }
+
+    /// Closes exactly the sections of `set`.
+    pub fn set_closed(&mut self, set: ClosedSections) {
+        self.collapsed = panels::ALL
+            .iter()
+            .copied()
+            .filter(|kind| kind.section_name().is_some_and(|name| set.contains(name)))
+            .collect();
+        self.held = [0.0; GROUPS];
+        self.wish = None;
+        self.version = self.version.wrapping_add(1);
+    }
+
+    /// The closed sections, as they are stored.
+    pub fn closed(&self) -> ClosedSections {
+        ClosedSections::from_names(self.collapsed.iter().filter_map(|kind| kind.section_name()))
+    }
+
+    /// Opens the section of `kind` and closes the others of its column, also those of the other module.
+    pub fn only(&mut self, kind: PanelKind) {
+        let column = kind.slot();
+        for &other in panels::ALL {
+            if other == kind {
+                self.collapsed.remove(&other);
+            } else if other.slot() == column && other.section_name().is_some() {
+                self.collapsed.insert(other);
+            }
         }
         self.held = [0.0; GROUPS];
         self.wish = None;
@@ -405,7 +448,8 @@ impl PanelUi {
         true
     }
 
-    /// Call before a layout. Another module, view or photo has other content, so no offset is held for it.
+    /// Call before a layout. Another module, view or photo has other content, so no offset is held for it. Each module
+    /// has its own offsets of the two columns.
     pub fn follow_context(&mut self, module: WorkspaceModule, view: WorkspaceView, photo: Option<&str>) {
         let same = self
             .context
@@ -413,8 +457,14 @@ impl PanelUi {
             .is_some_and(|(m, v, p)| *m == module && *v == view && p.as_deref() == photo);
         if !same {
             // The first layout has no context to change from.
-            if self.context.is_some() {
+            if let Some((old, ..)) = &self.context {
                 self.wish = None;
+                if *old != module {
+                    // The groups of the columns are the first two.
+                    for (offset, parked) in self.scroll.iter_mut().zip(&mut self.parked) {
+                        std::mem::swap(offset, parked);
+                    }
+                }
             }
             self.held = [0.0; GROUPS];
             self.context = Some((module, view, photo.map(str::to_owned)));

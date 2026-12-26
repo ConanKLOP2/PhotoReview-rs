@@ -12,10 +12,13 @@
 //! leads to the next refresh), and report new data with
 //! `MainViewModel::note_panel_data` under their own kind.
 //!
-//! A panel without content adds no items, so no empty header is ever shown. Every panel is registered here; a later step
-//! fills only its own file.
+//! A panel without content adds no items, so no empty header is ever shown; a closed section whose content only its
+//! worker brings keeps its header (`closed_title`). Every panel is registered here; a later step fills only its own
+//! file.
 
 use crate::input::primitives::{PointD, RectD, SizeD};
+use crate::localization::ai_texts::{self, AiText};
+use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
 
 use super::builder::PanelBuilder;
@@ -274,8 +277,80 @@ impl PanelKind {
         matches!(self.slot(), Slot::Right | Slot::Photo)
     }
 
+    /// The stored name of the panel's section, one of
+    /// [`SECTION_NAMES`](pr_core::settings::workspace_settings::SECTION_NAMES); `None` for a panel without a header.
+    pub fn section_name(self) -> Option<&'static str> {
+        match self {
+            Self::Navigator => Some("navigator"),
+            Self::Presets => Some("presets"),
+            Self::Versions => Some("versions"),
+            Self::Folders => Some("folders"),
+            Self::LibraryRoots => Some("roots"),
+            Self::Collections => Some("collections"),
+            Self::Filters => Some("filters"),
+            Self::Searches => Some("searches"),
+            Self::Histogram => Some("histogram"),
+            Self::Rating => Some("rating"),
+            Self::Details => Some("details"),
+            Self::Raw => Some("raw"),
+            Self::Develop => Some("develop"),
+            Self::Curve => Some("curve"),
+            Self::ColourMix => Some("mix"),
+            Self::Grading => Some("grading"),
+            Self::Sharpness => Some("sharpness"),
+            Self::Effects => Some("effects"),
+            Self::Lens => Some("lens"),
+            Self::Geometry => Some("geometry"),
+            Self::Perspective => Some("perspective"),
+            Self::Retouch => Some("retouch"),
+            Self::Masks => Some("masks"),
+            Self::Removal => Some("removal"),
+            Self::AiModels => Some("models"),
+            Self::History => Some("history"),
+            Self::PhotoInfo => Some("info"),
+            Self::Keywords => Some("keywords"),
+            Self::Export
+            | Self::Filmstrip
+            | Self::Grid
+            | Self::FilterBar
+            | Self::Crop
+            | Self::MaskOverlay
+            | Self::NeutralPick
+            | Self::UprightGuides
+            | Self::ToolRating
+            | Self::ToolSort
+            | Self::ToolZoom
+            | Self::ToolCell
+            | Self::ToolStrip => None,
+        }
+    }
+
     pub fn from_owner(owner: u16) -> Option<Self> {
         ALL.get(usize::from(owner.checked_sub(FIRST_OWNER)?)).copied()
+    }
+}
+
+/// The hover text of a section header, for a language code (`"vi"`, `"vi-VN"` = Vietnamese; everything else English).
+pub fn header_tip(language_code: &str) -> &'static str {
+    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
+    if primary.eq_ignore_ascii_case("vi") {
+        "Ctrl+bấm: đóng các mục khác"
+    } else {
+        "Ctrl+click: close the other sections"
+    }
+}
+
+/// The title of a closed section whose content is there only while it is open: its header must not go with the content,
+/// or the section could not be opened again.
+pub(super) fn closed_title(kind: PanelKind, view: WorkspaceView, language: &str) -> Option<String> {
+    match kind {
+        // Only one photo has a histogram.
+        PanelKind::Histogram if view == WorkspaceView::Loupe => {
+            Some(workspace_texts::text_for(language, WorkspaceText::PanelHistogram))
+        }
+        PanelKind::Folders => Some(workspace_texts::text_for(language, WorkspaceText::PanelFolders)),
+        PanelKind::AiModels => Some(ai_texts::text_for(language, AiText::ModelsPanel)),
+        _ => None,
     }
 }
 

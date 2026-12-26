@@ -79,9 +79,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
 }
 
 pub fn want(vm: &mut MainViewModel, visible: bool) -> ChangeSet {
-    if visible {
-        vm.want_saved_searches();
-    }
+    vm.want_saved_searches(visible);
     ChangeSet::default()
 }
 

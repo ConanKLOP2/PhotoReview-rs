@@ -4,7 +4,7 @@ use std::io;
 
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::settings::workspace_settings::{
-    LayoutChoice, PanelFlags, WORKSPACE_FILE_NAME, WorkspaceSettings, load, parse_text, save, to_text,
+    ClosedSections, LayoutChoice, PanelFlags, WORKSPACE_FILE_NAME, WorkspaceSettings, load, parse_text, save, to_text,
 };
 use pr_test_support::TempRoot;
 
@@ -152,4 +152,62 @@ fn a_save_cpu_and_ram_of_another_type_is_off_and_keeps_the_layout() {
         let parsed = parse_text(&format!("{{\"layout\":\"workspace\",\"saveCpuAndRam\":{bad}}}"));
         assert_eq!(parsed, workspace(), "{bad}");
     }
+}
+
+#[test]
+fn closed_sections_are_written_in_table_order_and_round_trip() {
+    let root = TempRoot::new("workspace-closed");
+    let path = root.path().join(WORKSPACE_FILE_NAME);
+    let fs = PhysicalFileSystem;
+    let value = WorkspaceSettings {
+        closed: Some(ClosedSections::from_names(["keywords", "curve", "navigator"])),
+        ..workspace()
+    };
+    let text = to_text(&value);
+    assert!(
+        text.ends_with(r#","cell":180,"closed":["navigator","curve","keywords"]}"#),
+        "{text}"
+    );
+    save(&fs, &path, &value).expect("save");
+    assert_eq!(load(&fs, &path), value);
+
+    // Every section open is not the same as never chosen.
+    let none = WorkspaceSettings {
+        closed: Some(ClosedSections::default()),
+        ..workspace()
+    };
+    assert!(to_text(&none).ends_with(r#","closed":[]}"#));
+    assert_eq!(parse_text(&to_text(&none)), none);
+}
+
+#[test]
+fn unknown_names_and_damaged_closed_values_keep_the_other_fields() {
+    let parse = |closed: &str| parse_text(&format!("{{\"layout\":\"workspace\",\"closed\":{closed}}}"));
+    let history = WorkspaceSettings {
+        closed: Some(ClosedSections::from_names(["history"])),
+        ..workspace()
+    };
+    assert_eq!(parse(r#"["later","history",5,null,["curve"],"History"]"#), history);
+    for bad in [r#""curve""#, "7", "true", "null", "{}"] {
+        assert_eq!(parse(bad), workspace(), "{bad}");
+    }
+}
+
+#[test]
+fn a_file_without_closed_sections_is_written_as_it_was() {
+    let old = r#"{"version":1,"layout":"workspace","panels":{"top":true,"left":false,"right":true,"film":true},"cell":200,"saveCpuAndRam":true}"#;
+    let parsed = parse_text(old);
+    assert_eq!(parsed.closed, None);
+    assert_eq!(to_text(&parsed), old);
+}
+
+#[test]
+fn a_new_install_starts_with_the_rarely_used_sections_closed() {
+    let names: Vec<&str> = ClosedSections::initial().names().collect();
+    assert_eq!(
+        names,
+        ["curve", "mix", "grading", "lens", "geometry", "perspective", "models"]
+    );
+    assert!(ClosedSections::initial().contains("lens"));
+    assert!(!ClosedSections::initial().contains("develop"));
 }

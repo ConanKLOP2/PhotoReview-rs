@@ -1,12 +1,14 @@
-//! Rust-only (no C# counterpart): the workspace layout choice, the panel flags, the thumbnail cell size and the "save CPU
-//! and RAM" switch, stored in their own file `workspace.json` next to `config.json` (ADR-D-2026-12-24), so `config.json`
-//! stays identical to C#.
+//! Rust-only (no C# counterpart): the workspace layout choice, the panel flags, the thumbnail cell size, the "save CPU
+//! and RAM" switch and the closed sections, stored in their own file `workspace.json` next to `config.json`
+//! (ADR-D-2026-12-24), so `config.json` stays identical to C#.
 //!
 //! Format: `{"version":1,"layout":"classic","panels":{"top":true,"left":true,"right":true,"film":true},"cell":180}`.
 //! Reading never fails: a missing, unreadable or damaged file, or a newer `version`, gives the defaults. A missing
 //! field takes its default, an unknown field is ignored. Writing is an atomic replace and never overwrites a file of a
 //! newer version. `"saveCpuAndRam":true` is written only while that switch is on; a value that is not a boolean reads as
-//! off and leaves the other fields alone.
+//! off and leaves the other fields alone. `"closed":["curve",...]`, the closed sections in the order of
+//! [`SECTION_NAMES`], is written only once the user has opened or closed one; unknown names, entries that are no string
+//! and a value that is no list are ignored.
 
 use std::io;
 use std::path::Path;
@@ -26,6 +28,76 @@ pub const MIN_CELL_DIP: u16 = 120;
 pub const MAX_CELL_DIP: u16 = 280;
 /// Thumbnail cell of a new install, DIP.
 pub const DEFAULT_CELL_DIP: u16 = 180;
+
+/// The names of the panel sections as stored. Append only: a name's place is its bit in [`ClosedSections`].
+pub const SECTION_NAMES: &[&str] = &[
+    "navigator",
+    "presets",
+    "versions",
+    "folders",
+    "roots",
+    "collections",
+    "filters",
+    "searches",
+    "histogram",
+    "rating",
+    "details",
+    "raw",
+    "develop",
+    "curve",
+    "mix",
+    "grading",
+    "sharpness",
+    "effects",
+    "lens",
+    "geometry",
+    "perspective",
+    "retouch",
+    "masks",
+    "removal",
+    "models",
+    "history",
+    "info",
+    "keywords",
+];
+
+const _: () = assert!(SECTION_NAMES.len() <= 64);
+
+/// The sections that start closed while the user has not chosen.
+const INITIALLY_CLOSED: [&str; 7] = ["curve", "mix", "grading", "lens", "geometry", "perspective", "models"];
+
+/// A set of closed sections, a bit for each of [`SECTION_NAMES`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ClosedSections(u64);
+
+impl ClosedSections {
+    /// The set of a new install, and of a file without the key.
+    pub fn initial() -> Self {
+        Self::from_names(INITIALLY_CLOSED)
+    }
+
+    /// The set of `names`; unknown ones are left out.
+    pub fn from_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
+        let bits = names
+            .into_iter()
+            .filter_map(|name| SECTION_NAMES.iter().position(|&known| known == name))
+            .fold(0, |bits, index| bits | (1_u64 << index));
+        Self(bits)
+    }
+
+    pub fn contains(self, name: &str) -> bool {
+        self.names().any(|closed| closed == name)
+    }
+
+    /// The names in the order of [`SECTION_NAMES`].
+    pub fn names(self) -> impl Iterator<Item = &'static str> {
+        SECTION_NAMES
+            .iter()
+            .enumerate()
+            .filter(move |(index, _)| (self.0 >> index) & 1 == 1)
+            .map(|(_, &name)| name)
+    }
+}
 
 /// Which layout the main window uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -81,6 +153,8 @@ pub struct WorkspaceSettings {
     pub cell_dip: u16,
     /// Preload only around the current photo and keep a smaller preview cache.
     pub save_cpu_and_ram: bool,
+    /// `None` until the user has opened or closed a section.
+    pub closed: Option<ClosedSections>,
 }
 
 impl Default for WorkspaceSettings {
@@ -90,6 +164,7 @@ impl Default for WorkspaceSettings {
             panels: PanelFlags::default(),
             cell_dip: DEFAULT_CELL_DIP,
             save_cpu_and_ram: false,
+            closed: None,
         }
     }
 }
@@ -129,6 +204,10 @@ fn try_parse(text: &str) -> Option<WorkspaceSettings> {
         result.cell_dip = u16::try_from(cell).unwrap_or(DEFAULT_CELL_DIP);
     }
     result.save_cpu_and_ram = object.get("saveCpuAndRam").and_then(Value::as_bool).unwrap_or(false);
+    result.closed = object
+        .get("closed")
+        .and_then(Value::as_array)
+        .map(|list| ClosedSections::from_names(list.iter().filter_map(Value::as_str)));
     Some(result)
 }
 
@@ -148,8 +227,12 @@ pub fn to_text(value: &WorkspaceSettings) -> String {
     } else {
         ""
     };
+    let closed = value.closed.map_or_else(String::new, |set| {
+        let names: Vec<String> = set.names().map(|name| format!("\"{name}\"")).collect();
+        format!(",\"closed\":[{}]", names.join(","))
+    });
     format!(
-        "{{\"version\":{VERSION},\"layout\":\"{}\",\"panels\":{{\"top\":{top},\"left\":{left},\"right\":{right},\"film\":{film}}},\"cell\":{}{low_resource}}}",
+        "{{\"version\":{VERSION},\"layout\":\"{}\",\"panels\":{{\"top\":{top},\"left\":{left},\"right\":{right},\"film\":{film}}},\"cell\":{}{low_resource}{closed}}}",
         value.layout.as_str(),
         value.cell_dip.clamp(MIN_CELL_DIP, MAX_CELL_DIP),
     )

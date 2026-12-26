@@ -125,6 +125,7 @@ struct Composer<'a> {
     language: &'a str,
     /// The chosen parameter of [`FrameInfo`], which may be newer than the snapshots.
     edit_param: Option<EditParam>,
+    view: WorkspaceView,
     out: Composed,
 }
 
@@ -135,7 +136,11 @@ impl Composer<'_> {
         };
         let mut builder = PanelBuilder::new(kind.owner(), area, self.language);
         panels::build(snapshot, &mut builder);
-        builder.finish(ui.is_collapsed(kind))
+        let collapsed = ui.is_collapsed(kind);
+        if let Some(title) = panels::closed_title(kind, self.view, self.language).filter(|_| collapsed) {
+            builder.keep_header(title);
+        }
+        builder.finish(collapsed)
     }
 
     /// A snapshot from before the latest choice must not bring its row into view: after a pointer choice that would
@@ -339,6 +344,7 @@ pub fn compose(
         cache,
         language: &info.language,
         edit_param: info.edit_param,
+        view: info.chrome.view,
         out: Composed {
             scene: build_scene_in(info, client, dpi_scale, classic_toolbar, view_bar),
             tips: Vec::new(),
