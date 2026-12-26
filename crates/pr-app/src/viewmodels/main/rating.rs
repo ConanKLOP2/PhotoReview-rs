@@ -23,8 +23,8 @@ use crate::coordinators::metadata::{
 };
 use crate::coordinators::zoom_detail::catch_job;
 use crate::input::review_command::ReviewCommand;
-use crate::localization::batch_texts;
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::localization::{batch_texts, settings_xmp_texts};
 use crate::overlay::metadata_badge::badge_text;
 
 /// The file says writing into JPEG files is off although this window had it on.
@@ -306,8 +306,7 @@ impl MainViewModel {
                     if self.settings_xmp_switch.saves == 0 && self.settings_xmp_switch.wanted.load(Ordering::SeqCst) {
                         self.settings_xmp = false;
                     }
-                    let text = self
-                        .with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::SwitchNotSaved { detail: &detail }));
+                    let text = self.with_ctx(|ctx| settings_xmp_texts::switch_not_saved(ctx.texts.code(), &detail));
                     self.log.error(&text, None);
                     changes.merge(self.set_failure_status(&text));
                 }

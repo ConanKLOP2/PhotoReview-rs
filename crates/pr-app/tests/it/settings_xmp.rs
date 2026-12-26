@@ -10,18 +10,22 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
-use pr_app::coordinators::metadata::SettingsMetadataWriter;
+use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter, SettingsMetadataWriter, SettingsRequest};
 use pr_app::menus::edit::{EditAction, SettingsXmpMenu};
 use pr_core::abstractions::{FileReplacer, SystemClock};
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
-use pr_core::metadata::{LabelNames, Rating, SettingsState, XmpChange, read, settings_state};
+use pr_core::metadata::{
+    LabelNames, Rating, SettingsBlock, SettingsExpected, SettingsState, ToneSettings, WriteOutcome, XmpChange,
+    patch_jpeg, read, settings_state,
+};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
 use pr_imaging::develop::RenderScale;
 use pr_imaging::develop::render::LookError;
+use pr_test_support::TempRoot;
 use support::main_env::MainEnv;
 use support::preview_fakes::lock;
 
@@ -72,6 +76,7 @@ struct Rig {
     env: MainEnv,
     folder: String,
     settings: PathBuf,
+    recipes: Arc<Recipes>,
 }
 
 impl Rig {
@@ -83,7 +88,8 @@ impl Rig {
         let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, _: &EditLook, _: RenderScale, _: &CancelToken| {
             Ok::<Option<PlatformImage>, LookError>(None)
         });
-        env.vm.set_develop(recipes as Arc<dyn EditSource>, renderer);
+        env.vm
+            .set_develop(Arc::clone(&recipes) as Arc<dyn EditSource>, renderer);
         let settings = env.root.join("metadata-settings.json");
         std::fs::write(
             &settings,
@@ -103,7 +109,12 @@ impl Rig {
         env.open(&folder);
         env.vm.toggle_edit_mode();
         env.dialog.confirm_answer.store(true, Ordering::SeqCst);
-        let mut rig = Self { env, folder, settings };
+        let mut rig = Self {
+            env,
+            folder,
+            settings,
+            recipes,
+        };
         rig.settle();
         rig
     }
@@ -210,11 +221,17 @@ fn a_recipe_with_nothing_to_write_asks_nothing_and_writes_nothing() {
 #[test]
 fn a_jpeg_is_refused() {
     let mut rig = Rig::new(true, brighter());
+    // With nothing to write, a missing check would end as silently as the refusal.
+    lock(&rig.recipes.0).insert("b.jpg".to_owned(), brighter());
     rig.env.vm.next();
     rig.settle();
 
-    rig.choose(&EditAction::SaveSettingsXmp);
-    rig.choose(&EditAction::RemoveSettingsXmp);
+    for action in [EditAction::SaveSettingsXmp, EditAction::RemoveSettingsXmp] {
+        rig.env.vm.set_status_text("");
+        rig.choose(&action);
+        let status = rig.env.vm.status_text();
+        assert!(status.contains("saved for a RAW only"), "{action:?}: {status}");
+    }
     rig.settle();
 
     assert_eq!(rig.confirmations(), 0);
@@ -289,4 +306,90 @@ fn settings_changed_by_another_program_are_neither_replaced_nor_undone() {
     rig.settle();
 
     assert_eq!(rig.sidecar("a.xmp"), Some(theirs.into_bytes()));
+}
+
+/// The real writer over `a.cr3` and its JPEG, which is rated, with the switch as `switch_on` says on disk.
+fn pair_writer(switch_on: bool) -> (TempRoot, SettingsMetadataWriter, String, String) {
+    let root = TempRoot::new("settings-xmp-writer");
+    let segment = |code: u8, payload: &[u8]| {
+        let length = u16::try_from(payload.len() + 2).expect("short segment");
+        [&[0xFF, code][..], &length.to_be_bytes(), payload].concat()
+    };
+    let jpeg = [
+        vec![0xFF, 0xD8],
+        segment(0xC0, &[8, 0, 1, 0, 1, 1, 1, 0x11, 0]),
+        segment(0xDA, &[1, 1, 0, 0, 63, 0]),
+        vec![7, 0xFF, 0xD9],
+    ]
+    .concat();
+    let rated = patch_jpeg(
+        &jpeg,
+        &XmpChange::Rating(Rating::MAX),
+        &LabelNames::default(),
+        "2026-01-02T03:04:05.0000000Z",
+    )
+    .expect("patch")
+    .expect("a change");
+    let raw = root.join("a.cr3");
+    let pair = root.join("a.jpg");
+    let settings = root.join("metadata-settings.json");
+    std::fs::write(&raw, b"raw").expect("raw");
+    std::fs::write(&pair, rated).expect("jpeg");
+    std::fs::write(&settings, format!(r#"{{"settingsXmp":{switch_on}}}"#)).expect("settings");
+    let writer = SettingsMetadataWriter::new(
+        Arc::new(PhysicalFileSystem),
+        Arc::new(RenameReplacer),
+        Arc::new(SystemClock),
+        settings,
+        root.join("xmp-backup"),
+    );
+    let text = |path: PathBuf| path.to_str().expect("utf-8").to_owned();
+    (root, writer, text(raw), text(pair))
+}
+
+fn save_request<'a>(photo: &'a str, block: &'a SettingsBlock, jpeg: &'a str) -> SettingsRequest<'a> {
+    SettingsRequest {
+        photo,
+        block: Some(block),
+        expected: SettingsExpected::Anything,
+        jpeg: Some(jpeg),
+    }
+}
+
+fn exposure_block() -> SettingsBlock {
+    SettingsBlock::of(&ToneSettings {
+        exposure: 10,
+        ..ToneSettings::default()
+    })
+    .expect("something to write")
+}
+
+#[test]
+fn a_new_sidecar_of_a_pair_starts_with_the_rating_of_the_jpeg() {
+    let (root, writer, raw, jpeg) = pair_writer(true);
+    let block = exposure_block();
+
+    let written = writer
+        .write_settings(&save_request(&raw, &block, &jpeg))
+        .expect("written");
+
+    assert_eq!(written.outcome, WriteOutcome::Created);
+    let bytes = std::fs::read(root.join("a.xmp")).expect("sidecar");
+    let values = read(&bytes, &LabelNames::default()).expect("readable");
+    assert_eq!(values.rating, Some(Rating::MAX));
+    assert_eq!(settings_state(&bytes), Ok(SettingsState::Ours(block)));
+}
+
+#[test]
+fn a_switch_off_on_disk_that_this_window_did_not_make_refuses_the_write() {
+    let (root, writer, raw, jpeg) = pair_writer(false);
+    let block = exposure_block();
+
+    let refused = writer.write_settings(&save_request(&raw, &block, &jpeg));
+
+    assert!(
+        matches!(refused, Err(MetadataFailure::SettingsSwitchedOff)),
+        "{refused:?}"
+    );
+    assert!(!root.join("a.xmp").exists());
 }

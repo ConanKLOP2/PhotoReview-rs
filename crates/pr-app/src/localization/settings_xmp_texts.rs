@@ -123,6 +123,15 @@ pub fn refused(code: &str, refusal: SettingsRefusal) -> String {
     }
 }
 
+/// The on/off switch could not be kept.
+pub fn switch_not_saved(code: &str, detail: &str) -> String {
+    fixed(
+        code,
+        &format!("The XMP settings switch was not saved ({detail})."),
+        &format!("Chưa lưu được công tắc lưu thông số vào XMP ({detail})."),
+    )
+}
+
 pub fn switched_off(code: &str) -> String {
     fixed(
         code,
