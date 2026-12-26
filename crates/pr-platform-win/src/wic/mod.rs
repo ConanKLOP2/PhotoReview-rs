@@ -8,6 +8,7 @@ pub mod embedded_thumbnail;
 pub mod exif_reader;
 pub mod export;
 pub mod export_exif;
+pub mod export_png;
 pub mod export_tiff;
 pub mod interop;
 pub mod scaler;

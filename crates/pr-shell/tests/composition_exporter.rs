@@ -1,5 +1,5 @@
 //! Rust-only (Lightroom E6): `WicJpegExporter` with a fake decoder and a fake encoder over an in-memory file system. No
-//! WIC call except in the ignored native test.
+//! WIC call except in the ignored native tests.
 #![cfg(windows)]
 
 use std::io::Read;
@@ -139,7 +139,7 @@ fn exporter(file_system: Arc<dyn FileSystem>, decoder: Arc<Decoder>) -> (WicJpeg
         Box::new(|_: &str| None),
     )
     .with_encoder(Box::new(
-        move |pixels: Arc<PixelBuffer>, _options: &ExportOptions, _exif: &ExportExif| {
+        move |pixels: Arc<PixelBuffer>, _options: &ExportOptions, _exif: &ExportExif, _: &CancelToken| {
             lock(&seen).push(pixels.bytes().expect("bytes").to_vec());
             jpeg_content()
         },
@@ -233,6 +233,35 @@ fn a_tiff_is_written_as_tif_beside_the_jpeg_of_the_same_photo() {
         assert!(bytes[bytes.len() - pixels..].iter().all(|&byte| byte == GREY));
     }
     assert_eq!(read(&disk, FIRST), b"keep");
+}
+
+#[test]
+#[ignore = "native: needs WIC"]
+fn a_png_is_written_with_the_depth_of_the_chosen_format() {
+    let disk = disk();
+    // The encoder of the product.
+    let exporter = WicJpegExporter::new(
+        disk.clone(),
+        Arc::new(Decoder::default()),
+        Box::new(|_: &str, _: &CancelToken| None),
+        Box::new(|_: &str| None),
+    );
+
+    for (format, name, depth) in [
+        (ExportFormat::Png8, r"C:\photos\Export\a.png", 8),
+        (ExportFormat::Png16, r"C:\photos\Export\a (2).png", 16),
+    ] {
+        let mut png = request(SOURCE);
+        png.options.format = format;
+
+        let exported = run(&exporter, &png).expect("export");
+
+        assert_eq!(exported.path, PathBuf::from(name));
+        let bytes = read(&disk, name);
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        // IHDR: depth, then colour type 2 (RGB).
+        assert_eq!(bytes[24..26], [depth, 2]);
+    }
 }
 
 #[test]
@@ -662,9 +691,9 @@ fn the_renderer_is_given_the_scale_of_the_decoded_picture() {
         smaller,
         Box::new(|_: &str| None),
     )
-    .with_encoder(Box::new(|_: Arc<PixelBuffer>, _: &ExportOptions, _: &ExportExif| {
-        jpeg_content()
-    }))
+    .with_encoder(Box::new(
+        |_: Arc<PixelBuffer>, _: &ExportOptions, _: &ExportExif, _: &CancelToken| jpeg_content(),
+    ))
     .with_renderer(record(&seen));
     let (ordinary, _) = exporter(disk, Arc::default());
     let ordinary = ordinary.with_renderer(record(&seen));
@@ -705,7 +734,7 @@ fn a_raw_uses_the_full_decode_when_it_is_offered() {
         Some(picture(32, 16, false).map_err(|error| ExportFailure::Decode(error.to_string())))
     });
     let exporter = WicJpegExporter::new(disk, decoder.clone(), full, Box::new(|_: &str| None)).with_encoder(Box::new(
-        |_: Arc<PixelBuffer>, _: &ExportOptions, _: &ExportExif| jpeg_content(),
+        |_: Arc<PixelBuffer>, _: &ExportOptions, _: &ExportExif, _: &CancelToken| jpeg_content(),
     ));
 
     let exported = run(&exporter, &request(raw)).expect("export");
@@ -740,7 +769,7 @@ fn an_edited_export_holds_one_full_size_buffer_when_it_is_encoded() {
         Box::new(|_: &str| None),
     )
     .with_encoder(Box::new(
-        move |pixels: Arc<PixelBuffer>, _: &ExportOptions, _: &ExportExif| {
+        move |pixels: Arc<PixelBuffer>, _: &ExportOptions, _: &ExportExif, _: &CancelToken| {
             let is_the_decoded_one = pixels.id() == *lock(&watched.decoded_id);
             let decoded_alive = lock(&watched.decoded).upgrade().is_some();
             lock(&record).push((is_the_decoded_one, decoded_alive));
@@ -794,7 +823,7 @@ fn the_source_bytes_are_released_before_the_render() {
         },
     ))
     .with_encoder(Box::new(
-        move |_: Arc<PixelBuffer>, _: &ExportOptions, _: &ExportExif| {
+        move |_: Arc<PixelBuffer>, _: &ExportOptions, _: &ExportExif, _: &CancelToken| {
             let state = lock(&watched_by_encode).as_ref().map(|bytes| bytes.upgrade().is_some());
             lock(&in_encode).push(state);
             jpeg_content()
@@ -982,9 +1011,9 @@ fn a_version_is_checked_against_the_file_not_the_bytes_in_ram() {
         Box::new(|_: &str, _: &CancelToken| None),
         Box::new(|_: &str| Some(SourceBytes::from(b"the picture before".to_vec()))),
     )
-    .with_encoder(Box::new(|_: Arc<PixelBuffer>, _: &ExportOptions, _: &ExportExif| {
-        jpeg_content()
-    }));
+    .with_encoder(Box::new(
+        |_: Arc<PixelBuffer>, _: &ExportOptions, _: &ExportExif, _: &CancelToken| jpeg_content(),
+    ));
 
     let old = run(&exporter, &of_version(2, b"the picture before", exposed(10)));
     let new = run(&exporter, &of_version(2, b"original", exposed(10)));

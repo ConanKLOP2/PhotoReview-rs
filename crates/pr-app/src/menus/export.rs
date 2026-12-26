@@ -61,6 +61,7 @@ pub fn entries(state: &ExportMenuState, settings: &AppSettings, route: RouteStat
 
     let run_text = match state.options.format {
         ExportFormat::Jpeg => text(ExportText::Run),
+        ExportFormat::Png8 | ExportFormat::Png16 => export_texts::run_png(&state.language),
         ExportFormat::Tiff8 | ExportFormat::Tiff16 => export_texts::run_tiff(&state.language),
     };
     let mut run = item(RUN_ID.to_owned(), MenuItemKind::Command, run_text);

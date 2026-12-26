@@ -136,11 +136,17 @@ fn every_format_has_a_key_that_parses_back_and_an_extension() {
         .collect();
     assert_eq!(
         listed,
-        [("jpeg", "jpg", false), ("tiff8", "tif", false), ("tiff16", "tif", true)]
+        [
+            ("jpeg", "jpg", false),
+            ("png8", "png", false),
+            ("png16", "png", true),
+            ("tiff8", "tif", false),
+            ("tiff16", "tif", true)
+        ]
     );
     for format in ExportFormat::ALL {
         assert_eq!(ExportFormat::parse(format.key()), Some(format));
     }
-    assert_eq!(ExportFormat::parse("png8"), None);
+    assert_eq!(ExportFormat::parse("png"), None);
     assert_eq!(ExportFormat::default(), ExportFormat::Jpeg);
 }

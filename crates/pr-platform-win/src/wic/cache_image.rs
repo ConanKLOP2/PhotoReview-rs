@@ -363,6 +363,60 @@ pub fn bgrx32_to_bgr24(source: &[u8], destination: &mut [u8]) -> Result<(), Dest
     Ok(())
 }
 
+/// The samples of a row handed to the PNG export encoder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PngRows {
+    /// 24bppBGR.
+    Bgr24,
+    /// 48bppRGB.
+    Rgb48,
+    /// 48bppBGR.
+    Bgr48,
+}
+
+impl PngRows {
+    const fn pixel_bytes(self) -> usize {
+        match self {
+            Self::Bgr24 => 3,
+            Self::Rgb48 | Self::Bgr48 => 6,
+        }
+    }
+}
+
+/// The rows to write after `SetPixelFormat` gave back `accepted`; `None` when that would change the depth or add alpha.
+pub fn png_rows(sixteen: bool, accepted: &Guid) -> Option<PngRows> {
+    match (sixteen, *accepted) {
+        (false, PIXEL_FORMAT_24BPP_BGR) => Some(PngRows::Bgr24),
+        (true, PIXEL_FORMAT_48BPP_RGB) => Some(PngRows::Rgb48),
+        (true, PIXEL_FORMAT_48BPP_BGR) => Some(PngRows::Bgr48),
+        _ => None,
+    }
+}
+
+/// BGRX pixels as `rows` samples, byte 3 dropped; a 16-bit sample is the 8-bit level times 257, so both of its bytes are
+/// the level. Lengths as for [`bgrx32_to_bgr24`].
+pub fn bgrx32_to_png_row(rows: PngRows, source: &[u8], destination: &mut [u8]) -> Result<(), DestinationTooShort> {
+    if rows == PngRows::Bgr24 {
+        return bgrx32_to_bgr24(source, destination);
+    }
+    let required = source.len() / 4 * rows.pixel_bytes();
+    if destination.len() < required {
+        return Err(DestinationTooShort {
+            required,
+            actual: destination.len(),
+        });
+    }
+    for (from, to) in source.chunks_exact(4).zip(destination.chunks_exact_mut(6)) {
+        let [first, green, last] = if rows == PngRows::Rgb48 {
+            [from[2], from[1], from[0]]
+        } else {
+            [from[0], from[1], from[2]]
+        };
+        to.copy_from_slice(&[first, first, green, green, last, last]);
+    }
+    Ok(())
+}
+
 // Public API (thin: validate, then the native seam)
 
 /// Errors of [`encode_jpeg`] / [`encode_png`].
@@ -419,6 +473,21 @@ pub fn encode_png(pixels: &PixelBuffer, output: &mut dyn Write) -> Result<(), En
     validate_pixels(pixels)?;
     native::encode(pixels, output, &CONTAINER_FORMAT_PNG, 0)
 }
+
+/// The PNG of an export: RGB with no alpha, 8 bits a channel, 16 when `sixteen`. Byte 3 of a pixel is dropped, as the
+/// JPEG export does, where [`encode_png`] would keep and un-premultiply it. `canceled` is asked before each band of
+/// rows; `Ok(None)` when it said yes.
+pub fn encode_png_rgb(
+    pixels: &PixelBuffer,
+    sixteen: bool,
+    canceled: &dyn Fn() -> bool,
+) -> Result<Option<Vec<u8>>, EncodeError> {
+    validate_pixels(pixels)?;
+    native::encode_rgb_png(pixels, sixteen, canceled)
+}
+
+/// `WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT` (`0x88982F80`): the PNG encoder offered another format than the one asked for.
+pub const WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT: i32 = 0x8898_2F80_u32 as i32;
 
 /// `WINCODEC_ERR_STREAMWRITE` (`0x88982F71`) as the signed HRESULT: what the C# PNG encoder throws (`COMException`,
 /// "Failed to write to the stream") when the output stream's `Write` fails.
@@ -504,19 +573,22 @@ pub fn decode(
 
 pub(crate) mod native {
     use super::{
-        CacheImageError, DPI, DecodeBox, E_FAIL, EncodeError, EncodePath, IMAGE_QUALITY_PROPERTY, PROPBAG2_TYPE_DATA,
-        PixelBuffer, PixelLayout, VENDOR_MICROSOFT, VT_R4, WIC_BITMAP_ENCODER_NO_CACHE, WicCacheImageInfo,
-        bgrx32_to_bgr24, check_payload_len, guid_from_windows, guid_to_windows, image_quality_value, is_out_of_memory,
-        plan_decode, plan_encode_path, rows_per_band, source_format, target_layout,
+        BAND_BYTES, CONTAINER_FORMAT_PNG, CacheImageError, DPI, DecodeBox, E_FAIL, EncodeError, EncodePath,
+        IMAGE_QUALITY_PROPERTY, PIXEL_FORMAT_24BPP_BGR, PIXEL_FORMAT_48BPP_RGB, PROPBAG2_TYPE_DATA, PixelBuffer,
+        PixelLayout, PngRows, VENDOR_MICROSOFT, VT_R4, WIC_BITMAP_ENCODER_NO_CACHE,
+        WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT, WicCacheImageInfo, bgrx32_to_bgr24, bgrx32_to_png_row, check_payload_len,
+        guid_from_windows, guid_to_windows, image_quality_value, is_out_of_memory, plan_decode, plan_encode_path,
+        png_rows, rows_per_band, source_format, target_layout,
     };
     use crate::wic::interop::{self, Com, ComStream, WicError};
     use pr_core::catalog::explorer_types::Guid;
     use std::io::{Cursor, Write};
     use windows::Win32::Graphics::Imaging::{
-        IWICBitmap, IWICBitmapEncoder, IWICBitmapFrameEncode, IWICBitmapScaler, IWICPalette, WICBitmapDitherTypeNone,
-        WICBitmapEncoderCacheOption, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
-        WICDecodeMetadataCacheOnDemand,
+        IWICBitmap, IWICBitmapEncoder, IWICBitmapFrameEncode, IWICBitmapScaler, IWICImagingFactory, IWICPalette,
+        WICBitmapDitherTypeNone, WICBitmapEncoderCacheOption, WICBitmapInterpolationModeFant,
+        WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
     };
+    use windows::Win32::System::Com::IStream;
     use windows::Win32::System::Com::StructuredStorage::{IPropertyBag2, PROPBAG2};
     use windows::Win32::System::Variant::{VARENUM, VARIANT};
     use windows_core::PWSTR;
@@ -696,28 +768,8 @@ pub(crate) mod native {
         // Release order (reverse of declaration): options, frame, encoder, factory, stream.
         let stream = ComStream::writable_memory();
         let factory = interop::create_factory().map_err(|e| encode_error(&e))?;
-        let container_format = guid_to_windows(container);
-        let vendor = guid_to_windows(&VENDOR_MICROSOFT);
-        // SAFETY: `factory` is a live `IWICImagingFactory`; both GUID pointers are valid for the call.
-        let encoder: Com<IWICBitmapEncoder> =
-            Com::adopt(unsafe { factory.CreateEncoder(&container_format, &vendor) }).map_err(|e| encode_error(&e))?;
         let istream = stream.istream();
-        // SAFETY: `encoder` is a live encoder; `istream` is a live COM stream (adapter over the owner's memory stream)
-        // that stays alive until the end of this function.
-        unsafe {
-            encoder.Initialize(
-                &istream,
-                WICBitmapEncoderCacheOption(WIC_BITMAP_ENCODER_NO_CACHE as i32),
-            )
-        }
-        .map_err(|e| encode_com(&e))?;
-
-        let mut frame_out: Option<IWICBitmapFrameEncode> = None;
-        let mut options_out: Option<IPropertyBag2> = None;
-        // SAFETY: `encoder` is initialised; both out pointers refer to valid `Option` locals.
-        unsafe { encoder.CreateNewFrame(&mut frame_out, &mut options_out) }.map_err(|e| encode_com(&e))?;
-        let frame = Com::adopt(frame_out.ok_or_else(windows_core::Error::empty)).map_err(|e| encode_error(&e))?;
-        let options = Com::adopt(options_out.ok_or_else(windows_core::Error::empty)).map_err(|e| encode_error(&e))?;
+        let (encoder, frame, options) = new_frame(&factory, container, &istream)?;
 
         if quality > 0 {
             write_image_quality(&options, image_quality_value(quality))?;
@@ -787,14 +839,100 @@ pub(crate) mod native {
             encoder.Commit().map_err(|e| encode_com(&e))?;
         }
 
+        let payload = written_bytes(&stream)?;
+        super::finish_output(*container == super::CONTAINER_FORMAT_JPEG, output.write_all(&payload))
+    }
+
+    /// An encoder, its one new frame and the frame's option bag, in the order they are created.
+    type NewFrame = (Com<IWICBitmapEncoder>, Com<IWICBitmapFrameEncode>, Com<IPropertyBag2>);
+
+    /// The encoder of `container` over `stream`, with its one new frame and the frame's option bag.
+    fn new_frame(factory: &IWICImagingFactory, container: &Guid, stream: &IStream) -> Result<NewFrame, EncodeError> {
+        let container_format = guid_to_windows(container);
+        let vendor = guid_to_windows(&VENDOR_MICROSOFT);
+        // SAFETY: `factory` is a live `IWICImagingFactory`; both GUID pointers are valid for the call.
+        let encoder: Com<IWICBitmapEncoder> =
+            Com::adopt(unsafe { factory.CreateEncoder(&container_format, &vendor) }).map_err(|e| encode_error(&e))?;
+        // SAFETY: `encoder` is a live encoder; `stream` is a live COM stream and the encoder keeps its own reference.
+        unsafe { encoder.Initialize(stream, WICBitmapEncoderCacheOption(WIC_BITMAP_ENCODER_NO_CACHE as i32)) }
+            .map_err(|e| encode_com(&e))?;
+
+        let mut frame_out: Option<IWICBitmapFrameEncode> = None;
+        let mut options_out: Option<IPropertyBag2> = None;
+        // SAFETY: `encoder` is initialised; both out pointers refer to valid `Option` locals.
+        unsafe { encoder.CreateNewFrame(&mut frame_out, &mut options_out) }.map_err(|e| encode_com(&e))?;
+        let frame = Com::adopt(frame_out.ok_or_else(windows_core::Error::empty)).map_err(|e| encode_error(&e))?;
+        let options = Com::adopt(options_out.ok_or_else(windows_core::Error::empty)).map_err(|e| encode_error(&e))?;
+        Ok((encoder, frame, options))
+    }
+
+    /// The bytes written to a [`ComStream::writable_memory`], moved out of it.
+    fn written_bytes(stream: &ComStream) -> Result<Vec<u8>, EncodeError> {
         let backend = stream.dispose().ok_or(EncodeError::Com { hresult: E_FAIL })?;
         let payload = backend
             .into_any()
             .downcast::<Cursor<Vec<u8>>>()
             .map_err(|_| EncodeError::Com { hresult: E_FAIL })?;
-        super::finish_output(
-            *container == super::CONTAINER_FORMAT_JPEG,
-            output.write_all(payload.get_ref()),
-        )
+        Ok(payload.into_inner())
+    }
+
+    /// See [`super::encode_png_rgb`]. The rows are converted here, a band at a time: WIC converts nothing.
+    pub(crate) fn encode_rgb_png(
+        pixels: &PixelBuffer,
+        sixteen: bool,
+        canceled: &dyn Fn() -> bool,
+    ) -> Result<Option<Vec<u8>>, EncodeError> {
+        // Release order (reverse of declaration): options, frame, encoder, factory, stream.
+        let stream = ComStream::writable_memory();
+        let factory = interop::create_factory().map_err(|e| encode_error(&e))?;
+        let istream = stream.istream();
+        let (encoder, frame, options) = new_frame(&factory, &CONTAINER_FORMAT_PNG, &istream)?;
+        let width = pixels.width();
+        let height = pixels.height();
+        let mut accepted = guid_to_windows(if sixteen {
+            &PIXEL_FORMAT_48BPP_RGB
+        } else {
+            &PIXEL_FORMAT_24BPP_BGR
+        });
+        // SAFETY: `frame` is a live frame encoder and `options` the bag it handed out; `accepted` is a valid in/out GUID.
+        unsafe {
+            frame.Initialize(&*options).map_err(|e| encode_com(&e))?;
+            frame.SetSize(width as u32, height as u32).map_err(|e| encode_com(&e))?;
+            frame.SetResolution(DPI, DPI).map_err(|e| encode_com(&e))?;
+            frame.SetPixelFormat(&mut accepted).map_err(|e| encode_com(&e))?;
+        }
+        let rows: PngRows = png_rows(sixteen, &guid_from_windows(&accepted)).ok_or(EncodeError::Com {
+            hresult: WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT,
+        })?;
+
+        // A buffer's width and height are positive.
+        let total = height as usize;
+        let row_bytes = width as usize * rows.pixel_bytes();
+        let stride = u32::try_from(row_bytes).map_err(|_| EncodeError::TooLarge {
+            byte_count: pixels.byte_count(),
+        })?;
+        let rows_per = (BAND_BYTES / row_bytes.max(1)).clamp(1, total.max(1));
+        let mut band = vec![0u8; rows_per * row_bytes];
+        let mut y = 0usize;
+        while y < total {
+            let lines = rows_per.min(total - y);
+            let filled = &mut band[..lines * row_bytes];
+            for (r, target) in filled.chunks_exact_mut(row_bytes).enumerate() {
+                let source = pixels.get_row((y + r) as i32).map_err(|_| EncodeError::Disposed)?;
+                bgrx32_to_png_row(rows, source, target).map_err(|_| EncodeError::Com { hresult: E_FAIL })?;
+            }
+            if canceled() {
+                return Ok(None);
+            }
+            // SAFETY: `frame` is configured; `filled` is `lines` rows of `stride` initialised bytes.
+            unsafe { frame.WritePixels(lines as u32, stride, filled) }.map_err(|e| encode_com(&e))?;
+            y += lines;
+        }
+        // SAFETY: `frame` and `encoder` are live and fully written.
+        unsafe {
+            frame.Commit().map_err(|e| encode_com(&e))?;
+            encoder.Commit().map_err(|e| encode_com(&e))?;
+        }
+        written_bytes(&stream).map(Some)
     }
 }

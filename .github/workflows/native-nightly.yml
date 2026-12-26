@@ -87,15 +87,16 @@ jobs:
               'wic_decoder_native', 'wic_cache_image', 'wic_scaler', 'wic_exif_reader', 'wic_availability', 'wic_coefficient_admission',
               'forward_pipe_native', 'forward_server_native', 'forward_client_native', 'forward_native_j_killers',
               'dialogs_recovery_data_safety',
-              'file_replacer_native')
+              'file_replacer_native', 'wic_export_png')
             # Added 2026-10-31 (fix-test-hygiene): green locally with --include-ignored --test-threads=1, no DLL staged. The ACL tests use icacls
             # /deny; a run killed midway can leave an undeletable folder under %TEMP%\pr-rs-tests (hygiene review F12).
             'pr-imaging' = @('cache_disk_store', 'cache_key', 'preview_service_disk', 'thumbnail_cache')
             'pr-app' = @('folder_load_load', 'windowing_placement_store')
             # Whole-shell GUI binaries removed on 2026-12-09 (see pr-platform-win above). composition_graph stays: it proves the session writer is
             # flushed on dispose.
+            # composition_exporter: the product export encoders over a fake file system (WIC, no window).
             # startup_phase_one: only this shows that a forwarding launch leaves Explorer alone; no window, well under a second.
-            'pr-shell' = @('composition_graph', 'startup_phase_one')
+            'pr-shell' = @('composition_exporter', 'composition_graph', 'startup_phase_one')
           }
           $failed = @()
           foreach ($crate in $plan.Keys) {
