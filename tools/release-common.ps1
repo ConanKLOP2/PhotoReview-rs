@@ -17,6 +17,14 @@ function Assert-ReleaseTag([string]$Tag) {
         if (-not [int]::TryParse($part, [ref]$number) -or $number -gt 65535) { throw 'Release component exceeds Win32 version range' }
     }
 }
+# The lens database that ships beside the exe: the unchanged data files, their licence and their source.
+function Get-ReleaseLensData([string]$Root) {
+    $map = @{ 'Lensfun/COPYING.CC_BY-SA_3.0'='assets/lensfun/COPYING.CC_BY-SA_3.0'; 'Lensfun/SOURCE.md'='assets/lensfun/SOURCE.md' }
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $Root 'assets/lensfun/db') -File -Filter '*.xml')
+    if ($files.Count -eq 0) { throw 'Missing release input: assets/lensfun/db/*.xml' }
+    foreach ($file in $files) { $map["Lensfun/db/$($file.Name)"] = "assets/lensfun/db/$($file.Name)" }
+    return $map
+}
 function Expand-ReleaseArchive([string]$Package, [string]$Destination) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $root = [IO.Path]::GetFullPath($Destination).TrimEnd('\') + '\'

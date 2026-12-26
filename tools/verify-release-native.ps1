@@ -13,6 +13,8 @@ foreach ($gate in @('native_notices_reviewed','libraw_source_offer_reviewed','ap
 }
 $required = @('PhotoReviewRs.exe','libraw.dll','turbojpeg.dll','LibRaw-LICENSE.LGPL','LibRaw-LICENSE.CDDL',
     'LibRaw-NOTICE.txt','LibRaw-SOURCE.zip','TurboJPEG-NOTICE.txt','LICENSE','THIRD-PARTY-NOTICES.md','Languages/en.json','Languages/vi.json')
+$lensData = Get-ReleaseLensData $root
+$required += @($lensData.Keys)
 foreach ($name in $required) {
     $file = Join-Path $ReleaseDirectory $name
     if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -eq 0) { throw "Missing/empty release file: $name" }
@@ -20,7 +22,7 @@ foreach ($name in $required) {
 # An allowlist also rejects every C# / CLR / WPF payload, debug file and unexpected subdirectory file.
 $prefix = [IO.Path]::GetFullPath($ReleaseDirectory).TrimEnd('\') + '\'
 foreach ($directory in Get-ChildItem -LiteralPath $ReleaseDirectory -Recurse -Directory) {
-    if ($directory.FullName.Substring($prefix.Length) -cne 'Languages') { throw "Forbidden/unexpected release directory: $($directory.Name)" }
+    if (@('Languages','Lensfun','Lensfun\db') -cnotcontains $directory.FullName.Substring($prefix.Length)) { throw "Forbidden/unexpected release directory: $($directory.Name)" }
 }
 foreach ($file in Get-ChildItem -LiteralPath $ReleaseDirectory -Recurse -File) {
     $name = $file.FullName.Substring($prefix.Length).Replace('\','/')
@@ -35,6 +37,7 @@ $map = @{
     'LICENSE'='LICENSE'; 'THIRD-PARTY-NOTICES.md'='THIRD-PARTY-NOTICES.md';
     'Languages/en.json'='assets/languages/en.json'; 'Languages/vi.json'='assets/languages/vi.json'
 }
+foreach ($name in $lensData.Keys) { $map[$name] = $lensData[$name] }
 foreach ($name in $map.Keys) {
     Assert-ReleaseHash (Join-Path $ReleaseDirectory $name) ((Get-FileHash -LiteralPath (Join-Path $root $map[$name]) -Algorithm SHA256).Hash)
 }
