@@ -445,6 +445,7 @@ fn nothing_found_adds_nothing() {
     assert!(rig.env.vm.masks().is_empty());
     assert_eq!(note(&rig.env), Some(ai_texts::text_for("en", AiText::NothingSky)));
     assert_eq!(states(&rig.env), 0);
+    assert!(bar_and_cancel(&rig.env, "en").is_none());
 }
 
 #[test]
@@ -457,6 +458,7 @@ fn a_cancelled_job_adds_nothing() {
     assert!(rig.env.vm.masks().is_empty());
     assert_eq!(note(&rig.env), None);
     assert!(!rig.env.vm.is_ai_running());
+    assert!(bar_and_cancel(&rig.env, "en").is_none());
 }
 
 #[test]
@@ -469,6 +471,7 @@ fn leaving_the_photo_cancels_the_job() {
     assert!(rig.env.vm.masks().is_empty());
     assert_eq!(rig.engine.calls.load(Ordering::SeqCst), 0);
     assert!(!rig.env.vm.is_ai_running());
+    assert!(bar_and_cancel(&rig.env, "en").is_none());
 }
 
 #[test]
@@ -1070,4 +1073,39 @@ fn a_photo_changed_by_another_program_during_the_job_is_said() {
 
     assert!(rig.env.vm.masks().is_empty());
     assert_eq!(note(&rig.env), Some(ai_texts::text_for("en", AiText::PhotoChanged)));
+}
+
+/// The share the bar of the Masks panel shows and the rectangle of its Cancel; `None` without a bar.
+fn bar_and_cancel(env: &MainEnv, language: &str) -> Option<(Option<f32>, RectD)> {
+    let (_, items) = panel(env, language);
+    let share = items.iter().find_map(|item| match item.kind {
+        ItemKind::Progress { fraction } => Some(fraction),
+        _ => None,
+    })?;
+    let label = ai_texts::text_for(language, AiText::Cancel);
+    let cancel = items
+        .iter()
+        .find(|item| matches!(&item.kind, ItemKind::Button { text, .. } if *text == label))?;
+    Some((share, cancel.rect))
+}
+
+#[test]
+fn a_download_and_the_job_after_it_keep_cancel_in_one_place() {
+    for language in ["en", "vi"] {
+        let mut rig = rig(false);
+        select(&mut rig.env, PictureOrigin::Subject);
+        rig.env.vm.ai_download();
+        let (share, place) = bar_and_cancel(&rig.env, language).expect("the download");
+        assert_eq!(share, Some(0.0), "{language}");
+
+        assert!(rig.env.runner.run_tagged(MODEL_THREAD), "the download");
+        rig.env.pump();
+        assert_eq!(bar_and_cancel(&rig.env, language), Some((None, place)), "{language}");
+        assert!(rig.env.runner.run_tagged(AI_THREAD), "the picture is prepared");
+        rig.env.pump();
+        assert_eq!(bar_and_cancel(&rig.env, language), Some((None, place)), "{language}");
+
+        settle(&mut rig.env);
+        assert!(bar_and_cancel(&rig.env, language).is_none(), "{language}");
+    }
 }

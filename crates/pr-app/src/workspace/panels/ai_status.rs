@@ -3,7 +3,7 @@
 
 use crate::localization::ai_texts::{self, AiText};
 use crate::viewmodels::main::AiPanelView;
-use crate::workspace::builder::{PanelBuilder, ROW};
+use crate::workspace::builder::{BAR, PanelBuilder, ROW};
 use crate::workspace::panels::develop::Target;
 use crate::workspace::scene::ItemKind;
 
@@ -14,6 +14,8 @@ pub(super) const AI_CANCEL_CODE: u32 = 184;
 /// The first of the three rows of each wrapped text.
 const PROGRESS_CODE: u32 = 192;
 const NOTE_CODE: u32 = 195;
+/// The bar of a running task.
+const BAR_CODE: u32 = 198;
 /// Three rows for each line of the question about a model.
 const OFFER_CODE: u32 = 200;
 /// The lines of the question: its title, those of [`ai_texts::offer_lines`] and how long the job takes.
@@ -52,8 +54,16 @@ pub(super) fn build_ai_status(ai: &AiPanelView, target: &Target, out: &mut Panel
         wide_button(out, target.index(INSTALL_CODE), AiText::InstallFromFile);
         wide_button(out, target.index(AI_CANCEL_CODE), AiText::Cancel);
     }
-    if let Some(progress) = &ai.progress {
-        wrapped(out, target, PROGRESS_CODE, progress);
+    // A progress without Cancel is a rebuild: the RAW panel draws it in the room it keeps at its end.
+    if let Some(progress) = ai.progress.as_ref().filter(|progress| progress.cancel) {
+        let bar = out.row(BAR);
+        let kind = ItemKind::Progress {
+            fraction: progress.fraction,
+        };
+        out.push(target.index(BAR_CODE), bar, kind, true);
+        // Three rows for every stage, so that Cancel does not move between them.
+        let ids = [PROGRESS_CODE, PROGRESS_CODE + 1, PROGRESS_CODE + 2].map(|code| target.index(code));
+        out.reserved_label(ids, Some(&progress.text));
         wide_button(out, target.index(AI_CANCEL_CODE), AiText::Cancel);
     }
     if let Some(note) = &ai.note {

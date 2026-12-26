@@ -67,8 +67,8 @@ mod versions;
 mod workspace;
 
 pub use ai::{
-    AiClock, AiDeps, AiEvent, AiNoiseView, AiOfferView, AiPanelView, AiPicture, AiPrepareError, DEFAULT_NOISE_STRENGTH,
-    StoredPicture,
+    AiClock, AiDeps, AiEvent, AiNoiseView, AiOfferView, AiPanelView, AiPicture, AiPrepareError, AiProgressView,
+    DEFAULT_NOISE_STRENGTH, StoredPicture,
 };
 pub use batch_edit::BatchEditEvent;
 pub use collections::{CollectionDone, CollectionsEvent};

@@ -21,6 +21,8 @@ use crate::workspace::scene::ItemKind;
 /// The item ids, above the codes of the rows and buttons of the other Develop panels.
 const SWITCH_CODE: u32 = 140;
 const HINT_CODE: u32 = 141;
+/// The bar above the line that says the photo is being developed.
+const STATE_BAR_CODE: u32 = 142;
 /// The sliders and their texts, plus the place of the value in [`RawField::ALL`].
 const SLIDER_CODE: u32 = 144;
 const LABEL_CODE: u32 = 150;
@@ -69,6 +71,8 @@ pub enum Content {
         reason: Option<String>,
         /// What happens to the photo on screen.
         state: Option<String>,
+        /// `state` says the photo is being developed.
+        developing: bool,
         /// One per value of [`RawField::ALL`] while on: its text and value.
         rows: Vec<(String, i32)>,
         /// `None` without the AI tools.
@@ -177,6 +181,7 @@ fn content(language: &str, info: RawPanelInfo, target: Target, noise: Option<Box
         tip: reason.clone().unwrap_or_else(|| text(FeatureText::RawCost)),
         reason,
         state,
+        developing: matches!(info.state, Some(RawState::Developing)),
         rows,
         noise,
     }
@@ -199,6 +204,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             tip,
             reason,
             state,
+            developing,
             rows,
             noise,
         }) => {
@@ -248,9 +254,19 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             }
             // It comes and goes on its own, and no slider of this panel or of those below may move under the mouse: it
             // ends the panel, and its room is kept while the switch is on.
-            if !rows.is_empty() || state.is_some() {
+            let rebuild = noise
+                .as_ref()
+                .and_then(|noise| noise.status.progress.as_ref())
+                .filter(|progress| !progress.cancel);
+            if !rows.is_empty() || state.is_some() || rebuild.is_some() {
                 let ids = [STATE_CODE, STATE_CODE + 1, STATE_CODE + 2].map(|code| target.index(code));
-                out.reserved_label(ids, state.as_deref());
+                let bar = target.index(STATE_BAR_CODE);
+                match (rebuild, state.as_deref()) {
+                    // In place of the state line, which would say the same.
+                    (Some(progress), _) => out.reserved_progress(bar, ids, &progress.text),
+                    (None, Some(state)) if *developing => out.reserved_progress(bar, ids, state),
+                    (None, state) => out.reserved_label(ids, state),
+                }
             }
         }
         Some(Content::NotRaw { target }) => {
@@ -270,6 +286,7 @@ fn build_noise(noise: &AiNoiseView, target: &Target, usable: bool, out: &mut Pan
         let ids = (target.index(NOISE_LABEL_CODE), target.index(NOISE_STRENGTH_CODE));
         masks::slider(out, ids, &label, i32::from(strength), (0, 100));
     }
+    // Nothing runs, and the picture is not being rebuilt: a run would be refused.
     let idle = noise.status.offer.is_none() && noise.status.progress.is_none();
     // What a run means, on the button that starts one.
     let mut about = vec![text(out, AiText::NoiseStrongOnly)];
@@ -281,7 +298,7 @@ fn build_noise(noise: &AiNoiseView, target: &Target, usable: bool, out: &mut Pan
     }
     if noise.strength.is_some() {
         if usable {
-            // Unusable while a job waits or runs, not gone: "take off" must not move under the mouse.
+            // Unusable while a job or a rebuild runs, not gone: "take off" must not move under the mouse.
             let area = out.row(ROW);
             let label = text(out, AiText::MakeAgain);
             let button = ItemKind::Button {
