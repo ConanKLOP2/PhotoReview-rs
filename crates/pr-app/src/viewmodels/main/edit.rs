@@ -368,6 +368,13 @@ impl MainViewModel {
             .map(|handle| handle.recipe.clone())
     }
 
+    /// The photo of edit mode and its recipe as they are now; `None` outside edit mode and while it is read.
+    pub(super) fn edit_photo_and_recipe(&self) -> Option<(String, EditRecipe)> {
+        let session = self.edit.session.as_ref()?;
+        let handle = session.handle.as_ref()?;
+        Some((session.photo.clone(), handle.recipe.clone()))
+    }
+
     /// Test seam: replaces the wait before a save.
     pub fn set_edit_delay(&mut self, delay: IndicatorDelay) {
         self.edit.delay = delay;
@@ -397,6 +404,7 @@ impl MainViewModel {
             presets_enabled: self.edit.preset_store.is_some(),
             presets: self.edit.presets.clone(),
             merge: self.merge_menu_state(),
+            settings_xmp: self.settings_xmp_menu(),
         })
     }
 
@@ -415,7 +423,12 @@ impl MainViewModel {
         // Rust-only (multi-select): what would change one photo of a selection.
         if matches!(
             action,
-            EditAction::Paste | EditAction::PasteLens | EditAction::ApplyPreset(_) | EditAction::Turn(_)
+            EditAction::Paste
+                | EditAction::PasteLens
+                | EditAction::ApplyPreset(_)
+                | EditAction::Turn(_)
+                | EditAction::SaveSettingsXmp
+                | EditAction::RemoveSettingsXmp
         ) && let Some(refused) = self.route_photo_command(super::selection::PhotoCommand::Edit(action.clone()))
         {
             return refused;
@@ -457,6 +470,9 @@ impl MainViewModel {
                 None => ChangeSet::default(),
             },
             EditAction::Merge(action) => self.apply_merge_action(*action),
+            EditAction::ToggleSettingsXmp => self.toggle_settings_xmp(),
+            EditAction::SaveSettingsXmp => self.save_settings_xmp(),
+            EditAction::RemoveSettingsXmp => self.remove_settings_xmp(),
         }
     }
 

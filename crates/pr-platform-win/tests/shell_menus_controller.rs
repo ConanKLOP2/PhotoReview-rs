@@ -1828,6 +1828,7 @@ fn the_quick_edit_submenu_is_appended_and_runs_for_the_photo_it_was_opened_on() 
         presets_enabled: true,
         presets: Vec::new(),
         merge: None,
+        settings_xmp: None,
     });
 
     env.host.choose("QuickEdit.Copy");

@@ -632,6 +632,11 @@ impl MainViewModel {
                 let text = self.with_ctx(|ctx| batch_texts::nothing_to_undo(ctx.texts.code()));
                 return self.set_status_text(&text);
             }
+            // An ordinary write, so the turn ends here.
+            Some(UndoKind::Settings) => {
+                self.release_active_turn();
+                return self.undo_settings_xmp();
+            }
             // Rust-only (R6): it is an ordinary write, so the turn ends here.
             Some(UndoKind::Metadata) => {
                 if let Some(changes) = self.undo_metadata() {

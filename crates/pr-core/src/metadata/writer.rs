@@ -20,6 +20,7 @@ use std::sync::Arc;
 use crate::abstractions::{Clock, FileReplacer, FileSystem};
 use crate::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension};
 
+use super::crs::{SettingsBlock, SettingsState, patch_settings, settings_state};
 use super::jpeg_writer::MAX_JPEG_FILE_BYTES;
 use super::jpeg_xmp::JpegXmpError;
 use super::keywords::{KeywordEdit, KeywordLists};
@@ -67,6 +68,25 @@ pub enum WriteOutcome {
     Unchanged,
     Created,
     Updated,
+}
+
+/// What the develop settings of a sidecar must be for a write of them to be made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsExpected<'a> {
+    /// A command: whatever the app may change.
+    Anything,
+    /// An undo of a removal: still none.
+    Absent,
+    /// An undo of a write: still the app's own with this digest.
+    Digest(&'a str),
+}
+
+/// What [`SidecarWriter::write_settings`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingsWrite {
+    pub outcome: WriteOutcome,
+    /// The app's own settings the file held before; `None` when it held none.
+    pub previous: Option<SettingsBlock>,
 }
 
 /// What a write replaced, for an undo.
@@ -403,6 +423,78 @@ impl SidecarWriter {
         Err(SidecarError::Changed)
     }
 
+    /// Write the develop settings `block` into the sidecar of `image`, `None` removing the app's own. A sidecar this
+    /// call creates starts with the values of `seed`, as in [`write_seeded`](Self::write_seeded). Settings of another
+    /// program are [`XmpError::ForeignSettings`] and the file is left alone.
+    pub fn write_settings(
+        &self,
+        image: &Path,
+        sidecar: &Path,
+        block: Option<&SettingsBlock>,
+        expected: SettingsExpected<'_>,
+        names: &LabelNames,
+        seed: &XmpMetadata,
+    ) -> Result<SettingsWrite, SidecarError> {
+        if !is_sidecar_path(sidecar) || is_sidecar_path(image) {
+            return Err(SidecarError::NotASidecar);
+        }
+        for _ in 0..ATTEMPTS {
+            if !self.file_system.file_exists(image) {
+                return Err(SidecarError::ImageMissing);
+            }
+            let target = self.stored_path(sidecar)?;
+            let date = self.clock.utc_now().to_json();
+            let old = read_bytes(self.file_system.as_ref(), &target)?;
+            let state = match &old {
+                Some(old) => settings_state(old)?,
+                None => SettingsState::Absent,
+            };
+            let previous = match state {
+                SettingsState::Foreign => return Err(XmpError::ForeignSettings.into()),
+                SettingsState::Absent => None,
+                SettingsState::Ours(held) => Some(held),
+            };
+            let as_expected = match expected {
+                SettingsExpected::Anything => true,
+                // An undo never creates a sidecar.
+                SettingsExpected::Absent => old.is_some() && previous.is_none(),
+                SettingsExpected::Digest(digest) => previous.as_ref().is_some_and(|held| held.digest() == digest),
+            };
+            if !as_expected {
+                return Err(SidecarError::NotExpected);
+            }
+            let done = match &old {
+                Some(old) => {
+                    if self.replacer.is_read_only(&target)? {
+                        return Err(SidecarError::ReadOnly);
+                    }
+                    match patch_settings(old, block, &date)? {
+                        None => Some(WriteOutcome::Unchanged),
+                        Some(new) => {
+                            self.backups
+                                .save(self.replacer.as_ref(), &target, old)
+                                .map_err(SidecarError::Backup)?;
+                            self.commit(Kind::Sidecar, image, &target, old, new)?
+                        }
+                    }
+                }
+                None if block.is_none() => Some(WriteOutcome::Unchanged),
+                None => {
+                    let start = seeded(seed, names, &date)?;
+                    let start = start.as_deref().unwrap_or(TEMPLATE.as_bytes());
+                    match patch_settings(start, block, &date)? {
+                        Some(new) => self.publish(image, &target, &new)?,
+                        None => Some(WriteOutcome::Unchanged),
+                    }
+                }
+            };
+            if let Some(outcome) = done {
+                return Ok(SettingsWrite { outcome, previous });
+            }
+        }
+        Err(SidecarError::Changed)
+    }
+
     /// The path with links resolved and the letter case the file has on disk.
     pub(super) fn stored_path(&self, sidecar: &Path) -> Result<PathBuf, SidecarError> {
         let real = self.file_system.resolve_real_path(sidecar)?;
@@ -435,9 +527,14 @@ impl SidecarWriter {
             (None, Some(start)) => start.to_vec(),
             (None, None) => return Ok(Some(WriteOutcome::Unchanged)),
         };
+        self.publish(image, target, &new)
+    }
+
+    /// Create `target` with `new`. `None`: a sidecar appeared meanwhile, try again.
+    fn publish(&self, image: &Path, target: &Path, new: &[u8]) -> Result<Option<WriteOutcome>, SidecarError> {
         let file_system = self.file_system.as_ref();
         let temp = side_path(target, "tmp");
-        write_new(file_system, &temp, &new)?;
+        write_new(file_system, &temp, new)?;
         if !file_system.file_exists(image) {
             discard(file_system, &temp);
             return Err(SidecarError::ImageMissing);

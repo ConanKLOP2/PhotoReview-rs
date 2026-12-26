@@ -12,6 +12,7 @@ pub mod language_options;
 pub mod merge_texts;
 pub mod search_texts;
 pub mod service;
+pub mod settings_xmp_texts;
 pub mod source;
 pub mod translation_problems;
 pub mod workspace_texts;

@@ -225,7 +225,10 @@ impl MainViewModel {
             | EditAction::Turn(_)
             | EditAction::Copy
             | EditAction::SavePreset
-            | EditAction::Merge(_) => {
+            | EditAction::Merge(_)
+            | EditAction::ToggleSettingsXmp
+            | EditAction::SaveSettingsXmp
+            | EditAction::RemoveSettingsXmp => {
                 return ChangeSet::default();
             }
         };
