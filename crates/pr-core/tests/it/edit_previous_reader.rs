@@ -10,8 +10,8 @@ use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
 use pr_core::edit::local_store::{LocalStore, LocalsKey};
 use pr_core::edit::preset::{PresetStore, PresetValues};
 use pr_core::edit::recipe::{
-    ColorMix, CropRecipe, Curves, Detail, DevelopSet, DevelopTone, EditRecipe, Geometry, LensRecipe, PointCurve,
-    Presence, RawRecipe, Vignette,
+    ColorMix, CropRecipe, Curves, Detail, DevelopSet, DevelopTone, EditRecipe, Geometry, Grading, LensRecipe,
+    PointCurve, Presence, RawRecipe, Vignette,
 };
 use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange, identify};
 use pr_core::io::physical::PhysicalFileSystem;
@@ -670,6 +670,36 @@ fn the_previous_build_keeps_the_free_points_through_save_and_reset() {
         .save(PHOTO, previous_print(b"a"), &old::EditRecipe::default())
         .expect("previous reset");
     let book = store(&file).load().expect("load");
+    assert_eq!(book.entry(PHOTO).map(|entry| entry.recipe.clone()), Some(expected));
+}
+
+#[test]
+fn the_previous_build_keeps_the_colour_grading_through_save_and_reset() {
+    let root = TempRoot::new("edit-previous-grading");
+    let file = root.path().join("edits.json");
+    let graded = EditRecipe {
+        exposure: 3,
+        develop: DevelopTone {
+            grading: Grading {
+                hue: [30, 0, 210, 0],
+                saturation: [80, 0, 40, 0],
+                luminance: [0, -30, 0, 10],
+                blending: 20,
+                balance: -35,
+            },
+            ..DevelopTone::default()
+        },
+        ..EditRecipe::default()
+    };
+    store(&file).save(PHOTO, print(b"a"), &graded).expect("save");
+    let older = previous_store(&file);
+
+    older
+        .save(PHOTO, previous_print(b"a"), &old::EditRecipe::default())
+        .expect("previous reset");
+
+    let book = store(&file).load().expect("load");
+    let expected = EditRecipe { exposure: 0, ..graded };
     assert_eq!(book.entry(PHOTO).map(|entry| entry.recipe.clone()), Some(expected));
 }
 

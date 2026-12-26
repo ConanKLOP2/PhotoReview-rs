@@ -21,7 +21,9 @@
 //! White balance gains: red `2^(temperature / 100 * 0.5)`, blue `2^(-temperature / 100 * 0.5)`, green
 //! `2^(-tint / 100 * 0.3)`. They are a visual scale for a quick edit, not a colour temperature in Kelvin.
 
-use super::{CURVE_UNIT, ColorMix, Detail, DevelopTone, PointCurve, Presence, SLIDER_LIMIT, ToneRecipe, Vignette};
+use super::{
+    CURVE_UNIT, ColorMix, Detail, DevelopTone, Grading, PointCurve, Presence, SLIDER_LIMIT, ToneRecipe, Vignette,
+};
 
 /// EV of red (and the opposite of blue) at `temperature = 100`.
 const TEMPERATURE_EV: f64 = 0.5;
@@ -86,6 +88,7 @@ fn per_channel(develop: &DevelopTone) -> DevelopTone {
         vibrance: 0,
         saturation: 0,
         mix: ColorMix::default(),
+        grading: Grading::default(),
         detail: Detail::default(),
         vignette: Vignette::default(),
         presence: Presence::default(),
@@ -434,5 +437,24 @@ pub(super) fn linear_to_srgb(value: f64) -> f64 {
         value * 12.92
     } else {
         1.055 * value.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DevelopTone, Grading, per_channel};
+
+    // The tables come out as identity either way, so only the shortcut itself shows that they are not computed.
+    #[test]
+    fn grading_alone_leaves_nothing_for_the_tables() {
+        let develop = DevelopTone {
+            grading: Grading {
+                saturation: [50, 0, 0, 0],
+                ..Grading::default()
+            },
+            ..DevelopTone::default()
+        };
+
+        assert!(per_channel(&develop).is_neutral());
     }
 }

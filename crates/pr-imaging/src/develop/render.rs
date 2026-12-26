@@ -46,6 +46,7 @@ use super::analysis::{Analysis, AnalysisError, Haze, PLANE_LONG_SIDE, TEXTURE_MI
 use super::color::{ColorTable, apply_color};
 use super::detail::DetailPlan;
 use super::geometry::{Positions, SourceRun};
+use super::grade::GradeTable;
 use super::lens::{Defringe, Falloff, Warp};
 use super::lut::ToneLut;
 use super::mask::{DetailValue, MaskStage};
@@ -182,7 +183,8 @@ struct Place<'a> {
     at: &'a SourceRun,
 }
 
-/// What is done to every pixel by itself: the tone tables (or the wide stage), the mix, the colour, then the vignette.
+/// What is done to every pixel by itself: the tone tables (or the wide stage), the mix, the colour, the grading, then
+/// the vignette.
 #[derive(Clone, Copy)]
 struct Painter<'a> {
     lut: &'a ToneLut,
@@ -192,6 +194,7 @@ struct Painter<'a> {
     color: Option<&'a ColorTable>,
     /// Replaces `color`.
     local_color: Option<LocalColor<'a>>,
+    grade: Option<&'a GradeTable>,
     vignette: Option<&'a VignetteMap>,
     /// Sees every run as a stage that needs the source position would.
     #[cfg(test)]
@@ -210,7 +213,11 @@ impl Painter<'_> {
 
     /// [`finished`] changes something.
     fn finishes(&self) -> bool {
-        self.mix.is_some() || self.color.is_some() || self.local_color.is_some() || self.vignette.is_some()
+        self.mix.is_some()
+            || self.color.is_some()
+            || self.local_color.is_some()
+            || self.grade.is_some()
+            || self.vignette.is_some()
     }
 }
 
@@ -446,6 +453,7 @@ fn finish(buffer: &mut PixelBuffer, plan: &Plan, cancel: &CancelToken) -> Result
             mix: None,
             color: None,
             local_color: None,
+            grade: None,
             vignette: Some(vignette),
             #[cfg(test)]
             probe: None,
@@ -473,6 +481,7 @@ struct Plan {
     planes: PlaneKey,
     mix: Option<MixTable>,
     color: Option<ColorTable>,
+    grade: Option<GradeTable>,
     detail: Option<DetailPlan>,
     /// Of the size of the result.
     vignette: Option<VignetteMap>,
@@ -507,6 +516,7 @@ impl Plan {
         let table = ToneLut::from_look(&look.tone, &look.develop);
         let mix = MixTable::of(&look.develop.mix);
         let color = ColorTable::of(&look.develop);
+        let grade = GradeTable::of(&look.develop.grading);
         let mut presence = look.develop.presence.clamped();
         if src.width().max(src.height()) < TEXTURE_MIN_LONG_SIDE {
             presence.texture = 0;
@@ -609,6 +619,7 @@ impl Plan {
             planes,
             mix,
             color,
+            grade,
             detail,
             vignette,
             shape,
@@ -657,6 +668,7 @@ impl Plan {
             || self.mix.is_some()
             || color.is_some()
             || local_color.is_some()
+            || self.grade.is_some()
             || vignette.is_some();
         paints.then_some(Painter {
             lut: &self.table,
@@ -664,6 +676,7 @@ impl Plan {
             mix: self.mix.as_ref(),
             color,
             local_color,
+            grade: self.grade.as_ref(),
             vignette,
             #[cfg(test)]
             probe: None,
@@ -831,6 +844,7 @@ pub fn render_with_lut(src: &PixelBuffer, lut: &ToneLut) -> Result<PixelBuffer, 
         mix: None,
         color: None,
         local_color: None,
+        grade: None,
         vignette: None,
         #[cfg(test)]
         probe: None,
@@ -1108,7 +1122,7 @@ fn painted(painter: Painter<'_>, place: Place<'_>, bgr: [u8; 3]) -> [u8; 3] {
     finished(painter, place, toned)
 }
 
-/// What follows the tone of the opaque pixel at `place`: the mix, the colour, the vignette.
+/// What follows the tone of the opaque pixel at `place`: the mix, the colour, the grading, the vignette.
 fn finished(painter: Painter<'_>, place: Place<'_>, mut pixel: [u8; 3]) -> [u8; 3] {
     if let Some(mix) = painter.mix {
         pixel = mix.apply(pixel);
@@ -1119,6 +1133,9 @@ fn finished(painter: Painter<'_>, place: Place<'_>, mut pixel: [u8; 3]) -> [u8; 
     if let Some(color) = painter.local_color {
         let (x, y) = place.at.at(place.x - place.left);
         pixel = color.apply(x, y, pixel);
+    }
+    if let Some(grade) = painter.grade {
+        pixel = grade.apply(pixel);
     }
     if let Some(vignette) = painter.vignette {
         pixel = vignette.apply(place.x, place.y, pixel);
@@ -1322,6 +1339,7 @@ mod tests {
             mix: None,
             color: None,
             local_color: None,
+            grade: None,
             vignette: None,
             probe: Some(&probe),
         };

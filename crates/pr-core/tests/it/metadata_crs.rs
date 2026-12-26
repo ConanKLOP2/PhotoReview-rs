@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
-use pr_core::edit::recipe::{CropRecipe, Curves, DevelopTone, EditRecipe, Geometry, PointCurve, RawRecipe};
+use pr_core::edit::recipe::{CropRecipe, Curves, DevelopTone, EditRecipe, Geometry, Grading, PointCurve, RawRecipe};
 use pr_core::metadata::{
     BackupStore, LabelNames, LeftOut, Rating, SettingsBlock, SettingsExpected, SettingsRefusal, SettingsState,
     SidecarError, SidecarWriter, ToneSettings, WriteOutcome, XmpChange, XmpError, XmpMetadata, patch, patch_settings,
@@ -452,4 +452,22 @@ fn the_curve_of_all_channels_is_taken_over_and_the_channel_curves_are_left_out()
         }
     );
     assert_eq!(left_out, [LeftOut::ChannelCurves]);
+}
+
+#[test]
+fn colour_grading_is_named_as_left_out_and_a_hue_alone_is_not() {
+    let graded = |saturation| EditRecipe {
+        develop: DevelopTone {
+            grading: Grading {
+                hue: [40, 0, 0, 0],
+                saturation: [saturation, 0, 0, 0],
+                ..Grading::default()
+            },
+            ..DevelopTone::default()
+        },
+        ..EditRecipe::default()
+    };
+
+    assert_eq!(tone_settings(&graded(10)).1, [LeftOut::ColourGrading]);
+    assert!(tone_settings(&graded(0)).1.is_empty());
 }

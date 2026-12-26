@@ -4,8 +4,8 @@
 //! store keeps (`pr_core::edit::recipe`) and is re-exported here. [`lut::ToneLut`] turns a [`ToneRecipe`] into one 256-entry
 //! table per channel. [`Look`] is everything that changes the picture and [`render::render_look`] applies it to a
 //! [`crate::pixels::PixelBuffer`], for the screen and for the export alike: [`geometry`] shapes, the tables of [`lut`] and
-//! [`color`] paint; [`mix`], [`detail`] and [`vignette`] are further stages, and `lens` corrects what a lens did.
-//! [`RenderScale`] says how large the rendered buffer is compared with the photo. While a slider is dragged a large image
+//! [`color`] paint; [`grade`], [`mix`], [`detail`] and [`vignette`] are further stages, and `lens` corrects what a
+//! lens did. [`RenderScale`] says how large the rendered buffer is compared with the photo. While a slider is dragged a large image
 //! is first reduced by [`proxy`].
 //!
 //! [`wide`] is the tone stage for pixels that also change by their place: haze removal, local contrast and surface detail
@@ -18,6 +18,7 @@ pub mod analysis;
 pub mod color;
 pub mod detail;
 pub mod geometry;
+pub mod grade;
 mod lens;
 pub mod lut;
 pub mod mask;
@@ -41,8 +42,8 @@ use pr_core::edit::recipe::EditRecipe;
 pub use lens::{DatabaseProfile, LensProfile, PROFILE_REACH, ProfileRefusal, ProfileState};
 pub use pr_core::edit::recipe::{
     COLOR_BANDS, CROP_OFFSET_LIMIT, CROP_RATIO_LIMIT, CROP_SIZE_FULL, CURVE_MIN_GAP, CURVE_POINTS_MAX, CURVE_UNIT,
-    ColorMix, CropRecipe, CropRect, Curves, Detail, DevelopTone, Geometry, LENS_MIDPOINT_LIMIT, LensRecipe, PointCurve,
-    Presence, RawRecipe, STRAIGHTEN_LIMIT, Vignette,
+    ColorMix, CropRecipe, CropRect, Curves, Detail, DevelopTone, GRADING_BLENDING_LIMIT, GRADING_RANGES, Geometry,
+    Grading, LENS_MIDPOINT_LIMIT, LensRecipe, PointCurve, Presence, RawRecipe, STRAIGHTEN_LIMIT, Vignette,
 };
 
 /// Exposure limit in hundredths of an EV (`+-2 EV`).
@@ -118,8 +119,8 @@ impl ToneRecipe {
 
 /// The part of a recipe that changes the picture, in this order: spots, noise reduction, haze removal, local contrast and
 /// surface detail, corner light of the lens, masks, tone (with the curve of all channels, then the curve of each), colour
-/// mix, vibrance and saturation, sharpening; lens geometry
-/// with straighten, crop, quarter turn; vignette.
+/// mix, vibrance and saturation, colour grading, sharpening; lens
+/// geometry with straighten, crop, quarter turn; vignette.
 ///
 /// A mask with a range is narrowed by a map of the colours of the photo ([`range`]), taken from the upright source with
 /// its spots applied, before noise reduction and every other stage, so that none of them moves what the range selects.
@@ -149,7 +150,8 @@ pub struct Look {
 
 impl Look {
     /// Of a recipe, with every value inside its range. A value that changes no pixel is left out: the midpoint and
-    /// softness of a vignette without amount, the radius and threshold of sharpening without an amount (global or of a
+    /// softness of a vignette without amount, the hue of a grading range without saturation (the whole grading without
+    /// any saturation or luminance), the radius and threshold of sharpening without an amount (global or of a
     /// mask), local adjustments without a spot and without a mask that is on and has a value.
     pub fn of(recipe: &EditRecipe) -> Self {
         let EditRecipe {
@@ -166,6 +168,7 @@ impl Look {
         } = recipe.clamped();
         let locals = locals.filter(|locals| !locals.spots.is_empty() || locals.masks.iter().any(changes));
         develop.curves = develop.curves.and_then(visible_curves);
+        develop.grading = visible_grading(develop.grading);
         if develop.vignette.amount == 0 {
             develop.vignette = Vignette::default();
         }
@@ -296,6 +299,19 @@ impl Look {
         };
         (full, self.crop.map_or(full, |crop| crop.rect(width, height)))
     }
+}
+
+/// `grading` without the values that change no pixel.
+fn visible_grading(mut grading: Grading) -> Grading {
+    if !grading.changes_pixels() {
+        return Grading::default();
+    }
+    for (hue, saturation) in grading.hue.iter_mut().zip(grading.saturation) {
+        if saturation == 0 {
+            *hue = 0;
+        }
+    }
+    grading
 }
 
 /// `curves` without the ones that change no pixel; `None` when that leaves none.

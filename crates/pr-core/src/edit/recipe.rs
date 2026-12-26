@@ -36,6 +36,12 @@ pub const RAW_EXPOSURE_LIMIT: i32 = 300;
 /// Largest highlight recovery of a sensor development.
 pub const RAW_RECOVERY_LIMIT: i32 = 100;
 
+/// The ranges of [`Grading`]: shadows, midtones, highlights and the whole picture.
+pub const GRADING_RANGES: usize = 4;
+
+/// Limit of the stored blending of [`Grading`], either way, around the middle that 0 stands for.
+pub const GRADING_BLENDING_LIMIT: i32 = 50;
+
 /// The colour ranges of [`ColorMix`].
 pub const COLOR_BANDS: usize = 8;
 
@@ -217,6 +223,42 @@ impl ColorMix {
     }
 }
 
+/// A tint and a lightness for shadows, midtones, highlights and the whole picture, each array in that order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Grading {
+    /// The hue of the tint in degrees, `0..=359`. It stays without saturation, so that it can be chosen first.
+    pub hue: [i16; GRADING_RANGES],
+    /// `0..=100`.
+    pub saturation: [i8; GRADING_RANGES],
+    /// `-100..=100`.
+    pub luminance: [i8; GRADING_RANGES],
+    /// `-50..=50`: how far the ranges run into each other, around the default; shown as `0..=100`.
+    pub blending: i8,
+    /// `-100..=100`; above 0 gives more of the picture to the highlights.
+    pub balance: i8,
+}
+
+impl Grading {
+    /// Every value inside its range.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        let level = |value: i8| ColorMix::level(i32::from(value));
+        let blending = i32::from(self.blending).clamp(-GRADING_BLENDING_LIMIT, GRADING_BLENDING_LIMIT);
+        Self {
+            hue: self.hue.map(|hue| hue.rem_euclid(360)),
+            saturation: self.saturation.map(|value| level(value.max(0))),
+            luminance: self.luminance.map(level),
+            blending: ColorMix::level(blending),
+            balance: level(self.balance),
+        }
+    }
+
+    /// Some pixel changes: a hue, the blending or the balance alone tints nothing.
+    pub fn changes_pixels(&self) -> bool {
+        self.saturation != [0; GRADING_RANGES] || self.luminance != [0; GRADING_RANGES]
+    }
+}
+
 /// Darkening or brightening towards the corners, each `-100..=100`; `amount` below 0 darkens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Vignette {
@@ -286,6 +328,7 @@ pub struct DevelopTone {
     /// The curves of free points; `None` without any.
     pub curves: Option<Arc<Curves>>,
     pub mix: ColorMix,
+    pub grading: Grading,
     pub detail: Detail,
     pub vignette: Vignette,
     pub presence: Presence,
@@ -309,6 +352,7 @@ impl DevelopTone {
             curve: if replaced { [0; 3] } else { self.curve.map(clamp) },
             curves,
             mix: self.mix.clamped(),
+            grading: self.grading.clamped(),
             detail: self.detail.clamped(),
             vignette: self.vignette.clamped(),
             presence: self.presence.clamped(),

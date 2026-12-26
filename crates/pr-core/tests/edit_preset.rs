@@ -11,7 +11,8 @@ use pr_core::edit::preset::{
     EditClipboard, MAX_NAME_CHARS, Preset, PresetStore, PresetValues, SaveOutcome, preset_name,
 };
 use pr_core::edit::recipe::{
-    ColorMix, CropRecipe, Curves, Detail, DevelopTone, EditRecipe, Geometry, PointCurve, Presence, RawRecipe, Vignette,
+    ColorMix, CropRecipe, Curves, Detail, DevelopTone, EditRecipe, Geometry, Grading, PointCurve, Presence, RawRecipe,
+    Vignette,
 };
 use pr_core::edit::store::{EditStore, Fingerprint};
 use pr_core::io::physical::PhysicalFileSystem;
@@ -75,6 +76,13 @@ const DEVELOP: DevelopTone = DevelopTone {
         hue: [0; 8],
         saturation: [0; 8],
         luminance: [0; 8],
+    },
+    grading: Grading {
+        hue: [0; 4],
+        saturation: [0; 4],
+        luminance: [0; 4],
+        blending: 0,
+        balance: 0,
     },
     detail: Detail {
         sharpen: 0,
@@ -998,4 +1006,57 @@ fn a_preset_with_points_replaced_by_the_released_build_reads_back_with_its_curve
     // Saving over it takes the left-over points out of the file.
     store.save("a", developed(9), Some(&old)).expect("replace");
     assert!(!f.text().contains("curve_points"), "{}", f.text());
+}
+
+fn graded() -> PresetValues {
+    PresetValues {
+        develop: DevelopTone {
+            grading: Grading {
+                hue: [30, 0, 210, 0],
+                saturation: [80, 0, 40, 0],
+                luminance: [0, -30, 0, 10],
+                blending: 20,
+                balance: -35,
+            },
+            curves: curved().develop.curves,
+            ..DevelopTone::default()
+        },
+        ..values(7, 0, 0, 0)
+    }
+}
+
+#[test]
+fn colour_grading_is_saved_under_its_own_marker_loaded_again_and_copied() {
+    let f = Fixture::new();
+
+    save(&f.store(), "a", graded());
+
+    let develop = json(&f.text())["presets"][0]["develop"].clone();
+    assert_eq!(develop["stamp"]["fields"], 6);
+    assert_eq!(develop["grade_saturation"], json("[80, 0, 40, 0]"));
+    assert_eq!(f.store().load().expect("load"), [preset("a", graded())]);
+
+    let mut clipboard = EditClipboard::default();
+    clipboard.copy(&graded().apply_to(&EditRecipe::default()));
+    let pasted = clipboard.paste(&EditRecipe::default()).expect("copied");
+    assert_eq!(pasted.develop, graded().develop);
+}
+
+#[test]
+fn grading_left_under_a_stamp_of_an_earlier_marker_counts_as_none() {
+    for marker in ["", r#","fields":5"#] {
+        let f = Fixture::new();
+        f.put(
+            format!(
+                r#"{{"version":1,"presets":[{{"name":"a","exposure":1,"develop":{{"highlights":4,
+                "grade_saturation":[9,9,9,9],"grade_hue":"left over",
+                "stamp":{{"exposure":1,"temperature":0,"tint":0,"contrast":0{marker}}}}}}}]}}"#
+            )
+            .as_bytes(),
+        );
+
+        let tone = f.store().load().expect("load")[0].values.develop.clone();
+
+        assert_eq!((tone.highlights, tone.grading), (4, Grading::default()), "{marker}");
+    }
 }
