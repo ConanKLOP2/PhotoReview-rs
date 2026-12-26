@@ -97,7 +97,9 @@ fn render_report_rounds_half_up_invariantly() {
         (1234.5, "1234.50"),
         (-0.125, "-0.13"),
         (-0.001, "0.00"),
+        (1.999, "2.00"),
         (f64::NAN, "n/a"),
+        (f64::INFINITY, "n/a"),
     ] {
         assert_eq!(format_ms(v), want, "value {v}");
     }

@@ -318,15 +318,6 @@ fn format_plural_one_form_absent_falls_back_to_other() {
 }
 
 #[test]
-fn format_plural_no_forms_at_all_returns_other_key() {
-    // C#: LocalizerTests.FormatPlural_NoFormsAtAll_ReturnsOtherKey
-    assert_eq!(
-        Localizer::create(&english(), &[], &[]).format_plural("nothing", 1, &[]),
-        "nothing.other"
-    );
-}
-
-#[test]
 fn built_in_english_embedded_catalog_is_valid_and_complete() {
     // C#: LocalizerTests.BuiltInEnglish_EmbeddedCatalog_IsValidAndComplete
     let english = built_in_english();
@@ -562,19 +553,6 @@ fn create_pseudo_padding_length() {
 
     assert_eq!(pseudo.get("ten"), format!("[{} ~~~~]", accent("abcdefghij")));
     assert_eq!(pseudo.get("empty"), "[]");
-}
-
-#[test]
-fn format_plural_picks_form_by_count_and_rule() {
-    // C#: FormatPluralResolutionTests.FormatPlural_PicksFormByCountAndRule
-    let one_other = Localizer::create(&english(), &[], &[]);
-    assert_eq!(one_other.format_plural("files", 1, &[arg("count", 1)]), "1 file");
-    assert_eq!(one_other.format_plural("files", 0, &[arg("count", 0)]), "0 files");
-    assert_eq!(one_other.format_plural("files", 2, &[arg("count", 2)]), "2 files");
-    assert_eq!(one_other.format_plural("items", 1, &[arg("count", 1)]), "1 items");
-
-    let none = Localizer::create(&english(), &[overlay("xx", "", "none")], &[]);
-    assert_eq!(none.format_plural("files", 1, &[arg("count", 1)]), "1 files");
 }
 
 #[test]

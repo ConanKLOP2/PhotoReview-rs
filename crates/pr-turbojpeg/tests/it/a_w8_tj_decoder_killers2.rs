@@ -8,6 +8,7 @@
 //! `len < length` / `len < limit` bounds only change work, never an answer; `orient: apply && orientation > 1` only differs where
 //! `apply_orientation` is the identity (pinned below).
 
+use crate::support::segment;
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -39,14 +40,6 @@ fn within<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
         Err(mpsc::RecvTimeoutError::Timeout) => panic!("did not finish within 20 s (an endless loop)"),
         Err(mpsc::RecvTimeoutError::Disconnected) => panic!("the worker panicked"),
     }
-}
-
-fn segment(marker: u8, payload: &[u8]) -> Vec<u8> {
-    let length = u16::try_from(payload.len() + 2).expect("segment fits");
-    let mut bytes = vec![0xFF, marker];
-    bytes.extend_from_slice(&length.to_be_bytes());
-    bytes.extend_from_slice(payload);
-    bytes
 }
 
 // ------------------------------------------------------------------------------------------------ 492:22

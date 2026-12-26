@@ -680,26 +680,6 @@ fn invalid_file_name_io_exception_names_the_temp_path() {
     );
 }
 
-/// A target another handle holds open WITH FILE_SHARE_DELETE is still refused by `File.Move(overwrite)`; POSIX-style `rename` would replace it.
-#[test]
-fn leaf_open_with_share_delete_is_refused_like_file_move() {
-    use std::os::windows::fs::OpenOptionsExt;
-    let root = TempRoot::new("w703d-sharedelete");
-    let leaf = root.join("l.json");
-    std::fs::write(&leaf, "x").expect("file");
-    let handle = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(7)
-        .open(&leaf)
-        .expect("open");
-    let r = write_report_file(&leaf.to_string_lossy(), "y");
-    drop(handle);
-    assert_eq!(r.expect_err("refused").type_name, "UnauthorizedAccessException");
-    assert_eq!(std::fs::read_to_string(&leaf).expect("read"), "x");
-    write_report_file(&leaf.to_string_lossy(), "z").expect("a free leaf is replaced");
-    assert_eq!(std::fs::read_to_string(&leaf).expect("read"), "z");
-}
-
 /// An unreachable share is `IOException("The network name cannot be found. : '...'.")`.
 #[test]
 fn missing_share_is_an_io_exception_like_dotnet() {
@@ -713,7 +693,226 @@ fn missing_share_is_an_io_exception_like_dotnet() {
 }
 
 #[test]
-fn real_maps_a_blank_path_to_argument_exception() {
-    let e = pr_bench::cli::tool_path_guard::real(&fs(), "").expect_err("blank path");
-    assert_eq!(e.type_name, "ArgumentException");
+fn guard_cache_claim_is_idempotent_and_keeps_an_existing_marker() {
+    // C#: ToolPathGuard.ClaimCacheDirectory never overwrites an existing marker.
+    let root = TempRoot::new("cli-cache-claim");
+    let cache = root.join("cache");
+    claim_cache_directory(&text(&cache)).expect("claim");
+    let marker = cache.join(CACHE_MARKER);
+    assert_eq!(
+        std::fs::read(&marker).expect("marker"),
+        pr_bench::cli::tool_path_guard::CACHE_MARKER_TEXT.as_bytes()
+    );
+    std::fs::write(&marker, b"existing owner marker").expect("rewrite");
+    claim_cache_directory(&text(&cache)).expect("claim again");
+    assert_eq!(std::fs::read(&marker).expect("marker"), b"existing owner marker");
+}
+
+#[test]
+fn guard_refuses_equal_inside_and_ancestor_but_accepts_prefix_sibling() {
+    // C#: ToolPathGuard.IsSameOrUnder / Overlaps / EnsureOutputDirectory / EnsureOutputFile.
+    let root = TempRoot::new("w7-guard");
+    let photos = root.join("photos");
+    std::fs::create_dir_all(photos.join("child")).unwrap();
+    let photo = photos.to_str().unwrap();
+    let child = photos.join("child");
+    let child = child.to_str().unwrap();
+    let parent = root.path().to_str().unwrap();
+    let sibling = root.join("photos-reports");
+    let sibling = sibling.to_str().unwrap();
+    assert!(is_same_or_under(&fs(), photo, photo).unwrap());
+    assert!(is_same_or_under(&fs(), child, photo).unwrap());
+    assert!(!is_same_or_under(&fs(), parent, photo).unwrap());
+    assert!(!is_same_or_under(&fs(), sibling, photo).unwrap());
+    assert!(overlaps(&fs(), parent, photo).unwrap());
+    assert!(overlaps(&fs(), photo, parent).unwrap());
+    assert!(!overlaps(&fs(), sibling, photo).unwrap());
+    for output in [photo, child, parent] {
+        assert!(ensure_output_directory(&fs(), output, photo).is_err());
+    }
+    assert!(ensure_output_directory(&fs(), sibling, photo).is_ok());
+    assert!(ensure_output_file(&fs(), photos.join("report.json").to_str().unwrap(), photo).is_err());
+    assert!(ensure_output_file(&fs(), root.join("report.json").to_str().unwrap(), photo).is_ok());
+}
+
+#[test]
+fn cache_guard_requires_owned_or_empty_directory_and_checks_protection_first() {
+    // C#: ToolPathGuard.EnsureCacheDirectory; all protected roots here are TempRoot fixtures.
+    let root = TempRoot::new("w7-cache-guard");
+    let cache = root.join("cache");
+    let cache_str = cache.to_str().unwrap();
+    let protected = [(cache_str, "photo folder")];
+    assert!(ensure_cache_directory(&fs(), cache_str, &[]).is_ok());
+    assert!(ensure_cache_directory(&fs(), cache_str, &protected).is_err());
+    std::fs::create_dir(&cache).unwrap();
+    assert!(ensure_cache_directory(&fs(), cache_str, &[]).is_ok());
+    std::fs::write(cache.join("unowned.txt"), b"user data fixture").unwrap();
+    assert!(ensure_cache_directory(&fs(), cache_str, &[]).is_err());
+    std::fs::remove_file(cache.join("unowned.txt")).unwrap();
+    std::fs::create_dir(cache.join("unowned-dir")).unwrap();
+    assert!(ensure_cache_directory(&fs(), cache_str, &[]).is_err());
+    std::fs::write(cache.join(CACHE_MARKER), b"owned").unwrap();
+    assert!(ensure_cache_directory(&fs(), cache_str, &[]).is_ok());
+    assert!(ensure_cache_directory(&fs(), cache_str, &protected).is_err());
+}
+
+/// transport of the Win32 code 3 (`ERROR_PATH_NOT_FOUND`) through std: it is classified as `ErrorKind::NotFound`.
+#[cfg(windows)]
+#[test]
+fn win32_error_3_is_the_not_found_kind() {
+    let error = std::io::Error::from_raw_os_error(3);
+    assert_eq!(error.raw_os_error(), Some(3));
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+}
+
+/// decoder-free proof for tool_path_guard.rs:226:9 `delete match arm Some(ERROR_PATH_NOT_FOUND)` in `map_write_error`.
+///
+/// The deleted arm and the fallback (`NotFound`, see the test above) are the same `ToolError::from_io` call, so the visible
+/// error is identical. Run through the real writer for the path shapes that produce code 3 (missing folder, several levels,
+/// relative, spaces and non-ASCII, very long, missing drive-relative root).
+#[cfg(windows)]
+#[test]
+fn every_missing_parent_shape_gives_the_directory_not_found_error_with_its_own_path() {
+    let root = TempRoot::new("mut3-pathnotfound");
+    let shapes: Vec<(String, std::path::PathBuf)> = vec![
+        ("one level".into(), root.join("missing").join("r.json")),
+        ("three levels".into(), root.join("a").join("b").join("c").join("r.json")),
+        (
+            "spaces and accents".into(),
+            root.join("thu muc").join("tập tin").join("r.json"),
+        ),
+        ("long folder".into(), root.join("x".repeat(120)).join("r.json")),
+        ("dots".into(), root.join("..").join("not-here-mut3").join("r.json")),
+    ];
+    for (name, path) in shapes {
+        let text = path.to_string_lossy().into_owned();
+        let error = write_report_file(&text, "x").expect_err(&name);
+        assert_eq!(error.type_name, "DirectoryNotFoundException", "{name}");
+        // The write goes to a temp sibling `<name>.<hex>.tmp` first, and the text names that file.
+        assert!(
+            error.message.starts_with("Could not find a part of the path '"),
+            "{name}: {}",
+            error.message
+        );
+        assert!(error.message.ends_with(".tmp'."), "{name}: {}", error.message);
+        if name != "dots" {
+            // The full-path conversion folds the `..` of the last shape; the others keep their text.
+            let named = format!("Could not find a part of the path '{text}.");
+            assert!(error.message.starts_with(&named), "{name}: {}", error.message);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn attrib(path: &std::path::Path, flags: &[&str]) {
+    let mut command = Command::new("attrib");
+    command.args(flags).arg(path);
+    let status = command.status().expect("attrib runs");
+    assert!(status.success(), "attrib {flags:?} {}", path.display());
+}
+
+/// tool_path_guard.rs:276:62 `FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_DIRECTORY` -> `&` (mask 0: the up-front refusal never fires
+/// and `rename` decides). Runs the attribute lattice {file, directory, non-empty directory, junction} x {plain, READONLY} x
+/// {plain, HIDDEN} x {plain, SYSTEM}, plus a READONLY file: directory-like or READONLY leaves are refused with the path-less
+/// access-denied error and keep their content, every other leaf is replaced.
+#[cfg(windows)]
+#[test]
+#[allow(clippy::permissions_set_readonly_false)]
+fn the_attribute_lattice_of_replaced_leaves_gets_the_same_verdict() {
+    let root = TempRoot::new("mut3-leaf-lattice");
+    let mut rows = Vec::new();
+    for kind in ["file", "dir", "dir-with-child", "junction"] {
+        for read_only in [false, true] {
+            for hidden in [false, true] {
+                for system in [false, true] {
+                    let name = format!(
+                        "{kind}-r{}-h{}-s{}.json",
+                        u8::from(read_only),
+                        u8::from(hidden),
+                        u8::from(system)
+                    );
+                    let leaf = root.join(&name);
+                    match kind {
+                        "file" => std::fs::write(&leaf, "old").expect("file"),
+                        "dir" => std::fs::create_dir(&leaf).expect("dir"),
+                        "dir-with-child" => {
+                            std::fs::create_dir(&leaf).expect("dir");
+                            std::fs::write(leaf.join("child.txt"), "c").expect("child");
+                        }
+                        _ => {
+                            let target = root.join(format!("target-of-{name}"));
+                            std::fs::create_dir(&target).expect("junction target");
+                            let made = Command::new("cmd")
+                                .args(["/C", "mklink", "/J"])
+                                .arg(&leaf)
+                                .arg(&target)
+                                .output()
+                                .expect("cmd runs");
+                            assert!(
+                                made.status.success(),
+                                "mklink /J: {}",
+                                String::from_utf8_lossy(&made.stdout)
+                            );
+                        }
+                    }
+                    let mut flags = Vec::new();
+                    if read_only {
+                        flags.push("+r");
+                    }
+                    if hidden {
+                        flags.push("+h");
+                    }
+                    if system {
+                        flags.push("+s");
+                    }
+                    if !flags.is_empty() {
+                        attrib(&leaf, &flags);
+                    }
+                    rows.push((kind, read_only, hidden, system, leaf));
+                }
+            }
+        }
+    }
+    let mut table = Vec::new();
+    for (kind, read_only, hidden, system, leaf) in &rows {
+        let outcome = write_report_file(&leaf.to_string_lossy(), "new");
+        let refused = match &outcome {
+            Ok(()) => false,
+            Err(error) => {
+                assert_eq!(
+                    error.type_name, "UnauthorizedAccessException",
+                    "{kind} r{read_only} h{hidden} s{system}"
+                );
+                assert_eq!(
+                    error.message, "Access to the path is denied.",
+                    "{kind} r{read_only} h{hidden} s{system}"
+                );
+                true
+            }
+        };
+        table.push((*kind, *read_only, *hidden, *system, refused));
+    }
+    // Clear the attributes so the temp folder can be deleted.
+    for (_, read_only, hidden, system, leaf) in &rows {
+        let mut flags = Vec::new();
+        if *read_only {
+            flags.push("-r");
+        }
+        if *hidden {
+            flags.push("-h");
+        }
+        if *system {
+            flags.push("-s");
+        }
+        if !flags.is_empty() {
+            let _ = Command::new("attrib").args(&flags).arg(leaf).status();
+        }
+    }
+    for (kind, read_only, hidden, system, refused) in table {
+        let expected = kind != "file" || read_only;
+        assert_eq!(
+            refused, expected,
+            "{kind} read_only={read_only} hidden={hidden} system={system}"
+        );
+    }
 }

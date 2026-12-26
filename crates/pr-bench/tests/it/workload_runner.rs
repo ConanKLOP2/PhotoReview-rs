@@ -15,11 +15,13 @@
 //! File-action tests use the fake decoder of `crates/pr-imaging/tests/support/preview_service.rs` (contract, open
 //! question 5) and a recording bin that only ever removes the scratch file it is handed. The real Recycle Bin is never used.
 
+use std::error::Error;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 
 use crate::support::preview_service;
 
@@ -36,11 +38,11 @@ use pr_bench::workload_runner::{
 use pr_core::abstractions::{Clock, Log, NullLog, RecycleBin};
 use pr_core::sync::CancelToken;
 use pr_core::time::DateTimeUtc;
-use pr_imaging::decode_types::{DecodeRequest, DecodedImageView, ImageInfo};
+use pr_imaging::decode_types::{DecodeRequest, DecodedImageView, ImageInfo, PlatformImage};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
-use pr_imaging::service::{PreviewResult, handle::PreviewHandle};
+use pr_imaging::service::{PreviewError, PreviewResult, handle::PreviewHandle};
 use pr_test_support::golden::{self, i64_of, str_of};
-use pr_test_support::{FakeClock, TempRoot};
+use pr_test_support::{FakeClock, RecordingLog, TempRoot};
 use serde_json::Value;
 
 use preview_service::{Failure, FakeDecoder, FakePayloadCodec, PixelsCodec, Script};
@@ -457,22 +459,12 @@ fn run_profile_with_samples_exclude_setup_time() {
 
 // BenchmarkWorkloadRunnerTests (file actions use a real executor, the fake decoder and a recording bin)
 
-// C#: BenchmarkWorkloadRunnerTests.FileActionProfilePerformsItsOwnOperation (action-move)
+// C#: BenchmarkWorkloadRunnerTests.FileActionProfilePerformsItsOwnOperation (3 rows)
 #[test]
-fn file_action_profile_performs_its_own_operation_action_move() {
-    file_action_profile_performs_its_own_operation("action-move");
-}
-
-// C#: BenchmarkWorkloadRunnerTests.FileActionProfilePerformsItsOwnOperation (action-delete)
-#[test]
-fn file_action_profile_performs_its_own_operation_action_delete() {
-    file_action_profile_performs_its_own_operation("action-delete");
-}
-
-// C#: BenchmarkWorkloadRunnerTests.FileActionProfilePerformsItsOwnOperation (action-copy)
-#[test]
-fn file_action_profile_performs_its_own_operation_action_copy() {
-    file_action_profile_performs_its_own_operation("action-copy");
+fn file_action_profile_performs_its_own_operation_per_action() {
+    for profile_id in ["action-move", "action-delete", "action-copy"] {
+        file_action_profile_performs_its_own_operation(profile_id);
+    }
 }
 
 fn file_action_profile_performs_its_own_operation(profile_id: &str) {
@@ -1151,6 +1143,10 @@ fn registry_images_per_sample_uses_the_registry_profile() {
         Some(images_per_sample(&profile, BenchmarkWorkload::Sequential, i32::MAX))
     );
     assert_eq!(
+        registry_images_per_sample("fast-balanced", BenchmarkWorkload::FirstFrame),
+        Some(1)
+    );
+    assert_eq!(
         registry_images_per_sample("no-such-profile", BenchmarkWorkload::Sequential),
         None
     );
@@ -1556,5 +1552,180 @@ fn file_action_negative_index_wins_over_a_canceled_token() {
             Some(WorkloadError::InvalidArgument(_))
         )),
         other => panic!("expected InvalidArgument, got {other:?}"),
+    }
+}
+
+#[test]
+fn workload_counts_and_order_match_workers_and_wrapping_iteration() {
+    // C#: BenchmarkWorkloadRunner.ImagesPerSample / SelectParallelIndices.
+    let mut profile = profiles::find("fast-sequential").unwrap().clone();
+    profile.workers = 3;
+    for workload in [
+        BenchmarkWorkload::Sequential,
+        BenchmarkWorkload::Random,
+        BenchmarkWorkload::Correctness,
+    ] {
+        for (files, expected) in [(-1, 1), (0, 1), (1, 1), (2, 2), (7, 3)] {
+            assert_eq!(images_per_sample(&profile, workload, files), expected);
+        }
+    }
+    for workload in [
+        BenchmarkWorkload::FirstFrame,
+        BenchmarkWorkload::Preload,
+        BenchmarkWorkload::WarmNext,
+        BenchmarkWorkload::FileAction,
+    ] {
+        assert_eq!(images_per_sample(&profile, workload, 7), 1);
+    }
+    let mut random = DotNetRandom::new(1);
+    assert_eq!(
+        select_parallel_indices(5, &profile, BenchmarkWorkload::Sequential, 4, &mut random),
+        [4, 0, 1]
+    );
+    assert_eq!(
+        select_parallel_indices(5, &profile, BenchmarkWorkload::Sequential, i32::MAX, &mut random),
+        [2, -3, -2]
+    );
+    assert!(select_parallel_indices(0, &profile, BenchmarkWorkload::Sequential, 0, &mut random).is_empty());
+    profile.workers = 0;
+    assert_eq!(
+        select_parallel_indices(5, &profile, BenchmarkWorkload::Sequential, 2, &mut random),
+        [2]
+    );
+}
+
+// Each variant shows its inner text.
+#[test]
+fn workload_error_display_shows_the_inner_text() {
+    let io = WorkloadError::Io(std::io::Error::other("disk on fire"));
+    assert_eq!(io.to_string(), "disk on fire");
+    let decode = WorkloadError::Decode(PreviewError::Canceled);
+    assert_eq!(decode.to_string(), PreviewError::Canceled.to_string());
+    assert!(!decode.to_string().is_empty());
+    let invalid = WorkloadError::InvalidArgument("no files here".to_owned());
+    assert_eq!(invalid.to_string(), "no files here");
+}
+
+// Io and Decode expose their cause, InvalidArgument has none.
+#[test]
+fn workload_error_source_exposes_the_cause() {
+    let io = WorkloadError::Io(std::io::Error::other("disk on fire"));
+    assert_eq!(io.source().expect("io source").to_string(), "disk on fire");
+    let decode = WorkloadError::Decode(PreviewError::Spawn(Arc::new(std::io::Error::other("no thread"))));
+    assert!(decode.source().is_some());
+    assert!(WorkloadError::InvalidArgument("x".to_owned()).source().is_none());
+}
+
+struct DimensionImage {
+    width: i32,
+    height: i32,
+    inner: Arc<dyn DecodedImageView>,
+}
+
+impl DecodedImageView for DimensionImage {
+    fn pixel_width(&self) -> i32 {
+        self.width
+    }
+    fn pixel_height(&self) -> i32 {
+        self.height
+    }
+    fn downscaled(&self) -> bool {
+        false
+    }
+    fn orientation(&self) -> i32 {
+        1
+    }
+    fn estimated_bytes(&self) -> i64 {
+        self.inner.estimated_bytes()
+    }
+    fn platform_image(&self) -> &PlatformImage {
+        self.inner.platform_image()
+    }
+}
+
+struct DimensionDecoder(i32, i32);
+
+impl ImageDecoder for DimensionDecoder {
+    fn decode(&self, request: &DecodeRequest) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
+        Ok(Arc::new(DimensionImage {
+            width: self.0,
+            height: self.1,
+            inner: FakeDecoder::new().decode(request)?,
+        }))
+    }
+    fn read_info(&self, _: &str) -> Result<ImageInfo, DecodeError> {
+        Ok(ImageInfo::new(self.0, self.1))
+    }
+}
+
+struct UnusedBin;
+
+impl RecycleBin for UnusedBin {
+    fn send_to_recycle_bin(&self, _: &std::path::Path) -> std::io::Result<()> {
+        panic!("decode-only workloads must never use a recycle bin")
+    }
+    fn try_restore(&self, _: &std::path::Path, _: u64, _: pr_core::time::DateTimeUtc) -> std::io::Result<bool> {
+        panic!("decode-only workloads must never restore")
+    }
+}
+
+#[test]
+fn workload_correctness_rejects_each_nonpositive_dimension_in_every_decode_branch() {
+    // C#: BenchmarkWorkloadRunner checks width > 0 AND height > 0 in each decode branch.
+    let root = TempRoot::new("w10-dimensions");
+    let source = root.join("synthetic.png");
+    std::fs::write(&source, b"fake decoder input").unwrap();
+    let files: Arc<[String]> = Arc::from([source.to_str().unwrap().to_owned()]);
+    let profile = profiles::find("no-preload-baseline").unwrap();
+    let bin: Arc<dyn RecycleBin> = Arc::new(UnusedBin);
+    for workload in [
+        BenchmarkWorkload::FirstFrame,
+        BenchmarkWorkload::Preload,
+        BenchmarkWorkload::WarmNext,
+        BenchmarkWorkload::Sequential,
+        BenchmarkWorkload::Random,
+        BenchmarkWorkload::Correctness,
+    ] {
+        for (width, height) in [(0, 3), (4, 0), (-1, 3), (4, -1), (4, 3)] {
+            let executor = Arc::new(
+                BenchmarkImageExecutor::new(
+                    profile,
+                    &files,
+                    Arc::new(PixelsCodec),
+                    Arc::new(FakePayloadCodec),
+                    BenchmarkExecutorOptions {
+                        decoder: Some(Arc::new(DimensionDecoder(width, height))),
+                        log: Some(Arc::new(RecordingLog::new())),
+                        scratch_parent: Some(root.join("scratch")),
+                        ..Default::default()
+                    },
+                )
+                .unwrap(),
+            );
+            let mut random = DotNetRandom::new(1);
+            let measure = prepare_iteration(
+                &executor,
+                &files,
+                profile,
+                workload,
+                0,
+                &mut random,
+                &bin,
+                &CancelToken::none(),
+            )
+            .unwrap();
+            let outcome = measure();
+            executor.dispose();
+            assert!(
+                executor
+                    .teardown_background_task()
+                    .wait_timeout(Duration::from_secs(30))
+            );
+            assert_eq!(
+                outcome.unwrap().correct,
+                width > 0 && height > 0,
+                "{workload:?}: {width}x{height}"
+            );
+        }
     }
 }

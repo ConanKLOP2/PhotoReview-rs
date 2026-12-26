@@ -1151,3 +1151,20 @@ fn all_tiff_corpus_files_every_listed_preview_lies_inside_file_and_starts_with_s
         }
     }
 }
+
+// readers/cr2.rs: zero ends the chain before cancellation is checked.
+#[test]
+fn cr2_zero_first_ifd_offset_ends_the_chain_before_cancellation_check() {
+    let mut bytes = vec![0; 16];
+    bytes[..4].copy_from_slice(b"II*\0");
+    bytes[8..10].copy_from_slice(b"CR");
+    let mut source = InMemoryRawHeaderSource::new(bytes);
+    let token = CancelToken::new();
+    token.cancel();
+    let info = Cr2ContainerReader::new()
+        .read(&mut source, &token)
+        .expect("zero IFD pointer terminates the chain");
+    assert_eq!(info.format, RawFormat::Cr2);
+    assert_eq!((info.sensor_width, info.sensor_height, info.orientation), (0, 0, 1));
+    assert!(info.previews.is_empty());
+}

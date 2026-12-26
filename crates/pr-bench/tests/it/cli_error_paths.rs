@@ -13,14 +13,13 @@ use std::os::windows::fs::OpenOptionsExt;
 #[test]
 fn locked_leaf_any_share_is_access_denied_without_path() {
     for share in [0u32, 1, 3, 7] {
-        let root = std::env::temp_dir().join(format!("w703d-kill-{}", &pr_core::io::physical::new_guid_n()[..6]));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = pr_test_support::TempRoot::new("w703d-locked");
         let leaf = root.join("l.json");
         std::fs::write(&leaf, "x").unwrap();
         let h = OpenOptions::new().read(true).share_mode(share).open(&leaf).unwrap();
         let r = write_report_file(&leaf.to_string_lossy(), "y");
         drop(h);
-        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(std::fs::read_to_string(&leaf).unwrap(), "x", "share {share}");
         let e = r.unwrap_err();
         assert_eq!(
             (e.type_name.as_str(), e.message.as_str()),
@@ -116,6 +115,7 @@ fn claim_cache_directory_over_a_file_is_already_exists_io_exception() {
         pair(&claim_cache_directory(&under).unwrap_err()),
         ("IOException", expected.as_str())
     );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "x");
 }
 
 #[test]
@@ -138,7 +138,7 @@ fn from_io_generic_io_exception_has_path_suffix() {
 #[test]
 fn real_blank_and_nul_messages_have_the_parameter_suffix() {
     let fs = PhysicalFileSystem;
-    for blank in ["", " "] {
+    for blank in ["", " ", " \t\r\n"] {
         let e = real(&fs, blank).expect_err("blank");
         assert_eq!(
             pair(&e),

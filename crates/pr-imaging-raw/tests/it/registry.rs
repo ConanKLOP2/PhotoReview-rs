@@ -283,6 +283,9 @@ fn adobe_rgb_profile_has_bundled_header_and_identity() {
     assert_eq!(format!("{hash:016x}"), "1d3e7e4f40c58953");
 }
 
+// Every JPEG case of the golden runs here. This covers the C# twins RawJpegIccProfileTests and RawJpegIccProfileMutationGapTests
+// (EnsureAdobeRgbProfile_* rows of tagged, truncated, short and non-JPEG input). EnsureAdobeRgbProfile_Null_ThrowsArgumentNull
+// is unrepresentable: Rust has no null Vec.
 #[test]
 fn raw_jpeg_icc_profile_matches_raw_icc_ensure_golden() {
     let inputs = icc_golden_inputs();
@@ -330,115 +333,6 @@ fn ensure_adobe_rgb_profile_untagged_jpeg_does_not_mutate_the_input() {
     assert_eq!(input, snapshot);
 }
 
-// C#: RawJpegIccProfileTests.EnsureAdobeRgbProfile_IccAfterOtherSegments_ReturnsTheSameInstance
-#[test]
-fn ensure_adobe_rgb_profile_icc_after_other_segments_returns_the_same_instance() {
-    assert_icc_case("icc-after-other-segments");
-}
-
-// C#: RawJpegIccProfileTests.EnsureAdobeRgbProfile_App2ThatIsNotIcc_StillGetsTheProfile
-#[test]
-fn ensure_adobe_rgb_profile_app2_that_is_not_icc_still_gets_the_profile() {
-    assert_icc_case("app2-mpf-is-not-icc");
-}
-
-// C#: RawJpegIccProfileTests.EnsureAdobeRgbProfile_IccIdentifierInAnApp1Segment_IsNotCountedAsTagged
-#[test]
-fn ensure_adobe_rgb_profile_icc_identifier_in_app1_is_not_counted_as_tagged() {
-    assert_icc_case("icc-identifier-in-app1-is-not-tagged");
-}
-
-// C#: RawJpegIccProfileTests.EnsureAdobeRgbProfile_IccAfterTheScanHeader_IsNotCountedAsTagged
-#[test]
-fn ensure_adobe_rgb_profile_icc_after_the_scan_header_is_not_counted_as_tagged() {
-    assert_icc_case("icc-after-scan-header-is-not-tagged");
-}
-
-// C#: RawJpegIccProfileTests.EnsureAdobeRgbProfile_VeryShortInput_NeverThrowsAnythingButInvalidData
-#[test]
-fn ensure_adobe_rgb_profile_very_short_input_never_throws_anything_but_invalid_data() {
-    for name in ["empty-input", "one-byte", "soi-only"] {
-        assert_icc_case(name);
-    }
-}
-
-// C#: RawJpegIccProfileTests.EnsureAdobeRgbProfile_NotAJpeg_ThrowsInvalidData
-#[test]
-fn ensure_adobe_rgb_profile_not_a_jpeg_throws_invalid_data() {
-    for name in ["png", "swapped-soi", "zeros", "ff-then-eoi-is-not-soi"] {
-        assert_icc_case(name);
-    }
-}
-
-// C#: RawJpegIccProfileTests.EnsureAdobeRgbProfile_Null_ThrowsArgumentNull
-// Rust has no null Vec value; the owned Vec API makes this C# null-argument case unrepresentable.
-
-// C#: RawJpegIccProfileTests.EnsureAdobeRgbProfile_TruncatedOrImpossibleSegmentLength_DoesNotThrowAndIsNotTagged
-#[test]
-fn ensure_adobe_rgb_profile_truncated_or_impossible_segment_length_is_not_tagged() {
-    for name in [
-        "app2-length-0x4000-past-end",
-        "app2-length-1-below-minimum",
-        "app2-length-0",
-        "app1-length-0xffff",
-        "app2-length-one-past-the-end",
-    ] {
-        assert_icc_case(name);
-    }
-}
-
-// C#: RawJpegIccProfileTests.EnsureAdobeRgbProfile_SegmentHeaderCutAfterTheMarker_DoesNotThrowAndIsNotTagged
-#[test]
-fn ensure_adobe_rgb_profile_segment_header_cut_after_marker_is_not_tagged() {
-    for name in ["segment-header-cut-after-marker", "stream-ends-after-marker-byte"] {
-        assert_icc_case(name);
-    }
-}
-
-// C#: RawJpegIccProfileTests.EnsureAdobeRgbProfile_StandaloneMarkersAndFillBytesBeforeTheIccSegment_AreSkipped
-#[test]
-fn ensure_adobe_rgb_profile_standalone_markers_and_fill_bytes_before_icc_are_skipped() {
-    assert_icc_case("standalone-markers-and-fill-before-icc");
-}
-
-// C#: RawJpegIccProfileMutationGapTests.EnsureAdobeRgbProfile_IccAfterASegmentLongerThan255Bytes_IsRecognizedAndLeftAlone
-#[test]
-fn ensure_adobe_rgb_profile_icc_after_a_segment_longer_than_255_bytes_is_recognized_and_left_alone() {
-    assert_icc_case("icc-after-segment-longer-than-255");
-}
-
-// C#: RawJpegIccProfileMutationGapTests.EnsureAdobeRgbProfile_IccAfterARestart7Marker_IsRecognizedAndLeftAlone
-#[test]
-fn ensure_adobe_rgb_profile_icc_after_restart7_marker_is_recognized_and_left_alone() {
-    assert_icc_case("icc-after-rst7");
-}
-
-// C#: RawJpegIccProfileMutationGapTests.EnsureAdobeRgbProfile_IccAfterAnEmptySegment_IsRecognizedAndLeftAlone
-#[test]
-fn ensure_adobe_rgb_profile_icc_after_empty_segment_is_recognized_and_left_alone() {
-    assert_icc_case("icc-after-empty-segment");
-}
-
-// C#: RawJpegIccProfileMutationGapTests.EnsureAdobeRgbProfile_IccSegmentEndingExactlyAtTheEndOfTheStream_IsRecognizedAndLeftAlone
-#[test]
-fn ensure_adobe_rgb_profile_icc_segment_ending_exactly_at_end_is_recognized_and_left_alone() {
-    assert_icc_case("icc-segment-ends-exactly-at-end");
-}
-
-// C#: RawJpegIccProfileMutationGapTests.EnsureAdobeRgbProfile_IccSegmentWithOnlyTheIdentifier_CountsAsPresent
-#[test]
-fn ensure_adobe_rgb_profile_icc_segment_with_only_identifier_counts_as_present() {
-    assert_icc_case("icc-segment-only-identifier");
-}
-
-// C#: RawJpegIccProfileMutationGapTests.EnsureAdobeRgbProfile_StreamEndingInsideFillBytesOrAMarker_AddsTheProfileWithoutReadingPastTheEnd
-#[test]
-fn ensure_adobe_rgb_profile_stream_ending_inside_fill_bytes_or_marker_adds_profile_safely() {
-    for name in ["stream-ends-inside-fill-then-marker", "fill-bytes-run-to-end"] {
-        assert_icc_case(name);
-    }
-}
-
 #[test]
 fn insert_icc_app2_rejects_profile_larger_than_app2_limit() {
     let error = insert_icc_app2(&[0xFF, 0xD8], &vec![0; 70_000]).expect_err("oversized profile rejected");
@@ -466,4 +360,110 @@ fn has_embedded_icc_never_panics_on_prefixes_of_golden_jpegs() {
             let _ = has_embedded_icc(&jpeg[..end]);
         }
     }
+}
+
+/// `registry.rs` `Debug::fmt` must print the type name and reader count.
+#[test]
+fn registry_debug_prints_type_name_and_reader_count() {
+    let text = format!("{:?}", RawContainerReaderRegistry::new());
+    assert_eq!(text, "RawContainerReaderRegistry { reader_count: 8 }");
+    let empty = format!("{:?}", RawContainerReaderRegistry::with_readers([]));
+    assert_eq!(empty, "RawContainerReaderRegistry { reader_count: 0 }");
+}
+
+/// A JPEG-like buffer: `soi`, then an APP2 segment carrying the ICC identifier (valid walk for `has_embedded_icc`).
+fn icc_tagged(soi: [u8; 2]) -> Vec<u8> {
+    let mut bytes = soi.to_vec();
+    bytes.extend_from_slice(&[0xFF, 0xE2, 0x00, 0x10]);
+    bytes.extend_from_slice(&ICC_IDENTIFIER);
+    bytes.extend_from_slice(&[1, 1]);
+    bytes
+}
+
+/// `has_embedded_icc`: the SOI guard must reject a wrong first byte OR a wrong second byte on its own.
+#[test]
+fn has_embedded_icc_requires_both_soi_bytes() {
+    assert!(
+        has_embedded_icc(&icc_tagged([0xFF, 0xD8])),
+        "control: a real SOI is tagged"
+    );
+    assert!(!has_embedded_icc(&icc_tagged([0x00, 0xD8])), "wrong first SOI byte");
+    assert!(!has_embedded_icc(&icc_tagged([0xFF, 0x00])), "wrong second SOI byte");
+}
+
+/// `ensure_adobe_rgb_profile`: same guard, but an untagged non-JPEG must be an error, not a rewritten stream.
+#[test]
+fn ensure_adobe_rgb_profile_rejects_each_wrong_soi_byte() {
+    for soi in [[0x00_u8, 0xD8], [0xFF, 0x00], [0x00, 0x00]] {
+        let mut jpeg = soi.to_vec();
+        jpeg.extend_from_slice(&[0x01, 0x02, 0x03, 0x04]);
+        let err = ensure_adobe_rgb_profile(jpeg).expect_err("not a JPEG");
+        assert!(err.to_string().contains("not a valid JPEG"), "{err}");
+    }
+    assert!(ensure_adobe_rgb_profile(vec![0xFF]).is_err());
+    assert!(ensure_adobe_rgb_profile(vec![0xFF, 0xD8, 0xFF, 0xD9]).is_ok());
+}
+
+// registry.rs: a bare SOI must receive the complete ICC segment.
+#[test]
+fn ensure_adobe_rgb_profile_bare_soi_receives_complete_profile() {
+    let result = ensure_adobe_rgb_profile(vec![0xff, 0xd8]).expect("bare SOI is accepted");
+    assert_eq!(&result[..6], &[0xff, 0xd8, 0xff, 0xe2, 0x01, 0x86]);
+    assert_eq!(&result[20..], adobe_rgb_profile());
+}
+
+fn icc_segment(marker: u8, length: u16, identifier: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0xff, marker];
+    bytes.extend_from_slice(&length.to_be_bytes());
+    bytes.extend_from_slice(identifier);
+    bytes
+}
+
+// registry.rs: bytes after SOS/EOI must never be scanned as APP2.
+#[test]
+fn has_embedded_icc_does_not_scan_length_shaped_data_after_sos_or_eoi() {
+    for marker in [0xda, 0xd9] {
+        let mut bytes = vec![0xff, 0xd8, 0xff, marker, 0, 2];
+        bytes.extend_from_slice(&icc_segment(0xe2, 14, b"ICC_PROFILE\0"));
+        assert!(!has_embedded_icc(&bytes), "stop at marker {marker:x}");
+    }
+}
+
+// registry.rs: progress arithmetic, standalone markers, segment bounds, APP2 and identifier equality. Inline bytes keep these
+// checks independent of goldens.
+#[test]
+fn has_embedded_icc_walks_standalone_markers_and_validates_segment_bounds() {
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let icc = icc_segment(0xe2, 14, b"ICC_PROFILE\0");
+        for marker in [0xd8, 0x01, 0xd0, 0xd7] {
+            let mut bytes = vec![0xff, 0xd8, 0xff, 0xff, marker];
+            bytes.extend_from_slice(&icc);
+            assert!(has_embedded_icc(&bytes), "standalone marker {marker:x}");
+        }
+        for length in [2_u16, 3, 16, 256] {
+            let mut bytes = vec![0xff, 0xd8];
+            bytes.extend_from_slice(&icc_segment(0xe1, length, &vec![0; usize::from(length) - 2]));
+            bytes.extend_from_slice(&icc);
+            assert!(has_embedded_icc(&bytes), "skip segment length {length}");
+        }
+        for (marker, length, identifier, expected) in [
+            (0xe2, 14, &b"ICC_PROFILE\0"[..], true),
+            (0xe2, 15, &b"ICC_PROFILE\0X"[..], true),
+            (0xe2, 13, &b"ICC_PROFILE"[..], false),
+            (0xe2, 14, &b"ICC_PROFILEX"[..], false),
+            (0xe1, 14, &b"ICC_PROFILE\0"[..], false),
+            (0xe2, 15, &b"ICC_PROFILE\0"[..], false),
+            (0xe2, 0, &b"ICC_PROFILE\0"[..], false),
+            (0xe2, 1, &b"ICC_PROFILE\0"[..], false),
+        ] {
+            let mut bytes = vec![0xff, 0xd8];
+            bytes.extend_from_slice(&icc_segment(marker, length, identifier));
+            assert_eq!(has_embedded_icc(&bytes), expected, "marker {marker:x}, length {length}");
+        }
+        send.send(()).expect("receiver remains live");
+    });
+    receive
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("ICC walker must terminate and all byte cases must pass");
 }

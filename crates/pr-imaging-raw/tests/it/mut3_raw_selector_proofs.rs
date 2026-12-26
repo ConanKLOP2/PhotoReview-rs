@@ -56,7 +56,7 @@ fn a_fourteen_byte_payload_is_never_adobe_rgb_fast_classes() {
             8u32.to_le_bytes()
         )));
     }
-    for ifd0 in (0..=70_000u32).chain([1 << 20, 1 << 24, 1 << 31, u32::MAX - 1, u32::MAX]) {
+    for ifd0 in (0..=(1u32 << 20)).chain([1 << 24, 1 << 31, u32::MAX - 1, u32::MAX]) {
         assert!(!is_adobe_rgb_exif(&payload14(
             PREFIX,
             *b"II",

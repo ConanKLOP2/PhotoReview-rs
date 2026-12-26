@@ -1,6 +1,7 @@
 //! Tests and proofs for `pr_turbojpeg::decoder`. Hand-written, no golden file, no sleep on the passing path. Loops that can
 //! spin run on a bounded thread so they fail in seconds instead of timing out.
 
+use crate::support::{segment, walk_everything};
 use std::io::{self, Read};
 use std::sync::Arc;
 use std::sync::mpsc;
@@ -13,9 +14,8 @@ use pr_imaging::pixel_memory::PixelBufferImageCodec;
 use pr_imaging::pixels::PixelBuffer;
 use pr_test_support::golden;
 use pr_turbojpeg::decoder::{
-    EXIF_SIGNATURE, EnglishTurboJpegTexts, FineScaleError, ICC_SIGNATURE, NativeDecompressors, SegmentStep,
-    SourceReadError, TurboJpegDecoder, calculate_output_buffer, grow_header_area, header_needs_more_data, scan_header,
-    try_read_segment,
+    EXIF_SIGNATURE, EnglishTurboJpegTexts, FineScaleError, ICC_SIGNATURE, NativeDecompressors, SourceReadError,
+    TurboJpegDecoder, calculate_output_buffer, grow_header_area, header_needs_more_data, scan_header,
 };
 use pr_turbojpeg::native::{DLL_NAME, TjScalingFactor, TurboJpegLibrary};
 
@@ -117,14 +117,6 @@ fn with_library_keeps_the_given_library() {
 
 // ------------------------------------------------------------------------------------------ header walk
 
-fn segment(marker: u8, payload: &[u8]) -> Vec<u8> {
-    let length = u16::try_from(payload.len() + 2).expect("segment fits");
-    let mut bytes = vec![0xFF, marker];
-    bytes.extend_from_slice(&length.to_be_bytes());
-    bytes.extend_from_slice(payload);
-    bytes
-}
-
 /// decoder.rs:519:46 (`be16`: `(hi << 8) | lo`, `|` -> `^`): the operands occupy disjoint bits, so the operators agree. Proven
 /// over EVERY 16-bit segment length through the real walk: an APP0 segment of that length is skipped exactly (the Exif block
 /// behind it is found), and a length below 2 ends the walk.
@@ -175,22 +167,6 @@ fn kinds() -> Vec<Vec<u8>> {
         segment(0xE1, b"xmp"),
         segment(0xDB, &[0; 4]),
     ]
-}
-
-/// What `scan_header` must return, computed by walking EVERY segment with the public `try_read_segment` and no early exit:
-/// the first ICC-signed APP2 sets `has_icc`; the first Exif-signed APP1 gives its TIFF part.
-fn walk_everything(jpeg: &[u8], want_icc: bool, want_exif: bool) -> (bool, Vec<u8>) {
-    let mut offset = 2;
-    let (mut icc, mut exif, mut found) = (false, Vec::new(), false);
-    while let SegmentStep::Segment { marker, payload } = try_read_segment(jpeg, &mut offset) {
-        if want_icc && !icc && marker == 0xE2 && payload.starts_with(&ICC_SIGNATURE) {
-            icc = true;
-        } else if want_exif && !found && marker == 0xE1 && payload.starts_with(&EXIF_SIGNATURE) {
-            exif = payload[EXIF_SIGNATURE.len()..].to_vec();
-            found = true;
-        }
-    }
-    (icc, exif)
 }
 
 /// decoder.rs:580:23 and 580:55 (`||` -> `&&` in the stop condition of `scan_header`). The stop is an optimisation: the loop

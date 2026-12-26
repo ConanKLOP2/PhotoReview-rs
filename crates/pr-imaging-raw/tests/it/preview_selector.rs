@@ -705,6 +705,22 @@ fn try_read_jpeg_frame_frame_header_after_many_segments_is_found_only_within_the
     }
 }
 
+// A standalone marker (FF D0) consumes one of the 512 segment iterations too.
+#[test]
+fn try_read_jpeg_frame_standalone_markers_count_towards_the_segment_cap() {
+    for (markers, expected) in [(400usize, true), (600, false)] {
+        let mut parts: Vec<Vec<u8>> = vec![SOI.to_vec()];
+        parts.extend(std::iter::repeat_n(vec![0xFF, 0xD0], markers));
+        parts.push(sof(0xC0, 640, 480));
+
+        assert_eq!(
+            walk(&parts.concat()).is_some(),
+            expected,
+            "{markers} standalone markers before the frame"
+        );
+    }
+}
+
 #[test]
 fn try_read_jpeg_frame_run_of_fill_bytes_before_the_frame_is_tolerated_up_to_the_cap() {
     // C#: PreviewSelectorMutationGapTests.TryReadJpegFrame_RunOfFillBytesBeforeTheFrame_IsToleratedUpToTheCap (65 536 / 65 537)
@@ -1673,9 +1689,13 @@ fn try_read_jpeg_frame_interop_r03_is_reported_together_with_the_frame() {
 
 #[test]
 fn is_adobe_rgb_exif_malformed_payload_returns_false_without_throwing() {
-    // C#: PreviewSelectorColorSpaceTests.IsAdobeRgbExif_MalformedPayload_ReturnsFalseWithoutThrowing (3 rows)
-    let rows: [Vec<u8>; 3] = [
+    // C#: PreviewSelectorColorSpaceTests.IsAdobeRgbExif_MalformedPayload_ReturnsFalseWithoutThrowing (3 rows) and 3 short ones
+    let rows: [Vec<u8>; 6] = [
         vec![],
+        // shorter than 14 bytes: refused before the TIFF header is indexed
+        b"Exif\0\0".to_vec(),
+        b"Exif\0\0I".to_vec(),
+        b"Exif\0\0II*\0\x08\0\0".to_vec(),
         // IFD0 offset past the payload
         vec![
             0x45, 0x78, 0x69, 0x66, 0, 0, 0x49, 0x49, 0x2A, 0, 0xFF, 0xFF, 0xFF, 0x7F,

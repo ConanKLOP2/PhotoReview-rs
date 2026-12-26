@@ -16,8 +16,8 @@ use pr_imaging::pixel_memory::PixelBufferImageCodec;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_test_support::golden::{self, Golden};
 use pr_turbojpeg::decoder::{
-    Decompressor, DecompressorFactory, EnglishTurboJpegTexts, FineScaleError, FineScaler, TurboJpegDecoder,
-    TurboJpegTexts,
+    Decompressor, DecompressorFactory, EXIF_SIGNATURE, EnglishTurboJpegTexts, FineScaleError, FineScaler,
+    ICC_SIGNATURE, SegmentStep, TurboJpegDecoder, TurboJpegTexts, try_read_segment,
 };
 use pr_turbojpeg::native::{TjParam, TjPixelFormat, TjScalingFactor, TurboJpegLibrary};
 use serde_json::Value;
@@ -158,6 +158,22 @@ pub fn segment(marker: u8, payload: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&length.to_be_bytes());
     out.extend_from_slice(payload);
     out
+}
+
+/// What `scan_header` must return, computed by walking EVERY segment with the public `try_read_segment` and no early exit:
+/// the first ICC-signed APP2 sets `has_icc`; the first Exif-signed APP1 gives its TIFF part.
+pub fn walk_everything(jpeg: &[u8], want_icc: bool, want_exif: bool) -> (bool, Vec<u8>) {
+    let mut offset = 2;
+    let (mut icc, mut exif, mut found) = (false, Vec::new(), false);
+    while let SegmentStep::Segment { marker, payload } = try_read_segment(jpeg, &mut offset) {
+        if want_icc && !icc && marker == 0xE2 && payload.starts_with(&ICC_SIGNATURE) {
+            icc = true;
+        } else if want_exif && !found && marker == 0xE1 && payload.starts_with(&EXIF_SIGNATURE) {
+            exif = payload[EXIF_SIGNATURE.len()..].to_vec();
+            found = true;
+        }
+    }
+    (icc, exif)
 }
 
 /// C# `ProgressiveGray(refineLevels)` (`TurboJpegHardeningTests.cs`): an 8x8 single-component progressive JPEG with one

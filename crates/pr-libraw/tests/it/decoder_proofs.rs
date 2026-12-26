@@ -1,4 +1,6 @@
-//! Equivalence proofs and killers for `pr_libraw::decoder`, found by mutation testing.
+//! Equivalence proofs and killers for `pr_libraw::decoder`, found by mutation testing. The end-finder tests compare
+//! `find_end_of_image` with an independent port of the documented contract; the last three enumerate the complete state that
+//! reaches one mutated comparison (`decoder.rs` 727:15, 763:18, 771:14).
 //! Hand-written, no golden file, no native DLL, no sleep on the passing path.
 
 use std::sync::Arc;
@@ -121,7 +123,7 @@ fn reference_tail(b: &[u8]) -> Option<usize> {
 fn agree(bytes: &[u8]) {
     let got = find_end_of_image(bytes).ok();
     let want = reference_end(bytes);
-    assert_eq!(got, want, "{bytes:02X?}");
+    assert_eq!(got, want, "{:02X?}", &bytes[..bytes.len().min(32)]);
 }
 
 /// Hand-made inputs that each exercise exactly one scanning loop, with the answer fixed by hand: 728 (strip of trailing 00/FF),
@@ -150,12 +152,6 @@ fn check_loop_cases() {
         assert_eq!(got, expected, "{name}");
         assert_eq!(reference_end(&bytes), expected, "reference {name}");
     }
-}
-
-/// Runs the loop cases (fill-byte loop, entropy scan, trailing 00/FF strip) without hanging.
-#[test]
-fn the_end_finder_loops_terminate_with_the_documented_answers() {
-    check_loop_cases();
 }
 
 /// `read_file_shared` loops: an empty file, tiny files and files around one chunk are read to the end without hanging.
@@ -283,6 +279,115 @@ fn the_end_finder_agrees_with_the_reference_on_the_boundary_families() {
                     agree(&bytes);
                 }
             }
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------------------------- whole-domain run proofs
+
+/// Runs `body(first_marker..last_marker)` on four threads that split the 256 marker values.
+fn split_markers(body: impl Fn(u8) + Sync) {
+    let body = &body;
+    thread::scope(|scope| {
+        for quarter in 0..4u16 {
+            scope.spawn(move || {
+                for marker in (quarter * 64)..(quarter * 64 + 64) {
+                    body(marker as u8);
+                }
+            });
+        }
+    });
+}
+
+// ------------------------------------------------------------------------------------------------ 727:15
+
+/// decoder.rs:727:15 `while end > 2 && ...` -> `end >= 2 && ...`: differs only at `end == 2`, where `bytes[1]` is `D8` (the guard
+/// runs first), not a padding byte. Runs all 256 values of it with every 00/FF tail of 2..=12 bytes; the result must be an error.
+#[test]
+fn the_strip_loop_stop_at_two_reads_only_a_byte_the_guard_already_fixed() {
+    let mut inputs = 0usize;
+    for second in 0..=255u8 {
+        for tail_length in 2..=12usize {
+            for pattern in 0u32..(1 << tail_length) {
+                let mut bytes = vec![0xFF, second];
+                bytes.extend((0..tail_length).map(|bit| if pattern >> bit & 1 == 1 { 0xFF } else { 0x00 }));
+                agree(&bytes);
+                assert!(
+                    find_end_of_image(&bytes).is_err(),
+                    "all padding has no EOI: {bytes:02X?}"
+                );
+                inputs += 1;
+            }
+        }
+    }
+    assert_eq!(inputs, 256 * 8188);
+    // The premise, stated as a run: the only second byte that gets past the guard is D8, and D8 is not a padding byte.
+    let accepted: Vec<u8> = (0..=255u8)
+        .filter(|&second| {
+            let probe = [0xFF, second, 0xFF, 0xD9];
+            find_end_of_image(&probe).is_ok()
+        })
+        .collect();
+    assert_eq!(accepted, vec![0xD8], "only FF D8 starts a stream");
+    assert!(![0x00u8, 0xFF].contains(&0xD8));
+}
+
+// ------------------------------------------------------------------------------------------------ 763:18
+
+/// decoder.rs:763:18 `if i + 2 > len` -> `>=`: differs only at `i + 2 == len` (just the two length bytes left), and every
+/// continuation answers `None`. Runs the whole state (marker x high x low = 2^24) after four earlier-history shapes.
+#[test]
+fn every_marker_and_length_pair_left_exactly_at_the_end_is_decided_like_the_reference() {
+    let histories: [&[u8]; 4] = [
+        &[],
+        &[0xFF, 0xE0, 0x00, 0x02],
+        &[0xFF, 0xFF, 0xFF, 0xFE, 0x00, 0x04, 0x41, 0x42],
+        &[0xFF, 0xFF, 0xE1, 0x00, 0x03, 0x99],
+    ];
+    for history in histories {
+        split_markers(|marker| {
+            let mut bytes = vec![0xFF, 0xD8];
+            bytes.extend_from_slice(history);
+            bytes.extend_from_slice(&[0xFF, marker, 0, 0]);
+            let high = bytes.len() - 2;
+            for hi in 0..=255u8 {
+                for lo in 0..=255u8 {
+                    bytes[high] = hi;
+                    bytes[high + 1] = lo;
+                    agree(&bytes);
+                }
+            }
+        });
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ 771:14
+
+/// decoder.rs:771:14 `if i > len` -> `==` / `>=`: all three agree for every `i >= len` because the next check answers `None`.
+/// Runs every marker x segment length 2..=65535, with the file ending at the segment end and cut after the length bytes.
+#[test]
+fn every_segment_that_ends_at_or_past_the_end_of_the_file_is_decided_like_the_reference() {
+    split_markers(|marker| {
+        // `FF D8 FF <marker> hi lo`, then payload up to the largest segment. The payload ends in `FF D9 11` so that the structure-free
+        // tail scan stops after two steps instead of walking 64 KiB for each of the 16 million files.
+        let mut full = vec![0xFF, 0xD8, 0xFF, marker, 0, 0];
+        full.resize(4 + 65_535, 0x11);
+        for length in 2..=65_535usize {
+            let end = 4 + length;
+            full[4] = (length >> 8) as u8;
+            full[5] = (length & 0xFF) as u8;
+            // i == len: the segment ends exactly at the end of the file.
+            let tail = end - 3;
+            let saved = [full[tail], full[tail + 1]];
+            if length >= 5 {
+                full[tail] = 0xFF;
+                full[tail + 1] = 0xD9;
+            }
+            agree(&full[..end]);
+            full[tail] = saved[0];
+            full[tail + 1] = saved[1];
+            // i > len: only the two length bytes are present.
+            agree(&full[..6]);
         }
     });
 }
