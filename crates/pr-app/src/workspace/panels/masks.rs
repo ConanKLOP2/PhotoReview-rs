@@ -1,18 +1,16 @@
 //! Rust-only (no C# counterpart): the Masks panel of Develop: the buttons that add a gradient, a radial or a brush mask,
 //! the list of the masks with on/off and delete, and, while the tool is open, the values of the selected one, for a brush
-//! those of the next stroke too. The button of the spot tool is here too, with the switches of the selected spot. The
-//! handles, the painting and the colour picking on the photo are [`super::mask_overlay`]. A mask can be limited by
-//! brightness or by colour, and a button each adds such a mask of the whole photo, which has no handles and no Invert of
-//! its own.
+//! those of the next stroke too. The handles, the painting and the colour picking on the photo are
+//! [`super::mask_overlay`]. A mask can be limited by brightness or by colour, and a button each adds such a mask of the
+//! whole photo, which has no handles and no Invert of its own. The spot tool is the [`super::retouch`] panel.
 //!
 //! With the AI tools connected two more buttons select the subject or the sky; under them are the question about a
 //! missing model, the progress of a job and what it said. A picture mask of theirs can be made again.
 
 use pr_core::edit::local::{
     BRUSH_RADIUS_MAX, BRUSH_RADIUS_MIN, LOCAL_FEATHER_MAX, MAX_RANGE_COLORS, PictureOrigin, RANGE_VALUE_MAX, Range,
-    RangeKind, Shape, SpotMode,
+    RangeKind, Shape,
 };
-use pr_imaging::develop::spot::{FEATHER_DEFAULT, OPACITY_MAX};
 
 use crate::input::primitives::RectD;
 use crate::localization::ai_texts::{self, AiText};
@@ -21,7 +19,7 @@ use crate::localization::range_texts::{self, RangeText};
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::viewmodels::main::{
     AiPanelView, BrushSettings, BrushValue, ChangeSet, MASK_PARAMS, MainViewModel, MaskKind, MaskTool, MaskValue,
-    RangeChoice, RangeValue, Revisions, SpotValue, mask_param_range, mask_tone_value,
+    RangeChoice, RangeValue, Revisions, mask_param_range, mask_tone_value,
 };
 use crate::workspace::builder::{GAP, PanelBuilder, ROW};
 use crate::workspace::interact::Outcome;
@@ -45,15 +43,6 @@ const ON_CODE: u32 = 32;
 const DELETE_CODE: u32 = 48;
 const TONE_LABEL_CODE: u32 = 64;
 const TONE_CODE: u32 = 80;
-const SPOT_CODE: u32 = 100;
-const SPOT_COUNT_CODE: u32 = 101;
-const SPOT_HEAL_CODE: u32 = 102;
-const SPOT_CLONE_CODE: u32 = 103;
-const SPOT_DELETE_CODE: u32 = 104;
-const SPOT_FEATHER_CODE: u32 = 105;
-const SPOT_FEATHER_LABEL_CODE: u32 = 106;
-const SPOT_OPACITY_CODE: u32 = 107;
-const SPOT_OPACITY_LABEL_CODE: u32 = 108;
 const ADD_BRUSH_CODE: u32 = 120;
 const BRUSH_ERASE_CODE: u32 = 121;
 const BRUSH_SIZE_CODE: u32 = 122;
@@ -164,33 +153,13 @@ pub struct PictureRows {
     pub stale: bool,
 }
 
-/// The selected spot.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SelectedSpot {
-    pub index: usize,
-    pub mode: SpotMode,
-    /// The text and the value.
-    pub feather: (String, i32),
-    pub opacity: (String, i32),
-}
-
-/// The open spot tool.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Spotting {
-    /// The number of spots and the limit.
-    pub count: String,
-    pub selected: Option<SelectedSpot>,
-}
-
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
     /// `None` without an open recipe.
     pub target: Option<Target>,
     pub rows: Vec<Row>,
     pub selected: Option<Selected>,
-    /// `None` while the spot tool is closed.
-    pub spotting: Option<Spotting>,
-    /// Whether the overlay is shown; `None` while the tool is closed.
+    /// Whether the overlay is shown; `None` while the mask and Remove tools are closed.
     pub overlay: Option<bool>,
     /// `None` without the AI tools.
     pub ai: Option<AiPanelView>,
@@ -234,14 +203,6 @@ pub enum Command {
     AiCancel,
     /// Makes the picture mask anew.
     Remake(usize),
-    /// Opens or closes the spot tool.
-    Spot,
-    SpotMode(usize, SpotMode),
-    SpotDelete(usize),
-    SpotSet(usize, SpotValue, i32),
-    SpotDrag(usize, SpotValue, i32),
-    /// As [`Command::DragEnd`].
-    SpotDragEnd(Option<(usize, SpotValue, i32)>),
 }
 
 pub fn key(_revisions: &Revisions) -> Option<Revisions> {
@@ -254,31 +215,11 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     };
     let masks = vm.masks();
     let tool = vm.mask_tool();
-    let spot_count = vm.spots().len();
-    let spot = vm.selected_spot();
     let brush = vm.brush();
     let frame = vm
         .presenter()
         .uncropped_size()
         .and_then(|(width, height)| Some((u32::try_from(width).ok()?, u32::try_from(height).ok()?)));
-    let spotting = tool.filter(|tool| tool.spots).map(|_| {
-        vm.with_ctx(|ctx| {
-            let code = ctx.texts.code();
-            let value = |text, value: i32| {
-                let name = workspace_texts::text_for(code, text);
-                (format!("{name} {value}"), value)
-            };
-            Spotting {
-                count: workspace_texts::spot_count(code, spot_count),
-                selected: spot.map(|(index, spot)| SelectedSpot {
-                    index,
-                    mode: spot.mode,
-                    feather: value(WorkspaceText::MaskFeather, spot.feather),
-                    opacity: value(WorkspaceText::SpotOpacity, spot.opacity),
-                }),
-            }
-        })
-    });
     // The selection of the spot and Remove tools is not one of a mask.
     let mask_tool = tool.filter(|tool| !tool.spots && !tool.removing);
     let (rows, selected) = vm.with_ctx(|ctx| {
@@ -345,8 +286,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
         target: Some(target),
         rows,
         selected,
-        spotting,
-        overlay: tool.map(|tool| tool.overlay),
+        overlay: tool.filter(|tool| !tool.spots).map(|tool| tool.overlay),
         // In the Remove tool its own panel says how the job stands.
         ai: vm
             .ai_view()
@@ -486,11 +426,6 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     if let Some(ai) = &snapshot.ai {
         build_ai(ai, target, out);
     }
-    let area = out.row(ROW);
-    let text = out.text(WorkspaceText::SpotTool);
-    button(out, target.index(SPOT_CODE), area, text, snapshot.spotting.is_some());
-    let tip = out.text(WorkspaceText::SpotToolTip);
-    out.tooltip(target.index(SPOT_CODE), tip);
     for (at, row) in (0..).zip(&snapshot.rows) {
         let area = out.row(ROW);
         let part = ((area.width - 2.0 * GAP) / 4.0).max(0.0);
@@ -546,16 +481,9 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             slider(out, ids, text, *value, mask_param_range(param));
         }
     }
-    if let Some(spotting) = &snapshot.spotting {
-        build_spots(spotting, target, out);
-    }
     if let Some(checked) = snapshot.overlay {
         let area = out.row(ROW);
-        let text = out.text(if snapshot.spotting.is_some() {
-            WorkspaceText::SpotShowRings
-        } else {
-            WorkspaceText::MaskShowOverlay
-        });
+        let text = out.text(WorkspaceText::MaskShowOverlay);
         out.push(
             target.index(OVERLAY_CODE),
             area,
@@ -723,42 +651,6 @@ fn brush_slider_of(code: u32) -> Option<(BrushValue, (i32, i32), i32)> {
     }
 }
 
-fn build_spots(spotting: &Spotting, target: &Target, out: &mut PanelBuilder<'_>) {
-    out.label(target.index(SPOT_COUNT_CODE), spotting.count.clone());
-    let Some(spot) = &spotting.selected else {
-        return;
-    };
-    let area = out.row(ROW);
-    let width = ((area.width - GAP) / 2.0).max(0.0);
-    let left = RectD { width, ..area };
-    let right = RectD {
-        x: area.right() - width,
-        width,
-        ..area
-    };
-    let text = out.text(WorkspaceText::SpotHeal);
-    let heals = spot.mode == SpotMode::Heal;
-    button(out, target.index(SPOT_HEAL_CODE), left, text, heals);
-    let text = out.text(WorkspaceText::SpotClone);
-    button(out, target.index(SPOT_CLONE_CODE), right, text, !heals);
-    let ids = (target.index(SPOT_FEATHER_LABEL_CODE), target.index(SPOT_FEATHER_CODE));
-    slider(out, ids, &spot.feather.0, spot.feather.1, (0, LOCAL_FEATHER_MAX));
-    let ids = (target.index(SPOT_OPACITY_LABEL_CODE), target.index(SPOT_OPACITY_CODE));
-    slider(out, ids, &spot.opacity.0, spot.opacity.1, (1, OPACITY_MAX));
-    let area = out.row(ROW);
-    let text = out.text(WorkspaceText::MaskDelete);
-    button(out, target.index(SPOT_DELETE_CODE), area, text, false);
-}
-
-/// As [`slider_of`], for the sliders of a spot.
-fn spot_slider_of(code: u32) -> Option<(SpotValue, (i32, i32), i32)> {
-    match code {
-        SPOT_FEATHER_CODE => Some((SpotValue::Feather, (0, LOCAL_FEATHER_MAX), FEATHER_DEFAULT)),
-        SPOT_OPACITY_CODE => Some((SpotValue::Opacity, (1, OPACITY_MAX), OPACITY_MAX)),
-        _ => None,
-    }
-}
-
 /// The value a slider code belongs to, with its range and the value a double click gives.
 fn slider_of(code: u32) -> Option<(MaskValue, (i32, i32), i32)> {
     if code == FEATHER_CODE {
@@ -801,17 +693,6 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
             Outcome::DoubleClick(_) => Command::Set(index, value, neutral),
             _ => return None,
         }
-    } else if let Some((value, range, neutral)) = spot_slider_of(code) {
-        let index = snapshot.spotting.as_ref()?.selected.as_ref()?.index;
-        let at = |position| item.and_then(|item| edit_rows::value_at(item, position, range));
-        match *outcome {
-            Outcome::Click { at: position, .. } => Command::SpotSet(index, value, at(position)?),
-            Outcome::Drag { at: position, .. } => Command::SpotDrag(index, value, at(position)?),
-            Outcome::DragEnd { at: position, .. } => Command::SpotDragEnd(at(position).map(|to| (index, value, to))),
-            Outcome::DragCancel(_) => Command::SpotDragEnd(None),
-            Outcome::DoubleClick(_) => Command::SpotSet(index, value, neutral),
-            _ => return None,
-        }
     } else if let Some((value, range, neutral)) = brush_slider_of(code) {
         // Refused when the list on screen has no brush.
         snapshot.selected.as_ref()?.brush.as_ref()?;
@@ -831,7 +712,6 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
             let at = usize::try_from(code.checked_sub(base)?).ok()?;
             (at < snapshot.rows.len()).then_some(at)
         };
-        let spot = || -> Option<usize> { Some(snapshot.spotting.as_ref()?.selected.as_ref()?.index) };
         match code {
             SUBJECT_CODE => Command::SelectAi(PictureOrigin::Subject),
             SKY_CODE => Command::SelectAi(PictureOrigin::Sky),
@@ -839,10 +719,6 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
             INSTALL_CODE => Command::AiInstall,
             AI_CANCEL_CODE => Command::AiCancel,
             REMAKE_CODE => Command::Remake(snapshot.selected.as_ref()?.index),
-            SPOT_CODE => Command::Spot,
-            SPOT_HEAL_CODE => Command::SpotMode(spot()?, SpotMode::Heal),
-            SPOT_CLONE_CODE => Command::SpotMode(spot()?, SpotMode::Clone),
-            SPOT_DELETE_CODE => Command::SpotDelete(spot()?),
             ADD_LINEAR_CODE => Command::Add(MaskKind::Linear),
             ADD_RADIAL_CODE => Command::Add(MaskKind::Radial),
             ADD_BRUSH_CODE => Command::Add(MaskKind::Brush),
@@ -914,17 +790,5 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         Command::AiInstall => vm.ai_install_from_file(),
         Command::AiCancel => vm.cancel_ai(),
         Command::Remake(index) => vm.remake_ai_mask(photo, epoch, index),
-        Command::Spot => vm.toggle_spot_tool(photo, epoch),
-        Command::SpotMode(index, mode) => vm.set_spot_mode(photo, epoch, index, mode),
-        Command::SpotDelete(index) => vm.delete_spot(photo, epoch, index),
-        Command::SpotSet(index, value, to) => vm.set_spot_value(photo, epoch, index, value, to, false),
-        Command::SpotDrag(index, value, to) => vm.set_spot_value(photo, epoch, index, value, to, true),
-        Command::SpotDragEnd(last) => {
-            let mut changes = last
-                .map(|(index, value, to)| vm.set_spot_value(photo, epoch, index, value, to, true))
-                .unwrap_or_default();
-            changes.merge(vm.edit_drag_end());
-            changes
-        }
     }
 }

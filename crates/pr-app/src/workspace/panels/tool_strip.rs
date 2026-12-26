@@ -71,7 +71,8 @@ pub fn open_tool(vm: &MainViewModel) -> Option<Tool> {
 pub fn section(tool: Tool) -> Option<PanelKind> {
     match tool {
         Tool::Crop => Some(PanelKind::Geometry),
-        Tool::Spot | Tool::Masks => Some(PanelKind::Masks),
+        Tool::Spot => Some(PanelKind::Retouch),
+        Tool::Masks => Some(PanelKind::Masks),
         Tool::Remove => Some(PanelKind::Removal),
         Tool::Noise => Some(PanelKind::Raw),
         Tool::Neutral => None,

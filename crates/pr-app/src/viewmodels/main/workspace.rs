@@ -602,6 +602,7 @@ impl MainViewModel {
             ReviewCommandType::ToggleBeforeAfter => self.toggle_before_after(),
             ReviewCommandType::ToggleFilterBar => self.toggle_filter_bar(),
             ReviewCommandType::ToggleCrop => self.toggle_crop(),
+            ReviewCommandType::ToggleSpot => self.toggle_spot_here(),
             ReviewCommandType::MaskKey => self.apply_mask_key(command),
             ReviewCommandType::GuideKey => self.apply_guide_key(command),
             ReviewCommandType::CurveDelete => self.curve_delete_key(),
@@ -652,6 +653,15 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         self.show_view(WorkspaceView::Grid)
+    }
+
+    /// Q. Without an open recipe the tool refuses.
+    fn toggle_spot_here(&mut self) -> ChangeSet {
+        let Some(photo) = self.edit_photo().map(str::to_owned) else {
+            return ChangeSet::default();
+        };
+        let epoch = self.folder_load_epoch;
+        self.toggle_spot_tool(&photo, epoch)
     }
 
     fn apply_edit_action_here(&mut self, action: &EditAction) -> ChangeSet {

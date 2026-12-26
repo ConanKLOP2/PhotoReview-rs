@@ -487,6 +487,7 @@ impl ShellInputHost for MainWindowInputHost {
             | ReviewCommandType::CopyEdits
             | ReviewCommandType::PasteEdits
             | ReviewCommandType::AutoTone
+            | ReviewCommandType::ToggleSpot
             | ReviewCommandType::EditUndo
             | ReviewCommandType::EditRedo
             | ReviewCommandType::SelectAll

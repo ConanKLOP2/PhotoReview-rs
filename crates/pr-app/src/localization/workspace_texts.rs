@@ -149,10 +149,14 @@ pub enum WorkspaceText {
     NeutralUnreadable,
     /// A history step that changed the masks.
     LocalEdit,
+    /// The header of the panel of the spot tool.
+    PanelRetouch,
     /// The button of the spot tool.
     SpotTool,
     /// Its tooltip: what it can and cannot do.
     SpotToolTip,
+    /// The line under the button while the spot tool is open.
+    SpotHint,
     SpotHeal,
     SpotClone,
     SpotOpacity,
@@ -289,8 +293,10 @@ impl WorkspaceText {
         Self::NeutralClipped,
         Self::NeutralUnreadable,
         Self::LocalEdit,
+        Self::PanelRetouch,
         Self::SpotTool,
         Self::SpotToolTip,
+        Self::SpotHint,
         Self::SpotHeal,
         Self::SpotClone,
         Self::SpotOpacity,
@@ -423,10 +429,12 @@ fn english(text: WorkspaceText) -> String {
         WorkspaceText::NeutralClipped => "This spot is clipped: click a darker grey".to_owned(),
         WorkspaceText::NeutralUnreadable => "This spot could not be read".to_owned(),
         WorkspaceText::LocalEdit => "Local edit".to_owned(),
+        WorkspaceText::PanelRetouch => "Retouch".to_owned(),
         WorkspaceText::SpotTool => "Spot".to_owned(),
         WorkspaceText::SpotToolTip => "Removes dust and small blemishes with up to 64 round spots on fairly even \
                                        surroundings; it does not remove objects. [ and ] size, Backspace deletes."
             .to_owned(),
+        WorkspaceText::SpotHint => "Click a blemish; Backspace deletes".to_owned(),
         WorkspaceText::SpotHeal => "Heal".to_owned(),
         WorkspaceText::SpotClone => "Clone".to_owned(),
         WorkspaceText::SpotOpacity => "Opacity".to_owned(),
@@ -559,10 +567,12 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::NeutralClipped => "Chỗ này bị cháy sáng: hãy bấm vào vùng xám tối hơn".to_owned(),
         WorkspaceText::NeutralUnreadable => "Không đọc được chỗ này".to_owned(),
         WorkspaceText::LocalEdit => "Chỉnh cục bộ".to_owned(),
+        WorkspaceText::PanelRetouch => "Chỉnh da và vết".to_owned(),
         WorkspaceText::SpotTool => "Xoá vết".to_owned(),
         WorkspaceText::SpotToolTip => "Xoá bụi và vết nhỏ bằng tối đa 64 vòng tròn trên nền khá đều màu; không dùng \
                                        để xoá vật thể. [ và ] đổi cỡ, Backspace xoá."
             .to_owned(),
+        WorkspaceText::SpotHint => "Bấm vào vết; Backspace để xoá".to_owned(),
         WorkspaceText::SpotHeal => "Hoà màu".to_owned(),
         WorkspaceText::SpotClone => "Sao chép".to_owned(),
         WorkspaceText::SpotOpacity => "Độ đậm".to_owned(),

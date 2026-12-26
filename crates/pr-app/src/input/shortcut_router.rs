@@ -589,6 +589,9 @@ impl ShortcutRouter {
             if bare && key == KeyId::R && self.over_default(key) {
                 return found(ReviewCommand::TOGGLE_CROP);
             }
+            if bare && key == KeyId::Q && self.is_free(key) {
+                return found(ReviewCommand::TOGGLE_SPOT);
+            }
             // The copy dialog must not open in the middle of an edit.
             if (bare || shift) && key == KeyId::Y && self.over_default(key) {
                 return Some(None);

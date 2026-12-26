@@ -75,6 +75,53 @@ fn classic_never_answers_with_a_workspace_command() {
 }
 
 #[test]
+fn q_toggles_the_spot_tool_in_develop_only() {
+    let router = router();
+    for workspace in [
+        WorkspaceKeys::Develop,
+        WorkspaceKeys::Crop,
+        WorkspaceKeys::Mask,
+        WorkspaceKeys::Pick,
+        WorkspaceKeys::Upright,
+    ] {
+        assert_eq!(
+            press(&router, KeyId::Q, NONE, state(workspace)),
+            Some(ReviewCommand::TOGGLE_SPOT),
+            "{workspace:?}"
+        );
+    }
+    for workspace in [
+        WorkspaceKeys::Off,
+        WorkspaceKeys::Loupe,
+        WorkspaceKeys::Grid,
+        WorkspaceKeys::Compare,
+        WorkspaceKeys::Survey,
+    ] {
+        assert_eq!(press(&router, KeyId::Q, NONE, state(workspace)), None, "{workspace:?}");
+    }
+    assert!(ReviewCommandType::ToggleSpot.ignores_auto_repeat());
+}
+
+#[test]
+fn a_binding_or_an_action_of_the_user_on_q_wins() {
+    let bound = ShortcutMappings {
+        fit_width2: "Q".to_owned(),
+        ..ShortcutMappings::default()
+    };
+    let bound = ShortcutRouter::from_settings(&bound, &actions());
+    let mut changed = actions();
+    changed[0].shortcut = "Q".to_owned();
+    let changed = ShortcutRouter::from_settings(&ShortcutMappings::default(), &changed);
+    let develop = state(WorkspaceKeys::Develop);
+
+    assert_eq!(
+        press(&bound, KeyId::Q, NONE, develop).map(|command| command.kind),
+        Some(ReviewCommandType::FitWidth2)
+    );
+    assert_eq!(press(&changed, KeyId::Q, NONE, develop), Some(ReviewCommand::action(0)));
+}
+
+#[test]
 fn view_and_panel_keys_answer_in_the_workspace() {
     let router = router();
     let loupe = state(WorkspaceKeys::Loupe);

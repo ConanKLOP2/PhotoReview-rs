@@ -10,7 +10,7 @@ use pr_app::input::primitives::{PointD, RectD};
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
 use pr_app::viewmodels::edit::EditParam;
-use pr_app::viewmodels::main::{SpotFinder, WorkspaceStore, find_spot_source};
+use pr_app::viewmodels::main::{MaskKind, SpotFinder, WorkspaceStore, find_spot_source};
 use pr_app::workspace::builder::{Built, PanelBuilder};
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot};
@@ -236,11 +236,28 @@ fn pull(env: &mut MainEnv, snapshot: &PanelSnapshot, item: &SceneItem, x: f64, y
     send(env, snapshot, item, Outcome::DragEnd { id: item.id, at });
 }
 
-fn masks_panel(env: &MainEnv) -> (PanelSnapshot, Built) {
-    let snapshot = panels::read(PanelKind::Masks, &env.vm, &ShellSnapshot::default());
-    let mut builder = PanelBuilder::new(PanelKind::Masks.owner(), AREA, "en");
+fn panel(env: &MainEnv, kind: PanelKind) -> (PanelSnapshot, Built) {
+    let snapshot = panels::read(kind, &env.vm, &ShellSnapshot::default());
+    let mut builder = PanelBuilder::new(kind.owner(), AREA, "en");
     panels::build(&snapshot, &mut builder);
     (snapshot, builder.finish(false))
+}
+
+fn retouch_panel(env: &MainEnv) -> (PanelSnapshot, Built) {
+    panel(env, PanelKind::Retouch)
+}
+
+/// The text of every button, check and label of the panel `kind`.
+fn texts(env: &MainEnv, kind: PanelKind) -> Vec<String> {
+    panel(env, kind)
+        .1
+        .items
+        .into_iter()
+        .filter_map(|item| match item.kind {
+            ItemKind::Button { text, .. } | ItemKind::Check { text, .. } | ItemKind::Label { text } => Some(text),
+            _ => None,
+        })
+        .collect()
 }
 
 fn button(built: &Built, label: &str) -> SceneItem {
@@ -253,7 +270,7 @@ fn button(built: &Built, label: &str) -> SceneItem {
 }
 
 fn press_button(env: &mut MainEnv, label: &str) {
-    let (snapshot, built) = masks_panel(env);
+    let (snapshot, built) = retouch_panel(env);
     let item = button(&built, label);
     let outcome = Outcome::Click {
         id: item.id,
@@ -603,7 +620,7 @@ fn the_keys_resize_and_remove_the_selected_spot_a_waiting_one_first() {
 #[test]
 fn the_panel_opens_the_tool_says_its_limit_and_switches_the_mode() {
     let (mut env, _) = editing(EditRecipe::default());
-    let (_, built) = masks_panel(&env);
+    let (_, built) = retouch_panel(&env);
     let spot = button(&built, "Spot");
     let tip = workspace_texts::text_for("en", WorkspaceText::SpotToolTip);
     assert!(built.tips.iter().any(|(id, text)| *id == spot.id && *text == tip));
@@ -617,6 +634,205 @@ fn the_panel_opens_the_tool_says_its_limit_and_switches_the_mode() {
     assert!(env.vm.spots().is_empty());
     press_button(&mut env, "Done");
     assert!(!env.vm.is_masking());
+}
+
+#[test]
+fn the_retouch_panel_has_the_rows_of_the_open_tool_only() {
+    let (mut env, _) = editing(EditRecipe::default());
+    assert_eq!(texts(&env, PanelKind::Retouch), ["Spot"]);
+
+    press_button(&mut env, "Spot");
+    place(&mut env, 0.25, 0.5);
+    let hint = workspace_texts::text_for("en", WorkspaceText::SpotHint);
+    let shown = texts(&env, PanelKind::Retouch);
+    for label in [
+        "Spot",
+        hint.as_str(),
+        "Heal",
+        "Clone",
+        "Delete",
+        "Show spots (O)",
+        "Done",
+    ] {
+        assert!(shown.iter().any(|text| text == label), "{label}: {shown:?}");
+    }
+    assert!(
+        shown.iter().any(|text| *text == workspace_texts::spot_count("en", 1)),
+        "{shown:?}"
+    );
+
+    let (snapshot, built) = retouch_panel(&env);
+    let rings = built
+        .items
+        .iter()
+        .find(|item| matches!(&item.kind, ItemKind::Check { checked: true, .. }))
+        .cloned()
+        .expect("the check of the rings");
+    let outcome = Outcome::Click {
+        id: rings.id,
+        at: middle(rings.rect),
+        ctrl: false,
+        shift: false,
+    };
+    send(&mut env, &snapshot, &rings, outcome);
+    assert_eq!(env.vm.mask_tool().map(|tool| tool.overlay), Some(false));
+}
+
+#[test]
+fn the_sliders_of_the_retouch_panel_set_the_selected_spot() {
+    let (mut env, _) = spotting(with_spots(vec![spot_at(25_000, 50_000, 1_000)]));
+    // Feather, then opacity.
+    let slider = |env: &MainEnv, at: usize| {
+        let (snapshot, built) = retouch_panel(env);
+        let item = built
+            .items
+            .into_iter()
+            .filter(|item| matches!(item.kind, ItemKind::Slider { .. }))
+            .nth(at)
+            .expect("a slider");
+        (snapshot, item)
+    };
+
+    // At the left end of the slider: the smallest value.
+    let (snapshot, opacity) = slider(&env, 1);
+    let outcome = Outcome::Click {
+        id: opacity.id,
+        at: PointD {
+            x: opacity.rect.x,
+            y: opacity.rect.y,
+        },
+        ctrl: false,
+        shift: false,
+    };
+    send(&mut env, &snapshot, &opacity, outcome);
+    assert_eq!(env.vm.spots()[0].opacity, 1);
+
+    let (snapshot, opacity) = slider(&env, 1);
+    send(&mut env, &snapshot, &opacity, Outcome::DoubleClick(opacity.id));
+    assert_eq!(env.vm.spots()[0].opacity, 100);
+}
+
+#[test]
+fn a_slider_of_the_retouch_panel_stays_held_while_the_masks_panel_is_collapsed() {
+    let (mut env, _) = spotting(with_spots(vec![spot_at(25_000, 50_000, 1_000)]));
+    let (snapshot, built) = retouch_panel(&env);
+    // Feather, then opacity.
+    let opacity = built
+        .items
+        .into_iter()
+        .filter(|item| matches!(item.kind, ItemKind::Slider { .. }))
+        .nth(1)
+        .expect("the opacity slider");
+    let left = PointD {
+        x: opacity.rect.x,
+        y: opacity.rect.y,
+    };
+    let right = PointD {
+        x: opacity.rect.right(),
+        y: opacity.rect.y,
+    };
+    let click = Outcome::Click {
+        id: opacity.id,
+        at: left,
+        ctrl: false,
+        shift: false,
+    };
+    send(&mut env, &snapshot, &opacity, click);
+    let before = states(&env);
+
+    let (snapshot, _) = retouch_panel(&env);
+    let drag = |at| Outcome::Drag {
+        id: opacity.id,
+        from: left,
+        at,
+    };
+    let action = panels::action(&drag(middle(opacity.rect)), Some(opacity.rect), &snapshot).expect("a drag");
+    panels::apply(&mut env.vm, &action);
+    // The shell names the open panels after every change.
+    env.vm.want_panels(&[PanelKind::Retouch]);
+    let action = panels::action(&drag(right), Some(opacity.rect), &snapshot).expect("a drag");
+    panels::apply(&mut env.vm, &action);
+    let release = Outcome::DragEnd {
+        id: opacity.id,
+        at: right,
+    };
+    send(&mut env, &snapshot, &opacity, release);
+
+    assert_eq!(env.vm.spots()[0].opacity, 100);
+    assert_eq!(states(&env), before + 1);
+}
+
+#[test]
+fn the_masks_panel_has_nothing_of_the_spot_tool() {
+    let (mut env, _) = spotting(EditRecipe::default());
+    place(&mut env, 0.25, 0.5);
+    let shown = texts(&env, PanelKind::Masks);
+    let count = workspace_texts::spot_count("en", 1);
+    for label in [
+        "Spot",
+        "Heal",
+        "Clone",
+        "Delete",
+        "Show spots (O)",
+        "Show mask (O)",
+        "Done",
+        &count,
+    ] {
+        assert!(!shown.iter().any(|text| text == label), "{label}: {shown:?}");
+    }
+    let (_, built) = panel(&env, PanelKind::Masks);
+    assert!(
+        !built
+            .items
+            .iter()
+            .any(|item| matches!(item.kind, ItemKind::Slider { .. }))
+    );
+}
+
+#[test]
+fn q_opens_and_closes_the_spot_tool() {
+    let (mut env, _) = editing(EditRecipe::default());
+
+    env.vm.apply_workspace_command(ReviewCommand::TOGGLE_SPOT);
+    settle(&mut env);
+    assert!(env.vm.is_spotting());
+
+    env.vm.apply_workspace_command(ReviewCommand::TOGGLE_SPOT);
+    settle(&mut env);
+    assert!(!env.vm.is_masking());
+    assert_eq!(states(&env), 0, "opening a tool is no edit");
+}
+
+#[test]
+fn q_replaces_an_open_crop_frame_and_an_open_mask() {
+    let (mut env, _) = editing(EditRecipe::default());
+    env.vm.toggle_crop();
+    settle(&mut env);
+    assert!(env.vm.is_cropping());
+    env.vm.apply_workspace_command(ReviewCommand::TOGGLE_SPOT);
+    settle(&mut env);
+    assert!(env.vm.is_spotting() && !env.vm.is_cropping());
+
+    let (photo, epoch) = target(&env);
+    env.vm.add_mask(&photo, epoch, MaskKind::Radial);
+    settle(&mut env);
+    assert!(env.vm.is_masking() && !env.vm.is_spotting());
+    env.vm.apply_workspace_command(ReviewCommand::TOGGLE_SPOT);
+    settle(&mut env);
+    assert!(env.vm.is_spotting());
+}
+
+#[test]
+fn q_does_nothing_without_an_open_recipe() {
+    let (mut env, _) = editing(EditRecipe::default());
+    env.vm.toggle_edit_mode();
+    settle(&mut env);
+    assert!(env.vm.edit_recipe().is_none());
+
+    env.vm.apply_workspace_command(ReviewCommand::TOGGLE_SPOT);
+    settle(&mut env);
+
+    assert!(!env.vm.is_spotting());
 }
 
 #[test]
@@ -634,8 +850,10 @@ fn the_production_finder_searches_the_pixels() {
 #[test]
 fn the_spot_texts_are_in_both_languages() {
     for text in [
+        WorkspaceText::PanelRetouch,
         WorkspaceText::SpotTool,
         WorkspaceText::SpotToolTip,
+        WorkspaceText::SpotHint,
         WorkspaceText::SpotHeal,
         WorkspaceText::SpotClone,
         WorkspaceText::SpotOpacity,

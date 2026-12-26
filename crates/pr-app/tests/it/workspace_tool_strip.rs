@@ -185,7 +185,7 @@ fn the_texts_fit_their_buttons_in_both_languages() {
 fn each_tool_has_its_section() {
     let sections = [
         (Tool::Crop, Some(PanelKind::Geometry)),
-        (Tool::Spot, Some(PanelKind::Masks)),
+        (Tool::Spot, Some(PanelKind::Retouch)),
         (Tool::Remove, Some(PanelKind::Removal)),
         (Tool::Masks, Some(PanelKind::Masks)),
         (Tool::Neutral, None),

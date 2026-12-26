@@ -759,6 +759,17 @@ fn shown(chrome: &Chrome, width: f64) -> Vec<PanelKind> {
 }
 
 #[test]
+fn the_retouch_panel_is_above_the_masks_panel_in_develop_only() {
+    let at = |kind: PanelKind| panels::ALL.iter().position(|&other| other == kind).expect("registered");
+    assert_eq!(at(PanelKind::Retouch) + 1, at(PanelKind::Masks));
+    assert_eq!(PanelKind::Retouch.slot(), Slot::Right);
+    let develop = chrome(LayoutChoice::Workspace, WorkspaceModule::Develop);
+    assert!(shown(&develop, 1024.0).contains(&PanelKind::Retouch));
+    let library = chrome(LayoutChoice::Workspace, WorkspaceModule::Library);
+    assert!(!shown(&library, 1024.0).contains(&PanelKind::Retouch));
+}
+
+#[test]
 fn visible_panels_follow_module_layout_and_flags() {
     use PanelKind as P;
     let library = chrome(LayoutChoice::Workspace, WorkspaceModule::Library);

@@ -1084,6 +1084,8 @@ fn the_masks_panel_selects_no_mask_in_the_remove_tool() {
             assert_eq!(snapshot.rows.len(), 1);
             assert!(!snapshot.rows[0].selected);
             assert!(snapshot.selected.is_none());
+            // The Remove tool has its overlay check and "Done" here.
+            assert!(snapshot.overlay.is_some());
         }
         other => panic!("not the masks panel: {other:?}"),
     }
