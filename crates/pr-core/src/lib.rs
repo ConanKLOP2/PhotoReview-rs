@@ -2,6 +2,7 @@
 //! Must not depend on any UI crate.
 
 pub mod abstractions;
+pub mod ai;
 pub mod app_paths;
 pub mod caching;
 pub mod catalog;

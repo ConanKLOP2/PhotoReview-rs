@@ -3,11 +3,12 @@
 #[path = "common/http_loopback_fixture.rs"]
 mod http_loopback_fixture;
 use http_loopback_fixture::{GUARD, Server};
+use pr_core::ai::models::{DownloadRequest, ModelTransport, Resume, USER_AGENT as MODEL_USER_AGENT};
 use pr_core::sync::CancelToken;
 use pr_core::updates::checker::{
     ACCEPT, HttpError, HttpRequest, HttpRequestError, HttpResponse, HttpTransport, USER_AGENT,
 };
-use pr_platform_win::http::WinHttpTransport;
+use pr_platform_win::http::{WinHttpModelTransport, WinHttpTransport};
 use std::io::{Read, Write};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -384,4 +385,54 @@ fn redirect_cookies_are_scoped_to_the_manual_exchange() {
         assert!(!first.to_ascii_lowercase().contains("cookie:"), "{first}");
         assert!(redirected.contains("update=one"), "{redirected}");
     }
+}
+
+fn model_request(url: String, resume: Option<Resume>) -> DownloadRequest {
+    DownloadRequest {
+        url,
+        user_agent: MODEL_USER_AGENT.into(),
+        resume,
+    }
+}
+
+#[test]
+fn model_get_sends_the_range_and_returns_an_unfollowed_absolute_redirect() {
+    let server = Server::bytes(
+        b"HTTP/1.1 302 Found\r\nConnection: close\r\nSet-Cookie: model=one; Path=/\r\nLocation: /file\r\nContent-Length: 0\r\n\r\n"
+            .to_vec(),
+    );
+    let resume = Resume {
+        offset: 4,
+        etag: "\"v1\"".into(),
+    };
+    let target = server.url().replace("/update", "/file");
+    for resume in [Some(resume), None] {
+        let response = WinHttpModelTransport
+            .get(&model_request(server.url(), resume.clone()), GUARD, &CancelToken::new())
+            .unwrap();
+        assert_eq!(response.status, 302);
+        assert_eq!(response.header_values("Location"), [target.as_str()]);
+        let sent = server.requests.recv_timeout(GUARD).unwrap();
+        assert!(sent.starts_with("GET /update HTTP/1.1\r\n"), "{sent}");
+        assert!(sent.contains(&format!("User-Agent: {MODEL_USER_AGENT}\r\n")), "{sent}");
+        assert_eq!(sent.contains("Range: bytes=4-\r\n"), resume.is_some(), "{sent}");
+        assert_eq!(sent.contains("If-Range: \"v1\"\r\n"), resume.is_some(), "{sent}");
+        assert!(!sent.to_ascii_lowercase().contains("cookie:"), "{sent}");
+    }
+    assert!(server.requests.try_recv().is_err(), "a redirect was followed");
+}
+
+#[test]
+fn model_get_from_a_silent_server_times_out_after_the_stall() {
+    let (release, wait) = mpsc::channel();
+    let server = Server::new(move |_, _| {
+        let _ = wait.recv_timeout(GUARD);
+    });
+    let result = WinHttpModelTransport.get(
+        &model_request(server.url(), None),
+        Duration::from_millis(100),
+        &CancelToken::new(),
+    );
+    assert!(matches!(result, Err(HttpError::Timeout)), "{result:?}");
+    release.send(()).unwrap();
 }

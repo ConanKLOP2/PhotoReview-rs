@@ -147,6 +147,8 @@ struct Deadline {
     started: Instant,
     total: Duration,
     cancel: CancelToken,
+    /// Longest single wait for the server; `None` bounds only the whole exchange.
+    step: Option<Duration>,
 }
 impl Deadline {
     fn remaining(&self) -> Result<Duration, HttpError> {
@@ -156,6 +158,7 @@ impl Deadline {
         remaining_timeout(self.total, self.started.elapsed()).ok_or(HttpError::Timeout)
     }
     fn wait(&self, rx: &mpsc::Receiver<Event>) -> Result<Event, HttpError> {
+        let waiting = Instant::now();
         loop {
             let remaining = self.remaining()?;
             match rx.recv_timeout(remaining.min(Duration::from_millis(10))) {
@@ -166,7 +169,11 @@ impl Deadline {
                         _ => Ok(event),
                     };
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if self.step.is_some_and(|step| waiting.elapsed() >= step) {
+                        return Err(HttpError::Timeout);
+                    }
+                }
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Err(other("WinHTTP callback disconnected")),
             }
         }
@@ -301,6 +308,7 @@ impl Exchange {
         input: &HttpRequest,
         deadline: Arc<Deadline>,
         sessions: &mut SessionPool,
+        download_headers: Option<&str>,
     ) -> Result<Self, HttpError> {
         let remaining = deadline.remaining()?;
         let agent = wide(&input.user_agent)?;
@@ -355,7 +363,8 @@ impl Exchange {
             sessions.insert(key, session.clone());
             session
         };
-        let milliseconds = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
+        let phase = deadline.step.map_or(remaining, |step| step.min(remaining));
+        let milliseconds = phase.as_millis().clamp(1, i32::MAX as u128) as i32;
         // SAFETY: live session, positive per-phase bounds supplement whole-exchange deadline.
         unsafe { WinHttpSetTimeouts(session.raw(), milliseconds, milliseconds, milliseconds, milliseconds) }
             .map_err(win_error)?;
@@ -380,6 +389,17 @@ impl Exchange {
         for (option, value) in REQUEST_OPTIONS {
             // SAFETY: live request, option expects and copies one DWORD.
             unsafe { WinHttpSetOption(Some(request.raw()), option, Some(&value.to_ne_bytes())) }.map_err(win_error)?;
+        }
+        if download_headers.is_some() {
+            // SAFETY: live request, option expects and copies one DWORD.
+            unsafe {
+                WinHttpSetOption(
+                    Some(request.raw()),
+                    WINHTTP_OPTION_DISABLE_FEATURE,
+                    Some(&WINHTTP_DISABLE_COOKIES.to_ne_bytes()),
+                )
+            }
+            .map_err(win_error)?;
         }
         let (tx, rx) = mpsc::channel();
         let state = Arc::new(CallbackState {
@@ -420,7 +440,8 @@ impl Exchange {
             deadline,
         };
         exchange.deadline.remaining()?;
-        let headers = wide(&format!("Accept: {}\r\n", input.accept))?;
+        let more = download_headers.unwrap_or_default();
+        let headers = wide(&format!("Accept: {}\r\n{more}", input.accept))?;
         // SAFETY: live request; header slice is copied, no optional upload buffer; context stays live.
         unsafe {
             WinHttpSendRequest(
@@ -534,6 +555,7 @@ impl HttpTransport for WinHttpTransport {
             started: Instant::now(),
             total: timeout,
             cancel: cancel.clone(),
+            step: None,
         });
         deadline.remaining()?;
         let mut target = request.url.clone();
@@ -543,7 +565,7 @@ impl HttpTransport for WinHttpTransport {
             if !url.https && !url.loopback {
                 return Err(other("HTTPS required; HTTP allowed only for numeric loopback tests"));
             }
-            let exchange = Exchange::open(&url, request, deadline.clone(), &mut sessions)?;
+            let exchange = Exchange::open(&url, request, deadline.clone(), &mut sessions, None)?;
             let (status, headers) = exchange.headers()?;
             let next = headers
                 .iter()
@@ -573,6 +595,52 @@ impl HttpTransport for WinHttpTransport {
         }
         Err(other("redirect loop exceeded policy"))
     }
+}
+
+/// One GET for a download: no redirect followed (a usable `Location` is made absolute, another one is dropped), no
+/// cookies, `headers` (complete CRLF lines) added, and `stall` bounding each wait instead of the whole transfer.
+pub(super) fn get_once(
+    request: &HttpRequest,
+    headers: &str,
+    stall: Duration,
+    cancel: &CancelToken,
+) -> Result<HttpResponse, HttpError> {
+    const WHOLE_TRANSFER: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+    let deadline = Arc::new(Deadline {
+        started: Instant::now(),
+        total: WHOLE_TRANSFER,
+        cancel: cancel.clone(),
+        step: Some(stall),
+    });
+    deadline.remaining()?;
+    let url = Url::parse(&request.url)?;
+    if !url.https && !url.loopback {
+        return Err(other("HTTPS required; HTTP allowed only for numeric loopback tests"));
+    }
+    let exchange = Exchange::open(&url, request, deadline, &mut SessionPool::new(), Some(headers))?;
+    let (status, received) = exchange.headers()?;
+    let headers: Vec<(String, String)> = received
+        .into_iter()
+        .filter_map(|(name, value)| {
+            if name.eq_ignore_ascii_case("Location") {
+                redirect_target(&request.url, &value).map(|absolute| (name, absolute))
+            } else {
+                Some((name, value))
+            }
+        })
+        .collect();
+    let content_length = headers
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("Content-Length"))
+        .and_then(|(_, value)| value.parse::<u64>().ok());
+    Ok(HttpResponse {
+        status,
+        headers,
+        content_length,
+        body: Box::new(Body {
+            exchange: Some(exchange),
+        }),
+    })
 }
 
 #[cfg(test)]
@@ -690,6 +758,20 @@ mod tests {
         }
         // Surrounding whitespace is still trimmed (unchanged behavior).
         assert_eq!(redirect_target(base, "  /c \r\n"), Some("https://example.com/c".into()));
+    }
+
+    #[test]
+    fn a_wait_ends_after_its_step_long_before_the_whole_deadline() {
+        let deadline = Deadline {
+            started: Instant::now(),
+            total: Duration::from_secs(60),
+            cancel: CancelToken::new(),
+            step: Some(Duration::ZERO),
+        };
+        // The sender stays alive: nothing arrives and nothing disconnects.
+        let (_tx, rx) = mpsc::channel();
+        assert!(matches!(deadline.wait(&rx), Err(HttpError::Timeout)));
+        assert!(deadline.started.elapsed() < Duration::from_secs(30));
     }
 
     #[test]

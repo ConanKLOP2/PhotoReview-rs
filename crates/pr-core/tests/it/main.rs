@@ -9,6 +9,7 @@ mod recovery_retry_support;
 #[path = "../undo_support/mod.rs"]
 mod undo_support;
 
+mod ai_models;
 mod batch_actions;
 mod batch_undo;
 mod bounded_lru;
