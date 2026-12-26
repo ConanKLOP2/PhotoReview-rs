@@ -17,7 +17,8 @@
 //! The released build replaces a preset by writing a new stamp of the four values and keeps the `develop` keys it does
 //! not know. So a stamp of a preset with colour mix, sharpening, noise reduction or vignette also holds `"fields": 2`,
 //! and without it those values count as 0. Local contrast came later and needs `"fields": 3` in the same way, haze removal
-//! and surface detail `"fields": 4`, the curves of free points `"fields": 5`, colour grading `"fields": 6`.
+//! and surface detail `"fields": 4`, the curves of free points `"fields": 5`, colour grading `"fields": 6`, film grain `"fields": 7`. The seed of the grain belongs to a photo, so a preset and a copy
+//! hold none.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -27,7 +28,9 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 
 use super::develop_json;
-use super::recipe::{ColorMix, Detail, DevelopSet, DevelopTone, EditRecipe, Grading, LensRecipe, Presence, Vignette};
+use super::recipe::{
+    ColorMix, Detail, DevelopSet, DevelopTone, EditRecipe, Grading, Grain, LensRecipe, Presence, Vignette,
+};
 use super::store::slider;
 use crate::abstractions::FileSystem;
 use crate::library::json_store::{JsonStore, StoreError};
@@ -58,6 +61,8 @@ const FIELDS_HAZE_TEXTURE: u64 = 4;
 const FIELDS_CURVES: u64 = 5;
 /// The marker of colour grading; it covers the values of the earlier ones.
 const FIELDS_GRADING: u64 = 6;
+/// The marker of film grain; it covers the values of the earlier ones.
+const FIELDS_GRAIN: u64 = 7;
 
 /// The values a preset or a copy carries. Applying them sets all of them; nothing is added to what was there.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -84,7 +89,7 @@ impl PresetValues {
         .clamped()
     }
 
-    /// Every value inside its range.
+    /// Every value inside its range, and no grain seed.
     #[must_use]
     pub fn clamped(&self) -> Self {
         // The ranges are those of a recipe, defined in one place.
@@ -97,20 +102,25 @@ impl PresetValues {
             ..EditRecipe::default()
         }
         .clamped();
+        let mut develop = recipe.develop;
+        develop.grain.seed = 0;
         Self {
             exposure: recipe.exposure,
             temperature: recipe.temperature,
             tint: recipe.tint,
             contrast: recipe.contrast,
-            develop: recipe.develop,
+            develop,
         }
     }
 
-    /// `recipe` with these values; its crop, turns, straighten angle, lens corrections, sensor development and local
-    /// adjustments are returned as they are.
+    /// `recipe` with these values; its crop, turns, straighten angle, lens corrections, sensor development, local
+    /// adjustments and grain seed are returned as they are.
     #[must_use]
     pub fn apply_to(&self, recipe: &EditRecipe) -> EditRecipe {
-        let values = self.clamped();
+        let mut values = self.clamped();
+        if values.develop.grain.amount > 0 {
+            values.develop.grain.seed = recipe.develop.grain.seed.max(0);
+        }
         EditRecipe {
             exposure: values.exposure,
             temperature: values.temperature,
@@ -222,8 +232,14 @@ fn read_develop(item: &Map<String, Value>, first: &PresetValues) -> Option<Devel
                 fields.remove(key);
             }
         }
+        if marker.is_none_or(|marker| marker < FIELDS_GRAIN) {
+            for key in develop_json::GRAIN_KEYS {
+                fields.remove(key);
+            }
+        }
     }
     let mut tone = develop_json::read(&develop).ok()?.tone;
+    tone.grain.seed = 0;
     if marker.is_none_or(|marker| marker < FIELDS_DETAIL) {
         // Left over from before an older build replaced the preset.
         tone.mix = ColorMix::default();
@@ -319,7 +335,9 @@ fn fill_develop(item: &mut Map<String, Value>, values: &PresetValues) {
         let mut stamp = Map::new();
         fill_first(&mut stamp, values);
         let tone = &values.develop;
-        let marker = if tone.grading != Grading::default() {
+        let marker = if tone.grain != Grain::default() {
+            Some(FIELDS_GRAIN)
+        } else if tone.grading != Grading::default() {
             Some(FIELDS_GRADING)
         } else if tone.curves.is_some() {
             Some(FIELDS_CURVES)

@@ -95,6 +95,15 @@ pub struct Fingerprint {
     pub length: u64,
 }
 
+impl Fingerprint {
+    /// The grain seed of this picture, which a copy or a renamed file keeps: from the first four bytes of the hash,
+    /// never below 1.
+    pub fn grain_seed(&self) -> i32 {
+        let [first, second, third, fourth, ..] = self.hash;
+        (i32::from_le_bytes([first, second, third, fourth]) & i32::MAX).max(1)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PhotoIdentity {
     pub fingerprint: Fingerprint,

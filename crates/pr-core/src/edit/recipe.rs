@@ -259,6 +259,53 @@ impl Grading {
     }
 }
 
+/// The stored size of [`Grain`] is around this shown size, so that the default writes no key.
+pub const GRAIN_SIZE_DEFAULT: i32 = 25;
+/// The same for the roughness.
+pub const GRAIN_ROUGHNESS_DEFAULT: i32 = 50;
+
+/// Film grain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Grain {
+    /// `0..=100`.
+    pub amount: i8,
+    /// `-25..=75`, shown as `0..=100`.
+    pub size: i8,
+    /// `-50..=50`, shown as `0..=100`.
+    pub roughness: i8,
+    /// Chooses the pattern, not negative. It stays 0 until a change gives the photo its own ([`Grain::seeded`]).
+    pub seed: i32,
+}
+
+impl Grain {
+    /// Every value inside its range; everything zero without an amount.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        let amount = i32::from(self.amount).clamp(0, SLIDER_LIMIT);
+        if amount == 0 {
+            return Self::default();
+        }
+        let around =
+            |value: i8, default: i32| ColorMix::level(i32::from(value).clamp(-default, SLIDER_LIMIT - default));
+        Self {
+            amount: ColorMix::level(amount),
+            size: around(self.size, GRAIN_SIZE_DEFAULT),
+            roughness: around(self.roughness, GRAIN_ROUGHNESS_DEFAULT),
+            seed: self.seed.max(0),
+        }
+    }
+
+    /// [`Self::clamped`], with `seed` when there is grain that has none yet.
+    #[must_use]
+    pub fn seeded(self, seed: i32) -> Self {
+        let mut grain = self.clamped();
+        if grain.amount > 0 && grain.seed == 0 {
+            grain.seed = seed;
+        }
+        grain
+    }
+}
+
 /// Darkening or brightening towards the corners, each `-100..=100`; `amount` below 0 darkens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Vignette {
@@ -332,6 +379,7 @@ pub struct DevelopTone {
     pub detail: Detail,
     pub vignette: Vignette,
     pub presence: Presence,
+    pub grain: Grain,
 }
 
 impl DevelopTone {
@@ -356,6 +404,7 @@ impl DevelopTone {
             detail: self.detail.clamped(),
             vignette: self.vignette.clamped(),
             presence: self.presence.clamped(),
+            grain: self.grain.clamped(),
         }
     }
 

@@ -47,6 +47,7 @@ fn left_out_name(code: &str, what: LeftOut) -> String {
         LeftOut::Sharpening => ("sharpening", "làm nét"),
         LeftOut::NoiseReduction => ("noise reduction", "khử nhiễu"),
         LeftOut::Vignette => ("vignette", "tối góc"),
+        LeftOut::Grain => ("grain", "hạt phim"),
         LeftOut::Lens => ("lens corrections", "chỉnh ống kính"),
     };
     fixed(code, english, vietnamese)

@@ -22,7 +22,7 @@
 //! `2^(-tint / 100 * 0.3)`. They are a visual scale for a quick edit, not a colour temperature in Kelvin.
 
 use super::{
-    CURVE_UNIT, ColorMix, Detail, DevelopTone, Grading, PointCurve, Presence, SLIDER_LIMIT, ToneRecipe, Vignette,
+    CURVE_UNIT, ColorMix, Detail, DevelopTone, Grading, Grain, PointCurve, Presence, SLIDER_LIMIT, ToneRecipe, Vignette,
 };
 
 /// EV of red (and the opposite of blue) at `temperature = 100`.
@@ -92,6 +92,7 @@ fn per_channel(develop: &DevelopTone) -> DevelopTone {
         detail: Detail::default(),
         vignette: Vignette::default(),
         presence: Presence::default(),
+        grain: Grain::default(),
         ..develop.clamped()
     }
 }

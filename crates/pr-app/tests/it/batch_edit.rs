@@ -20,7 +20,7 @@ use pr_app::menus::edit::EditAction;
 use pr_app::viewmodels::main::{SelectKind, WorkspaceStore};
 use pr_app::workspace::layout::WorkspaceView;
 use pr_core::edit::preset::PresetValues;
-use pr_core::edit::recipe::{EditRecipe, Geometry, LensRecipe};
+use pr_core::edit::recipe::{DevelopTone, EditRecipe, Geometry, Grain, LensRecipe};
 use pr_core::edit::store::{EditBatch, EditFailure, EditTarget, EditUpdate, Fingerprint, PhotoIdentity};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
@@ -100,8 +100,11 @@ impl EditSource for Edits {
         if lock(&self.unreadable).contains(&MainEnv::leaf(photo).as_str()) {
             return Err(io::Error::other("fake"));
         }
+        // Each file has a picture of its own.
+        let mut fingerprint = FINGERPRINT;
+        fingerprint.hash[0] = MainEnv::leaf(photo).bytes().next().unwrap_or(0);
         Ok(PhotoIdentity {
-            fingerprint: FINGERPRINT,
+            fingerprint,
             jpeg: true,
         })
     }
@@ -403,6 +406,35 @@ fn a_preset_needs_nothing_copied() {
     );
     assert_eq!(rig.edits.recipe("0.jpg"), values.apply_to(&copied()));
     assert_eq!(rig.edits.recipe("1.jpg"), values.apply_to(&second()));
+}
+
+#[test]
+fn every_photo_gets_grain_of_its_own_and_undo_takes_it_away() {
+    let mut rig = Rig::uncopied();
+    rig.select_three();
+    let values = PresetValues {
+        develop: DevelopTone {
+            grain: Grain {
+                amount: 30,
+                ..Grain::default()
+            },
+            ..DevelopTone::default()
+        },
+        ..PresetValues::default()
+    };
+
+    rig.apply(&EditAction::ApplyPreset(values));
+
+    // The fake hashes start with the first byte of the file name.
+    for (name, seed) in [("0.jpg", 48), ("1.jpg", 49), ("2.jpg", 50)] {
+        assert_eq!(rig.edits.recipe(name).develop.grain.seed, seed, "{name}");
+        assert_eq!(rig.edits.recipe(name).develop.grain.amount, 30, "{name}");
+    }
+
+    rig.undo();
+
+    assert_eq!(rig.edits.recipe("0.jpg").develop.grain, Grain::default());
+    assert_eq!(rig.edits.recipe("1.jpg"), second());
 }
 
 #[test]

@@ -5,6 +5,7 @@
 //!
 //! Every run that is painted comes with its position in the result and in the source ([`SourceRun`]). A detail stage needs
 //! the neighbours of a pixel, so it runs over the finished buffer, and the vignette then follows it in one more pass.
+//! Film grain is the last pass over the finished buffer.
 //!
 //! A mask with a range takes a map of the colours of the source ([`RangeMap`]) before noise reduction and before
 //! anything is painted.
@@ -47,6 +48,7 @@ use super::color::{ColorTable, apply_color};
 use super::detail::DetailPlan;
 use super::geometry::{Positions, SourceRun};
 use super::grade::GradeTable;
+use super::grain::GrainMap;
 use super::lens::{Defringe, Falloff, Warp};
 use super::lut::ToneLut;
 use super::mask::{DetailValue, MaskStage};
@@ -428,7 +430,8 @@ fn paint_buffer(
     Ok(())
 }
 
-/// The stages that need the finished buffer: the purple fringe, the detail, and the vignette that must come after them.
+/// The stages that need the finished buffer: the purple fringe, the detail, the vignette that must come after them, and
+/// the grain.
 fn finish(buffer: &mut PixelBuffer, plan: &Plan, cancel: &CancelToken) -> Result<(), PixelBufferError> {
     if !plan.needs_finish() || cancel.is_canceled() {
         return Ok(());
@@ -442,7 +445,7 @@ fn finish(buffer: &mut PixelBuffer, plan: &Plan, cancel: &CancelToken) -> Result
         }
         detail.apply(buffer, cancel)?;
     }
-    if let Some(vignette) = &plan.vignette {
+    if let Some(vignette) = plan.vignette.as_ref().filter(|_| plan.vignette_waits()) {
         if cancel.is_canceled() {
             return Ok(());
         }
@@ -459,6 +462,12 @@ fn finish(buffer: &mut PixelBuffer, plan: &Plan, cancel: &CancelToken) -> Result
             probe: None,
         };
         paint_buffer(buffer, painter, plan.positions, cancel)?;
+    }
+    if let Some(grain) = &plan.grain {
+        if cancel.is_canceled() {
+            return Ok(());
+        }
+        grain.apply(buffer, plan.positions, cancel)?;
     }
     Ok(())
 }
@@ -485,6 +494,7 @@ struct Plan {
     detail: Option<DetailPlan>,
     /// Of the size of the result.
     vignette: Option<VignetteMap>,
+    grain: Option<GrainMap>,
     shape: Geometry,
     /// The whole straightened picture.
     full: CropRect,
@@ -622,6 +632,7 @@ impl Plan {
             grade,
             detail,
             vignette,
+            grain: GrainMap::of(&look.develop.grain, src.width(), src.height(), scale),
             shape,
             full,
             rect,
@@ -632,8 +643,13 @@ impl Plan {
         })
     }
 
-    /// Something is done to the finished buffer, so the vignette waits for it.
+    /// Something is done to the finished buffer.
     fn needs_finish(&self) -> bool {
+        self.vignette_waits() || self.grain.is_some()
+    }
+
+    /// A stage of [`finish`] comes before the vignette. Grain follows it pixel by pixel, so it does not make it wait.
+    fn vignette_waits(&self) -> bool {
         self.detail.is_some() || self.defringe.is_some()
     }
 
@@ -648,10 +664,10 @@ impl Plan {
         }
     }
 
-    /// The work done pixel by pixel as the result is filled; `None` copies. With a stage on the finished buffer the
-    /// vignette must come after it, so it is left to [`finish`]. `local` is used only with the wide curves.
+    /// The work done pixel by pixel as the result is filled; `None` copies. A vignette that waits
+    /// ([`Plan::vignette_waits`]) is left to [`finish`]. `local` is used only with the wide curves.
     fn painter<'a>(&'a self, local: Option<&'a dyn LocalStage>) -> Option<Painter<'a>> {
-        let vignette = self.vignette.as_ref().filter(|_| !self.needs_finish());
+        let vignette = self.vignette.as_ref().filter(|_| !self.vignette_waits());
         let wide = self.wide.as_ref().zip(local).map(|(lut, local)| Wide { lut, local });
         let local_color = self
             .masks
@@ -1192,8 +1208,40 @@ mod run_tests;
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::super::{Geometry, geometry};
+    use super::super::{Detail, DevelopTone, Geometry, Grain, Vignette, geometry};
     use super::*;
+
+    #[test]
+    fn grain_alone_does_not_hold_the_vignette_back_for_a_pass_of_its_own() {
+        let source = PixelBuffer::allocate(96, 64, PixelLayout::Bgr32).expect("allocate");
+        for (sharpen, waits) in [(0, false), (50, true)] {
+            let look = Look {
+                develop: DevelopTone {
+                    vignette: Vignette {
+                        amount: -80,
+                        ..Vignette::default()
+                    },
+                    grain: Grain {
+                        amount: 80,
+                        seed: 3,
+                        ..Grain::default()
+                    },
+                    detail: Detail {
+                        sharpen,
+                        ..Detail::default()
+                    },
+                    ..DevelopTone::default()
+                },
+                ..Look::default()
+            };
+
+            let plan = Plan::of(&source, &look, RenderScale::FULL, true).expect("plan");
+
+            let painted = plan.painter(None).is_some_and(|painter| painter.vignette.is_some());
+            assert_eq!(painted, !waits, "sharpen {sharpen}");
+            assert!(plan.needs_finish());
+        }
+    }
 
     #[test]
     fn the_texture_band_of_a_45_megapixel_photo_is_kept_and_one_above_67_is_not() {

@@ -17,6 +17,7 @@ use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 
+use super::edit::with_grain_seed;
 use super::notify_move::SinkAction;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::{EditLook, EditSource};
@@ -135,7 +136,14 @@ fn write_change(
         return Ok(None);
     }
     let mut batch = source
-        .update_many(&targets, &|_, before| Some(change.apply_to(before)))
+        .update_many(&targets, &|target, before| {
+            let after = change.apply_to(before);
+            Some(match change {
+                // Each photo gets its own grain.
+                Change::Preset(_) | Change::Paste(_) => with_grain_seed(after, target.identity.fingerprint),
+                Change::Lens(_) => after,
+            })
+        })
         .map_err(|error| error.to_string())?;
     batch.failed.extend(unread);
     Ok(Some(batch))

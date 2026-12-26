@@ -176,6 +176,12 @@ pub(super) enum Gesture {
     Drag,
 }
 
+/// `recipe` with the grain seed of the picture `of`, when it has grain that has none yet.
+pub(super) fn with_grain_seed(mut recipe: EditRecipe, of: Fingerprint) -> EditRecipe {
+    recipe.develop.grain = recipe.develop.grain.seeded(of.grain_seed());
+    recipe
+}
+
 /// The open neutral point picker.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Picking {
@@ -1660,7 +1666,8 @@ impl MainViewModel {
             .drag
             .as_ref()
             .map_or_else(|| before.clone(), |drag| drag.start.clone());
-        let recipe = change(param, from);
+        // Before the comparison and the step: the history holds the recipes that are shown.
+        let recipe = with_grain_seed(change(param, from), handle.fingerprint);
         if recipe == before {
             result.merge(self.show_edit_status());
             return result;
@@ -1689,8 +1696,8 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let of = handle.fingerprint;
-        let recipe = change(handle.recipe.clone());
-        let start = change(drag.start.clone());
+        let recipe = with_grain_seed(change(handle.recipe.clone()), of);
+        let start = with_grain_seed(change(drag.start.clone()), of);
         let before = std::mem::replace(&mut drag.start, start.clone());
         self.edit.push_step(of, before, start);
         self.apply_recipe(recipe)

@@ -10,7 +10,7 @@ use pr_imaging::develop::plane_cache::PlaneCache;
 use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
 use pr_imaging::develop::render::{render_look, render_tone};
 use pr_imaging::develop::{
-    COLOR_BANDS, ColorMix, CropRecipe, Detail, DevelopTone, Geometry, LensRecipe, Look, Presence, RawRecipe,
+    COLOR_BANDS, ColorMix, CropRecipe, Detail, DevelopTone, Geometry, Grain, LensRecipe, Look, Presence, RawRecipe,
     ToneRecipe, Vignette,
 };
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
@@ -282,6 +282,34 @@ fn render_time_of_the_detail_mix_and_vignette_stages_at_4_and_45_megapixels() {
         println!("{width}x{height}:");
         for (name, look) in neighbourhood_stages() {
             // A stage that changes nothing gives no picture: the time is then that of planning it.
+            let time = measure(|| {
+                std::hint::black_box(render_look(&source, &look).expect("render"));
+            });
+            println!("    {name:15} {time}");
+        }
+    }
+}
+
+/// Film grain alone and with every other stage.
+#[test]
+#[ignore = "slow: timing for the PR text, allocates about 360 MB"]
+fn render_time_of_film_grain_at_2_and_45_megapixels() {
+    let grained = |mut look: Look| {
+        look.develop.grain = Grain {
+            amount: 50,
+            seed: 7,
+            ..Grain::default()
+        };
+        look
+    };
+    for (width, height) in [(1732, 1155), (8256, 5504)] {
+        let source = varied(width, height, PixelLayout::Bgr32);
+        println!("{width}x{height}:");
+        for (name, look) in [
+            ("tone", every_stage()),
+            ("tone and grain", grained(every_stage())),
+            ("grain", grained(Look::default())),
+        ] {
             let time = measure(|| {
                 std::hint::black_box(render_look(&source, &look).expect("render"));
             });

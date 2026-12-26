@@ -20,7 +20,7 @@ use pr_app::viewmodels::edit::EditParam;
 use pr_app::viewmodels::main::ChangeSet;
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
 use pr_core::edit::preset::{Preset, PresetStore, PresetValues};
-use pr_core::edit::recipe::{CropRecipe, EditRecipe};
+use pr_core::edit::recipe::{CropRecipe, DevelopTone, EditRecipe, Grain};
 use pr_core::edit::store::Fingerprint;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
@@ -717,6 +717,82 @@ fn applying_a_preset_sets_all_four_values_and_never_the_crop() {
     };
     assert_eq!(env.vm.edit_recipe(), Some(applied.clone()));
     assert_eq!(lock(&store.recipes).get("a.jpg").cloned(), Some(applied));
+}
+
+fn grain_values(amount: i8) -> PresetValues {
+    PresetValues {
+        develop: DevelopTone {
+            grain: Grain {
+                amount,
+                ..Grain::default()
+            },
+            ..DevelopTone::default()
+        },
+        ..PresetValues::default()
+    }
+}
+
+/// The recipe with grain of `amount` and the seed of the fake picture, whose hash is all zeros.
+fn grained(amount: i8) -> EditRecipe {
+    let mut recipe = EditRecipe::default();
+    recipe.develop.grain = Grain {
+        amount,
+        seed: 1,
+        ..Grain::default()
+    };
+    recipe
+}
+
+#[test]
+fn the_first_grain_gets_the_seed_of_the_photo_and_is_undone_and_redone() {
+    let (mut env, store, _) = editing_with_presets(|_, _| {});
+
+    choose(&mut env, &EditAction::ApplyPreset(grain_values(20)));
+    settle(&mut env);
+    assert_eq!(env.vm.edit_recipe(), Some(grained(20)));
+
+    env.vm.edit_undo();
+    settle(&mut env);
+    assert_eq!(env.vm.edit_recipe(), Some(EditRecipe::default()));
+
+    env.vm.edit_redo();
+    settle(&mut env);
+    assert_eq!(env.vm.edit_recipe(), Some(grained(20)));
+
+    // A second preset keeps the seed, and its step is taken back to the first.
+    choose(&mut env, &EditAction::ApplyPreset(grain_values(50)));
+    settle(&mut env);
+    assert_eq!(env.vm.edit_recipe(), Some(grained(50)));
+    env.vm.edit_undo();
+    settle(&mut env);
+    assert_eq!(env.vm.edit_recipe(), Some(grained(20)));
+    env.vm.flush_edit();
+    settle(&mut env);
+    assert_eq!(lock(&store.recipes).get("a.jpg").cloned(), Some(grained(20)));
+}
+
+#[test]
+fn pasted_grain_gets_a_seed_and_its_step_is_undone_and_redone() {
+    let (mut env, _, _) = editing_with_presets(|store, _| {
+        let mut source = grained(40);
+        source.develop.grain.seed = 1234;
+        lock(&store.recipes).insert("a.jpg".to_owned(), source);
+    });
+    choose(&mut env, &EditAction::Copy);
+    env.vm.next();
+    settle(&mut env);
+
+    choose(&mut env, &EditAction::Paste);
+    settle(&mut env);
+    // Not the seed of the copied photo.
+    assert_eq!(env.vm.edit_recipe(), Some(grained(40)));
+
+    env.vm.edit_undo();
+    settle(&mut env);
+    assert_eq!(env.vm.edit_recipe(), Some(EditRecipe::default()));
+    env.vm.edit_redo();
+    settle(&mut env);
+    assert_eq!(env.vm.edit_recipe(), Some(grained(40)));
 }
 
 #[test]
