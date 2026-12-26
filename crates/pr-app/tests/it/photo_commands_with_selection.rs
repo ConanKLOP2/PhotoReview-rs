@@ -328,12 +328,13 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
         | K::EditRedo
         | K::SelectAll
         | K::MaskKey
-        | K::GuideKey => return false,
+        | K::GuideKey
+        | K::CurveDelete => return false,
     }
     true
 }
 
-const ALL_KINDS: [ReviewCommandType; 68] = {
+const ALL_KINDS: [ReviewCommandType; 69] = {
     use ReviewCommandType as K;
     [
         K::Fullscreen,
@@ -404,6 +405,7 @@ const ALL_KINDS: [ReviewCommandType; 68] = {
         K::MaskKey,
         K::ApplyMetadataTemplate,
         K::GuideKey,
+        K::CurveDelete,
     ]
 };
 

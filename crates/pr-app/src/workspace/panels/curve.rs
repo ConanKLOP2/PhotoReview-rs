@@ -107,9 +107,10 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
         &recipe.develop
     };
     let points = channel.points(tone);
+    // No mark during Before: the recycle key is the file's there.
     let selected = vm
         .curve_selection()
-        .filter(|&(of, _)| of == channel)
+        .filter(|&(of, _)| of == channel && !vm.is_before_shown())
         .and_then(|(_, selected)| points.iter().position(|&point| point == selected));
     Snapshot {
         target: Some(target),

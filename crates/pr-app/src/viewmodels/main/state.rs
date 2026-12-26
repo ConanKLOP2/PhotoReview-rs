@@ -1209,6 +1209,7 @@ impl MainViewModel {
             survey: SurveyKeys::of(Some(self.survey().cells().len())),
             is_edit_mode: self.is_edit_mode(),
             workspace: self.workspace_keys(),
+            curve_point: self.curve_point_armed(),
             ..RouteState::new(false, self.has_images())
         }
     }

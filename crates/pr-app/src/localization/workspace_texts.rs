@@ -505,7 +505,7 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::NoRoomForVersions => "Không còn chỗ cho phiên bản khác".to_owned(),
         WorkspaceText::VersionGone => "Phiên bản này không còn nữa".to_owned(),
         WorkspaceText::VersionMasksUnreadable => {
-            "Không đọc được mặt nạ và điểm sửa của phiên bản này; chưa áp dụng".to_owned()
+            "Không đọc được vùng chỉnh và điểm sửa của phiên bản này; chưa áp dụng".to_owned()
         }
         WorkspaceText::ExportVersion => "Xuất phiên bản".to_owned(),
         WorkspaceText::ExportAllVersions => "Xuất mọi phiên bản".to_owned(),

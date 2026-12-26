@@ -128,6 +128,9 @@ pub(crate) fn want(vm: &mut MainViewModel, visible: &[PanelKind]) -> ChangeSet {
     result.merge(library_roots::want(vm, visible.contains(&PanelKind::LibraryRoots)));
     result.merge(versions::want(vm, visible.contains(&PanelKind::Versions)));
     result.merge(lens::want(vm, visible.contains(&PanelKind::Lens)));
+    if !visible.contains(&PanelKind::Curve) {
+        result.merge(vm.curve_panel_hidden());
+    }
     // A drag cannot outlive its slider (the panel is closed or gone in mid-drag).
     // The crop frame is dragged without that panel.
     let holder = vm.edit_drag_panel();

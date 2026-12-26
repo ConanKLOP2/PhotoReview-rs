@@ -279,6 +279,10 @@ impl ShellInputHost for MainWindowInputHost {
         self.query(|vm| vm.workspace_keys()).unwrap_or_default()
     }
 
+    fn curve_point_armed(&self) -> bool {
+        self.query(|vm| vm.curve_point_armed()).unwrap_or(false)
+    }
+
     fn grid_step(&self, key: GridKey) -> Option<i32> {
         self.services.grid_step(key)
     }
@@ -486,7 +490,8 @@ impl ShellInputHost for MainWindowInputHost {
             | ReviewCommandType::EditRedo
             | ReviewCommandType::SelectAll
             | ReviewCommandType::MaskKey
-            | ReviewCommandType::GuideKey => self.call(|vm| vm.apply_workspace_command(command)),
+            | ReviewCommandType::GuideKey
+            | ReviewCommandType::CurveDelete => self.call(|vm| vm.apply_workspace_command(command)),
             // The viewport commands never arrive here: `ShellInput` handled them.
             ReviewCommandType::ZoomToggleActual
             | ReviewCommandType::ToggleFit

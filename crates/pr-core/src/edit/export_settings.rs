@@ -330,6 +330,8 @@ pub struct ExportPreset {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportDialogRequest {
     pub options: ExportOptions,
+    /// The watermark set up last: it fills the watermark controls while `options` has none.
+    pub mark: Option<Arc<Watermark>>,
     /// The presets [`ExportStore::load`] offers.
     pub presets: Vec<ExportPreset>,
     /// The language code of the texts.

@@ -87,7 +87,7 @@ pub fn text_for(language_code: &str, text: RangeText) -> String {
             "Turn on Pick colour, then click the photo",
             "Bật Chọn màu rồi bấm vào ảnh",
         ),
-        RangeText::ColorsFull => ("A mask takes at most 5 colours", "Mỗi mặt nạ nhận tối đa 5 màu"),
+        RangeText::ColorsFull => ("A mask takes at most 5 colours", "Mỗi vùng chỉnh nhận tối đa 5 màu"),
         RangeText::RemoveColor => ("Remove this colour", "Bỏ màu này"),
     };
     if is_vietnamese(language_code) {

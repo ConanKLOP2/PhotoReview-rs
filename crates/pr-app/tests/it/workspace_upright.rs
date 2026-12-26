@@ -14,6 +14,7 @@ use pr_app::input::primitives::{KeyModifiers, PointD, RectD};
 use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
 use pr_app::input::shortcut_router::{RouteState, ShortcutRouter, SurveyKeys, WorkspaceKeys};
 use pr_app::localization::upright_texts::{self, UprightText};
+use pr_app::localization::workspace_texts::{self, WorkspaceText};
 use pr_app::menus::edit::EditAction;
 use pr_app::viewmodels::edit::{EditParam, LookField};
 use pr_app::viewmodels::main::{MaskKind, WorkspaceStore};
@@ -518,7 +519,10 @@ fn delete_removes_the_last_line_and_enter_is_done() {
     assert_eq!(lines(&env), [first]);
     env.vm.apply_workspace_command(ReviewCommand::GUIDE_NO_RATING);
     settle(&mut env);
-    assert_eq!(env.vm.status_text(), line_text(UprightText::Count(1)));
+    assert_eq!(
+        env.vm.status_text(),
+        workspace_texts::text_for("en", WorkspaceText::MaskNoRating)
+    );
     for _ in 0..2 {
         env.vm.apply_workspace_command(ReviewCommand::GUIDE_DELETE);
     }

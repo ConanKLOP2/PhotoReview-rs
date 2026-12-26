@@ -159,6 +159,10 @@ pub trait ShellInputHost {
     fn workspace_keys(&self) -> WorkspaceKeys {
         WorkspaceKeys::Off
     }
+    /// Rust-only: a point of the tone curve is selected, so the recycle key is about it. Default: no.
+    fn curve_point_armed(&self) -> bool {
+        false
+    }
     /// Rust-only (W4): how many photos a grid key moves; only the grid knows its columns. Default: it does not say.
     fn grid_step(&self, _key: GridKey) -> Option<i32> {
         None
@@ -1245,6 +1249,7 @@ impl InputCore {
             survey: SurveyKeys::of(host.survey_cells()),
             is_edit_mode: editing,
             workspace,
+            curve_point: host.curve_point_armed(),
         };
         let command = self.state.borrow().router.try_resolve(
             if is_system_key { KeyId::SYSTEM } else { key },

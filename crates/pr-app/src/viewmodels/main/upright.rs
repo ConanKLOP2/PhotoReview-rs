@@ -10,6 +10,7 @@ use crate::coordinators::develop::EditLook;
 use crate::input::primitives::PointD;
 use crate::input::review_command::ReviewCommand;
 use crate::localization::upright_texts::{self, UprightText};
+use crate::localization::workspace_texts::WorkspaceText;
 use crate::viewmodels::edit::LookField;
 
 /// The most lines, and the shortest one as a share of the long side: those [`solve`] takes.
@@ -334,8 +335,7 @@ impl MainViewModel {
         match command {
             ReviewCommand::GUIDE_DELETE => self.remove_last_guide(),
             ReviewCommand::GUIDE_DONE => self.finish_guided_upright(),
-            // A refused key: the line says again which tool is open.
-            ReviewCommand::GUIDE_NO_RATING => self.show_edit_status(),
+            ReviewCommand::GUIDE_NO_RATING => self.refuse_in_tool(WorkspaceText::MaskNoRating),
             _ => ChangeSet::default(),
         }
     }

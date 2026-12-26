@@ -7,7 +7,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
-use pr_app::input::primitives::{PointD, RectD};
+use pr_app::input::key_id::KeyId;
+use pr_app::input::primitives::{KeyModifiers, PointD, RectD};
+use pr_app::input::review_command::ReviewCommand;
+use pr_app::input::shortcut_router::ShortcutRouter;
+use pr_app::localization::curve_texts::{self, CurveText};
 use pr_app::viewmodels::edit::{CurveChannel, CurvePoint, EditParam};
 use pr_app::viewmodels::main::WorkspaceStore;
 use pr_app::workspace::builder::PanelBuilder;
@@ -636,4 +640,124 @@ fn the_items_lie_inside_the_panel_apart_from_each_other() {
         assert_eq!((graph.rect.width, graph.rect.height), (220.0, 220.0));
         assert!(graph.kind.is_interactive() && graph.kind.drags() && !graph.kind.takes_double_click());
     }
+}
+
+/// What the Delete key does now, as the shell routes it.
+fn delete_key(env: &MainEnv) -> Option<ReviewCommand> {
+    let settings = env.vm.settings();
+    ShortcutRouter::from_settings(&settings.shortcuts, &settings.actions).try_resolve(
+        KeyId::DELETE,
+        KeyId::NONE,
+        KeyModifiers::NONE,
+        env.vm.route_state(),
+    )
+}
+
+#[test]
+fn delete_removes_the_selected_point_and_not_the_photo() {
+    let (mut env, _) = editing(EditRecipe::default());
+    assert_eq!(delete_key(&env), Some(ReviewCommand::RECYCLE));
+    click(&mut env, (2500, 7500));
+
+    assert_eq!(delete_key(&env), Some(ReviewCommand::CURVE_DELETE));
+    env.vm.apply_workspace_command(ReviewCommand::CURVE_DELETE);
+    settle(&mut env);
+
+    assert_eq!(recipe(&env), EditRecipe::default());
+    assert_eq!(steps(&env), Some((3, 2)));
+    assert!(env.bin.recycled().is_empty());
+    // Nothing is selected now: the key is the file's again.
+    assert_eq!(delete_key(&env), Some(ReviewCommand::RECYCLE));
+}
+
+#[test]
+fn delete_on_an_end_point_keeps_it_and_says_so() {
+    let start = all_channels(&[(0, 0), (3000, 6000), (10_000, 10_000)]);
+    let (mut env, _) = editing(start.clone());
+    click(&mut env, (10_000, 10_000));
+
+    assert_eq!(delete_key(&env), Some(ReviewCommand::CURVE_DELETE));
+    env.vm.apply_workspace_command(ReviewCommand::CURVE_DELETE);
+    settle(&mut env);
+
+    assert_eq!(
+        env.vm.status_text(),
+        curve_texts::text_for("en", CurveText::EndPointStays)
+    );
+    assert_eq!(recipe(&env), start);
+    assert_eq!(steps(&env), None);
+    assert!(env.bin.recycled().is_empty());
+}
+
+#[test]
+fn another_control_or_a_hidden_panel_gives_delete_back_to_the_photo() {
+    let start = all_channels(&[(0, 0), (3000, 6000), (10_000, 10_000)]);
+    let (mut env, _) = editing(start);
+
+    click(&mut env, (3000, 6000));
+    press(&mut env, "Red");
+    assert_eq!(delete_key(&env), Some(ReviewCommand::RECYCLE));
+    press(&mut env, "All");
+
+    click(&mut env, (3000, 6000));
+    let target = state(&env).target.expect("a target");
+    env.vm
+        .edit_set(&target.photo, target.folder_epoch, EditParam::Exposure, 50);
+    settle(&mut env);
+    assert_eq!(env.vm.curve_selection(), None);
+    assert_eq!(delete_key(&env), Some(ReviewCommand::RECYCLE));
+
+    // Before shows no point; the edit again does.
+    click(&mut env, (3000, 6000));
+    env.vm.set_before_after(true);
+    assert_eq!(delete_key(&env), Some(ReviewCommand::RECYCLE));
+    env.vm.set_before_after(false);
+    assert_eq!(delete_key(&env), Some(ReviewCommand::CURVE_DELETE));
+    // An end point lies on the neutral curve of Before too, and is not marked there.
+    click(&mut env, (10_000, 10_000));
+    env.vm.set_before_after(true);
+    assert_eq!(state(&env).selected, None);
+    assert_eq!(delete_key(&env), Some(ReviewCommand::RECYCLE));
+    env.vm.set_before_after(false);
+    assert_eq!(state(&env).selected, Some(2));
+
+    env.vm.want_panels(&[PanelKind::Curve]);
+    assert_eq!(delete_key(&env), Some(ReviewCommand::CURVE_DELETE));
+    env.vm.want_panels(&[PanelKind::Develop]);
+    assert_eq!(state(&env).selected, None);
+    assert_eq!(delete_key(&env), Some(ReviewCommand::RECYCLE));
+}
+
+#[test]
+fn a_step_that_changes_nothing_still_redraws_the_graph_without_the_mark() {
+    let start = all_channels(&[(0, 0), (3000, 6000), (10_000, 10_000)]);
+    let (mut env, _) = editing(start.clone());
+
+    // Exposure is neutral: its reset leaves the recipe and the status line as they are.
+    click(&mut env, (10_000, 10_000));
+    let changes = env.vm.apply_edit_command(ReviewCommand::edit_reset(false));
+    assert!(changes.metadata && changes.workspace, "{changes:?}");
+    assert_eq!(state(&env).selected, None);
+    assert_eq!(delete_key(&env), Some(ReviewCommand::RECYCLE));
+    assert_eq!(recipe(&env), start);
+    assert_eq!(steps(&env), None);
+
+    // A step past the limit, and a slider put where it is already.
+    let target = state(&env).target.expect("a target");
+    env.vm
+        .edit_set(&target.photo, target.folder_epoch, EditParam::Exposure, i32::MAX);
+    settle(&mut env);
+    let limit = recipe(&env);
+    click(&mut env, (3000, 6000));
+    let changes = env.vm.edit_adjust(1, false);
+    assert!(changes.metadata && changes.workspace, "{changes:?}");
+    assert_eq!(env.vm.curve_selection(), None);
+
+    click(&mut env, (3000, 6000));
+    let changes = env
+        .vm
+        .edit_set(&target.photo, target.folder_epoch, EditParam::Exposure, i32::MAX);
+    assert!(changes.metadata && changes.workspace, "{changes:?}");
+    assert_eq!(env.vm.curve_selection(), None);
+    assert_eq!(recipe(&env), limit);
 }

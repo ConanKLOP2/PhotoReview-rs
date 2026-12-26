@@ -1141,6 +1141,7 @@ fn state_at(inputs: &Value, index: i64) -> RouteState {
         survey: SurveyKeys::Off,
         is_edit_mode: false,
         workspace: WorkspaceKeys::Off,
+        curve_point: false,
     }
 }
 

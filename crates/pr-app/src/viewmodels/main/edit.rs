@@ -675,6 +675,7 @@ impl MainViewModel {
         if !self.choose_param(photo, folder_epoch, param) {
             return result;
         }
+        self.drop_curve_selection();
         self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
         result.merge(self.show_edit_status());
         result.metadata = true;
@@ -1729,13 +1730,17 @@ impl MainViewModel {
         if self.batch_edit_running() {
             return self.show_operation_busy();
         }
-        let mut result = match gesture {
-            Gesture::Step => self.interrupt_drag(),
-            Gesture::Drag => {
-                self.begin_drag(held);
-                ChangeSet::default()
-            }
+        // Another control is used: the point of the graph takes no key any more. The graph is redrawn without its mark,
+        // also when the recipe and the status line stay the same.
+        let mut result = if !matches!(held, Held::Curve { .. }) && self.drop_curve_selection() {
+            self.crop_changed()
+        } else {
+            ChangeSet::default()
         };
+        match gesture {
+            Gesture::Step => result.merge(self.interrupt_drag()),
+            Gesture::Drag => self.begin_drag(held),
+        }
         let Some(session) = self.edit.session.as_mut() else {
             return result;
         };
@@ -1936,6 +1941,8 @@ impl MainViewModel {
 
     /// Shows `recipe` on the photo of the session and, outside a drag, starts its save delay.
     fn apply_recipe(&mut self, recipe: EditRecipe) -> ChangeSet {
+        // A step of the graph selects its point again afterwards; any other step leaves none selected.
+        self.drop_curve_selection();
         let Some(session) = self.edit.session.as_mut() else {
             return ChangeSet::default();
         };
