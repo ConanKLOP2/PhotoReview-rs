@@ -84,7 +84,7 @@ fn every_id_parses_back_and_unknown_values_are_rejected() {
         "Export.QualityMenu",
         "Export.FormatMenu",
         "Export.Format16Note",
-        "Export.Format.png8",
+        "Export.Format.png",
         "Export.Quality.93",
         "Export.LongSide.7",
         "Export.LongSide.",
@@ -125,6 +125,8 @@ fn ctrl_e_is_named_only_where_it_exports() {
 fn the_format_names_the_run_entry_and_only_jpeg_has_a_quality() {
     for (format, run, quality, note) in [
         (ExportFormat::Jpeg, "Xuất thành JPEG", true, false),
+        (ExportFormat::Png8, "Xuất thành PNG", false, false),
+        (ExportFormat::Png16, "Xuất thành PNG", false, true),
         (ExportFormat::Tiff8, "Xuất thành TIFF", false, false),
         (ExportFormat::Tiff16, "Xuất thành TIFF", false, true),
     ] {

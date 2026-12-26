@@ -39,6 +39,7 @@ use pr_platform_win::wic::export::{
     ExportContent, ExportError, encode_export_jpeg, publish_export, publish_version_export,
 };
 use pr_platform_win::wic::export_exif::ExportExif;
+use pr_platform_win::wic::export_png::PngContent;
 use pr_platform_win::wic::export_tiff::TiffContent;
 use pr_platform_win::wic::scaler::resize;
 
@@ -51,19 +52,28 @@ pub type FullRawDecode = Box<dyn Fn(&str, &CancelToken) -> Option<Result<Preview
 /// Pixels, quality and what is kept of the source's EXIF to a complete JPEG (merged pictures).
 pub type ExportEncoder = Box<dyn Fn(&PixelBuffer, i32, &ExportExif) -> Result<Vec<u8>, ExportError> + Send + Sync>;
 
-/// The rendered picture, the chosen options and what is kept of the source's EXIF to the file of an export. It owns the
-/// picture: a JPEG releases it once encoded, a TIFF keeps it until it is written.
+/// The rendered picture, the chosen options, what is kept of the source's EXIF and the token of the export to the file
+/// of an export. It owns the picture: a JPEG and a PNG release it once encoded, a TIFF keeps it until it is written.
 pub type PhotoEncoder = Box<
-    dyn Fn(Arc<PixelBuffer>, &ExportOptions, &ExportExif) -> Result<Box<dyn ExportContent>, ExportError> + Send + Sync,
+    dyn Fn(Arc<PixelBuffer>, &ExportOptions, &ExportExif, &CancelToken) -> Result<Box<dyn ExportContent>, ExportError>
+        + Send
+        + Sync,
 >;
 
 fn encode_photo(
     pixels: Arc<PixelBuffer>,
     options: &ExportOptions,
     exif: &ExportExif,
+    cancel: &CancelToken,
 ) -> Result<Box<dyn ExportContent>, ExportError> {
     match options.format {
         ExportFormat::Jpeg => Ok(Box::new(encode_export_jpeg(&pixels, options.quality, exif)?)),
+        ExportFormat::Png8 | ExportFormat::Png16 => Ok(Box::new(PngContent::new(
+            pixels,
+            options.format.sixteen(),
+            exif,
+            cancel,
+        )?)),
         ExportFormat::Tiff8 | ExportFormat::Tiff16 => {
             Ok(Box::new(TiffContent::new(pixels, options.format.sixteen(), exif)?))
         }
@@ -510,8 +520,8 @@ impl WicJpegExporter {
         };
         check(cancel)?;
         let (width, height) = (output.width(), output.height());
-        // A JPEG does not need the pixels while the file is written, flushed and read back; a TIFF is made from them.
-        let content = (self.encoder)(output, &request.options, exif).map_err(export_failure)?;
+        // A JPEG and a PNG do not need the pixels while the file is written, flushed and read back; a TIFF is made from them.
+        let content = (self.encoder)(output, &request.options, exif, cancel).map_err(export_failure)?;
         check(cancel)?;
 
         stage(ExportStage::Writing);

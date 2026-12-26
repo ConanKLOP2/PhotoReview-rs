@@ -20,6 +20,8 @@ pub fn format_menu(code: &str) -> String {
 pub const fn format_name(format: ExportFormat) -> &'static str {
     match format {
         ExportFormat::Jpeg => "JPEG",
+        ExportFormat::Png8 => "PNG 8 bit",
+        ExportFormat::Png16 => "PNG 16 bit",
         ExportFormat::Tiff8 => "TIFF 8 bit",
         ExportFormat::Tiff16 => "TIFF 16 bit",
     }
@@ -29,6 +31,7 @@ pub const fn format_name(format: ExportFormat) -> &'static str {
 pub const fn file_kind(format: ExportFormat) -> &'static str {
     match format {
         ExportFormat::Jpeg => "JPEG",
+        ExportFormat::Png8 | ExportFormat::Png16 => "PNG",
         ExportFormat::Tiff8 | ExportFormat::Tiff16 => "TIFF",
     }
 }
@@ -45,4 +48,9 @@ pub fn sixteen_note(code: &str) -> String {
 /// The entry that exports while a TIFF format is chosen.
 pub fn run_tiff(code: &str) -> String {
     pick(code, "Export as TIFF", "Xuất thành TIFF")
+}
+
+/// The entry that exports while a PNG format is chosen.
+pub fn run_png(code: &str) -> String {
+    pick(code, "Export as PNG", "Xuất thành PNG")
 }

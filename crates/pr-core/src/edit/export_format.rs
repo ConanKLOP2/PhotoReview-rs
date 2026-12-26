@@ -5,19 +5,24 @@
 pub enum ExportFormat {
     #[default]
     Jpeg,
+    Png8,
+    /// The 8-bit levels of the rendered picture, each in 16 bits.
+    Png16,
     Tiff8,
     /// The 8-bit levels of the rendered picture, each in 16 bits.
     Tiff16,
 }
 
 impl ExportFormat {
-    pub const ALL: [Self; 3] = [Self::Jpeg, Self::Tiff8, Self::Tiff16];
+    pub const ALL: [Self; 5] = [Self::Jpeg, Self::Png8, Self::Png16, Self::Tiff8, Self::Tiff16];
 
     /// The stable name used in menu ids.
     #[must_use]
     pub const fn key(self) -> &'static str {
         match self {
             Self::Jpeg => "jpeg",
+            Self::Png8 => "png8",
+            Self::Png16 => "png16",
             Self::Tiff8 => "tiff8",
             Self::Tiff16 => "tiff16",
         }
@@ -34,6 +39,7 @@ impl ExportFormat {
     pub const fn extension(self) -> &'static str {
         match self {
             Self::Jpeg => "jpg",
+            Self::Png8 | Self::Png16 => "png",
             Self::Tiff8 | Self::Tiff16 => "tif",
         }
     }
@@ -41,6 +47,6 @@ impl ExportFormat {
     /// Whether a channel takes 16 bits.
     #[must_use]
     pub const fn sixteen(self) -> bool {
-        matches!(self, Self::Tiff16)
+        matches!(self, Self::Png16 | Self::Tiff16)
     }
 }
