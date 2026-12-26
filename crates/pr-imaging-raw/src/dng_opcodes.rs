@@ -5,6 +5,8 @@
 //! its parameters. Used are `WarpRectilinear` (1) and `FixVignetteRadial` (3). Any other opcode is skipped when it is
 //! marked optional and refuses the whole profile when it is not: half a correction is not applied. Every number of the
 //! file is untrusted.
+//!
+//! This product includes DNG technology under license by Adobe.
 
 use std::sync::Arc;
 
@@ -45,7 +47,7 @@ const TANGENTIAL_TOLERANCE: f64 = 1e-6;
 const WARP_LIMIT: f64 = 10.0;
 const VIGNETTE_LIMIT: f64 = 100.0;
 /// Steps from the middle to the far end at which a polynomial is checked.
-const SAMPLES: u32 = 256;
+const SAMPLES: u32 = 320;
 
 /// The profile of the DNG in `source`, for its picture decoded to `width` x `height` pixels, in either orientation.
 pub fn read_lens_profile(source: &mut dyn RawHeaderSource, width: i32, height: i32) -> ProfileState {
