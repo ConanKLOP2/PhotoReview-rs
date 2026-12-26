@@ -13,6 +13,9 @@
 //! `no_masks`, a copy of its values as they were written; a record that an older build has written other values into no
 //! longer matches the copy. A record with neither says nothing about local adjustments ([`LocalsChange::Keep`]).
 //!
+//! AI noise reduction is one of the values of a version, unlike of a preset: a version belongs to the photo its
+//! denoised picture was made from. It is stored as in an entry, with `process` 7, and its picture counts as used.
+//!
 //! A record is known by its path, the fingerprint of its picture and its `id`, so records left behind at a path cannot
 //! be taken for those of another picture there. An `id` starts at 2, is one above the highest of the picture and is
 //! never used again: a removed version stays as a record with `removed`. A record this build cannot parse is skipped

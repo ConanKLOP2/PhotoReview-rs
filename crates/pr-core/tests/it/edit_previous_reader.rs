@@ -154,6 +154,7 @@ fn everything() -> EditRecipe {
         },
         lens: LensRecipe::default(),
         raw: RawRecipe::default(),
+        ai_noise: None,
         locals: None,
     }
 }

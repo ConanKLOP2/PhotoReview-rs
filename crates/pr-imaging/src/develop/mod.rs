@@ -170,6 +170,8 @@ impl Look {
             geometry,
             lens,
             raw,
+            // Like `raw`, it chooses the base picture, which whoever renders provides.
+            ai_noise: _,
             locals,
         } = recipe.clamped();
         let locals = locals.filter(|locals| !locals.spots.is_empty() || locals.masks.iter().any(changes));

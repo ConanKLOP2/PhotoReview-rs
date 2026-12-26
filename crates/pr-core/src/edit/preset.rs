@@ -3,7 +3,8 @@
 //! of the same values between photos.
 //!
 //! A preset and a copy hold every tone, colour and curve value: applying or pasting never changes the crop, the turns,
-//! the straighten angle, the lens corrections, the sensor development of a RAW or the local adjustments. A copy also
+//! the straighten angle, the lens corrections, the sensor development of a RAW, its AI noise reduction (the denoised
+//! picture is one of that photo alone) or the local adjustments. A copy also
 //! keeps the lens corrections of its photo, which only a paste of their own gives to another ([`EditClipboard::lens`]).
 //!
 //! ```json
@@ -114,7 +115,8 @@ impl PresetValues {
     }
 
     /// `recipe` with these values; its crop, turns, straighten angle, lens corrections, sensor development, local
-    /// adjustments and grain seed are returned as they are.
+    /// adjustments and grain seed are returned as they are. So is its AI noise reduction, on one photo and on many: the
+    /// denoised picture of another photo would replace what this one shows.
     #[must_use]
     pub fn apply_to(&self, recipe: &EditRecipe) -> EditRecipe {
         let mut values = self.clamped();
@@ -131,6 +133,7 @@ impl PresetValues {
             geometry: recipe.geometry,
             lens: recipe.lens,
             raw: recipe.raw,
+            ai_noise: recipe.ai_noise.clone(),
             locals: recipe.locals.clone(),
         }
     }
@@ -143,7 +146,8 @@ pub struct EditClipboard {
 }
 
 impl EditClipboard {
-    /// Replaces what was copied. An unedited photo is copied too: pasting it resets tone and colour.
+    /// Replaces what was copied. An unedited photo is copied too: pasting it resets tone and colour. AI noise reduction
+    /// is not copied: its picture is one of this photo.
     pub fn copy(&mut self, recipe: &EditRecipe) {
         self.copied = Some((PresetValues::of(recipe), recipe.lens.clamped()));
     }
@@ -324,6 +328,7 @@ fn fill_develop(item: &mut Map<String, Value>, values: &PresetValues) {
         return;
     };
     develop.remove(STAMP);
+    // The default rest: a preset belongs to no photo, so it names no denoised picture.
     let set = DevelopSet {
         tone: values.develop.clone(),
         ..DevelopSet::default()
