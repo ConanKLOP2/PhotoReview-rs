@@ -20,6 +20,8 @@ pub(super) const NS_XMP: &str = "http://ns.adobe.com/xap/1.0/";
 pub(super) const NS_XMP_DM: &str = "http://ns.adobe.com/xmp/1.0/DynamicMedia/";
 pub(super) const NS_DC: &str = "http://purl.org/dc/elements/1.1/";
 pub(super) const NS_LR: &str = "http://ns.adobe.com/lightroom/1.0/";
+const NS_XMP_RIGHTS: &str = "http://ns.adobe.com/xap/1.0/rights/";
+const NS_PHOTOSHOP: &str = "http://ns.adobe.com/photoshop/1.0/";
 
 #[derive(Clone, Copy)]
 pub(super) struct Property {
@@ -46,6 +48,13 @@ property!(PICK, NS_XMP_DM, "xmpDM", "pick");
 property!(GOOD, NS_XMP_DM, "xmpDM", "good");
 property!(SUBJECT, NS_DC, "dc", "subject");
 property!(HIERARCHY, NS_LR, "lr", "hierarchicalSubject");
+property!(TITLE, NS_DC, "dc", "title");
+property!(DESCRIPTION, NS_DC, "dc", "description");
+property!(CREATOR, NS_DC, "dc", "creator");
+property!(RIGHTS, NS_DC, "dc", "rights");
+property!(USAGE_TERMS, NS_XMP_RIGHTS, "xmpRights", "UsageTerms");
+property!(CITY, NS_PHOTOSHOP, "photoshop", "City");
+property!(COUNTRY, NS_PHOTOSHOP, "photoshop", "Country");
 
 /// One occurrence of a property: an attribute of a Description or a child element of it.
 pub(super) enum Found<'a, 'input> {
@@ -189,25 +198,32 @@ fn keyword_list(descriptions: &[Node<'_, '_>], property: Property) -> Result<Vec
     }
 }
 
+/// No `rdf:resource`, `rdf:parseType` or the like, which change what the content means.
+pub(super) fn is_plain(node: Node<'_, '_>) -> bool {
+    !node.attributes().any(|a| a.namespace() == Some(NS_RDF))
+}
+
+/// White space between elements.
+pub(super) fn is_blank(node: Node<'_, '_>) -> bool {
+    node.is_text() && node.text().is_none_or(|text| text.trim().is_empty())
+}
+
 /// The items of the one `rdf:Bag` or `rdf:Seq` of a list property; `None` for any other shape.
-fn array_items(element: Node<'_, '_>) -> Option<Vec<String>> {
-    // `rdf:resource`, `rdf:parseType` and the like change what the content means.
-    let plain = |node: Node<'_, '_>| !node.attributes().any(|a| a.namespace() == Some(NS_RDF));
-    let blank = |node: &Node<'_, '_>| node.is_text() && node.text().is_none_or(|text| text.trim().is_empty());
-    if !plain(element) {
+pub(super) fn array_items(element: Node<'_, '_>) -> Option<Vec<String>> {
+    if !is_plain(element) {
         return None;
     }
-    let mut children = element.children().filter(|child| !blank(child));
+    let mut children = element.children().filter(|child| !is_blank(*child));
     let Some(array) = children.next() else {
         return Some(Vec::new());
     };
     let is_array = array.has_tag_name((NS_RDF, "Bag")) || array.has_tag_name((NS_RDF, "Seq"));
-    if children.next().is_some() || !is_array || !plain(array) {
+    if children.next().is_some() || !is_array || !is_plain(array) {
         return None;
     }
     let mut items = Vec::new();
-    for item in array.children().filter(|child| !blank(child)) {
-        if !item.has_tag_name((NS_RDF, "li")) || !plain(item) || item.children().any(|child| !child.is_text()) {
+    for item in array.children().filter(|child| !is_blank(*child)) {
+        if !item.has_tag_name((NS_RDF, "li")) || !is_plain(item) || item.children().any(|child| !child.is_text()) {
             return None;
         }
         let text: String = item.children().filter_map(|child| child.text()).collect();

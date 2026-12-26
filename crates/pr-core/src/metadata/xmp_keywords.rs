@@ -10,8 +10,51 @@ use super::model::XmpError;
 use super::xmp_patch::{Splice, before_space, escape, free_prefix, is_writable, prefix_of, remove, start_tag_end};
 use super::xmp_read::{self, Found, HIERARCHY, NS_RDF, Property, SUBJECT};
 
-/// The properties that one Description lacks, with their entries.
-type Added<'a, 'input, 'w> = (Node<'a, 'input>, Vec<(Property, &'w [String])>);
+/// The shape of a new property element.
+#[derive(Clone, Copy)]
+pub(super) enum Container {
+    Bag,
+    Seq,
+    /// Language alternatives: the one item is the `x-default`.
+    Alt,
+    /// The value is the content of the element itself.
+    Text,
+}
+
+/// A property element to write.
+#[derive(Clone, Copy)]
+pub(super) struct NewProperty<'w> {
+    pub property: Property,
+    pub container: Container,
+    pub entries: &'w [String],
+}
+
+/// The properties that one Description lacks.
+pub(super) type Added<'a, 'input, 'w> = (Node<'a, 'input>, Vec<NewProperty<'w>>);
+
+/// The Description that takes a new property element: one that declares its namespace, else the first.
+pub(super) fn home_for<'a, 'input>(
+    descriptions: &[Node<'a, 'input>],
+    property: Property,
+) -> Result<Node<'a, 'input>, XmpError> {
+    descriptions
+        .iter()
+        .copied()
+        .find(|d| prefix_of(*d, property.ns).is_some())
+        .or_else(|| descriptions.first().copied())
+        .ok_or(XmpError::NoDescription)
+}
+
+pub(super) fn add_to<'a, 'input, 'w>(
+    added: &mut Vec<Added<'a, 'input, 'w>>,
+    description: Node<'a, 'input>,
+    property: NewProperty<'w>,
+) {
+    match added.iter_mut().find(|(home, _)| *home == description) {
+        Some((_, properties)) => properties.push(property),
+        None => added.push((description, vec![property])),
+    }
+}
 
 /// The splices that make the document show `edit`, and the lists it must then have; `None` when nothing changes.
 pub(super) fn splices(
@@ -72,7 +115,12 @@ pub(super) fn splices(
                     _ => {
                         let range = element.range();
                         let indent = indent_of(text, range.start);
-                        let new = new_element(text, *description, property, added, indent);
+                        let entries = NewProperty {
+                            property,
+                            container: Container::Bag,
+                            entries: added,
+                        };
+                        let new = new_element(text, *description, &entries, indent);
                         splices.push((range, new));
                     }
                 }
@@ -80,16 +128,12 @@ pub(super) fn splices(
             // `keyword_lists` refuses an attribute.
             Some(Found::Attribute(..)) => return Err(XmpError::UnsupportedValue(property.name)),
             None => {
-                let description = descriptions
-                    .iter()
-                    .copied()
-                    .find(|d| prefix_of(*d, property.ns).is_some())
-                    .or_else(|| descriptions.first().copied())
-                    .ok_or(XmpError::NoDescription)?;
-                match new_properties.iter_mut().find(|(home, _)| *home == description) {
-                    Some((_, properties)) => properties.push((property, added.as_slice())),
-                    None => new_properties.push((description, vec![(property, added.as_slice())])),
-                }
+                let entries = NewProperty {
+                    property,
+                    container: Container::Bag,
+                    entries: added,
+                };
+                add_to(&mut new_properties, home_for(descriptions, property)?, entries);
             }
         }
     }
@@ -101,7 +145,7 @@ pub(super) fn splices(
 }
 
 /// Put new property elements at the end of `description`, one level deeper than its closing tag.
-fn append(text: &str, description: Node<'_, '_>, properties: &[(Property, &[String])]) -> Splice {
+pub(super) fn append(text: &str, description: Node<'_, '_>, properties: &[NewProperty<'_>]) -> Splice {
     let range = description.range();
     let open_end = start_tag_end(text, range.start);
     let self_closing = text[..open_end].ends_with('/');
@@ -114,10 +158,10 @@ fn append(text: &str, description: Node<'_, '_>, properties: &[(Property, &[Stri
     let indent = format!("{closing_indent} ");
     let line = line_break(text);
     let mut new = String::new();
-    for (property, entries) in properties {
+    for property in properties {
         new.push_str(line);
         new.push_str(&indent);
-        new.push_str(&new_element(text, description, *property, entries, &indent));
+        new.push_str(&new_element(text, description, property, &indent));
     }
     if self_closing {
         let name = tag_name(text, description);
@@ -131,8 +175,13 @@ fn append(text: &str, description: Node<'_, '_>, properties: &[(Property, &[Stri
     }
 }
 
-/// A list property with its `rdf:Bag`, starting at `<`; the lines after the first start with `indent`.
-fn new_element(text: &str, description: Node<'_, '_>, property: Property, entries: &[String], indent: &str) -> String {
+/// A property element, starting at `<`; the lines after the first start with `indent`.
+pub(super) fn new_element(text: &str, description: Node<'_, '_>, new: &NewProperty<'_>, indent: &str) -> String {
+    let NewProperty {
+        property,
+        container,
+        entries,
+    } = *new;
     let line = line_break(text);
     let rdf = prefix_of(description, NS_RDF).map_or_else(String::new, |prefix| format!("{prefix}:"));
     let (prefix, declaration) = match prefix_of(description, property.ns) {
@@ -144,11 +193,23 @@ fn new_element(text: &str, description: Node<'_, '_>, property: Property, entrie
         }
     };
     let name = format!("{prefix}:{}", property.local);
-    let mut new = format!("<{name}{declaration}>{line}{indent} <{rdf}Bag>");
+    let (array, language) = match container {
+        Container::Bag => ("Bag", ""),
+        Container::Seq => ("Seq", ""),
+        Container::Alt => ("Alt", " xml:lang=\"x-default\""),
+        Container::Text => {
+            let value = entries.first().map_or_else(String::new, |value| escape(value));
+            return format!("<{name}{declaration}>{value}</{name}>");
+        }
+    };
+    let mut new = format!("<{name}{declaration}>{line}{indent} <{rdf}{array}>");
     for entry in entries {
-        new.push_str(&format!("{line}{indent}  <{rdf}li>{}</{rdf}li>", escape(entry)));
+        new.push_str(&format!(
+            "{line}{indent}  <{rdf}li{language}>{}</{rdf}li>",
+            escape(entry)
+        ));
     }
-    new.push_str(&format!("{line}{indent} </{rdf}Bag>{line}{indent}</{name}>"));
+    new.push_str(&format!("{line}{indent} </{rdf}{array}>{line}{indent}</{name}>"));
     new
 }
 
@@ -157,7 +218,7 @@ fn line_break(text: &str) -> &'static str {
 }
 
 /// The white space between the start of the line of `at` and `at`; empty when something else stands there.
-fn indent_of(text: &str, at: usize) -> &str {
+pub(super) fn indent_of(text: &str, at: usize) -> &str {
     let space = &text[before_space(text, at)..at];
     space.rfind(['\r', '\n']).map_or("", |found| &space[found + 1..])
 }
