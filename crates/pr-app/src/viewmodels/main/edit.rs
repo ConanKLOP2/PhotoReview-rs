@@ -47,7 +47,9 @@ use super::masks::{BrushSettings, MaskTool, SpotFinder, SpotSearch, find_spot_so
 use super::range_map::RangeState;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use super::upright::Guides;
-use crate::coordinators::develop::{EditHandle, EditLook, EditSource, LOCALS_LOST, is_photo_changed};
+use crate::coordinators::develop::{
+    EditHandle, EditLook, EditSource, LOCALS_LOST, is_noise_picture_gone, is_photo_changed,
+};
 use crate::coordinators::latest_job::LatestJob;
 use crate::coordinators::lens_lookup::{LensAnswers, LensFound};
 use crate::coordinators::raw_sensor::{BaseValues, RawState};
@@ -488,6 +490,11 @@ impl MainViewModel {
         let session = self.edit.session.as_ref()?;
         let handle = session.handle.as_ref()?;
         Some((session.photo.clone(), handle.recipe.clone()))
+    }
+
+    /// The picture the recipe of edit mode belongs to; `None` outside edit mode and while it is read.
+    pub(super) fn edit_picture(&self) -> Option<Fingerprint> {
+        Some(self.edit.session.as_ref()?.handle.as_ref()?.fingerprint)
     }
 
     /// Test seam: replaces the wait before a save.
@@ -2604,7 +2611,7 @@ impl MainViewModel {
         let mut changes = ChangeSet::default();
         if let Err(error) = result {
             let file = get_file_name(&done.photo);
-            let detail = error.to_string();
+            let detail = self.store_error_text(&error);
             let text =
                 self.with_ctx(|ctx| text_for(ctx.texts.code(), FeatureText::EditNotSaved { file, detail: &detail }));
             self.log.error(&text, None);
@@ -2620,6 +2627,14 @@ impl MainViewModel {
         self.show_close_failures();
         self.release_idle_waiters();
         changes
+    }
+
+    /// Why a write of the edits failed, for the user.
+    pub(super) fn store_error_text(&self, error: &StoreError) -> String {
+        if is_noise_picture_gone(error) {
+            return self.with_ctx(|ctx| workspace_texts::noise_picture_gone(ctx.texts.code()));
+        }
+        error.to_string()
     }
 
     /// Asks for a name and queues the save of `values` under it.

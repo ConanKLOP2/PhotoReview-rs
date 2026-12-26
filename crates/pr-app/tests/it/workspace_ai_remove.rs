@@ -1,6 +1,7 @@
 //! The Remove tool of the workspace Develop: paint over an object and let a model fill it. Rust-only, no C#
 //! counterpart. A fake engine and a fake server over the real model and picture stores under a `TempRoot`.
 
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
@@ -12,6 +13,7 @@ use pr_app::coordinators::ai::{
     AiStateStore, AiUnavailable,
 };
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
+use pr_app::coordinators::raw_sensor::RawSensorBackend;
 use pr_app::input::primitives::{PointD, RectD};
 use pr_app::localization::ai_texts::{self, AiText};
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
@@ -23,7 +25,7 @@ use pr_app::workspace::scene::{ItemKind, SceneItem};
 use pr_core::ai::models::{DiskSpace, DownloadRequest, ModelFile, ModelStore, ModelTransport};
 use pr_core::edit::blob_store::{BlobKey, BlobKind, BlobStore};
 use pr_core::edit::local::{BRUSH_RADIUS_MAX, LOCALS_SCALE, MAX_BRUSH_POINTS, MAX_REMOVALS, Removal};
-use pr_core::edit::recipe::{EditRecipe, RawRecipe};
+use pr_core::edit::recipe::{AiNoise, EditRecipe, RawRecipe};
 use pr_core::edit::store::Fingerprint;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
@@ -39,10 +41,12 @@ use pr_imaging::decode_types::{
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::RenderScale;
 use pr_imaging::develop::render::LookError;
+use pr_imaging::memory_headroom::MemoryInfo;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
+use pr_imaging::raw_linear::{Denoise, DenoisedError, DenoisedSource, HighlightMode, LinearImage, LinearRawDecoder};
 
 use crate::support::main_env::{EnvOptions, MainEnv};
-use crate::support::preview_fakes::{TIMEOUT, lock};
+use crate::support::preview_fakes::{GIB, TIMEOUT, lock};
 use crate::workspace_masks::{settle, states, target};
 
 const NAMES: [&str; 2] = ["a.jpg", "b.jpg"];
@@ -96,26 +100,72 @@ impl ImageDecoder for Grey {
     }
 }
 
-struct Untouched;
+/// The edits in memory, by file name; every file holds the picture `picture`.
+#[derive(Default)]
+struct Edits {
+    recipes: Mutex<HashMap<String, EditRecipe>>,
+    picture: AtomicU8,
+}
 
-impl EditSource for Untouched {
+fn picture_of(byte: u8) -> Fingerprint {
+    Fingerprint {
+        hash: [byte; 32],
+        length: 1,
+    }
+}
+
+impl EditSource for Edits {
     fn lookup(&self, _photo: &str) -> EditAnswer {
         EditAnswer::Unchanged
     }
 
     fn reset(&self) {}
 
-    fn open(&self, _photo: &str) -> Result<EditHandle, String> {
+    fn open(&self, photo: &str) -> Result<EditHandle, String> {
+        let recipe = lock(&self.recipes).get(&MainEnv::leaf(photo)).cloned();
         Ok(EditHandle {
-            recipe: EditRecipe::default(),
-            fingerprint: Fingerprint {
-                hash: [0; 32],
-                length: 1,
-            },
+            recipe: recipe.unwrap_or_default(),
+            fingerprint: picture_of(self.picture.load(Ordering::SeqCst)),
         })
     }
 
-    fn save(&self, _photo: &str, _handle: &EditHandle) -> Result<(), StoreError> {
+    fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError> {
+        lock(&self.recipes).insert(MainEnv::leaf(photo), handle.recipe.clone());
+        Ok(())
+    }
+}
+
+/// Grey sensor data of `SMALL` size, whatever the file.
+struct Linear;
+
+impl LinearRawDecoder for Linear {
+    fn decode_linear(
+        &self,
+        _request: &DecodeRequest,
+        _highlight: HighlightMode,
+        _cancel: &CancelToken,
+    ) -> Result<LinearImage, DecodeError> {
+        let pixels = usize::try_from(SMALL.0 * SMALL.1).expect("pixels");
+        Ok(LinearImage {
+            width: SMALL.0,
+            height: SMALL.1,
+            rgb: vec![32_768; pixels * 3],
+            scale: 1.0,
+        })
+    }
+}
+
+/// Every denoised picture mixes in and changes nothing.
+struct Mixer;
+
+impl DenoisedSource for Mixer {
+    fn mix(
+        &self,
+        _noise: Denoise,
+        _image: &mut LinearImage,
+        _highlight: HighlightMode,
+        _cancel: &CancelToken,
+    ) -> Result<(), DenoisedError> {
         Ok(())
     }
 }
@@ -261,6 +311,7 @@ fn model() -> ModelFile {
 struct Rig {
     env: MainEnv,
     engine: Arc<Engine>,
+    edits: Arc<Edits>,
 }
 
 /// Develop open on the first photo with the AI tools connected and the Remove tool open.
@@ -276,6 +327,11 @@ fn rig_with(preview: (i32, i32), original: (i32, i32), installed: bool) -> Rig {
 }
 
 fn rig_of(decoder: Grey, installed: bool) -> Rig {
+    rig_from(decoder, installed, NAMES, None)
+}
+
+/// As [`rig_of`], over the photos `names`; `raw` is the stored edit of the first, developed from sensor data.
+fn rig_from(decoder: Grey, installed: bool, names: [&str; 2], raw: Option<EditRecipe>) -> Rig {
     let mut env = MainEnv::with_options(EnvOptions {
         decoder: Arc::new(decoder),
         ..EnvOptions::default()
@@ -283,7 +339,20 @@ fn rig_of(decoder: Grey, installed: bool) -> Rig {
     let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook, _: RenderScale, _: &CancelToken| {
         Ok::<_, LookError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
     });
-    env.vm.set_develop(Arc::new(Untouched) as Arc<dyn EditSource>, renderer);
+    let edits = Arc::new(Edits::default());
+    env.vm.set_develop(Arc::clone(&edits) as Arc<dyn EditSource>, renderer);
+    if let Some(recipe) = raw {
+        lock(&edits.recipes).insert(names[0].to_owned(), recipe);
+        env.vm.set_raw_sensor(RawSensorBackend {
+            decoder: Arc::new(Linear),
+            memory: Arc::new(|| MemoryInfo {
+                total_available: 8 * GIB,
+                load: 0,
+            }),
+            denoised: Some(Arc::new(Mixer)),
+            unavailable: None,
+        });
+    }
     env.vm
         .set_edit_delay(Arc::new(|_: Duration, cancel: &CancelToken| !cancel.is_canceled()));
     env.vm.set_workspace_store(
@@ -314,7 +383,7 @@ fn rig_of(decoder: Grey, installed: bool) -> Rig {
         transport: Arc::new(Server),
         space: Arc::new(Roomy),
     });
-    let (folder, _) = env.images("album", &NAMES);
+    let (folder, _) = env.images("album", &names);
     env.open(&folder);
     env.vm.toggle_edit_mode();
     settle(&mut env);
@@ -322,7 +391,7 @@ fn rig_of(decoder: Grey, installed: bool) -> Rig {
     env.vm.toggle_removal_tool(&photo, epoch);
     settle(&mut env);
     assert!(env.vm.is_removing());
-    Rig { env, engine }
+    Rig { env, engine, edits }
 }
 
 fn rig() -> Rig {
@@ -412,6 +481,91 @@ fn a_removal_is_one_step_with_the_filled_patch_and_undo_takes_it() {
     rig.env.vm.edit_undo();
     settle(&mut rig.env);
     assert!(rig.env.vm.removals().is_empty());
+}
+
+#[test]
+fn a_patch_names_the_picture_it_was_made_from_also_after_make_again() {
+    let mut rig = rig();
+    remove_at(&mut rig.env, 0.5, 0.5);
+    let made = rig.env.vm.removals()[0].made;
+    assert_eq!((made.of, made.noise), (Some(picture_of(0)), None));
+
+    // The file holds another picture when Develop is opened again.
+    rig.edits.picture.store(1, Ordering::SeqCst);
+    rig.env.vm.toggle_edit_mode();
+    settle(&mut rig.env);
+    rig.env.vm.toggle_edit_mode();
+    settle(&mut rig.env);
+    let (photo, epoch) = target(&rig.env);
+    rig.env.vm.toggle_removal_tool(&photo, epoch);
+    settle(&mut rig.env);
+    assert_eq!(rig.env.vm.removals()[0].made.of, Some(picture_of(0)));
+
+    rig.env.vm.remake_removal(&photo, epoch, 0);
+    settle(&mut rig.env);
+    assert_eq!(rig.env.vm.removals()[0].made.of, Some(picture_of(1)));
+}
+
+#[test]
+fn a_patch_names_the_noise_reduction_that_showed() {
+    let base = BlobKey::parse(&"ab".repeat(32)).expect("a key");
+    let noisy = EditRecipe {
+        raw: RawRecipe {
+            source: 1,
+            ..RawRecipe::default()
+        },
+        ai_noise: Some(Arc::new(AiNoise {
+            base,
+            model: "m".to_owned(),
+            version: "1".to_owned(),
+            strength: 60,
+        })),
+        ..EditRecipe::default()
+    };
+    let decoder = Grey {
+        preview: SMALL,
+        original: SMALL,
+        whole: true,
+    };
+    let mut rig = rig_from(decoder, true, ["a.cr3", "b.cr3"], Some(noisy));
+
+    remove_at(&mut rig.env, 0.5, 0.5);
+
+    assert_eq!(rig.env.vm.removals().len(), 1, "{:?}", note(&rig.env));
+    assert_eq!(rig.env.vm.removals()[0].made.noise, Some((base, 60)));
+    assert!(!rig.env.vm.removal_is_stale(0));
+
+    let (photo, epoch) = target(&rig.env);
+    rig.env.vm.noise_set(&photo, epoch, 30);
+    settle(&mut rig.env);
+    assert!(rig.env.vm.removal_is_stale(0));
+
+    rig.env.vm.noise_set(&photo, epoch, 60);
+    settle(&mut rig.env);
+    assert!(!rig.env.vm.removal_is_stale(0));
+
+    rig.env.vm.noise_remove(&photo, epoch);
+    settle(&mut rig.env);
+    assert!(rig.env.vm.removal_is_stale(0));
+}
+
+#[test]
+fn a_patch_without_its_pixels_asks_to_be_made_again() {
+    let mut first = rig();
+    remove_at(&mut first.env, 0.5, 0.5);
+    let mut recipe = first.env.vm.edit_recipe().expect("a recipe");
+    recipe.locals = recipe.locals.map(|locals| locals.for_picture(picture_of(1)));
+    drop(first);
+    let decoder = Grey {
+        preview: SMALL,
+        original: SMALL,
+        whole: true,
+    };
+
+    let rig = rig_from(decoder, true, NAMES, Some(recipe));
+
+    assert!(rig.env.vm.removals()[0].pixels.is_none());
+    assert!(rig.env.vm.removal_is_stale(0));
 }
 
 #[test]

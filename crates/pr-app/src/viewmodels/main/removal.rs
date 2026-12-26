@@ -10,10 +10,10 @@ use std::sync::Arc;
 
 use pr_core::edit::blob_store::{Blob, BlobKey, BlobKind, BlobShape, MAX_BLOB_SIDE};
 use pr_core::edit::local::{
-    LOCAL_FEATHER_MAX, LOCALS_SCALE, Locals, MAX_BRUSH_POINTS, MAX_REMOVALS, Mask, MaskTone, Point, Removal, Shape,
-    Stroke,
+    LOCAL_FEATHER_MAX, LOCALS_SCALE, Locals, MAX_BRUSH_POINTS, MAX_REMOVALS, Mask, MaskTone, Point, Removal,
+    RemovalMade, Shape, Stroke,
 };
-use pr_core::edit::recipe::RawRecipe;
+use pr_core::edit::recipe::{EditRecipe, RawRecipe};
 use pr_core::sync::CancelToken;
 use pr_imaging::ai::{StepError, holes};
 use pr_imaging::develop::mask::{BrushRaster, keeps_point};
@@ -42,6 +42,29 @@ pub enum RemovalValue {
     Feather,
 }
 
+/// The strength of the noise reduction may move this far before a patch should be made again.
+const NOISE_STRENGTH_SLACK: u8 = 25;
+
+/// The denoised picture and strength a look with `recipe` shows; `None` when no noise reduction shows.
+pub(super) fn shown_noise(recipe: &EditRecipe) -> Option<(BlobKey, u8)> {
+    recipe
+        .ai_noise
+        .as_ref()
+        .filter(|noise| recipe.raw.is_on() && noise.strength > 0)
+        .map(|noise| (noise.base, noise.strength))
+}
+
+/// Whether the noise reduction changed so far since a patch was made that its grain no longer fits.
+fn noise_moved(made: Option<(BlobKey, u8)>, now: Option<(BlobKey, u8)>) -> bool {
+    match (made, now) {
+        (None, None) => false,
+        (Some((base, strength)), Some((other, value))) => {
+            base != other || strength.abs_diff(value) > NOISE_STRENGTH_SLACK
+        }
+        _ => true,
+    }
+}
+
 /// What a removal job is for.
 #[derive(Debug, Clone)]
 pub(super) struct RemovalAsk {
@@ -51,6 +74,8 @@ pub(super) struct RemovalAsk {
     pub(super) replace: Option<(usize, BlobKey)>,
     /// The sensor values of the picture the model gets; set when the job starts.
     pub(super) raw: RawRecipe,
+    /// The noise reduction that picture shows; set when the job starts.
+    pub(super) noise: Option<(BlobKey, u8)>,
     /// The patches and places of the removals that picture has applied; set when the job starts.
     pub(super) earlier: Vec<(BlobKey, (Point, Point))>,
 }
@@ -366,7 +391,10 @@ impl MainViewModel {
             return false;
         };
         let gone = |patch: BlobKey| locals.removals.iter().all(|other| other.patch != patch);
-        removal_raw_moved(removal.raw, recipe.raw)
+        // Without pixels: made from another picture ([`Locals::for_picture`]).
+        removal.pixels.is_none()
+            || removal_raw_moved(removal.raw, recipe.raw)
+            || noise_moved(removal.made.noise, shown_noise(&recipe))
             || self
                 .removal
                 .marks
@@ -558,6 +586,7 @@ impl MainViewModel {
                 strokes,
                 replace,
                 raw: RawRecipe::default(),
+                noise: None,
                 earlier: Vec::new(),
             }),
         }));
@@ -620,6 +649,10 @@ impl MainViewModel {
             opacity: 100,
             feather: 0,
             raw: ask.raw,
+            made: RemovalMade {
+                of: self.edit_picture(),
+                noise: ask.noise,
+            },
         };
         let change = move |locals: &mut Locals| {
             if replaced.is_none() {
@@ -630,6 +663,7 @@ impl MainViewModel {
                 held.pixels.clone_from(&added.pixels);
                 held.area = added.area;
                 held.raw = added.raw;
+                held.made = added.made;
             }
         };
         if self.is_edit_dragging() {
@@ -779,5 +813,25 @@ fn held_at(removals: &[Arc<Removal>], at: usize, key: BlobKey) -> Option<usize> 
         Some(at)
     } else {
         removals.iter().position(|removal| removal.patch == key)
+    }
+}
+
+#[cfg(test)]
+mod noise_tests {
+    use pr_core::edit::blob_store::BlobKey;
+
+    use super::noise_moved;
+
+    #[test]
+    fn a_patch_follows_the_noise_reduction_only_within_the_slack() {
+        let key = |digit: &str| BlobKey::parse(&digit.repeat(64)).expect("key");
+        let made = Some((key("a"), 60));
+
+        assert!(!noise_moved(None, None));
+        assert!(!noise_moved(made, Some((key("a"), 85))));
+        assert!(noise_moved(made, Some((key("a"), 86))));
+        assert!(noise_moved(made, Some((key("b"), 60))));
+        assert!(noise_moved(made, None));
+        assert!(noise_moved(None, made));
     }
 }

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use pr_core::edit::blob_store::{BlobKey, BlobStore, GetError, PutError};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::sync::CancelToken;
-use pr_imaging::ai::base_file::BaseInfo;
+use pr_imaging::ai::base_file::{BaseInfo, SourceMark};
 use pr_imaging::raw_linear::{HighlightMode, LinearImage};
 use pr_platform_win::wic::base_picture::{BaseError, BaseWriter, apply_denoised};
 use pr_test_support::TempRoot;
@@ -59,6 +59,7 @@ impl Rig {
         let info = BaseInfo {
             scale: 1.0,
             highlight: HighlightMode::Clip,
+            source: SourceMark::of(&black()),
         };
         writer.finish(&self.blobs, info).expect("stored")
     }
@@ -121,6 +122,19 @@ fn a_cut_file_and_another_decode_change_nothing() {
     let cut = rig.apply(key, &mut image, HighlightMode::Clip);
     assert!(matches!(cut, Err(BaseError::Read(GetError::Damaged))), "{cut:?}");
     assert_eq!(image, black());
+}
+
+#[test]
+fn the_picture_of_another_photo_is_not_mixed_in() {
+    let rig = rig();
+    let key = rig.store();
+    let mut image = black();
+    // The same size and camera at the same path, another scene.
+    image.rgb.fill(20_000);
+    let before = image.clone();
+    let other = rig.apply(key, &mut image, HighlightMode::Clip);
+    assert!(matches!(other, Err(BaseError::OtherPhoto)), "{other:?}");
+    assert_eq!(image, before);
 }
 
 #[test]

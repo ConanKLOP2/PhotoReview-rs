@@ -19,7 +19,7 @@ use pr_core::edit::blob_store::{BlobKey, BlobStore};
 use pr_core::io::physical::{PhysicalFileSystem, new_guid_n};
 use pr_core::sync::CancelToken;
 use pr_imaging::ai::StepError;
-use pr_imaging::ai::base_file::BaseInfo;
+use pr_imaging::ai::base_file::{BaseInfo, SourceMark};
 use pr_imaging::ai::holes::{self, MODEL_SIDE};
 use pr_imaging::ai::input::{Fit, Normalisation, TensorInput, prepare};
 use pr_imaging::ai::noise::{self, DenoiseError};
@@ -547,6 +547,7 @@ impl WorkerAiEngine {
         let info = BaseInfo {
             scale,
             highlight: request.highlight,
+            source: SourceMark::of(image),
         };
         check(cancel)?;
         writer.finish(&blobs, info).map_err(failed)

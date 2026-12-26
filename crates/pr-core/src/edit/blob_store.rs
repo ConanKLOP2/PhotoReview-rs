@@ -364,6 +364,13 @@ impl BlobStore {
         self.file_system.file_exists(&self.path(key))
     }
 
+    /// Sets the write time of the file of `key` to now, so that the removal of unused files counts its age from here.
+    /// Creates nothing; a failure only leaves the old time.
+    pub fn touch(&self, key: BlobKey) {
+        let file = std::fs::OpenOptions::new().write(true).open(self.path(key));
+        let _ = file.and_then(|file| file.set_modified(std::time::SystemTime::now()));
+    }
+
     /// Stores a mask or a patch durably and returns its key. A damaged file of that key is replaced; an intact one is
     /// left alone.
     pub fn put(&self, blob: &Blob) -> Result<BlobKey, PutError> {
@@ -373,6 +380,7 @@ impl BlobStore {
         hasher.update(&payload);
         let key = BlobKey(hasher.finalize());
         if self.holds(key) {
+            self.touch(key);
             return Ok(key);
         }
         let mut source: &[u8] = &payload;
@@ -543,7 +551,10 @@ impl BlobStore {
     fn publish(&self, temp: &Path, key: BlobKey) -> io::Result<BlobKey> {
         let path = self.path(key);
         let moved = match self.verify(key) {
-            Ok(()) => return Ok(key),
+            Ok(()) => {
+                self.touch(key);
+                return Ok(key);
+            }
             // A move never overwrites.
             Err(GetError::Damaged) => self
                 .file_system

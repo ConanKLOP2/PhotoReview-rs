@@ -7,21 +7,21 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use pr_app::coordinators::develop::{
-    CachedBytes, EditAnswer, EditHandle, EditLook, EditSource, LOCALS_LOST, StoreEditSource, is_photo_changed,
-    render_platform_image,
+    CachedBytes, EditAnswer, EditHandle, EditLook, EditSource, LOCALS_LOST, NOISE_PICTURE_GONE, StoreEditSource,
+    is_noise_picture_gone, is_photo_changed, render_platform_image,
 };
 use pr_app::coordinators::export::{
-    ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter, VersionExportJob,
+    ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter, VersionExportJob, run_export,
     run_version_export, saved_edit,
 };
 use pr_app::coordinators::zoom_detail::same_platform_image;
 use pr_core::abstractions::FileSystem;
 use pr_core::edit::blob_store::{Blob, BlobKind, BlobShape, BlobStore};
-use pr_core::edit::local::{Locals, Mask, MaskTone, Picture, PictureOrigin, Point, Shape};
+use pr_core::edit::local::{Locals, Mask, MaskTone, Picture, PictureOrigin, Point, Removal, RemovalMade, Shape};
 use pr_core::edit::local_store::{LocalStore, LocalsKey};
 use pr_core::edit::preset::PresetValues;
-use pr_core::edit::recipe::{CropRecipe, DevelopTone, EditRecipe};
-use pr_core::edit::store::{EditFailure, EditStore, EditTarget, identify};
+use pr_core::edit::recipe::{AiNoise, CropRecipe, DevelopTone, EditRecipe, RawRecipe};
+use pr_core::edit::store::{EditFailure, EditStore, EditTarget, LocalsChange, identify};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::session::sha256_stream::{PortableSha256Provider, Sha256Provider, Sha256Stream};
@@ -212,7 +212,7 @@ fn an_edit_of_a_newer_process_is_neither_shown_nor_opened() {
     std::fs::write(&file, text.replace(r#""highlights": 5"#, r#""process": 8"#)).expect("write");
     let source = source(&root, no_cache());
 
-    assert_eq!(source.lookup(&path), EditAnswer::Unreadable);
+    assert_eq!(source.lookup(&path), EditAnswer::Unloadable);
     assert_eq!(saved_edit(Some(&source), &path), Err(ExportFailure::EditUnreadable));
     assert!(source.open(&path).is_err());
 }
@@ -732,13 +732,13 @@ fn a_missing_file_of_masks_fails_the_export_is_remembered_and_is_read_again_to_e
     std::fs::remove_file(&file).expect("remove");
     let source = source(&root, no_cache());
 
-    assert_eq!(source.lookup(&path), EditAnswer::Unreadable);
+    assert_eq!(source.lookup(&path), EditAnswer::Unloadable);
     assert_eq!(saved_edit(Some(&source), &path), Err(ExportFailure::EditUnreadable));
     assert_eq!(source.open(&path), Err(LOCALS_LOST.to_owned()));
 
     std::fs::write(&file, kept).expect("restore");
     source.reset();
-    assert_eq!(source.lookup(&path), EditAnswer::Unreadable, "not read at each showing");
+    assert_eq!(source.lookup(&path), EditAnswer::Unloadable, "not read at each showing");
     assert_eq!(source.open(&path).expect("open").recipe, masked());
     assert_eq!(source.lookup(&path), EditAnswer::Edit(EditLook::of(&masked())));
 }
@@ -1041,7 +1041,7 @@ fn a_mask_picture_is_saved_beside_the_edits_and_a_photo_whose_picture_is_gone_is
     std::fs::remove_file(blobs.path(key)).expect("remove");
     let later = source(&root, no_cache());
     assert_eq!(later.open(&path), Err(LOCALS_LOST.to_owned()));
-    assert_eq!(later.lookup(&path), EditAnswer::Unreadable);
+    assert_eq!(later.lookup(&path), EditAnswer::Unloadable);
 }
 
 // ---- the budget of the loaded pictures ----
@@ -1124,7 +1124,7 @@ fn the_least_recently_used_pictures_are_dropped_first() {
 
     assert!(shown(&source, &a));
     assert!(shown(&source, &c));
-    assert_eq!(source.lookup(&b), EditAnswer::Unreadable);
+    assert_eq!(source.lookup(&b), EditAnswer::Unloadable);
 }
 
 #[test]
@@ -1252,9 +1252,176 @@ fn a_picture_that_cannot_be_read_for_now_is_not_remembered() {
         picture.then(|| io::Error::from(io::ErrorKind::PermissionDenied))
     });
     files.set_open_read_hook(Some(hook));
-    assert_eq!(source.lookup(&photo), EditAnswer::Unreadable);
+    assert_eq!(source.lookup(&photo), EditAnswer::Unloadable);
     assert_eq!(source.kept_locals(), (0, 0));
     files.set_open_read_hook(None);
 
     assert!(shown(&source, &photo));
+}
+
+// ---- pictures that belong to one photo ----
+
+#[test]
+fn a_patch_of_another_picture_is_kept_but_neither_drawn_nor_exported() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    let patch = Blob {
+        kind: BlobKind::Patch,
+        shape: BlobShape {
+            width: 2,
+            height: 2,
+            source_width: 4,
+            source_height: 4,
+        },
+        pixels: vec![255; 16],
+    };
+    let blobs = BlobStore::new(Arc::new(PhysicalFileSystem), root.join("edit-blobs"));
+    let key = blobs.put(&patch).expect("key");
+    let removal = Removal {
+        on: true,
+        strokes: Vec::new(),
+        patch: key,
+        pixels: Some(Arc::new(patch)),
+        area: (Point { x: 0, y: 0 }, Point { x: 50_000, y: 50_000 }),
+        opacity: 100,
+        feather: 0,
+        raw: RawRecipe::default(),
+        made: RemovalMade {
+            of: Some(identify(&mut Cursor::new(BYTES)).expect("identity").fingerprint),
+            noise: None,
+        },
+    };
+    let first = source(&root, no_cache());
+    let mut handle = first.open(&path).expect("open");
+    handle.recipe.locals = Some(Arc::new(Locals {
+        removals: vec![Arc::new(removal)],
+        ..Locals::default()
+    }));
+    first.save(&path, &handle).expect("save");
+    let book = store(&root).load().expect("load");
+    let locals = book.entry(&path).and_then(|entry| entry.locals).expect("a key");
+    let version = store(&root)
+        .add_version_with(
+            &path,
+            handle.fingerprint,
+            "v",
+            &EditRecipe::default(),
+            LocalsChange::Set(locals),
+            &|| Ok(()),
+        )
+        .expect("add");
+    let drawn = |recipe: &EditRecipe| {
+        let locals = recipe.locals.as_ref().expect("locals");
+        assert_eq!(locals.removals.len(), 1);
+        locals.removals[0].pixels.is_some()
+    };
+    assert!(drawn(&source(&root, no_cache()).open(&path).expect("open").recipe));
+
+    std::fs::write(&path, b"another scene of the same camera at the same path").expect("replace");
+    let later = source(&root, no_cache());
+    let EditAnswer::Edit(look) = later.lookup(&path) else {
+        panic!("the edit is kept");
+    };
+    assert!(look.removals()[0].pixels.is_none());
+    let exported = run_export(
+        &NoExporter,
+        Some(&later),
+        None,
+        path.clone(),
+        ExportOptions::default(),
+        &CancelToken::new(),
+        &|_| {},
+    );
+    assert_eq!(exported.map(drop), Err(ExportFailure::RemovalStale));
+
+    // A save keeps it, and it stays a patch of the first picture.
+    let mut handle = later.open(&path).expect("open");
+    assert!(!drawn(&handle.recipe));
+    let job = VersionExportJob {
+        source: path.clone(),
+        picture: handle.fingerprint,
+        only: Some(version),
+        unsaved: None,
+        options: ExportOptions::default(),
+    };
+    let results = run_version_export(
+        &NoExporter,
+        &store(&root),
+        Some(&later),
+        job,
+        &CancelToken::new(),
+        &|_| {},
+    );
+    assert!(
+        matches!(&results[..], [file] if matches!(file.result, Err(ExportFailure::RemovalStale))),
+        "{results:?}"
+    );
+    handle.recipe.exposure = 30;
+    later.save(&path, &handle).expect("save");
+    assert!(!drawn(&source(&root, no_cache()).open(&path).expect("open").recipe));
+
+    std::fs::write(&path, BYTES).expect("put the picture back");
+    assert!(drawn(&source(&root, no_cache()).open(&path).expect("open").recipe));
+}
+
+#[test]
+fn a_denoised_picture_that_is_gone_is_not_named_again_and_a_dropped_one_is_renewed() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    let blobs = BlobStore::new(Arc::new(PhysicalFileSystem), root.join("edit-blobs"));
+    let put = || {
+        let shape = BlobShape {
+            width: 1,
+            height: 1,
+            source_width: 1,
+            source_height: 1,
+        };
+        blobs.put_base(shape, 4, &mut &b"data"[..]).expect("base")
+    };
+    let key = put();
+    let noisy = EditRecipe {
+        raw: RawRecipe {
+            source: 1,
+            ..RawRecipe::default()
+        },
+        ai_noise: Some(Arc::new(AiNoise {
+            base: key,
+            model: "m".to_owned(),
+            version: "1".to_owned(),
+            strength: 60,
+        })),
+        ..EditRecipe::default()
+    };
+    let source = source(&root, no_cache());
+    let mut handle = source.open(&path).expect("open");
+    handle.recipe = noisy.clone();
+    std::fs::remove_file(blobs.path(key)).expect("remove");
+
+    let refused = source.save(&path, &handle).expect_err("nothing to name");
+    assert!(is_noise_picture_gone(&refused), "{refused}");
+    assert_eq!(refused.to_string(), NOISE_PICTURE_GONE);
+    assert!(store(&root).load().expect("load").entry(&path).is_none());
+
+    put();
+    source.save(&path, &handle).expect("save");
+    // Named already: the other values are still saved without the file.
+    std::fs::remove_file(blobs.path(key)).expect("remove");
+    handle.recipe.exposure = 10;
+    source.save(&path, &handle).expect("save");
+
+    put();
+    age(&blobs.path(key));
+    handle.recipe.ai_noise = None;
+    source.save(&path, &handle).expect("save");
+    let written = std::fs::metadata(blobs.path(key))
+        .and_then(|file| file.modified())
+        .expect("a write time");
+    let age_now = SystemTime::now().duration_since(written).unwrap_or_default();
+    assert!(age_now < Duration::from_secs(86_400), "{age_now:?}");
+
+    std::fs::remove_file(blobs.path(key)).expect("remove");
+    handle.recipe = noisy;
+    source
+        .save(&path, &handle)
+        .expect_err("an undo cannot bring the reference back");
 }

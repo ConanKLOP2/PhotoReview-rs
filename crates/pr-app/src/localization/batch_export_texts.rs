@@ -132,6 +132,15 @@ pub fn other_picture(code: &str) -> String {
     )
 }
 
+/// Why a photo with a removal made from another picture was not exported.
+pub fn removal_stale(code: &str) -> String {
+    pick(
+        code,
+        || "a removed object was made from another picture. Use Make again, or turn that removal off.".to_owned(),
+        || "một vật thể đã xoá được tạo từ ảnh khác. Hãy chọn Tạo lại, hoặc tắt lần xoá đó.".to_owned(),
+    )
+}
+
 pub fn version_gone(code: &str) -> String {
     pick(
         code,

@@ -1,15 +1,74 @@
-//! The stored denoised picture of a RAW: a prefix with the scale and highlight mode of its samples, then a 16-bit RGB
-//! PNG; and how it is mixed into the decoded sensor data.
+//! The stored denoised picture of a RAW: a prefix with the scale and highlight mode of its samples and a mark of the
+//! sensor data it was made from, then a 16-bit RGB PNG; and how it is mixed into the decoded sensor data.
 
 use super::StepError;
 use crate::raw_linear::{HighlightMode, LinearImage};
 
+/// Cells along each side of the grid of a [`SourceMark`].
+const GRID: usize = 16;
+const CELLS: usize = GRID * GRID * 3;
+/// Magic, version, highlight mode, two zero bytes and the two scales.
+const HEAD_LEN: usize = 16;
 /// Bytes before the PNG.
-pub const PREFIX_LEN: usize = 12;
+pub const PREFIX_LEN: usize = HEAD_LEN + 2 * CELLS;
 const MAGIC: [u8; 4] = *b"PRDN";
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
+/// How far a cell mean may be from the marked one, in linear light with `1.0` = display white: a fixed part and a part
+/// of the larger of the two.
+const MEAN_SLACK: f32 = 0.000_2;
+const MEAN_SHARE: f32 = 0.005;
 /// Display white is 1.0. The model has seen nothing above it, so from here up to white the original comes back.
 const FADE_FROM: f32 = 0.9;
+
+/// The mean of each channel in each cell of a grid over the decoded sensor data. It tells another photo that now has
+/// the path, size and camera of the old one; another program's change of metadata leaves it as it is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SourceMark {
+    /// [`LinearImage::scale`] of the data.
+    scale: f32,
+    means: [u16; CELLS],
+}
+
+impl SourceMark {
+    #[must_use]
+    pub fn of(image: &LinearImage) -> Self {
+        let width = usize::try_from(image.width).unwrap_or(0).max(1);
+        let height = usize::try_from(image.height).unwrap_or(0).max(1);
+        let mut sums = [0u64; CELLS];
+        let mut counts = [0u64; CELLS];
+        for (y, row) in image.rgb.chunks_exact(width.saturating_mul(3)).enumerate().take(height) {
+            let first = (y * GRID / height) * GRID * 3;
+            for (x, pixel) in row.chunks_exact(3).enumerate() {
+                let cell = first + (x * GRID / width) * 3;
+                for (channel, &value) in pixel.iter().enumerate() {
+                    sums[cell + channel] += u64::from(value);
+                    counts[cell + channel] += 1;
+                }
+            }
+        }
+        let means = std::array::from_fn(|cell| {
+            let count = counts[cell];
+            // A mean of `u16` values fits one.
+            (sums[cell] + count / 2)
+                .checked_div(count)
+                .map_or(0, |mean| u16::try_from(mean).unwrap_or(u16::MAX))
+        });
+        Self {
+            scale: image.scale,
+            means,
+        }
+    }
+
+    /// Whether `other` is the mark of the same sensor data, decoded again.
+    #[must_use]
+    pub fn fits(&self, other: &Self) -> bool {
+        let linear = |mean: u16, scale: f32| f32::from(mean) / 65_535.0 * scale;
+        self.means.iter().zip(&other.means).all(|(&mine, &theirs)| {
+            let (mine, theirs) = (linear(mine, self.scale), linear(theirs, other.scale));
+            (mine - theirs).abs() <= MEAN_SLACK + MEAN_SHARE * mine.max(theirs)
+        })
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BaseInfo {
@@ -17,6 +76,8 @@ pub struct BaseInfo {
     pub scale: f32,
     /// How the data the picture was made from was decoded.
     pub highlight: HighlightMode,
+    /// The data the picture was made from.
+    pub source: SourceMark,
 }
 
 impl BaseInfo {
@@ -29,7 +90,11 @@ impl BaseInfo {
             HighlightMode::Clip => 0,
             HighlightMode::Blend => 1,
         };
-        bytes[8..].copy_from_slice(&self.scale.to_le_bytes());
+        bytes[8..12].copy_from_slice(&self.scale.to_le_bytes());
+        bytes[12..HEAD_LEN].copy_from_slice(&self.source.scale.to_le_bytes());
+        for (to, mean) in bytes[HEAD_LEN..].chunks_exact_mut(2).zip(self.source.means) {
+            to.copy_from_slice(&mean.to_le_bytes());
+        }
         bytes
     }
 
@@ -46,7 +111,17 @@ impl BaseInfo {
             _ => return None,
         };
         let scale = f32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
-        (scale.is_finite() && scale > 0.0).then_some(Self { scale, highlight })
+        let decoded = f32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]);
+        let means = std::array::from_fn(|cell| {
+            let at = HEAD_LEN + 2 * cell;
+            u16::from_le_bytes([bytes[at], bytes[at + 1]])
+        });
+        let usable = |value: f32| value.is_finite() && value > 0.0;
+        (usable(scale) && usable(decoded)).then_some(Self {
+            scale,
+            highlight,
+            source: SourceMark { scale: decoded, means },
+        })
     }
 }
 

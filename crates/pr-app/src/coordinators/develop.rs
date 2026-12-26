@@ -94,6 +94,9 @@ const DEVELOP_THREAD: &str = "PhotoReviewRs.Develop";
 /// [`EditSource::drop_locals`] ends that.
 pub const LOCALS_LOST: &str = "the local edits of this photo are missing or damaged";
 
+/// The error of a save that would newly name a denoised picture that is gone.
+pub const NOISE_PICTURE_GONE: &str = "the noise reduction picture of this edit is gone: run noise reduction again";
+
 /// The folder of the local adjustments, beside `edits.json`
 /// ([`AppPaths::edit_locals_dir`](pr_core::app_paths::AppPaths::edit_locals_dir)).
 const LOCALS_FOLDER: &str = "edit-locals";
@@ -235,6 +238,8 @@ pub enum EditAnswer {
     Edit(EditLook),
     /// The edits or the photo could not be read: shown as it is, nothing is remembered, and it is not exported.
     Unreadable,
+    /// As [`Unreadable`](Self::Unreadable), but the photo is known to have an edit: it cannot be used as stored.
+    Unloadable,
 }
 
 /// What edit mode needs of one photo to change and save its recipe.
@@ -269,6 +274,11 @@ pub trait EditSource: Send + Sync {
     /// [`LocalStore::restore_with`]: call it under the lock of `edits.json` before `key` is written there.
     fn restore_locals(&self, _key: LocalsKey, _locals: &Locals) -> io::Result<()> {
         Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+    /// Refuses ([`NOISE_PICTURE_GONE`]) when there is no denoised picture `base`: call it under the lock of
+    /// `edits.json` before a new reference to it is written.
+    fn check_noise_picture(&self, _base: BlobKey) -> io::Result<()> {
+        Ok(())
     }
     /// The local adjustments of `key` as their file holds them now. Call it on a worker only.
     fn load_locals(&self, _key: LocalsKey) -> Result<Arc<Locals>, String> {
@@ -322,6 +332,11 @@ pub fn photo_changed() -> StoreError {
 /// `error` is a [`photo_changed`] one.
 pub fn is_photo_changed(error: &StoreError) -> bool {
     matches!(error, StoreError::Io(error) if error.get_ref().is_some_and(|inner| inner.is::<PhotoChanged>()))
+}
+
+/// `error` is the refusal to newly name a denoised picture that is gone ([`NOISE_PICTURE_GONE`]).
+pub fn is_noise_picture_gone(error: &StoreError) -> bool {
+    matches!(error, StoreError::Io(error) if error.to_string() == NOISE_PICTURE_GONE)
 }
 
 /// Builds the edited image (tone and crop); `Ok(None)` when there is nothing to build it from or no edit. The scale is
@@ -422,6 +437,9 @@ pub struct StoreEditSource {
     /// The photos (path key, fingerprint) whose local adjustments this source gave to edit mode or stored for it.
     /// Only their removal is written: a recipe without them otherwise says nothing, another window may have stored some.
     held: Mutex<HashSet<(String, Fingerprint)>>,
+    /// The denoised picture this source last read or wrote for a photo, by its fingerprint: a save that drops it
+    /// renews its file, so that an undo finds it.
+    noise_held: Mutex<HashMap<Fingerprint, BlobKey>>,
     /// [`EditSource::remove_unused_locals`] ran.
     swept: AtomicBool,
 }
@@ -447,6 +465,7 @@ impl StoreEditSource {
             seen: Mutex::default(),
             lent: Mutex::default(),
             held: Mutex::default(),
+            noise_held: Mutex::default(),
             swept: AtomicBool::new(false),
             store: EditStore::new(Arc::clone(&file_system), edits_file),
             file_system,
@@ -502,6 +521,20 @@ impl StoreEditSource {
             held.insert(photo);
         } else {
             held.remove(&photo);
+        }
+    }
+
+    /// Notes the denoised picture of `of` and renews the file of the one it replaces.
+    fn hold_noise(&self, of: Fingerprint, recipe: &EditRecipe) {
+        let base = recipe.ai_noise.as_ref().map(|noise| noise.base);
+        let mut held = self.noise_held.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = match base {
+            Some(base) => held.insert(of, base),
+            None => held.remove(&of),
+        };
+        drop(held);
+        if let Some(before) = before.filter(|&before| Some(before) != base) {
+            self.blobs.touch(before);
         }
     }
 
@@ -623,7 +656,7 @@ impl StoreEditSource {
         };
         let mut recipe = match lookup.found {
             Match::None | Match::Ambiguous => return EditAnswer::Unchanged,
-            Match::Unreadable => return EditAnswer::Unreadable,
+            Match::Unreadable => return EditAnswer::Unloadable,
             Match::Exact(recipe) => recipe,
             Match::Changed(recipe) => {
                 AppLog::global().info(&format!("Photo changed since it was edited path={photo}"));
@@ -640,9 +673,13 @@ impl StoreEditSource {
         };
         if let Some(key) = lookup.locals {
             let Ok(locals) = locals_of(self, key) else {
-                return EditAnswer::Unreadable;
+                return EditAnswer::Unloadable;
             };
-            recipe.locals = Some(locals);
+            // A key is only answered together with the identity of the file.
+            recipe.locals = Some(match lookup.identity {
+                Some(identity) => locals.for_picture(identity.fingerprint),
+                None => locals,
+            });
         }
         answer_of(&recipe)
     }
@@ -725,9 +762,10 @@ impl EditSource for StoreEditSource {
         if let Some(key) = key {
             // Read again, not from memory: the user asked, and the file may be back.
             let locals = self.read_locals(key).map_err(|fault| fault.message().to_owned())?;
-            handle.recipe.locals = Some(locals);
+            handle.recipe.locals = Some(locals.for_picture(handle.fingerprint));
         }
         self.hold((ignore_case_key(photo), handle.fingerprint), key.is_some());
+        self.hold_noise(handle.fingerprint, &handle.recipe);
         Ok(handle)
     }
 
@@ -754,16 +792,33 @@ impl EditSource for StoreEditSource {
             None if self.held.lock().unwrap_or_else(PoisonError::into_inner).contains(&mark) => LocalsChange::Clear,
             None => LocalsChange::Keep,
         };
+        // A reference the entry holds already is written again even without its file: the other values must still be
+        // saved.
+        let noise = handle.recipe.ai_noise.as_ref().map(|noise| noise.base);
+        let noise = match noise.filter(|&base| !self.blobs.exists(base)) {
+            Some(base) => {
+                let book = self.store.load()?;
+                let held = book.entry(photo).and_then(|entry| entry.recipe.ai_noise.as_ref());
+                held.is_none_or(|held| held.base != base).then_some(base)
+            }
+            None => noise,
+        };
         // Another window may have removed the files as unused before this reference is written.
-        let check = || match stored {
-            Some((key, locals)) => self.locals.restore_with(&self.blobs, key, locals),
-            None => Ok(()),
+        let check = || {
+            if let Some(base) = noise {
+                self.check_noise_picture(base)?;
+            }
+            match stored {
+                Some((key, locals)) => self.locals.restore_with(&self.blobs, key, locals),
+                None => Ok(()),
+            }
         };
         self.store
             .save_with_check(photo, handle.fingerprint, &handle.recipe, change, &check)?;
         if change != LocalsChange::Keep {
             self.hold(mark, matches!(change, LocalsChange::Set(_)));
         }
+        self.hold_noise(handle.fingerprint, &handle.recipe);
         Ok(())
     }
 
@@ -786,12 +841,23 @@ impl EditSource for StoreEditSource {
             .locals
             .put_with(&self.blobs, locals)
             .map_err(|error| StoreError::Io(io::Error::other(error)))?;
-        self.kept().insert(key, Ok(Arc::clone(locals)));
+        // Content that lacks the pixels of another picture's patch is not what the file loads as.
+        if locals.removals.iter().all(|removal| removal.pixels.is_some()) {
+            self.kept().insert(key, Ok(Arc::clone(locals)));
+        }
         Ok(key)
     }
 
     fn restore_locals(&self, key: LocalsKey, locals: &Locals) -> io::Result<()> {
         self.locals.restore_with(&self.blobs, key, locals)
+    }
+
+    fn check_noise_picture(&self, base: BlobKey) -> io::Result<()> {
+        if self.blobs.exists(base) {
+            Ok(())
+        } else {
+            Err(io::Error::new(io::ErrorKind::NotFound, NOISE_PICTURE_GONE))
+        }
     }
 
     fn load_locals(&self, key: LocalsKey) -> Result<Arc<Locals>, String> {
@@ -872,6 +938,7 @@ impl EditSource for StoreEditSource {
         for (update, key) in batch.updates.iter_mut().zip(keys) {
             let loaded = key.and_then(|key| read.get(&key).cloned().or_else(|| self.locals_for_batch(key).ok()));
             if let Some(locals) = loaded {
+                let locals = locals.for_picture(update.target.identity.fingerprint);
                 update.before.locals = Some(Arc::clone(&locals));
                 update.after.locals = Some(locals);
             }
@@ -2782,7 +2849,7 @@ fn develop(
             EditAnswer::Unchanged => return done(base, Outcome::Unchanged),
             EditAnswer::Edit(look) if stale.as_ref() == Some(&look) => return done(base, Outcome::Confirmed { look }),
             EditAnswer::Edit(look) => look,
-            EditAnswer::Unreadable => return done(base, Outcome::Failed),
+            EditAnswer::Unreadable | EditAnswer::Unloadable => return done(base, Outcome::Failed),
         },
     };
     if cancel.is_canceled() {

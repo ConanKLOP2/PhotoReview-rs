@@ -732,6 +732,7 @@ impl MainViewModel {
         };
         let look = self.placed_look(EditLook::of(&recipe));
         let raw = look.raw;
+        let shown_noise = removal::shown_noise(&recipe);
         let values = BaseValues::of(&look);
         let sensor = self.presenter.sensor_source();
         let feature = ask.kind.feature();
@@ -744,6 +745,7 @@ impl MainViewModel {
             Kind::Mask { .. } | Kind::Noise { .. } => None,
             Kind::Removal(removal) => {
                 removal.raw = raw.clamped();
+                removal.noise = shown_noise;
                 let frame = self
                     .presenter
                     .uncropped_size()

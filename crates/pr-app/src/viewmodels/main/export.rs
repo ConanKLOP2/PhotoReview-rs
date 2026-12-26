@@ -1176,6 +1176,7 @@ pub(super) fn failure_reason(language: &str, failure: &ExportFailure) -> String 
     let text = match failure {
         ExportFailure::Changed => return batch_export_texts::changed(language),
         ExportFailure::OtherPicture => return batch_export_texts::other_picture(language),
+        ExportFailure::RemovalStale => return batch_export_texts::removal_stale(language),
         ExportFailure::VersionGone => return batch_export_texts::version_gone(language),
         ExportFailure::Watermark(detail) => return export_texts::watermark_failed(language, detail),
         ExportFailure::SettingsUnreadable => return export_texts::settings_unreadable(language),
