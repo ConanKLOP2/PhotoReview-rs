@@ -13,11 +13,16 @@
 //! manual [`Warp`] works on the picture the profile corrected, and the profile's corner light is in the same table as the
 //! manual one. It is centred on the middle of the picture, so it does not depend on how the camera was held.
 //!
+//! A profile of the lens database ([`DatabaseProfile`]) takes the same place in both: the photo is bent by it under the
+//! manual values, red and blue are moved from green after that bend, and its corner light is in the table too. A look
+//! has at most one of the two profiles ([`Look`](super::Look)).
+//!
 //! A purple fringe is what red and blue have above green next to a hard edge; [`Defringe`] takes it away from both.
 
 use std::sync::Arc;
 
 use pr_core::edit::recipe::LensRecipe;
+use pr_core::lens::LensProfile as Measured;
 use pr_core::sync::CancelToken;
 
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout};
@@ -110,6 +115,19 @@ fn corrected_radius(plane: &[f64; 4], captured: f64) -> f64 {
     (low + high) / 2.0
 }
 
+/// What the lens database says about one photo, as a [`Look`](super::Look) carries it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DatabaseProfile(pub pr_core::lens::LensProfile);
+
+/// Its numbers come from the parser of the database and its interpolations, which give finite values only.
+impl Eq for DatabaseProfile {}
+
+/// The radius the database profile counts in, a share of half the diagonal, of the squared distance `square` in pixels
+/// from the middle; `inverse` is one over the squared half diagonal.
+fn database_radius(square: f64, inverse: f64) -> f64 {
+    (square * inverse).sqrt()
+}
+
 /// Why the profile of a file is not used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProfileRefusal {
@@ -166,11 +184,18 @@ pub(super) struct Falloff {
 }
 
 impl Falloff {
-    /// `None` when the corner light of `lens` and `profile` changes nothing on a `width` x `height` photo.
-    pub(super) fn of(lens: &LensRecipe, profile: Option<&LensProfile>, width: i32, height: i32) -> Option<Self> {
+    /// `None` when the corner light of `lens`, `profile` and `database` changes nothing on a `width` x `height` photo.
+    pub(super) fn of(
+        lens: &LensRecipe,
+        profile: Option<&LensProfile>,
+        database: Option<&Measured>,
+        width: i32,
+        height: i32,
+    ) -> Option<Self> {
         let lens = lens.clamped();
         let profile = profile.filter(|profile| profile.vignette.is_some());
-        if (lens.falloff == 0 && profile.is_none()) || width <= 0 || height <= 0 {
+        let database = database.filter(|database| database.has_vignetting());
+        if (lens.falloff == 0 && profile.is_none() && database.is_none()) || width <= 0 || height <= 0 {
             return None;
         }
         let (width, height) = (f64::from(width), f64::from(height));
@@ -181,7 +206,10 @@ impl Falloff {
             .map(|step| {
                 let square = step as f64 / STEPS as f64;
                 let manual = (stops * square.powf(exponent)).exp2();
-                let gain = manual * profile.map_or(1.0, |profile| profile.gain(square.sqrt()));
+                let radius = square.sqrt();
+                let gain = profile.map_or(1.0, |profile| profile.gain(radius))
+                    * database.map_or(1.0, |database| database.gain(radius))
+                    * manual;
                 (gain as f32, gain.powf(1.0 / 2.4) as f32)
             })
             .collect();
@@ -254,6 +282,59 @@ pub(super) struct Warp {
     edges: Option<(f64, f64)>,
     /// The distortion profile, applied to what the manual values give.
     profile: Option<Radial>,
+    /// The database profile, in the same place; never with `profile`.
+    database: Option<Bend>,
+}
+
+/// The distortion and colour edges of a [`DatabaseProfile`] on one photo size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Bend {
+    profile: Measured,
+    /// One over the squared half diagonal.
+    inverse: f64,
+    /// The zoom that keeps the frame filled.
+    zoom: f64,
+    /// Beyond this radius the distortion stays as it is there, so that the map never turns back.
+    limit: f64,
+}
+
+impl Bend {
+    fn of(profile: &Measured, width: i32, height: i32, inverse: f64) -> Self {
+        Self {
+            profile: *profile,
+            inverse,
+            zoom: profile.fill(width, height),
+            limit: profile.monotone_limit(),
+        }
+    }
+
+    /// What a position at the squared distance `square` in pixels is multiplied by to give the captured one of green.
+    fn factor(&self, square: f64) -> f64 {
+        let radius = self.zoom * database_radius(square, self.inverse);
+        self.zoom * self.profile.distortion(radius.min(self.limit))
+    }
+
+    /// The squared distance that [`Bend::factor`] brings to `distance`, both in pixels.
+    fn source_distance(&self, distance: f64) -> f64 {
+        let half = self.inverse.sqrt().recip();
+        let captured = distance / half;
+        let at_limit = self.profile.distortion(self.limit);
+        let radius = if self.limit * at_limit <= captured {
+            captured / at_limit
+        } else {
+            let (mut low, mut high) = (0.0_f64, self.limit);
+            for _ in 0..BISECTIONS {
+                let middle = (low + high) / 2.0;
+                if middle * self.profile.distortion(middle) < captured {
+                    low = middle;
+                } else {
+                    high = middle;
+                }
+            }
+            (low + high) / 2.0
+        };
+        radius / self.zoom * half
+    }
 }
 
 /// The distortion part of a [`LensProfile`] on one photo size.
@@ -277,13 +358,21 @@ impl Radial {
 }
 
 impl Warp {
-    /// `None` when `lens` and `profile` move no pixel of a `width` x `height` photo.
-    pub(super) fn of(lens: &LensRecipe, profile: Option<&LensProfile>, width: i32, height: i32) -> Option<Self> {
+    /// `None` when `lens`, `profile` and `database` move no pixel of a `width` x `height` photo.
+    pub(super) fn of(
+        lens: &LensRecipe,
+        profile: Option<&LensProfile>,
+        database: Option<&Measured>,
+        width: i32,
+        height: i32,
+    ) -> Option<Self> {
         let lens = lens.clamped();
         let planes = profile.and_then(|profile| profile.warp);
-        if (!lens.warps() && planes.is_none()) || width <= 0 || height <= 0 {
+        let database = database.filter(|database| database.has_distortion() || database.has_colour_edges());
+        if (!lens.warps() && planes.is_none() && database.is_none()) || width <= 0 || height <= 0 {
             return None;
         }
+        let pixels = (width, height);
         let (width, height) = (f64::from(width), f64::from(height));
         let diagonal = (width * width + height * height) / 4.0;
         let k = -BEND * f64::from(lens.distortion) / 100.0;
@@ -322,8 +411,10 @@ impl Warp {
                 planes,
                 inverse: 1.0 / diagonal,
             }),
+            database: database.map(|database| Bend::of(database, pixels.0, pixels.1, 1.0 / diagonal)),
         };
-        if warp.profile.is_some() {
+        // The database's own zoom fills the frame; with manual values beside it, the border is checked once more.
+        if warp.profile.is_some() || warp.database.is_some() {
             let zoom = warp.profile_zoom(width.min(height) / 2.0, diagonal.sqrt());
             warp.fill *= zoom;
             warp.bend *= zoom * zoom;
@@ -367,6 +458,9 @@ impl Warp {
         if let Some(profile) = &self.profile {
             factor *= profile.factor(1, (dx * dx + dy * dy) * factor * factor);
         }
+        if let Some(database) = &self.database {
+            factor *= database.factor((dx * dx + dy * dy) * factor * factor);
+        }
         (self.centre.0 + dx * factor, self.centre.1 + dy * factor)
     }
 
@@ -374,7 +468,8 @@ impl Warp {
     /// `(x, y)`.
     pub(super) fn edges(&self, corrected: (f64, f64), (x, y): (f64, f64)) -> Option<[(f64, f64); 2]> {
         let split = self.profile.filter(Radial::splits);
-        if self.edges.is_none() && split.is_none() {
+        let measured = self.database.filter(|database| database.profile.has_colour_edges());
+        if self.edges.is_none() && split.is_none() && measured.is_none() {
             return None;
         }
         let (mut red, mut blue) = self.edges.unwrap_or((1.0, 1.0));
@@ -385,6 +480,13 @@ impl Warp {
             let green = profile.factor(1, square);
             red *= profile.factor(0, square) / green;
             blue *= profile.factor(2, square) / green;
+        }
+        if let Some(database) = measured {
+            // Red and blue against green where the distortion put it.
+            let (dx, dy) = (x - self.centre.0, y - self.centre.1);
+            let radius = database_radius(dx * dx + dy * dy, database.inverse);
+            red *= database.profile.red(radius);
+            blue *= database.profile.blue(radius);
         }
         let at = |share: f64| {
             (
@@ -407,6 +509,9 @@ impl Warp {
             let half = profile.inverse.sqrt().recip();
             corrected_radius(&profile.planes[1], distance / half) * half
         });
+        let manual = self
+            .database
+            .map_or(manual, |database| database.source_distance(manual));
         // With a negative bend the map turns back beyond this radius; nothing of the photo lies there.
         let turn = if self.bend < 0.0 {
             (-1.0 / (3.0 * self.bend)).sqrt()
@@ -555,4 +660,21 @@ fn grey_pixel(layout: PixelLayout, pixel: &mut [u8], share: f32) {
     };
     pixel[0] = stored(blue.saturating_sub(taken));
     pixel[2] = stored(red.saturating_sub(taken));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_database_radius_is_one_at_the_corner_of_the_frame() {
+        let (width, height) = (80.0_f64, 60.0_f64);
+        let inverse = 4.0 / (width * width + height * height);
+
+        let corner = (width / 2.0).powi(2) + (height / 2.0).powi(2);
+        assert!((database_radius(corner, inverse) - 1.0).abs() < 1e-12);
+        // Half the short side is 30 of the 50 pixels of half the diagonal.
+        assert!((database_radius(900.0, inverse) - 0.6).abs() < 1e-12);
+        assert_eq!(database_radius(0.0, inverse), 0.0);
+    }
 }

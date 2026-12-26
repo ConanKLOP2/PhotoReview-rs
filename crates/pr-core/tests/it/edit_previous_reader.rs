@@ -519,6 +519,7 @@ fn everything_and_newer() -> EditRecipe {
             falloff: 60,
             falloff_mid: -10,
             defringe: 50,
+            database: 1,
         },
         locals: Some(Arc::new(Locals {
             masks: vec![Arc::new(mask)],

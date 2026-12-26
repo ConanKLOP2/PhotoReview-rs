@@ -1,7 +1,7 @@
 //! Rust-only (no C# counterpart): the History panel of Develop (step D12): the edit steps of the photo in this session,
 //! the newest on top and the current one marked. A click jumps there; that is no new step.
 
-use pr_core::edit::recipe::{EditRecipe, Geometry};
+use pr_core::edit::recipe::{EditRecipe, Geometry, LensRecipe, RawRecipe};
 
 use crate::input::primitives::RectD;
 use crate::localization::feature_texts::{self, FeatureText};
@@ -106,6 +106,30 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
             WorkspaceText::LocalEdit
         });
     }
+    // The switch of the lens database, alone or with the profile of the file that it switched off (or was switched off
+    // by).
+    let switched = EditRecipe {
+        lens: LensRecipe {
+            database: after.lens.database,
+            ..before.lens
+        },
+        raw: RawRecipe {
+            profile: after.raw.profile,
+            ..before.raw
+        },
+        ..before.clone()
+    };
+    if before.lens.database != after.lens.database && switched == *after {
+        let file = after.raw.profile > before.raw.profile;
+        return feature_texts::text_for(
+            language,
+            if file {
+                FeatureText::LensProfileSwitch
+            } else {
+                FeatureText::LensDatabaseSwitch
+            },
+        );
+    }
     // The sensor development has values of its own.
     if before.raw != after.raw
         && *after
@@ -162,8 +186,8 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
             )
         });
     let crop_changed = before.crop != after.crop;
-    // A turn has no parameter of its own.
-    let other = before.geometry.turns != after.geometry.turns;
+    // A turn and the switch of the lens database have no parameter of their own.
+    let other = before.geometry.turns != after.geometry.turns || before.lens.database != after.lens.database;
     let curve_only = !values.is_empty()
         && values
             .iter()

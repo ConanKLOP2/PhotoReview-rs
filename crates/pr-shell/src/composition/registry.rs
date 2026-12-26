@@ -6,6 +6,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use pr_app::coordinators::develop::StoreEditSource;
+use pr_app::coordinators::lens_lookup::{LensAnswers, LensBackend};
 use pr_app::coordinators::metadata_index::{ExifReaders, PhotoMetadataSource};
 use pr_app::coordinators::traits::IMoveOverride;
 use pr_app::misc::file_hash::FileHashService;
@@ -23,6 +24,7 @@ use pr_core::file_actions::journal::OperationJournal;
 use pr_core::file_actions::recovery_retry::RecoveryRetryService;
 use pr_core::file_actions::service::{CarrySidecars, FileActionService};
 use pr_core::file_actions::undo::UndoService;
+use pr_core::lens::LensStore;
 use pr_core::session::store::SessionStore;
 use pr_core::session::writer::SessionWriter;
 use pr_core::settings::metadata_settings::MetadataSettingsFile;
@@ -187,6 +189,7 @@ struct Inner {
     preview_state: OnceLock<PreviewStateContext>,
     preview_service: RetryCell<Arc<PreviewImageService>>,
     preload_scheduler_factory: OnceLock<PreloadSchedulerFactory>,
+    lens_store: OnceLock<Arc<LensStore>>,
 }
 
 /// `<directory of the running exe>\Languages` (C# `AppContext.BaseDirectory\Languages`). When `current_exe` fails the directory of `argv[0]` is used and a warning is
@@ -253,6 +256,7 @@ impl SharedServices {
                 preview_state: OnceLock::new(),
                 preview_service: RetryCell::new(),
                 preload_scheduler_factory: OnceLock::new(),
+                lens_store: OnceLock::new(),
             }),
         }
     }
@@ -801,8 +805,41 @@ impl SharedServices {
                 full_raw_decode(self.preview_service()?),
                 cached,
             )
-            .with_linear(linear_decoder(&self.decoder_deps())),
+            .with_linear(linear_decoder(&self.decoder_deps()))
+            .with_lens(Arc::new(LensAnswers::new(self.lens_backend()))),
         ))
+    }
+
+    /// Rust-only: what a window and an exporter need to ask the lens database. The database is one for the process and
+    /// is `Lensfun\db` in the folder of the program, beside `Languages`; it is read on the first question.
+    pub fn lens_backend(&self) -> LensBackend {
+        let store = self.inner.lens_store.get_or_init(|| {
+            let languages =
+                shipped_languages_dir(std::env::current_exe(), std::env::args_os().next(), self.log().as_ref());
+            Arc::new(LensStore::new(languages.with_file_name("Lensfun").join("db")))
+        });
+        LensBackend {
+            store: Arc::clone(store),
+            exif: Arc::new(self.exif_readers()),
+            file_system: self.file_system(),
+            log: self.log(),
+        }
+    }
+
+    /// The header readers of EXIF: no source-bytes cache, so a read evicts nothing.
+    fn exif_readers(&self) -> ExifReaders {
+        let deps = self.decoder_deps();
+        let wic = Arc::new(pr_platform_win::wic::decoder::WicDirectDecoder::new(
+            Arc::clone(&deps.codec),
+            Some(Arc::clone(&deps.source_reader)),
+            Arc::clone(&deps.memory_info),
+        ));
+        let standard: Arc<dyn pr_imaging::decoder_traits::ImageDecoder> = wic.clone();
+        ExifReaders {
+            jpeg: Arc::new(JpegHeaderExifReader::new(self.source_reader())),
+            raw: Arc::new(super::factories::create_raw_decoder(standard, None, &deps)),
+            other: wic,
+        }
     }
 
     /// Rust-only: the exposure blend. It decodes like [`Self::jpeg_exporter`] and lowers the RAM preview cache while it
@@ -850,19 +887,7 @@ impl SharedServices {
             let bytes = source_bytes.as_ref()?.peek_file(std::path::Path::new(photo))?;
             Some(exif_from_jpeg_bytes(&bytes))
         });
-        let deps = self.decoder_deps();
-        let wic = Arc::new(pr_platform_win::wic::decoder::WicDirectDecoder::new(
-            Arc::clone(&deps.codec),
-            Some(Arc::clone(&deps.source_reader)),
-            Arc::clone(&deps.memory_info),
-        ));
-        let standard: Arc<dyn pr_imaging::decoder_traits::ImageDecoder> = wic.clone();
-        let readers = ExifReaders {
-            jpeg: Arc::new(JpegHeaderExifReader::new(self.source_reader())),
-            // Header reads only: no source-bytes cache, so the scan evicts nothing.
-            raw: Arc::new(super::factories::create_raw_decoder(standard, None, &deps)),
-            other: wic,
-        };
+        let readers = self.exif_readers();
         let file_system = self.file_system();
         let settings_path = self.paths().metadata_settings_file();
         let names_file_system = Arc::clone(&file_system);

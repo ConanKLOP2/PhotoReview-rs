@@ -40,6 +40,7 @@ use crate::viewmodels::format::context::FormatContext;
 use crate::viewmodels::survey::SurveyViewModel;
 
 use crate::coordinators::develop::{DevelopLoader, Developed, EditLook, EditSource, Shown, ToneRenderer};
+use crate::coordinators::lens_lookup::{LensAnswers, LensBackend};
 use crate::coordinators::multi_detail::MultiDetailLoader;
 use crate::coordinators::raw_sensor::{RawSensorBackend, RawState};
 
@@ -803,6 +804,21 @@ impl ImagePresenter {
     /// Rust-only: connects the decoder of "develop from sensor data". Without it such a photo keeps its preview.
     pub fn set_raw_sensor(&mut self, backend: RawSensorBackend) {
         self.develop.set_raw_sensor(backend);
+    }
+
+    /// Rust-only: connects the lens database. Without it no photo is corrected by it.
+    pub fn set_lens_database(&mut self, backend: LensBackend) {
+        self.develop.set_lens_database(backend);
+    }
+
+    /// Rust-only: what the lens database said about the photos; `None` without it.
+    pub(crate) fn lens_answers(&self) -> Option<&Arc<LensAnswers>> {
+        self.develop.lens_answers()
+    }
+
+    /// Rust-only: renders the photo on screen again when it lacks the lens profile and the photo has been read since.
+    pub(crate) fn redo_missed_lens(&mut self) {
+        self.develop.redo_missed_lens(&self.clock);
     }
 
     /// Rust-only: what is to be said about the sensor development of the photo on screen.

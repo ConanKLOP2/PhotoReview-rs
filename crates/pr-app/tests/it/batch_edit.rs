@@ -905,6 +905,39 @@ fn paste_lens_correction_changes_only_the_lens_part_and_is_taken_back() {
 }
 
 #[test]
+fn a_pasted_database_switch_turns_the_file_profile_of_each_photo_off() {
+    let mut rig = Rig::uncopied();
+    let database = LensRecipe {
+        database: 1,
+        ..LensRecipe::default()
+    };
+    rig.edits.set(
+        "0.jpg",
+        EditRecipe {
+            lens: database,
+            ..copied()
+        },
+    );
+    rig.env.vm.toggle_edit_mode();
+    rig.env.settle();
+    rig.apply(&EditAction::Copy);
+    rig.env.vm.show_view(WorkspaceView::Grid);
+    rig.env.settle();
+    rig.select_three();
+    let mut own = second();
+    own.raw.source = 1;
+    own.raw.profile = 1;
+    rig.edits.set("1.jpg", own.clone());
+
+    rig.apply(&EditAction::PasteLens);
+
+    let mut expected = own;
+    expected.lens = database;
+    expected.raw.profile = 0;
+    assert_eq!(rig.edits.recipe("1.jpg"), expected);
+}
+
+#[test]
 fn paste_and_a_preset_keep_the_lens_correction_of_each_photo() {
     let mut rig = Rig::uncopied();
     copied_with_lens(&mut rig);

@@ -413,6 +413,8 @@ pub fn create_main_view_model(
     view_model.set_search_store(Arc::clone(&searches));
     // Rust-only (E3): edited photos are shown with their edit. Without `edits.json` this costs one stat per folder.
     view_model.set_develop(services.edit_source()?, Arc::new(render_platform_image));
+    // Rust-only: the lens database is read when a photo with its switch on, or the lens panel, first asks.
+    view_model.set_lens_database(services.lens_backend());
     // Rust-only: nothing is decoded until a RAW is developed from its sensor data.
     view_model.set_raw_sensor(raw_sensor_backend(&services.decoder_deps(), &libraw_probe()));
     // Rust-only (E5): read when edit mode opens, not here.

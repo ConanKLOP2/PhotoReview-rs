@@ -511,7 +511,13 @@ impl Plan {
         if src.width().max(src.height()) < TEXTURE_MIN_LONG_SIDE {
             presence.texture = 0;
         }
-        let falloff = Falloff::of(&look.lens, look.lens_profile(), src.width(), src.height());
+        let falloff = Falloff::of(
+            &look.lens,
+            look.lens_profile(),
+            look.database_profile(),
+            src.width(),
+            src.height(),
+        );
         let masks = match &look.locals {
             Some(locals) => {
                 let ranges = ranges_of(src, &locals.masks, look.raw.clamped(), cached)?;
@@ -546,7 +552,13 @@ impl Plan {
             || masks.as_ref().is_some_and(MaskStage::paints);
         let shape = look.geometry.clamped();
         let (full, rect) = look.kept(src.width(), src.height());
-        let warp = Warp::of(&look.lens, look.lens_profile(), src.width(), src.height());
+        let warp = Warp::of(
+            &look.lens,
+            look.lens_profile(),
+            look.database_profile(),
+            src.width(),
+            src.height(),
+        );
         let positions = Positions::of(src.width(), src.height(), rect, shape).warped(warp);
         let wanted = look.develop.detail.clamped();
         // What the masks add by place to a detail stage on the pixels at `positions`.

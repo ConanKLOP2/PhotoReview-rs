@@ -31,14 +31,16 @@ use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
-use pr_core::text::eq_ignore_case;
+use pr_core::text::{eq_ignore_case, ignore_case_key};
 use pr_imaging::develop::neutral::{NeutralError, WhiteBalance, pick_white_balance};
 use pr_imaging::develop::{ProfileRefusal, ProfileState};
 
+use super::batch_edit::with_lens;
 use super::masks::{BrushSettings, MaskTool, SpotFinder, SpotSearch, find_spot_source};
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::{EditHandle, EditLook, EditSource, LOCALS_LOST, is_photo_changed};
 use crate::coordinators::latest_job::LatestJob;
+use crate::coordinators::lens_lookup::{LensAnswers, LensFound};
 use crate::coordinators::raw_sensor::RawState;
 use crate::coordinators::zoom_detail::{IndicatorDelay, catch_job, default_indicator_delay};
 use crate::input::primitives::PointD;
@@ -91,6 +93,19 @@ enum PresetJob {
         /// The preset the user agreed to replace. Boxed to keep the job small.
         replacing: Option<Box<Preset>>,
     },
+}
+
+/// What the Lens corrections panel shows of the lens database.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LensDatabaseInfo {
+    /// The switch of the recipe.
+    pub on: bool,
+    /// The recipe asks for the lens profile inside the file, which goes first.
+    pub file_profile: bool,
+    /// What the database says about the photo; `None` until it was looked up.
+    pub found: Option<LensFound>,
+    /// The photo is developed from its sensor data; else the camera may have corrected the picture already.
+    pub sensor: bool,
 }
 
 /// What a worker of edit mode reports.
@@ -468,7 +483,7 @@ impl MainViewModel {
                 let Some(lens) = self.edit.clipboard.lens() else {
                     return ChangeSet::default();
                 };
-                self.change_edit(Gesture::Step, move |_, recipe| EditRecipe { lens, ..recipe })
+                self.change_edit(Gesture::Step, move |_, recipe| with_lens(&recipe, lens))
             }
             EditAction::ApplyPreset(values) => {
                 let values = values.clone();
@@ -887,13 +902,71 @@ impl MainViewModel {
         let profile = i32::from(!info.on);
         self.change_edit(Gesture::Step, move |_, mut recipe| {
             recipe.raw.profile = profile;
+            // One of the two corrects the lens.
+            if profile > 0 {
+                recipe.lens.database = 0;
+            }
             recipe
         })
     }
 
-    /// `look` with the lens profile of the photo on screen, so that a place on screen is found on the photo.
+    /// `None`: no lens database is connected, or no recipe is open.
+    pub fn lens_database_info(&self) -> Option<LensDatabaseInfo> {
+        let lens = self.presenter.lens_answers()?;
+        let session = self.edit.session.as_ref()?;
+        let recipe = &session.handle.as_ref()?.recipe;
+        let sensor = recipe.raw.is_on() && is_raw_path(&session.photo);
+        Some(LensDatabaseInfo {
+            on: recipe.lens.database > 0,
+            file_profile: recipe.raw.is_on() && recipe.raw.profile > 0,
+            found: lens.known(&ignore_case_key(&session.photo)),
+            sensor,
+        })
+    }
+
+    /// Switches the correction by the lens database on or off, as one step. It is only switched on for a photo the
+    /// database has a profile for, and switching it on switches the lens profile of the file off.
+    pub fn lens_database_toggle(&mut self, photo: &str, folder_epoch: i64) -> ChangeSet {
+        if !self.takes_commands_for(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        let Some(info) = self
+            .lens_database_info()
+            .filter(|info| info.on || matches!(info.found, Some(LensFound::Found { .. })))
+        else {
+            return ChangeSet::default();
+        };
+        let on = !info.on;
+        self.change_edit(Gesture::Step, move |_, mut recipe| {
+            recipe.lens.database = i8::from(on);
+            if on {
+                recipe.raw.profile = 0;
+            }
+            recipe
+        })
+    }
+
+    /// The open photo, when the lens database has no answer for it yet or could not read it: for the panel that shows
+    /// the answer.
+    pub(crate) fn lens_lookup_wanted(&self) -> Option<(Arc<LensAnswers>, String)> {
+        let lens = self.presenter.lens_answers()?;
+        let session = self.edit.session.as_ref().filter(|session| session.handle.is_some())?;
+        (!lens.has_answer(&ignore_case_key(&session.photo))).then(|| (Arc::clone(lens), session.photo.clone()))
+    }
+
+    /// The panel read the photo: a picture rendered while it could not be read is rendered again.
+    pub(crate) fn redo_missed_lens(&mut self) {
+        self.presenter.redo_missed_lens();
+    }
+
+    /// `look` with the lens profiles of the photo on screen, so that a place on screen is found on the photo.
     pub(super) fn placed_look(&self, mut look: EditLook) -> EditLook {
         look.profile = self.presenter.raw_profile().usable().cloned();
+        look.database = self
+            .edit_photo()
+            .zip(self.presenter.lens_answers())
+            .and_then(|(photo, lens)| lens.known(&ignore_case_key(photo)))
+            .and_then(|found| found.profile());
         look
     }
 

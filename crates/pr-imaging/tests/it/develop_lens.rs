@@ -259,6 +259,7 @@ fn screen_and_export_give_the_same_bytes_with_every_lens_value() {
         falloff: 50,
         falloff_mid: 5,
         defringe: 100,
+        database: 0,
     };
     let painted_only = LensRecipe {
         falloff: 50,

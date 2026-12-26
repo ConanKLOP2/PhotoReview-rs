@@ -109,6 +109,7 @@ pub struct PanelStates {
     pub histogram: histogram::State,
     pub folders: folders::State,
     pub keywords: keywords::State,
+    pub lens: lens::State,
 }
 
 /// Tells the panels with workers whether they are on screen.
@@ -119,6 +120,7 @@ pub(crate) fn want(vm: &mut MainViewModel, visible: &[PanelKind]) -> ChangeSet {
     result.merge(searches::want(vm, visible.contains(&PanelKind::Searches)));
     result.merge(library_roots::want(vm, visible.contains(&PanelKind::LibraryRoots)));
     result.merge(versions::want(vm, visible.contains(&PanelKind::Versions)));
+    result.merge(lens::want(vm, visible.contains(&PanelKind::Lens)));
     // A drag cannot outlive its slider (the panel is closed or gone in mid-drag).
     // The crop frame is dragged without that panel.
     let holder = vm.edit_drag_panel();

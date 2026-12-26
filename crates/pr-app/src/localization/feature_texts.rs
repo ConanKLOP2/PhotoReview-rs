@@ -7,6 +7,8 @@ use crate::viewmodels::edit::{CROP_RATIOS, EditParam, MixAxis, MixBand, RawField
 use pr_core::edit::recipe::LENS_MIDPOINT_LIMIT;
 use pr_imaging::develop::ProfileRefusal;
 
+use crate::coordinators::lens_lookup::LensRefusal;
+
 /// Which value a key changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueText {
@@ -296,6 +298,20 @@ pub enum FeatureText<'a> {
     LensProfileTip,
     /// Why the profile of the file is not used.
     LensProfileRefused(ProfileRefusal),
+    /// The switch of the lens database.
+    LensDatabaseSwitch,
+    /// The lens the database found.
+    LensDatabaseName {
+        name: &'a str,
+    },
+    /// The photo is being looked up.
+    LensDatabaseLooking,
+    /// Why the database gives no profile.
+    LensDatabaseRefused(LensRefusal),
+    /// A found lens, on a picture the camera made.
+    LensDatabaseCameraCorrected,
+    /// The switch is on, but the profile inside the file goes first.
+    LensDatabaseFileProfile,
     /// The preview is shown while the sensor data is decoded.
     RawDeveloping,
     /// The full view is made from reduced sensor data.
@@ -913,6 +929,23 @@ pub fn english(text: FeatureText<'_>) -> String {
         }
         FeatureText::RawUnavailable { reason } => format!("Not available: {reason}"),
         FeatureText::RawPairHint => "To develop from sensor data, show the RAW of this pair.".to_owned(),
+        FeatureText::LensDatabaseSwitch => "Correct with the lens database".to_owned(),
+        FeatureText::LensDatabaseName { name } => format!("Lens: {name}"),
+        FeatureText::LensDatabaseLooking => "Looking up the lens...".to_owned(),
+        FeatureText::LensDatabaseRefused(reason) => match reason {
+            LensRefusal::Unreadable => "The photo could not be read.",
+            LensRefusal::NotInstalled => "The lens data is not installed.",
+            LensRefusal::NoCamera => "The camera of this photo is not known.",
+            LensRefusal::NoLensName => "The photo names no lens.",
+            LensRefusal::UnknownLens => "The lens is not in the data.",
+            LensRefusal::Ambiguous => "Several lenses fit.",
+            LensRefusal::OutsideFocal => "The data does not cover this focal length.",
+            LensRefusal::NotRectilinear => "Not a rectilinear lens.",
+            LensRefusal::SmallerSensor => "The lens was only measured on a smaller sensor.",
+        }
+        .to_owned(),
+        FeatureText::LensDatabaseCameraCorrected => "The camera may already have corrected this picture.".to_owned(),
+        FeatureText::LensDatabaseFileProfile => "Not used: the lens profile in the file is on.".to_owned(),
         FeatureText::LensProfileSwitch => "Use the lens profile in the file".to_owned(),
         FeatureText::LensProfileTip => {
             "Corrects distortion and corner light as the DNG file describes them, before the sliders.".to_owned()
@@ -1115,6 +1148,23 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::RawCost => "Giải mã dữ liệu cảm biến của tệp RAW: mất vài giây và vài trăm MB bộ nhớ.".to_owned(),
         FeatureText::RawUnavailable { reason } => format!("Không dùng được: {reason}"),
         FeatureText::RawPairHint => "Muốn phát triển từ dữ liệu cảm biến, hãy mở ảnh RAW của cặp này.".to_owned(),
+        FeatureText::LensDatabaseSwitch => "Chỉnh theo cơ sở dữ liệu ống kính".to_owned(),
+        FeatureText::LensDatabaseName { name } => format!("Ống kính: {name}"),
+        FeatureText::LensDatabaseLooking => "Đang tìm ống kính...".to_owned(),
+        FeatureText::LensDatabaseRefused(reason) => match reason {
+            LensRefusal::Unreadable => "Không đọc được ảnh.",
+            LensRefusal::NotInstalled => "Chưa cài dữ liệu ống kính.",
+            LensRefusal::NoCamera => "Không nhận ra máy ảnh của ảnh này.",
+            LensRefusal::NoLensName => "Ảnh không ghi tên ống kính.",
+            LensRefusal::UnknownLens => "Ống kính không có trong dữ liệu.",
+            LensRefusal::Ambiguous => "Có nhiều ống kính khớp.",
+            LensRefusal::OutsideFocal => "Dữ liệu không có tiêu cự này.",
+            LensRefusal::NotRectilinear => "Không phải ống kính thẳng (rectilinear).",
+            LensRefusal::SmallerSensor => "Ống kính chỉ được đo trên cảm biến nhỏ hơn.",
+        }
+        .to_owned(),
+        FeatureText::LensDatabaseCameraCorrected => "Máy ảnh có thể đã chỉnh sẵn ảnh này.".to_owned(),
+        FeatureText::LensDatabaseFileProfile => "Không dùng: đang bật hồ sơ ống kính trong tệp.".to_owned(),
         FeatureText::LensProfileSwitch => "Dùng hồ sơ ống kính trong tệp".to_owned(),
         FeatureText::LensProfileTip => {
             "Sửa méo và độ sáng góc theo mô tả trong tệp DNG, trước khi áp các thanh trượt.".to_owned()
@@ -1376,6 +1426,20 @@ mod tests {
             FeatureText::RawCost,
             FeatureText::RawUnavailable { reason: "R." },
             FeatureText::RawPairHint,
+            FeatureText::LensDatabaseSwitch,
+            FeatureText::LensDatabaseName { name: "N" },
+            FeatureText::LensDatabaseLooking,
+            FeatureText::LensDatabaseRefused(LensRefusal::Unreadable),
+            FeatureText::LensDatabaseRefused(LensRefusal::NotInstalled),
+            FeatureText::LensDatabaseRefused(LensRefusal::NoCamera),
+            FeatureText::LensDatabaseRefused(LensRefusal::NoLensName),
+            FeatureText::LensDatabaseRefused(LensRefusal::UnknownLens),
+            FeatureText::LensDatabaseRefused(LensRefusal::Ambiguous),
+            FeatureText::LensDatabaseRefused(LensRefusal::OutsideFocal),
+            FeatureText::LensDatabaseRefused(LensRefusal::NotRectilinear),
+            FeatureText::LensDatabaseRefused(LensRefusal::SmallerSensor),
+            FeatureText::LensDatabaseCameraCorrected,
+            FeatureText::LensDatabaseFileProfile,
             FeatureText::LensProfileSwitch,
             FeatureText::LensProfileTip,
             FeatureText::LensProfileRefused(ProfileRefusal::Unreadable),

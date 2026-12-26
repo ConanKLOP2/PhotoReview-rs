@@ -15,6 +15,7 @@ use std::fmt;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
+use crate::coordinators::lens_lookup::LensBackend;
 use crate::coordinators::raw_sensor::RawSensorBackend;
 use pr_core::abstractions::{DialogService, FileSystem, Log, SkippedEntry};
 use pr_core::catalog::generation::GenerationClock;
@@ -1164,6 +1165,11 @@ impl MainViewModel {
     pub fn set_develop(&mut self, source: Arc<dyn EditSource>, renderer: ToneRenderer) {
         self.set_edit_source(Arc::clone(&source));
         self.presenter.set_develop(source, renderer);
+    }
+
+    /// Rust-only: connects the lens database. Once, before the first photo; nothing is read until a photo asks.
+    pub fn set_lens_database(&mut self, backend: LensBackend) {
+        self.presenter.set_lens_database(backend);
     }
 
     /// Rust-only: connects the decoder of "develop from sensor data". Once, before the first photo.

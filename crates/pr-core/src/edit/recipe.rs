@@ -362,6 +362,9 @@ pub struct LensRecipe {
     pub falloff_mid: i8,
     /// `0..=100`: how much of a purple fringe is greyed.
     pub defringe: i8,
+    /// 1: the photo is corrected by the profile of its lens in the lens database. A lens profile inside the file
+    /// ([`RawRecipe::profile`]) goes before it.
+    pub database: i8,
 }
 
 impl LensRecipe {
@@ -378,6 +381,7 @@ impl LensRecipe {
             falloff,
             falloff_mid: if falloff == 0 { 0 } else { ColorMix::level(midpoint) },
             defringe: level(self.defringe.max(0)),
+            database: self.database.clamp(0, 1),
         }
     }
 

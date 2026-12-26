@@ -140,6 +140,26 @@ impl fmt::Debug for ExifReaders {
     }
 }
 
+impl ExifReaders {
+    /// The reader of the kind of file `photo` is.
+    fn for_photo(&self, photo: &str) -> &Arc<dyn ExifReader> {
+        if extension_in(JPEG_EXTENSIONS, get_extension(photo)) {
+            &self.jpeg
+        } else if is_raw_path(photo) {
+            &self.raw
+        } else {
+            &self.other
+        }
+    }
+}
+
+/// Rust-only: the three readers as one, for a caller that reads any photo (the lens lookup).
+impl ExifReader for ExifReaders {
+    fn read_exif(&self, path: &str, priority: SourceReadPriority) -> ExifRead {
+        self.for_photo(path).read_exif(path, priority)
+    }
+}
+
 /// The production [`MetadataSource`].
 pub struct PhotoMetadataSource {
     file_system: Arc<dyn FileSystem>,
@@ -168,16 +188,6 @@ impl PhotoMetadataSource {
             readers,
         }
     }
-
-    fn reader(&self, photo: &str) -> &Arc<dyn ExifReader> {
-        if extension_in(JPEG_EXTENSIONS, get_extension(photo)) {
-            &self.readers.jpeg
-        } else if is_raw_path(photo) {
-            &self.readers.raw
-        } else {
-            &self.readers.other
-        }
-    }
 }
 
 impl CheckedMetadataSource for PhotoMetadataSource {
@@ -186,7 +196,7 @@ impl CheckedMetadataSource for PhotoMetadataSource {
     }
 
     fn try_exif(&self, photo: &str) -> io::Result<Option<ExifMeta>> {
-        match self.reader(photo).read_exif(photo, SourceReadPriority::Preload) {
+        match self.readers.read_exif(photo, SourceReadPriority::Preload) {
             ExifRead::Found(summary) => Ok(Some(exif_meta(&summary))),
             ExifRead::Absent => Ok(None),
             ExifRead::Failed => Err(io::Error::other("the EXIF could not be read")),
@@ -210,7 +220,7 @@ impl MetadataSource for PhotoMetadataSource {
         if let Some(known @ (ExifRead::Found(_) | ExifRead::Absent)) = (self.cached)(photo) {
             return known.summary().map(exif_meta);
         }
-        self.reader(photo)
+        self.readers
             .read_exif(photo, SourceReadPriority::Preload)
             .summary()
             .map(exif_meta)
