@@ -126,13 +126,16 @@ fn tensor(shape: &[i64], data: TensorData) -> Result<Tensor, Refusal> {
 
 impl Worker<'_> {
     fn open(&mut self, request: &RunRequest, key: &Key) -> Result<Session, Refusal> {
-        let refused = |text: String| (FailureKind::ModelRefused, text);
         let model = Path::new(&request.model);
-        let unreadable = |e: io::Error| refused(format!("cannot read the model: {e}"));
+        // Not a refusal: the app deletes a refused model, and nothing has been compared yet.
+        let unreadable = |e: io::Error| other(format!("cannot read the model: {e}"));
         let _unchanged = open_unchanging(model).map_err(unreadable)?;
         let (_, digest) = file_digest(model).map_err(unreadable)?;
         if !hex(&digest).eq_ignore_ascii_case(&request.sha256) {
-            return Err(refused("the model file does not have the expected SHA-256".to_owned()));
+            return Err((
+                FailureKind::ModelRefused,
+                "the model file does not have the expected SHA-256".to_owned(),
+            ));
         }
         session::check_runtime(self.exe_dir).map_err(|f| other(f.message))?;
         let mut log = Log::stderr();

@@ -56,4 +56,16 @@ foreach ($length in @(0,1,60,63,65,85,89,217,349,399,419)) {
     [Array]::Copy($valid,$bytes,$length)
     Assert-Rejected $bytes "truncated at $length"
 }
-Write-Output 'PASS: synthetic PE resources, 4 signatures, 2 RVA bounds, 11 truncations (18 checks)'
+# Assert-ReleaseAmd64, the check of the AI worker: each signature and a short file must be rejected.
+Assert-ReleaseAmd64 (New-PeFixture)
+foreach ($at in @(0,64,68,88)) {
+    $bytes = New-PeFixture
+    $bytes[$at] = 0
+    $rejected = $false
+    try { Assert-ReleaseAmd64 $bytes } catch { $rejected = $true }
+    if (-not $rejected) { throw "Accepted invalid worker: signature at $at" }
+}
+$rejected = $false
+try { Assert-ReleaseAmd64 ([byte[]]::new(63)) } catch { $rejected = $true }
+if (-not $rejected) { throw 'Accepted a truncated worker' }
+Write-Output 'PASS: synthetic PE resources, 4 signatures, 2 RVA bounds, 11 truncations, worker header'

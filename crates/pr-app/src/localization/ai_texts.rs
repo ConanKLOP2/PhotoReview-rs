@@ -385,8 +385,8 @@ pub fn failure_text(language_code: &str, failure: &AiFailure) -> Option<String> 
             "Công cụ AI cần Windows 10 bản 1903 trở lên",
         ),
         AiFailure::Unavailable(AiUnavailable::FilesMissing) => (
-            "Files of the AI tools are missing: install the app again",
-            "Thiếu tệp của công cụ AI: hãy cài lại ứng dụng",
+            "This build of the app has no AI tools",
+            "Bản này của ứng dụng không có công cụ AI",
         ),
         AiFailure::Unavailable(AiUnavailable::NotInstalled) => ("The model is not installed", "Chưa cài mô hình"),
         AiFailure::NotEnoughMemory { needed, free } => {

@@ -49,14 +49,18 @@ try {
         Copy-Item -LiteralPath (Join-Path $repo "tools/$name") -Destination $tools
     }
     # Only the PE call is substituted in fixture packaging tests. Linked PE tests use the real writer/parser.
-    Write-Utf8 (Join-Path $tools 'release-pe.ps1') 'function Assert-ReleasePe($Path,$Version) { if ($Version -cne ''1.2.3'') { throw ''wrong fixture PE version'' } }'
+    Write-Utf8 (Join-Path $tools 'release-pe.ps1') 'function Assert-ReleasePe($Path,$Version) { if ($Version -cne ''1.2.3'') { throw ''wrong fixture PE version'' } }; function Assert-ReleaseAmd64([byte[]]$Bytes) { }'
     $cache = Join-Path $fixture 'target/release-inputs'
     [void][IO.Directory]::CreateDirectory($cache)
     $rawPackage = Join-Path $cache 'LibRaw-0.22.2-Win64.zip'
     $jpegPackage = Join-Path $cache 'libjpeg-turbo-native-windows.3.0.0.nupkg'
     Make-Zip $rawPackage @{ 'LibRaw-0.22.2/bin/libraw.dll'='fixture raw'; 'LibRaw-0.22.2/src/raw.cpp'='fixture source' }
     Make-Zip $jpegPackage @{ 'lib/net6.0/Turbojpeg.dll'='fixture jpeg' }
-    foreach ($pair in @(@('libraw',$rawPackage,'fixture raw'),@('turbojpeg',$jpegPackage,'fixture jpeg'))) {
+    $ortPackage = Join-Path $cache 'microsoft.ml.onnxruntime.directml.1.24.4.nupkg'
+    $dmlPackage = Join-Path $cache 'microsoft.ai.directml.1.15.4.nupkg'
+    Make-Zip $ortPackage @{ 'runtimes/win-x64/native/onnxruntime.dll'='fixture ort'; 'LICENSE'='ort licence'; 'ThirdPartyNotices.txt'='ort notices' }
+    Make-Zip $dmlPackage @{ 'bin/x64-win/DirectML.dll'='fixture dml'; 'LICENSE.txt'='dml licence'; 'LICENSE-CODE.txt'='dml code'; 'ThirdPartyNotices.txt'='dml notices' }
+    foreach ($pair in @(@('libraw',$rawPackage,'fixture raw'),@('turbojpeg',$jpegPackage,'fixture jpeg'),@('onnxruntime',$ortPackage,'fixture ort'),@('directml',$dmlPackage,'fixture dml'))) {
         Write-Utf8 (Join-Path $fixture "native/$($pair[0]).package.sha256") (Get-FileHash -LiteralPath $pair[1] -Algorithm SHA256).Hash
         $tmp = Join-Path $scratch 'bytes'
         Write-Utf8 $tmp $pair[2]
@@ -74,7 +78,7 @@ try {
     Write-Utf8 $badPin '# not reviewed'
     Reject { & $fetch } 'reviewed SHA-256' 'missing package pin is fatal before network'
     Write-Utf8 $badPin $originalPin
-    foreach ($file in @('native/libraw/LICENSE.LGPL','native/libraw/LICENSE.CDDL','native/libraw/NOTICE.txt','native/turbojpeg/NOTICE.txt','LICENSE','THIRD-PARTY-NOTICES.md','assets/languages/en.json','assets/languages/vi.json','assets/lensfun/db/lenses.xml','assets/lensfun/db/timestamp.txt','assets/lensfun/COPYING.CC_BY-SA_3.0','assets/lensfun/SOURCE.md','target/release/PhotoReviewRs.exe')) {
+    foreach ($file in @('native/libraw/LICENSE.LGPL','native/libraw/LICENSE.CDDL','native/libraw/NOTICE.txt','native/turbojpeg/NOTICE.txt','LICENSE','THIRD-PARTY-NOTICES.md','assets/languages/en.json','assets/languages/vi.json','assets/lensfun/db/lenses.xml','assets/lensfun/db/timestamp.txt','assets/lensfun/COPYING.CC_BY-SA_3.0','assets/lensfun/SOURCE.md','target/release/PhotoReviewRs.exe','target/release/PhotoReviewAi.exe')) {
         Write-Utf8 (Join-Path $fixture $file) "fixture $file"
     }
     $size = (Get-Item -LiteralPath (Join-Path $fixture 'target/release/PhotoReviewRs.exe')).Length
@@ -90,6 +94,20 @@ try {
     }
     Assert (-not (Test-Path -LiteralPath (Join-Path $stage 'Lensfun/db/timestamp.txt'))) 'stage ships only the data files of the lens database'
     $verify = Join-Path $tools 'verify-release-native.ps1'
+    foreach ($name in @('PhotoReviewAi.exe','onnxruntime.dll','DirectML.dll','onnxruntime-LICENSE.txt','DirectML-LICENSE.txt')) {
+        $path = Join-Path $stage $name
+        $kept = Join-Path $scratch 'kept'
+        Move-Item -LiteralPath $path -Destination $kept
+        Reject { & $verify -ReleaseDirectory $stage -Version '1.2.3' } 'Missing/empty' "a missing $name is fatal"
+        Move-Item -LiteralPath $kept -Destination $path
+    }
+    foreach ($name in @('onnxruntime.dll','DirectML.dll','DirectML-LICENSE.txt')) {
+        $path = Join-Path $stage $name
+        $original = [IO.File]::ReadAllText($path)
+        Write-Utf8 $path 'corrupt'
+        Reject { & $verify -ReleaseDirectory $stage -Version '1.2.3' } 'SHA-256 mismatch' "a changed $name is fatal"
+        Write-Utf8 $path $original
+    }
     $review.native_notices_reviewed=$false
     Write-Utf8 $reviewPath ($review | ConvertTo-Json)
     Reject { & $verify -ReleaseDirectory $stage -Version '1.2.3' } 'review not completed' 'unreviewed notices block release'
@@ -122,7 +140,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $fixture 'assets/lensfun/db/lenses.xml') -Destination $lensFile
     & (Join-Path $tools 'pack-release.ps1') -Tag 'v1.2.3' | Out-Null
     $sums = Get-Content -LiteralPath (Join-Path $fixture 'SHA256SUMS')
-    Assert ($sums.Count -eq 5 -and $sums[-1] -match 'PhotoReviewRs-v1.2.3-win-x64.zip$') 'zip contains exact layout and sums cover exe, DLLs, source and zip'
+    Assert ($sums.Count -eq 8 -and $sums[-1] -match 'PhotoReviewRs-v1.2.3-win-x64.zip$') 'zip contains exact layout and sums cover exe, DLLs, source and zip'
     Write-Utf8 (Join-Path $fixture 'native/release-size.json') '{"min_bytes":null,"max_bytes":null,"measured_commit":null}'
     Reject { & $verify -ReleaseDirectory $stage -Version '1.2.3' } 'measured Rust release' 'unset size bounds fail closed'
     # Exercise the exact inline workflow preflight with fake gh; no GitHub request occurs.

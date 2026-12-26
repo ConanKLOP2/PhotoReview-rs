@@ -61,6 +61,18 @@ fn serve_greets_refuses_another_file_and_ends_with_its_pipe() {
     assert_eq!(reply.kind, Kind::Failed);
     assert_eq!(protocol::failure(&reply.text).0, FailureKind::ModelRefused);
 
+    // A file that cannot be read has not been compared: the app must not delete it as damaged.
+    let unread = RunRequest {
+        model: format!("{exe}.absent"),
+        ..request
+    };
+    stdin
+        .write_all(&frame(Kind::Run, serde_json::to_string(&unread).unwrap()))
+        .unwrap();
+    let reply = receive.recv_timeout(LIMIT).unwrap().unwrap();
+    assert_eq!(reply.kind, Kind::Failed);
+    assert_eq!(protocol::failure(&reply.text).0, FailureKind::Other);
+
     drop(stdin);
     // The end of stdout means the process is gone.
     assert_eq!(receive.recv_timeout(LIMIT).unwrap(), None);

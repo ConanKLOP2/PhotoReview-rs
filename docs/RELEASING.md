@@ -38,6 +38,24 @@ still needs review. Never add DLLs to Git. Local native testing can continue to 
 existing [stage-native script](../tools/dev/stage-native.ps1); hosted release runners use
 the pinned fetcher and do not need the C# checkout.
 
+## AI tools
+
+The zip holds `PhotoReviewAi.exe` (built from `pr-ai-worker`), `onnxruntime.dll` 1.24.4, `DirectML.dll` 1.15.4 and their
+licence files; no model. The workflow runs `PhotoReviewAi.exe check` in the staged folder, which loads both DLLs.
+`onnxruntime.dll` imports `MSVCP140.dll`, `MSVCP140_1.dll`, `VCRUNTIME140.dll` and `VCRUNTIME140_1.dll` (`DirectML.dll`
+imports none of them). The zip ships none of the four: like the app and `libraw.dll`, the AI tools use the Microsoft Visual
+C++ 2015-2022 x64 runtime of the machine. The `check` step cannot notice a machine without it, because the hosted runner
+has it installed. The worker is linked with `/DEPENDENTLOADFLAG:0x800` like the app, so a `vcruntime140.dll` beside it is
+not used (`pr-ai-worker` test `exe_imports`, run by the workflow on the shipped exe). The flag does not cover what
+`onnxruntime.dll` and `DirectML.dll` themselves import (the `MSVCP140*` DLLs, `dbghelp.dll`, `d3d12.dll` and so on), as with
+`libraw.dll`: a copy planted beside the app can still be loaded. The worker has no version resource and no size bounds.
+Before a release:
+
+- confirm the authors to credit for the four models in `THIRD-PARTY-NOTICES.md`, and the RawNIND licence
+  (`assets/ai/models.json` says CC BY 4.0, `tools/ai/trial-inputs.json` says unknown);
+- decide where the model files are published: without a `url` in `assets/ai/models.json` a user can only use
+  **Install from file**, and the app does not say which file it expects.
+
 ## Build and verify locally
 
 Use Windows PowerShell 5.1 with `powershell -NoProfile -ExecutionPolicy Bypass -File`
@@ -47,8 +65,11 @@ for the scripts. Set `CARGO_TARGET_DIR` to this worktree's target directory,
 
 ```powershell
 cargo build --release --locked -p pr-shell
+cargo build --release --locked -p pr-ai-worker
 $env:PHOTOREVIEW_RS_RESOURCE_EXE = Join-Path $env:CARGO_TARGET_DIR 'release/PhotoReviewRs.exe'
 cargo test -p pr-shell --locked --test build_version_info --test build_res_writer --test exe_resources --test exe_dll_imports
+$env:PHOTOREVIEW_RS_AI_EXE = Join-Path $env:CARGO_TARGET_DIR 'release/PhotoReviewAi.exe'
+cargo test -p pr-ai-worker --locked --test it -- exe_imports
 ./tools/fetch-release-native.ps1
 ./tools/fetch-release-native.ps1 -Verify
 ./tools/stage-release.ps1 -Version X.Y.Z
@@ -58,11 +79,11 @@ cargo test -p pr-shell --locked --test build_version_info --test build_res_write
 
 `-Verify` is offline and read-only. Both package pins must be valid before download;
 package hashes precede extraction; every archive name is checked before any entry is
-written; both DLL hashes precede staging. No fallback to a system DLL exists. The stage
-verifier enforces a complete file allowlist, baseline DLL/source hashes, exact notice and
+written; every DLL hash precedes staging. No fallback to a system DLL exists. The stage
+verifier enforces a complete file allowlist, pinned DLL/source hashes, exact notice and
 catalog bytes, measured exe-size policy, icon/manifest types and actual PE version.
 Packing compares zip file entries to the verified stage and writes SHA256SUMS for the
-exe, DLLs, source archive and zip. The source archive inside the zip is a durable source
+two exes, DLLs, source archive and zip. The source archive inside the zip is a durable source
 asset; release notes identify its exact upstream name/hash.
 
 Run `tools/dev/test/release-selftest.ps1`, `tools/dev/test/release-workflow-selftest.ps1` and

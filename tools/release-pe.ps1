@@ -21,6 +21,13 @@ function Get-ReleasePeResources([byte[]]$Bytes) {
     for ($i=0; $i -lt $count; $i++) { $types += U32 ($resourceBase+16+8*$i) }
     return ,$types
 }
+# The AI worker has no resources or version of its own: only that it is a 64-bit Windows program.
+function Assert-ReleaseAmd64([byte[]]$Bytes) {
+    if ($Bytes.Length -lt 64 -or [BitConverter]::ToUInt16($Bytes,0) -ne 0x5a4d) { throw 'Not an MZ executable' }
+    $pe = [long][BitConverter]::ToUInt32($Bytes,60)
+    if ($pe + 26 -gt $Bytes.Length -or [BitConverter]::ToUInt32($Bytes,[int]$pe) -ne 0x4550 -or
+        [BitConverter]::ToUInt16($Bytes,[int]$pe+4) -ne 0x8664 -or [BitConverter]::ToUInt16($Bytes,[int]$pe+24) -ne 0x20b) { throw 'Not an AMD64 PE32+' }
+}
 function Assert-ReleasePe([string]$Path, [string]$Version) {
     $types = Get-ReleasePeResources ([IO.File]::ReadAllBytes($Path))
     foreach ($type in @(14,16,24)) { if ($types -notcontains $type) { throw "Missing PE resource type $type" } }
