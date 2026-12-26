@@ -97,6 +97,8 @@ pub enum Command {
     KeepRatio,
     /// Turns the photo by this many quarter turns clockwise.
     Turn(i32),
+    /// Switches the lens profile inside the file on or off.
+    LensProfile,
 }
 
 pub fn key(_revisions: &Revisions) -> Option<Revisions> {
@@ -245,6 +247,7 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         Command::Crop => vm.toggle_crop(),
         Command::KeepRatio => vm.toggle_crop_ratio(),
         Command::Turn(turns) => vm.edit_turn(photo, epoch, turns),
+        Command::LensProfile => vm.lens_profile_toggle(photo, epoch),
     }
 }
 

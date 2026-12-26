@@ -21,7 +21,9 @@ use pr_imaging::decode_types::{
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::raw_base::make_base;
 use pr_imaging::develop::render::{render_look, render_look_owned};
-use pr_imaging::develop::{CropRecipe, LensRecipe, Look, RawRecipe, RenderScale, ToneRecipe};
+use pr_imaging::develop::{
+    CropRecipe, LensProfile, LensRecipe, Look, ProfileRefusal, ProfileState, RawRecipe, RenderScale, ToneRecipe,
+};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
 use pr_imaging::raw_linear::{HighlightMode, LinearImage, LinearRawDecoder};
 use pr_platform_win::wic::export_exif::ExportExif;
@@ -952,8 +954,8 @@ fn an_existing_version_file_is_kept_and_the_next_name_is_used() {
 
 const RAW_SOURCE: &str = r"C:\photos\a.cr3";
 
-/// The sensor data; `None`: the decode fails.
-struct Linear(Option<LinearImage>);
+/// The sensor data; `None`: the decode fails. The second value is what the file says about its lens profile.
+struct Linear(Option<LinearImage>, ProfileState);
 
 /// A 6 x 4 mid grey.
 fn sensor_data() -> LinearImage {
@@ -976,6 +978,10 @@ impl LinearRawDecoder for Linear {
             message: "broken".to_owned(),
         })
     }
+
+    fn lens_profile(&self, _request: &DecodeRequest, _width: i32, _height: i32) -> ProfileState {
+        self.1.clone()
+    }
 }
 
 fn from_sensor() -> ExportRequest {
@@ -997,7 +1003,7 @@ fn a_raw_from_sensor_data_is_exported_at_full_size_and_never_from_its_preview() 
     disk.add_file(RAW_SOURCE, b"sensor");
     let preview = Arc::new(Decoder::default());
     let (exporter, encoded) = exporter(disk, Arc::clone(&preview));
-    let exporter = exporter.with_linear(Arc::new(Linear(Some(sensor_data()))));
+    let exporter = exporter.with_linear(Arc::new(Linear(Some(sensor_data()), ProfileState::None)));
     let request = from_sensor();
 
     let exported = run(&exporter, &request).expect("export");
@@ -1015,7 +1021,7 @@ fn a_raw_whose_sensor_data_cannot_be_decoded_is_not_exported() {
     let preview = Arc::new(Decoder::default());
     let (without, encoded_without) = exporter(disk.clone(), Arc::clone(&preview));
     let (failing, encoded_failing) = exporter(disk, Arc::clone(&preview));
-    let failing = failing.with_linear(Arc::new(Linear(None)));
+    let failing = failing.with_linear(Arc::new(Linear(None, ProfileState::None)));
 
     assert!(matches!(run(&without, &from_sensor()), Err(ExportFailure::Decode(_))));
     assert_eq!(
@@ -1079,7 +1085,7 @@ fn spots_masks_and_lens_values_are_exported_on_the_sensor_picture() {
     disk.add_file(RAW_SOURCE, b"sensor");
     let preview = Arc::new(Decoder::default());
     let (exporter, encoded) = exporter(disk, Arc::clone(&preview));
-    let exporter = exporter.with_linear(Arc::new(Linear(Some(sensor.clone()))));
+    let exporter = exporter.with_linear(Arc::new(Linear(Some(sensor.clone()), ProfileState::None)));
     let mut request = request(RAW_SOURCE);
     request.edit = Look::of(&recipe);
 
@@ -1098,4 +1104,53 @@ fn spots_masks_and_lens_values_are_exported_on_the_sensor_picture() {
         "every edit is in the export"
     );
     assert!(encoded[0] != without_spot.bytes().expect("bytes"), "the spot too");
+}
+
+#[test]
+fn an_export_applies_the_lens_profile_as_the_screen_does_and_refuses_without_it() {
+    // Columns of changing grey, so that a bent picture shows.
+    let sensor = LinearImage {
+        width: 64,
+        height: 48,
+        rgb: (0..64 * 48)
+            .flat_map(|at: u32| {
+                let value = u16::try_from((at % 64) * 1000).expect("sample");
+                [value; 3]
+            })
+            .collect(),
+        scale: 1.0,
+    };
+    let profile = Arc::new(LensProfile {
+        warp: Some([[1.0, -0.1, 0.0, 0.0]; 3]),
+        vignette: Some([0.3, 0.0, 0.0, 0.0, 0.0]),
+        vignette_after_warp: true,
+    });
+    let disk = disk();
+    disk.add_file(RAW_SOURCE, b"sensor");
+    let (with, encoded) = exporter(disk.clone(), Arc::new(Decoder::default()));
+    let with = with.with_linear(Arc::new(Linear(
+        Some(sensor.clone()),
+        ProfileState::Usable(Arc::clone(&profile)),
+    )));
+    let mut request = from_sensor();
+    request.edit.raw.profile = 1;
+
+    run(&with, &request).expect("export");
+
+    let base = make_base(&sensor, &request.edit.raw, i64::MAX).expect("base");
+    let look = Look {
+        profile: Some(profile),
+        ..request.edit.clone()
+    };
+    let screen = render_look(&base, &look).expect("render").expect("a new picture");
+    assert_eq!(*lock(&encoded), [screen.bytes().expect("bytes").to_vec()]);
+    assert_ne!(screen.bytes().expect("bytes"), base.bytes().expect("bytes"));
+
+    for state in [ProfileState::None, ProfileState::Refused(ProfileRefusal::Damaged)] {
+        let (without, encoded) = exporter(disk.clone(), Arc::new(Decoder::default()));
+        let without = without.with_linear(Arc::new(Linear(Some(sensor.clone()), state)));
+
+        assert!(matches!(run(&without, &request), Err(ExportFailure::Decode(_))));
+        assert!(lock(&encoded).is_empty());
+    }
 }

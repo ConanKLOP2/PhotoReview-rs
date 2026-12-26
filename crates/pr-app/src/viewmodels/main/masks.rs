@@ -320,7 +320,7 @@ impl MainViewModel {
         if !self.is_masking() || self.is_before_shown() {
             return None;
         }
-        let look = EditLook::of(&self.edit_recipe()?);
+        let look = self.placed_look(EditLook::of(&self.edit_recipe()?));
         let (width, height) = self.presenter.uncropped_size()?;
         let shown = (
             self.presenter.current_original_width(),

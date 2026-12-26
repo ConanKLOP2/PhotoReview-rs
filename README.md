@@ -79,6 +79,12 @@ The last button of the toolbar switches between the Classic layout (the default,
 
 Develop has the values of the quick edit as sliders (double click resets one), a graph of the tone curve, turn and straighten with a grid, a "Colour mix" panel (tabs Hue, Saturation and Luminance with a slider for each of eight colours; a dot marks a tab with a change), the panels "Sharpness and noise" (sharpening with radius and threshold, noise reduction of brightness and colour) and "Effects" (vignette with midpoint and softness), a History panel (click a step to go back to it), Before/After and presets. These values work on the whole photo; masks and the brush change parts of it. An older version of the app ignores them, on screen and in exports, and does not lose them. Sharpening and noise reduction are best judged at 100 %; while a slider is dragged at 100 % a JPEG shows its preview, so the photo looks softer until the mouse is released. Thumbnails show an edit once its photo was opened, without sharpening and noise reduction. Details: [the ADR](docs/adr/ADR-D-2026-12-24-workspace-panels.md).
 
+**Lens profile of a DNG** (workspace Develop, "Lens corrections"; off by default, per photo): for a DNG developed from sensor data that carries a profile, a switch corrects distortion and dark corners with it. A profile with parts the app does not support is refused with the reason. Tested on self-made files only.
+
+**Settings for other programs** (menu "Quick edit"; off by default): "Save settings to XMP" writes exposure, contrast, highlights, shadows, whites, blacks, vibrance, saturation and the tone curve of the current RAW into its `.xmp`, so that a program such as Lightroom Classic starts from a similar, not equal, look. The app names what is left out and asks first. It never touches settings another program wrote there. "Remove saved settings" takes them out again; Ctrl+Z outside Develop undoes either.
+
+This product includes DNG technology under license by Adobe.
+
 ## Shared assets
 
 Language catalogs and test fixtures come from the C# repo:

@@ -119,6 +119,10 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
             .filter(|field| field.value(&before.raw) != field.value(&after.raw))
             .collect();
         return match changed.as_slice() {
+            // No sensor value changed: the lens profile of the file was switched.
+            [] if before.raw.source == after.raw.source => {
+                feature_texts::text_for(language, FeatureText::LensProfileSwitch)
+            }
             &[field] if before.raw.source == after.raw.source => feature_texts::text_for(
                 language,
                 FeatureText::RawRow {

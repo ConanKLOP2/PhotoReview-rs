@@ -33,10 +33,10 @@ use pr_imaging::decode_types::{
     DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage,
 };
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
-use pr_imaging::develop::RenderScale;
 use pr_imaging::develop::neutral::pick_white_balance;
 use pr_imaging::develop::raw_base::make_base;
 use pr_imaging::develop::render::{LookError, render_look};
+use pr_imaging::develop::{LensProfile, ProfileRefusal, ProfileState, RenderScale};
 use pr_imaging::memory_headroom::MemoryInfo;
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
 use pr_imaging::raw_linear::{HighlightMode, LinearImage, LinearRawDecoder};
@@ -88,6 +88,8 @@ struct Linear {
     picture: Mutex<Option<LinearImage>>,
     /// Decodes wait here: the jobs run on real threads.
     gate: Mutex<Option<Arc<Gate>>>,
+    /// What the file says about its lens profile.
+    profile: Mutex<ProfileState>,
 }
 
 impl Linear {
@@ -124,6 +126,10 @@ impl LinearRawDecoder for Linear {
             rgb: vec![32_768; 4 * 2 * 3],
             scale: 1.0,
         })
+    }
+
+    fn lens_profile(&self, _request: &DecodeRequest, _width: i32, _height: i32) -> ProfileState {
+        lock(&self.profile).clone()
     }
 }
 
@@ -946,4 +952,140 @@ fn a_merge_frees_the_sensor_data() {
     rig.settle();
 
     assert_eq!(rig.decodes(), 2);
+}
+
+/// A RAW in edit mode, developed from [`columns`] of a file that says `profile` about its lens.
+fn developed_with(profile: ProfileState) -> Rig {
+    let mut rig = Rig::editing(&["a.cr3"], None);
+    *lock(&rig.linear.profile) = profile;
+    *lock(&rig.linear.picture) = Some(columns());
+    rig.toggle();
+    rig.settle();
+    rig
+}
+
+fn screen(rig: &Rig) -> Vec<u8> {
+    let image = rig.env.vm.presenter().current_image().expect("an image");
+    let pixels = image.as_pixels().expect("a picture with pixels");
+    pixels.bytes().expect("bytes").to_vec()
+}
+
+fn lens_switch(rig: &Rig) -> Option<pr_app::workspace::panels::lens::ProfileSwitch> {
+    match panels::read(PanelKind::Lens, &rig.env.vm, &ShellSnapshot::default()) {
+        PanelSnapshot::Lens(snapshot) => snapshot.profile,
+        other => panic!("not the lens panel: {other:?}"),
+    }
+}
+
+#[test]
+fn a_file_without_a_lens_profile_has_no_switch() {
+    let rig = developed_with(ProfileState::None);
+
+    assert_eq!(lens_switch(&rig), None);
+}
+
+#[test]
+fn the_lens_profile_is_off_until_its_switch_bends_the_picture_in_one_step() {
+    let profile = LensProfile {
+        warp: Some([[1.0, -0.2, 0.0, 0.0]; 3]),
+        vignette: None,
+        vignette_after_warp: false,
+    };
+    let mut rig = developed_with(ProfileState::Usable(Arc::new(profile)));
+    let switch = lens_switch(&rig).expect("a switch");
+    assert!(!switch.on && switch.refused.is_none());
+    let plain = screen(&rig);
+    let (photo, folder) = rig.target();
+
+    rig.env.vm.lens_profile_toggle(&photo, folder);
+    rig.settle();
+
+    assert!(lens_switch(&rig).expect("a switch").on);
+    assert_eq!(rig.env.vm.edit_recipe().map(|recipe| recipe.raw.profile), Some(1));
+    assert_ne!(screen(&rig), plain);
+    let (states, at) = rig.env.vm.edit_history().expect("steps");
+    assert_eq!((states.len(), at), (3, 2));
+    assert_eq!(rig.decodes(), 1);
+
+    rig.env.vm.lens_profile_toggle(&photo, folder);
+    rig.settle();
+
+    assert_eq!(screen(&rig), plain);
+}
+
+#[test]
+fn a_refused_lens_profile_says_why_and_takes_no_click() {
+    let mut rig = developed_with(ProfileState::Refused(ProfileRefusal::Tangential));
+
+    let switch = lens_switch(&rig).expect("a switch");
+    assert!(!switch.on);
+    assert_eq!(
+        switch.refused.as_deref(),
+        Some("Lens profile not used: it corrects a tilted lens.")
+    );
+
+    let (photo, folder) = rig.target();
+    rig.env.vm.lens_profile_toggle(&photo, folder);
+    rig.settle();
+
+    assert_eq!(rig.env.vm.edit_recipe().map(|recipe| recipe.raw.profile), Some(0));
+}
+
+fn warping() -> ProfileState {
+    ProfileState::Usable(Arc::new(LensProfile {
+        warp: Some([[1.0, -0.2, 0.0, 0.0]; 3]),
+        vignette: None,
+        vignette_after_warp: false,
+    }))
+}
+
+fn from_sensor_with_profile() -> EditRecipe {
+    let mut recipe = from_sensor();
+    recipe.raw.profile = 1;
+    recipe
+}
+
+#[test]
+fn a_photo_seen_again_without_a_decode_keeps_its_lens_profile() {
+    let linear = Linear::default();
+    *lock(&linear.profile) = warping();
+    let mut rig = workspace(&["a.cr3", "b.jpg"], ("a.cr3", &from_sensor_with_profile()), linear);
+    rig.env.vm.toggle_edit_mode();
+    rig.settle();
+    assert!(lens_switch(&rig).expect("a switch").on);
+
+    rig.env.vm.next();
+    rig.settle();
+    rig.env.vm.previous();
+    rig.settle();
+
+    assert_eq!(rig.decodes(), 1);
+    assert!(lens_switch(&rig).expect("a switch").on);
+    let (photo, folder) = rig.target();
+    rig.env.vm.toggle_neutral_pick(&photo, folder);
+    rig.settle();
+    let (look, _) = rig.env.vm.neutral_frame().expect("a frame");
+    assert!(look.profile.is_some());
+}
+
+#[test]
+fn a_lens_profile_that_is_on_can_be_switched_off_whatever_the_file_says() {
+    for state in [ProfileState::Refused(ProfileRefusal::Unreadable), ProfileState::None] {
+        let linear = Linear::default();
+        *lock(&linear.profile) = state.clone();
+        let mut rig = workspace(&["a.cr3"], ("a.cr3", &from_sensor_with_profile()), linear);
+        rig.env.vm.toggle_edit_mode();
+        rig.settle();
+        assert!(lens_switch(&rig).expect("a switch").on, "{state:?}");
+        let (photo, folder) = rig.target();
+
+        rig.env.vm.lens_profile_toggle(&photo, folder);
+        rig.settle();
+
+        assert_eq!(
+            rig.env.vm.edit_recipe().map(|recipe| recipe.raw.profile),
+            Some(0),
+            "{state:?}"
+        );
+    }
 }
