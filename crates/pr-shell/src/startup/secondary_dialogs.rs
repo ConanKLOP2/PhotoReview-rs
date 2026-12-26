@@ -36,7 +36,7 @@ use pr_platform_win::dialogs::folder_dialog::ShellFolderDialog;
 use pr_platform_win::dialogs::native::chrome::NativeDialogChrome;
 use pr_platform_win::dialogs::native::external_editor_product_name;
 use pr_platform_win::dialogs::native::external_editors_dialog::{ExternalEditorsDialog, ExternalEditorsEdit};
-use pr_platform_win::dialogs::native::text_prompt_dialog::TextPromptDialog;
+use pr_platform_win::dialogs::native::text_prompt_dialog::{TextPromptContent, TextPromptDialog};
 use pr_platform_win::dialogs::secondary_window_port::try_read_recovery_entries;
 use pr_platform_win::dialogs::secondary_window_port::{
     ActionProfilesOpener, ExternalEditorsOpener, PreparedDialog, SecondaryWindowDialogs,
@@ -314,11 +314,19 @@ impl SecondaryWindowDialogs for ProductionSecondaryWindowDialogs {
     /// The name half of C# `PromptAddExternalEditor`: `new TextPromptDialog(title, label, initial, chrome)`.
     fn text_prompt(&self, title: &str, label: &str, initial: &str) -> Option<PreparedDialog<Option<String>>> {
         let dialog = TextPromptDialog::new(title, label, initial, self.seams.chrome.clone());
-        let native = dialog.native().clone();
-        Some(PreparedDialog::new(
-            native,
-            Box::new(move |id| if id == ID_OK { dialog.value() } else { None }),
-        ))
+        Some(prepared_text_prompt(dialog))
+    }
+
+    /// Rust-only: the same box, but Apply takes a blank text.
+    fn text_prompt_allow_empty(
+        &self,
+        title: &str,
+        label: &str,
+        initial: &str,
+    ) -> Option<PreparedDialog<Option<String>>> {
+        let content = TextPromptContent::new(title, label, initial).allowing_empty();
+        let dialog = TextPromptDialog::with_content(content, self.seams.chrome.clone());
+        Some(prepared_text_prompt(dialog))
     }
 
     /// C# `PromptDefaultExternalEditor`: `new ListDialog(content, chrome)`; OK answers the selected row (the port checks it against the list).
@@ -523,4 +531,13 @@ pub fn recovery_window_options(
         allow_permanent_delete,
         current_time_text,
     }
+}
+
+/// The finish of a text box: what was typed after Apply.
+fn prepared_text_prompt(dialog: TextPromptDialog) -> PreparedDialog<Option<String>> {
+    let native = dialog.native().clone();
+    PreparedDialog::new(
+        native,
+        Box::new(move |id| if id == ID_OK { dialog.value() } else { None }),
+    )
 }

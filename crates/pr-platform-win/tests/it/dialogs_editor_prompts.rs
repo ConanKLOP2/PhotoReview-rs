@@ -122,3 +122,14 @@ fn text_prompt_items_keep_tab_order_initial_empty_edit_and_default_apply() {
     assert_eq!(items[1].ex_style, 0x200);
     assert_eq!(items[3].style & 0xf, 1);
 }
+
+// Rust-only: the flag of the prompt that may be left blank.
+#[test]
+fn text_prompt_takes_a_blank_box_only_when_it_is_allowed_to() {
+    assert_eq!(prompt::accepted_value("  name ", false), Some("name".to_owned()));
+    assert_eq!(prompt::accepted_value("  name ", true), Some("name".to_owned()));
+    assert_eq!(prompt::accepted_value("", false), None);
+    assert_eq!(prompt::accepted_value(" \t ", false), None);
+    assert_eq!(prompt::accepted_value("", true), Some(String::new()));
+    assert_eq!(prompt::accepted_value(" \t ", true), Some(String::new()));
+}

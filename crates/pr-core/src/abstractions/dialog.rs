@@ -55,6 +55,11 @@ pub trait DialogService {
         let _ = (title, label, initial);
         None
     }
+    /// Rust-only: as [`prompt_text`](Self::prompt_text), but OK with a blank box answers `Some("")`.
+    fn prompt_text_allow_empty(&self, title: &str, label: &str, initial: &str) -> Option<String> {
+        let _ = (title, label, initial);
+        None
+    }
     /// Yes/No or OK/Cancel question; `true` = confirmed.
     fn show_confirmation(&self, title: &str, message: &str) -> bool;
     fn show_message(&self, title: &str, message: &str);

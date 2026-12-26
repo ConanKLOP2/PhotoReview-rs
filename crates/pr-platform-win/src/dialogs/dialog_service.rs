@@ -94,6 +94,10 @@ pub trait SecondaryWindowPort {
     fn prompt_text(&self, _owner: Hwnd, _title: &str, _label: &str, _initial: &str) -> Option<String> {
         None
     }
+    /// Rust-only: [`prompt_text`](Self::prompt_text) that also takes a blank box, as `""`.
+    fn prompt_text_allow_empty(&self, _owner: Hwnd, _title: &str, _label: &str, _initial: &str) -> Option<String> {
+        None
+    }
     /// C# `IDisposable.Dispose` of the router (`SecondaryWindowPortHost` calls it when the port was created): closes every secondary dialog that is still open. Default: nothing.
     fn dispose(&self) {}
 }
@@ -332,6 +336,13 @@ impl DialogService for Win32DialogService {
     /// Rust-only (L8).
     fn prompt_text(&self, title: &str, label: &str, initial: &str) -> Option<String> {
         self.secondary.get()?.prompt_text((self.owner)(), title, label, initial)
+    }
+
+    /// Rust-only.
+    fn prompt_text_allow_empty(&self, title: &str, label: &str, initial: &str) -> Option<String> {
+        self.secondary
+            .get()?
+            .prompt_text_allow_empty((self.owner)(), title, label, initial)
     }
 
     /// C# `PromptRename(request) => Port()?.PromptRename(_ownerProvider(), request)`.

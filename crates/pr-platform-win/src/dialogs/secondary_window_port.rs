@@ -129,6 +129,16 @@ pub trait SecondaryWindowDialogs {
         None
     }
 
+    /// Rust-only: [`text_prompt`](Self::text_prompt) that also takes a blank box, as `Some("")`. Default `None`.
+    fn text_prompt_allow_empty(
+        &self,
+        _title: &str,
+        _label: &str,
+        _initial: &str,
+    ) -> Option<PreparedDialog<Option<String>>> {
+        None
+    }
+
     /// W9-E8, C# `new ListDialog(content, chrome)` over a choice list (`ListDialogContent::for_choice`); `finish(ID_OK)` is `Some(selected_index)` (a valid index), any
     /// other id `None`. Default `None`.
     fn choice_list(&self, _content: ListDialogContent) -> Option<PreparedDialog<Option<usize>>> {
@@ -523,6 +533,16 @@ impl SecondaryWindowPort for Win32SecondaryWindowPort {
             .and_then(|prepared| self.run_prepared(prepared, owner))
     }
 
+    /// Rust-only: disposed -> `None`; else the box of `text_prompt_allow_empty` runs modally over `owner`.
+    fn prompt_text_allow_empty(&self, owner: Hwnd, title: &str, label: &str, initial: &str) -> Option<String> {
+        if self.state.disposed.get() {
+            return None;
+        }
+        self.dialogs
+            .text_prompt_allow_empty(title, label, initial)
+            .and_then(|prepared| self.run_prepared(prepared, owner))
+    }
+
     /// C# `Dispose` (lines 301-314): idempotent. `disposed = true`; snapshot of `open`; `close()` each from the LAST to the first (innermost first; a modeless
     /// dialog removes itself from `open` when it closes, hence the snapshot). After it every command answers as "cancelled".
     fn dispose(&self) {
@@ -664,6 +684,12 @@ impl SecondaryWindowPort for SecondaryWindowRouter {
     fn prompt_text(&self, owner: Hwnd, title: &str, label: &str, initial: &str) -> Option<String> {
         self.pick(SecondaryWindowKind::RenamePrompt)
             .and_then(|port| port.prompt_text(owner, title, label, initial))
+    }
+
+    /// Rust-only: picked like [`prompt_text`](Self::prompt_text).
+    fn prompt_text_allow_empty(&self, owner: Hwnd, title: &str, label: &str, initial: &str) -> Option<String> {
+        self.pick(SecondaryWindowKind::RenamePrompt)
+            .and_then(|port| port.prompt_text_allow_empty(owner, title, label, initial))
     }
 
     /// C# `Dispose() => (_native as IDisposable)?.Dispose()`.

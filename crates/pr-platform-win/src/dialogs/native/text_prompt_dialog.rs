@@ -1,5 +1,6 @@
 //! Port of `PhotoReview.Shell.Win32/Dialogs/Native/TextPromptDialog.cs` (99 lines, baseline `7eaee2a2`): a one-line text box (the display name of a newly added
-//! editor): a label, an edit box, Cancel and Apply. A blank text is refused (the dialog stays open). Same shape as
+//! editor): a label, an edit box, Cancel and Apply. A blank text is refused (the dialog stays open)
+//! unless the content was made to allow it (Rust-only). Same shape as
 //! `dialogs::zoom_prompt`; the layout vocabulary (`DialogMeasure`, `Placement`, `ButtonRowPlan`) is imported from there.
 
 use std::cell::RefCell;
@@ -108,6 +109,13 @@ pub struct TextPromptContent {
     initial: String,
     items: Vec<DialogItem>,
     value: RefCell<Option<String>>,
+    allow_empty: bool,
+}
+
+/// What Apply makes of the box: the trimmed text; `None` keeps the dialog open.
+pub fn accepted_value(typed: &str, allow_empty: bool) -> Option<String> {
+    let typed = typed.trim();
+    (allow_empty || !typed.is_empty()).then(|| typed.to_owned())
 }
 
 impl fmt::Debug for TextPromptContent {
@@ -124,7 +132,14 @@ impl TextPromptContent {
             initial: initial.to_owned(),
             items: build_items(label, &pr_l10n::tr::common_cancel(), &pr_l10n::tr::common_apply()),
             value: RefCell::new(None),
+            allow_empty: false,
         }
+    }
+
+    /// Rust-only: Apply also takes a blank box, as `""`.
+    pub fn allowing_empty(mut self) -> Self {
+        self.allow_empty = true;
+        self
     }
 
     /// C# `Value`: the text typed, trimmed, after Apply; `None` before and after a cancel.
@@ -173,16 +188,14 @@ impl DialogContent for TextPromptContent {
     }
     /// C# `OnOk()`: `text = get_item_text(EDIT_ID).trim()`; empty -> focus the box and return `false` (stay open, no message); else `value = Some(text)` and `true`.
     fn on_ok(&self, dialog: &NativeDialog) -> bool {
-        let text = dialog.get_item_text(EDIT_ID);
-        let text = text.trim();
-        if text.is_empty() {
+        let Some(text) = accepted_value(&dialog.get_item_text(EDIT_ID), self.allow_empty) else {
             let hwnd = dialog.item(EDIT_ID);
             if hwnd != 0 {
                 crate::win32::dialog_native::user32::set_focus(hwnd);
             }
             return false;
-        }
-        *self.value.borrow_mut() = Some(text.to_owned());
+        };
+        *self.value.borrow_mut() = Some(text);
         true
     }
 }
@@ -204,7 +217,12 @@ impl fmt::Debug for TextPromptDialog {
 impl TextPromptDialog {
     /// C# `TextPromptDialog(title, label, initial, chrome = null)`.
     pub fn new(title: &str, label: &str, initial: &str, chrome: Option<Rc<dyn NativeDialogChrome>>) -> Self {
-        let content = Rc::new(TextPromptContent::new(title, label, initial));
+        Self::with_content(TextPromptContent::new(title, label, initial), chrome)
+    }
+
+    /// Rust-only: the prompt over `content`.
+    pub fn with_content(content: TextPromptContent, chrome: Option<Rc<dyn NativeDialogChrome>>) -> Self {
+        let content = Rc::new(content);
         let native = NativeDialog::with_chrome(content.clone(), chrome);
         Self { native, content }
     }

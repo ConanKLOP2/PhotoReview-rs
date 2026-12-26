@@ -12,6 +12,7 @@ pub mod feature_texts;
 pub mod keyword_texts;
 pub mod language_options;
 pub mod merge_texts;
+pub mod photo_info_texts;
 pub mod range_texts;
 pub mod search_texts;
 pub mod service;

@@ -324,6 +324,7 @@ mod workspace_menu_panels;
 mod workspace_navigator;
 mod workspace_neutral;
 mod workspace_panels;
+mod workspace_photo_info;
 mod workspace_range;
 mod workspace_sharpness;
 mod workspace_spots;
