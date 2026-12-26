@@ -1,6 +1,10 @@
 //! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): the texts of the export of the selected photos, in
 //! English and Vietnamese. Also the reasons only an export of stored versions has.
 
+use pr_core::edit::export_format::ExportFormat;
+
+use super::export_texts::file_kind;
+
 fn is_vietnamese(language_code: &str) -> bool {
     let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
     primary.eq_ignore_ascii_case("vi")
@@ -38,11 +42,16 @@ fn left_out(code: &str, missing: usize) -> String {
 }
 
 /// The one question of a batch export.
-pub fn confirm(code: &str, photos: usize, missing: usize) -> String {
+pub fn confirm(code: &str, photos: usize, missing: usize, format: ExportFormat) -> String {
+    let kind = file_kind(format);
     let mut text = pick(
         code,
-        || format!("Export {photos} photos as JPEG to the Export folder beside them? No existing file is overwritten."),
-        || format!("Xuất {photos} ảnh thành JPEG vào thư mục Export cạnh ảnh? Không ghi đè tệp đã có."),
+        || {
+            format!(
+                "Export {photos} photos as {kind} to the Export folder beside them? No existing file is overwritten."
+            )
+        },
+        || format!("Xuất {photos} ảnh thành {kind} vào thư mục Export cạnh ảnh? Không ghi đè tệp đã có."),
     );
     text.push_str(&left_out(code, missing));
     text.push_str(&pick(
@@ -87,7 +96,7 @@ pub fn summary(code: &str, done: usize, failed: usize, not_run: usize) -> String
     )
 }
 
-/// Added to the summary when some JPEGs hold only the preview of a RAW.
+/// Added to the summary when some files hold only the preview of a RAW.
 pub fn preview_count(code: &str, previews: usize) -> String {
     pick(
         code,

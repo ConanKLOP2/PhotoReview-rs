@@ -32,6 +32,7 @@ mod edit_local_store;
 mod edit_locals_in_edits;
 mod edit_previous_reader;
 mod edit_recipe;
+mod edit_srgb_icc;
 mod edit_store;
 mod edit_versions;
 mod external_editor_rules;

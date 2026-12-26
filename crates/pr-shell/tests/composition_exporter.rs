@@ -11,6 +11,7 @@ use pr_app::coordinators::export::{
     ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, ExportVersion, Exported, JpegExporter,
 };
 use pr_core::abstractions::FileSystem;
+use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape, Spot, SpotMode};
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::identify;
@@ -26,6 +27,7 @@ use pr_imaging::develop::{
 };
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
 use pr_imaging::raw_linear::{HighlightMode, LinearImage, LinearRawDecoder};
+use pr_platform_win::wic::export::{ExportContent, ExportError};
 use pr_platform_win::wic::export_exif::ExportExif;
 use pr_shell::composition::exporter::{FullRawDecode, WicJpegExporter};
 use pr_test_support::{FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan};
@@ -118,6 +120,11 @@ impl ImageDecoder for Decoder {
 /// The pixels handed to the fake encoder.
 type Encoded = Arc<Mutex<Vec<Vec<u8>>>>;
 
+/// What the fake encoders give.
+fn jpeg_content() -> Result<Box<dyn ExportContent>, ExportError> {
+    Ok(Box::new(JPEG.to_vec()))
+}
+
 fn exporter(file_system: Arc<dyn FileSystem>, decoder: Arc<Decoder>) -> (WicJpegExporter, Encoded) {
     let encoded = Encoded::default();
     let seen = Arc::clone(&encoded);
@@ -128,9 +135,9 @@ fn exporter(file_system: Arc<dyn FileSystem>, decoder: Arc<Decoder>) -> (WicJpeg
         Box::new(|_: &str| None),
     )
     .with_encoder(Box::new(
-        move |pixels: &PixelBuffer, _quality: i32, _exif: &ExportExif| {
+        move |pixels: Arc<PixelBuffer>, _options: &ExportOptions, _exif: &ExportExif| {
             lock(&seen).push(pixels.bytes().expect("bytes").to_vec());
-            Ok(JPEG.to_vec())
+            jpeg_content()
         },
     ));
     (exporter, encoded)
@@ -191,6 +198,37 @@ fn export_publishes_the_file_and_leaves_the_source_unchanged() {
             .map(|stat| (stat.length, stat.last_write_utc)),
         before
     );
+}
+
+#[test]
+fn a_tiff_is_written_as_tif_beside_the_jpeg_of_the_same_photo() {
+    let disk = disk();
+    disk.add_file(FIRST, b"keep");
+    // The encoder of the product: writing a TIFF calls no WIC.
+    let exporter = WicJpegExporter::new(
+        disk.clone(),
+        Arc::new(Decoder::default()),
+        Box::new(|_: &str, _: &CancelToken| None),
+        Box::new(|_: &str| None),
+    );
+
+    for (format, name, sample_bytes) in [
+        (ExportFormat::Tiff8, r"C:\photos\Export\a.tif", 1),
+        (ExportFormat::Tiff16, r"C:\photos\Export\a (2).tif", 2),
+    ] {
+        let mut tiff = request(SOURCE);
+        tiff.options.format = format;
+
+        let exported = run(&exporter, &tiff).expect("export");
+
+        assert_eq!(exported.path, PathBuf::from(name));
+        let bytes = read(&disk, name);
+        assert_eq!(exported.bytes, i64::try_from(bytes.len()).expect("small"));
+        assert!(bytes.starts_with(b"II*\0"));
+        let pixels = 16 * 8 * 3 * sample_bytes;
+        assert!(bytes[bytes.len() - pixels..].iter().all(|&byte| byte == GREY));
+    }
+    assert_eq!(read(&disk, FIRST), b"keep");
 }
 
 #[test]
@@ -620,7 +658,9 @@ fn the_renderer_is_given_the_scale_of_the_decoded_picture() {
         smaller,
         Box::new(|_: &str| None),
     )
-    .with_encoder(Box::new(|_: &PixelBuffer, _: i32, _: &ExportExif| Ok(JPEG.to_vec())))
+    .with_encoder(Box::new(|_: Arc<PixelBuffer>, _: &ExportOptions, _: &ExportExif| {
+        jpeg_content()
+    }))
     .with_renderer(record(&seen));
     let (ordinary, _) = exporter(disk, Arc::default());
     let ordinary = ordinary.with_renderer(record(&seen));
@@ -660,8 +700,9 @@ fn a_raw_uses_the_full_decode_when_it_is_offered() {
     let full: FullRawDecode = Box::new(|_: &str, _: &CancelToken| {
         Some(picture(32, 16, false).map_err(|error| ExportFailure::Decode(error.to_string())))
     });
-    let exporter = WicJpegExporter::new(disk, decoder.clone(), full, Box::new(|_: &str| None))
-        .with_encoder(Box::new(|_: &PixelBuffer, _: i32, _: &ExportExif| Ok(JPEG.to_vec())));
+    let exporter = WicJpegExporter::new(disk, decoder.clone(), full, Box::new(|_: &str| None)).with_encoder(Box::new(
+        |_: Arc<PixelBuffer>, _: &ExportOptions, _: &ExportExif| jpeg_content(),
+    ));
 
     let exported = run(&exporter, &request(raw)).expect("export");
 
@@ -694,12 +735,14 @@ fn an_edited_export_holds_one_full_size_buffer_when_it_is_encoded() {
         Box::new(|_: &str, _: &CancelToken| None),
         Box::new(|_: &str| None),
     )
-    .with_encoder(Box::new(move |pixels: &PixelBuffer, _: i32, _: &ExportExif| {
-        let is_the_decoded_one = pixels.id() == *lock(&watched.decoded_id);
-        let decoded_alive = lock(&watched.decoded).upgrade().is_some();
-        lock(&record).push((is_the_decoded_one, decoded_alive));
-        Ok(JPEG.to_vec())
-    }));
+    .with_encoder(Box::new(
+        move |pixels: Arc<PixelBuffer>, _: &ExportOptions, _: &ExportExif| {
+            let is_the_decoded_one = pixels.id() == *lock(&watched.decoded_id);
+            let decoded_alive = lock(&watched.decoded).upgrade().is_some();
+            lock(&record).push((is_the_decoded_one, decoded_alive));
+            jpeg_content()
+        },
+    ));
     let mut toned = request(SOURCE);
     toned.edit.tone = ToneRecipe {
         exposure: 100,
@@ -746,11 +789,13 @@ fn the_source_bytes_are_released_before_the_render() {
             render_look_owned(pixels, look, scale, cancel)
         },
     ))
-    .with_encoder(Box::new(move |_: &PixelBuffer, _: i32, _: &ExportExif| {
-        let state = lock(&watched_by_encode).as_ref().map(|bytes| bytes.upgrade().is_some());
-        lock(&in_encode).push(state);
-        Ok(JPEG.to_vec())
-    }));
+    .with_encoder(Box::new(
+        move |_: Arc<PixelBuffer>, _: &ExportOptions, _: &ExportExif| {
+            let state = lock(&watched_by_encode).as_ref().map(|bytes| bytes.upgrade().is_some());
+            lock(&in_encode).push(state);
+            jpeg_content()
+        },
+    ));
 
     run(&exporter, &request(SOURCE)).expect("export");
 
@@ -933,7 +978,9 @@ fn a_version_is_checked_against_the_file_not_the_bytes_in_ram() {
         Box::new(|_: &str, _: &CancelToken| None),
         Box::new(|_: &str| Some(SourceBytes::from(b"the picture before".to_vec()))),
     )
-    .with_encoder(Box::new(|_: &PixelBuffer, _: i32, _: &ExportExif| Ok(JPEG.to_vec())));
+    .with_encoder(Box::new(|_: Arc<PixelBuffer>, _: &ExportOptions, _: &ExportExif| {
+        jpeg_content()
+    }));
 
     let old = run(&exporter, &of_version(2, b"the picture before", exposed(10)));
     let new = run(&exporter, &of_version(2, b"original", exposed(10)));

@@ -10,13 +10,18 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pr_core::abstractions::FileSystem;
 use pr_core::edit::export_name::{MergeKind, merged_file_name, merged_folder};
+use pr_core::edit::srgb_icc::srgb_icc;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::sync::CancelToken;
 use pr_imaging::exif_parser;
+use pr_imaging::pixels::{PixelBuffer, PixelLayout};
+use pr_imaging::tiff;
+use pr_platform_win::wic::cache_image::{EncodeError, bgrx32_to_bgr24};
 use pr_platform_win::wic::export::{
     ExportContent, ExportError, publish_export, publish_new_file, publish_version_export,
 };
 use pr_platform_win::wic::export_exif::{ExportExif, build_export_exif, insert_exif, source_exif_block};
+use pr_platform_win::wic::export_tiff::TiffContent;
 use pr_test_support::raw::{self, TiffBytes, at, long, short};
 use pr_test_support::{
     DISK_FULL_MESSAGE, FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan, HookFileSystem, TempRoot,
@@ -267,7 +272,7 @@ fn incomplete_jpeg_is_refused_before_any_write() {
         &CancelToken::new(),
     );
 
-    assert!(matches!(result, Err(ExportError::BadJpeg)));
+    assert!(matches!(result, Err(ExportError::BadContent)));
     assert!(!disk.directory_exists(Path::new(FOLDER)));
 }
 
@@ -667,6 +672,10 @@ impl ExportContent for Pieces {
     fn is_complete(&self) -> bool {
         true
     }
+
+    fn extension(&self) -> &'static str {
+        "jpg"
+    }
 }
 
 fn publish_content(
@@ -800,4 +809,247 @@ fn a_name_taken_by_another_export_during_the_rename_moves_on() {
     assert_eq!(disk.file_content(&written), Some(jpeg()));
     assert_eq!(disk.file_content(TARGET).as_deref(), Some(&b"the other export"[..]));
     assert_eq!(disk.all_files().len(), 3, "no temp file is left");
+}
+
+// ---- TIFF ----
+
+/// Pixels whose channels differ from each other and from pixel to pixel.
+fn gradient(width: i32, height: i32, layout: PixelLayout) -> Arc<PixelBuffer> {
+    let mut pixels = PixelBuffer::allocate(width, height, layout).expect("allocate");
+    for (index, byte) in pixels.bytes_mut().expect("bytes").iter_mut().enumerate() {
+        *byte = (index % 251) as u8;
+    }
+    Arc::new(pixels)
+}
+
+fn tiff_of(pixels: &Arc<PixelBuffer>, sixteen: bool, source: &[u8]) -> TiffContent {
+    TiffContent::new(Arc::clone(pixels), sixteen, &ExportExif::of(source)).expect("tiff")
+}
+
+fn bytes_of(content: &dyn ExportContent) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    content.write_to(&mut bytes).expect("write");
+    bytes
+}
+
+/// The value of `tag` of the IFD at `ifd`, as the reader of the app sees it.
+fn value_span(file: &[u8], ifd: usize, tag: u16) -> Option<&[u8]> {
+    let ifd = i32::try_from(ifd).expect("offset");
+    (0..i32::from(tiff::read_u16(file, ifd, true)))
+        .map(|index| ifd + 2 + index * 12)
+        .find(|&entry| tiff::read_u16(file, entry, true) == tag)
+        .and_then(|entry| {
+            let field_type = tiff::read_u16(file, entry + 2, true);
+            let count = tiff::read_u32(file, entry + 4, true);
+            tiff::try_get_value_span(file, entry, field_type, count, true)
+        })
+}
+
+/// The SHORT or LONG values of `tag` in IFD0.
+fn numbers(file: &[u8], tag: u16) -> Vec<u32> {
+    let value = value_span(file, 8, tag).expect("tag");
+    let ifd_entry = (0..usize::from(tiff::read_u16(file, 8, true)))
+        .map(|index| 10 + index * 12)
+        .find(|&entry| u16::from_le_bytes([file[entry], file[entry + 1]]) == tag)
+        .expect("entry");
+    if file[ifd_entry + 2] == 3 {
+        value
+            .chunks_exact(2)
+            .map(|word| u32::from(u16::from_le_bytes([word[0], word[1]])))
+            .collect()
+    } else {
+        value
+            .chunks_exact(4)
+            .map(|word| u32::from_le_bytes(word.try_into().expect("4 bytes")))
+            .collect()
+    }
+}
+
+/// The bytes of all strips, checked to follow each other up to the end of the file.
+fn strips(file: &[u8]) -> Vec<u8> {
+    let offsets = numbers(file, 273);
+    let counts = numbers(file, 279);
+    assert_eq!(offsets.len(), counts.len());
+    let mut end = offsets[0] as usize;
+    let mut data = Vec::new();
+    for (&offset, &count) in offsets.iter().zip(&counts) {
+        assert_eq!(offset as usize, end);
+        end += count as usize;
+        data.extend_from_slice(&file[offset as usize..end]);
+    }
+    assert_eq!(end, file.len());
+    data
+}
+
+/// The RGB of the pixels, as the JPEG path gives them to its encoder (BGR), with the channels swapped.
+fn rgb_of_the_jpeg_path(pixels: &PixelBuffer) -> Vec<u8> {
+    let source = pixels.bytes().expect("bytes");
+    let mut bgr = vec![0; source.len() / 4 * 3];
+    bgrx32_to_bgr24(source, &mut bgr).expect("fits");
+    bgr.chunks_exact_mut(3).for_each(<[u8]>::reverse);
+    bgr
+}
+
+#[test]
+fn a_tiff_holds_the_pixels_of_the_jpeg_path_in_8_and_16_bits() {
+    for (width, height) in [(1, 1), (3, 2), (5, 7), (301, 211)] {
+        let pixels = gradient(width, height, PixelLayout::Bgr32);
+        let rgb = rgb_of_the_jpeg_path(&pixels);
+        for sixteen in [false, true] {
+            let content = tiff_of(&pixels, sixteen, &[]);
+            let file = bytes_of(&content);
+
+            assert!(content.is_complete());
+            assert_eq!(content.byte_len(), file.len() as u64);
+            assert_eq!(content.extension(), "tif");
+            assert_eq!(bytes_of(&content), file, "a second writing gives the same bytes");
+            assert_eq!(&file[..4], b"II*\0");
+            assert_eq!(numbers(&file, 256), [width as u32]);
+            assert_eq!(numbers(&file, 257), [height as u32]);
+            assert_eq!(numbers(&file, 258), [if sixteen { 16 } else { 8 }; 3]);
+            assert_eq!(numbers(&file, 277), [3]);
+            let expected: Vec<u8> = if sixteen {
+                rgb.iter()
+                    .flat_map(|&value| (u16::from(value) * 257).to_le_bytes())
+                    .collect()
+            } else {
+                rgb.clone()
+            };
+            assert_eq!(strips(&file), expected, "{width}x{height} {sixteen}");
+        }
+    }
+}
+
+#[test]
+fn a_half_transparent_picture_keeps_the_colours_the_jpeg_path_encodes() {
+    let mut pixels = PixelBuffer::allocate(2, 1, PixelLayout::Pbgra32).expect("allocate");
+    pixels
+        .bytes_mut()
+        .expect("bytes")
+        .copy_from_slice(&[10, 20, 30, 128, 40, 50, 60, 0]);
+    let pixels = Arc::new(pixels);
+
+    let file = bytes_of(&tiff_of(&pixels, false, &[]));
+
+    assert_eq!(strips(&file), [30, 20, 10, 60, 50, 40]);
+    assert_eq!(strips(&file), rgb_of_the_jpeg_path(&pixels));
+}
+
+#[test]
+fn a_tiff_names_its_profile_and_keeps_only_the_listed_exif() {
+    let source = TiffBytes::new(true, 260)
+        .header(8)
+        .ifd(8, 0, &[at(0x010F, 2, 6, 200), long(0x8769, 60), long(0x8825, 150)])
+        .ifd(60, 0, &[at(0x927C, 7, 8, 210), at(0xA431, 2, 7, 220)])
+        .ifd(150, 0, &[at(0x0002, 2, 8, 230)])
+        .put(200, b"Canon\0")
+        .put(210, b"MAKERNOT")
+        .put(220, b"SERIAL\0")
+        .put(230, b"GPSHERE\0")
+        .into_vec();
+    let pixels = gradient(3, 2, PixelLayout::Bgr32);
+
+    let file = bytes_of(&tiff_of(&pixels, false, &source));
+
+    let (main, next) = tags(&file, 8);
+    assert_eq!(next, 0);
+    assert_eq!(
+        main,
+        BTreeSet::from([
+            256, 257, 258, 259, 262, 271, 273, 274, 277, 278, 279, 282, 283, 284, 296, 0x8769, 34675
+        ])
+    );
+    let listed: Vec<u16> = (0..usize::from(tiff::read_u16(&file, 8, true)))
+        .map(|index| u16::from_le_bytes([file[10 + index * 12], file[11 + index * 12]]))
+        .collect();
+    assert!(listed.is_sorted(), "{listed:?}");
+    let (exif, exif_next) = tags(&file, exif_ifd(&file));
+    assert_eq!(exif_next, 0);
+    assert_eq!(exif, BTreeSet::from([0x9000, 0xA001, 0xA002, 0xA003]));
+    assert_eq!(value_of(&file, exif_ifd(&file), 0xA002), 3);
+    assert_eq!(value_span(&file, 8, 34675), Some(srgb_icc().as_slice()));
+    assert_eq!(
+        value_span(&file, 8, 282),
+        Some([96u32.to_le_bytes(), 1u32.to_le_bytes()].concat().as_slice())
+    );
+    for secret in [b"GPSHERE".as_slice(), b"MAKERNOT", b"SERIAL"] {
+        assert!(!contains(&file, secret));
+    }
+}
+
+#[test]
+fn a_picture_that_would_pass_4_gib_is_refused_without_reading_it() {
+    // 40000 x 40000 x 3 bytes. The buffer has no memory behind it.
+    let pixels = Arc::new(PixelBuffer::unallocated_for_tests(40_000, 40_000, PixelLayout::Bgr32));
+
+    let result = TiffContent::new(pixels, false, &ExportExif::of(&[]));
+
+    assert!(
+        matches!(result, Err(ExportError::Encode(EncodeError::TooLarge { .. }))),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn a_picture_whose_pixels_fit_in_4_gib_but_whose_file_does_not_is_refused() {
+    // 5 x 286331153 x 3 bytes is exactly u32::MAX, so only the header and the directories pass the limit.
+    let pixels = Arc::new(PixelBuffer::unallocated_for_tests(5, 286_331_153, PixelLayout::Bgr32));
+
+    let result = TiffContent::new(pixels, false, &ExportExif::of(&[]));
+
+    assert!(
+        matches!(
+            result,
+            Err(ExportError::Encode(EncodeError::TooLarge { byte_count })) if byte_count > i64::from(u32::MAX)
+        ),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn a_tiff_is_published_as_tif_and_an_existing_one_is_kept() {
+    let disk = disk();
+    let content = tiff_of(&gradient(301, 211, PixelLayout::Bgr32), true, &[]);
+
+    let first = publish_content(disk.as_ref(), &content, &CancelToken::new()).expect("first");
+    let version =
+        publish_version_export(disk.as_ref(), Path::new(SOURCE), 2, &content, &CancelToken::new()).expect("version");
+    let second = publish_content(disk.as_ref(), &content, &CancelToken::new()).expect("second");
+
+    assert_eq!(first, PathBuf::from(r"C:\photos\Export\a.tif"));
+    assert_eq!(version, PathBuf::from(r"C:\photos\Export\a v2.tif"));
+    assert_eq!(second, PathBuf::from(r"C:\photos\Export\a (2).tif"));
+    assert_eq!(disk.file_content(&first), Some(bytes_of(&content)));
+}
+
+#[test]
+fn a_tiff_that_fails_or_is_changed_on_disk_leaves_nothing() {
+    // Longer than several write blocks.
+    let content = tiff_of(&gradient(301, 211, PixelLayout::Bgr32), false, &[]);
+    for (kind, fault) in [
+        ("append", FaultKind::FailPartial),
+        ("append", FaultKind::CancelAfter),
+        ("rename", FaultKind::FailOnce),
+    ] {
+        let disk = disk();
+
+        let result = run_with_fault(&disk, kind, fault, &|file_system, cancel| {
+            publish_export(
+                file_system,
+                Path::new(SOURCE),
+                &tiff_of(&gradient(301, 211, PixelLayout::Bgr32), false, &[]),
+                cancel,
+            )
+        });
+
+        assert!(result.is_err(), "{kind}: {result:?}");
+        assert_only_the_source_is_left(&disk);
+    }
+    let disk = disk();
+    let changed = changed_before_the_check(&disk, |bytes| bytes[70_000] ^= 1);
+
+    let result = publish_content(&changed, &content, &CancelToken::new());
+
+    assert!(matches!(result, Err(ExportError::Verify)), "{result:?}");
+    assert_only_the_source_is_left(&disk);
 }

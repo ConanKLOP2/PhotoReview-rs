@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_name::{
     MergeKind, export_file_name, export_folder, export_version_file_name, merged_file_name, merged_folder,
 };
@@ -24,7 +25,7 @@ fn export_folder_without_parent_or_file_name_is_none() {
 #[test]
 fn file_name_replaces_the_extension_and_keeps_inner_dots() {
     assert_eq!(
-        export_file_name(Path::new(r"C:\p\a.b.NEF"), 1).as_deref(),
+        export_file_name(Path::new(r"C:\p\a.b.NEF"), "jpg", 1).as_deref(),
         Some("a.b.jpg")
     );
 }
@@ -32,16 +33,16 @@ fn file_name_replaces_the_extension_and_keeps_inner_dots() {
 #[test]
 fn later_attempts_add_the_number_from_two() {
     let source = Path::new(r"C:\p\a.jpg");
-    assert_eq!(export_file_name(source, 2).as_deref(), Some("a (2).jpg"));
-    assert_eq!(export_file_name(source, 10).as_deref(), Some("a (10).jpg"));
-    assert_eq!(export_file_name(source, 0), None);
+    assert_eq!(export_file_name(source, "jpg", 2).as_deref(), Some("a (2).jpg"));
+    assert_eq!(export_file_name(source, "jpg", 10).as_deref(), Some("a (10).jpg"));
+    assert_eq!(export_file_name(source, "jpg", 0), None);
 }
 
 #[test]
 fn long_stem_is_cut_so_the_name_fits_255_utf16_units() {
     let source = PathBuf::from(format!(r"C:\p\{}.cr3", "a".repeat(300)));
-    let first = export_file_name(&source, 1).expect("name");
-    let tenth = export_file_name(&source, 10).expect("name");
+    let first = export_file_name(&source, "jpg", 1).expect("name");
+    let tenth = export_file_name(&source, "jpg", 10).expect("name");
     assert_eq!(first, format!("{}.jpg", "a".repeat(251)));
     assert_eq!(tenth, format!("{} (10).jpg", "a".repeat(246)));
 }
@@ -50,7 +51,7 @@ fn long_stem_is_cut_so_the_name_fits_255_utf16_units() {
 fn long_stem_never_splits_a_surrogate_pair() {
     // 200 two-unit characters: 400 units; only 125 whole ones (250 units) fit before ".jpg".
     let source = PathBuf::from(format!(r"C:\p\{}.jpg", "\u{1F600}".repeat(200)));
-    let name = export_file_name(&source, 1).expect("name");
+    let name = export_file_name(&source, "jpg", 1).expect("name");
     assert_eq!(name, format!("{}.jpg", "\u{1F600}".repeat(125)));
 }
 
@@ -89,14 +90,57 @@ fn long_merged_stem_is_cut_and_keeps_the_tag() {
 #[test]
 fn a_version_is_named_by_its_id_and_numbered_like_an_export() {
     let source = Path::new(r"C:\p\a.cr3");
-    assert_eq!(export_version_file_name(source, 2, 1).as_deref(), Some("a v2.jpg"));
-    assert_eq!(export_version_file_name(source, 2, 2).as_deref(), Some("a v2 (2).jpg"));
     assert_eq!(
-        export_version_file_name(source, 17, 3).as_deref(),
+        export_version_file_name(source, 2, "jpg", 1).as_deref(),
+        Some("a v2.jpg")
+    );
+    assert_eq!(
+        export_version_file_name(source, 2, "jpg", 2).as_deref(),
+        Some("a v2 (2).jpg")
+    );
+    assert_eq!(
+        export_version_file_name(source, 17, "jpg", 3).as_deref(),
         Some("a v17 (3).jpg")
     );
-    assert_eq!(export_version_file_name(source, 2, 0), None);
+    assert_eq!(export_version_file_name(source, 2, "jpg", 0), None);
     let long = PathBuf::from(format!(r"C:\p\{}.cr3", "a".repeat(300)));
-    let name = export_version_file_name(&long, 2, 1).expect("name");
+    let name = export_version_file_name(&long, 2, "jpg", 1).expect("name");
     assert_eq!(name, format!("{} v2.jpg", "a".repeat(248)));
+}
+
+#[test]
+fn another_extension_takes_the_place_of_jpg() {
+    let source = Path::new(r"C:\p\a.cr3");
+    assert_eq!(export_file_name(source, "tif", 1).as_deref(), Some("a.tif"));
+    assert_eq!(export_file_name(source, "tif", 2).as_deref(), Some("a (2).tif"));
+    assert_eq!(
+        export_version_file_name(source, 3, "tif", 2).as_deref(),
+        Some("a v3 (2).tif")
+    );
+}
+
+#[test]
+fn a_long_stem_is_cut_for_the_extension_it_gets() {
+    let source = PathBuf::from(format!(r"C:\p\{}.cr3", "a".repeat(300)));
+    let tiff = export_file_name(&source, "tif", 1).expect("name");
+    assert_eq!(tiff, format!("{}.tif", "a".repeat(251)));
+    let long = export_file_name(&source, "tiff", 10).expect("name");
+    assert_eq!(long, format!("{} (10).tiff", "a".repeat(245)));
+}
+
+#[test]
+fn every_format_has_a_key_that_parses_back_and_an_extension() {
+    let listed: Vec<(&str, &str, bool)> = ExportFormat::ALL
+        .iter()
+        .map(|format| (format.key(), format.extension(), format.sixteen()))
+        .collect();
+    assert_eq!(
+        listed,
+        [("jpeg", "jpg", false), ("tiff8", "tif", false), ("tiff16", "tif", true)]
+    );
+    for format in ExportFormat::ALL {
+        assert_eq!(ExportFormat::parse(format.key()), Some(format));
+    }
+    assert_eq!(ExportFormat::parse("png8"), None);
+    assert_eq!(ExportFormat::default(), ExportFormat::Jpeg);
 }

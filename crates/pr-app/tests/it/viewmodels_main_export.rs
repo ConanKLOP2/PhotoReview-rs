@@ -18,6 +18,7 @@ use pr_app::coordinators::export::{
 use pr_app::localization::feature_texts::{self, ExportText, FeatureText};
 use pr_app::menus::export::ExportMenuAction;
 use pr_core::abstractions::UiAction;
+use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_name::MERGED_FOLDER;
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
@@ -498,6 +499,9 @@ fn close_is_not_deferred_when_no_export_runs() {
 #[test]
 fn chosen_quality_and_longest_side_reach_the_next_request() {
     let mut rig = Rig::new();
+    rig.env
+        .vm
+        .apply_export_action(ExportMenuAction::Format(ExportFormat::Tiff16));
     rig.env.vm.apply_export_action(ExportMenuAction::Quality(75));
     rig.env
         .vm
@@ -513,6 +517,7 @@ fn chosen_quality_and_longest_side_reach_the_next_request() {
     assert_eq!(
         requests[0].options,
         ExportOptions {
+            format: ExportFormat::Tiff16,
             quality: 75,
             longest_side: Some(2048)
         }

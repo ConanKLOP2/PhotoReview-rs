@@ -1,7 +1,8 @@
 //! Rust-only destination names of exports (docs/LIGHTROOM-PLAN.md, E6) and merged pictures. Pure: no I/O.
 //!
-//! An export goes to `Export` beside the photo as `<stem>.jpg`, then `<stem> (2).jpg`, `<stem> (3).jpg` and so on.
-//! A stored version of the edits is exported there as `<stem> v2.jpg` (the number is its id), numbered the same way.
+//! An export goes to `Export` beside the photo as `<stem>.jpg`, then `<stem> (2).jpg`, `<stem> (3).jpg` and so on, with
+//! the extension of its format. A stored version of the edits is exported there as `<stem> v2.jpg` (the number is its
+//! id), numbered the same way.
 //! A merged picture goes to `Merged` beside its reference photo as `<stem>-blend.jpg` or `<stem>-pano.jpg`, numbered
 //! the same way.
 //! Never overwriting is the job of the publish step, which tries these names in order.
@@ -47,17 +48,18 @@ fn folder_beside(photo: &Path, name: &str) -> Option<PathBuf> {
     Some(parent.join(name))
 }
 
-/// The file name of attempt `attempt` (1 = `<stem>.jpg`, n >= 2 = `<stem> (n).jpg`). The stem is cut, on a character
-/// boundary, so that the whole name fits a path segment. `None` for attempt 0 or a source without a Unicode stem.
+/// The file name of attempt `attempt` (1 = `<stem>.<extension>`, n >= 2 = `<stem> (n).<extension>`); `extension` has
+/// no dot and is ASCII. The stem is cut, on a character boundary, so that the whole name fits a path segment. `None` for
+/// attempt 0 or a source without a Unicode stem.
 #[must_use]
-pub fn export_file_name(source: &Path, attempt: u32) -> Option<String> {
-    numbered_name(source, "", attempt)
+pub fn export_file_name(source: &Path, extension: &str, attempt: u32) -> Option<String> {
+    numbered_name(source, "", extension, attempt)
 }
 
 /// As [`export_file_name`], for the stored version `version` of the edits: `<stem> v2.jpg`, then `<stem> v2 (n).jpg`.
 #[must_use]
-pub fn export_version_file_name(source: &Path, version: u64, attempt: u32) -> Option<String> {
-    numbered_name(source, &format!(" v{version}"), attempt)
+pub fn export_version_file_name(source: &Path, version: u64, extension: &str, attempt: u32) -> Option<String> {
+    numbered_name(source, &format!(" v{version}"), extension, attempt)
 }
 
 /// As [`export_file_name`], for the picture merged with `source` as its reference photo: `<stem>-blend.jpg`, then
@@ -68,14 +70,14 @@ pub fn merged_file_name(source: &Path, kind: MergeKind, attempt: u32) -> Option<
         MergeKind::Blend => "-blend",
         MergeKind::Panorama => "-pano",
     };
-    numbered_name(source, tag, attempt)
+    numbered_name(source, tag, "jpg", attempt)
 }
 
-fn numbered_name(source: &Path, tag: &str, attempt: u32) -> Option<String> {
+fn numbered_name(source: &Path, tag: &str, extension: &str, attempt: u32) -> Option<String> {
     let suffix = match attempt {
         0 => return None,
-        1 => format!("{tag}.jpg"),
-        n => format!("{tag} ({n}).jpg"),
+        1 => format!("{tag}.{extension}"),
+        n => format!("{tag} ({n}).{extension}"),
     };
     let mut stem = source.file_stem().and_then(OsStr::to_str)?.to_owned();
     // The suffix is ASCII: its byte length is its UTF-16 length.

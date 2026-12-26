@@ -1,0 +1,48 @@
+//! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`): the texts of the export formats, in English and Vietnamese.
+
+use pr_core::edit::export_format::ExportFormat;
+
+fn pick(language_code: &str, english: &str, vietnamese: &str) -> String {
+    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
+    if primary.eq_ignore_ascii_case("vi") {
+        vietnamese.to_owned()
+    } else {
+        english.to_owned()
+    }
+}
+
+/// The name of the submenu of the formats.
+pub fn format_menu(code: &str) -> String {
+    pick(code, "Format", "Định dạng")
+}
+
+/// The entry of `format`; the same in every language.
+pub const fn format_name(format: ExportFormat) -> &'static str {
+    match format {
+        ExportFormat::Jpeg => "JPEG",
+        ExportFormat::Tiff8 => "TIFF 8 bit",
+        ExportFormat::Tiff16 => "TIFF 16 bit",
+    }
+}
+
+/// The kind of file, as a sentence names it.
+pub const fn file_kind(format: ExportFormat) -> &'static str {
+    match format {
+        ExportFormat::Jpeg => "JPEG",
+        ExportFormat::Tiff8 | ExportFormat::Tiff16 => "TIFF",
+    }
+}
+
+/// The line under the formats while 16 bit is chosen.
+pub fn sixteen_note(code: &str) -> String {
+    pick(
+        code,
+        "16 bit: the same 8-bit levels in a larger file",
+        "16 bit: vẫn là mức 8 bit, file lớn hơn",
+    )
+}
+
+/// The entry that exports while a TIFF format is chosen.
+pub fn run_tiff(code: &str) -> String {
+    pick(code, "Export as TIFF", "Xuất thành TIFF")
+}

@@ -17,10 +17,11 @@ use std::sync::Arc;
 
 use pr_app::coordinators::develop::CachedBytes;
 use pr_app::coordinators::export::{
-    ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter, fit_longest_side,
+    ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter, fit_longest_side,
 };
 use pr_core::abstractions::{FileSystem, SourceReadPriority};
 use pr_core::catalog::types::is_raw_path;
+use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::recipe::RawRecipe;
 use pr_core::edit::store::identify;
 use pr_core::sync::CancelToken;
@@ -32,8 +33,11 @@ use pr_imaging::develop::{LensProfile, Look, ProfileState, RenderScale};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
 use pr_imaging::raw_linear::{HighlightMode, LinearRawDecoder};
 use pr_imaging::service::{PreviewImage, PreviewImageService};
-use pr_platform_win::wic::export::{ExportError, encode_export_jpeg, publish_export, publish_version_export};
+use pr_platform_win::wic::export::{
+    ExportContent, ExportError, encode_export_jpeg, publish_export, publish_version_export,
+};
 use pr_platform_win::wic::export_exif::ExportExif;
+use pr_platform_win::wic::export_tiff::TiffContent;
 use pr_platform_win::wic::scaler::resize;
 
 /// Buffer of the source read.
@@ -42,8 +46,27 @@ const READ_BUFFER: usize = 1024 * 1024;
 /// The full decode of a RAW; `None` when the photo is to be decoded like any other (the switch is off).
 pub type FullRawDecode = Box<dyn Fn(&str, &CancelToken) -> Option<Result<PreviewImage, ExportFailure>> + Send + Sync>;
 
-/// Pixels, quality and what is kept of the source's EXIF to a complete JPEG.
+/// Pixels, quality and what is kept of the source's EXIF to a complete JPEG (merged pictures).
 pub type ExportEncoder = Box<dyn Fn(&PixelBuffer, i32, &ExportExif) -> Result<Vec<u8>, ExportError> + Send + Sync>;
+
+/// The rendered picture, the chosen options and what is kept of the source's EXIF to the file of an export. It owns the
+/// picture: a JPEG releases it once encoded, a TIFF keeps it until it is written.
+pub type PhotoEncoder = Box<
+    dyn Fn(Arc<PixelBuffer>, &ExportOptions, &ExportExif) -> Result<Box<dyn ExportContent>, ExportError> + Send + Sync,
+>;
+
+fn encode_photo(
+    pixels: Arc<PixelBuffer>,
+    options: &ExportOptions,
+    exif: &ExportExif,
+) -> Result<Box<dyn ExportContent>, ExportError> {
+    match options.format {
+        ExportFormat::Jpeg => Ok(Box::new(encode_export_jpeg(&pixels, options.quality, exif)?)),
+        ExportFormat::Tiff8 | ExportFormat::Tiff16 => {
+            Ok(Box::new(TiffContent::new(pixels, options.format.sixteen(), exif)?))
+        }
+    }
+}
 
 /// The edit of the full-size picture; the picture itself when nothing changes. It owns the picture, so that it may paint
 /// over one that nothing else holds. It takes the whole [`Look`], so that a new stage cannot be left out of the export.
@@ -132,7 +155,7 @@ pub struct WicJpegExporter {
     cached: CachedBytes,
     linear: Option<Arc<dyn LinearRawDecoder>>,
     renderer: ExportRenderer,
-    encoder: ExportEncoder,
+    encoder: PhotoEncoder,
 }
 
 impl std::fmt::Debug for WicJpegExporter {
@@ -160,7 +183,7 @@ fn decode_failure(error: DecodeError) -> ExportFailure {
 fn export_failure(error: ExportError) -> ExportFailure {
     match error {
         ExportError::Canceled => ExportFailure::Canceled,
-        ExportError::Encode(_) | ExportError::BadJpeg => ExportFailure::Process(error.to_string()),
+        ExportError::Encode(_) | ExportError::BadContent => ExportFailure::Process(error.to_string()),
         ExportError::SourcePath => ExportFailure::SourcePath,
         ExportError::NoFreeName => ExportFailure::NoFreeName,
         ExportError::Verify | ExportError::Io(_) => ExportFailure::Write(error.to_string()),
@@ -182,7 +205,7 @@ impl WicJpegExporter {
             cached,
             linear: None,
             renderer: Box::new(render_look_owned),
-            encoder: Box::new(encode_export_jpeg),
+            encoder: Box::new(encode_photo),
         }
     }
 
@@ -201,9 +224,9 @@ impl WicJpegExporter {
         Self { renderer, ..self }
     }
 
-    /// Replaces the WIC encoder (tests).
+    /// Replaces the encoder (tests).
     #[must_use]
-    pub fn with_encoder(self, encoder: ExportEncoder) -> Self {
+    pub fn with_encoder(self, encoder: PhotoEncoder) -> Self {
         Self { encoder, ..self }
     }
 
@@ -444,24 +467,23 @@ impl WicJpegExporter {
             None => current,
         };
         check(cancel)?;
-        let jpeg = (self.encoder)(&output, request.options.quality, exif).map_err(export_failure)?;
         let (width, height) = (output.width(), output.height());
-        // The pixels are not needed while the file is written, flushed and read back.
-        drop(output);
+        // A JPEG does not need the pixels while the file is written, flushed and read back; a TIFF is made from them.
+        let content = (self.encoder)(output, &request.options, exif).map_err(export_failure)?;
         check(cancel)?;
 
         stage(ExportStage::Writing);
         let source = Path::new(&request.source);
         let target = match request.version {
-            Some(version) => publish_version_export(&*self.file_system, source, version.id, &jpeg, cancel),
-            None => publish_export(&*self.file_system, source, &jpeg, cancel),
+            Some(version) => publish_version_export(&*self.file_system, source, version.id, &*content, cancel),
+            None => publish_export(&*self.file_system, source, &*content, cancel),
         }
         .map_err(export_failure)?;
         Ok(Exported {
             path: target,
             width,
             height,
-            bytes: i64::try_from(jpeg.len()).unwrap_or(i64::MAX),
+            bytes: i64::try_from(content.byte_len()).unwrap_or(i64::MAX),
             preview_only,
         })
     }
