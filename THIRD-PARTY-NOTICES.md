@@ -42,7 +42,7 @@ This project incorporates components from the open source software projects list
 
 ## AI models (not included)
 
-No model file ships with the app. A model is used only after the user installs it, and only when its SHA-256 is the one the app lists (`assets/ai/models.json`).
+No model file ships with the app. The project publishes unchanged copies as the release `ai-models-v1`, with the licence texts in its `MODEL-NOTICES.txt`; the app downloads one only after the user agrees, and uses it only when its SHA-256 is the one the app lists (`assets/ai/models.json`).
 
 | Model | Used for | Licence | Files measured with come from |
 |---|---|---|---|
@@ -51,7 +51,12 @@ No model file ships with the app. A model is used only after the user installs i
 | LaMa | remove object | Apache-2.0 | https://huggingface.co/Carve/LaMa-ONNX |
 | RawNIND (linear) | AI noise reduction | CC BY 4.0 | https://huggingface.co/contactakashagarwal1/afterclick-rawnind-linear-onnx |
 
-Authors to credit: **[TO BE CONFIRMED BEFORE RELEASE]** for each of the four models.
+Credit (checked at the sources on 2026-12-27):
+
+- **BiRefNet:** Copyright (c) 2024 ZhengPeng. Peng Zheng, Dehong Gao, Deng-Ping Fan, Li Liu, Jorma Laaksonen, Wanli Ouyang, Nicu Sebe.
+- **DETR:** Copyright 2020 - present, Facebook, Inc. Nicolas Carion, Francisco Massa, Gabriel Synnaeve, Nicolas Usunier, Alexander Kirillov, Sergey Zagoruyko. Converted to ONNX by Xenova.
+- **LaMa:** Copyright 2021 Samsung Research. Roman Suvorov, Elizaveta Logacheva, Anton Mashikhin, Anastasia Remizova, Arsenii Ashukha, Aleksei Silvestrov, Naejin Kong, Harshith Goka, Kiwoong Park, Victor Lempitsky. Converted to ONNX by Carve.
+- **RawNIND:** Benoit Brummer and Christophe De Vleeschouwer, https://github.com/trougnouf/rawnind_jddc. The authors license the weights under GPL-3.0 and CC BY 4.0; used here under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Converted to ONNX by the publisher of the file above.
 
 ---
 

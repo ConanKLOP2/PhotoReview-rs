@@ -376,7 +376,7 @@ Left out of the third round:
 Local AI tools, Auto and portraits ([AI](adr/ADR-D-2026-12-26-local-ai.md), [Auto and portraits](adr/ADR-D-2026-12-27-portrait-and-auto.md)) are on `master`. Left out of them:
 
 - Selecting people or parts of a person, click to select, taking lips or hair out of a selected subject, removing from a selection.
-- AI noise reduction of JPEG, "try on this area", AI masks or removals in presets, copy and paste, batches or XMP, download addresses for the models.
+- AI noise reduction of JPEG, "try on this area", AI masks or removals in presets, copy and paste, batches or XMP.
 - An automatic skin selection, a wide softening filter, copying spots to other photos, anything that reshapes a face or body.
 
 Accepted limits: an older build shows and exports without curve points, grading and grain and says nothing; a text removed from a sidecar stays inside the photo's own JPEG.

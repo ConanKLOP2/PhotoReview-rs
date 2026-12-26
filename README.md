@@ -45,7 +45,7 @@ A shortcut or action you bound to one of these keys keeps its own meaning. By de
 
 ### Models for the AI tools
 
-The release holds the AI runtime, not the models. The app never downloads a model by itself: it asks, naming the model, its size and its licence. **Today no download address is published**, so use "Install from file" in that question and pick the file; the app accepts it only when its SHA-256 is the one listed in [`assets/ai/models.json`](assets/ai/models.json).
+The release holds the AI runtime, not the models. The app never downloads a model by itself: it asks, naming the model, its size and its licence. The files come from the release [`ai-models-v1`](https://github.com/ConanKLOP2/PhotoReview-rs/releases/tag/ai-models-v1) of this project. Without a connection use "Install from file" and pick the file. Either way the app accepts it only when its SHA-256 is the one listed in [`assets/ai/models.json`](assets/ai/models.json).
 
 | Tool | File | Size | Licence |
 |---|---|---|---|

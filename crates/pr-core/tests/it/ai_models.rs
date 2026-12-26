@@ -522,9 +522,15 @@ fn a_model_without_an_address_is_never_asked_for() {
 }
 
 #[test]
-fn the_shipped_list_has_the_four_models_and_no_address_yet() {
+fn the_shipped_list_has_the_four_models_and_where_they_are_published() {
     let shipped = models::builtin().expect("the shipped list is valid");
     let features: Vec<&str> = shipped.iter().map(|model| model.feature.as_str()).collect();
     assert_eq!(features, ["subject-mask", "segmentation", "erase", "raw-denoise"]);
-    assert!(shipped.iter().all(|model| model.url.is_none()));
+    for model in &shipped {
+        let address = format!(
+            "https://github.com/ConanKLOP2/PhotoReview-rs/releases/download/ai-models-v1/{}",
+            model.file
+        );
+        assert_eq!(model.url.as_deref(), Some(address.as_str()));
+    }
 }
