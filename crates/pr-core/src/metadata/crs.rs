@@ -108,7 +108,10 @@ pub fn tone_settings(recipe: &EditRecipe) -> (ToneSettings, Vec<LeftOut>) {
             locals.is_some_and(|locals| locals.masks.iter().any(|mask| mask.on)),
             LeftOut::Masks,
         ),
-        (locals.is_some_and(|locals| !locals.spots.is_empty()), LeftOut::Spots),
+        (
+            locals.is_some_and(|locals| !locals.spots.is_empty() || locals.removals.iter().any(|removal| removal.on)),
+            LeftOut::Spots,
+        ),
         (channel_curves, LeftOut::ChannelCurves),
         (!develop.mix.is_neutral(), LeftOut::ColourMix),
         (develop.grading.changes_pixels(), LeftOut::ColourGrading),

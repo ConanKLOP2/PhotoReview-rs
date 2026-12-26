@@ -369,8 +369,9 @@ fn a_crash_between_two_writes_never_leaves_a_reference_to_a_missing_file() {
             let edits = disk.file_content(root.join("edits.json")).unwrap_or_default();
             let named = String::from_utf8_lossy(&edits).contains(&key.to_hex());
             assert!(named || saved.is_none(), "{what}");
-            if named {
-                let (locals, blobs, _) = &faulty;
+            let (locals, blobs, _) = &faulty;
+            // A locals file written before its pictures would show here: `edits.json` names no key yet then.
+            if named || disk.file_content(locals.path(key)).is_some() {
                 assert_eq!(locals.get_with(blobs, key).expect(&what), content, "{what}");
             }
             assert_eq!(save(&faulty, &content), Some(key), "{what}");
