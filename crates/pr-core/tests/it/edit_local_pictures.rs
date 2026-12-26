@@ -10,7 +10,7 @@ use pr_core::abstractions::FileSystem;
 use pr_core::edit::blob_store::{Blob, BlobKey, BlobKind, BlobShape, BlobStore};
 use pr_core::edit::local::{
     EncodeError, Locals, MAX_BRUSH_POINTS, MAX_REMOVALS, Mask, MaskTone, Picture, PictureOrigin, Point, Range,
-    RangeKind, Removal, Shape, Stroke, Unreadable,
+    RangeKind, Removal, RemovalMade, Shape, Stroke, Unreadable,
 };
 use pr_core::edit::local_store::{GetError, LocalStore, LocalsKey, PutError};
 use pr_core::edit::recipe::{EditRecipe, RawRecipe};
@@ -95,6 +95,7 @@ fn removal(patch: BlobKey, pixels: Option<Arc<Blob>>) -> Removal {
         opacity: 90,
         feather: 5,
         raw: RawRecipe::default(),
+        made: RemovalMade::default(),
     }
 }
 
@@ -525,4 +526,30 @@ fn an_old_temporary_file_among_the_pictures_is_removed_without_edits_json() {
     assert_eq!(sweep(&stores), 1);
 
     assert_eq!([old.exists(), young.exists(), other.exists()], [false, true, true]);
+}
+
+#[test]
+fn what_a_patch_was_made_from_round_trips_and_another_picture_loses_the_pixels() {
+    let patch = blob(BlobKind::Patch, 3);
+    let key = key_of(&patch);
+    let other = Fingerprint {
+        hash: [2; 32],
+        length: 1,
+    };
+    let locals = only_removals(vec![Arc::new(Removal {
+        made: RemovalMade {
+            of: Some(PRINT),
+            noise: Some((key, 60)),
+        },
+        ..removal(key, Some(Arc::new(patch)))
+    })]);
+
+    let text = locals.encode().expect("encode");
+    assert_eq!(Locals::decode(text.as_bytes()), Ok(locals.clone()));
+
+    let locals = Arc::new(locals);
+    assert!(Arc::ptr_eq(&Arc::clone(&locals).for_picture(PRINT), &locals));
+    let elsewhere = Arc::clone(&locals).for_picture(other);
+    assert!(elsewhere.removals[0].pixels.is_none());
+    assert_eq!(*elsewhere, *locals, "only the pixels differ");
 }

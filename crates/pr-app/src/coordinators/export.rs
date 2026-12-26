@@ -146,6 +146,8 @@ pub enum ExportFailure {
     Changed,
     /// The file holds another picture than the one the version was made for.
     OtherPicture,
+    /// A removal that is on was made from another picture: it is not drawn, so the file would show the object again.
+    RemovalStale,
     /// The version was deleted before it could be read.
     VersionGone,
     /// Only a reduced stand-in of the photo can be decoded.
@@ -229,12 +231,25 @@ pub enum ExportEvent {
     },
 }
 
+/// `look` when all of it can be drawn.
+fn whole_look(look: ExportEdit) -> Result<ExportEdit, ExportFailure> {
+    if look
+        .removals()
+        .iter()
+        .any(|removal| removal.on && removal.pixels.is_none())
+    {
+        Err(ExportFailure::RemovalStale)
+    } else {
+        Ok(look)
+    }
+}
+
 /// The saved edit of `photo`.
 pub fn saved_edit(edits: Option<&dyn EditSource>, photo: &str) -> Result<ExportEdit, ExportFailure> {
     match edits.map(|edits| edits.lookup(photo)) {
         None | Some(EditAnswer::NoEditsAtAll | EditAnswer::Unchanged) => Ok(ExportEdit::default()),
         Some(EditAnswer::Edit(look)) => Ok(look),
-        Some(EditAnswer::Unreadable) => Err(ExportFailure::EditUnreadable),
+        Some(EditAnswer::Unreadable | EditAnswer::Unloadable) => Err(ExportFailure::EditUnreadable),
     }
 }
 
@@ -284,7 +299,7 @@ pub fn run_export(
     check(cancel)?;
     let request = ExportRequest {
         source,
-        edit: edit?,
+        edit: whole_look(edit?)?,
         options,
         version: None,
     };
@@ -305,16 +320,21 @@ pub struct VersionExportJob {
 }
 
 /// The look of a version, with its own local adjustments. One that says nothing about them is exported without any.
-fn version_look(edits: Option<&dyn EditSource>, version: &Version) -> Result<ExportEdit, ExportFailure> {
+fn version_look(
+    edits: Option<&dyn EditSource>,
+    version: &Version,
+    picture: Fingerprint,
+) -> Result<ExportEdit, ExportFailure> {
     if !version.readable {
         return Err(ExportFailure::EditUnreadable);
     }
     let mut recipe = version.recipe.clone();
     if let LocalsChange::Set(key) = version.locals {
         let locals = edits.and_then(|edits| edits.load_locals(key).ok());
-        recipe.locals = Some(locals.ok_or(ExportFailure::EditUnreadable)?);
+        let locals = locals.ok_or(ExportFailure::EditUnreadable)?;
+        recipe.locals = Some(locals.for_picture(picture));
     }
-    Ok(EditLook::of(&recipe))
+    whole_look(EditLook::of(&recipe))
 }
 
 /// The id and name of the version a file holds (`None`: the current edit), and why it cannot be asked for.
@@ -370,7 +390,7 @@ pub fn run_version_export(
             Some(look) => Ok(look),
             None => saved_edit(edits, &source),
         };
-        match current {
+        match current.and_then(whole_look) {
             Ok(edit) => {
                 requests.push(request(edit, None));
                 files.push((None, None));
@@ -379,7 +399,7 @@ pub fn run_version_export(
         }
     }
     for version in versions {
-        let refused = match version_look(edits, &version) {
+        let refused = match version_look(edits, &version, picture) {
             Ok(look) => {
                 let asked = ExportVersion {
                     id: version.id,

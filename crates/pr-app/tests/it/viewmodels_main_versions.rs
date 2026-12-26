@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
+use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, NOISE_PICTURE_GONE, ToneRenderer};
 use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, ExportVersion, Exported, JpegExporter};
 use pr_app::input::primitives::{PointD, RectD};
 use pr_app::input::review_command::ReviewCommand;
@@ -24,11 +24,12 @@ use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::WorkspaceView;
 use pr_app::workspace::panels::{self, PanelAction, PanelKind, ShellSnapshot};
 use pr_app::workspace::scene::{ItemKind, SceneItem};
+use pr_core::edit::blob_store::BlobKey;
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::{ExportChanges, ExportDialogResult, ExportOptions, ExportStore};
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
 use pr_core::edit::local_store::{LocalStore, LocalsKey};
-use pr_core::edit::recipe::{CropRecipe, EditRecipe};
+use pr_core::edit::recipe::{AiNoise, CropRecipe, EditRecipe};
 use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange};
 use pr_core::edit::versions::{MAX_VERSIONS, Version};
 use pr_core::io::physical::PhysicalFileSystem;
@@ -57,6 +58,8 @@ struct FakeEdits {
     recipes: Mutex<HashMap<String, EditRecipe>>,
     files: Option<LocalStore>,
     load_panics: AtomicBool,
+    /// No denoised picture is there.
+    noise_lost: AtomicBool,
 }
 
 impl FakeEdits {
@@ -92,6 +95,13 @@ impl EditSource for FakeEdits {
 
     fn restore_locals(&self, key: LocalsKey, locals: &Locals) -> io::Result<()> {
         self.files().restore(key, locals)
+    }
+
+    fn check_noise_picture(&self, _base: BlobKey) -> io::Result<()> {
+        if self.noise_lost.load(Ordering::SeqCst) {
+            return Err(io::Error::new(io::ErrorKind::NotFound, NOISE_PICTURE_GONE));
+        }
+        Ok(())
     }
 
     fn load_locals(&self, key: LocalsKey) -> Result<Arc<Locals>, String> {
@@ -289,6 +299,60 @@ fn applying_keeps_the_current_edit_first_and_ctrl_z_returns_to_it() {
         std::fs::read(&rig.paths[0]).expect("photo"),
         photo,
         "the file is not written"
+    );
+}
+
+/// Edit mode on a photo whose edit names a denoised picture; `stored`: `edits.json` names it too.
+fn noisy_rig(stored: bool) -> (Rig, EditRecipe) {
+    let mut rig = Rig::new();
+    let noisy = EditRecipe {
+        ai_noise: Some(Arc::new(AiNoise {
+            base: BlobKey::parse(&"ab".repeat(32)).expect("a key"),
+            model: "m".to_owned(),
+            version: "1".to_owned(),
+            strength: 60,
+        })),
+        ..EditRecipe::default()
+    };
+    let path = rig.paths[0].clone();
+    if stored {
+        store_at(&rig.file).save(&path, picture(&path), &noisy).expect("save");
+    }
+    lock(&rig.edits.recipes).insert(MainEnv::leaf(&path), noisy.clone());
+    rig.env.vm.toggle_edit_mode();
+    settle(&mut rig.env);
+    rig.env.vm.toggle_edit_mode();
+    settle(&mut rig.env);
+    assert_eq!(rig.recipe(), noisy);
+    rig.edits.noise_lost.store(true, Ordering::SeqCst);
+    (rig, noisy)
+}
+
+#[test]
+fn a_version_is_applied_over_an_edit_whose_noise_picture_is_gone() {
+    let (mut rig, noisy) = noisy_rig(true);
+    let id = seed(&rig.file, &rig.paths[0], "warm", &warm(20));
+    rig.list();
+
+    rig.command(VersionCommand::Apply(id));
+
+    assert_eq!(rig.recipe(), warm(20));
+    assert!(rig.listed().iter().any(|version| version.recipe == noisy));
+}
+
+#[test]
+fn a_version_does_not_newly_name_a_noise_picture_that_is_gone() {
+    let (mut rig, _) = noisy_rig(false);
+    rig.list();
+
+    rig.command(VersionCommand::Save);
+
+    assert!(rig.names().is_empty());
+    let said = rig.env.vm.status_text();
+    assert!(said.contains(&workspace_texts::noise_picture_gone("en")), "{said}");
+    assert_ne!(
+        workspace_texts::noise_picture_gone("en"),
+        workspace_texts::noise_picture_gone("vi")
     );
 }
 

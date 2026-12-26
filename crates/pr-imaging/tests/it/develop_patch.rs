@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use pr_core::abstractions::FileSystem;
 use pr_core::edit::blob_store::{Blob, BlobKey, BlobKind, BlobShape, BlobStore};
-use pr_core::edit::local::{Locals, Point, Removal, Spot, SpotMode};
+use pr_core::edit::local::{Locals, Point, Removal, RemovalMade, Spot, SpotMode};
 use pr_core::edit::local_store::{GetError, LocalStore};
 use pr_core::edit::recipe::{EditRecipe, RawRecipe};
 use pr_core::io::physical::PhysicalFileSystem;
@@ -126,6 +126,7 @@ fn removal(left: i32, top: i32, pixels: Arc<Blob>) -> Removal {
         opacity: 100,
         feather: 0,
         raw: RawRecipe::default(),
+        made: RemovalMade::default(),
     }
 }
 

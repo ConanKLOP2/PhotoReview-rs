@@ -126,6 +126,8 @@ struct CellEdit {
     round: u64,
     /// Asked again when the list of cells moves.
     unreadable: bool,
+    /// The photo has an edit that cannot be used: the cell must not pass for an unedited photo.
+    lost: bool,
     /// The loaded thumbnail when it was asked: another one may be of another file at this path.
     thumb: Option<i64>,
 }
@@ -444,7 +446,7 @@ impl MainViewModel {
                                 no_edits = true;
                                 look = None;
                             }
-                            Some(EditAnswer::Unreadable) | None => {}
+                            Some(EditAnswer::Unreadable | EditAnswer::Unloadable) | None => {}
                         }
                         // A RAW look found here is drawn by the next batch, from its developed picture.
                         let drawable = look.filter(|look| {
@@ -511,16 +513,20 @@ impl MainViewModel {
                     state.stored.clear();
                 }
                 Some(answer) => {
-                    let unreadable = matches!(answer, EditAnswer::Unreadable);
+                    let unreadable = matches!(answer, EditAnswer::Unreadable | EditAnswer::Unloadable);
+                    let lost = matches!(answer, EditAnswer::Unloadable);
                     let look = match answer {
                         EditAnswer::Edit(look) => Some(look),
-                        EditAnswer::Unreadable => state.stored.remove(&key).and_then(|cell| cell.look),
+                        EditAnswer::Unreadable | EditAnswer::Unloadable => {
+                            state.stored.remove(&key).and_then(|cell| cell.look)
+                        }
                         EditAnswer::Unchanged | EditAnswer::NoEditsAtAll => None,
                     };
                     let cell = CellEdit {
                         look,
                         round,
                         unreadable,
+                        lost,
                         thumb,
                     };
                     state.stored.insert(key.clone(), cell);
@@ -571,7 +577,13 @@ impl MainViewModel {
         let mut badge = PhotoBadge {
             quick: self.quick_holds(path),
             marked: self.survey_marks.contains(path),
-            edited: look.is_some(),
+            edited: look.is_some()
+                || self
+                    .workspace
+                    .thumbnails
+                    .stored
+                    .get(&ignore_case_key(path))
+                    .is_some_and(|cell| cell.lost),
             raw_pending: look.is_some_and(|look| {
                 look.raw.is_on() && self.presenter.raw_thumbnail(path, &BaseValues::of(&look)).is_none()
             }),

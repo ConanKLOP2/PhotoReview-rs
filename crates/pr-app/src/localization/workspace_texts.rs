@@ -673,6 +673,15 @@ pub fn version_not_saved(language_code: &str, detail: &str) -> String {
     }
 }
 
+/// Why an edit or a version that newly names a denoised picture that is gone was not stored.
+pub fn noise_picture_gone(language_code: &str) -> String {
+    if is_vietnamese(language_code) {
+        "ảnh khử nhiễu của chỉnh sửa này không còn, hãy chạy khử nhiễu lại".to_owned()
+    } else {
+        "the noise reduction picture of this edit is gone, run noise reduction again".to_owned()
+    }
+}
+
 /// Asked when the current edit could not be kept before a version replaces it.
 pub fn apply_without_keeping(language_code: &str, detail: &str) -> String {
     if is_vietnamese(language_code) {

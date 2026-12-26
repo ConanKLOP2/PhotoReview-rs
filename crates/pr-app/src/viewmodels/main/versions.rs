@@ -13,6 +13,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+use pr_core::edit::blob_store::BlobKey;
 use pr_core::edit::local::Locals;
 use pr_core::edit::local_store::LocalsKey;
 use pr_core::edit::recipe::EditRecipe;
@@ -118,16 +119,19 @@ struct StoredMasks<'a> {
     change: LocalsChange,
     source: Option<&'a dyn EditSource>,
     file: Option<(LocalsKey, Arc<Locals>)>,
+    noise: Option<BlobKey>,
 }
 
 impl<'a> StoredMasks<'a> {
     /// Writes their file first: `edits.json` never names one that was not written.
     fn of(source: Option<&'a dyn EditSource>, recipe: &EditRecipe) -> Result<Self, VersionError> {
+        let noise = recipe.ai_noise.as_ref().map(|noise| noise.base);
         let Some(locals) = recipe.locals.as_ref().filter(|locals| !locals.is_empty()) else {
             return Ok(Self {
                 change: LocalsChange::Clear,
                 source,
                 file: None,
+                noise,
             });
         };
         let unsupported = || StoreError::Io(std::io::Error::from(std::io::ErrorKind::Unsupported));
@@ -136,11 +140,15 @@ impl<'a> StoredMasks<'a> {
             change: LocalsChange::Set(key),
             source,
             file: Some((key, Arc::clone(locals))),
+            noise,
         })
     }
 
     /// Run under the lock of `edits.json`: another window may have removed the file as unused meanwhile.
     fn restore(&self) -> std::io::Result<()> {
+        if let (Some(source), Some(base)) = (self.source, self.noise) {
+            source.check_noise_picture(base)?;
+        }
         match (self.source, &self.file) {
             (Some(source), Some((key, locals))) => source.restore_locals(*key, locals),
             _ => Ok(()),
@@ -169,7 +177,7 @@ fn write(
             masks,
             ..
         } => {
-            let stored = StoredMasks::of(source, current)?;
+            let mut stored = StoredMasks::of(source, current)?;
             let wanted = current.clamped().without_locals();
             let versions = store.versions(photo, of)?;
             // A version that leaves the masks of the photo replaces only the values. Otherwise the kept one has to
@@ -179,6 +187,13 @@ fn write(
             };
             if versions.iter().any(held) {
                 return Ok(());
+            }
+            // As a save: the kept copy may name a denoised picture that is gone when `edits.json` names it already.
+            // Refusing it would keep the user from applying a version to get away from that picture.
+            let book = store.load()?;
+            let named = book.entry(photo).and_then(|entry| entry.recipe.ai_noise.as_ref());
+            if named.map(|noise| noise.base) == stored.noise {
+                stored.noise = None;
             }
             store
                 .add_version_with(photo, of, name, current, stored.change, &|| stored.restore())
@@ -195,7 +210,11 @@ fn write(
 }
 
 /// The local adjustments the version to apply names.
-fn masks_to_apply(source: Option<&dyn EditSource>, op: &VersionOp) -> Result<Option<Arc<Locals>>, String> {
+fn masks_to_apply(
+    source: Option<&dyn EditSource>,
+    op: &VersionOp,
+    of: Fingerprint,
+) -> Result<Option<Arc<Locals>>, String> {
     let VersionOp::Apply {
         masks: LocalsChange::Set(key),
         ..
@@ -204,7 +223,7 @@ fn masks_to_apply(source: Option<&dyn EditSource>, op: &VersionOp) -> Result<Opt
         return Ok(None);
     };
     let source = source.ok_or_else(|| "there is nowhere to read them from".to_owned())?;
-    source.load_locals(*key).map(Some)
+    source.load_locals(*key).map(|locals| Some(locals.for_picture(of)))
 }
 
 #[derive(Debug)]
@@ -441,7 +460,7 @@ impl MainViewModel {
                 let (written, masks, list) = catch_job(
                     || {
                         let source = source.as_deref();
-                        let masks = masks_to_apply(source, &op);
+                        let masks = masks_to_apply(source, &op, subject.of);
                         // A version that cannot be applied leaves everything as it is.
                         let written = match masks {
                             Ok(_) => write(&store, source, &subject.photo, subject.of, &op),
@@ -591,7 +610,7 @@ impl MainViewModel {
             VersionError::TooMany => WorkspaceText::TooManyVersions,
             VersionError::Full => WorkspaceText::NoRoomForVersions,
             VersionError::Missing => WorkspaceText::VersionGone,
-            VersionError::Store(error) => return error.to_string(),
+            VersionError::Store(error) => return self.store_error_text(error),
         };
         self.with_ctx(|ctx| text_for(ctx.texts.code(), text))
     }

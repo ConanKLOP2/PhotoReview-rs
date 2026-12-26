@@ -3,7 +3,7 @@
 
 use pr_core::sync::CancelToken;
 use pr_imaging::ai::StepError;
-use pr_imaging::ai::base_file::{BaseInfo, PREFIX_LEN, mix_rows};
+use pr_imaging::ai::base_file::{BaseInfo, PREFIX_LEN, SourceMark, mix_rows};
 use pr_imaging::ai::noise::{DenoiseError, denoise};
 use pr_imaging::raw_linear::{HighlightMode, LinearImage};
 
@@ -167,6 +167,7 @@ fn the_prefix_is_read_back_and_a_cut_picture_is_refused() {
     let info = BaseInfo {
         scale: 1.25,
         highlight: HighlightMode::Blend,
+        source: SourceMark::of(&pattern(8, 4)),
     };
     let bytes = info.encode();
     assert_eq!(BaseInfo::parse(&bytes), Some(info));
@@ -181,4 +182,25 @@ fn the_prefix_is_read_back_and_a_cut_picture_is_refused() {
     assert_eq!(mix_rows(&mut mixed, 0, &[0; 23], 1.0, 100), Err(StepError::Shape));
     assert_eq!(mix_rows(&mut mixed, 4, &[0; 24], 1.0, 100), Err(StepError::Shape));
     assert_eq!(mixed, source);
+}
+
+#[test]
+fn the_mark_fits_the_same_data_and_no_other_photo() {
+    let photo = image(64, 48, 2.0, |x, y, c| 1_000 + x * 300 + y * 200 + c * 50);
+    let mark = SourceMark::of(&photo);
+    assert!(mark.fits(&SourceMark::of(&photo)));
+
+    // One cell of 4 x 3 pixels a fifth brighter.
+    let mut moved = photo.clone();
+    for y in 0..3 {
+        for value in &mut moved.rgb[y * 64 * 3..y * 64 * 3 + 4 * 3] {
+            *value += *value / 5;
+        }
+    }
+    assert!(!mark.fits(&SourceMark::of(&moved)));
+
+    // The same samples on another scale are other light.
+    let mut brighter = photo.clone();
+    brighter.scale = 2.5;
+    assert!(!mark.fits(&SourceMark::of(&brighter)));
 }

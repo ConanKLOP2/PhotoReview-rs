@@ -35,13 +35,16 @@
 //!
 //! The pictures of an edit stay in [`blob_store`](super::blob_store); only their keys are here. A `picture` shape names
 //! its mask, a removal its patch. `area` is the rectangle of the patch as two positions; `raw` (the sensor values the
-//! patch was made for) is left out for a photo that is not developed from sensor data.
+//! patch was made for) is left out for a photo that is not developed from sensor data. `of` is the fingerprint of the
+//! photo the patch was made from (hash and length) and `noise` the denoised picture and its strength that showed then;
+//! each is left out without one.
 //!
 //! ```json
 //! {"type": "picture", "blob": "<64 hex>", "origin": "sky", "model": "name", "version": "1", "frame": [6000, 4000]}
 //! {"v": 6, "removals": [{"on": true, "strokes": [], "patch": "<64 hex>", "area": [[0, 0], [100, 100]],
 //!  "opacity": 100, "feather": 0,
-//!  "raw": {"source": 1, "exposure": 0, "temperature": 0, "tint": 0, "recovery": 0, "profile": 0}}]}
+//!  "raw": {"source": 1, "exposure": 0, "temperature": 0, "tint": 0, "recovery": 0, "profile": 0},
+//!  "of": ["<64 hex>", 123456], "noise": ["<64 hex>", 60]}]}
 //! ```
 
 use std::fmt::{self, Write as _};
@@ -50,7 +53,8 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 
 use super::blob_store::{Blob, BlobKey, BlobKind};
-use super::recipe::{EXPOSURE_LIMIT, RawRecipe, SLIDER_LIMIT};
+use super::recipe::{AI_NOISE_STRENGTH_MAX, EXPOSURE_LIMIT, RawRecipe, SLIDER_LIMIT};
+use super::store::{Fingerprint, hex, unhex};
 
 /// The newest version of the stored form this build draws, so reads and writes.
 pub const NEWEST_LOCALS_VERSION: u32 = 6;
@@ -109,6 +113,8 @@ const FRAME: &str = "frame";
 const PATCH: &str = "patch";
 const AREA: &str = "area";
 const RAW: &str = "raw";
+const OF: &str = "of";
+const NOISE: &str = "noise";
 const RAW_KEYS: [&str; 6] = ["source", "exposure", "temperature", "tint", "recovery", "profile"];
 const ON: &str = "on";
 const INVERT: &str = "invert";
@@ -247,6 +253,16 @@ impl fmt::Debug for Picture {
     }
 }
 
+/// What a patch was made from, beside the sensor values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RemovalMade {
+    /// The picture in the file; `None`: not known, so the patch is taken to fit. TIFF-like files (most RAW ones) are
+    /// hashed whole, so another program that writes metadata into one makes the patch count as another picture's.
+    pub of: Option<Fingerprint>,
+    /// The denoised picture that showed, and its strength (`1..=100`); `None`: no noise reduction showed.
+    pub noise: Option<(BlobKey, u8)>,
+}
+
 /// One removed object: the patch that covers what was painted over. Two are equal when everything but the loaded pixels
 /// is.
 #[derive(Clone)]
@@ -255,7 +271,8 @@ pub struct Removal {
     /// What was painted, in the order it was.
     pub strokes: Vec<Arc<Stroke>>,
     pub patch: BlobKey,
-    /// The content of `patch`, as [`Picture::pixels`].
+    /// The content of `patch`, as [`Picture::pixels`]. `None` also when the patch was made from another picture
+    /// ([`Locals::for_picture`]): it is then kept but not drawn.
     pub pixels: Option<Arc<Blob>>,
     /// Top left and bottom right of the patch; the second is not left of or above the first.
     pub area: (Point, Point),
@@ -265,12 +282,14 @@ pub struct Removal {
     pub feather: i32,
     /// The sensor values of the photo the patch was made from.
     pub raw: RawRecipe,
+    pub made: RemovalMade,
 }
 
 impl PartialEq for Removal {
     fn eq(&self, other: &Self) -> bool {
         (self.on, &self.strokes, self.patch, self.area) == (other.on, &other.strokes, other.patch, other.area)
-            && (self.opacity, self.feather, self.raw) == (other.opacity, other.feather, other.raw)
+            && (self.opacity, self.feather, self.raw, self.made)
+                == (other.opacity, other.feather, other.raw, other.made)
     }
 }
 
@@ -286,6 +305,7 @@ impl fmt::Debug for Removal {
             .field("opacity", &self.opacity)
             .field("feather", &self.feather)
             .field("raw", &self.raw)
+            .field("made", &self.made)
             .finish_non_exhaustive()
     }
 }
@@ -506,6 +526,24 @@ impl fmt::Display for EncodeError {
 impl std::error::Error for EncodeError {}
 
 impl Locals {
+    /// These adjustments as `picture` may show them: a removal whose patch was made from another picture keeps its
+    /// place and values and loses its pixels, so that nothing of that picture is drawn or exported.
+    #[must_use]
+    pub fn for_picture(self: Arc<Self>, picture: Fingerprint) -> Arc<Self> {
+        let other =
+            |removal: &Arc<Removal>| removal.pixels.is_some() && removal.made.of.is_some_and(|of| of != picture);
+        if !self.removals.iter().any(other) {
+            return self;
+        }
+        let mut locals = Self::clone(&self);
+        for removal in &mut locals.removals {
+            if other(removal) {
+                Arc::make_mut(removal).pixels = None;
+            }
+        }
+        Arc::new(locals)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.masks.is_empty() && self.spots.is_empty() && self.removals.is_empty()
     }
@@ -735,6 +773,12 @@ fn write_removal(removal: &Removal) -> Value {
             .collect();
         value[RAW] = Value::Object(fields);
     }
+    if let Some(of) = removal.made.of {
+        value[OF] = json!([hex(&of.hash), of.length]);
+    }
+    if let Some((base, strength)) = removal.made.noise {
+        value[NOISE] = json!([base.to_hex(), strength.min(AI_NOISE_STRENGTH_MAX)]);
+    }
     value
 }
 
@@ -931,8 +975,26 @@ fn read_raw(value: &Value) -> Option<RawRecipe> {
     )
 }
 
+fn read_of(value: &Value) -> Option<Fingerprint> {
+    let [hash, length] = value.as_array()?.as_slice() else {
+        return None;
+    };
+    Some(Fingerprint {
+        hash: unhex(hash.as_str()?)?,
+        length: length.as_u64()?,
+    })
+}
+
+fn read_noise(value: &Value) -> Option<(BlobKey, u8)> {
+    let [base, strength] = value.as_array()?.as_slice() else {
+        return None;
+    };
+    let strength = u8::try_from(strength.as_u64()?).ok()?;
+    Some((BlobKey::parse(base.as_str()?)?, strength.min(AI_NOISE_STRENGTH_MAX)))
+}
+
 fn read_removal(value: &Value, budget: &mut usize) -> Option<Removal> {
-    let fields = object(value, &[ON, STROKES, PATCH, AREA, OPACITY, FEATHER, RAW])?;
+    let fields = object(value, &[ON, STROKES, PATCH, AREA, OPACITY, FEATHER, RAW, OF, NOISE])?;
     let [from, to] = fields.get(AREA)?.as_array()?.as_slice() else {
         return None;
     };
@@ -954,6 +1016,16 @@ fn read_removal(value: &Value, budget: &mut usize) -> Option<Removal> {
         raw: match fields.get(RAW) {
             None => RawRecipe::default(),
             Some(value) => read_raw(value)?,
+        },
+        made: RemovalMade {
+            of: match fields.get(OF) {
+                None => None,
+                Some(value) => Some(read_of(value)?),
+            },
+            noise: match fields.get(NOISE) {
+                None => None,
+                Some(value) => Some(read_noise(value)?),
+            },
         },
     })
 }

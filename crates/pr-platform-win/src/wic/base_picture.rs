@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use pr_core::edit::blob_store::{BlobKey, BlobShape, BlobStore, GetError, MAX_BASE_BYTES, PutError};
 use pr_core::sync::CancelToken;
 use pr_imaging::ai::StepError;
-use pr_imaging::ai::base_file::{self, BaseInfo, PREFIX_LEN};
+use pr_imaging::ai::base_file::{self, BaseInfo, PREFIX_LEN, SourceMark};
 use pr_imaging::raw_linear::{HighlightMode, LinearImage};
 use windows::Win32::Graphics::Imaging::{
     IWICBitmapEncoder, IWICBitmapFrameEncode, WICBitmapEncoderCacheOption, WICDecodeMetadataCacheOnDemand, WICRect,
@@ -42,6 +42,8 @@ pub enum BaseError {
     Io(io::Error),
     /// Not a denoised picture of this size and highlight mode.
     BadContent,
+    /// Made from other sensor data than this photo's.
+    OtherPhoto,
 }
 
 impl fmt::Display for BaseError {
@@ -54,6 +56,7 @@ impl fmt::Display for BaseError {
             Self::Codec(hresult) => write!(f, "the picture codec failed (0x{hresult:08X})"),
             Self::Io(error) => error.fmt(f),
             Self::BadContent => f.write_str("the denoised picture does not fit the photo"),
+            Self::OtherPhoto => f.write_str("the denoised picture was made from another photo"),
         }
     }
 }
@@ -247,15 +250,14 @@ impl BaseWriter {
 /// Keeps the prefix of a base picture and counts the rest.
 #[derive(Default)]
 struct PrefixSink {
-    prefix: [u8; PREFIX_LEN],
+    prefix: Vec<u8>,
     total: u64,
 }
 
 impl io::Write for PrefixSink {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        let at = usize::try_from(self.total).map_or(PREFIX_LEN, |total| total.min(PREFIX_LEN));
-        let part = data.len().min(PREFIX_LEN - at);
-        self.prefix[at..at + part].copy_from_slice(&data[..part]);
+        let part = data.len().min(PREFIX_LEN.saturating_sub(self.prefix.len()));
+        self.prefix.extend_from_slice(&data[..part]);
         self.total += data.len() as u64;
         Ok(data.len())
     }
@@ -351,6 +353,9 @@ pub fn apply_denoised(
     let height = u32::try_from(image.height).map_err(|_| BaseError::BadContent)?;
     if (shape.width, shape.height) != (width, height) {
         return Err(BaseError::BadContent);
+    }
+    if !info.source.fits(&SourceMark::of(image)) {
+        return Err(BaseError::OtherPhoto);
     }
     let file = File::open(blobs.path(key))?;
     let length = checked.total - PREFIX_LEN as u64;

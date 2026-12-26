@@ -199,8 +199,9 @@ fn noise_tiles_are_joined_and_brought_back_by_one_gain() {
     // The blob alone: the picture it was encoded into is gone.
     assert_eq!(rig.stored(), 1);
     let blobs = BlobStore::new(Arc::new(PhysicalFileSystem), rig.blobs());
+    // At full strength the stored samples replace these, which only have to pass for the data it was made from.
     let mut out = LinearImage {
-        rgb: vec![0; image.rgb.len()],
+        rgb: image.rgb.iter().map(|&value| value.saturating_add(8)).collect(),
         ..LinearImage::clone(&image)
     };
     apply_denoised(&blobs, key, &mut out, HighlightMode::Clip, 100, &CancelToken::new()).expect("read");

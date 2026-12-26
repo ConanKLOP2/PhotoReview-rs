@@ -149,6 +149,25 @@ impl EditSource for Watched {
     }
 }
 
+/// The same answer for every photo.
+struct Answers(EditAnswer);
+
+impl EditSource for Answers {
+    fn lookup(&self, _photo: &str) -> EditAnswer {
+        self.0.clone()
+    }
+
+    fn reset(&self) {}
+
+    fn open(&self, _photo: &str) -> Result<EditHandle, String> {
+        Err("not edited here".to_owned())
+    }
+
+    fn save(&self, _photo: &str, _handle: &EditHandle) -> Result<(), StoreError> {
+        Ok(())
+    }
+}
+
 struct Unsaved;
 
 impl WorkspaceStore for Unsaved {
@@ -493,4 +512,16 @@ fn a_queued_job_looks_nothing_up_after_the_window_closes() {
     assert!(env.runner.run_tagged(EDIT_JOB));
 
     assert_eq!(source.0.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_cell_passes_for_edited_only_when_an_edit_is_known_to_be_there() {
+    for (answer, edited) in [(EditAnswer::Unloadable, true), (EditAnswer::Unreadable, false)] {
+        let mut env = MainEnv::new();
+        open_album(&mut env, &NAMES, Arc::new(Answers(answer)), |_| {});
+
+        refresh(&mut env);
+
+        assert_eq!(cell(&env, 4), (edited, PLAIN));
+    }
 }

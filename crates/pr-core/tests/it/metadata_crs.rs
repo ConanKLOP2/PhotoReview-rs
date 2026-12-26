@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::edit::blob_store::BlobKey;
-use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Removal, Shape};
+use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Removal, RemovalMade, Shape};
 use pr_core::edit::recipe::{
     CropRecipe, Curves, DevelopTone, EditRecipe, Geometry, Grading, Grain, PointCurve, RawRecipe,
 };
@@ -264,6 +264,7 @@ fn a_removal_that_is_on_is_named_as_left_out() {
             opacity: 100,
             feather: 0,
             raw: RawRecipe::default(),
+            made: RemovalMade::default(),
         };
         EditRecipe {
             locals: Some(Arc::new(Locals {

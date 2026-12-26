@@ -22,7 +22,7 @@ use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::lens::LensStore;
 use pr_core::metadata::{TextField, TextValues, read_text};
 use pr_core::sync::CancelToken;
-use pr_imaging::ai::base_file::BaseInfo;
+use pr_imaging::ai::base_file::{BaseInfo, SourceMark};
 use pr_imaging::decode_types::{
     DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage, SourceBytes,
 };
@@ -1817,6 +1817,7 @@ fn stored_noise(folder: &Path) -> BlobKey {
     let info = BaseInfo {
         scale: 1.0,
         highlight: HighlightMode::Blend,
+        source: SourceMark::of(&sensor_data()),
     };
     writer.finish(&blobs, info).expect("stored")
 }
