@@ -55,6 +55,10 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# Pixel loops: its tests take minutes without any optimisation.
+[profile.dev.package.pr-imaging]
+opt-level = 1
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
