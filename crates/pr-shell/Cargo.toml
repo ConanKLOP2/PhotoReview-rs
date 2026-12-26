@@ -15,6 +15,9 @@ workspace = true
 ui-spike = ["pr-platform-win/ui-spike"]
 
 [dependencies]
+# The frames the AI worker reads and answers, and their JSON text.
+pr-ai.workspace = true
+serde_json.workspace = true
 pr-app.workspace = true
 pr-core.workspace = true
 pr-imaging.workspace = true
