@@ -1,0 +1,249 @@
+//! Framed messages between the app and the AI worker.
+//!
+//! Little endian. Header: magic `PRAI`, version `u16`, kind `u16`, body length `u32`. Body: text length `u32`, UTF-8
+//! text, tensor count `u8`, then per tensor: element type `u8`, rank `u8`, `u32` dimensions, raw elements. Every length
+//! is checked against a cap and against the bytes present before anything is allocated for it.
+
+use std::io::Read;
+
+pub const MAGIC: [u8; 4] = *b"PRAI";
+pub const VERSION: u16 = 1;
+pub const HEADER_LEN: usize = 12;
+pub const MAX_BODY: usize = 256 << 20;
+pub const MAX_TEXT: usize = 64 << 10;
+pub const MAX_TENSORS: usize = 8;
+pub const MAX_RANK: usize = 6;
+
+const DTYPE_F32: u8 = 1;
+const DTYPE_U8: u8 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Hello = 1,
+    Run = 2,
+    Output = 3,
+    Failed = 4,
+    Cancel = 5,
+}
+
+impl Kind {
+    fn from_code(code: u16) -> Option<Self> {
+        [Self::Hello, Self::Run, Self::Output, Self::Failed, Self::Cancel]
+            .into_iter()
+            .find(|k| *k as u16 == code)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TensorData {
+    F32(Vec<f32>),
+    U8(Vec<u8>),
+}
+
+impl TensorData {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::F32(v) => v.len(),
+            Self::U8(v) => v.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tensor {
+    pub shape: Vec<u32>,
+    pub data: TensorData,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Frame {
+    pub kind: Kind,
+    pub text: String,
+    pub tensors: Vec<Tensor>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProtocolError {
+    Truncated,
+    BadMagic,
+    BadVersion(u16),
+    BadKind(u16),
+    TooLarge,
+    BadTensor,
+    BadText,
+    TrailingBytes,
+}
+
+impl std::fmt::Display for ProtocolError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Truncated => f.write_str("truncated frame"),
+            Self::BadMagic => f.write_str("not a worker frame"),
+            Self::BadVersion(v) => write!(f, "unsupported protocol version {v}"),
+            Self::BadKind(k) => write!(f, "unknown frame kind {k}"),
+            Self::TooLarge => f.write_str("length above the cap"),
+            Self::BadTensor => f.write_str("bad tensor"),
+            Self::BadText => f.write_str("text is not UTF-8"),
+            Self::TrailingBytes => f.write_str("bytes left over in the frame"),
+        }
+    }
+}
+
+impl std::error::Error for ProtocolError {}
+
+fn element_count(shape: &[u32]) -> Option<usize> {
+    shape
+        .iter()
+        .try_fold(1usize, |n, &d| n.checked_mul(usize::try_from(d).ok()?))
+}
+
+/// The whole frame, header included.
+pub fn encode(frame: &Frame) -> Result<Vec<u8>, ProtocolError> {
+    if frame.text.len() > MAX_TEXT || frame.tensors.len() > MAX_TENSORS {
+        return Err(ProtocolError::TooLarge);
+    }
+    let mut body_len = 4 + frame.text.len() + 1;
+    for t in &frame.tensors {
+        if t.shape.len() > MAX_RANK || element_count(&t.shape) != Some(t.data.len()) {
+            return Err(ProtocolError::BadTensor);
+        }
+        let size = match &t.data {
+            TensorData::F32(_) => 4,
+            TensorData::U8(_) => 1,
+        };
+        body_len = t
+            .data
+            .len()
+            .checked_mul(size)
+            .and_then(|n| n.checked_add(2 + 4 * t.shape.len()))
+            .and_then(|n| n.checked_add(body_len))
+            .ok_or(ProtocolError::TooLarge)?;
+        if body_len > MAX_BODY {
+            return Err(ProtocolError::TooLarge);
+        }
+    }
+    // Both casts are bounded by MAX_BODY and MAX_TEXT.
+    let mut out = Vec::with_capacity(HEADER_LEN + body_len);
+    out.extend_from_slice(&MAGIC);
+    out.extend_from_slice(&VERSION.to_le_bytes());
+    out.extend_from_slice(&(frame.kind as u16).to_le_bytes());
+    out.extend_from_slice(&(body_len as u32).to_le_bytes());
+    out.extend_from_slice(&(frame.text.len() as u32).to_le_bytes());
+    out.extend_from_slice(frame.text.as_bytes());
+    out.push(frame.tensors.len() as u8);
+    for t in &frame.tensors {
+        out.push(match t.data {
+            TensorData::F32(_) => DTYPE_F32,
+            TensorData::U8(_) => DTYPE_U8,
+        });
+        out.push(t.shape.len() as u8);
+        for d in &t.shape {
+            out.extend_from_slice(&d.to_le_bytes());
+        }
+        match &t.data {
+            TensorData::F32(v) => v.iter().for_each(|x| out.extend_from_slice(&x.to_le_bytes())),
+            TensorData::U8(v) => out.extend_from_slice(v),
+        }
+    }
+    Ok(out)
+}
+
+fn take<'a>(rest: &mut &'a [u8], n: usize) -> Result<&'a [u8], ProtocolError> {
+    let (head, tail) = rest.split_at_checked(n).ok_or(ProtocolError::Truncated)?;
+    *rest = tail;
+    Ok(head)
+}
+
+fn take_array<const N: usize>(rest: &mut &[u8]) -> Result<[u8; N], ProtocolError> {
+    take(rest, N)?.try_into().map_err(|_| ProtocolError::Truncated)
+}
+
+fn parse_header(mut header: &[u8]) -> Result<(Kind, usize), ProtocolError> {
+    let rest = &mut header;
+    if take_array::<4>(rest)? != MAGIC {
+        return Err(ProtocolError::BadMagic);
+    }
+    let version = u16::from_le_bytes(take_array(rest)?);
+    if version != VERSION {
+        return Err(ProtocolError::BadVersion(version));
+    }
+    let code = u16::from_le_bytes(take_array(rest)?);
+    let kind = Kind::from_code(code).ok_or(ProtocolError::BadKind(code))?;
+    let len = usize::try_from(u32::from_le_bytes(take_array(rest)?)).map_err(|_| ProtocolError::TooLarge)?;
+    if len > MAX_BODY {
+        return Err(ProtocolError::TooLarge);
+    }
+    Ok((kind, len))
+}
+
+fn parse_body(kind: Kind, mut body: &[u8]) -> Result<Frame, ProtocolError> {
+    let rest = &mut body;
+    let text_len = usize::try_from(u32::from_le_bytes(take_array(rest)?)).map_err(|_| ProtocolError::TooLarge)?;
+    if text_len > MAX_TEXT {
+        return Err(ProtocolError::TooLarge);
+    }
+    let text = std::str::from_utf8(take(rest, text_len)?)
+        .map_err(|_| ProtocolError::BadText)?
+        .to_owned();
+    let [count] = take_array::<1>(rest)?;
+    if usize::from(count) > MAX_TENSORS {
+        return Err(ProtocolError::TooLarge);
+    }
+    let mut tensors = Vec::with_capacity(usize::from(count));
+    for _ in 0..count {
+        let [dtype, rank] = take_array::<2>(rest)?;
+        if usize::from(rank) > MAX_RANK {
+            return Err(ProtocolError::BadTensor);
+        }
+        let mut shape = Vec::with_capacity(usize::from(rank));
+        for _ in 0..rank {
+            shape.push(u32::from_le_bytes(take_array(rest)?));
+        }
+        let elements = element_count(&shape).ok_or(ProtocolError::TooLarge)?;
+        let data = match dtype {
+            DTYPE_F32 => {
+                let bytes = take(rest, elements.checked_mul(4).ok_or(ProtocolError::TooLarge)?)?;
+                TensorData::F32(
+                    bytes
+                        .chunks_exact(4)
+                        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                        .collect(),
+                )
+            }
+            DTYPE_U8 => TensorData::U8(take(rest, elements)?.to_vec()),
+            _ => return Err(ProtocolError::BadTensor),
+        };
+        tensors.push(Tensor { shape, data });
+    }
+    if !rest.is_empty() {
+        return Err(ProtocolError::TrailingBytes);
+    }
+    Ok(Frame { kind, text, tensors })
+}
+
+/// The first frame of `bytes` and the number of bytes it used.
+pub fn decode(bytes: &[u8]) -> Result<(Frame, usize), ProtocolError> {
+    let header = bytes.get(..HEADER_LEN).ok_or(ProtocolError::Truncated)?;
+    let (kind, len) = parse_header(header)?;
+    let end = HEADER_LEN + len;
+    let body = bytes.get(HEADER_LEN..end).ok_or(ProtocolError::Truncated)?;
+    Ok((parse_body(kind, body)?, end))
+}
+
+/// Reads one frame from a stream. Memory grows with the bytes that arrive, not with the announced length.
+pub fn read_frame(reader: &mut impl Read) -> std::io::Result<Frame> {
+    let invalid = |e: ProtocolError| std::io::Error::new(std::io::ErrorKind::InvalidData, e);
+    let mut header = [0u8; HEADER_LEN];
+    reader.read_exact(&mut header)?;
+    let (kind, len) = parse_header(&header).map_err(invalid)?;
+    let mut body = Vec::new();
+    reader.take(len as u64).read_to_end(&mut body)?;
+    if body.len() != len {
+        return Err(invalid(ProtocolError::Truncated));
+    }
+    parse_body(kind, &body).map_err(invalid)
+}

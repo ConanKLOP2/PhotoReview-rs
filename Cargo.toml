@@ -27,12 +27,15 @@ pr-libraw = { path = "crates/pr-libraw" }
 pr-turbojpeg = { path = "crates/pr-turbojpeg" }
 pr-platform-win = { path = "crates/pr-platform-win" }
 pr-app = { path = "crates/pr-app" }
+pr-ai = { path = "crates/pr-ai" }
 pr-bench = { path = "crates/pr-bench" }
 pr-perf = { path = "crates/pr-perf" }
 pr-test-support = { path = "crates/pr-test-support" }
 
 # External crates: only the lead adds entries here (docs/MULTI-AGENT-PLAN.md §2.1). Planned ones: docs/adr/R0003.
 indexmap = "2"
+# Local AI tools: ONNX Runtime, loaded from DLLs beside the worker, used by pr-ai-worker only (MIT OR Apache-2.0).
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml", "api-24"] }
 # Lightroom plan R1: read-only XML tree with byte ranges for the XMP patcher (MIT OR Apache-2.0).
 roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
