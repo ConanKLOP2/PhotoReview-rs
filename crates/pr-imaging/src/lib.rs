@@ -1,6 +1,7 @@
 //! Port target: `PhotoReview.Imaging` (INV-1, INV-2, INV-8, INV-12).
 
 pub mod adaptive_preview;
+pub mod ai;
 pub mod cache;
 pub mod cache_key;
 pub mod decode_types;
