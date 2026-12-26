@@ -10,9 +10,9 @@
 //! A mask with a range takes a map of the colours of the source ([`RangeMap`]) before noise reduction and before
 //! anything is painted.
 //!
-//! The spots of the look ([`apply_spots`]) come before everything else: every other stage sees a copy of the source
-//! with them applied ([`healed_base`]), which the plane cache keeps for the screen. [`render_look_owned`] applies them in
-//! place when nothing else holds the picture.
+//! The patches of the removed objects and then the spots of the look ([`apply_spots`]) come before everything else:
+//! every other stage sees a copy of the source with them applied ([`healed_base`]), which the plane cache keeps for the
+//! screen. [`render_look_owned`] applies them in place when nothing else holds the picture.
 //!
 //! With a [`LocalStage`] a pixel goes through it and the [`WideLut`] of the global tone instead of the tone tables.
 //!
@@ -53,6 +53,7 @@ use super::lens::{Defringe, Falloff, Warp};
 use super::lut::ToneLut;
 use super::mask::{DetailValue, MaskStage};
 use super::mix::MixTable;
+use super::patch::apply_removals;
 use super::plane_cache::{self, PlaneKey, RangePlanes};
 use super::presence::{self, Clarity, Dehaze, Texture, add_detail};
 use super::range::RangeMap;
@@ -324,45 +325,47 @@ pub fn render_look_owned(
     Ok(rendered?)
 }
 
-/// `src` with the spots of `look` applied, or `None` when it has none. Under a [`plane_cache::PlaneLease`] the picture is
-/// kept and given again for the same buffer and spots, so it has one [`PixelBuffer::id`] for the caches after it. `src`
-/// is never changed.
+/// `src` with the removals and spots of `look` applied, or `None` when it has neither. Under a
+/// [`plane_cache::PlaneLease`] the picture is kept and given again for the same buffer and [`Look::healing`], so it has
+/// one [`PixelBuffer::id`] for the caches after it. `src` is never changed.
 pub fn healed_base(
     src: &PixelBuffer,
     look: &Look,
     cancel: &CancelToken,
 ) -> Result<Option<Arc<PixelBuffer>>, LookError> {
-    let spots = spots_of(look);
-    if spots.is_empty() {
+    let healing = look.healing();
+    if healing.is_empty() {
         return Ok(None);
     }
-    plane_cache::healed(src.id(), &spots, || healed_copy(src, &spots, cancel)).map(Some)
+    plane_cache::healed(src.id(), &healing, || healed_copy(src, look, cancel)).map(Some)
 }
 
-fn spots_of(look: &Look) -> Vec<Spot> {
-    look.spots().iter().map(Spot::from).collect()
-}
-
-/// A new buffer holding `src` with `spots` applied.
-fn healed_copy(src: &PixelBuffer, spots: &[Spot], cancel: &CancelToken) -> Result<PixelBuffer, LookError> {
+/// A new buffer holding `src` healed by `look`.
+fn healed_copy(src: &PixelBuffer, look: &Look, cancel: &CancelToken) -> Result<PixelBuffer, LookError> {
     let mut copy = render_region(src, whole(src), None, cancel)?;
-    apply_spots(&mut copy, spots, cancel)?;
+    heal(&mut copy, look, cancel)?;
     Ok(copy)
 }
 
-/// `src` with the spots of `look` applied: over itself when nothing else holds it, else in a copy.
+/// The patches of the removals of `look`, then its spots, over `image`.
+fn heal(image: &mut PixelBuffer, look: &Look, cancel: &CancelToken) -> Result<(), LookError> {
+    apply_removals(image, look.removals(), look.raw.clamped(), cancel)?;
+    let spots: Vec<Spot> = look.spots().iter().map(Spot::from).collect();
+    apply_spots(image, &spots, cancel)
+}
+
+/// `src` healed by `look`: over itself when nothing else holds it, else in a copy.
 fn heal_owned(src: Arc<PixelBuffer>, look: &Look, cancel: &CancelToken) -> Result<Arc<PixelBuffer>, LookError> {
-    let spots = spots_of(look);
-    if spots.is_empty() {
+    if look.healing().is_empty() {
         return Ok(src);
     }
     let healed = match Arc::try_unwrap(src) {
         Ok(mut own) => {
             own.renew_id();
-            apply_spots(&mut own, &spots, cancel)?;
+            heal(&mut own, look, cancel)?;
             own
         }
-        Err(shared) => healed_copy(&shared, &spots, cancel)?,
+        Err(shared) => healed_copy(&shared, look, cancel)?,
     };
     Ok(Arc::new(healed))
 }
@@ -787,7 +790,7 @@ fn shape_and_paint(
     }
     let rendered = render_plan(base, &plan, local, cancel)?;
     match (rendered, healed) {
-        // The spots are all there is: the healed picture, copied when the cache holds it.
+        // The healing is all there is: the healed picture, copied when the cache holds it.
         (None, Some(healed)) => match Arc::try_unwrap(healed) {
             Ok(own) => Ok(Some(own)),
             Err(kept) => render_region(&kept, whole(&kept), None, cancel).map(Some),

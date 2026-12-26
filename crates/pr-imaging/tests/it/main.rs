@@ -39,6 +39,7 @@ mod develop_mask_detail;
 mod develop_mask_picture;
 mod develop_mix;
 mod develop_neutral;
+mod develop_patch;
 mod develop_perspective;
 mod develop_positions;
 mod develop_presence;

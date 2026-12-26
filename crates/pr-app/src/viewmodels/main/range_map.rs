@@ -6,10 +6,10 @@
 
 use std::sync::Arc;
 
-use pr_core::edit::local::Spot;
 use pr_core::edit::recipe::RawRecipe;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
+use pr_imaging::develop::Healing;
 use pr_imaging::develop::range::RangeMap;
 use pr_imaging::develop::render::healed_base;
 
@@ -31,7 +31,7 @@ struct RangeKey {
     folder_epoch: i64,
     /// [`pr_imaging::pixels::PixelBuffer::id`] of the unedited picture; 0 for one without pixels.
     picture: i64,
-    spots: Vec<Spot>,
+    healing: Healing,
     raw: RawRecipe,
 }
 
@@ -89,7 +89,7 @@ impl MainViewModel {
             photo: self.edit_photo()?.to_owned(),
             folder_epoch: self.folder_load_epoch,
             picture: base.as_pixels().map_or(0, |pixels| pixels.id()),
-            spots: look.spots().to_vec(),
+            healing: look.healing(),
             raw: look.raw,
         };
         Some((key, look))

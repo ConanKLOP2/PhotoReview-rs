@@ -1,6 +1,6 @@
 //! What the renders of the picture on screen keep so that a move of another slider does not make it again (Rust-only:
 //! no C# counterpart): the analysis planes of clarity, haze removal and surface detail, copies of the picture and its
-//! preview with their spots applied, their range maps with the planes of the last ranges, and the masks of the last
+//! preview with their removals and spots applied, their range maps with the planes of the last ranges, and the masks of the last
 //! render with their tables. Only a render run under a
 //! [`PlaneLease`] reads or fills the cache. A render without one (prefetch, thumbnail, export) makes everything for
 //! itself and cannot push anything out.
@@ -17,8 +17,7 @@ use super::analysis::AnalysisError;
 use super::mask::{MaskError, MaskStage};
 use super::range::{RangeMap, RangePlane};
 use super::render::LookError;
-use super::spot::Spot;
-use super::{RawRecipe, RenderScale};
+use super::{Healing, RawRecipe, RenderScale};
 
 /// Sets kept of each kind of planes: the picture at rest and the reduced copy of a drag.
 const CAPACITY: usize = 2;
@@ -55,16 +54,16 @@ pub(super) struct PlaneKey {
 /// One set of planes of any kind.
 type Set = Arc<dyn Any + Send + Sync>;
 
-/// A buffer with its spots applied, and what it was made of.
+/// A buffer with its removals and spots applied, and what it was made of.
 #[derive(Debug)]
 struct Healed {
     /// [`PixelBuffer::id`] of the source.
     source: i64,
-    spots: Vec<Spot>,
+    healing: Healing,
     picture: Arc<PixelBuffer>,
 }
 
-/// At most two sets of planes of each kind, two healed pictures of one list of spots and two range maps (in each, the
+/// At most two sets of planes of each kind, two healed pictures of one [`Healing`] and two range maps (in each, the
 /// one used last at the end), and one mask stage.
 #[derive(Debug, Default)]
 pub struct PlaneCache {
@@ -176,14 +175,14 @@ impl PlaneLease {
         work()
     }
 
-    /// The healed picture of `source` and `spots`. Pictures of other spots are freed here, and the oldest one when
+    /// The healed picture of `source` and `healing`. Pictures of another healing are freed here, and the oldest one when
     /// there is no room, before the successor is allocated.
-    fn find_healed(&self, source: i64, spots: &[Spot]) -> Option<Arc<PixelBuffer>> {
+    fn find_healed(&self, source: i64, healing: &Healing) -> Option<Arc<PixelBuffer>> {
         let mut state = self.cache.lock();
         if state.generation != self.generation {
             return None;
         }
-        state.healed.retain(|healed| healed.spots == spots);
+        state.healed.retain(|healed| healed.healing == *healing);
         let Some(at) = state.healed.iter().position(|healed| healed.source == source) else {
             if state.healed.len() >= HEALED_CAPACITY {
                 state.healed.remove(0);
@@ -196,7 +195,7 @@ impl PlaneLease {
         Some(found)
     }
 
-    fn keep_healed(&self, source: i64, spots: &[Spot], picture: &Arc<PixelBuffer>) {
+    fn keep_healed(&self, source: i64, healing: &Healing, picture: &Arc<PixelBuffer>) {
         let mut state = self.cache.lock();
         if state.generation != self.generation {
             return;
@@ -204,13 +203,13 @@ impl PlaneLease {
         // Another render may have kept something since this one looked.
         state
             .healed
-            .retain(|healed| healed.spots == spots && healed.source != source);
+            .retain(|healed| healed.healing == *healing && healed.source != source);
         if state.healed.len() >= HEALED_CAPACITY {
             state.healed.remove(0);
         }
         state.healed.push(Healed {
             source,
-            spots: spots.to_vec(),
+            healing: healing.clone(),
             picture: Arc::clone(picture),
         });
         state.heals = state.heals.saturating_add(1);
@@ -307,21 +306,21 @@ pub(super) fn planes<T: Any + Send + Sync>(
     Ok(made)
 }
 
-/// The healed picture of the buffer `source` and `spots` from the cache leased to this thread, else from `make`. No
+/// The healed picture of the buffer `source` and `healing` from the cache leased to this thread, else from `make`. No
 /// lock is held while it runs.
 pub(super) fn healed(
     source: i64,
-    spots: &[Spot],
+    healing: &Healing,
     make: impl FnOnce() -> Result<PixelBuffer, LookError>,
 ) -> Result<Arc<PixelBuffer>, LookError> {
     let Some(lease) = LEASE.with_borrow(Clone::clone) else {
         return make().map(Arc::new);
     };
-    if let Some(found) = lease.find_healed(source, spots) {
+    if let Some(found) = lease.find_healed(source, healing) {
         return Ok(found);
     }
     let made = Arc::new(make()?);
-    lease.keep_healed(source, spots, &made);
+    lease.keep_healed(source, healing, &made);
     Ok(made)
 }
 
