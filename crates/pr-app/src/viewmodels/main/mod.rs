@@ -49,6 +49,7 @@ pub mod rename_prompt;
 mod searches;
 mod selection;
 pub mod session;
+mod settings_xmp;
 pub mod state;
 mod thumbnails;
 mod versions;

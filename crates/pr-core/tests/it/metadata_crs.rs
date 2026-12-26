@@ -1,0 +1,397 @@
+//! Tone settings of a RAW in its sidecar (`metadata::crs`). Rust-only, no C# counterpart.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
+use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
+use pr_core::edit::recipe::{CropRecipe, DevelopTone, EditRecipe, Geometry, RawRecipe};
+use pr_core::metadata::{
+    BackupStore, LabelNames, LeftOut, Rating, SettingsBlock, SettingsExpected, SettingsRefusal, SettingsState,
+    SidecarError, SidecarWriter, ToneSettings, WriteOutcome, XmpChange, XmpError, XmpMetadata, patch, patch_settings,
+    read, settings_state, settings_target, tone_settings,
+};
+use pr_core::settings::metadata_settings::{MetadataSettings, MetadataSettingsFile};
+use pr_test_support::FakeFileSystem;
+
+const DATE: &str = "2026-12-26T10:00:00Z";
+const IMAGE: &str = r"C:\photos\a.cr3";
+const SIDECAR: &str = r"C:\photos\a.xmp";
+
+/// A sidecar with a rating and no settings, BOM and CRLF.
+const PLAIN: &str = "\u{feff}<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\r
+ <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\r
+  <rdf:Description rdf:about=\"\"\r
+    xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"\r
+    xmp:Rating=\"3\"\r
+    xmp:MetadataDate=\"2026-12-26T10:00:00Z\"/>\r
+ </rdf:RDF>\r
+</x:xmpmeta>\r
+";
+
+fn block(settings: ToneSettings) -> SettingsBlock {
+    SettingsBlock::of(&settings).expect("something to write")
+}
+
+fn exposure(value: i32) -> SettingsBlock {
+    block(ToneSettings {
+        exposure: value,
+        ..ToneSettings::default()
+    })
+}
+
+fn put(bytes: &[u8], block: Option<&SettingsBlock>) -> Vec<u8> {
+    patch_settings(bytes, block, DATE).expect("patched").expect("changed")
+}
+
+fn text(bytes: &[u8]) -> &str {
+    std::str::from_utf8(bytes).expect("utf-8")
+}
+
+#[test]
+fn exposure_is_written_in_ev_and_zero_values_are_left_out() {
+    let settings = ToneSettings {
+        exposure: 50,
+        contrast: -5,
+        saturation: 7,
+        ..ToneSettings::default()
+    };
+
+    let written = put(PLAIN.as_bytes(), Some(&block(settings)));
+    let written = text(&written);
+
+    for part in [
+        "crs:Exposure2012=\"+0.50\"",
+        "crs:Contrast2012=\"-5\"",
+        "crs:Saturation=\"+7\"",
+        "crs:ProcessVersion=\"11.0\"",
+    ] {
+        assert!(written.contains(part), "{part}: {written}");
+    }
+    for absent in ["Highlights2012", "Vibrance", "ToneCurve"] {
+        assert!(!written.contains(absent), "{absent}: {written}");
+    }
+    assert!(text(&put(PLAIN.as_bytes(), Some(&exposure(-5)))).contains("crs:Exposure2012=\"-0.05\""));
+    assert_eq!(SettingsBlock::of(&ToneSettings::default()), None);
+}
+
+#[test]
+fn the_curve_is_written_as_its_points_on_the_scale_to_255() {
+    let curve = block(ToneSettings {
+        curve: [10, -20, 0],
+        ..ToneSettings::default()
+    });
+
+    let written = put(PLAIN.as_bytes(), Some(&curve));
+
+    let written = text(&written);
+    let points: Vec<&str> = written
+        .split("<rdf:li>")
+        .skip(1)
+        .filter_map(|rest| rest.split("</rdf:li>").next())
+        .collect();
+    assert_eq!(points, ["0, 0", "64, 67", "128, 121", "191, 191", "255, 255"]);
+    assert_eq!(settings_state(written.as_bytes()), Ok(SettingsState::Ours(curve)));
+}
+
+#[test]
+fn write_rewrite_and_remove_leave_every_other_byte_and_the_rating() {
+    let first = block(ToneSettings {
+        exposure: 50,
+        curve: [10, -20, 0],
+        ..ToneSettings::default()
+    });
+
+    let written = put(PLAIN.as_bytes(), Some(&first));
+    assert_eq!(patch_settings(&written, Some(&first), DATE), Ok(None));
+    let rewritten = put(&written, Some(&exposure(-30)));
+    assert_eq!(settings_state(&rewritten), Ok(SettingsState::Ours(exposure(-30))));
+    assert!(!text(&rewritten).contains("ToneCurve"));
+    let removed = put(&rewritten, None);
+
+    assert_eq!(text(&removed), PLAIN);
+    assert_eq!(patch_settings(PLAIN.as_bytes(), None, DATE), Ok(None));
+    let metadata = read(&written, &LabelNames::default()).expect("read");
+    assert_eq!(metadata.rating, Rating::new(3));
+}
+
+#[test]
+fn a_rating_written_meanwhile_keeps_the_settings_ours_and_survives_their_removal() {
+    let written = put(PLAIN.as_bytes(), Some(&exposure(50)));
+    let rated = patch(&written, &XmpChange::Rating(Rating::MAX), &LabelNames::default(), DATE)
+        .expect("patched")
+        .expect("changed");
+
+    assert_eq!(settings_state(&rated), Ok(SettingsState::Ours(exposure(50))));
+    let removed = put(&rated, None);
+    assert_eq!(
+        read(&removed, &LabelNames::default()).expect("read").rating,
+        Some(Rating::MAX)
+    );
+    assert_eq!(settings_state(&removed), Ok(SettingsState::Absent));
+}
+
+#[test]
+fn settings_of_another_program_and_changed_own_settings_are_refused() {
+    let ours = String::from_utf8(put(PLAIN.as_bytes(), Some(&exposure(50)))).expect("utf-8");
+    let theirs = PLAIN.replace(
+        "xmp:Rating=\"3\"",
+        "xmp:Rating=\"3\" xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\" crs:Exposure2012=\"+0.50\"",
+    );
+    let saved = PLAIN.replace(
+        "xmp:Rating=\"3\"",
+        "xmp:Rating=\"3\" xmlns:s=\"http://ns.adobe.com/camera-raw-saved-settings/1.0/\" s:SavedSettings=\"x\"",
+    );
+    let nested = PLAIN.replace(
+        "</rdf:RDF>",
+        "<rdf:Description><h:a xmlns:h=\"urn:x\"><crs:Look xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\"/></h:a></rdf:Description></rdf:RDF>",
+    );
+    for foreign in [
+        theirs,
+        saved,
+        nested,
+        ours.replace("+0.50", "+0.60"),
+        ours.replace("crs:HasSettings", "crs:Sharpness=\"40\" crs:HasSettings"),
+        ours.replace("prrs:SettingsDigest=\"", "prrs:SettingsDigest=\"0"),
+    ] {
+        assert_eq!(
+            settings_state(foreign.as_bytes()),
+            Ok(SettingsState::Foreign),
+            "{foreign}"
+        );
+        for change in [Some(exposure(10)), None] {
+            assert_eq!(
+                patch_settings(foreign.as_bytes(), change.as_ref(), DATE),
+                Err(XmpError::ForeignSettings),
+                "{foreign}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_self_closed_rdf_takes_the_settings() {
+    let empty = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"/></x:xmpmeta>";
+
+    let written = put(empty.as_bytes(), Some(&exposure(50)));
+
+    assert_eq!(settings_state(&written), Ok(SettingsState::Ours(exposure(50))));
+}
+
+#[test]
+fn what_cannot_be_written_is_named_and_not_written() {
+    let mask = Mask {
+        on: true,
+        invert: false,
+        shape: Shape::Linear {
+            from: Point::default(),
+            to: Point { x: 0, y: 50_000 },
+        },
+        tone: MaskTone {
+            exposure: -50,
+            ..MaskTone::default()
+        },
+    };
+    let recipe = EditRecipe {
+        exposure: 500,
+        temperature: 5,
+        crop: Some(CropRecipe {
+            size: 900,
+            ..CropRecipe::default()
+        }),
+        develop: DevelopTone {
+            shadows: 20,
+            ..DevelopTone::default()
+        },
+        geometry: Geometry {
+            turns: 1,
+            straighten: 100,
+        },
+        raw: RawRecipe {
+            source: 1,
+            exposure: 100,
+            ..RawRecipe::default()
+        },
+        locals: Some(Arc::new(Locals {
+            masks: vec![Arc::new(mask)],
+            spots: Vec::new(),
+        })),
+        ..EditRecipe::default()
+    };
+
+    let (settings, left_out) = tone_settings(&recipe);
+
+    assert_eq!(
+        settings,
+        ToneSettings {
+            exposure: 200,
+            shadows: 20,
+            ..ToneSettings::default()
+        }
+    );
+    assert_eq!(
+        left_out,
+        [
+            LeftOut::WhiteBalance,
+            LeftOut::SensorDevelopment,
+            LeftOut::Crop,
+            LeftOut::Turns,
+            LeftOut::Straighten,
+            LeftOut::Masks,
+        ]
+    );
+}
+
+#[test]
+fn the_switch_is_off_by_default_and_unknown_fields_survive_it() {
+    let disk = FakeFileSystem::new();
+    disk.add_dir(r"C:\data");
+    let path = Path::new(r"C:\data\metadata-settings.json");
+    disk.add_file(path, br#"{"version":1,"future":7}"#);
+    let mut file = MetadataSettingsFile::load(&disk, path);
+    assert!(!file.settings.settings_xmp && !MetadataSettings::default().settings_xmp);
+
+    file.settings.settings_xmp = true;
+    file.save(&disk, path).expect("save");
+
+    let loaded = MetadataSettingsFile::load(&disk, path);
+    assert!(loaded.settings.settings_xmp);
+    let saved = String::from_utf8(disk.file_content(path).expect("content")).expect("utf-8");
+    assert!(saved.contains("\"future\": 7"), "{saved}");
+}
+
+#[test]
+fn only_one_proprietary_raw_of_a_base_name_takes_settings() {
+    let disk = FakeFileSystem::new();
+    for name in [
+        r"C:\p\a.cr3",
+        r"C:\p\a.jpg",
+        r"C:\p\b.cr3",
+        r"C:\p\b.nef",
+        r"C:\p\c.dng",
+    ] {
+        disk.add_file(name, b"x");
+    }
+    let target = |photo: &str| settings_target(&disk, photo).expect("listed");
+
+    assert_eq!(
+        target(r"C:\p\a.cr3").expect("a RAW").sidecar,
+        PathBuf::from(r"C:\p\a.xmp")
+    );
+    assert_eq!(target(r"C:\p\a.jpg"), Err(SettingsRefusal::NotARaw));
+    assert_eq!(target(r"C:\p\c.dng"), Err(SettingsRefusal::NotARaw));
+    assert_eq!(target(r"C:\p\b.cr3"), Err(SettingsRefusal::SharedSidecar));
+    assert_eq!(target(r"C:\p\b.nef"), Err(SettingsRefusal::SharedSidecar));
+}
+
+/// `ReplaceFileW` in miniature on the in-memory disk.
+struct Replacer(Arc<FakeFileSystem>);
+
+impl FileReplacer for Replacer {
+    fn is_read_only(&self, _path: &Path) -> io::Result<bool> {
+        Ok(false)
+    }
+
+    fn replace(&self, target: &Path, replacement: &Path, displaced: &Path) -> io::Result<()> {
+        self.0.move_file(target, displaced)?;
+        self.0.move_file(replacement, target)
+    }
+}
+
+fn writer(disk: &Arc<FakeFileSystem>) -> SidecarWriter {
+    let backups = BackupStore::new(disk.clone(), PathBuf::from(r"C:\data\xmp-backup"), 16 * 1024 * 1024);
+    SidecarWriter::new(
+        disk.clone(),
+        Arc::new(Replacer(disk.clone())),
+        Arc::new(SystemClock),
+        backups,
+    )
+}
+
+fn save(
+    disk: &Arc<FakeFileSystem>,
+    block: Option<&SettingsBlock>,
+    expected: SettingsExpected<'_>,
+    seed: &XmpMetadata,
+) -> Result<WriteOutcome, SidecarError> {
+    writer(disk)
+        .write_settings(
+            Path::new(IMAGE),
+            Path::new(SIDECAR),
+            block,
+            expected,
+            &LabelNames::default(),
+            seed,
+        )
+        .map(|write| write.outcome)
+}
+
+fn disk() -> Arc<FakeFileSystem> {
+    let disk = Arc::new(FakeFileSystem::new());
+    disk.add_file(IMAGE, b"raw");
+    disk.add_dir(r"C:\data");
+    disk
+}
+
+#[test]
+fn a_new_sidecar_starts_from_the_seed_and_a_removal_creates_nothing() {
+    let disk = disk();
+    let seed = XmpMetadata {
+        rating: Rating::new(4),
+        ..XmpMetadata::default()
+    };
+
+    let nothing = save(&disk, None, SettingsExpected::Anything, &seed);
+    assert_eq!(nothing.expect("nothing"), WriteOutcome::Unchanged);
+    assert_eq!(disk.file_content(SIDECAR), None);
+
+    let created = save(&disk, Some(&exposure(50)), SettingsExpected::Anything, &seed);
+
+    assert_eq!(created.expect("created"), WriteOutcome::Created);
+    let bytes = disk.file_content(SIDECAR).expect("sidecar");
+    assert_eq!(
+        read(&bytes, &LabelNames::default()).expect("read").rating,
+        Rating::new(4)
+    );
+    assert_eq!(settings_state(&bytes), Ok(SettingsState::Ours(exposure(50))));
+}
+
+#[test]
+fn a_foreign_sidecar_and_an_unexpected_one_keep_their_bytes_and_get_no_backup() {
+    let disk = disk();
+    let theirs = PLAIN.replace(
+        "xmp:Rating=\"3\"",
+        "xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\" crs:Contrast2012=\"+9\"",
+    );
+    disk.add_file(SIDECAR, theirs.as_bytes());
+    let seed = XmpMetadata::default();
+
+    let refused = save(&disk, Some(&exposure(50)), SettingsExpected::Anything, &seed);
+    assert!(
+        matches!(refused, Err(SidecarError::Xmp(XmpError::ForeignSettings))),
+        "{refused:?}"
+    );
+    assert_eq!(disk.file_content(SIDECAR), Some(theirs.into_bytes()));
+    assert!(
+        disk.all_files()
+            .iter()
+            .all(|path| !path.to_string_lossy().contains("xmp-backup"))
+    );
+
+    let ours = put(PLAIN.as_bytes(), Some(&exposure(50)));
+    disk.add_file(SIDECAR, &ours);
+    let other = exposure(10).digest();
+    for expected in [SettingsExpected::Digest(&other), SettingsExpected::Absent] {
+        let refused = save(&disk, None, expected, &seed);
+        assert!(matches!(refused, Err(SidecarError::NotExpected)), "{refused:?}");
+    }
+    assert_eq!(disk.file_content(SIDECAR), Some(ours));
+    let digest = exposure(50).digest();
+    let removed = save(&disk, None, SettingsExpected::Digest(&digest), &seed);
+    assert_eq!(removed.expect("removed"), WriteOutcome::Updated);
+    assert_eq!(
+        settings_state(&disk.file_content(SIDECAR).expect("sidecar")),
+        Ok(SettingsState::Absent)
+    );
+}

@@ -15,6 +15,7 @@ use crate::input::review_command::ReviewCommand;
 use crate::input::shortcut_router::{RouteState, ShortcutRouter, WorkspaceKeys};
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::merge_texts;
+use crate::localization::settings_xmp_texts;
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::builder::{display_key_name, separator};
 use crate::menus::library::{MAX_VALUES, shorten};
@@ -43,6 +44,17 @@ pub struct EditMenuState {
     pub presets: Vec<Preset>,
     /// "Blend exposures" and "Make panorama"; `None` adds nothing.
     pub merge: Option<MergeMenuState>,
+    /// "Save settings to XMP" and its switch; `None` adds nothing.
+    pub settings_xmp: Option<SettingsXmpMenu>,
+}
+
+/// The entries of "Save settings to XMP".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingsXmpMenu {
+    /// The switch is on: the two commands are listed.
+    pub on: bool,
+    /// The photo is in edit mode with its values read.
+    pub can_save: bool,
 }
 
 /// The entries of "Blend exposures" and "Make panorama".
@@ -87,6 +99,9 @@ pub enum EditAction {
     /// The values as the menu showed them.
     ApplyPreset(PresetValues),
     Merge(MergeAction),
+    ToggleSettingsXmp,
+    SaveSettingsXmp,
+    RemoveSettingsXmp,
 }
 
 /// The entries to append to the right-click menu, and what each command id of them does.
@@ -295,6 +310,39 @@ fn panorama_menu(menu: &mut EditMenu, language: &str, state: MergeMenuState) -> 
     submenu("Pano", merge_texts::panorama::title(language), children)
 }
 
+/// The switch of "Save settings to XMP" and, with it on, its two commands.
+fn settings_xmp_entries(menu: &mut EditMenu, language: &str, state: SettingsXmpMenu) -> Vec<MenuItemModel> {
+    let mut switch = command(
+        menu,
+        "Xmp.Switch",
+        MenuItemKind::Toggle,
+        settings_xmp_texts::switch(language),
+        true,
+        EditAction::ToggleSettingsXmp,
+    );
+    switch.is_checked = state.on;
+    let mut entries = vec![separator(format!("Separator.{SUBMENU_ID}.Xmp")), switch];
+    if state.on {
+        entries.push(command(
+            menu,
+            "Xmp.Save",
+            MenuItemKind::Command,
+            settings_xmp_texts::save(language),
+            state.can_save,
+            EditAction::SaveSettingsXmp,
+        ));
+        entries.push(command(
+            menu,
+            "Xmp.Remove",
+            MenuItemKind::Command,
+            settings_xmp_texts::remove(language),
+            true,
+            EditAction::RemoveSettingsXmp,
+        ));
+    }
+    entries
+}
+
 /// The key that does what the "edit mode" entry does: in Classic `E` toggles; in the workspace `D` opens Develop and `E`
 /// goes back to Loupe. `None` when the user bound that key to something else.
 fn mode_key(editing: bool, settings: &AppSettings, workspace: WorkspaceKeys) -> Option<String> {
@@ -387,6 +435,10 @@ pub fn entries(state: &EditMenuState, settings: &AppSettings, route: RouteState)
         if state.presets_enabled {
             children.extend(apply_menu(&mut menu, state));
         }
+    }
+
+    if let Some(xmp) = state.settings_xmp {
+        children.extend(settings_xmp_entries(&mut menu, &state.language, xmp));
     }
 
     if let Some(merge) = state.merge {

@@ -171,6 +171,8 @@ pub enum XmpError {
     UnsupportedValue(&'static str),
     /// The new text is empty, has surrounding white space or has characters XML cannot hold.
     InvalidText,
+    /// The document holds develop settings this app did not write, or that were changed since.
+    ForeignSettings,
 }
 
 impl std::fmt::Display for XmpError {
@@ -186,6 +188,7 @@ impl std::fmt::Display for XmpError {
             XmpError::Contradictory(name) => write!(f, "XMP has contradicting {name} values"),
             XmpError::UnsupportedValue(name) => write!(f, "XMP {name} has a structured value"),
             XmpError::InvalidText => f.write_str("text cannot be written to XMP"),
+            XmpError::ForeignSettings => f.write_str("XMP holds develop settings of another program"),
         }
     }
 }

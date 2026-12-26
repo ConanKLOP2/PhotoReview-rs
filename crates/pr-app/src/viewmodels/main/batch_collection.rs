@@ -26,6 +26,8 @@ pub(super) enum UndoKind {
     Paste,
     /// A batch with nothing to take back: Ctrl+Z says so and takes nothing older.
     Nothing,
+    /// Develop settings written to a sidecar.
+    Settings,
     Metadata,
 }
 
@@ -134,12 +136,19 @@ impl MainViewModel {
             .as_ref()
             .filter(|_| self.rating_enabled())
             .and_then(MetadataCoordinator::undo_stamp);
+        let settings = self
+            .metadata
+            .as_ref()
+            .filter(|_| self.settings_xmp)
+            .and_then(MetadataCoordinator::settings_undo_stamp);
         newest(&[
             (UndoKind::File, file),
             (UndoKind::Collection, self.collections.undo.stamp()),
             // Before the rating: one pressed just before the paste or batch carries the same number.
             (UndoKind::Paste, self.pasted_undo_stamp()),
             (UndoKind::Nothing, self.batch.nothing_to_undo),
+            // Before the rating, as the paste: a rating pressed just before carries the same number.
+            (UndoKind::Settings, settings),
             (UndoKind::Metadata, metadata),
         ])
     }

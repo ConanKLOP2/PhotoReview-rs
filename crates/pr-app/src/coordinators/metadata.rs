@@ -20,7 +20,9 @@
 //!   collected and undone together ([`MetadataCoordinator::take_undo_batch`]);
 //! - with the JPEG switch on (R7b) a change goes to two places: the sidecar, when the photo gets one, and the XMP inside
 //!   the JPEG ([`WriteRequest`]). Each place succeeds or fails on its own, and an undo remembers each one's old value;
-//! - what was written is noted for the index of the library folders ([`MetadataCoordinator::set_library_follow`]).
+//! - what was written is noted for the index of the library folders ([`MetadataCoordinator::set_library_follow`]);
+//! - develop settings ([`MetadataCoordinator::submit_settings`]) wait in the same queue, under the same holds, and have
+//!   an Undo of their own.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -35,8 +37,9 @@ use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::index::LibraryFollow;
 use pr_core::metadata::{
-    BackupStore, BackupUsage, LabelNames, Replaced, SidecarError, SidecarWriter, TargetRefusal, XmpChange, XmpMetadata,
-    metadata_key, read, read_jpeg_xmp, read_photo_sidecar, sidecar_target,
+    BackupStore, BackupUsage, LabelNames, Replaced, SettingsBlock, SettingsExpected, SettingsRefusal, SettingsWrite,
+    SidecarError, SidecarWriter, TargetRefusal, WriteOutcome, XmpChange, XmpError, XmpMetadata, metadata_key, read,
+    read_jpeg_xmp, read_photo_sidecar, settings_target, sidecar_target,
 };
 use pr_core::settings::metadata_settings::{MetadataSettings, MetadataSettingsFile};
 use pr_core::text::dotnet_path::get_file_name;
@@ -46,6 +49,7 @@ use crate::coordinators::collection_paths::mark_library_later;
 use crate::coordinators::zoom_detail::{BackgroundRunner, catch_job};
 pub use crate::localization::feature_texts::Place;
 use crate::localization::feature_texts::{FeatureText, ValueText, text_for};
+use crate::localization::settings_xmp_texts;
 
 /// Why a change was not saved.
 #[derive(Debug)]
@@ -71,6 +75,22 @@ pub enum MetadataFailure {
         saved: Place,
         cause: Box<MetadataFailure>,
     },
+    /// The photo gets no develop settings.
+    SettingsRefused(SettingsRefusal),
+    /// `metadata-settings.json` says saving settings is off, and this window did not switch it off itself.
+    SettingsSwitchedOff,
+}
+
+/// One write of develop settings.
+#[derive(Debug, Clone, Copy)]
+pub struct SettingsRequest<'a> {
+    /// The RAW whose sidecar is written.
+    pub photo: &'a str,
+    /// `None` removes the app's own settings.
+    pub block: Option<&'a SettingsBlock>,
+    pub expected: SettingsExpected<'a>,
+    /// The JPEG of the pair whose values a new sidecar starts with.
+    pub jpeg: Option<&'a str>,
 }
 
 /// The part of a change that goes into a JPEG's own XMP.
@@ -130,6 +150,14 @@ pub trait MetadataWriter: Send + Sync {
             jpeg: None,
             rewritten: None,
         }
+    }
+
+    /// Writes or removes develop settings; a writer without that support fails.
+    fn write_settings(&self, request: &SettingsRequest<'_>) -> Result<SettingsWrite, MetadataFailure> {
+        let _ = request;
+        Err(MetadataFailure::Sidecar(SidecarError::Io(io::Error::from(
+            io::ErrorKind::Unsupported,
+        ))))
     }
 
     /// What the sidecar of `photo` (or, with the JPEG switch on and no sidecar, the JPEG) says now; empty for a photo without one or with one the parser refuses, `None` when
@@ -290,6 +318,33 @@ impl MetadataWriter for SidecarMetadataWriter {
     fn read(&self, photo: &str) -> Option<XmpMetadata> {
         shown_values(self.file_system.as_ref(), photo, false, || (self.label_names)())
     }
+
+    fn write_settings(&self, request: &SettingsRequest<'_>) -> Result<SettingsWrite, MetadataFailure> {
+        let target = settings_target(self.file_system.as_ref(), request.photo)
+            .map_err(MetadataFailure::Folder)?
+            .map_err(MetadataFailure::SettingsRefused)?;
+        let names = (self.label_names)();
+        let creates = request.block.is_some() && !self.file_system.file_exists(&target.sidecar);
+        let seed = match request.jpeg.filter(|_| creates) {
+            Some(jpeg) => match read_jpeg_xmp(self.file_system.as_ref(), jpeg, &names) {
+                Ok(values) => values,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => XmpMetadata::default(),
+                // Without the JPEG's values a new sidecar would hide them for good.
+                Err(error) => return Err(MetadataFailure::Sidecar(SidecarError::Io(error))),
+            },
+            None => XmpMetadata::default(),
+        };
+        self.writer
+            .write_settings(
+                &target.image,
+                &target.sidecar,
+                request.block,
+                request.expected,
+                &names,
+                &seed,
+            )
+            .map_err(MetadataFailure::Sidecar)
+    }
 }
 
 /// Where the rating switch is kept. Called on worker threads only.
@@ -320,6 +375,19 @@ pub trait RatingStore: Send + Sync {
         let _ = enabled;
         Err(io::Error::from(io::ErrorKind::Unsupported))
     }
+    /// Rust-only: whether develop settings may be saved to sidecars.
+    fn load_settings_xmp(&self) -> bool {
+        false
+    }
+    /// [`announce`](Self::announce) for that switch.
+    fn announce_settings_xmp(&self, enabled: bool) {
+        let _ = enabled;
+    }
+    /// [`save_enabled`](Self::save_enabled) for that switch.
+    fn save_settings_xmp(&self, enabled: bool) -> io::Result<()> {
+        let _ = enabled;
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
 }
 
 /// What the user last chose in this window, as far as it bears on a write.
@@ -346,6 +414,7 @@ pub struct SettingsMetadataWriter {
     backup_usage: Arc<BackupUsage>,
     own_choice: Mutex<OwnChoice>,
     jpeg_choice: Mutex<OwnChoice>,
+    settings_choice: Mutex<OwnChoice>,
     /// The JPEG switch as last loaded or chosen: reads of photos do not load the settings for it.
     embedded: AtomicBool,
 }
@@ -367,6 +436,7 @@ impl SettingsMetadataWriter {
             backup_usage: Arc::default(),
             own_choice: Mutex::new(OwnChoice::None),
             jpeg_choice: Mutex::new(OwnChoice::None),
+            settings_choice: Mutex::new(OwnChoice::None),
             embedded: AtomicBool::new(false),
         }
     }
@@ -381,6 +451,10 @@ impl SettingsMetadataWriter {
 
     fn jpeg_choice(&self) -> MutexGuard<'_, OwnChoice> {
         self.jpeg_choice.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn settings_choice(&self) -> MutexGuard<'_, OwnChoice> {
+        self.settings_choice.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn sidecars(&self, settings: MetadataSettings) -> SidecarMetadataWriter {
@@ -468,6 +542,19 @@ impl MetadataWriter for SettingsMetadataWriter {
         }
     }
 
+    fn write_settings(&self, request: &SettingsRequest<'_>) -> Result<SettingsWrite, MetadataFailure> {
+        // Taken before the load, as in `write`.
+        let choice = *self.settings_choice();
+        let file = self.load();
+        if !file.is_writable() {
+            return Err(MetadataFailure::SettingsNotUnderstood);
+        }
+        if choice == OwnChoice::None && !file.settings.settings_xmp {
+            return Err(MetadataFailure::SettingsSwitchedOff);
+        }
+        self.sidecars(file.settings).write_settings(request)
+    }
+
     fn read(&self, photo: &str) -> Option<XmpMetadata> {
         let embedded = self.embedded.load(Ordering::SeqCst);
         shown_values(self.file_system.as_ref(), photo, embedded, || {
@@ -513,6 +600,23 @@ impl RatingStore for SettingsMetadataWriter {
         saved
     }
 
+    fn load_settings_xmp(&self) -> bool {
+        self.load().settings.settings_xmp
+    }
+
+    fn announce_settings_xmp(&self, enabled: bool) {
+        *self.settings_choice() = if enabled { OwnChoice::Switching } else { OwnChoice::Off };
+    }
+
+    fn save_settings_xmp(&self, enabled: bool) -> io::Result<()> {
+        let saved = self.save_switch(|settings| settings.settings_xmp = enabled);
+        let mut choice = self.settings_choice();
+        if enabled && *choice == OwnChoice::Switching {
+            *choice = OwnChoice::None;
+        }
+        saved
+    }
+
     fn save_enabled(&self, enabled: bool) -> io::Result<()> {
         let saved = self.save_switch(|settings| settings.rating_enabled = enabled);
         // Saved or not, the file decides again; a newer switch off stays.
@@ -552,9 +656,62 @@ enum Done {
         photo: String,
         values: Option<XmpMetadata>,
     },
+    Settings {
+        job: Box<SettingsJob>,
+        result: Result<SettingsWrite, MetadataFailure>,
+    },
+}
+
+/// What a finished write of develop settings did.
+#[derive(Debug)]
+pub struct SettingsOutcome {
+    pub photo: String,
+    /// It removed the settings.
+    pub removal: bool,
+    pub undo: bool,
+    pub result: Result<WriteOutcome, MetadataFailure>,
+}
+
+/// What a write of settings expects, kept with the job.
+#[derive(Debug, Clone)]
+enum Expect {
+    Anything,
+    Absent,
+    Digest(String),
+}
+
+/// One write of develop settings that is not reported back.
+#[derive(Debug, Clone)]
+struct SettingsJob {
+    seq: u64,
+    stamp: u64,
+    photo: String,
+    block: Option<SettingsBlock>,
+    expected: Expect,
+    jpeg: Option<String>,
+    /// An undo that is a second attempt.
+    retry: bool,
+}
+
+/// The newest write of settings that changed a file: what an Undo writes back.
+#[derive(Debug, Clone)]
+struct SettingsUndo {
+    stamp: u64,
+    photo: String,
+    /// The settings before; `None`: there were none.
+    block: Option<SettingsBlock>,
+    /// The Undo runs only while the file still holds what the write left there.
+    expected: Expect,
+    jpeg: Option<String>,
+    retry: bool,
 }
 
 impl MetadataEvent {
+    /// The report of a write of develop settings, for [`MetadataCoordinator::complete_settings`].
+    pub fn is_settings(&self) -> bool {
+        matches!(self.0, Done::Settings { .. })
+    }
+
     /// The photo and change of a label or of keywords that were written: what the file holds now is the writer's choice
     /// (the label text, or words already there), so it is read again.
     pub fn written_label(&self) -> Option<(String, XmpChange)> {
@@ -596,7 +753,7 @@ impl MetadataEvent {
     pub fn stamp(&self) -> Option<u64> {
         match &self.0 {
             Done::Write { change, .. } => Some(change.stamp),
-            Done::Read { .. } => None,
+            Done::Read { .. } | Done::Settings { .. } => None,
         }
     }
 
@@ -604,7 +761,7 @@ impl MetadataEvent {
     pub fn rewritten(&self) -> Option<&Rewritten> {
         match &self.0 {
             Done::Write { report, .. } => report.rewritten.as_ref(),
-            Done::Read { .. } => None,
+            Done::Read { .. } | Done::Settings { .. } => None,
         }
     }
 }
@@ -775,11 +932,16 @@ impl NotSaved {
 }
 
 /// Why `failure` happened, in the language of `language_code`; `in_jpeg`: it was writing into the photo file.
-fn reason_text(failure: &MetadataFailure, in_jpeg: bool, language_code: &str) -> String {
+pub(crate) fn reason_text(failure: &MetadataFailure, in_jpeg: bool, language_code: &str) -> String {
     let detail;
     let kept;
     let reason = match failure {
         MetadataFailure::InJpeg(cause) => return reason_text(cause, true, language_code),
+        MetadataFailure::SettingsRefused(refusal) => return settings_xmp_texts::refused(language_code, *refusal),
+        MetadataFailure::SettingsSwitchedOff => return settings_xmp_texts::switched_off(language_code),
+        MetadataFailure::Sidecar(SidecarError::Xmp(XmpError::ForeignSettings)) => {
+            return settings_xmp_texts::foreign(language_code);
+        }
         MetadataFailure::Partly { saved, cause } => {
             return reason_text(cause, *saved == Place::Sidecar, language_code);
         }
@@ -897,6 +1059,7 @@ fn is_final(failure: &MetadataFailure) -> bool {
     match failure {
         MetadataFailure::InJpeg(cause) | MetadataFailure::Partly { cause, .. } => is_final(cause),
         MetadataFailure::Refused(_)
+        | MetadataFailure::SettingsRefused(_)
         | MetadataFailure::SettingsNotUnderstood
         | MetadataFailure::OldValueUnknown
         | MetadataFailure::Sidecar(
@@ -1105,6 +1268,7 @@ enum Hold {
 #[derive(Debug, Default)]
 struct Queue {
     waiting: VecDeque<Change>,
+    settings: VecDeque<SettingsJob>,
     /// The one read that waits (sequence number, photo): the newest request.
     read: Option<(u64, String)>,
     hold: Hold,
@@ -1133,6 +1297,10 @@ impl Queue {
         self.waiting.iter().position(|change| self.allows_change(change))
     }
 
+    fn next_settings(&self) -> Option<usize> {
+        self.settings.iter().position(|job| self.allows(&job.photo))
+    }
+
     fn read_runnable(&self) -> bool {
         self.read.as_ref().is_some_and(|(_, photo)| self.allows(photo))
     }
@@ -1156,6 +1324,9 @@ pub struct MetadataCoordinator {
     offered_batch: Option<u64>,
     /// Accepted, not reported back and not replaced by a newer key, in key order.
     unsaved: Vec<Change>,
+    /// Writes of develop settings not reported back.
+    unsaved_settings: Vec<SettingsJob>,
+    settings_undo: Option<SettingsUndo>,
     /// What the sidecars held at the last read, plus what this window saved since, by `metadata_key`.
     saved: HashMap<String, XmpMetadata>,
     /// By `metadata_key`: the last sequence number before its photo left; a read up to it saw another file.
@@ -1192,6 +1363,8 @@ impl MetadataCoordinator {
             undo: None,
             offered_batch: None,
             unsaved: Vec::new(),
+            unsaved_settings: Vec::new(),
+            settings_undo: None,
             saved: HashMap::new(),
             forgotten: HashMap::new(),
             reading: None,
@@ -1227,6 +1400,94 @@ impl MetadataCoordinator {
             .map(|one| Change::pressed(&one.photo, change.clone(), stamp, one.jpeg.as_deref()))
             .collect();
         self.enqueue(changes, true);
+    }
+
+    /// Queue `block` (`None`: remove) for the sidecar of the RAW `photo`. A new sidecar starts with the values of
+    /// `jpeg`.
+    pub fn submit_settings(&mut self, photo: &str, block: Option<SettingsBlock>, jpeg: Option<&str>, stamp: u64) {
+        self.enqueue_settings(SettingsJob {
+            seq: 0,
+            stamp,
+            photo: photo.to_owned(),
+            block,
+            expected: Expect::Anything,
+            jpeg: jpeg.map(str::to_owned),
+            retry: false,
+        });
+    }
+
+    /// The `stamp` of the write of settings that can be undone.
+    pub fn settings_undo_stamp(&self) -> Option<u64> {
+        self.settings_undo.as_ref().map(|undo| undo.stamp)
+    }
+
+    /// Takes that Undo and queues it: it writes only while the file still holds what the write left there.
+    pub fn submit_settings_undo(&mut self) {
+        let Some(undo) = self.settings_undo.take() else {
+            return;
+        };
+        self.enqueue_settings(SettingsJob {
+            seq: 0,
+            stamp: undo.stamp,
+            photo: undo.photo,
+            block: undo.block,
+            expected: undo.expected,
+            jpeg: undo.jpeg,
+            retry: undo.retry,
+        });
+    }
+
+    fn enqueue_settings(&mut self, mut job: SettingsJob) {
+        self.next_seq = self.next_seq.wrapping_add(1);
+        job.seq = self.next_seq;
+        self.unsaved_settings.push(job.clone());
+        lock(&self.queue).settings.push_back(job);
+        self.start();
+    }
+
+    /// Apply the report of a write of settings; `None` for every other report.
+    pub fn complete_settings(&mut self, event: MetadataEvent) -> Option<SettingsOutcome> {
+        let Done::Settings { job, result } = event.0 else {
+            return None;
+        };
+        let job = *job;
+        self.unsaved_settings.retain(|other| other.seq != job.seq);
+        let undo = !matches!(job.expected, Expect::Anything);
+        let removal = job.block.is_none();
+        let offer = match &result {
+            Ok(write) if !undo && write.outcome != WriteOutcome::Unchanged => Some(SettingsUndo {
+                stamp: job.stamp,
+                photo: job.photo.clone(),
+                block: write.previous.clone(),
+                expected: job
+                    .block
+                    .as_ref()
+                    .map_or(Expect::Absent, |block| Expect::Digest(block.digest())),
+                jpeg: job.jpeg.clone(),
+                retry: false,
+            }),
+            // As a rating: an undo that may succeed later stays on offer for one more attempt.
+            Err(failure) if undo && !job.retry && !is_final(failure) => Some(SettingsUndo {
+                stamp: job.stamp,
+                photo: job.photo.clone(),
+                block: job.block.clone(),
+                expected: job.expected.clone(),
+                jpeg: job.jpeg.clone(),
+                retry: true,
+            }),
+            _ => None,
+        };
+        if let Some(offer) = offer
+            && self.settings_undo.as_ref().is_none_or(|held| held.stamp <= offer.stamp)
+        {
+            self.settings_undo = Some(offer);
+        }
+        Some(SettingsOutcome {
+            photo: job.photo,
+            removal,
+            undo,
+            result: result.map(|write| write.outcome),
+        })
     }
 
     /// The `stamp` of the change or batch that can be undone.
@@ -1385,6 +1646,7 @@ impl MetadataCoordinator {
                 }
                 return None;
             }
+            Done::Settings { .. } => return None,
         };
         let undo = written.is_undo();
         let asked = *written;
@@ -1544,7 +1806,7 @@ impl MetadataCoordinator {
 
     /// True while an accepted change is not reported back.
     pub fn is_busy(&self) -> bool {
-        !self.unsaved.is_empty()
+        !self.unsaved.is_empty() || !self.unsaved_settings.is_empty()
     }
 
     /// True while a change of the same field and sidecar as `change` of `photo` is not reported back.
@@ -1559,6 +1821,7 @@ impl MetadataCoordinator {
     pub fn has_writes_for(&self, photo: &str) -> bool {
         let key = base_key(photo);
         self.unsaved.iter().any(|change| change.has_base(&key))
+            || self.unsaved_settings.iter().any(|job| base_key(&job.photo) == key)
     }
 
     /// True while a change submitted with `stamp` is not reported back.
@@ -1608,6 +1871,21 @@ impl MetadataCoordinator {
             }
         }
         lock(&self.queue).waiting.iter_mut().for_each(renamed);
+        let moved = |path: &mut String| {
+            if let Some(new) = renames.get(path) {
+                path.clone_from(new);
+            }
+        };
+        let moved_job = |job: &mut SettingsJob| {
+            moved(&mut job.photo);
+            job.jpeg.as_mut().into_iter().for_each(moved);
+        };
+        self.unsaved_settings.iter_mut().for_each(moved_job);
+        lock(&self.queue).settings.iter_mut().for_each(moved_job);
+        if let Some(undo) = self.settings_undo.as_mut() {
+            moved(&mut undo.photo);
+            undo.jpeg.as_mut().into_iter().for_each(moved);
+        }
         for (old, new) in renames.iter() {
             // The known values are the sidecar's, which moves with its RAW: a JPEG renamed alone leaves them there.
             if extension_in(JPEG_EXTENSIONS, get_extension(old)) {
@@ -1655,7 +1933,9 @@ impl MetadataCoordinator {
     fn start(&self) {
         {
             let mut queue = lock(&self.queue);
-            if queue.draining || (queue.next_runnable().is_none() && !queue.read_runnable()) {
+            if queue.draining
+                || (queue.next_runnable().is_none() && queue.next_settings().is_none() && !queue.read_runnable())
+            {
                 return;
             }
             queue.draining = true;
@@ -1683,6 +1963,7 @@ impl MetadataCoordinator {
 /// What the worker does next.
 enum Job {
     Write(Box<Change>),
+    Settings(Box<SettingsJob>),
     Read(u64, String),
 }
 
@@ -1701,6 +1982,12 @@ fn drain(
                 .next_runnable()
                 .and_then(|index| queue.waiting.remove(index))
                 .map(|change| Job::Write(Box::new(change)));
+            if next.is_none() {
+                next = queue
+                    .next_settings()
+                    .and_then(|index| queue.settings.remove(index))
+                    .map(|job| Job::Settings(Box::new(job)));
+            }
             if next.is_none() && queue.read_runnable() {
                 next = queue.read.take().map(|(seq, photo)| Job::Read(seq, photo));
             }
@@ -1742,6 +2029,23 @@ fn drain(
                     change,
                     report: Box::new(report),
                 }
+            }
+            Some(Job::Settings(job)) => {
+                let request = SettingsRequest {
+                    photo: &job.photo,
+                    block: job.block.as_ref(),
+                    expected: match &job.expected {
+                        Expect::Anything => SettingsExpected::Anything,
+                        Expect::Absent => SettingsExpected::Absent,
+                        Expect::Digest(digest) => SettingsExpected::Digest(digest),
+                    },
+                    jpeg: job.jpeg.as_deref(),
+                };
+                let result = catch_job(
+                    || writer.write_settings(&request),
+                    |text| Err(MetadataFailure::Panicked(text)),
+                );
+                Done::Settings { job, result }
             }
             Some(Job::Read(seq, photo)) => {
                 let values = catch_job(|| writer.read(&photo), |_| None);
