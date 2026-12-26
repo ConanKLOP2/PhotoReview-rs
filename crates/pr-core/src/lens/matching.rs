@@ -136,7 +136,7 @@ fn named<'a>(camera: &Camera, fitting: &[&'a Lens], written: &str) -> Result<Vec
     for &lens in fitting {
         let maker = first_word(&lens.maker);
         let photo = Signature::of(written, &maker);
-        let mut shared = None;
+        let mut shared: Option<usize> = None;
         for name in [Some(&lens.model), lens.english.as_ref()].into_iter().flatten() {
             let entry = Signature::of(name, &maker);
             let agreement = photo.agreement(&entry);
