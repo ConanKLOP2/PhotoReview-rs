@@ -167,6 +167,21 @@ pub enum WorkspaceText {
     SpotNoSource,
     /// A history step that changed the spots.
     SpotRemoval,
+    /// The button of the spot tool that proposes blemishes, and the line under it.
+    BlemishFind,
+    BlemishFindHint,
+    /// Stops a running search or heal.
+    BlemishCancel,
+    BlemishDiscard,
+    BlemishChooseNone,
+    BlemishChooseAll,
+    BlemishSensitivity,
+    /// The line while there are proposals.
+    BlemishCheckRings,
+    BlemishMoles,
+    BlemishNone,
+    BlemishNotFull,
+    BlemishFailed,
     /// The portrait brush buttons of the Retouch panel, the first with its tooltip.
     SoftSkin,
     SoftSkinTip,
@@ -315,6 +330,18 @@ impl WorkspaceText {
         Self::SpotsFull,
         Self::SpotNoSource,
         Self::SpotRemoval,
+        Self::BlemishFind,
+        Self::BlemishFindHint,
+        Self::BlemishCancel,
+        Self::BlemishDiscard,
+        Self::BlemishChooseNone,
+        Self::BlemishChooseAll,
+        Self::BlemishSensitivity,
+        Self::BlemishCheckRings,
+        Self::BlemishMoles,
+        Self::BlemishNone,
+        Self::BlemishNotFull,
+        Self::BlemishFailed,
         Self::SoftSkin,
         Self::SoftSkinTip,
         Self::WhitenTeeth,
@@ -461,6 +488,20 @@ fn english(text: WorkspaceText) -> String {
         WorkspaceText::SpotsFull => format!("A photo can hold up to {MAX_SPOTS} spots"),
         WorkspaceText::SpotNoSource => "No source to copy from was found for this spot".to_owned(),
         WorkspaceText::SpotRemoval => "Spot removal".to_owned(),
+        WorkspaceText::BlemishFind => "Find blemishes".to_owned(),
+        WorkspaceText::BlemishFindHint => {
+            "Looks at the part of the photo on screen: zoom in on the face first".to_owned()
+        }
+        WorkspaceText::BlemishCancel => "Cancel".to_owned(),
+        WorkspaceText::BlemishDiscard => "Discard".to_owned(),
+        WorkspaceText::BlemishChooseNone => "Choose none".to_owned(),
+        WorkspaceText::BlemishChooseAll => "Choose all".to_owned(),
+        WorkspaceText::BlemishSensitivity => "Sensitivity".to_owned(),
+        WorkspaceText::BlemishCheckRings => "Check the rings: click one to leave it out".to_owned(),
+        WorkspaceText::BlemishMoles => "Possible moles are not chosen".to_owned(),
+        WorkspaceText::BlemishNone => "No blemishes found in the part on screen".to_owned(),
+        WorkspaceText::BlemishNotFull => "The full picture is not ready yet; try again in a moment".to_owned(),
+        WorkspaceText::BlemishFailed => "This photo could not be searched".to_owned(),
         WorkspaceText::SoftSkin => "Soften skin".to_owned(),
         WorkspaceText::SoftSkinTip => {
             "Paint over skin to soften it. It works on brightness detail only and does not even out red patches."
@@ -610,6 +651,18 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::SpotsFull => format!("Mỗi ảnh chỉ có tối đa {MAX_SPOTS} vết"),
         WorkspaceText::SpotNoSource => "Không tìm được vùng nguồn cho vết này".to_owned(),
         WorkspaceText::SpotRemoval => "Xoá vết".to_owned(),
+        WorkspaceText::BlemishFind => "Tìm mụn".to_owned(),
+        WorkspaceText::BlemishFindHint => "Chỉ tìm trong phần ảnh đang thấy: hãy phóng to khuôn mặt trước".to_owned(),
+        WorkspaceText::BlemishCancel => "Huỷ".to_owned(),
+        WorkspaceText::BlemishDiscard => "Bỏ hết".to_owned(),
+        WorkspaceText::BlemishChooseNone => "Bỏ chọn hết".to_owned(),
+        WorkspaceText::BlemishChooseAll => "Chọn hết".to_owned(),
+        WorkspaceText::BlemishSensitivity => "Độ nhạy".to_owned(),
+        WorkspaceText::BlemishCheckRings => "Xem lại các vòng: bấm vào vòng để bỏ ra".to_owned(),
+        WorkspaceText::BlemishMoles => "Nốt có thể là nốt ruồi không được chọn".to_owned(),
+        WorkspaceText::BlemishNone => "Không tìm thấy nốt nào trong phần ảnh đang thấy".to_owned(),
+        WorkspaceText::BlemishNotFull => "Ảnh đầy đủ chưa sẵn sàng; hãy thử lại sau giây lát".to_owned(),
+        WorkspaceText::BlemishFailed => "Không tìm được trên ảnh này".to_owned(),
         WorkspaceText::SoftSkin => "Làm mịn da".to_owned(),
         WorkspaceText::SoftSkinTip => {
             "Tô lên da để làm mịn. Chỉ tác động lên chi tiết sáng tối, không làm đều các mảng đỏ.".to_owned()
@@ -674,6 +727,36 @@ pub fn spot_count(language_code: &str, count: usize) -> String {
         "Spots"
     };
     format!("{name}: {count} / {MAX_SPOTS}")
+}
+
+/// The button that heals the `count` chosen blemishes.
+pub fn blemish_heal(language_code: &str, count: usize) -> String {
+    if is_vietnamese(language_code) {
+        format!("Xoá {count} nốt")
+    } else {
+        format!("Heal {count}")
+    }
+}
+
+/// What a heal left out: the places without a source and those beyond the limit of the photo.
+pub fn blemish_left_out(language_code: &str, no_source: usize, over: usize) -> String {
+    let vietnamese = is_vietnamese(language_code);
+    let mut parts = Vec::new();
+    if no_source > 0 {
+        parts.push(if vietnamese {
+            format!("Bỏ qua {no_source} nốt: không có vùng để sao chép")
+        } else {
+            format!("{no_source} left out: no source to copy from")
+        });
+    }
+    if over > 0 {
+        parts.push(if vietnamese {
+            format!("{over} nốt không vừa: mỗi ảnh chỉ có tối đa {MAX_SPOTS} vết")
+        } else {
+            format!("{over} did not fit: a photo holds up to {MAX_SPOTS} spots")
+        });
+    }
+    parts.join(". ")
 }
 
 /// The name a new version gets.

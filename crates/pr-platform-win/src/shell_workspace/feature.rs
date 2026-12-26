@@ -456,6 +456,8 @@ impl WorkspaceFeature {
                     PanelKind::MaskOverlay,
                     PanelKind::NeutralPick,
                     PanelKind::UprightGuides,
+                    // Its blemish search looks at the part on screen.
+                    PanelKind::Retouch,
                 ],
             )
         };

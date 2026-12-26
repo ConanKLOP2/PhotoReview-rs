@@ -1066,6 +1066,33 @@ fn a_brush_without_those_values_has_no_pointer_to_the_masks_panel() {
 }
 
 #[test]
+fn a_portrait_brush_is_red_only_during_its_stroke() {
+    let red = |env: &MainEnv| overlay_frame(env).expect("a frame").picture.is_some();
+    let mut env = editing();
+    add(&mut env, MaskKind::SoftSkin);
+    assert!(!red(&env));
+
+    let (photo, epoch) = target(&env);
+    let at = |x: f64| PointD { x, y: 0.5 };
+    env.vm.paint_brush(&photo, epoch, at(0.3), &[at(0.4), at(0.6)]);
+    assert!(red(&env));
+    env.vm.mask_drag_end();
+    settle(&mut env);
+    assert!(!red(&env), "its effect is to be seen");
+
+    env.vm.apply_workspace_command(ReviewCommand::MASK_OVERLAY);
+    assert!(red(&env), "asked for");
+    env.vm.apply_workspace_command(ReviewCommand::MASK_OVERLAY);
+
+    add(&mut env, MaskKind::Linear);
+    assert!(red(&env), "another mask is red again");
+
+    env.vm.apply_workspace_command(ReviewCommand::MASK_OVERLAY);
+    add(&mut env, MaskKind::Linear);
+    assert!(!red(&env), "switched off by the user");
+}
+
+#[test]
 fn the_portrait_brush_texts_are_in_both_languages() {
     for text in [
         WorkspaceText::SoftSkin,

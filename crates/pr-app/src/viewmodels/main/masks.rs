@@ -538,12 +538,21 @@ impl MainViewModel {
         })
     }
 
+    /// The selected mask is shown in red: while the overlay is on, and a portrait brush also during its stroke, so that
+    /// its effect is seen as soon as the button is let go.
+    pub fn mask_shown_in_red(&self) -> bool {
+        self.mask_tool().is_some_and(|tool| tool.overlay)
+            || (self.held_by_drag() == Some(Held::MaskShape) && self.portrait_mask_selected())
+    }
+
     /// Adds a mask of `kind` on the `photo` and folder load the button was built for, and opens the tool on it. Refused
     /// outside the workspace, for another photo and for a ninth mask.
     pub fn add_mask(&mut self, photo: &str, folder_epoch: i64, kind: MaskKind) -> ChangeSet {
         if !self.takes_mask_commands(photo, folder_epoch) {
             return ChangeSet::default();
         }
+        let portrait = MaskKind::PORTRAIT.contains(&kind);
+        let after_portrait = self.portrait_mask_selected();
         let count = self.masks().len();
         if count >= MAX_MASKS {
             let text = self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::MasksFull));
@@ -560,10 +569,10 @@ impl MainViewModel {
             // A brush is painted, not placed, and the whole photo has no place.
             let placed = matches!(kind, MaskKind::Linear | MaskKind::Radial);
             result.merge(self.open_mask_tool(count, placed, false));
-            if kind == MaskKind::Color
-                && let Some(tool) = self.edit.session.as_mut().and_then(|session| session.masking.as_mut())
-            {
-                tool.picking = true;
+            if let Some(tool) = self.edit.session.as_mut().and_then(|session| session.masking.as_mut()) {
+                tool.picking |= kind == MaskKind::Color;
+                // The effect of a portrait brush is to be seen, not its red; the next other mask is red again.
+                tool.overlay = !portrait && (tool.overlay || after_portrait);
             }
             // A press on a row of the shorter list must not be released as one of this list.
             self.retire_press();
@@ -1047,6 +1056,7 @@ impl MainViewModel {
     /// and a spot still searched belongs to the old list.
     pub(super) fn forget_fresh_mask(&mut self) {
         self.forget_spot_searches();
+        self.drop_blemishes();
         if let Some(tool) = self.edit.session.as_mut().and_then(|session| session.masking.as_mut()) {
             tool.fresh = false;
         }
@@ -1078,6 +1088,7 @@ impl MainViewModel {
             session.masking = None;
             session.spot_searches.clear();
         }
+        self.drop_blemishes();
         self.edit.mask_picture.clear();
         result.merge(self.sync_range_map());
         result.merge(self.crop_changed());
@@ -1134,8 +1145,13 @@ impl MainViewModel {
             .unwrap_or_default()
     }
 
-    /// The index and the spot the open spot tool acts on.
+    /// The index and the spot the open spot tool acts on. None while blemishes are proposed: the rings of the spots
+    /// are hidden then. A spot held by a drag stays selected, so that proposals arriving mid-drag do not drop it.
     pub fn selected_spot(&self) -> Option<(usize, Spot)> {
+        let held = matches!(self.held_by_drag(), Some(Held::MaskShape | Held::MaskSlider));
+        if !held && !self.blemish_proposals().is_empty() {
+            return None;
+        }
         let at = self.mask_tool().filter(|tool| tool.spots)?.selected;
         self.spots().get(at).map(|&spot| (at, spot))
     }
@@ -1190,6 +1206,10 @@ impl MainViewModel {
         let target = spot_point(&look, upright, at);
         let spots = self.spots();
         let mut result = self.interrupt_drag();
+        if self.flip_blemish(target, upright) {
+            result.merge(self.crop_changed());
+            return result;
+        }
         if let Some(index) = spot_at(&spots, target, upright) {
             if let Some(tool) = self.edit.session.as_mut().and_then(|session| session.masking.as_mut()) {
                 tool.selected = index;
@@ -1475,6 +1495,7 @@ impl MainViewModel {
         });
         if !spots {
             session.spot_searches.clear();
+            session.blemishes = Default::default();
         }
         // With the tool set, so that the picker's hint leaves the status line.
         let mut result = self.close_neutral_pick();

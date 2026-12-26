@@ -24,6 +24,7 @@
 //! | `versions` | Rust-only: the stored versions of the edits of the photo in edit mode |
 //! | `ai` | Rust-only: the AI masks and their model files |
 //! | `removal` | Rust-only: the Remove tool |
+//! | `blemishes` | Rust-only: "Find blemishes" of the spot tool |
 //! | `batch` | Rust-only (multi-select): the Delete of the selected photos and its Undo |
 //! | `batch_export` | Rust-only (multi-select): the export of the selected photos |
 //! | `batch_edit` | Rust-only (multi-select): paste and presets on the selected photos, and their Undo |
@@ -37,6 +38,7 @@ mod batch_collection;
 mod batch_edit;
 mod batch_export;
 mod batch_rating;
+mod blemishes;
 mod collections;
 pub mod commands;
 mod curve;
@@ -71,6 +73,10 @@ pub use ai::{
     DEFAULT_NOISE_STRENGTH, StoredPicture,
 };
 pub use batch_edit::BatchEditEvent;
+pub use blemishes::{
+    BlemishFinder, BlemishProposal, BlemishRequest, BlemishSources, BlemishView, SENSITIVITY_DEFAULT, VisiblePart,
+    find_blemish_places, find_blemish_sources,
+};
 pub use collections::{CollectionDone, CollectionsEvent};
 pub use commands::{ExternalEditorBug, ExternalEditorFailure, ExternalEditorLauncher, ProcessEditorLauncher};
 pub use edit::{EditEvent, LensDatabaseInfo, LensProfileInfo, RawPanelInfo};
