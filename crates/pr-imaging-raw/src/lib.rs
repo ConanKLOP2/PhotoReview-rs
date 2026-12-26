@@ -5,6 +5,7 @@
 pub mod bmff;
 pub mod contracts;
 pub mod decoder;
+pub mod dng_opcodes;
 pub mod formats;
 pub mod header_source;
 pub mod jpeg_probe;

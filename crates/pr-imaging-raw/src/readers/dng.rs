@@ -135,14 +135,14 @@ impl RawContainerReader for DngContainerReader {
 
 /// Step 1 result: every IFD offset to parse, in discovery order (IFD0 first), duplicates removed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct IfdOffsets {
+pub(crate) struct IfdOffsets {
     /// IFD0, then each SubIFD / next-IFD pointer in the order it was first registered.
-    offsets: Vec<i64>,
+    pub(crate) offsets: Vec<i64>,
 }
 
 /// Step 1: follow the IFD chain (cap `MAX_IFD_COUNT`) and collect the SubIFD pointers of every chain IFD (separate cap
 /// `MAX_IFD_COUNT`). The chain stops on a repeated offset; the last `next` pointer is still registered.
-fn scan_ifd_chain(
+pub(crate) fn scan_ifd_chain(
     source: &mut dyn RawHeaderSource,
     ct: &CancelToken,
     little_endian: bool,

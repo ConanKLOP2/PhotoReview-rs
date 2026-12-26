@@ -9,7 +9,13 @@
 //! `p` (from the centre) is sampled at `s p (1 + k (s r)^2)` with `k = -0.15 D / 100`, red and blue another
 //! `1 + 0.002 v / 100` times as far out as green. `s` keeps the frame filled at the same size.
 //!
+//! The lens profile inside a file ([`LensProfile`]) is part of the same two maps and comes before the manual values: the
+//! manual [`Warp`] works on the picture the profile corrected, and the profile's corner light is in the same table as the
+//! manual one. It is centred on the middle of the picture, so it does not depend on how the camera was held.
+//!
 //! A purple fringe is what red and blue have above green next to a hard edge; [`Defringe`] takes it away from both.
+
+use std::sync::Arc;
 
 use pr_core::edit::recipe::LensRecipe;
 use pr_core::sync::CancelToken;
@@ -41,12 +47,109 @@ const EDGE_SHARE: f64 = 0.002;
 const BISECTIONS: u32 = 60;
 const NEWTON_STEPS: u32 = 32;
 
+/// Places of the border at which the zoom of a profile is checked.
+const BORDER_SAMPLES: u32 = 64;
+
 /// The long side of a photo per pixel of the fringe window's radius.
 const FRINGE_SHARE: f64 = 1500.0;
 
 /// The luma difference in the window where the greying starts, and where it is complete.
 const FRINGE_FROM: f32 = 40.0;
 const FRINGE_FULL: f32 = 100.0;
+
+/// How far beyond the corners the polynomials of a profile are followed, in half diagonals; further out they stay as
+/// they are there. A reader of profiles refuses one that turns back before this.
+pub const PROFILE_REACH: f64 = 1.25;
+
+/// The radial corrections a file says its lens needs. Every radius is a share of half the diagonal of the sensor picture,
+/// from its middle. All values are finite, and the reader that makes one has checked that they are plausible.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LensProfile {
+    /// Red, green and blue: the captured radius of the corrected radius `r` is `r (k0 + k1 r^2 + k2 r^4 + k3 r^6)`.
+    pub warp: Option<[[f64; 4]; 3]>,
+    /// The linear light is multiplied by `1 + k0 r^2 + k1 r^4 + k2 r^6 + k3 r^8 + k4 r^10`.
+    pub vignette: Option<[f64; 5]>,
+    /// The file lists the corner light after the warp, so its radius is that of the corrected picture.
+    pub vignette_after_warp: bool,
+}
+
+impl Eq for LensProfile {}
+
+impl LensProfile {
+    /// The gain of the linear light at the radius `captured` of the captured picture.
+    fn gain(&self, captured: f64) -> f64 {
+        let Some([k0, k1, k2, k3, k4]) = self.vignette else {
+            return 1.0;
+        };
+        let radius = match &self.warp {
+            Some([_, green, _]) if self.vignette_after_warp => corrected_radius(green, captured),
+            _ => captured,
+        };
+        let square = radius.min(1.0) * radius.min(1.0);
+        1.0 + square * (k0 + square * (k1 + square * (k2 + square * (k3 + square * k4))))
+    }
+}
+
+/// `k0 + k1 r^2 + k2 r^4 + k3 r^6` at `square = r^2`.
+fn radial_factor(plane: &[f64; 4], square: f64) -> f64 {
+    let square = square.min(PROFILE_REACH * PROFILE_REACH);
+    plane[0] + square * (plane[1] + square * (plane[2] + square * plane[3]))
+}
+
+/// The radius `r` with `r * radial_factor(plane, r^2) = captured`, for a plane that does not turn back.
+fn corrected_radius(plane: &[f64; 4], captured: f64) -> f64 {
+    let (mut low, mut high) = (0.0_f64, 2.0 * captured);
+    for _ in 0..BISECTIONS {
+        let middle = (low + high) / 2.0;
+        if middle * radial_factor(plane, middle * middle) < captured {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    (low + high) / 2.0
+}
+
+/// Why the profile of a file is not used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileRefusal {
+    /// The file could not be read.
+    Unreadable,
+    /// The data is cut off or does not have the length it says.
+    Damaged,
+    /// More than a megabyte of it.
+    TooLarge,
+    /// It asks for a correction that is not done here.
+    Unsupported,
+    /// It corrects a tilted lens (tangential terms).
+    Tangential,
+    /// Its centre is not the middle of the picture.
+    OffCentre,
+    /// It was made for another picture size than the decoded one.
+    Size,
+    /// A number in it cannot be right.
+    Values,
+}
+
+/// What a file says about the lens profile of its picture.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ProfileState {
+    /// It carries none.
+    #[default]
+    None,
+    Usable(Arc<LensProfile>),
+    Refused(ProfileRefusal),
+}
+
+impl ProfileState {
+    /// The profile that can be applied.
+    pub fn usable(&self) -> Option<&Arc<LensProfile>> {
+        match self {
+            Self::Usable(profile) => Some(profile),
+            Self::None | Self::Refused(_) => None,
+        }
+    }
+}
 
 /// The corner light of one photo size.
 #[derive(Debug)]
@@ -63,10 +166,11 @@ pub(super) struct Falloff {
 }
 
 impl Falloff {
-    /// `None` when the corner light of `lens` changes nothing on a `width` x `height` photo.
-    pub(super) fn of(lens: &LensRecipe, width: i32, height: i32) -> Option<Self> {
+    /// `None` when the corner light of `lens` and `profile` changes nothing on a `width` x `height` photo.
+    pub(super) fn of(lens: &LensRecipe, profile: Option<&LensProfile>, width: i32, height: i32) -> Option<Self> {
         let lens = lens.clamped();
-        if lens.falloff == 0 || width <= 0 || height <= 0 {
+        let profile = profile.filter(|profile| profile.vignette.is_some());
+        if (lens.falloff == 0 && profile.is_none()) || width <= 0 || height <= 0 {
             return None;
         }
         let (width, height) = (f64::from(width), f64::from(height));
@@ -75,7 +179,9 @@ impl Falloff {
         let exponent = (3.0 + f64::from(lens.falloff_mid) / 25.0) / 2.0;
         let gains = (0..=STEPS)
             .map(|step| {
-                let gain = (stops * (step as f64 / STEPS as f64).powf(exponent)).exp2();
+                let square = step as f64 / STEPS as f64;
+                let manual = (stops * square.powf(exponent)).exp2();
+                let gain = manual * profile.map_or(1.0, |profile| profile.gain(square.sqrt()));
                 (gain as f32, gain.powf(1.0 / 2.4) as f32)
             })
             .collect();
@@ -146,13 +252,36 @@ pub(super) struct Warp {
     bend: f64,
     /// How far out red and blue lie, as a share of green; `None` without colour edges.
     edges: Option<(f64, f64)>,
+    /// The distortion profile, applied to what the manual values give.
+    profile: Option<Radial>,
+}
+
+/// The distortion part of a [`LensProfile`] on one photo size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Radial {
+    planes: [[f64; 4]; 3],
+    /// One over the squared half diagonal.
+    inverse: f64,
+}
+
+impl Radial {
+    /// The factor of the channel `plane` at the squared distance `square` in pixels.
+    fn factor(&self, plane: usize, square: f64) -> f64 {
+        radial_factor(&self.planes[plane], square * self.inverse)
+    }
+
+    /// Red or blue is bent otherwise than green.
+    fn splits(&self) -> bool {
+        self.planes[0] != self.planes[1] || self.planes[2] != self.planes[1]
+    }
 }
 
 impl Warp {
-    /// `None` when `lens` moves no pixel of a `width` x `height` photo.
-    pub(super) fn of(lens: &LensRecipe, width: i32, height: i32) -> Option<Self> {
+    /// `None` when `lens` and `profile` move no pixel of a `width` x `height` photo.
+    pub(super) fn of(lens: &LensRecipe, profile: Option<&LensProfile>, width: i32, height: i32) -> Option<Self> {
         let lens = lens.clamped();
-        if !lens.warps() || width <= 0 || height <= 0 {
+        let planes = profile.and_then(|profile| profile.warp);
+        if (!lens.warps() && planes.is_none()) || width <= 0 || height <= 0 {
             return None;
         }
         let (width, height) = (f64::from(width), f64::from(height));
@@ -184,24 +313,79 @@ impl Warp {
             }
             (low + high) / 2.0
         };
-        Some(Self {
+        let mut warp = Self {
             centre: ((width - 1.0) / 2.0, (height - 1.0) / 2.0),
             fill,
             bend: k * fill * fill / diagonal,
             edges: (lens.ca_red != 0 || lens.ca_blue != 0).then_some((1.0 + red, 1.0 + blue)),
-        })
+            profile: planes.map(|planes| Radial {
+                planes,
+                inverse: 1.0 / diagonal,
+            }),
+        };
+        if warp.profile.is_some() {
+            let zoom = warp.profile_zoom(width.min(height) / 2.0, diagonal.sqrt());
+            warp.fill *= zoom;
+            warp.bend *= zoom * zoom;
+        }
+        Some(warp)
+    }
+
+    /// The largest zoom, at most 1, at which the profile takes no pixel from outside the photo: no channel of a border
+    /// pixel lies further out than the pixel itself. The border lies between `near` and `far` from the middle.
+    fn profile_zoom(&self, near: f64, far: f64) -> f64 {
+        let fits = |zoom: f64| {
+            (0..=BORDER_SAMPLES).all(|sample| {
+                let radius = near + (far - near) * f64::from(sample) / f64::from(BORDER_SAMPLES);
+                let at = (self.centre.0 + radius * zoom, self.centre.1);
+                let green = self.green(at.0, at.1);
+                let edges = self.edges(at, green).unwrap_or([green; 2]);
+                [green, edges[0], edges[1]]
+                    .iter()
+                    .all(|&(x, _)| x - self.centre.0 <= radius + 1e-6)
+            })
+        };
+        if fits(1.0) {
+            return 1.0;
+        }
+        let (mut low, mut high) = (0.0_f64, 1.0_f64);
+        for _ in 0..BISECTIONS {
+            let middle = (low + high) / 2.0;
+            if fits(middle) {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        low
     }
 
     /// Where green, and with it the picture, of the corrected position `(x, y)` lies in the captured photo.
     pub(super) fn green(&self, x: f64, y: f64) -> (f64, f64) {
         let (dx, dy) = (x - self.centre.0, y - self.centre.1);
-        let factor = self.fill * (1.0 + self.bend * (dx * dx + dy * dy));
+        let mut factor = self.fill * (1.0 + self.bend * (dx * dx + dy * dy));
+        if let Some(profile) = &self.profile {
+            factor *= profile.factor(1, (dx * dx + dy * dy) * factor * factor);
+        }
         (self.centre.0 + dx * factor, self.centre.1 + dy * factor)
     }
 
-    /// Where red and blue lie for the green position `(x, y)` of the captured photo.
-    pub(super) fn edges(&self, (x, y): (f64, f64)) -> Option<[(f64, f64); 2]> {
-        let (red, blue) = self.edges?;
+    /// Where red and blue lie in the captured photo for the corrected position `corrected`, whose green position is
+    /// `(x, y)`.
+    pub(super) fn edges(&self, corrected: (f64, f64), (x, y): (f64, f64)) -> Option<[(f64, f64); 2]> {
+        let split = self.profile.filter(Radial::splits);
+        if self.edges.is_none() && split.is_none() {
+            return None;
+        }
+        let (mut red, mut blue) = self.edges.unwrap_or((1.0, 1.0));
+        if let Some(profile) = split {
+            let (dx, dy) = (corrected.0 - self.centre.0, corrected.1 - self.centre.1);
+            let factor = self.fill * (1.0 + self.bend * (dx * dx + dy * dy));
+            let square = (dx * dx + dy * dy) * factor * factor;
+            let green = profile.factor(1, square);
+            red *= profile.factor(0, square) / green;
+            blue *= profile.factor(2, square) / green;
+        }
         let at = |share: f64| {
             (
                 self.centre.0 + (x - self.centre.0) * share,
@@ -218,20 +402,25 @@ impl Warp {
         if distance == 0.0 {
             return (x, y);
         }
+        // The distance the manual values alone gave, when a profile bent it further.
+        let manual = self.profile.map_or(distance, |profile| {
+            let half = profile.inverse.sqrt().recip();
+            corrected_radius(&profile.planes[1], distance / half) * half
+        });
         // With a negative bend the map turns back beyond this radius; nothing of the photo lies there.
         let turn = if self.bend < 0.0 {
             (-1.0 / (3.0 * self.bend)).sqrt()
         } else {
             f64::INFINITY
         };
-        let mut radius = (distance / self.fill).min(turn / 2.0);
+        let mut radius = (manual / self.fill).min(turn / 2.0);
         for _ in 0..NEWTON_STEPS {
             let square = self.bend * radius * radius;
             let slope = self.fill * (1.0 + 3.0 * square);
             if slope < 1e-9 {
                 break;
             }
-            radius = (radius - (self.fill * radius * (1.0 + square) - distance) / slope).min(turn);
+            radius = (radius - (self.fill * radius * (1.0 + square) - manual) / slope).min(turn);
         }
         let share = radius / distance;
         (self.centre.0 + dx * share, self.centre.1 + dy * share)

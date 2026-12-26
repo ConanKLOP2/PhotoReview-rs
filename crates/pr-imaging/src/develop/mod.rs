@@ -37,6 +37,7 @@ use std::sync::Arc;
 use pr_core::edit::local::{Locals, Mask, MaskTone, Spot};
 use pr_core::edit::recipe::EditRecipe;
 
+pub use lens::{LensProfile, PROFILE_REACH, ProfileRefusal, ProfileState};
 pub use pr_core::edit::recipe::{
     COLOR_BANDS, CROP_OFFSET_LIMIT, CROP_RATIO_LIMIT, CROP_SIZE_FULL, ColorMix, CropRecipe, CropRect, Detail,
     DevelopTone, Geometry, LENS_MIDPOINT_LIMIT, LensRecipe, Presence, RawRecipe, STRAIGHTEN_LIMIT, Vignette,
@@ -132,6 +133,9 @@ pub struct Look {
     /// does not read it: whoever renders gives it that base.
     pub raw: RawRecipe,
     pub locals: Option<Arc<Locals>>,
+    /// The lens profile of the file. It is data of the file, not of the recipe: [`Look::of`] has none, and whoever
+    /// renders sets it from the decode of the sensor data. It counts only while `raw` asks for it.
+    pub profile: Option<Arc<LensProfile>>,
 }
 
 impl Look {
@@ -176,7 +180,15 @@ impl Look {
             lens,
             raw,
             locals,
+            profile: None,
         }
+    }
+
+    /// The profile this look applies.
+    pub fn lens_profile(&self) -> Option<&LensProfile> {
+        self.profile
+            .as_deref()
+            .filter(|_| self.raw.is_on() && self.raw.profile > 0)
     }
 
     /// The spots, as stored.
@@ -207,7 +219,10 @@ impl Look {
 
     /// The pixels are not only repainted: the photo is cropped, turned, straightened or bent by the lens correction.
     pub fn reshapes(&self) -> bool {
-        self.crop.is_some() || !self.geometry.is_neutral() || self.lens.warps()
+        self.crop.is_some()
+            || !self.geometry.is_neutral()
+            || self.lens.warps()
+            || self.lens_profile().is_some_and(|profile| profile.warp.is_some())
     }
 
     /// The original size of a `width` x `height` photo shown with this look. An unknown size stays unknown.
@@ -238,7 +253,7 @@ impl Look {
             return None;
         }
         let (_, rect) = self.kept(width, height);
-        let warp = lens::Warp::of(&self.lens, width, height);
+        let warp = lens::Warp::of(&self.lens, self.lens_profile(), width, height);
         Some(geometry::Positions::of(width, height, rect, self.geometry).warped(warp))
     }
 
