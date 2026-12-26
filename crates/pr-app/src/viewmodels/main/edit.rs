@@ -178,8 +178,10 @@ pub(super) enum Held {
     Raw(RawField),
     /// A slider of colour grading or grain.
     Look(LookField),
-    /// A slider of the selected mask.
+    /// A slider of the selected mask or spot.
     MaskSlider,
+    /// A slider of the selected removal.
+    RemovalSlider,
     /// A mask on the photo.
     MaskShape,
     /// A point of the graph of the tone curve.
@@ -924,7 +926,12 @@ impl MainViewModel {
         let session = self.edit.session.as_ref()?;
         match session.drag.as_ref()?.held {
             Held::Param(param) => Some(param),
-            Held::Raw(_) | Held::Look(_) | Held::MaskSlider | Held::MaskShape | Held::Curve { .. } => None,
+            Held::Raw(_)
+            | Held::Look(_)
+            | Held::MaskSlider
+            | Held::RemovalSlider
+            | Held::MaskShape
+            | Held::Curve { .. } => None,
         }
     }
 
@@ -942,6 +949,7 @@ impl MainViewModel {
             Held::Raw(_) => Some(PanelKind::Raw),
             Held::Look(field) => Some(field.panel()),
             Held::MaskSlider => Some(PanelKind::Masks),
+            Held::RemovalSlider => Some(PanelKind::Removal),
             Held::MaskShape => None,
             Held::Curve { .. } => Some(PanelKind::Curve),
         }

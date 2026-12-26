@@ -5,6 +5,8 @@
 //! or the sensor base of a RAW developed from its sensor data. A missing model offers a download or an installation from
 //! a file; nothing is fetched before the click on one of them. The job itself is [`AiJobs`]; its mask is stored by the
 //! same worker and added as one history step. Leaving the photo cancels it.
+//!
+//! The Remove tool (`removal`) asks and runs the same way; its job ends with a patch in place of a mask.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,14 +14,15 @@ use std::sync::Arc;
 use pr_core::abstractions::FileSystem;
 use pr_core::ai::models::{DiskSpace, DownloadConsent, ModelError, ModelFile, ModelStore, ModelTransport};
 use pr_core::edit::blob_store::{Blob, BlobKey, BlobKind, BlobShape, BlobStore};
-use pr_core::edit::local::{Locals, MAX_MASKS, Mask, MaskTone, Picture, PictureOrigin, Shape};
+use pr_core::edit::local::{Locals, MAX_MASKS, Mask, MaskTone, Picture, PictureOrigin, Point, Shape};
 use pr_core::sync::CancelToken;
-use pr_imaging::ai::refine;
+use pr_imaging::ai::{holes, refine};
 use pr_imaging::decode_types::PlatformImage;
 use pr_imaging::pixels::PixelBuffer;
 
 use super::edit::{Gesture, Held};
 use super::masks::with_locals;
+use super::removal::{self, FillInput, RemovalAsk};
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::ai::{
     AI_IDLE_LIMIT, AI_THREAD, AiAnswer, AiEngine, AiError, AiFailure, AiFeature, AiJobs, AiOutput, AiRefusal,
@@ -58,15 +61,47 @@ struct Setup {
     space: Arc<dyn DiskSpace>,
 }
 
-/// What a click on one of the two buttons, or on "Make again", asked for.
+/// What a click on one of the buttons of the models, or on "Make again", asked for.
 #[derive(Debug, Clone)]
-struct Ask {
-    photo: String,
-    folder_epoch: i64,
-    origin: PictureOrigin,
-    /// The place and the picture of the mask that is made again. Two masks can hold the same picture, so the place
-    /// decides while it still holds it.
-    replace: Option<(usize, BlobKey)>,
+pub(super) struct Ask {
+    pub(super) photo: String,
+    pub(super) folder_epoch: i64,
+    pub(super) kind: Kind,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum Kind {
+    Mask {
+        origin: PictureOrigin,
+        /// The place and the picture of the mask that is made again. Two masks can hold the same picture, so the place
+        /// decides while it still holds it.
+        replace: Option<(usize, BlobKey)>,
+    },
+    Removal(RemovalAsk),
+}
+
+impl Kind {
+    fn feature(&self) -> AiFeature {
+        match self {
+            Self::Mask {
+                origin: PictureOrigin::Subject,
+                ..
+            } => AiFeature::Subject,
+            Self::Mask {
+                origin: PictureOrigin::Sky,
+                ..
+            } => AiFeature::Sky,
+            Self::Removal(_) => AiFeature::Fill,
+        }
+    }
+
+    fn wait_text(&self) -> AiText {
+        match self.feature() {
+            AiFeature::Subject => AiText::SubjectWait,
+            AiFeature::Fill => AiText::RemoveWait,
+            AiFeature::Sky | AiFeature::Noise => AiText::SkyWait,
+        }
+    }
 }
 
 enum Busy {
@@ -123,17 +158,37 @@ impl AiState {
 pub enum AiPrepareError {
     Unavailable(AiUnavailable),
     Unreadable,
+    /// The picture at hand is smaller than the photo; only a removal needs the whole one.
+    NotFullSize,
+    NothingPainted,
+    TooMuchPainted,
+    TooManyAreas,
 }
 
-/// A mask that was stored, or why not.
-type Stored = Result<(BlobKey, Arc<Blob>), String>;
+/// What a worker made of the photo for a job.
+#[derive(Debug)]
+pub enum AiPicture {
+    Upright(Arc<PixelBuffer>),
+    Fill(Box<FillInput>),
+}
+
+/// A mask or a patch that was stored, or why not.
+type Stored = Result<StoredPicture, String>;
+
+#[derive(Debug)]
+pub struct StoredPicture {
+    key: BlobKey,
+    pixels: Arc<Blob>,
+    /// Where a patch lies; of a mask it says nothing.
+    area: (Point, Point),
+}
 
 /// What the workers of the AI tools answer.
 #[derive(Debug)]
 pub enum AiEvent {
     Prepared {
         id: u64,
-        result: Result<Arc<PixelBuffer>, AiPrepareError>,
+        result: Result<AiPicture, AiPrepareError>,
     },
     Stage {
         id: u64,
@@ -180,22 +235,8 @@ pub struct AiPanelView {
     pub note: Option<String>,
 }
 
-fn feature_of(origin: PictureOrigin) -> AiFeature {
-    match origin {
-        PictureOrigin::Subject => AiFeature::Subject,
-        PictureOrigin::Sky => AiFeature::Sky,
-    }
-}
-
-fn wait_text(origin: PictureOrigin) -> AiText {
-    match origin {
-        PictureOrigin::Subject => AiText::SubjectWait,
-        PictureOrigin::Sky => AiText::SkyWait,
-    }
-}
-
-fn model_for(store: &ModelStore, origin: PictureOrigin) -> Option<&ModelFile> {
-    let feature = feature_of(origin).model_feature();
+fn model_for(store: &ModelStore, feature: AiFeature) -> Option<&ModelFile> {
+    let feature = feature.model_feature();
     store.models().iter().find(|model| model.feature == feature)
 }
 
@@ -236,8 +277,21 @@ fn store_mask(blobs: &BlobStore, mask: &refine::Mask, frame: (u32, u32)) -> Stor
         },
         pixels: mask.data.clone(),
     };
+    store_blob(blobs, blob, Default::default())
+}
+
+fn store_patch(blobs: &BlobStore, filled: &PixelBuffer, plan: &holes::Removal) -> Stored {
+    let (blob, area) = removal::make_patch(filled, plan).ok_or_else(|| "the patch could not be made".to_owned())?;
+    store_blob(blobs, blob, area)
+}
+
+fn store_blob(blobs: &BlobStore, blob: Blob, area: (Point, Point)) -> Stored {
     let key = blobs.put(&blob).map_err(|error| error.to_string())?;
-    Ok((key, Arc::new(blob)))
+    Ok(StoredPicture {
+        key,
+        pixels: Arc::new(blob),
+        area,
+    })
 }
 
 impl MainViewModel {
@@ -287,7 +341,7 @@ impl MainViewModel {
         self.with_ctx(|ctx| ai_texts::text_for(ctx.texts.code(), text))
     }
 
-    fn ai_note(&mut self, text: AiText) -> ChangeSet {
+    pub(super) fn ai_note(&mut self, text: AiText) -> ChangeSet {
         self.ai.note = Some(self.ai_text(text));
         self.crop_changed()
     }
@@ -307,7 +361,7 @@ impl MainViewModel {
                 &model.licence,
                 &model.attribution,
             ));
-            lines.push(ai_texts::text_for(&code, wait_text(ask.origin)));
+            lines.push(ai_texts::text_for(&code, ask.kind.wait_text()));
             AiOfferView {
                 lines,
                 download: model.url.is_some(),
@@ -315,7 +369,7 @@ impl MainViewModel {
         });
         let waiting = |ask: &Ask, stage| {
             let stage = ai_texts::stage_text(&code, stage);
-            let wait = ai_texts::text_for(&code, wait_text(ask.origin));
+            let wait = ai_texts::text_for(&code, ask.kind.wait_text());
             format!("{stage} {wait}")
         };
         let here = |ask: &Ask| Some(ask.photo.as_str()) == self.edit_photo();
@@ -341,11 +395,10 @@ impl MainViewModel {
             let text = self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), WorkspaceText::MasksFull));
             return self.set_edit_status(text);
         }
-        self.start_ai_mask(Ask {
+        self.start_ai(Ask {
             photo: photo.to_owned(),
             folder_epoch,
-            origin,
-            replace: None,
+            kind: Kind::Mask { origin, replace: None },
         })
     }
 
@@ -360,15 +413,17 @@ impl MainViewModel {
         let Shape::Picture(picture) = &mask.shape else {
             return ChangeSet::default();
         };
-        self.start_ai_mask(Ask {
+        self.start_ai(Ask {
             photo: photo.to_owned(),
             folder_epoch,
-            origin: picture.origin,
-            replace: Some((index, picture.key)),
+            kind: Kind::Mask {
+                origin: picture.origin,
+                replace: Some((index, picture.key)),
+            },
         })
     }
 
-    fn start_ai_mask(&mut self, ask: Ask) -> ChangeSet {
+    pub(super) fn start_ai(&mut self, mut ask: Ask) -> ChangeSet {
         if self.ai.setup.is_none() || self.close_deferred.get() {
             return ChangeSet::default();
         }
@@ -393,9 +448,30 @@ impl MainViewModel {
             return self.ai_note(AiText::Unreadable);
         };
         let look = self.placed_look(EditLook::of(&recipe));
+        let raw = look.raw;
         let values = BaseValues::of(&look);
         let sensor = self.presenter.sensor_source();
-        let feature = feature_of(ask.origin);
+        let feature = ask.kind.feature();
+        let fill = match &mut ask.kind {
+            Kind::Mask { .. } => None,
+            Kind::Removal(removal) => {
+                removal.raw = raw.clamped();
+                let frame = self
+                    .presenter
+                    .uncropped_size()
+                    .and_then(|(width, height)| Some((u32::try_from(width).ok()?, u32::try_from(height).ok()?)));
+                let Some(frame) = frame else {
+                    return self.ai_note(AiText::Unreadable);
+                };
+                let earlier = self.earlier_removals(removal.replace);
+                removal.earlier = earlier
+                    .iter()
+                    .filter(|under| under.on)
+                    .map(|under| (under.patch, under.area))
+                    .collect();
+                Some((frame, removal.strokes.clone(), earlier, removal.raw))
+            }
+        };
         let Some(setup) = &self.ai.setup else {
             return ChangeSet::default();
         };
@@ -412,7 +488,16 @@ impl MainViewModel {
             AI_THREAD,
             Box::new(move || {
                 let result = catch_job(
-                    || prepare(engine.as_ref(), feature, &base, sensor.as_ref(), values, &cancel),
+                    || {
+                        let picture = prepare(engine.as_ref(), feature, &base, sensor.as_ref(), values, &cancel)?;
+                        match fill {
+                            None => Ok(AiPicture::Upright(picture)),
+                            Some((frame, strokes, earlier, raw)) => {
+                                removal::prepare_fill(picture, frame, &strokes, earlier, raw, &cancel)
+                                    .map(AiPicture::Fill)
+                            }
+                        }
+                    },
                     |text| {
                         AppLog::global().error(&format!("Preparing a picture for a model panicked: {text}"), None);
                         Err(AiPrepareError::Unreadable)
@@ -424,7 +509,7 @@ impl MainViewModel {
         self.crop_changed()
     }
 
-    fn on_ai_prepared(&mut self, id: u64, result: Result<Arc<PixelBuffer>, AiPrepareError>) -> ChangeSet {
+    fn on_ai_prepared(&mut self, id: u64, result: Result<AiPicture, AiPrepareError>) -> ChangeSet {
         if !matches!(&self.ai.busy, Some(Busy::Preparing { id: running, .. }) if *running == id) {
             return ChangeSet::default();
         }
@@ -439,7 +524,7 @@ impl MainViewModel {
         let Some(setup) = &self.ai.setup else {
             return changed;
         };
-        let model = model_for(&setup.store, ask.origin).cloned();
+        let model = model_for(&setup.store, ask.kind.feature()).cloned();
         let picture = match (result, &model) {
             (Ok(picture), Some(_)) => picture,
             (Err(AiPrepareError::Unavailable(AiUnavailable::NotInstalled)), Some(model)) => {
@@ -447,6 +532,10 @@ impl MainViewModel {
                 return self.crop_changed();
             }
             (Err(AiPrepareError::Unreadable), _) => return self.ai_note(AiText::Unreadable),
+            (Err(AiPrepareError::NotFullSize), _) => return self.ai_note(AiText::NotFullSize),
+            (Err(AiPrepareError::NothingPainted), _) => return self.ai_note(AiText::NothingPainted),
+            (Err(AiPrepareError::TooMuchPainted), _) => return self.ai_note(AiText::RemoveTooLarge),
+            (Err(AiPrepareError::TooManyAreas), _) => return self.ai_note(AiText::RemoveTooManyAreas),
             (Err(AiPrepareError::Unavailable(why)), _) => {
                 self.ai.note = ai_texts::failure_text(&code, &AiFailure::Unavailable(why));
                 return self.crop_changed();
@@ -468,9 +557,15 @@ impl MainViewModel {
         let (Some(frame), Some(stat)) = (frame, stat) else {
             return self.ai_note(AiText::Unreadable);
         };
-        let request = match ask.origin {
-            PictureOrigin::Subject => AiRequest::Subject(picture),
-            PictureOrigin::Sky => AiRequest::Sky(picture),
+        let (request, plan) = match picture {
+            AiPicture::Upright(picture) => match ask.kind.feature() {
+                AiFeature::Sky => (AiRequest::Sky(picture), None),
+                _ => (AiRequest::Subject(picture), None),
+            },
+            AiPicture::Fill(input) => {
+                let FillInput { picture, painted, plan } = *input;
+                (AiRequest::Fill { picture, painted }, Some(plan))
+            }
         };
         let app_busy = self.is_exporting() || self.is_merging();
         let Some(setup) = &self.ai.setup else {
@@ -509,6 +604,11 @@ impl MainViewModel {
                                 progress.send(MainEvent::Ai(AiEvent::Stage { id, stage }));
                                 Some(store_mask(&blobs, mask, frame))
                             }
+                            Ok(AiOutput::Filled(filled)) => plan.as_ref().map(|plan| {
+                                let stage = AiStage::Storing;
+                                progress.send(MainEvent::Ai(AiEvent::Stage { id, stage }));
+                                store_patch(&blobs, filled, plan)
+                            }),
                             Err(AiFailure::Model(AiError::ModelDamaged)) => {
                                 if let Err(error) = store.remove(&model_id) {
                                     AppLog::global().error("A damaged model was not removed", Some(&error));
@@ -564,32 +664,39 @@ impl MainViewModel {
                 self.ai.note = ai_texts::failure_text(&code, failure);
             }
             Ok(AiOutput::Mask(None)) => {
-                let nothing = match ask.origin {
-                    PictureOrigin::Subject => AiText::NothingSubject,
-                    PictureOrigin::Sky => AiText::NothingSky,
+                let nothing = match ask.kind.feature() {
+                    AiFeature::Sky => AiText::NothingSky,
+                    _ => AiText::NothingSubject,
                 };
                 result.merge(self.ai_note(nothing));
             }
-            Ok(AiOutput::Mask(Some(_))) => match stored {
-                Some(Ok((key, pixels))) => {
-                    let picture = Picture {
-                        key,
-                        origin: ask.origin,
-                        model: model.id,
-                        version: model.version,
-                        frame,
-                        pixels: Some(pixels),
-                    };
-                    result.merge(self.add_picture_mask(ask.replace, picture));
-                }
+            Ok(AiOutput::Mask(Some(_)) | AiOutput::Filled(_)) => match stored {
+                Some(Ok(StoredPicture { key, pixels, area })) => match ask.kind {
+                    Kind::Mask { origin, replace } => {
+                        let picture = Picture {
+                            key,
+                            origin,
+                            model: model.id,
+                            version: model.version,
+                            frame,
+                            pixels: Some(pixels),
+                        };
+                        result.merge(self.add_picture_mask(replace, picture));
+                    }
+                    Kind::Removal(removal) => result.merge(self.add_removal(removal, key, pixels, area)),
+                },
                 stored => {
                     if let Some(Err(detail)) = stored {
-                        AppLog::global().error(&format!("A mask of a model was not stored: {detail}"), None);
+                        AppLog::global().error(&format!("A picture of a model was not stored: {detail}"), None);
                     }
-                    result.merge(self.ai_note(AiText::NotStored));
+                    let text = match ask.kind {
+                        Kind::Mask { .. } => AiText::NotStored,
+                        Kind::Removal(_) => AiText::RemoveNotStored,
+                    };
+                    result.merge(self.ai_note(text));
                 }
             },
-            Ok(AiOutput::Filled(_) | AiOutput::Denoised(_)) => {}
+            Ok(AiOutput::Denoised(_)) => {}
         }
         result
     }
@@ -683,6 +790,7 @@ impl MainViewModel {
 
     /// The photo of edit mode is left: its job is canceled and nothing starts on another photo.
     pub(super) fn ai_photo_left(&mut self) {
+        self.removal_photo_left();
         self.ai.offer = None;
         self.ai.note = None;
         match &mut self.ai.busy {
@@ -819,7 +927,7 @@ impl MainViewModel {
                 if let Some(ask) = ask
                     && self.takes_mask_commands(&ask.photo, ask.folder_epoch)
                 {
-                    changes.merge(self.start_ai_mask(ask));
+                    changes.merge(self.start_ai(ask));
                 }
             }
             Err(error) => {

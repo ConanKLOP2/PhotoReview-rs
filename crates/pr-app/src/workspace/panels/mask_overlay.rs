@@ -13,7 +13,7 @@
 //! While colours are picked for a colour range, a click on the photo picks one ([`picked_color`]); the handles are
 //! hidden and nothing is painted.
 //!
-//! A brush mask has no handles: the photo is painted on. Every position of a drag counts, so the moves of one frame are
+//! A brush mask has no handles, and neither has the Remove tool: the photo is painted on. Every position of a drag counts, so the moves of one frame are
 //! handed over together ([`Action::absorb`]).
 
 use std::cell::{Cell, RefCell};
@@ -877,6 +877,29 @@ pub fn read(vm: &MainViewModel, shell: &ShellSnapshot) -> Snapshot {
                 pick: None,
             });
         }
+        // The radius of the brush as a fraction of the photo's width on screen.
+        let brush_on_screen = |radius: i32| {
+            let pixels = f64::from(radius) * long_side(upright) / f64::from(LOCALS_SCALE);
+            pixels / f64::from(screen.shown.0.max(1))
+        };
+        if tool.removing {
+            // The Remove tool: what is painted and not removed yet.
+            let picture = tool
+                .overlay
+                .then(|| vm.mask_picture(&look, upright, &vm.painted_mask()))
+                .flatten();
+            return Some(Frame {
+                area: target.clone(),
+                target,
+                photo,
+                picture,
+                lines: Vec::new(),
+                handles: Vec::new(),
+                spots: false,
+                brush: vm.brush().map(|brush| brush_on_screen(brush.radius)),
+                pick: None,
+            });
+        }
         let (index, mask) = vm.selected_mask()?;
         let pick = tool.picking.then_some(index);
         let shown_handles: &[MaskHandle] = if pick.is_some() {
@@ -889,10 +912,10 @@ pub fn read(vm: &MainViewModel, shell: &ShellSnapshot) -> Snapshot {
             .filter_map(|&handle| Some((handle, screen.handle(&mask.shape, handle)?)))
             .collect();
         let picture = tool.overlay.then(|| vm.mask_picture(&look, upright, &mask)).flatten();
-        let brush = vm.brush().filter(|_| pick.is_none()).map(|brush| {
-            let pixels = f64::from(brush.radius) * long_side(upright) / f64::from(LOCALS_SCALE);
-            pixels / f64::from(screen.shown.0.max(1))
-        });
+        let brush = vm
+            .brush()
+            .filter(|_| pick.is_none())
+            .map(|brush| brush_on_screen(brush.radius));
         Some(Frame {
             area: target.clone(),
             target,

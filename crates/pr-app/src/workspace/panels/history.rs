@@ -4,6 +4,7 @@
 use pr_core::edit::recipe::{EditRecipe, Geometry, LensRecipe, RawRecipe};
 
 use crate::input::primitives::RectD;
+use crate::localization::ai_texts::{self, AiText};
 use crate::localization::feature_texts::{self, FeatureText};
 use crate::localization::look_texts::{self, LookText};
 use crate::localization::workspace_texts::{self, WorkspaceText};
@@ -101,6 +102,16 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
                 .map(|locals| locals.masks.clone())
                 .unwrap_or_default()
         };
+        let removals = |recipe: &EditRecipe| {
+            recipe
+                .locals
+                .as_deref()
+                .map(|locals| locals.removals.clone())
+                .unwrap_or_default()
+        };
+        if removals(before) != removals(after) {
+            return ai_texts::text_for(language, AiText::RemoveTool);
+        }
         return text(if masks(before) == masks(after) {
             WorkspaceText::SpotRemoval
         } else {

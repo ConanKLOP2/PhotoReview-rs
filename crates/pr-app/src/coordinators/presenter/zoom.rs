@@ -43,6 +43,14 @@ impl ImagePresenter {
         self.take_changes()
     }
 
+    /// Rust-only (Develop): the Remove tool fills from the full-size picture, also of a photo without an edit. Wanted
+    /// until the next photo.
+    pub fn require_original(&mut self) -> PresenterChanges {
+        let effects = self.zoom_detail.require_original();
+        self.apply_zoom_effects(effects);
+        self.take_changes()
+    }
+
     /// Rust-only (E7): a cropped, turned or straightened photo needs the original also at Fit, and so (D16) does an
     /// edited RAW in Develop. Called after each image assignment, after a new zoom-detail target is armed (arming
     /// forgets the earlier request) and when the edit or Develop changed. A photo developed from sensor data is rendered
