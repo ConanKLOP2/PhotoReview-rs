@@ -184,13 +184,16 @@ fn a_model_code_tells_lenses_apart_and_a_year_code_does_not() {
     assert_eq!(found(ask(&database, "Acme One", "E 50mm f/2 013")).0, "E 50mm f/2");
     // A code that no entry carries says nothing against an entry without one.
     assert_eq!(found(ask(&database, "Acme One", "E 50mm f/2 A065")).0, "E 50mm f/2");
-    // A code of another fitting entry does.
+    // The entry that carries it is the lens, although the camera does not write its "G2".
     let database = acme(&format!(
         "{}{}",
         lens("E 50mm f/2", "Acme A", "1.5", ""),
         lens("E 50mm f/2 G2 A065", "Acme A", "1.5", "")
     ));
-    assert_eq!(ask(&database, "Acme One", "E 50mm f/2 A065"), LensAnswer::NoLens);
+    assert_eq!(
+        found(ask(&database, "Acme One", "E 50mm f/2 A065")).0,
+        "E 50mm f/2 G2 A065"
+    );
     assert_eq!(found(ask(&database, "Acme One", "E 50mm f/2")).0, "E 50mm f/2");
     assert_eq!(
         found(ask(&database, "Acme One", "E 50mm f/2 G2")).0,
