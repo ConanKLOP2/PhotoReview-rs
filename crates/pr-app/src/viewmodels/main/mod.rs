@@ -70,7 +70,7 @@ pub use library_roots::{FoundView, LibraryDeps, LibraryEvent, RootAction, RootRo
 pub use list_view::{MAX_LIST_PHOTOS, list_view_allows};
 pub use masks::{
     BrushSettings, BrushValue, DEFAULT_FEATHER, MASK_PARAMS, MAX_BRUSH_STROKES, MaskDrag, MaskKind, MaskTool,
-    MaskValue, RangeValue, SpotFinder, SpotValue, find_spot_source, mask_param_range, mask_tone_value,
+    MaskValue, RangeChoice, RangeValue, SpotFinder, SpotValue, find_spot_source, mask_param_range, mask_tone_value,
 };
 pub use navigation::{OpenFolderError, OpenPurpose, OwnershipRequest};
 pub use notify_move::{SinkLog, remember_move_copy_folder};

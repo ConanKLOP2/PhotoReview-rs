@@ -14,9 +14,9 @@
 use std::sync::Arc;
 
 use pr_core::edit::local::{
-    BRUSH_RADIUS_MAX, BRUSH_RADIUS_MIN, LOCAL_FEATHER_MAX, Locals, MAX_BRUSH_POINTS, MAX_MASKS, MAX_SPOTS, Mask,
-    MaskTone, Point, RANGE_VALUE_MAX, Range, RangeKind, SPOT_RADIUS_MAX, SPOT_RADIUS_MIN, Shape, Spot, SpotMode,
-    Stroke,
+    BRUSH_RADIUS_MAX, BRUSH_RADIUS_MIN, LOCAL_FEATHER_MAX, Locals, MAX_BRUSH_POINTS, MAX_MASKS, MAX_RANGE_COLORS,
+    MAX_SPOTS, Mask, MaskTone, Point, RANGE_VALUE_MAX, Range, RangeKind, SPOT_RADIUS_MAX, SPOT_RADIUS_MIN, Shape, Spot,
+    SpotMode, Stroke,
 };
 use pr_core::edit::recipe::{EditRecipe, SLIDER_LIMIT};
 use pr_core::sync::CancelToken;
@@ -31,12 +31,13 @@ use crate::coordinators::develop::EditLook;
 use crate::coordinators::zoom_detail::catch_job;
 use crate::input::primitives::PointD;
 use crate::input::review_command::ReviewCommand;
+use crate::localization::range_texts::{self, RangeText};
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::misc::app_log::AppLog;
 use crate::viewmodels::edit::EditParam;
 use crate::workspace::layout::WorkspaceView;
 use crate::workspace::panels::mask_overlay::{
-    Picture, dragged_shape, moved_spot_point, spot_at, spot_covers, spot_point,
+    Picture, dragged_shape, moved_spot_point, picked_color, spot_at, spot_covers, spot_point,
 };
 
 /// Thread name of the search for the source of a spot.
@@ -137,6 +138,16 @@ pub enum MaskKind {
     Brush,
     /// The whole photo, limited by brightness.
     Luminance,
+    /// The whole photo, limited by likeness to colours picked on it.
+    Color,
+}
+
+/// What a mask is limited by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RangeChoice {
+    None,
+    Luminance,
+    Color,
 }
 
 /// Most brush strokes of one photo, over all masks: with [`MAX_BRUSH_POINTS`] they always fit the stored form.
@@ -198,6 +209,10 @@ pub struct MaskTool {
     pub fresh: bool,
     /// This is the spot tool.
     pub spots: bool,
+    /// A click on the photo picks a colour for the range of the selected mask.
+    pub picking: bool,
+    /// A picked colour is added to the ones of the range instead of replacing them.
+    pub adding: bool,
 }
 
 /// A value of a mask that has a slider.
@@ -209,6 +224,8 @@ pub enum MaskValue {
     Feather,
     /// Of a luminance range only.
     Range(RangeValue),
+    /// Of a colour range only.
+    Tolerance,
 }
 
 /// The values of a luminance range.
@@ -277,6 +294,24 @@ fn new_luma_range() -> Range {
     }
 }
 
+fn new_color_range() -> Range {
+    Range {
+        invert: false,
+        kind: RangeKind::default_color(),
+    }
+}
+
+/// The colours of the range of `mask`; `None` without a colour range.
+fn colors_of(mask: &Mask) -> Option<&[[u8; 3]]> {
+    match &mask.range {
+        Some(Range {
+            kind: RangeKind::Color { colors, .. },
+            ..
+        }) => Some(colors),
+        _ => None,
+    }
+}
+
 /// `From` above `To` takes `To` along, and the other way round.
 fn set_range_value(range: &mut Range, which: RangeValue, to: i32) {
     let RangeKind::Luma {
@@ -318,13 +353,18 @@ fn new_mask(kind: MaskKind) -> Mask {
             feather: DEFAULT_FEATHER,
         },
         MaskKind::Brush => Shape::Brush { strokes: Vec::new() },
-        MaskKind::Luminance => Shape::All,
+        MaskKind::Luminance | MaskKind::Color => Shape::All,
+    };
+    let range = match kind {
+        MaskKind::Luminance => Some(new_luma_range()),
+        MaskKind::Color => Some(new_color_range()),
+        MaskKind::Linear | MaskKind::Radial | MaskKind::Brush => None,
     };
     Mask {
         on: true,
         invert: false,
         shape,
-        range: (kind == MaskKind::Luminance).then(new_luma_range),
+        range,
         tone: MaskTone::default(),
     }
 }
@@ -346,7 +386,16 @@ impl MainViewModel {
         } else {
             self.masks().len()
         };
+        // A step back can leave the tool on a mask without a colour range, or beyond the list.
+        let picking = tool.picking
+            && !tool.spots
+            && tool.selected < count
+            && self
+                .masks()
+                .get(tool.selected)
+                .is_some_and(|mask| colors_of(mask).is_some());
         Some(MaskTool {
+            picking,
             selected: tool.selected.min(count.saturating_sub(1)),
             // A reset can drop the added mask: nothing is left to place.
             fresh: tool.fresh && tool.selected < count,
@@ -408,6 +457,11 @@ impl MainViewModel {
             // A brush is painted, not placed, and the whole photo has no place.
             let placed = matches!(kind, MaskKind::Linear | MaskKind::Radial);
             result.merge(self.open_mask_tool(count, placed, false));
+            if kind == MaskKind::Color
+                && let Some(tool) = self.edit.session.as_mut().and_then(|session| session.masking.as_mut())
+            {
+                tool.picking = true;
+            }
             // A press on a row of the shorter list must not be released as one of this list.
             self.retire_press();
         }
@@ -438,25 +492,177 @@ impl MainViewModel {
         self.change_mask(photo, folder_epoch, index, |mask| mask.invert = !mask.invert)
     }
 
-    /// Limits the mask `index` by brightness, or takes its range away, as one step. A mask of the whole photo keeps
-    /// its range: without it, it would not be limited at all.
-    pub fn limit_mask(&mut self, photo: &str, folder_epoch: i64, index: usize, luminance: bool) -> ChangeSet {
-        self.change_mask(photo, folder_epoch, index, |mask| {
+    /// Limits the mask `index` by brightness or by colour, or takes its range away, as one step. Another kind starts
+    /// with its defaults. A mask of the whole photo keeps its range: without it, it would not be limited at all.
+    pub fn limit_mask(&mut self, photo: &str, folder_epoch: i64, index: usize, limit: RangeChoice) -> ChangeSet {
+        let before = self.masks().get(index).cloned();
+        // The stored flag, not `mask_tool()`: a step back hides the picking of a mask without a colour range and
+        // keeps it stored, to come back with the next colour range.
+        let was_picking = self
+            .edit
+            .session
+            .as_ref()
+            .and_then(|session| session.masking)
+            .is_some_and(|tool| tool.picking && tool.selected == index);
+        let mut result = self.change_mask(photo, folder_epoch, index, |mask| {
             if matches!(mask.shape, Shape::All) {
                 return;
             }
-            if !luminance {
-                mask.range = None;
-            } else if !matches!(
-                mask.range,
+            let chosen = match &mask.range {
+                None => RangeChoice::None,
                 Some(Range {
                     kind: RangeKind::Luma { .. },
                     ..
-                })
-            ) {
-                mask.range = Some(new_luma_range());
+                }) => RangeChoice::Luminance,
+                Some(Range {
+                    kind: RangeKind::Color { .. },
+                    ..
+                }) => RangeChoice::Color,
+            };
+            if chosen != limit {
+                mask.range = match limit {
+                    RangeChoice::None => None,
+                    RangeChoice::Luminance => Some(new_luma_range()),
+                    RangeChoice::Color => Some(new_color_range()),
+                };
             }
-        })
+        });
+        if was_picking && self.masks().get(index).cloned() != before {
+            result.merge(self.set_picking(false));
+        }
+        result
+    }
+
+    /// Starts or stops picking colours on the photo for the selected mask, on the `photo` and folder load the button
+    /// was built for.
+    pub fn toggle_color_pick(&mut self, photo: &str, folder_epoch: i64) -> ChangeSet {
+        let Some(tool) = self.color_tool(photo, folder_epoch) else {
+            return ChangeSet::default();
+        };
+        let mut result = self.interrupt_mask_drag();
+        result.merge(self.set_picking(!tool.picking));
+        result
+    }
+
+    /// Whether the next picked colour is added to the range or replaces its colours.
+    pub fn toggle_color_add(&mut self, photo: &str, folder_epoch: i64) -> ChangeSet {
+        if self.color_tool(photo, folder_epoch).is_none() {
+            return ChangeSet::default();
+        }
+        if let Some(tool) = self.edit.session.as_mut().and_then(|session| session.masking.as_mut()) {
+            tool.adding = !tool.adding;
+        }
+        self.crop_changed()
+    }
+
+    /// A click at the fraction `at` of the picture on screen while picking: the colour there replaces the colours of
+    /// the range of the mask `index`, or joins them, as one step. Refused like a mask drag, for a mask that is not the
+    /// selected one and until the colours of the photo are read.
+    pub fn pick_range_color(&mut self, photo: &str, folder_epoch: i64, index: usize, at: PointD) -> ChangeSet {
+        let Some(tool) = self.color_tool(photo, folder_epoch).filter(|tool| tool.picking) else {
+            return ChangeSet::default();
+        };
+        if self.close_deferred.get() {
+            return ChangeSet::default();
+        }
+        let Some((look, upright)) = self.mask_frame() else {
+            return ChangeSet::default();
+        };
+        let Some((_, mask)) = self.selected_mask().filter(|&(selected, _)| selected == index) else {
+            return ChangeSet::default();
+        };
+        let Some(map) = self.range_map() else {
+            return ChangeSet::default();
+        };
+        if tool.adding && colors_of(&mask).is_some_and(|colors| colors.len() >= MAX_RANGE_COLORS) {
+            let text = self.with_ctx(|ctx| range_texts::text_for(ctx.texts.code(), RangeText::ColorsFull));
+            return self.set_edit_status(text);
+        }
+        let color = picked_color(&look, upright, &map.map, at);
+        let mut result = self.change_mask(photo, folder_epoch, index, |mask| {
+            if let Some(Range {
+                kind: RangeKind::Color { colors, .. },
+                ..
+            }) = &mut mask.range
+            {
+                if !tool.adding {
+                    colors.clear();
+                }
+                colors.push(color);
+            }
+        });
+        let taken = self
+            .masks()
+            .get(index)
+            .is_some_and(|mask| colors_of(mask).is_some_and(|colors| colors.contains(&color)));
+        if taken && !tool.adding {
+            result.merge(self.set_picking(false));
+        }
+        result
+    }
+
+    /// Takes the colour number `at` out of the range of the mask `index`, as one step.
+    pub fn remove_range_color(&mut self, photo: &str, folder_epoch: i64, index: usize, at: usize) -> ChangeSet {
+        let count = |vm: &Self| {
+            vm.masks()
+                .get(index)
+                .and_then(|mask| colors_of(mask).map(<[_]>::len))
+                .unwrap_or(0)
+        };
+        let before = count(self);
+        if at >= before {
+            return ChangeSet::default();
+        }
+        let result = self.change_mask(photo, folder_epoch, index, |mask| {
+            if let Some(Range {
+                kind: RangeKind::Color { colors, .. },
+                ..
+            }) = &mut mask.range
+                && at < colors.len()
+            {
+                colors.remove(at);
+            }
+        });
+        if count(self) < before {
+            // A press on a swatch of the longer list must not be released as one of this list.
+            self.retire_press();
+        }
+        result
+    }
+
+    /// Esc: picking stops first, then the tool closes.
+    pub(super) fn escape_masks(&mut self) -> ChangeSet {
+        if self.mask_tool().is_some_and(|tool| tool.picking) {
+            // Enter gets here with a slider still held: the drag ends before its press is retired.
+            let mut result = self.interrupt_mask_drag();
+            result.merge(self.set_picking(false));
+            return result;
+        }
+        self.close_masks()
+    }
+
+    /// The open tool, when its commands are taken and the selected mask has a colour range.
+    fn color_tool(&self, photo: &str, folder_epoch: i64) -> Option<MaskTool> {
+        if !self.takes_mask_commands(photo, folder_epoch) {
+            return None;
+        }
+        let (_, mask) = self.selected_mask()?;
+        colors_of(&mask)?;
+        self.mask_tool()
+    }
+
+    fn set_picking(&mut self, on: bool) -> ChangeSet {
+        // After a step back the stored index can lie beyond the list: it is the mask acted on that is picked for.
+        let selected = self.mask_tool().map(|tool| tool.selected);
+        if let Some(selected) = selected
+            && let Some(tool) = self.edit.session.as_mut().and_then(|session| session.masking.as_mut())
+        {
+            tool.selected = selected;
+            tool.picking = on;
+        }
+        // What a press on the photo does changes with it.
+        self.retire_press();
+        self.crop_changed()
     }
 
     /// Swaps what the range of the mask `index` selects.
@@ -486,6 +692,11 @@ impl MainViewModel {
             {
                 tool.selected = if at > index { at - 1 } else { at };
                 tool.fresh = false;
+                // Another mask takes the place of the deleted one.
+                if at == index {
+                    tool.picking = false;
+                    tool.adding = false;
+                }
             }
             self.retire_press();
             result.merge(self.sync_range_map());
@@ -527,6 +738,15 @@ impl MainViewModel {
                 MaskValue::Range(which) => {
                     if let Some(range) = &mut mask.range {
                         set_range_value(range, which, to);
+                    }
+                }
+                MaskValue::Tolerance => {
+                    if let Some(Range {
+                        kind: RangeKind::Color { tolerance, .. },
+                        ..
+                    }) = &mut mask.range
+                    {
+                        *tolerance = to.clamp(0, RANGE_VALUE_MAX);
                     }
                 }
             }
@@ -1072,6 +1292,10 @@ impl MainViewModel {
     fn open_mask_tool(&mut self, selected: usize, fresh: bool, spots: bool) -> ChangeSet {
         let opens = !self.is_masking();
         let overlay = self.mask_tool().is_none_or(|tool| tool.overlay);
+        // Another mask leaves picking; the selected one again does not.
+        let same = self
+            .mask_tool()
+            .filter(|tool| !spots && !tool.spots && tool.selected == selected);
         let Some(session) = self.edit.session.as_mut() else {
             return ChangeSet::default();
         };
@@ -1080,6 +1304,8 @@ impl MainViewModel {
             overlay,
             fresh,
             spots,
+            picking: same.is_some_and(|tool| tool.picking),
+            adding: same.is_some_and(|tool| tool.adding),
         });
         if !spots {
             session.spot_searches.clear();

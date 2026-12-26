@@ -21,7 +21,7 @@ use pr_app::viewmodels::main::{MaskKind, WorkspaceStore};
 use pr_app::viewport::fit::ZoomDetailRefreshResult;
 use pr_app::workspace::layout::WorkspaceView;
 use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, raw};
-use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape, Spot, SpotMode};
+use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Range, RangeKind, Shape, Spot, SpotMode};
 use pr_core::edit::recipe::{EditRecipe, LensRecipe, RawRecipe};
 use pr_core::edit::store::Fingerprint;
 use pr_core::library::json_store::StoreError;
@@ -34,6 +34,7 @@ use pr_imaging::decode_types::{
 };
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::neutral::pick_white_balance;
+use pr_imaging::develop::range::{RangeMap, range_weight};
 use pr_imaging::develop::raw_base::make_base;
 use pr_imaging::develop::render::{LookError, render_look};
 use pr_imaging::develop::{LensProfile, ProfileRefusal, ProfileState, RenderScale};
@@ -873,6 +874,47 @@ fn a_mask_by_brightness_leaves_the_line_of_a_failed_development() {
         "{}",
         rig.env.vm.status_text()
     );
+}
+
+#[test]
+fn a_colour_picked_on_a_developed_raw_is_in_the_reference_of_its_map() {
+    let mut recipe = warm_from_sensor();
+    recipe.raw.tint = 30;
+    let mut rig = workspace(&["a.cr3"], ("a.cr3", &recipe), Linear::default());
+    rig.env.vm.toggle_edit_mode();
+    rig.settle();
+    let (photo, folder) = rig.target();
+    rig.env.vm.add_mask(&photo, folder, MaskKind::Color);
+    rig.settle();
+
+    rig.env
+        .vm
+        .pick_range_color(&photo, folder, 0, PointD { x: 0.5, y: 0.5 });
+    rig.settle();
+
+    // The grey of `Linear`, developed, and the map of it, which takes the white balance out again.
+    let grey = LinearImage {
+        width: 4,
+        height: 2,
+        rgb: vec![32_768; 4 * 2 * 3],
+        scale: 1.0,
+    };
+    let base = make_base(&grey, &recipe.raw, i64::MAX).expect("base");
+    let map = RangeMap::of(&base, &recipe.raw).expect("a map");
+    let expected = map.range_color_at(1.5, 0.5, (4, 2));
+    let developed = &base.bytes().expect("bytes")[..3];
+    assert_ne!(expected, [developed[2], developed[1], developed[0]]);
+    let mask = Arc::clone(&rig.env.vm.masks()[0]);
+    let Some(Range {
+        kind: kind @ RangeKind::Color { colors, .. },
+        ..
+    }) = &mask.range
+    else {
+        panic!("no colour range: {mask:?}");
+    };
+    assert_eq!(colors, &[expected]);
+    let [red, green, blue] = expected;
+    assert!(range_weight(kind, [blue, green, red]) * 255.0 >= 250.0);
 }
 
 #[test]

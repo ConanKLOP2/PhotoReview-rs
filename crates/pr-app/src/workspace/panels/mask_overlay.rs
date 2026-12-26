@@ -10,6 +10,9 @@
 //! ([`crate::viewmodels::main`], `range_map`). It keeps the shape weight, the colour and the range weight of every pixel
 //! apart, so that a range slider weighs the colours anew and a drag of the shape only the shape.
 //!
+//! While colours are picked for a colour range, a click on the photo picks one ([`picked_color`]); the handles are
+//! hidden and nothing is painted.
+//!
 //! A brush mask has no handles: the photo is painted on. Every position of a drag counts, so the moves of one frame are
 //! handed over together ([`Action::absorb`]).
 
@@ -308,6 +311,29 @@ fn source_at(look: &EditLook, upright: (i32, i32), at: PointD) -> (f64, f64) {
         upright.0,
         upright.1,
     )
+}
+
+/// The colour, red first, that a click at the fraction `at` of the shown photo picks: the mean of 3 x 3 pixels of the
+/// map around it, so one noisy pixel does not decide.
+pub fn picked_color(look: &EditLook, upright: (i32, i32), map: &RangeMap, at: PointD) -> [u8; 3] {
+    let (x, y) = source_at(look, upright, at);
+    let (wide, high) = map.size();
+    // One pixel of the map in pixels of the photo. A map is at most 2048 pixels on a side.
+    let step = (
+        f64::from(upright.0.max(1)) / wide.max(1) as f64,
+        f64::from(upright.1.max(1)) / high.max(1) as f64,
+    );
+    let mut sum = [0_u32; 3];
+    for down in [-1.0, 0.0, 1.0] {
+        for across in [-1.0, 0.0, 1.0] {
+            let color = map.range_color_at(x + across * step.0, y + down * step.1, upright);
+            for (total, value) in sum.iter_mut().zip(color) {
+                *total += u32::from(value);
+            }
+        }
+    }
+    // The mean of bytes is a byte.
+    sum.map(|total| u8::try_from((total + 4) / 9).unwrap_or(u8::MAX))
 }
 
 /// The stored position under the fraction `at` of the shown photo.
@@ -734,6 +760,8 @@ pub struct Frame {
     pub spots: bool,
     /// The photo is painted on: the radius of the brush as a fraction of the photo's width on screen.
     pub brush: Option<f64>,
+    /// Colours are picked for the mask of this index: a click on the photo takes one.
+    pub pick: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -782,6 +810,11 @@ pub enum Command {
     Dab(PointD),
     /// The wheel over the painted photo, in brush sizes.
     Resize(i32),
+    /// A click that picks a colour for the range of the mask `index`, at this fraction of the photo.
+    Pick {
+        index: usize,
+        at: PointD,
+    },
 }
 
 pub fn key(_revisions: &Revisions) -> Option<Revisions> {
@@ -817,15 +850,22 @@ pub fn read(vm: &MainViewModel, shell: &ShellSnapshot) -> Snapshot {
                 handles,
                 spots: true,
                 brush: None,
+                pick: None,
             });
         }
-        let (_, mask) = vm.selected_mask()?;
-        let handles = MaskHandle::of(&mask.shape)
+        let (index, mask) = vm.selected_mask()?;
+        let pick = tool.picking.then_some(index);
+        let shown_handles: &[MaskHandle] = if pick.is_some() {
+            &[]
+        } else {
+            MaskHandle::of(&mask.shape)
+        };
+        let handles = shown_handles
             .iter()
             .filter_map(|&handle| Some((handle, handle_on_screen(&mask.shape, handle, &look, upright)?)))
             .collect();
         let picture = tool.overlay.then(|| vm.mask_picture(&look, upright, &mask)).flatten();
-        let brush = vm.brush().map(|brush| {
+        let brush = vm.brush().filter(|_| pick.is_none()).map(|brush| {
             let pixels = f64::from(brush.radius) * long_side(upright) / f64::from(LOCALS_SCALE);
             pixels / f64::from(look.size(upright.0, upright.1).0.max(1))
         });
@@ -838,6 +878,7 @@ pub fn read(vm: &MainViewModel, shell: &ShellSnapshot) -> Snapshot {
             handles,
             spots: false,
             brush,
+            pick,
         })
     };
     Snapshot { frame: frame() }
@@ -903,6 +944,11 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
         _ => frame.target.code(index).map(|code| (code, &frame.target)),
     };
     let (command, target) = match *outcome {
+        Outcome::Click { id, at, .. } if frame.pick.is_some() => {
+            let (_, target) = of(id.index)?;
+            let at = share_of(item?, at);
+            (Command::Pick { index: frame.pick?, at }, target)
+        }
         Outcome::Click { id, at, .. } if frame.brush.is_some() => {
             let (_, target) = of(id.index)?;
             (Command::Dab(share_of(item?, at)), target)
@@ -929,8 +975,8 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
         Outcome::Drag { id, from, at } => {
             let (code, target) = of(id.index)?;
             let command = if code == AREA_CODE {
-                // A spot is placed by a click only.
-                if frame.spots {
+                // A spot is placed and a colour picked by a click only.
+                if frame.spots || frame.pick.is_some() {
                     return None;
                 }
                 // The item of the photo is the photo on screen.
@@ -991,5 +1037,6 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         Command::Paint { from, to } => vm.paint_brush(photo, epoch, *from, to),
         Command::Dab(at) => vm.dab_brush(photo, epoch, *at),
         Command::Resize(steps) => vm.resize_brush(*steps),
+        Command::Pick { index, at } => vm.pick_range_color(photo, epoch, *index, *at),
     }
 }
