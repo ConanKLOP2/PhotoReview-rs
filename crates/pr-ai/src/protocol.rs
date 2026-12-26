@@ -6,6 +6,8 @@
 
 use std::io::Read;
 
+use serde::{Deserialize, Serialize};
+
 pub const MAGIC: [u8; 4] = *b"PRAI";
 pub const VERSION: u16 = 1;
 pub const HEADER_LEN: usize = 12;
@@ -94,6 +96,69 @@ impl std::fmt::Display for ProtocolError {
 }
 
 impl std::error::Error for ProtocolError {}
+
+/// The text of a `Run` frame, as JSON. The tensors of the frame belong to `inputs`, in the same order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunRequest {
+    /// Absolute path of the model file.
+    pub model: String,
+    /// The worker opens the model only if the file has this SHA-256.
+    pub sha256: String,
+    pub cpu: bool,
+    /// DXGI adapter index; without one, the adapter Windows ranks as high performance.
+    pub adapter: Option<i32>,
+    pub threads: Option<u16>,
+    pub inputs: Vec<String>,
+}
+
+/// Why a run failed, on the first line of a `Failed` frame; the message follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureKind {
+    DeviceLost,
+    ModelRefused,
+    OutOfMemory,
+    Other,
+}
+
+impl FailureKind {
+    fn code(self) -> &'static str {
+        match self {
+            Self::DeviceLost => "device_lost",
+            Self::ModelRefused => "model_refused",
+            Self::OutOfMemory => "out_of_memory",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// A `Failed` frame; a message above the text cap is cut.
+pub fn failed(kind: FailureKind, message: &str) -> Frame {
+    let mut text = format!("{}\n{message}", kind.code());
+    let mut end = text.len().min(MAX_TEXT);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    Frame {
+        kind: Kind::Failed,
+        text,
+        tensors: Vec::new(),
+    }
+}
+
+/// The kind and the message of the text of a `Failed` frame; an unknown code is `Other`.
+pub fn failure(text: &str) -> (FailureKind, &str) {
+    let (code, message) = text.split_once('\n').unwrap_or((text, ""));
+    let kind = [
+        FailureKind::DeviceLost,
+        FailureKind::ModelRefused,
+        FailureKind::OutOfMemory,
+    ]
+    .into_iter()
+    .find(|k| k.code() == code)
+    .unwrap_or(FailureKind::Other);
+    (kind, message)
+}
 
 fn element_count(shape: &[u32]) -> Option<usize> {
     shape

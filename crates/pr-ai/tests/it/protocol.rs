@@ -1,5 +1,6 @@
 use pr_ai::protocol::{
-    Frame, HEADER_LEN, Kind, MAGIC, MAX_BODY, ProtocolError, Tensor, TensorData, VERSION, decode, encode, read_frame,
+    FailureKind, Frame, HEADER_LEN, Kind, MAGIC, MAX_BODY, MAX_TEXT, ProtocolError, Tensor, TensorData, VERSION,
+    decode, encode, failed, failure, read_frame,
 };
 
 fn sample() -> Frame {
@@ -98,4 +99,22 @@ fn a_tensor_that_does_not_fill_its_shape_is_not_written() {
     let mut frame = sample();
     frame.tensors[1].shape = vec![4];
     assert_eq!(encode(&frame), Err(ProtocolError::BadTensor));
+}
+
+#[test]
+fn a_failure_keeps_its_kind_and_a_long_message_is_cut() {
+    for kind in [
+        FailureKind::DeviceLost,
+        FailureKind::ModelRefused,
+        FailureKind::OutOfMemory,
+        FailureKind::Other,
+    ] {
+        let frame = failed(kind, "why\nand more");
+        assert_eq!(frame.kind, Kind::Failed);
+        assert_eq!(failure(&frame.text), (kind, "why\nand more"));
+    }
+    assert_eq!(failure("something new\ntext"), (FailureKind::Other, "text"));
+    let long = failed(FailureKind::Other, &"é".repeat(MAX_TEXT));
+    assert!(long.text.len() <= MAX_TEXT);
+    assert!(encode(&long).is_ok());
 }
