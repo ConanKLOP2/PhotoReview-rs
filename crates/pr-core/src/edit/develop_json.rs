@@ -26,7 +26,7 @@ use serde_json::{Map, Value};
 use super::local_store::LocalsKey;
 use super::recipe::{
     COLOR_BANDS, CURVE_POINTS_MAX, CURVE_UNIT, ColorMix, Curves, Detail, DevelopSet, DevelopTone, GRADING_RANGES,
-    Geometry, Grading, LensRecipe, PointCurve, Presence, RawRecipe, Vignette,
+    Geometry, Grading, Grain, LensRecipe, PointCurve, Presence, RawRecipe, Vignette,
 };
 
 /// The newest `process` this build renders.
@@ -74,6 +74,12 @@ pub(super) const GRADE_KEYS: [&str; 5] = [
     GRADE_BLENDING,
     GRADE_BALANCE,
 ];
+const GRAIN: &str = "grain";
+const GRAIN_SIZE: &str = "grain_size";
+const GRAIN_ROUGHNESS: &str = "grain_roughness";
+const GRAIN_SEED: &str = "grain_seed";
+/// The keys of film grain.
+pub(super) const GRAIN_KEYS: [&str; 4] = [GRAIN, GRAIN_SIZE, GRAIN_ROUGHNESS, GRAIN_SEED];
 const SHARPEN: &str = "sharpen";
 const SHARPEN_RADIUS: &str = "sharpen_radius";
 const SHARPEN_THRESHOLD: &str = "sharpen_threshold";
@@ -100,7 +106,7 @@ const RAW_RECOVERY: &str = "raw_recovery";
 const LENS_PROFILE: &str = "lens_profile";
 const PROCESS: &str = "process";
 const LOCALS: &str = "locals";
-const KNOWN: [&str; 47] = [
+const KNOWN: [&str; 51] = [
     HIGHLIGHTS,
     SHADOWS,
     WHITES,
@@ -122,6 +128,10 @@ const KNOWN: [&str; 47] = [
     GRADE_LUMINANCE,
     GRADE_BLENDING,
     GRADE_BALANCE,
+    GRAIN,
+    GRAIN_SIZE,
+    GRAIN_ROUGHNESS,
+    GRAIN_SEED,
     SHARPEN,
     SHARPEN_RADIUS,
     SHARPEN_THRESHOLD,
@@ -208,6 +218,12 @@ pub(super) fn read_up_to(develop: &Value, newest: u64) -> Result<DevelopSet, Unr
             clarity: value(CLARITY)?,
             dehaze: value(DEHAZE)?,
             texture: value(TEXTURE)?,
+        },
+        grain: Grain {
+            amount: ColorMix::level(value(GRAIN)?),
+            size: ColorMix::level(value(GRAIN_SIZE)?),
+            roughness: ColorMix::level(value(GRAIN_ROUGHNESS)?),
+            seed: value(GRAIN_SEED)?,
         },
     };
     let geometry = Geometry {
@@ -305,6 +321,10 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
         (CLARITY, tone.presence.clarity),
         (DEHAZE, tone.presence.dehaze),
         (TEXTURE, tone.presence.texture),
+        (GRAIN, i32::from(tone.grain.amount)),
+        (GRAIN_SIZE, i32::from(tone.grain.size)),
+        (GRAIN_ROUGHNESS, i32::from(tone.grain.roughness)),
+        (GRAIN_SEED, tone.grain.seed),
         (LENS_DISTORTION, i32::from(lens.distortion)),
         (LENS_CA_RED, i32::from(lens.ca_red)),
         (LENS_CA_BLUE, i32::from(lens.ca_blue)),
@@ -499,6 +519,12 @@ mod tests {
                 dehaze: 34,
                 texture: -35,
             },
+            grain: Grain {
+                amount: 53,
+                size: -5,
+                roughness: 6,
+                seed: 123_456,
+            },
         };
         let geometry = Geometry {
             turns: 3,
@@ -552,7 +578,8 @@ mod tests {
                 "grade_luminance": [-47, 48, -49, 50], "grade_blending": -45, "grade_balance": 52,
                 "sharpen": 25, "sharpen_radius": -3, "sharpen_threshold": 26, "noise_luminance": 27,
                 "noise_color": 28, "vignette": -29, "vignette_midpoint": 31, "vignette_feather": -32, "clarity": -33,
-                "dehaze": 34, "texture": -35, "lens_distortion": -34, "lens_ca_red": 35, "lens_ca_blue": -36,
+                "dehaze": 34, "texture": -35, "grain": 53, "grain_size": -5, "grain_roughness": 6,
+                "grain_seed": 123456, "lens_distortion": -34, "lens_ca_red": 35, "lens_ca_blue": -36,
                 "lens_falloff": 37, "lens_falloff_mid": -38, "lens_defringe": 39, "lens_database": 1,
                 "raw_source": 1,
                 "raw_exposure": -150, "raw_temperature": 12, "raw_tint": -13, "raw_recovery": 60, "lens_profile": 1,
@@ -728,6 +755,46 @@ mod tests {
         assert_eq!(grading.saturation, [0, 100, 0, 100]);
         assert_eq!(grading.luminance, [-100, 100, -100, 0]);
         assert_eq!((grading.blending, grading.balance), (50, -100));
+    }
+
+    #[test]
+    fn the_grain_values_are_clamped_and_nothing_is_kept_without_an_amount() {
+        let wild = json!({"grain": 1000, "grain_size": -1000, "grain_roughness": u64::MAX, "grain_seed": -5});
+        let grain = read(&wild).expect("readable").tone.grain;
+        assert_eq!(
+            (grain.amount, grain.size, grain.roughness, grain.seed),
+            (100, -25, 50, 0)
+        );
+        let large = json!({"grain": 1, "grain_size": 1000, "grain_roughness": -1000});
+        let grain = read(&large).expect("readable").tone.grain;
+        assert_eq!((grain.size, grain.roughness), (75, -50));
+
+        let off = json!({"grain": -3, "grain_size": 10, "grain_roughness": 10, "grain_seed": 9});
+        assert_eq!(read(&off), Ok(DevelopSet::default()));
+        for key in GRAIN_KEYS {
+            let mut fields = Map::new();
+            fields.insert(key.into(), "1".into());
+            assert_eq!(read(&Value::Object(fields.clone())), Err(Unreadable), "{fields:?}");
+        }
+    }
+
+    #[test]
+    fn grain_that_is_set_and_then_cleared_leaves_no_key() {
+        let mut set = DevelopSet::default();
+        set.tone.grain = Grain {
+            amount: 20,
+            seed: 77,
+            ..Grain::default()
+        };
+        let mut fields = written(&set);
+        assert_eq!(Value::Object(fields.clone()), json!({"grain": 20, "grain_seed": 77}));
+        assert!(!has_unknown_keys(&fields));
+
+        set.tone.grain.amount = 0;
+        write(&mut fields, &set);
+
+        assert!(fields.is_empty(), "{fields:?}");
+        assert!(set.is_neutral());
     }
 
     #[test]

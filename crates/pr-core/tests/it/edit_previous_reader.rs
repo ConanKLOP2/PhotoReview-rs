@@ -10,7 +10,7 @@ use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
 use pr_core::edit::local_store::{LocalStore, LocalsKey};
 use pr_core::edit::preset::{PresetStore, PresetValues};
 use pr_core::edit::recipe::{
-    ColorMix, CropRecipe, Curves, Detail, DevelopSet, DevelopTone, EditRecipe, Geometry, Grading, LensRecipe,
+    ColorMix, CropRecipe, Curves, Detail, DevelopSet, DevelopTone, EditRecipe, Geometry, Grading, Grain, LensRecipe,
     PointCurve, Presence, RawRecipe, Vignette,
 };
 use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange, identify};
@@ -700,6 +700,35 @@ fn the_previous_build_keeps_the_colour_grading_through_save_and_reset() {
 
     let book = store(&file).load().expect("load");
     let expected = EditRecipe { exposure: 0, ..graded };
+    assert_eq!(book.entry(PHOTO).map(|entry| entry.recipe.clone()), Some(expected));
+}
+
+#[test]
+fn the_previous_build_keeps_the_grain_through_save_and_reset() {
+    let root = TempRoot::new("edit-previous-grain");
+    let file = root.path().join("edits.json");
+    let grained = EditRecipe {
+        exposure: 3,
+        develop: DevelopTone {
+            grain: Grain {
+                amount: 40,
+                size: 10,
+                roughness: -10,
+                seed: 1234,
+            },
+            ..DevelopTone::default()
+        },
+        ..EditRecipe::default()
+    };
+    store(&file).save(PHOTO, print(b"a"), &grained).expect("save");
+    let older = previous_store(&file);
+
+    older
+        .save(PHOTO, previous_print(b"a"), &old::EditRecipe::default())
+        .expect("previous reset");
+
+    let book = store(&file).load().expect("load");
+    let expected = EditRecipe { exposure: 0, ..grained };
     assert_eq!(book.entry(PHOTO).map(|entry| entry.recipe.clone()), Some(expected));
 }
 

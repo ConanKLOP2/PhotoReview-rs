@@ -65,6 +65,7 @@ pub enum LeftOut {
     Sharpening,
     NoiseReduction,
     Vignette,
+    Grain,
     Lens,
 }
 
@@ -118,6 +119,7 @@ pub fn tone_settings(recipe: &EditRecipe) -> (ToneSettings, Vec<LeftOut>) {
             LeftOut::NoiseReduction,
         ),
         (develop.vignette.amount != 0, LeftOut::Vignette),
+        (develop.grain.amount != 0, LeftOut::Grain),
         (!recipe.lens.is_neutral(), LeftOut::Lens),
     ]
     .into_iter()

@@ -4,8 +4,8 @@
 //! store keeps (`pr_core::edit::recipe`) and is re-exported here. [`lut::ToneLut`] turns a [`ToneRecipe`] into one 256-entry
 //! table per channel. [`Look`] is everything that changes the picture and [`render::render_look`] applies it to a
 //! [`crate::pixels::PixelBuffer`], for the screen and for the export alike: [`geometry`] shapes, the tables of [`lut`] and
-//! [`color`] paint; [`grade`], [`mix`], [`detail`] and [`vignette`] are further stages, and `lens` corrects what a
-//! lens did. [`RenderScale`] says how large the rendered buffer is compared with the photo. While a slider is dragged a large image
+//! [`color`] paint; [`grade`], [`mix`], [`detail`], [`vignette`] and `grain` are further stages, and `lens` corrects
+//! what a lens did. [`RenderScale`] says how large the rendered buffer is compared with the photo. While a slider is dragged a large image
 //! is first reduced by [`proxy`].
 //!
 //! [`wide`] is the tone stage for pixels that also change by their place: haze removal, local contrast and surface detail
@@ -19,6 +19,7 @@ pub mod color;
 pub mod detail;
 pub mod geometry;
 pub mod grade;
+mod grain;
 mod lens;
 pub mod lut;
 pub mod mask;
@@ -42,8 +43,9 @@ use pr_core::edit::recipe::EditRecipe;
 pub use lens::{DatabaseProfile, LensProfile, PROFILE_REACH, ProfileRefusal, ProfileState};
 pub use pr_core::edit::recipe::{
     COLOR_BANDS, CROP_OFFSET_LIMIT, CROP_RATIO_LIMIT, CROP_SIZE_FULL, CURVE_MIN_GAP, CURVE_POINTS_MAX, CURVE_UNIT,
-    ColorMix, CropRecipe, CropRect, Curves, Detail, DevelopTone, GRADING_BLENDING_LIMIT, GRADING_RANGES, Geometry,
-    Grading, LENS_MIDPOINT_LIMIT, LensRecipe, PointCurve, Presence, RawRecipe, STRAIGHTEN_LIMIT, Vignette,
+    ColorMix, CropRecipe, CropRect, Curves, Detail, DevelopTone, GRADING_BLENDING_LIMIT, GRADING_RANGES,
+    GRAIN_ROUGHNESS_DEFAULT, GRAIN_SIZE_DEFAULT, Geometry, Grading, Grain, LENS_MIDPOINT_LIMIT, LensRecipe, PointCurve,
+    Presence, RawRecipe, STRAIGHTEN_LIMIT, Vignette,
 };
 
 /// Exposure limit in hundredths of an EV (`+-2 EV`).
@@ -120,7 +122,7 @@ impl ToneRecipe {
 /// The part of a recipe that changes the picture, in this order: spots, noise reduction, haze removal, local contrast and
 /// surface detail, corner light of the lens, masks, tone (with the curve of all channels, then the curve of each), colour
 /// mix, vibrance and saturation, colour grading, sharpening; lens
-/// geometry with straighten, crop, quarter turn; vignette.
+/// geometry with straighten, crop, quarter turn; vignette; film grain.
 ///
 /// A mask with a range is narrowed by a map of the colours of the photo ([`range`]), taken from the upright source with
 /// its spots applied, before noise reduction and every other stage, so that none of them moves what the range selects.

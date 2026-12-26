@@ -11,8 +11,8 @@ use pr_core::edit::preset::{
     EditClipboard, MAX_NAME_CHARS, Preset, PresetStore, PresetValues, SaveOutcome, preset_name,
 };
 use pr_core::edit::recipe::{
-    ColorMix, CropRecipe, Curves, Detail, DevelopTone, EditRecipe, Geometry, Grading, PointCurve, Presence, RawRecipe,
-    Vignette,
+    ColorMix, CropRecipe, Curves, Detail, DevelopTone, EditRecipe, Geometry, Grading, Grain, PointCurve, Presence,
+    RawRecipe, Vignette,
 };
 use pr_core::edit::store::{EditStore, Fingerprint};
 use pr_core::io::physical::PhysicalFileSystem;
@@ -100,6 +100,12 @@ const DEVELOP: DevelopTone = DevelopTone {
         clarity: 0,
         dehaze: 0,
         texture: 0,
+    },
+    grain: Grain {
+        amount: 0,
+        size: 0,
+        roughness: 0,
+        seed: 0,
     },
 };
 
@@ -1059,4 +1065,115 @@ fn grading_left_under_a_stamp_of_an_earlier_marker_counts_as_none() {
 
         assert_eq!((tone.highlights, tone.grading), (4, Grading::default()), "{marker}");
     }
+}
+
+fn grained(seed: i32) -> DevelopTone {
+    DevelopTone {
+        grain: Grain {
+            amount: 40,
+            size: 10,
+            roughness: -10,
+            seed,
+        },
+        ..DevelopTone::default()
+    }
+}
+
+#[test]
+fn grain_is_saved_under_its_own_marker_without_the_seed_of_the_photo() {
+    let f = Fixture::new();
+    let values = PresetValues {
+        develop: grained(1234),
+        ..values(7, 0, 0, 0)
+    };
+
+    save(&f.store(), "a", values.clone());
+
+    let develop = json(&f.text())["presets"][0]["develop"].clone();
+    assert_eq!(develop["stamp"]["fields"], 7);
+    assert_eq!(develop["grain"], 40);
+    assert!(!f.text().contains("grain_seed"), "{}", f.text());
+    assert_eq!(f.store().load().expect("load")[0].values.develop, grained(0));
+    assert_eq!(
+        PresetValues::of(&values.apply_to(&EditRecipe::default())).develop,
+        grained(0)
+    );
+}
+
+#[test]
+fn grain_keeps_the_seed_of_the_photo_it_is_given_to() {
+    let source = EditRecipe {
+        develop: grained(1234),
+        ..EditRecipe::default()
+    };
+    let target = EditRecipe {
+        develop: grained(99),
+        ..EditRecipe::default()
+    };
+    let mut clipboard = EditClipboard::default();
+    clipboard.copy(&source);
+
+    assert_eq!(clipboard.paste(&target).expect("copied").develop, grained(99));
+    assert_eq!(
+        clipboard.paste(&EditRecipe::default()).expect("copied").develop,
+        grained(0)
+    );
+    // Values without grain take it away, the seed with it.
+    assert_eq!(
+        PresetValues::default().apply_to(&target).develop,
+        DevelopTone::default()
+    );
+}
+
+#[test]
+fn grain_left_under_a_stamp_of_an_earlier_marker_counts_as_none() {
+    for marker in ["", r#","fields":6"#] {
+        let f = Fixture::new();
+        f.put(
+            format!(
+                r#"{{"version":1,"presets":[{{"name":"a","exposure":1,"develop":{{"highlights":4,
+                "grain":30,"grain_size":"left over",
+                "stamp":{{"exposure":1,"temperature":0,"tint":0,"contrast":0{marker}}}}}}}]}}"#
+            )
+            .as_bytes(),
+        );
+
+        let tone = f.store().load().expect("load")[0].values.develop.clone();
+
+        assert_eq!((tone.highlights, tone.grain), (4, Grain::default()), "{marker}");
+    }
+}
+
+#[test]
+fn grain_that_goes_back_to_nothing_leaves_a_neutral_recipe() {
+    let recipe = EditRecipe {
+        develop: DevelopTone {
+            grain: Grain {
+                amount: 0,
+                size: 30,
+                roughness: 30,
+                seed: 5,
+            },
+            ..DevelopTone::default()
+        },
+        ..EditRecipe::default()
+    };
+
+    assert!(recipe.is_neutral());
+    assert_eq!(recipe.clamped(), EditRecipe::default());
+}
+
+#[test]
+fn the_grain_seed_comes_from_the_start_of_the_hash_and_is_never_zero() {
+    let seed = |hash| Fingerprint { hash, length: 1 }.grain_seed();
+    let mut hash = [0_u8; 32];
+    assert_eq!(seed(hash), 1);
+    hash[..5].copy_from_slice(&[1, 2, 3, 4, 9]);
+    assert_eq!(seed(hash), 0x0403_0201);
+    assert_eq!(seed([0xFF; 32]), i32::MAX);
+
+    let grain = grained(0).grain.seeded(77);
+    assert_eq!(grain.seed, 77);
+    assert_eq!(grain.seeded(5).seed, 77);
+    assert_eq!(Grain::default().seeded(5), Grain::default());
 }
