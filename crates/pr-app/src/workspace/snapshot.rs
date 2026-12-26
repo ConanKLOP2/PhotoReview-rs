@@ -118,6 +118,8 @@ pub struct Composed {
     pub scene: Scene,
     /// Hover texts of panel items.
     pub tips: Vec<(WidgetId, String)>,
+    /// The scroll marks of the side columns that have more than they show.
+    pub marks: Vec<RectD>,
 }
 
 struct Composer<'a> {
@@ -240,6 +242,7 @@ impl Composer<'_> {
             self.add(built);
         }
         self.out.scene.end_group();
+        self.out.marks.extend(ui.mark(group, view));
 
         for mut built in pinned {
             for item in &mut built.items {
@@ -334,8 +337,10 @@ pub fn compose(
         return Composed {
             scene: build_scene_in(info, client, dpi_scale, classic_toolbar, None),
             tips: Vec::new(),
+            marks: Vec::new(),
         };
     }
+    ui.set_still(info.chrome.settings.save_cpu_and_ram);
     ui.follow_context(info.chrome.module, info.chrome.view, info.edit_photo.as_deref());
     let layout = compute(client, dpi_scale, &info.chrome);
     let segments = layout.tool_bar.map(|bar| cache.toolbar(bar));
@@ -348,6 +353,7 @@ pub fn compose(
         out: Composed {
             scene: build_scene_in(info, client, dpi_scale, classic_toolbar, view_bar),
             tips: Vec::new(),
+            marks: Vec::new(),
         },
     };
     if let Some(left) = layout.left {

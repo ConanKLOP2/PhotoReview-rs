@@ -53,6 +53,9 @@ pub trait WorkspaceHost {
     }
     /// Stops a kinetic glide and a pending Fit, before a press is swallowed.
     fn stop_glide(&self);
+    /// A button went down somewhere in the window, before the scene is asked for: what moves by itself stops, so that
+    /// the press meets what was drawn.
+    fn press_began(&self) {}
     /// What the pointer did to an item or a scroll group (never `None` or `Pressed`). `item`: the item's rectangle;
     /// `anchor`: its bottom-left corner, client DIP. It may open a dialog, so the implementation posts it.
     fn outcome(&self, outcome: Outcome, item: Option<RectD>, anchor: PointD);
@@ -399,6 +402,19 @@ impl WindowMessageHandler for WorkspaceInput {
                 return None;
             }
             _ => {}
+        }
+        if matches!(
+            message.msg,
+            WM_LBUTTONDOWN
+                | WM_LBUTTONDBLCLK
+                | WM_RBUTTONDOWN
+                | WM_RBUTTONDBLCLK
+                | WM_MBUTTONDOWN
+                | WM_MBUTTONDBLCLK
+                | WM_XBUTTONDOWN
+                | WM_XBUTTONDBLCLK
+        ) {
+            host.press_began();
         }
         // Somebody else's drag.
         if self.holding.get().is_none() && self.window.has_pointer_capture() {

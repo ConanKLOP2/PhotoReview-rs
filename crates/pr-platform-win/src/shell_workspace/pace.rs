@@ -1,10 +1,11 @@
 //! Rust-only (no C# counterpart): how much work follows a change. At most one slider change per frame (step W10) and
 //! one refresh per frame for arriving thumbnails: the newest value replaces the older one until the window's frame clock
 //! ticks. A painting brush is the exception: a frame takes all its positions. And a pan reads only the panels that show
-//! the scroll position again. A drag step refreshes in its own job instead of waiting for the posted one.
+//! the scroll position again. A drag step refreshes in its own job instead of waiting for the posted one. And a progress bar
+//! without a share is on the clock only while it moves.
 
 use std::cell::Cell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use pr_app::input::primitives::SizeD;
 
@@ -88,6 +89,58 @@ impl<T> DragPacer<Vec<T>> {
     }
 }
 
+/// Calls its closure at each frame from [`Self::start`] until the closure answers false.
+pub struct Ticker {
+    clock: Rc<dyn HostFrameClock>,
+    on_frame: Rc<dyn Fn() -> bool>,
+    tick: Rc<Cell<Option<FrameHandlerId>>>,
+}
+
+impl std::fmt::Debug for Ticker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Ticker")
+            .field("tick", &self.tick.get())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Ticker {
+    pub fn new(clock: Rc<dyn HostFrameClock>, on_frame: Rc<dyn Fn() -> bool>) -> Self {
+        Self {
+            clock,
+            on_frame,
+            tick: Rc::default(),
+        }
+    }
+
+    /// Asks for frames; nothing changes while they already come.
+    pub fn start(&self) {
+        if self.tick.get().is_some() {
+            return;
+        }
+        let on_frame = Rc::clone(&self.on_frame);
+        let tick = Rc::clone(&self.tick);
+        // Weak: the clock holds the handler.
+        let clock: Weak<dyn HostFrameClock> = Rc::downgrade(&self.clock);
+        let id = self.clock.subscribe(Box::new(move |_: &FrameTick| {
+            if !on_frame()
+                && let Some(id) = tick.take()
+                && let Some(clock) = clock.upgrade()
+            {
+                clock.unsubscribe(id);
+            }
+        }));
+        self.tick.set(Some(id));
+    }
+
+    /// Leaves the clock now.
+    pub fn stop(&self) {
+        if let Some(id) = self.tick.take() {
+            self.clock.unsubscribe(id);
+        }
+    }
+}
+
 /// What the next panel refresh has to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refresh {
@@ -158,7 +211,6 @@ pub fn step_then_refresh(step: impl FnOnce(), pending: impl FnOnce() -> bool, re
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::rc::Weak;
 
     use super::*;
     use crate::host::error::HostError;
@@ -476,6 +528,40 @@ mod tests {
         assert_eq!(clock.subscribers(), 0);
         clock.tick();
         assert_eq!(delivered.get(), 0);
+    }
+
+    #[test]
+    fn a_ticker_subscribes_once_and_leaves_when_nothing_moves() {
+        let clock = Rc::new(Clock::default());
+        let (frames, moving) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(true)));
+        let ticker = {
+            let (frames, moving) = (Rc::clone(&frames), Rc::clone(&moving));
+            Ticker::new(
+                Rc::clone(&clock) as Rc<dyn HostFrameClock>,
+                Rc::new(move || {
+                    frames.set(frames.get() + 1);
+                    moving.get()
+                }),
+            )
+        };
+        assert_eq!(clock.subscribers(), 0, "idle");
+        ticker.start();
+        ticker.start();
+        assert_eq!(clock.subscribers(), 1);
+        clock.tick();
+        assert_eq!((clock.subscribers(), frames.get()), (1, 1));
+
+        moving.set(false);
+        clock.tick();
+        assert_eq!((clock.subscribers(), frames.get()), (0, 2));
+        clock.tick();
+        assert_eq!(frames.get(), 2);
+
+        moving.set(true);
+        ticker.start();
+        assert_eq!(clock.subscribers(), 1, "again after it left");
+        ticker.stop();
+        assert_eq!(clock.subscribers(), 0);
     }
 
     #[test]

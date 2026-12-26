@@ -9,11 +9,12 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
+use std::time::Instant;
 
 use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::services::render::{DrawContext, TextRenderer};
 use pr_app::viewmodels::main::{ChangeSet, MainViewModel};
-use pr_app::workspace::builder::{GROUP_FILM, GROUP_GRID, GROUP_RIGHT, HEADER_INDEX, PanelUi};
+use pr_app::workspace::builder::{GROUP_FILM, GROUP_GRID, GROUP_LEFT, GROUP_RIGHT, HEADER_INDEX, PanelUi};
 use pr_app::workspace::frame::{self, FrameAction, FrameInfo, SWITCH_GAP, SWITCH_WIDTH};
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::{Chrome, WorkspaceLayout, WorkspaceModule, WorkspaceView, compute};
@@ -34,8 +35,11 @@ use pr_l10n::keys::{MAIN_TOOLBAR_OPEN_FOLDER_TOOL_TIP, MAIN_TOOLBAR_SETTINGS_TOO
 use pr_l10n::localizer::Localizer;
 
 use super::input::{WorkspaceHost, WorkspaceInput};
-use super::pace::{DragPacer, Refresh, RefreshNeed, step_then_refresh};
-use super::paint::{paint, paint_crop, paint_grid, paint_guides, paint_mask, paint_navigator, paint_straighten_grid};
+use super::pace::{DragPacer, Refresh, RefreshNeed, Ticker, step_then_refresh};
+use super::paint::{
+    PROGRESS_PERIOD_MS, PROGRESS_STILL_PHASE, paint, paint_crop, paint_grid, paint_guides, paint_marks, paint_mask,
+    paint_navigator, paint_straighten_grid,
+};
 use super::thumbs::{self, ThumbnailUploads};
 use crate::host::contracts::{ShellWindowApi, WindowMessageHandler};
 use crate::host::main_window::MainWindow;
@@ -51,6 +55,9 @@ use crate::shell_overlay::tooltips::{
     DeferredTooltips, LocalPoster, NativeTooltipHost, OverlayTooltip, OverlayTooltips, TooltipFactory,
 };
 use crate::win32::structs::{Lparam, Wparam};
+
+/// The least time between two redraws for a moving progress bar.
+const PROGRESS_FRAME_MS: f64 = 33.0;
 
 /// What [`MainWindow::register_workspace`] needs besides the window.
 pub struct WorkspaceDeps {
@@ -155,6 +162,7 @@ impl TooltipKey {
 struct OnScreen {
     scene: Rc<Scene>,
     tips: Rc<HashMap<WidgetId, String>>,
+    marks: Rc<Vec<RectD>>,
 }
 
 pub(crate) struct WorkspaceFeature {
@@ -194,6 +202,12 @@ pub(crate) struct WorkspaceFeature {
     drag: DragPacer<Vec<(Outcome, Option<RectD>)>>,
     /// Thumbnails arrived since the last full refresh: one refresh per frame for them.
     thumbs: DragPacer<()>,
+    /// On the clock while a progress bar without a share is on screen.
+    ticker: Ticker,
+    /// Zero of the times given to the glide and the progress bar.
+    epoch: Instant,
+    /// When the ticker last redrew for the progress bar.
+    bar_drawn: Cell<f64>,
     input: Rc<WorkspaceInput>,
     text: Rc<dyn TextRenderer>,
     poster: Rc<dyn LocalPoster>,
@@ -231,6 +245,9 @@ impl MainWindow {
                     feature.thumbnail_frame();
                 }
             });
+            let paced = weak.clone();
+            let on_animation: Rc<dyn Fn() -> bool> =
+                Rc::new(move || paced.upgrade().is_some_and(|feature| feature.progress_frame()));
             WorkspaceFeature {
                 inner: Rc::downgrade(self.inner()),
                 window: Rc::clone(&window),
@@ -258,7 +275,10 @@ impl MainWindow {
                 uploads_left: Cell::new(0),
                 pending_menu: RefCell::new(None),
                 drag: DragPacer::new(Rc::clone(&clock), on_frame),
-                thumbs: DragPacer::new(clock, on_thumbnail_frame),
+                thumbs: DragPacer::new(Rc::clone(&clock), on_thumbnail_frame),
+                ticker: Ticker::new(clock, on_animation),
+                epoch: Instant::now(),
+                bar_drawn: Cell::new(f64::NEG_INFINITY),
                 input: Rc::new(WorkspaceInput::new(Rc::clone(&window) as Rc<dyn ShellWindowApi>, host)),
                 text,
                 poster,
@@ -331,6 +351,7 @@ impl WorkspaceFeature {
         let on_screen = OnScreen {
             scene: Rc::new(composed.scene),
             tips: Rc::new(composed.tips.into_iter().collect()),
+            marks: Rc::new(composed.marks),
         };
         *self.composed.borrow_mut() = Some((key, on_screen.clone()));
         on_screen
@@ -614,10 +635,7 @@ impl WorkspaceFeature {
         self.pending_menu.borrow_mut().take();
         let id = match outcome {
             Outcome::Scroll { group, delta } => {
-                if self.ui.borrow_mut().scroll_by(group, delta) {
-                    self.window.invalidate();
-                    self.schedule_refresh();
-                }
+                self.wheel_scroll(group, delta);
                 return;
             }
             Outcome::Resize { group, .. } => {
@@ -662,6 +680,56 @@ impl WorkspaceFeature {
             return;
         }
         self.run_panel(kind, outcome, item);
+    }
+
+    /// A column glides without a panel being read; every other scroll moves at once and reads the panels again.
+    fn wheel_scroll(&self, group: GroupId, delta: f64) {
+        let (changed, gliding) = {
+            let mut ui = self.ui.borrow_mut();
+            let changed = ui.glide_by(group, delta, self.now_ms());
+            (changed, ui.is_gliding(group))
+        };
+        if gliding {
+            // The frame that draws it moves it (`draw_underlay`).
+            self.window.invalidate();
+        } else if changed {
+            self.window.invalidate();
+            self.schedule_refresh();
+        }
+    }
+
+    fn now_ms(&self) -> f64 {
+        self.epoch.elapsed().as_secs_f64() * 1000.0
+    }
+
+    fn column_gliding(&self) -> bool {
+        let ui = self.ui.borrow();
+        ui.is_gliding(GROUP_LEFT) || ui.is_gliding(GROUP_RIGHT)
+    }
+
+    /// A progress bar without a share is on screen and may move.
+    fn bar_moves(&self) -> bool {
+        // Minimised: nothing is composed again, so the last scene may show a bar that is gone.
+        let client = self.window.client_size_dip();
+        client.width > 0.0
+            && client.height > 0.0
+            && !self.chrome.get().settings.save_cpu_and_ram
+            && self
+                .composed
+                .borrow()
+                .as_ref()
+                .is_some_and(|(_, on_screen)| has_unknown_progress(&on_screen.scene))
+    }
+
+    /// A clock tick for the progress bar; false when none moves any more. Reads no view model.
+    fn progress_frame(&self) -> bool {
+        let bar = self.bar_moves();
+        let now = self.now_ms();
+        if bar && now - self.bar_drawn.get() >= PROGRESS_FRAME_MS {
+            self.bar_drawn.set(now);
+            self.window.invalidate();
+        }
+        bar
     }
 
     fn store_closed_sections(&self) {
@@ -1081,6 +1149,13 @@ fn visible_part(rect: RectD, clip: Option<RectD>) -> Option<RectD> {
     (width > 0.0 && height > 0.0).then_some(RectD { x, y, width, height })
 }
 
+/// Some progress bar without a share shows inside its clip.
+fn has_unknown_progress(scene: &Scene) -> bool {
+    scene.items().any(|(item, clip)| {
+        matches!(item.kind, ItemKind::Progress { fraction: None }) && visible_part(item.rect, clip).is_some()
+    })
+}
+
 /// The hover texts of the items on screen. Of the thumbnails only the `hovered` one has its file name: a grid of them
 /// would register hundreds of tools at every scroll step.
 fn tooltips(on_screen: &OnScreen, info: &FrameInfo, hovered: Option<WidgetId>) -> Vec<OverlayTooltip> {
@@ -1166,6 +1241,14 @@ impl WorkspaceHost for WorkspaceFeature {
         self.post(move |feature| feature.handle(outcome, item, anchor));
     }
 
+    fn press_began(&self) {
+        if self.column_gliding() {
+            self.ui.borrow_mut().stop_glides();
+            // The tooltips were left alone during the glide: the next frame builds them.
+            self.window.invalidate();
+        }
+    }
+
     fn hover_changed(&self) {
         self.window.invalidate();
     }
@@ -1175,6 +1258,12 @@ impl WorkspaceHost for WorkspaceFeature {
     }
 
     fn foreign_loop_entered(&self) {
+        // No frame may tick until the loop ends.
+        let moved = self.ui.borrow_mut().finish_glides();
+        self.ticker.stop();
+        if moved {
+            self.window.invalidate();
+        }
         // The waiting thumbnails would get no tick: a posted refresh still runs in such a loop.
         if self.thumbs.flush().is_some() {
             self.schedule_refresh();
@@ -1198,12 +1287,20 @@ impl MainWindowFeature for WorkspaceFeature {
         // Leaves the frame clock.
         let _ = self.drag.flush();
         let _ = self.thumbs.flush();
+        self.ui.borrow_mut().finish_glides();
+        self.ticker.stop();
         self.tooltips_for.borrow_mut().take();
         self.tooltips.dispose();
     }
 
     /// The grid lies under the overlay, so that the status line and the centre message stay on top of it.
     fn draw_underlay(&self, context: &mut dyn DrawContext) {
+        // A column moves only in the frame that draws it, so that a press meets what is on screen. The window has
+        // cleared its request by now: this one asks for the next tick.
+        let gliding = self.ui.borrow_mut().advance(self.now_ms());
+        if gliding {
+            self.window.invalidate();
+        }
         self.uploads_left.set(thumbs::MAX_UPLOADS_PER_FRAME);
         // Before the return below: the filmstrip of the other views has pictures too.
         self.retain_thumbnails();
@@ -1246,6 +1343,11 @@ impl MainWindowFeature for WorkspaceFeature {
         };
         if opacity > 0.0 {
             context.push_opacity(opacity);
+            let phase = if info.chrome.settings.save_cpu_and_ram {
+                PROGRESS_STILL_PHASE
+            } else {
+                self.now_ms() % PROGRESS_PERIOD_MS / PROGRESS_PERIOD_MS
+            };
             paint(
                 context,
                 layout.as_ref(),
@@ -1253,7 +1355,9 @@ impl MainWindowFeature for WorkspaceFeature {
                 self.input.hovered(),
                 self.input.pressed(),
                 self.text.as_ref(),
+                phase,
             );
+            paint_marks(context, &on_screen.marks);
             if !classic && let Some((pixels, cache)) = self.inner.upgrade().and_then(|inner| inner.shown_picture()) {
                 paint_navigator(context, &on_screen.scene, cache.as_ref(), &pixels);
             }
@@ -1291,6 +1395,13 @@ impl MainWindowFeature for WorkspaceFeature {
             }
             // Pushed above; a failure would only surface at `EndDraw`, which reports it.
             let _ = context.pop_opacity();
+        }
+        if self.bar_moves() {
+            self.ticker.start();
+        }
+        // Not rebuilt at every step of a glide: the frame that ends it does.
+        if self.column_gliding() {
+            return;
         }
         let live = !classic || toolbar.is_some_and(|toolbar| toolbar.clickable);
         let key = TooltipKey::new(&on_screen.scene, self.input.hovered(), live, scale);
