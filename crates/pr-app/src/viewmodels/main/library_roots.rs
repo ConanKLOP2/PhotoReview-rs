@@ -751,7 +751,11 @@ impl MainViewModel {
             || self.selection.revision != querying.selection
             || matches!(
                 self.workspace_keys(),
-                WorkspaceKeys::Develop | WorkspaceKeys::Crop | WorkspaceKeys::Mask | WorkspaceKeys::Pick
+                WorkspaceKeys::Develop
+                    | WorkspaceKeys::Crop
+                    | WorkspaceKeys::Mask
+                    | WorkspaceKeys::Pick
+                    | WorkspaceKeys::Upright
             )
     }
 

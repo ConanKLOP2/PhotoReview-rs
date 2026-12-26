@@ -1312,6 +1312,7 @@ impl MainViewModel {
         }
         // With the tool set, so that the picker's hint leaves the status line.
         let mut result = self.close_neutral_pick();
+        result.merge(self.close_guided_upright());
         if opens {
             result.merge(self.toggle_fit());
         }

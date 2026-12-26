@@ -145,7 +145,7 @@ fn add_keywords_entry(router: &ShortcutRouter, language_code: &str, state: Route
     let edits_in_classic = state.is_edit_mode && state.workspace == WorkspaceKeys::Off;
     let tool_open = matches!(
         state.workspace,
-        WorkspaceKeys::Crop | WorkspaceKeys::Mask | WorkspaceKeys::Pick
+        WorkspaceKeys::Crop | WorkspaceKeys::Mask | WorkspaceKeys::Pick | WorkspaceKeys::Upright
     );
     let routed = router.try_resolve(KeyId::K, KeyId::NONE, KeyModifiers::CONTROL, state);
     let text = keyword_texts::menu_entry(language_code);

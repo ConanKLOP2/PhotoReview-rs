@@ -58,6 +58,7 @@ pub mod session;
 mod settings_xmp;
 pub mod state;
 mod thumbnails;
+mod upright;
 mod versions;
 mod workspace;
 

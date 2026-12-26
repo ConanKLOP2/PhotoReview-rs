@@ -333,4 +333,5 @@ mod workspace_sharpness;
 mod workspace_spots;
 mod workspace_state;
 mod workspace_strip;
+mod workspace_upright;
 mod zoom_detail;

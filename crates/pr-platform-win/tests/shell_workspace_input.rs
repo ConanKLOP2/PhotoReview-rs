@@ -126,6 +126,7 @@ fn info(layout: LayoutChoice) -> FrameInfo {
         cropping: false,
         masking: false,
         picking: false,
+        guiding: false,
         edit_param: None,
         edit_photo: None,
         language: "en".to_owned(),

@@ -59,6 +59,8 @@ pub struct FrameInfo {
     pub masking: bool,
     /// The neutral point picker is open: the photo takes the press.
     pub picking: bool,
+    /// The guided upright tool is open: the photo takes the press.
+    pub guiding: bool,
     /// The parameter the edit keys change; `None` outside edit mode.
     pub edit_param: Option<EditParam>,
     /// The photo edit mode is on.

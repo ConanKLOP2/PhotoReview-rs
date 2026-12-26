@@ -21,7 +21,7 @@ use pr_app::workspace::palette::WorkspacePalette;
 use pr_app::workspace::panels::filmstrip::Followed;
 use pr_app::workspace::panels::{
     self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, crop, curve, develop, effects, filmstrip, filter_bar,
-    grid, look_rows, mask_overlay, navigator,
+    grid, look_rows, mask_overlay, navigator, upright_guides,
 };
 use pr_app::workspace::scene::{GroupId, ItemKind, Scene, WidgetId};
 use pr_app::workspace::snapshot::{PanelCache, compose, develop_values_visible, film_area, grid_area};
@@ -35,7 +35,7 @@ use pr_l10n::localizer::Localizer;
 
 use super::input::{WorkspaceHost, WorkspaceInput};
 use super::pace::{DragPacer, Refresh, RefreshNeed};
-use super::paint::{paint, paint_crop, paint_grid, paint_mask, paint_navigator, paint_straighten_grid};
+use super::paint::{paint, paint_crop, paint_grid, paint_guides, paint_mask, paint_navigator, paint_straighten_grid};
 use super::thumbs::{self, ThumbnailUploads};
 use crate::host::contracts::{ShellWindowApi, WindowMessageHandler};
 use crate::host::main_window::MainWindow;
@@ -417,6 +417,7 @@ impl WorkspaceFeature {
                     PanelKind::Crop,
                     PanelKind::MaskOverlay,
                     PanelKind::NeutralPick,
+                    PanelKind::UprightGuides,
                 ],
             )
         };
@@ -978,7 +979,7 @@ impl WorkspaceFeature {
 
 /// A tool works on the photo: the centre takes every press.
 fn tool_open(info: &FrameInfo) -> bool {
-    info.cropping || info.masking || info.picking
+    info.cropping || info.masking || info.picking || info.guiding
 }
 
 /// The part of `rect` inside `clip`; `None` when nothing of it is.
@@ -1191,6 +1192,13 @@ impl MainWindowFeature for WorkspaceFeature {
                 let uploads = uploads.as_deref().map(|cache| cache as &dyn ThumbnailUploads);
                 paint_mask(context, layout.image_area, frame, uploads, self.input.brush_pointer());
             }
+            if info.guiding
+                && let Some(layout) = layout.as_ref()
+                && let Some(PanelSnapshot::UprightGuides(upright_guides::Snapshot { frame: Some(frame), .. })) =
+                    self.cache.borrow().get(PanelKind::UprightGuides)
+            {
+                paint_guides(context, layout.image_area, frame);
+            }
             if let Some(PanelSnapshot::Filmstrip(snapshot)) = self.cache.borrow().get(PanelKind::Filmstrip) {
                 self.draw_thumbnails(context, &on_screen.scene, PanelKind::Filmstrip, &snapshot.cells);
             }
@@ -1262,6 +1270,7 @@ mod tests {
             cropping: false,
             masking: false,
             picking: false,
+            guiding: false,
             edit_param: None,
             edit_photo: None,
             language: "en".to_owned(),
@@ -1282,6 +1291,10 @@ mod tests {
             },
             FrameInfo {
                 picking: true,
+                ..info()
+            },
+            FrameInfo {
+                guiding: true,
                 ..info()
             },
         ] {

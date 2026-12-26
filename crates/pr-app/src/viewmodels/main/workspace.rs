@@ -227,6 +227,7 @@ impl MainViewModel {
             cropping: self.is_cropping(),
             masking: self.is_masking(),
             picking: self.is_picking_neutral(),
+            guiding: self.is_guiding(),
             edit_param: self.edit_param(),
             edit_photo: self.edit_photo().map(str::to_owned),
             language: self.language_code(),
@@ -306,6 +307,9 @@ impl MainViewModel {
         if self.is_picking_neutral() {
             return WorkspaceKeys::Pick;
         }
+        if self.is_guiding() {
+            return WorkspaceKeys::Upright;
+        }
         if self.is_edit_mode() || self.develop_wished() {
             return WorkspaceKeys::Develop;
         }
@@ -382,6 +386,7 @@ impl MainViewModel {
             result.merge(self.close_crop());
             result.merge(self.close_masks());
             result.merge(self.close_neutral_pick());
+            result.merge(self.close_guided_upright());
             self.workspace.grid = false;
             self.forget_develop_wish();
             // Classic never has a selection.
@@ -589,6 +594,7 @@ impl MainViewModel {
             ReviewCommandType::ToggleFilterBar => self.toggle_filter_bar(),
             ReviewCommandType::ToggleCrop => self.toggle_crop(),
             ReviewCommandType::MaskKey => self.apply_mask_key(command),
+            ReviewCommandType::GuideKey => self.apply_guide_key(command),
             _ => ChangeSet::default(),
         }
     }
@@ -606,9 +612,12 @@ impl MainViewModel {
         workspace_change()
     }
 
-    /// Esc: the neutral point picker closes; the mask tool stops picking colours, then closes; the crop frame closes and gives the old crop back; Develop to Loupe; Compare and Survey to the previous view;
+    /// Esc: the guided upright tool closes without a change; the neutral point picker closes; the mask tool stops picking colours, then closes; the crop frame closes and gives the old crop back; Develop to Loupe; Compare and Survey to the previous view;
     /// a selection is cleared; Loupe to Grid; in the grid nothing. Never closes the window.
     fn workspace_escape(&mut self) -> ChangeSet {
+        if self.is_guiding() {
+            return self.close_guided_upright();
+        }
         if self.is_picking_neutral() {
             return self.close_neutral_pick();
         }
