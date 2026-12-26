@@ -8,6 +8,8 @@ use std::io::Read;
 
 use serde::{Deserialize, Serialize};
 
+use crate::manifest::ModelInput;
+
 pub const MAGIC: [u8; 4] = *b"PRAI";
 pub const VERSION: u16 = 1;
 pub const HEADER_LEN: usize = 12;
@@ -109,6 +111,12 @@ pub struct RunRequest {
     pub adapter: Option<i32>,
     pub threads: Option<u16>,
     pub inputs: Vec<String>,
+    /// 64-bit integer inputs filled with ones, which the worker makes itself: a frame carries no such tensor.
+    #[serde(default)]
+    pub ones: Vec<ModelInput>,
+    /// Load from, or write, an optimised copy of the model beside it.
+    #[serde(default)]
+    pub optimized: bool,
 }
 
 /// Why a run failed, on the first line of a `Failed` frame; the message follows.

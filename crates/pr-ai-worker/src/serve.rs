@@ -16,6 +16,9 @@ use crate::{EXIT_OUTPUT, EXIT_USAGE, Failure, Log};
 
 type Refusal = (FailureKind, String);
 
+/// More than any mask of ones needs.
+const MAX_ONES: usize = 1 << 20;
+
 #[derive(PartialEq, Eq)]
 struct Key {
     sha256: String,
@@ -100,6 +103,18 @@ fn value(tensor: Tensor) -> Result<DynValue, Refusal> {
     })
 }
 
+fn ones(shape: &[u32]) -> Result<DynValue, Refusal> {
+    let count = shape
+        .iter()
+        .try_fold(1usize, |n, &d| n.checked_mul(usize::try_from(d).ok()?))
+        .filter(|&n| n > 0 && n <= MAX_ONES)
+        .ok_or_else(|| other("an input of ones has a bad shape"))?;
+    let dims: Vec<i64> = shape.iter().map(|&d| i64::from(d)).collect();
+    Ok(OrtTensor::from_array((dims, vec![1i64; count]))
+        .map_err(other)?
+        .into_dyn())
+}
+
 fn tensor(shape: &[i64], data: TensorData) -> Result<Tensor, Refusal> {
     let shape = shape
         .iter()
@@ -132,7 +147,7 @@ impl Worker<'_> {
             model,
             device: key.device,
             threads: key.threads,
-            optimized_copy: false,
+            optimized_copy: request.optimized,
         };
         session::open(&spec, &mut log)
             .map(|opened| opened.session)
@@ -163,6 +178,9 @@ impl Worker<'_> {
         let mut inputs = Vec::with_capacity(frame.tensors.len());
         for (name, input) in request.inputs.iter().zip(frame.tensors) {
             inputs.push((name.as_str(), value(input)?));
+        }
+        for input in &request.ones {
+            inputs.push((input.name.as_str(), ones(&input.shape)?));
         }
         let mut names = Vec::new();
         let mut tensors = Vec::new();

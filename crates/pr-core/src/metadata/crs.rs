@@ -97,6 +97,7 @@ pub fn tone_settings(recipe: &EditRecipe) -> (ToneSettings, Vec<LeftOut>) {
             .any(|curve| !curve.is_identity())
     });
     let locals = recipe.locals.as_deref();
+    // `ai_noise` is never written: it names a picture this app made and stores, which no setting of another program can.
     let left_out = [
         (recipe.temperature != 0 || recipe.tint != 0, LeftOut::WhiteBalance),
         (recipe.raw.is_on(), LeftOut::SensorDevelopment),

@@ -10,6 +10,8 @@
 //!   `x` axis towards the `y` axis (clockwise on screen). The weight is `1` up to `i = 1 - feather / 100`, `0` from `1`,
 //!   and `1 - S((d - i) / (1 - i))` between.
 //! - Brush: see [`BrushRaster`].
+//! - Picture: the bytes of a mask picture over the whole source (stretched when its ratio is another one), linear between
+//!   the four around the position. Without its pixels it acts nowhere, inverted or not.
 //! - An inverted mask has `1 - weight`.
 //! - A range multiplies that by the weight of its [`RangePlane`], or by `1 -` it when the range is inverted; a colour
 //!   range without a colour gives 0 either way.
@@ -26,6 +28,7 @@ use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
+use pr_core::edit::blob_store::{Blob, BlobKind};
 use pr_core::edit::local::{
     BRUSH_RADIUS_MAX, BRUSH_RADIUS_MIN, LOCAL_FEATHER_MAX, LOCALS_SCALE, MASK_ANGLE_LIMIT, MASK_RADIUS_MAX, Mask,
     MaskTone, Point, Range, RangeKind, Shape, Stroke,
@@ -49,8 +52,8 @@ pub const RASTER_MIN_SIDE: i32 = 512;
 /// The longest long side of a brush raster.
 pub const RASTER_MAX_SIDE: i32 = 2048;
 
-/// Most bytes of brush rasters a [`MaskStage`] holds, and so the plane cache keeps: eight masks of the largest raster.
-/// What drawing on needs (two more bytes a pixel) is given up to stay inside.
+/// Most bytes of brush rasters and mask pictures a [`MaskStage`] holds, and so the plane cache keeps: eight masks of the
+/// largest raster. What drawing on needs (two more bytes a pixel) is given up to stay inside.
 pub const RASTER_CACHE_BYTES: usize = 32 << 20;
 
 /// A box of a raster this small is computed pixel by pixel.
@@ -314,19 +317,45 @@ enum WeightArea {
     },
     /// A brush that changed from one stage to the next keeps what drawing on needs: 3 bytes a pixel.
     Painting(Box<BrushRaster>),
+    /// The pixels of a mask picture, shared with the mask.
+    Picture {
+        source: (i32, i32),
+        size: (usize, usize),
+        pixels: Arc<Blob>,
+    },
     /// The whole photo.
     All,
-    /// Nowhere, inverted or not: a mask picture, which is not drawn yet.
+    /// Nowhere, inverted or not: a mask picture without its pixels.
     Nowhere,
 }
 
 impl WeightArea {
+    /// Of a mask picture on an upright source of `width` x `height` pixels; [`Self::Nowhere`] when the pixels are not
+    /// loaded or are not those of a mask, one byte a pixel.
+    fn of_picture(pixels: Option<&Arc<Blob>>, width: i32, height: i32) -> Self {
+        let Some(blob) = pixels.filter(|blob| blob.kind == BlobKind::Mask) else {
+            return Self::Nowhere;
+        };
+        let (Ok(columns), Ok(rows)) = (usize::try_from(blob.shape.width), usize::try_from(blob.shape.height)) else {
+            return Self::Nowhere;
+        };
+        if columns == 0 || rows == 0 || columns.checked_mul(rows) != Some(blob.pixels.len()) {
+            return Self::Nowhere;
+        }
+        Self::Picture {
+            source: (width.max(1), height.max(1)),
+            size: (columns, rows),
+            pixels: Arc::clone(blob),
+        }
+    }
+
     /// Bytes of the raster planes it holds.
     fn raster_bytes(&self) -> usize {
         match self {
             Self::Linear { .. } | Self::Radial { .. } | Self::All | Self::Nowhere => 0,
             Self::Brush { mask, .. } => mask.len(),
             Self::Painting(raster) => raster.mask.len() + raster.under.len() + raster.top.len(),
+            Self::Picture { pixels, .. } => pixels.pixels.len(),
         }
     }
 }
@@ -374,7 +403,7 @@ impl MaskWeight {
                 }
             }
             Shape::All => WeightArea::All,
-            Shape::Picture(_) => WeightArea::Nowhere,
+            Shape::Picture(picture) => WeightArea::of_picture(picture.pixels.as_ref(), width, height),
         };
         Ok(Self {
             area: Arc::new(area),
@@ -415,6 +444,7 @@ impl MaskWeight {
             }
             WeightArea::Brush { source, size, mask } => sample_plane(mask, *size, *source, x, y),
             WeightArea::Painting(raster) => raster.sample(x, y),
+            WeightArea::Picture { source, size, pixels } => sample_plane(&pixels.pixels, *size, *source, x, y),
             WeightArea::All => 1.0,
             WeightArea::Nowhere => return 0.0,
         };
@@ -447,7 +477,7 @@ struct PlacedMask {
 pub struct BuildCost {
     /// Tables built.
     pub tables: usize,
-    /// Weights placed or drawn.
+    /// Weights placed or drawn; a mask picture only takes the pixels of its mask and is not counted.
     pub weights: usize,
     /// [`BrushRaster::work`] of the brushes drawn or drawn on.
     pub drawing: u64,
@@ -533,6 +563,15 @@ impl MaskStage {
         // Weights of another size cannot be used.
         let old: &[PlacedMask] = if self.size == size { &self.masks } else { &[] };
         let invert = mask.invert;
+        // Before the takeover: equal pictures may differ in whether their pixels are loaded.
+        if let Shape::Picture(picture) = &mask.shape {
+            let area = WeightArea::of_picture(picture.pixels.as_ref(), size.0, size.1);
+            return Ok(MaskWeight {
+                area: Arc::new(area),
+                invert,
+                range: None,
+            });
+        }
         if let Some(old) = old.iter().find(|old| old.source.shape == mask.shape) {
             let area = Arc::clone(&old.weight.area);
             return Ok(MaskWeight {
@@ -573,7 +612,7 @@ impl MaskStage {
     /// Turns painted rasters of `placed` into their weights alone until they hold at most [`RASTER_CACHE_BYTES`]:
     /// those taken over from this stage first, so the brush being painted keeps what it draws on.
     fn keep_within_budget(&self, placed: &mut [PlacedMask]) -> Result<(), TryReserveError> {
-        let mut held: usize = placed.iter().map(|mask| mask.weight.area.raster_bytes()).sum();
+        let mut held = held_bytes(placed);
         for drawn_too in [false, true] {
             for mask in placed.iter_mut() {
                 if held <= RASTER_CACHE_BYTES {
@@ -606,9 +645,9 @@ impl MaskStage {
         Ok(())
     }
 
-    /// Bytes of the brush rasters this stage holds.
+    /// Bytes of the brush rasters and mask pictures this stage holds; pixels that several masks share count once.
     pub fn raster_bytes(&self) -> usize {
-        self.masks.iter().map(|mask| mask.weight.area.raster_bytes()).sum()
+        held_bytes(&self.masks)
     }
 
     /// Bytes of the range planes this stage holds; one that several masks share counts once. They are not part of
@@ -690,7 +729,9 @@ impl MaskStage {
             let noise = DetailValue::Noise.of(mask.source.tone);
             if noise != 0 {
                 let source = &mask.source;
-                format!("{:?}", (&source.shape, source.invert, &source.range, noise)).hash(&mut hasher);
+                // The text of a picture is the same with and without its pixels.
+                let nowhere = matches!(*mask.weight.area, WeightArea::Nowhere);
+                format!("{:?}", (&source.shape, source.invert, &source.range, noise, nowhere)).hash(&mut hasher);
             }
         }
         hasher.finish() | 1
@@ -731,6 +772,22 @@ impl LocalStage for MaskStage {
             change_each(bgr, &weights[..x.len()], |bgr, &weight| table.apply(weight, bgr));
         }
     }
+}
+
+/// [`WeightArea::raster_bytes`] of all `masks`, the pixels of a picture counted once.
+fn held_bytes(masks: &[PlacedMask]) -> usize {
+    let mut pictures: Vec<&Arc<Blob>> = Vec::new();
+    let mut held = 0;
+    for mask in masks {
+        if let WeightArea::Picture { pixels, .. } = &*mask.weight.area {
+            if pictures.iter().any(|seen| Arc::ptr_eq(seen, pixels)) {
+                continue;
+            }
+            pictures.push(pixels);
+        }
+        held += mask.weight.area.raster_bytes();
+    }
+    held
 }
 
 /// `strokes` begin with the first stroke of the brush `shape`, grown or shortened.
