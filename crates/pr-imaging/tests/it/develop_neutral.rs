@@ -155,7 +155,11 @@ fn a_position_of_a_cropped_turned_and_straightened_picture_reads_the_spot_shown_
         for turns in 0..4 {
             for crop in [None, Some(crop)] {
                 let look = Look {
-                    geometry: Geometry { turns, straighten },
+                    geometry: Geometry {
+                        turns,
+                        straighten,
+                        ..Geometry::default()
+                    },
                     crop,
                     ..Look::default()
                 };

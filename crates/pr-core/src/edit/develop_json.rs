@@ -26,11 +26,11 @@ use serde_json::{Map, Value};
 use super::local_store::LocalsKey;
 use super::recipe::{
     COLOR_BANDS, CURVE_POINTS_MAX, CURVE_UNIT, ColorMix, Curves, Detail, DevelopSet, DevelopTone, GRADING_RANGES,
-    Geometry, Grading, Grain, LensRecipe, PointCurve, Presence, RawRecipe, Vignette,
+    Geometry, Grading, Grain, LensRecipe, Perspective, PointCurve, Presence, RawRecipe, Vignette,
 };
 
 /// The newest `process` this build renders.
-const NEWEST_PROCESS: u64 = 4;
+const NEWEST_PROCESS: u64 = 6;
 /// The `process` of a stored version with local adjustments. The builds before versions held them read 2 and would apply
 /// such a version with the adjustments the photo has.
 const VERSION_LOCALS_PROCESS: u64 = 3;
@@ -42,6 +42,8 @@ const LOCALS_PROCESS: u64 = 2;
 const RAW_PROCESS: u64 = 3;
 /// A build that keeps `lens_profile` as an unknown key would show and export the photo without the correction.
 const PROFILE_PROCESS: u64 = 4;
+/// A build without perspective would show and export a crop on the wrong frame.
+const PERSPECTIVE_PROCESS: u64 = 6;
 
 const HIGHLIGHTS: &str = "highlights";
 const SHADOWS: &str = "shadows";
@@ -58,6 +60,13 @@ const CURVE_BLUE: &str = "curve_blue";
 pub(super) const CURVE_KEYS: [&str; 4] = [CURVE_POINTS, CURVE_RED, CURVE_GREEN, CURVE_BLUE];
 const TURNS: &str = "turns";
 const STRAIGHTEN: &str = "straighten";
+const PERSP_VERTICAL: &str = "persp_vertical";
+const PERSP_HORIZONTAL: &str = "persp_horizontal";
+const PERSP_FOCAL: &str = "persp_focal";
+const PERSP_ASPECT: &str = "persp_aspect";
+const PERSP_SCALE: &str = "persp_scale";
+const PERSP_X: &str = "persp_x";
+const PERSP_Y: &str = "persp_y";
 const HSL_HUE: &str = "hsl_hue";
 const HSL_SATURATION: &str = "hsl_saturation";
 const HSL_LUMINANCE: &str = "hsl_luminance";
@@ -106,7 +115,7 @@ const RAW_RECOVERY: &str = "raw_recovery";
 const LENS_PROFILE: &str = "lens_profile";
 const PROCESS: &str = "process";
 const LOCALS: &str = "locals";
-const KNOWN: [&str; 51] = [
+const KNOWN: [&str; 58] = [
     HIGHLIGHTS,
     SHADOWS,
     WHITES,
@@ -158,6 +167,13 @@ const KNOWN: [&str; 51] = [
     LENS_PROFILE,
     PROCESS,
     LOCALS,
+    PERSP_VERTICAL,
+    PERSP_HORIZONTAL,
+    PERSP_FOCAL,
+    PERSP_ASPECT,
+    PERSP_SCALE,
+    PERSP_X,
+    PERSP_Y,
 ];
 
 /// The object cannot be used by this build.
@@ -226,12 +242,23 @@ pub(super) fn read_up_to(develop: &Value, newest: u64) -> Result<DevelopSet, Unr
             seed: value(GRAIN_SEED)?,
         },
     };
+    // `level` saturates to the widest range; `clamped` narrows the others.
+    let level = |key: &str| value(key).map(ColorMix::level);
+    let short =
+        |key: &str| value(key).map(|value| i16::try_from(value).unwrap_or(if value < 0 { i16::MIN } else { i16::MAX }));
     let geometry = Geometry {
         turns: value(TURNS)?,
         straighten: value(STRAIGHTEN)?,
+        perspective: Perspective {
+            vertical: short(PERSP_VERTICAL)?,
+            horizontal: short(PERSP_HORIZONTAL)?,
+            focal: short(PERSP_FOCAL)?,
+            aspect: level(PERSP_ASPECT)?,
+            scale: level(PERSP_SCALE)?,
+            offset_x: level(PERSP_X)?,
+            offset_y: level(PERSP_Y)?,
+        },
     };
-    // `level` saturates to the widest range; `clamped` narrows the others.
-    let level = |key: &str| value(key).map(ColorMix::level);
     let lens = LensRecipe {
         distortion: level(LENS_DISTORTION)?,
         ca_red: level(LENS_CA_RED)?,
@@ -308,6 +335,13 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
         (SATURATION, tone.saturation),
         (TURNS, geometry.turns),
         (STRAIGHTEN, geometry.straighten),
+        (PERSP_VERTICAL, i32::from(geometry.perspective.vertical)),
+        (PERSP_HORIZONTAL, i32::from(geometry.perspective.horizontal)),
+        (PERSP_FOCAL, i32::from(geometry.perspective.focal)),
+        (PERSP_ASPECT, i32::from(geometry.perspective.aspect)),
+        (PERSP_SCALE, i32::from(geometry.perspective.scale)),
+        (PERSP_X, i32::from(geometry.perspective.offset_x)),
+        (PERSP_Y, i32::from(geometry.perspective.offset_y)),
         (GRADE_BLENDING, i32::from(tone.grading.blending)),
         (GRADE_BALANCE, i32::from(tone.grading.balance)),
         (SHARPEN, tone.detail.sharpen),
@@ -397,15 +431,20 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
 /// The smallest `process` whose builds show `set` as the user saw it; a build reads nothing above its own. A value whose
 /// loss gives a less finished version of the same picture stays at 1. One whose loss would bring back something removed,
 /// drop a local edit or need another decode needs a higher number: developing from sensor data does, and so do the
-/// local adjustments ([`locals_process`]).
+/// local adjustments ([`locals_process`]) and perspective, without which a crop lies on another frame.
 fn needed_process(set: &DevelopSet) -> u64 {
     let raw = set.raw.clamped();
+    let tilted = !set.geometry.perspective.is_neutral();
     // Every need is listed here; the highest wins, so the order says nothing.
-    [(raw.is_on(), RAW_PROCESS), (raw.profile > 0, PROFILE_PROCESS)]
-        .into_iter()
-        .filter_map(|(needed, process)| needed.then_some(process))
-        .max()
-        .unwrap_or(1)
+    [
+        (raw.is_on(), RAW_PROCESS),
+        (raw.profile > 0, PROFILE_PROCESS),
+        (tilted, PERSPECTIVE_PROCESS),
+    ]
+    .into_iter()
+    .filter_map(|(needed, process)| needed.then_some(process))
+    .max()
+    .unwrap_or(1)
 }
 
 /// Whether the object holds something this build must not lose.
@@ -529,6 +568,15 @@ mod tests {
         let geometry = Geometry {
             turns: 3,
             straighten: -120,
+            perspective: Perspective {
+                vertical: -1200,
+                horizontal: 340,
+                focal: 200,
+                aspect: -40,
+                scale: 15,
+                offset_x: 7,
+                offset_y: -8,
+            },
         };
         let lens = LensRecipe {
             distortion: -34,
@@ -583,7 +631,9 @@ mod tests {
                 "lens_falloff": 37, "lens_falloff_mid": -38, "lens_defringe": 39, "lens_database": 1,
                 "raw_source": 1,
                 "raw_exposure": -150, "raw_temperature": 12, "raw_tint": -13, "raw_recovery": 60, "lens_profile": 1,
-                "process": 4}"#,
+                "persp_vertical": -1200, "persp_horizontal": 340, "persp_focal": 200, "persp_aspect": -40,
+                "persp_scale": 15, "persp_x": 7, "persp_y": -8,
+                "process": 6}"#,
         )
         .expect("json");
         assert_eq!(object, expected);
@@ -822,7 +872,7 @@ mod tests {
             json!({"curve": [1, 2, 3, 4]}),
             json!({"curve": [1, "2", 3]}),
             json!({"curve": 3}),
-            json!({"process": 5}),
+            json!({"process": 7}),
             json!({"process": "1"}),
             json!({"raw_source": "1"}),
             json!({"process": -1}),
@@ -833,6 +883,58 @@ mod tests {
         assert!(read(&json!({"process": 2})).is_ok());
         assert!(read(&json!({"process": 3})).is_ok());
         assert!(read(&json!({"process": 4})).is_ok());
+        assert!(read(&json!({"process": 6})).is_ok());
+    }
+
+    #[test]
+    fn perspective_needs_process_six_whatever_else_is_set() {
+        let mut set = DevelopSet::default();
+        set.geometry.perspective.vertical = 100;
+        assert_eq!(
+            Value::Object(written(&set)),
+            json!({"persp_vertical": 100, "process": 6})
+        );
+
+        set.raw.source = 1;
+        set.raw.profile = 1;
+        assert_eq!(needed_process(&set), PERSPECTIVE_PROCESS);
+
+        let mut fields = Map::new();
+        write_locals(&mut fields, Some(LocalsKey::of(b"masks")));
+        write(&mut fields, &set);
+        assert_eq!(fields[PROCESS], json!(6));
+        // A stored version with masks keeps the higher number.
+        mark_version_locals(&mut fields);
+        assert_eq!(fields[PROCESS], json!(6));
+        assert_eq!(read_up_to(&Value::Object(fields), 4), Err(Unreadable));
+    }
+
+    #[test]
+    fn wild_perspective_numbers_saturate_and_values_of_nothing_are_not_kept() {
+        let wild = json!({"persp_vertical": 5_000_000_000_i64, "persp_horizontal": -70_000, "persp_focal": 7,
+                          "persp_aspect": -1000, "persp_scale": -3, "persp_x": 300, "persp_y": -300});
+        let perspective = read(&wild).expect("readable").geometry.perspective;
+        assert_eq!(
+            perspective,
+            Perspective {
+                vertical: 2500,
+                horizontal: -2500,
+                focal: 100,
+                aspect: -100,
+                scale: 0,
+                offset_x: 100,
+                offset_y: -100,
+            }
+        );
+
+        // Without an angle there is no focal length, and without any change nothing to move.
+        let nothing = json!({"persp_focal": 200, "persp_x": 50, "persp_y": -50});
+        let set = read(&nothing).expect("readable");
+        assert_eq!(set, DevelopSet::default());
+        assert!(written(&set).is_empty());
+        for text in [json!({"persp_vertical": "1"}), json!({"persp_x": 1.5})] {
+            assert_eq!(read(&text), Err(Unreadable), "{text}");
+        }
     }
 
     #[test]

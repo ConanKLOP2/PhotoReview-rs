@@ -176,7 +176,11 @@ fn a_seed_gives_the_same_bytes_on_one_and_many_threads_and_another_seed_others()
 fn a_quarter_turn_keeps_the_grain_on_the_same_pixel_of_the_photo() {
     let source = varied(96, 64, PixelLayout::Bgr32);
     let turned = |turns| Look {
-        geometry: Geometry { turns, straighten: 0 },
+        geometry: Geometry {
+            turns,
+            straighten: 0,
+            ..Geometry::default()
+        },
         ..Look::default()
     };
     for turns in 1..4 {

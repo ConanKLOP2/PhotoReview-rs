@@ -210,6 +210,7 @@ fn what_cannot_be_written_is_named_and_not_written() {
         geometry: Geometry {
             turns: 1,
             straighten: 100,
+            ..Geometry::default()
         },
         raw: RawRecipe {
             source: 1,
@@ -244,6 +245,9 @@ fn what_cannot_be_written_is_named_and_not_written() {
             LeftOut::Masks,
         ]
     );
+    let mut tilted = EditRecipe::default();
+    tilted.geometry.perspective.vertical = 100;
+    assert_eq!(tone_settings(&tilted).1, [LeftOut::Perspective]);
 }
 
 #[test]

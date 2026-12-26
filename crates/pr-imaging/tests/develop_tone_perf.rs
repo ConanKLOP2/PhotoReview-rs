@@ -10,8 +10,8 @@ use pr_imaging::develop::plane_cache::PlaneCache;
 use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
 use pr_imaging::develop::render::{render_look, render_tone};
 use pr_imaging::develop::{
-    COLOR_BANDS, ColorMix, CropRecipe, Detail, DevelopTone, Geometry, Grain, LensRecipe, Look, Presence, RawRecipe,
-    ToneRecipe, Vignette,
+    COLOR_BANDS, ColorMix, CropRecipe, Detail, DevelopTone, Geometry, Grain, LensRecipe, Look, Perspective, Presence,
+    RawRecipe, ToneRecipe, Vignette,
 };
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
@@ -73,6 +73,7 @@ fn every_stage() -> Look {
         geometry: Geometry {
             turns: 1,
             straighten: 120,
+            ..Geometry::default()
         },
         crop: Some(CropRecipe {
             ratio_width: 3,
@@ -115,7 +116,11 @@ fn stages() -> [(&'static str, Look); 7] {
         ..DevelopTone::default()
     };
     let shape = |turns, straighten| Look {
-        geometry: Geometry { turns, straighten },
+        geometry: Geometry {
+            turns,
+            straighten,
+            ..Geometry::default()
+        },
         ..Look::default()
     };
     [
@@ -334,6 +339,7 @@ fn render_time_of_local_contrast_cold_and_cached() {
         geometry: Geometry {
             turns: 0,
             straighten: 120,
+            ..Geometry::default()
         },
         ..Look::default()
     };
@@ -659,6 +665,37 @@ fn render_time_of_1_and_8_range_masks() {
                 });
                 println!("    {count} {name} masks drag  {drag}");
             }
+        }
+    }
+}
+
+/// A 2 and a 45 megapixel photo, straightened alone and with a perspective on top.
+#[test]
+#[ignore = "slow: timing for the ADR, allocates about 360 MB"]
+fn render_time_of_a_2_and_a_45_megapixel_image_with_and_without_perspective() {
+    let straight = Geometry {
+        straighten: 120,
+        ..Geometry::default()
+    };
+    let tilted = Geometry {
+        perspective: Perspective {
+            vertical: 1000,
+            horizontal: -500,
+            ..Perspective::default()
+        },
+        ..straight
+    };
+    for (width, height) in [(1732, 1155), (8256, 5504)] {
+        let source = varied(width, height, PixelLayout::Bgr32);
+        for (name, geometry) in [("straighten", straight), ("perspective", tilted)] {
+            let look = Look {
+                geometry,
+                ..Look::default()
+            };
+            let time = measure(|| {
+                render_look(&source, &look).expect("render").expect("edited");
+            });
+            println!("{width}x{height} {name:12} {time}");
         }
     }
 }

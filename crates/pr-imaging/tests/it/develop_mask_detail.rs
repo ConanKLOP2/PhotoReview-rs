@@ -194,6 +194,7 @@ fn a_mask_stays_on_its_place_when_the_photo_is_turned() {
         recipe.geometry = Geometry {
             turns: 1,
             straighten: 0,
+            ..Geometry::default()
         };
         Look::of(&recipe)
     };
@@ -223,6 +224,7 @@ fn noise_taken_before_the_other_stages_stays_on_its_place_when_the_photo_is_turn
         recipe.geometry = Geometry {
             turns: 1,
             straighten: 0,
+            ..Geometry::default()
         };
         Look::of(&recipe)
     };

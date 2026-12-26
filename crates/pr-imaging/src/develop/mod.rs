@@ -5,8 +5,8 @@
 //! table per channel. [`Look`] is everything that changes the picture and [`render::render_look`] applies it to a
 //! [`crate::pixels::PixelBuffer`], for the screen and for the export alike: [`geometry`] shapes, the tables of [`lut`] and
 //! [`color`] paint; [`grade`], [`mix`], [`detail`], [`vignette`] and `grain` are further stages, and `lens` corrects
-//! what a lens did. [`RenderScale`] says how large the rendered buffer is compared with the photo. While a slider is dragged a large image
-//! is first reduced by [`proxy`].
+//! what a lens did, `perspective` what a tilted camera did, inside the shaping. [`RenderScale`] says how large the
+//! rendered buffer is compared with the photo. While a slider is dragged a large image is first reduced by [`proxy`].
 //!
 //! [`wide`] is the tone stage for pixels that also change by their place: haze removal, local contrast and surface detail
 //! ([`presence`], from the planes of [`analysis`], which [`plane_cache`] keeps for the screen), the corner light of the
@@ -25,6 +25,7 @@ pub mod lut;
 pub mod mask;
 pub mod mix;
 pub mod neutral;
+mod perspective;
 pub mod plane_cache;
 pub mod presence;
 pub mod proxy;
@@ -44,8 +45,8 @@ pub use lens::{DatabaseProfile, LensProfile, PROFILE_REACH, ProfileRefusal, Prof
 pub use pr_core::edit::recipe::{
     COLOR_BANDS, CROP_OFFSET_LIMIT, CROP_RATIO_LIMIT, CROP_SIZE_FULL, CURVE_MIN_GAP, CURVE_POINTS_MAX, CURVE_UNIT,
     ColorMix, CropRecipe, CropRect, Curves, Detail, DevelopTone, GRADING_BLENDING_LIMIT, GRADING_RANGES,
-    GRAIN_ROUGHNESS_DEFAULT, GRAIN_SIZE_DEFAULT, Geometry, Grading, Grain, LENS_MIDPOINT_LIMIT, LensRecipe, PointCurve,
-    Presence, RawRecipe, STRAIGHTEN_LIMIT, Vignette,
+    GRAIN_ROUGHNESS_DEFAULT, GRAIN_SIZE_DEFAULT, Geometry, Grading, Grain, LENS_MIDPOINT_LIMIT, LensRecipe,
+    Perspective, PointCurve, Presence, RawRecipe, STRAIGHTEN_LIMIT, Vignette,
 };
 
 /// Exposure limit in hundredths of an EV (`+-2 EV`).
@@ -122,7 +123,7 @@ impl ToneRecipe {
 /// The part of a recipe that changes the picture, in this order: spots, noise reduction, haze removal, local contrast and
 /// surface detail, corner light of the lens, masks, tone (with the curve of all channels, then the curve of each), colour
 /// mix, vibrance and saturation, colour grading, sharpening; lens
-/// geometry with straighten, crop, quarter turn; vignette; film grain.
+/// geometry, perspective with straighten, crop, quarter turn; vignette; film grain.
 ///
 /// A mask with a range is narrowed by a map of the colours of the photo ([`range`]), taken from the upright source with
 /// its spots applied, before noise reduction and every other stage, so that none of them moves what the range selects.
@@ -247,7 +248,8 @@ impl Look {
         *self == Self::default()
     }
 
-    /// The pixels are not only repainted: the photo is cropped, turned, straightened or bent by the lens correction.
+    /// The pixels are not only repainted: the photo is cropped, turned, straightened, corrected for perspective or bent by
+    /// the lens correction.
     pub fn reshapes(&self) -> bool {
         self.crop.is_some()
             || !self.geometry.is_neutral()
@@ -281,6 +283,13 @@ impl Look {
             .map_or((x, y), |positions| positions.shown(x, y))
     }
 
+    /// [`Look::source_point`] without the lens correction: the position in the upright photo as the lens correction
+    /// leaves it.
+    pub fn upright_point(&self, x: f64, y: f64, width: i32, height: i32) -> (f64, f64) {
+        self.positions(width, height)
+            .map_or((x, y), |positions| positions.upright(x, y))
+    }
+
     fn positions(&self, width: i32, height: i32) -> Option<geometry::Positions> {
         if width <= 0 || height <= 0 {
             return None;
@@ -290,9 +299,14 @@ impl Look {
         Some(geometry::Positions::of(width, height, rect, self.geometry).warped(warp))
     }
 
-    /// The whole straightened picture of a `width` x `height` photo, and the part of it that the crop keeps.
+    /// The whole straightened and corrected picture of a `width` x `height` photo, and the part of it that the crop
+    /// keeps.
     fn kept(&self, width: i32, height: i32) -> (CropRect, CropRect) {
-        let (width, height) = geometry::straightened_size(width, height, self.geometry.clamped().straighten);
+        let geometry = self.geometry.clamped();
+        let (width, height) = perspective::frame(width, height, geometry).map_or_else(
+            || geometry::straightened_size(width, height, geometry.straighten),
+            |frame| frame.size,
+        );
         let full = CropRect {
             x: 0,
             y: 0,

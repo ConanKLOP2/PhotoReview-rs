@@ -288,7 +288,11 @@ fn the_stage_is_told_where_each_pixel_lies_in_the_source() {
     for turns in 0..4 {
         for crop in [None, Some(crop)] {
             let look = Look {
-                geometry: Geometry { turns, straighten: 0 },
+                geometry: Geometry {
+                    turns,
+                    straighten: 0,
+                    ..Geometry::default()
+                },
                 crop,
                 ..Look::default()
             };

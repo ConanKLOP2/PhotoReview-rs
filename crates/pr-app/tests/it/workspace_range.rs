@@ -478,6 +478,7 @@ fn the_red_picture_follows_crop_turn_and_straighten() {
         geometry: Geometry {
             turns: 1,
             straighten: 700,
+            ..Geometry::default()
         },
         crop: Some(CropRecipe {
             ratio_width: 1,
@@ -862,6 +863,7 @@ fn a_pick_reads_the_colour_under_the_click_of_a_cropped_turned_and_straightened_
             geometry: Geometry {
                 turns: 1,
                 straighten: 700,
+                ..Geometry::default()
             },
             crop: Some(CropRecipe {
                 ratio_width: 1,

@@ -14,7 +14,11 @@ use pr_imaging::develop::Geometry;
 
 fn look(turns: i32) -> EditLook {
     EditLook {
-        geometry: Geometry { turns, straighten: 0 },
+        geometry: Geometry {
+            turns,
+            straighten: 0,
+            ..Geometry::default()
+        },
         ..EditLook::default()
     }
 }

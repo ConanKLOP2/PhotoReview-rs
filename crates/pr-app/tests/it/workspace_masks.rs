@@ -679,7 +679,11 @@ fn a_dragged_handle_follows_the_pointer_under_turns_crop_and_straighten() {
                 }),
             ] {
                 let look = EditLook::of(&EditRecipe {
-                    geometry: Geometry { turns, straighten },
+                    geometry: Geometry {
+                        turns,
+                        straighten,
+                        ..Geometry::default()
+                    },
                     crop,
                     ..EditRecipe::default()
                 });

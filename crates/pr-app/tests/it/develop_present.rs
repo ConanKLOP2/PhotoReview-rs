@@ -984,6 +984,7 @@ fn a_turned_photo_has_swapped_sides_also_at_full_size() {
         geometry: Geometry {
             turns: 1,
             straighten: 0,
+            ..Geometry::default()
         },
         ..EditLook::default()
     };
@@ -1006,7 +1007,11 @@ fn a_swap_reports_the_quarter_turns_from_the_picture_on_screen() {
     rig.show(0);
     let turned = |turns, exposure_value| EditLook {
         tone: exposure(exposure_value),
-        geometry: Geometry { turns, straighten: 0 },
+        geometry: Geometry {
+            turns,
+            straighten: 0,
+            ..Geometry::default()
+        },
         ..EditLook::default()
     };
 

@@ -125,7 +125,11 @@ fn a_turned_picture_gets_the_turned_vignette() {
     let upright = rendered(&source, &dark);
     for turns in 1..=3 {
         let turn = Look {
-            geometry: Geometry { turns, straighten: 0 },
+            geometry: Geometry {
+                turns,
+                straighten: 0,
+                ..Geometry::default()
+            },
             ..Look::default()
         };
         let turned_dark = Look {
@@ -163,6 +167,7 @@ fn the_vignette_follows_the_cropped_and_straightened_frame() {
         geometry: Geometry {
             turns: 0,
             straighten: 500,
+            ..Geometry::default()
         },
         ..dark.clone()
     };

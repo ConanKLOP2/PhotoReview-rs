@@ -338,7 +338,11 @@ fn the_handles_move_the_target_and_the_source_one_step_each() {
 fn a_spot_lands_under_the_pointer_of_a_turned_and_cropped_photo() {
     for turns in 0..4 {
         let recipe = EditRecipe {
-            geometry: Geometry { turns, straighten: 0 },
+            geometry: Geometry {
+                turns,
+                straighten: 0,
+                ..Geometry::default()
+            },
             crop: Some(CropRecipe {
                 ratio_width: 1,
                 ratio_height: 1,
