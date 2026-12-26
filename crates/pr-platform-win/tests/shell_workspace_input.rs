@@ -14,13 +14,14 @@ use std::sync::Arc;
 
 use overlay_fakes::{FakeShellWindow, FakeTextRenderer, RecordingDrawContext};
 use pr_app::input::primitives::{PointD, RectD, SizeD};
-use pr_app::services::render::{GpuImage, GpuImageCache, RenderError, TextTrimming};
+use pr_app::services::render::{ColorF, GpuImage, GpuImageCache, RenderError, TextTrimming};
 use pr_app::workspace::crop::CropPart;
 use pr_app::workspace::frame::{FrameAction, FrameInfo, action, build_scene};
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::{Chrome, WorkspaceModule, WorkspaceView, compute};
+use pr_app::workspace::palette::WorkspacePalette;
 use pr_app::workspace::panels::{PanelKind, crop, develop, navigator};
-use pr_app::workspace::scene::{GroupId, ItemKind, Scene, SceneItem, WidgetId};
+use pr_app::workspace::scene::{GroupId, IconKind, ItemKind, Scene, SceneItem, WidgetId};
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_platform_win::host::contracts::{ShellCursor, ShellWindowApi, WindowMessage, WindowMessageHandler};
@@ -342,6 +343,145 @@ fn classic_takes_only_a_press_on_the_switch_button() {
     assert_eq!(rig.at(WM_LBUTTONDOWN, centre), Some(0));
     assert_eq!(rig.at(WM_LBUTTONUP, centre), Some(0));
     assert_eq!(rig.performed(), [FrameAction::SwitchLayout]);
+}
+
+#[test]
+fn the_classic_switch_button_keeps_its_rounded_fills() {
+    let scene = build_scene(&info(LayoutChoice::Classic), CLIENT, 1.0, Some(TOOLBAR));
+    let id = scene.items().next().expect("switch button").0.id;
+    let palette = WorkspacePalette::default();
+    let tint = |a: f32, color: ColorF| ColorF { a, ..color };
+    for (hover, pressed, over) in [
+        (None, None, None),
+        (Some(id), None, Some(tint(0.15, palette.text))),
+        (Some(id), Some(id), Some(tint(0.5, palette.accent))),
+    ] {
+        let mut context = RecordingDrawContext::new();
+
+        paint(&mut context, None, &scene, hover, pressed, &FakeTextRenderer::new());
+
+        let rounded: Vec<ColorF> = context
+            .fills
+            .iter()
+            .filter(|fill| fill.rounded)
+            .map(|fill| fill.color)
+            .collect();
+        let expected: Vec<ColorF> = [palette.bar].into_iter().chain(over).collect();
+        assert_eq!(rounded, expected, "{hover:?} {pressed:?}");
+    }
+}
+
+#[test]
+fn the_workspace_draws_the_new_looks() {
+    let layout = compute(CLIENT, 1.0, &info(LayoutChoice::Workspace).chrome);
+    let develop_button = area(10.0, 50.0, 100.0, 24.0);
+    let primary = area(10.0, 110.0, 200.0, 24.0);
+    let progress = area(10.0, 150.0, 200.0, 24.0);
+    let slider = area(10.0, 190.0, 200.0, 24.0);
+    let active_button = area(10.0, 230.0, 100.0, 24.0);
+    let button = |text: &str| ItemKind::Button {
+        text: text.to_owned(),
+        active: false,
+    };
+    let develop_owner = PanelKind::Develop.owner();
+    let items = [
+        (develop_owner, develop_button, button("Auto")),
+        (
+            PanelKind::ToolSort.owner(),
+            area(10.0, 80.0, 100.0, 24.0),
+            button("Sort"),
+        ),
+        (
+            develop_owner,
+            area(120.0, 50.0, 24.0, 24.0),
+            ItemKind::Icon {
+                icon: IconKind::Settings,
+                active: false,
+            },
+        ),
+        (develop_owner, primary, ItemKind::Primary { text: "Go".to_owned() }),
+        (develop_owner, progress, ItemKind::Progress { fraction: Some(0.5) }),
+        (
+            develop_owner,
+            slider,
+            ItemKind::Slider {
+                value: 0.5,
+                min: 0.0,
+                max: 1.0,
+            },
+        ),
+        (
+            develop_owner,
+            active_button,
+            ItemKind::Button {
+                text: "Active".to_owned(),
+                active: true,
+            },
+        ),
+    ];
+    let mut scene = Scene::default();
+    let mut slider_id = None;
+    for (index, (owner, rect, kind)) in (0..).zip(items) {
+        let id = WidgetId { owner, index };
+        if rect == slider {
+            slider_id = Some(id);
+        }
+        scene.push(SceneItem {
+            id,
+            rect,
+            kind,
+            enabled: true,
+        });
+    }
+    let palette = WorkspacePalette::default();
+    let mut context = RecordingDrawContext::new();
+
+    paint(
+        &mut context,
+        Some(&layout),
+        &scene,
+        slider_id,
+        None,
+        &FakeTextRenderer::new(),
+    );
+
+    let rounded: Vec<(RectD, ColorF)> = context
+        .fills
+        .iter()
+        .filter(|fill| fill.rounded)
+        .map(|fill| (fill.rect, fill.color))
+        .collect();
+    assert_eq!(
+        rounded,
+        [
+            (develop_button, palette.button),
+            (primary, palette.primary),
+            (area(10.0, 160.0, 200.0, 4.0), palette.canvas),
+            (area(10.0, 160.0, 100.0, 4.0), palette.primary),
+            (active_button, palette.button_active),
+        ]
+    );
+    let ink = |label: &str| {
+        context
+            .texts
+            .iter()
+            .find(|(text, ..)| text == label)
+            .map(|(_, _, color, _)| *color)
+    };
+    assert_eq!(ink("Go"), Some(palette.primary_text));
+    assert_eq!(ink("Active"), Some(palette.bright));
+    let knob = context
+        .fills
+        .iter()
+        .find(|fill| fill.color == palette.bright)
+        .expect("lit knob");
+    assert_eq!((knob.rect.y, knob.rect.height), (slider.y, slider.height));
+    assert!(
+        context
+            .fills
+            .iter()
+            .any(|fill| fill.color == palette.accent && fill.rect == area(10.0, 200.5, 200.0, 3.0))
+    );
 }
 
 #[test]

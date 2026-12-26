@@ -13,7 +13,7 @@ use pr_app::viewmodels::edit::{CurveChannel, CurvePoint};
 use pr_app::workspace::crop::{CropPart, grid_lines};
 use pr_app::workspace::layout::{FILMSTRIP_HEADER, WorkspaceLayout};
 use pr_app::workspace::palette::WorkspacePalette;
-use pr_app::workspace::panels::{PanelKind, crop, curve, mask_overlay, navigator, upright_guides};
+use pr_app::workspace::panels::{PanelKind, Slot, crop, curve, mask_overlay, navigator, upright_guides};
 use pr_app::workspace::scene::{HistogramBins, IconKind, ItemKind, SLIDER_KNOB_WIDTH, Scene, SceneItem, WidgetId};
 use pr_core::edit::recipe::CURVE_UNIT;
 use pr_imaging::pixels::PixelBuffer;
@@ -33,6 +33,15 @@ const MARK_GAP: f64 = 6.0;
 const GLYPH_SIZE: f64 = 16.0;
 /// Corner radius of the switch button in Classic, where it lies over the photo beside the toolbar.
 const CLASSIC_RADIUS: f64 = 10.0;
+/// Corner radius of the filled buttons of the panels.
+const BUTTON_RADIUS: f64 = 4.0;
+/// Alpha of the accent over an active flat button under the pointer; without the pointer it is half.
+const ACTIVE_HOVER_ALPHA: f32 = 0.65;
+/// Height and corner radius of the track of a progress bar.
+const PROGRESS_HEIGHT: f64 = 4.0;
+const PROGRESS_RADIUS: f64 = 2.0;
+/// The width of the block of a progress bar without a known share, as a share of the track.
+const PROGRESS_UNKNOWN: f64 = 0.3;
 /// The navigator's picture and its drag area may differ by this much (preview size rounding) and still be one shape.
 const SHAPE_TOLERANCE: f64 = 1.0;
 
@@ -340,6 +349,82 @@ pub fn paint_mask(
     let _ = context.pop_clip();
 }
 
+/// The item belongs to a panel of the side columns, where a button is filled.
+fn on_side_panel(owner: u16) -> bool {
+    PanelKind::from_owner(owner).map(PanelKind::slot).is_some_and(|slot| {
+        !matches!(
+            slot,
+            Slot::Toolbar | Slot::FilterBar | Slot::Grid | Slot::Film | Slot::Photo
+        )
+    })
+}
+
+/// The fill of a button of a side panel.
+fn button_fill(palette: &WorkspacePalette, enabled: bool, active: bool, hover: bool, pressed: bool) -> ColorF {
+    if !enabled {
+        ColorF {
+            a: DISABLED_ALPHA,
+            ..palette.button
+        }
+    } else if pressed {
+        palette.button_pressed
+    } else {
+        match (active, hover) {
+            (true, true) => palette.button_active_hover,
+            (true, false) => palette.button_active,
+            (false, true) => palette.button_hover,
+            (false, false) => palette.button,
+        }
+    }
+}
+
+/// The text of an enabled button: the active greys are too light for the usual one.
+fn button_ink(palette: &WorkspacePalette, active: bool, pressed: bool) -> ColorF {
+    if active && !pressed {
+        palette.bright
+    } else {
+        palette.text
+    }
+}
+
+/// The fill and the text of a [`ItemKind::Primary`] button.
+fn primary_colors(palette: &WorkspacePalette, enabled: bool, hover: bool, pressed: bool) -> (ColorF, ColorF) {
+    let fill = if !enabled {
+        ColorF {
+            a: DISABLED_ALPHA,
+            ..palette.primary
+        }
+    } else if pressed {
+        palette.primary_pressed
+    } else if hover {
+        palette.primary_hover
+    } else {
+        palette.primary
+    };
+    let ink = ColorF {
+        a: if enabled {
+            palette.primary_text.a
+        } else {
+            DISABLED_ALPHA
+        },
+        ..palette.primary_text
+    };
+    (fill, ink)
+}
+
+/// The track of a progress bar in `bounds` and the bar in it.
+fn progress_rects(bounds: RectD, fraction: Option<f32>) -> (RectD, RectD) {
+    let track = centred(bounds, bounds.width, PROGRESS_HEIGHT);
+    let bar = match fraction {
+        Some(share) => {
+            let share = if share.is_nan() { 0.0 } else { share.clamp(0.0, 1.0) };
+            rect(track.x, track.y, track.width * f64::from(share), track.height)
+        }
+        None => centred(track, track.width * PROGRESS_UNKNOWN, track.height),
+    };
+    (track, bar)
+}
+
 fn paint_item(
     context: &mut dyn DrawContext,
     item: &SceneItem,
@@ -363,16 +448,26 @@ fn paint_item(
         ItemKind::Row { .. } => Some(false),
         _ => None,
     };
+    // Frame, toolbar and filter bar buttons, icons and rows stay flat.
+    let filled = !classic && matches!(item.kind, ItemKind::Button { .. }) && on_side_panel(item.id.owner);
+    let label_ink = match active {
+        Some(true) if item.enabled && !classic && (filled || hover) => button_ink(palette, true, pressed),
+        _ => ink,
+    };
     if let Some(active) = active {
         let fill = if active || pressed {
+            let lighter = active && hover && !pressed && !classic;
             Some(ColorF {
-                a: 0.5,
+                a: if lighter { ACTIVE_HOVER_ALPHA } else { 0.5 },
                 ..palette.accent
             })
         } else {
             hover.then_some(tint)
         };
-        if classic {
+        if filled {
+            let fill = button_fill(palette, item.enabled, active, hover, pressed);
+            context.fill_rounded_rectangle(item.rect, BUTTON_RADIUS, fill);
+        } else if classic {
             // Opaque: in Classic the switch button lies over the photo.
             context.fill_rounded_rectangle(item.rect, CLASSIC_RADIUS, palette.bar);
             if let Some(fill) = fill {
@@ -383,13 +478,13 @@ fn paint_item(
         }
     }
     match &item.kind {
-        ItemKind::Button { text: label, .. } => paint_label(context, label, item.rect, ink, text),
+        ItemKind::Button { text: label, .. } => paint_label(context, label, item.rect, label_ink, text),
         ItemKind::Row { text: label } => {
             let width = (item.rect.width - 2.0 * MARK_GAP).max(0.0);
             let inner = rect(item.rect.x + MARK_GAP, item.rect.y, width, item.rect.height);
             paint_line(context, label, inner, ink, text);
         }
-        ItemKind::Icon { icon, .. } => paint_icon(context, *icon, item.rect, ink, text),
+        ItemKind::Icon { icon, .. } => paint_icon(context, *icon, item.rect, label_ink, text),
         ItemKind::Handle => {
             if hover || pressed {
                 context.fill_rectangle(item.rect, tint);
@@ -404,6 +499,9 @@ fn paint_item(
         ItemKind::Label { text: label } => paint_line(context, label, item.rect, ink, text),
         ItemKind::Header { text: label, open } => {
             context.fill_rectangle(item.rect, palette.canvas);
+            if hover && item.enabled {
+                context.fill_rectangle(item.rect, tint);
+            }
             let mark = rect(item.rect.x + MARK_GAP, item.rect.y, 8.0, item.rect.height);
             context.fill_rectangle(centred(mark, 8.0, 2.0), ink);
             if !open {
@@ -414,6 +512,9 @@ fn paint_item(
             paint_line(context, label, title, ink, text);
         }
         ItemKind::Check { text: label, checked } => {
+            if hover && item.enabled {
+                context.fill_rectangle(item.rect, tint);
+            }
             let side = rect(item.rect.x, item.rect.y, CHECK_SIDE, item.rect.height);
             let square = centred(side, CHECK_SIDE, CHECK_SIDE);
             context.draw_rectangle(square, ink, 1.0);
@@ -425,12 +526,14 @@ fn paint_item(
             paint_line(context, label, name, ink, text);
         }
         ItemKind::Slider { value, min, max } => {
-            let track = centred(item.rect, item.rect.width, 2.0);
+            let lit = item.enabled && (hover || pressed);
+            let track = centred(item.rect, item.rect.width, if lit { 3.0 } else { 2.0 });
             context.fill_rectangle(track, palette.accent);
             let share = if max > min { (value - min) / (max - min) } else { 0.0 };
             let share = if share.is_finite() { share.clamp(0.0, 1.0) } else { 0.0 };
             let x = item.rect.x + share * (item.rect.width - SLIDER_KNOB_WIDTH).max(0.0);
-            context.fill_rectangle(rect(x, item.rect.y, SLIDER_KNOB_WIDTH, item.rect.height), ink);
+            let knob = if lit { palette.bright } else { ink };
+            context.fill_rectangle(rect(x, item.rect.y, SLIDER_KNOB_WIDTH, item.rect.height), knob);
         }
         ItemKind::Star { filled } => {
             let glyph = if *filled { "\u{2605}" } else { "\u{2606}" };
@@ -468,6 +571,18 @@ fn paint_item(
             paint_curve_points(context, points, *selected, item.rect, color, palette);
         }
         ItemKind::Outline => context.draw_rectangle(item.rect, palette.text, 1.0),
+        ItemKind::Primary { text: label } => {
+            let (fill, ink) = primary_colors(palette, item.enabled, hover, pressed);
+            context.fill_rounded_rectangle(item.rect, BUTTON_RADIUS, fill);
+            paint_label(context, label, item.rect, ink, text);
+        }
+        ItemKind::Progress { fraction } => {
+            let (track, bar) = progress_rects(item.rect, *fraction);
+            context.fill_rounded_rectangle(track, PROGRESS_RADIUS, palette.canvas);
+            if bar.width > 0.0 {
+                context.fill_rounded_rectangle(bar, PROGRESS_RADIUS, palette.primary);
+            }
+        }
         ItemKind::DragArea | ItemKind::PaintArea | ItemKind::CropPart(_) => {}
     }
 }
@@ -659,5 +774,85 @@ fn paint_icon(context: &mut dyn DrawContext, icon: IconKind, bounds: RectD, colo
                 context.fill_rectangle(rect(all.x + knob, all.y + row - 2.0, 3.0, 6.0), color);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WCAG contrast of two opaque greys.
+    fn contrast(a: ColorF, b: ColorF) -> f64 {
+        let luminance = |color: ColorF| {
+            assert!(color.r == color.g && color.g == color.b && color.a == 1.0, "{color:?}");
+            let level = f64::from(color.r);
+            if level <= 0.040_45 {
+                level / 12.92
+            } else {
+                ((level + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn every_state_of_a_panel_button_has_its_own_fill() {
+        let palette = WorkspacePalette::default();
+        let fill = |enabled, active, hover, pressed| button_fill(&palette, enabled, active, hover, pressed);
+        let states = [
+            fill(false, false, false, false),
+            fill(true, false, false, true),
+            fill(true, true, true, false),
+            fill(true, true, false, false),
+            fill(true, false, true, false),
+            fill(true, false, false, false),
+        ];
+        for (index, state) in states.iter().enumerate() {
+            assert!(!states[index + 1..].contains(state), "{index}: {state:?}");
+        }
+        assert_eq!(fill(false, true, true, true), states[0], "disabled comes first");
+        assert_eq!(fill(true, true, true, true), states[1], "then pressed");
+    }
+
+    #[test]
+    fn the_text_of_an_enabled_button_stands_out_from_its_fill() {
+        let palette = WorkspacePalette::default();
+        for active in [false, true] {
+            for hover in [false, true] {
+                for pressed in [false, true] {
+                    let fill = button_fill(&palette, true, active, hover, pressed);
+                    let ratio = contrast(button_ink(&palette, active, pressed), fill);
+                    assert!(ratio >= 4.5, "{active} {hover} {pressed}: {ratio}");
+                }
+            }
+        }
+        for (hover, pressed) in [(false, false), (true, false), (false, true)] {
+            let (fill, ink) = primary_colors(&palette, true, hover, pressed);
+            let ratio = contrast(ink, fill);
+            assert!(ratio >= 4.5, "{hover} {pressed}: {ratio}");
+        }
+    }
+
+    #[test]
+    fn a_progress_bar_is_as_wide_as_its_share() {
+        let bounds = rect(10.0, 20.0, 200.0, 24.0);
+        for (share, width) in [(0.0, 0.0), (0.5, 100.0), (1.0, 200.0), (2.0, 200.0), (f32::NAN, 0.0)] {
+            let (track, bar) = progress_rects(bounds, Some(share));
+            assert_eq!(track, rect(10.0, 30.0, 200.0, 4.0));
+            assert_eq!(bar, rect(10.0, 30.0, width, 4.0), "{share}");
+        }
+        assert_eq!(progress_rects(bounds, None).1, rect(80.0, 30.0, 60.0, 4.0));
+    }
+
+    #[test]
+    fn only_the_side_columns_fill_their_buttons() {
+        assert!(on_side_panel(PanelKind::Develop.owner()));
+        assert!(on_side_panel(PanelKind::Filters.owner()));
+        assert!(on_side_panel(PanelKind::Export.owner()));
+        assert!(!on_side_panel(PanelKind::ToolSort.owner()));
+        assert!(!on_side_panel(PanelKind::FilterBar.owner()));
+        // The frame's own items.
+        assert!(!on_side_panel(1));
     }
 }

@@ -103,6 +103,14 @@ pub enum ItemKind {
     },
     /// A strip or tab that opens or closes a panel.
     Handle,
+    /// The main button of a panel.
+    Primary {
+        text: String,
+    },
+    /// The bar of a running task: the share done, `None` while it is unknown. It takes no pointer.
+    Progress {
+        fraction: Option<f32>,
+    },
 }
 
 /// The icons made of rectangles.
@@ -121,7 +129,10 @@ pub enum IconKind {
 impl ItemKind {
     /// Reacts to the pointer.
     pub fn is_interactive(&self) -> bool {
-        !matches!(self, Self::Label { .. } | Self::Histogram { .. } | Self::Outline)
+        !matches!(
+            self,
+            Self::Label { .. } | Self::Histogram { .. } | Self::Outline | Self::Progress { .. }
+        )
     }
 
     /// Follows the pointer while the left button is held.
@@ -250,5 +261,53 @@ impl Scene {
     /// Items in paint order, each with the area it is clipped to.
     pub fn items(&self) -> impl Iterator<Item = (&SceneItem, Option<RectD>)> {
         self.items.iter().map(|(item, group)| (item, self.clip_of(*group)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::primitives::PointerButton;
+    use crate::workspace::interact::{Outcome, PointerEvent, PointerMachine};
+
+    fn click(kind: ItemKind) -> (bool, Outcome, Outcome) {
+        let mut scene = Scene::default();
+        scene.push(SceneItem {
+            id: WidgetId { owner: 1, index: 0 },
+            rect: RectD {
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 20.0,
+            },
+            kind,
+            enabled: true,
+        });
+        let at = PointD { x: 5.0, y: 5.0 };
+        let down = PointerEvent::Down {
+            button: PointerButton::Left,
+            clicks: 1,
+            ctrl: false,
+            shift: false,
+        };
+        let mut machine = PointerMachine::default();
+        let pressed = machine.handle(&scene, down, at);
+        let released = machine.handle(&scene, PointerEvent::Up, at);
+        (scene.hit(at).is_some(), pressed, released)
+    }
+
+    #[test]
+    fn a_primary_button_is_clicked_and_a_progress_bar_is_not() {
+        let id = WidgetId { owner: 1, index: 0 };
+        let primary = ItemKind::Primary { text: "p".to_owned() };
+        assert!(!primary.drags() && !primary.takes_double_click());
+        let (hit, pressed, released) = click(primary);
+        assert!(hit);
+        assert_eq!(pressed, Outcome::Pressed(id));
+        assert!(matches!(released, Outcome::Click { id: clicked, .. } if clicked == id));
+
+        let (hit, pressed, released) = click(ItemKind::Progress { fraction: Some(0.5) });
+        assert!(hit, "it covers what is under it");
+        assert_eq!((pressed, released), (Outcome::None, Outcome::None));
     }
 }
