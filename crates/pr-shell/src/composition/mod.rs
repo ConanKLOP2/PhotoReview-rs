@@ -7,6 +7,9 @@ pub mod factories;
 
 // The shared service graph (`registry`, `main_view_model`), the production text/format adapters, the OS seams and the glue to the shell start-up (`graph`).
 pub mod adapters;
+/// The engine of the local AI tools (the worker process is Windows only).
+#[cfg(windows)]
+pub mod ai;
 /// The production `GraphBuilder` (needs the shell host services, so Windows only like `startup`).
 #[cfg(windows)]
 pub mod graph;

@@ -9,17 +9,22 @@ use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTAT
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WindowsPhysicalMemory;
 
-/// `(ullTotalPhys, ullAvailPhys)` of the machine, or `None` when `GlobalMemoryStatusEx` fails.
-fn read_status() -> Option<(u64, u64)> {
+/// `(ullTotalPhys, ullAvailPhys, ullAvailPageFile)` of the machine, or `None` when `GlobalMemoryStatusEx` fails.
+fn read_status() -> Option<(u64, u64, u64)> {
     let mut status = MEMORYSTATUSEX {
         dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
         ..Default::default()
     };
     // SAFETY: `status` is a live, writable MEMORYSTATUSEX whose `dwLength` was set to its size as the API requires; the call writes only inside it.
     match unsafe { GlobalMemoryStatusEx(&mut status) } {
-        Ok(()) => Some((status.ullTotalPhys, status.ullAvailPhys)),
+        Ok(()) => Some((status.ullTotalPhys, status.ullAvailPhys, status.ullAvailPageFile)),
         Err(_) => None,
     }
+}
+
+/// Rust-only: `(ullAvailPhys, ullAvailPageFile)`, the free RAM and the memory this process can still commit.
+pub fn free_ram_and_commit() -> Option<(u64, u64)> {
+    read_status().map(|(_, ram, commit)| (ram, commit))
 }
 
 /// `u64` to `i64`, saturating at `i64::MAX` (a byte count above 8 EiB cannot occur, but the cast must never wrap negative: negative means "unknown").
@@ -38,7 +43,7 @@ pub fn memory_info_from_status(total_phys: u64, avail_phys: u64) -> MemoryInfo {
 impl PhysicalMemorySource for WindowsPhysicalMemory {
     /// `ullTotalPhys` as `i64` (saturating); `0` when the call fails.
     fn total_available_memory_bytes(&self) -> i64 {
-        read_status().map_or(0, |(total, _)| saturating_i64(total))
+        read_status().map_or(0, |(total, _, _)| saturating_i64(total))
     }
 }
 
@@ -50,7 +55,7 @@ impl MemoryInfoSource for WindowsPhysicalMemory {
                 total_available: 0,
                 load: 0,
             },
-            |(total, available)| memory_info_from_status(total, available),
+            |(total, available, _)| memory_info_from_status(total, available),
         )
     }
 }

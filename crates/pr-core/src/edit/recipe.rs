@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use super::local::Locals;
+use super::blob_store::BlobKey;
+use super::local::{Locals, MAX_MODEL_NAME};
 
 /// Exposure is in hundredths of an EV: ±2 EV.
 pub const EXPOSURE_LIMIT: i32 = 200;
@@ -26,6 +27,9 @@ pub const PERSPECTIVE_ANGLE_LIMIT: i16 = 2500;
 /// The range of a stored perspective focal length, in hundredths of the half diagonal; 0 stands for 125.
 pub const PERSPECTIVE_FOCAL_MIN: i16 = 100;
 pub const PERSPECTIVE_FOCAL_MAX: i16 = 1000;
+
+/// The most of the denoised picture that AI noise reduction mixes in, percent.
+pub const AI_NOISE_STRENGTH_MAX: u8 = 100;
 
 /// Sharpening amount, percent: `0..=150`.
 pub const SHARPEN_LIMIT: i32 = 150;
@@ -605,6 +609,39 @@ impl RawRecipe {
     }
 }
 
+/// AI noise reduction of a RAW: the stored denoised picture and how much of it shows. The picture was made from one
+/// photo, so it is no part of [`DevelopTone`] and no preset, paste or batch edit can carry it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiNoise {
+    /// The denoised picture in `edit-blobs`.
+    pub base: BlobKey,
+    /// Id of the model that made it; `1..=`[`MAX_MODEL_NAME`] bytes, as is `version`.
+    pub model: String,
+    pub version: String,
+    /// `0..=100`. At 0 nothing of it shows; the picture stays named, so that the strength can be raised again.
+    pub strength: u8,
+}
+
+impl AiNoise {
+    /// A model id or version that can be stored.
+    pub(super) fn is_name(name: &str) -> bool {
+        !name.is_empty() && name.len() <= MAX_MODEL_NAME
+    }
+
+    /// The form a recipe keeps: the strength inside its range, `None` when a name cannot be stored. One that is in that
+    /// form stays shared.
+    pub(super) fn canonical(held: Option<&Arc<Self>>) -> Option<Arc<Self>> {
+        let held = held.filter(|noise| Self::is_name(&noise.model) && Self::is_name(&noise.version))?;
+        if held.strength <= AI_NOISE_STRENGTH_MAX {
+            return Some(Arc::clone(held));
+        }
+        Some(Arc::new(Self {
+            strength: AI_NOISE_STRENGTH_MAX,
+            ..Self::clone(held)
+        }))
+    }
+}
+
 /// The crop of one photo, all integers, applied to the upright image (orientation already applied). The values are relative, so a
 /// preview, the full-size image and an export keep the same part (to within a pixel of rounding). A value outside its range is
 /// clamped by [`CropRecipe::clamped`]. The default keeps the whole image.
@@ -837,6 +874,7 @@ pub struct DevelopSet {
     pub geometry: Geometry,
     pub lens: LensRecipe,
     pub raw: RawRecipe,
+    pub ai_noise: Option<Arc<AiNoise>>,
 }
 
 impl DevelopSet {
@@ -848,6 +886,7 @@ impl DevelopSet {
             geometry: self.geometry.clamped(),
             lens: self.lens.clamped(),
             raw: self.raw.clamped(),
+            ai_noise: AiNoise::canonical(self.ai_noise.as_ref()),
         }
     }
 
@@ -871,6 +910,9 @@ pub struct EditRecipe {
     pub lens: LensRecipe,
     /// Develop from the sensor data of a RAW.
     pub raw: RawRecipe,
+    /// Shared, as the recipe is held by value in several enums. One of strength 0 shows nothing but is not neutral: it
+    /// has to stay stored.
+    pub ai_noise: Option<Arc<AiNoise>>,
     /// The masks; `None` when there are none. `edits.json` holds only the key of their file, so a recipe read from it
     /// has `None` until somebody loads that file.
     pub locals: Option<Arc<Locals>>,
@@ -891,6 +933,7 @@ impl EditRecipe {
             geometry,
             lens,
             raw,
+            ai_noise,
             locals: _,
         } = self;
         DevelopSet {
@@ -898,6 +941,7 @@ impl EditRecipe {
             geometry: *geometry,
             lens: *lens,
             raw: *raw,
+            ai_noise: ai_noise.clone(),
         }
     }
 
@@ -914,6 +958,7 @@ impl EditRecipe {
             geometry: self.geometry.clamped(),
             lens: self.lens.clamped(),
             raw: self.raw.clamped(),
+            ai_noise: AiNoise::canonical(self.ai_noise.as_ref()),
             locals: self.locals.clone().filter(|locals| !locals.is_empty()),
         }
     }

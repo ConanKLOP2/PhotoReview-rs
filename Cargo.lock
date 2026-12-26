@@ -291,6 +291,7 @@ dependencies = [
 name = "pr-shell"
 version = "0.1.0"
 dependencies = [
+ "pr-ai",
  "pr-app",
  "pr-core",
  "pr-imaging",
@@ -300,6 +301,7 @@ dependencies = [
  "pr-platform-win",
  "pr-test-support",
  "pr-turbojpeg",
+ "serde_json",
 ]
 
 [[package]]

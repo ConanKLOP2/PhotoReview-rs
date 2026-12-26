@@ -18,19 +18,30 @@
 //! `locals` is not one of these values: it names the file of the local adjustments
 //! ([`LocalsKey`](super::local_store::LocalsKey)), is written only when there are some, and needs `process` 2. In a
 //! stored version ([`versions`](super::versions)) it needs `process` 3.
+//!
+//! `ai_noise` is an object that names the denoised picture of a RAW and its strength, and needs `process` 7 (5 is not
+//! used), in an entry and in a stored version alike. A field missing, unknown or out of range makes the whole object
+//! [`Unreadable`].
+//!
+//! ```json
+//! {"ai_noise": {"base": "<64 hex>", "model": "name", "version": "1", "strength": 60}, "process": 7}
+//! ```
 
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
+use super::blob_store::BlobKey;
 use super::local_store::LocalsKey;
 use super::recipe::{
-    COLOR_BANDS, CURVE_POINTS_MAX, CURVE_UNIT, ColorMix, Curves, Detail, DevelopSet, DevelopTone, GRADING_RANGES,
-    Geometry, Grading, Grain, LensRecipe, Perspective, PointCurve, Presence, RawRecipe, Vignette,
+    AI_NOISE_STRENGTH_MAX, AiNoise, COLOR_BANDS, CURVE_POINTS_MAX, CURVE_UNIT, ColorMix, Curves, Detail, DevelopSet,
+    DevelopTone, GRADING_RANGES, Geometry, Grading, Grain, LensRecipe, Perspective, PointCurve, Presence, RawRecipe,
+    Vignette,
 };
 
-/// The newest `process` this build renders.
-const NEWEST_PROCESS: u64 = 6;
+/// The newest `process` this build reads. `ai_noise` (7) is read and kept but not rendered yet: no release may be made
+/// before view and export render it, or a stored strength would be shown and exported as noise without a warning.
+const NEWEST_PROCESS: u64 = 7;
 /// The `process` of a stored version with local adjustments. The builds before versions held them read 2 and would apply
 /// such a version with the adjustments the photo has.
 const VERSION_LOCALS_PROCESS: u64 = 3;
@@ -44,6 +55,8 @@ const RAW_PROCESS: u64 = 3;
 const PROFILE_PROCESS: u64 = 4;
 /// A build without perspective would show and export a crop on the wrong frame.
 const PERSPECTIVE_PROCESS: u64 = 6;
+/// A build without AI noise reduction would show and export the noisy photo.
+const AI_NOISE_PROCESS: u64 = 7;
 
 const HIGHLIGHTS: &str = "highlights";
 const SHADOWS: &str = "shadows";
@@ -115,7 +128,14 @@ const RAW_RECOVERY: &str = "raw_recovery";
 const LENS_PROFILE: &str = "lens_profile";
 const PROCESS: &str = "process";
 const LOCALS: &str = "locals";
-const KNOWN: [&str; 58] = [
+const AI_NOISE: &str = "ai_noise";
+const AI_BASE: &str = "base";
+const AI_MODEL: &str = "model";
+const AI_VERSION: &str = "version";
+const AI_STRENGTH: &str = "strength";
+/// The fields of `ai_noise`.
+const AI_NOISE_KEYS: [&str; 4] = [AI_BASE, AI_MODEL, AI_VERSION, AI_STRENGTH];
+const KNOWN: [&str; 59] = [
     HIGHLIGHTS,
     SHADOWS,
     WHITES,
@@ -174,6 +194,7 @@ const KNOWN: [&str; 58] = [
     PERSP_SCALE,
     PERSP_X,
     PERSP_Y,
+    AI_NOISE,
 ];
 
 /// The object cannot be used by this build.
@@ -281,8 +302,57 @@ pub(super) fn read_up_to(develop: &Value, newest: u64) -> Result<DevelopSet, Unr
         geometry,
         lens,
         raw,
+        ai_noise: read_ai_noise(fields)?,
     }
     .clamped())
+}
+
+/// The AI noise reduction of `fields`, with exactly its four fields. Nothing is clamped: a strength or a name outside
+/// the range was not written by a build of this `process`.
+fn read_ai_noise(fields: &Map<String, Value>) -> Result<Option<Arc<AiNoise>>, Unreadable> {
+    let Some(value) = fields.get(AI_NOISE) else {
+        return Ok(None);
+    };
+    let object = value.as_object().ok_or(Unreadable)?;
+    if object.keys().any(|key| !AI_NOISE_KEYS.contains(&key.as_str())) {
+        return Err(Unreadable);
+    }
+    let name = |key: &str| {
+        object
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|name| AiNoise::is_name(name))
+            .map(str::to_owned)
+            .ok_or(Unreadable)
+    };
+    Ok(Some(Arc::new(AiNoise {
+        base: object
+            .get(AI_BASE)
+            .and_then(Value::as_str)
+            .and_then(BlobKey::parse)
+            .ok_or(Unreadable)?,
+        model: name(AI_MODEL)?,
+        version: name(AI_VERSION)?,
+        strength: object
+            .get(AI_STRENGTH)
+            .and_then(Value::as_u64)
+            .and_then(|strength| u8::try_from(strength).ok())
+            .filter(|&strength| strength <= AI_NOISE_STRENGTH_MAX)
+            .ok_or(Unreadable)?,
+    })))
+}
+
+fn write_ai_noise(fields: &mut Map<String, Value>, noise: Option<&AiNoise>) {
+    let Some(noise) = noise else {
+        fields.remove(AI_NOISE);
+        return;
+    };
+    let mut object = Map::new();
+    object.insert(AI_BASE.into(), noise.base.to_hex().into());
+    object.insert(AI_MODEL.into(), noise.model.as_str().into());
+    object.insert(AI_VERSION.into(), noise.version.as_str().into());
+    object.insert(AI_STRENGTH.into(), noise.strength.into());
+    fields.insert(AI_NOISE.into(), Value::Object(object));
 }
 
 /// The key of the local adjustments of `develop`; anything else than a key is unreadable.
@@ -325,6 +395,7 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
         geometry,
         lens,
         raw,
+        ai_noise,
     } = set.clamped();
     for (key, value) in [
         (HIGHLIGHTS, tone.highlights),
@@ -417,6 +488,7 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
             fields.insert(key.into(), ranges.to_vec().into());
         }
     }
+    write_ai_noise(fields, ai_noise.as_deref());
     // Absent means the first process.
     match needed_process(set).max(locals_process(fields)) {
         1 => {
@@ -431,7 +503,8 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
 /// The smallest `process` whose builds show `set` as the user saw it; a build reads nothing above its own. A value whose
 /// loss gives a less finished version of the same picture stays at 1. One whose loss would bring back something removed,
 /// drop a local edit or need another decode needs a higher number: developing from sensor data does, and so do the
-/// local adjustments ([`locals_process`]) and perspective, without which a crop lies on another frame.
+/// local adjustments ([`locals_process`]), perspective, without which a crop lies on another frame, and AI noise
+/// reduction.
 fn needed_process(set: &DevelopSet) -> u64 {
     let raw = set.raw.clamped();
     let tilted = !set.geometry.perspective.is_neutral();
@@ -440,6 +513,8 @@ fn needed_process(set: &DevelopSet) -> u64 {
         (raw.is_on(), RAW_PROCESS),
         (raw.profile > 0, PROFILE_PROCESS),
         (tilted, PERSPECTIVE_PROCESS),
+        // At strength 0 too: the picture stays named, and only a build that knows the key vouches for it.
+        (AiNoise::canonical(set.ai_noise.as_ref()).is_some(), AI_NOISE_PROCESS),
     ]
     .into_iter()
     .filter_map(|(needed, process)| needed.then_some(process))
@@ -600,6 +675,98 @@ mod tests {
             geometry,
             lens,
             raw,
+            ai_noise: None,
+        }
+    }
+
+    fn noise(strength: u8) -> DevelopSet {
+        DevelopSet {
+            ai_noise: Some(Arc::new(AiNoise {
+                base: BlobKey::parse(&"ab".repeat(32)).expect("key"),
+                model: "rawnind".to_owned(),
+                version: "1".to_owned(),
+                strength,
+            })),
+            ..DevelopSet::default()
+        }
+    }
+
+    fn noise_object(strength: u8) -> Value {
+        json!({"ai_noise": {"base": "ab".repeat(32), "model": "rawnind", "version": "1", "strength": strength},
+            "process": 7})
+    }
+
+    #[test]
+    fn ai_noise_needs_process_seven_at_every_strength_and_is_read_back() {
+        for strength in [0, 60, 100] {
+            let set = noise(strength);
+            let mut fields = written(&set);
+            let object = Value::Object(fields.clone());
+
+            assert_eq!(object, noise_object(strength));
+            assert_eq!(read(&object), Ok(set.clone()));
+            assert_eq!(read_up_to(&object, 6), Err(Unreadable));
+            assert!(!has_unknown_keys(&fields));
+            assert!(!set.is_neutral());
+
+            // A stored version with masks keeps the higher number.
+            write_locals(&mut fields, Some(LocalsKey::of(b"masks")));
+            write(&mut fields, &set);
+            mark_version_locals(&mut fields);
+            assert_eq!(fields[PROCESS], json!(7));
+
+            write_locals(&mut fields, None);
+            write(&mut fields, &DevelopSet::default());
+            assert!(fields.is_empty(), "{fields:?}");
+        }
+    }
+
+    #[test]
+    fn a_strength_above_the_range_is_clamped_and_a_name_that_cannot_be_stored_is_not_written() {
+        assert_eq!(Value::Object(written(&noise(200))), noise_object(100));
+
+        for name in [String::new(), "m".repeat(65)] {
+            let mut set = noise(60);
+            set.ai_noise = set.ai_noise.map(|held| {
+                Arc::new(AiNoise {
+                    model: name.clone(),
+                    ..AiNoise::clone(&held)
+                })
+            });
+            assert!(written(&set).is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn ai_noise_of_another_shape_is_unreadable() {
+        let good = noise_object(60)["ai_noise"].clone();
+        let mut wrong = vec![json!(null), json!(7), json!("ab".repeat(32)), json!([]), json!({})];
+        for key in AI_NOISE_KEYS {
+            let mut object = good.clone();
+            object.as_object_mut().expect("object").remove(key);
+            wrong.push(object);
+        }
+        for (key, value) in [
+            (AI_BASE, json!("abc")),
+            (AI_BASE, json!("AB".repeat(32))),
+            (AI_BASE, json!(7)),
+            (AI_MODEL, json!("")),
+            (AI_MODEL, json!("m".repeat(65))),
+            (AI_VERSION, json!(1)),
+            (AI_STRENGTH, json!(101)),
+            (AI_STRENGTH, json!(256)),
+            (AI_STRENGTH, json!(-1)),
+            (AI_STRENGTH, json!(1.5)),
+            (AI_STRENGTH, json!("60")),
+            ("later", json!(1)),
+        ] {
+            let mut object = good.clone();
+            object[key] = value;
+            wrong.push(object);
+        }
+        for value in wrong {
+            let object = json!({"ai_noise": value, "process": 7});
+            assert_eq!(read(&object), Err(Unreadable), "{object}");
         }
     }
 
@@ -872,7 +1039,7 @@ mod tests {
             json!({"curve": [1, 2, 3, 4]}),
             json!({"curve": [1, "2", 3]}),
             json!({"curve": 3}),
-            json!({"process": 7}),
+            json!({"process": 8}),
             json!({"process": "1"}),
             json!({"raw_source": "1"}),
             json!({"process": -1}),
@@ -884,6 +1051,7 @@ mod tests {
         assert!(read(&json!({"process": 3})).is_ok());
         assert!(read(&json!({"process": 4})).is_ok());
         assert!(read(&json!({"process": 6})).is_ok());
+        assert!(read(&json!({"process": 7})).is_ok());
     }
 
     #[test]

@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
+use pr_core::edit::blob_store::{Blob, BlobKey, BlobKind, BlobShape};
+use pr_core::edit::local::{Locals, Mask, MaskTone, Picture, PictureOrigin, Point, Shape};
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::sync::CancelToken;
 use pr_imaging::develop::mask::{DetailValue, MaskStage};
@@ -293,6 +294,51 @@ fn kept_planes_are_not_used_after_the_noise_of_a_mask_changed() {
         let cached = kept(&look(noise));
 
         assert!(cached.bytes().expect("bytes") == shown(&look(noise)), "noise {noise}");
+    }
+}
+
+#[test]
+fn kept_planes_are_not_used_after_the_pixels_of_a_mask_picture_were_loaded() {
+    let look = |pixels: Option<Arc<Blob>>| {
+        let shape = Shape::Picture(Picture {
+            key: BlobKey::parse(&"1".repeat(64)).expect("a key"),
+            origin: PictureOrigin::Subject,
+            model: "m".to_owned(),
+            version: "1".to_owned(),
+            frame: (2, 2),
+            pixels,
+        });
+        let mask = Arc::new(Mask {
+            on: true,
+            invert: false,
+            shape,
+            range: None,
+            tone: MaskTone {
+                noise: 90,
+                ..MaskTone::default()
+            },
+        });
+        Look::of(&recipe(Global(0, 0, 60), vec![mask]))
+    };
+    let everywhere = Arc::new(Blob {
+        kind: BlobKind::Mask,
+        shape: BlobShape {
+            width: 2,
+            height: 2,
+            source_width: 2,
+            source_height: 2,
+        },
+        pixels: vec![255; 4],
+    });
+    let (unloaded, loaded) = (look(None), look(Some(everywhere)));
+    assert!(shown(&unloaded) != shown(&loaded));
+    let src = textured();
+    let cache = Arc::new(PlaneCache::default());
+    let lease = cache.lease();
+    let kept = |look: &Look| lease.run(|| render_look(&src, look).expect("render").expect("a picture"));
+
+    for look in [&unloaded, &loaded] {
+        assert!(kept(look).bytes().expect("bytes") == shown(look));
     }
 }
 
