@@ -1,5 +1,7 @@
 //! Automatic light, colour and white balance (Rust-only): synthetic pictures, the values judged by a real render.
 
+use std::ops::Range;
+
 use pr_core::sync::CancelToken;
 use pr_imaging::develop::auto::{AutoTone, auto_balance, auto_tone};
 use pr_imaging::develop::neutral::WhiteBalance;
@@ -279,7 +281,7 @@ fn haze_stays_haze() {
 
 #[test]
 fn each_slider_moves_in_its_direction() {
-    let found = tone(&on_ground(255));
+    let found = tone(&ramp(256, 64, 190, 240));
     assert!(found.highlights < 0, "{found:?}");
     let dark = picture(256, 64, |x, _| {
         grey(if x < 100 {
@@ -823,18 +825,29 @@ fn highlights_do_not_darken_a_picture_that_loses_nothing() {
     assert_eq!(found.exposure, 0, "{found:?}");
     let before = pixels(&source);
     let after = rendered(&source, &look_of(found));
-    assert!(level_at(&after, 500) >= level_at(&before, 500) - 14, "{found:?}");
+    assert!(level_at(&after, 500) >= level_at(&before, 500) - 6, "{found:?}");
 }
 
 #[test]
-fn highlights_grow_into_a_darkening_with_the_lost_lights() {
+fn highlights_give_way_to_a_darkening_as_the_lights_are_lost() {
     // 5 columns are 1.95 % of the picture, 6 are 2.34 %: just below and just above the share that counts as lost.
-    let median = |lost: i32| {
-        let source = bands(lost);
-        level_at(&rendered(&source, &look_of(tone(&source))), 500)
+    let judged = |lost: i32| {
+        let source = picture(256, 64, |x, _| {
+            grey(match x {
+                _ if x >= 256 - lost => 252,
+                0..96 => 232,
+                _ => 130 + (x - 96) * 60 / 155,
+            })
+        });
+        let found = tone(&source);
+        (found, level_at(&rendered(&source, &look_of(found)), 500))
     };
-    let (below, above) = (median(5), median(6));
-    assert!((below - above).abs() <= 4, "{below} -> {above}");
+    let ((below, median_below), (above, median_above)) = (judged(5), judged(6));
+    let case = format!("{below:?} {median_below} -> {above:?} {median_above}");
+    assert_eq!(below.exposure, 0, "{case}");
+    assert!(above.exposure < 0, "{case}");
+    assert!(below.highlights < above.highlights && above.highlights < 0, "{case}");
+    assert!((median_below - median_above).abs() <= 4, "{case}");
 }
 
 #[test]
@@ -878,4 +891,455 @@ fn a_canceled_token_gives_no_answer() {
         auto_balance(&source, &Look::default(), &cancel),
         Err(LookError::Canceled)
     );
+}
+
+/// Light, medium and dark skin.
+const SKINS: [[u8; 3]; 3] = [[241, 194, 165], [198, 134, 94], [92, 58, 40]];
+
+/// CIE Lab (D65) of an sRGB colour.
+fn lab([red, green, blue]: [u8; 3]) -> [f64; 3] {
+    let [red, green, blue] = [red, green, blue].map(to_linear);
+    let curve = |value: f64| {
+        if value > 216.0 / 24389.0 {
+            value.cbrt()
+        } else {
+            (24389.0 / 27.0 * value + 16.0) / 116.0
+        }
+    };
+    let x = curve((0.4124 * red + 0.3576 * green + 0.1805 * blue) / 0.9505);
+    let y = curve(0.2126 * red + 0.7152 * green + 0.0722 * blue);
+    let z = curve((0.0193 * red + 0.1192 * green + 0.9505 * blue) / 1.089);
+    [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
+}
+
+/// The medians of a patch in Lab (the hue in degrees), and the L between its 10th and 90th percentile.
+#[derive(Debug)]
+struct Patch {
+    lightness: f64,
+    chroma: f64,
+    hue: f64,
+    spread: f64,
+}
+
+/// The patch of `columns` x `rows` of a picture of the width 256.
+fn patch(pixels: &[[u8; 3]], columns: Range<usize>, rows: Range<usize>) -> Patch {
+    let labs: Vec<[f64; 3]> = rows
+        .flat_map(|y| pixels[y * 256 + columns.start..y * 256 + columns.end].iter())
+        .map(|&pixel| lab(pixel))
+        .collect();
+    let at = |value: fn([f64; 3]) -> f64, per_cent: usize| {
+        let mut values: Vec<f64> = labs.iter().map(|&colour| value(colour)).collect();
+        values.sort_unstable_by(f64::total_cmp);
+        values[(values.len() * per_cent).div_ceil(100) - 1]
+    };
+    Patch {
+        lightness: at(|[l, _, _]| l, 50),
+        chroma: at(|[_, a, b]| a.hypot(b), 50),
+        hue: at(|[_, a, b]| b.atan2(a).to_degrees(), 50),
+        spread: at(|[l, _, _]| l, 90) - at(|[l, _, _]| l, 10),
+    }
+}
+
+/// A shaded patch of skin in the middle of a ground of greys.
+fn skin_on(skin: [u8; 3], ground: fn(i32, i32) -> i32) -> PixelBuffer {
+    picture(256, 128, |x, y| {
+        if (64..192).contains(&x) && (32..96).contains(&y) {
+            let gain = 0.7 + 0.5 * f64::from(x - 64) / 127.0;
+            skin.map(|level| lit(level, gain))
+        } else {
+            grey(ground(x, y))
+        }
+    })
+}
+
+#[test]
+fn skin_keeps_its_lightness_colour_and_depth_on_every_ground() {
+    // Black, grey, white, and black under a white shirt; the first and the last make a really dark picture.
+    type Ground = fn(i32, i32) -> i32;
+    let grounds: [(Ground, bool); 4] = [
+        (|x, _| 4 + x * 30 / 255, true),
+        (|x, _| 90 + x * 60 / 255, false),
+        (|x, _| 235 + x * 12 / 255, false),
+        (|x, y| if y >= 96 { 245 } else { 8 + (x % 64) / 8 }, true),
+    ];
+    for skin in SKINS {
+        for (at, &(ground, dim)) in grounds.iter().enumerate() {
+            let source = skin_on(skin, ground);
+            let found = tone(&source);
+            let before = patch(&pixels(&source), 64..192, 32..96);
+            let after = patch(&rendered(&source, &look_of(found)), 64..192, 32..96);
+            let case = format!("{skin:?} on {at}: {before:?} -> {after:?} by {found:?}");
+            let dark = dim && before.lightness < 40.0;
+            let rise = after.lightness - before.lightness;
+            assert!(rise <= if dark { 12.3 } else { 6.3 }, "{case}");
+            assert!(rise >= -2.3, "{case}");
+            // Darker skin keeps the chroma that the usual rise brings, and a dark photo that of its whole rise.
+            let usual = (before.lightness + 22.0) / (before.lightness + 16.0);
+            let brighter = if dark {
+                ((after.lightness + 16.0) / (before.lightness + 16.0)).max(1.0)
+            } else {
+                1.0
+            };
+            assert!(
+                after.chroma <= before.chroma * (1.1 * brighter).max(usual) + 0.3,
+                "{case}"
+            );
+            assert!(after.spread >= 0.9 * before.spread - 0.3, "{case}");
+        }
+    }
+}
+
+#[test]
+fn dark_skin_in_a_really_dark_picture_may_get_more_light() {
+    let source = skin_on(SKINS[2], |x, _| 4 + x * 30 / 255);
+    let found = tone(&source);
+    let before = patch(&pixels(&source), 64..192, 32..96);
+    let after = patch(&rendered(&source, &look_of(found)), 64..192, 32..96);
+    assert!(
+        after.lightness - before.lightness > 8.0,
+        "{before:?} -> {after:?} by {found:?}"
+    );
+}
+
+/// Most of the frame `skin`, around it blocks of grey under the linear gains `around`, and everything under `light`.
+fn portrait(skin: [u8; 3], around: [f64; 3], light: [f64; 3]) -> PixelBuffer {
+    picture(256, 128, |x, y| {
+        let colour = if (32..224).contains(&x) && (16..112).contains(&y) {
+            skin
+        } else {
+            let level = u8::try_from(block(x, y)).expect("a level");
+            around.map(|gain| lit(level, gain))
+        };
+        std::array::from_fn(|channel| lit(colour[channel], light[channel]))
+    })
+}
+
+/// The skin of a [`portrait`] before and after the balance found for it.
+fn balanced_skin(source: &PixelBuffer) -> (Patch, Patch, WhiteBalance) {
+    let (_, found) = balanced(source);
+    let look = Look {
+        tone: ToneRecipe {
+            temperature: found.temperature,
+            tint: found.tint,
+            ..ToneRecipe::default()
+        },
+        ..Look::default()
+    };
+    (
+        patch(&pixels(source), 32..224, 16..112),
+        patch(&rendered(source, &look), 32..224, 16..112),
+        found,
+    )
+}
+
+#[test]
+fn the_balance_takes_little_of_the_colour_and_hue_of_skin() {
+    let warm = [1.25, 1.0, 0.8];
+    let plain = [1.0; 3];
+    let cases = [
+        // Warm things around skin that is not under a warm light.
+        portrait(SKINS[0], warm, plain),
+        portrait(SKINS[1], warm, plain),
+        portrait(SKINS[2], warm, plain),
+        // A green and a magenta light whose correction would turn the hue by 8 to 10 degrees.
+        portrait(SKINS[0], plain, [1.0, 1.15, 1.0]),
+        portrait(SKINS[1], plain, [0.8, 0.65, 1.25]),
+    ];
+    for (at, source) in cases.iter().enumerate() {
+        let (before, after, found) = balanced_skin(source);
+        let case = format!("{at}: {before:?} -> {after:?} by {found:?}");
+        assert!((after.hue - before.hue).abs() <= 6.2, "{case}");
+        assert!(after.chroma >= 0.845 * before.chroma, "{case}");
+        assert_ne!((found.temperature, found.tint), (0, 0), "{case}");
+    }
+}
+
+#[test]
+fn a_strong_cast_over_skin_is_still_corrected() {
+    // A blue light over medium skin, and a magenta and blue one that leaves its hue far off.
+    let (before, after, found) = balanced_skin(&portrait(SKINS[1], [1.0; 3], [0.75, 1.0, 1.3]));
+    assert!(found.temperature >= 30, "{before:?} -> {after:?} by {found:?}");
+    let (before, after, found) = balanced_skin(&portrait(SKINS[1], [1.0; 3], [0.7, 0.6, 1.4]));
+    assert!(found.temperature >= 60, "{before:?} -> {after:?} by {found:?}");
+    assert!(
+        before.hue < 25.0 && after.hue - before.hue > 10.0,
+        "{before:?} -> {after:?}"
+    );
+}
+
+#[test]
+fn a_picture_without_skin_colours_is_answered_as_without_the_guard() {
+    let source = picture(256, 64, |x, _| {
+        let level = u8::try_from(if x < 100 {
+            10 + x * 25 / 99
+        } else {
+            60 + (x - 100) * 140 / 155
+        })
+        .expect("a level");
+        [lit(level, 0.85), level, lit(level, 1.2)]
+    });
+    // The values of the code before the guard.
+    let wanted = AutoTone {
+        exposure: 50,
+        contrast: -13,
+        shadows: 15,
+        whites: 40,
+        blacks: -40,
+        vibrance: 8,
+        ..AutoTone::default()
+    };
+    assert_eq!(tone(&source), wanted);
+    let wanted = WhiteBalance {
+        temperature: 42,
+        tint: -8,
+    };
+    assert_eq!(balance(&source), Some(wanted));
+}
+
+#[test]
+fn highlights_leave_a_white_ground_and_the_median_alone() {
+    // A light thing on a white ground, with a few lamps.
+    let source = picture(256, 128, |x, _| {
+        grey(match x {
+            0..96 => 255,
+            246.. => 252,
+            _ => 190 + (x - 96) * 40 / 149,
+        })
+    });
+    let found = tone(&source);
+    assert_eq!(found.highlights, 0, "{found:?}");
+    let after = rendered(&source, &look_of(found));
+    assert!(
+        level_at(&after, 500) >= level_at(&pixels(&source), 500) - 6,
+        "{found:?}"
+    );
+}
+
+#[test]
+fn highlights_add_nothing_to_a_darkening_that_already_lowers_the_median() {
+    // Lost lights without a white ground.
+    let source = picture(256, 64, |x, _| grey(if x >= 246 { 252 } else { 190 + x * 40 / 255 }));
+    let found = tone(&source);
+    assert!(found.exposure < 0, "{found:?}");
+    assert_eq!(found.highlights, 0, "{found:?}");
+    let after = rendered(&source, &look_of(found));
+    assert!(
+        level_at(&after, 500) >= level_at(&pixels(&source), 500) - 10,
+        "{found:?}"
+    );
+}
+
+#[test]
+fn darker_skin_gets_as_much_light_as_the_limit_allows_light_skin() {
+    // Underexposed skin on a middle grey ground. A limit of chroma alone would stop these near 3 to 4.4.
+    for (skin, gain) in [(SKINS[1], 0.15), (SKINS[2], 0.35), ([60, 40, 30], 0.8)] {
+        let source = picture(256, 128, |x, y| {
+            if (64..192).contains(&x) && (32..96).contains(&y) {
+                skin.map(|level| lit(level, gain))
+            } else {
+                grey(46 + x * 16 / 255)
+            }
+        });
+        let found = tone(&source);
+        let before = patch(&pixels(&source), 64..192, 32..96);
+        let after = patch(&rendered(&source, &look_of(found)), 64..192, 32..96);
+        let rise = after.lightness - before.lightness;
+        assert!((5.0..=6.3).contains(&rise), "{skin:?}: {rise} by {found:?}");
+    }
+}
+
+/// 96 x 64 of greys from `low` to `high`, a `white` band over the top, near black over the bottom, and shaded skin at
+/// the left.
+struct Room {
+    skin: [u8; 3],
+    gain: f64,
+    /// The part of the width.
+    wide: f64,
+    low: i32,
+    high: i32,
+    /// The parts of the height.
+    top: f64,
+    white: i32,
+    bottom: f64,
+}
+
+impl Room {
+    fn picture(&self) -> PixelBuffer {
+        picture(96, 64, |x, y| {
+            if f64::from(x) < 96.0 * self.wide {
+                let gain = self.gain * (0.7 + 0.5 * f64::from(y) / 64.0);
+                self.skin.map(|level| lit(level, gain))
+            } else if f64::from(y) < 64.0 * self.top {
+                grey(self.white)
+            } else if f64::from(y) > 64.0 * (1.0 - self.bottom) {
+                grey((x * 7 + y) % 30)
+            } else {
+                grey(self.low + (self.high - self.low) * ((x * 13 + y * 5) % 64) / 64)
+            }
+        })
+    }
+}
+
+fn dim_skin_by_a_window(gain: f64) -> Room {
+    Room {
+        skin: SKINS[2],
+        gain,
+        wide: 0.18,
+        low: 161,
+        high: 212,
+        top: 0.37,
+        white: 233,
+        bottom: 0.38,
+    }
+}
+
+#[test]
+fn the_floors_hold_after_the_skin_guard() {
+    let source = Room {
+        skin: SKINS[2],
+        gain: 0.31,
+        wide: 0.15,
+        low: 171,
+        high: 196,
+        top: 0.37,
+        white: 225,
+        bottom: 0.41,
+    }
+    .picture();
+    let found = tone(&source);
+    assert!(found.highlights < 0, "{found:?}");
+    let before = pixels(&source);
+    let after = rendered(&source, &look_of(found));
+    assert!(level_at(&after, 500) >= level_at(&before, 500) - 6, "{found:?}");
+    assert!(
+        level_at(&after, 995) >= (level_at(&before, 995) - 5).min(245),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn the_values_of_skin_move_evenly_with_the_picture() {
+    // Whites hardly reach dark skin: they must not join and leave the sliders that are taken back.
+    let whites: Vec<i32> = (0..=20)
+        .map(|step| tone(&dim_skin_by_a_window(0.33 + 0.002 * f64::from(step)).picture()).whites)
+        .collect();
+    assert!(
+        whites.windows(2).all(|pair| (pair[0] - pair[1]).abs() <= 5),
+        "{whites:?}"
+    );
+}
+
+#[test]
+fn skin_gains_little_colour_after_a_darkening_is_taken_back() {
+    let source = Room {
+        skin: SKINS[0],
+        gain: 0.8,
+        wide: 0.33,
+        low: 163,
+        high: 227,
+        top: 0.17,
+        white: 252,
+        bottom: 0.08,
+    }
+    .picture();
+    let found = tone(&source);
+    assert!(found.exposure < 0, "{found:?}");
+    let chroma_of = |pixels: &[[u8; 3]]| {
+        let mut values: Vec<f64> = pixels
+            .chunks_exact(96)
+            // The columns of the skin.
+            .flat_map(|row| &row[..32])
+            .map(|&pixel| {
+                let [_, a, b] = lab(pixel);
+                a.hypot(b)
+            })
+            .collect();
+        values.sort_unstable_by(f64::total_cmp);
+        values[values.len().div_ceil(2) - 1]
+    };
+    let before = chroma_of(&pixels(&source));
+    let after = chroma_of(&rendered(&source, &look_of(found)));
+    assert!(after <= 1.1 * before + 0.3, "{before} -> {after} by {found:?}");
+}
+
+#[test]
+fn very_dark_skin_keeps_its_colour_when_the_blacks_hold_its_light_down() {
+    // The exposure brightens and the blacks pull down: the skin ends as light as before, so it may gain little colour,
+    // and taking back either slider alone would give it more.
+    for gain in [0.638, 0.70] {
+        let source = Room {
+            skin: [60, 40, 30],
+            gain,
+            wide: 0.5,
+            low: 10,
+            high: 151,
+            top: 0.0,
+            white: 0,
+            bottom: 0.0,
+        }
+        .picture();
+        let found = tone(&source);
+        let skin_of = |pixels: &[[u8; 3]]| {
+            let columns: Vec<[u8; 3]> = pixels.chunks_exact(96).flat_map(|row| &row[..48]).copied().collect();
+            let median = |value: fn([f64; 3]) -> f64| {
+                let mut values: Vec<f64> = columns.iter().map(|&pixel| value(lab(pixel))).collect();
+                values.sort_unstable_by(f64::total_cmp);
+                values[values.len().div_ceil(2) - 1]
+            };
+            (median(|[l, _, _]| l), median(|[_, a, b]| a.hypot(b)))
+        };
+        let (lightness, chroma) = skin_of(&pixels(&source));
+        let (lightness_after, chroma_after) = skin_of(&rendered(&source, &look_of(found)));
+        let case = format!("{gain}: {chroma} -> {chroma_after}, {lightness} -> {lightness_after} by {found:?}");
+        assert!(chroma_after <= 1.21 * chroma + 0.3, "{case}");
+        assert!(lightness_after - lightness >= -2.3, "{case}");
+    }
+}
+
+#[test]
+fn highlights_stop_where_the_median_would_lose_more_than_a_little() {
+    // A light ground just under a white one, which halves the highlights.
+    let source = picture(256, 64, |x, _| {
+        grey(match x {
+            0..96 => 232,
+            252.. => 250,
+            _ => 130 + (x - 96) * 60 / 155,
+        })
+    });
+    let found = tone(&source);
+    assert!(found.highlights < 0, "{found:?}");
+    let after = rendered(&source, &look_of(found));
+    assert!(
+        level_at(&after, 500) >= level_at(&pixels(&source), 500) - 6,
+        "{found:?}"
+    );
+}
+
+#[test]
+fn highlights_stop_where_the_lights_would_turn_grey() {
+    let source = picture(256, 64, |x, _| {
+        grey(if x < 128 { 205 } else { 20 + (x - 128) * 20 / 127 })
+    });
+    let found = tone(&source);
+    assert!(found.highlights < 0, "{found:?}");
+    let after = rendered(&source, &look_of(found));
+    assert!(
+        level_at(&after, 995) >= level_at(&pixels(&source), 995) - 5,
+        "{found:?}"
+    );
+}
+
+#[test]
+fn highlights_are_not_taken_back_for_what_the_darkening_does() {
+    let source = picture(256, 64, |x, _| {
+        grey(match x {
+            240.. => 252,
+            0..112 => 223 + 20 * (x % 32) / 31,
+            112..120 => 19,
+            _ => 31,
+        })
+    });
+    let found = tone(&source);
+    // The darkening lowers the lights too: judged with it, the highlights would end near -9.
+    assert!(found.exposure < 0 && found.highlights <= -20, "{found:?}");
 }
