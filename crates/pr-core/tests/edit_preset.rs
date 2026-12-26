@@ -320,7 +320,7 @@ fn unknown_keys_inside_develop_survive_a_replacement() {
 fn a_preset_of_a_newer_process_is_not_offered_and_not_replaced() {
     let f = Fixture::new();
     f.put(
-        br#"{"version":1,"presets":[{"name":"new","develop":{"process":4,"stamp":{}}},
+        br#"{"version":1,"presets":[{"name":"new","develop":{"process":5,"stamp":{}}},
           {"name":"NEW","exposure":1},{"name":"b"}]}"#,
     );
     let before = f.text();
@@ -334,7 +334,7 @@ fn a_preset_of_a_newer_process_is_not_offered_and_not_replaced() {
     assert_eq!(f.text(), before);
     // The other presets can still be saved, and it stays.
     save(&store, "c", values(1, 0, 0, 0));
-    assert_eq!(json(&f.text())["presets"][0]["develop"]["process"], 4);
+    assert_eq!(json(&f.text())["presets"][0]["develop"]["process"], 5);
 }
 
 #[test]
