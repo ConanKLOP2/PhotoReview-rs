@@ -1,11 +1,12 @@
 //! Worker process that runs the local AI models.
 //!
-//! Commands: `measure`, `adapters`, `score`. The runtime is loaded from the folder of the executable only.
+//! Commands: `serve`, `measure`, `adapters`, `score`. The runtime is loaded from the folder of the executable only.
 //! The exit code of a handled failure names the step. A crash (a GPU driver can take the process down) has no such
 //! code: the last line of the log names the step then.
 
 mod measure;
 mod score;
+mod serve;
 mod session;
 
 use std::fs::File;
@@ -56,18 +57,27 @@ impl Failure {
 
 /// One line is written before every step that can take the process down.
 #[derive(Debug)]
-pub(crate) struct Log(File);
+pub(crate) struct Log(Option<File>);
 
 impl Log {
     pub(crate) fn create(path: &Path) -> Result<Self, Failure> {
         File::create(path)
-            .map(Self)
+            .map(|file| Self(Some(file)))
             .map_err(|e| Failure::new(EXIT_OUTPUT, format!("cannot create the log: {e}")))
+    }
+
+    /// For `serve`, which writes no file: the app keeps the end of stderr.
+    pub(crate) fn stderr() -> Self {
+        Self(None)
     }
 
     pub(crate) fn step(&mut self, text: &str) {
         // Unbuffered, so the line survives a crash of the process; a failed write must not stop the work.
-        let _ = self.0.write_all(format!("{text}\n").as_bytes());
+        let line = format!("{text}\n");
+        let _ = match &mut self.0 {
+            Some(file) => file.write_all(line.as_bytes()),
+            None => std::io::stderr().write_all(line.as_bytes()),
+        };
     }
 }
 
@@ -113,11 +123,15 @@ impl Args {
 }
 
 fn run(raw: &[String], exe_dir: &Path) -> Result<(), Failure> {
-    let (command, rest) = raw
-        .split_first()
-        .ok_or_else(|| Failure::new(EXIT_USAGE, "usage: PhotoReviewAi measure|adapters|score [options]"))?;
+    let (command, rest) = raw.split_first().ok_or_else(|| {
+        Failure::new(
+            EXIT_USAGE,
+            "usage: PhotoReviewAi serve|measure|adapters|score [options]",
+        )
+    })?;
     let args = Args::parse(rest)?;
     match command.as_str() {
+        "serve" => serve::run(exe_dir),
         "measure" => measure::run(&args, exe_dir),
         "adapters" => measure::adapters(&args),
         "score" => score::run(&args),
