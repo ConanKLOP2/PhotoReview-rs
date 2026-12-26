@@ -147,22 +147,45 @@ fn every_item_lies_inside_its_column_and_none_overlap() {
                     let layout = compute(client, dpi, &info.chrome);
                     let items = panel_items(&composed);
                     assert_eq!(items.is_empty(), layout.left.is_none() && layout.right.is_none());
-                    for (at, (item, clip)) in items.iter().enumerate() {
+                    // The pinned strip is not clipped: nothing scrolls it.
+                    let shown: Vec<RectD> = items
+                        .iter()
+                        .map(|(item, clip)| {
+                            let pinned = PanelKind::from_owner(item.id.owner) == Some(PanelKind::ToolStrip);
+                            let Some(clip) = clip else {
+                                assert!(pinned, "panel items are clipped: {item:?}");
+                                return item.rect;
+                            };
+                            let top = item.rect.y.max(clip.y);
+                            RectD {
+                                y: top,
+                                height: (item.rect.bottom().min(clip.bottom()) - top).max(0.0),
+                                ..item.rect
+                            }
+                        })
+                        .collect();
+                    for (at, (item, _)) in items.iter().enumerate() {
                         let inside = [layout.left, layout.right]
                             .into_iter()
                             .flatten()
                             .any(|column| item.rect.x >= column.x - 1e-9 && item.rect.right() <= column.right() + 1e-9);
                         assert!(inside, "{width}x{height} {module:?}: {item:?}");
-                        let clip = clip.expect("panel items are clipped");
-                        let top = item.rect.y.max(clip.y);
-                        let shown = RectD {
-                            y: top,
-                            height: (item.rect.bottom().min(clip.bottom()) - top).max(0.0),
-                            ..item.rect
-                        };
-                        assert!(shown.height == 0.0 || !overlap(shown, layout.image_area), "{item:?}");
-                        for (other, _) in &items[at + 1..] {
-                            assert!(!overlap(item.rect, other.rect), "{item:?} and {other:?}");
+                        assert!(
+                            shown[at].height == 0.0 || !overlap(shown[at], layout.image_area),
+                            "{item:?}"
+                        );
+                        for (other_at, (other, _)) in items.iter().enumerate().skip(at + 1) {
+                            let pinned = |item: &SceneItem| item.id.owner == PanelKind::ToolStrip.owner();
+                            // Scrolled content runs under the strip; everything else must not overlap out of view
+                            // either.
+                            let apart = if pinned(item) == pinned(other) {
+                                !overlap(item.rect, other.rect)
+                            } else {
+                                shown[at].height == 0.0
+                                    || shown[other_at].height == 0.0
+                                    || !overlap(shown[at], shown[other_at])
+                            };
+                            assert!(apart, "{item:?} and {other:?}");
                         }
                     }
                 }

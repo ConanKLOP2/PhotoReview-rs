@@ -58,6 +58,7 @@ pub mod raw;
 pub mod removal;
 pub mod searches;
 pub mod sharpness;
+pub mod tool_strip;
 pub mod upright_guides;
 pub mod versions;
 
@@ -102,6 +103,8 @@ pub enum Slot {
     /// Pinned to the bottom of the left panel.
     LeftFooter,
     Right,
+    /// Pinned to the top of the right panel.
+    RightHeader,
     Film,
     Grid,
     FilterBar,
@@ -253,12 +256,19 @@ registry! {
     ToolSort => tool_sort, Toolbar;
     ToolZoom => tool_zoom, Toolbar;
     ToolCell => tool_cell, Toolbar;
+    ToolStrip => tool_strip, RightHeader;
 }
 
 impl PanelKind {
     /// The builder id of the panel's items.
     pub fn owner(self) -> u16 {
         FIRST_OWNER + self as u16
+    }
+
+    /// A press here can make the right column grow under the pointer, so what is asked past its content is forgotten.
+    /// Elsewhere the asked offset stays: the content may be short only while a photo is read.
+    pub fn settles_right_scroll(self) -> bool {
+        matches!(self.slot(), Slot::Right | Slot::Photo)
     }
 
     pub fn from_owner(owner: u16) -> Option<Self> {
@@ -295,7 +305,8 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
                 | PanelKind::Crop
                 | PanelKind::MaskOverlay
                 | PanelKind::NeutralPick
-                | PanelKind::UprightGuides => !library,
+                | PanelKind::UprightGuides
+                | PanelKind::ToolStrip => !library,
                 PanelKind::Folders
                 | PanelKind::LibraryRoots
                 | PanelKind::Filters
@@ -309,7 +320,7 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
             module
                 && match kind.slot() {
                     Slot::Left | Slot::LeftFooter => layout.left.is_some(),
-                    Slot::Right => layout.right.is_some(),
+                    Slot::Right | Slot::RightHeader => layout.right.is_some(),
                     Slot::Film => layout.filmstrip.is_some(),
                     Slot::Grid | Slot::FilterBar => chrome.view == WorkspaceView::Grid,
                     Slot::Photo => true,

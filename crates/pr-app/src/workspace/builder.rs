@@ -276,6 +276,8 @@ pub struct PanelUi {
     context: Option<(WorkspaceModule, WorkspaceView, Option<String>)>,
     /// The key of the row each group last brought into view.
     revealed: [Option<String>; GROUPS],
+    /// The section the right column is to show, and whether also when it is in sight already.
+    wish: Option<(PanelKind, bool)>,
     version: u64,
 }
 
@@ -290,7 +292,41 @@ impl PanelUi {
             self.collapsed.insert(kind);
         }
         self.held = [0.0; GROUPS];
+        self.wish = None;
         self.version = self.version.wrapping_add(1);
+    }
+
+    /// Opens the section of `kind` and asks the right column to scroll to its top, at the first layout that has it.
+    /// Without `force` the column stays when that top is in the upper half of the view already.
+    pub fn show_section(&mut self, kind: PanelKind, force: bool) {
+        if self.collapsed.remove(&kind) {
+            self.held = [0.0; GROUPS];
+        }
+        self.wish = Some((kind, force));
+        self.version = self.version.wrapping_add(1);
+    }
+
+    pub(super) fn wished(&self) -> Option<PanelKind> {
+        self.wish.map(|(kind, _)| kind)
+    }
+
+    /// The wished section starts at `top` of the content. The row of `key` counts as brought into view, so that it does
+    /// not take the column away again. The offset asked for may lie past the content: content that grows is followed.
+    pub(super) fn grant_wish(&mut self, group: GroupId, top: f64, content: f64, view: f64, key: Option<&str>) {
+        let Some(index) = slot(group).filter(|_| view > 0.0) else {
+            return;
+        };
+        let Some((_, force)) = self.wish.take() else {
+            return;
+        };
+        if let Some(key) = key {
+            self.revealed[index] = Some(key.to_owned());
+        }
+        let offset = self.scroll[index].min((content - view).max(self.held[index]).max(0.0));
+        if force || top < offset || top > offset + view / 2.0 {
+            self.scroll[index] = top;
+            self.held[index] = 0.0;
+        }
     }
 
     pub fn is_collapsed(&self, kind: PanelKind) -> bool {
@@ -316,6 +352,10 @@ impl PanelUi {
         let Some(index) = slot(group) else {
             return false;
         };
+        // The user has the column now.
+        if group == GROUP_RIGHT {
+            self.wish = None;
+        }
         let current = self.scroll(group);
         let next = (current + delta).clamp(0.0, self.limit[index]);
         if !next.is_finite() || next == current {
@@ -336,6 +376,10 @@ impl PanelUi {
             .as_ref()
             .is_some_and(|(m, v, p)| *m == module && *v == view && p.as_deref() == photo);
         if !same {
+            // The first layout has no context to change from.
+            if self.context.is_some() {
+                self.wish = None;
+            }
             self.held = [0.0; GROUPS];
             self.context = Some((module, view, photo.map(str::to_owned)));
         }
@@ -347,6 +391,15 @@ impl PanelUi {
     pub fn hold_scroll(&mut self, group: GroupId) {
         if let Some(index) = slot(group) {
             self.held[index] = self.scroll(group);
+        }
+    }
+
+    /// Forgets the part of the asked offset that lies past the content. Call when the user presses or drags something:
+    /// content that grows under the pointer must not move the group.
+    pub fn settle_scroll(&mut self, group: GroupId) {
+        let shown = self.scroll(group);
+        if let Some(index) = slot(group) {
+            self.scroll[index] = shown;
         }
     }
 
