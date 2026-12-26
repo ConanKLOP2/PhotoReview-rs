@@ -2509,6 +2509,7 @@ impl MainViewModel {
             self.edit.failed.push(done.clone());
         } else if !newer {
             self.presenter.edit_saved(&done.photo, result.is_ok());
+            self.stored_edits_changed();
         }
         let mut changes = ChangeSet::default();
         if let Err(error) = result {

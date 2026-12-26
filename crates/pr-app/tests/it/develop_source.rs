@@ -634,6 +634,23 @@ fn masks_are_saved_in_their_file_and_shown_opened_and_exported_with_the_photo() 
     assert_eq!(source.open(&path).expect("open").recipe, masked());
 }
 
+#[test]
+fn the_masks_a_cell_loaded_are_freed_with_its_answer() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    save_masked(&root, &path);
+    let source = source(&root, no_cache());
+
+    let answer = source.lookup_cell(&path);
+    let EditAnswer::Edit(look) = &answer else {
+        panic!("no edit: {answer:?}");
+    };
+    let locals = Arc::downgrade(look.locals.as_ref().expect("masks"));
+    drop(answer);
+
+    assert!(locals.upgrade().is_none());
+}
+
 /// Sets the write time of `file` to 31 days ago.
 fn age(file: &Path) {
     let then = SystemTime::now()
@@ -1025,4 +1042,219 @@ fn a_mask_picture_is_saved_beside_the_edits_and_a_photo_whose_picture_is_gone_is
     let later = source(&root, no_cache());
     assert_eq!(later.open(&path), Err(LOCALS_LOST.to_owned()));
     assert_eq!(later.lookup(&path), EditAnswer::Unreadable);
+}
+
+// ---- the budget of the loaded pictures ----
+
+/// The bytes of each mask picture of [`masked_photo`].
+const PICTURE: usize = 100;
+
+/// A photo of its own content with a mask picture of [`PICTURE`] bytes.
+fn masked_photo(root: &TempRoot, index: u8) -> String {
+    let path = root.join(format!("{index}.jpg"));
+    std::fs::write(&path, [BYTES, &[index]].concat()).expect("write the photo");
+    let path = path.to_string_lossy().into_owned();
+    let blob = Blob {
+        kind: BlobKind::Mask,
+        shape: BlobShape {
+            width: 100,
+            height: 1,
+            source_width: 100,
+            source_height: 1,
+        },
+        pixels: vec![index; PICTURE],
+    };
+    let blobs = BlobStore::new(Arc::new(PhysicalFileSystem), root.join("edit-blobs"));
+    let key = blobs.put(&blob).expect("key");
+    let mut recipe = masked();
+    let locals = Arc::make_mut(recipe.locals.as_mut().expect("masks"));
+    Arc::make_mut(&mut locals.masks[0]).shape = Shape::Picture(Picture {
+        key,
+        origin: PictureOrigin::Subject,
+        model: "m".to_owned(),
+        version: "1".to_owned(),
+        frame: (100, 1),
+        pixels: Some(Arc::new(blob)),
+    });
+    let writer = source(root, no_cache());
+    let mut handle = writer.open(&path).expect("open");
+    handle.recipe = recipe;
+    writer.save(&path, &handle).expect("save");
+    path
+}
+
+/// From now on only what is still kept can be shown.
+fn remove_pictures(root: &TempRoot) {
+    std::fs::remove_dir_all(root.join("edit-blobs")).expect("remove the pictures");
+}
+
+fn shown(source: &StoreEditSource, photo: &str) -> bool {
+    matches!(source.lookup(photo), EditAnswer::Edit(_))
+}
+
+#[test]
+fn many_photos_with_pictures_stay_under_the_budget() {
+    let root = TempRoot::new("develop-budget");
+    let photos: Vec<String> = (0..6).map(|index| masked_photo(&root, index)).collect();
+    let source = source(&root, no_cache()).with_locals_limits(3 * PICTURE, 256);
+
+    for (index, photo) in photos.iter().enumerate() {
+        assert!(shown(&source, photo));
+        let kept = (index + 1).min(3);
+        assert_eq!(source.kept_locals(), (kept, kept * PICTURE));
+    }
+
+    // A quarter of the budget is less than one picture: the one asked for last stays.
+    source.set_low_resource(true);
+    assert_eq!(source.kept_locals(), (1, PICTURE));
+    remove_pictures(&root);
+    assert!(shown(&source, &photos[5]));
+}
+
+#[test]
+fn the_least_recently_used_pictures_are_dropped_first() {
+    let root = TempRoot::new("develop-budget");
+    let [a, b, c] = [0, 1, 2].map(|index| masked_photo(&root, index));
+    let source = source(&root, no_cache()).with_locals_limits(2 * PICTURE, 256);
+
+    for photo in [&a, &b, &a, &c] {
+        assert!(shown(&source, photo));
+    }
+    remove_pictures(&root);
+
+    assert!(shown(&source, &a));
+    assert!(shown(&source, &c));
+    assert_eq!(source.lookup(&b), EditAnswer::Unreadable);
+}
+
+#[test]
+fn dropped_local_adjustments_are_read_again_and_are_equal() {
+    let root = TempRoot::new("develop-budget");
+    let [a, b] = [0, 1].map(|index| masked_photo(&root, index));
+    let source = source(&root, no_cache()).with_locals_limits(PICTURE, 256);
+
+    let first = source.lookup(&a);
+    assert!(matches!(first, EditAnswer::Edit(_)));
+    assert!(shown(&source, &b));
+    assert_eq!(source.kept_locals(), (1, PICTURE));
+
+    assert_eq!(source.lookup(&a), first);
+    assert_eq!(source.kept_locals(), (1, PICTURE));
+}
+
+#[test]
+fn a_picture_larger_than_the_budget_is_kept_while_it_is_the_one_asked_for() {
+    let root = TempRoot::new("develop-budget");
+    let a = masked_photo(&root, 0);
+    let source = source(&root, no_cache()).with_locals_limits(PICTURE / 2, 256);
+
+    assert!(shown(&source, &a));
+    assert_eq!(source.kept_locals(), (1, PICTURE));
+    remove_pictures(&root);
+    assert!(shown(&source, &a));
+}
+
+#[test]
+fn local_adjustments_without_pictures_have_a_count_limit() {
+    let root = TempRoot::new("develop-budget");
+    let source = source(&root, no_cache()).with_locals_limits(PICTURE, 2);
+
+    for exposure in [-10, -20, -30] {
+        let mut recipe = masked();
+        let locals = Arc::make_mut(recipe.locals.as_mut().expect("masks"));
+        Arc::make_mut(&mut locals.masks[0]).tone.exposure = exposure;
+        source
+            .store_locals(recipe.locals.as_ref().expect("masks"))
+            .expect("store");
+    }
+
+    assert_eq!(source.kept_locals(), (2, 0));
+}
+
+#[test]
+fn a_write_of_many_photos_leaves_none_of_their_pictures_in_the_source() {
+    let root = TempRoot::new("develop-budget");
+    let photos: Vec<String> = (0..3).map(|index| masked_photo(&root, index)).collect();
+    let source = source(&root, no_cache());
+    let targets: Vec<EditTarget> = photos
+        .iter()
+        .map(|path| EditTarget {
+            identity: source.identity(path).expect("identity"),
+            path: path.clone(),
+        })
+        .collect();
+
+    let batch = source
+        .update_many(&targets, &|_, before| {
+            Some(EditRecipe {
+                exposure: 30,
+                ..before.clone()
+            })
+        })
+        .expect("write");
+
+    assert_eq!(source.kept_locals(), (0, 0));
+    assert_eq!(batch.updates.len(), 3);
+    for update in &batch.updates {
+        let locals = update.after.locals.as_deref().expect("masks");
+        assert!(locals.blobs().all(|(_, _, pixels)| pixels.is_some()));
+    }
+}
+
+#[test]
+fn a_picture_that_cannot_be_read_for_now_is_not_remembered() {
+    let root = TempRoot::new("develop-budget");
+    let disk = Arc::new(FakeFileSystem::new());
+    let photo = root.join("a.jpg");
+    disk.add_file(&photo, BYTES);
+    let photo = photo.to_string_lossy().into_owned();
+    let files = Arc::new(HookFileSystem::new(disk));
+    let source = StoreEditSource::new(
+        Arc::clone(&files) as Arc<dyn FileSystem>,
+        root.join("edits.json"),
+        no_cache(),
+    );
+    let identity = identify(&mut Cursor::new(BYTES)).expect("identity");
+    EditStore::new(Arc::clone(&files) as Arc<dyn FileSystem>, root.join("edits.json"))
+        .save(&photo, identity.fingerprint, &brighter())
+        .expect("an edits file to read");
+    let blob = Blob {
+        kind: BlobKind::Mask,
+        shape: BlobShape {
+            width: 1,
+            height: 1,
+            source_width: 1,
+            source_height: 1,
+        },
+        pixels: vec![255],
+    };
+    let key = BlobStore::new(Arc::clone(&files) as Arc<dyn FileSystem>, root.join("edit-blobs"))
+        .put(&blob)
+        .expect("put");
+    let mut recipe = masked();
+    let locals = Arc::make_mut(recipe.locals.as_mut().expect("masks"));
+    Arc::make_mut(&mut locals.masks[0]).shape = Shape::Picture(Picture {
+        key,
+        origin: PictureOrigin::Sky,
+        model: "m".to_owned(),
+        version: "1".to_owned(),
+        frame: (1, 1),
+        pixels: Some(Arc::new(blob)),
+    });
+    let mut handle = source.open(&photo).expect("open");
+    handle.recipe = recipe;
+    source.save(&photo, &handle).expect("save");
+    // What the save kept is dropped, so that the next lookup reads the files.
+    let source = source.with_locals_limits(PICTURE, 256);
+
+    let hook: PathHook = Arc::new(|path: &Path| {
+        let picture = path.extension().is_some_and(|extension| extension == "blob");
+        picture.then(|| io::Error::from(io::ErrorKind::PermissionDenied))
+    });
+    files.set_open_read_hook(Some(hook));
+    assert_eq!(source.lookup(&photo), EditAnswer::Unreadable);
+    assert_eq!(source.kept_locals(), (0, 0));
+    files.set_open_read_hook(None);
+
+    assert!(shown(&source, &photo));
 }

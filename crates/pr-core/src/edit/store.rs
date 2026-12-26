@@ -46,7 +46,7 @@ use super::develop_json;
 use super::local_store::LocalsKey;
 use super::recipe::{CROP_SIZE_FULL, CropRecipe, DevelopSet, EditRecipe};
 use super::versions;
-use crate::abstractions::FileSystem;
+use crate::abstractions::{FileSystem, ReadSeek};
 use crate::library::json_store::{JsonStore, StoreError};
 use crate::session::sha256_stream::{PortableSha256Provider, Sha256Provider};
 use crate::text::ignore_case_key;
@@ -296,6 +296,14 @@ pub struct Lookup {
     pub found: Match,
 }
 
+/// What [`EditBook::match_seen`] has read of one file. It stays true while the file does not change, whatever the book
+/// holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Seen {
+    image_length: Option<u64>,
+    identity: Option<PhotoIdentity>,
+}
+
 /// The entries of the file in memory; answers without any disk access of its own (the caller's `exists` probe aside).
 #[derive(Debug, Clone, Default)]
 pub struct EditBook {
@@ -457,6 +465,52 @@ impl EditBook {
             return Ok(unknown);
         }
         let identity = identity_of(reader, &span, provider)?;
+        let (found, locals) = self.find_with_locals(path, &identity, exists);
+        Ok(Lookup {
+            identity: Some(identity),
+            locals,
+            found,
+        })
+    }
+
+    /// [`Self::match_photo_with`] for a file that is asked about again and again: `open` is called only for what
+    /// `seen` does not hold yet. The caller drops `seen` when the file changes.
+    pub fn match_seen(
+        &self,
+        path: &str,
+        seen: &mut Seen,
+        open: &dyn Fn() -> io::Result<Box<dyn ReadSeek>>,
+        exists: &dyn Fn(&str) -> bool,
+        provider: &dyn Sha256Provider,
+    ) -> io::Result<Lookup> {
+        let unknown = Lookup {
+            identity: None,
+            locals: None,
+            found: Match::None,
+        };
+        if self.is_empty() {
+            return Ok(unknown);
+        }
+        let key = ignore_case_key(path);
+        let named = self.by_path.contains_key(&key) || self.versioned.contains(&key);
+        let refused = |length: u64| !named && !self.lengths.contains(&length);
+        if seen.image_length.is_some_and(refused) {
+            return Ok(unknown);
+        }
+        let identity = match seen.identity {
+            Some(identity) => identity,
+            None => {
+                let mut stream = open()?;
+                let span = image_span(&mut *stream)?;
+                seen.image_length = Some(span.length);
+                if refused(span.length) {
+                    return Ok(unknown);
+                }
+                let identity = identity_of(&mut *stream, &span, provider)?;
+                seen.identity = Some(identity);
+                identity
+            }
+        };
         let (found, locals) = self.find_with_locals(path, &identity, exists);
         Ok(Lookup {
             identity: Some(identity),

@@ -120,7 +120,7 @@ pub struct Revisions {
 /// The workspace state of the view model.
 #[derive(Default)]
 pub(super) struct WorkspaceState {
-    settings: WorkspaceSettings,
+    pub(super) settings: WorkspaceSettings,
     store: Option<Arc<dyn WorkspaceStore>>,
     /// The Library view is the grid.
     pub(super) grid: bool,
