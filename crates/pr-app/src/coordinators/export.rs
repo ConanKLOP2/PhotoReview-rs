@@ -136,6 +136,8 @@ pub enum ExportFailure {
     Watermark(String),
     /// `export.json` could not be read, so a stored watermark would be missing: nothing is exported.
     SettingsUnreadable,
+    /// The sidecar of the photo cannot be read, so its creator or copyright would be missing: nothing is exported.
+    PhotoInfo(String),
 }
 
 /// Reads a photo and writes its export.

@@ -7,8 +7,8 @@ use std::sync::Arc;
 use pr_core::abstractions::SystemClock;
 use pr_core::metadata::{
     BackupStore, JpegXmpError, LabelNames, Rating, Replaced, SidecarError, SidecarWriter, TextEdit, TextError,
-    TextField, WriteOutcome, XmpChange, XmpError, XmpMetadata, parse_text, patch, patch_text, read, read_jpeg_xmp,
-    read_text,
+    TextField, TextValues, WriteOutcome, XmpChange, XmpError, XmpMetadata, export_packet, export_text, parse_text,
+    patch, patch_text, read, read_jpeg_xmp, read_text,
 };
 use pr_core::settings::metadata_settings::MIN_BACKUP_CAP_BYTES;
 use pr_test_support::FakeFileSystem;
@@ -665,4 +665,147 @@ fn a_text_too_large_for_a_jpeg_changes_nothing() {
         "{result:?}"
     );
     assert_eq!(disk.file_content(JPEG).unwrap(), jpeg());
+}
+
+// ---- what an export keeps ---------------------------------------------------------------------------------------------
+
+fn texts(set: &[(TextField, &[&str])]) -> TextValues {
+    let mut texts = TextValues::default();
+    for (field, values) in set {
+        texts.values[field.index()] = strings(values);
+    }
+    texts
+}
+
+/// SOI, `packet` as the XMP segment, EOI.
+fn jpeg_with_xmp(packet: &str) -> Vec<u8> {
+    let header = b"http://ns.adobe.com/xap/1.0/\0";
+    let length = u16::try_from(2 + header.len() + packet.len()).expect("one segment");
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    jpeg.extend_from_slice(&length.to_be_bytes());
+    jpeg.extend_from_slice(header);
+    jpeg.extend_from_slice(packet.as_bytes());
+    jpeg.extend_from_slice(&[0xFF, 0xD9]);
+    jpeg
+}
+
+fn rights(text: &str) -> String {
+    format!("<dc:rights><rdf:Alt><rdf:li xml:lang=\"x-default\">{text}</rdf:li></rdf:Alt></dc:rights>")
+}
+
+fn creator(name: &str) -> String {
+    format!("<dc:creator><rdf:Seq><rdf:li>{name}</rdf:li></rdf:Seq></dc:creator>")
+}
+
+/// The disk of a pair `a.jpg` + `a.cr3` with the sidecar `sidecar`.
+fn pair(sidecar: &str) -> FakeFileSystem {
+    let disk = FakeFileSystem::new();
+    disk.add_file(JPEG, b"jpeg");
+    disk.add_file(IMAGE, b"raw");
+    disk.add_file(SIDECAR, sidecar.as_bytes());
+    disk
+}
+
+#[test]
+fn the_export_packet_holds_the_five_texts_and_no_place_or_date() {
+    let all = texts(&[
+        (TextField::Title, &["A & <b>"]),
+        (TextField::Caption, &["two\r\nlines"]),
+        (TextField::Creator, &["Ann", "Bo"]),
+        (TextField::Copyright, &["\u{a9} Ann"]),
+        (TextField::UsageTerms, &["ask first"]),
+        (TextField::City, &["Hue"]),
+        (TextField::Country, &["Vietnam"]),
+    ]);
+
+    let packet = export_packet(&all).expect("packet").expect("not empty");
+
+    let written = String::from_utf8(packet).expect("UTF-8");
+    let mut expected = all.clone();
+    expected.values[TextField::City.index()].clear();
+    expected.values[TextField::Country.index()].clear();
+    assert_eq!(read_text(written.as_bytes()), Ok(expected));
+    for absent in ["Hue", "Vietnam", "MetadataDate"] {
+        assert!(!written.contains(absent), "{absent}");
+    }
+}
+
+#[test]
+fn an_export_packet_without_a_text_is_none_and_a_too_long_one_is_refused() {
+    assert_eq!(export_packet(&TextValues::default()), Ok(None));
+    assert_eq!(export_packet(&texts(&[(TextField::City, &["Hue"])])), Ok(None));
+
+    let long = "x".repeat(65_502);
+    assert_eq!(
+        export_packet(&texts(&[(TextField::Caption, &[&long])])),
+        Err(XmpError::TooLarge)
+    );
+}
+
+#[test]
+fn export_text_takes_each_field_from_the_sidecar_and_else_from_the_jpeg() {
+    // A star alone made this sidecar; its rating contradicts itself, which must not cost the copyright.
+    let sidecar = document(
+        "photoshop:City=\"Hue\"",
+        &format!(
+            "<xmp:Rating>1</xmp:Rating><xmp:Rating>2</xmp:Rating>{}",
+            creator("Side")
+        ),
+    );
+    let jpeg = jpeg_with_xmp(&document("", &format!("{}{}", creator("Inner"), rights("(c) Inner"))));
+
+    let read = export_text(&pair(&sidecar), JPEG, &jpeg).expect("texts");
+
+    assert_eq!(
+        read,
+        texts(&[(TextField::Creator, &["Side"]), (TextField::Copyright, &["(c) Inner"])])
+    );
+}
+
+#[test]
+fn export_text_of_a_raw_reads_its_sidecar_and_of_a_lone_jpeg_its_own_xmp() {
+    let disk = pair(&document("", &rights("(c) Side")));
+    assert_eq!(
+        export_text(&disk, IMAGE, b"not looked at").expect("RAW"),
+        texts(&[(TextField::Copyright, &["(c) Side"])])
+    );
+
+    let lone = FakeFileSystem::new();
+    lone.add_file(JPEG, b"jpeg");
+    let jpeg = jpeg_with_xmp(&document("", &creator("Inner")));
+    assert_eq!(
+        export_text(&lone, JPEG, &jpeg).expect("JPEG"),
+        texts(&[(TextField::Creator, &["Inner"])])
+    );
+    let broken = jpeg_with_xmp("<x:xmpmeta");
+    assert_eq!(
+        export_text(&lone, JPEG, &broken).expect("a broken packet gives nothing"),
+        TextValues::default()
+    );
+}
+
+#[test]
+fn export_text_fails_for_a_sidecar_that_would_lose_the_creator_or_copyright() {
+    for sidecar in [
+        "not XML".to_owned(),
+        document("dc:rights=\"x\"", ""),
+        document("dc:creator=\"x\"", ""),
+    ] {
+        let result = export_text(&pair(&sidecar), IMAGE, b"");
+        assert_eq!(
+            result.map_err(|error| error.kind()),
+            Err(std::io::ErrorKind::InvalidData),
+            "{sidecar}"
+        );
+    }
+    // A refused title is left out, also where the JPEG has one.
+    let sidecar = document("dc:title=\"x\"", "");
+    let inner = document(
+        "",
+        "<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Inner</rdf:li></rdf:Alt></dc:title>",
+    );
+    assert_eq!(
+        export_text(&pair(&sidecar), JPEG, &jpeg_with_xmp(&inner)).expect("texts"),
+        TextValues::default()
+    );
 }

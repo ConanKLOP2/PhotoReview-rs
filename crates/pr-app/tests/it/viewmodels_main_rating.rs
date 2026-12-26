@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
 use pr_app::coordinators::metadata::{
     MetadataCoordinator, MetadataFailure, MetadataWriter, RatingStore, SettingsMetadataWriter, SidecarMetadataWriter,
 };
@@ -20,6 +21,7 @@ use pr_core::metadata::{
     BackupStore, Flag, Label, LabelNames, Rating, Replaced, SidecarWriter, TargetRefusal, XmpChange, XmpMetadata, read,
 };
 use pr_core::model::RawPairMode;
+use pr_core::sync::CancelToken;
 use support::main_env::{EnvOptions, MainEnv};
 use support::preview_fakes::lock;
 
@@ -1957,4 +1959,82 @@ fn a_failed_undo_is_told_even_with_a_newer_key_on_its_way() {
 
     let not_saved = coordinator.complete(failed).expect("the failed undo is told");
     assert!(not_saved.undo);
+}
+
+// ---- an export reads the sidecar ------------------------------------------------------------------------------------
+
+/// Notes of every export whether the sidecar of its photo was there.
+#[derive(Default)]
+struct Exports(Mutex<Vec<bool>>);
+
+impl JpegExporter for Exports {
+    fn export(
+        &self,
+        request: &ExportRequest,
+        _cancel: &CancelToken,
+        _stage: &dyn Fn(ExportStage),
+    ) -> Result<Exported, ExportFailure> {
+        lock(&self.0).push(Path::new(&request.source).with_extension("xmp").exists());
+        Ok(Exported {
+            path: PathBuf::from("Export").join("1.jpg"),
+            width: 1,
+            height: 1,
+            bytes: 1,
+            preview_only: false,
+        })
+    }
+}
+
+/// An export asked for while the rating of the photo is still to be written.
+fn exporting_behind_a_write() -> (Rig, Arc<Exports>) {
+    let mut rig = Rig::new();
+    let exports = Arc::new(Exports::default());
+    rig.env.vm.set_exporter(exports.clone());
+    rig.rate(3);
+    rig.env.vm.export_current();
+    assert!(rig.env.vm.is_exporting(), "it is the running export at once");
+    rig.settle_holding_writes();
+    assert!(lock(&exports.0).is_empty(), "the sidecar is not written yet");
+    assert!(rig.env.vm.is_exporting());
+    (rig, exports)
+}
+
+#[test]
+fn an_export_starts_once_the_writes_of_its_photo_are_done() {
+    let (mut rig, exports) = exporting_behind_a_write();
+
+    rig.env.settle();
+
+    assert_eq!(*lock(&exports.0), [true]);
+    assert!(!rig.env.vm.is_exporting());
+}
+
+#[test]
+fn a_cancel_ends_an_export_that_waits_for_a_write() {
+    let (mut rig, exports) = exporting_behind_a_write();
+
+    assert!(rig.env.vm.cancel_export());
+    rig.settle_holding_writes();
+
+    assert!(!rig.env.vm.is_exporting(), "it does not wait for the write to end");
+    rig.env.settle();
+    assert!(lock(&exports.0).is_empty());
+    assert_eq!(rig.stars("1.xmp"), Some(3));
+}
+
+#[test]
+fn a_close_drops_an_export_that_waits_and_waits_for_the_write() {
+    let (mut rig, exports) = exporting_behind_a_write();
+    let (ran, waiter) = flag_waiter();
+
+    assert!(rig.env.vm.defer_close_for_file_action());
+    assert!(!rig.env.vm.when_file_action_idle(waiter));
+    rig.settle_holding_writes();
+    assert!(!rig.env.vm.is_exporting());
+    assert!(!ran.load(Ordering::SeqCst));
+
+    rig.env.settle();
+    assert!(ran.load(Ordering::SeqCst));
+    assert!(lock(&exports.0).is_empty());
+    assert_eq!(rig.stars("1.xmp"), Some(3));
 }

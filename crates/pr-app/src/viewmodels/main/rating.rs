@@ -893,6 +893,8 @@ impl MainViewModel {
             }
         }
         result.merge(self.finish_rating_batch_when_written());
+        // Ahead of what waited for these writes: the export reads the sidecar first thing.
+        self.start_held_export();
         // Before anything can release a gate: a waiting close must not run under the dialog.
         self.show_close_failures();
         result.merge(self.resume_after_writes());

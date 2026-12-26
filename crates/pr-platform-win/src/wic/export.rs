@@ -20,7 +20,7 @@ use pr_core::sync::{CancelToken, Canceled};
 use pr_imaging::pixels::PixelBuffer;
 
 use crate::wic::cache_image::{self, EncodeError};
-use crate::wic::export_exif::{ExportExif, insert_exif};
+use crate::wic::export_exif::ExportExif;
 
 /// The temp file is written and read back in blocks of at most this size, checking for a cancel before each.
 const WRITE_BLOCK: usize = 64 * 1024;
@@ -112,7 +112,7 @@ impl ExportContent for Vec<u8> {
 }
 
 /// Encodes upright sRGB `pixels` as a JPEG in memory and adds the capture date and camera EXIF of `exif` (read from the
-/// original file), with orientation 1 and no GPS. Encoding to memory matters: [`cache_image::encode_jpeg`]
+/// original file), with orientation 1 and no GPS, and the XMP of its texts. Encoding to memory matters: [`cache_image::encode_jpeg`]
 /// hides the failures of its output stream, and a `Vec` cannot fail.
 pub fn encode_export_jpeg(pixels: &PixelBuffer, quality: i32, exif: &ExportExif) -> Result<Vec<u8>, ExportError> {
     let mut encoded = Vec::new();
@@ -123,7 +123,7 @@ pub fn encode_export_jpeg(pixels: &PixelBuffer, quality: i32, exif: &ExportExif)
     // A successful encode means both dimensions are positive.
     let width = u32::try_from(pixels.width()).map_err(|_| ExportError::BadContent)?;
     let height = u32::try_from(pixels.height()).map_err(|_| ExportError::BadContent)?;
-    insert_exif(&encoded, &exif.block(width, height)).ok_or(ExportError::BadContent)
+    exif.insert_into(&encoded, width, height).ok_or(ExportError::BadContent)
 }
 
 /// Publishes `content` as a new file in the `Export` folder beside `source` and returns its path. An existing file or

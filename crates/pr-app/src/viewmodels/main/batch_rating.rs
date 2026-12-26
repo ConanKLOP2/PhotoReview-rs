@@ -381,6 +381,8 @@ impl MainViewModel {
     /// No write is left that would report: what a last report does.
     pub(super) fn on_rating_batch_stopped(&mut self) -> ChangeSet {
         let mut result = self.finish_rating_batch_when_written();
+        // The dropped writes send no report that would start a kept export.
+        self.start_held_export();
         self.show_close_failures();
         result.merge(self.resume_after_writes());
         result.merge(self.run_parked());

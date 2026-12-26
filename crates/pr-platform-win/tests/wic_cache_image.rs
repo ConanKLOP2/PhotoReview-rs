@@ -1145,6 +1145,7 @@ mod repair_round_2 {
 
 // Rust-only JPEG export (docs/LIGHTROOM-PLAN.md, E6): the real encode. The pure and file tests are in `wic_export`.
 mod export {
+    use pr_core::metadata::{TextField, TextValues, read_text};
     use pr_imaging::decode_types::DecodeBox;
     use pr_imaging::exif_parser;
     use pr_imaging::pixels::{PixelBuffer, PixelLayout};
@@ -1169,6 +1170,26 @@ mod export {
         assert_eq!((pixels.width(), pixels.height()), (64, 48));
         assert_eq!(exif_parser::try_read_orientation_from_jpeg(&out), Some(1));
         assert_eq!(exif_parser::try_parse_jpeg(&out), exif_parser::try_parse_jpeg(&source));
+    }
+
+    #[test]
+    #[ignore = "native: needs WIC"]
+    fn export_jpeg_holds_the_texts_as_xmp() {
+        let mut texts = TextValues::default();
+        texts.values[TextField::Copyright.index()] = vec!["(c) Ann".to_owned()];
+        let exif = ExportExif::of(&[]).with_texts(texts.clone()).expect("fits");
+
+        let out = encode_export_jpeg(&gradient(), 90, &exif).expect("encode");
+
+        let header = b"http://ns.adobe.com/xap/1.0/\0";
+        let at = out
+            .windows(header.len())
+            .position(|window| window == header)
+            .expect("XMP segment");
+        assert_eq!(out[at - 4..at - 2], [0xFF, 0xE1]);
+        let length = usize::from(u16::from_be_bytes([out[at - 2], out[at - 1]]));
+        let packet = &out[at + header.len()..at - 2 + length];
+        assert_eq!(read_text(packet).expect("parses"), texts);
     }
 
     #[test]
