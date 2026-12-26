@@ -9,13 +9,15 @@
 //!   a wait, at most [`LATER_RETRIES`] times for one list of cells, so a still window has no empty cells and no loop.
 //! - Badges (stars, flag, label) are read on their own lane of the metadata index once the list of cells has rested for
 //!   [`BADGE_REST`]; nothing is read with rating off.
-//! - A photo with an edit this window knows (made here, or read when the photo was shown) gets it drawn into its
-//!   thumbnail on a worker, one batch at a time, not while a slider is held. An edit stored earlier and not read yet is
-//!   not shown: nothing is read for it.
+//! - A photo with an edit gets it drawn into its thumbnail on a worker, one batch at a time (the cells on screen
+//!   first, then the next screen), not while a slider is held. For a cell whose edit this window does not know yet, the
+//!   worker looks it up once the thumbnail is there, a few cells a job; the source reads a file once while its size and
+//!   write time stay, and hashes it only when an entry has its path or length. The mark and the picture arrive
+//!   together. The answers are asked again after a save, in another folder and for another thumbnail of the path.
 //! - A RAW developed from its sensor data is drawn from the developed picture made in this session. Without one its
 //!   cell keeps the preview and says "RAW pending": decoding for every thumbnail costs too much.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,12 +27,12 @@ use pr_core::metadata::{Flag, Label};
 use pr_core::sync::CancelToken;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 use pr_imaging::decode_types::PlatformImage;
-use pr_imaging::develop::RenderScale;
+use pr_imaging::develop::{LensProfile, RawRecipe, RenderScale};
 use pr_imaging::pixels::PixelBuffer;
 
 use super::state::{ChangeSet, MainViewModel};
 use super::workspace::{WorkspaceEvent, workspace_change};
-use crate::coordinators::develop::EditLook;
+use crate::coordinators::develop::{EditAnswer, EditLook};
 use crate::coordinators::lens_lookup::LensFound;
 use crate::coordinators::thumbnail_loader::{ThumbEvent, ThumbRequest, ThumbnailLoader};
 use crate::coordinators::zoom_detail::catch_job;
@@ -45,6 +47,9 @@ const BADGE_REST: Duration = Duration::from_millis(150);
 const SELECTION_REST: Duration = Duration::from_millis(150);
 /// Thread name of the waits.
 const DELAY_THREAD: &str = "PhotoReview.ThumbnailWait";
+/// Cells one job looks up, so that another folder, the current photo and a drag are heeded between jobs.
+const LOOKUPS_PER_BATCH: usize = 16;
+const LOOKUPS_PER_BATCH_LOW_RESOURCE: usize = 4;
 /// Thread name of the job that draws edits into thumbnails.
 const EDIT_THREAD: &str = "PhotoReview.ThumbnailEdit";
 
@@ -81,16 +86,28 @@ pub struct PhotoBadge {
     pub quick: bool,
     /// Marked for a survey.
     pub marked: bool,
-    /// Has an edit this window knows.
+    /// Has an edit.
     pub edited: bool,
     /// Developed from sensor data, but the cell still shows the preview.
     pub raw_pending: bool,
 }
 
-/// A thumbnail with the edit of its photo.
+/// What the worker did for one cell.
 #[derive(Debug, Clone)]
 pub struct EditedThumbnail {
     key: String,
+    /// [`ThumbnailState::round`] when the job started.
+    round: u64,
+    /// `None` when the edit was not looked up.
+    answer: Option<EditAnswer>,
+    /// [`CellEdit::thumb`] of that lookup.
+    thumb: Option<i64>,
+    drawing: Option<Drawing>,
+}
+
+/// A thumbnail with the edit of its photo.
+#[derive(Debug, Clone)]
+struct Drawing {
     /// The thumbnail it was drawn from.
     source: i64,
     look: EditLook,
@@ -98,6 +115,35 @@ pub struct EditedThumbnail {
     lens_missed: bool,
     /// `None` when it could not be drawn: the unedited one is shown.
     pixels: Option<Arc<PixelBuffer>>,
+}
+
+/// The edit the thumbnail worker read for one cell.
+#[derive(Debug)]
+struct CellEdit {
+    look: Option<EditLook>,
+    /// An older one than [`ThumbnailState::round`] is asked again; its look stays until then.
+    round: u64,
+    /// Asked again when the list of cells moves.
+    unreadable: bool,
+    /// The loaded thumbnail when it was asked: another one may be of another file at this path.
+    thumb: Option<i64>,
+}
+
+/// One cell of the job that looks up and draws edits.
+struct CellWork {
+    key: String,
+    path: String,
+    /// The thumbnail, or the developed picture of `developed`.
+    pixels: Arc<PixelBuffer>,
+    developed: Option<RawRecipe>,
+    profile: Option<Arc<LensProfile>>,
+    /// The look this window knows.
+    look: Option<EditLook>,
+    ask: bool,
+    /// The id of the loaded thumbnail.
+    thumb: Option<i64>,
+    /// `look` is drawn from `pixels` already.
+    drawn: bool,
 }
 
 #[derive(Default)]
@@ -123,9 +169,19 @@ pub(super) struct ThumbnailState {
     step_wait: bool,
     /// The current photo the preload was last followed to.
     previews_at: Option<i32>,
-    /// By path key; only of the cells on screen.
-    edited: HashMap<String, EditedThumbnail>,
+    /// By path key; only of the cells on screen and of the next screen.
+    edited: HashMap<String, Drawing>,
     edit_running: bool,
+    /// By path key.
+    stored: HashMap<String, CellEdit>,
+    /// Stops the lookups of the running job.
+    job: CancelToken,
+    /// The cells the running job looks up; a forgotten file leaves it.
+    asking: HashSet<String>,
+    /// Counts the changes of the stored edits: saves of this window and folders.
+    round: u64,
+    /// The round in which the source said that no photo has an edit.
+    no_edits: Option<u64>,
 }
 
 impl MainViewModel {
@@ -168,6 +224,13 @@ impl MainViewModel {
             state.rested = None;
             state.retry_owed = false;
             state.retries = 0;
+            state.stored.retain(|_, cell| !cell.unreadable);
+        }
+        if other_folder {
+            state.round = state.round.wrapping_add(1);
+            state.stored.clear();
+            state.asking.clear();
+            state.job.cancel();
         }
         state.visible = visible;
         state.ahead = ahead;
@@ -190,7 +253,31 @@ impl MainViewModel {
         self.draw_edited_thumbnails();
     }
 
-    /// Draws the known edits of the cells on screen into their thumbnails, those that changed.
+    /// The window closes: the running job looks nothing more up.
+    pub(super) fn cancel_thumbnail_lookups(&mut self) {
+        self.workspace.thumbnails.job.cancel();
+    }
+
+    /// The edits in the store changed: the cells are asked again, and keep what they show until then.
+    pub(super) fn stored_edits_changed(&mut self) {
+        let state = &mut self.workspace.thumbnails;
+        state.round = state.round.wrapping_add(1);
+    }
+
+    /// The edit the cell of `path` shows: that of this window, or what the thumbnail worker read.
+    fn cell_look(&self, path: &str) -> Option<EditLook> {
+        // Also a reset made here, over whatever was read before it.
+        if let Some(look) = self.presenter.window_look(path) {
+            return Some(look).filter(|look| !look.is_neutral());
+        }
+        self.presenter.edit_of(path).or_else(|| {
+            let stored = self.workspace.thumbnails.stored.get(&ignore_case_key(path))?;
+            stored.look.clone()
+        })
+    }
+
+    /// Looks up the edits of the cells this window does not know, and draws the known ones into their thumbnails,
+    /// those that changed.
     fn draw_edited_thumbnails(&mut self) {
         let state = &self.workspace.thumbnails;
         // The end of the drag, or of the running batch, comes back here.
@@ -200,50 +287,118 @@ impl MainViewModel {
         let Some(loader) = state.loader.as_ref() else {
             return;
         };
-        let mut shown = HashMap::new();
-        // Of the developed RAW photos that have one; the looks kept and compared are those of the recipes.
-        let mut profiles = HashMap::new();
-        for request in &state.visible {
-            if let Some(look) = self.presenter.edit_of(&request.path) {
-                let pixels = if look.raw.is_on() {
-                    // Never the preview: it would pass for the developed photo.
-                    let Some((made, profile)) = self.presenter.raw_thumbnail(&request.path, &look.raw) else {
-                        continue;
-                    };
-                    if let Some(profile) = profile {
-                        profiles.insert(ignore_case_key(&request.path), profile);
-                    }
-                    Some(made)
-                } else {
-                    loader.get(&request.path)
-                };
-                shown.insert(ignore_case_key(&request.path), (look, pixels, request.path.clone()));
-            }
-        }
-        self.workspace
-            .thumbnails
-            .edited
-            .retain(|key, _| shown.contains_key(key));
-        let edited = &self.workspace.thumbnails.edited;
+        // Not while the current photo loads: a lookup reads the file.
+        let source = self
+            .edit
+            .source
+            .clone()
+            .filter(|_| state.no_edits != Some(state.round) && self.current_photo_settled());
         let answers = self.presenter.lens_answers();
-        let work: Vec<(String, EditLook, Arc<PixelBuffer>, String)> = shown
-            .into_iter()
-            .filter_map(|(key, (look, pixels, path))| Some((key, look, pixels?, path)))
-            .filter(|(key, look, pixels, _)| {
-                edited.get(key).is_none_or(|drawn| {
-                    drawn.look != *look
-                        || drawn.source != pixels.id()
-                        || (drawn.lens_missed && answers.is_some_and(|lens| lens.has_answer(key)))
+        let mut seen = HashSet::new();
+        let mut kept = HashSet::new();
+        let (mut on_screen, mut ahead) = (Vec::new(), Vec::new());
+        let cells = state
+            .visible
+            .iter()
+            .map(|request| (request, true))
+            .chain(state.ahead.iter().map(|request| (request, false)));
+        for (request, visible) in cells {
+            let path = request.path.as_str();
+            let key = ignore_case_key(path);
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            let look = self.cell_look(path);
+            let thumb = loader.get(path).map(|pixels| pixels.id());
+            let ask = source.is_some()
+                && self.presenter.window_look(path).is_none()
+                && self.presenter.edit_of(path).is_none()
+                && state.stored.get(&key).is_none_or(|cell| {
+                    cell.round != state.round || matches!((cell.thumb, thumb), (Some(then), Some(now)) if then != now)
+                });
+            if !ask && look.is_none() {
+                continue;
+            }
+            let mut developed = None;
+            let mut profile = None;
+            let pixels = match look.as_ref().filter(|look| look.raw.is_on()) {
+                // Never the preview: it would pass for the developed photo.
+                Some(look) => match self.presenter.raw_thumbnail(path, &look.raw) {
+                    Some((made, lens)) => {
+                        kept.insert(key.clone());
+                        developed = Some(look.raw);
+                        profile = lens;
+                        Some(made)
+                    }
+                    None => loader.get(path).filter(|_| ask),
+                },
+                None => {
+                    if look.is_some() {
+                        kept.insert(key.clone());
+                    }
+                    loader.get(path)
+                }
+            };
+            // A cell is asked once its picture is there, so that the mark comes with it.
+            let Some(pixels) = pixels else {
+                continue;
+            };
+            let drawn = look.as_ref().is_some_and(|look| {
+                state.edited.get(&key).is_some_and(|drawn| {
+                    drawn.look == *look
+                        && drawn.source == pixels.id()
+                        && !(drawn.lens_missed && answers.is_some_and(|lens| lens.has_answer(&key)))
                 })
-            })
-            .collect();
+            });
+            if drawn && !ask {
+                continue;
+            }
+            let lane = if visible { &mut on_screen } else { &mut ahead };
+            lane.push(CellWork {
+                key,
+                path: request.path.clone(),
+                pixels,
+                developed,
+                profile,
+                look,
+                ask,
+                thumb,
+                drawn,
+            });
+        }
+        let mut work = if on_screen.is_empty() { ahead } else { on_screen };
+        // What is known is drawn before anything is read.
+        if work.iter().any(|cell| !cell.ask) {
+            work.retain(|cell| !cell.ask);
+        } else {
+            work.truncate(if self.workspace.settings.save_cpu_and_ram {
+                LOOKUPS_PER_BATCH_LOW_RESOURCE
+            } else {
+                LOOKUPS_PER_BATCH
+            });
+        }
+        let state = &mut self.workspace.thumbnails;
+        state.edited.retain(|key, _| kept.contains(key));
+        // Local adjustments can be large: only the cells on screen and of the next screen hold them.
+        state
+            .stored
+            .retain(|key, cell| seen.contains(key) || cell.look.as_ref().is_none_or(|look| look.locals.is_none()));
         if work.is_empty() {
             return;
         }
         let Some(renderer) = self.presenter.edit_renderer() else {
             return;
         };
-        self.workspace.thumbnails.edit_running = true;
+        let state = &mut self.workspace.thumbnails;
+        state.edit_running = true;
+        state.asking = work
+            .iter()
+            .filter(|cell| cell.ask)
+            .map(|cell| cell.key.clone())
+            .collect();
+        state.job = CancelToken::new();
+        let job = state.job.clone();
+        let round = state.round;
         let lens = self.presenter.lens_answers().cloned();
         let send = self.panel_sender();
         self.runner.run(
@@ -256,45 +411,125 @@ impl MainViewModel {
                         .flatten()?;
                     image.as_pixels().cloned()
                 };
-                let drawn = work
+                let mut no_edits = false;
+                let done = work
                     .into_iter()
-                    .map(|(key, look, pixels, path)| {
-                        let profile = profiles.get(&key).cloned();
-                        let found = lens
-                            .as_ref()
-                            .filter(|_| look.asks_database())
-                            .map(|lens| lens.find(&path, &key));
-                        let lens_missed = found.as_ref().is_some_and(LensFound::is_unreadable);
-                        let database = found.and_then(|found| found.profile());
-                        let profiled = (profile.is_some() || database.is_some()).then(|| EditLook {
+                    .take_while(|cell| !(cell.ask && job.is_canceled()))
+                    .map(|cell| {
+                        let CellWork {
+                            key,
+                            path,
+                            pixels,
+                            developed,
                             profile,
-                            database,
-                            ..look.clone()
+                            mut look,
+                            ask,
+                            thumb,
+                            mut drawn,
+                        } = cell;
+                        let answer = match &source {
+                            Some(source) if ask && !no_edits => {
+                                Some(catch_job(|| source.lookup_cell(&path), |_| EditAnswer::Unreadable))
+                            }
+                            _ => None,
+                        };
+                        match &answer {
+                            Some(EditAnswer::Edit(found)) => {
+                                drawn &= look.as_ref() == Some(found);
+                                look = Some(found.clone());
+                            }
+                            Some(EditAnswer::Unchanged) => look = None,
+                            Some(EditAnswer::NoEditsAtAll) => {
+                                no_edits = true;
+                                look = None;
+                            }
+                            Some(EditAnswer::Unreadable) | None => {}
+                        }
+                        // A RAW look found here is drawn by the next batch, from its developed picture.
+                        let drawable = look.filter(|look| {
+                            !drawn
+                                && if look.raw.is_on() {
+                                    developed == Some(look.raw)
+                                } else {
+                                    developed.is_none()
+                                }
                         });
-                        let drawn = catch_job(|| draw(&pixels, profiled.as_ref().unwrap_or(&look)), |_| None);
+                        let drawing = drawable.map(|look| {
+                            let found = lens
+                                .as_ref()
+                                .filter(|_| look.asks_database())
+                                .map(|lens| lens.find(&path, &key));
+                            let lens_missed = found.as_ref().is_some_and(LensFound::is_unreadable);
+                            let database = found.and_then(|found| found.profile());
+                            let profiled = (profile.is_some() || database.is_some()).then(|| EditLook {
+                                profile,
+                                database,
+                                ..look.clone()
+                            });
+                            let drawn = catch_job(|| draw(&pixels, profiled.as_ref().unwrap_or(&look)), |_| None);
+                            Drawing {
+                                source: pixels.id(),
+                                look,
+                                lens_missed,
+                                pixels: drawn,
+                            }
+                        });
                         EditedThumbnail {
                             key,
-                            source: pixels.id(),
-                            look,
-                            lens_missed,
-                            pixels: drawn,
+                            round,
+                            answer,
+                            thumb,
+                            drawing,
                         }
                     })
                     .collect();
-                send(WorkspaceEvent::EditedThumbnails(drawn));
+                send(WorkspaceEvent::EditedThumbnails(done));
             }),
         );
     }
 
-    pub(super) fn handle_edited_thumbnails(&mut self, drawn: Vec<EditedThumbnail>) -> ChangeSet {
+    pub(super) fn handle_edited_thumbnails(&mut self, done: Vec<EditedThumbnail>) -> ChangeSet {
         let state = &mut self.workspace.thumbnails;
         state.edit_running = false;
+        let asking = std::mem::take(&mut state.asking);
         if self.is_closed {
             return ChangeSet::default();
         }
-        state
-            .edited
-            .extend(drawn.into_iter().map(|thumbnail| (thumbnail.key.clone(), thumbnail)));
+        for EditedThumbnail {
+            key,
+            round,
+            answer,
+            thumb,
+            drawing,
+        } in done
+        {
+            // An answer read before a save, or of a file that is gone since, is dropped.
+            match answer.filter(|_| round == state.round && asking.contains(&key)) {
+                Some(EditAnswer::NoEditsAtAll) => {
+                    state.no_edits = Some(round);
+                    state.stored.clear();
+                }
+                Some(answer) => {
+                    let unreadable = matches!(answer, EditAnswer::Unreadable);
+                    let look = match answer {
+                        EditAnswer::Edit(look) => Some(look),
+                        EditAnswer::Unreadable => state.stored.remove(&key).and_then(|cell| cell.look),
+                        EditAnswer::Unchanged | EditAnswer::NoEditsAtAll => None,
+                    };
+                    let cell = CellEdit {
+                        look,
+                        round,
+                        unreadable,
+                        thumb,
+                    };
+                    state.stored.insert(key.clone(), cell);
+                }
+                None => {}
+            }
+            if let Some(drawing) = drawing {
+                state.edited.insert(key, drawing);
+            }
+        }
         // These jobs may have read the photo that the render on screen could not.
         self.presenter.redo_missed_lens();
         // The refresh that follows draws what changed meanwhile.
@@ -314,12 +549,12 @@ impl MainViewModel {
         }
     }
 
-    /// The thumbnail in RAM of the photo at `path`, with the edit this window knows. The last drawn one stays until a
+    /// The thumbnail in RAM of the photo at `path`, with its edit. The last drawn one stays until a
     /// changed edit is drawn.
     pub fn thumbnail_of(&self, path: &str) -> Option<Arc<PixelBuffer>> {
         let state = &self.workspace.thumbnails;
         let pixels = state.loader.as_ref()?.get(path)?;
-        let Some(look) = self.presenter.edit_of(path) else {
+        let Some(look) = self.cell_look(path) else {
             return Some(pixels);
         };
         if look.raw.is_on() && self.presenter.raw_thumbnail(path, &look.raw).is_none() {
@@ -331,7 +566,7 @@ impl MainViewModel {
 
     /// What the cell of `path` shows besides the picture.
     pub fn photo_badge(&self, path: &str) -> PhotoBadge {
-        let look = self.presenter.edit_of(path);
+        let look = self.cell_look(path);
         let mut badge = PhotoBadge {
             quick: self.quick_holds(path),
             marked: self.survey_marks.contains(path),
@@ -386,7 +621,11 @@ impl MainViewModel {
         if let Some(loader) = self.workspace.thumbnails.loader.as_mut() {
             loader.forget(path);
         }
-        self.workspace.thumbnails.edited.remove(&ignore_case_key(path));
+        let key = ignore_case_key(path);
+        let state = &mut self.workspace.thumbnails;
+        state.edited.remove(&key);
+        state.stored.remove(&key);
+        state.asking.remove(&key);
     }
 
     /// Files were renamed or brought back: neither name keeps its picture.

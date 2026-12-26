@@ -246,6 +246,16 @@ fn write_auto(
     }))
 }
 
+/// `updates` without their local adjustments: an Undo compares and writes the values only, and must not keep the
+/// pictures of every written photo.
+fn values_only(mut updates: Vec<EditUpdate>) -> Vec<EditUpdate> {
+    for update in &mut updates {
+        update.before.locals = None;
+        update.after.locals = None;
+    }
+    updates
+}
+
 /// Puts back what `updates` replaced, where it is still there.
 fn write_back(
     source: &dyn EditSource,
@@ -584,7 +594,7 @@ impl MainViewModel {
                 } else {
                     self.batch_edit.undo = Some(PastedUndo {
                         stamp: run.ticket,
-                        updates: batch.updates,
+                        updates: values_only(batch.updates),
                         retried: false,
                     });
                 }
@@ -689,6 +699,7 @@ impl MainViewModel {
             .map(|update| (update.target.path.clone(), EditLook::of(&update.after)))
             .collect();
         let changes = self.presenter.edits_stored(&looks);
+        self.stored_edits_changed();
         let mut result = if changes.is_empty() {
             ChangeSet::default()
         } else {

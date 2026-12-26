@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use pr_app::coordinators::develop::{
     EditAnswer, EditHandle, EditLook, EditSource, StoreEditSource, render_platform_image,
@@ -19,6 +19,7 @@ use pr_app::localization::{batch_edit_texts, batch_texts};
 use pr_app::menus::edit::EditAction;
 use pr_app::viewmodels::main::{SelectKind, WorkspaceStore};
 use pr_app::workspace::layout::WorkspaceView;
+use pr_core::edit::local::Locals;
 use pr_core::edit::preset::PresetValues;
 use pr_core::edit::recipe::{DevelopTone, EditRecipe, Geometry, Grain, LensRecipe};
 use pr_core::edit::store::{EditBatch, EditFailure, EditTarget, EditUpdate, Fingerprint, PhotoIdentity};
@@ -51,6 +52,11 @@ struct Edits {
     unreadable: Mutex<Vec<&'static str>>,
     /// Every write of many fails.
     fail_writes: AtomicBool,
+    /// The recipes a write of many answers with carry local adjustments of their own, watched in `attached`.
+    attach_locals: AtomicBool,
+    attached: Mutex<Vec<Weak<Locals>>>,
+    /// Every [`EditSource::set_low_resource`].
+    low_resource: Mutex<Vec<bool>>,
 }
 
 impl Edits {
@@ -83,6 +89,10 @@ impl EditSource for Edits {
     }
 
     fn reset(&self) {}
+
+    fn set_low_resource(&self, on: bool) {
+        lock(&self.low_resource).push(on);
+    }
 
     fn open(&self, photo: &str) -> Result<EditHandle, String> {
         Ok(EditHandle {
@@ -130,11 +140,19 @@ impl EditSource for Edits {
                 && after != before
             {
                 self.set(&name, after.clone());
-                batch.updates.push(EditUpdate {
+                let mut update = EditUpdate {
                     target: target.clone(),
                     before,
                     after,
-                });
+                };
+                if self.attach_locals.load(Ordering::SeqCst) {
+                    // Nothing in them, so no look holds them: only whoever keeps the update does.
+                    let locals = Arc::new(Locals::default());
+                    lock(&self.attached).push(Arc::downgrade(&locals));
+                    update.before.locals = Some(Arc::clone(&locals));
+                    update.after.locals = Some(locals);
+                }
+                batch.updates.push(update);
             }
         }
         Ok(batch)
@@ -1009,4 +1027,44 @@ fn paste_lens_correction_without_a_copy_says_so_and_writes_nothing() {
 
     assert_eq!(rig.edits.writes(), 0);
     assert_eq!(rig.env.vm.status_text(), batch_edit_texts::nothing_copied("en"));
+}
+
+#[test]
+fn the_undo_of_a_paste_keeps_no_local_adjustments() {
+    let mut rig = Rig::new();
+    rig.edits.attach_locals.store(true, Ordering::SeqCst);
+
+    rig.apply(&EditAction::Paste);
+
+    {
+        let attached = lock(&rig.edits.attached);
+        assert_eq!(attached.len(), 2);
+        assert!(attached.iter().all(|locals| locals.upgrade().is_none()));
+    }
+    rig.edits.attach_locals.store(false, Ordering::SeqCst);
+    rig.undo();
+    assert_eq!(rig.edits.recipe("1.jpg"), second());
+    assert_eq!(rig.edits.recipe("2.jpg"), EditRecipe::default());
+}
+
+#[test]
+fn save_cpu_and_ram_reaches_the_edit_source_connected_before_or_after_it() {
+    let mut env = MainEnv::new();
+    env.vm.set_workspace_store(
+        Arc::new(NoStore),
+        WorkspaceSettings {
+            save_cpu_and_ram: true,
+            ..WorkspaceSettings::default()
+        },
+    );
+    let edits = Arc::new(Edits::default());
+
+    env.vm.set_develop(
+        Arc::clone(&edits) as Arc<dyn EditSource>,
+        Arc::new(render_platform_image),
+    );
+    env.vm.toggle_low_resource();
+    env.vm.toggle_low_resource();
+
+    assert_eq!(*lock(&edits.low_resource), [true, false, true]);
 }

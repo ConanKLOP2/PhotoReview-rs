@@ -2030,7 +2030,7 @@ mod edited_thumbnails {
         let recipes = [("a.jpg", toned(40)), ("b.jpg", toned(-20))];
         let (mut env, first, second) = with_cells(&recipes);
         assert!(env.vm.photo_badge(&first).edited, "read by Develop");
-        assert!(!env.vm.photo_badge(&second).edited, "nothing is read for a cell");
+        assert!(!env.vm.photo_badge(&second).edited, "this fake's lookup finds nothing");
 
         env.vm.next();
         settle(&mut env);

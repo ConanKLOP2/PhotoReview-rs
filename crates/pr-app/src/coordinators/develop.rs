@@ -30,28 +30,31 @@
 //!
 //! `edits.json` holds only the key of the local adjustments of a photo; [`StoreEditSource`] loads their file, and the
 //! pictures it names, with the recipe. A recipe whose file or pictures cannot be loaded is unreadable: it is neither
-//! shown, exported nor edited.
+//! shown, exported nor edited. What [`StoreEditSource`] loaded is kept within a budget of picture pixels, the least
+//! recently used dropped first and read again when it is asked for. The budget does not cover the looks the window holds:
+//! after a write of many photos, and for each photo opened in edit mode, their pictures stay until the folder is loaded
+//! again.
 //!
 //! The analysis planes of local contrast, the picture with its spots applied and the mask tables are kept ([`PlaneCache`])
 //! for the renders of the image on screen only, and freed when the photo is left or changed. The reduced copy of a drag
 //! is made from that healed picture, so a slider does not heal again.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map};
 use std::io::{self, Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
-use pr_core::abstractions::FileSystem;
+use pr_core::abstractions::{FileStat, FileSystem};
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::edit::blob_store::BlobStore;
 use pr_core::edit::local::Locals;
 use pr_core::edit::local_store::{GetError, LocalStore, LocalsKey};
 use pr_core::edit::recipe::{EditRecipe, RawRecipe};
 use pr_core::edit::store::{
-    EditBatch, EditBook, EditFailure, EditStore, EditTarget, Fingerprint, LocalsChange, Match, PhotoIdentity,
-    identify_with,
+    EditBatch, EditBook, EditFailure, EditStore, EditTarget, Fingerprint, LocalsChange, Lookup, Match, PhotoIdentity,
+    Seen, identify_with,
 };
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
@@ -98,6 +101,12 @@ const LOCALS_FOLDER: &str = "edit-locals";
 /// ([`AppPaths::edit_blobs_dir`](pr_core::app_paths::AppPaths::edit_blobs_dir)).
 const BLOBS_FOLDER: &str = "edit-blobs";
 
+/// The most bytes of picture pixels the loaded local adjustments keep; a quarter of it in low-resource mode.
+const MAX_LOCALS_PIXEL_BYTES: usize = 128 * 1024 * 1024;
+
+/// The most loaded local adjustments kept, those without pictures too.
+const MAX_KEPT_LOCALS: usize = 256;
+
 /// Why the file of local adjustments gave none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LocalsFault {
@@ -115,6 +124,100 @@ impl LocalsFault {
             Self::Lost => LOCALS_LOST,
             Self::Newer => "the local edits of this photo are from a newer version",
             Self::Io => "the local edits of this photo could not be read",
+        }
+    }
+}
+
+/// The content of one file of local adjustments, or why it gave none.
+type LoadedLocals = Result<Arc<Locals>, LocalsFault>;
+
+/// The bytes of the loaded pictures `locals` holds.
+fn pixel_bytes(locals: &Locals) -> usize {
+    locals
+        .blobs()
+        .filter_map(|(_, _, blob)| blob)
+        .fold(0, |sum, blob| sum.saturating_add(blob.pixels.len()))
+}
+
+struct Kept {
+    locals: LoadedLocals,
+    bytes: usize,
+    /// [`KeptLocals::clock`] when it was last asked for.
+    used: u64,
+}
+
+/// The loaded local adjustments, within a budget of picture pixels and a count.
+struct KeptLocals {
+    entries: HashMap<LocalsKey, Kept>,
+    bytes: usize,
+    max_bytes: usize,
+    max_entries: usize,
+    low_resource: bool,
+    clock: u64,
+}
+
+impl KeptLocals {
+    fn new(max_bytes: usize, max_entries: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            bytes: 0,
+            max_bytes,
+            max_entries,
+            low_resource: false,
+            clock: 0,
+        }
+    }
+
+    fn get(&mut self, key: LocalsKey) -> Option<LoadedLocals> {
+        let kept = self.entries.get_mut(&key)?;
+        self.clock = self.clock.wrapping_add(1);
+        kept.used = self.clock;
+        Some(kept.locals.clone())
+    }
+
+    fn insert(&mut self, key: LocalsKey, locals: LoadedLocals) {
+        self.remove(key);
+        self.clock = self.clock.wrapping_add(1);
+        let bytes = locals.as_ref().map_or(0, |locals| pixel_bytes(locals));
+        self.bytes = self.bytes.saturating_add(bytes);
+        let kept = Kept {
+            locals,
+            bytes,
+            used: self.clock,
+        };
+        self.entries.insert(key, kept);
+        self.trim();
+    }
+
+    fn remove(&mut self, key: LocalsKey) {
+        if let Some(kept) = self.entries.remove(&key) {
+            self.bytes = self.bytes.saturating_sub(kept.bytes);
+        }
+    }
+
+    /// Drops the least recently used entries until both limits hold; never the one asked for last, however large.
+    fn trim(&mut self) {
+        let max_bytes = if self.low_resource {
+            self.max_bytes / 4
+        } else {
+            self.max_bytes
+        };
+        loop {
+            let too_many = self.entries.len() > self.max_entries;
+            if !too_many && self.bytes <= max_bytes {
+                return;
+            }
+            let oldest = self
+                .entries
+                .iter()
+                // Dropping an entry without pictures frees no bytes.
+                .filter(|(_, kept)| kept.used != self.clock && (too_many || kept.bytes > 0))
+                .min_by_key(|(_, kept)| kept.used)
+                .map(|(key, _)| *key);
+            let Some(key) = oldest else {
+                return;
+            };
+            self.remove(key);
         }
     }
 }
@@ -145,8 +248,15 @@ pub struct EditHandle {
 pub trait EditSource: Send + Sync {
     /// The edit of the photo at `photo`. Reads files: call it on a worker only.
     fn lookup(&self, photo: &str) -> EditAnswer;
+    /// [`Self::lookup`] for a thumbnail cell, asked far more often than a photo is opened: a file is read once while its
+    /// size and write time stay, and no loaded local adjustment is kept beyond the answer. Call it on a worker only.
+    fn lookup_cell(&self, photo: &str) -> EditAnswer {
+        self.lookup(photo)
+    }
     /// Forgets what was read, so that the next lookup reads again. Called on the UI thread: it must not block.
     fn reset(&self);
+    /// Low-resource mode: less of what was read is kept. Called on the UI thread: it must not block.
+    fn set_low_resource(&self, _on: bool) {}
     /// Removes files of local adjustments, and pictures of an edit, that nothing names any more
     /// ([`LocalStore::remove_unused_with_blobs`]), the first time it is called. Call it on a worker only, after its job.
     fn remove_unused_locals(&self) {}
@@ -301,9 +411,13 @@ pub struct StoreEditSource {
     book: Mutex<Arc<OnceLock<Option<EditBook>>>>,
     locals: LocalStore,
     blobs: BlobStore,
-    /// The files of local adjustments read in this session, the failed ones too: none is read at each showing. A file
-    /// is named by its content, so what was loaded stays right.
-    loaded: Mutex<HashMap<LocalsKey, Result<Arc<Locals>, LocalsFault>>>,
+    /// The files of local adjustments read last, the failed ones too: none is read at each showing. A file is named by
+    /// its content, so what was loaded stays right.
+    loaded: Mutex<KeptLocals>,
+    /// What [`EditSource::lookup_cell`] read of each photo (path key); it outlives [`EditSource::reset`].
+    seen: Mutex<HashMap<String, (FileStat, Seen)>>,
+    /// The local adjustments the cells loaded, for as long as one of them holds them.
+    lent: Mutex<HashMap<LocalsKey, Weak<Locals>>>,
     /// The photos (path key, fingerprint) whose local adjustments this source gave to edit mode or stored for it.
     /// Only their removal is written: a recipe without them otherwise says nothing, another window may have stored some.
     held: Mutex<HashSet<(String, Fingerprint)>>,
@@ -328,7 +442,9 @@ impl StoreEditSource {
         Self {
             locals: LocalStore::new(Arc::clone(&file_system), folder),
             blobs: BlobStore::new(Arc::clone(&file_system), blobs),
-            loaded: Mutex::default(),
+            loaded: Mutex::new(KeptLocals::new(MAX_LOCALS_PIXEL_BYTES, MAX_KEPT_LOCALS)),
+            seen: Mutex::default(),
+            lent: Mutex::default(),
             held: Mutex::default(),
             swept: AtomicBool::new(false),
             store: EditStore::new(Arc::clone(&file_system), edits_file),
@@ -345,6 +461,24 @@ impl StoreEditSource {
     pub fn with_sha256(mut self, provider: Arc<dyn Sha256Provider>) -> Self {
         self.sha256 = provider;
         self
+    }
+
+    /// Replaces the limits of the loaded local adjustments: bytes of picture pixels (default: 128 MiB) and entries
+    /// (default: 256).
+    #[must_use]
+    pub fn with_locals_limits(mut self, pixel_bytes: usize, entries: usize) -> Self {
+        self.loaded = Mutex::new(KeptLocals::new(pixel_bytes, entries));
+        self
+    }
+
+    /// How many loaded local adjustments are kept, and the bytes of their picture pixels.
+    pub fn kept_locals(&self) -> (usize, usize) {
+        let kept = self.kept();
+        (kept.entries.len(), kept.bytes)
+    }
+
+    fn kept(&self) -> MutexGuard<'_, KeptLocals> {
+        self.loaded.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The versions of a file that was rewritten in place follow it. A failure is only logged: it must not keep the
@@ -370,20 +504,65 @@ impl StoreEditSource {
         }
     }
 
-    /// The local adjustments of `key`, from memory when they were asked for before.
-    fn locals_of(&self, key: LocalsKey) -> Result<Arc<Locals>, LocalsFault> {
-        let known = self
-            .loaded
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&key)
-            .cloned();
+    /// The local adjustments of `key`, from memory when they are still kept.
+    fn locals_of(&self, key: LocalsKey) -> LoadedLocals {
+        let known = self.kept().get(key);
         known.unwrap_or_else(|| self.read_locals(key))
     }
 
+    /// The local adjustments of `key` for a cell: shared with whoever holds them, and not kept here.
+    fn lent_locals(&self, key: LocalsKey) -> LoadedLocals {
+        let known = self.kept().get(key);
+        if let Some(known) = known {
+            return known;
+        }
+        let lent = self
+            .lent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+            .and_then(Weak::upgrade);
+        if let Some(lent) = lent {
+            return Ok(lent);
+        }
+        let read = self.read_file_of_locals(key);
+        match &read {
+            Ok(locals) => {
+                self.lent
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(key, Arc::downgrade(locals));
+            }
+            // A failure holds no memory: remembered as for a shown photo.
+            Err(LocalsFault::Lost | LocalsFault::Newer) => {
+                self.kept().insert(key, read.clone());
+            }
+            Err(LocalsFault::Io) => {}
+        }
+        read
+    }
+
+    /// [`Self::locals_of`] for a write of many photos: pictures read for it are not kept.
+    fn locals_for_batch(&self, key: LocalsKey) -> LoadedLocals {
+        let known = self.kept().get(key);
+        known.unwrap_or_else(|| {
+            let read = self.read_file_of_locals(key);
+            if !read.as_ref().is_ok_and(|locals| pixel_bytes(locals) > 0) {
+                self.keep(key, &read);
+            }
+            read
+        })
+    }
+
     /// The local adjustments of `key` as their file holds them now.
-    fn read_locals(&self, key: LocalsKey) -> Result<Arc<Locals>, LocalsFault> {
-        let read = self.locals.get_with(&self.blobs, key).map(Arc::new).map_err(|error| {
+    fn read_locals(&self, key: LocalsKey) -> LoadedLocals {
+        let read = self.read_file_of_locals(key);
+        self.keep(key, &read);
+        read
+    }
+
+    fn read_file_of_locals(&self, key: LocalsKey) -> LoadedLocals {
+        self.locals.get_with(&self.blobs, key).map(Arc::new).map_err(|error| {
             let file = self.locals.path(key);
             AppLog::global().error(
                 &format!("Local edits are not usable file={}", file.display()),
@@ -394,14 +573,17 @@ impl StoreEditSource {
                 GetError::Unreadable => LocalsFault::Newer,
                 GetError::Io(_) => LocalsFault::Io,
             }
-        });
-        let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
+        })
+    }
+
+    /// Remembers what was read; a failure to read is forgotten, to be tried again.
+    fn keep(&self, key: LocalsKey, read: &LoadedLocals) {
+        let mut kept = self.kept();
         if matches!(read, Err(LocalsFault::Io)) {
-            loaded.remove(&key);
+            kept.remove(key);
         } else {
-            loaded.insert(key, read.clone());
+            kept.insert(key, read.clone());
         }
-        read
     }
 
     /// The entries in `cell`, read on first use. `None` when the file cannot be used: damaged or newer (remembered), or
@@ -423,25 +605,14 @@ impl StoreEditSource {
         };
         cell.get_or_init(|| loaded).as_ref()
     }
-}
 
-impl EditSource for StoreEditSource {
-    fn lookup(&self, photo: &str) -> EditAnswer {
-        let cell = Arc::clone(&self.book.lock().unwrap_or_else(PoisonError::into_inner));
-        let Some(book) = self.entries(&cell) else {
-            return EditAnswer::Unreadable;
-        };
-        if book.is_empty() {
-            return EditAnswer::NoEditsAtAll;
-        }
-        let exists = |path: &str| self.file_system.file_exists(Path::new(path));
-        let looked = match (self.cached)(photo) {
-            Some(bytes) => book.match_photo_with(photo, &mut Cursor::new(&bytes[..]), &exists, self.sha256.as_ref()),
-            None => self
-                .file_system
-                .open_read_shared(Path::new(photo), 64 * 1024)
-                .and_then(|mut stream| book.match_photo_with(photo, &mut *stream, &exists, self.sha256.as_ref())),
-        };
+    /// What a lookup found, as its answer.
+    fn answer(
+        &self,
+        photo: &str,
+        looked: io::Result<Lookup>,
+        locals_of: fn(&Self, LocalsKey) -> Result<Arc<Locals>, LocalsFault>,
+    ) -> EditAnswer {
         let lookup = match looked {
             Ok(lookup) => lookup,
             Err(error) => {
@@ -467,16 +638,74 @@ impl EditSource for StoreEditSource {
             }
         };
         if let Some(key) = lookup.locals {
-            let Ok(locals) = self.locals_of(key) else {
+            let Ok(locals) = locals_of(self, key) else {
                 return EditAnswer::Unreadable;
             };
             recipe.locals = Some(locals);
         }
         answer_of(&recipe)
     }
+}
+
+impl EditSource for StoreEditSource {
+    fn lookup(&self, photo: &str) -> EditAnswer {
+        let cell = Arc::clone(&self.book.lock().unwrap_or_else(PoisonError::into_inner));
+        let Some(book) = self.entries(&cell) else {
+            return EditAnswer::Unreadable;
+        };
+        if book.is_empty() {
+            return EditAnswer::NoEditsAtAll;
+        }
+        let exists = |path: &str| self.file_system.file_exists(Path::new(path));
+        let looked = match (self.cached)(photo) {
+            Some(bytes) => book.match_photo_with(photo, &mut Cursor::new(&bytes[..]), &exists, self.sha256.as_ref()),
+            None => self
+                .file_system
+                .open_read_shared(Path::new(photo), 64 * 1024)
+                .and_then(|mut stream| book.match_photo_with(photo, &mut *stream, &exists, self.sha256.as_ref())),
+        };
+        self.answer(photo, looked, Self::locals_of)
+    }
+
+    fn lookup_cell(&self, photo: &str) -> EditAnswer {
+        let cell = Arc::clone(&self.book.lock().unwrap_or_else(PoisonError::into_inner));
+        let Some(book) = self.entries(&cell) else {
+            return EditAnswer::Unreadable;
+        };
+        if book.is_empty() {
+            return EditAnswer::NoEditsAtAll;
+        }
+        let exists = |path: &str| self.file_system.file_exists(Path::new(path));
+        // Only from the file: bytes in RAM may be of the picture that was there before, and `seen` would keep them.
+        let open = || self.file_system.open_read_shared(Path::new(photo), 64 * 1024);
+        let key = ignore_case_key(photo);
+        let stat = self.file_system.get_file_stat(Path::new(photo));
+        let mut seen = self
+            .seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+            .filter(|(read, _)| Some(*read) == stat)
+            .map(|(_, seen)| *seen)
+            .unwrap_or_default();
+        let looked = book.match_seen(photo, &mut seen, &open, &exists, self.sha256.as_ref());
+        if let Some(stat) = stat {
+            self.seen
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(key, (stat, seen));
+        }
+        self.answer(photo, looked, Self::lent_locals)
+    }
 
     fn reset(&self) {
         *self.book.lock().unwrap_or_else(PoisonError::into_inner) = Arc::default();
+    }
+
+    fn set_low_resource(&self, on: bool) {
+        let mut kept = self.kept();
+        kept.low_resource = on;
+        kept.trim();
     }
 
     fn open(&self, photo: &str) -> Result<EditHandle, String> {
@@ -556,10 +785,7 @@ impl EditSource for StoreEditSource {
             .locals
             .put_with(&self.blobs, locals)
             .map_err(|error| StoreError::Io(io::Error::other(error)))?;
-        self.loaded
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(key, Ok(Arc::clone(locals)));
+        self.kept().insert(key, Ok(Arc::clone(locals)));
         Ok(key)
     }
 
@@ -623,9 +849,15 @@ impl EditSource for StoreEditSource {
         let exists = |path: &str| self.file_system.file_exists(Path::new(path));
         // A photo whose local adjustments cannot be loaded could not be shown with its new values.
         let (mut sound, mut lost) = (Vec::new(), Vec::new());
+        // Read once for this write, and freed with it unless its answer holds them.
+        let mut read = HashMap::new();
         for target in targets {
             let (found, key) = book.find_with_locals(&target.path, &target.identity, &exists);
-            if key.is_some_and(|key| self.locals_of(key).is_err()) {
+            let loads = key.is_none_or(|key| match read.entry(key) {
+                hash_map::Entry::Occupied(_) => true,
+                hash_map::Entry::Vacant(slot) => self.locals_for_batch(key).map(|locals| slot.insert(locals)).is_ok(),
+            });
+            if !loads {
                 lost.push((target.path.clone(), EditFailure::Unreadable));
             } else {
                 // Before the write: the versions must be there under the fingerprint it stores.
@@ -637,7 +869,8 @@ impl EditSource for StoreEditSource {
         }
         let (mut batch, keys) = self.store.update_many_with_keys(&sound, change)?;
         for (update, key) in batch.updates.iter_mut().zip(keys) {
-            if let Some(locals) = key.and_then(|key| self.locals_of(key).ok()) {
+            let loaded = key.and_then(|key| read.get(&key).cloned().or_else(|| self.locals_for_batch(key).ok()));
+            if let Some(locals) = loaded {
                 update.before.locals = Some(Arc::clone(&locals));
                 update.after.locals = Some(locals);
             }
@@ -755,7 +988,8 @@ impl Job {
     }
 }
 
-/// The look this window set for a photo.
+/// The look this window set for a photo. Its pictures stay in memory with it, outside the budget of [`KeptLocals`]:
+/// thumbnails and an export draw from `look` without asking the source.
 #[derive(Debug, Clone)]
 struct Override {
     look: EditLook,
@@ -954,6 +1188,7 @@ impl DevelopLoader {
     }
 
     pub(crate) fn set_backend(&mut self, source: Arc<dyn EditSource>, renderer: ToneRenderer) {
+        source.set_low_resource(self.low_resource);
         self.backend = Some((source, renderer));
     }
 
@@ -994,6 +1229,9 @@ impl DevelopLoader {
         }
         if let Some(sensor) = &self.sensor {
             sensor.set_low_resource(on);
+        }
+        if let Some((source, _)) = &self.backend {
+            source.set_low_resource(on);
         }
     }
 

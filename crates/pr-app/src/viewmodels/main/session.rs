@@ -216,6 +216,8 @@ impl MainViewModel {
         self.close_batch();
         // Rust-only: nor a library search or scan.
         self.close_library();
+        // Rust-only: nor edits read for thumbnails.
+        self.cancel_thumbnail_lookups();
         let update = self.folder_coordinator.dispose();
         // C# `Dispose` completes the order gate: the parked commands resume.
         result.merge(self.resume_deferred(update));
