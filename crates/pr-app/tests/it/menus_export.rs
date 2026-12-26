@@ -1,11 +1,13 @@
 //! The "Export" submenu model (`docs/LIGHTROOM-PLAN.md`, E6). Rust-only, no C# counterpart. Pure.
 
+use std::sync::Arc;
+
 use pr_app::coordinators::export::{ExportOptions, LONG_SIDE_CHOICES, QUALITY_CHOICES};
 use pr_app::input::shortcut_router::{RouteState, SurveyKeys};
 use pr_app::menus::export::{self, ExportMenuAction, ExportMenuState};
 use pr_app::menus::model::{MenuItemKind, MenuItemModel};
 use pr_core::edit::export_format::ExportFormat;
-use pr_core::edit::export_settings::ExportPreset;
+use pr_core::edit::export_settings::{ExportPreset, Watermark, WatermarkAnchor, WatermarkSource};
 use pr_core::settings::app_settings::AppSettings;
 
 fn state(running: bool) -> ExportMenuState {
@@ -18,6 +20,7 @@ fn state(running: bool) -> ExportMenuState {
             watermark: None,
         },
         presets: Vec::new(),
+        watermark_set_up: false,
         running,
     }
 }
@@ -62,6 +65,7 @@ fn run_and_cancel_enablement_follows_running() {
     for running in [false, true] {
         let items = entries(running);
         assert_eq!(find(&items, "Export.Run").is_enabled, !running);
+        assert_eq!(find(&items, "Export.Options").is_enabled, !running);
         assert_eq!(find(&items, "Export.Cancel").is_enabled, running);
     }
 }
@@ -75,12 +79,17 @@ fn every_id_parses_back_and_unknown_values_are_rejected() {
         .map(|item| export::action(&item.id).unwrap_or_else(|| panic!("{} does nothing", item.id)))
         .collect();
 
-    let expected: Vec<ExportMenuAction> = [ExportMenuAction::Run, ExportMenuAction::Cancel]
-        .into_iter()
-        .chain(ExportFormat::ALL.map(ExportMenuAction::Format))
-        .chain(QUALITY_CHOICES.map(ExportMenuAction::Quality))
-        .chain(LONG_SIDE_CHOICES.map(ExportMenuAction::LongestSide))
-        .collect();
+    let expected: Vec<ExportMenuAction> = [
+        ExportMenuAction::Run,
+        ExportMenuAction::Options,
+        ExportMenuAction::Watermark,
+        ExportMenuAction::Cancel,
+    ]
+    .into_iter()
+    .chain(ExportFormat::ALL.map(ExportMenuAction::Format))
+    .chain(QUALITY_CHOICES.map(ExportMenuAction::Quality))
+    .chain(LONG_SIDE_CHOICES.map(ExportMenuAction::LongestSide))
+    .collect();
     assert_eq!(actions, expected);
     for id in [
         "Export",
@@ -199,4 +208,46 @@ fn a_value_outside_the_lists_is_shown_as_one_more_checked_entry() {
     assert_eq!(side.children.len(), LONG_SIDE_CHOICES.len() + 1);
     assert_eq!(find(&items, "Export.LongSide.3000").text, "3000 px");
     assert!(find(&items, "Export.LongSide.3000").is_checked);
+}
+
+#[test]
+fn options_and_watermark_follow_the_run_entry() {
+    let items = entries(false);
+
+    let ids: Vec<&str> = find(&items, "Export")
+        .children
+        .iter()
+        .take(4)
+        .map(|item| item.id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        ["Export.Run", "Export.Options", "Export.Watermark", "Export.Cancel"]
+    );
+    assert_eq!(find(&items, "Export.Options").text, "Xuất với tùy chọn…");
+    assert_eq!(find(&items, "Export.Watermark").text, "Watermark");
+}
+
+#[test]
+fn the_watermark_entry_is_enabled_when_one_is_set_up_and_checked_when_it_is_on() {
+    let mark = Arc::new(Watermark {
+        source: WatermarkSource::Text {
+            text: "Me".to_owned(),
+            white: true,
+            shadow: true,
+        },
+        anchor: WatermarkAnchor::BottomRight,
+        size: 4,
+        opacity: 60,
+        margin: 3,
+    });
+    for (set_up, on) in [(false, false), (true, false), (true, true)] {
+        let mut shown = state(false);
+        shown.watermark_set_up = set_up;
+        shown.options.watermark = on.then(|| Arc::clone(&mark));
+        let items = export::entries(&shown, &AppSettings::default(), RouteState::new(false, true));
+
+        let entry = find(&items, "Export.Watermark");
+        assert_eq!((entry.is_enabled, entry.is_checked), (set_up, on));
+    }
 }

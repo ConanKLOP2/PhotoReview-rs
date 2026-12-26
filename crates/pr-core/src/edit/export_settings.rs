@@ -365,6 +365,8 @@ pub struct ExportDialogResult {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExportSettings {
     pub last: ExportOptions,
+    /// The watermark `last` has set up, also while it is switched off.
+    pub mark: Option<Arc<Watermark>>,
     /// In the order of the file, the first of two entries of one name.
     pub presets: Vec<ExportPreset>,
 }
@@ -475,6 +477,16 @@ fn watermark(fields: &Map<String, Value>) -> Result<Option<Option<Arc<Watermark>
     Ok(Some(on.then(|| Arc::new(mark.clamped().unwrap_or(mark)))))
 }
 
+/// The watermark of an entry as it would be when switched on; `None` when there is none that can be drawn.
+fn set_up_watermark(fields: &Map<String, Value>) -> Option<Arc<Watermark>> {
+    let mut stored = fields.get(WATERMARK)?.as_object()?.clone();
+    stored.insert(ON.into(), true.into());
+    let mut entry = Map::new();
+    entry.insert(WATERMARK.into(), Value::Object(stored));
+    let mark = watermark(&entry).ok().flatten().flatten();
+    mark.filter(|mark| mark.clamped().is_some())
+}
+
 /// The options of an entry; `None` for an unknown format. The flag: its watermark is unknown here and reads as none.
 fn options(fields: &Map<String, Value>) -> Result<Option<(ExportOptions, bool)>, StoreError> {
     let defaults = ExportOptions::default();
@@ -569,7 +581,9 @@ impl ExportStore {
         if !self.store.exists() {
             return Ok(ExportSettings::default());
         }
-        let parsed = parse(&self.store.read()?)?;
+        let fields = self.store.read()?;
+        let parsed = parse(&fields)?;
+        let mark = fields.get(LAST).and_then(Value::as_object).and_then(set_up_watermark);
         let mut seen = HashSet::new();
         let presets = parsed
             .presets
@@ -582,6 +596,7 @@ impl ExportStore {
             .collect();
         Ok(ExportSettings {
             last: parsed.last.unwrap_or_default(),
+            mark,
             presets,
         })
     }

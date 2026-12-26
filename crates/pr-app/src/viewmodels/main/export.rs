@@ -9,6 +9,8 @@
 //! - Stored versions of the photo in edit mode are exported by one such job, which reports every file at its end.
 //! - The last options and the presets are in `export.json` (E4): read once a photo is on screen, written after a change,
 //!   one write at a time. A job started before the read answered, or after it failed, reads the options itself.
+//! - The options dialog (E6, E7) is modal. What it was opened for is checked again when it closes; its preset changes
+//!   are stored in their order, one job at a time.
 
 use std::cell::RefCell;
 use std::io;
@@ -16,7 +18,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use pr_core::abstractions::{FileStat, FileSystem, UiAction};
-use pr_core::edit::export_settings::{ExportChanges, ExportPreset, ExportStore};
+use pr_core::edit::export_settings::{
+    ExportChanges, ExportDialogRequest, ExportDialogResult, ExportPreset, ExportPresetChange, ExportSaveOutcome,
+    ExportStore, Watermark,
+};
+use pr_core::edit::store::Fingerprint;
 use pr_core::library::json_store::StoreError;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
@@ -28,12 +34,12 @@ use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::EditLook;
 use crate::coordinators::export::{
     ChosenOptions, EXPORT_SETTINGS_THREAD, EXPORT_THREAD, ExportEvent, ExportFailure, ExportOptions,
-    ExportSettingsEvent, ExportStage, Exported, JpegExporter, LONG_SIDE_CHOICES, QUALITY_CHOICES, VersionExport,
-    VersionExportJob, may_read_later, run_export, run_version_export,
+    ExportSettingsEvent, ExportStage, Exported, JpegExporter, LONG_SIDE_CHOICES, PresetProblem, QUALITY_CHOICES,
+    VersionExport, VersionExportJob, may_read_later, run_export, run_version_export,
 };
 use crate::coordinators::zoom_detail::{BackgroundJob, catch_job};
 use crate::localization::feature_texts::{ExportText, FeatureText, text_for};
-use crate::localization::{batch_export_texts, batch_texts, export_texts, merge_texts};
+use crate::localization::{batch_export_texts, batch_texts, export_dialog_texts, export_texts, merge_texts};
 use crate::menus::export::{ExportMenuAction, ExportMenuState};
 
 /// The export on its way.
@@ -42,6 +48,79 @@ struct Running {
     cancel: CancelToken,
     source: String,
     stage: ExportStage,
+}
+
+/// What the options dialog was opened for.
+#[derive(Debug, Clone)]
+enum ExportScope {
+    /// The one photo an export takes.
+    Photo(String),
+    Selection(Vec<String>),
+    /// All versions of the photo in edit mode.
+    Versions {
+        photo: String,
+        of: Fingerprint,
+    },
+}
+
+/// An options dialog to be shown: what it is opened with, and what it was asked about.
+#[derive(Debug, Clone)]
+pub struct ExportDialogAsk {
+    pub request: ExportDialogRequest,
+    scope: ExportScope,
+    epoch: i64,
+    folder: i64,
+}
+
+/// Stores the preset changes of one dialog, each one whatever became of those before it. Returns why the first one was
+/// not made, and those that were.
+fn store_presets(
+    store: &ExportStore,
+    changes: Vec<ExportPresetChange>,
+) -> (Option<PresetProblem>, Vec<ExportPresetChange>) {
+    let mut first = None;
+    let mut made = Vec::new();
+    for change in changes {
+        let problem = match &change {
+            ExportPresetChange::Save {
+                name,
+                options,
+                replacing,
+            } => match store.save_preset(name, options.clone(), replacing.as_ref()) {
+                Ok(ExportSaveOutcome::Saved | ExportSaveOutcome::Unchanged) => None,
+                Ok(ExportSaveOutcome::NameTaken(taken)) => Some(PresetProblem::NameTaken(taken.name)),
+                Ok(ExportSaveOutcome::InvalidName | ExportSaveOutcome::Full) => Some(PresetProblem::Refused),
+                Err(error) => Some(PresetProblem::Failed(error)),
+            },
+            ExportPresetChange::Delete { name } => store.delete_preset(name).err().map(PresetProblem::Failed),
+        };
+        match problem {
+            None => made.push(change),
+            Some(problem) => {
+                first.get_or_insert(problem);
+            }
+        }
+    }
+    (first, made)
+}
+
+/// Does to the list what the changes do to the file.
+fn apply_preset_changes(presets: &mut Vec<ExportPreset>, changes: &[ExportPresetChange]) {
+    for change in changes {
+        match change {
+            ExportPresetChange::Save { name, options, .. } => {
+                let preset = ExportPreset {
+                    name: name.clone(),
+                    options: options.clone(),
+                };
+                match presets.iter_mut().find(|old| eq_ignore_case(&old.name, name)) {
+                    Some(old) => *old = preset,
+                    None => presets.push(preset),
+                }
+            }
+            ExportPresetChange::Delete { name } => presets.retain(|old| !eq_ignore_case(&old.name, name)),
+        }
+    }
 }
 
 /// `export.json` of one window: what was read from it and what still has to be written.
@@ -54,7 +133,15 @@ struct Remembered {
     loaded: bool,
     /// It failed: what the file holds is still not known.
     unread: bool,
+    /// It failed in a way that may not happen again.
+    read_again: bool,
     presets: Vec<ExportPreset>,
+    /// The watermark that was set up last, also while it is switched off.
+    mark: Option<Arc<Watermark>>,
+    /// Preset changes not handed to a write yet, in their order.
+    preset_changes: Vec<ExportPresetChange>,
+    /// A write of presets is on its way.
+    storing_presets: bool,
     /// Chosen before the read answered: applied over what it brings.
     early: ExportChanges,
     /// Not handed to a write yet.
@@ -133,8 +220,12 @@ impl MainViewModel {
     }
 
     fn change_export_options(&mut self, changes: ExportChanges) {
+        let before = self.export.options.watermark.clone();
         self.export.options = changes.over(std::mem::take(&mut self.export.options));
         let remembered = &mut self.export.remembered;
+        if let Some(mark) = self.export.options.watermark.clone().or(before) {
+            remembered.mark = Some(mark);
+        }
         if remembered.store.is_none() {
             return;
         }
@@ -169,6 +260,61 @@ impl MainViewModel {
         );
     }
 
+    /// Queues the writes of the preset changes of a dialog: the list shows a change once it is stored. Without a store
+    /// it is all there is.
+    fn change_export_presets(&mut self, changes: Vec<ExportPresetChange>) {
+        let remembered = &mut self.export.remembered;
+        if remembered.store.is_some() {
+            remembered.preset_changes.extend(changes);
+            self.write_export_presets();
+        } else {
+            apply_preset_changes(&mut remembered.presets, &changes);
+        }
+    }
+
+    /// One job at a time, so that the changes of two dialogs keep their order.
+    fn write_export_presets(&mut self) {
+        let remembered = &mut self.export.remembered;
+        if remembered.storing_presets || remembered.preset_changes.is_empty() {
+            return;
+        }
+        let Some(store) = remembered.store.clone() else {
+            return;
+        };
+        let changes = std::mem::take(&mut remembered.preset_changes);
+        remembered.storing_presets = true;
+        let inbox = self.inbox.clone();
+        self.runner.run(
+            EXPORT_SETTINGS_THREAD,
+            Box::new(move || {
+                let (problem, made) = catch_job(
+                    || store_presets(&store, changes),
+                    |text| {
+                        let failed = PresetProblem::Failed(StoreError::Io(io::Error::other(text)));
+                        (Some(failed), Vec::new())
+                    },
+                );
+                let read = catch_job(|| store.load(), |text| Err(StoreError::Io(io::Error::other(text))));
+                inbox.send(MainEvent::ExportSettings(ExportSettingsEvent::PresetsStored {
+                    problem,
+                    made,
+                    read,
+                }));
+            }),
+        );
+    }
+
+    /// Once nothing of `export.json` is being written, the close waiters are asked again.
+    fn release_export_settings_waiters(&mut self) {
+        if self.export_settings_writing() {
+            return;
+        }
+        let waiters = std::mem::take(self.export.remembered.waiters.get_mut());
+        for waiter in waiters {
+            self.when_file_action_idle(waiter);
+        }
+    }
+
     pub(super) fn handle_export_settings_event(&mut self, event: ExportSettingsEvent) -> ChangeSet {
         match event {
             ExportSettingsEvent::Loaded(result) => {
@@ -176,12 +322,17 @@ impl MainViewModel {
                 remembered.loaded = true;
                 match result {
                     Ok(read) => {
+                        remembered.unread = false;
+                        remembered.read_again = false;
                         remembered.presets = read.presets;
                         self.export.options = remembered.early.over(read.last);
+                        let mark = self.export.options.watermark.clone().or(read.mark);
+                        remembered.mark = mark.or(remembered.mark.take());
                         ChangeSet::default()
                     }
                     Err(error) => {
                         remembered.unread = true;
+                        remembered.read_again = may_read_later(&error);
                         let text = format!("Export settings could not be read: {}", without_paths(&error));
                         self.log.error(&text, None);
                         let told = if may_read_later(&error) {
@@ -215,20 +366,45 @@ impl MainViewModel {
                         }
                     }
                 }
-                if self.export.remembered.writing.is_none() {
-                    let waiters = std::mem::take(self.export.remembered.waiters.get_mut());
-                    for waiter in waiters {
-                        self.when_file_action_idle(waiter);
-                    }
+                self.release_export_settings_waiters();
+                changes
+            }
+            ExportSettingsEvent::PresetsStored { problem, made, read } => {
+                let remembered = &mut self.export.remembered;
+                remembered.storing_presets = false;
+                match read {
+                    Ok(read) => remembered.presets = read.presets,
+                    Err(_) => apply_preset_changes(&mut remembered.presets, &made),
                 }
+                self.write_export_presets();
+                let changes = match problem {
+                    None => ChangeSet::default(),
+                    Some(problem) => self.show_preset_problem(&problem),
+                };
+                self.release_export_settings_waiters();
                 changes
             }
         }
     }
 
+    fn show_preset_problem(&mut self, problem: &PresetProblem) -> ChangeSet {
+        let logged = match problem {
+            PresetProblem::NameTaken(_) => "the name is taken".to_owned(),
+            PresetProblem::Refused => "refused".to_owned(),
+            PresetProblem::Failed(error) => without_paths(error),
+        };
+        self.log
+            .error(&format!("An export preset was not stored: {logged}"), None);
+        let text = self.with_ctx(|ctx| match problem {
+            PresetProblem::NameTaken(name) => export_texts::preset_name_taken(ctx.texts.code(), name),
+            PresetProblem::Refused | PresetProblem::Failed(_) => export_texts::presets_not_saved(ctx.texts.code()),
+        });
+        self.set_failure_status(&text)
+    }
+
     /// A window close waits for this.
     pub(super) fn export_settings_writing(&self) -> bool {
-        self.export.remembered.writing.is_some()
+        self.export.remembered.writing.is_some() || self.export.remembered.storing_presets
     }
 
     pub(super) fn keep_export_settings_waiter(&self, waiter: UiAction) {
@@ -238,7 +414,7 @@ impl MainViewModel {
     /// No read and no write of `export.json` is on its way.
     pub(super) fn export_settings_idle(&self) -> bool {
         let remembered = &self.export.remembered;
-        remembered.writing.is_none() && (!remembered.asked || remembered.loaded)
+        remembered.writing.is_none() && !remembered.storing_presets && (!remembered.asked || remembered.loaded)
     }
 
     /// Makes the preset of this name the current options; nothing is exported. Nothing happens for a name not read.
@@ -517,6 +693,193 @@ impl MainViewModel {
         self.export_current()
     }
 
+    /// Shows the export options for what Export takes now (the photo or the selection) and does what the dialog says.
+    pub fn export_with_options(&mut self) -> ChangeSet {
+        let (refused, asked) = self.begin_export_options();
+        match asked {
+            Some(asked) => self.show_export_dialog(asked),
+            None => refused,
+        }
+    }
+
+    /// [`Self::export_with_options`] for a button drawn for `photo` of that folder load, as [`Self::export_photo`].
+    pub fn export_photo_with_options(&mut self, photo: &str, folder_epoch: i64) -> ChangeSet {
+        if folder_epoch != self.folder_load_epoch || self.is_closed {
+            return ChangeSet::default();
+        }
+        let same = self
+            .export_source()
+            .is_some_and(|source| eq_ignore_case(&source, photo));
+        if !self.deferred.is_empty() || !same {
+            return self.show_action_not_run();
+        }
+        self.export_with_options()
+    }
+
+    /// [`Self::export_with_options`] for all versions of `photo`, as [`Self::export_all_versions`].
+    pub fn export_versions_with_options(&mut self, photo: &str, folder_epoch: i64) -> ChangeSet {
+        let (refused, asked) = self.begin_version_export_options(photo, folder_epoch);
+        match asked {
+            Some(asked) => self.show_export_dialog(asked),
+            None => refused,
+        }
+    }
+
+    fn show_export_dialog(&mut self, asked: ExportDialogAsk) -> ChangeSet {
+        let result = self.dialog_service.show_export_options(&asked.request);
+        self.finish_export_options(asked, result)
+    }
+
+    /// The first half of [`Self::export_with_options`]: what the dialog is for, or `None` and what was told.
+    pub fn begin_export_options(&mut self) -> (ChangeSet, Option<ExportDialogAsk>) {
+        // No dialog over a window that is closing.
+        if self.export.exporter.is_none() || self.is_closed || self.close_deferred.get() {
+            return (ChangeSet::default(), None);
+        }
+        if self.batch_running() {
+            return (self.show_operation_busy(), None);
+        }
+        let selected = self.selected_photos();
+        let waits = !selected.is_empty() && self.selection_export_waits();
+        if let Some(refused) = self.refuse_export_dialog(waits) {
+            return (refused, None);
+        }
+        let code = self.with_ctx(|ctx| ctx.texts.code().to_owned());
+        let (scope, text) = if selected.is_empty() {
+            let Some(source) = self.export_source() else {
+                return (ChangeSet::default(), None);
+            };
+            let text = export_dialog_texts::scope_one(&code, get_file_name(&source));
+            (ExportScope::Photo(source), text)
+        } else {
+            let text = export_dialog_texts::scope_many(&code, selected.len());
+            (ExportScope::Selection(selected), text)
+        };
+        (ChangeSet::default(), Some(self.export_dialog_ask(scope, code, text)))
+    }
+
+    /// The first half of [`Self::export_versions_with_options`].
+    pub fn begin_version_export_options(
+        &mut self,
+        photo: &str,
+        folder_epoch: i64,
+    ) -> (ChangeSet, Option<ExportDialogAsk>) {
+        if self.export.exporter.is_none()
+            || self.version_store().is_none()
+            || self.is_closed
+            || self.close_deferred.get()
+            || folder_epoch != self.folder_load_epoch
+            || self.multi_view_visible()
+        {
+            return (ChangeSet::default(), None);
+        }
+        let waits = self.batch_edit_running() || self.versions_writing();
+        if let Some(refused) = self.refuse_export_dialog(waits) {
+            return (refused, None);
+        }
+        let Some((source, of, _)) = self
+            .version_subject()
+            .filter(|(shown, ..)| eq_ignore_case(shown, photo))
+        else {
+            return (ChangeSet::default(), None);
+        };
+        let code = self.with_ctx(|ctx| ctx.texts.code().to_owned());
+        let text = export_dialog_texts::scope_versions(&code, get_file_name(&source));
+        let scope = ExportScope::Versions { photo: source, of };
+        (ChangeSet::default(), Some(self.export_dialog_ask(scope, code, text)))
+    }
+
+    /// Why the dialog does not open now; `waits`: something of this scope is under way.
+    fn refuse_export_dialog(&mut self, waits: bool) -> Option<ChangeSet> {
+        if self.is_exporting() {
+            let text = self.export_sentence(ExportText::Busy);
+            return Some(self.set_status_text(&text));
+        }
+        if self.is_merging() {
+            return Some(self.show_export_waits());
+        }
+        if !self.deferred.is_empty() {
+            return Some(self.show_action_not_run());
+        }
+        if waits || self.file_action_gate.is_held() {
+            return Some(self.show_operation_busy());
+        }
+        // The dialog never shows defaults in place of options that are not read yet.
+        let remembered = &self.export.remembered;
+        if remembered.store.is_some() && !remembered.loaded {
+            return Some(self.show_operation_busy());
+        }
+        if remembered.read_again {
+            // Read once more, for the next try.
+            let remembered = &mut self.export.remembered;
+            remembered.asked = false;
+            remembered.loaded = false;
+            remembered.read_again = false;
+            self.read_export_settings();
+            let text = self.with_ctx(|ctx| export_texts::settings_unreadable(ctx.texts.code()));
+            return Some(self.set_failure_status(&text));
+        }
+        None
+    }
+
+    fn export_dialog_ask(&self, scope: ExportScope, language: String, text: String) -> ExportDialogAsk {
+        ExportDialogAsk {
+            request: ExportDialogRequest {
+                options: self.export.options.clone(),
+                presets: self.export.remembered.presets.clone(),
+                language,
+                scope: text,
+            },
+            scope,
+            epoch: self.folder_load_epoch,
+            folder: self.clock.current_folder(),
+        }
+    }
+
+    /// The dialog closed with `result`. It ran a nested message loop, so what it was opened for is checked again; the
+    /// options and presets are kept either way.
+    pub fn finish_export_options(&mut self, asked: ExportDialogAsk, result: Option<ExportDialogResult>) -> ChangeSet {
+        let Some(result) = result else {
+            return ChangeSet::default();
+        };
+        self.change_export_presets(result.preset_changes);
+        // Cancel after a preset change gives the options back as they were: nothing was chosen then.
+        if result.run || result.options != asked.request.options {
+            self.change_export_options(ExportChanges::all(result.options));
+        }
+        if !result.run || self.is_closed || self.close_deferred.get() {
+            return ChangeSet::default();
+        }
+        let here = asked.epoch == self.folder_load_epoch && asked.folder == self.clock.current_folder();
+        match asked.scope {
+            ExportScope::Photo(photo) => {
+                let same = here
+                    && self.selected_count() == 0
+                    && self
+                        .export_source()
+                        .is_some_and(|source| eq_ignore_case(&source, &photo));
+                if same {
+                    return self.export_current();
+                }
+            }
+            ExportScope::Selection(selected) => {
+                if here && self.selected_photos() == selected {
+                    return self.export_current();
+                }
+            }
+            ExportScope::Versions { photo, of } => {
+                let same = here
+                    && self
+                        .version_subject()
+                        .is_some_and(|(shown, now, _)| now == of && eq_ignore_case(&shown, &photo));
+                if same {
+                    return self.export_all_versions(&photo, asked.epoch);
+                }
+            }
+        }
+        self.show_action_not_run()
+    }
+
     /// Asks the running export to stop; true only when this call did it.
     pub fn cancel_export(&self) -> bool {
         // A batch and its running job share one token.
@@ -544,6 +907,7 @@ impl MainViewModel {
             language: self.with_ctx(|ctx| ctx.texts.code().to_owned()),
             options: self.export.options.clone(),
             presets: self.export.remembered.presets.clone(),
+            watermark_set_up: self.export.options.watermark.is_some() || self.export.remembered.mark.is_some(),
             running: self.is_exporting(),
         })
     }
@@ -552,6 +916,19 @@ impl MainViewModel {
     pub fn apply_export_action(&mut self, action: ExportMenuAction) -> ChangeSet {
         match action {
             ExportMenuAction::Run => return self.export_current(),
+            ExportMenuAction::Options => return self.export_with_options(),
+            ExportMenuAction::Watermark => {
+                let chosen = match &self.export.options.watermark {
+                    Some(_) => Some(None),
+                    None => self.export.remembered.mark.clone().map(Some),
+                };
+                if let Some(watermark) = chosen {
+                    self.change_export_options(ExportChanges {
+                        watermark: Some(watermark),
+                        ..ExportChanges::default()
+                    });
+                }
+            }
             ExportMenuAction::Cancel => {
                 self.cancel_export();
             }

@@ -484,3 +484,39 @@ fn a_watermark_of_another_shape_is_damaged() {
         );
     }
 }
+
+#[test]
+fn a_watermark_that_is_switched_off_is_still_offered_as_set_up() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    let mark = Arc::new(Watermark {
+        source: WatermarkSource::Text {
+            text: "Me".to_owned(),
+            white: true,
+            shadow: true,
+        },
+        anchor: WatermarkAnchor::BottomRight,
+        size: 4,
+        opacity: 60,
+        margin: 3,
+    });
+    let watermark = |value| ExportChanges {
+        watermark: Some(value),
+        ..ExportChanges::default()
+    };
+
+    store.remember(watermark(Some(Arc::clone(&mark)))).expect("on");
+    assert_eq!(store.load().expect("load").mark, Some(Arc::clone(&mark)));
+    store.remember(watermark(None)).expect("off");
+
+    let read = store.load().expect("load");
+    assert_eq!(read.last.watermark, None);
+    assert_eq!(read.mark, Some(mark));
+}
+
+#[test]
+fn a_watermark_with_nothing_to_draw_is_not_set_up() {
+    let fixture = Fixture::with(r#"{"version":1,"last":{"watermark":{"on":false,"kind":"text","text":""}}}"#);
+
+    assert_eq!(fixture.store().load().expect("load").mark, None);
+}

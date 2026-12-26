@@ -459,6 +459,7 @@ fn acts_on_a_file(id: &str) -> bool {
             | "CopyFullPath"
             | "ExternalEditor"
             | export::RUN_ID
+            | export::OPTIONS_ID
             | rating::ADD_KEYWORDS_ID
             | rating::APPLY_TEMPLATE_ID
     ) || id.starts_with(EXTERNAL_EDITOR_OPEN_PREFIX)

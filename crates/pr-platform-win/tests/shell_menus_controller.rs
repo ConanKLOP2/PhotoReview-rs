@@ -202,6 +202,7 @@ impl ContextMenuActions for FakeActions {
             language: "en".to_owned(),
             options: ExportOptions::default(),
             presets: self.presets.borrow().clone(),
+            watermark_set_up: true,
             running: false,
         })
     }
@@ -525,6 +526,29 @@ fn the_export_entry_runs_the_export_command_and_is_dropped_when_the_photo_change
     env.host.choose("Export.Quality.75");
     env.controller.show(pt(1.0, 1.0));
     assert_eq!(env.actions.log(), strs(&["Export:Quality(75)"]));
+}
+
+// Rust-only (E7).
+#[test]
+fn the_export_options_and_watermark_entries_reach_the_view_model() {
+    for (id, action) in [
+        ("Export.Options", "Export:Options"),
+        ("Export.Watermark", "Export:Watermark"),
+    ] {
+        let env = create(nothing_hidden());
+        env.actions.export.set(true);
+        env.host.choose(id);
+        env.controller.show(pt(1.0, 1.0));
+        assert_eq!(env.actions.log(), strs(&[action]), "{id}");
+    }
+
+    // The dialog exports the photo the menu was opened on, so another one drops it.
+    let env = create(nothing_hidden());
+    env.actions.export.set(true);
+    env.host
+        .set(Behavior::Retarget(Some("b.jpg"), "Export.Options".to_owned()));
+    env.controller.show(pt(1.0, 1.0));
+    assert_eq!(env.actions.log(), strs(&["not-run"]));
 }
 
 // Rust-only (E4).

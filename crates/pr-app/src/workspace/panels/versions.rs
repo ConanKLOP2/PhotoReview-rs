@@ -1,10 +1,11 @@
 //! Rust-only (no C# counterpart): the Versions panel of Develop: "Save as version" and one row for each stored version
-//! of the edits, with apply (the name), export, replace, rename and delete; above them "Export all versions", below them
-//! the undo of the last delete. Without an exporter there are no export buttons.
+//! of the edits, with apply (the name), export, replace, rename and delete; above them "Export all versions" and "Export
+//! options…", which shows the options before all of them are exported; below them the undo of the last delete. Without an exporter there are no export buttons.
 
 use pr_core::edit::versions::Version;
 
 use crate::input::primitives::RectD;
+use crate::localization::export_texts;
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::library::shorten;
 use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions, VersionCommand, VersionsView};
@@ -26,6 +27,7 @@ const SAVE: u32 = FIXED;
 const UNDO: u32 = FIXED + 1;
 const UNREAD: u32 = FIXED + 2;
 const EXPORT_ALL: u32 = FIXED + 3;
+const EXPORT_OPTIONS: u32 = FIXED + 4;
 /// Side of the small buttons, DIP.
 const BUTTON: f64 = 22.0;
 
@@ -50,6 +52,8 @@ pub enum Command {
     /// Exports one stored version.
     Export(u64),
     ExportAll,
+    /// The options dialog, for all versions.
+    ExportOptions,
 }
 
 pub fn key(_revisions: &Revisions) -> Option<Revisions> {
@@ -91,6 +95,10 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         let row = out.row(ROW);
         let text = out.text(WorkspaceText::ExportAllVersions);
         out.push(EXPORT_ALL, row, button(&text), ready);
+        // A row of its own: two such texts do not fit side by side in a narrow panel.
+        let row = out.row(ROW);
+        let text = export_texts::options_button(out.language());
+        out.push(EXPORT_OPTIONS, row, button(&text), ready);
     }
     if view.unreadable {
         let text = out.text(WorkspaceText::VersionsNotRead);
@@ -157,6 +165,7 @@ pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> O
         SAVE => Command::Version(VersionCommand::Save),
         UNDO => Command::Version(VersionCommand::UndoDelete),
         EXPORT_ALL => Command::ExportAll,
+        EXPORT_OPTIONS => Command::ExportOptions,
         index => {
             let version = view
                 .versions
@@ -185,5 +194,6 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         Command::Version(command) => vm.apply_version_command(photo, folder_epoch, command),
         Command::Export(id) => vm.export_version(photo, folder_epoch, id),
         Command::ExportAll => vm.export_all_versions(photo, folder_epoch),
+        Command::ExportOptions => vm.export_versions_with_options(photo, folder_epoch),
     }
 }

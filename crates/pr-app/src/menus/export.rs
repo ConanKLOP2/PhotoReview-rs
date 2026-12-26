@@ -19,6 +19,9 @@ use crate::menus::model::{MenuItemKind, MenuItemModel};
 pub const SUBMENU_ID: &str = "Export";
 /// Id of the entry that exports the photo the menu was opened on.
 pub const RUN_ID: &str = "Export.Run";
+/// Id of the entry that opens the options dialog for the photo the menu was opened on.
+pub const OPTIONS_ID: &str = "Export.Options";
+const WATERMARK_ID: &str = "Export.Watermark";
 const CANCEL_ID: &str = "Export.Cancel";
 const FORMAT_PREFIX: &str = "Export.Format.";
 const QUALITY_PREFIX: &str = "Export.Quality.";
@@ -32,6 +35,8 @@ pub struct ExportMenuState {
     pub options: ExportOptions,
     /// The saved export presets; with none the menu has no entry for them.
     pub presets: Vec<ExportPreset>,
+    /// A watermark is set up, switched on or off.
+    pub watermark_set_up: bool,
     /// An export is running: it can be cancelled, not started.
     pub running: bool,
 }
@@ -40,6 +45,10 @@ pub struct ExportMenuState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportMenuAction {
     Run,
+    /// Opens the options dialog.
+    Options,
+    /// Switches the set up watermark on or off.
+    Watermark,
     Cancel,
     Format(ExportFormat),
     Quality(i32),
@@ -73,6 +82,19 @@ pub fn entries(state: &ExportMenuState, settings: &AppSettings, route: RouteStat
     let routed = router.try_resolve(KeyId::E, KeyId::NONE, KeyModifiers::CONTROL, route);
     run.shortcut_text = (routed == Some(ReviewCommand::EXPORT_JPEG)).then(|| "Ctrl+E".to_owned());
     run.is_enabled = !state.running;
+    let mut options = item(
+        OPTIONS_ID.to_owned(),
+        MenuItemKind::Command,
+        export_texts::with_options(&state.language),
+    );
+    options.is_enabled = !state.running;
+    let mut watermark = item(
+        WATERMARK_ID.to_owned(),
+        MenuItemKind::Toggle,
+        export_texts::watermark_toggle(&state.language),
+    );
+    watermark.is_enabled = state.watermark_set_up;
+    watermark.is_checked = state.options.watermark.is_some();
     let mut cancel = item(CANCEL_ID.to_owned(), MenuItemKind::Command, text(ExportText::Cancel));
     cancel.is_enabled = state.running;
 
@@ -149,6 +171,8 @@ pub fn entries(state: &ExportMenuState, settings: &AppSettings, route: RouteStat
     let mut menu = item(SUBMENU_ID.to_owned(), MenuItemKind::Submenu, text(ExportText::Menu));
     menu.children = vec![
         run,
+        options,
+        watermark,
         cancel,
         separator("Separator.Export.Options".to_owned()),
         format,
@@ -190,6 +214,12 @@ pub fn preset_index(id: &str) -> Option<usize> {
 pub fn action(id: &str) -> Option<ExportMenuAction> {
     if id == RUN_ID {
         return Some(ExportMenuAction::Run);
+    }
+    if id == OPTIONS_ID {
+        return Some(ExportMenuAction::Options);
+    }
+    if id == WATERMARK_ID {
+        return Some(ExportMenuAction::Watermark);
     }
     if id == CANCEL_ID {
         return Some(ExportMenuAction::Cancel);

@@ -259,6 +259,7 @@ mod viewmodels_main_collections;
 mod viewmodels_main_commands;
 mod viewmodels_main_edit;
 mod viewmodels_main_export;
+mod viewmodels_main_export_options;
 mod viewmodels_main_f915_mutants;
 mod viewmodels_main_library;
 mod viewmodels_main_library_roots;
