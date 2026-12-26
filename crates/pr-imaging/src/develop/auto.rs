@@ -21,6 +21,12 @@
 //! degrees); sunsets measure 15 to 43 degrees towards red. A faded photo and fog both have a high black point, but only
 //! the faded one has fine detail in most of the frame.
 //!
+//! Skin keeps its colour and depth. Where skin-like colours (a box in YCbCr) make up part of the picture, the white
+//! balance turns their hue and takes their colour only so far, and the tone values are taken back towards 0 until their
+//! lightness, colour and depth stay near what they were. A warm light on grey things has colours in that box too: the
+//! balance is not limited when the estimated light alone explains them. All skin-like pixels are measured together: a
+//! large warm area of wood or sand has such colours too, and a small face beside it is then hardly protected.
+//!
 //! Edges next to a clipped area are left out of the white balance: their colour is the complement of the cast. A sun or a
 //! lamp that stays just below clipping is not recognised and can still decide the colour. The black and white sliders do
 //! not reach far into the middle tones, so the black point of a photo lifted to 70..100 comes down to about 30..65 only.
@@ -77,8 +83,8 @@ const DARKEN_MOST: f64 = 35.0;
 const TOP_PER_MILLE: usize = 995;
 const TOP_SLACK: i32 = 5;
 const TOP_ENOUGH: i32 = 245;
-/// The levels the median may lose to the highlights while no detail is lost at the top.
-const MEDIAN_SLACK: i32 = 12;
+/// The levels the median may lose to the highlights.
+const MEDIAN_SLACK: i32 = 6;
 /// A white ground or sky is neither darkened nor flattened to grey. It is measured as the level that the lightest fifth
 /// of the pixels reaches, and fades in over the ramp below [`WHITE_GROUND_LUMA`]: off-white paper or studio grounds are
 /// rarely at 255, and one level of them must not change the picture by a whole stop.
@@ -215,6 +221,47 @@ const TEMPERATURE_MOST: i32 = 80;
 /// scene (a pink dawn turned teal at 80).
 const TINT_MOST: i32 = 30;
 
+/// Skin-like pixels (BT.601, full range): red and blue difference in these ranges and a luma from
+/// [`SKIN_LUMA_FROM`]. The weight of a pixel falls to 0 over [`SKIN_SOFT`] outside them.
+const SKIN_RED: (f64, f64) = (135.0, 180.0);
+const SKIN_BLUE: (f64, f64) = (80.0, 128.0);
+const SKIN_LUMA_FROM: f64 = 25.0;
+const SKIN_SOFT: f64 = 6.0;
+/// The guard fades in over this share of the picture ...
+const SKIN_SHARE_FROM: f64 = 0.02;
+const SKIN_SHARE_OVER: f64 = 0.06;
+/// ... and over this median Lab chroma of those pixels: nearly grey is not skin.
+const SKIN_CHROMA_FROM: f64 = 6.0;
+const SKIN_CHROMA_OVER: f64 = 4.0;
+/// At most this many of them are measured, evenly spread.
+const SKIN_MEASURED: usize = 2048;
+/// A slider is taken back in full to hold a limit when it moves the mean of the measure by this much (in L or chroma),
+/// and in proportion when by less: one that hardly matters must not join or leave on one level of the picture.
+const SKIN_EFFECT_FULL: f64 = 0.5;
+/// The balance is limited only as far as the colour of the skin-like pixels is their own: the median Lab chroma they
+/// keep when the whole estimated light is divided out of them.
+const SKIN_OWN_FROM: f64 = 1.0;
+const SKIN_OWN_OVER: f64 = 2.0;
+/// The most the balance turns their median hue, in degrees, and the part of their median chroma it leaves them.
+const SKIN_HUE_TURN: f64 = 6.0;
+const SKIN_CHROMA_KEPT: f64 = 0.85;
+/// Skin with a hue this far outside [`SKIN_HUES`] is off itself: a balance that brings it nearer to [`SKIN_HUE`] is
+/// not limited. Both conditions fade in over [`SKIN_OFF_OVER`] degrees.
+const SKIN_HUES: (f64, f64) = (25.0, 75.0);
+const SKIN_HUE: f64 = 50.0;
+const SKIN_OFF_OVER: f64 = 5.0;
+/// The most the tone values raise and lower their median L. A really dark photo, with a median luma below
+/// [`SKIN_DARK_PICTURE`] and skin below [`SKIN_DARK_L`], may get [`SKIN_DARK_RISE`].
+const SKIN_RISE: f64 = 6.0;
+const SKIN_DARK_RISE: f64 = 12.0;
+const SKIN_FALL: f64 = 2.0;
+const SKIN_DARK_PICTURE: i32 = 45;
+const SKIN_DARK_L: f64 = 40.0;
+const SKIN_DARK_OVER: f64 = 5.0;
+/// The most their median chroma rises, and the least part of the spread of their L (10th to 90th percentile) left.
+const SKIN_CHROMA_GAIN: f64 = 1.1;
+const SKIN_SPREAD_KEPT: f64 = 0.9;
+
 /// The values of one automatic adjustment, in the units of the recipe (exposure in hundredths of an EV).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AutoTone {
@@ -227,6 +274,20 @@ pub struct AutoTone {
     pub vibrance: i32,
     pub saturation: i32,
 }
+
+/// One slider of an [`AutoTone`].
+type Slider = fn(&mut AutoTone) -> &mut i32;
+
+const EXPOSURE: Slider = |tone| &mut tone.exposure;
+const CONTRAST: Slider = |tone| &mut tone.contrast;
+const HIGHLIGHTS: Slider = |tone| &mut tone.highlights;
+const SHADOWS: Slider = |tone| &mut tone.shadows;
+const WHITES: Slider = |tone| &mut tone.whites;
+const BLACKS: Slider = |tone| &mut tone.blacks;
+const VIBRANCE: Slider = |tone| &mut tone.vibrance;
+const SATURATION: Slider = |tone| &mut tone.saturation;
+/// The sliders that change lightness.
+const LIGHT_SLIDERS: [Slider; 6] = [EXPOSURE, CONTRAST, HIGHLIGHTS, SHADOWS, WHITES, BLACKS];
 
 /// Light and colour for `base` as `look` crops and turns it. All values are 0 for a picture without an opaque pixel or
 /// of one tone.
@@ -289,9 +350,9 @@ pub fn auto_tone(base: &PixelBuffer, look: &Look, cancel: &CancelToken) -> Resul
     });
     // Within 0..=80 and 0..=60, so the casts are exact.
     let keep = if high_key { HIGH_KEY_HIGHLIGHTS_SHARE } else { 1.0 };
-    tone.highlights =
-        -((ramp(exposed.share_from(LIGHT_LUMA), HIGHLIGHTS_FROM, HIGHLIGHTS_OVER) * HIGHLIGHTS_MOST * keep).round()
-            as i32);
+    let highlights = -((ramp(exposed.share_from(LIGHT_LUMA), HIGHLIGHTS_FROM, HIGHLIGHTS_OVER) * HIGHLIGHTS_MOST * keep)
+        .round() as i32);
+    tone.highlights = scene.soften(highlights);
     let lift = if night { NIGHT_SHADOWS_SHARE } else { 1.0 };
     tone.shadows =
         (ramp(exposed.share_below(DARK_LUMA), SHADOWS_FROM, SHADOWS_OVER) * SHADOWS_MOST * lift).round() as i32;
@@ -311,23 +372,30 @@ pub fn auto_tone(base: &PixelBuffer, look: &Look, cancel: &CancelToken) -> Resul
 
     let mut full = sample.stretched(tone, &scene, allowed, cancel)?;
     // Judged after all the steps, since the whites bring back a part of what a darkening takes. A faded photo is let
-    // off both limits, a photo that loses its lights off the one of the median; one that is only partly so gets that
-    // part of the way from the value that holds the limit to the one wanted without it.
+    // off both limits; one that is only partly so gets that part of the way from the value that holds the limit to the
+    // one wanted without it.
     let top_floor = (before.percentile(TOP_PER_MILLE) - TOP_SLACK).min(TOP_ENOUGH);
     let median_floor = before.percentile(500) - MEDIAN_SLACK;
     let wanted = tone;
+    // The highlights answer for what they do without a darkening of the exposure, which has its own limit.
+    let floors_held = |tried: AutoTone| {
+        let own = AutoTone {
+            exposure: tried.exposure.max(0),
+            ..tried
+        };
+        sample.levels(tried).percentile(500) >= median_floor
+            && sample.levels(own).percentile(TOP_PER_MILLE) >= top_floor
+    };
     // Contrast, whites and blacks follow the other two values, so the result is judged again after each change. Every
     // round brings one of the two nearer to 0, which ends the loop.
     loop {
-        let shown = sample.levels(full);
         let mut next = tone;
-        if tone.highlights < 0 && shown.percentile(500) < median_floor {
-            let held = first(wanted.highlights, 0, |highlights| {
-                sample.levels(AutoTone { highlights, ..full }).percentile(500) >= median_floor
-            });
-            next.highlights = part_way(held, wanted.highlights, fadedness.max(lost)).max(tone.highlights);
+        let held_by = |highlights: i32| floors_held(AutoTone { highlights, ..full });
+        if tone.highlights < 0 && !held_by(full.highlights) {
+            let held = first(wanted.highlights, 0, held_by);
+            next.highlights = part_way(held, wanted.highlights, fadedness).max(tone.highlights);
         }
-        if tone.exposure < 0 && shown.percentile(TOP_PER_MILLE) < top_floor {
+        if tone.exposure < 0 && sample.levels(full).percentile(TOP_PER_MILLE) < top_floor {
             let highlights = next.highlights;
             let held = first(wanted.exposure, 0, |exposure| {
                 let tried = AutoTone {
@@ -357,6 +425,18 @@ pub fn auto_tone(base: &PixelBuffer, look: &Look, cancel: &CancelToken) -> Resul
     }
     sample.take_back(&mut full, allowed);
     check(cancel)?;
+    if let Some(skin) = sample.skin() {
+        full = skin.guard(full, &before);
+        // The guard may have taken back whites that made up for the highlights.
+        let held_by = |highlights: i32| floors_held(AutoTone { highlights, ..full });
+        if full.highlights < 0 && !held_by(full.highlights) {
+            let held = first(full.highlights, 0, held_by);
+            full.highlights = part_way(held, full.highlights, fadedness);
+        }
+        // What was taken back may have let new pixels turn white.
+        sample.take_back(&mut full, allowed);
+        check(cancel)?;
+    }
     Ok(full)
 }
 
@@ -367,7 +447,16 @@ pub fn auto_balance(base: &PixelBuffer, look: &Look, cancel: &CancelToken) -> Re
     let sample = Sample::of(base, look, cancel)?;
     let edges = sample.edge_light();
     check(cancel)?;
-    Ok(edges.and_then(|edges| correction(&edges)))
+    let found = edges.and_then(|edges| {
+        let found = correction(&edges)?;
+        Some(
+            sample
+                .skin()
+                .map_or(found, |skin| skin.limit_balance(found, edges.colour)),
+        )
+    });
+    check(cancel)?;
+    Ok(found)
 }
 
 /// The sliders that take away the part of the cast that the edges show.
@@ -446,9 +535,8 @@ fn angle_between(one: [f64; 3], other: [f64; 3]) -> f64 {
         .to_degrees()
 }
 
-/// The mean a and b of CIE Lab (D65) over `copy`, pixels of linear light, blue first, under `balance`.
-fn mean_ab(copy: &[Option<[f64; 3]>], balance: WhiteBalance) -> [f64; 2] {
-    let gains = white_balance_stops(balance.temperature, balance.tint).map(f64::exp2);
+/// CIE Lab (D65) of linear light, blue first.
+fn lab([blue, green, red]: [f64; 3]) -> [f64; 3] {
     let curve = |value: f64| {
         if value > 216.0 / 24389.0 {
             value.cbrt()
@@ -456,15 +544,23 @@ fn mean_ab(copy: &[Option<[f64; 3]>], balance: WhiteBalance) -> [f64; 2] {
             (24389.0 / 27.0 * value + 16.0) / 116.0
         }
     };
+    let x = curve((0.4124 * red + 0.3576 * green + 0.1805 * blue) / 0.9505);
+    let y = curve(0.2126 * red + 0.7152 * green + 0.0722 * blue);
+    let z = curve((0.0193 * red + 0.1192 * green + 0.9505 * blue) / 1.089);
+    [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
+}
+
+/// The mean a and b of CIE Lab (D65) over `copy`, pixels of linear light, blue first, under `balance`.
+fn mean_ab(copy: &[Option<[f64; 3]>], balance: WhiteBalance) -> [f64; 2] {
+    let gains = white_balance_stops(balance.temperature, balance.tint).map(f64::exp2);
     let mut sum = [0.0f64; 2];
     let mut count = 0u32;
     for pixel in copy.iter().flatten() {
-        let [blue, green, red]: [f64; 3] = std::array::from_fn(|channel| (pixel[channel] * gains[channel]).min(1.0));
-        let x = curve((0.4124 * red + 0.3576 * green + 0.1805 * blue) / 0.9505);
-        let y = curve(0.2126 * red + 0.7152 * green + 0.0722 * blue);
-        let z = curve((0.0193 * red + 0.1192 * green + 0.9505 * blue) / 1.089);
-        sum[0] += 500.0 * (x - y);
-        sum[1] += 200.0 * (y - z);
+        let [_, a, b] = lab(std::array::from_fn(|channel| {
+            (pixel[channel] * gains[channel]).min(1.0)
+        }));
+        sum[0] += a;
+        sum[1] += b;
         count += 1;
     }
     sum.map(|total| total / f64::from(count.max(1)))
@@ -838,14 +934,43 @@ impl Sample {
         }
     }
 
-    /// The pixels that are not nearly white and get a white channel by `tone`, colour included: what a render shows.
-    fn new_clips(&self, tone: AutoTone) -> usize {
-        let table = Self::table(tone);
-        let colour = ColorTable::of(&DevelopTone {
+    /// The skin-like pixels, `None` when they are too few for the guard.
+    fn skin(&self) -> Option<Skin> {
+        let mut found: Vec<([u8; 3], f64)> = Vec::new();
+        let mut total = 0.0;
+        for &pixel in &self.pixels {
+            let weight = skin_weight(pixel);
+            if weight > 0.0 {
+                total += weight;
+                found.push((pixel, weight));
+            }
+        }
+        let share = total / self.pixels.len().max(1) as f64;
+        let weight = ramp(share, SKIN_SHARE_FROM, SKIN_SHARE_OVER);
+        (weight > 0.0).then(|| Skin {
+            pixels: found
+                .iter()
+                .copied()
+                .step_by(found.len().div_ceil(SKIN_MEASURED).max(1))
+                .collect(),
+            weight,
+            light: linear_levels(),
+        })
+    }
+
+    /// The colour stage of `tone`.
+    fn colour_table(tone: AutoTone) -> Option<ColorTable> {
+        ColorTable::of(&DevelopTone {
             vibrance: tone.vibrance,
             saturation: tone.saturation,
             ..DevelopTone::default()
-        });
+        })
+    }
+
+    /// The pixels that are not nearly white and get a white channel by `tone`, colour included: what a render shows.
+    fn new_clips(&self, tone: AutoTone) -> usize {
+        let table = Self::table(tone);
+        let colour = Self::colour_table(tone);
         self.pixels
             .iter()
             .filter(|&&pixel| {
@@ -1027,4 +1152,354 @@ impl Sample {
             .sum();
         spread as f64 / (self.pixels.len().max(1) as f64 * 255.0)
     }
+}
+
+/// The skin-like pixels of a sample and how much the guard counts for them.
+struct Skin {
+    /// Blue first, each with its weight.
+    pixels: Vec<([u8; 3], f64)>,
+    /// `0..=1`, above 0.
+    weight: f64,
+    /// [`linear_levels`].
+    light: [f64; 256],
+}
+
+/// The median hue (in degrees, `-180..=180`) and chroma of the skin-like pixels.
+struct SkinColour {
+    hue: f64,
+    chroma: f64,
+}
+
+/// One number of a Lab colour.
+type Measure = fn([f64; 3]) -> f64;
+
+const LIGHTNESS: Measure = |[l, _, _]| l;
+const CHROMA: Measure = |[_, a, b]| a.hypot(b);
+const HUE: Measure = |[_, a, b]| b.atan2(a).to_degrees();
+
+impl Skin {
+    /// `of` the Lab of each pixel after the tables and the colour stage, with its weight.
+    fn values(&self, table: &ToneLut, colour: Option<&ColorTable>, of: Measure) -> Vec<(f64, f64)> {
+        self.pixels
+            .iter()
+            .map(|&([blue, green, red], weight)| {
+                let toned = [
+                    table.blue[usize::from(blue)],
+                    table.green[usize::from(green)],
+                    table.red[usize::from(red)],
+                ];
+                let shown = colour.map_or(toned, |colour| colour.apply(toned));
+                (of(lab(shown.map(|value| self.light[usize::from(value)]))), weight)
+            })
+            .collect()
+    }
+
+    fn toned(&self, tone: AutoTone, of: Measure) -> Vec<(f64, f64)> {
+        self.values(&Sample::table(tone), Sample::colour_table(tone).as_ref(), of)
+    }
+
+    /// The median of `of` after `tone`: what the limits are set on.
+    fn median(&self, tone: AutoTone, of: Measure) -> f64 {
+        weighted_percentile(&mut self.toned(tone, of), 0.5)
+    }
+
+    /// The L between the 10th and the 90th percentile after `tone`.
+    fn spread(&self, tone: AutoTone) -> f64 {
+        let mut lightness = self.toned(tone, LIGHTNESS);
+        weighted_percentile(&mut lightness, 0.9) - weighted_percentile(&mut lightness, 0.1)
+    }
+
+    /// The mean of `of` after `tone`. Unlike a median of 8 bit values it moves evenly with the picture and the sliders.
+    fn mean(&self, tone: AutoTone, of: Measure) -> f64 {
+        weighted_mean(&self.toned(tone, of))
+    }
+
+    /// The mean distance of L from its mean after `tone`: the even counterpart of [`Skin::spread`].
+    fn scatter(&self, tone: AutoTone) -> f64 {
+        let mut lightness = self.toned(tone, LIGHTNESS);
+        let mean = weighted_mean(&lightness);
+        for (value, _) in &mut lightness {
+            *value = (*value - mean).abs();
+        }
+        weighted_mean(&lightness)
+    }
+
+    fn balanced(&self, balance: WhiteBalance) -> SkinColour {
+        let table = ToneLut::from_recipe(&ToneRecipe {
+            temperature: balance.temperature,
+            tint: balance.tint,
+            ..ToneRecipe::default()
+        });
+        SkinColour {
+            hue: weighted_percentile(&mut self.values(&table, None, HUE), 0.5),
+            chroma: weighted_percentile(&mut self.values(&table, None, CHROMA), 0.5),
+        }
+    }
+
+    /// The weight of the guard with the median chroma of the unchanged pixels counted in.
+    fn weight_for(&self, chroma: f64) -> f64 {
+        self.weight * ramp(chroma, SKIN_CHROMA_FROM, SKIN_CHROMA_OVER)
+    }
+
+    /// `tone` with a positive `slider` lowered until the chroma of the skin is at most `most`, but not so far that its
+    /// lightness falls below `floor`. A cut that hardly changes the chroma is made only in part.
+    fn lower_for_colour(&self, tone: AutoTone, slider: Slider, most: f64, floor: f64) -> AutoTone {
+        let mut out = tone;
+        let value = *slider(&mut out);
+        if value <= 0 || self.median(tone, CHROMA) <= most {
+            return tone;
+        }
+        let at = |to: i32| {
+            let mut tried = tone;
+            *slider(&mut tried) = to;
+            tried
+        };
+        let coloured = first(0, value, |to| self.median(at(to + 1), CHROMA) > most);
+        let lowest = first(0, value, |to| self.median(at(to), LIGHTNESS) >= floor);
+        let gain = self.mean(tone, CHROMA) - self.mean(at(lowest), CHROMA);
+        *slider(&mut out) = part_way(value, coloured.max(lowest), ramp(gain, 0.0, SKIN_EFFECT_FULL));
+        out
+    }
+
+    /// `tone` taken back towards 0 until the skin keeps its depth, lightness and colour. `picture` holds the lumas of
+    /// the unchanged picture.
+    fn guard(&self, tone: AutoTone, picture: &Levels) -> AutoTone {
+        let unchanged = AutoTone::default();
+        let before_lightness = self.median(unchanged, LIGHTNESS);
+        let before_chroma = self.median(unchanged, CHROMA);
+        let weight = self.weight_for(before_chroma);
+        if weight <= 0.0 {
+            return tone;
+        }
+        let lightness = |tone: AutoTone| self.median(tone, LIGHTNESS);
+        let lighter = |tone: AutoTone| self.mean(tone, LIGHTNESS);
+        let chroma = |tone: AutoTone| self.median(tone, CHROMA);
+        let richer = |tone: AutoTone| self.mean(tone, CHROMA);
+
+        // Depth: what flattens goes back together.
+        let mut flattening: Vec<Slider> = Vec::new();
+        if tone.contrast < 0 {
+            flattening.push(CONTRAST);
+        }
+        if tone.shadows > 0 {
+            flattening.push(SHADOWS);
+        }
+        if tone.highlights < 0 {
+            flattening.push(HIGHLIGHTS);
+        }
+        let mut held = hold(
+            tone,
+            &flattening,
+            -SKIN_SPREAD_KEPT * self.spread(unchanged),
+            |tone| -self.spread(tone),
+            |tone| -self.scatter(tone),
+        );
+
+        let dark = ramp(
+            f64::from(SKIN_DARK_PICTURE - picture.percentile(500)),
+            0.0,
+            SKIN_DARK_OVER,
+        ) * ramp(SKIN_DARK_L - before_lightness, 0.0, SKIN_DARK_OVER);
+        let rise = SKIN_RISE + (SKIN_DARK_RISE - SKIN_RISE) * dark;
+        held = hold(held, &LIGHT_SLIDERS, before_lightness + rise, lightness, lighter);
+
+        // A brighter colour has more chroma by itself. Darker skin is allowed what the usual rise brings, or it could
+        // not get as much light as light skin, and a dark photo is let off the whole of its rise.
+        let usual = (before_lightness + SKIN_RISE + 16.0) / (before_lightness + 16.0);
+        let allowed = |tone: AutoTone| {
+            let brighter = (lightness(tone) + 16.0) / (before_lightness + 16.0) - 1.0;
+            before_chroma * (SKIN_CHROMA_GAIN * (1.0 + dark * brighter.max(0.0))).max(usual)
+        };
+        let most = allowed(held);
+        let floor = before_lightness - SKIN_FALL;
+        held = hold(held, &[VIBRANCE], most, chroma, richer);
+        held = self.lower_for_colour(held, EXPOSURE, most, floor);
+        held = hold(
+            held,
+            &[CONTRAST, HIGHLIGHTS, SHADOWS, WHITES, BLACKS],
+            most,
+            chroma,
+            richer,
+        );
+        // The chroma holds take back darkening values too, which may have brought more light than allowed.
+        held = hold(held, &LIGHT_SLIDERS, before_lightness + rise, lightness, lighter);
+        held = self.lower_for_colour(held, EXPOSURE, most, floor);
+        // Nothing above may leave the skin darker.
+        held = hold(
+            held,
+            &LIGHT_SLIDERS,
+            -floor,
+            |tone| -lightness(tone),
+            |tone| -lighter(tone),
+        );
+        // Which may have brought colour back with the light.
+        held = hold(held, &[VIBRANCE], most, chroma, richer);
+        held = self.lower_for_colour(held, WHITES, most, floor);
+
+        // A hold moves only the sliders that change its measure one at a time, so blacks or contrast that lower the
+        // colour only together with the exposure stay. All of them go towards 0 together as a last step: at 0 every
+        // limit holds. `most` may rest on a rise that was taken back since, so the light there is now counts.
+        let excess = chroma(held) - allowed(held);
+        if excess > 0.0 {
+            let scaled = |thousandths: i32| {
+                let mut out = held;
+                for of in LIGHT_SLIDERS.into_iter().chain([VIBRANCE]) {
+                    let slot = of(&mut out);
+                    // No further from 0 than before, so the cast is exact.
+                    *slot = (f64::from(*slot) * f64::from(thousandths) / 1000.0).round() as i32;
+                }
+                out
+            };
+            let holds = |tone: AutoTone| {
+                chroma(tone) <= allowed(tone) && (floor..=before_lightness + rise).contains(&lightness(tone))
+            };
+            let mut cut = scaled(first(0, 1000, |part| !holds(scaled(part + 1))));
+            // An excess that hardly matters is cut only in part, or one level of the picture would move it all.
+            let share = ramp(excess, 0.0, SKIN_EFFECT_FULL);
+            for of in LIGHT_SLIDERS.into_iter().chain([VIBRANCE]) {
+                let to = *of(&mut cut);
+                let slot = of(&mut held);
+                *slot = part_way(*slot, to, share);
+            }
+        }
+
+        let mut out = tone;
+        for of in LIGHT_SLIDERS.into_iter().chain([VIBRANCE, SATURATION]) {
+            let to = *of(&mut held);
+            let slot = of(&mut out);
+            *slot = part_way(*slot, to, weight);
+        }
+        out
+    }
+
+    /// `found` scaled towards zero until the skin keeps its hue and colour. `light` is the colour of the light the
+    /// edges gave, blue first.
+    fn limit_balance(&self, found: WhiteBalance, light: [f64; 3]) -> WhiteBalance {
+        let before = self.balanced(WhiteBalance {
+            temperature: 0,
+            tint: 0,
+        });
+        let mut own: Vec<(f64, f64)> = self
+            .pixels
+            .iter()
+            .map(|&(pixel, weight)| {
+                let [_, a, b] = lab(std::array::from_fn(|channel| {
+                    self.light[usize::from(pixel[channel])] / light[channel]
+                }));
+                (a.hypot(b), weight)
+            })
+            .collect();
+        let weight =
+            self.weight_for(before.chroma) * ramp(weighted_percentile(&mut own, 0.5), SKIN_OWN_FROM, SKIN_OWN_OVER);
+        if weight <= 0.0 {
+            return found;
+        }
+        // A part of a slider value is no further from 0 than it, so the casts are exact.
+        let scaled = |share: f64| WhiteBalance {
+            temperature: (f64::from(found.temperature) * share).round() as i32,
+            tint: (f64::from(found.tint) * share).round() as i32,
+        };
+        let breaks = |stats: &SkinColour| {
+            let turn = ((stats.hue - before.hue + 180.0).rem_euclid(360.0) - 180.0).abs();
+            turn > SKIN_HUE_TURN || stats.chroma < SKIN_CHROMA_KEPT * before.chroma
+        };
+        let full = self.balanced(found);
+        let thousandths = if breaks(&full) {
+            first(0, 1000, |part| {
+                breaks(&self.balanced(scaled(f64::from(part + 1) / 1000.0)))
+            })
+        } else {
+            1000
+        };
+        let limited = f64::from(thousandths) / 1000.0;
+        let off = ramp(
+            (SKIN_HUES.0 - before.hue).max(before.hue - SKIN_HUES.1),
+            0.0,
+            SKIN_OFF_OVER,
+        );
+        let closer = ramp(
+            (before.hue - SKIN_HUE).abs() - (full.hue - SKIN_HUE).abs(),
+            0.0,
+            SKIN_OFF_OVER,
+        );
+        let part = limited + (1.0 - limited) * off * closer;
+        scaled(1.0 - weight * (1.0 - part))
+    }
+}
+
+/// How skin-like a pixel is, `0..=1`, blue first.
+fn skin_weight(pixel: [u8; 3]) -> f64 {
+    let [blue, green, red] = pixel.map(f64::from);
+    let luma = 0.299 * red + 0.587 * green + 0.114 * blue;
+    let blue_difference = 128.0 - 0.168_736 * red - 0.331_264 * green + 0.5 * blue;
+    let red_difference = 128.0 + 0.5 * red - 0.418_688 * green - 0.081_312 * blue;
+    let within = |value: f64, (low, high): (f64, f64)| {
+        ramp(value, low - SKIN_SOFT, SKIN_SOFT).min(ramp(-value, -high - SKIN_SOFT, SKIN_SOFT))
+    };
+    within(red_difference, SKIN_RED)
+        .min(within(blue_difference, SKIN_BLUE))
+        .min(ramp(luma, SKIN_LUMA_FROM - SKIN_SOFT, SKIN_SOFT))
+}
+
+/// The smallest value that at least the part `share` of the weights does not exceed, 0 for no values. Sorts `values`,
+/// each a value and its weight.
+fn weighted_percentile(values: &mut [(f64, f64)], share: f64) -> f64 {
+    values.sort_unstable_by(|one, other| one.0.total_cmp(&other.0));
+    let rank = share * values.iter().map(|&(_, weight)| weight).sum::<f64>();
+    let mut seen = 0.0;
+    for &(value, weight) in values.iter() {
+        seen += weight;
+        if seen >= rank {
+            return value;
+        }
+    }
+    values.last().map_or(0.0, |&(value, _)| value)
+}
+
+/// The mean of `values`, each a value and its weight, 0 for no values.
+fn weighted_mean(values: &[(f64, f64)]) -> f64 {
+    let (sum, total) = values.iter().fold((0.0, 0.0), |(sum, total), &(value, weight)| {
+        (sum + value * weight, total + weight)
+    });
+    if total > 0.0 { sum / total } else { 0.0 }
+}
+
+/// `tone` with those of `sliders` that raise `measure` scaled towards 0 together, only as far as brings it to `most`,
+/// or all the way when that is not enough. How much a slider raises it is told by `effect`, which must change evenly: a
+/// slider takes part in proportion up to [`SKIN_EFFECT_FULL`].
+fn hold(
+    tone: AutoTone,
+    sliders: &[Slider],
+    most: f64,
+    measure: impl Fn(AutoTone) -> f64,
+    effect: impl Fn(AutoTone) -> f64,
+) -> AutoTone {
+    if measure(tone) <= most {
+        return tone;
+    }
+    let here = effect(tone);
+    let raising: Vec<(Slider, f64)> = sliders
+        .iter()
+        .filter_map(|&of| {
+            let mut without = tone;
+            *of(&mut without) = 0;
+            if without == tone {
+                return None;
+            }
+            let part = ramp(here - effect(without), 0.0, SKIN_EFFECT_FULL);
+            (part > 0.0).then_some((of, part))
+        })
+        .collect();
+    let scaled = |thousandths: i32| {
+        let taken = 1.0 - f64::from(thousandths) / 1000.0;
+        let mut out = tone;
+        for &(of, part) in &raising {
+            let slot = of(&mut out);
+            // No further from 0 than before, so the cast is exact.
+            *slot = (f64::from(*slot) * (1.0 - part * taken)).round() as i32;
+        }
+        out
+    };
+    let kept = first(0, 1000, |part| measure(scaled(part + 1)) > most);
+    scaled(kept)
 }
