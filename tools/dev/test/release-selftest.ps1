@@ -74,7 +74,7 @@ try {
     Write-Utf8 $badPin '# not reviewed'
     Reject { & $fetch } 'reviewed SHA-256' 'missing package pin is fatal before network'
     Write-Utf8 $badPin $originalPin
-    foreach ($file in @('native/libraw/LICENSE.LGPL','native/libraw/LICENSE.CDDL','native/libraw/NOTICE.txt','native/turbojpeg/NOTICE.txt','LICENSE','THIRD-PARTY-NOTICES.md','assets/languages/en.json','assets/languages/vi.json','target/release/PhotoReviewRs.exe')) {
+    foreach ($file in @('native/libraw/LICENSE.LGPL','native/libraw/LICENSE.CDDL','native/libraw/NOTICE.txt','native/turbojpeg/NOTICE.txt','LICENSE','THIRD-PARTY-NOTICES.md','assets/languages/en.json','assets/languages/vi.json','assets/lensfun/db/lenses.xml','assets/lensfun/db/timestamp.txt','assets/lensfun/COPYING.CC_BY-SA_3.0','assets/lensfun/SOURCE.md','target/release/PhotoReviewRs.exe')) {
         Write-Utf8 (Join-Path $fixture $file) "fixture $file"
     }
     $size = (Get-Item -LiteralPath (Join-Path $fixture 'target/release/PhotoReviewRs.exe')).Length
@@ -85,6 +85,10 @@ try {
     $stage = Join-Path $fixture 'release-stage'
     & (Join-Path $tools 'stage-release.ps1') -Version '1.2.3'
     Assert (Test-Path -LiteralPath (Join-Path $stage 'Languages/vi.json')) 'stage preserves language directory'
+    foreach ($name in @('Lensfun/db/lenses.xml','Lensfun/COPYING.CC_BY-SA_3.0','Lensfun/SOURCE.md')) {
+        Assert (Test-Path -LiteralPath (Join-Path $stage $name)) "stage ships $name"
+    }
+    Assert (-not (Test-Path -LiteralPath (Join-Path $stage 'Lensfun/db/timestamp.txt'))) 'stage ships only the data files of the lens database'
     $verify = Join-Path $tools 'verify-release-native.ps1'
     $review.native_notices_reviewed=$false
     Write-Utf8 $reviewPath ($review | ConvertTo-Json)
@@ -106,6 +110,16 @@ try {
     Remove-Item -LiteralPath $lang
     Reject { & $verify -ReleaseDirectory $stage -Version '1.2.3' } 'Missing/empty' 'missing Vietnamese catalog is fatal'
     Copy-Item -LiteralPath (Join-Path $fixture 'assets/languages/vi.json') -Destination $lang
+    $extra = Join-Path $stage 'Lensfun/db/extra.xml'
+    Write-Utf8 $extra 'forbidden'
+    Reject { & $verify -ReleaseDirectory $stage -Version '1.2.3' } 'Forbidden' 'reject a lens file that is not in the repository'
+    Remove-Item -LiteralPath $extra
+    $lensFile = Join-Path $stage 'Lensfun/db/lenses.xml'
+    Write-Utf8 $lensFile 'changed'
+    Reject { & $verify -ReleaseDirectory $stage -Version '1.2.3' } 'SHA-256 mismatch' 'a changed lens file is fatal'
+    Remove-Item -LiteralPath $lensFile
+    Reject { & $verify -ReleaseDirectory $stage -Version '1.2.3' } 'Missing/empty' 'a missing lens file is fatal'
+    Copy-Item -LiteralPath (Join-Path $fixture 'assets/lensfun/db/lenses.xml') -Destination $lensFile
     & (Join-Path $tools 'pack-release.ps1') -Tag 'v1.2.3' | Out-Null
     $sums = Get-Content -LiteralPath (Join-Path $fixture 'SHA256SUMS')
     Assert ($sums.Count -eq 5 -and $sums[-1] -match 'PhotoReviewRs-v1.2.3-win-x64.zip$') 'zip contains exact layout and sums cover exe, DLLs, source and zip'

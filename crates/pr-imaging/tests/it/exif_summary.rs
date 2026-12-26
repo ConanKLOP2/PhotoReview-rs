@@ -718,3 +718,24 @@ fn golden_decode_matches_csharp() {
     }
     assert_no_failures(&failures);
 }
+
+#[test]
+fn the_lens_question_carries_the_camera_lens_focal_length_and_aperture() {
+    let summary = ExifSummary {
+        camera_make: Some("Canon".to_owned()),
+        camera_model: Some("Canon EOS R6".to_owned()),
+        lens_model: Some("RF50mm F1.8 STM".to_owned()),
+        focal_length: Some(ExifRational::new(500, 10)),
+        f_number: Some(ExifRational::new(28, 10)),
+        ..ExifSummary::default()
+    };
+    let photo = summary.photo_lens();
+    assert_eq!(
+        (photo.camera_maker, photo.camera_model, photo.lens),
+        (Some("Canon"), Some("Canon EOS R6"), Some("RF50mm F1.8 STM"))
+    );
+    assert_eq!(
+        (photo.focal_length, photo.aperture, photo.distance),
+        (Some(50.0), Some(2.8), None)
+    );
+}

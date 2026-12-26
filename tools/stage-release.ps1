@@ -12,9 +12,12 @@ $map = @{
     'LibRaw-SOURCE.zip'='target/release-inputs/LibRaw-0.22.2-Win64.zip'; 'TurboJPEG-NOTICE.txt'='native/turbojpeg/NOTICE.txt';
     'LICENSE'='LICENSE'; 'THIRD-PARTY-NOTICES.md'='THIRD-PARTY-NOTICES.md'; 'Languages/en.json'='assets/languages/en.json'; 'Languages/vi.json'='assets/languages/vi.json'
 }
+$lensData = Get-ReleaseLensData $root
+foreach ($name in $lensData.Keys) { $map[$name] = $lensData[$name] }
 foreach ($source in $map.Values) {
     if (-not (Test-Path -LiteralPath (Join-Path $root $source) -PathType Leaf)) { throw "Missing release input: $source" }
 }
 [void][IO.Directory]::CreateDirectory((Join-Path $Destination 'Languages'))
+[void][IO.Directory]::CreateDirectory((Join-Path $Destination 'Lensfun/db'))
 foreach ($name in $map.Keys) { Copy-Item -LiteralPath (Join-Path $root $map[$name]) -Destination (Join-Path $Destination $name) }
 & (Join-Path $PSScriptRoot 'verify-release-native.ps1') -ReleaseDirectory $Destination -Version $Version

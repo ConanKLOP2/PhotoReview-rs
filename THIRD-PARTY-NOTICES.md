@@ -12,6 +12,16 @@ This project incorporates components from the open source software projects list
 
 ---
 
+## Lensfun database
+
+- **Project URL:** https://github.com/lensfun/lensfun
+- **Files:** `Lensfun/db/` beside the program, `assets/lensfun/db/` in the source (unchanged; the commit is in `SOURCE.md` next to it)
+- **License:** Creative Commons Attribution-ShareAlike 3.0 Unported, https://creativecommons.org/licenses/by-sa/3.0/ (text: `COPYING.CC_BY-SA_3.0` in the same folder)
+- **Attribution:** lens correction data by the Lensfun project and its contributors.
+- **Use:** automatic lens correction, read by the app's own code. No code of the Lensfun library or programs is used.
+
+---
+
 ## DNG technology
 
 This product includes DNG technology under license by Adobe.

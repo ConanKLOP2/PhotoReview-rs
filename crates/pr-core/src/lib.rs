@@ -12,6 +12,7 @@ pub mod file_actions;
 pub mod identity;
 pub mod instance;
 pub mod io;
+pub mod lens;
 pub mod library;
 pub mod metadata;
 pub mod model;
