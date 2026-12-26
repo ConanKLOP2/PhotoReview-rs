@@ -913,10 +913,9 @@ fn esc_ends_the_picking_before_it_closes_the_tool() {
     assert!(env.vm.is_masking());
     assert!(!picking(&env));
     let shown = items(&env, "en").1;
-    let says = |hint: RangeText| {
-        let hint = range_texts::text_for("en", hint);
-        shown.iter().any(|item| text_of(item) == Some(hint.as_str()))
-    };
+    // A long hint is wrapped into rows.
+    let all = shown.iter().filter_map(text_of).collect::<Vec<_>>().join(" ");
+    let says = |hint: RangeText| all.contains(&range_texts::text_for("en", hint));
     assert!(says(RangeText::PickOffHint) && !says(RangeText::PickHint));
     env.vm.apply_workspace_command(ReviewCommand::WORKSPACE_ESCAPE);
     assert!(!env.vm.is_masking());

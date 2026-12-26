@@ -23,6 +23,7 @@ use pr_imaging::preload::policy::LOW_RESOURCE_CACHE_BYTES;
 use super::navigation::Deferred;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use super::thumbnails::{EditedThumbnail, ThumbnailDelay, ThumbnailState};
+use crate::coordinators::raw_sensor::RawState;
 use crate::coordinators::thumbnail_loader::ThumbEvent;
 use crate::coordinators::zoom_detail::{BackgroundRunner, catch_job};
 use crate::input::review_command::{PanelToggle, ReviewCommand, ReviewCommandType};
@@ -230,6 +231,12 @@ impl MainViewModel {
             guiding: self.is_guiding(),
             edit_param: self.edit_param(),
             edit_photo: self.edit_photo().map(str::to_owned),
+            // The cases in which `show_edit_status` writes another line.
+            value_unnamed: self.is_before_shown()
+                || matches!(
+                    self.presenter.raw_state(),
+                    Some(RawState::Developing | RawState::Failed(_))
+                ),
             language: self.language_code(),
         }
     }

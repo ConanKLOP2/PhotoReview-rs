@@ -1,9 +1,8 @@
 //! Rust-only (no C# counterpart): the Develop panel (steps W6 and W10): one value text and one mouse slider per edit
 //! parameter but those of the tone curve ([`super::curve`]), the colour mix ([`super::colour_mix`]), sharpening and
 //! noise ([`super::sharpness`]), the vignette ([`super::effects`]) and the crop ([`super::geometry`]), Reset all,
-//! Before/After and the neutral point picker ([`super::neutral_pick`]). While the row of the chosen
-//! parameter is on screen the overlay's edit panel is hidden (`develop_values_visible`). The rows themselves are in
-//! [`edit_rows`].
+//! Before/After and the neutral point picker ([`super::neutral_pick`]). When the overlay's edit panel
+//! is hidden is `develop_values_visible`. The rows themselves are in [`edit_rows`].
 
 use pr_core::edit::recipe::EditRecipe;
 

@@ -19,6 +19,8 @@ pub const HEADER: f64 = 24.0;
 pub const PAD: f64 = 8.0;
 /// Space between two rows.
 pub const GAP: f64 = 4.0;
+/// Width of a character of the panel font, DIP: an estimate, as no font is measured while a panel is built.
+pub const CHAR_WIDTH: f64 = 6.0;
 /// The item index of a section header; a click on it collapses the section.
 pub const HEADER_INDEX: u32 = u32::MAX;
 
@@ -32,6 +34,27 @@ pub fn hashed_index(key: &str, limit: u32) -> u32 {
         .bytes()
         .fold(OFFSET, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(PRIME));
     hash & (limit - 1)
+}
+
+/// Breaks `text` between words into at most three lines of `width` characters; the last one takes the rest.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    if text.chars().count() <= width {
+        return vec![text.to_owned()];
+    }
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let longer = line.chars().count() + 1 + word.chars().count();
+        if !line.is_empty() && longer > width && lines.len() < 2 {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    lines.push(line);
+    lines
 }
 
 /// The scroll groups.
@@ -171,6 +194,16 @@ impl<'a> PanelBuilder<'a> {
     pub fn label(&mut self, index: u32, text: String) {
         let rect = self.row(ROW);
         self.push(index, rect, ItemKind::Label { text }, true);
+    }
+
+    /// A text of up to three rows, broken between words: one of `indices` per row, each with the whole text on hover.
+    pub fn wrapped_label(&mut self, indices: [u32; 3], text: &str) {
+        // Not negative, and far below `usize::MAX`.
+        let width = ((self.area.width - 2.0 * PAD).max(0.0) / CHAR_WIDTH) as usize;
+        for (index, line) in indices.into_iter().zip(wrap(text, width)) {
+            self.label(index, line);
+            self.tooltip(index, text.to_owned());
+        }
     }
 
     pub fn tooltip(&mut self, index: u32, text: String) {

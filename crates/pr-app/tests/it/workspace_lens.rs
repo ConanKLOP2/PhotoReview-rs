@@ -7,12 +7,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
+use pr_app::coordinators::lens_lookup::LensRefusal;
 use pr_app::input::primitives::RectD;
+use pr_app::localization::feature_texts::{self, FeatureText};
 use pr_app::menus::edit::EditAction;
 use pr_app::viewmodels::edit::EditParam;
 use pr_app::viewmodels::main::WorkspaceStore;
-use pr_app::workspace::builder::PanelBuilder;
-use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot};
+use pr_app::workspace::builder::{CHAR_WIDTH, HEADER_INDEX, PanelBuilder};
+use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, lens as lens_panel};
 use pr_app::workspace::scene::{ItemKind, SceneItem};
 use pr_core::edit::recipe::{EditRecipe, Geometry, LensRecipe};
 use pr_core::edit::store::Fingerprint;
@@ -20,8 +22,8 @@ use pr_core::library::json_store::StoreError;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
-use pr_imaging::develop::RenderScale;
 use pr_imaging::develop::render::LookError;
+use pr_imaging::develop::{ProfileRefusal, RenderScale};
 use support::main_env::MainEnv;
 use support::preview_fakes::lock;
 
@@ -349,4 +351,94 @@ fn the_change_to_classic_marks_a_listed_value_before_backspace_clears_it() {
             ..EditRecipe::default()
         })
     );
+}
+
+/// The panel with both switches and the given texts under them, built in `language`.
+fn with_texts(env: &MainEnv, language: &str, reason: ProfileRefusal, line: &str) -> Vec<SceneItem> {
+    let text = |text: FeatureText<'_>| feature_texts::text_for(language, text);
+    let PanelSnapshot::Lens(mut snapshot) = panels::read(PanelKind::Lens, &env.vm, &ShellSnapshot::default()) else {
+        panic!("the lens panel");
+    };
+    let refused = text(FeatureText::LensProfileRefused(reason));
+    snapshot.profile = Some(lens_panel::ProfileSwitch {
+        text: text(FeatureText::LensProfileSwitch),
+        on: false,
+        tip: refused.clone(),
+        refused: Some(refused),
+    });
+    snapshot.database = Some(lens_panel::DatabaseSwitch {
+        text: text(FeatureText::LensDatabaseSwitch),
+        on: true,
+        enabled: true,
+        line: line.to_owned(),
+        note: Some(text(FeatureText::LensDatabaseCameraCorrected)),
+    });
+    let area = RectD {
+        x: 0.0,
+        y: 0.0,
+        width: 250.0,
+        height: 600.0,
+    };
+    let mut builder = PanelBuilder::new(PanelKind::Lens.owner(), area, language);
+    panels::build(&PanelSnapshot::Lens(snapshot), &mut builder);
+    builder.finish(false).items
+}
+
+#[test]
+fn every_text_of_the_panel_fits_the_column_in_both_languages() {
+    let env = editing(LayoutChoice::Workspace, EditRecipe::default());
+    let profiles = [
+        ProfileRefusal::Unreadable,
+        ProfileRefusal::Damaged,
+        ProfileRefusal::TooLarge,
+        ProfileRefusal::Unsupported,
+        ProfileRefusal::Tangential,
+        ProfileRefusal::OffCentre,
+        ProfileRefusal::Size,
+        ProfileRefusal::Values,
+    ];
+    let lenses = [
+        LensRefusal::Unreadable,
+        LensRefusal::NotInstalled,
+        LensRefusal::NoCamera,
+        LensRefusal::NoLensName,
+        LensRefusal::UnknownLens,
+        LensRefusal::Ambiguous,
+        LensRefusal::OutsideFocal,
+        LensRefusal::NotRectilinear,
+        LensRefusal::SmallerSensor,
+    ];
+    for language in ["en", "vi"] {
+        let text = |text: FeatureText<'_>| feature_texts::text_for(language, text);
+        let mut lines: Vec<String> = lenses
+            .into_iter()
+            .map(|reason| text(FeatureText::LensDatabaseRefused(reason)))
+            .collect();
+        lines.push(text(FeatureText::LensDatabaseLooking));
+        lines.push(text(FeatureText::LensDatabaseFileProfile));
+        lines.push(text(FeatureText::LensDatabaseName {
+            name: "Sigma 18-50mm F2.8 DC DN Contemporary 021 for Fujifilm X mount",
+        }));
+        for (at, line) in lines.iter().enumerate() {
+            let reason = profiles[at % profiles.len()];
+            let items = with_texts(&env, language, reason, line);
+            let mut said = Vec::new();
+            for item in items.iter().filter(|item| item.id.index != HEADER_INDEX) {
+                let (text, width) = match &item.kind {
+                    ItemKind::Label { text } => (text, item.rect.width),
+                    // The box and its gap, as the painter leaves them.
+                    ItemKind::Check { text, .. } => (text, item.rect.width - 18.0),
+                    _ => continue,
+                };
+                let needed = f64::from(u32::try_from(text.chars().count()).expect("short")) * CHAR_WIDTH;
+                assert!(needed <= width, "{language}: {text}");
+                said.push(text.as_str());
+            }
+            // Nothing is lost in the wrapping.
+            let said = said.join(" ");
+            for whole in [line.as_str(), &text(FeatureText::LensProfileRefused(reason))] {
+                assert!(said.contains(whole), "{language}: {whole}");
+            }
+        }
+    }
 }

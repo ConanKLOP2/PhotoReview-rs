@@ -10,12 +10,10 @@ use crate::input::primitives::{PointD, RectD, SizeD};
 use crate::viewmodels::edit::EditParam;
 use crate::viewmodels::main::{MainViewModel, Revisions};
 
-use super::builder::{
-    Built, GROUP_CROP, GROUP_FILM, GROUP_GRID, GROUP_LEFT, GROUP_RIGHT, HEADER_INDEX, PanelBuilder, PanelUi,
-};
+use super::builder::{Built, GROUP_CROP, GROUP_FILM, GROUP_GRID, GROUP_LEFT, GROUP_RIGHT, PanelBuilder, PanelUi};
 use super::frame::{FrameInfo, build_scene_in};
-use super::layout::{FILMSTRIP_HEADER, WorkspaceLayout, WorkspaceView, compute};
-use super::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, Slot, edit_rows};
+use super::layout::{FILMSTRIP_HEADER, WorkspaceLayout, WorkspaceModule, WorkspaceView, compute};
+use super::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, Slot};
 use super::scene::{GroupId, Scene, WidgetId};
 use super::toolbar::{self, ToolbarRects};
 
@@ -228,33 +226,16 @@ impl Composer<'_> {
     }
 }
 
-/// The row of the chosen edit parameter is wholly on screen, so the overlay need not show the values. A row that is cut
-/// off, scrolled away, collapsed or missing answers no: the value being changed must stay visible. While cropping,
-/// masking, picking a neutral point or drawing guide lines always yes: the overlay would cover the frame, the handles or the photo.
-pub fn develop_values_visible(info: &FrameInfo, scene: &Scene) -> bool {
-    const SLACK: f64 = 1e-9;
-    if info.cropping || info.masking || info.picking || info.guiding {
-        return true;
-    }
-    let Some(param) = info.edit_param else {
-        return false;
-    };
-    let owner = edit_rows::panel_of(param).owner();
-    let mut rows = scene
-        .items()
-        .filter(|(item, _)| {
-            item.id.owner == owner && item.id.index != HEADER_INDEX && edit_rows::is_row_of(item.id.index, param)
-        })
-        .peekable();
-    rows.peek().is_some()
-        && rows.all(|(item, clip)| {
-            clip.is_none_or(|clip| {
-                item.rect.x >= clip.x - SLACK
-                    && item.rect.y >= clip.y - SLACK
-                    && item.rect.right() <= clip.right() + SLACK
-                    && item.rect.bottom() <= clip.bottom() + SLACK
-            })
-        })
+/// The edit overlay is not needed: the right column of Develop is on screen, with the values as its rows and the status
+/// line naming the chosen one, so the overlay would only lie on the photo. While the status line says something else
+/// ([`FrameInfo::value_unnamed`]) the overlay is what names it, as the row may be folded or scrolled away. While
+/// cropping, masking, picking a neutral point or drawing guide lines it is never needed: it would cover the frame, the handles or the photo.
+pub fn develop_values_visible(info: &FrameInfo, layout: &WorkspaceLayout) -> bool {
+    info.cropping
+        || info.masking
+        || info.picking
+        || info.guiding
+        || (info.chrome.module == WorkspaceModule::Develop && layout.right.is_some() && !info.value_unnamed)
 }
 
 /// The items of the filmstrip: those above `cells` are its header, which is neither clipped nor scrolled; the others

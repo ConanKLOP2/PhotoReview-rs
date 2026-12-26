@@ -123,13 +123,6 @@ fn code_of(param: EditParam) -> u32 {
         .unwrap_or(0)
 }
 
-/// The item with the id `index` is the text or the slider of `param`.
-pub(crate) fn is_row_of(index: u32, param: EditParam) -> bool {
-    let code = index & ((1 << CODE_BITS) - 1);
-    let own = code_of(param);
-    code == own || code == LABEL_CODE + own
-}
-
 /// Adds the row of `param`; the column brings the chosen one into view.
 pub(super) fn push(
     out: &mut PanelBuilder<'_>,
