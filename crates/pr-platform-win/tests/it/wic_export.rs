@@ -3,7 +3,7 @@
 #![cfg(windows)]
 
 use std::collections::BTreeSet;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -13,10 +13,14 @@ use pr_core::edit::export_name::{MergeKind, merged_file_name, merged_folder};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::sync::CancelToken;
 use pr_imaging::exif_parser;
-use pr_platform_win::wic::export::{ExportError, publish_export, publish_new_file, publish_version_export};
+use pr_platform_win::wic::export::{
+    ExportContent, ExportError, publish_export, publish_new_file, publish_version_export,
+};
 use pr_platform_win::wic::export_exif::{ExportExif, build_export_exif, insert_exif, source_exif_block};
 use pr_test_support::raw::{self, TiffBytes, at, long, short};
-use pr_test_support::{FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan, HookFileSystem, TempRoot};
+use pr_test_support::{
+    DISK_FULL_MESSAGE, FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan, HookFileSystem, TempRoot,
+};
 
 const SOURCE: &str = r"C:\photos\a.cr3";
 const TARGET: &str = r"C:\photos\Export\a.jpg";
@@ -259,7 +263,7 @@ fn incomplete_jpeg_is_refused_before_any_write() {
     let result = publish_export(
         disk.as_ref(),
         Path::new(SOURCE),
-        &[0xFF, 0xD8, 0x00],
+        &vec![0xFF, 0xD8, 0x00],
         &CancelToken::new(),
     );
 
@@ -340,7 +344,10 @@ fn disk_full_leaves_no_temp_and_no_target() {
 
     let result = publish_with_fault(&disk, "append", FaultKind::FailPartial);
 
-    assert!(matches!(result, Err(ExportError::Io(_))), "{result:?}");
+    assert!(
+        matches!(&result, Err(ExportError::Io(error)) if error.to_string() == DISK_FULL_MESSAGE),
+        "{result:?}"
+    );
     assert_only_the_source_is_left(&disk);
 }
 
@@ -423,10 +430,13 @@ fn real_file_system_never_overwrites() {
     let root = TempRoot::new("export");
     let source = root.join("a.jpg");
     std::fs::write(&source, b"original").expect("source");
-    let publish = |bytes: &[u8]| publish_export(&PhysicalFileSystem, &source, bytes, &CancelToken::new());
+    let publish = |byte: u8| {
+        let bytes = vec![0xFF, 0xD8, byte, 0xFF, 0xD9];
+        publish_export(&PhysicalFileSystem, &source, &bytes, &CancelToken::new())
+    };
 
-    let first = publish(&[0xFF, 0xD8, 1, 0xFF, 0xD9]).expect("first");
-    let second = publish(&[0xFF, 0xD8, 2, 0xFF, 0xD9]).expect("second");
+    let first = publish(1).expect("first");
+    let second = publish(2).expect("second");
 
     assert!(first.ends_with(r"Export\a.jpg"), "{first:?}");
     assert!(second.ends_with(r"Export\a (2).jpg"), "{second:?}");
@@ -599,4 +609,195 @@ fn a_version_export_takes_its_own_names_and_replaces_nothing() {
     assert_eq!(publish(), PathBuf::from(r"C:\photos\Export\a v2.jpg"));
     assert_eq!(publish(), PathBuf::from(r"C:\photos\Export\a v2 (2).jpg"));
     assert!(disk.file_exists(Path::new(TARGET)));
+}
+
+/// Called before each piece [`Pieces`] writes, with the number of the pass (from 1) and of the piece (from 0).
+type BeforePiece = Box<dyn Fn(usize, usize) -> io::Result<()>>;
+
+/// [`jpeg`] written in pieces of 10 000 bytes, so that the first 64 KiB block ends inside the seventh piece.
+struct Pieces {
+    before: BeforePiece,
+    passes: AtomicUsize,
+    /// Added to the length the content claims.
+    extra: u64,
+}
+
+impl Pieces {
+    fn new(before: impl Fn(usize, usize) -> io::Result<()> + 'static) -> Self {
+        Self {
+            before: Box::new(before),
+            passes: AtomicUsize::new(0),
+            extra: 0,
+        }
+    }
+
+    /// Cancels the returned token before the ninth piece of pass `at`, and records the last piece that pass reached.
+    fn canceling(at: usize) -> (Self, CancelToken, Arc<AtomicUsize>) {
+        let cancel = CancelToken::new();
+        let hook = cancel.clone();
+        let reached = Arc::new(AtomicUsize::new(0));
+        let last = Arc::clone(&reached);
+        let content = Self::new(move |pass, piece| {
+            if pass == at {
+                last.fetch_max(piece, Ordering::SeqCst);
+                if piece == 8 {
+                    hook.cancel();
+                }
+            }
+            Ok(())
+        });
+        (content, cancel, reached)
+    }
+}
+
+impl ExportContent for Pieces {
+    fn byte_len(&self) -> u64 {
+        jpeg().len() as u64 + self.extra
+    }
+
+    fn write_to(&self, out: &mut dyn Write) -> io::Result<()> {
+        let pass = self.passes.fetch_add(1, Ordering::SeqCst) + 1;
+        for (index, piece) in jpeg().chunks(10_000).enumerate() {
+            (self.before)(pass, index)?;
+            out.write_all(piece)?;
+        }
+        Ok(())
+    }
+
+    fn is_complete(&self) -> bool {
+        true
+    }
+}
+
+fn publish_content(
+    file_system: &dyn FileSystem,
+    content: &dyn ExportContent,
+    cancel: &CancelToken,
+) -> Result<PathBuf, ExportError> {
+    publish_export(file_system, Path::new(SOURCE), content, cancel)
+}
+
+#[test]
+fn a_content_written_in_pieces_across_blocks_gives_the_same_file() {
+    let disk = disk();
+    let content = Pieces::new(|_, _| Ok(()));
+
+    let written = publish_content(disk.as_ref(), &content, &CancelToken::new()).expect("published");
+
+    assert_eq!(disk.file_content(&written), Some(jpeg()));
+    assert_eq!(content.passes.load(Ordering::SeqCst), 2, "written, then checked");
+}
+
+#[test]
+fn cancel_in_the_middle_of_the_write_or_of_the_check_publishes_nothing() {
+    // The write stops at the next full block, inside the fourteenth piece; the check at the next piece it is given.
+    for (pass, last_piece) in [(1, 13), (2, 8)] {
+        let disk = disk();
+        let (content, cancel, reached) = Pieces::canceling(pass);
+
+        let result = publish_content(disk.as_ref(), &content, &cancel);
+
+        assert!(matches!(result, Err(ExportError::Canceled)), "{pass}: {result:?}");
+        assert_eq!(content.passes.load(Ordering::SeqCst), pass);
+        assert_eq!(reached.load(Ordering::SeqCst), last_piece, "{pass}");
+        assert_only_the_source_is_left(&disk);
+    }
+}
+
+#[test]
+fn a_content_that_fails_gives_its_error_and_leaves_nothing() {
+    for failing in [1, 2] {
+        let disk = disk();
+        let content = Pieces::new(move |pass, piece| {
+            if pass == failing && piece == 8 {
+                Err(io::Error::other("content failure"))
+            } else {
+                Ok(())
+            }
+        });
+
+        let result = publish_content(disk.as_ref(), &content, &CancelToken::new());
+
+        assert!(
+            matches!(&result, Err(ExportError::Io(error)) if error.to_string() == "content failure"),
+            "{failing}: {result:?}"
+        );
+        assert_only_the_source_is_left(&disk);
+    }
+}
+
+/// A disk on which the temp file is changed by `change` right before it is read back.
+fn changed_before_the_check(disk: &Arc<FakeFileSystem>, change: fn(&mut Vec<u8>)) -> HookFileSystem {
+    let hooked = HookFileSystem::new(Arc::clone(disk));
+    let other = Arc::clone(disk);
+    hooked.set_open_read_hook(Some(Arc::new(move |temp: &Path| {
+        let mut bytes = other.file_content(temp).expect("temp file");
+        change(&mut bytes);
+        other.add_file(temp, &bytes);
+        None
+    })));
+    hooked
+}
+
+#[test]
+fn a_temp_file_that_differs_is_not_published() {
+    let changes: [fn(&mut Vec<u8>); 4] = [
+        |bytes| bytes[70_000] ^= 1,
+        |bytes| bytes.truncate(bytes.len() - 1),
+        |bytes| bytes.truncate(65_536),
+        |bytes| bytes.push(0),
+    ];
+    for (index, change) in changes.into_iter().enumerate() {
+        let disk = disk();
+
+        let result = publish(&changed_before_the_check(&disk, change));
+
+        assert!(matches!(result, Err(ExportError::Verify)), "{index}: {result:?}");
+        assert_only_the_source_is_left(&disk);
+    }
+}
+
+#[test]
+fn a_content_of_another_length_than_it_claims_is_not_published() {
+    let disk = disk();
+    let mut content = Pieces::new(|_, _| Ok(()));
+    content.extra = 1;
+
+    let result = publish_content(disk.as_ref(), &content, &CancelToken::new());
+
+    assert!(matches!(result, Err(ExportError::Verify)), "{result:?}");
+    assert_only_the_source_is_left(&disk);
+}
+
+#[test]
+fn a_temp_file_that_cannot_be_read_back_is_an_io_error() {
+    let disk = disk();
+    let hooked = HookFileSystem::new(Arc::clone(&disk));
+    hooked.set_open_read_hook(Some(Arc::new(|_: &Path| Some(io::Error::other("read failure")))));
+
+    let result = publish(&hooked);
+
+    assert!(matches!(result, Err(ExportError::Io(_))), "{result:?}");
+    assert_only_the_source_is_left(&disk);
+}
+
+#[test]
+fn a_name_taken_by_another_export_during_the_rename_moves_on() {
+    let disk = disk();
+    let hooked = HookFileSystem::new(Arc::clone(&disk));
+    let other = Arc::clone(&disk);
+    let moves = AtomicUsize::new(0);
+    hooked.set_move_hook(Some(Arc::new(move |_: &Path, target: &Path| {
+        if moves.fetch_add(1, Ordering::SeqCst) == 0 {
+            other.add_file(target, b"the other export");
+        }
+        None
+    })));
+
+    let written = publish(&hooked).expect("published");
+
+    assert_eq!(written, PathBuf::from(r"C:\photos\Export\a (2).jpg"));
+    assert_eq!(disk.file_content(&written), Some(jpeg()));
+    assert_eq!(disk.file_content(TARGET).as_deref(), Some(&b"the other export"[..]));
+    assert_eq!(disk.all_files().len(), 3, "no temp file is left");
 }

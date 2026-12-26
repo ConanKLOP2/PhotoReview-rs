@@ -1,18 +1,18 @@
 //! Rust-only JPEG export (docs/LIGHTROOM-PLAN.md, E6): encode to memory, then publish without ever overwriting.
 //!
-//! Publishing writes a temp file in the destination folder, reads it back, and renames it to the first free name. The
-//! source photo is never opened, written or moved: its bytes come from the caller, and an export's destination is
-//! always in the `Export` sub-folder beside it. Any failure or cancel removes the temp file and a folder this call
-//! created.
+//! Publishing lets an [`ExportContent`] write itself into a temp file in the destination folder, checks the file
+//! against a second writing, block by block, and renames it to the first free name. The source photo is never opened,
+//! written or moved: its bytes come from the caller, and an export's destination is always in the `Export` sub-folder
+//! beside it. Any failure or cancel removes the temp file and a folder this call created.
 //! [`publish_new_file`] is that routine for any folder and naming, so merged pictures are published the same way.
 
 use std::fmt;
-use std::io;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use pr_core::abstractions::{AppendStream, FileSystem};
+use pr_core::abstractions::{AppendStream, FileSystem, ReadSeek};
 use pr_core::edit::export_name::{MAX_EXPORT_ATTEMPTS, export_file_name, export_folder, export_version_file_name};
 use pr_core::file_actions::errors::is_destination_exists;
 use pr_core::sync::{CancelToken, Canceled};
@@ -21,7 +21,7 @@ use pr_imaging::pixels::PixelBuffer;
 use crate::wic::cache_image::{self, EncodeError};
 use crate::wic::export_exif::{ExportExif, insert_exif};
 
-/// The temp file is written in blocks of this size, checking for a cancel before each.
+/// The temp file is written and read back in blocks of at most this size, checking for a cancel before each.
 const WRITE_BLOCK: usize = 64 * 1024;
 
 /// Why an export produced no file.
@@ -29,7 +29,8 @@ const WRITE_BLOCK: usize = 64 * 1024;
 pub enum ExportError {
     Canceled,
     Encode(EncodeError),
-    /// The encoder output is not a complete JPEG, or the EXIF block could not be put into it.
+    /// The content to publish is not a complete file: the encoder output is not a complete JPEG, or the EXIF block
+    /// could not be put into it.
     BadJpeg,
     /// The source path names no file in a folder, or its name is not valid Unicode.
     SourcePath,
@@ -78,6 +79,31 @@ fn is_complete_jpeg(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0xFF, 0xD8]) && bytes.ends_with(&[0xFF, 0xD9])
 }
 
+/// A file to publish. It writes itself, so that a large one need not be built in memory.
+pub trait ExportContent {
+    /// The length of the file.
+    fn byte_len(&self) -> u64;
+    /// Writes the whole file. Every call gives the same bytes: a second one checks what the first wrote.
+    fn write_to(&self, out: &mut dyn Write) -> io::Result<()>;
+    /// Whether this is a whole file. One that is not is refused before anything is written.
+    fn is_complete(&self) -> bool;
+}
+
+/// A JPEG held in memory.
+impl ExportContent for Vec<u8> {
+    fn byte_len(&self) -> u64 {
+        u64::try_from(self.len()).unwrap_or(u64::MAX)
+    }
+
+    fn write_to(&self, out: &mut dyn Write) -> io::Result<()> {
+        out.write_all(self)
+    }
+
+    fn is_complete(&self) -> bool {
+        is_complete_jpeg(self)
+    }
+}
+
 /// Encodes upright sRGB `pixels` as a JPEG in memory and adds the capture date and camera EXIF of `exif` (read from the
 /// original file), with orientation 1 and no GPS. Encoding to memory matters: [`cache_image::encode_jpeg`]
 /// hides the failures of its output stream, and a `Vec` cannot fail.
@@ -93,13 +119,13 @@ pub fn encode_export_jpeg(pixels: &PixelBuffer, quality: i32, exif: &ExportExif)
     insert_exif(&encoded, &exif.block(width, height)).ok_or(ExportError::BadJpeg)
 }
 
-/// Publishes `jpeg` as a new file in the `Export` folder beside `source` and returns its path. An existing file or
+/// Publishes `content` as a new file in the `Export` folder beside `source` and returns its path. An existing file or
 /// folder is never replaced: the next name (` (2)`, ` (3)`, ...) is tried instead. The folder of `source` must still
 /// exist: it is never created again.
 pub fn publish_export(
     file_system: &dyn FileSystem,
     source: &Path,
-    jpeg: &[u8],
+    content: &dyn ExportContent,
     cancel: &CancelToken,
 ) -> Result<PathBuf, ExportError> {
     let folder = export_folder(source).ok_or(ExportError::SourcePath)?;
@@ -107,7 +133,7 @@ pub fn publish_export(
         file_system,
         &folder,
         &|attempt| export_file_name(source, attempt),
-        jpeg,
+        content,
         cancel,
     )
 }
@@ -117,7 +143,7 @@ pub fn publish_version_export(
     file_system: &dyn FileSystem,
     source: &Path,
     version: u64,
-    jpeg: &[u8],
+    content: &dyn ExportContent,
     cancel: &CancelToken,
 ) -> Result<PathBuf, ExportError> {
     let folder = export_folder(source).ok_or(ExportError::SourcePath)?;
@@ -125,12 +151,12 @@ pub fn publish_version_export(
         file_system,
         &folder,
         &|attempt| export_version_file_name(source, version, attempt),
-        jpeg,
+        content,
         cancel,
     )
 }
 
-/// Publishes `jpeg` as a new file in `folder` and returns its path. `names` gives the file name of each attempt, from
+/// Publishes `content` as a new file in `folder` and returns its path. `names` gives the file name of each attempt, from
 /// 1; the first free one is used, and an existing file or folder is never replaced. `folder` is created when missing,
 /// but never its parent. Any failure or cancel removes the temp file and a folder this call created.
 ///
@@ -139,10 +165,10 @@ pub fn publish_new_file(
     file_system: &dyn FileSystem,
     folder: &Path,
     names: &dyn Fn(u32) -> Option<String>,
-    jpeg: &[u8],
+    content: &dyn ExportContent,
     cancel: &CancelToken,
 ) -> Result<PathBuf, ExportError> {
-    if !is_complete_jpeg(jpeg) {
+    if !content.is_complete() {
         return Err(ExportError::BadJpeg);
     }
     if names(1).is_none() {
@@ -151,7 +177,7 @@ pub fn publish_new_file(
     cancel.check()?;
     let mut created = !file_system.directory_exists(folder);
     create_output_folder(file_system, folder)?;
-    let result = publish_in(file_system, folder, names, jpeg, cancel, &mut created);
+    let result = publish_in(file_system, folder, names, content, cancel, &mut created);
     if result.is_err() && created {
         // Only removes an empty folder; best effort.
         file_system.try_delete_empty_directory(folder);
@@ -188,7 +214,7 @@ fn publish_in(
     file_system: &dyn FileSystem,
     folder: &Path,
     names: &dyn Fn(u32) -> Option<String>,
-    jpeg: &[u8],
+    content: &dyn ExportContent,
     cancel: &CancelToken,
     created: &mut bool,
 ) -> Result<PathBuf, ExportError> {
@@ -199,7 +225,7 @@ fn publish_in(
     }
     let result = open_temp(file_system, folder, &temp, created)
         .map_err(ExportError::from)
-        .and_then(|stream| write_temp(file_system, stream, &temp, jpeg, cancel))
+        .and_then(|stream| write_temp(file_system, stream, &temp, content, cancel))
         .and_then(|()| rename_to_free_name(file_system, folder, names, &temp, cancel));
     if result.is_err() {
         // Best effort: the original error is the one to report.
@@ -231,26 +257,157 @@ fn write_temp(
     file_system: &dyn FileSystem,
     mut stream: Box<dyn AppendStream>,
     temp: &Path,
-    jpeg: &[u8],
+    content: &dyn ExportContent,
     cancel: &CancelToken,
 ) -> Result<(), ExportError> {
-    for block in jpeg.chunks(WRITE_BLOCK) {
-        cancel.check()?;
-        io::Write::write_all(&mut stream, block)?;
-    }
-    io::Write::flush(&mut stream)?;
+    write_content(&mut stream, content, cancel)?;
+    stream.flush()?;
     if let Some(file) = stream.as_file_mut() {
         file.sync_all()?;
     }
     drop(stream);
+    verify_content(file_system.open_read_shared(temp, WRITE_BLOCK)?, content, cancel)
+}
 
-    let mut written = Vec::with_capacity(jpeg.len());
-    let mut reader = file_system.open_read_shared(temp, WRITE_BLOCK)?;
-    io::Read::read_to_end(&mut reader, &mut written)?;
-    if written != jpeg {
-        return Err(ExportError::Verify);
+fn write_content(out: &mut dyn Write, content: &dyn ExportContent, cancel: &CancelToken) -> Result<(), ExportError> {
+    let mut writer = BlockWriter {
+        out,
+        cancel,
+        block: Vec::with_capacity(WRITE_BLOCK),
+        canceled: false,
+        failure: None,
+    };
+    let written = content.write_to(&mut writer).and_then(|()| writer.write_block());
+    if writer.canceled {
+        return Err(ExportError::Canceled);
+    }
+    if let Err(error) = written {
+        cancel.check()?;
+        // The error of the file, when there is one, however the content passed it on.
+        return Err(writer.failure.unwrap_or(error).into());
     }
     Ok(())
+}
+
+/// Lets the content write itself again and compares that with `file`, which must end where the content does.
+fn verify_content(
+    file: Box<dyn ReadSeek>,
+    content: &dyn ExportContent,
+    cancel: &CancelToken,
+) -> Result<(), ExportError> {
+    let mut reader = CompareWriter {
+        file,
+        cancel,
+        block: vec![0; WRITE_BLOCK],
+        compared: 0,
+        canceled: false,
+        differs: false,
+        failure: None,
+    };
+    let compared = content.write_to(&mut reader);
+    if reader.canceled {
+        return Err(ExportError::Canceled);
+    }
+    if reader.differs {
+        return Err(ExportError::Verify);
+    }
+    if let Some(error) = reader.failure.take() {
+        return Err(error.into());
+    }
+    if let Err(error) = compared {
+        cancel.check()?;
+        return Err(error.into());
+    }
+    if reader.compared != content.byte_len() {
+        return Err(ExportError::Verify);
+    }
+    match reader.file.read_exact(&mut [0]) {
+        Ok(()) => Err(ExportError::Verify),
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// What a content gets when its writer stops it; the writer's flags say why. Never `Interrupted`, which `write_all`
+/// retries for ever.
+fn stopped() -> io::Error {
+    io::Error::other("The export stopped.")
+}
+
+/// Collects what a content writes into blocks of [`WRITE_BLOCK`] bytes.
+struct BlockWriter<'a> {
+    out: &'a mut dyn Write,
+    cancel: &'a CancelToken,
+    block: Vec<u8>,
+    canceled: bool,
+    failure: Option<io::Error>,
+}
+
+impl BlockWriter<'_> {
+    fn write_block(&mut self) -> io::Result<()> {
+        self.canceled |= self.cancel.is_canceled();
+        if self.canceled || self.failure.is_some() {
+            return Err(stopped());
+        }
+        if let Err(error) = self.out.write_all(&self.block) {
+            self.failure = Some(error);
+            return Err(stopped());
+        }
+        self.block.clear();
+        Ok(())
+    }
+}
+
+impl Write for BlockWriter<'_> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.block.len() == WRITE_BLOCK {
+            self.write_block()?;
+        }
+        let taken = data.len().min(WRITE_BLOCK - self.block.len());
+        self.block.extend_from_slice(&data[..taken]);
+        Ok(taken)
+    }
+
+    /// Nothing to do: the last block is written, and the file flushed, after the content is done.
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Compares what a content writes with the bytes of `file`, a block at a time.
+struct CompareWriter<'a> {
+    file: Box<dyn ReadSeek>,
+    cancel: &'a CancelToken,
+    block: Vec<u8>,
+    compared: u64,
+    canceled: bool,
+    differs: bool,
+    failure: Option<io::Error>,
+}
+
+impl Write for CompareWriter<'_> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.canceled |= self.cancel.is_canceled();
+        if self.canceled || self.differs || self.failure.is_some() {
+            return Err(stopped());
+        }
+        let length = data.len().min(self.block.len());
+        match self.file.read_exact(&mut self.block[..length]) {
+            Ok(()) if self.block[..length] == data[..length] => {
+                self.compared = self.compared.saturating_add(u64::try_from(length).unwrap_or(u64::MAX));
+                return Ok(length);
+            }
+            Ok(()) => self.differs = true,
+            // The file is shorter than the content.
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => self.differs = true,
+            Err(error) => self.failure = Some(error),
+        }
+        Err(stopped())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Renames the temp file to the first free name. [`FileSystem::move_file`] never overwrites, so a name taken
@@ -276,4 +433,61 @@ fn rename_to_free_name(
         }
     }
     Err(ExportError::NoFreeName)
+}
+
+/// Errors of the file itself cannot be injected through the file system fakes: they are given to the two halves here.
+#[cfg(test)]
+mod tests {
+    use std::io::{Seek, SeekFrom};
+
+    use super::*;
+
+    struct FullTarget;
+
+    impl Write for FullTarget {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::Error::other("target failure"))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct UnreadableFile;
+
+    impl Read for UnreadableFile {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::other("read failure"))
+        }
+    }
+
+    impl Seek for UnreadableFile {
+        fn seek(&mut self, _: SeekFrom) -> io::Result<u64> {
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn a_failed_write_of_the_file_is_reported_with_its_own_error() {
+        // Longer than a block: the content sees the failure. Shorter: only the last block does.
+        for length in [WRITE_BLOCK * 2 + 1, 16] {
+            let result = write_content(&mut FullTarget, &vec![0u8; length], &CancelToken::new());
+
+            assert!(
+                matches!(&result, Err(ExportError::Io(error)) if error.to_string() == "target failure"),
+                "{length}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_read_of_the_file_is_reported_with_its_own_error() {
+        let result = verify_content(Box::new(UnreadableFile), &vec![0u8; 16], &CancelToken::new());
+
+        assert!(
+            matches!(&result, Err(ExportError::Io(error)) if error.to_string() == "read failure"),
+            "{result:?}"
+        );
+    }
 }
