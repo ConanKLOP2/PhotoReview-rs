@@ -230,6 +230,11 @@ fn intact_bytes_this_build_does_not_write_are_unreadable_whatever_sizes_they_sta
     magic[0] = b'X';
     let mut no_source = small_mask_file();
     no_source[16..20].fill(0);
+    // One mask row of `side + 1` pixels (15 runs of 130 and one of 99), as many rows of one pixel, and a patch that wide.
+    let mut wide = [255, 7].repeat(15);
+    wide.extend_from_slice(&[224, 7]);
+    let tall = [0, 0].repeat(side as usize + 1);
+    let patch = vec![0; 4 * (side as usize + 1)];
     let cases = [
         Vec::new(),
         b"PRBL".to_vec(),
@@ -241,8 +246,12 @@ fn intact_bytes_this_build_does_not_write_are_unreadable_whatever_sizes_they_sta
         header(1, u32::MAX, u32::MAX, u64::MAX),
         header(2, u32::MAX, u32::MAX, u64::MAX),
         header(3, u32::MAX, u32::MAX, u64::MAX),
-        with(header(1, side + 1, 1, 2), &[0, 0]),
-        with(header(1, 1, side + 1, 2), &[0, 0]),
+        // Sides over the limit: only the limit refuses these, their payloads are complete.
+        with(header(1, side + 1, 1, wide.len() as u64), &wide),
+        with(header(1, 1, side + 1, tall.len() as u64), &tall),
+        with(header(2, side + 1, 1, patch.len() as u64), &patch),
+        // Without the limit, decoding this would reserve its area.
+        with(header(1, u32::MAX, u32::MAX, 2), &[0, 0]),
         with(header(1, 0, 1, 0), &[]),
         // A payload shorter and longer than stated.
         with(header(1, 1, 1, 3), &[0, 0]),
