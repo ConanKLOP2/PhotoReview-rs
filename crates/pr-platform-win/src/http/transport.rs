@@ -761,6 +761,20 @@ mod tests {
     }
 
     #[test]
+    fn a_wait_ends_after_its_step_long_before_the_whole_deadline() {
+        let deadline = Deadline {
+            started: Instant::now(),
+            total: Duration::from_secs(60),
+            cancel: CancelToken::new(),
+            step: Some(Duration::ZERO),
+        };
+        // The sender stays alive: nothing arrives and nothing disconnects.
+        let (_tx, rx) = mpsc::channel();
+        assert!(matches!(deadline.wait(&rx), Err(HttpError::Timeout)));
+        assert!(deadline.started.elapsed() < Duration::from_secs(30));
+    }
+
+    #[test]
     fn request_options_disable_automatic_windows_logon() {
         // HIGH = never auto-send current credentials (C# HttpClient sends none).
         assert!(REQUEST_OPTIONS.contains(&(WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH)));

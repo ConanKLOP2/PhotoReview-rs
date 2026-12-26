@@ -543,8 +543,7 @@ fn read_tag(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok().filter(|tag| usable_tag(tag))
 }
 
-/// Writes what `read` gives after the `start` bytes already in `output`, up to exactly `total`, and flushes it to
-/// disk.
+/// Writes what `read` gives after the `start` bytes already in `output`, up to exactly `total`.
 fn stream(
     read: &mut dyn FnMut(&mut [u8]) -> Result<usize, ModelError>,
     mut output: File,
@@ -571,16 +570,18 @@ fn stream(
     if got < total {
         return Err(ModelError::Incomplete { got, expected: total });
     }
-    output.sync_all()?;
     Ok(())
 }
 
-/// Gives the checked temporary file its final name; a wrong one is deleted.
+/// Flushes the checked temporary file to disk and gives it its final name; a wrong one is deleted.
 fn put_in_place(model: &ModelFile, temporary: &Path, target: &Path, cancel: &CancelToken) -> Result<(), ModelError> {
     if !is_model(model, temporary, cancel)? {
         remove_if_present(temporary)?;
         return Err(ModelError::Damaged);
     }
+    // Here and not after the writing: a full temporary file left by an earlier call may never have been flushed.
+    // Windows needs write access to flush.
+    OpenOptions::new().write(true).open(temporary)?.sync_all()?;
     plain_file(target)?;
     fs::rename(temporary, target)?;
     Ok(())
