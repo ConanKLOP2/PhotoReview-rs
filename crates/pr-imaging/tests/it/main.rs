@@ -36,6 +36,7 @@ mod develop_neutral;
 mod develop_positions;
 mod develop_presence;
 mod develop_proxy;
+mod develop_range;
 mod develop_raw_base;
 mod develop_regions;
 mod develop_spot;

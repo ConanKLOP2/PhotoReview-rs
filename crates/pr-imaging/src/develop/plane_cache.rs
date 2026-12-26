@@ -1,26 +1,43 @@
 //! What the renders of the picture on screen keep so that a move of another slider does not make it again (Rust-only:
 //! no C# counterpart): the analysis planes of clarity, haze removal and surface detail, copies of the picture and its
-//! preview with their spots applied, and the masks of the last render with their tables. Only a render run under a
+//! preview with their spots applied, their range maps with the planes of the last ranges, and the masks of the last
+//! render with their tables. Only a render run under a
 //! [`PlaneLease`] reads or fills the cache. A render without one (prefetch, thumbnail, export) makes everything for
 //! itself and cannot push anything out.
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::TryReserveError;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::pixels::PixelBuffer;
+use pr_core::edit::local::RangeKind;
 
-use super::RenderScale;
+use crate::pixels::{PixelBuffer, PixelBufferError};
+
 use super::analysis::AnalysisError;
-use super::mask::MaskStage;
+use super::mask::{MaskError, MaskStage};
+use super::range::{RangeMap, RangePlane};
 use super::render::LookError;
 use super::spot::Spot;
+use super::{RawRecipe, RenderScale};
 
 /// Sets kept of each kind of planes: the picture at rest and the reduced copy of a drag.
 const CAPACITY: usize = 2;
 /// Healed pictures kept: with the original on screen, a slider renders the preview and then the original again.
 const HEALED_CAPACITY: usize = 2;
+/// Range maps kept, as the sets of planes.
+const RANGE_CAPACITY: usize = 2;
+
+/// The planes of the kinds of range one render uses; masks of an equal kind share one.
+pub(super) type RangePlanes = Vec<(RangeKind, Arc<RangePlane>)>;
+
+/// The range map of one buffer developed with `raw`, and the planes the last render of it used.
+#[derive(Debug, Clone)]
+struct Ranged {
+    buffer: i64,
+    raw: RawRecipe,
+    map: Arc<RangeMap>,
+    planes: RangePlanes,
+}
 
 /// What one set of planes was made of: the source buffer, and what noise reduction did to it first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,8 +64,8 @@ struct Healed {
     picture: Arc<PixelBuffer>,
 }
 
-/// At most two sets of planes of each kind and two healed pictures of one list of spots (in both, the one used last at
-/// the end), and one mask stage.
+/// At most two sets of planes of each kind, two healed pictures of one list of spots and two range maps (in each, the
+/// one used last at the end), and one mask stage.
 #[derive(Debug, Default)]
 pub struct PlaneCache {
     state: Mutex<State>,
@@ -62,6 +79,9 @@ struct State {
     sets: Vec<(PlaneKey, Set)>,
     healed: Vec<Healed>,
     heals: u64,
+    ranges: Vec<Ranged>,
+    ranges_made: u64,
+    range_planes_made: u64,
     masks: Option<MaskStage>,
     tables: u64,
 }
@@ -81,6 +101,7 @@ impl PlaneCache {
         state.generation = state.generation.wrapping_add(1);
         state.sets.clear();
         state.healed.clear();
+        state.ranges.clear();
         state.masks = None;
     }
 
@@ -106,6 +127,16 @@ impl PlaneCache {
             .iter()
             .map(|healed| healed.picture.byte_count())
             .sum()
+    }
+
+    /// Range maps put into the cache since it was made: a render that found its map adds none.
+    pub fn ranges_made(&self) -> u64 {
+        self.lock().ranges_made
+    }
+
+    /// Range planes made by the renders under a lease since the cache was made.
+    pub fn range_planes_made(&self) -> u64 {
+        self.lock().range_planes_made
     }
 
     /// Mask tables built by the renders under a lease since the cache was made: one that was kept is not counted.
@@ -183,6 +214,32 @@ impl PlaneLease {
             picture: Arc::clone(picture),
         });
         state.heals = state.heals.saturating_add(1);
+    }
+
+    fn find_range(&self, buffer: i64, raw: RawRecipe) -> Option<Ranged> {
+        let state = self.cache.lock();
+        if state.generation != self.generation {
+            return None;
+        }
+        let mut ranges = state.ranges.iter();
+        ranges.find(|held| held.buffer == buffer && held.raw == raw).cloned()
+    }
+
+    /// Keeps `ranged` as the one used last. `made_map` and `made_planes` say what was computed for it.
+    fn keep_range(&self, ranged: Ranged, made_map: bool, made_planes: u64) {
+        let mut state = self.cache.lock();
+        if state.generation != self.generation {
+            return;
+        }
+        state
+            .ranges
+            .retain(|held| held.buffer != ranged.buffer || held.raw != ranged.raw);
+        if state.ranges.len() >= RANGE_CAPACITY {
+            state.ranges.remove(0);
+        }
+        state.ranges.push(ranged);
+        state.ranges_made = state.ranges_made.saturating_add(u64::from(made_map));
+        state.range_planes_made = state.range_planes_made.saturating_add(made_planes);
     }
 
     /// The mask stage of the last render; empty without one.
@@ -268,11 +325,57 @@ pub(super) fn healed(
     Ok(made)
 }
 
+/// The planes of `kinds` over the range map of the buffer `buffer` developed with `raw`. With `cached` the map and the
+/// planes come from the cache leased to this thread where it has them; `make_map` makes a missing map. No lock is held
+/// while anything is made.
+pub(super) fn range_planes(
+    buffer: i64,
+    raw: RawRecipe,
+    kinds: &[&RangeKind],
+    cached: bool,
+    make_map: impl FnOnce() -> Result<RangeMap, PixelBufferError>,
+) -> Result<RangePlanes, PixelBufferError> {
+    let lease = LEASE.with_borrow(Clone::clone).filter(|_| cached);
+    let kept = lease.as_ref().and_then(|lease| lease.find_range(buffer, raw));
+    let made_map = kept.is_none();
+    let (map, old) = match kept {
+        Some(kept) => (kept.map, kept.planes),
+        None => (Arc::new(make_map()?), Vec::new()),
+    };
+    let mut planes = RangePlanes::new();
+    let mut made = 0_u64;
+    for &kind in kinds {
+        if planes.iter().any(|(held, _)| held == kind) {
+            continue;
+        }
+        let plane = match old.iter().find(|(held, _)| held == kind) {
+            Some((_, plane)) => Arc::clone(plane),
+            None => {
+                made += 1;
+                let (width, height) = map.size();
+                let plane = map.plane(kind).map_err(|_| PixelBufferError::OutOfMemory {
+                    byte_count: i64::try_from(width.saturating_mul(height)).unwrap_or(i64::MAX),
+                })?;
+                Arc::new(plane)
+            }
+        };
+        planes.push((kind.clone(), plane));
+    }
+    if let Some(lease) = lease {
+        let ranged = Ranged {
+            buffer,
+            raw,
+            map,
+            planes: planes.clone(),
+        };
+        lease.keep_range(ranged, made_map, made);
+    }
+    Ok(planes)
+}
+
 /// The mask stage `build` makes from the one of the last render under the lease of this thread, which it keeps; from
 /// an empty one without a lease. No lock is held while it runs.
-pub(super) fn masks(
-    build: impl FnOnce(&MaskStage) -> Result<MaskStage, TryReserveError>,
-) -> Result<MaskStage, TryReserveError> {
+pub(super) fn masks(build: impl FnOnce(&MaskStage) -> Result<MaskStage, MaskError>) -> Result<MaskStage, MaskError> {
     let Some(lease) = LEASE.with_borrow(Clone::clone) else {
         return build(&MaskStage::default());
     };

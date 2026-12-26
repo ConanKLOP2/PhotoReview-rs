@@ -9,7 +9,7 @@ use pr_core::edit::local::{
 use serde_json::{Value, json};
 
 /// The newest version the format has.
-const ALL: u32 = 4;
+const ALL: u32 = 5;
 
 fn at(x: i32, y: i32) -> Point {
     Point { x, y }
@@ -157,13 +157,13 @@ fn spots_and_brush_round_trip_for_a_build_that_draws_them() {
 
 #[test]
 fn brush_masks_are_stored_as_version_3_and_nothing_newer_is_read() {
-    assert_eq!(NEWEST_LOCALS_VERSION, 4);
+    assert_eq!(NEWEST_LOCALS_VERSION, 5);
     let text = everything().encode().expect("encode");
     assert_eq!(document(&everything())["v"], 3);
     assert_eq!(Locals::decode(text.as_bytes()), Ok(everything()));
     assert_eq!(Locals::decode_for(text.as_bytes(), 2), Err(Unreadable));
     assert_eq!(everything().encode_for(2), Err(EncodeError::Unsupported(3)));
-    assert_eq!(Locals::decode(br#"{"v":5}"#), Err(Unreadable));
+    assert_eq!(Locals::decode(br#"{"v":6}"#), Err(Unreadable));
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn a_version_below_what_the_content_needs_is_unreadable() {
     assert_eq!(read(&value, ALL), Err(Unreadable));
     value["v"] = json!(0);
     assert_eq!(read(&value, ALL), Err(Unreadable));
-    value["v"] = json!(5);
+    value["v"] = json!(6);
     assert_eq!(read(&value, ALL), Err(Unreadable));
 }
 

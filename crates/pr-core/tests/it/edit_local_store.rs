@@ -105,7 +105,7 @@ fn a_damaged_file_is_told_and_put_replaces_it() {
 fn intact_bytes_of_a_later_version_are_unreadable() {
     let fake = Arc::new(FakeFileSystem::new());
     let store = LocalStore::new(Arc::clone(&fake) as _, folder());
-    let bytes = br#"{"v":5}"#;
+    let bytes = br#"{"v":6}"#;
     let key = LocalsKey::of(bytes);
     fake.add_file(store.path(key), bytes);
     assert!(matches!(store.get(key), Err(GetError::Unreadable)));

@@ -41,7 +41,7 @@ use serde_json::{Map, Value, json};
 use super::recipe::{EXPOSURE_LIMIT, SLIDER_LIMIT};
 
 /// The newest version of the stored form this build draws, so reads and writes.
-pub const NEWEST_LOCALS_VERSION: u32 = 4;
+pub const NEWEST_LOCALS_VERSION: u32 = 5;
 const VERSION_SPOTS: u32 = 2;
 const VERSION_BRUSH: u32 = 3;
 const VERSION_DETAIL: u32 = 4;

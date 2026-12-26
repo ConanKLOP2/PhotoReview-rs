@@ -112,7 +112,7 @@ fn assert_runs_are_pixels(name: &str, value: impl Fn(&mut Look)) {
             look.tone.exposure = 30;
             look.tone.temperature = -20;
             value(&mut look);
-            let plan = Plan::of(&src, &look, RenderScale::FULL).expect("plan");
+            let plan = Plan::of(&src, &look, RenderScale::FULL, true).expect("plan");
             let expected = pixel_by_pixel(&src, &plan);
 
             let actual = render_plan(&src, &plan, None, &CancelToken::none())
