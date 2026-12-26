@@ -14,7 +14,8 @@ use pr_app::coordinators::metadata::{
 };
 use pr_app::coordinators::zoom_detail::{BackgroundJob, BackgroundRunner};
 use pr_core::abstractions::{FileReplacer, FileSystem};
-use pr_core::metadata::{Flag, Label, Rating, Replaced, XmpChange, XmpMetadata};
+use pr_core::metadata::{Flag, Label, Rating, Replaced, TextField, XmpChange, XmpMetadata};
+use pr_core::settings::metadata_settings::MetadataTemplate;
 use pr_test_support::{FakeClock, FakeFileSystem, FsOp, HookFileSystem};
 use support::main_env::{EnvOptions, MainEnv};
 
@@ -43,6 +44,16 @@ impl FileReplacer for DiskReplacer {
     }
 }
 
+fn writer_over(disk: &Arc<FakeFileSystem>) -> SettingsMetadataWriter {
+    SettingsMetadataWriter::new(
+        disk.clone(),
+        Arc::new(DiskReplacer(disk.clone())),
+        Arc::new(FakeClock::new()),
+        PathBuf::from(SETTINGS),
+        PathBuf::from(BACKUPS),
+    )
+}
+
 struct Rig {
     disk: Arc<FakeFileSystem>,
     writer: Arc<SettingsMetadataWriter>,
@@ -54,13 +65,7 @@ impl Rig {
         disk.add_file(PHOTO, b"raw");
         disk.add_dir(r"C:\photos");
         disk.add_dir(r"C:\data");
-        let writer = Arc::new(SettingsMetadataWriter::new(
-            disk.clone(),
-            Arc::new(DiskReplacer(disk.clone())),
-            Arc::new(FakeClock::new()),
-            PathBuf::from(SETTINGS),
-            PathBuf::from(BACKUPS),
-        ));
+        let writer = Arc::new(writer_over(&disk));
         Self { disk, writer }
     }
 
@@ -307,6 +312,50 @@ fn two_writes_list_the_backup_folder_once() {
         .filter(|path| path.starts_with(BACKUPS) && path.extension().is_some_and(|e| e == "xmp"))
         .count();
     assert_eq!((backups, listings.load(Ordering::SeqCst)), (2, 1));
+}
+
+// ---- the metadata template --------------------------------------------------------------------------------------------------
+
+#[test]
+fn a_template_change_is_stored_on_a_first_run_and_read_by_the_next_start() {
+    let disk = Arc::new(FakeFileSystem::new());
+
+    writer_over(&disk)
+        .save_template(&[(TextField::Creator, vec!["Ann".to_owned()])])
+        .expect("saved into a data folder that did not exist");
+
+    assert_eq!(
+        writer_over(&disk).load_template(),
+        MetadataTemplate {
+            creator: vec!["Ann".to_owned()],
+            ..MetadataTemplate::default()
+        }
+    );
+}
+
+#[test]
+fn a_template_change_leaves_the_other_fields_and_switches_of_the_file() {
+    let rig = Rig::with_settings(
+        r#"{"version":1,"ratingEnabled":true,"jpegXmp":true,"metadataTemplate":{"creator":["Ann"],"usageTerms":"Ask"}}"#,
+    );
+
+    rig.writer
+        .save_template(&[
+            (TextField::Copyright, vec!["(c)".to_owned()]),
+            (TextField::UsageTerms, Vec::new()),
+        ])
+        .expect("saved");
+
+    let next = writer_over(&rig.disk);
+    assert_eq!(
+        next.load_template(),
+        MetadataTemplate {
+            creator: vec!["Ann".to_owned()],
+            copyright: "(c)".to_owned(),
+            usage_terms: String::new(),
+        }
+    );
+    assert!(next.load_enabled() && next.load_jpeg_xmp());
 }
 
 // ---- the coordinator -------------------------------------------------------------------------------------------------------

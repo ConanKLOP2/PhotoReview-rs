@@ -14,7 +14,7 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use crate::abstractions::FileSystem;
-use crate::metadata::LabelNames;
+use crate::metadata::{LabelNames, TextEdit, TextField, parse_text};
 
 const VERSION: u64 = 1;
 
@@ -22,6 +22,76 @@ const VERSION: u64 = 1;
 pub const DEFAULT_BACKUP_CAP_BYTES: u64 = 200 * 1024 * 1024;
 /// A smaller limit would not keep a single large sidecar.
 pub const MIN_BACKUP_CAP_BYTES: u64 = 4 * 1024 * 1024;
+
+/// The fields of a template, with their keys inside `metadataTemplate`.
+const TEMPLATE_KEYS: [(TextField, &str); 3] = [
+    (TextField::Creator, "creator"),
+    (TextField::Copyright, "copyright"),
+    (TextField::UsageTerms, "usageTerms"),
+];
+
+/// Texts set on photos by one command. An empty one is not part of the template.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MetadataTemplate {
+    pub creator: Vec<String>,
+    pub copyright: String,
+    pub usage_terms: String,
+}
+
+impl MetadataTemplate {
+    /// The fields a template can hold, in panel order.
+    pub const FIELDS: [TextField; 3] = [TextField::Creator, TextField::Copyright, TextField::UsageTerms];
+
+    pub fn is_empty(&self) -> bool {
+        self.creator.is_empty() && self.copyright.is_empty() && self.usage_terms.is_empty()
+    }
+
+    /// The values of `field` as [`parse_text`] gives them; none for a field a template does not hold.
+    pub fn values(&self, field: TextField) -> Vec<String> {
+        let one = |text: &String| Vec::from_iter((!text.is_empty()).then(|| text.clone()));
+        match field {
+            TextField::Creator => self.creator.clone(),
+            TextField::Copyright => one(&self.copyright),
+            TextField::UsageTerms => one(&self.usage_terms),
+            TextField::Title | TextField::Caption | TextField::City | TextField::Country => Vec::new(),
+        }
+    }
+
+    /// Takes over `values` of [`parse_text`]; a field a template does not hold is ignored.
+    pub fn set(&mut self, field: TextField, values: Vec<String>) {
+        match field {
+            TextField::Creator => self.creator = values,
+            TextField::Copyright => self.copyright = values.into_iter().next().unwrap_or_default(),
+            TextField::UsageTerms => self.usage_terms = values.into_iter().next().unwrap_or_default(),
+            TextField::Title | TextField::Caption | TextField::City | TextField::Country => {}
+        }
+    }
+
+    /// The write that sets the fields the template holds, and no other.
+    pub fn edit(&self) -> TextEdit {
+        TextEdit {
+            set: Self::FIELDS
+                .into_iter()
+                .map(|field| (field, self.values(field)))
+                .filter(|(_, values)| !values.is_empty())
+                .collect(),
+        }
+    }
+}
+
+/// The values `raw` holds for `field`; `None` when they are not exactly what [`parse_text`] would keep.
+fn template_value(field: TextField, raw: &Value) -> Option<Vec<String>> {
+    let names = match field {
+        TextField::Creator => raw
+            .as_array()?
+            .iter()
+            .map(|name| name.as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()?,
+        _ => Vec::from_iter(Some(raw.as_str()?.to_owned()).filter(|text| !text.is_empty())),
+    };
+    let typed = names.join(";");
+    parse_text(field, &typed).ok().filter(|values| *values == names)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MetadataSettings {
@@ -35,6 +105,7 @@ pub struct MetadataSettings {
     pub settings_xmp: bool,
     pub label_names: LabelNames,
     pub backup_cap_bytes: u64,
+    pub template: MetadataTemplate,
 }
 
 impl Default for MetadataSettings {
@@ -46,6 +117,7 @@ impl Default for MetadataSettings {
             settings_xmp: false,
             label_names: LabelNames::default(),
             backup_cap_bytes: DEFAULT_BACKUP_CAP_BYTES,
+            template: MetadataTemplate::default(),
         }
     }
 }
@@ -111,6 +183,13 @@ impl MetadataSettingsFile {
         if let Some(cap) = fields.get("backupCapBytes").and_then(Value::as_u64) {
             settings.backup_cap_bytes = cap.max(MIN_BACKUP_CAP_BYTES);
         }
+        if let Some(template) = fields.get("metadataTemplate") {
+            for (field, key) in TEMPLATE_KEYS {
+                if let Some(values) = template.get(key).and_then(|raw| template_value(field, raw)) {
+                    settings.template.set(field, values);
+                }
+            }
+        }
         loaded.writable = fields_have_known_types(&fields);
         loaded.fields = fields;
         loaded
@@ -157,6 +236,30 @@ impl MetadataSettingsFile {
         }
         fields.insert("labelNames".into(), names.into());
         fields.insert("backupCapBytes".into(), settings.backup_cap_bytes.into());
+        if !settings.template.is_empty() || fields.contains_key("metadataTemplate") {
+            let mut template = match fields.remove("metadataTemplate") {
+                Some(Value::Object(template)) => template,
+                _ => Map::new(),
+            };
+            for (field, key) in TEMPLATE_KEYS {
+                let values = settings.template.values(field);
+                // Nothing of ours to say over a value this version ignores: it stays as it is.
+                if values.is_empty()
+                    && template
+                        .get(key)
+                        .is_some_and(|raw| template_value(field, raw).is_none())
+                {
+                    continue;
+                }
+                let raw = if field == TextField::Creator {
+                    Value::from(values)
+                } else {
+                    Value::from(values.into_iter().next().unwrap_or_default())
+                };
+                template.insert(key.into(), raw);
+            }
+            fields.insert("metadataTemplate".into(), template.into());
+        }
         let text = serde_json::to_string_pretty(&Value::Object(fields)).map_err(io::Error::other)?;
         file_system.write_all_text_atomic(path, &text, true)
     }
@@ -174,6 +277,16 @@ fn fields_have_known_types(fields: &Map<String, Value>) -> bool {
                 ["red", "yellow", "green", "blue"]
                     .iter()
                     .all(|key| names.get(*key).is_none_or(Value::is_string))
+            })
+        })
+        && all(&["metadataTemplate"], |template| {
+            template.as_object().is_some_and(|template| {
+                template
+                    .get("creator")
+                    .is_none_or(|names| names.as_array().is_some_and(|names| names.iter().all(Value::is_string)))
+                    && ["copyright", "usageTerms"]
+                        .iter()
+                        .all(|key| template.get(*key).is_none_or(Value::is_string))
             })
         })
 }

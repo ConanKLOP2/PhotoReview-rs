@@ -117,6 +117,7 @@ struct FakeActions {
     failing: Cell<bool>,
     /// The photo of the rating submenu; `None`: rating off.
     rated_photo: RefCell<Option<&'static str>>,
+    template: Cell<bool>,
     /// The photo a file command would act on now; `None`: not certain.
     target: RefCell<Option<&'static str>>,
     /// The collections submenu; `None`: no store.
@@ -148,6 +149,7 @@ impl FakeActions {
             controller: RefCell::new(Weak::new()),
             failing: Cell::new(false),
             rated_photo: RefCell::new(None),
+            template: Cell::new(false),
             target: RefCell::new(Some("a.jpg")),
             collections: RefCell::new(None),
             edit: RefCell::new(None),
@@ -272,6 +274,9 @@ impl ContextMenuActions for FakeActions {
     fn rating_menu(&self) -> Option<(XmpMetadata, String, String)> {
         let photo = (*self.rated_photo.borrow())?;
         Some((XmpMetadata::default(), "en".to_owned(), photo.to_owned()))
+    }
+    fn has_metadata_template(&self) -> bool {
+        self.template.get()
     }
     fn apply_metadata(&self, photo: &str, change: XmpChange) -> ActionResult {
         self.record(&format!("Rate:{photo}:{change:?}"))
@@ -1813,6 +1818,32 @@ fn add_keywords_of_the_rating_submenu_runs_the_key_command_unless_the_photo_chan
         .set(Behavior::Retarget(Some("b.cr3"), "Rating.AddKeywords".to_owned()));
     env.controller.show(PointD::default());
     assert_eq!(env.actions.log(), ["Execute:AddKeywords", "not-run"]);
+}
+
+#[test]
+fn the_template_entry_shows_only_with_a_template_and_runs_its_command_unless_the_photo_changed() {
+    let env = create_with(default_settings(), None);
+    *env.actions.rated_photo.borrow_mut() = Some("a.cr3");
+    *env.actions.target.borrow_mut() = Some("a.cr3");
+    let offered = |env: &Env| {
+        let items = env.controller.build_model().expect("model");
+        find(&items, "Rating")
+            .children
+            .iter()
+            .any(|item| item.id == "Rating.ApplyTemplate")
+    };
+    assert!(!offered(&env));
+    env.actions.template.set(true);
+    assert!(offered(&env));
+
+    env.host.choose("Rating.ApplyTemplate");
+    env.controller.show(PointD::default());
+    assert_eq!(env.actions.log(), ["Execute:ApplyMetadataTemplate"]);
+
+    env.host
+        .set(Behavior::Retarget(Some("b.cr3"), "Rating.ApplyTemplate".to_owned()));
+    env.controller.show(PointD::default());
+    assert_eq!(env.actions.log(), ["Execute:ApplyMetadataTemplate", "not-run"]);
 }
 
 #[test]

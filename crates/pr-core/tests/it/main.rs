@@ -107,6 +107,7 @@ mod metadata_keywords;
 mod metadata_restamp;
 mod metadata_target;
 mod metadata_target_r5a_mutants;
+mod metadata_template;
 mod metadata_text;
 mod metadata_writer;
 mod metadata_writer_r6_mutants;

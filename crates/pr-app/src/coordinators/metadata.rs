@@ -39,10 +39,10 @@ use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::index::LibraryFollow;
 use pr_core::metadata::{
     BackupStore, BackupUsage, LabelNames, Replaced, SettingsBlock, SettingsExpected, SettingsRefusal, SettingsWrite,
-    SidecarError, SidecarWriter, TargetRefusal, TextValues, WriteOutcome, XmpChange, XmpError, XmpMetadata,
+    SidecarError, SidecarWriter, TargetRefusal, TextField, TextValues, WriteOutcome, XmpChange, XmpError, XmpMetadata,
     metadata_key, read, read_jpeg_xmp, read_photo_sidecar, settings_target, sidecar_target,
 };
-use pr_core::settings::metadata_settings::{MetadataSettings, MetadataSettingsFile};
+use pr_core::settings::metadata_settings::{MetadataSettings, MetadataSettingsFile, MetadataTemplate};
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 
@@ -389,6 +389,15 @@ pub trait RatingStore: Send + Sync {
         let _ = enabled;
         Err(io::Error::from(io::ErrorKind::Unsupported))
     }
+    /// Rust-only: the metadata template.
+    fn load_template(&self) -> MetadataTemplate {
+        MetadataTemplate::default()
+    }
+    /// [`save_enabled`](Self::save_enabled) for the changed fields of the template; the others stay as stored.
+    fn save_template(&self, changes: &[(TextField, Vec<String>)]) -> io::Result<()> {
+        let _ = changes;
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
 }
 
 /// What the user last chose in this window, as far as it bears on a write.
@@ -616,6 +625,18 @@ impl RatingStore for SettingsMetadataWriter {
             *choice = OwnChoice::None;
         }
         saved
+    }
+
+    fn load_template(&self) -> MetadataTemplate {
+        self.load().settings.template
+    }
+
+    fn save_template(&self, changes: &[(TextField, Vec<String>)]) -> io::Result<()> {
+        self.save_switch(|settings| {
+            for (field, values) in changes {
+                settings.template.set(*field, values.clone());
+            }
+        })
     }
 
     fn save_enabled(&self, enabled: bool) -> io::Result<()> {

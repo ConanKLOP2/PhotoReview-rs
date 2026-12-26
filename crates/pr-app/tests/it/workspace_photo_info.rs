@@ -3,9 +3,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
+use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter, RatingStore, WriteReport, WriteRequest};
 use pr_app::input::primitives::{PointD, RectD};
 use pr_app::localization::feature_texts::{self, FeatureText};
 use pr_app::localization::photo_info_texts;
@@ -15,6 +16,7 @@ use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, photo_info};
 use pr_app::workspace::scene::{ItemKind, SceneItem, WidgetId};
 use pr_core::metadata::{Replaced, TextEdit, TextError, TextField, TextValues, XmpChange, XmpMetadata};
+use pr_core::settings::metadata_settings::MetadataTemplate;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 
 use crate::support;
@@ -36,6 +38,8 @@ struct Disk {
     /// Files that cannot be read just now.
     locked: Mutex<HashSet<String>>,
     writes: Mutex<Vec<(String, TextEdit)>>,
+    /// The JPEG files that writes were also meant for.
+    jpegs: Mutex<Vec<String>>,
 }
 
 impl Disk {
@@ -56,6 +60,17 @@ impl Disk {
 }
 
 impl MetadataWriter for Disk {
+    fn write_places(&self, photo: &str, request: &WriteRequest<'_>) -> WriteReport {
+        if let Some(jpeg) = request.jpeg {
+            lock(&self.jpegs).push(MainEnv::leaf(jpeg.path));
+        }
+        WriteReport {
+            sidecar: Some(self.write(photo, request.change, request.expected)),
+            jpeg: None,
+            rewritten: None,
+        }
+    }
+
     fn write(
         &self,
         photo: &str,
@@ -229,12 +244,16 @@ impl Rig {
         builder.finish(false)
     }
 
-    /// The texts under the header, top to bottom.
+    /// The texts of the photo's part, under the header, top to bottom.
     fn texts(&self) -> Vec<String> {
+        self.texts_where(|index| index < TEMPLATE_PART)
+    }
+
+    fn texts_where(&self, part: impl Fn(u32) -> bool) -> Vec<String> {
         self.built_in("en")
             .items
             .iter()
-            .filter(|item| item.id.index != HEADER_INDEX)
+            .filter(|item| item.id.index != HEADER_INDEX && part(item.id.index))
             .filter_map(|item| match &item.kind {
                 ItemKind::Label { text } | ItemKind::Button { text, .. } | ItemKind::Row { text } => Some(text.clone()),
                 _ => None,
@@ -264,11 +283,31 @@ impl Rig {
             .map(|(_, tip)| tip)
     }
 
+    /// An item under the "Template" heading, whose rows read like those of the photo.
+    fn template_item(&self, text: &str) -> SceneItem {
+        let built = self.built_in("en");
+        let found = built.items.iter().find(|item| {
+            item.id.index >= TEMPLATE_PART
+                && matches!(&item.kind, ItemKind::Button { text: found, .. } | ItemKind::Row { text: found } if found == text)
+        });
+        found
+            .unwrap_or_else(|| panic!("no {text} in {:?}", built.items))
+            .clone()
+    }
+
     fn action(&self, text: &str) -> Option<panels::PanelAction> {
+        self.click(self.item(text).id.index)
+    }
+
+    fn template_action(&self, text: &str) -> Option<panels::PanelAction> {
+        self.click(self.template_item(text).id.index)
+    }
+
+    fn click(&self, index: u32) -> Option<panels::PanelAction> {
         let outcome = Outcome::Click {
             id: WidgetId {
                 owner: PanelKind::PhotoInfo.owner(),
-                index: self.item(text).id.index,
+                index,
             },
             at: PointD::default(),
             ctrl: false,
@@ -285,6 +324,14 @@ impl Rig {
         self.refresh();
     }
 
+    /// A click on an item of the template part, a box answered with `typed`.
+    fn click_template(&mut self, text: &str, typed: Option<&str>) {
+        *lock(&self.env.dialog.text_answer) = typed.map(str::to_owned);
+        let action = self.template_action(text).expect("the item does something");
+        panels::apply(&mut self.env.vm, &action);
+        self.refresh();
+    }
+
     fn prompts(&self) -> Vec<(String, String)> {
         lock(&self.env.dialog.text_prompts).clone()
     }
@@ -296,6 +343,67 @@ impl Rig {
     fn reads(&self) -> u64 {
         self.env.vm.panel_states().photo_info.reads()
     }
+}
+
+/// The first item index of the template part.
+const TEMPLATE_PART: u32 = 20;
+
+/// The stored switches and template.
+#[derive(Default)]
+struct Store {
+    template: Mutex<MetadataTemplate>,
+    saves: Mutex<Vec<MetadataTemplate>>,
+    fails: AtomicBool,
+}
+
+impl RatingStore for Store {
+    fn load_enabled(&self) -> bool {
+        true
+    }
+
+    fn save_enabled(&self, _enabled: bool) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn load_template(&self) -> MetadataTemplate {
+        lock(&self.template).clone()
+    }
+
+    fn save_template(&self, changes: &[(TextField, Vec<String>)]) -> io::Result<()> {
+        if self.fails.load(Ordering::SeqCst) {
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        }
+        let mut template = lock(&self.template);
+        for (field, values) in changes {
+            template.set(*field, values.clone());
+        }
+        lock(&self.saves).push(template.clone());
+        Ok(())
+    }
+}
+
+fn ann() -> MetadataTemplate {
+    MetadataTemplate {
+        creator: owned(&["Ann"]),
+        copyright: "(c) Ann".to_owned(),
+        usage_terms: String::new(),
+    }
+}
+
+/// `count` photos opened with `store` connected.
+fn with_store(count: usize, store: Arc<Store>, setup: impl FnOnce(&Disk)) -> Rig {
+    let mut rig = Rig::unopened(count, true, setup);
+    rig.env.vm.set_rating_store(store);
+    rig.env.settle();
+    rig.open();
+    rig
+}
+
+fn holding(template: MetadataTemplate) -> Arc<Store> {
+    Arc::new(Store {
+        template: Mutex::new(template),
+        ..Store::default()
+    })
 }
 
 const UNSET: [&str; 7] = [
@@ -625,6 +733,7 @@ fn a_long_value_is_cut_at_its_end_and_keeps_the_name_and_the_mark_in_front() {
         let texts: Vec<&str> = built
             .items
             .iter()
+            .filter(|item| item.id.index < TEMPLATE_PART)
             .filter_map(|item| match &item.kind {
                 ItemKind::Row { text } => Some(text.as_str()),
                 _ => None,
@@ -640,4 +749,209 @@ fn a_long_value_is_cut_at_its_end_and_keeps_the_name_and_the_mark_in_front() {
         }
         assert!(built.tips.iter().any(|(_, tip)| *tip == long), "{language}");
     }
+}
+
+#[test]
+fn the_template_is_loaded_on_a_worker_and_its_rows_change_and_save_it() {
+    let store = holding(ann());
+    let mut rig = Rig::unopened(1, true, |_| {});
+    rig.env.vm.set_rating_store(store.clone());
+    assert!(rig.env.vm.metadata_template().is_empty(), "not read on the UI thread");
+    rig.env.settle();
+    rig.open();
+    assert_eq!(rig.env.vm.metadata_template(), &ann());
+    assert_eq!(
+        rig.texts_where(|index| index >= TEMPLATE_PART),
+        [
+            "Template",
+            "Creator: Ann",
+            "Copyright: (c) Ann",
+            "Usage terms: —",
+            "Apply to this photo"
+        ]
+    );
+
+    rig.click_template("Creator: Ann", Some("Ann"));
+    rig.click_template("Creator: Ann", None);
+    assert!(lock(&store.saves).is_empty());
+
+    rig.click_template("Usage terms: —", Some(" Ask first "));
+    rig.click_template("Copyright: (c) Ann", Some(""));
+
+    let expected = MetadataTemplate {
+        creator: owned(&["Ann"]),
+        copyright: String::new(),
+        usage_terms: "Ask first".to_owned(),
+    };
+    assert_eq!(rig.env.vm.metadata_template(), &expected);
+    assert_eq!(lock(&store.saves).last(), Some(&expected));
+    assert_eq!(
+        rig.prompts().last().map(|(_, initial)| initial.as_str()),
+        Some("(c) Ann")
+    );
+    assert!(
+        rig.disk.writes().is_empty(),
+        "no photo is changed by editing the template"
+    );
+}
+
+#[test]
+fn an_empty_template_disables_the_button_and_applies_nothing() {
+    let mut rig = with_store(1, holding(MetadataTemplate::default()), |_| {});
+
+    assert!(!rig.template_item("Apply to this photo").enabled);
+    assert_eq!(rig.template_action("Apply to this photo"), None);
+    assert!(!rig.env.vm.has_metadata_template());
+    rig.env.vm.apply_template();
+    rig.refresh();
+    assert!(rig.disk.writes().is_empty());
+}
+
+#[test]
+fn the_button_writes_only_the_fields_of_the_template_and_one_undo_takes_them_back() {
+    let mut rig = with_store(1, holding(ann()), |disk| {
+        disk.set("0.jpg", TextField::Title, &["Sea"]);
+        disk.set("0.jpg", TextField::Creator, &["Old"]);
+    });
+    assert!(rig.env.vm.has_metadata_template());
+
+    rig.click_template("Apply to this photo", None);
+
+    let edit = TextEdit {
+        set: vec![
+            (TextField::Creator, owned(&["Ann"])),
+            (TextField::Copyright, owned(&["(c) Ann"])),
+        ],
+    };
+    assert_eq!(rig.disk.writes(), [("0.jpg".to_owned(), edit)]);
+    assert_eq!(rig.confirmations(), 0);
+    assert_eq!(rig.texts()[..1], ["Title: Sea"]);
+
+    rig.env.vm.undo();
+    rig.refresh();
+
+    assert_eq!(rig.disk.values("0.jpg", TextField::Creator), ["Old"]);
+    assert!(rig.disk.values("0.jpg", TextField::Copyright).is_empty());
+    assert_eq!(rig.disk.values("0.jpg", TextField::Title), ["Sea"]);
+}
+
+#[test]
+fn a_selection_is_asked_once_and_one_undo_restores_each_photo() {
+    let mut rig = with_store(3, holding(ann()), |disk| {
+        disk.set("0.jpg", TextField::Creator, &["Old"]);
+        disk.set("1.jpg", TextField::Creator, &["Ann"]);
+        disk.set("1.jpg", TextField::Copyright, &["(c) Ann"]);
+    });
+    rig.env.vm.select_all_shown();
+    rig.refresh();
+
+    rig.click_template("Apply to 3 photos", None);
+
+    assert_eq!(rig.confirmations(), 1);
+    for at in 0..3 {
+        let name = format!("{at}.jpg");
+        assert_eq!(rig.disk.values(&name, TextField::Creator), ["Ann"], "{at}");
+        assert_eq!(rig.disk.values(&name, TextField::Copyright), ["(c) Ann"], "{at}");
+    }
+
+    rig.env.vm.undo();
+    rig.refresh();
+
+    assert_eq!(rig.disk.values("0.jpg", TextField::Creator), ["Old"]);
+    assert!(rig.disk.values("0.jpg", TextField::Copyright).is_empty());
+    // It held the values already.
+    assert_eq!(rig.disk.values("1.jpg", TextField::Creator), ["Ann"]);
+    assert_eq!(rig.disk.values("1.jpg", TextField::Copyright), ["(c) Ann"]);
+    assert!(rig.disk.values("2.jpg", TextField::Creator).is_empty());
+    assert!(rig.disk.values("2.jpg", TextField::Copyright).is_empty());
+}
+
+#[test]
+fn a_photo_with_a_raw_beside_it_gets_the_jpeg_only_with_the_switch_on() {
+    let mut rig = with_store(1, holding(ann()), |_| {});
+
+    rig.env.vm.apply_template();
+    rig.refresh();
+    assert_eq!(rig.disk.writes().len(), 1);
+    assert!(lock(&rig.disk.jpegs).is_empty());
+
+    rig.env.vm.set_jpeg_xmp(true);
+    rig.refresh();
+    rig.env.vm.apply_template();
+    rig.refresh();
+
+    assert_eq!(rig.disk.writes().len(), 2);
+    assert_eq!(*lock(&rig.disk.jpegs), ["0.jpg"]);
+}
+
+#[test]
+fn a_click_on_a_panel_of_another_photo_applies_nothing() {
+    let mut rig = with_store(2, holding(ann()), |_| {});
+    let action = rig.template_action("Apply to this photo").expect("button");
+    rig.env.vm.next();
+    rig.refresh();
+
+    panels::apply(&mut rig.env.vm, &action);
+    rig.refresh();
+
+    assert!(rig.disk.writes().is_empty());
+}
+
+#[test]
+fn a_close_waits_for_the_save_of_the_template() {
+    let store = holding(MetadataTemplate::default());
+    let mut rig = with_store(1, store.clone(), |_| {});
+    *lock(&rig.env.dialog.text_answer) = Some("Ann".to_owned());
+    rig.env.vm.prompt_template_text(TextField::Creator);
+    assert!(rig.env.vm.defer_close_for_file_action());
+    let closed = Arc::new(Mutex::new(false));
+    let seen = Arc::clone(&closed);
+    rig.env.vm.when_file_action_idle(Box::new(move || *lock(&seen) = true));
+
+    rig.env
+        .settle_holding("everything but the save", &["rating-switch"], |_| false);
+    assert!(!*lock(&closed));
+    assert!(lock(&store.saves).is_empty());
+
+    rig.env.settle();
+    assert!(*lock(&closed));
+    assert_eq!(lock(&store.saves).len(), 1);
+}
+
+#[test]
+fn a_failed_save_is_told_and_the_template_stays_for_the_session() {
+    let store = Arc::new(Store {
+        fails: AtomicBool::new(true),
+        ..Store::default()
+    });
+    let mut rig = with_store(1, store.clone(), |_| {});
+
+    rig.click_template("Creator: —", Some("Ann"));
+
+    assert!(rig.env.vm.status_text().starts_with("The template was not saved: "));
+    assert_eq!(rig.env.vm.metadata_template().creator, ["Ann"]);
+    assert!(rig.template_item("Apply to this photo").enabled);
+
+    // The next save writes what the failed one did not.
+    store.fails.store(false, Ordering::SeqCst);
+    rig.click_template("Copyright: —", Some("(c)"));
+
+    let stored = lock(&store.template).clone();
+    assert_eq!((stored.creator, stored.copyright.as_str()), (owned(&["Ann"]), "(c)"));
+}
+
+#[test]
+fn a_save_writes_only_the_changed_field_over_what_the_file_holds_by_then() {
+    let store = holding(MetadataTemplate::default());
+    let mut rig = with_store(1, store.clone(), |_| {});
+    // Another window, or a file that could not be read at startup.
+    *lock(&store.template) = ann();
+
+    rig.click_template("Usage terms: —", Some("Ask first"));
+
+    let expected = MetadataTemplate {
+        usage_terms: "Ask first".to_owned(),
+        ..ann()
+    };
+    assert_eq!(*lock(&store.template), expected);
 }

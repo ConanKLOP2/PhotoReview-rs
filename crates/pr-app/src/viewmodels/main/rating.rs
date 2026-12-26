@@ -8,8 +8,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use pr_core::abstractions::FileStat;
 use pr_core::catalog::types::{CatalogEntry, JPEG_EXTENSIONS, extension_in, get_extension};
 use pr_core::file_actions::rename::PathKeyMap;
-use pr_core::metadata::{TargetRefusal, XmpChange, XmpMetadata, metadata_key};
+use pr_core::metadata::{TargetRefusal, TextField, XmpChange, XmpMetadata, metadata_key};
 use pr_core::model::FileOperationType;
+use pr_core::settings::metadata_settings::MetadataTemplate;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::eq_ignore_case;
 
@@ -24,7 +25,7 @@ use crate::coordinators::metadata::{
 use crate::coordinators::zoom_detail::catch_job;
 use crate::input::review_command::ReviewCommand;
 use crate::localization::feature_texts::{FeatureText, text_for};
-use crate::localization::{batch_texts, settings_xmp_texts};
+use crate::localization::{batch_texts, photo_info_texts, settings_xmp_texts};
 use crate::overlay::metadata_badge::badge_text;
 use crate::workspace::panels::PanelKind;
 
@@ -65,6 +66,9 @@ pub enum RatingSwitchEvent {
     /// The switch of "Save settings to XMP", when it loaded as on.
     SettingsXmpLoaded,
     SettingsXmpSaved(Result<(), String>),
+    /// The metadata template, when the file holds one.
+    TemplateLoaded(MetadataTemplate),
+    TemplateSaved(Result<(), String>),
 }
 
 /// The rating switch on disk, always read and written on a worker.
@@ -78,11 +82,34 @@ pub(super) struct RatingSwitch {
     /// What the newest key or menu asked for; a save writes this, whichever job runs last.
     wanted: Arc<AtomicBool>,
     save_lock: Arc<Mutex<()>>,
+    /// Used by `rating_switch` only: the template is loaded and saved with that switch.
+    template: TemplateStore,
+}
+
+/// The metadata template of this session.
+#[derive(Default)]
+struct TemplateStore {
+    value: MetadataTemplate,
+    saves: u32,
+    /// Changes not saved yet. Only these are written: the file may hold newer values of the other fields.
+    unsaved: Arc<Mutex<TemplateChanges>>,
+}
+
+/// The newest values of each changed field.
+type TemplateChanges = Vec<(TextField, Vec<String>)>;
+
+/// Puts back what a failed save did not write; a field changed again meanwhile keeps the newer values.
+fn keep_unsaved(unsaved: &mut TemplateChanges, failed: TemplateChanges) {
+    for (field, values) in failed {
+        if !unsaved.iter().any(|(newer, _)| *newer == field) {
+            unsaved.push((field, values));
+        }
+    }
 }
 
 impl RatingSwitch {
     pub(super) fn is_idle(&self) -> bool {
-        !self.loading && self.saves == 0
+        !self.loading && self.saves == 0 && self.template.saves == 0
     }
 }
 
@@ -104,11 +131,65 @@ impl MainViewModel {
                 if catch_job(|| store.load_settings_xmp(), |_| false) {
                     inbox.send(MainEvent::RatingSwitch(RatingSwitchEvent::SettingsXmpLoaded));
                 }
+                let template = catch_job(|| store.load_template(), |_| MetadataTemplate::default());
+                if !template.is_empty() {
+                    inbox.send(MainEvent::RatingSwitch(RatingSwitchEvent::TemplateLoaded(template)));
+                }
                 // Sent first: the load counts as running until `Loaded` is handled.
                 if jpeg {
                     inbox.send(MainEvent::RatingSwitch(RatingSwitchEvent::JpegLoaded));
                 }
                 inbox.send(MainEvent::RatingSwitch(RatingSwitchEvent::Loaded(enabled)));
+            }),
+        );
+    }
+
+    /// Rust-only: the texts the template command sets; empty while there is none.
+    pub fn metadata_template(&self) -> &MetadataTemplate {
+        &self.rating_switch.template.value
+    }
+
+    /// For the menu entry of the template: false while it holds nothing or no writer is connected.
+    pub fn has_metadata_template(&self) -> bool {
+        self.metadata.is_some() && !self.metadata_template().is_empty()
+    }
+
+    /// False until the stored template is here: it would replace a change made before.
+    pub(super) fn metadata_template_loaded(&self) -> bool {
+        !self.rating_switch.loading
+    }
+
+    /// Keeps `values` of `field` for this session and saves that field on a worker.
+    pub(super) fn set_metadata_template(&mut self, field: TextField, values: Vec<String>) {
+        self.rating_switch.template.value.set(field, values.clone());
+        let Some(store) = self.rating_switch.store.clone() else {
+            return;
+        };
+        let unsaved = Arc::clone(&self.rating_switch.template.unsaved);
+        {
+            let mut changes = unsaved.lock().unwrap_or_else(PoisonError::into_inner);
+            changes.retain(|(older, _)| *older != field);
+            changes.push((field, values));
+        }
+        self.rating_switch.template.saves = self.rating_switch.template.saves.saturating_add(1);
+        let inbox = self.inbox.clone();
+        let save_lock = Arc::clone(&self.rating_switch.save_lock);
+        self.runner.run(
+            "rating-switch",
+            Box::new(move || {
+                let one_at_a_time = save_lock.lock().unwrap_or_else(PoisonError::into_inner);
+                let changes = std::mem::take(&mut *unsaved.lock().unwrap_or_else(PoisonError::into_inner));
+                // An earlier job may have written this one's change already.
+                let result = if changes.is_empty() {
+                    Ok(())
+                } else {
+                    catch_job(|| store.save_template(&changes).map_err(|error| error.to_string()), Err)
+                };
+                if result.is_err() {
+                    keep_unsaved(&mut unsaved.lock().unwrap_or_else(PoisonError::into_inner), changes);
+                }
+                drop(one_at_a_time);
+                inbox.send(MainEvent::RatingSwitch(RatingSwitchEvent::TemplateSaved(result)));
             }),
         );
     }
@@ -309,6 +390,29 @@ impl MainViewModel {
                     }
                     let text = self.with_ctx(|ctx| settings_xmp_texts::switch_not_saved(ctx.texts.code(), &detail));
                     self.log.error(&text, None);
+                    changes.merge(self.set_failure_status(&text));
+                }
+                self.show_close_failures();
+                self.release_idle_waiters();
+                changes
+            }
+            RatingSwitchEvent::TemplateLoaded(template) => {
+                self.rating_switch.template.value = template;
+                if self.workspace_layout_on() {
+                    self.note_panel_data(PanelKind::PhotoInfo)
+                } else {
+                    ChangeSet::default()
+                }
+            }
+            RatingSwitchEvent::TemplateSaved(result) => {
+                self.rating_switch.template.saves = self.rating_switch.template.saves.saturating_sub(1);
+                let mut changes = ChangeSet::default();
+                if let Err(detail) = result {
+                    let text = self.with_ctx(|ctx| photo_info_texts::template_not_saved(ctx.texts.code(), &detail));
+                    self.log.error(&text, None);
+                    if self.close_deferred.get() {
+                        self.close_failures.push(text.clone());
+                    }
                     changes.merge(self.set_failure_status(&text));
                 }
                 self.show_close_failures();
@@ -662,6 +766,7 @@ impl MainViewModel {
             || self.rating_switch.saves > 0
             || self.jpeg_switch.saves > 0
             || self.settings_xmp_switch.saves > 0
+            || self.rating_switch.template.saves > 0
             || self
                 .deferred
                 .iter()
