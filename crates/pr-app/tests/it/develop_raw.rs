@@ -1032,6 +1032,34 @@ fn a_refused_lens_profile_says_why_and_takes_no_click() {
     assert_eq!(rig.env.vm.edit_recipe().map(|recipe| recipe.raw.profile), Some(0));
 }
 
+#[test]
+fn the_lens_database_and_the_profile_of_the_file_switch_each_other_off() {
+    let mut rig = developed_with(warping());
+    let exif = Arc::new(crate::support::lens_fixture::Exif::default());
+    let lens = crate::support::lens_fixture::backend(rig.env.root.path(), &exif);
+    rig.env.vm.set_lens_database(lens);
+    rig.env.vm.want_panels(&[PanelKind::Lens]);
+    rig.settle();
+    let (photo, folder) = rig.target();
+    let switches = |rig: &Rig| {
+        let recipe = rig.env.vm.edit_recipe().expect("a recipe");
+        (recipe.lens.database, recipe.raw.profile)
+    };
+
+    rig.env.vm.lens_profile_toggle(&photo, folder);
+    rig.settle();
+    assert_eq!(switches(&rig), (0, 1));
+    rig.env.vm.lens_database_toggle(&photo, folder);
+    rig.settle();
+    assert_eq!(switches(&rig), (1, 0));
+    let steps = rig.env.vm.edit_history().expect("steps").0.len();
+    rig.env.vm.lens_profile_toggle(&photo, folder);
+    rig.settle();
+
+    assert_eq!(switches(&rig), (0, 1));
+    assert_eq!(rig.env.vm.edit_history().expect("steps").0.len(), steps + 1);
+}
+
 fn warping() -> ProfileState {
     ProfileState::Usable(Arc::new(LensProfile {
         warp: Some([[1.0, -0.2, 0.0, 0.0]; 3]),

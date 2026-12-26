@@ -38,7 +38,7 @@ use std::sync::Arc;
 use pr_core::edit::local::{Locals, Mask, MaskTone, Spot};
 use pr_core::edit::recipe::EditRecipe;
 
-pub use lens::{LensProfile, PROFILE_REACH, ProfileRefusal, ProfileState};
+pub use lens::{DatabaseProfile, LensProfile, PROFILE_REACH, ProfileRefusal, ProfileState};
 pub use pr_core::edit::recipe::{
     COLOR_BANDS, CROP_OFFSET_LIMIT, CROP_RATIO_LIMIT, CROP_SIZE_FULL, CURVE_MIN_GAP, CURVE_POINTS_MAX, CURVE_UNIT,
     ColorMix, CropRecipe, CropRect, Curves, Detail, DevelopTone, Geometry, LENS_MIDPOINT_LIMIT, LensRecipe, PointCurve,
@@ -142,6 +142,9 @@ pub struct Look {
     /// The lens profile of the file. It is data of the file, not of the recipe: [`Look::of`] has none, and whoever
     /// renders sets it from the decode of the sensor data. It counts only while `raw` asks for it.
     pub profile: Option<Arc<LensProfile>>,
+    /// What the lens database says about the photo: data of the photo, set by whoever renders, like `profile`. It
+    /// counts only while the look asks for it ([`Look::asks_database`]).
+    pub database: Option<DatabaseProfile>,
 }
 
 impl Look {
@@ -188,7 +191,22 @@ impl Look {
             raw,
             locals,
             profile: None,
+            database: None,
         }
+    }
+
+    /// The photo is to be corrected by the lens database: its switch is on, and the profile inside the file, which
+    /// goes before it, is not asked for.
+    pub fn asks_database(&self) -> bool {
+        self.lens.database > 0 && !(self.raw.is_on() && self.raw.profile > 0)
+    }
+
+    /// The database profile this look applies.
+    pub fn database_profile(&self) -> Option<&pr_core::lens::LensProfile> {
+        self.database
+            .as_ref()
+            .filter(|_| self.asks_database())
+            .map(|database| &database.0)
     }
 
     /// The profile this look applies.
@@ -230,6 +248,9 @@ impl Look {
             || !self.geometry.is_neutral()
             || self.lens.warps()
             || self.lens_profile().is_some_and(|profile| profile.warp.is_some())
+            || self
+                .database_profile()
+                .is_some_and(|profile| profile.has_distortion() || profile.has_colour_edges())
     }
 
     /// The original size of a `width` x `height` photo shown with this look. An unknown size stays unknown.
@@ -260,7 +281,7 @@ impl Look {
             return None;
         }
         let (_, rect) = self.kept(width, height);
-        let warp = lens::Warp::of(&self.lens, self.lens_profile(), width, height);
+        let warp = lens::Warp::of(&self.lens, self.lens_profile(), self.database_profile(), width, height);
         Some(geometry::Positions::of(width, height, rect, self.geometry).warped(warp))
     }
 

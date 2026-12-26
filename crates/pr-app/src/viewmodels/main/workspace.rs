@@ -58,6 +58,8 @@ pub enum WorkspaceEvent {
     Histogram(panels::histogram::Event),
     /// A worker of the folders panel answered.
     Folders(panels::folders::Event),
+    /// The photo of the lens panel was looked up.
+    Lens(panels::lens::Event),
     /// A thumbnail worker answered.
     Thumbnail(ThumbEvent),
     /// A wait of the cells ended.
@@ -795,6 +797,7 @@ impl MainViewModel {
             WorkspaceEvent::Saved { result } => self.on_workspace_saved(result),
             WorkspaceEvent::Histogram(event) => panels::histogram::handle_event(self, event),
             WorkspaceEvent::Folders(event) => panels::folders::handle_event(self, event),
+            WorkspaceEvent::Lens(event) => panels::lens::handle_event(self, &event),
             WorkspaceEvent::Thumbnail(event) => self.handle_thumbnail(event),
             WorkspaceEvent::ThumbnailDelay(event) => self.handle_thumbnail_delay(event),
             WorkspaceEvent::EditedThumbnails(drawn) => self.handle_edited_thumbnails(drawn),

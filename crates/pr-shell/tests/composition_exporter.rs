@@ -10,11 +10,13 @@ use pr_app::coordinators::develop::render_platform_image;
 use pr_app::coordinators::export::{
     ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, ExportVersion, Exported, JpegExporter,
 };
-use pr_core::abstractions::FileSystem;
+use pr_app::coordinators::lens_lookup::{LensAnswers, LensBackend};
+use pr_core::abstractions::{FileSystem, NullLog, SourceReadPriority};
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape, Spot, SpotMode};
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::identify;
+use pr_core::lens::LensStore;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{
     DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage, SourceBytes,
@@ -25,12 +27,14 @@ use pr_imaging::develop::render::{render_look, render_look_owned};
 use pr_imaging::develop::{
     CropRecipe, LensProfile, LensRecipe, Look, ProfileRefusal, ProfileState, RawRecipe, RenderScale, ToneRecipe,
 };
+use pr_imaging::exif_summary::{ExifRational, ExifSummary};
+use pr_imaging::metadata_reader::{ExifRead, ExifReader};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
 use pr_imaging::raw_linear::{HighlightMode, LinearImage, LinearRawDecoder};
 use pr_platform_win::wic::export::{ExportContent, ExportError};
 use pr_platform_win::wic::export_exif::ExportExif;
 use pr_shell::composition::exporter::{FullRawDecode, WicJpegExporter};
-use pr_test_support::{FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan};
+use pr_test_support::{FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan, TempRoot};
 
 const SOURCE: &str = r"C:\photos\a.jpg";
 const FIRST: &str = r"C:\photos\Export\a.jpg";
@@ -1202,5 +1206,102 @@ fn an_export_applies_the_lens_profile_as_the_screen_does_and_refuses_without_it(
 
         assert!(matches!(run(&without, &request), Err(ExportFailure::Decode(_))));
         assert!(lock(&encoded).is_empty());
+    }
+}
+
+/// One camera and one 50 mm lens with barrel distortion.
+const LENS_DATABASE: &str = r#"<lensdatabase version="2">
+    <mount><name>Acme A</name></mount>
+    <camera><maker>Acme</maker><model>Acme One</model><mount>Acme A</mount><cropfactor>1.5</cropfactor></camera>
+    <lens>
+        <maker>Acme</maker><model>Acme 50mm f/2</model><mount>Acme A</mount><cropfactor>1.5</cropfactor>
+        <calibration><distortion model="poly3" focal="50" k1="-0.02"/></calibration>
+    </lens>
+</lensdatabase>"#;
+
+/// Every file is a photo of that camera with the named lens; the reads are counted.
+struct LensExif(&'static str, Mutex<usize>);
+
+impl ExifReader for LensExif {
+    fn read_exif(&self, _path: &str, _priority: SourceReadPriority) -> ExifRead {
+        *lock(&self.1) += 1;
+        ExifRead::Found(ExifSummary {
+            camera_make: Some("Acme".to_owned()),
+            camera_model: Some("Acme One".to_owned()),
+            lens_model: Some(self.0.to_owned()),
+            focal_length: Some(ExifRational::new(50, 1)),
+            ..ExifSummary::default()
+        })
+    }
+}
+
+fn lens_answers(folder: &Path, disk: &Arc<FakeFileSystem>, exif: &Arc<LensExif>) -> Arc<LensAnswers> {
+    Arc::new(LensAnswers::new(LensBackend {
+        store: Arc::new(LensStore::new(folder.to_path_buf())),
+        exif: Arc::clone(exif) as Arc<dyn ExifReader>,
+        file_system: Arc::clone(disk) as Arc<dyn FileSystem>,
+        log: Arc::new(NullLog),
+    }))
+}
+
+#[test]
+fn an_export_corrects_by_the_lens_database_as_the_screen_does_and_refuses_without_an_answer() {
+    const PHOTO: &str = r"C:\photos\a.tif";
+    let root = TempRoot::new("export-lens");
+    std::fs::write(root.join("small.xml"), LENS_DATABASE).expect("write");
+    let disk = disk();
+    disk.add_file(PHOTO, b"tiff");
+    let textured_decoder = || {
+        Arc::new(Decoder {
+            textured: true,
+            ..Decoder::default()
+        })
+    };
+    let mut plain = request(PHOTO);
+    plain.edit.tone.exposure = 20;
+    let mut corrected = plain.clone();
+    corrected.edit.lens.database = 1;
+
+    let exif = Arc::new(LensExif("Acme 50mm f/2", Mutex::new(0)));
+    let lens = lens_answers(root.path(), &disk, &exif);
+    let (with, encoded) = exporter(disk.clone(), textured_decoder());
+    let with = with.with_lens(Arc::clone(&lens));
+
+    run(&with, &plain).expect("export");
+    assert_eq!(*lock(&exif.1), 0, "a photo with the switch off is not asked about");
+    run(&with, &corrected).expect("export");
+
+    let decoded = textured().expect("decoded");
+    let PlatformImage::Pixels(pixels) = decoded.platform_image() else {
+        panic!("pixels");
+    };
+    let screen = Look {
+        database: lens.read(PHOTO, None).profile(),
+        ..corrected.edit.clone()
+    };
+    let screen = render_look(pixels, &screen).expect("render").expect("a new picture");
+    let encoded = lock(&encoded);
+    assert_eq!(encoded[1], screen.bytes().expect("bytes"));
+    assert_ne!(encoded[1], encoded[0]);
+
+    let unknown = Arc::new(LensExif("Zeta 35mm", Mutex::new(0)));
+    let refusing = [
+        None,
+        Some(lens_answers(&root.join("gone"), &disk, &exif)),
+        Some(lens_answers(root.path(), &disk, &unknown)),
+    ];
+    for answers in refusing {
+        let (without, encoded) = exporter(disk.clone(), textured_decoder());
+        let without = match answers {
+            Some(answers) => without.with_lens(answers),
+            None => without,
+        };
+
+        // One file without the answer does not stop the other of the same photo.
+        let results = without.export_each(&[corrected.clone(), plain.clone()], &CancelToken::new(), &|_| {});
+
+        assert!(matches!(results[0], Err(ExportFailure::Decode(_))), "{results:?}");
+        assert!(results[1].is_ok(), "{results:?}");
+        assert_eq!(lock(&encoded).len(), 1);
     }
 }

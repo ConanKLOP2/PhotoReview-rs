@@ -68,6 +68,15 @@ pub struct BatchEditEvent {
     outcome: Result<Option<EditBatch>, String>,
 }
 
+/// `recipe` with the copied lens correction. A pasted database switch switches the lens profile of the file off.
+pub(super) fn with_lens(recipe: &EditRecipe, lens: LensRecipe) -> EditRecipe {
+    let mut next = EditRecipe { lens, ..recipe.clone() };
+    if lens.database > 0 {
+        next.raw.profile = 0;
+    }
+    next
+}
+
 /// What a batch gives to each photo.
 #[derive(Debug, Clone)]
 enum Change {
@@ -80,10 +89,7 @@ impl Change {
     fn apply_to(&self, recipe: &EditRecipe) -> EditRecipe {
         match self {
             Self::Preset(values) | Self::Paste(values) => values.apply_to(recipe),
-            Self::Lens(lens) => EditRecipe {
-                lens: *lens,
-                ..recipe.clone()
-            },
+            Self::Lens(lens) => with_lens(recipe, *lens),
         }
     }
 

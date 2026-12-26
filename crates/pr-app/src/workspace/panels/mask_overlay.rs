@@ -449,6 +449,7 @@ impl PictureCache {
                     ..RawRecipe::default()
                 },
                 profile: look.profile.clone(),
+                database: look.database,
                 ..EditLook::default()
             },
             upright,

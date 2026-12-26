@@ -224,7 +224,7 @@ pub(super) fn reshape(
     let stride = usize::try_from(src.stride()).unwrap_or(0);
     let positions = Positions::of(src.width(), src.height(), rect, geometry).warped(warp);
     let from = if let Some(warp) = warp {
-        Origin::Warp(positions.steps, warp, weights())
+        Origin::Warp(positions.steps, Box::new(warp), weights())
     } else if geometry.straighten == 0 {
         let bytes = |(x, y): (i64, i64)| x * i64::from(BYTES_PER_PIXEL) + y * i64::from(src.stride());
         Origin::Copy(Steps {
@@ -287,7 +287,7 @@ enum Origin {
     /// The position in the source, across and down, with [`FRACTION`] bits below a pixel, and the weights by phase.
     Sample(Steps, Box<[[f32; 4]; PHASES]>),
     /// As `Sample`, but the position, without the half phase, is bent first.
-    Warp(Steps, Warp, Box<[[f32; 4]; PHASES]>),
+    Warp(Steps, Box<Warp>, Box<[[f32; 4]; PHASES]>),
 }
 
 /// The source and the way to it.

@@ -5,7 +5,8 @@
 //! The source photo is only read.
 //!
 //! A RAW developed from its sensor data is decoded in full here and never exported from its preview: without the decoder,
-//! or when it fails, the export is refused. So is one whose edit asks for a lens profile the file does not give.
+//! or when it fails, the export is refused. So is one whose edit asks for a lens profile the file does not give, or for the
+//! correction of the lens database when that has no profile for the photo now.
 //!
 //! Several requests of one photo (the versions of its edits) are rendered from one decoded picture; when there is no
 //! memory for a second full-size buffer, the photo is read again for each.
@@ -19,8 +20,9 @@ use pr_app::coordinators::develop::CachedBytes;
 use pr_app::coordinators::export::{
     ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter, fit_longest_side,
 };
+use pr_app::coordinators::lens_lookup::{LensAnswers, LensFound};
 use pr_core::abstractions::{FileSystem, SourceReadPriority};
-use pr_core::catalog::types::is_raw_path;
+use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_raw_path};
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::recipe::RawRecipe;
 use pr_core::edit::store::identify;
@@ -132,19 +134,35 @@ struct Loaded {
     preview_only: bool,
     /// Of a picture developed from sensor data whose edit asks for it.
     profile: Option<Arc<LensProfile>>,
+    /// What the lens database says about the photo, when a request asks and a database is connected.
+    lens: Option<LensFound>,
 }
 
-/// The edit of `request`, with the lens profile of the file when there is one.
-fn look_of<'a>(request: &'a ExportRequest, profile: Option<&Arc<LensProfile>>) -> Cow<'a, Look> {
-    profile.map_or_else(
-        || Cow::Borrowed(&request.edit),
-        |profile| {
-            Cow::Owned(Look {
-                profile: Some(Arc::clone(profile)),
-                ..request.edit.clone()
-            })
-        },
-    )
+/// The edit of `request`, with the lens profiles of the photo it asks for. Refused when it asks for the correction of
+/// the lens database and there is none: the export would be another picture than the screen showed.
+fn look_of<'a>(request: &'a ExportRequest, loaded: &Loaded) -> Result<Cow<'a, Look>, ExportFailure> {
+    let database = if request.edit.asks_database() {
+        match &loaded.lens {
+            Some(LensFound::Found { profile, .. }) => Some(*profile),
+            found => {
+                return Err(ExportFailure::Decode(format!(
+                    "the lens database correction cannot be applied: {found:?}"
+                )));
+            }
+        }
+    } else {
+        None
+    };
+    let profile = loaded.profile.clone();
+    Ok(if profile.is_none() && database.is_none() {
+        Cow::Borrowed(&request.edit)
+    } else {
+        Cow::Owned(Look {
+            profile,
+            database,
+            ..request.edit.clone()
+        })
+    })
 }
 
 /// See the module documentation.
@@ -154,6 +172,7 @@ pub struct WicJpegExporter {
     full_raw: FullRawDecode,
     cached: CachedBytes,
     linear: Option<Arc<dyn LinearRawDecoder>>,
+    lens: Option<Arc<LensAnswers>>,
     renderer: ExportRenderer,
     encoder: PhotoEncoder,
 }
@@ -204,6 +223,7 @@ impl WicJpegExporter {
             full_raw,
             cached,
             linear: None,
+            lens: None,
             renderer: Box::new(render_look_owned),
             encoder: Box::new(encode_photo),
         }
@@ -216,6 +236,25 @@ impl WicJpegExporter {
             linear: Some(linear),
             ..self
         }
+    }
+
+    /// The lens database, for an edit that asks for its correction.
+    #[must_use]
+    pub fn with_lens(self, lens: Arc<LensAnswers>) -> Self {
+        Self {
+            lens: Some(lens),
+            ..self
+        }
+    }
+
+    /// Asks the lens database about the photo at `path`, whose file holds `bytes`, when a request wants it.
+    fn lens_of(&self, path: &str, bytes: &[u8], requests: &[ExportRequest]) -> Option<LensFound> {
+        let lens = self.lens.as_ref()?;
+        if !requests.iter().any(|request| request.edit.asks_database()) {
+            return None;
+        }
+        let jpeg = extension_in(JPEG_EXTENSIONS, get_extension(path)).then_some(bytes);
+        Some(lens.read(path, jpeg))
     }
 
     /// Replaces the renderer of the edit (tests).
@@ -391,6 +430,7 @@ impl WicJpegExporter {
                 exif: ExportExif::of(&source),
                 preview_only: false,
                 profile,
+                lens: self.lens_of(path, &source, requests),
             });
         }
         let (image, source, preview_only) = self.read(path, versioned, cancel)?;
@@ -412,6 +452,7 @@ impl WicJpegExporter {
         drop(image);
         // Only a few tags of the file are needed from here on.
         let exif = ExportExif::of(&source);
+        let lens = self.lens_of(path, &source, requests);
         drop(source);
         Ok(Loaded {
             pixels,
@@ -419,6 +460,7 @@ impl WicJpegExporter {
             exif,
             preview_only,
             profile: None,
+            lens,
         })
     }
 
@@ -496,14 +538,14 @@ impl WicJpegExporter {
         cancel: &CancelToken,
         stage: &dyn Fn(ExportStage),
     ) -> Result<Exported, ExportFailure> {
+        let look = look_of(request, &loaded)?;
         let Loaded {
             pixels,
             scale,
             exif,
             preview_only,
-            profile,
+            ..
         } = loaded;
-        let look = look_of(request, profile.as_ref());
         let rendered = self.render(&look, pixels, scale, cancel, stage);
         self.finish(request, rendered, &exif, preview_only, cancel, stage)
     }
@@ -560,7 +602,14 @@ impl JpegExporter for WicJpegExporter {
                 continue;
             }
             // Shared, so the renderer copies and the decoded picture stays as it is for the next request.
-            let look = look_of(request, loaded.profile.as_ref());
+            let look = match look_of(request, &loaded) {
+                Ok(look) => look,
+                Err(failure) => {
+                    results.push(Err(failure));
+                    held = Some(loaded);
+                    continue;
+                }
+            };
             let rendered = self.render(&look, Arc::clone(&loaded.pixels), loaded.scale, cancel, stage);
             if matches!(rendered, Err(LookError::Pixels(PixelBufferError::OutOfMemory { .. }))) {
                 // No room beside the picture: from here on each request has its own, which may be painted over.

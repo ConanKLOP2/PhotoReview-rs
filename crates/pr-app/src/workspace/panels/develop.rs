@@ -99,6 +99,8 @@ pub enum Command {
     Turn(i32),
     /// Switches the lens profile inside the file on or off.
     LensProfile,
+    /// Switches the correction by the lens database on or off.
+    LensDatabase,
 }
 
 pub fn key(_revisions: &Revisions) -> Option<Revisions> {
@@ -248,6 +250,7 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         Command::KeepRatio => vm.toggle_crop_ratio(),
         Command::Turn(turns) => vm.edit_turn(photo, epoch, turns),
         Command::LensProfile => vm.lens_profile_toggle(photo, epoch),
+        Command::LensDatabase => vm.lens_database_toggle(photo, epoch),
     }
 }
 

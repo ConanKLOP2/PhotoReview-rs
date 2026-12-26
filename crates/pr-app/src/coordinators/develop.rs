@@ -65,6 +65,7 @@ use pr_imaging::develop::{ProfileState, RenderScale};
 use pr_imaging::pixels::PixelBuffer;
 use pr_imaging::service::PreviewImageService;
 
+use super::lens_lookup::{LensAnswers, LensBackend, LensFound};
 use super::raw_sensor::{RawSensor, RawSensorBackend, RawState, SensorError};
 use super::zoom_detail::{BackgroundRunner, CompletionInbox, WakeFn, catch_job, same_platform_image};
 use crate::misc::app_log::AppLog;
@@ -681,6 +682,8 @@ struct Done {
     low: bool,
     /// Only with an [`Outcome::Edited`] made from sensor data.
     sensor: Option<SensorPicture>,
+    /// [`Entry::lens_missed`].
+    lens_missed: bool,
 }
 
 /// The sensor picture a render was made from.
@@ -728,6 +731,8 @@ struct Job {
     sensor: Option<SensorPicture>,
     /// Its sensor base has no pixel limit.
     whole: bool,
+    /// [`Done::lens_missed`], once it ended.
+    lens_missed: bool,
 }
 
 impl Job {
@@ -761,6 +766,9 @@ struct Entry {
     sensor: Option<SensorPicture>,
     /// Why the sensor data gave no base; kept while the photo is on screen.
     raw_error: Option<String>,
+    /// `look` asks the lens database and the photo could not be read for it: `image` is not corrected, and is
+    /// rendered again.
+    lens_missed: bool,
     /// Made before a save that may have changed the recipe of this photo: still shown, and looked up again.
     stale: bool,
 }
@@ -862,6 +870,8 @@ pub(crate) struct DevelopLoader {
     sensor: Option<Arc<RawSensor>>,
     /// Low-resource mode: the sensor data is kept reduced.
     low_resource: bool,
+    /// What the lens database says about the photos; `None` without it.
+    lens: Option<Arc<LensAnswers>>,
     /// Oldest first.
     edits: Vec<Entry>,
     /// Photos known to have no edit.
@@ -911,6 +921,7 @@ impl DevelopLoader {
             backend: None,
             sensor: None,
             low_resource: false,
+            lens: None,
             edits: Vec::new(),
             unchanged: HashSet::new(),
             jobs: Vec::new(),
@@ -937,6 +948,14 @@ impl DevelopLoader {
         let sensor = RawSensor::new(backend);
         sensor.set_low_resource(self.low_resource);
         self.sensor = Some(Arc::new(sensor));
+    }
+
+    pub(crate) fn set_lens_database(&mut self, backend: LensBackend) {
+        self.lens = Some(Arc::new(LensAnswers::new(backend)));
+    }
+
+    pub(crate) fn lens_answers(&self) -> Option<&Arc<LensAnswers>> {
+        self.lens.as_ref()
     }
 
     /// Frees the sensor data (an export decodes its own) and what was kept of the bases made from it: the next base is
@@ -1170,6 +1189,7 @@ impl DevelopLoader {
         });
         if let Some(entry) = self.entry(&key, base) {
             let (look, image, sensor) = (entry.look.clone(), entry.image.clone(), entry.sensor);
+            let lens_missed = entry.lens_missed;
             if self.is_stale(entry) {
                 // Held: the lookup may end without an edit, and then `base` belongs on screen.
                 if let Some(current) = self.current.as_mut() {
@@ -1178,6 +1198,9 @@ impl DevelopLoader {
                 if !pending {
                     self.spawn(path, key, Some(base.clone()), full, None);
                 }
+            } else if lens_missed && !pending {
+                // Shown as it is meanwhile; the render reads the photo again.
+                self.spawn(path, key, Some(base.clone()), full, Some(look.clone()));
             }
             return match (image, self.current.as_mut()) {
                 (Some(image), Some(current)) => Shown::Edited(Box::new(current.show(look, Some(image), sensor))),
@@ -1211,7 +1234,10 @@ impl DevelopLoader {
         let key = ignore_case_key(path);
         if self.unchanged.contains(&key)
             || self.is_reset(&key)
-            || self.edits.iter().any(|entry| entry.key == key && !self.is_stale(entry))
+            || self
+                .edits
+                .iter()
+                .any(|entry| entry.key == key && !entry.lens_missed && !self.is_stale(entry))
             || self.jobs.iter().any(|job| job.key == key)
         {
             return;
@@ -1236,6 +1262,7 @@ impl DevelopLoader {
             let base = done.base.or_else(|| job.base.take());
             job.reduced = done.reduced.is_some() || done.low;
             job.sensor = done.sensor;
+            job.lens_missed = done.lens_missed;
             if job.whole
                 && matches!(done.outcome, Outcome::Failed)
                 && let Some(current) = self.current.as_mut().filter(|current| current.key == job.key)
@@ -1294,6 +1321,7 @@ impl DevelopLoader {
                             image: Some(image),
                             sensor: job.sensor,
                             raw_error: None,
+                            lens_missed: job.lens_missed,
                             stale: false,
                         });
                     }
@@ -1309,6 +1337,7 @@ impl DevelopLoader {
                             image: None,
                             sensor: None,
                             raw_error: None,
+                            lens_missed: job.lens_missed,
                             stale: false,
                         });
                     }
@@ -1324,6 +1353,7 @@ impl DevelopLoader {
                             image: None,
                             sensor: None,
                             raw_error: Some(reason),
+                            lens_missed: job.lens_missed,
                             stale: false,
                         });
                     }
@@ -1338,12 +1368,45 @@ impl DevelopLoader {
             }
             developed = self.settle(&job.key, is_current_base, respawn, clock).or(developed);
         }
+        // Another job may have read the photo while this one could not.
+        self.redo_missed_lens(clock);
         // Behind a display look the real one is kept up to date but not put on screen.
         let covered = self
             .current
             .as_ref()
             .is_some_and(|current| self.display_of(&current.key).is_some());
         if covered { displayed } else { developed }
+    }
+
+    /// Renders the photo on screen again when its image lacks the lens profile and the photo has been read since.
+    pub(crate) fn redo_missed_lens(&mut self, clock: &GenerationClock) {
+        let Some(lens) = &self.lens else {
+            return;
+        };
+        let Some(current) = self
+            .current
+            .as_ref()
+            .filter(|current| clock.is_navigation_current(current.token) && lens.has_answer(&current.key))
+        else {
+            return;
+        };
+        if self
+            .jobs
+            .iter()
+            .any(|job| job.key == current.key && job.kind != Kind::Display)
+        {
+            return;
+        }
+        let Some(look) = self
+            .entry(&current.key, &current.base)
+            .filter(|entry| entry.lens_missed && !self.is_stale(entry))
+            .map(|entry| entry.look.clone())
+        else {
+            return;
+        };
+        let (path, key) = (current.path.clone(), current.key.clone());
+        let (base, full) = (current.base.clone(), current.full);
+        self.spawn(&path, key, Some(base), full, Some(look));
     }
 
     /// The end of a render of the display look: its image, when the photo and the base are still wanted. A render left to
@@ -1841,6 +1904,7 @@ impl DevelopLoader {
                 image: image.clone(),
                 sensor: job.sensor,
                 raw_error,
+                lens_missed: job.lens_missed,
                 stale: false,
             });
         }
@@ -1982,6 +2046,9 @@ impl DevelopLoader {
         if let Some(sensor) = &self.sensor {
             sensor.forget(&key);
         }
+        if let Some(lens) = &self.lens {
+            lens.forget(&key);
+        }
         self.cancel_jobs_where(|job| job.key == key);
         self.edits.retain(|entry| entry.key != key);
         self.unchanged.remove(&key);
@@ -2011,6 +2078,9 @@ impl DevelopLoader {
             .collect();
         if let Some(sensor) = &self.sensor {
             sensor.rename(&moved);
+        }
+        if let Some(lens) = &self.lens {
+            lens.rename(&moved);
         }
         let taken: HashSet<&str> = moved.values().map(|(key, _)| key.as_str()).collect();
         let replaced = |key: &str| taken.contains(key) && !moved.contains_key(key);
@@ -2175,6 +2245,8 @@ impl DevelopLoader {
             .find(|entry| {
                 entry.key == key
                     && entry.stale
+                    // Confirming it would keep an image without its lens profile.
+                    && !entry.lens_missed
                     && base.as_ref().is_none_or(|base| same_platform_image(&entry.base, base))
             })
             .map(|entry| entry.look.clone());
@@ -2212,8 +2284,10 @@ impl DevelopLoader {
             developing: false,
             sensor: None,
             whole,
+            lens_missed: false,
         });
         let sensor = self.sensor.clone();
+        let lens = self.lens.clone();
         // A neighbour's sensor data is never decoded ahead.
         let prefetch = kind == Kind::Once && base.is_none();
         let service = Arc::clone(&self.service);
@@ -2238,6 +2312,7 @@ impl DevelopLoader {
                             lease.as_ref(),
                             &SensorJob {
                                 sensor: sensor.as_deref(),
+                                lens: lens.as_deref(),
                                 prefetch,
                                 whole,
                                 developing: &|| {
@@ -2248,6 +2323,7 @@ impl DevelopLoader {
                                         reduced: None,
                                         low: false,
                                         sensor: None,
+                                        lens_missed: false,
                                     });
                                 },
                             },
@@ -2263,6 +2339,7 @@ impl DevelopLoader {
                             reduced: None,
                             low: false,
                             sensor: None,
+                            lens_missed: false,
                         })
                     },
                 );
@@ -2383,9 +2460,10 @@ impl SensorSource {
     }
 }
 
-/// What a job needs to develop from sensor data.
+/// What a job needs to develop from sensor data, and to correct a photo by the lens database.
 struct SensorJob<'a> {
     sensor: Option<&'a RawSensor>,
+    lens: Option<&'a LensAnswers>,
     prefetch: bool,
     /// The base is made without a pixel limit, unless it is one of a drag.
     whole: bool,
@@ -2420,6 +2498,7 @@ fn develop(
             reduced: None,
             low: false,
             sensor: None,
+            lens_missed: false,
         })
     };
     if cancel.is_canceled() {
@@ -2520,9 +2599,17 @@ fn develop(
     // The reduced copy is healed already.
     let healed = reduced.is_some() && !look.spots().is_empty();
     let stripped = healed.then(|| look.without_spots());
-    // The profile of the file goes to the renderer only: the look that is kept and compared is that of the recipe.
-    let profiled = profile.map(|profile| EditLook {
-        profile: Some(profile),
+    // Only a look that asks has the photo file read for its lens.
+    let found = raw
+        .lens
+        .filter(|_| look.asks_database())
+        .map(|lens| lens.find(path, &ignore_case_key(path)));
+    let lens_missed = found.as_ref().is_some_and(LensFound::is_unreadable);
+    let database = found.and_then(|found| found.profile());
+    // The profiles go to the renderer only: the look that is kept and compared is that of the recipe.
+    let profiled = (profile.is_some() || database.is_some()).then(|| EditLook {
+        profile,
+        database,
         ..stripped.as_ref().unwrap_or(&look).clone()
     });
     let drawn = profiled.as_ref().or(stripped.as_ref()).unwrap_or(&look);
@@ -2555,6 +2642,7 @@ fn develop(
         reduced,
         low,
         sensor,
+        lens_missed,
     })
 }
 
@@ -2608,6 +2696,7 @@ mod tests {
             image: image(),
             sensor: None,
             raw_error: None,
+            lens_missed: false,
             stale: false,
         })
     }

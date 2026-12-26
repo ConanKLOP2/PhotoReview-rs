@@ -76,6 +76,7 @@ const LENS_CA_BLUE: &str = "lens_ca_blue";
 const LENS_FALLOFF: &str = "lens_falloff";
 const LENS_FALLOFF_MID: &str = "lens_falloff_mid";
 const LENS_DEFRINGE: &str = "lens_defringe";
+const LENS_DATABASE: &str = "lens_database";
 const RAW_SOURCE: &str = "raw_source";
 const RAW_EXPOSURE: &str = "raw_exposure";
 const RAW_TEMPERATURE: &str = "raw_temperature";
@@ -84,7 +85,7 @@ const RAW_RECOVERY: &str = "raw_recovery";
 const LENS_PROFILE: &str = "lens_profile";
 const PROCESS: &str = "process";
 const LOCALS: &str = "locals";
-const KNOWN: [&str; 41] = [
+const KNOWN: [&str; 42] = [
     HIGHLIGHTS,
     SHADOWS,
     WHITES,
@@ -118,6 +119,7 @@ const KNOWN: [&str; 41] = [
     LENS_FALLOFF,
     LENS_FALLOFF_MID,
     LENS_DEFRINGE,
+    LENS_DATABASE,
     RAW_SOURCE,
     RAW_EXPOSURE,
     RAW_TEMPERATURE,
@@ -192,6 +194,7 @@ pub(super) fn read_up_to(develop: &Value, newest: u64) -> Result<DevelopSet, Unr
         falloff: level(LENS_FALLOFF)?,
         falloff_mid: level(LENS_FALLOFF_MID)?,
         defringe: level(LENS_DEFRINGE)?,
+        database: level(LENS_DATABASE)?,
     };
     let raw = RawRecipe {
         source: value(RAW_SOURCE)?,
@@ -277,6 +280,7 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
         (LENS_FALLOFF, i32::from(lens.falloff)),
         (LENS_FALLOFF_MID, i32::from(lens.falloff_mid)),
         (LENS_DEFRINGE, i32::from(lens.defringe)),
+        (LENS_DATABASE, i32::from(lens.database)),
         (RAW_SOURCE, raw.source),
         (RAW_EXPOSURE, raw.exposure),
         (RAW_TEMPERATURE, raw.temperature),
@@ -458,6 +462,7 @@ mod tests {
             falloff: 37,
             falloff_mid: -38,
             defringe: 39,
+            database: 1,
         };
         let raw = RawRecipe {
             source: 1,
@@ -497,7 +502,8 @@ mod tests {
                 "sharpen": 25, "sharpen_radius": -3, "sharpen_threshold": 26, "noise_luminance": 27,
                 "noise_color": 28, "vignette": -29, "vignette_midpoint": 31, "vignette_feather": -32, "clarity": -33,
                 "dehaze": 34, "texture": -35, "lens_distortion": -34, "lens_ca_red": 35, "lens_ca_blue": -36,
-                "lens_falloff": 37, "lens_falloff_mid": -38, "lens_defringe": 39, "raw_source": 1,
+                "lens_falloff": 37, "lens_falloff_mid": -38, "lens_defringe": 39, "lens_database": 1,
+                "raw_source": 1,
                 "raw_exposure": -150, "raw_temperature": 12, "raw_tint": -13, "raw_recovery": 60, "lens_profile": 1,
                 "process": 4})
         );
@@ -601,6 +607,22 @@ mod tests {
         assert_eq!(midpoint_alone, DevelopSet::default());
         let wrong = json!({"lens_falloff": "5"});
         assert_eq!(read(&wrong), Err(Unreadable));
+    }
+
+    #[test]
+    fn the_lens_database_switch_is_zero_or_one_and_stays_at_the_first_process() {
+        let mut set = DevelopSet::default();
+        set.lens.database = 1;
+        let fields = written(&set);
+        assert_eq!(Value::Object(fields.clone()), json!({"lens_database": 1}));
+        assert!(!has_unknown_keys(&fields));
+        assert_eq!(read(&Value::Object(fields)), Ok(set));
+
+        for (stored, kept) in [(9, 1), (-1, 0), (0, 0)] {
+            let lens = read(&json!({"lens_database": stored})).expect("readable").lens;
+            assert_eq!(lens.database, kept, "{stored}");
+        }
+        assert_eq!(read(&json!({"lens_database": "1"})), Err(Unreadable));
     }
 
     #[test]

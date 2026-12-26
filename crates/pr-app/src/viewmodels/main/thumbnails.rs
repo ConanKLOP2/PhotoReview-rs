@@ -31,6 +31,7 @@ use pr_imaging::pixels::PixelBuffer;
 use super::state::{ChangeSet, MainViewModel};
 use super::workspace::{WorkspaceEvent, workspace_change};
 use crate::coordinators::develop::EditLook;
+use crate::coordinators::lens_lookup::LensFound;
 use crate::coordinators::thumbnail_loader::{ThumbEvent, ThumbRequest, ThumbnailLoader};
 use crate::coordinators::zoom_detail::catch_job;
 
@@ -93,6 +94,8 @@ pub struct EditedThumbnail {
     /// The thumbnail it was drawn from.
     source: i64,
     look: EditLook,
+    /// The photo could not be read for the lens profile `look` asks for: drawn again once it was.
+    lens_missed: bool,
     /// `None` when it could not be drawn: the unedited one is shown.
     pixels: Option<Arc<PixelBuffer>>,
 }
@@ -214,7 +217,7 @@ impl MainViewModel {
                 } else {
                     loader.get(&request.path)
                 };
-                shown.insert(ignore_case_key(&request.path), (look, pixels));
+                shown.insert(ignore_case_key(&request.path), (look, pixels, request.path.clone()));
             }
         }
         self.workspace
@@ -222,13 +225,16 @@ impl MainViewModel {
             .edited
             .retain(|key, _| shown.contains_key(key));
         let edited = &self.workspace.thumbnails.edited;
-        let work: Vec<(String, EditLook, Arc<PixelBuffer>)> = shown
+        let answers = self.presenter.lens_answers();
+        let work: Vec<(String, EditLook, Arc<PixelBuffer>, String)> = shown
             .into_iter()
-            .filter_map(|(key, (look, pixels))| Some((key, look, pixels?)))
-            .filter(|(key, look, pixels)| {
-                edited
-                    .get(key)
-                    .is_none_or(|drawn| drawn.look != *look || drawn.source != pixels.id())
+            .filter_map(|(key, (look, pixels, path))| Some((key, look, pixels?, path)))
+            .filter(|(key, look, pixels, _)| {
+                edited.get(key).is_none_or(|drawn| {
+                    drawn.look != *look
+                        || drawn.source != pixels.id()
+                        || (drawn.lens_missed && answers.is_some_and(|lens| lens.has_answer(key)))
+                })
             })
             .collect();
         if work.is_empty() {
@@ -238,6 +244,7 @@ impl MainViewModel {
             return;
         };
         self.workspace.thumbnails.edit_running = true;
+        let lens = self.presenter.lens_answers().cloned();
         let send = self.panel_sender();
         self.runner.run(
             EDIT_THREAD,
@@ -251,9 +258,17 @@ impl MainViewModel {
                 };
                 let drawn = work
                     .into_iter()
-                    .map(|(key, look, pixels)| {
-                        let profiled = profiles.get(&key).map(|profile| EditLook {
-                            profile: Some(Arc::clone(profile)),
+                    .map(|(key, look, pixels, path)| {
+                        let profile = profiles.get(&key).cloned();
+                        let found = lens
+                            .as_ref()
+                            .filter(|_| look.asks_database())
+                            .map(|lens| lens.find(&path, &key));
+                        let lens_missed = found.as_ref().is_some_and(LensFound::is_unreadable);
+                        let database = found.and_then(|found| found.profile());
+                        let profiled = (profile.is_some() || database.is_some()).then(|| EditLook {
+                            profile,
+                            database,
                             ..look.clone()
                         });
                         let drawn = catch_job(|| draw(&pixels, profiled.as_ref().unwrap_or(&look)), |_| None);
@@ -261,6 +276,7 @@ impl MainViewModel {
                             key,
                             source: pixels.id(),
                             look,
+                            lens_missed,
                             pixels: drawn,
                         }
                     })
@@ -279,6 +295,8 @@ impl MainViewModel {
         state
             .edited
             .extend(drawn.into_iter().map(|thumbnail| (thumbnail.key.clone(), thumbnail)));
+        // These jobs may have read the photo that the render on screen could not.
+        self.presenter.redo_missed_lens();
         // The refresh that follows draws what changed meanwhile.
         workspace_change()
     }

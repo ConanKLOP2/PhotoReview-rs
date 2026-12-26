@@ -83,6 +83,7 @@ fn every_stage() -> Look {
         raw: RawRecipe::default(),
         locals: None,
         profile: None,
+        database: None,
     }
 }
 

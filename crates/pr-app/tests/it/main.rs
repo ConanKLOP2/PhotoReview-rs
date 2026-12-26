@@ -15,6 +15,7 @@ mod format_support;
 mod presenters_support;
 #[path = "../support"]
 mod support {
+    pub mod lens_fixture;
     pub mod main_env;
     pub mod main_vm;
     pub mod present_helpers;
@@ -106,6 +107,7 @@ mod kinetic_keyboard_pan;
 mod kinetic_pan_golden;
 mod kinetic_pan_velocity;
 mod kinetic_scroller;
+mod lens_database_panel;
 mod library_f916_mutants;
 mod library_find;
 mod library_query;
