@@ -15,10 +15,12 @@ mod keywords;
 mod model;
 mod sidecar;
 mod target;
+mod text_fields;
 mod writer;
 mod xmp_keywords;
 mod xmp_patch;
 mod xmp_read;
+mod xmp_text;
 
 pub use crs::{LeftOut, SettingsBlock, SettingsState, ToneSettings, patch_settings, settings_state, tone_settings};
 pub use jpeg_writer::{MAX_JPEG_FILE_BYTES, Restamp};
@@ -33,6 +35,8 @@ pub use target::{
     read_jpeg_xmp, read_listed_sidecar, read_photo_sidecar, read_photo_xmp, settings_target, sidecar_target,
     takes_settings, try_read_jpeg_xmp,
 };
+pub use text_fields::{TextEdit, TextError, TextField, TextValues, parse_text};
 pub use writer::{Replaced, SettingsExpected, SettingsWrite, SidecarError, SidecarWriter, WriteOutcome};
 pub use xmp_patch::patch;
 pub use xmp_read::{MAX_XMP_BYTES, read};
+pub use xmp_text::{patch_text, read_text};
