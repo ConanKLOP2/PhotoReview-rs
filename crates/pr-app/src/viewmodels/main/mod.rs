@@ -22,6 +22,7 @@
 //! | `curve` | Rust-only: the tone curve drawn with the mouse in the workspace |
 //! | `range_map` | Rust-only: the colours of the photo for the red picture of a range mask |
 //! | `versions` | Rust-only: the stored versions of the edits of the photo in edit mode |
+//! | `ai` | Rust-only: the AI masks and their model files |
 //! | `batch` | Rust-only (multi-select): the Delete of the selected photos and its Undo |
 //! | `batch_export` | Rust-only (multi-select): the export of the selected photos |
 //! | `batch_edit` | Rust-only (multi-select): paste and presets on the selected photos, and their Undo |
@@ -29,6 +30,7 @@
 //! | `workspace` | Rust-only (W4): the workspace layout's module, view, panels and `workspace.json` |
 //! | `thumbnails` | Rust-only (W7): the thumbnails and badges of the workspace cells |
 
+mod ai;
 mod batch;
 mod batch_collection;
 mod batch_edit;
@@ -62,6 +64,7 @@ mod upright;
 mod versions;
 mod workspace;
 
+pub use ai::{AiDeps, AiEvent, AiOfferView, AiPanelView, AiPrepareError};
 pub use batch_edit::BatchEditEvent;
 pub use collections::{CollectionDone, CollectionsEvent};
 pub use commands::{ExternalEditorBug, ExternalEditorFailure, ExternalEditorLauncher, ProcessEditorLauncher};

@@ -2307,6 +2307,7 @@ impl MainViewModel {
         if self.edit.session.take().is_none() {
             return ChangeSet::default();
         }
+        self.ai_photo_left();
         // Before/After belongs to the mode. After the session is gone: the presenter call syncs edit mode again.
         let changes = self.presenter.set_display_look(None);
         let shown = if changes.is_empty() {

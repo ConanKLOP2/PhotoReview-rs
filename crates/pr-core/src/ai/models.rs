@@ -48,8 +48,10 @@ pub struct ModelFile {
     pub bytes: u64,
     /// 64 hexadecimal digits.
     pub sha256: String,
-    /// HTTPS, on one of [`ALLOWED_HOSTS`], without a query.
-    pub url: String,
+    /// HTTPS, on one of [`ALLOWED_HOSTS`], without a query. `None` while the file is published nowhere: it can then
+    /// only be installed from a file.
+    #[serde(default)]
+    pub url: Option<String>,
     /// Name of the licence text.
     pub licence: String,
     pub attribution: String,
@@ -112,7 +114,11 @@ fn validate(models: &[ModelFile]) -> Result<(), ListError> {
         if model.sha256.len() != 64 || !model.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
             return bad("sha256");
         }
-        if !address_allowed(&model.url) || model.url.contains('?') {
+        if model
+            .url
+            .as_ref()
+            .is_some_and(|url| !address_allowed(url) || url.contains('?'))
+        {
             return bad("url");
         }
         for other in models.iter().take(index) {
@@ -199,6 +205,8 @@ pub enum ModelState {
 #[derive(Debug)]
 pub enum ModelError {
     UnknownModel,
+    /// The list gives no address for the model.
+    NoAddress,
     NoConsent,
     /// An address or a redirect outside HTTPS and [`ALLOWED_HOSTS`].
     RefusedAddress,
@@ -227,6 +235,7 @@ impl std::fmt::Display for ModelError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::UnknownModel => f.write_str("unknown model"),
+            Self::NoAddress => f.write_str("the model has no download address"),
             Self::NoConsent => f.write_str("no consent for this model"),
             Self::RefusedAddress => f.write_str("refused download address"),
             Self::TooManyRedirects => f.write_str("too many redirects"),
@@ -502,7 +511,9 @@ fn ask(
     transport: &dyn ModelTransport,
     cancel: &CancelToken,
 ) -> Result<HttpResponse, ModelError> {
-    let mut url = model.url.clone();
+    let Some(mut url) = model.url.clone() else {
+        return Err(ModelError::NoAddress);
+    };
     for _ in 0..=MAX_REDIRECTS {
         cancel.check()?;
         if !address_allowed(&url) {

@@ -85,7 +85,7 @@ fn rig_killed_by(build: u32, answer: Answer, kill: Kill) -> Rig {
         file: format!("{id}.onnx"),
         bytes: 5,
         sha256: "0".repeat(64),
-        url: "https://github.com/x/y".to_owned(),
+        url: Some("https://github.com/x/y".to_owned()),
         licence: "l".to_owned(),
         attribution: "a".to_owned(),
     });

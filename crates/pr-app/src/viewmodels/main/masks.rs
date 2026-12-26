@@ -271,7 +271,7 @@ fn tone_field(tone: &mut MaskTone, at: usize) -> Option<&mut i32> {
     })
 }
 
-fn with_locals(recipe: EditRecipe, change: impl FnOnce(&mut Locals)) -> EditRecipe {
+pub(super) fn with_locals(recipe: EditRecipe, change: impl FnOnce(&mut Locals)) -> EditRecipe {
     let mut locals = recipe.locals.as_deref().cloned().unwrap_or_default();
     change(&mut locals);
     EditRecipe {
@@ -1280,12 +1280,12 @@ impl MainViewModel {
         self.set_edit_status(text)
     }
 
-    fn takes_mask_commands(&self, photo: &str, folder_epoch: i64) -> bool {
+    pub(super) fn takes_mask_commands(&self, photo: &str, folder_epoch: i64) -> bool {
         self.workspace_layout_on() && self.takes_commands_for(photo, folder_epoch)
     }
 
     /// Opens the tool, or moves its selection. The photo is fitted when it opens, so all of it is in reach.
-    fn open_mask_tool(&mut self, selected: usize, fresh: bool, spots: bool) -> ChangeSet {
+    pub(super) fn open_mask_tool(&mut self, selected: usize, fresh: bool, spots: bool) -> ChangeSet {
         let opens = !self.is_masking();
         let overlay = self.mask_tool().is_none_or(|tool| tool.overlay);
         // Another mask leaves picking; the selected one again does not.
@@ -1335,7 +1335,7 @@ impl MainViewModel {
     }
 
     /// One change of the local adjustments of the recipe; none left means no locals.
-    fn change_masks(&mut self, gesture: Gesture, held: Held, change: impl FnOnce(&mut Locals)) -> ChangeSet {
+    pub(super) fn change_masks(&mut self, gesture: Gesture, held: Held, change: impl FnOnce(&mut Locals)) -> ChangeSet {
         self.change_held(gesture, held, |_, recipe| with_locals(recipe, change))
     }
 }

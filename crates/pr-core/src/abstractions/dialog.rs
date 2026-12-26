@@ -71,6 +71,11 @@ pub trait DialogService {
     fn show_message(&self, title: &str, message: &str);
     fn show_error(&self, title: &str, message: &str);
     fn pick_folder(&self, initial_folder: Option<&Path>) -> Option<PathBuf>;
+    /// Rust-only: one existing file of `extension` (without the dot). `None`: cancelled or unsupported.
+    fn pick_file(&self, title: &str, extension: &str) -> Option<PathBuf> {
+        let _ = (title, extension);
+        None
+    }
     /// sizes the caller already knows, so the dialog never stats files on the UI thread. (C# also has a
     /// path-only overload that forwards here with unknown sizes.)
     fn show_batch_review(&self, items: &[BatchReviewItem]) -> bool;

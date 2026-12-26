@@ -4,20 +4,24 @@
 //! handles, the painting and the colour picking on the photo are [`super::mask_overlay`]. A mask can be limited by
 //! brightness or by colour, and a button each adds such a mask of the whole photo, which has no handles and no Invert of
 //! its own.
+//!
+//! With the AI tools connected two more buttons select the subject or the sky; under them are the question about a
+//! missing model, the progress of a job and what it said. A picture mask of theirs can be made again.
 
 use pr_core::edit::local::{
-    BRUSH_RADIUS_MAX, BRUSH_RADIUS_MIN, LOCAL_FEATHER_MAX, MAX_RANGE_COLORS, RANGE_VALUE_MAX, Range, RangeKind, Shape,
-    SpotMode,
+    BRUSH_RADIUS_MAX, BRUSH_RADIUS_MIN, LOCAL_FEATHER_MAX, MAX_RANGE_COLORS, PictureOrigin, RANGE_VALUE_MAX, Range,
+    RangeKind, Shape, SpotMode,
 };
 use pr_imaging::develop::spot::{FEATHER_DEFAULT, OPACITY_MAX};
 
 use crate::input::primitives::RectD;
+use crate::localization::ai_texts::{self, AiText};
 use crate::localization::feature_texts::{self, FeatureText};
 use crate::localization::range_texts::{self, RangeText};
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::viewmodels::main::{
-    BrushSettings, BrushValue, ChangeSet, MASK_PARAMS, MainViewModel, MaskKind, MaskTool, MaskValue, RangeChoice,
-    RangeValue, Revisions, SpotValue, mask_param_range, mask_tone_value,
+    AiPanelView, BrushSettings, BrushValue, ChangeSet, MASK_PARAMS, MainViewModel, MaskKind, MaskTool, MaskValue,
+    RangeChoice, RangeValue, Revisions, SpotValue, mask_param_range, mask_tone_value,
 };
 use crate::workspace::builder::{GAP, PanelBuilder, ROW};
 use crate::workspace::interact::Outcome;
@@ -74,6 +78,20 @@ const TOLERANCE_CODE: u32 = 156;
 const SWATCH_CODE: u32 = 160;
 /// One past the last swatch.
 const SWATCH_END: u32 = 165;
+
+const SUBJECT_CODE: u32 = 180;
+const SKY_CODE: u32 = 181;
+const DOWNLOAD_CODE: u32 = 182;
+const INSTALL_CODE: u32 = 183;
+const AI_CANCEL_CODE: u32 = 184;
+const REMAKE_CODE: u32 = 185;
+/// The first of the three rows of each wrapped text.
+const CORRECT_CODE: u32 = 186;
+const STALE_CODE: u32 = 189;
+const PROGRESS_CODE: u32 = 192;
+const NOTE_CODE: u32 = 195;
+/// Three rows for each line of the question about a model.
+const OFFER_CODE: u32 = 200;
 
 const LABEL_HEIGHT: f64 = 18.0;
 const SLIDER_HEIGHT: f64 = 14.0;
@@ -139,6 +157,15 @@ pub struct Selected {
     pub brush: Option<Brush>,
     /// The text and the value of each of [`MASK_PARAMS`].
     pub tones: Vec<(String, i32)>,
+    /// `None` but for a picture mask.
+    pub picture: Option<PictureRows>,
+}
+
+/// A mask made by a model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PictureRows {
+    /// It was made from a frame of another size than the one on screen.
+    pub stale: bool,
 }
 
 /// The selected spot.
@@ -169,6 +196,8 @@ pub struct Snapshot {
     pub spotting: Option<Spotting>,
     /// Whether the overlay is shown; `None` while the tool is closed.
     pub overlay: Option<bool>,
+    /// `None` without the AI tools.
+    pub ai: Option<AiPanelView>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -201,6 +230,14 @@ pub enum Command {
     BrushErase,
     Overlay,
     Done,
+    /// Selects the subject or the sky with a model.
+    SelectAi(PictureOrigin),
+    /// Agrees to the download the panel asks about.
+    AiDownload,
+    AiInstall,
+    AiCancel,
+    /// Makes the picture mask anew.
+    Remake(usize),
     /// Opens or closes the spot tool.
     Spot,
     SpotMode(usize, SpotMode),
@@ -224,6 +261,10 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     let spot_count = vm.spots().len();
     let spot = vm.selected_spot();
     let brush = vm.brush();
+    let frame = vm
+        .presenter()
+        .uncropped_size()
+        .and_then(|(width, height)| Some((u32::try_from(width).ok()?, u32::try_from(height).ok()?)));
     let spotting = tool.filter(|tool| tool.spots).map(|_| {
         vm.with_ctx(|ctx| {
             let code = ctx.texts.code();
@@ -255,9 +296,8 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
                     Shape::Radial { .. } => workspace_texts::mask_name(code, true, at + 1),
                     Shape::All if is_luminance(mask.range.as_ref()) => range_texts::mask_name(code, at + 1),
                     Shape::All if is_color(mask.range.as_ref()) => range_texts::color_mask_name(code, at + 1),
-                    Shape::Linear { .. } | Shape::All | Shape::Picture(_) => {
-                        workspace_texts::mask_name(code, false, at + 1)
-                    }
+                    Shape::Picture(ref picture) => ai_texts::mask_name(code, picture.origin, at + 1),
+                    Shape::Linear { .. } | Shape::All => workspace_texts::mask_name(code, false, at + 1),
                 },
                 on: mask.on,
                 selected: mask_tool.is_some_and(|tool| tool.selected == at),
@@ -282,6 +322,12 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
                 })
                 .collect();
             let whole = matches!(mask.shape, Shape::All);
+            let picture = match &mask.shape {
+                Shape::Picture(picture) => Some(PictureRows {
+                    stale: frame.is_some_and(|frame| frame != picture.frame),
+                }),
+                _ => None,
+            };
             Some(Selected {
                 index: tool.selected,
                 invert: (!whole).then_some(mask.invert),
@@ -294,6 +340,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
                 feather,
                 brush: brush.map(|brush| brush_values(code, brush)),
                 tones,
+                picture,
             })
         });
         (rows, selected)
@@ -304,6 +351,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
         selected,
         spotting,
         overlay: tool.map(|tool| tool.overlay),
+        ai: vm.ai_view(),
     }
 }
 
@@ -436,6 +484,9 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         ..area
     };
     button(out, target.index(ADD_COLOR_CODE), color, text, false);
+    if let Some(ai) = &snapshot.ai {
+        build_ai(ai, target, out);
+    }
     let area = out.row(ROW);
     let text = out.text(WorkspaceText::SpotTool);
     button(out, target.index(SPOT_CODE), area, text, snapshot.spotting.is_some());
@@ -488,6 +539,9 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             build_brush(brush, target, out);
         }
         build_range(selected, target, out);
+        if let Some(picture) = selected.picture {
+            build_picture(picture, target, out);
+        }
         for ((at, (text, value)), param) in (0..).zip(&selected.tones).zip(MASK_PARAMS) {
             let ids = (target.index(TONE_LABEL_CODE + at), target.index(TONE_CODE + at));
             slider(out, ids, text, *value, mask_param_range(param));
@@ -513,6 +567,68 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         let text = out.text(WorkspaceText::MaskDone);
         button(out, target.index(DONE_CODE), area, text, false);
     }
+}
+
+/// Three rows for a text that may be longer than the panel is wide; no row for those not needed.
+fn wrapped(out: &mut PanelBuilder<'_>, target: &Target, first: u32, text: &str) {
+    out.wrapped_label([first, first + 1, first + 2].map(|code| target.index(code)), text);
+}
+
+/// A full-width button.
+fn wide_button(out: &mut PanelBuilder<'_>, id: u32, text: AiText) {
+    let area = out.row(ROW);
+    let text = ai_texts::text_for(out.language(), text);
+    button(out, id, area, text, false);
+}
+
+/// The two buttons of the models, the question about a missing one, the progress and the note.
+fn build_ai(ai: &AiPanelView, target: &Target, out: &mut PanelBuilder<'_>) {
+    let area = out.row(ROW);
+    let half = ((area.width - GAP) / 2.0).max(0.0);
+    let left = RectD { width: half, ..area };
+    let right = RectD {
+        x: area.right() - half,
+        width: half,
+        ..area
+    };
+    let buttons = [
+        (SUBJECT_CODE, left, AiText::SelectSubject, AiText::SubjectWait),
+        (SKY_CODE, right, AiText::SelectSky, AiText::SkyWait),
+    ];
+    for (code, area, label, wait) in buttons {
+        let text = ai_texts::text_for(out.language(), label);
+        button(out, target.index(code), area, text, false);
+        let tip = ai_texts::text_for(out.language(), wait);
+        out.tooltip(target.index(code), tip);
+    }
+    if let Some(offer) = &ai.offer {
+        for (first, line) in (OFFER_CODE..).step_by(3).zip(&offer.lines) {
+            wrapped(out, target, first, line);
+        }
+        if offer.download {
+            wide_button(out, target.index(DOWNLOAD_CODE), AiText::Download);
+        }
+        wide_button(out, target.index(INSTALL_CODE), AiText::InstallFromFile);
+        wide_button(out, target.index(AI_CANCEL_CODE), AiText::Cancel);
+    }
+    if let Some(progress) = &ai.progress {
+        wrapped(out, target, PROGRESS_CODE, progress);
+        wide_button(out, target.index(AI_CANCEL_CODE), AiText::Cancel);
+    }
+    if let Some(note) = &ai.note {
+        wrapped(out, target, NOTE_CODE, note);
+    }
+}
+
+/// The values a picture mask has besides those of every mask.
+fn build_picture(picture: PictureRows, target: &Target, out: &mut PanelBuilder<'_>) {
+    if picture.stale {
+        let text = ai_texts::text_for(out.language(), AiText::Stale);
+        wrapped(out, target, STALE_CODE, &text);
+    }
+    wide_button(out, target.index(REMAKE_CODE), AiText::MakeAgain);
+    let text = ai_texts::text_for(out.language(), AiText::CorrectHint);
+    wrapped(out, target, CORRECT_CODE, &text);
 }
 
 fn build_brush(brush: &Brush, target: &Target, out: &mut PanelBuilder<'_>) {
@@ -746,6 +862,12 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
         };
         let spot = || -> Option<usize> { Some(snapshot.spotting.as_ref()?.selected.as_ref()?.index) };
         match code {
+            SUBJECT_CODE => Command::SelectAi(PictureOrigin::Subject),
+            SKY_CODE => Command::SelectAi(PictureOrigin::Sky),
+            DOWNLOAD_CODE => Command::AiDownload,
+            INSTALL_CODE => Command::AiInstall,
+            AI_CANCEL_CODE => Command::AiCancel,
+            REMAKE_CODE => Command::Remake(snapshot.selected.as_ref()?.index),
             SPOT_CODE => Command::Spot,
             SPOT_HEAL_CODE => Command::SpotMode(spot()?, SpotMode::Heal),
             SPOT_CLONE_CODE => Command::SpotMode(spot()?, SpotMode::Clone),
@@ -816,6 +938,11 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         Command::BrushErase => vm.toggle_brush_erase(),
         Command::Overlay => vm.toggle_mask_overlay(),
         Command::Done => vm.close_masks(),
+        Command::SelectAi(origin) => vm.select_ai_mask(photo, epoch, origin),
+        Command::AiDownload => vm.ai_download(),
+        Command::AiInstall => vm.ai_install_from_file(),
+        Command::AiCancel => vm.cancel_ai(),
+        Command::Remake(index) => vm.remake_ai_mask(photo, epoch, index),
         Command::Spot => vm.toggle_spot_tool(photo, epoch),
         Command::SpotMode(index, mode) => vm.set_spot_mode(photo, epoch, index, mode),
         Command::SpotDelete(index) => vm.delete_spot(photo, epoch, index),

@@ -71,6 +71,9 @@ impl MainViewModel {
         if self.is_merging() {
             return self.show_export_waits();
         }
+        if self.is_ai_running() {
+            return self.show_ai_waits();
+        }
         if self.selection_export_waits() {
             return self.show_operation_busy();
         }

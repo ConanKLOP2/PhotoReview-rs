@@ -207,6 +207,8 @@ impl MainViewModel {
         // Rust-only (E4): a change not saved yet goes to a worker now.
         let mut result = self.leave_edit_mode();
         self.is_closed = true;
+        // Rust-only: nor an AI job or its worker.
+        self.ai_close();
         self.library.reset();
         // Rust-only (E6): a closed window wants no export.
         self.cancel_export();

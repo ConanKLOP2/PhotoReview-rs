@@ -2,10 +2,11 @@
 //! `AppHost.BuildServices(overrides)`, baseline `7eaee2a2`. `startup/graph.rs` re-exports `GraphOverrides` and `production_graph_builder_with`, so the public paths are
 //! `pr_shell::startup::graph::{GraphOverrides, production_graph_builder_with}`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use pr_app::viewmodels::main::MainViewModel;
 use pr_core::abstractions::{Clock, ExplorerOrderProvider, Log, RecycleBin};
 use pr_core::app_paths::AppPaths;
 use pr_platform_win::host::main_window::core::SharedViewModel;
@@ -166,7 +167,54 @@ pub fn build_shared_view_model(
     };
     let mut view_model = create_main_view_model(services, host)?;
     connect_rating(&mut view_model, services);
+    connect_ai(&mut view_model, services);
     Ok(Rc::new(RefCell::new(view_model)))
+}
+
+/// Rust-only: the local AI tools. Nothing is read, fetched or started until a click. Without them the app works as
+/// before, so what fails here is only logged.
+fn connect_ai(view_model: &mut MainViewModel, services: &SharedServices) {
+    use super::ai::WorkerAiEngine;
+    use pr_app::coordinators::ai::{AI_STATE_FILE, AiStateStore};
+    use pr_app::misc::app_log::AppLog;
+    use pr_app::viewmodels::main::AiDeps;
+    use pr_core::ai::models::ModelStore;
+    use pr_core::edit::blob_store::BlobStore;
+    use pr_platform_win::http::{WinHttpModelTransport, WindowsDiskSpace};
+
+    let folder_of = |path: PathBuf| path.parent().map(Path::to_path_buf);
+    // The worker lies beside the app; the models beside the edits.
+    let (Some(app_folder), Some(data_folder)) = (
+        std::env::current_exe().ok().and_then(folder_of),
+        folder_of(services.paths().edits_file()),
+    ) else {
+        return;
+    };
+    let engine = match WorkerAiEngine::production(app_folder, data_folder.clone()) {
+        Ok(engine) => engine,
+        Err(error) => {
+            AppLog::global().error("The AI tools are not available", Some(&error));
+            return;
+        }
+    };
+    let store = match ModelStore::new(&data_folder, engine.store().models().to_vec()) {
+        Ok(store) => store,
+        Err(error) => {
+            AppLog::global().error("The AI tools are not available", Some(&error));
+            return;
+        }
+    };
+    view_model.set_ai(AiDeps {
+        engine: Arc::new(engine),
+        state: AiStateStore::new(services.file_system(), data_folder.join(AI_STATE_FILE)),
+        store: Arc::new(store),
+        blobs: Arc::new(BlobStore::new(
+            services.file_system(),
+            services.paths().edit_blobs_dir(),
+        )),
+        transport: Arc::new(WinHttpModelTransport),
+        space: Arc::new(WindowsDiskSpace),
+    });
 }
 
 /// The 14 fields of `DialogServices` from the registry, filled HERE (`StartupGraph::dialog_services` is the seam that exists). `update_checker` is the inert factory replacing the C# presenter's default checker fallback;

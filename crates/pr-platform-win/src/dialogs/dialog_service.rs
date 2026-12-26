@@ -16,6 +16,7 @@ use pr_core::settings::external_editors::ExternalEditor;
 use pr_core::settings::shortcuts::ReviewAction;
 use pr_l10n::localizer::Localizer;
 
+use super::file_dialog::{FileDialogFilter, NativeShellFileDialog, ShellFileDialog};
 use super::folder_dialog::FolderPicker;
 use super::native::external_editors_dialog::ExternalEditorsEdit;
 use super::task_dialog::{NativeTaskDialogPort, TaskDialogKind, TaskDialogPort};
@@ -278,6 +279,23 @@ impl DialogService for Win32DialogService {
             Err(error) => {
                 if let Some(log) = &self.log {
                     log.error("Folder dialog failed", Some(&error));
+                }
+                None
+            }
+        }
+    }
+
+    fn pick_file(&self, title: &str, extension: &str) -> Option<PathBuf> {
+        let pattern = format!("*.{extension}");
+        let filter = FileDialogFilter {
+            name: pattern.clone(),
+            pattern,
+        };
+        match NativeShellFileDialog::new().pick_open_file((self.owner)(), title, &[filter], None) {
+            Ok(path) => path.map(PathBuf::from),
+            Err(error) => {
+                if let Some(log) = &self.log {
+                    log.error("File dialog failed", Some(&error));
                 }
                 None
             }

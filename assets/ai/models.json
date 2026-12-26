@@ -1,3 +1,44 @@
 {
-  "models": []
+  "models": [
+    {
+      "id": "birefnet-lite",
+      "feature": "subject-mask",
+      "version": "1",
+      "file": "birefnet-lite-1024.onnx",
+      "bytes": 224005088,
+      "sha256": "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333",
+      "licence": "MIT",
+      "attribution": "BiRefNet authors"
+    },
+    {
+      "id": "detr-panoptic",
+      "feature": "segmentation",
+      "version": "1",
+      "file": "detr-panoptic.onnx",
+      "bytes": 172282717,
+      "sha256": "f41a80cd659d1ae2e4981f2423955d983d28657d747e965ddc980b7768042de1",
+      "licence": "Apache-2.0",
+      "attribution": "DETR authors"
+    },
+    {
+      "id": "lama",
+      "feature": "erase",
+      "version": "1",
+      "file": "lama.onnx",
+      "bytes": 208044816,
+      "sha256": "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6",
+      "licence": "Apache-2.0",
+      "attribution": "LaMa authors"
+    },
+    {
+      "id": "rawnind",
+      "feature": "raw-denoise",
+      "version": "1",
+      "file": "rawnind-linear.onnx",
+      "bytes": 31050932,
+      "sha256": "3d98a61964ffd6edd1454863f783614b4f1aa8d9426baf73d79750b6ac9b7de1",
+      "licence": "CC BY 4.0",
+      "attribution": "RawNIND authors"
+    }
+  ]
 }

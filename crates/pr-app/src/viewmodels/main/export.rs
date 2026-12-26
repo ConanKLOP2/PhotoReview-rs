@@ -467,6 +467,9 @@ impl MainViewModel {
         if self.is_merging() {
             return self.show_export_waits();
         }
+        if self.is_ai_running() {
+            return self.show_ai_waits();
+        }
         // Keys wait to move on: the photo on screen is not certainly the one meant.
         if !self.deferred.is_empty() {
             return self.show_action_not_run();
@@ -491,6 +494,7 @@ impl MainViewModel {
     ) {
         // The export decodes the sensor data itself.
         self.presenter.release_raw_sensor();
+        self.end_ai_worker();
         let id = self.next_export_id();
         self.export.running = Some(Running {
             id,
@@ -574,6 +578,7 @@ impl MainViewModel {
             || self.multi_view_visible()
             || self.is_exporting()
             || self.is_merging()
+            || self.is_ai_running()
             || !self.deferred.is_empty()
             || self.file_action_gate.is_held()
             || self.batch_edit_running()
@@ -606,6 +611,9 @@ impl MainViewModel {
         if self.is_merging() {
             return self.show_merge_text(merge_texts::export_waits);
         }
+        if self.is_ai_running() {
+            return self.show_ai_waits();
+        }
         if !self.deferred.is_empty() {
             return self.show_action_not_run();
         }
@@ -631,6 +639,7 @@ impl MainViewModel {
         let options = self.chosen_options();
         // The export decodes the sensor data itself.
         self.presenter.release_raw_sensor();
+        self.end_ai_worker();
         let id = self.next_export_id();
         let cancel = CancelToken::new();
         self.export.running = Some(Running {
@@ -797,6 +806,9 @@ impl MainViewModel {
         }
         if self.is_merging() {
             return Some(self.show_export_waits());
+        }
+        if self.is_ai_running() {
+            return Some(self.show_ai_waits());
         }
         if !self.deferred.is_empty() {
             return Some(self.show_action_not_run());

@@ -28,7 +28,7 @@ fn model() -> ModelFile {
         file: "m.onnx".into(),
         bytes: 10,
         sha256: hasher.finalize().iter().map(|b| format!("{b:02x}")).collect(),
-        url: URL.into(),
+        url: Some(URL.into()),
         licence: "MIT".into(),
         attribution: "authors".into(),
     }
@@ -458,9 +458,9 @@ fn the_list_refuses_what_a_download_must_not_do() {
     models::builtin().expect("the shipped list is valid");
     type Change = fn(&mut ModelFile);
     let cases: [(Change, &str); 7] = [
-        (|m| m.url = "http://github.com/a".into(), "url"),
-        (|m| m.url = "https://example.com/a".into(), "url"),
-        (|m| m.url = "https://github.com/a?b=1".into(), "url"),
+        (|m| m.url = Some("http://github.com/a".into()), "url"),
+        (|m| m.url = Some("https://example.com/a".into()), "url"),
+        (|m| m.url = Some("https://github.com/a?b=1".into()), "url"),
         (|m| m.file = "..\\m.onnx".into(), "file"),
         (|m| m.file = "..".into(), "file"),
         (|m| m.file = "m.part".into(), "file"),
@@ -477,4 +477,26 @@ fn the_list_refuses_what_a_download_must_not_do() {
     twin.file = "M.ONNX".into();
     let error = ModelStore::new(Path::new("unused"), vec![model(), twin]).expect_err("same file");
     assert_eq!(error, ListError::Field("n".into(), "file"));
+}
+
+#[test]
+fn a_model_without_an_address_is_never_asked_for() {
+    let root = TempRoot::new("ai-no-address");
+    let mut unpublished = model();
+    unpublished.url = None;
+    let store = ModelStore::new(root.path(), vec![unpublished]).expect("an address may be absent");
+    let server = Server::new(vec![whole()]);
+
+    let result = download(&store, &server, &CancelToken::new());
+
+    assert!(matches!(result, Err(ModelError::NoAddress)), "{result:?}");
+    assert!(server.requests().is_empty());
+}
+
+#[test]
+fn the_shipped_list_has_the_four_models_and_no_address_yet() {
+    let shipped = models::builtin().expect("the shipped list is valid");
+    let features: Vec<&str> = shipped.iter().map(|model| model.feature.as_str()).collect();
+    assert_eq!(features, ["subject-mask", "segmentation", "erase", "raw-denoise"]);
+    assert!(shipped.iter().all(|model| model.url.is_none()));
 }
