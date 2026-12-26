@@ -120,8 +120,8 @@ fn vietnamese(text: LookText) -> String {
         LookText::PanelPerspective => "Phối cảnh".to_owned(),
         LookText::Row { field, value } => {
             let name = match field {
-                LookField::Grade(_, GradeAxis::Hue) => "Màu sắc",
-                LookField::Grade(_, GradeAxis::Saturation) => "Độ bão hoà",
+                LookField::Grade(_, GradeAxis::Hue) => "Tông màu",
+                LookField::Grade(_, GradeAxis::Saturation) => "Bão hoà",
                 LookField::Grade(_, GradeAxis::Luminance) => "Độ sáng",
                 LookField::GradeBlending => "Hoà trộn",
                 LookField::GradeBalance => "Cân bằng",
@@ -141,8 +141,8 @@ fn vietnamese(text: LookText) -> String {
             let name = match field {
                 LookField::Grade(range, axis) => {
                     let axis = match axis {
-                        GradeAxis::Hue => "Màu sắc",
-                        GradeAxis::Saturation => "Độ bão hoà",
+                        GradeAxis::Hue => "Tông màu",
+                        GradeAxis::Saturation => "Bão hoà",
                         GradeAxis::Luminance => "Độ sáng",
                     };
                     let range = match range {

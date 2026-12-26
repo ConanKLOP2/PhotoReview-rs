@@ -261,6 +261,11 @@ impl Rig {
             .collect()
     }
 
+    /// The panel shows `text`, in one row or wrapped into several.
+    fn says(&self, text: &str) -> bool {
+        self.texts().join(" ").contains(text)
+    }
+
     fn item(&self, text: &str) -> SceneItem {
         let built = self.built_in("en");
         let found = built.items.iter().find(|item| match &item.kind {
@@ -543,7 +548,8 @@ fn a_selection_asks_once_and_one_undo_takes_it_back() {
         .map(|field| photo_info_texts::field_label("en", field))
         .collect();
     expected.push(photo_info_texts::selection_note("en", 3));
-    assert_eq!(rig.texts(), expected);
+    // The note is wrapped into rows.
+    assert_eq!(rig.texts().join(" "), expected.join(" "));
 
     rig.type_into("Title", Some(""));
     assert_eq!(rig.confirmations(), 0);
@@ -645,7 +651,7 @@ fn values_inside_a_jpeg_are_read_once_and_shown_read_only() {
     assert!(rig.item("City: Pakse").enabled);
     assert!(rig.item("Country: Laos").enabled);
     assert!(rig.item("Caption: —").enabled);
-    rig.item(&photo_info_texts::turn_on_jpeg_writing("en"));
+    assert!(rig.says(&photo_info_texts::turn_on_jpeg_writing("en")));
     let target = rig.env.vm.photo_info_target().expect("a photo");
     assert_eq!(rig.env.vm.begin_photo_text_prompt(&target, TextField::Title).1, None);
 
@@ -685,7 +691,7 @@ fn a_jpeg_without_a_raw_has_locked_rows_while_jpeg_writing_is_off() {
     assert_eq!(rig.texts()[..7], UNSET);
     assert!(UNSET.iter().all(|text| !rig.item(text).enabled));
     assert_eq!(rig.action("Title: —"), None);
-    rig.item(&photo_info_texts::turn_on_jpeg_writing("en"));
+    assert!(rig.says(&photo_info_texts::turn_on_jpeg_writing("en")));
     let target = rig.env.vm.photo_info_target().expect("a photo");
     assert_eq!(rig.env.vm.begin_photo_text_prompt(&target, TextField::Title).1, None);
 

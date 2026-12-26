@@ -27,8 +27,9 @@ use crate::workspace::scene::ItemKind;
 
 /// The item indexes. A field's row is `FIELD` plus its place in [`TextField::ALL`].
 const TURN_ON: u32 = 0;
-const NOTICE: u32 = 1;
-const NOTE: u32 = 2;
+/// A note that is wrapped takes one id per row.
+const NOTICE: [u32; 3] = [1, 3, 4];
+const NOTE: [u32; 3] = [2, 5, 6];
 const FIELD: u32 = 10;
 const TEMPLATE_HEADING: u32 = 20;
 const APPLY_TEMPLATE: u32 = 21;
@@ -211,10 +212,8 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     }
 }
 
-/// A line of text that may be cut off, with the whole of it on hover.
-fn note(out: &mut PanelBuilder<'_>, index: u32, text: String) {
-    out.label(index, text.clone());
-    out.tooltip(index, text);
+fn note(out: &mut PanelBuilder<'_>, indices: [u32; 3], text: String) {
+    out.wrapped_label(indices, &text);
 }
 
 fn button(out: &mut PanelBuilder<'_>, index: u32, text: String, enabled: bool) {
@@ -292,9 +291,13 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
                 }
                 let index = field_index(row.field);
                 let enabled = *read == PhotoInfoRead::Known && row.editable();
-                field_row(out, index, format!("{label}: {shown}"), enabled);
+                let line = format!("{label}: {shown}");
+                field_row(out, index, line.clone(), enabled);
                 if !whole.is_empty() {
                     out.tooltip(index, whole);
+                } else if row.refused {
+                    // The row may be cut off, and there is no value to show instead.
+                    out.tooltip(index, line);
                 }
             }
             if rows.iter().any(|row| row.in_file || row.no_target) {

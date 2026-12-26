@@ -28,6 +28,10 @@ const PROFILE_REASON_CODE: u32 = 161;
 const DATABASE_CODE: u32 = 162;
 const DATABASE_LINE_CODE: u32 = 163;
 const DATABASE_NOTE_CODE: u32 = 164;
+/// The ids of the further rows of a text that is wrapped.
+const PROFILE_REASON_MORE: [u32; 2] = [165, 166];
+const DATABASE_LINE_MORE: [u32; 2] = [167, 168];
+const DATABASE_NOTE_MORE: [u32; 2] = [169, 170];
 
 /// Thread name of the lookup job of this panel.
 const LOOKUP_THREAD: &str = "PhotoReviewRs.LensLookup";
@@ -195,8 +199,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         );
         out.tooltip(target.index(PROFILE_CODE), profile.tip.clone());
         if let Some(reason) = &profile.refused {
-            out.label(target.index(PROFILE_REASON_CODE), reason.clone());
-            out.tooltip(target.index(PROFILE_REASON_CODE), reason.clone());
+            wrapped(out, target, PROFILE_REASON_CODE, PROFILE_REASON_MORE, reason);
         }
     }
     if let Some(database) = &snapshot.database {
@@ -211,11 +214,9 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             database.enabled,
         );
         out.tooltip(target.index(DATABASE_CODE), database.line.clone());
-        out.label(target.index(DATABASE_LINE_CODE), database.line.clone());
-        out.tooltip(target.index(DATABASE_LINE_CODE), database.line.clone());
+        wrapped(out, target, DATABASE_LINE_CODE, DATABASE_LINE_MORE, &database.line);
         if let Some(note) = &database.note {
-            out.label(target.index(DATABASE_NOTE_CODE), note.clone());
-            out.tooltip(target.index(DATABASE_NOTE_CODE), note.clone());
+            wrapped(out, target, DATABASE_NOTE_CODE, DATABASE_NOTE_MORE, note);
         }
     }
     let values = edit_rows::params_of(PanelKind::Lens)
@@ -224,6 +225,11 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     for ((param, row), &slider) in values {
         edit_rows::push(out, target, param, row, slider, snapshot.chosen == Some(param));
     }
+}
+
+fn wrapped(out: &mut PanelBuilder<'_>, target: &Target, code: u32, more: [u32; 2], text: &str) {
+    let [second, third] = more;
+    out.wrapped_label([code, second, third].map(|code| target.index(code)), text);
 }
 
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {

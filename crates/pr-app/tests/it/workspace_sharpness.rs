@@ -2,6 +2,7 @@
 //! renderer; the save delay is a job the test runs.
 
 use crate::support;
+use crate::workspace_panels::chosen_row_on_screen;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -17,7 +18,7 @@ use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::{WorkspaceModule, compute};
 use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot};
 use pr_app::workspace::scene::{ItemKind, SLIDER_KNOB_WIDTH, SceneItem};
-use pr_app::workspace::snapshot::{PanelCache, compose, develop_values_visible};
+use pr_app::workspace::snapshot::{PanelCache, compose};
 use pr_core::edit::preset::PresetValues;
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
@@ -479,7 +480,7 @@ fn the_chosen_row_of_both_panels_is_scrolled_into_view() {
             &panels::visible(&info.chrome, &compute(client, 1.0, &info.chrome)),
         );
         let composed = compose(&info, &cache, &mut ui, client, 1.0, None);
-        assert!(develop_values_visible(&info, &composed.scene), "{param:?}");
+        assert!(chosen_row_on_screen(&info, &composed.scene), "{param:?}");
     }
 }
 

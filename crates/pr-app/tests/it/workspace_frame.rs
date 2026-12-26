@@ -40,6 +40,7 @@ fn info(layout: LayoutChoice) -> FrameInfo {
         guiding: false,
         edit_param: None,
         edit_photo: None,
+        value_unnamed: false,
         language: "en".to_owned(),
     }
 }

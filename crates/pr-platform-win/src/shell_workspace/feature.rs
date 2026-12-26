@@ -509,8 +509,9 @@ impl WorkspaceFeature {
             };
             self.cache.borrow_mut().refresh(&view_model, &shell, &visible)
         };
-        // From the scene as it will be painted: a value cut off or scrolled away stays in the overlay.
-        let values_shown = layout.is_some() && develop_values_visible(&info, &self.composed(&info, None).scene);
+        let values_shown = layout
+            .as_ref()
+            .is_some_and(|layout| develop_values_visible(&info, layout));
         inner.with_feature::<MainWindowOverlay, _>(|overlay| {
             overlay.overlay().set_workspace_values_shown(values_shown);
         });
@@ -1273,6 +1274,7 @@ mod tests {
             guiding: false,
             edit_param: None,
             edit_photo: None,
+            value_unnamed: false,
             language: "en".to_owned(),
         }
     }

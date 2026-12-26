@@ -67,6 +67,8 @@ const LIMIT_COLOR_CODE: u32 = 151;
 const COLOR_PICK_CODE: u32 = 152;
 const COLOR_ADD_CODE: u32 = 153;
 const COLOR_HINT_CODE: u32 = 154;
+/// The further rows of the hint.
+const COLOR_HINT_MORE: [u32; 2] = [170, 171];
 const TOLERANCE_LABEL_CODE: u32 = 155;
 const TOLERANCE_CODE: u32 = 156;
 const SWATCH_CODE: u32 = 160;
@@ -603,7 +605,8 @@ fn build_color(color: &ColorRows, target: &Target, out: &mut PanelBuilder<'_>) {
             RangeText::PickOffHint
         };
         let hint = range_texts::text_for(out.language(), text);
-        out.label(target.index(COLOR_HINT_CODE), hint);
+        let [second, third] = COLOR_HINT_MORE;
+        out.wrapped_label([COLOR_HINT_CODE, second, third].map(|code| target.index(code)), &hint);
     } else {
         let area = out.row(ROW);
         let tip = range_texts::text_for(out.language(), RangeText::RemoveColor);

@@ -351,12 +351,14 @@ fn the_preview_stays_with_a_mark_until_the_sensor_base_replaces_it() {
 
     assert_eq!(rig.developed(), None);
     assert_eq!(rig.state(), Some(RawState::Developing));
+    assert!(rig.env.vm.workspace_frame_info().value_unnamed);
 
     gate.open();
     rig.settle();
 
     assert!(rig.developed().is_some());
     assert_eq!(rig.state(), None);
+    assert!(!rig.env.vm.workspace_frame_info().value_unnamed);
     assert_eq!(rig.decodes(), 1);
 }
 
@@ -414,6 +416,8 @@ fn a_failed_decode_keeps_the_preview_and_says_why() {
 
     assert_eq!(rig.developed(), None);
     assert_eq!(rig.state(), Some(RawState::Failed("broken".to_owned())));
+    // The status line says why, not which value the keys change: the overlay has to.
+    assert!(rig.env.vm.workspace_frame_info().value_unnamed);
 }
 
 #[test]

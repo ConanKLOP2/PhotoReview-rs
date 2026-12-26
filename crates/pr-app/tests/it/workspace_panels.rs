@@ -10,13 +10,16 @@ use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource
 use pr_app::coordinators::presenter::photo_info::PhotoInfo;
 use pr_app::input::primitives::{PointD, PointerButton, RectD, SizeD};
 use pr_app::input::review_command::ReviewCommand;
+use pr_app::localization::curve_texts::{self, CurveText};
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
 use pr_app::viewmodels::edit::EditParam;
 use pr_app::viewmodels::main::WorkspaceStore;
-use pr_app::workspace::builder::{Built, GROUP_FILM, GROUP_RIGHT, HEADER_INDEX, PanelBuilder, PanelUi};
+use pr_app::workspace::builder::{
+    Built, CHAR_WIDTH, GROUP_FILM, GROUP_RIGHT, HEADER_INDEX, PAD, PanelBuilder, PanelUi,
+};
 use pr_app::workspace::frame::{FrameInfo, SWITCH_WIDTH};
 use pr_app::workspace::interact::{Outcome, PointerEvent, PointerMachine};
-use pr_app::workspace::layout::{Chrome, WorkspaceModule, WorkspaceView, compute};
+use pr_app::workspace::layout::{Chrome, PANEL_WIDTH, WorkspaceModule, WorkspaceView, compute};
 use pr_app::workspace::panels::{
     self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, Slot, details, develop, edit_rows,
 };
@@ -212,6 +215,48 @@ fn a_collapsed_section_keeps_only_its_header() {
 }
 
 #[test]
+fn a_long_text_is_wrapped_into_at_most_three_rows_with_the_whole_on_hover() {
+    // 100 DIP of panel leave 84 for a row: 14 characters.
+    let area = RectD {
+        x: 0.0,
+        y: 0.0,
+        width: 100.0,
+        height: 600.0,
+    };
+    let built = |text: &str| {
+        let mut builder = PanelBuilder::new(1, area, "en");
+        builder.wrapped_label([0, 1, 2], text);
+        builder.finish(false)
+    };
+    let rows = |text: &str| -> Vec<String> {
+        let items = built(text).items;
+        let texts = items.into_iter().filter_map(|item| match item.kind {
+            ItemKind::Label { text } => Some(text),
+            _ => None,
+        });
+        texts.collect()
+    };
+
+    assert_eq!(rows("short text"), ["short text"]);
+    assert_eq!(rows("one two three four five"), ["one two three", "four five"]);
+    let long = "one two three four five six seven eight nine ten";
+    assert_eq!(rows(long), ["one two three", "four five six", "seven eight nine ten"]);
+    let tips = built(long).tips;
+    assert_eq!(tips.len(), 3);
+    assert!(tips.iter().all(|(_, tip)| tip == long));
+}
+
+#[test]
+fn the_hint_of_the_curve_takes_one_row() {
+    // The buttons under it must not move when a point is selected.
+    for language in ["en", "vi"] {
+        let hint = curve_texts::text_for(language, CurveText::Hint);
+        let needed = f64::from(u32::try_from(hint.chars().count()).expect("short")) * CHAR_WIDTH;
+        assert!(needed <= PANEL_WIDTH - 2.0 * PAD, "{hint}");
+    }
+}
+
+#[test]
 fn a_scroll_offset_stays_inside_the_content() {
     let mut ui = PanelUi::default();
     ui.set_extent(GROUP_RIGHT, 500.0, 200.0);
@@ -236,59 +281,115 @@ fn a_scroll_offset_survives_content_that_is_empty_for_a_moment() {
     assert_eq!(ui.set_extent(GROUP_RIGHT, 266.0, 224.0), 40.0);
 }
 
-fn values_visible(env: &MainEnv, client: SizeD, ui: &mut PanelUi) -> bool {
+/// The text and the slider of the chosen parameter are wholly inside their clip.
+pub(crate) fn chosen_row_on_screen(info: &FrameInfo, scene: &Scene) -> bool {
+    const SLACK: f64 = 1e-9;
+    let Some(param) = info.edit_param else {
+        return false;
+    };
+    let code = (0_u32..)
+        .zip(EditParam::ALL)
+        .find_map(|(code, other)| (other == param).then_some(code))
+        .expect("a parameter");
+    let owner = edit_rows::panel_of(param).owner();
+    // As in `edit_rows`: the low 8 bits of an id are the code, and a text has 64 above its slider.
+    let mut rows = scene
+        .items()
+        .filter(|(item, _)| {
+            item.id.owner == owner
+                && item.id.index != HEADER_INDEX
+                && [code, 64 + code].contains(&(item.id.index & 0xFF))
+        })
+        .peekable();
+    rows.peek().is_some()
+        && rows.all(|(item, clip)| {
+            clip.is_none_or(|clip| {
+                item.rect.x >= clip.x - SLACK
+                    && item.rect.y >= clip.y - SLACK
+                    && item.rect.right() <= clip.right() + SLACK
+                    && item.rect.bottom() <= clip.bottom() + SLACK
+            })
+        })
+}
+
+fn row_on_screen(env: &MainEnv, client: SizeD, ui: &mut PanelUi) -> bool {
     let (info, cache) = refreshed(env, client, 1.0);
-    develop_values_visible(&info, &compose(&info, &cache, ui, client, 1.0, None).scene)
+    chosen_row_on_screen(&info, &compose(&info, &cache, ui, client, 1.0, None).scene)
+}
+
+fn values_visible(env: &MainEnv, client: SizeD) -> bool {
+    let info = env.vm.workspace_frame_info();
+    develop_values_visible(&info, &compute(client, 1.0, &info.chrome))
 }
 
 #[test]
-fn the_overlay_keeps_the_values_while_the_chosen_row_is_out_of_sight() {
+fn the_overlay_stays_off_the_photo_while_develop_shows_its_right_column() {
     let mut env = env();
     env.vm.show_module(WorkspaceModule::Develop);
     settle(&mut env);
 
-    assert!(values_visible(&env, size(1024.0, 720.0), &mut PanelUi::default()));
+    // Whether the chosen row is folded or scrolled away makes no difference.
+    assert!(values_visible(&env, size(1024.0, 720.0)));
+    assert!(values_visible(&env, size(800.0, 240.0)));
+    // A window too small for the column.
+    assert!(!values_visible(&env, size(600.0, 720.0)));
+
+    // The overlay would cover the crop frame, the mask handles or the photo to pick from.
+    for tool in 0..3 {
+        let mut info = env.vm.workspace_frame_info();
+        info.cropping = tool == 0;
+        info.masking = tool == 1;
+        info.picking = tool == 2;
+        let client = size(600.0, 720.0);
+        assert!(
+            develop_values_visible(&info, &compute(client, 1.0, &info.chrome)),
+            "{tool}"
+        );
+    }
+
+    env.vm.show_module(WorkspaceModule::Library);
+    settle(&mut env);
+    assert!(!values_visible(&env, size(1024.0, 720.0)), "Library has no value rows");
+}
+
+#[test]
+fn the_overlay_names_the_value_while_the_status_line_reads_before() {
+    let mut env = env();
+    env.vm.show_module(WorkspaceModule::Develop);
+    settle(&mut env);
+    let client = size(1024.0, 720.0);
+
+    env.vm.set_before_after(true);
+    settle(&mut env);
+    env.vm.edit_select(1);
+    assert!(env.vm.is_before_shown());
+    assert!(!values_visible(&env, client));
+
+    env.vm.set_before_after(false);
+    settle(&mut env);
+    assert!(values_visible(&env, client));
+}
+
+#[test]
+fn the_column_brings_the_chosen_row_into_view_once() {
+    let mut env = env();
+    env.vm.show_module(WorkspaceModule::Develop);
+    settle(&mut env);
+
+    assert!(row_on_screen(&env, size(1024.0, 720.0), &mut PanelUi::default()));
 
     let mut collapsed = PanelUi::default();
     collapsed.toggle(PanelKind::Develop);
-    assert!(!values_visible(&env, size(1024.0, 720.0), &mut collapsed));
+    assert!(!row_on_screen(&env, size(1024.0, 720.0), &mut collapsed));
 
     // A low window: the column scrolls to the chosen row once, and the user can scroll away from it.
     let low = size(800.0, 240.0);
     let mut ui = PanelUi::default();
-    assert!(values_visible(&env, low, &mut ui));
+    assert!(row_on_screen(&env, low, &mut ui));
     assert!(ui.scroll_by(GROUP_RIGHT, 1000.0));
-    assert!(!values_visible(&env, low, &mut ui));
+    assert!(!row_on_screen(&env, low, &mut ui));
     env.vm.edit_select(1);
-    assert!(values_visible(&env, low, &mut ui), "another row is chosen");
-
-    // The chosen row cut at one edge: first its text alone, then its slider alone. It lies low enough in the column
-    // for both.
-    // One call moves one row.
-    for _ in 0..5 {
-        env.vm.edit_select(1);
-    }
-    assert_eq!(env.vm.edit_param(), Some(EditParam::Whites));
-    assert!(values_visible(&env, low, &mut ui));
-    let [(label, clip), _] = chosen_row(&env, low, &mut ui, EditParam::Whites);
-    assert!(ui.scroll_by(GROUP_RIGHT, label.rect.y - clip.y + 10.0));
-    let [(label, clip), (slider, _)] = chosen_row(&env, low, &mut ui, EditParam::Whites);
-    assert!(label.rect.y < clip.y && slider.rect.y >= clip.y);
-    assert!(!values_visible(&env, low, &mut ui), "the text is cut");
-    let [_, (slider, clip)] = chosen_row(&env, low, &mut ui, EditParam::Whites);
-    assert!(ui.scroll_by(GROUP_RIGHT, slider.rect.bottom() - clip.bottom() - 4.0));
-    let [(label, clip), (slider, _)] = chosen_row(&env, low, &mut ui, EditParam::Whites);
-    assert!(label.rect.bottom() <= clip.bottom() && slider.rect.bottom() > clip.bottom());
-    assert!(!values_visible(&env, low, &mut ui), "the slider is cut");
-
-    // No right panel at all.
-    assert!(!values_visible(&env, size(600.0, 720.0), &mut PanelUi::default()));
-
-    // The overlay would cover the crop frame.
-    let (mut info, cache) = refreshed(&env, low, 1.0);
-    info.cropping = true;
-    let composed = compose(&info, &cache, &mut PanelUi::default(), low, 1.0, None);
-    assert!(develop_values_visible(&info, &composed.scene));
+    assert!(row_on_screen(&env, low, &mut ui), "another row is chosen");
 }
 
 /// The text and the slider of `param` in the right column, each with the clip of the column.
@@ -517,9 +618,9 @@ fn every_chosen_value_is_scrolled_into_view_at_each_size_and_language() {
                 let (mut info, cache) = refreshed(&env, client, 1.0);
                 info.language = language.to_owned();
                 let composed = compose(&info, &cache, ui, client, 1.0, None);
-                // The smallest window has no panels: the overlay shows the values there.
+                // The smallest window has no panels.
                 assert_eq!(
-                    develop_values_visible(&info, &composed.scene),
+                    chosen_row_on_screen(&info, &composed.scene),
                     width > 320.0,
                     "{param:?} {width}x{height} {language}"
                 );

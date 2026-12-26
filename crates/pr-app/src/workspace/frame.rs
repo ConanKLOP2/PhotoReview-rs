@@ -65,6 +65,8 @@ pub struct FrameInfo {
     pub edit_param: Option<EditParam>,
     /// The photo edit mode is on.
     pub edit_photo: Option<String>,
+    /// The status line does not name the chosen value: it reads Before, or that the sensor development runs or failed.
+    pub value_unnamed: bool,
     /// UI language code.
     pub language: String,
 }
