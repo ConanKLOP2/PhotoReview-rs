@@ -452,6 +452,7 @@ impl ShellInputHost for MainWindowInputHost {
             ReviewCommandType::ExportJpeg => self.call(|vm| vm.export_current()),
             // Rust-only: the view model asks for the words itself.
             ReviewCommandType::AddKeywords => self.call(|vm| vm.prompt_keywords()),
+            ReviewCommandType::ApplyMetadataTemplate => self.call(|vm| vm.apply_template()),
             // Rust-only (E4).
             ReviewCommandType::ToggleEdit
             | ReviewCommandType::EditSelect

@@ -105,3 +105,39 @@ pub fn refused(code: &str, error: &TextError) -> String {
         ),
     }
 }
+
+/// The heading over the rows of the template.
+pub fn template_heading(code: &str) -> String {
+    pick(code, "Template", "Mẫu")
+}
+
+/// The title of the box a text of the template is typed into.
+pub fn template_box_title(code: &str, field: TextField) -> String {
+    format!("{}: {}", template_heading(code), field_label(code, field))
+}
+
+/// The button that sets the template on the photo, or on the `selected` ones (0 without a selection).
+pub fn apply_template(code: &str, selected: usize) -> String {
+    if selected == 0 {
+        return pick(code, "Apply to this photo", "Áp cho ảnh này");
+    }
+    let english = if selected == 1 {
+        "Apply to 1 photo".to_owned()
+    } else {
+        format!("Apply to {selected} photos")
+    };
+    pick(code, &english, &format!("Áp cho {selected} ảnh"))
+}
+
+/// The entry of the right-click menu.
+pub fn apply_template_menu(code: &str) -> String {
+    pick(code, "Apply metadata template", "Áp mẫu thông tin")
+}
+
+pub fn template_not_saved(code: &str, detail: &str) -> String {
+    pick(
+        code,
+        &format!("The template was not saved: {detail}"),
+        &format!("Không lưu được mẫu: {detail}"),
+    )
+}

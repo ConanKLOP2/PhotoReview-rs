@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension};
 use pr_core::metadata::{LabelNames, TextField, TextValues, sidecar_target, takes_settings, try_read_jpeg_xmp};
+use pr_core::settings::metadata_settings::MetadataTemplate;
 
 use crate::coordinators::latest_job::LatestJob;
 use crate::coordinators::zoom_detail::catch_job;
@@ -29,6 +30,10 @@ const TURN_ON: u32 = 0;
 const NOTICE: u32 = 1;
 const NOTE: u32 = 2;
 const FIELD: u32 = 10;
+const TEMPLATE_HEADING: u32 = 20;
+const APPLY_TEMPLATE: u32 = 21;
+/// A row of the template is `TEMPLATE` plus its field's place, like `FIELD`.
+const TEMPLATE: u32 = 30;
 
 /// Shown for a field without a value.
 const EMPTY: &str = "—";
@@ -65,9 +70,11 @@ pub enum Snapshot {
         target: PhotoInfoTarget,
         read: PhotoInfoRead,
         rows: Vec<Row>,
+        template: MetadataTemplate,
     },
     Many {
         target: PhotoInfoTarget,
+        template: MetadataTemplate,
     },
 }
 
@@ -75,6 +82,8 @@ pub enum Snapshot {
 pub enum Action {
     TurnOn,
     Edit { target: PhotoInfoTarget, field: TextField },
+    EditTemplate(TextField),
+    ApplyTemplate(PhotoInfoTarget),
 }
 
 /// A worker's answer.
@@ -188,12 +197,18 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     let Some(target) = vm.photo_info_target() else {
         return Snapshot::Absent;
     };
+    let template = vm.metadata_template().clone();
     let Some(photo) = &target.photo else {
-        return Snapshot::Many { target };
+        return Snapshot::Many { target, template };
     };
     let read = vm.photo_info_read(photo);
     let rows = TextField::ALL.into_iter().map(|field| row(vm, photo, field)).collect();
-    Snapshot::One { target, read, rows }
+    Snapshot::One {
+        target,
+        read,
+        rows,
+        template,
+    }
 }
 
 /// A line of text that may be cut off, with the whole of it on hover.
@@ -217,6 +232,30 @@ fn field_index(field: TextField) -> u32 {
     FIELD + field.index() as u32
 }
 
+fn template_index(field: TextField) -> u32 {
+    TEMPLATE + field.index() as u32
+}
+
+fn template_rows(out: &mut PanelBuilder<'_>, language: &str, target: &PhotoInfoTarget, template: &MetadataTemplate) {
+    out.label(TEMPLATE_HEADING, photo_info_texts::template_heading(language));
+    for field in MetadataTemplate::FIELDS {
+        let label = photo_info_texts::field_label(language, field);
+        let whole = joined(&template.values(field));
+        let shown = if whole.is_empty() {
+            EMPTY.to_owned()
+        } else {
+            shorten(&one_line(&whole))
+        };
+        let index = template_index(field);
+        field_row(out, index, format!("{label}: {shown}"), true);
+        if !whole.is_empty() {
+            out.tooltip(index, whole);
+        }
+    }
+    let text = photo_info_texts::apply_template(language, target.selected);
+    button(out, APPLY_TEMPLATE, text, !template.is_empty());
+}
+
 pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     let language = out.language().to_owned();
     out.section(photo_info_texts::panel_title(&language));
@@ -226,7 +265,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             let text = out.text(WorkspaceText::TurnOnRatings);
             button(out, TURN_ON, text, true);
         }
-        Snapshot::Many { target } => {
+        Snapshot::Many { target, .. } => {
             for field in TextField::ALL {
                 let text = photo_info_texts::field_label(&language, field);
                 field_row(out, field_index(field), text, true);
@@ -263,6 +302,9 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             }
         }
     }
+    if let Snapshot::One { target, template, .. } | Snapshot::Many { target, template } = snapshot {
+        template_rows(out, &language, target, template);
+    }
 }
 
 pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
@@ -270,14 +312,25 @@ pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> O
         return None;
     };
     let clicked = || TextField::ALL.into_iter().find(|field| field_index(*field) == id.index);
+    if let Snapshot::One { target, template, .. } | Snapshot::Many { target, template } = snapshot {
+        if id.index == APPLY_TEMPLATE {
+            return (!template.is_empty()).then(|| Action::ApplyTemplate(target.clone()));
+        }
+        if let Some(field) = MetadataTemplate::FIELDS
+            .into_iter()
+            .find(|field| template_index(*field) == id.index)
+        {
+            return Some(Action::EditTemplate(field));
+        }
+    }
     match snapshot {
         Snapshot::Absent => None,
         Snapshot::Off => (id.index == TURN_ON).then_some(Action::TurnOn),
-        Snapshot::Many { target } => clicked().map(|field| Action::Edit {
+        Snapshot::Many { target, .. } => clicked().map(|field| Action::Edit {
             target: target.clone(),
             field,
         }),
-        Snapshot::One { target, read, rows } => {
+        Snapshot::One { target, read, rows, .. } => {
             let field = clicked()?;
             let editable = rows.iter().any(|row| row.field == field && row.editable());
             (*read == PhotoInfoRead::Known && editable).then(|| Action::Edit {
@@ -294,6 +347,8 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         Action::TurnOn if vm.rating_enabled() => ChangeSet::default(),
         Action::TurnOn => vm.toggle_rating(),
         Action::Edit { target, field } => vm.prompt_photo_text(target, *field),
+        Action::EditTemplate(field) => vm.prompt_template_text(*field),
+        Action::ApplyTemplate(target) => vm.apply_template_to(target),
     }
 }
 

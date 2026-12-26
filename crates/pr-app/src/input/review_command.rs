@@ -161,6 +161,8 @@ pub enum ReviewCommandType {
     /// Rust-only: a key of the open mask tool; `action_index` 0 deletes the selected mask or spot, 1 shows or hides the
     /// overlay, 2 says why the recycle key does nothing, 3 and 4 make the selected spot smaller and larger.
     MaskKey = 65,
+    /// Rust-only: sets the texts of the metadata template on the photo or the selection.
+    ApplyMetadataTemplate = 66,
 }
 
 impl ReviewCommandType {
@@ -168,7 +170,7 @@ impl ReviewCommandType {
     /// Recycle, RunAction, Undo, MoveToFolder, CopyToFolder, ToggleInfoOverlay, Fullscreen, ToggleCompare, ClickZoom,
     /// ToggleKeepZoom, OpenFolder, CustomZoom, ToggleCaptureMember, Refresh, OpenInDefaultEditor, RenameFile; and for the
     /// Rust-only SetRating, SetFlag, SetLabel, ToggleQuickCollection, MarkForSurvey, ToggleSurvey, SurveyPrevious,
-    /// SurveyNext, SurveyDrop, ExportJpeg, ToggleEdit, EditSelect, EditReset, EditTurn, AddKeywords, MaskKey, and every workspace
+    /// SurveyNext, SurveyDrop, ExportJpeg, ToggleEdit, EditSelect, EditReset, EditTurn, AddKeywords, MaskKey, ApplyMetadataTemplate, and every workspace
     /// command except GridMove and CellSize. Every other kind is false, EditAdjust included (`[` and `]` repeat).
     pub fn ignores_auto_repeat(self) -> bool {
         matches!(
@@ -220,6 +222,7 @@ impl ReviewCommandType {
                 | Self::EditTurn
                 | Self::AddKeywords
                 | Self::MaskKey
+                | Self::ApplyMetadataTemplate
         )
     }
 
@@ -242,6 +245,7 @@ impl ReviewCommandType {
                 | Self::OpenInDefaultEditor
                 | Self::ToggleCaptureMember
                 | Self::AddKeywords
+                | Self::ApplyMetadataTemplate
         )
     }
 
@@ -493,6 +497,8 @@ impl ReviewCommand {
     pub const EDIT_REDO: Self = Self::new(ReviewCommandType::EditRedo);
     /// Rust-only: Ctrl+K.
     pub const ADD_KEYWORDS: Self = Self::new(ReviewCommandType::AddKeywords);
+    /// Rust-only: no key is bound; the right-click menu runs it.
+    pub const APPLY_METADATA_TEMPLATE: Self = Self::new(ReviewCommandType::ApplyMetadataTemplate);
     // Rust-only: the keys of the open mask tool.
     pub const MASK_DELETE: Self = Self::mask_key(0);
     pub const MASK_OVERLAY: Self = Self::mask_key(1);

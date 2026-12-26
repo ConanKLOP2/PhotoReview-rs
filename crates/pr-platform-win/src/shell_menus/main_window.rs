@@ -258,6 +258,9 @@ impl ContextMenuActions for MainWindowMenuActions {
     fn rating_menu(&self) -> Option<(XmpMetadata, String, String)> {
         self.read(MainViewModel::rating_menu_state)
     }
+    fn has_metadata_template(&self) -> bool {
+        self.read(MainViewModel::has_metadata_template)
+    }
     fn apply_metadata(&self, photo: &str, change: XmpChange) -> ActionResult {
         self.services
             .with_view_model(&mut |vm| vm.apply_metadata_from_menu(photo, change.clone()));

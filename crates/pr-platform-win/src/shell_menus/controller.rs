@@ -96,6 +96,10 @@ pub trait ContextMenuActions {
     fn rating_menu(&self) -> Option<(XmpMetadata, String, String)> {
         None
     }
+    /// Rust-only: `MainViewModel::has_metadata_template`; with one the rating submenu offers to apply it.
+    fn has_metadata_template(&self) -> bool {
+        false
+    }
     /// Rust-only (R5b): `MainViewModel::apply_metadata_from_menu` for the photo the menu was opened on.
     fn apply_metadata(&self, _photo: &str, _change: XmpChange) -> ActionResult {
         Ok(())
@@ -245,7 +249,11 @@ impl ContextMenuController {
         *self.file_target.borrow_mut() = file_target;
         let rating_menu = self.actions.rating_menu();
         if let Some((values, language, _)) = &rating_menu {
-            items.extend(rating::entries(values, language, &settings, route));
+            let mut entries = rating::entries(values, language, &settings, route);
+            if self.actions.has_metadata_template() {
+                rating::add_template_entry(&mut entries, language);
+            }
+            items.extend(entries);
         }
         *self.rating_target.borrow_mut() = rating_menu.map(|(_, _, photo)| photo);
         let library_menu = self.actions.library_menu().map(|state| {
@@ -370,6 +378,7 @@ impl ContextMenuController {
             "Undo" => actions.execute(ReviewCommand::UNDO),
             "MoveToRecycleBin" => actions.execute(ReviewCommand::RECYCLE),
             rating::ADD_KEYWORDS_ID => actions.execute(ReviewCommand::ADD_KEYWORDS),
+            rating::APPLY_TEMPLATE_ID => actions.execute(ReviewCommand::APPLY_METADATA_TEMPLATE),
             "Fit" => actions.fit(),
             "ZoomToLevel" => self.guard_zoom(|| actions.zoom_to_configured_level()),
             "ZoomFitWidth" => self.guard_zoom(|| actions.execute(ReviewCommand::FIT_WIDTH)),
@@ -451,6 +460,7 @@ fn acts_on_a_file(id: &str) -> bool {
             | "ExternalEditor"
             | export::RUN_ID
             | rating::ADD_KEYWORDS_ID
+            | rating::APPLY_TEMPLATE_ID
     ) || id.starts_with(EXTERNAL_EDITOR_OPEN_PREFIX)
 }
 

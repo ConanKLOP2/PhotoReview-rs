@@ -1,5 +1,6 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, R5b): the rating submenu of the right-click menu. It is
-//! appended after the C# items, and only with rating on, so the C# menu stays as it is. It ends with "Add keywords".
+//! appended after the C# items, and only with rating on, so the C# menu stays as it is. It ends with "Add keywords" and,
+//! while there is a metadata template, the entry that applies it.
 
 use pr_core::metadata::{Flag, Label, Rating, XmpChange, XmpMetadata};
 use pr_core::settings::app_settings::AppSettings;
@@ -10,7 +11,7 @@ use crate::input::primitives::KeyModifiers;
 use crate::input::review_command::ReviewCommand;
 use crate::input::shortcut_router::{RouteState, ShortcutRouter, SurveyKeys, WorkspaceKeys};
 use crate::localization::feature_texts::{FeatureText, text_for};
-use crate::localization::keyword_texts;
+use crate::localization::{keyword_texts, photo_info_texts};
 use crate::menus::builder::{display_key_name, separator};
 use crate::menus::model::{MenuItemKind, MenuItemModel};
 use crate::services::shortcut_key_name::try_parse;
@@ -19,6 +20,8 @@ use crate::services::shortcut_key_name::try_parse;
 pub const SUBMENU_ID: &str = "Rating";
 /// Id of the entry that asks for keywords.
 pub const ADD_KEYWORDS_ID: &str = "Rating.AddKeywords";
+/// Id of the entry that applies the metadata template.
+pub const APPLY_TEMPLATE_ID: &str = "Rating.ApplyTemplate";
 
 struct Entry {
     id: &'static str,
@@ -213,4 +216,21 @@ pub fn entries(
             automation_name: Some(title),
         },
     ]
+}
+
+/// Puts "Apply metadata template" after "Add keywords" of `entries`, off where that one is.
+pub fn add_template_entry(entries: &mut [MenuItemModel; 2], language_code: &str) {
+    let [_, submenu] = entries;
+    let is_enabled = submenu.children.last().is_some_and(|keywords| keywords.is_enabled);
+    let text = photo_info_texts::apply_template_menu(language_code);
+    submenu.children.push(MenuItemModel {
+        id: APPLY_TEMPLATE_ID.to_owned(),
+        kind: MenuItemKind::Command,
+        text: text.clone(),
+        shortcut_text: None,
+        is_enabled,
+        is_checked: false,
+        children: Vec::new(),
+        automation_name: Some(text),
+    });
 }

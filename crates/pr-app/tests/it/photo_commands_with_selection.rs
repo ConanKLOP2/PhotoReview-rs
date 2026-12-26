@@ -271,6 +271,7 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
         | K::SetFlag
         | K::SetLabel
         | K::AddKeywords
+        | K::ApplyMetadataTemplate
         | K::ToggleQuickCollection
         | K::ExportJpeg
         | K::MarkForSurvey
@@ -331,7 +332,7 @@ fn photo_command(vm: &mut MainViewModel, kind: ReviewCommandType) -> bool {
     true
 }
 
-const ALL_KINDS: [ReviewCommandType; 66] = {
+const ALL_KINDS: [ReviewCommandType; 67] = {
     use ReviewCommandType as K;
     [
         K::Fullscreen,
@@ -400,6 +401,7 @@ const ALL_KINDS: [ReviewCommandType; 66] = {
         K::EditTurn,
         K::AddKeywords,
         K::MaskKey,
+        K::ApplyMetadataTemplate,
     ]
 };
 
@@ -421,6 +423,7 @@ fn every_command_for_one_photo_is_refused_with_a_selection() {
                 | K::SetFlag
                 | K::SetLabel
                 | K::AddKeywords
+                | K::ApplyMetadataTemplate
                 | K::ToggleQuickCollection
                 | K::ExportJpeg
         );

@@ -8,7 +8,9 @@ use pr_app::input::primitives::{RectD, SizeD};
 use pr_app::input::shortcut_router::{RouteState, SurveyKeys, WorkspaceKeys};
 use pr_app::menus::builder;
 use pr_app::menus::model::{ContextMenuBuildContext, MenuItemModel};
-use pr_app::menus::rating::{ADD_KEYWORDS_ID, change_of, drop_taken_zoom_keys, entries};
+use pr_app::menus::rating::{
+    ADD_KEYWORDS_ID, APPLY_TEMPLATE_ID, add_template_entry, change_of, drop_taken_zoom_keys, entries,
+};
 use pr_app::overlay::capture_badge::CapturePairBadge;
 use pr_app::overlay::contracts::{OverlayElement, OverlayLayoutContext};
 use pr_app::overlay::layer::LayerElement;
@@ -116,6 +118,27 @@ fn a_key_is_shown_only_where_it_still_rates() {
     assert_eq!(shortcut("Rating.Flag.Pick"), None, "the user bound P");
     assert_eq!(shortcut("Rating.Flag.Reject").as_deref(), Some("X"));
     assert_eq!(shortcut("Rating.Stars.1").as_deref(), Some("1"));
+}
+
+#[test]
+fn the_template_entry_follows_add_keywords_and_is_off_with_it() {
+    let settings = AppSettings::default();
+    let survey = RouteState {
+        survey: SurveyKeys::Open,
+        ..rating_on()
+    };
+    for (route, enabled) in [(rating_on(), true), (survey, false)] {
+        let mut pair = entries(&XmpMetadata::default(), "en", &settings, route);
+        add_template_entry(&mut pair, "en");
+        let [.., keywords, template] = pair[1].children.as_slice() else {
+            panic!("two entries at least");
+        };
+        assert_eq!(keywords.id, ADD_KEYWORDS_ID);
+        assert_eq!(template.id, APPLY_TEMPLATE_ID);
+        assert_eq!(template.text, "Apply metadata template");
+        assert_eq!(template.shortcut_text, None);
+        assert_eq!(template.is_enabled, enabled);
+    }
 }
 
 #[test]

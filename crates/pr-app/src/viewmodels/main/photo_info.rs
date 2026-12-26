@@ -9,6 +9,7 @@ use pr_core::metadata::{TextEdit, TextField, XmpChange, parse_text};
 use super::keywords::KeywordTarget;
 use super::state::{ChangeSet, MainViewModel};
 use crate::localization::photo_info_texts;
+use crate::workspace::panels::PanelKind;
 use crate::workspace::panels::photo_info as panel;
 
 /// The photos the Info panel was drawn for.
@@ -193,5 +194,68 @@ impl MainViewModel {
             }),
             false,
         )
+    }
+
+    /// Asks for the text of `field` in the template; an empty answer takes the field out.
+    pub fn prompt_template_text(&mut self, field: TextField) -> ChangeSet {
+        if self.is_closed || !self.rating_enabled() || !self.metadata_template_loaded() {
+            return ChangeSet::default();
+        }
+        let old = self.metadata_template().values(field);
+        let line_breaks = old.iter().any(|value| value.contains(['\r', '\n']));
+        let initial = panel::one_line(&panel::joined(&old));
+        let (title, label) = self.with_ctx(|ctx| {
+            let code = ctx.texts.code();
+            (
+                photo_info_texts::template_box_title(code, field),
+                photo_info_texts::prompt_label(code, field, line_breaks),
+            )
+        });
+        let Some(typed) = self.dialog_service.prompt_text_allow_empty(&title, &label, &initial) else {
+            return ChangeSet::default();
+        };
+        // The box ran a nested message loop.
+        if self.is_closed || !self.rating_enabled() {
+            return self.show_action_not_run();
+        }
+        let typed = typed.trim();
+        // Untouched text is not taken over: the box holds one line, the template may hold more.
+        if typed == initial.trim() {
+            return ChangeSet::default();
+        }
+        let values = match parse_text(field, typed) {
+            Ok(values) => values,
+            Err(error) => {
+                let text = self.with_ctx(|ctx| photo_info_texts::refused(ctx.texts.code(), &error));
+                return self.set_failure_status(&text);
+            }
+        };
+        if values == old {
+            return ChangeSet::default();
+        }
+        self.set_metadata_template(field, values);
+        self.note_panel_data(PanelKind::PhotoInfo)
+    }
+
+    /// The button of the Info panel: [`apply_template`](Self::apply_template) for the photos it was drawn for.
+    pub fn apply_template_to(&mut self, target: &PhotoInfoTarget) -> ChangeSet {
+        // A click on a panel drawn for other photos does nothing; with keys waiting, the other call says so.
+        if self.deferred.is_empty() && self.photo_info_target().as_ref() != Some(target) {
+            return ChangeSet::default();
+        }
+        self.apply_template()
+    }
+
+    /// Sets the texts of the template on the photo on screen, or on the selection (one question, one Undo).
+    pub fn apply_template(&mut self) -> ChangeSet {
+        if !self.rating_enabled() || self.metadata_template().is_empty() {
+            return ChangeSet::default();
+        }
+        // The texts would go to the photo the waiting keys lead to.
+        if !self.deferred.is_empty() {
+            return self.show_action_not_run();
+        }
+        let edit = self.metadata_template().edit();
+        self.apply_metadata(XmpChange::Text(edit), false)
     }
 }

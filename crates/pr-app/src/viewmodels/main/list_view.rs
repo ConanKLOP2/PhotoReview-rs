@@ -108,6 +108,7 @@ pub fn list_view_allows(kind: ReviewCommandType) -> bool {
             | C::CopyToFolder
             | C::RenameFile
             | C::MaskKey
+            | C::ApplyMetadataTemplate
     )
 }
 
