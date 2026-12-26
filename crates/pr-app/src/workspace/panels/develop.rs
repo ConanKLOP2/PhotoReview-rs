@@ -1,14 +1,15 @@
 //! Rust-only (no C# counterpart): the Develop panel (steps W6 and W10): one value text and one mouse slider per edit
 //! parameter but those of the tone curve ([`super::curve`]), the colour mix ([`super::colour_mix`]), sharpening and
 //! noise ([`super::sharpness`]), the vignette ([`super::effects`]) and the crop ([`super::geometry`]), Reset all,
-//! Before/After and the neutral point picker ([`super::neutral_pick`]). When the overlay's edit panel
+//! Before/After, the neutral point picker ([`super::neutral_pick`]) and the two Auto buttons: light and colour above
+//! the first row, white balance above its two rows. When the overlay's edit panel
 //! is hidden is `develop_values_visible`. The rows themselves are in [`edit_rows`].
 
 use pr_core::edit::recipe::EditRecipe;
 
 use crate::input::primitives::RectD;
 use crate::localization::workspace_texts::WorkspaceText;
-use crate::viewmodels::edit::EditParam;
+use crate::viewmodels::edit::{AutoKind, EditParam};
 use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
 use crate::workspace::builder::{GAP, GROUP_RIGHT, PanelBuilder, PanelUi, ROW};
 use crate::workspace::interact::Outcome;
@@ -21,6 +22,8 @@ use crate::workspace::scene::ItemKind;
 const RESET_CODE: u32 = 128;
 const BEFORE_CODE: u32 = 129;
 const PICK_CODE: u32 = 130;
+const AUTO_TONE_CODE: u32 = 131;
+const AUTO_BALANCE_CODE: u32 = 132;
 
 /// What the commands of one scene are for. A press begun under another target does nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +94,8 @@ pub enum Command {
     BeforeAfter,
     /// Opens the neutral point picker, or closes it.
     PickNeutral,
+    /// Sets values from the photo itself.
+    Auto(AutoKind),
     /// Opens the crop frame, or closes it and keeps the crop.
     Crop,
     KeepRatio,
@@ -140,6 +145,16 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         .zip(&snapshot.rows)
         .zip(&snapshot.sliders);
     for ((param, row), &slider) in values {
+        let auto = match param {
+            EditParam::Exposure => Some((AUTO_TONE_CODE, WorkspaceText::AutoTone)),
+            EditParam::Temperature => Some((AUTO_BALANCE_CODE, WorkspaceText::AutoBalance)),
+            _ => None,
+        };
+        if let Some((code, text)) = auto {
+            let text = out.text(text);
+            let area = out.row(ROW);
+            out.push(target.index(code), area, ItemKind::Button { text, active: false }, true);
+        }
         edit_rows::push(out, target, param, row, slider, snapshot.chosen == Some(param));
     }
     let area = out.row(ROW);
@@ -195,6 +210,8 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
         (None, Outcome::Click { .. }) if code == RESET_CODE => Command::ResetAll,
         (None, Outcome::Click { .. }) if code == BEFORE_CODE => Command::BeforeAfter,
         (None, Outcome::Click { .. }) if code == PICK_CODE => Command::PickNeutral,
+        (None, Outcome::Click { .. }) if code == AUTO_TONE_CODE => Command::Auto(AutoKind::Tone),
+        (None, Outcome::Click { .. }) if code == AUTO_BALANCE_CODE => Command::Auto(AutoKind::Balance),
         _ => return None,
     };
     Some(Action {
@@ -245,6 +262,7 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         Command::ResetAll => vm.edit_reset_all(photo, epoch),
         Command::BeforeAfter => vm.toggle_before_after(),
         Command::PickNeutral => vm.toggle_neutral_pick(photo, epoch),
+        Command::Auto(kind) => vm.auto_adjust(photo, epoch, kind),
         Command::Crop => vm.toggle_crop(),
         Command::KeepRatio => vm.toggle_crop_ratio(),
         Command::Turn(turns) => vm.edit_turn(photo, epoch, turns),

@@ -1176,6 +1176,7 @@ impl MainViewModel {
 
     /// Rust-only: connects the decoder of "develop from sensor data". Once, before the first photo.
     pub fn set_raw_sensor(&mut self, backend: RawSensorBackend) {
+        self.batch_edit.sensor = Some(backend.clone());
         self.presenter.set_raw_sensor(backend);
     }
 

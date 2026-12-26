@@ -595,6 +595,7 @@ impl MainViewModel {
             ReviewCommandType::SelectAll => self.select_all_shown(),
             ReviewCommandType::CopyEdits => self.apply_edit_action_here(&EditAction::Copy),
             ReviewCommandType::PasteEdits => self.apply_edit_action_here(&EditAction::Paste),
+            ReviewCommandType::AutoTone => self.apply_edit_action_here(&EditAction::Auto),
             ReviewCommandType::EditUndo => self.edit_undo(),
             ReviewCommandType::EditRedo => self.edit_redo(),
             ReviewCommandType::ToggleBeforeAfter => self.toggle_before_after(),

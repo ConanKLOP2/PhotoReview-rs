@@ -861,12 +861,26 @@ mod panel {
     }
 
     #[test]
-    fn the_panel_has_a_slider_and_a_value_text_per_param_and_three_buttons() {
+    fn the_panel_has_a_slider_and_a_value_text_per_param_and_five_buttons() {
         let (env, _) = editing_with(&[("a.jpg", toned(40))]);
         let shown = develop_snapshot(&env);
-        for (language, reset, before, pick) in [
-            ("en", "Reset all", "Before / After", "Pick neutral point"),
-            ("vi", "Đặt lại tất cả", "Trước / Sau", "Chọn điểm xám"),
+        for (language, auto, balance, reset, before, pick) in [
+            (
+                "en",
+                "Auto",
+                "Auto white balance",
+                "Reset all",
+                "Before / After",
+                "Pick neutral point",
+            ),
+            (
+                "vi",
+                "Tự động",
+                "Cân bằng trắng tự động",
+                "Đặt lại tất cả",
+                "Trước / Sau",
+                "Chọn điểm xám",
+            ),
         ] {
             let items = items(&snapshot(&env), language);
             let sliders: Vec<(f64, f64, f64)> = items
@@ -894,7 +908,7 @@ mod panel {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(buttons, [reset, before, pick]);
+            assert_eq!(buttons, [auto, balance, reset, before, pick]);
         }
     }
 

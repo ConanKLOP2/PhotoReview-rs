@@ -519,6 +519,14 @@ impl ShortcutRouter {
         {
             return found(ReviewCommand::SELECT_ALL);
         }
+        // Rust-only: Auto, of the photo in Develop or of the selection; without either nothing happens.
+        if modifiers == KeyModifiers::CONTROL
+            && key == KeyId::U
+            && (develop || matches!(state.workspace, WorkspaceKeys::Loupe | WorkspaceKeys::Grid))
+            && self.is_free(key)
+        {
+            return found(ReviewCommand::AUTO_TONE);
+        }
         // Rust-only (multi-select): the same place pastes onto the selection; without one nothing happens.
         if ctrl_shift
             && key == KeyId::V

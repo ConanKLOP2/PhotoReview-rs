@@ -161,6 +161,16 @@ pub enum WorkspaceText {
     SpotNoSource,
     /// A history step that changed the spots.
     SpotRemoval,
+    /// The button and menu entry that set light and colour from the photo.
+    AutoTone,
+    /// The button that sets the white balance from the photo.
+    AutoBalance,
+    /// The menu entry of Auto with several photos selected.
+    AutoSelected,
+    /// Auto found no grey to balance from.
+    AutoNoGrey,
+    /// Auto could not read the pixels.
+    AutoUnreadable,
 }
 
 impl WorkspaceText {
@@ -288,6 +298,11 @@ impl WorkspaceText {
         Self::SpotsFull,
         Self::SpotNoSource,
         Self::SpotRemoval,
+        Self::AutoTone,
+        Self::AutoBalance,
+        Self::AutoSelected,
+        Self::AutoNoGrey,
+        Self::AutoUnreadable,
     ];
 }
 
@@ -419,6 +434,11 @@ fn english(text: WorkspaceText) -> String {
         WorkspaceText::SpotsFull => "A photo can hold up to 64 spots".to_owned(),
         WorkspaceText::SpotNoSource => "No source to copy from was found for this spot".to_owned(),
         WorkspaceText::SpotRemoval => "Spot removal".to_owned(),
+        WorkspaceText::AutoTone => "Auto".to_owned(),
+        WorkspaceText::AutoBalance => "Auto white balance".to_owned(),
+        WorkspaceText::AutoSelected => "Auto for the selected photos".to_owned(),
+        WorkspaceText::AutoNoGrey => "No trustworthy grey in this photo: the white balance was not changed".to_owned(),
+        WorkspaceText::AutoUnreadable => "Auto could not read this photo".to_owned(),
     }
 }
 
@@ -550,6 +570,11 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::SpotsFull => "Mỗi ảnh chỉ có tối đa 64 vết".to_owned(),
         WorkspaceText::SpotNoSource => "Không tìm được vùng nguồn cho vết này".to_owned(),
         WorkspaceText::SpotRemoval => "Xoá vết".to_owned(),
+        WorkspaceText::AutoTone => "Tự động".to_owned(),
+        WorkspaceText::AutoBalance => "Cân bằng trắng tự động".to_owned(),
+        WorkspaceText::AutoSelected => "Tự động cho các ảnh đã chọn".to_owned(),
+        WorkspaceText::AutoNoGrey => "Ảnh không có vùng xám đáng tin: giữ nguyên cân bằng trắng".to_owned(),
+        WorkspaceText::AutoUnreadable => "Tự động không đọc được ảnh này".to_owned(),
     }
 }
 

@@ -97,6 +97,7 @@ pub fn list_view_allows(kind: ReviewCommandType) -> bool {
             | C::ToggleCrop
             | C::CopyEdits
             | C::PasteEdits
+            | C::AutoTone
             | C::EditUndo
             | C::SelectAll
             | C::EditRedo
