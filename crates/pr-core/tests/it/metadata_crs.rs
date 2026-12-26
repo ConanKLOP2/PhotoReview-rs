@@ -579,3 +579,38 @@ fn colour_noise_alone_is_named_and_neutral_channel_curves_are_not() {
     recipe.develop.curves = Some(Arc::new(Curves::default()));
     assert!(tone_settings(&recipe).1.is_empty());
 }
+
+/// Another program may merge the app's settings with its own values into one element.
+#[test]
+fn a_removal_takes_only_the_own_settings_out_of_a_shared_element() {
+    let own = block(ToneSettings {
+        exposure: 50,
+        curve: [10, -20, 0],
+        ..ToneSettings::default()
+    });
+    let written = put(PLAIN.as_bytes(), Some(&own));
+    let written = text(&written);
+    let mark = written.find("prrs:SettingsDigest").expect("the mark");
+    let end = written.rfind("</rdf:Description>").expect("the own description");
+    let shared = [
+        (mark, "xmlns:o=\"urn:other\" o:Kept=\"1\" "),
+        (end, "<o:Kept xmlns:o=\"urn:other\">1</o:Kept>"),
+        (end, "<!-- Kept -->"),
+        (end, "Kept"),
+    ];
+    for (at, other) in shared {
+        let merged = format!("{}{other}{}", &written[..at], &written[at..]);
+        assert!(
+            matches!(settings_state(merged.as_bytes()), Ok(SettingsState::Ours(_))),
+            "{other}"
+        );
+
+        let removed = put(merged.as_bytes(), None);
+
+        let removed = text(&removed);
+        assert!(removed.contains("Kept"), "{other}: {removed}");
+        assert!(removed.contains("xmp:Rating=\"3\""), "{other}: {removed}");
+        assert!(!removed.contains("crs:Exposure2012"), "{other}: {removed}");
+        assert_eq!(settings_state(removed.as_bytes()), Ok(SettingsState::Absent), "{other}");
+    }
+}
