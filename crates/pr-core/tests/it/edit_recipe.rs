@@ -1,6 +1,11 @@
 //! The quick-edit recipe (`docs/LIGHTROOM-PLAN.md`, E1). Rust-only, no C# counterpart.
 
-use pr_core::edit::recipe::{ColorMix, CropRecipe, CropRect, EXPOSURE_LIMIT, EditRecipe, SLIDER_LIMIT};
+use std::sync::Arc;
+
+use pr_core::edit::recipe::{
+    CURVE_POINTS_MAX, ColorMix, CropRecipe, CropRect, Curves, DevelopTone, EXPOSURE_LIMIT, EditRecipe, PointCurve,
+    SLIDER_LIMIT, legacy_points,
+};
 
 fn crop(ratio_width: i32, ratio_height: i32, size: i32, offset_x: i32, offset_y: i32) -> CropRecipe {
     CropRecipe {
@@ -165,4 +170,106 @@ fn a_rectangle_outside_the_photo_is_brought_inside() {
     let kept = CropRecipe::from_rect(outside, 1000, 800, None).rect(1000, 800);
     assert!(kept.width >= 1 && kept.height >= 1);
     assert!(kept.x >= 0 && kept.y >= 0 && kept.x + kept.width <= 1000 && kept.y + kept.height <= 800);
+}
+
+fn points(points: &[(u16, u16)]) -> PointCurve {
+    PointCurve(points.to_vec())
+}
+
+#[test]
+fn a_point_curve_is_sorted_clamped_and_thinned() {
+    for (given, kept) in [
+        (vec![(12_000, 5), (0, u16::MAX)], vec![(0, 10_000), (10_000, 5)]),
+        (
+            vec![(0, 0), (39, 100), (40, 200), (10_000, 10_000)],
+            vec![(0, 0), (40, 200), (10_000, 10_000)],
+        ),
+        // Of two points with one input the first stays.
+        (
+            vec![(5000, 1), (5000, 2), (10_000, 10_000)],
+            vec![(5000, 1), (10_000, 10_000)],
+        ),
+        (vec![(5000, 2000)], vec![]),
+        (vec![(5000, 2000), (5010, 9000)], vec![]),
+        (vec![(10_000, 10_000), (0, 0)], vec![]),
+        (vec![], vec![]),
+    ] {
+        assert_eq!(points(&given).normalized(), PointCurve(kept), "{given:?}");
+    }
+}
+
+#[test]
+fn only_sixteen_points_are_kept_and_the_last_one_is_among_them() {
+    let given: Vec<(u16, u16)> = (0..17).map(|index| (index * 100, index * 10)).collect();
+
+    let kept = PointCurve(given.clone()).normalized().0;
+
+    assert_eq!(kept.len(), CURVE_POINTS_MAX);
+    assert_eq!(kept[..15], given[..15]);
+    assert_eq!(kept[15], (1600, 160));
+    assert_eq!(PointCurve(given[..16].to_vec()).normalized().0, given[..16]);
+}
+
+#[test]
+fn a_curve_of_all_channels_takes_the_place_of_the_older_one() {
+    let with = |curves: Curves| {
+        DevelopTone {
+            curve: [1, 2, 3],
+            curves: Some(Arc::new(curves)),
+            ..DevelopTone::default()
+        }
+        .clamped()
+    };
+    let line = points(&[(0, 100), (10_000, 10_000)]);
+
+    let all = with(Curves {
+        all: line.clone(),
+        ..Curves::default()
+    });
+    assert_eq!(all.curve, [0; 3]);
+    let red = with(Curves {
+        red: line,
+        ..Curves::default()
+    });
+    assert_eq!(red.curve, [1, 2, 3]);
+}
+
+#[test]
+fn a_normal_curve_stays_shared_and_empty_ones_are_none() {
+    let held = Arc::new(Curves {
+        green: points(&[(0, 100), (10_000, 10_000)]),
+        ..Curves::default()
+    });
+    let tone = DevelopTone {
+        curves: Some(Arc::clone(&held)),
+        ..DevelopTone::default()
+    };
+    let kept = tone.clamped().curves.expect("curves");
+    assert!(Arc::ptr_eq(&kept, &held));
+
+    let nothing = DevelopTone {
+        curves: Some(Arc::new(Curves {
+            blue: points(&[(0, 0), (10_000, 10_000)]),
+            ..Curves::default()
+        })),
+        ..DevelopTone::default()
+    };
+    assert_eq!(nothing.clamped(), DevelopTone::default());
+}
+
+#[test]
+fn the_older_curve_as_points() {
+    assert_eq!(
+        legacy_points([100, -50, i32::MAX]),
+        points(&[(0, 0), (2500, 3700), (5000, 4400), (7500, 8700), (10_000, 10_000)])
+    );
+}
+
+#[test]
+fn a_curve_is_the_identity_only_on_the_whole_diagonal() {
+    assert!(PointCurve::default().is_identity());
+    assert!(points(&[(0, 0), (3000, 3000), (10_000, 10_000)]).is_identity());
+    assert!(!points(&[(2000, 2000), (10_000, 10_000)]).is_identity());
+    assert!(!points(&[(0, 0), (8000, 8000)]).is_identity());
+    assert!(!points(&[(0, 0), (3000, 3001), (10_000, 10_000)]).is_identity());
 }

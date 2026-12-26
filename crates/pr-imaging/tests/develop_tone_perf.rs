@@ -106,7 +106,7 @@ fn stages() -> [(&'static str, Look); 7] {
     let tables = DevelopTone {
         vibrance: 0,
         saturation: 0,
-        ..all.develop
+        ..all.develop.clone()
     };
     let colour = DevelopTone {
         vibrance: all.develop.vibrance,

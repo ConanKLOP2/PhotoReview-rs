@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
-use pr_core::edit::recipe::{CropRecipe, DevelopTone, EditRecipe, Geometry, RawRecipe};
+use pr_core::edit::recipe::{CropRecipe, Curves, DevelopTone, EditRecipe, Geometry, PointCurve, RawRecipe};
 use pr_core::metadata::{
     BackupStore, LabelNames, LeftOut, Rating, SettingsBlock, SettingsExpected, SettingsRefusal, SettingsState,
     SidecarError, SidecarWriter, ToneSettings, WriteOutcome, XmpChange, XmpError, XmpMetadata, patch, patch_settings,
@@ -395,4 +395,61 @@ fn a_foreign_sidecar_and_an_unexpected_one_keep_their_bytes_and_get_no_backup() 
         settings_state(&disk.file_content(SIDECAR).expect("sidecar")),
         Ok(SettingsState::Absent)
     );
+}
+
+fn curve_lines(written: &str) -> Vec<&str> {
+    written
+        .split("<rdf:li>")
+        .skip(1)
+        .filter_map(|rest| rest.split("</rdf:li>").next())
+        .collect()
+}
+
+#[test]
+fn free_points_are_written_as_the_curve_and_the_older_curve_keeps_its_digest() {
+    let older = block(ToneSettings {
+        curve: [10, -20, 0],
+        ..ToneSettings::default()
+    });
+    assert_eq!(older.digest(), "ecb27bcd8478a354150cc4647f709292");
+
+    let free = block(ToneSettings {
+        points: PointCurve(vec![(0, 500), (2500, 2000), (7000, 8000), (10_000, 9500)]),
+        ..ToneSettings::default()
+    });
+    assert_eq!(free.digest(), "f286794e5a00a88522fb2484e015999f");
+
+    let written = put(PLAIN.as_bytes(), Some(&free));
+
+    let written = text(&written);
+    assert_eq!(curve_lines(written), ["0, 13", "64, 51", "179, 204", "255, 242"]);
+    assert!(written.contains("crs:ToneCurveName2012=\"Custom\""), "{written}");
+    assert_eq!(settings_state(written.as_bytes()), Ok(SettingsState::Ours(free)));
+}
+
+#[test]
+fn the_curve_of_all_channels_is_taken_over_and_the_channel_curves_are_left_out() {
+    let all = PointCurve(vec![(0, 500), (10_000, 9500)]);
+    let recipe = EditRecipe {
+        develop: DevelopTone {
+            curves: Some(Arc::new(Curves {
+                all: all.clone(),
+                green: PointCurve(vec![(0, 0), (5000, 6000)]),
+                ..Curves::default()
+            })),
+            ..DevelopTone::default()
+        },
+        ..EditRecipe::default()
+    };
+
+    let (settings, left_out) = tone_settings(&recipe);
+
+    assert_eq!(
+        settings,
+        ToneSettings {
+            points: all,
+            ..ToneSettings::default()
+        }
+    );
+    assert_eq!(left_out, [LeftOut::ChannelCurves]);
 }

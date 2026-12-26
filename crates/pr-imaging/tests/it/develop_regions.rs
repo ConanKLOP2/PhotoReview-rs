@@ -11,12 +11,30 @@ fn light_values(value: i32) -> [(&'static str, DevelopTone); 4] {
             "highlights",
             DevelopTone {
                 highlights: value,
-                ..none
+                ..none.clone()
             },
         ),
-        ("shadows", DevelopTone { shadows: value, ..none }),
-        ("whites", DevelopTone { whites: value, ..none }),
-        ("blacks", DevelopTone { blacks: value, ..none }),
+        (
+            "shadows",
+            DevelopTone {
+                shadows: value,
+                ..none.clone()
+            },
+        ),
+        (
+            "whites",
+            DevelopTone {
+                whites: value,
+                ..none.clone()
+            },
+        ),
+        (
+            "blacks",
+            DevelopTone {
+                blacks: value,
+                ..none.clone()
+            },
+        ),
     ]
 }
 
@@ -69,12 +87,26 @@ fn vibrance_and_saturation_leave_the_tables_alone() {
 fn one_light_slider_at_an_end_moves_its_anchor_as_planned() {
     let none = DevelopTone::default();
     let anchors = [
-        (DevelopTone { shadows: 100, ..none }, 51, 103),
-        (DevelopTone { shadows: -100, ..none }, 51, 20),
+        (
+            DevelopTone {
+                shadows: 100,
+                ..none.clone()
+            },
+            51,
+            103,
+        ),
+        (
+            DevelopTone {
+                shadows: -100,
+                ..none.clone()
+            },
+            51,
+            20,
+        ),
         (
             DevelopTone {
                 highlights: -100,
-                ..none
+                ..none.clone()
             },
             204,
             152,
@@ -82,15 +114,43 @@ fn one_light_slider_at_an_end_moves_its_anchor_as_planned() {
         (
             DevelopTone {
                 highlights: 100,
-                ..none
+                ..none.clone()
             },
             204,
             235,
         ),
-        (DevelopTone { blacks: 100, ..none }, 0, 35),
-        (DevelopTone { blacks: -100, ..none }, 51, 25),
-        (DevelopTone { whites: 100, ..none }, 204, 230),
-        (DevelopTone { whites: -100, ..none }, 255, 220),
+        (
+            DevelopTone {
+                blacks: 100,
+                ..none.clone()
+            },
+            0,
+            35,
+        ),
+        (
+            DevelopTone {
+                blacks: -100,
+                ..none.clone()
+            },
+            51,
+            25,
+        ),
+        (
+            DevelopTone {
+                whites: 100,
+                ..none.clone()
+            },
+            204,
+            230,
+        ),
+        (
+            DevelopTone {
+                whites: -100,
+                ..none.clone()
+            },
+            255,
+            220,
+        ),
     ];
     for (develop, input, output) in anchors {
         let lut = ToneLut::from_look(&ToneRecipe::default(), &develop);
@@ -113,7 +173,7 @@ fn the_steps_apply_in_their_order() {
             DevelopTone {
                 shadows: 100,
                 highlights: -100,
-                ..none
+                ..none.clone()
             },
             113,
             108,
@@ -123,7 +183,7 @@ fn the_steps_apply_in_their_order() {
             DevelopTone {
                 highlights: 100,
                 blacks: 100,
-                ..none
+                ..none.clone()
             },
             89,
             119,
@@ -133,17 +193,25 @@ fn the_steps_apply_in_their_order() {
             DevelopTone {
                 blacks: 100,
                 whites: -100,
-                ..none
+                ..none.clone()
             },
             7,
             39,
         ),
-        (contrasted, DevelopTone { whites: -100, ..none }, 243, 255),
+        (
+            contrasted,
+            DevelopTone {
+                whites: -100,
+                ..none.clone()
+            },
+            243,
+            255,
+        ),
         (
             contrasted,
             DevelopTone {
                 curve: [100; 3],
-                ..none
+                ..none.clone()
             },
             43,
             1,

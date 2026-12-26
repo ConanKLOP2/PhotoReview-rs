@@ -39,6 +39,117 @@ pub const RAW_RECOVERY_LIMIT: i32 = 100;
 /// The colour ranges of [`ColorMix`].
 pub const COLOR_BANDS: usize = 8;
 
+/// The most points of one tone curve.
+pub const CURVE_POINTS_MAX: usize = 16;
+/// The full range of a curve input or output.
+pub const CURVE_UNIT: u16 = 10_000;
+/// The least distance between the inputs of two points of a curve.
+pub const CURVE_MIN_GAP: u16 = 40;
+
+/// The points `(input, output)` of a tone curve, both in ten-thousandths of the range. No point is the identity.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PointCurve(pub Vec<(u16, u16)>);
+
+impl PointCurve {
+    const ENDS: [(u16, u16); 2] = [(0, 0), (CURVE_UNIT, CURVE_UNIT)];
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Every output equals its input. The outputs are flat outside the end points, so points on the diagonal that do
+    /// not reach both ends still change the picture.
+    pub fn is_identity(&self) -> bool {
+        match (self.0.first(), self.0.last()) {
+            (Some(&(first, _)), Some(&(last, _))) => {
+                first == 0 && last >= CURVE_UNIT && self.0.iter().all(|&(input, output)| input == output)
+            }
+            _ => true,
+        }
+    }
+
+    /// The canonical form: values inside the range, sorted by input, a point nearer than [`CURVE_MIN_GAP`] to the one
+    /// before dropped, at most [`CURVE_POINTS_MAX`] points with the last one kept. Fewer than two points, and the two
+    /// ends alone, are no point at all.
+    #[must_use]
+    pub fn normalized(&self) -> Self {
+        let mut points: Vec<(u16, u16)> = self
+            .0
+            .iter()
+            .map(|&(input, output)| (input.min(CURVE_UNIT), output.min(CURVE_UNIT)))
+            .collect();
+        // Stable: of two points with one input the first stays.
+        points.sort_by_key(|&(input, _)| input);
+        points.dedup_by(|next, kept| next.0 - kept.0 < CURVE_MIN_GAP);
+        if points.len() > CURVE_POINTS_MAX {
+            points.drain(CURVE_POINTS_MAX - 1..points.len() - 1);
+        }
+        if points.len() < 2 || points == Self::ENDS {
+            points.clear();
+        }
+        Self(points)
+    }
+
+    /// [`Self::normalized`] would change nothing; answered without a copy.
+    fn is_normal(&self) -> bool {
+        let points = self.0.as_slice();
+        points.is_empty()
+            || ((2..=CURVE_POINTS_MAX).contains(&points.len())
+                && points
+                    .iter()
+                    .all(|&(input, output)| input <= CURVE_UNIT && output <= CURVE_UNIT)
+                && points
+                    .windows(2)
+                    .all(|pair| pair[1].0 >= pair[0].0.saturating_add(CURVE_MIN_GAP))
+                && points != Self::ENDS)
+    }
+}
+
+/// The tone curves of free points: `all` moves the three channels alike, then each channel has its own.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Curves {
+    pub all: PointCurve,
+    pub red: PointCurve,
+    pub green: PointCurve,
+    pub blue: PointCurve,
+}
+
+impl Curves {
+    /// The canonical form: every curve normalized, `None` when all are empty. One that is canonical stays shared.
+    fn canonical(curves: Option<&Arc<Self>>) -> Option<Arc<Self>> {
+        let held = curves?;
+        let each = [&held.all, &held.red, &held.green, &held.blue];
+        if each.iter().all(|curve| curve.is_empty()) {
+            return None;
+        }
+        if each.iter().all(|curve| curve.is_normal()) {
+            return Some(Arc::clone(held));
+        }
+        let normal = Self {
+            all: held.all.normalized(),
+            red: held.red.normalized(),
+            green: held.green.normalized(),
+            blue: held.blue.normalized(),
+        };
+        (normal != Self::default()).then(|| Arc::new(normal))
+    }
+}
+
+/// The curve of the three older values (the outputs at 25, 50 and 75 % of the input) as points.
+#[must_use]
+pub fn legacy_points(curve: [i32; 3]) -> PointCurve {
+    let quarters = [2_500u16, 5_000, 7_500].into_iter().zip(curve).map(|(input, value)| {
+        // 12 ten-thousandths per step of a value: what a value of 100 moves its point in the renderer.
+        let moved = i32::from(input) + 12 * value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
+        // 1300..=8700: it always fits.
+        (input, u16::try_from(moved).unwrap_or(input))
+    });
+    let mut points = vec![(0, 0)];
+    points.extend(quarters);
+    points.push((CURVE_UNIT, CURVE_UNIT));
+    PointCurve(points)
+}
+
 /// Sharpening and noise reduction, in pixels of the full photo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Detail {
@@ -170,8 +281,10 @@ pub struct DevelopTone {
     pub blacks: i32,
     pub vibrance: i32,
     pub saturation: i32,
-    /// The tone curve at 25, 50 and 75 %.
+    /// The tone curve at 25, 50 and 75 %; zero while `curves` has points for all channels.
     pub curve: [i32; 3],
+    /// The curves of free points; `None` without any.
+    pub curves: Option<Arc<Curves>>,
     pub mix: ColorMix,
     pub detail: Detail,
     pub vignette: Vignette,
@@ -183,6 +296,9 @@ impl DevelopTone {
     #[must_use]
     pub fn clamped(&self) -> Self {
         let clamp = |value: i32| value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
+        let curves = Curves::canonical(self.curves.as_ref());
+        // The points take the place of the three values, so only one of the two can hold the curve of all channels.
+        let replaced = curves.as_ref().is_some_and(|curves| !curves.all.is_empty());
         Self {
             highlights: clamp(self.highlights),
             shadows: clamp(self.shadows),
@@ -190,7 +306,8 @@ impl DevelopTone {
             blacks: clamp(self.blacks),
             vibrance: clamp(self.vibrance),
             saturation: clamp(self.saturation),
-            curve: self.curve.map(clamp),
+            curve: if replaced { [0; 3] } else { self.curve.map(clamp) },
+            curves,
             mix: self.mix.clamped(),
             detail: self.detail.clamped(),
             vignette: self.vignette.clamped(),

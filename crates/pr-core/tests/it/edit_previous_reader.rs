@@ -10,8 +10,8 @@ use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
 use pr_core::edit::local_store::{LocalStore, LocalsKey};
 use pr_core::edit::preset::{PresetStore, PresetValues};
 use pr_core::edit::recipe::{
-    ColorMix, CropRecipe, Detail, DevelopSet, DevelopTone, EditRecipe, Geometry, LensRecipe, Presence, RawRecipe,
-    Vignette,
+    ColorMix, CropRecipe, Curves, Detail, DevelopSet, DevelopTone, EditRecipe, Geometry, LensRecipe, PointCurve,
+    Presence, RawRecipe, Vignette,
 };
 use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange, identify};
 use pr_core::io::physical::PhysicalFileSystem;
@@ -621,4 +621,77 @@ fn the_previous_reader_refuses_the_masks_and_keeps_the_other_newer_values() {
         ..recipe.without_locals()
     };
     assert_eq!(book.entry(PHOTO).expect("entry").recipe, expected);
+}
+
+fn curved() -> EditRecipe {
+    EditRecipe {
+        exposure: 3,
+        develop: DevelopTone {
+            curves: Some(Arc::new(Curves {
+                all: PointCurve(vec![(0, 500), (10_000, 9500)]),
+                blue: PointCurve(vec![(0, 0), (5000, 6000)]),
+                ..Curves::default()
+            })),
+            ..DevelopTone::default()
+        },
+        ..EditRecipe::default()
+    }
+}
+
+#[test]
+fn the_previous_build_keeps_the_free_points_through_save_and_reset() {
+    let root = TempRoot::new("edit-previous-curves");
+    let file = root.path().join("edits.json");
+    store(&file).save(PHOTO, print(b"a"), &curved()).expect("save");
+    let older = previous_store(&file);
+
+    let theirs = old::EditRecipe {
+        develop: old::DevelopTone {
+            curve: [4, 5, 6],
+            ..old::DevelopTone::default()
+        },
+        ..old::EditRecipe::default()
+    };
+    older.save(PHOTO, previous_print(b"a"), &theirs).expect("previous save");
+
+    // The points win over the curve it wrote.
+    let book = store(&file).load().expect("load");
+    let expected = EditRecipe {
+        exposure: 0,
+        ..curved()
+    };
+    assert_eq!(
+        book.entry(PHOTO).map(|entry| entry.recipe.clone()),
+        Some(expected.clone())
+    );
+
+    older
+        .save(PHOTO, previous_print(b"a"), &old::EditRecipe::default())
+        .expect("previous reset");
+    let book = store(&file).load().expect("load");
+    assert_eq!(book.entry(PHOTO).map(|entry| entry.recipe.clone()), Some(expected));
+}
+
+#[test]
+fn a_preset_with_free_points_replaced_by_the_previous_build_has_its_curve() {
+    let root = TempRoot::new("edit-previous-curves");
+    let file = root.path().join("presets.json");
+    presets(&file)
+        .save("Warm", PresetValues::of(&curved()), None)
+        .expect("save");
+
+    let older = previous_presets(&file);
+    let loaded = older.load().expect("previous load");
+    let replacement = PreviousValues {
+        exposure: 8,
+        develop: old::DevelopTone {
+            curve: [4, 5, 6],
+            ..old::DevelopTone::default()
+        },
+        ..PreviousValues::default()
+    };
+    older.save("Warm", replacement, loaded.first()).expect("replace");
+
+    let values = presets(&file).load().expect("load")[0].values.clone();
+    assert_eq!((values.develop.curve, values.develop.curves), ([4, 5, 6], None));
 }

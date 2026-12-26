@@ -91,12 +91,12 @@ impl WideLut {
     /// [`super::lut::ToneLut::from_look`].
     pub fn from_look(tone: &ToneRecipe, develop: &DevelopTone) -> Self {
         let (stops, shape) = look_curves(tone, develop);
-        let channels = stops.map(|stop| {
-            let gain = stop.exp2();
+        let channels = std::array::from_fn(|channel| {
+            let gain = stops[channel].exp2();
             let nodes: Vec<f64> = (0..NODES)
                 .map(|node| {
                     let input = f64::from(node * NODE_STEP) / f64::from(WIDE_WHITE);
-                    curve_value(&shape, gain, input)
+                    curve_value(&shape, channel, gain, input)
                 })
                 .collect();
             table_of(&nodes)

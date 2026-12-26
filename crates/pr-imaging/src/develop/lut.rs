@@ -12,15 +12,16 @@
 //! 4. Blacks: down `1 - W(1 - s)`, up `1 - W^-1(1 - s)`; clip.
 //! 5. Whites: up `W(s)`, down `W^-1(s)`; clip.
 //! 6. Contrast `(s - 0.5) * (1 + contrast / 100) + 0.5`; clip.
-//! 7. The tone curve ([`curve_points`]); clip, round.
+//! 7. The tone curve of all channels: the spline through its free points ([`point_curve_samples`]) when there are some,
+//!    else the older curve ([`curve_points`]). Then the curve of the channel; clip, round.
 //!
-//! Each step is non-decreasing, so a table is monotonic. Up and down of a slider use one function and its exact inverse, so
-//! they are equally strong.
+//! Steps 1 to 6 are non-decreasing and so is the older curve, so without free points a table is monotonic; free points may
+//! fall. Up and down of a slider use one function and its exact inverse, so they are equally strong.
 //!
 //! White balance gains: red `2^(temperature / 100 * 0.5)`, blue `2^(-temperature / 100 * 0.5)`, green
 //! `2^(-tint / 100 * 0.3)`. They are a visual scale for a quick edit, not a colour temperature in Kelvin.
 
-use super::{ColorMix, Detail, DevelopTone, Presence, SLIDER_LIMIT, ToneRecipe, Vignette};
+use super::{CURVE_UNIT, ColorMix, Detail, DevelopTone, PointCurve, Presence, SLIDER_LIMIT, ToneRecipe, Vignette};
 
 /// EV of red (and the opposite of blue) at `temperature = 100`.
 const TEMPERATURE_EV: f64 = 0.5;
@@ -66,9 +67,9 @@ impl ToneLut {
         }
         let ([blue, green, red], shape) = look_curves(tone, develop);
         Self {
-            blue: channel_table(blue, &shape),
-            green: channel_table(green, &shape),
-            red: channel_table(red, &shape),
+            blue: channel_table(blue, &shape, 0),
+            green: channel_table(green, &shape, 1),
+            red: channel_table(red, &shape, 2),
         }
     }
 
@@ -98,10 +99,15 @@ pub(super) fn look_curves(tone: &ToneRecipe, develop: &DevelopTone) -> ([f64; 3]
     let light = per_channel(develop);
     let exposure = f64::from(tone.exposure) / 100.0;
     let stops = white_balance_stops(tone.temperature, tone.tint).map(|balance| exposure + balance);
+    let curves = light.curves.as_deref();
     let shape = Shape {
         white: linear_to_srgb(exposure.exp2()).max(1.0),
         slope: 1.0 + f64::from(tone.contrast) / 100.0,
         curve: (light.curve != [0; 3]).then(|| Curve::through(light.curve)),
+        all: curves.and_then(|curves| Spline::through(&curves.all)),
+        channels: curves.map_or([None, None, None], |curves| {
+            [&curves.blue, &curves.green, &curves.red].map(Spline::through)
+        }),
         light,
     };
     (stops, shape)
@@ -117,6 +123,96 @@ pub fn curve_points(curve: [i32; 3]) -> [f32; 256] {
         *slot = curve.at(f64::from(level) / 255.0) as f32;
     }
     points
+}
+
+/// The curve of free points as the tables use it: the output, `0..=1`, at the input level of each index.
+pub fn point_curve_samples(curve: &PointCurve) -> [f32; 256] {
+    let spline = Spline::through(&curve.normalized());
+    let mut points = [0.0f32; 256];
+    for (slot, level) in points.iter_mut().zip(0..=u8::MAX) {
+        let input = f64::from(level) / 255.0;
+        // The value is in 0..=1: only precision is lost.
+        *slot = spline.as_ref().map_or(input, |spline| spline.at(input)) as f32;
+    }
+    points
+}
+
+/// A point of a [`Spline`] with its slope.
+struct Knot {
+    x: f64,
+    y: f64,
+    slope: f64,
+}
+
+/// A monotone cubic Hermite spline through free points (Fritsch and Butland): between two points it stays between their
+/// outputs. The end slopes are the end secants; before the first point and after the last one the output is flat.
+struct Spline {
+    knots: Vec<Knot>,
+}
+
+impl Spline {
+    /// `None` for fewer than two points, which is the identity. `points` is normalized: its inputs rise.
+    fn through(points: &PointCurve) -> Option<Self> {
+        let unit = f64::from(CURVE_UNIT);
+        let at: Vec<(f64, f64)> = points
+            .0
+            .iter()
+            .map(|&(x, y)| (f64::from(x) / unit, f64::from(y) / unit))
+            .collect();
+        if at.len() < 2 {
+            return None;
+        }
+        // The width and the secant of each interval.
+        let spans: Vec<(f64, f64)> = at
+            .windows(2)
+            .map(|pair| {
+                let width = pair[1].0 - pair[0].0;
+                (width, (pair[1].1 - pair[0].1) / width)
+            })
+            .collect();
+        let knots = at
+            .iter()
+            .enumerate()
+            .map(|(index, &(x, y))| {
+                let before = index.checked_sub(1).and_then(|before| spans.get(before));
+                let slope = match (before, spans.get(index)) {
+                    (Some(&(left, falls)), Some(&(right, rises))) => {
+                        if falls * rises <= 0.0 {
+                            0.0
+                        } else {
+                            let first = 2.0 * right + left;
+                            let second = right + 2.0 * left;
+                            (first + second) / (first / falls + second / rises)
+                        }
+                    }
+                    (Some(&(_, secant)), None) | (None, Some(&(_, secant))) => secant,
+                    (None, None) => 1.0,
+                };
+                Knot { x, y, slope }
+            })
+            .collect();
+        Some(Self { knots })
+    }
+
+    /// The output at `input` (`0..=1`).
+    fn at(&self, input: f64) -> f64 {
+        let after = self.knots.partition_point(|knot| knot.x <= input);
+        let before = after.checked_sub(1).and_then(|before| self.knots.get(before));
+        let value = match (before, self.knots.get(after)) {
+            (Some(from), Some(to)) => {
+                let width = to.x - from.x;
+                let u = (input - from.x) / width;
+                let (u2, u3) = (u * u, u * u * u);
+                (2.0 * u3 - 3.0 * u2 + 1.0) * from.y
+                    + (u3 - 2.0 * u2 + u) * width * from.slope
+                    + (-2.0 * u3 + 3.0 * u2) * to.y
+                    + (u3 - u2) * width * to.slope
+            }
+            (Some(end), None) | (None, Some(end)) => end.y,
+            (None, None) => input,
+        };
+        value.clamp(0.0, 1.0)
+    }
 }
 
 /// A monotonic cubic Hermite spline through five points a quarter apart, with harmonic-mean slopes.
@@ -182,6 +278,10 @@ pub(super) struct Shape {
     slope: f64,
     light: DevelopTone,
     curve: Option<Curve>,
+    /// The free points of all channels; they take the place of `curve`.
+    all: Option<Spline>,
+    /// The curve of each channel: blue, green, red.
+    channels: [Option<Spline>; 3],
 }
 
 impl Shape {
@@ -195,10 +295,12 @@ impl Shape {
                 ..DevelopTone::default()
             },
             curve: None,
+            all: None,
+            channels: [None, None, None],
         }
     }
 
-    /// Steps 1 to 7 of the module text, for the encoded and unclipped value `encoded`.
+    /// Steps 1 to 7 of the module text without the curve of the channel, for the encoded and unclipped value `encoded`.
     pub(super) fn tone(&self, encoded: f64) -> f64 {
         let DevelopTone {
             highlights,
@@ -253,6 +355,9 @@ impl Shape {
             s = s.clamp(0.0, 1.0);
         }
         s = ((s - 0.5) * self.slope + 0.5).clamp(0.0, 1.0);
+        if let Some(all) = &self.all {
+            return all.at(s);
+        }
         self.curve.as_ref().map_or(s, |curve| curve.at(s))
     }
 }
@@ -289,19 +394,20 @@ fn identity_table() -> [u8; 256] {
     table
 }
 
-/// `stops` is the total gain in EV for the channel (exposure plus white balance).
-fn channel_table(stops: f64, shape: &Shape) -> [u8; 256] {
+/// `stops` is the total gain in EV for `channel` (exposure plus white balance); 0 is blue, 1 green, 2 red.
+fn channel_table(stops: f64, shape: &Shape, channel: usize) -> [u8; 256] {
     let gain = stops.exp2();
     let mut table = [0u8; 256];
     for (slot, input) in table.iter_mut().zip(0..=u8::MAX) {
         // The toned value is in 0..=1, so the rounded value is in 0..=255 and the conversion cannot truncate.
-        *slot = (curve_value(shape, gain, f64::from(input) / 255.0) * 255.0).round() as u8;
+        *slot = (curve_value(shape, channel, gain, f64::from(input) / 255.0) * 255.0).round() as u8;
     }
     table
 }
 
-/// The toned value, `0..=1`, of the encoded value `input` (1 is white, more is allowed) under the linear gain `gain`.
-pub(super) fn curve_value(shape: &Shape, gain: f64, input: f64) -> f64 {
+/// The toned value, `0..=1`, of the encoded value `input` (1 is white, more is allowed) of `channel` (as
+/// [`channel_table`] counts them) under the linear gain `gain`.
+pub(super) fn curve_value(shape: &Shape, channel: usize, gain: f64, input: f64) -> f64 {
     let linear = srgb_to_linear(input) * gain;
     // Only the compression of step 1 has a use for what lies above white. Clipping first otherwise keeps the old
     // tables bit for bit.
@@ -310,7 +416,9 @@ pub(super) fn curve_value(shape: &Shape, gain: f64, input: f64) -> f64 {
     } else {
         linear_to_srgb(linear.clamp(0.0, 1.0))
     };
-    shape.tone(encoded)
+    let toned = shape.tone(encoded);
+    let own = shape.channels.get(channel).and_then(Option::as_ref);
+    own.map_or(toned, |curve| curve.at(toned))
 }
 
 pub(super) fn srgb_to_linear(value: f64) -> f64 {

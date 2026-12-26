@@ -11,7 +11,7 @@ use pr_core::edit::preset::{
     EditClipboard, MAX_NAME_CHARS, Preset, PresetStore, PresetValues, SaveOutcome, preset_name,
 };
 use pr_core::edit::recipe::{
-    ColorMix, CropRecipe, Detail, DevelopTone, EditRecipe, Geometry, Presence, RawRecipe, Vignette,
+    ColorMix, CropRecipe, Curves, Detail, DevelopTone, EditRecipe, Geometry, PointCurve, Presence, RawRecipe, Vignette,
 };
 use pr_core::edit::store::{EditStore, Fingerprint};
 use pr_core::io::physical::PhysicalFileSystem;
@@ -70,6 +70,7 @@ const DEVELOP: DevelopTone = DevelopTone {
     vibrance: 50,
     saturation: -60,
     curve: [1, -2, 3],
+    curves: None,
     mix: ColorMix {
         hue: [0; 8],
         saturation: [0; 8],
@@ -921,4 +922,80 @@ fn a_preset_and_a_copy_leave_the_sensor_development_of_the_photo() {
 
     assert_eq!(PresetValues::of(&developed).apply_to(&plain).raw, RawRecipe::default());
     assert_eq!(PresetValues::of(&plain).apply_to(&developed).raw, developed.raw);
+}
+
+/// A preset with free points for all channels and for red.
+fn curved() -> PresetValues {
+    PresetValues {
+        develop: DevelopTone {
+            curves: Some(Arc::new(Curves {
+                all: PointCurve(vec![(0, 500), (10_000, 9500)]),
+                red: PointCurve(vec![(0, 0), (5000, 6000)]),
+                ..Curves::default()
+            })),
+            ..DevelopTone::default()
+        },
+        ..values(7, 0, 0, 0)
+    }
+}
+
+#[test]
+fn free_points_are_saved_under_their_own_marker_loaded_again_and_copied() {
+    let f = Fixture::new();
+
+    save(&f.store(), "a", curved());
+
+    let develop = json(&f.text())["presets"][0]["develop"].clone();
+    assert_eq!(develop["stamp"]["fields"], 5);
+    assert_eq!(develop["curve_points"], json("[0, 500, 10000, 9500]"));
+    assert_eq!(f.store().load().expect("load"), [preset("a", curved())]);
+
+    let mut clipboard = EditClipboard::default();
+    clipboard.copy(&curved().apply_to(&EditRecipe::default()));
+    let pasted = clipboard.paste(&EditRecipe::default()).expect("copied");
+    assert_eq!(pasted.develop, curved().develop);
+}
+
+#[test]
+fn free_points_left_under_a_stamp_of_an_earlier_marker_count_as_none() {
+    for marker in ["", r#","fields":4"#] {
+        let f = Fixture::new();
+        f.put(
+            format!(
+                r#"{{"version":1,"presets":[{{"name":"a","exposure":1,"develop":{{"curve":[4,5,6],
+                "curve_points":[0,500,10000,9500],"curve_red":"left over",
+                "stamp":{{"exposure":1,"temperature":0,"tint":0,"contrast":0{marker}}}}}}}]}}"#
+            )
+            .as_bytes(),
+        );
+
+        let tone = f.store().load().expect("load")[0].values.develop.clone();
+
+        assert_eq!((tone.curve, tone.curves), ([4, 5, 6], None), "{marker}");
+    }
+}
+
+#[test]
+fn a_preset_with_points_replaced_by_the_released_build_reads_back_with_its_curve() {
+    let f = Fixture::new();
+    let store = f.store();
+    save(&store, "a", curved());
+    let old_tone = DevelopTone {
+        curve: [4, 5, 6],
+        ..DevelopTone::default()
+    };
+    let mut value = json(&f.text());
+    replaced_by_released_build(&mut value["presets"][0], values(8, 0, 0, 0), old_tone.clone());
+    f.put(value.to_string().as_bytes());
+
+    let loaded = PresetValues {
+        develop: old_tone,
+        ..values(8, 0, 0, 0)
+    };
+    let old = preset("a", loaded);
+    assert_eq!(store.load().expect("load"), std::slice::from_ref(&old));
+
+    // Saving over it takes the left-over points out of the file.
+    store.save("a", developed(9), Some(&old)).expect("replace");
+    assert!(!f.text().contains("curve_points"), "{}", f.text());
 }
