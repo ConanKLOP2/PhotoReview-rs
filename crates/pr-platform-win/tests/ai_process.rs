@@ -240,6 +240,8 @@ mod windows_tests {
     }
 
     /// The app is gone without ending its worker: the closing of its job handle must.
+    type Case = (&'static str, fn(&Path));
+
     fn the_worker_ends_with_the_app(folder: &Path) {
         let output = Command::new(std::env::current_exe().unwrap())
             .arg("abandon")
@@ -275,7 +277,7 @@ mod windows_tests {
         }
         let filter = arguments.iter().find(|a| !a.starts_with('-'));
         let root = worker_folder();
-        let tests: [(&str, fn(&Path)); 9] = [
+        let tests: [Case; 9] = [
             (
                 "answers_several_requests_and_ends_when_dropped",
                 answers_several_requests_and_ends_when_dropped,
