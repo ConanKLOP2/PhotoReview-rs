@@ -1,5 +1,6 @@
 //! Localization service and export.
 
+pub mod ai_texts;
 pub mod batch_collection_texts;
 pub mod batch_edit_texts;
 pub mod batch_export_texts;

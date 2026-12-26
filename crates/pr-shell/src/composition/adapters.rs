@@ -62,6 +62,10 @@ impl DialogService for SharedDialogService {
         self.0.pick_folder(initial_folder)
     }
 
+    fn pick_file(&self, title: &str, extension: &str) -> Option<PathBuf> {
+        self.0.pick_file(title, extension)
+    }
+
     fn show_batch_review(&self, items: &[BatchReviewItem]) -> bool {
         self.0.show_batch_review(items)
     }

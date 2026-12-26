@@ -124,15 +124,6 @@ struct Question<'a> {
     opening: bool,
 }
 
-fn model_feature(feature: AiFeature) -> &'static str {
-    match feature {
-        AiFeature::Subject => "subject-mask",
-        AiFeature::Sky => "segmentation",
-        AiFeature::Fill => "erase",
-        AiFeature::Noise => "raw-denoise",
-    }
-}
-
 fn failed(error: impl std::fmt::Display) -> AiError {
     AiError::Failed(error.to_string())
 }
@@ -252,7 +243,7 @@ impl WorkerAiEngine {
     }
 
     fn installed(&self, feature: AiFeature) -> Option<&ModelFile> {
-        let wanted = model_feature(feature);
+        let wanted = feature.model_feature();
         self.store
             .models()
             .iter()

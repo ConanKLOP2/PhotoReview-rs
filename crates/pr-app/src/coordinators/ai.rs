@@ -41,6 +41,17 @@ pub enum AiFeature {
 }
 
 impl AiFeature {
+    /// The `feature` of its models in the model list.
+    #[must_use]
+    pub fn model_feature(self) -> &'static str {
+        match self {
+            Self::Subject => "subject-mask",
+            Self::Sky => "segmentation",
+            Self::Fill => "erase",
+            Self::Noise => "raw-denoise",
+        }
+    }
+
     /// Measured peak memory of the worker with this model, the upper end.
     #[must_use]
     pub fn peak_bytes(self) -> u64 {

@@ -23,6 +23,7 @@ use super::interact::Outcome;
 use super::layout::{Chrome, WorkspaceLayout, WorkspaceModule, WorkspaceView};
 use super::toolbar::{cell_size as tool_cell, rating as tool_rating, sort as tool_sort, zoom as tool_zoom};
 
+pub mod ai_models;
 pub mod collections;
 pub mod colour_mix;
 pub mod crop;
@@ -128,6 +129,7 @@ pub(crate) fn want(vm: &mut MainViewModel, visible: &[PanelKind]) -> ChangeSet {
     result.merge(library_roots::want(vm, visible.contains(&PanelKind::LibraryRoots)));
     result.merge(versions::want(vm, visible.contains(&PanelKind::Versions)));
     result.merge(lens::want(vm, visible.contains(&PanelKind::Lens)));
+    result.merge(ai_models::want(vm, visible.contains(&PanelKind::AiModels)));
     if !visible.contains(&PanelKind::Curve) {
         result.merge(vm.curve_panel_hidden());
     }
@@ -234,6 +236,7 @@ registry! {
     Geometry => geometry, Right;
     Perspective => perspective, Right;
     Masks => masks, Right;
+    AiModels => ai_models, Right;
     History => history, Right;
     PhotoInfo => photo_info, Right;
     Keywords => keywords, Right;
@@ -285,6 +288,7 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
                 | PanelKind::Perspective
                 | PanelKind::History
                 | PanelKind::Masks
+                | PanelKind::AiModels
                 | PanelKind::Crop
                 | PanelKind::MaskOverlay
                 | PanelKind::NeutralPick

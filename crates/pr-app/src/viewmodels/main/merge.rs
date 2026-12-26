@@ -109,6 +109,9 @@ impl MainViewModel {
         if self.is_exporting() {
             return self.show_merge_text(of_kind(kind, merge_texts::blend_waits, panorama::waits_for_export));
         }
+        if self.is_ai_running() {
+            return self.show_ai_waits();
+        }
         if self.batch_refused_now() {
             return self.show_operation_busy();
         }
@@ -347,6 +350,7 @@ impl MainViewModel {
         let merger = Arc::clone(&job.merger);
         // The merge plans its size from the free memory, and decodes its sources itself.
         self.presenter.release_raw_sensor();
+        self.end_ai_worker();
         let edits = self.edit.source.clone();
         let inbox = self.inbox.clone();
         self.runner.run(

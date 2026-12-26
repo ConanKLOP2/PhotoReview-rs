@@ -196,6 +196,7 @@ impl MainViewModel {
     /// after the cache has its room again.
     fn apply_low_resource(&mut self, on: bool) {
         self.presenter.set_raw_low_resource(on);
+        self.ai_low_resource(on);
         if on && let Some(preload) = &self.preload_controller {
             preload.set_low_resource(true);
         }

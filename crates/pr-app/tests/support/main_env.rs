@@ -338,6 +338,8 @@ pub struct TestDialog {
     pub errors: Mutex<Vec<(String, String)>>,
     pub messages: Mutex<Vec<(String, String)>>,
     pub picked: Mutex<Option<PathBuf>>,
+    /// What the file dialog answers.
+    pub picked_file: Mutex<Option<PathBuf>>,
     pub pick_initials: Mutex<Vec<Option<PathBuf>>>,
     pub on_settings: Mutex<Option<SettingsHook>>,
     pub settings_targets: Mutex<Vec<SettingsTarget>>,
@@ -377,6 +379,7 @@ impl TestDialog {
             errors: Mutex::new(Vec::new()),
             messages: Mutex::new(Vec::new()),
             picked: Mutex::new(None),
+            picked_file: Mutex::new(None),
             pick_initials: Mutex::new(Vec::new()),
             on_settings: Mutex::new(None),
             settings_targets: Mutex::new(Vec::new()),
@@ -450,6 +453,10 @@ impl DialogService for TestDialog {
     fn pick_folder(&self, initial_folder: Option<&Path>) -> Option<PathBuf> {
         lock(&self.pick_initials).push(initial_folder.map(Path::to_path_buf));
         lock(&self.picked).clone()
+    }
+
+    fn pick_file(&self, _title: &str, _extension: &str) -> Option<PathBuf> {
+        lock(&self.picked_file).clone()
     }
 
     fn show_batch_review(&self, items: &[BatchReviewItem]) -> bool {
