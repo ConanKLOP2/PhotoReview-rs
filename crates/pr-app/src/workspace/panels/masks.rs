@@ -1,11 +1,13 @@
 //! Rust-only (no C# counterpart): the Masks panel of Develop: the buttons that add a gradient, a radial or a brush mask,
 //! the list of the masks with on/off and delete, and, while the tool is open, the values of the selected one, for a brush
 //! those of the next stroke too. The button of the spot tool is here too, with the switches of the selected spot. The
-//! handles and the painting on the photo are [`super::mask_overlay`]. A mask can be limited by brightness, and one button
-//! adds such a mask of the whole photo, which has no handles and no Invert of its own.
+//! handles, the painting and the colour picking on the photo are [`super::mask_overlay`]. A mask can be limited by
+//! brightness or by colour, and a button each adds such a mask of the whole photo, which has no handles and no Invert of
+//! its own.
 
 use pr_core::edit::local::{
-    BRUSH_RADIUS_MAX, BRUSH_RADIUS_MIN, LOCAL_FEATHER_MAX, RANGE_VALUE_MAX, Range, RangeKind, Shape, SpotMode,
+    BRUSH_RADIUS_MAX, BRUSH_RADIUS_MIN, LOCAL_FEATHER_MAX, MAX_RANGE_COLORS, RANGE_VALUE_MAX, Range, RangeKind, Shape,
+    SpotMode,
 };
 use pr_imaging::develop::spot::{FEATHER_DEFAULT, OPACITY_MAX};
 
@@ -14,8 +16,8 @@ use crate::localization::feature_texts::{self, FeatureText};
 use crate::localization::range_texts::{self, RangeText};
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::viewmodels::main::{
-    BrushSettings, BrushValue, ChangeSet, MASK_PARAMS, MainViewModel, MaskKind, MaskValue, RangeValue, Revisions,
-    SpotValue, mask_param_range, mask_tone_value,
+    BrushSettings, BrushValue, ChangeSet, MASK_PARAMS, MainViewModel, MaskKind, MaskTool, MaskValue, RangeChoice,
+    RangeValue, Revisions, SpotValue, mask_param_range, mask_tone_value,
 };
 use crate::workspace::builder::{GAP, PanelBuilder, ROW};
 use crate::workspace::interact::Outcome;
@@ -60,6 +62,16 @@ const LIMIT_LUMA_CODE: u32 = 133;
 const RANGE_INVERT_CODE: u32 = 134;
 const RANGE_LABEL_CODE: u32 = 135;
 const RANGE_CODE: u32 = 139;
+const ADD_COLOR_CODE: u32 = 150;
+const LIMIT_COLOR_CODE: u32 = 151;
+const COLOR_PICK_CODE: u32 = 152;
+const COLOR_ADD_CODE: u32 = 153;
+const COLOR_HINT_CODE: u32 = 154;
+const TOLERANCE_LABEL_CODE: u32 = 155;
+const TOLERANCE_CODE: u32 = 156;
+const SWATCH_CODE: u32 = 160;
+/// One past the last swatch.
+const SWATCH_END: u32 = 165;
 
 const LABEL_HEIGHT: f64 = 18.0;
 const SLIDER_HEIGHT: f64 = 14.0;
@@ -86,6 +98,18 @@ pub struct Brush {
 pub struct Limit {
     pub none: bool,
     pub luminance: bool,
+    pub color: bool,
+}
+
+/// The values of a colour range.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColorRows {
+    /// Red, green, blue.
+    pub swatches: Vec<[u8; 3]>,
+    /// The text and the value.
+    pub tolerance: (String, i32),
+    pub picking: bool,
+    pub adding: bool,
 }
 
 /// The range of the selected mask.
@@ -94,6 +118,8 @@ pub struct RangeRows {
     pub invert: bool,
     /// The text and the value of each of [`RangeValue::ALL`]; `None` but for a luminance range.
     pub luminance: Option<[(String, i32); 4]>,
+    /// `None` but for a colour range.
+    pub color: Option<ColorRows>,
 }
 
 /// The values of the selected mask, while the tool is open.
@@ -156,9 +182,14 @@ pub enum Command {
     On(usize),
     Delete(usize),
     Invert(usize),
-    /// Limits the mask by brightness, or takes its range away.
-    Limit(usize, bool),
+    /// Limits the mask by brightness or by colour, or takes its range away.
+    Limit(usize, RangeChoice),
     RangeInvert(usize),
+    /// Starts or stops picking colours on the photo.
+    ColorPick,
+    ColorAdd,
+    /// Takes the colour number `.1` out of the range of the mask `.0`.
+    ColorRemove(usize, usize),
     Set(usize, MaskValue, i32),
     Drag(usize, MaskValue, i32),
     /// The drag ended at the value; `None` when there is no release position.
@@ -221,6 +252,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
                     Shape::Brush { .. } => workspace_texts::brush_name(code, at + 1),
                     Shape::Radial { .. } => workspace_texts::mask_name(code, true, at + 1),
                     Shape::All if is_luminance(mask.range.as_ref()) => range_texts::mask_name(code, at + 1),
+                    Shape::All if is_color(mask.range.as_ref()) => range_texts::color_mask_name(code, at + 1),
                     Shape::Linear { .. } | Shape::All => workspace_texts::mask_name(code, false, at + 1),
                 },
                 on: mask.on,
@@ -252,8 +284,9 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
                 limit: (!whole).then(|| Limit {
                     none: mask.range.is_none(),
                     luminance: is_luminance(mask.range.as_ref()),
+                    color: is_color(mask.range.as_ref()),
                 }),
-                range: mask.range.as_ref().map(|range| range_rows(code, range)),
+                range: mask.range.as_ref().map(|range| range_rows(code, range, tool)),
                 feather,
                 brush: brush.map(|brush| brush_values(code, brush)),
                 tones,
@@ -274,6 +307,10 @@ fn is_luminance(range: Option<&Range>) -> bool {
     range.is_some_and(|range| matches!(range.kind, RangeKind::Luma { .. }))
 }
 
+fn is_color(range: Option<&Range>) -> bool {
+    range.is_some_and(|range| matches!(range.kind, RangeKind::Color { .. }))
+}
+
 /// The values of a luminance range in the order of [`RangeValue::ALL`].
 fn luminance_values(kind: &RangeKind) -> Option<[i32; 4]> {
     match *kind {
@@ -287,7 +324,7 @@ fn luminance_values(kind: &RangeKind) -> Option<[i32; 4]> {
     }
 }
 
-fn range_rows(code: &str, range: &Range) -> RangeRows {
+fn range_rows(code: &str, range: &Range, tool: MaskTool) -> RangeRows {
     let luminance = luminance_values(&range.kind).map(|[from, to, soft_from, soft_to]| {
         [
             (RangeText::From, from),
@@ -297,9 +334,22 @@ fn range_rows(code: &str, range: &Range) -> RangeRows {
         ]
         .map(|(text, value)| (format!("{} {value}", range_texts::text_for(code, text)), value))
     });
+    let color = match &range.kind {
+        RangeKind::Color { tolerance, colors } => {
+            let name = range_texts::text_for(code, RangeText::Tolerance);
+            Some(ColorRows {
+                swatches: colors.iter().take(MAX_RANGE_COLORS).copied().collect(),
+                tolerance: (format!("{name} {tolerance}"), *tolerance),
+                picking: tool.picking,
+                adding: tool.adding,
+            })
+        }
+        RangeKind::Luma { .. } => None,
+    };
     RangeRows {
         invert: range.invert,
         luminance,
+        color,
     }
 }
 
@@ -371,8 +421,17 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     let text = out.text(WorkspaceText::AddBrush);
     button(out, target.index(ADD_BRUSH_CODE), area, text, false);
     let area = out.row(ROW);
+    let half = ((area.width - GAP) / 2.0).max(0.0);
     let text = range_texts::text_for(out.language(), RangeText::AddLuminance);
-    button(out, target.index(ADD_LUMA_CODE), area, text, false);
+    let luminance = RectD { width: half, ..area };
+    button(out, target.index(ADD_LUMA_CODE), luminance, text, false);
+    let text = range_texts::text_for(out.language(), RangeText::AddColor);
+    let color = RectD {
+        x: area.right() - half,
+        width: half,
+        ..area
+    };
+    button(out, target.index(ADD_COLOR_CODE), color, text, false);
     let area = out.row(ROW);
     let text = out.text(WorkspaceText::SpotTool);
     button(out, target.index(SPOT_CODE), area, text, snapshot.spotting.is_some());
@@ -484,8 +543,13 @@ fn build_range(selected: &Selected, target: &Target, out: &mut PanelBuilder<'_>)
         let label = text(out, RangeText::LimitBy);
         out.label(target.index(LIMIT_LABEL_CODE), label);
         let area = out.row(ROW);
-        let width = ((area.width - GAP) / 2.0).max(0.0);
+        let width = ((area.width - 2.0 * GAP) / 3.0).max(0.0);
         let left = RectD { width, ..area };
+        let middle = RectD {
+            x: left.right() + GAP,
+            width,
+            ..area
+        };
         let right = RectD {
             x: area.right() - width,
             width,
@@ -494,7 +558,9 @@ fn build_range(selected: &Selected, target: &Target, out: &mut PanelBuilder<'_>)
         let none = text(out, RangeText::LimitNone);
         button(out, target.index(LIMIT_NONE_CODE), left, none, limit.none);
         let luminance = text(out, RangeText::LimitLuminance);
-        button(out, target.index(LIMIT_LUMA_CODE), right, luminance, limit.luminance);
+        button(out, target.index(LIMIT_LUMA_CODE), middle, luminance, limit.luminance);
+        let color = text(out, RangeText::LimitColor);
+        button(out, target.index(LIMIT_COLOR_CODE), right, color, limit.color);
     }
     let Some(range) = &selected.range else {
         return;
@@ -502,6 +568,9 @@ fn build_range(selected: &Selected, target: &Target, out: &mut PanelBuilder<'_>)
     for (at, (label, value)) in (0..).zip(range.luminance.iter().flatten()) {
         let ids = (target.index(RANGE_LABEL_CODE + at), target.index(RANGE_CODE + at));
         slider(out, ids, label, *value, (0, RANGE_VALUE_MAX));
+    }
+    if let Some(color) = &range.color {
+        build_color(color, target, out);
     }
     let area = out.row(ROW);
     let invert = text(out, RangeText::Invert);
@@ -514,6 +583,41 @@ fn build_range(selected: &Selected, target: &Target, out: &mut PanelBuilder<'_>)
         },
         true,
     );
+}
+
+/// The switches, the swatches and the tolerance of a colour range.
+fn build_color(color: &ColorRows, target: &Target, out: &mut PanelBuilder<'_>) {
+    let checks = [
+        (COLOR_PICK_CODE, RangeText::PickColor, color.picking),
+        (COLOR_ADD_CODE, RangeText::AddToSelection, color.adding),
+    ];
+    for (code, label, checked) in checks {
+        let area = out.row(ROW);
+        let text = range_texts::text_for(out.language(), label);
+        out.push(target.index(code), area, ItemKind::Check { text, checked }, true);
+    }
+    if color.swatches.is_empty() {
+        let text = if color.picking {
+            RangeText::PickHint
+        } else {
+            RangeText::PickOffHint
+        };
+        let hint = range_texts::text_for(out.language(), text);
+        out.label(target.index(COLOR_HINT_CODE), hint);
+    } else {
+        let area = out.row(ROW);
+        let tip = range_texts::text_for(out.language(), RangeText::RemoveColor);
+        let mut x = area.x;
+        for (code, &[red, green, blue]) in (SWATCH_CODE..SWATCH_END).zip(&color.swatches) {
+            let rect = RectD { x, width: ROW, ..area };
+            let rgb = (u32::from(red) << 16) | (u32::from(green) << 8) | u32::from(blue);
+            out.push(target.index(code), rect, ItemKind::Swatch { rgb, active: false }, true);
+            out.tooltip(target.index(code), tip.clone());
+            x += ROW + GAP;
+        }
+    }
+    let ids = (target.index(TOLERANCE_LABEL_CODE), target.index(TOLERANCE_CODE));
+    slider(out, ids, &color.tolerance.0, color.tolerance.1, (0, RANGE_VALUE_MAX));
 }
 
 /// As [`slider_of`], for the sliders of the brush.
@@ -568,6 +672,12 @@ fn slider_of(code: u32) -> Option<(MaskValue, (i32, i32), i32)> {
     if code == FEATHER_CODE {
         let neutral = crate::viewmodels::main::DEFAULT_FEATHER;
         return Some((MaskValue::Feather, (0, LOCAL_FEATHER_MAX), neutral));
+    }
+    if code == TOLERANCE_CODE {
+        let RangeKind::Color { tolerance, .. } = RangeKind::default_color() else {
+            return None;
+        };
+        return Some((MaskValue::Tolerance, (0, RANGE_VALUE_MAX), tolerance));
     }
     let range = code.checked_sub(RANGE_CODE).and_then(|at| usize::try_from(at).ok());
     if let Some((at, which)) = range.and_then(|at| Some((at, *RangeValue::ALL.get(at)?))) {
@@ -639,8 +749,16 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
             ADD_RADIAL_CODE => Command::Add(MaskKind::Radial),
             ADD_BRUSH_CODE => Command::Add(MaskKind::Brush),
             ADD_LUMA_CODE => Command::Add(MaskKind::Luminance),
-            LIMIT_NONE_CODE => Command::Limit(snapshot.selected.as_ref()?.index, false),
-            LIMIT_LUMA_CODE => Command::Limit(snapshot.selected.as_ref()?.index, true),
+            ADD_COLOR_CODE => Command::Add(MaskKind::Color),
+            LIMIT_NONE_CODE => Command::Limit(snapshot.selected.as_ref()?.index, RangeChoice::None),
+            LIMIT_LUMA_CODE => Command::Limit(snapshot.selected.as_ref()?.index, RangeChoice::Luminance),
+            LIMIT_COLOR_CODE => Command::Limit(snapshot.selected.as_ref()?.index, RangeChoice::Color),
+            COLOR_PICK_CODE => Command::ColorPick,
+            COLOR_ADD_CODE => Command::ColorAdd,
+            SWATCH_CODE..SWATCH_END => {
+                let at = usize::try_from(code - SWATCH_CODE).ok()?;
+                Command::ColorRemove(snapshot.selected.as_ref()?.index, at)
+            }
             RANGE_INVERT_CODE => Command::RangeInvert(snapshot.selected.as_ref()?.index),
             BRUSH_ERASE_CODE => Command::BrushErase,
             INVERT_CODE => Command::Invert(snapshot.selected.as_ref()?.index),
@@ -675,8 +793,11 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         Command::On(index) => vm.toggle_mask(photo, epoch, index),
         Command::Delete(index) => vm.delete_mask(photo, epoch, index),
         Command::Invert(index) => vm.invert_mask(photo, epoch, index),
-        Command::Limit(index, luminance) => vm.limit_mask(photo, epoch, index, luminance),
+        Command::Limit(index, limit) => vm.limit_mask(photo, epoch, index, limit),
         Command::RangeInvert(index) => vm.invert_mask_range(photo, epoch, index),
+        Command::ColorPick => vm.toggle_color_pick(photo, epoch),
+        Command::ColorAdd => vm.toggle_color_add(photo, epoch),
+        Command::ColorRemove(index, at) => vm.remove_range_color(photo, epoch, index, at),
         Command::Set(index, value, to) => vm.set_mask_value(photo, epoch, index, value, to, false),
         Command::Drag(index, value, to) => vm.set_mask_value(photo, epoch, index, value, to, true),
         Command::DragEnd(last) => {

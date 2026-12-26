@@ -606,14 +606,14 @@ impl MainViewModel {
         workspace_change()
     }
 
-    /// Esc: the neutral point picker or the mask tool closes; the crop frame closes and gives the old crop back; Develop to Loupe; Compare and Survey to the previous view;
+    /// Esc: the neutral point picker closes; the mask tool stops picking colours, then closes; the crop frame closes and gives the old crop back; Develop to Loupe; Compare and Survey to the previous view;
     /// a selection is cleared; Loupe to Grid; in the grid nothing. Never closes the window.
     fn workspace_escape(&mut self) -> ChangeSet {
         if self.is_picking_neutral() {
             return self.close_neutral_pick();
         }
         if self.is_masking() {
-            return self.close_masks();
+            return self.escape_masks();
         }
         if self.is_cropping() {
             return self.cancel_crop();
