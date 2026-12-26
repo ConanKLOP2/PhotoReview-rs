@@ -20,7 +20,7 @@ use pr_app::workspace::layout::{Chrome, WorkspaceLayout, WorkspaceModule, Worksp
 use pr_app::workspace::palette::WorkspacePalette;
 use pr_app::workspace::panels::filmstrip::Followed;
 use pr_app::workspace::panels::{
-    self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, crop, develop, filmstrip, filter_bar, grid,
+    self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, crop, curve, develop, filmstrip, filter_bar, grid,
     mask_overlay, navigator,
 };
 use pr_app::workspace::scene::{GroupId, ItemKind, Scene, WidgetId};
@@ -661,8 +661,11 @@ impl WorkspaceFeature {
                 *self.pending_menu.borrow_mut() = Some((path.clone(), *folder));
                 self.open_pending_menu();
             }
+            PanelAction::Curve(_) => {
+                inner.update_view_model(|vm| panels::apply(vm, &action));
+                curve::keep_scroll(&mut self.ui.borrow_mut());
+            }
             PanelAction::Develop(pressed)
-            | PanelAction::Curve(pressed)
             | PanelAction::ColourMix(pressed)
             | PanelAction::Sharpness(pressed)
             | PanelAction::Effects(pressed)

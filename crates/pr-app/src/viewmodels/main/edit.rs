@@ -36,6 +36,7 @@ use pr_imaging::develop::neutral::{NeutralError, WhiteBalance, pick_white_balanc
 use pr_imaging::develop::{ProfileRefusal, ProfileState};
 
 use super::batch_edit::with_lens;
+use super::curve::{CurveGrab, points_percent};
 use super::masks::{BrushSettings, MaskTool, SpotFinder, SpotSearch, find_spot_source};
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::{EditHandle, EditLook, EditSource, LOCALS_LOST, is_photo_changed};
@@ -45,12 +46,15 @@ use crate::coordinators::raw_sensor::RawState;
 use crate::coordinators::zoom_detail::{IndicatorDelay, catch_job, default_indicator_delay};
 use crate::input::primitives::PointD;
 use crate::input::review_command::{ReviewCommand, ReviewCommandType};
+use crate::localization::curve_texts::{self, CurveText};
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::edit::{EditAction, EditMenuState};
 use crate::overlay::edit_panel::ROW_IDS;
 use crate::overlay::model::EditPanelModel;
-use crate::viewmodels::edit::{EDIT_SAVE_DELAY, EditParam, MixAxis, PendingSave, RawField, SaveQueue};
+use crate::viewmodels::edit::{
+    CurveChannel, CurvePoint, EDIT_SAVE_DELAY, EditParam, MixAxis, PendingSave, RawField, SaveQueue,
+};
 use crate::viewmodels::edit_history::EditHistory;
 use crate::workspace::crop::{CropPart, dragged};
 use crate::workspace::panels::mask_overlay::PictureCache;
@@ -147,6 +151,8 @@ pub(super) enum Held {
     MaskSlider,
     /// A mask on the photo.
     MaskShape,
+    /// A point of the graph of the tone curve.
+    Curve { channel: CurveChannel, grab: CurveGrab },
 }
 
 /// A slider being dragged.
@@ -179,6 +185,10 @@ pub(super) struct Session {
     param: EditParam,
     /// The tab of the colour mix: the axis of the mix value chosen last.
     mix_axis: MixAxis,
+    /// The tab of the tone curve.
+    pub(super) curve_channel: CurveChannel,
+    /// The point of the graph selected last; shown only while that channel has exactly this point.
+    pub(super) curve_selected: Option<(CurveChannel, CurvePoint)>,
     /// The id of the job that reads the recipe.
     open_id: u64,
     /// `None` while it is read: the keys that change values do nothing yet.
@@ -533,7 +543,7 @@ impl MainViewModel {
         let classic = !self.workspace_layout_on();
         let listed: Vec<EditParam> = EditParam::ALL
             .into_iter()
-            .filter(|param| !classic || param.in_classic())
+            .filter(|param| param.listed(classic))
             .collect();
         let start = first_overlay_row(&listed, chosen);
         Some(self.with_ctx(|ctx| {
@@ -546,7 +556,10 @@ impl MainViewModel {
                     .take(ROW_IDS.len())
                     .map(|param| {
                         let value = param.value(recipe);
-                        let row = text_for(code, FeatureText::EditPanelRow { param, value });
+                        let row = match points_percent(param, recipe) {
+                            Some(percent) => curve_texts::text_for(code, CurveText::PointsRow { percent }),
+                            None => text_for(code, FeatureText::EditPanelRow { param, value }),
+                        };
                         if param == chosen { format!("▸ {row}") } else { row }
                     })
                     .collect(),
@@ -642,10 +655,15 @@ impl MainViewModel {
         self.change_edit(Gesture::Step, |param, recipe| param.stepped(recipe, delta, large))
     }
 
-    /// The Classic layout does not list every value. Called on the change to it, so that the value the keys act on is
-    /// the one marked before the first of them.
-    pub(super) fn leave_unlisted_param(&mut self) -> ChangeSet {
-        let Some(session) = self.edit.session.as_mut().filter(|session| !session.param.in_classic()) else {
+    /// Neither layout lists every value. Called on the change to one (`classic` or the workspace), so that the value the
+    /// keys act on is the one marked before the first of them.
+    pub(super) fn leave_unlisted_param(&mut self, classic: bool) -> ChangeSet {
+        let Some(session) = self
+            .edit
+            .session
+            .as_mut()
+            .filter(|session| !session.param.listed(classic))
+        else {
             return ChangeSet::default();
         };
         session.set_param(EditParam::Exposure);
@@ -729,8 +747,13 @@ impl MainViewModel {
     /// The drag ended (button released, or the capture was lost): one history step, and the save delay starts. Without
     /// a drag nothing happens.
     pub fn edit_drag_end(&mut self) -> ChangeSet {
+        let curve = matches!(self.held_by_drag(), Some(Held::Curve { .. }));
         if !self.end_drag() {
             return ChangeSet::default();
+        }
+        // A later move of a press still held would take the graph anew and add another point.
+        if curve {
+            self.retire_press();
         }
         if self.edit.session.as_ref().is_some_and(|session| session.dirty) {
             self.restart_edit_timer();
@@ -824,7 +847,7 @@ impl MainViewModel {
         let session = self.edit.session.as_ref()?;
         match session.drag.as_ref()?.held {
             Held::Param(param) => Some(param),
-            Held::Raw(_) | Held::MaskSlider | Held::MaskShape => None,
+            Held::Raw(_) | Held::MaskSlider | Held::MaskShape | Held::Curve { .. } => None,
         }
     }
 
@@ -842,6 +865,7 @@ impl MainViewModel {
             Held::Raw(_) => Some(PanelKind::Raw),
             Held::MaskSlider => Some(PanelKind::Masks),
             Held::MaskShape => None,
+            Held::Curve { .. } => Some(PanelKind::Curve),
         }
     }
 
@@ -1559,8 +1583,9 @@ impl MainViewModel {
     pub fn flush_edit(&mut self) {
         // A drag cut short (photo, folder or window left) keeps its last value, on the photo it began on.
         // The crop frame moves by the way from the press: what is left of that press would add it again.
+        let curve = matches!(self.held_by_drag(), Some(Held::Curve { .. }));
         let drag_ended = self.end_drag();
-        if drag_ended && (self.is_cropping() || self.is_masking()) {
+        if drag_ended && (curve || self.is_cropping() || self.is_masking()) {
             self.retire_press();
         }
         // Before the change of the session: a newer recipe of the same photo replaces the failed one.
@@ -1900,6 +1925,8 @@ impl MainViewModel {
             photo,
             param,
             mix_axis,
+            curve_channel: CurveChannel::All,
+            curve_selected: None,
             open_id,
             handle,
             dirty: false,
@@ -1988,6 +2015,7 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let masking = session.masking.is_some();
+        let points = points_percent(session.param, &handle.recipe);
         let text = FeatureText::EditValue {
             param: session.param,
             value: session.param.value(&handle.recipe),
@@ -2010,7 +2038,13 @@ impl MainViewModel {
         if masking {
             return self.clear_edit_status();
         }
-        let text = self.with_ctx(|ctx| text_for(ctx.texts.code(), text));
+        let text = self.with_ctx(|ctx| {
+            let code = ctx.texts.code();
+            match points {
+                Some(percent) => curve_texts::text_for(code, CurveText::PointsStatus { percent }),
+                None => text_for(code, text),
+            }
+        });
         self.set_edit_status(text)
     }
 
@@ -2071,8 +2105,12 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         let (photo, param, mix_axis) = (shown.to_owned(), session.param, session.mix_axis);
+        let curve_channel = session.curve_channel;
         let mut result = self.leave_edit_mode();
         result.merge(self.open_edit_session(photo, param, mix_axis));
+        if let Some(session) = self.edit.session.as_mut() {
+            session.curve_channel = curve_channel;
+        }
         result
     }
 

@@ -9,11 +9,13 @@ use pr_app::services::render::{
 };
 use pr_app::theme::Theme;
 use pr_app::viewing::image_layer::try_draw;
+use pr_app::viewmodels::edit::{CurveChannel, CurvePoint};
 use pr_app::workspace::crop::{CropPart, grid_lines};
 use pr_app::workspace::layout::{FILMSTRIP_HEADER, WorkspaceLayout};
 use pr_app::workspace::palette::WorkspacePalette;
-use pr_app::workspace::panels::{PanelKind, crop, mask_overlay, navigator};
+use pr_app::workspace::panels::{PanelKind, crop, curve, mask_overlay, navigator};
 use pr_app::workspace::scene::{HistogramBins, IconKind, ItemKind, SLIDER_KNOB_WIDTH, Scene, SceneItem, WidgetId};
+use pr_core::edit::recipe::CURVE_UNIT;
 use pr_imaging::pixels::PixelBuffer;
 
 use super::thumbs::ThumbnailUploads;
@@ -413,7 +415,16 @@ fn paint_item(
             }
         }
         ItemKind::Histogram { bins } => paint_histogram(context, bins, item.rect, palette),
-        ItemKind::Curve { points } => paint_curve(context, points, item.rect, palette),
+        ItemKind::CurveEditor {
+            samples,
+            points,
+            selected,
+            channel,
+        } => {
+            let color = curve_color(*channel, palette);
+            paint_curve(context, samples, item.rect, color, palette);
+            paint_curve_points(context, points, *selected, item.rect, color, palette);
+        }
         ItemKind::Outline => context.draw_rectangle(item.rect, palette.text, 1.0),
         ItemKind::DragArea | ItemKind::PaintArea | ItemKind::CropPart(_) => {}
     }
@@ -441,27 +452,27 @@ fn paint_histogram(context: &mut dyn DrawContext, bins: &HistogramBins, bounds: 
     }
 }
 
-/// The tone curve as columns, with the diagonal of the neutral curve dotted over them.
-fn paint_curve(context: &mut dyn DrawContext, points: &[f32; 256], bounds: RectD, palette: &WorkspacePalette) {
-    context.fill_rectangle(bounds, palette.canvas);
-    // Opaque, and each column reaches into the next one: two half-covered edges in one pixel would show as stripes. The
-    // curve never falls, so the longer column on the right hides what reaches in.
-    let fill = ColorF {
-        r: 0.48,
-        g: 0.48,
-        b: 0.48,
-        a: 1.0,
-    };
-    let width = bounds.width / 256.0;
-    let mut x = bounds.x;
-    for &value in points {
-        let height = f64::from(value.clamp(0.0, 1.0)) * bounds.height;
-        if height > 0.0 {
-            let reach = (width + 1.0).min(bounds.right() - x);
-            context.fill_rectangle(rect(x, bounds.bottom() - height, reach, height), fill);
-        }
-        x += width;
+/// The colour of the curve of `channel`; the channels have the tints of the histogram.
+fn curve_color(channel: CurveChannel, palette: &WorkspacePalette) -> ColorF {
+    let tint = |r: f32, g: f32, b: f32| ColorF { r, g, b, a: 1.0 };
+    match channel {
+        CurveChannel::All => palette.text,
+        CurveChannel::Red => tint(0.9, 0.2, 0.2),
+        CurveChannel::Green => tint(0.2, 0.8, 0.2),
+        CurveChannel::Blue => tint(0.3, 0.4, 0.9),
     }
+}
+
+/// The graph: the diagonal of the neutral curve dotted, and over it the curve.
+fn paint_curve(
+    context: &mut dyn DrawContext,
+    samples: &[f32; 256],
+    bounds: RectD,
+    color: ColorF,
+    palette: &WorkspacePalette,
+) {
+    context.fill_rectangle(bounds, palette.canvas);
+    let bounds = curve::plot(bounds);
     for step in 1..16 {
         let share = f64::from(step) / 16.0;
         let dot = rect(
@@ -470,7 +481,52 @@ fn paint_curve(context: &mut dyn DrawContext, points: &[f32; 256], bounds: RectD
             2.0,
             2.0,
         );
-        context.fill_rectangle(dot, palette.text);
+        context.fill_rectangle(dot, palette.accent);
+    }
+    let width = bounds.width / 256.0;
+    let y_of = |value: f32| bounds.bottom() - f64::from(value.clamp(0.0, 1.0)) * bounds.height;
+    let mut x = bounds.x;
+    let mut before = y_of(samples[0]);
+    // One short upright piece per level, from the level before it: also a curve that falls steeply has no gap.
+    for &value in samples {
+        let y = y_of(value);
+        let top = (y.min(before) - 1.0).max(bounds.y);
+        let bottom = (y.max(before) + 1.0).min(bounds.bottom());
+        let reach = (width + 1.0).min(bounds.right() - x);
+        context.fill_rectangle(rect(x, top, reach, (bottom - top).max(0.0)), color);
+        before = y;
+        x += width;
+    }
+}
+
+/// The points of the curve as squares, the selected one larger in the accent colour.
+fn paint_curve_points(
+    context: &mut dyn DrawContext,
+    points: &[CurvePoint],
+    selected: Option<usize>,
+    bounds: RectD,
+    color: ColorF,
+    palette: &WorkspacePalette,
+) {
+    const POINT: f64 = 6.0;
+    const SELECTED: f64 = 10.0;
+    let share = |value: u16| f64::from(value) / f64::from(CURVE_UNIT);
+    let bounds = curve::plot(bounds);
+    for (index, &(input, output)) in points.iter().enumerate() {
+        let chosen = selected == Some(index);
+        let side = if chosen { SELECTED } else { POINT };
+        let square = rect(
+            bounds.x + share(input) * bounds.width - side / 2.0,
+            bounds.bottom() - share(output) * bounds.height - side / 2.0,
+            side,
+            side,
+        );
+        if chosen {
+            context.fill_rectangle(square, palette.accent);
+            context.draw_rectangle(square, palette.text, 1.0);
+        } else {
+            context.fill_rectangle(square, color);
+        }
     }
 }
 

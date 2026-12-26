@@ -719,7 +719,31 @@ fn the_classic_walk_passes_the_lens_values() {
     let listed: Vec<EditParam> = EditParam::ALL.into_iter().filter(|param| param.in_classic()).collect();
     assert_eq!(listed.len(), 53);
     assert_eq!(walk(true), listed);
-    assert_eq!(walk(false), EditParam::ALL.to_vec());
+    // The workspace draws the tone curve instead of listing its three values.
+    let curve = [EditParam::CurveLow, EditParam::CurveMiddle, EditParam::CurveHigh];
+    let drawn: Vec<EditParam> = EditParam::ALL
+        .into_iter()
+        .filter(|param| !curve.contains(param))
+        .collect();
+    assert_eq!(drawn.len(), 56);
+    assert_eq!(walk(false), drawn);
+    assert_eq!(
+        EditParam::Dehaze.neighbour_listed(1, false),
+        mix(MixAxis::Hue, MixBand::Red)
+    );
+    assert_eq!(
+        mix(MixAxis::Hue, MixBand::Red).neighbour_listed(-1, false),
+        EditParam::Dehaze
+    );
+    assert_eq!(
+        EditParam::Dehaze.neighbour_group_listed(1, false),
+        mix(MixAxis::Hue, MixBand::Red)
+    );
+    assert_eq!(
+        mix(MixAxis::Hue, MixBand::Red).neighbour_group_listed(-1, false),
+        EditParam::Clarity
+    );
+    assert_eq!(EditParam::Dehaze.neighbour_listed(1, true), EditParam::CurveLow);
 
     assert_eq!(
         EditParam::CropRatio.neighbour_listed(-1, true),

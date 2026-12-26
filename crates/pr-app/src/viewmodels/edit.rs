@@ -2,12 +2,13 @@
 //! which parameter a key changes and by how much, and which recipes still wait to be stored.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::Duration;
 
 use pr_core::edit::recipe::{
-    CROP_OFFSET_LIMIT, CROP_SIZE_FULL, ColorMix, CropRecipe, EXPOSURE_LIMIT, EditRecipe, LENS_MIDPOINT_LIMIT,
-    RAW_EXPOSURE_LIMIT, RAW_RECOVERY_LIMIT, RawRecipe, SHARPEN_LIMIT, SHARPEN_RADIUS_MAX, SHARPEN_RADIUS_MIN,
-    SLIDER_LIMIT, STRAIGHTEN_LIMIT,
+    CROP_OFFSET_LIMIT, CROP_SIZE_FULL, CURVE_UNIT, ColorMix, CropRecipe, Curves, DevelopTone, EXPOSURE_LIMIT,
+    EditRecipe, LENS_MIDPOINT_LIMIT, PointCurve, RAW_EXPOSURE_LIMIT, RAW_RECOVERY_LIMIT, RawRecipe, SHARPEN_LIMIT,
+    SHARPEN_RADIUS_MAX, SHARPEN_RADIUS_MIN, SLIDER_LIMIT, STRAIGHTEN_LIMIT, legacy_points,
 };
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::text::eq_ignore_case;
@@ -42,6 +43,77 @@ pub enum MixAxis {
 
 impl MixAxis {
     pub const ALL: [Self; 3] = [Self::Hue, Self::Saturation, Self::Luminance];
+}
+
+/// A point of a tone curve, `(input, output)` in ten-thousandths.
+pub type CurvePoint = (u16, u16);
+
+/// Which tone curve the graph of the workspace shows and changes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CurveChannel {
+    #[default]
+    All,
+    Red,
+    Green,
+    Blue,
+}
+
+impl CurveChannel {
+    pub const ALL: [Self; 4] = [Self::All, Self::Red, Self::Green, Self::Blue];
+
+    /// The curve of free points of the channel.
+    pub fn stored(self, curves: &Curves) -> &PointCurve {
+        match self {
+            Self::All => &curves.all,
+            Self::Red => &curves.red,
+            Self::Green => &curves.green,
+            Self::Blue => &curves.blue,
+        }
+    }
+
+    fn stored_mut(self, curves: &mut Curves) -> &mut PointCurve {
+        match self {
+            Self::All => &mut curves.all,
+            Self::Red => &mut curves.red,
+            Self::Green => &mut curves.green,
+            Self::Blue => &mut curves.blue,
+        }
+    }
+
+    /// The points the graph shows: those of the channel, else those of the older curve (all channels only), else the
+    /// two ends.
+    pub fn points(self, tone: &DevelopTone) -> Vec<CurvePoint> {
+        let stored = tone.curves.as_deref().map(|curves| self.stored(curves));
+        if let Some(curve) = stored.filter(|curve| !curve.is_empty()) {
+            return curve.0.clone();
+        }
+        if self == Self::All && tone.curve != [0; 3] {
+            return legacy_points(tone.curve).0;
+        }
+        vec![(0, 0), (CURVE_UNIT, CURVE_UNIT)]
+    }
+
+    /// The channel has a curve of its own.
+    pub fn is_edited(self, tone: &DevelopTone) -> bool {
+        tone.curves
+            .as_deref()
+            .is_some_and(|curves| !self.stored(curves).is_empty())
+            || (self == Self::All && tone.curve != [0; 3])
+    }
+
+    /// `recipe` with `points` as the curve of the channel; none, or the two ends alone, takes the curve away. For all
+    /// channels the older curve goes in the same step.
+    #[must_use]
+    pub fn with_points(self, mut recipe: EditRecipe, points: Vec<CurvePoint>) -> EditRecipe {
+        let mut curves = recipe.develop.curves.as_deref().cloned().unwrap_or_default();
+        *self.stored_mut(&mut curves) = PointCurve(points).normalized();
+        if self == Self::All {
+            recipe.develop.curve = [0; 3];
+        }
+        recipe.develop.curves = Some(Arc::new(curves));
+        // Drops the curves when all are empty.
+        recipe.clamped()
+    }
 }
 
 /// A colour range of the colour mix.
@@ -231,21 +303,31 @@ impl EditParam {
         )
     }
 
-    /// [`Self::neighbour`], past the values the Classic layout does not list when `classic`.
+    /// Whether the layout (`classic` or the workspace) lists the value: the workspace draws the tone curve instead of
+    /// offering its three values.
+    pub fn listed(self, classic: bool) -> bool {
+        if classic {
+            self.in_classic()
+        } else {
+            !matches!(self, Self::CurveLow | Self::CurveMiddle | Self::CurveHigh)
+        }
+    }
+
+    /// [`Self::neighbour`], past the values the layout does not list.
     #[must_use]
     pub fn neighbour_listed(self, delta: i32, classic: bool) -> Self {
         let mut to = self.neighbour(delta);
-        while classic && !to.in_classic() && to.neighbour(delta) != to {
+        while !to.listed(classic) && to.neighbour(delta) != to {
             to = to.neighbour(delta);
         }
         to
     }
 
-    /// [`Self::neighbour_group`], past the groups the Classic layout does not list when `classic`.
+    /// [`Self::neighbour_group`], past the groups the layout does not list.
     #[must_use]
     pub fn neighbour_group_listed(self, delta: i32, classic: bool) -> Self {
         let mut to = self.neighbour_group(delta);
-        while classic && !to.in_classic() && to.neighbour_group(delta) != to {
+        while !to.listed(classic) && to.neighbour_group(delta) != to {
             to = to.neighbour_group(delta);
         }
         to

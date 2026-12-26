@@ -507,7 +507,8 @@ fn every_chosen_value_is_scrolled_into_view_at_each_size_and_language() {
     settle(&mut env);
     let sizes = [(320.0, 240.0), (960.0, 500.0), (1024.0, 720.0)];
     let mut uis: Vec<[PanelUi; 2]> = sizes.iter().map(|_| Default::default()).collect();
-    for param in EditParam::ALL {
+    // The workspace draws the tone curve: its three values are not walked.
+    for param in EditParam::ALL.into_iter().filter(|param| param.listed(false)) {
         assert_eq!(env.vm.edit_param(), Some(param));
         for (&(width, height), pair) in sizes.iter().zip(&mut uis) {
             for (language, ui) in ["en", "vi"].into_iter().zip(pair) {

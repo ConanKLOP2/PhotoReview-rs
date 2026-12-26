@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use crate::input::primitives::{PointD, RectD};
+use crate::viewmodels::edit::{CurveChannel, CurvePoint};
 
 use super::covers;
 use super::crop::CropPart;
@@ -65,9 +66,14 @@ pub enum ItemKind {
     Histogram {
         bins: Arc<HistogramBins>,
     },
-    /// The graph of the tone curve: the output, 0..=1, at each input level. It takes no pointer.
-    Curve {
-        points: Arc<[f32; 256]>,
+    /// The graph of the tone curve of `channel`, a square: the output, 0..=1, at each input level, and the points the
+    /// pointer selects, adds and drags.
+    CurveEditor {
+        samples: Arc<[f32; 256]>,
+        points: Vec<CurvePoint>,
+        /// The index in `points`.
+        selected: Option<usize>,
+        channel: CurveChannel,
     },
     /// A colour label button; `rgb` is `0xRRGGBB`.
     Swatch {
@@ -111,17 +117,14 @@ pub enum IconKind {
 impl ItemKind {
     /// Reacts to the pointer.
     pub fn is_interactive(&self) -> bool {
-        !matches!(
-            self,
-            Self::Label { .. } | Self::Histogram { .. } | Self::Curve { .. } | Self::Outline
-        )
+        !matches!(self, Self::Label { .. } | Self::Histogram { .. } | Self::Outline)
     }
 
     /// Follows the pointer while the left button is held.
     pub fn drags(&self) -> bool {
         matches!(
             self,
-            Self::Slider { .. } | Self::DragArea | Self::PaintArea | Self::CropPart(_)
+            Self::Slider { .. } | Self::DragArea | Self::PaintArea | Self::CropPart(_) | Self::CurveEditor { .. }
         )
     }
 

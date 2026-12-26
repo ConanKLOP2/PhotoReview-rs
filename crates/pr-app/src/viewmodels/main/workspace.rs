@@ -386,9 +386,10 @@ impl MainViewModel {
             result.merge(self.clear_selection());
             // Classic has no list for the result.
             result.merge(self.cancel_library_search());
-            result.merge(self.leave_unlisted_param());
+            result.merge(self.leave_unlisted_param(true));
             LayoutChoice::Classic
         } else {
+            result.merge(self.leave_unlisted_param(false));
             LayoutChoice::Workspace
         };
         self.workspace.settings.layout = next;
