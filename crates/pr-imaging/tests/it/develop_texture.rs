@@ -1,5 +1,8 @@
-//! Rust-only (Develop): surface detail as part of a `Look`.
+//! Rust-only (Develop): surface detail as part of a `Look`, of the whole photo and of a mask.
 
+use std::sync::Arc;
+
+use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
 use pr_imaging::develop::render::render_look;
 use pr_imaging::develop::{DevelopTone, Look, Presence};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
@@ -105,4 +108,126 @@ fn no_value_and_a_small_picture_change_nothing() {
             .expect("render")
             .is_some()
     );
+}
+
+#[derive(Clone, Copy)]
+enum Where {
+    Everywhere,
+    Nowhere,
+    Left,
+}
+
+/// The global surface detail `global` and a mask that adds `added` at `place`.
+fn masked(global: i32, place: Where, added: i32) -> Look {
+    // Two equal ends weigh nothing, so inverted it is everywhere.
+    let (from, to, invert) = match place {
+        Where::Everywhere => (0, 0, true),
+        Where::Nowhere => (0, 0, false),
+        Where::Left => (49_999, 50_001, false),
+    };
+    let mask = Arc::new(Mask {
+        on: true,
+        invert,
+        shape: Shape::Linear {
+            from: Point { x: from, y: 0 },
+            to: Point { x: to, y: 0 },
+        },
+        range: None,
+        tone: MaskTone {
+            texture: added,
+            ..MaskTone::default()
+        },
+    });
+    Look {
+        locals: Some(Arc::new(Locals {
+            masks: vec![mask],
+            spots: Vec::new(),
+            removals: Vec::new(),
+        })),
+        ..texture(global)
+    }
+}
+
+fn shown(src: &PixelBuffer, look: &Look) -> Vec<u8> {
+    let rendered = render_look(src, look).expect("render");
+    rendered.as_ref().unwrap_or(src).bytes().expect("bytes").to_vec()
+}
+
+#[test]
+fn a_mask_of_weight_one_gives_the_picture_of_the_summed_and_clamped_global_value() {
+    let src = image(1024, 16, stripes);
+    for (global, added, summed) in [
+        (0, 60, 60),
+        (0, -70, -70),
+        (20, 30, 50),
+        (70, 70, 100),
+        (-70, -70, -100),
+    ] {
+        let picture = shown(&src, &masked(global, Where::Everywhere, added));
+
+        assert!(picture == shown(&src, &texture(summed)), "{global} and {added}");
+        assert!(
+            picture != shown(&src, &texture(0)),
+            "{global} and {added} change the picture"
+        );
+    }
+    assert!(shown(&src, &masked(50, Where::Everywhere, -50)) == shown(&src, &texture(0)));
+}
+
+#[test]
+fn a_mask_of_weight_zero_changes_no_byte() {
+    let src = image(1024, 16, stripes);
+    for global in [0, 40] {
+        assert!(shown(&src, &masked(global, Where::Nowhere, -100)) == shown(&src, &texture(global)));
+    }
+}
+
+/// Above a megapixel the rows are painted in bands by several threads.
+#[test]
+fn masked_surface_detail_does_not_depend_on_the_bands() {
+    let large = image(1536, 720, stripes);
+    let small = image(1536, 8, stripes);
+    let look = masked(0, Where::Left, -100);
+
+    let large_shown = shown(&large, &look);
+    let small_shown = shown(&small, &look);
+
+    assert!(small_shown != small.bytes().expect("bytes"));
+    let row = &small_shown[..1536 * 4];
+    assert!(large_shown.chunks_exact(1536 * 4).all(|other| other == row));
+}
+
+#[test]
+fn softening_takes_out_faint_texture_and_keeps_most_of_a_strong_edge() {
+    let faint = image(1024, 16, |x| if x % 4 < 2 { 127 } else { 129 });
+    let edge = image(1024, 16, |x| if x < 512 { 78 } else { 178 });
+    let look = masked(0, Where::Everywhere, -100);
+
+    let softened = shown(&faint, &look);
+    let total = |bytes: &[u8]| -> u64 {
+        bytes[100 * 4..900 * 4]
+            .iter()
+            .step_by(4)
+            .map(|&value| u64::from(value.abs_diff(128)))
+            .sum()
+    };
+    assert!(total(&softened) * 2 < total(faint.bytes().expect("bytes")));
+
+    // The two pixels at the edge move by about 11 levels each, those from 5 away not at all.
+    let kept = shown(&edge, &look);
+    let level = |x: usize| kept[x * 4];
+    assert!(level(512) - level(511) >= 76, "{} {}", level(511), level(512));
+    for (x, expected) in [(100, 78), (506, 78), (517, 178), (900, 178)] {
+        assert!(level(x).abs_diff(expected) < 2, "{x}: {}", level(x));
+    }
+}
+
+#[test]
+fn a_small_preview_leaves_the_surface_detail_of_a_mask_out() {
+    let small = image(311, 200, stripes);
+    let large = image(312, 200, stripes);
+    let look = masked(0, Where::Everywhere, -100);
+
+    assert!(shown(&small, &look) == small.bytes().expect("bytes"));
+    assert!(shown(&large, &look) != large.bytes().expect("bytes"));
 }

@@ -11,14 +11,14 @@ use pr_app::input::primitives::{KeyModifiers, PointD, RectD};
 use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
 use pr_app::input::shortcut_router::{RouteState, ShortcutRouter, SurveyKeys, WorkspaceKeys};
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
-use pr_app::viewmodels::main::{MaskDrag, MaskKind, MaskValue, WorkspaceStore};
+use pr_app::viewmodels::main::{MASK_PARAMS, MaskDrag, MaskKind, MaskValue, WorkspaceStore};
 use pr_app::workspace::builder::PanelBuilder;
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::WorkspaceView;
 use pr_app::workspace::panels::mask_overlay::{self, MaskHandle, dragged_shape, handle_on_screen, handle_position};
 use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot};
 use pr_app::workspace::scene::{ItemKind, SceneItem, WidgetId};
-use pr_core::edit::local::{MAX_MASKS, Point, Shape};
+use pr_core::edit::local::{MAX_MASKS, MaskTone, Point, Shape};
 use pr_core::edit::recipe::{CropRecipe, EditRecipe, Geometry};
 use pr_core::edit::store::Fingerprint;
 use pr_core::library::json_store::StoreError;
@@ -895,13 +895,16 @@ fn the_mask_texts_are_in_both_languages() {
 fn sharpness_noise_and_local_contrast_of_a_mask_go_both_ways_and_are_in_the_panel() {
     let mut env = masking();
     let (photo, epoch) = target(&env);
-    for (at, to) in [(9, -999), (10, 999), (11, -30)] {
+    for (at, to) in [(9, -999), (10, 999), (11, -30), (12, -40)] {
         env.vm.set_mask_value(&photo, epoch, 0, MaskValue::Tone(at), to, false);
     }
     settle(&mut env);
 
     let tone = env.vm.masks()[0].tone;
-    assert_eq!((tone.sharpness, tone.noise, tone.clarity), (-100, 100, -30));
+    assert_eq!(
+        (tone.sharpness, tone.noise, tone.clarity, tone.texture),
+        (-100, 100, -30, -40)
+    );
     let snapshot = panels::read(PanelKind::Masks, &env.vm, &ShellSnapshot::default());
     let mut builder = PanelBuilder::new(PanelKind::Masks.owner(), AREA, "en");
     panels::build(&snapshot, &mut builder);
@@ -911,7 +914,12 @@ fn sharpness_noise_and_local_contrast_of_a_mask_go_both_ways_and_are_in_the_pane
             .iter()
             .any(|item| matches!(&item.kind, ItemKind::Label { text } if text == label))
     };
-    for label in ["Sharpening -100", "Noise reduction 100", "Local contrast -30"] {
+    for label in [
+        "Sharpening -100",
+        "Noise reduction 100",
+        "Local contrast -30",
+        "Surface detail -40",
+    ] {
         assert!(has(label), "{label}");
     }
     let lowest = items
@@ -919,7 +927,9 @@ fn sharpness_noise_and_local_contrast_of_a_mask_go_both_ways_and_are_in_the_pane
         .filter(|item| matches!(&item.kind, ItemKind::Slider { min, .. } if *min == -100.0))
         .count();
     // Every slider but exposure (-200) goes down to -100.
-    assert_eq!(lowest, 11);
+    assert_eq!(lowest, 12);
+    // The codes of the slider labels and of the sliders are 16 apart.
+    const { assert!(MASK_PARAMS.len() <= 16) };
 }
 
 #[test]
@@ -939,4 +949,136 @@ fn a_mask_of_the_whole_photo_has_no_handles_and_no_drag_moves_it() {
         to: PointD { x: 0.8, y: 0.9 },
     };
     assert_eq!(dragged_shape(&Shape::All, place, &look, size), Shape::All);
+}
+
+/// Every label and button of the panel `kind`.
+fn panel_texts(env: &MainEnv, kind: PanelKind) -> Vec<String> {
+    let snapshot = panels::read(kind, &env.vm, &ShellSnapshot::default());
+    let mut builder = PanelBuilder::new(kind.owner(), AREA, "en");
+    panels::build(&snapshot, &mut builder);
+    let items = builder.finish(false).items;
+    items
+        .into_iter()
+        .filter_map(|item| match item.kind {
+            ItemKind::Button { text, .. } | ItemKind::Label { text } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+fn click_retouch(env: &mut MainEnv, label: &str) {
+    let snapshot = panels::read(PanelKind::Retouch, &env.vm, &ShellSnapshot::default());
+    let mut builder = PanelBuilder::new(PanelKind::Retouch.owner(), AREA, "en");
+    panels::build(&snapshot, &mut builder);
+    let item = builder
+        .finish(false)
+        .items
+        .into_iter()
+        .find(|item| matches!(&item.kind, ItemKind::Button { text, .. } if text == label))
+        .unwrap_or_else(|| panic!("no button {label}"));
+    let outcome = Outcome::Click {
+        id: item.id,
+        at: PointD {
+            x: item.rect.x,
+            y: item.rect.y,
+        },
+        ctrl: false,
+        shift: false,
+    };
+    let action = panels::action(&outcome, Some(item.rect), &snapshot).expect("an action");
+    panels::apply(&mut env.vm, &action);
+    settle(env);
+}
+
+#[test]
+fn each_portrait_button_adds_a_brush_mask_with_its_values_as_one_step() {
+    let none = MaskTone::default();
+    let cases = [
+        (
+            "Soften skin",
+            MaskTone {
+                texture: -70,
+                clarity: -15,
+                ..none
+            },
+            3_000,
+        ),
+        (
+            "Whiten teeth",
+            MaskTone {
+                saturation: -40,
+                exposure: 20,
+                ..none
+            },
+            600,
+        ),
+        (
+            "Brighten eyes",
+            MaskTone {
+                exposure: 30,
+                clarity: 20,
+                sharpness: 20,
+                ..none
+            },
+            600,
+        ),
+        (
+            "Red eye",
+            MaskTone {
+                saturation: -100,
+                exposure: -100,
+                ..none
+            },
+            600,
+        ),
+    ];
+    let hint = workspace_texts::text_for("en", WorkspaceText::PortraitHint);
+    for (label, tone, radius) in cases {
+        let mut env = editing();
+        click_retouch(&mut env, label);
+
+        let masks = env.vm.masks();
+        assert_eq!(masks.len(), 1, "{label}");
+        assert!(matches!(&masks[0].shape, Shape::Brush { strokes } if strokes.is_empty()));
+        assert_eq!(masks[0].tone, tone, "{label}");
+        assert_eq!(
+            env.vm.brush().map(|brush| (brush.radius, brush.softness, brush.flow)),
+            Some((radius, 50, 100)),
+            "{label}"
+        );
+        assert_eq!(states(&env), 2, "{label}");
+        assert!(panel_texts(&env, PanelKind::Retouch).contains(&hint), "{label}");
+
+        env.vm.edit_undo();
+        settle(&mut env);
+        assert!(env.vm.masks().is_empty(), "{label}");
+        assert!(!panel_texts(&env, PanelKind::Retouch).contains(&hint), "{label}");
+    }
+}
+
+#[test]
+fn a_brush_without_those_values_has_no_pointer_to_the_masks_panel() {
+    let mut env = editing();
+    add(&mut env, MaskKind::Brush);
+
+    let hint = workspace_texts::text_for("en", WorkspaceText::PortraitHint);
+    assert!(!panel_texts(&env, PanelKind::Retouch).contains(&hint));
+}
+
+#[test]
+fn the_portrait_brush_texts_are_in_both_languages() {
+    for text in [
+        WorkspaceText::SoftSkin,
+        WorkspaceText::SoftSkinTip,
+        WorkspaceText::WhitenTeeth,
+        WorkspaceText::BrightenEyes,
+        WorkspaceText::RedEye,
+        WorkspaceText::PortraitHint,
+    ] {
+        let (en, vi) = (
+            workspace_texts::text_for("en", text),
+            workspace_texts::text_for("vi", text),
+        );
+        assert!(!en.is_empty() && !vi.is_empty() && en != vi, "{text:?}");
+    }
 }

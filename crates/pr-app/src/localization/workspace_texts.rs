@@ -167,6 +167,14 @@ pub enum WorkspaceText {
     SpotNoSource,
     /// A history step that changed the spots.
     SpotRemoval,
+    /// The portrait brush buttons of the Retouch panel, the first with its tooltip.
+    SoftSkin,
+    SoftSkinTip,
+    WhitenTeeth,
+    BrightenEyes,
+    RedEye,
+    /// The line of the Retouch panel while a portrait brush is selected.
+    PortraitHint,
     /// The button and menu entry that set light and colour from the photo.
     AutoTone,
     /// The button that sets the white balance from the photo.
@@ -307,6 +315,12 @@ impl WorkspaceText {
         Self::SpotsFull,
         Self::SpotNoSource,
         Self::SpotRemoval,
+        Self::SoftSkin,
+        Self::SoftSkinTip,
+        Self::WhitenTeeth,
+        Self::BrightenEyes,
+        Self::RedEye,
+        Self::PortraitHint,
         Self::AutoTone,
         Self::AutoBalance,
         Self::AutoSelected,
@@ -447,6 +461,15 @@ fn english(text: WorkspaceText) -> String {
         WorkspaceText::SpotsFull => format!("A photo can hold up to {MAX_SPOTS} spots"),
         WorkspaceText::SpotNoSource => "No source to copy from was found for this spot".to_owned(),
         WorkspaceText::SpotRemoval => "Spot removal".to_owned(),
+        WorkspaceText::SoftSkin => "Soften skin".to_owned(),
+        WorkspaceText::SoftSkinTip => {
+            "Paint over skin to soften it. It works on brightness detail only and does not even out red patches."
+                .to_owned()
+        }
+        WorkspaceText::WhitenTeeth => "Whiten teeth".to_owned(),
+        WorkspaceText::BrightenEyes => "Brighten eyes".to_owned(),
+        WorkspaceText::RedEye => "Red eye".to_owned(),
+        WorkspaceText::PortraitHint => "Its values are under Masks".to_owned(),
         WorkspaceText::AutoTone => "Auto".to_owned(),
         WorkspaceText::AutoBalance => "Auto white balance".to_owned(),
         WorkspaceText::AutoSelected => "Auto for the selected photos".to_owned(),
@@ -587,6 +610,14 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::SpotsFull => format!("Mỗi ảnh chỉ có tối đa {MAX_SPOTS} vết"),
         WorkspaceText::SpotNoSource => "Không tìm được vùng nguồn cho vết này".to_owned(),
         WorkspaceText::SpotRemoval => "Xoá vết".to_owned(),
+        WorkspaceText::SoftSkin => "Làm mịn da".to_owned(),
+        WorkspaceText::SoftSkinTip => {
+            "Tô lên da để làm mịn. Chỉ tác động lên chi tiết sáng tối, không làm đều các mảng đỏ.".to_owned()
+        }
+        WorkspaceText::WhitenTeeth => "Làm trắng răng".to_owned(),
+        WorkspaceText::BrightenEyes => "Làm sáng mắt".to_owned(),
+        WorkspaceText::RedEye => "Khử mắt đỏ".to_owned(),
+        WorkspaceText::PortraitHint => "Thông số nằm ở mục Vùng chỉnh".to_owned(),
         WorkspaceText::AutoTone => "Tự động".to_owned(),
         WorkspaceText::AutoBalance => "Cân bằng trắng tự động".to_owned(),
         WorkspaceText::AutoSelected => "Tự động cho các ảnh đã chọn".to_owned(),

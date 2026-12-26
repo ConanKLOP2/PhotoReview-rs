@@ -24,8 +24,9 @@
 //! source whose long side is below [`TEXTURE_MIN_LONG_SIDE`]. The saturation of the masks joins the global one in the
 //! colour stage, pixel by pixel.
 //!
-//! The sharpness, noise and local contrast of the masks join the global values in [`Clarity`] and the detail stage, by
-//! the place of each pixel; a mask that has only sharpness or noise does not move noise reduction in front.
+//! The sharpness, noise, local contrast and surface detail of the masks join the global values in [`Clarity`],
+//! [`Texture`] and the detail stage, by the place of each pixel; a mask that has only sharpness or noise does not move
+//! noise reduction in front. Surface detail of the masks is left out of a small source as the global one is.
 //!
 //! Distortion and colour edges of the lens are part of the shaping, and a purple fringe is greyed on the finished
 //! buffer, before the detail stage.
@@ -169,7 +170,10 @@ impl Planes {
                 Some(masks) => Clarity::with_masks(analysis, clarity, masks),
                 None => Clarity::new(analysis, clarity),
             }),
-            texture: self.texture.as_deref().and_then(|band| Texture::new(band, texture)),
+            texture: self.texture.as_deref().and_then(|band| match plan.masks.as_ref() {
+                Some(masks) => Texture::with_masks(band, texture, masks),
+                None => Texture::new(band, texture),
+            }),
             falloff: plan.falloff.as_ref(),
             masks: plan.masks.as_ref(),
             local,
@@ -503,6 +507,8 @@ struct Plan {
     presence: Presence,
     /// A mask adds to the local contrast or takes from it.
     masked_clarity: bool,
+    /// A mask adds to the surface detail or takes from it, on a source large enough for it.
+    masked_texture: bool,
     /// Noise reduction that runs before everything else; without a stage of [`Stages`] it is part of `detail`.
     noise_first: Option<DetailPlan>,
     planes: PlaneKey,
@@ -546,7 +552,8 @@ impl Plan {
         let color = ColorTable::of(&look.develop);
         let grade = GradeTable::of(&look.develop.grading);
         let mut presence = look.develop.presence.clamped();
-        if src.width().max(src.height()) < TEXTURE_MIN_LONG_SIDE {
+        let textured = src.width().max(src.height()) >= TEXTURE_MIN_LONG_SIDE;
+        if !textured {
             presence.texture = 0;
         }
         let falloff = Falloff::of(
@@ -583,10 +590,12 @@ impl Plan {
             (develop.saturation, develop.vibrance)
         });
         let masked_clarity = masks.as_ref().is_some_and(|masks| masks.asks(DetailValue::Clarity));
+        let masked_texture = textured && masks.as_ref().is_some_and(|masks| masks.asks(DetailValue::Texture));
         // Some pixels change by their place, before the tone.
         let local = !presence.is_neutral()
             || falloff.is_some()
             || masked_clarity
+            || masked_texture
             || masks.as_ref().is_some_and(MaskStage::paints);
         let shape = look.geometry.clamped();
         let (full, rect) = look.kept(src.width(), src.height());
@@ -643,6 +652,7 @@ impl Plan {
             local_color,
             presence,
             masked_clarity,
+            masked_texture,
             noise_first,
             planes,
             mix,
@@ -730,6 +740,8 @@ impl Plan {
         let plane_bytes = 4 * (PLANE_LONG_SIDE * PLANE_LONG_SIDE) as i64;
         // The planes of clarity are needed where only a mask asks for it.
         let clarity = if self.masked_clarity { 1 } else { clarity };
+        // So is the band of texture.
+        let texture = if self.masked_texture { 1 } else { texture };
         Ok(Planes {
             haze: self.analysis(dehaze, cached, plane_bytes, || Haze::of(base, cancel))?,
             clarity: self.analysis(clarity, cached, plane_bytes, || Analysis::of(base, cancel))?,

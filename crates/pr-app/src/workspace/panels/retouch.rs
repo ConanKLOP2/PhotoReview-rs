@@ -1,14 +1,15 @@
 //! Rust-only (no C# counterpart): the Retouch panel of Develop, above the Masks panel: the button of the spot tool and,
 //! while it is open, the number of spots, the sliders of the selected one (without one of the next), its switches, the
 //! rings' visibility and "Done". The rings
-//! and handles on the photo are [`super::mask_overlay`].
+//! and handles on the photo are [`super::mask_overlay`]. Below them four buttons add a brush mask with preset values; its
+//! sliders are those of the [`super::masks`] panel.
 
 use pr_core::edit::local::{LOCAL_FEATHER_MAX, SPOT_RADIUS_MAX, SPOT_RADIUS_MIN, SpotMode};
 use pr_imaging::develop::spot::{FEATHER_DEFAULT, OPACITY_MAX, RADIUS_DEFAULT};
 
 use crate::input::primitives::RectD;
 use crate::localization::workspace_texts::{self, WorkspaceText};
-use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions, SpotSettings, SpotValue};
+use crate::viewmodels::main::{ChangeSet, MainViewModel, MaskKind, Revisions, SpotSettings, SpotValue};
 use crate::workspace::builder::{GAP, PanelBuilder, ROW};
 use crate::workspace::interact::Outcome;
 use crate::workspace::panels::develop::{self, Target};
@@ -30,6 +31,9 @@ const OVERLAY_CODE: u32 = 11;
 const DONE_CODE: u32 = 12;
 const SIZE_CODE: u32 = 13;
 const SIZE_LABEL_CODE: u32 = 14;
+/// The first of the buttons of [`MaskKind::PORTRAIT`].
+const PORTRAIT_CODE: u32 = 16;
+const PORTRAIT_HINT_CODE: u32 = 20;
 
 /// The selected spot.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +62,8 @@ pub struct Snapshot {
     pub target: Option<Target>,
     /// `None` while the spot tool is closed.
     pub spotting: Option<Spotting>,
+    /// The selected mask is one of the portrait brushes.
+    pub portrait: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -70,6 +76,8 @@ pub struct Action {
 pub enum Command {
     /// Opens or closes the spot tool.
     Spot,
+    /// Adds a portrait brush.
+    Portrait(MaskKind),
     SpotMode(usize, SpotMode),
     SpotDelete(usize),
     /// The spot, `None` for the next one only.
@@ -122,6 +130,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     Snapshot {
         target: Some(target),
         spotting,
+        portrait: vm.portrait_mask_selected(),
     }
 }
 
@@ -137,6 +146,39 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     out.tooltip(target.index(TOOL_CODE), tip);
     if let Some(spotting) = &snapshot.spotting {
         build_spots(spotting, target, out);
+    }
+    build_portrait(snapshot.portrait, target, out);
+}
+
+fn build_portrait(selected: bool, target: &Target, out: &mut PanelBuilder<'_>) {
+    const TEXTS: [WorkspaceText; 4] = [
+        WorkspaceText::SoftSkin,
+        WorkspaceText::WhitenTeeth,
+        WorkspaceText::BrightenEyes,
+        WorkspaceText::RedEye,
+    ];
+    let mut area = RectD::default();
+    for (at, label) in (0_u32..).zip(TEXTS) {
+        let right = at % 2 == 1;
+        if !right {
+            area = out.row(ROW);
+        }
+        let width = ((area.width - GAP) / 2.0).max(0.0);
+        let x = if right { area.right() - width } else { area.x };
+        let text = out.text(label);
+        masks::button(
+            out,
+            target.index(PORTRAIT_CODE + at),
+            RectD { x, width, ..area },
+            text,
+            false,
+        );
+    }
+    let tip = out.text(WorkspaceText::SoftSkinTip);
+    out.tooltip(target.index(PORTRAIT_CODE), tip);
+    if selected {
+        let hint = out.text(WorkspaceText::PortraitHint);
+        out.label(target.index(PORTRAIT_HINT_CODE), hint);
     }
 }
 
@@ -244,7 +286,10 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
             DELETE_CODE => Command::SpotDelete(selected()?),
             OVERLAY_CODE => Command::Overlay,
             DONE_CODE => Command::Done,
-            _ => return None,
+            _ => {
+                let at = usize::try_from(code.checked_sub(PORTRAIT_CODE)?).ok()?;
+                Command::Portrait(*MaskKind::PORTRAIT.get(at)?)
+            }
         }
     };
     Some(Action {
@@ -266,6 +311,7 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
     let epoch = *folder_epoch;
     match action.command {
         Command::Spot => vm.toggle_spot_tool(photo, epoch),
+        Command::Portrait(kind) => vm.add_mask(photo, epoch, kind),
         Command::SpotMode(index, mode) => vm.set_spot_mode(photo, epoch, index, mode),
         Command::SpotDelete(index) => vm.delete_spot(photo, epoch, index),
         Command::SpotSet(index, value, to) => vm.set_spot_value(photo, epoch, index, value, to, false),

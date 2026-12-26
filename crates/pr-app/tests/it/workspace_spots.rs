@@ -639,7 +639,10 @@ fn the_panel_opens_the_tool_says_its_limit_and_switches_the_mode() {
 #[test]
 fn the_retouch_panel_has_the_rows_of_the_open_tool_only() {
     let (mut env, _) = editing(EditRecipe::default());
-    assert_eq!(texts(&env, PanelKind::Retouch), ["Spot"]);
+    assert_eq!(
+        texts(&env, PanelKind::Retouch),
+        ["Spot", "Soften skin", "Whiten teeth", "Brighten eyes", "Red eye"]
+    );
 
     press_button(&mut env, "Spot");
     place(&mut env, 0.25, 0.5);

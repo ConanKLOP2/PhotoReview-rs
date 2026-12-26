@@ -20,7 +20,8 @@
 //!
 //! `v` is the smallest version the content needs: 1 linear and radial masks, 2 spots, 3 brush, 4 a mask that changes
 //! sharpness, noise or local contrast (`sharpness`, `noise`, `clarity` in its `tone`), 5 a mask with a `range` or
-//! the shape `{"type": "all"}`, 6 a mask of the shape `picture` or a removal, 7 more than 64 spots. A build reads nothing
+//! the shape `{"type": "all"}`, 6 a mask of the shape `picture` or a removal, 7 more than 64 spots, 8 a mask that changes
+//! surface detail (`texture` in its `tone`). A build reads nothing
 //! above [`NEWEST_LOCALS_VERSION`], which rises only together with the code that draws the content. Another version, key
 //! or type, or more than a limit, makes the whole object [`Unreadable`]: nothing is ever left out of it. A number out of
 //! its range is clamped.
@@ -57,13 +58,14 @@ use super::recipe::{AI_NOISE_STRENGTH_MAX, EXPOSURE_LIMIT, RawRecipe, SLIDER_LIM
 use super::store::{Fingerprint, hex, unhex};
 
 /// The newest version of the stored form this build draws, so reads and writes.
-pub const NEWEST_LOCALS_VERSION: u32 = 7;
+pub const NEWEST_LOCALS_VERSION: u32 = 8;
 const VERSION_SPOTS: u32 = 2;
 const VERSION_BRUSH: u32 = 3;
 const VERSION_DETAIL: u32 = 4;
 const VERSION_RANGE: u32 = 5;
 const VERSION_PICTURES: u32 = 6;
 const VERSION_MANY_SPOTS: u32 = 7;
+const VERSION_MASK_TEXTURE: u32 = 8;
 /// Most spots a form below [`VERSION_MANY_SPOTS`] holds.
 const FEW_SPOTS: usize = 64;
 
@@ -154,7 +156,7 @@ const CLONE: &str = "clone";
 const TARGET: &str = "target";
 const SOURCE: &str = "source";
 const OPACITY: &str = "opacity";
-const TONE_KEYS: [&str; 12] = [
+const TONE_KEYS: [&str; 13] = [
     "exposure",
     "temperature",
     "tint",
@@ -167,6 +169,7 @@ const TONE_KEYS: [&str; 12] = [
     "sharpness",
     "noise",
     "clarity",
+    "texture",
 ];
 
 /// A position on the upright source.
@@ -380,11 +383,13 @@ pub struct MaskTone {
     pub noise: i32,
     /// Added to the local contrast.
     pub clarity: i32,
+    /// Added to the surface detail.
+    pub texture: i32,
 }
 
 impl MaskTone {
     /// In the order of [`TONE_KEYS`].
-    fn values(self) -> [i32; 12] {
+    fn values(self) -> [i32; 13] {
         [
             self.exposure,
             self.temperature,
@@ -398,11 +403,12 @@ impl MaskTone {
             self.sharpness,
             self.noise,
             self.clarity,
+            self.texture,
         ]
     }
 
     /// From values in the order of [`TONE_KEYS`], each clamped to its range.
-    fn from_values(values: [i32; 12]) -> Self {
+    fn from_values(values: [i32; 13]) -> Self {
         let [
             exposure,
             temperature,
@@ -416,6 +422,7 @@ impl MaskTone {
             sharpness,
             noise,
             clarity,
+            texture,
         ] = values;
         let share = |value: i32| value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
         Self {
@@ -431,6 +438,7 @@ impl MaskTone {
             sharpness: share(sharpness),
             noise: share(noise),
             clarity: share(clarity),
+            texture: share(texture),
         }
     }
 
@@ -566,7 +574,9 @@ impl Locals {
 
     /// The smallest version that can hold the content.
     pub fn needed_version(&self) -> u32 {
-        if self.spots.len() > FEW_SPOTS {
+        if self.masks.iter().any(|mask| mask.tone.texture != 0) {
+            VERSION_MASK_TEXTURE
+        } else if self.spots.len() > FEW_SPOTS {
             VERSION_MANY_SPOTS
         } else if !self.removals.is_empty() || self.masks.iter().any(|mask| matches!(mask.shape, Shape::Picture(_))) {
             VERSION_PICTURES
@@ -1114,7 +1124,7 @@ fn read_range(value: &Value) -> Option<Range> {
 fn read_mask(value: &Value, budget: &mut usize) -> Option<Mask> {
     let fields = object(value, &[ON, INVERT, SHAPE, RANGE, TONE])?;
     let tone = object(fields.get(TONE)?, &TONE_KEYS)?;
-    let mut values = [0; 12];
+    let mut values = [0; 13];
     for (value, key) in values.iter_mut().zip(TONE_KEYS) {
         if let Some(stored) = tone.get(key) {
             *value = number(stored, -EXPOSURE_LIMIT, EXPOSURE_LIMIT)?;

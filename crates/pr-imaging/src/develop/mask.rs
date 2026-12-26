@@ -20,8 +20,8 @@
 //! pixel one after another in list order, in the wide range, before the global tone. Saturation is not per channel: the
 //! masks add to the global value ([`MaskStage::saturation_at`]) and the colour stage applies the sum.
 //!
-//! Sharpness, noise and local contrast ([`DetailValue`]) need the neighbours of a pixel, so the stage only says how strong
-//! each is at a place ([`MaskStage::amount_at`]); the local contrast and detail stages apply it.
+//! Sharpness, noise, local contrast and surface detail ([`DetailValue`]) need the neighbours of a pixel, so the stage
+//! only says how strong each is at a place ([`MaskStage::amount_at`]); the presence and detail stages apply it.
 
 use std::collections::TryReserveError;
 use std::fmt;
@@ -87,6 +87,8 @@ pub enum DetailValue {
     Noise,
     /// Added to the local contrast.
     Clarity,
+    /// Added to the surface detail.
+    Texture,
 }
 
 impl DetailValue {
@@ -95,6 +97,7 @@ impl DetailValue {
             Self::Sharpness => tone.sharpness,
             Self::Noise => tone.noise,
             Self::Clarity => tone.clarity,
+            Self::Texture => tone.texture,
         };
         value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT)
     }
@@ -518,6 +521,7 @@ impl MaskStage {
                 sharpness: 0,
                 noise: 0,
                 clarity: 0,
+                texture: 0,
                 ..tone
             };
             let same = self
@@ -533,9 +537,14 @@ impl MaskStage {
                 }
             };
             let saturation = mask.tone.saturation.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
-            let detail = [DetailValue::Sharpness, DetailValue::Noise, DetailValue::Clarity]
-                .iter()
-                .any(|value| value.of(mask.tone) != 0);
+            let detail = [
+                DetailValue::Sharpness,
+                DetailValue::Noise,
+                DetailValue::Clarity,
+                DetailValue::Texture,
+            ]
+            .iter()
+            .any(|value| value.of(mask.tone) != 0);
             if table.is_none() && saturation == 0 && !detail {
                 continue;
             }
