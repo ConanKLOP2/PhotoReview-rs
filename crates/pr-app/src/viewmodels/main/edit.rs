@@ -840,22 +840,20 @@ impl MainViewModel {
     }
 
     /// `None`: the panel says nothing about a lens profile. It does so for a photo developed from sensor data whose
-    /// file carries one.
+    /// file carries one or whose edit has the profile on, so that it can always be switched off.
     pub fn lens_profile_info(&self) -> Option<LensProfileInfo> {
         let session = self.edit.session.as_ref()?;
         let raw = session.handle.as_ref()?.recipe.raw;
         if !raw.is_on() || !is_raw_path(&session.photo) {
             return None;
         }
+        let on = raw.profile > 0;
         let refused = match self.presenter.raw_profile() {
-            ProfileState::None => return None,
-            ProfileState::Usable(_) => None,
+            ProfileState::None if !on => return None,
+            ProfileState::None | ProfileState::Usable(_) => None,
             ProfileState::Refused(reason) => Some(reason),
         };
-        Some(LensProfileInfo {
-            on: raw.profile > 0,
-            refused,
-        })
+        Some(LensProfileInfo { on, refused })
     }
 
     /// Switches the lens profile of the file on or off, as one step. It is on only with a sensor development and only
@@ -864,7 +862,10 @@ impl MainViewModel {
         if !self.raw_target(photo, folder_epoch) {
             return ChangeSet::default();
         }
-        let Some(info) = self.lens_profile_info().filter(|info| info.refused.is_none()) else {
+        let Some(info) = self
+            .lens_profile_info()
+            .filter(|info| info.on || info.refused.is_none())
+        else {
             return ChangeSet::default();
         };
         let profile = i32::from(!info.on);

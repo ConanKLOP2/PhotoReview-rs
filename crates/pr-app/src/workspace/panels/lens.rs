@@ -25,7 +25,7 @@ const PROFILE_REASON_CODE: u32 = 161;
 pub struct ProfileSwitch {
     pub text: String,
     pub on: bool,
-    /// Why it cannot be used; without it the switch takes a click.
+    /// Why it cannot be used. The switch takes a click when it is on or there is no reason.
     pub refused: Option<String>,
     pub tip: String,
 }
@@ -86,9 +86,9 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             area,
             ItemKind::Check {
                 text: profile.text.clone(),
-                checked: profile.on && profile.refused.is_none(),
+                checked: profile.on,
             },
-            profile.refused.is_none(),
+            profile.on || profile.refused.is_none(),
         );
         out.tooltip(target.index(PROFILE_CODE), profile.tip.clone());
         if let Some(reason) = &profile.refused {

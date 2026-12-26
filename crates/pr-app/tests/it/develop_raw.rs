@@ -1030,3 +1030,62 @@ fn a_refused_lens_profile_says_why_and_takes_no_click() {
 
     assert_eq!(rig.env.vm.edit_recipe().map(|recipe| recipe.raw.profile), Some(0));
 }
+
+fn warping() -> ProfileState {
+    ProfileState::Usable(Arc::new(LensProfile {
+        warp: Some([[1.0, -0.2, 0.0, 0.0]; 3]),
+        vignette: None,
+        vignette_after_warp: false,
+    }))
+}
+
+fn from_sensor_with_profile() -> EditRecipe {
+    let mut recipe = from_sensor();
+    recipe.raw.profile = 1;
+    recipe
+}
+
+#[test]
+fn a_photo_seen_again_without_a_decode_keeps_its_lens_profile() {
+    let linear = Linear::default();
+    *lock(&linear.profile) = warping();
+    let mut rig = workspace(&["a.cr3", "b.jpg"], ("a.cr3", &from_sensor_with_profile()), linear);
+    rig.env.vm.toggle_edit_mode();
+    rig.settle();
+    assert!(lens_switch(&rig).expect("a switch").on);
+
+    rig.env.vm.next();
+    rig.settle();
+    rig.env.vm.previous();
+    rig.settle();
+
+    assert_eq!(rig.decodes(), 1);
+    assert!(lens_switch(&rig).expect("a switch").on);
+    let (photo, folder) = rig.target();
+    rig.env.vm.toggle_neutral_pick(&photo, folder);
+    rig.settle();
+    let (look, _) = rig.env.vm.neutral_frame().expect("a frame");
+    assert!(look.profile.is_some());
+}
+
+#[test]
+fn a_lens_profile_that_is_on_can_be_switched_off_whatever_the_file_says() {
+    for state in [ProfileState::Refused(ProfileRefusal::Unreadable), ProfileState::None] {
+        let linear = Linear::default();
+        *lock(&linear.profile) = state.clone();
+        let mut rig = workspace(&["a.cr3"], ("a.cr3", &from_sensor_with_profile()), linear);
+        rig.env.vm.toggle_edit_mode();
+        rig.settle();
+        assert!(lens_switch(&rig).expect("a switch").on, "{state:?}");
+        let (photo, folder) = rig.target();
+
+        rig.env.vm.lens_profile_toggle(&photo, folder);
+        rig.settle();
+
+        assert_eq!(
+            rig.env.vm.edit_recipe().map(|recipe| recipe.raw.profile),
+            Some(0),
+            "{state:?}"
+        );
+    }
+}
