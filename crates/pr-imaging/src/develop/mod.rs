@@ -39,8 +39,9 @@ use pr_core::edit::recipe::EditRecipe;
 
 pub use lens::{LensProfile, PROFILE_REACH, ProfileRefusal, ProfileState};
 pub use pr_core::edit::recipe::{
-    COLOR_BANDS, CROP_OFFSET_LIMIT, CROP_RATIO_LIMIT, CROP_SIZE_FULL, ColorMix, CropRecipe, CropRect, Detail,
-    DevelopTone, Geometry, LENS_MIDPOINT_LIMIT, LensRecipe, Presence, RawRecipe, STRAIGHTEN_LIMIT, Vignette,
+    COLOR_BANDS, CROP_OFFSET_LIMIT, CROP_RATIO_LIMIT, CROP_SIZE_FULL, CURVE_MIN_GAP, CURVE_POINTS_MAX, CURVE_UNIT,
+    ColorMix, CropRecipe, CropRect, Curves, Detail, DevelopTone, Geometry, LENS_MIDPOINT_LIMIT, LensRecipe, PointCurve,
+    Presence, RawRecipe, STRAIGHTEN_LIMIT, Vignette,
 };
 
 /// Exposure limit in hundredths of an EV (`+-2 EV`).
@@ -115,7 +116,8 @@ impl ToneRecipe {
 }
 
 /// The part of a recipe that changes the picture, in this order: spots, noise reduction, haze removal, local contrast and
-/// surface detail, corner light of the lens, masks, tone, colour mix, vibrance and saturation, sharpening; lens geometry
+/// surface detail, corner light of the lens, masks, tone (with the curve of all channels, then the curve of each), colour
+/// mix, vibrance and saturation, sharpening; lens geometry
 /// with straighten, crop, quarter turn; vignette.
 ///
 /// Everything from haze removal to the masks belongs to a place of the whole upright photo as it was captured, so crop,
@@ -156,6 +158,7 @@ impl Look {
             locals,
         } = recipe.clamped();
         let locals = locals.filter(|locals| !locals.spots.is_empty() || locals.masks.iter().any(changes));
+        develop.curves = develop.curves.and_then(visible_curves);
         if develop.vignette.amount == 0 {
             develop.vignette = Vignette::default();
         }
@@ -267,6 +270,28 @@ impl Look {
             height,
         };
         (full, self.crop.map_or(full, |crop| crop.rect(width, height)))
+    }
+}
+
+/// `curves` without the ones that change no pixel; `None` when that leaves none.
+fn visible_curves(curves: Arc<Curves>) -> Option<Arc<Curves>> {
+    let visible = |curve: &PointCurve| {
+        if curve.is_identity() {
+            PointCurve::default()
+        } else {
+            curve.clone()
+        }
+    };
+    let kept = Curves {
+        all: visible(&curves.all),
+        red: visible(&curves.red),
+        green: visible(&curves.green),
+        blue: visible(&curves.blue),
+    };
+    if kept == *curves {
+        Some(curves)
+    } else {
+        (kept != Curves::default()).then(|| Arc::new(kept))
     }
 }
 

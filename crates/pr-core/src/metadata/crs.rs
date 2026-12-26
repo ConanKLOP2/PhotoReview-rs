@@ -7,7 +7,7 @@
 
 use roxmltree::{Document, Node};
 
-use crate::edit::recipe::EditRecipe;
+use crate::edit::recipe::{CURVE_UNIT, EditRecipe, PointCurve};
 use crate::session::store::sha256;
 
 use super::model::{LabelNames, XmpError};
@@ -42,6 +42,8 @@ pub struct ToneSettings {
     pub saturation: i32,
     /// The tone curve at 25, 50 and 75 %.
     pub curve: [i32; 3],
+    /// The curve of free points for all channels; it takes the place of `curve`.
+    pub points: PointCurve,
 }
 
 /// What a recipe holds that is not written.
@@ -54,6 +56,7 @@ pub enum LeftOut {
     Straighten,
     Masks,
     Spots,
+    ChannelCurves,
     ColourMix,
     Clarity,
     Dehaze,
@@ -78,7 +81,18 @@ pub fn tone_settings(recipe: &EditRecipe) -> (ToneSettings, Vec<LeftOut>) {
         vibrance: develop.vibrance,
         saturation: develop.saturation,
         curve: develop.curve,
+        points: develop
+            .curves
+            .as_deref()
+            .map(|curves| curves.all.clone())
+            .filter(|all| !all.is_identity())
+            .unwrap_or_default(),
     };
+    let channel_curves = develop.curves.as_deref().is_some_and(|curves| {
+        [&curves.red, &curves.green, &curves.blue]
+            .iter()
+            .any(|curve| !curve.is_identity())
+    });
     let locals = recipe.locals.as_deref();
     let left_out = [
         (recipe.temperature != 0 || recipe.tint != 0, LeftOut::WhiteBalance),
@@ -91,6 +105,7 @@ pub fn tone_settings(recipe: &EditRecipe) -> (ToneSettings, Vec<LeftOut>) {
             LeftOut::Masks,
         ),
         (locals.is_some_and(|locals| !locals.spots.is_empty()), LeftOut::Spots),
+        (channel_curves, LeftOut::ChannelCurves),
         (!develop.mix.is_neutral(), LeftOut::ColourMix),
         (develop.presence.clarity != 0, LeftOut::Clarity),
         (develop.presence.dehaze != 0, LeftOut::Dehaze),
@@ -150,9 +165,13 @@ impl SettingsBlock {
             }
         }
         let mut curve = Vec::new();
-        if settings.curve != [0; 3] {
-            values.push(("ToneCurveName2012".to_owned(), "Custom".to_owned()));
+        if !settings.points.is_empty() {
+            curve = free_points(&settings.points);
+        } else if settings.curve != [0; 3] {
             curve = curve_points(settings.curve);
+        }
+        if !curve.is_empty() {
+            values.push(("ToneCurveName2012".to_owned(), "Custom".to_owned()));
         }
         values.sort();
         Some(Self { values, curve })
@@ -175,6 +194,21 @@ impl SettingsBlock {
             .map(|byte| format!("{byte:02x}"))
             .collect()
     }
+}
+
+/// The points of `curve` on the scale 0 to 255. An input that rounds to the one before is dropped.
+fn free_points(curve: &PointCurve) -> Vec<String> {
+    let level = |parts: u16| (255 * u32::from(parts) + 5_000) / u32::from(CURVE_UNIT);
+    let mut points: Vec<(u32, u32)> = curve
+        .0
+        .iter()
+        .map(|&(input, output)| (level(input), level(output)))
+        .collect();
+    points.dedup_by_key(|point| point.0);
+    points
+        .into_iter()
+        .map(|(input, output)| format!("{input}, {output}"))
+        .collect()
 }
 
 /// The end points and the points at 25, 50 and 75 % of the input, on the scale 0 to 255.

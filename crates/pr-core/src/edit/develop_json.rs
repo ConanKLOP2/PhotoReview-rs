@@ -1,6 +1,9 @@
 //! Rust-only, no C# counterpart (ADR-D-2026-12-24): the `develop` object that an entry of `edits.json` or a preset holds
 //! beside the four first values.
 //!
+//! `curve_points`, `curve_red`, `curve_green` and `curve_blue` are flat arrays `[x0, y0, x1, y1, ...]` of a
+//! [`PointCurve`].
+//!
 //! ```json
 //! {"highlights": -40, "curve": [0, 0, 10], "turns": 1, "straighten": 120, "hsl_hue": [0, 20, 0, 0, 0, 0, 0, 0],
 //!  "sharpen": 40, "vignette": -30}
@@ -14,11 +17,14 @@
 //! ([`LocalsKey`](super::local_store::LocalsKey)), is written only when there are some, and needs `process` 2. In a
 //! stored version ([`versions`](super::versions)) it needs `process` 3.
 
+use std::sync::Arc;
+
 use serde_json::{Map, Value};
 
 use super::local_store::LocalsKey;
 use super::recipe::{
-    COLOR_BANDS, ColorMix, Detail, DevelopSet, DevelopTone, Geometry, LensRecipe, Presence, RawRecipe, Vignette,
+    COLOR_BANDS, CURVE_POINTS_MAX, CURVE_UNIT, ColorMix, Curves, Detail, DevelopSet, DevelopTone, Geometry, LensRecipe,
+    PointCurve, Presence, RawRecipe, Vignette,
 };
 
 /// The newest `process` this build renders.
@@ -42,6 +48,12 @@ const BLACKS: &str = "blacks";
 const VIBRANCE: &str = "vibrance";
 const SATURATION: &str = "saturation";
 const CURVE: &str = "curve";
+const CURVE_POINTS: &str = "curve_points";
+const CURVE_RED: &str = "curve_red";
+const CURVE_GREEN: &str = "curve_green";
+const CURVE_BLUE: &str = "curve_blue";
+/// The keys of the curves of free points.
+pub(super) const CURVE_KEYS: [&str; 4] = [CURVE_POINTS, CURVE_RED, CURVE_GREEN, CURVE_BLUE];
 const TURNS: &str = "turns";
 const STRAIGHTEN: &str = "straighten";
 const HSL_HUE: &str = "hsl_hue";
@@ -72,7 +84,7 @@ const RAW_RECOVERY: &str = "raw_recovery";
 const LENS_PROFILE: &str = "lens_profile";
 const PROCESS: &str = "process";
 const LOCALS: &str = "locals";
-const KNOWN: [&str; 37] = [
+const KNOWN: [&str; 41] = [
     HIGHLIGHTS,
     SHADOWS,
     WHITES,
@@ -80,6 +92,10 @@ const KNOWN: [&str; 37] = [
     VIBRANCE,
     SATURATION,
     CURVE,
+    CURVE_POINTS,
+    CURVE_RED,
+    CURVE_GREEN,
+    CURVE_BLUE,
     TURNS,
     STRAIGHTEN,
     HSL_HUE,
@@ -139,6 +155,7 @@ pub(super) fn read_up_to(develop: &Value, newest: u64) -> Result<DevelopSet, Unr
         vibrance: value(VIBRANCE)?,
         saturation: value(SATURATION)?,
         curve: numbers(fields, CURVE)?,
+        curves: read_curves(fields)?,
         mix: ColorMix {
             hue: numbers::<COLOR_BANDS>(fields, HSL_HUE)?.map(ColorMix::level),
             saturation: numbers::<COLOR_BANDS>(fields, HSL_SATURATION)?.map(ColorMix::level),
@@ -278,6 +295,17 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
     } else {
         fields.insert(CURVE.into(), tone.curve.to_vec().into());
     }
+    let empty = Curves::default();
+    let curves = tone.curves.as_deref().unwrap_or(&empty);
+    let each = [&curves.all, &curves.red, &curves.green, &curves.blue];
+    for (key, curve) in CURVE_KEYS.into_iter().zip(each) {
+        if curve.is_empty() {
+            fields.remove(key);
+        } else {
+            let flat: Vec<u16> = curve.0.iter().flat_map(|&(input, output)| [input, output]).collect();
+            fields.insert(key.into(), flat.into());
+        }
+    }
     for (key, bands) in [
         (HSL_HUE, tone.mix.hue),
         (HSL_SATURATION, tone.mix.saturation),
@@ -334,6 +362,40 @@ fn numbers<const N: usize>(fields: &Map<String, Value>, key: &str) -> Result<[i3
     Ok(numbers)
 }
 
+/// The curves of free points; `None` when no key is there. `clamped` normalizes them.
+fn read_curves(fields: &Map<String, Value>) -> Result<Option<Arc<Curves>>, Unreadable> {
+    if !CURVE_KEYS.iter().any(|&key| fields.contains_key(key)) {
+        return Ok(None);
+    }
+    Ok(Some(Arc::new(Curves {
+        all: points(fields, CURVE_POINTS)?,
+        red: points(fields, CURVE_RED)?,
+        green: points(fields, CURVE_GREEN)?,
+        blue: points(fields, CURVE_BLUE)?,
+    })))
+}
+
+/// A flat array of two to [`CURVE_POINTS_MAX`] points; absent is no point.
+fn points(fields: &Map<String, Value>, key: &str) -> Result<PointCurve, Unreadable> {
+    let items = match fields.get(key) {
+        None => return Ok(PointCurve::default()),
+        Some(Value::Array(items)) => items,
+        Some(_) => return Err(Unreadable),
+    };
+    if items.len() % 2 != 0 || !(4..=2 * CURVE_POINTS_MAX).contains(&items.len()) {
+        return Err(Unreadable);
+    }
+    let level = |item: &Value| {
+        // Inside the range first, so the narrowing cannot fail.
+        integer(item).map(|value| u16::try_from(value.clamp(0, i32::from(CURVE_UNIT))).unwrap_or(0))
+    };
+    items
+        .chunks_exact(2)
+        .map(|pair| Ok((level(&pair[0])?, level(&pair[1])?)))
+        .collect::<Result<_, _>>()
+        .map(PointCurve)
+}
+
 /// An integer; one outside `i32` saturates, anything else is unreadable.
 fn integer(value: &Value) -> Result<i32, Unreadable> {
     let Value::Number(number) = value else {
@@ -361,6 +423,7 @@ mod tests {
             vibrance: 50,
             saturation: -60,
             curve: [1, -2, 3],
+            curves: None,
             mix: ColorMix {
                 hue: [1, 2, 3, 4, 5, 6, 7, 8],
                 saturation: [-9, -10, -11, -12, -13, -14, -15, -16],
@@ -669,6 +732,82 @@ mod tests {
         for value in [json!(null), json!(7), json!("abc"), json!("A".repeat(64))] {
             let object = json!({ "locals": value });
             assert_eq!(read_locals_key(&object), Err(Unreadable), "{object}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod curve_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn curve(points: &[(u16, u16)]) -> PointCurve {
+        PointCurve(points.to_vec())
+    }
+
+    fn with_curves() -> DevelopSet {
+        let tone = DevelopTone {
+            curves: Some(Arc::new(Curves {
+                all: curve(&[(0, 500), (2500, 2000), (10_000, 9500)]),
+                red: curve(&[(0, 0), (5000, 6000)]),
+                green: curve(&[(100, 0), (10_000, 10_000)]),
+                blue: curve(&[(0, 10_000), (10_000, 0)]),
+            })),
+            ..DevelopTone::default()
+        };
+        DevelopSet {
+            tone,
+            ..DevelopSet::default()
+        }
+    }
+
+    #[test]
+    fn the_curves_are_flat_arrays_that_are_read_back_and_removed() {
+        let set = with_curves();
+        let mut fields = Map::new();
+        write(&mut fields, &set);
+
+        let object = Value::Object(fields.clone());
+        assert_eq!(
+            object,
+            json!({"curve_points": [0, 500, 2500, 2000, 10000, 9500], "curve_red": [0, 0, 5000, 6000],
+                "curve_green": [100, 0, 10000, 10000], "curve_blue": [0, 10000, 10000, 0]})
+        );
+        assert_eq!(read(&object), Ok(set));
+        assert!(!has_unknown_keys(&fields));
+
+        write(&mut fields, &DevelopSet::default());
+        assert!(fields.is_empty(), "{fields:?}");
+    }
+
+    #[test]
+    fn values_out_of_range_or_order_are_normalized() {
+        let object = json!({"curve_red": [20000, -5, 0, i64::MAX]});
+
+        let curves = read(&object).expect("readable").tone.curves.expect("curves");
+
+        assert_eq!(curves.red, curve(&[(0, 10_000), (10_000, 0)]));
+    }
+
+    #[test]
+    fn a_curve_of_another_shape_is_unreadable() {
+        let long: Vec<i32> = (0..34).collect();
+        for value in [
+            json!(3),
+            json!("0, 0"),
+            json!([]),
+            json!([1, 2]),
+            json!([0, 0, 1000, 1000, 2000]),
+            json!([0, 0, "1000", 1000]),
+            json!([0, 0, 1000.5, 1000]),
+            json!(long),
+        ] {
+            for key in CURVE_KEYS {
+                let mut fields = Map::new();
+                fields.insert(key.into(), value.clone());
+                assert_eq!(read(&Value::Object(fields)), Err(Unreadable), "{key}: {value}");
+            }
         }
     }
 }

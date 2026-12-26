@@ -114,6 +114,7 @@ impl LocalsFault {
 
 /// What [`EditSource::lookup`] knows about one photo.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)] // One answer per lookup, moved once; a box would touch every edit source.
 pub enum EditAnswer {
     /// No photo has an edit: nothing needs to be asked again in this folder.
     NoEditsAtAll,
