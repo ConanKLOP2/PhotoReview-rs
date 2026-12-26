@@ -1,6 +1,6 @@
 //! Rust-only (no C# counterpart): how a panel adds its items (ADR-D-2026-12-24, plan section 1.5, step W6). Each panel
 //! gets one builder that stacks rows from the top of its place; [`PanelUi`] keeps what the user did to the panels:
-//! the collapsed sections, which the view model stores, and the scrolling, for this window only.
+//! the collapsed sections, which the view model stores, and the scrolling with its glide, for this window only.
 
 use std::collections::HashSet;
 
@@ -8,7 +8,10 @@ use pr_core::settings::workspace_settings::ClosedSections;
 
 use crate::input::primitives::RectD;
 use crate::localization::workspace_texts::{self, WorkspaceText};
+use crate::overlay::animator::ease;
+use crate::overlay::contracts::Easing;
 
+use super::interact::WHEEL_SCROLL_DIP;
 use super::layout::{WorkspaceModule, WorkspaceView};
 use super::panels::{self, PanelKind};
 use super::scene::{GroupId, ItemKind, SceneItem, WidgetId};
@@ -29,6 +32,15 @@ pub const BAR: f64 = 8.0;
 pub const CHAR_WIDTH: f64 = 6.0;
 /// The item index of a section header; a click on it collapses the section.
 pub const HEADER_INDEX: u32 = u32::MAX;
+
+/// How long a side column takes to reach the goal of the wheel.
+pub const GLIDE_MS: f64 = 120.0;
+/// A wheel notch moves a side column this many times as far as the other scroll groups.
+const COLUMN_WHEEL_FACTOR: f64 = 2.0;
+/// The scroll mark of a column: its width, its distance from the right edge and its least length.
+const MARK_WIDTH: f64 = 3.0;
+const MARK_INSET: f64 = 2.0;
+const MARK_MIN_LENGTH: f64 = 24.0;
 
 /// An item index made from what the item does, below `limit` (a power of two). For rows that come and go: a press on one
 /// is never released as the one that took its place.
@@ -304,6 +316,14 @@ impl<'a> PanelBuilder<'a> {
     }
 }
 
+/// A side column on its way to the goal of the wheel.
+#[derive(Debug, Clone, Copy)]
+struct Glide {
+    from: f64,
+    to: f64,
+    start_ms: f64,
+}
+
 /// What the user did to the panels. The default has every section open.
 #[derive(Debug, Default)]
 pub struct PanelUi {
@@ -325,6 +345,10 @@ pub struct PanelUi {
     wish: Option<(PanelKind, bool)>,
     /// The offsets asked of the left and right column in the module that is not on screen.
     parked: [f64; 2],
+    /// Only the two side columns ever have one.
+    glides: [Option<Glide>; GROUPS],
+    /// Set while CPU and RAM are saved: nothing glides.
+    still: bool,
     version: u64,
 }
 
@@ -339,6 +363,7 @@ impl PanelUi {
             self.collapsed.insert(kind);
         }
         self.held = [0.0; GROUPS];
+        self.glides = [None; GROUPS];
         self.wish = None;
         self.version = self.version.wrapping_add(1);
     }
@@ -351,6 +376,7 @@ impl PanelUi {
             .filter(|kind| kind.section_name().is_some_and(|name| set.contains(name)))
             .collect();
         self.held = [0.0; GROUPS];
+        self.glides = [None; GROUPS];
         self.wish = None;
         self.version = self.version.wrapping_add(1);
     }
@@ -371,6 +397,7 @@ impl PanelUi {
             }
         }
         self.held = [0.0; GROUPS];
+        self.glides = [None; GROUPS];
         self.wish = None;
         self.version = self.version.wrapping_add(1);
     }
@@ -381,6 +408,7 @@ impl PanelUi {
         if self.collapsed.remove(&kind) {
             self.held = [0.0; GROUPS];
         }
+        self.glides = [None; GROUPS];
         self.wish = Some((kind, force));
         self.version = self.version.wrapping_add(1);
     }
@@ -401,6 +429,7 @@ impl PanelUi {
         if let Some(key) = key {
             self.revealed[index] = Some(key.to_owned());
         }
+        self.glides[index] = None;
         let offset = self.scroll[index].min((content - view).max(self.held[index]).max(0.0));
         if force || top < offset || top > offset + view / 2.0 {
             self.scroll[index] = top;
@@ -435,17 +464,126 @@ impl PanelUi {
         if group == GROUP_RIGHT {
             self.wish = None;
         }
+        self.glides[index] = None;
         let current = self.scroll(group);
         let next = (current + delta).clamp(0.0, self.limit[index]);
         if !next.is_finite() || next == current {
             return false;
+        }
+        self.move_to(index, next);
+        true
+    }
+
+    /// Puts the group at `next`, which lies within its content; a held offset follows.
+    fn move_to(&mut self, index: usize, next: f64) {
+        if next == self.scroll[index] {
+            return;
         }
         self.scroll[index] = next;
         if self.held[index] > 0.0 {
             self.held[index] = next;
         }
         self.version = self.version.wrapping_add(1);
+    }
+
+    /// The wheel over a group; `delta` is that of [`Outcome::Scroll`](super::interact::Outcome::Scroll). A whole notch
+    /// over a side column goes twice as far and glides there from where the column is; further notches add to the goal.
+    /// Anything else (a touchpad, another group) and everything while CPU is saved moves at once. True when the column
+    /// moved or a glide began or was given up.
+    pub fn glide_by(&mut self, group: GroupId, delta: f64, now_ms: f64) -> bool {
+        let notches = delta / WHEEL_SCROLL_DIP;
+        let column = group == GROUP_LEFT || group == GROUP_RIGHT;
+        let Some(index) = slot(group).filter(|_| column && notches != 0.0 && notches.fract() == 0.0) else {
+            return self.scroll_by(group, delta);
+        };
+        let delta = delta * COLUMN_WHEEL_FACTOR;
+        if self.still {
+            return self.scroll_by(group, delta);
+        }
+        if group == GROUP_RIGHT {
+            self.wish = None;
+        }
+        let current = self.scroll(group);
+        let running = self.glides[index].take();
+        // Turning back starts from where the column is.
+        let goal = running
+            .filter(|glide| (glide.to - current) * delta > 0.0)
+            .map_or(current, |glide| glide.to);
+        let to = (goal + delta).clamp(0.0, self.limit[index]);
+        if !to.is_finite() || to == current {
+            return running.is_some();
+        }
+        self.glides[index] = Some(Glide {
+            from: current,
+            to,
+            start_ms: now_ms,
+        });
         true
+    }
+
+    /// Moves the gliding columns to where they are at `now_ms`; true while one is still moving.
+    pub fn advance(&mut self, now_ms: f64) -> bool {
+        let mut moving = false;
+        for index in 0..GROUPS {
+            let Some(glide) = self.glides[index] else {
+                continue;
+            };
+            let t = ((now_ms - glide.start_ms) / GLIDE_MS).clamp(0.0, 1.0);
+            let next = if t < 1.0 {
+                moving = true;
+                glide.from + (glide.to - glide.from) * ease(Easing::QuadraticOut, t)
+            } else {
+                self.glides[index] = None;
+                glide.to
+            };
+            self.move_to(index, next.clamp(0.0, self.limit[index]));
+        }
+        moving
+    }
+
+    pub fn is_gliding(&self, group: GroupId) -> bool {
+        slot(group).is_some_and(|index| self.glides[index].is_some())
+    }
+
+    /// Ends every glide where it is.
+    pub fn stop_glides(&mut self) {
+        self.glides = [None; GROUPS];
+    }
+
+    /// Puts every gliding column at its goal; true when one moved.
+    pub fn finish_glides(&mut self) -> bool {
+        let before = self.version;
+        for index in 0..GROUPS {
+            if let Some(glide) = self.glides[index].take() {
+                self.move_to(index, glide.to.clamp(0.0, self.limit[index]));
+            }
+        }
+        self.version != before
+    }
+
+    /// Sets whether CPU and RAM are saved; a running glide then ends at its goal.
+    pub fn set_still(&mut self, still: bool) {
+        self.still = still;
+        if still {
+            self.finish_glides();
+        }
+    }
+
+    /// The scroll mark of a column whose scrolled window is `view`; `None` when all of its content fits.
+    pub fn mark(&self, group: GroupId, view: RectD) -> Option<RectD> {
+        let limit = self.limit[slot(group)?];
+        if limit <= 0.0 || view.height <= 0.0 {
+            return None;
+        }
+        let length = (view.height / (limit + view.height) * view.height)
+            .max(MARK_MIN_LENGTH)
+            .min(view.height);
+        Some(RectD {
+            x: view.right() - MARK_INSET - MARK_WIDTH,
+            y: view.y + (view.height - length) * (self.scroll(group) / limit),
+            width: MARK_WIDTH,
+            height: length,
+        })
     }
 
     /// Call before a layout. Another module, view or photo has other content, so no offset is held for it. Each module
@@ -467,6 +605,7 @@ impl PanelUi {
                 }
             }
             self.held = [0.0; GROUPS];
+            self.glides = [None; GROUPS];
             self.context = Some((module, view, photo.map(str::to_owned)));
         }
     }
@@ -486,6 +625,7 @@ impl PanelUi {
         let shown = self.scroll(group);
         if let Some(index) = slot(group) {
             self.scroll[index] = shown;
+            self.glides[index] = None;
         }
     }
 
@@ -508,6 +648,7 @@ impl PanelUi {
         }
         self.revealed[index] = Some(row.key.clone());
         self.held[index] = 0.0;
+        self.glides[index] = None;
         let limit = (content - view).max(0.0);
         let offset = self.scroll[index].min(limit);
         if top < offset || top + row.height > offset + view {
@@ -533,11 +674,21 @@ impl PanelUi {
             self.view[index] = view;
         }
         let limit = content - view;
-        self.limit[index] = if limit.is_finite() { limit.max(0.0) } else { 0.0 }.max(self.held[index]);
+        let limit = if limit.is_finite() { limit.max(0.0) } else { 0.0 }.max(self.held[index]);
+        self.limit[index] = limit;
+        // Content that got shorter pulls the goal in. A column already at or past the new end stops there.
+        if let Some(glide) = self.glides[index].filter(|glide| glide.to > limit) {
+            let shown = self.scroll[index];
+            self.glides[index] = (shown < limit).then_some(Glide {
+                from: shown,
+                to: limit,
+                ..glide
+            });
+        }
         self.scroll(group)
     }
 
-    /// Changes with every [`toggle`](Self::toggle) and scroll.
+    /// Changes with every [`toggle`](Self::toggle) and scroll, each step of a glide included.
     pub fn version(&self) -> u64 {
         self.version
     }

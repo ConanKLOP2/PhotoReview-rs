@@ -42,6 +42,13 @@ const PROGRESS_HEIGHT: f64 = 4.0;
 const PROGRESS_RADIUS: f64 = 2.0;
 /// The width of the block of a progress bar without a known share, as a share of the track.
 const PROGRESS_UNKNOWN: f64 = 0.3;
+/// The time that block takes to go to the end of the track and back.
+pub const PROGRESS_PERIOD_MS: f64 = 1600.0;
+/// The phase at which it stands in the middle, for when nothing moves.
+pub const PROGRESS_STILL_PHASE: f64 = 0.25;
+/// Alpha and corner radius of the scroll mark of a column.
+const MARK_ALPHA: f32 = 0.6;
+const MARK_RADIUS: f64 = 1.5;
 /// The navigator's picture and its drag area may differ by this much (preview size rounding) and still be one shape.
 const SHAPE_TOLERANCE: f64 = 1.0;
 
@@ -60,7 +67,7 @@ fn centred(outer: RectD, width: f64, height: f64) -> RectD {
 }
 
 /// Draws the frame, without the grid's cells ([`paint_grid`]). `layout` is `None` in Classic (only the switch button is
-/// in `scene` then).
+/// in `scene` then). `phase` (0 to 1) is where the progress bars without a share are in their way.
 pub fn paint(
     context: &mut dyn DrawContext,
     layout: Option<&WorkspaceLayout>,
@@ -68,6 +75,7 @@ pub fn paint(
     hover: Option<WidgetId>,
     pressed: Option<WidgetId>,
     text: &dyn TextRenderer,
+    phase: f64,
 ) {
     let palette = WorkspacePalette::default();
     if let Some(layout) = layout {
@@ -84,7 +92,18 @@ pub fn paint(
         }
     }
     let part = if layout.is_none() { Part::Classic } else { Part::Frame };
-    paint_items(context, scene, hover, pressed, text, part);
+    paint_items(context, scene, (hover, pressed), text, part, phase);
+}
+
+/// The scroll marks of the side columns, over their items.
+pub fn paint_marks(context: &mut dyn DrawContext, marks: &[RectD]) {
+    let color = ColorF {
+        a: MARK_ALPHA,
+        ..WorkspacePalette::default().accent
+    };
+    for &mark in marks {
+        context.fill_rounded_rectangle(mark, MARK_RADIUS, color);
+    }
 }
 
 /// Draws the cells of the grid, which lie under the overlay.
@@ -95,7 +114,8 @@ pub fn paint_grid(
     pressed: Option<WidgetId>,
     text: &dyn TextRenderer,
 ) {
-    paint_items(context, scene, hover, pressed, text, Part::Grid);
+    // The grid has no progress bar.
+    paint_items(context, scene, (hover, pressed), text, Part::Grid, PROGRESS_STILL_PHASE);
 }
 
 /// Which items of the scene are painted.
@@ -111,10 +131,10 @@ enum Part {
 fn paint_items(
     context: &mut dyn DrawContext,
     scene: &Scene,
-    hover: Option<WidgetId>,
-    pressed: Option<WidgetId>,
+    (hover, pressed): (Option<WidgetId>, Option<WidgetId>),
     text: &dyn TextRenderer,
     part: Part,
+    phase: f64,
 ) {
     let palette = WorkspacePalette::default();
     let grid_owner = PanelKind::Grid.owner();
@@ -134,9 +154,9 @@ fn paint_items(
             item,
             &palette,
             part == Part::Classic,
-            hover == Some(item.id),
-            pressed == Some(item.id),
+            (hover == Some(item.id), pressed == Some(item.id)),
             text,
+            phase,
         );
         if clip.is_some() {
             // Pushed above; a failure would only surface at `EndDraw`, which reports it.
@@ -412,15 +432,24 @@ fn primary_colors(palette: &WorkspacePalette, enabled: bool, hover: bool, presse
     (fill, ink)
 }
 
+/// How far along its way (0 the left end of the track, 1 the right) the block of an unknown progress is.
+fn progress_position(phase: f64) -> f64 {
+    1.0 - (2.0 * phase.clamp(0.0, 1.0) - 1.0).abs()
+}
+
 /// The track of a progress bar in `bounds` and the bar in it.
-fn progress_rects(bounds: RectD, fraction: Option<f32>) -> (RectD, RectD) {
+fn progress_rects(bounds: RectD, fraction: Option<f32>, phase: f64) -> (RectD, RectD) {
     let track = centred(bounds, bounds.width, PROGRESS_HEIGHT);
     let bar = match fraction {
         Some(share) => {
             let share = if share.is_nan() { 0.0 } else { share.clamp(0.0, 1.0) };
             rect(track.x, track.y, track.width * f64::from(share), track.height)
         }
-        None => centred(track, track.width * PROGRESS_UNKNOWN, track.height),
+        None => {
+            let width = track.width * PROGRESS_UNKNOWN;
+            let x = track.x + (track.width - width) * progress_position(phase);
+            rect(x, track.y, width, track.height)
+        }
     };
     (track, bar)
 }
@@ -430,9 +459,9 @@ fn paint_item(
     item: &SceneItem,
     palette: &WorkspacePalette,
     classic: bool,
-    hover: bool,
-    pressed: bool,
+    (hover, pressed): (bool, bool),
     text: &dyn TextRenderer,
+    phase: f64,
 ) {
     let tint = ColorF {
         a: HOVER_ALPHA,
@@ -577,7 +606,7 @@ fn paint_item(
             paint_label(context, label, item.rect, ink, text);
         }
         ItemKind::Progress { fraction } => {
-            let (track, bar) = progress_rects(item.rect, *fraction);
+            let (track, bar) = progress_rects(item.rect, *fraction, phase);
             context.fill_rounded_rectangle(track, PROGRESS_RADIUS, palette.canvas);
             if bar.width > 0.0 {
                 context.fill_rounded_rectangle(bar, PROGRESS_RADIUS, palette.primary);
@@ -838,11 +867,22 @@ mod tests {
     fn a_progress_bar_is_as_wide_as_its_share() {
         let bounds = rect(10.0, 20.0, 200.0, 24.0);
         for (share, width) in [(0.0, 0.0), (0.5, 100.0), (1.0, 200.0), (2.0, 200.0), (f32::NAN, 0.0)] {
-            let (track, bar) = progress_rects(bounds, Some(share));
+            let (track, bar) = progress_rects(bounds, Some(share), 0.0);
             assert_eq!(track, rect(10.0, 30.0, 200.0, 4.0));
             assert_eq!(bar, rect(10.0, 30.0, width, 4.0), "{share}");
         }
-        assert_eq!(progress_rects(bounds, None).1, rect(80.0, 30.0, 60.0, 4.0));
+        let still = progress_rects(bounds, None, PROGRESS_STILL_PHASE).1;
+        assert_eq!(still, rect(80.0, 30.0, 60.0, 4.0));
+    }
+
+    #[test]
+    fn the_block_of_an_unknown_progress_goes_to_and_fro() {
+        for (phase, position) in [(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)] {
+            assert_eq!(progress_position(phase), position, "{phase}");
+        }
+        let bounds = rect(10.0, 20.0, 200.0, 24.0);
+        assert_eq!(progress_rects(bounds, None, 0.0).1, rect(10.0, 30.0, 60.0, 4.0));
+        assert_eq!(progress_rects(bounds, None, 0.5).1, rect(150.0, 30.0, 60.0, 4.0));
     }
 
     #[test]

@@ -15,7 +15,8 @@ use pr_app::localization::workspace_texts::{self, WorkspaceText};
 use pr_app::viewmodels::edit::EditParam;
 use pr_app::viewmodels::main::WorkspaceStore;
 use pr_app::workspace::builder::{
-    Built, CHAR_WIDTH, GAP, GROUP_FILM, GROUP_LEFT, GROUP_RIGHT, HEADER_INDEX, LINE, PAD, PanelBuilder, PanelUi, ROW,
+    Built, CHAR_WIDTH, GAP, GROUP_FILM, GROUP_GRID, GROUP_LEFT, GROUP_RIGHT, HEADER_INDEX, LINE, PAD, PanelBuilder,
+    PanelUi, ROW, Reveal,
 };
 use pr_app::workspace::frame::{FrameInfo, SWITCH_WIDTH};
 use pr_app::workspace::interact::{Outcome, PointerEvent, PointerMachine};
@@ -738,9 +739,16 @@ fn a_column_higher_than_the_panel_scrolls() {
 
     assert!(ui.scroll_by(GROUP_RIGHT, 20.0));
 
-    assert_eq!(
-        header(&compose(&info, &cache, &mut ui, client, 1.0, None)),
-        before - 20.0
+    let composed = compose(&info, &cache, &mut ui, client, 1.0, None);
+    assert_eq!(header(&composed), before - 20.0);
+    let right = compute(client, 1.0, &info.chrome).right.expect("a right column");
+    assert!(
+        composed
+            .marks
+            .iter()
+            .any(|mark| mark.x >= right.x && mark.right() <= right.right() && mark.bottom() <= right.bottom()),
+        "{:?}",
+        composed.marks
     );
 }
 
@@ -1171,4 +1179,198 @@ fn a_closed_section_keeps_its_header_without_its_worker() {
     // The grid has no histogram, closed or not.
     let grid = headers(WorkspaceModule::Library, WorkspaceView::Grid, all);
     assert!(grid.iter().all(|&(kind, _)| kind != PanelKind::Histogram), "{grid:?}");
+}
+
+/// A right column that shows 200 of 1000.
+fn long_column() -> PanelUi {
+    let mut ui = PanelUi::default();
+    ui.set_extent(GROUP_RIGHT, 1000.0, 200.0);
+    ui
+}
+
+#[test]
+fn a_wheel_notch_over_a_column_glides_twice_the_distance_in_120_ms() {
+    let mut ui = long_column();
+
+    assert!(ui.glide_by(GROUP_RIGHT, 48.0, 0.0));
+    assert!(ui.advance(0.0));
+    assert_eq!(ui.scroll(GROUP_RIGHT), 0.0);
+    assert!(ui.advance(60.0));
+    assert_eq!(ui.scroll(GROUP_RIGHT), 72.0);
+    assert!(!ui.advance(120.0));
+    assert_eq!(ui.scroll(GROUP_RIGHT), 96.0);
+
+    let version = ui.version();
+    assert!(!ui.advance(180.0));
+    assert_eq!(ui.version(), version);
+}
+
+#[test]
+fn quick_notches_add_up_and_turning_back_starts_where_the_column_is() {
+    let mut ui = long_column();
+    for now in [0.0, 10.0, 20.0] {
+        assert!(ui.glide_by(GROUP_RIGHT, 48.0, now));
+        assert!(ui.advance(now));
+    }
+    assert!(!ui.advance(140.0));
+    assert_eq!(ui.scroll(GROUP_RIGHT), 288.0);
+
+    let mut ui = long_column();
+    ui.glide_by(GROUP_RIGHT, 96.0, 0.0);
+    ui.advance(60.0);
+    assert_eq!(ui.scroll(GROUP_RIGHT), 144.0);
+    assert!(ui.glide_by(GROUP_RIGHT, -48.0, 60.0));
+    ui.advance(120.0);
+    assert_eq!(ui.scroll(GROUP_RIGHT), 72.0);
+    assert!(!ui.advance(180.0));
+    assert_eq!(ui.scroll(GROUP_RIGHT), 48.0);
+}
+
+#[test]
+fn a_glide_stays_inside_the_content() {
+    let mut ui = long_column();
+    assert!(!ui.glide_by(GROUP_RIGHT, -48.0, 0.0), "at the top");
+    assert!(!ui.is_gliding(GROUP_RIGHT));
+
+    assert!(ui.glide_by(GROUP_RIGHT, 480.0, 0.0));
+    assert!(!ui.advance(120.0));
+    assert_eq!(ui.scroll(GROUP_RIGHT), 800.0);
+    assert!(!ui.glide_by(GROUP_RIGHT, 48.0, 200.0), "at the end");
+}
+
+#[test]
+fn content_that_shrinks_during_a_glide_pulls_the_goal_in() {
+    let mut ui = long_column();
+    ui.glide_by(GROUP_RIGHT, 96.0, 0.0);
+    ui.advance(30.0);
+    assert_eq!(ui.set_extent(GROUP_RIGHT, 300.0, 200.0), 84.0);
+    assert!(ui.advance(60.0));
+    assert_eq!(ui.scroll(GROUP_RIGHT), 96.0);
+    assert!(!ui.advance(120.0));
+    assert_eq!(ui.scroll(GROUP_RIGHT), 100.0);
+
+    // Already past the new end: the glide is over.
+    let mut ui = long_column();
+    ui.glide_by(GROUP_RIGHT, 96.0, 0.0);
+    ui.advance(60.0);
+    assert_eq!(ui.set_extent(GROUP_RIGHT, 300.0, 200.0), 100.0);
+    assert!(!ui.is_gliding(GROUP_RIGHT));
+    assert_eq!(ui.set_extent(GROUP_RIGHT, 1000.0, 200.0), 144.0);
+}
+
+#[test]
+fn a_touchpad_another_group_and_the_saving_switch_scroll_at_once() {
+    let mut ui = long_column();
+    assert!(ui.glide_by(GROUP_RIGHT, 16.0, 0.0));
+    assert_eq!(ui.scroll(GROUP_RIGHT), 16.0);
+    assert!(!ui.is_gliding(GROUP_RIGHT));
+
+    ui.set_extent(GROUP_GRID, 1000.0, 200.0);
+    assert!(ui.glide_by(GROUP_GRID, 48.0, 0.0));
+    assert_eq!(ui.scroll(GROUP_GRID), 48.0);
+    assert!(!ui.is_gliding(GROUP_GRID));
+
+    let mut ui = long_column();
+    ui.glide_by(GROUP_RIGHT, 48.0, 0.0);
+    ui.set_still(true);
+    assert_eq!(ui.scroll(GROUP_RIGHT), 96.0, "a running glide ends at its goal");
+    assert!(ui.glide_by(GROUP_RIGHT, 48.0, 0.0));
+    assert_eq!(ui.scroll(GROUP_RIGHT), 192.0);
+    assert!(!ui.is_gliding(GROUP_RIGHT));
+}
+
+#[test]
+fn every_direct_change_of_a_column_ends_its_glide() {
+    type Change = fn(&mut PanelUi);
+    let changes: [(&str, Change, f64); 8] = [
+        ("press", PanelUi::stop_glides, 72.0),
+        (
+            "scroll_by",
+            |ui| {
+                ui.scroll_by(GROUP_RIGHT, 1.0);
+            },
+            73.0,
+        ),
+        (
+            "scroll_to",
+            |ui| ui.scroll_to(GROUP_RIGHT, 1000.0, 200.0, |offset| offset),
+            72.0,
+        ),
+        (
+            "reveal",
+            |ui| {
+                let row = Reveal {
+                    key: "row".to_owned(),
+                    top: 0.0,
+                    height: 22.0,
+                };
+                ui.reveal(GROUP_RIGHT, &row, 100.0, 1000.0, 200.0);
+            },
+            72.0,
+        ),
+        ("toggle", |ui| ui.toggle(PanelKind::Curve), 72.0),
+        ("show_section", |ui| ui.show_section(PanelKind::Curve, true), 72.0),
+        ("only", |ui| ui.only(PanelKind::Curve), 72.0),
+        (
+            "follow_context",
+            |ui| ui.follow_context(WorkspaceModule::Develop, WorkspaceView::Loupe, Some("b.jpg")),
+            72.0,
+        ),
+    ];
+    for (name, change, offset) in changes {
+        let mut ui = long_column();
+        ui.follow_context(WorkspaceModule::Develop, WorkspaceView::Loupe, None);
+        ui.glide_by(GROUP_RIGHT, 48.0, 0.0);
+        ui.advance(60.0);
+        // The same context again, as every layout asks, leaves the glide alone.
+        ui.follow_context(WorkspaceModule::Develop, WorkspaceView::Loupe, None);
+        assert!(ui.is_gliding(GROUP_RIGHT), "{name}");
+
+        change(&mut ui);
+
+        assert!(!ui.is_gliding(GROUP_RIGHT), "{name}");
+        assert!(!ui.advance(120.0), "{name}");
+        assert_eq!(ui.scroll(GROUP_RIGHT), offset, "{name}");
+    }
+
+    let mut ui = long_column();
+    ui.glide_by(GROUP_RIGHT, 48.0, 0.0);
+    assert!(ui.finish_glides());
+    assert_eq!(ui.scroll(GROUP_RIGHT), 96.0);
+    assert!(!ui.finish_glides());
+}
+
+#[test]
+fn the_scroll_mark_shows_how_much_there_is_and_where_the_column_is() {
+    let view = RectD {
+        x: 10.0,
+        y: 20.0,
+        width: 260.0,
+        height: 200.0,
+    };
+    let mark = |y, height| {
+        Some(RectD {
+            x: 265.0,
+            y,
+            width: 3.0,
+            height,
+        })
+    };
+    let mut ui = PanelUi::default();
+    ui.set_extent(GROUP_RIGHT, 800.0, 200.0);
+    assert_eq!(ui.mark(GROUP_RIGHT, view), mark(20.0, 50.0));
+    ui.scroll_by(GROUP_RIGHT, 300.0);
+    assert_eq!(ui.mark(GROUP_RIGHT, view), mark(95.0, 50.0));
+    ui.scroll_by(GROUP_RIGHT, 300.0);
+    assert_eq!(ui.mark(GROUP_RIGHT, view), mark(170.0, 50.0));
+
+    // Never shorter than 24.
+    ui.set_extent(GROUP_RIGHT, 4000.0, 200.0);
+    ui.scroll_by(GROUP_RIGHT, -10_000.0);
+    assert_eq!(ui.mark(GROUP_RIGHT, view), mark(20.0, 24.0));
+    ui.scroll_by(GROUP_RIGHT, 10_000.0);
+    assert_eq!(ui.mark(GROUP_RIGHT, view), mark(196.0, 24.0));
+
+    ui.set_extent(GROUP_RIGHT, 200.0, 200.0);
+    assert_eq!(ui.mark(GROUP_RIGHT, view), None);
 }

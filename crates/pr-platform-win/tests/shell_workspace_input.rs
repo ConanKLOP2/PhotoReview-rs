@@ -32,8 +32,8 @@ use pr_platform_win::shell_workspace::pace::DragPacer;
 use pr_platform_win::shell_workspace::paint::{paint, paint_crop, paint_grid, paint_navigator};
 use pr_platform_win::win32::messages::{
     WM_CAPTURECHANGED, WM_ENABLE, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
+    WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDBLCLK,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN, WM_XBUTTONUP,
 };
 use viewing_fakes::FakeHostClock;
 
@@ -74,10 +74,13 @@ struct FakeHost {
     stops: Cell<usize>,
     grid: Cell<bool>,
     loops_entered: Cell<usize>,
+    /// The presses and the scene requests, in order.
+    log: RefCell<Vec<&'static str>>,
 }
 
 impl WorkspaceHost for FakeHost {
     fn scene(&self) -> Rc<Scene> {
+        self.log.borrow_mut().push("scene");
         Rc::clone(&self.scene)
     }
     fn image_area(&self) -> Option<RectD> {
@@ -85,6 +88,9 @@ impl WorkspaceHost for FakeHost {
     }
     fn owns_centre(&self) -> bool {
         self.grid.get()
+    }
+    fn press_began(&self) {
+        self.log.borrow_mut().push("press");
     }
     fn stop_glide(&self) {
         self.stops.set(self.stops.get() + 1);
@@ -279,6 +285,47 @@ fn a_press_outside_the_photo_stops_the_glide() {
 }
 
 #[test]
+fn every_button_down_is_told_before_the_scene_is_asked_for() {
+    const DOWNS: [u32; 8] = [
+        WM_LBUTTONDOWN,
+        WM_LBUTTONDBLCLK,
+        WM_RBUTTONDOWN,
+        WM_RBUTTONDBLCLK,
+        WM_MBUTTONDOWN,
+        WM_MBUTTONDBLCLK,
+        WM_XBUTTONDOWN,
+        WM_XBUTTONDBLCLK,
+    ];
+    for holding in [false, true] {
+        for msg in DOWNS {
+            let rig = rig(LayoutChoice::Workspace);
+            if holding {
+                rig.at(WM_LBUTTONDOWN, rig.switch_centre());
+                rig.host.log.borrow_mut().clear();
+            }
+            rig.at(msg, ON_PANEL);
+            let log = rig.host.log.borrow();
+            assert_eq!(log.first(), Some(&"press"), "{msg:#x} holding {holding}");
+            assert_eq!(log.iter().filter(|entry| **entry == "press").count(), 1, "{msg:#x}");
+        }
+    }
+
+    let rig = rig(LayoutChoice::Workspace);
+    for msg in [
+        WM_MOUSEMOVE,
+        WM_LBUTTONUP,
+        WM_RBUTTONUP,
+        WM_MBUTTONUP,
+        WM_XBUTTONUP,
+        WM_MOUSEWHEEL,
+        WM_MOUSEHWHEEL,
+    ] {
+        rig.at(msg, ON_PANEL);
+        assert!(!rig.host.log.borrow().contains(&"press"), "{msg:#x}");
+    }
+}
+
+#[test]
 fn a_release_without_a_swallowed_press_passes() {
     let rig = rig(LayoutChoice::Workspace);
     assert_eq!(rig.at(WM_LBUTTONUP, ON_PANEL), None);
@@ -358,7 +405,15 @@ fn the_classic_switch_button_keeps_its_rounded_fills() {
     ] {
         let mut context = RecordingDrawContext::new();
 
-        paint(&mut context, None, &scene, hover, pressed, &FakeTextRenderer::new());
+        paint(
+            &mut context,
+            None,
+            &scene,
+            hover,
+            pressed,
+            &FakeTextRenderer::new(),
+            0.25,
+        );
 
         let rounded: Vec<ColorF> = context
             .fills
@@ -443,6 +498,7 @@ fn the_workspace_draws_the_new_looks() {
         slider_id,
         None,
         &FakeTextRenderer::new(),
+        0.25,
     );
 
     let rounded: Vec<(RectD, ColorF)> = context
@@ -498,6 +554,7 @@ fn the_frame_is_drawn_around_the_photo_with_balanced_clips() {
         None,
         None,
         &FakeTextRenderer::new(),
+        0.25,
     );
 
     assert_eq!(context.clip_depth(), 0);
@@ -928,7 +985,7 @@ fn the_cells_are_painted_apart_from_the_frame() {
         if grid {
             paint_grid(&mut context, &scene, None, None, &text);
         } else {
-            paint(&mut context, None, &scene, None, None, &text);
+            paint(&mut context, None, &scene, None, None, &text, 0.25);
         }
         context.strokes.iter().map(|(rect, ..)| rect.y).collect()
     };
@@ -952,7 +1009,7 @@ fn a_row_is_drawn_from_its_left_edge_and_cut_at_its_end() {
     let mut context = RecordingDrawContext::new();
     let text = FakeTextRenderer::new();
 
-    paint(&mut context, None, &scene, None, None, &text);
+    paint(&mut context, None, &scene, None, None, &text, 0.25);
 
     let asked: Vec<(String, f64, TextTrimming)> = text
         .requests()
