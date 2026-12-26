@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use overlay_fakes::{FakeShellWindow, FakeTextRenderer, RecordingDrawContext};
 use pr_app::input::primitives::{PointD, RectD, SizeD};
-use pr_app::services::render::{GpuImage, GpuImageCache, RenderError};
+use pr_app::services::render::{GpuImage, GpuImageCache, RenderError, TextTrimming};
 use pr_app::workspace::crop::CropPart;
 use pr_app::workspace::frame::{FrameAction, FrameInfo, action, build_scene};
 use pr_app::workspace::interact::Outcome;
@@ -792,6 +792,33 @@ fn the_cells_are_painted_apart_from_the_frame() {
     };
     assert_eq!(drawn(true), [100.0]);
     assert_eq!(drawn(false), [150.0]);
+}
+
+#[test]
+fn a_row_is_drawn_from_its_left_edge_and_cut_at_its_end() {
+    let label = "w".repeat(100);
+    let mut scene = Scene::default();
+    scene.push(SceneItem {
+        id: WidgetId {
+            owner: PanelKind::PhotoInfo.owner(),
+            index: 10,
+        },
+        rect: area(100.0, 50.0, 234.0, 24.0),
+        kind: ItemKind::Row { text: label.clone() },
+        enabled: true,
+    });
+    let mut context = RecordingDrawContext::new();
+    let text = FakeTextRenderer::new();
+
+    paint(&mut context, None, &scene, None, None, &text);
+
+    let asked: Vec<(String, f64, TextTrimming)> = text
+        .requests()
+        .into_iter()
+        .map(|(text, _, width, trimming)| (text, width, trimming))
+        .collect();
+    assert_eq!(asked, [(label, 222.0, TextTrimming::CharacterEllipsis)]);
+    assert_eq!(context.texts[0].1.x, 106.0);
 }
 
 #[test]

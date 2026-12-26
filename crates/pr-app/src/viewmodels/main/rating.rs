@@ -26,6 +26,7 @@ use crate::input::review_command::ReviewCommand;
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::{batch_texts, settings_xmp_texts};
 use crate::overlay::metadata_badge::badge_text;
+use crate::workspace::panels::PanelKind;
 
 /// The file says writing into JPEG files is off although this window had it on.
 fn jpeg_switched_off(failure: &MetadataFailure) -> bool {
@@ -674,6 +675,7 @@ impl MainViewModel {
         }
         let shown = self.action_source();
         let before = shown.as_deref().map(|photo| self.metadata_value(photo));
+        let read_before = shown.as_deref().map(|photo| self.photo_info_read(photo));
         // A batch reports once, at its end.
         let in_batch = event.stamp().is_some_and(|stamp| self.is_rating_batch(stamp));
         let Some(metadata) = self.metadata.as_mut() else {
@@ -715,6 +717,10 @@ impl MainViewModel {
             metadata: before != shown.as_deref().map(|photo| self.metadata_value(photo)),
             ..ChangeSet::default()
         };
+        // A photo without any value reads as before, yet its rows of the Info panel unlock (or say why not).
+        if self.workspace_layout_on() && read_before != shown.as_deref().map(|photo| self.photo_info_read(photo)) {
+            result.merge(self.note_panel_data(PanelKind::PhotoInfo));
+        }
         // A batch recounts once, at its end.
         if !in_batch {
             if recount || not_saved.is_some() {

@@ -326,8 +326,13 @@ fn paint_item(
         ..palette.text
     };
     // The background of a button.
-    if let ItemKind::Button { active, .. } | ItemKind::Icon { active, .. } = &item.kind {
-        let fill = if *active || pressed {
+    let active = match &item.kind {
+        ItemKind::Button { active, .. } | ItemKind::Icon { active, .. } => Some(*active),
+        ItemKind::Row { .. } => Some(false),
+        _ => None,
+    };
+    if let Some(active) = active {
+        let fill = if active || pressed {
             Some(ColorF {
                 a: 0.5,
                 ..palette.accent
@@ -347,6 +352,11 @@ fn paint_item(
     }
     match &item.kind {
         ItemKind::Button { text: label, .. } => paint_label(context, label, item.rect, ink, text),
+        ItemKind::Row { text: label } => {
+            let width = (item.rect.width - 2.0 * MARK_GAP).max(0.0);
+            let inner = rect(item.rect.x + MARK_GAP, item.rect.y, width, item.rect.height);
+            paint_line(context, label, inner, ink, text);
+        }
         ItemKind::Icon { icon, .. } => paint_icon(context, *icon, item.rect, ink, text),
         ItemKind::Handle => {
             if hover || pressed {

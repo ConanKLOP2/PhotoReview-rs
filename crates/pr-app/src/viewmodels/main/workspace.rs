@@ -60,6 +60,8 @@ pub enum WorkspaceEvent {
     Folders(panels::folders::Event),
     /// The photo of the lens panel was looked up.
     Lens(panels::lens::Event),
+    /// The XMP inside a JPEG was read for the Info panel.
+    PhotoInfo(panels::photo_info::Event),
     /// A thumbnail worker answered.
     Thumbnail(ThumbEvent),
     /// A wait of the cells ended.
@@ -799,6 +801,7 @@ impl MainViewModel {
             WorkspaceEvent::Histogram(event) => panels::histogram::handle_event(self, event),
             WorkspaceEvent::Folders(event) => panels::folders::handle_event(self, event),
             WorkspaceEvent::Lens(event) => panels::lens::handle_event(self, &event),
+            WorkspaceEvent::PhotoInfo(event) => panels::photo_info::handle_event(self, event),
             WorkspaceEvent::Thumbnail(event) => self.handle_thumbnail(event),
             WorkspaceEvent::ThumbnailDelay(event) => self.handle_thumbnail_delay(event),
             WorkspaceEvent::EditedThumbnails(drawn) => self.handle_edited_thumbnails(drawn),

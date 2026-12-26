@@ -102,6 +102,10 @@ impl DialogService for SharedDialogService {
     fn prompt_text(&self, title: &str, label: &str, initial: &str) -> Option<String> {
         self.0.prompt_text(title, label, initial)
     }
+
+    fn prompt_text_allow_empty(&self, title: &str, label: &str, initial: &str) -> Option<String> {
+        self.0.prompt_text_allow_empty(title, label, initial)
+    }
 }
 
 /// `IClipboardService` of the shell as a `Box<dyn ClipboardService>` (`MainViewModelDeps::clipboard`). The shared `Rc` stays with `ShellServices` (the Recovery and Diagnostics

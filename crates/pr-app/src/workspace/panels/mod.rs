@@ -47,6 +47,7 @@ pub mod mask_overlay;
 pub mod masks;
 pub mod navigator;
 pub mod neutral_pick;
+pub mod photo_info;
 pub mod presets;
 pub mod rating;
 pub mod raw;
@@ -110,12 +111,14 @@ pub struct PanelStates {
     pub folders: folders::State,
     pub keywords: keywords::State,
     pub lens: lens::State,
+    pub photo_info: photo_info::State,
 }
 
 /// Tells the panels with workers whether they are on screen.
 pub(crate) fn want(vm: &mut MainViewModel, visible: &[PanelKind]) -> ChangeSet {
     let mut result = histogram::want(vm, visible.contains(&PanelKind::Histogram));
     result.merge(folders::want(vm, visible.contains(&PanelKind::Folders)));
+    result.merge(photo_info::want(vm, visible.contains(&PanelKind::PhotoInfo)));
     result.merge(keywords::want(vm, visible.contains(&PanelKind::Keywords)));
     result.merge(searches::want(vm, visible.contains(&PanelKind::Searches)));
     result.merge(library_roots::want(vm, visible.contains(&PanelKind::LibraryRoots)));
@@ -223,6 +226,7 @@ registry! {
     Geometry => geometry, Right;
     Masks => masks, Right;
     History => history, Right;
+    PhotoInfo => photo_info, Right;
     Keywords => keywords, Right;
     Filmstrip => filmstrip, Film;
     Grid => grid, Grid;

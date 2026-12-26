@@ -10,6 +10,7 @@
 //! | `notify_move` | 1086 to 1385: change notification, the four sink recorders and their replay, move / copy to folder, EXIF line |
 //! | `rating` | Rust-only (R5a): rating, flag and label commands and what waits for their writes |
 //! | `keywords` | Rust-only: adding and removing keywords |
+//! | `photo_info` | Rust-only: changing title, caption and the other texts of a photo |
 //! | `library` | Rust-only (L5): the filtered or sorted view and its metadata index |
 //! | `collections` | Rust-only (L8): collections and the Quick Collection |
 //! | `list_view` | Rust-only: a collection or a search result shown across folders, without a session |
@@ -46,6 +47,7 @@ mod masks;
 mod merge;
 pub mod navigation;
 pub mod notify_move;
+mod photo_info;
 mod range_map;
 mod rating;
 pub mod rename;
@@ -72,6 +74,7 @@ pub use masks::{
 };
 pub use navigation::{OpenFolderError, OpenPurpose, OwnershipRequest};
 pub use notify_move::{SinkLog, remember_move_copy_folder};
+pub use photo_info::{PhotoInfoPrompt, PhotoInfoRead, PhotoInfoTarget};
 pub(crate) use range_map::HeldRangeMap;
 pub use searches::{DraftView, FoundRow, RuleField, SearchAction, SearchDone, SearchRow, SearchesEvent, SearchesView};
 pub use selection::SelectKind;

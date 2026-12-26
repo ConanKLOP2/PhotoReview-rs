@@ -400,6 +400,10 @@ impl DialogService for TestDialog {
         lock(&self.text_answer).clone()
     }
 
+    fn prompt_text_allow_empty(&self, title: &str, label: &str, initial: &str) -> Option<String> {
+        self.prompt_text(title, label, initial)
+    }
+
     fn prompt_add_external_editor(
         &self,
         initial: Option<&Path>,

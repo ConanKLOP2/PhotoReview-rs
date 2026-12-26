@@ -42,6 +42,10 @@ pub enum ItemKind {
         text: String,
         active: bool,
     },
+    /// A button read from the left: a text wider than it is cut at the end.
+    Row {
+        text: String,
+    },
     Check {
         text: String,
         checked: bool,
