@@ -26,6 +26,7 @@ use pr_imaging::decode_types::{DecodedImage, PlatformImage};
 use pr_imaging::develop::plane_cache::PlaneCache;
 use pr_imaging::develop::{LensProfile, ProfileState};
 use pr_imaging::pixels::PixelBuffer;
+use pr_imaging::raw_linear::Denoise;
 use pr_imaging::service::{PreviewError, PreviewImage, PreviewImageService, PreviewResult};
 
 use crate::coordinators::traits::{IPreloadController, IPresentationSink};
@@ -823,6 +824,11 @@ impl ImagePresenter {
     /// Rust-only: what is to be said about the sensor development of the photo on screen.
     pub fn raw_state(&self) -> Option<RawState> {
         self.develop.raw_state(&self.clock)
+    }
+
+    /// Rust-only: the photo on screen is still to show the noise reduction `noise`.
+    pub(crate) fn noise_waits(&self, noise: Option<Denoise>) -> bool {
+        self.develop.noise_waits(noise, &self.clock)
     }
 
     /// Rust-only: `None` without a decoder of sensor data connected; inside, why it cannot be used.

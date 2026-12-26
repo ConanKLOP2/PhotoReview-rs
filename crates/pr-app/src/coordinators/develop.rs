@@ -68,7 +68,7 @@ use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
 use pr_imaging::develop::render::{LookError, healed_base, render_look_cancellable};
 use pr_imaging::develop::{Healing, ProfileState, RenderScale};
 use pr_imaging::pixels::PixelBuffer;
-use pr_imaging::raw_linear::LinearImage;
+use pr_imaging::raw_linear::{Denoise, LinearImage};
 use pr_imaging::service::PreviewImageService;
 
 use super::lens_lookup::{LensAnswers, LensBackend, LensFound};
@@ -1105,6 +1105,8 @@ struct Current {
     reduced: bool,
     /// [`Entry::sensor`] of the image on screen.
     sensor: Option<SensorPicture>,
+    /// The noise reduction the image on screen shows.
+    noise: Option<Denoise>,
     /// A render of the whole sensor picture broke off: it is not asked for again.
     whole_failed: bool,
 }
@@ -1114,6 +1116,7 @@ impl Current {
     /// of the picture it was made from.
     fn show(&mut self, look: EditLook, edited: Option<PlatformImage>, sensor: Option<SensorPicture>) -> Developed {
         self.sensor = sensor.filter(|_| edited.is_some());
+        self.noise = edited.as_ref().and_then(|_| Denoise::visible(look.noise));
         let (width, height) = self.size();
         Developed::of(look, edited, self.base.clone(), width, height)
     }
@@ -1126,6 +1129,7 @@ impl Current {
     /// The photo as it is goes on screen.
     fn show_unedited(&mut self) -> Developed {
         self.sensor = None;
+        self.noise = None;
         Developed::unedited(self.base.clone(), self.width, self.height)
     }
 }
@@ -1361,6 +1365,28 @@ impl DevelopLoader {
         (waiting && !sensor.is_held(&current.key)).then_some(RawState::Developing)
     }
 
+    /// The image on screen does not show `noise` yet, and a job that may put it there runs. [`Self::raw_state`] does
+    /// not say this while sensor data of another strength or picture is held, nor once the data is decoded.
+    pub(crate) fn noise_waits(&self, noise: Option<Denoise>, clock: &GenerationClock) -> bool {
+        let Some(current) = self
+            .current
+            .as_ref()
+            .filter(|current| clock.is_navigation_current(current.token))
+        else {
+            return false;
+        };
+        let wanted = Denoise::visible(noise);
+        let display = self.display_of(&current.key);
+        wanted.is_some()
+            && current.noise != wanted
+            // A display look without this noise never puts it on screen.
+            && display.as_ref().is_none_or(|look| Denoise::visible(look.noise) == wanted)
+            && self
+                .jobs
+                .iter()
+                .any(|job| job.key == current.key && (job.kind == Kind::Display) == display.is_some())
+    }
+
     /// The zoom the pixels on screen must be enough for; `None` when the preview's are (Fit).
     fn shown_zoom(&self) -> Option<f64> {
         self.zoom.or(self.refreshed)
@@ -1473,6 +1499,12 @@ impl DevelopLoader {
         }
         // Kept also without any edit: edit mode starts from it.
         let key = ignore_case_key(path);
+        // What the image on screen shows, should it stay there (`Shown::Hold`).
+        let held_noise = self
+            .current
+            .as_ref()
+            .filter(|current| swap && current.key == key)
+            .and_then(|current| current.noise);
         self.current = Some(Current {
             path: path.to_owned(),
             key: key.clone(),
@@ -1484,6 +1516,7 @@ impl DevelopLoader {
             held: false,
             reduced: false,
             sensor: None,
+            noise: None,
             whole_failed: false,
         });
         self.focus_sensor(&key);
@@ -1492,6 +1525,9 @@ impl DevelopLoader {
                 return Shown::Base;
             }
             self.spawn_display(path, key, base.clone(), full, look);
+            if let Some(current) = self.current.as_mut() {
+                current.noise = held_noise;
+            }
             // The display image on screen stays until the one of this base is rendered.
             return if swap { Shown::Hold } else { Shown::Base };
         }
@@ -1538,6 +1574,7 @@ impl DevelopLoader {
         if swap && look.is_some() {
             if let Some(current) = self.current.as_mut() {
                 current.held = true;
+                current.noise = held_noise;
             }
             Shown::Hold
         } else {

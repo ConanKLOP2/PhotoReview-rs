@@ -58,12 +58,14 @@ pub enum AiText {
     NoiseDone,
     NoiseSensorOn,
     NoiseLowerSlider,
+    /// The picture of a noise reduction is developed again.
+    Rebuilding,
     PhotoChanged,
     MaskAdded,
 }
 
 impl AiText {
-    pub const ALL: [Self; 46] = [
+    pub const ALL: [Self; 47] = [
         Self::SelectSubject,
         Self::SelectSky,
         Self::SubjectWait,
@@ -108,6 +110,7 @@ impl AiText {
         Self::NoiseDone,
         Self::NoiseSensorOn,
         Self::NoiseLowerSlider,
+        Self::Rebuilding,
         Self::PhotoChanged,
         Self::MaskAdded,
     ];
@@ -233,6 +236,7 @@ pub fn text_for(language_code: &str, text: AiText) -> String {
             "Consider lowering the noise sliders under Sharpness and noise.",
             "Nên giảm các thanh giảm nhiễu trong mục Độ nét và nhiễu.",
         ),
+        AiText::Rebuilding => ("Rebuilding the picture…", "Đang dựng lại ảnh…"),
         AiText::PhotoChanged => (
             "The photo file changed while the model worked: the result was not used",
             "Tệp ảnh đã đổi trong lúc mô hình chạy nên không dùng kết quả",

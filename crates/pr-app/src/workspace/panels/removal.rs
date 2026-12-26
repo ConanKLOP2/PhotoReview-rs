@@ -52,7 +52,7 @@ pub struct Row {
 }
 
 /// The open tool.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Tool {
     /// The text and the value.
     pub size: (String, i32),

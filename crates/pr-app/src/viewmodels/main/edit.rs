@@ -313,6 +313,8 @@ pub(super) struct EditMode {
     pub(super) spot_finder: SpotFinder,
     /// The sensor development notice last shown.
     shown_raw: Option<RawState>,
+    /// [`MainViewModel::noise_waits`] as the panels last saw it.
+    shown_noise_waits: bool,
 }
 
 impl Default for EditMode {
@@ -338,6 +340,7 @@ impl Default for EditMode {
             brush: BrushSettings::default(),
             spot_finder: Arc::new(find_spot_source),
             shown_raw: None,
+            shown_noise_waits: false,
         }
     }
 }
@@ -1266,9 +1269,20 @@ impl MainViewModel {
     /// developed photo. Another message on the line stays.
     pub(super) fn sync_raw_notice(&mut self) -> ChangeSet {
         let now = self.presenter.raw_state();
+        let waits = self.noise_waits();
+        let waits_changed = waits != self.edit.shown_noise_waits;
+        self.edit.shown_noise_waits = waits;
         let lost = now.is_some() && self.event_status.text.is_empty();
         if now == self.edit.shown_raw && !lost {
-            return ChangeSet::default();
+            if !waits_changed {
+                return ChangeSet::default();
+            }
+            // The panel only: the status line is not about this.
+            self.workspace.edit_rev = self.workspace.edit_rev.wrapping_add(1);
+            return ChangeSet {
+                workspace: self.workspace_layout_on(),
+                ..ChangeSet::default()
+            };
         }
         self.edit.shown_raw.clone_from(&now);
         let mut result = match &now {
@@ -1280,6 +1294,16 @@ impl MainViewModel {
         result.metadata = true;
         result.workspace |= self.workspace_layout_on();
         result
+    }
+
+    /// The picture on screen does not show the noise reduction of the edit yet.
+    pub(super) fn noise_waits(&self) -> bool {
+        self.edit
+            .session
+            .as_ref()
+            .and_then(|session| session.handle.as_ref())
+            .filter(|handle| handle.recipe.ai_noise.is_some())
+            .is_some_and(|handle| self.presenter.noise_waits(EditLook::of(&handle.recipe).noise))
     }
 
     fn show_raw_state(&mut self, state: &RawState) -> ChangeSet {

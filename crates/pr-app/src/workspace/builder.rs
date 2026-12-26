@@ -21,6 +21,8 @@ pub const PAD: f64 = 8.0;
 pub const GAP: f64 = 4.0;
 /// Height of a line of a wrapped text; no space lies between the lines of one text.
 pub const LINE: f64 = 16.0;
+/// Height of the row of the bar of a running task.
+pub const BAR: f64 = 8.0;
 /// Width of a character of the panel font, DIP: an estimate, as no font is measured while a panel is built.
 pub const CHAR_WIDTH: f64 = 6.0;
 /// The item index of a section header; a click on it collapses the section.
@@ -227,6 +229,17 @@ impl<'a> PanelBuilder<'a> {
             self.wrapped_label(indices, text);
         }
         self.y = end;
+    }
+
+    /// As [`reserved_label`](Self::reserved_label), with the bar of a task of unknown length above the text, in the same
+    /// room: a text of up to two lines fits.
+    pub fn reserved_progress(&mut self, bar: u32, indices: [u32; 3], text: &str) {
+        self.open_header();
+        let end = self.y + 3.0 * LINE + GAP;
+        let area = self.row(BAR);
+        self.push(bar, area, ItemKind::Progress { fraction: None }, true);
+        self.wrapped_label(indices, text);
+        self.y = end.max(self.y);
     }
 
     pub fn tooltip(&mut self, index: u32, text: String) {

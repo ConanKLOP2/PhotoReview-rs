@@ -15,8 +15,11 @@ use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditSource, render_p
 use pr_app::coordinators::raw_sensor::{RawSensorBackend, RawState};
 use pr_app::input::primitives::{PointD, RectD};
 use pr_app::localization::ai_texts::{self, AiText};
+use pr_app::localization::feature_texts::{self, FeatureText};
 use pr_app::viewmodels::edit::RawField;
-use pr_app::viewmodels::main::{AiDeps, AiNoiseView, AiOfferView, AiPanelView, DEFAULT_NOISE_STRENGTH, WorkspaceStore};
+use pr_app::viewmodels::main::{
+    AiDeps, AiNoiseView, AiOfferView, AiPanelView, AiProgressView, DEFAULT_NOISE_STRENGTH, WorkspaceStore,
+};
 use pr_app::workspace::builder::{Built, PanelBuilder};
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::panels::{self, PanelKind, ShellSnapshot, develop, raw};
@@ -39,7 +42,7 @@ use pr_imaging::pixels::PixelBuffer;
 use pr_imaging::raw_linear::{Denoise, DenoisedError, DenoisedSource, HighlightMode, LinearImage, LinearRawDecoder};
 
 use crate::support::main_env::MainEnv;
-use crate::support::preview_fakes::{GIB, Gate, lock};
+use crate::support::preview_fakes::{GIB, Gate, TIMEOUT, lock};
 use crate::workspace_masks::{settle, states, target};
 
 const NOISE_MODEL: &str = "rawnind";
@@ -84,9 +87,9 @@ impl EditSource for Store {
     }
 }
 
-/// Sensor data of 4 x 2 grey, whatever the file.
+/// Sensor data of 4 x 2 grey, whatever the file; a gate holds the decodes back.
 #[derive(Default)]
-struct Linear(AtomicUsize);
+struct Linear(AtomicUsize, Mutex<Option<Arc<Gate>>>);
 
 impl LinearRawDecoder for Linear {
     fn decode_linear(
@@ -96,6 +99,10 @@ impl LinearRawDecoder for Linear {
         _cancel: &CancelToken,
     ) -> Result<LinearImage, DecodeError> {
         self.0.fetch_add(1, Ordering::SeqCst);
+        let hold = lock(&self.1).clone();
+        if let Some(gate) = hold {
+            assert!(gate.wait(), "the test opens the gate");
+        }
         Ok(LinearImage {
             width: 4,
             height: 2,
@@ -441,6 +448,7 @@ fn a_cancelled_job_changes_nothing() {
 
     assert_eq!(rig.env.vm.edit_recipe(), Some(EditRecipe::default()));
     assert_eq!(note(&rig.env), "");
+    assert_eq!(progress(&rig.env), None);
     assert!(!rig.env.vm.is_ai_running());
 }
 
@@ -456,6 +464,7 @@ fn leaving_the_photo_during_the_job_changes_neither_photo() {
     assert!(!rig.env.vm.is_ai_running());
     assert_eq!(rig.env.vm.edit_recipe(), Some(EditRecipe::default()));
     assert_eq!(states(&rig.env), 0);
+    assert_eq!(progress(&rig.env), None);
 }
 
 #[test]
@@ -469,6 +478,7 @@ fn too_little_memory_or_disk_is_said_and_nothing_changes() {
     assert!(note(&rig.env).starts_with("Not enough memory"), "{}", note(&rig.env));
     assert_eq!(rig.engine.calls.load(Ordering::SeqCst), 0);
     assert_eq!(rig.env.vm.edit_recipe(), Some(EditRecipe::default()));
+    assert_eq!(progress(&rig.env), None);
 
     let mut full = rig_with(&["a.cr3"], &[], 1000);
     let decodes = full.linear.0.load(Ordering::SeqCst);
@@ -503,9 +513,14 @@ fn the_time_is_measured_from_the_tiles_without_the_first() {
         scope.spawn(move || assert!(runner.run_tagged(AI_THREAD)));
         assert!(reached.wait(), "the job reaches its last tile");
         rig.env.pump();
-        let progress = rig.env.vm.ai_noise_view().and_then(|view| view.status.progress);
+        let shown = progress(&rig.env);
         go.open();
-        assert_eq!(progress.as_deref(), Some("Working 2/3 About 2 s left"));
+        let expected = AiProgressView {
+            text: "Working 2/3 About 2 s left".to_owned(),
+            fraction: Some(2.0 / 3.0),
+            cancel: true,
+        };
+        assert_eq!(shown, Some(expected));
     });
     settle(&mut rig.env);
 
@@ -539,6 +554,10 @@ fn items(env: &MainEnv, kind: PanelKind) -> Vec<SceneItem> {
 }
 
 fn built(env: &MainEnv, kind: PanelKind) -> Built {
+    built_in(env, kind, "en")
+}
+
+fn built_in(env: &MainEnv, kind: PanelKind, language: &str) -> Built {
     let area = RectD {
         x: 0.0,
         y: 0.0,
@@ -546,7 +565,7 @@ fn built(env: &MainEnv, kind: PanelKind) -> Built {
         height: 3000.0,
     };
     let snapshot = panels::read(kind, &env.vm, &ShellSnapshot::default());
-    let mut builder = PanelBuilder::new(kind.owner(), area, "en");
+    let mut builder = PanelBuilder::new(kind.owner(), area, language);
     panels::build(&snapshot, &mut builder);
     builder.finish(false)
 }
@@ -777,6 +796,9 @@ fn make_again_brings_back_a_lost_denoised_picture() {
         matches!(state, Some(RawState::Failed(_)))
     };
     assert!(failed(&rig.env));
+    // The picture on screen is not denoised.
+    assert_eq!(note(&rig.env), "");
+    assert_eq!(progress(&rig.env), None);
 
     rig.lose.store(false, Ordering::SeqCst);
     reduce(&mut rig.env);
@@ -878,7 +900,7 @@ fn a_reduced_raw_has_no_hint_and_take_off_stays_while_it_is_made_again() {
 
 #[test]
 fn the_state_line_moves_neither_the_sensor_sliders_nor_the_panels_below() {
-    let shown = |state: Option<String>| {
+    let shown = |state: Option<String>, developing: bool| {
         let snapshot = raw::Snapshot {
             content: Some(raw::Content::Switch {
                 target: develop::Target {
@@ -892,6 +914,7 @@ fn the_state_line_moves_neither_the_sensor_sliders_nor_the_panels_below() {
                 tip: "tip".to_owned(),
                 reason: None,
                 state,
+                developing,
                 rows: RawField::ALL.into_iter().map(|_| ("row".to_owned(), 0)).collect(),
                 noise: None,
             }),
@@ -915,9 +938,19 @@ fn the_state_line_moves_neither_the_sensor_sliders_nor_the_panels_below() {
     };
     let state = "a state long enough to be wrapped into more than one line of the panel".to_owned();
 
-    let without = shown(None);
-    let short = shown(Some("short".to_owned()));
-    let long = shown(Some(state.clone()));
+    let without = shown(None, false);
+    let short = shown(Some("short".to_owned()), false);
+    let long = shown(Some(state.clone()), false);
+    // Without the AI tools the state has a bar of its own, above it and in the same room.
+    let developing = shown(Some(feature_texts::text_for("en", FeatureText::RawDeveloping)), true);
+    assert_eq!(bars(&developing), [None]);
+    assert!(bars(&short).is_empty());
+    assert_eq!(developing.height, without.height);
+    assert_eq!(sliders(&developing), sliders(&without));
+    let is_bar = |item: &&SceneItem| matches!(item.kind, ItemKind::Progress { .. });
+    let bar = developing.items.iter().find(is_bar).expect("the bar").rect;
+    let below = developing.items.iter().filter(|item| item.rect.y > bar.y);
+    assert_eq!(below.count(), line_texts(&developing).len());
 
     assert_eq!(sliders(&long).len(), RawField::ALL.len());
     assert_eq!(sliders(&long), sliders(&without));
@@ -975,6 +1008,7 @@ fn no_two_items_of_the_raw_panel_share_a_code() {
                 tip: "tip".to_owned(),
                 reason,
                 state: Some(long.clone()),
+                developing: true,
                 rows: RawField::ALL.into_iter().map(|_| ("row".to_owned(), 0)).collect(),
                 noise: Some(Box::new(AiNoiseView {
                     strength,
@@ -982,7 +1016,11 @@ fn no_two_items_of_the_raw_panel_share_a_code() {
                     turns_on_sensor: true,
                     status: AiPanelView {
                         offer: asked.then(|| offer.clone()),
-                        progress: (!asked).then(|| long.clone()),
+                        progress: (!asked).then(|| AiProgressView {
+                            text: long.clone(),
+                            fraction: None,
+                            cancel: true,
+                        }),
                         note: Some(long.clone()),
                     },
                 })),
@@ -1013,4 +1051,218 @@ fn the_question_about_the_noise_model_has_the_counted_lines() {
     let offer = rig.env.vm.ai_noise_view().and_then(|view| view.status.offer);
     // The codes of the RAW panel count on it.
     assert_eq!(offer.map(|offer| offer.lines.len()), Some(7));
+}
+
+fn progress(env: &MainEnv) -> Option<AiProgressView> {
+    env.vm.ai_noise_view().and_then(|view| view.status.progress)
+}
+
+/// The shares the bars of the panel show.
+fn bars(built: &Built) -> Vec<Option<f32>> {
+    let shares = built.items.iter().filter_map(|item| match item.kind {
+        ItemKind::Progress { fraction } => Some(fraction),
+        _ => None,
+    });
+    shares.collect()
+}
+
+/// The rectangle of Cancel in the RAW panel, in both languages; there is one bar above it.
+fn cancel_rects(env: &MainEnv) -> Vec<RectD> {
+    ["en", "vi"]
+        .into_iter()
+        .map(|language| {
+            let shown = built_in(env, PanelKind::Raw, language);
+            assert_eq!(bars(&shown).len(), 1, "{language}");
+            let label = ai_texts::text_for(language, AiText::Cancel);
+            let found = shown
+                .items
+                .iter()
+                .find(|item| matches!(&item.kind, ItemKind::Button { text, .. } if *text == label));
+            found.expect("Cancel").rect
+        })
+        .collect()
+}
+
+/// Runs the job to its end with the development of its picture held at the gate.
+fn end_the_job_and_hold_the_rebuild(rig: &mut Rig) -> Arc<Gate> {
+    start_and_hold_the_job(&mut rig.env);
+    let gate = Gate::new();
+    *lock(&rig.linear.1) = Some(Arc::clone(&gate));
+    assert!(rig.env.runner.run_tagged(AI_THREAD), "the job");
+    rig.env.pump();
+    gate
+}
+
+fn rebuilding() -> AiProgressView {
+    AiProgressView {
+        text: en(AiText::Rebuilding),
+        fraction: None,
+        cancel: false,
+    }
+}
+
+/// The height of the RAW panel as it is, its rebuild left out.
+fn height_without_the_rebuild(env: &MainEnv) -> f64 {
+    let mut snapshot = raw::read(&env.vm, &ShellSnapshot::default());
+    if let Some(raw::Content::Switch { noise: Some(noise), .. }) = &mut snapshot.content {
+        noise.status.progress = None;
+    }
+    let area = RectD {
+        x: 0.0,
+        y: 0.0,
+        width: 220.0,
+        height: 3000.0,
+    };
+    let mut builder = PanelBuilder::new(PanelKind::Raw.owner(), area, "en");
+    raw::build(&snapshot, &mut builder);
+    builder.finish(false).height
+}
+
+#[test]
+fn cancel_stays_in_one_place_through_the_stages_of_a_job() {
+    let mut rig = rig();
+    let (reached, go) = (Gate::new(), Gate::new());
+    *lock(&rig.engine.hold) = Some((Arc::clone(&reached), Arc::clone(&go)));
+
+    let (photo, epoch) = target(&rig.env);
+    rig.env.vm.reduce_noise(&photo, epoch);
+    let preparing = cancel_rects(&rig.env);
+    assert_eq!(progress(&rig.env).and_then(|shown| shown.fraction), None);
+    assert!(rig.env.runner.run_tagged(AI_THREAD), "the data is decoded");
+    rig.env.pump();
+    assert_eq!(cancel_rects(&rig.env), preparing);
+
+    let runner = Arc::clone(&rig.env.runner);
+    std::thread::scope(|scope| {
+        scope.spawn(move || assert!(runner.run_tagged(AI_THREAD)));
+        assert!(reached.wait(), "the job reaches its last tile");
+        rig.env.pump();
+        let working = cancel_rects(&rig.env);
+        go.open();
+        assert_eq!(working, preparing);
+    });
+    settle(&mut rig.env);
+
+    assert_eq!(progress(&rig.env), None);
+    assert!(bars(&built(&rig.env, PanelKind::Raw)).is_empty());
+}
+
+#[test]
+fn the_rebuild_after_the_job_has_a_bar_and_holds_the_note_back() {
+    let mut rig = rig();
+    let gate = end_the_job_and_hold_the_rebuild(&mut rig);
+
+    assert_eq!(progress(&rig.env), Some(rebuilding()));
+    assert_eq!(note(&rig.env), "");
+    let shown = built(&rig.env, PanelKind::Raw);
+    assert_eq!(bars(&shown), [None]);
+    assert!(button(&shown.items, AiText::Cancel).is_none());
+    // A run would be refused.
+    assert!(button(&shown.items, AiText::MakeAgain).is_some_and(|item| !item.enabled));
+    // The state line would say the same.
+    let developing = feature_texts::text_for("en", FeatureText::RawDeveloping);
+    assert!(!line_texts(&shown).contains(&developing));
+    // The bar takes no room of its own: nothing below the panel moves when it goes.
+    assert_eq!(shown.height, height_without_the_rebuild(&rig.env));
+
+    // The data is decoded and kept, the picture not taken over yet.
+    gate.open();
+    // The live render runs on a thread of its own.
+    let deadline = Instant::now() + TIMEOUT;
+    while rig.env.vm.raw_panel_info().is_some_and(|info| info.state.is_some()) {
+        assert!(Instant::now() < deadline, "the development");
+        std::thread::yield_now();
+    }
+    assert_eq!(progress(&rig.env), Some(rebuilding()));
+    assert_eq!(note(&rig.env), "");
+    settle(&mut rig.env);
+
+    assert_eq!(progress(&rig.env), None);
+    assert!(bars(&built(&rig.env, PanelKind::Raw)).is_empty());
+    let said = note(&rig.env);
+    assert_eq!(said.matches(&en(AiText::NoiseDone)).count(), 1, "{said}");
+}
+
+#[test]
+fn a_developed_photo_holds_the_note_back_until_the_denoised_picture_is_up() {
+    let mut rig = rig();
+    let (photo, epoch) = target(&rig.env);
+    rig.env.vm.raw_toggle(&photo, epoch);
+    settle(&mut rig.env);
+
+    start_and_hold_the_job(&mut rig.env);
+    assert!(rig.env.runner.run_tagged(AI_THREAD), "the job");
+    rig.env.pump();
+
+    // The sensor data of the plain picture is held, so the development is not told of.
+    assert_eq!(rig.env.vm.raw_panel_info().and_then(|info| info.state), None);
+    assert_eq!(progress(&rig.env), Some(rebuilding()));
+    assert_eq!(note(&rig.env), "");
+
+    settle(&mut rig.env);
+
+    assert_eq!(progress(&rig.env), None);
+    let said = note(&rig.env);
+    assert_eq!(said.matches(&en(AiText::NoiseDone)).count(), 1, "{said}");
+}
+
+#[test]
+fn a_tool_that_shows_its_own_look_keeps_the_bar_until_the_denoised_picture_is_up() {
+    // The crop frame is open when the job ends; Before/After is pressed during the rebuild.
+    for before_after in [false, true] {
+        let mut rig = rig();
+        let (photo, epoch) = target(&rig.env);
+        rig.env.vm.raw_toggle(&photo, epoch);
+        settle(&mut rig.env);
+
+        start_and_hold_the_job(&mut rig.env);
+        if !before_after {
+            rig.env.vm.toggle_crop();
+            assert!(rig.env.vm.is_cropping());
+        }
+        assert!(rig.env.runner.run_tagged(AI_THREAD), "the job");
+        rig.env.pump();
+        if before_after {
+            rig.env.vm.set_before_after(true);
+            assert!(rig.env.vm.is_before_shown());
+        }
+
+        assert_eq!(progress(&rig.env), Some(rebuilding()), "{before_after}");
+        assert_eq!(note(&rig.env), "", "{before_after}");
+
+        settle(&mut rig.env);
+
+        assert_eq!(progress(&rig.env), None, "{before_after}");
+        let said = note(&rig.env);
+        assert_eq!(said.matches(&en(AiText::NoiseDone)).count(), 1, "{said}");
+    }
+}
+
+#[test]
+fn a_refusal_during_the_rebuild_is_said_at_once() {
+    let mut rig = rig();
+    let gate = end_the_job_and_hold_the_rebuild(&mut rig);
+
+    let (photo, epoch) = target(&rig.env);
+    rig.env.vm.reduce_noise(&photo, epoch);
+
+    assert_eq!(note(&rig.env), en(AiText::Developing));
+    gate.open();
+    settle(&mut rig.env);
+}
+
+#[test]
+fn an_undo_during_the_rebuild_leaves_neither_bar_nor_note() {
+    let mut rig = rig();
+    let gate = end_the_job_and_hold_the_rebuild(&mut rig);
+    assert!(progress(&rig.env).is_some());
+
+    rig.env.vm.edit_undo();
+
+    assert_eq!(progress(&rig.env), None);
+    assert_eq!(note(&rig.env), "");
+    gate.open();
+    settle(&mut rig.env);
+    assert_eq!(progress(&rig.env), None);
+    assert_eq!(note(&rig.env), "");
 }

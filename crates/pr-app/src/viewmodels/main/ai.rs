@@ -37,7 +37,7 @@ use crate::coordinators::ai::{
     AiRefusal, AiRequest, AiStage, AiStateStore, AiUnavailable,
 };
 use crate::coordinators::develop::{EditLook, SensorSource};
-use crate::coordinators::raw_sensor::BaseValues;
+use crate::coordinators::raw_sensor::{BaseValues, RawState};
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::ai_texts::{self, AiText};
 use crate::localization::workspace_texts::{self, WorkspaceText};
@@ -335,8 +335,18 @@ pub struct AiOfferView {
     pub download: bool,
 }
 
+/// The task a panel shows a bar for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AiProgressView {
+    pub text: String,
+    /// The share done; `None` while it is unknown.
+    pub fraction: Option<f32>,
+    /// The task can be cancelled.
+    pub cancel: bool,
+}
+
 /// What the RAW panel shows of AI noise reduction.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AiNoiseView {
     /// The strength of the denoised picture of the edit; `None` without one.
     pub strength: Option<u8>,
@@ -348,11 +358,25 @@ pub struct AiNoiseView {
 }
 
 /// What the Masks panel shows of the AI tools.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct AiPanelView {
     pub offer: Option<AiOfferView>,
-    pub progress: Option<String>,
+    pub progress: Option<AiProgressView>,
     pub note: Option<String>,
+}
+
+/// `done` of `total` as a share; `None` while the total is unknown.
+fn share(done: u64, total: u64) -> Option<f32> {
+    // A bar needs no more precision.
+    (total > 0).then(|| (done as f64 / total as f64).min(1.0) as f32)
+}
+
+/// How far the running job is, as far as its stage tells.
+fn stage_share(stage: AiStage) -> Option<f32> {
+    match stage {
+        AiStage::Working { done, total } => share(done as u64, total as u64),
+        AiStage::Starting | AiStage::Refining | AiStage::Storing => None,
+    }
 }
 
 fn model_for(store: &ModelStore, feature: AiFeature) -> Option<&ModelFile> {
@@ -672,23 +696,45 @@ impl MainViewModel {
             format!("{stage} {wait}")
         };
         let here = |ask: &Ask| ask.kind.is_noise() == noise && Some(ask.photo.as_str()) == self.edit_photo();
-        let progress = match &self.ai.busy {
-            Some(Busy::Preparing { ask, .. }) if here(ask) => Some(waiting(ask, AiStage::Starting, None)),
+        let job = |text: String, fraction: Option<f32>| AiProgressView {
+            text,
+            fraction,
+            cancel: true,
+        };
+        let running = match &self.ai.busy {
+            Some(Busy::Preparing { ask, .. }) if here(ask) => Some(job(waiting(ask, AiStage::Starting, None), None)),
             Some(Busy::Running { ask, stage, timing, .. }) if here(ask) => {
-                Some(waiting(ask, *stage, timing.left.filter(|_| ask.kind.is_noise())))
+                let left = timing.left.filter(|_| ask.kind.is_noise());
+                Some(job(waiting(ask, *stage, left), stage_share(*stage)))
             }
             Some(Busy::Fetching { ask, done, total, .. })
                 if ask.as_ref().map_or(self.ai.noise_asked, |ask| ask.kind.is_noise()) == noise =>
             {
-                Some(ai_texts::fetch_text(&code, *done, *total))
+                Some(job(ai_texts::fetch_text(&code, *done, *total), share(*done, *total)))
             }
             _ => None,
         };
-        Some(AiPanelView {
-            offer,
-            progress,
-            note: self.ai.note.clone().filter(|_| self.ai.noise_asked == noise),
-        })
+        // The picture of a noise reduction is built again after its job, or when the photo is opened again.
+        let state = if noise { self.presenter.raw_state() } else { None };
+        let failed = matches!(state, Some(RawState::Failed(_)));
+        let developing =
+            state == Some(RawState::Developing) && self.edit_recipe().is_some_and(|recipe| recipe.ai_noise.is_some());
+        let rebuilding = noise && running.is_none() && !failed && (developing || self.noise_waits());
+        let progress = running.or_else(|| {
+            rebuilding.then(|| AiProgressView {
+                text: ai_texts::text_for(&code, AiText::Rebuilding),
+                fraction: None,
+                cancel: false,
+            })
+        });
+        // "Noise reduced." never stands under a picture that does not show it.
+        let done = ai_texts::text_for(&code, AiText::NoiseDone);
+        let note = self
+            .ai
+            .note
+            .clone()
+            .filter(|note| self.ai.noise_asked == noise && !((rebuilding || failed) && note.starts_with(&done)));
+        Some(AiPanelView { offer, progress, note })
     }
 
     /// "Select subject" and "Select sky", on the `photo` and folder load the button was built for.
@@ -1538,3 +1584,29 @@ const MODEL_THREAD: &str = "PhotoReviewRs.AiModel";
 
 /// What a download or a copy works with.
 type FetchPorts = (Arc<ModelStore>, Arc<dyn ModelTransport>, Arc<dyn DiskSpace>);
+
+#[cfg(test)]
+mod tests {
+    use super::{AiStage, share, stage_share};
+
+    #[test]
+    fn the_bar_shows_the_share_of_the_parts_done() {
+        let working = |done, total| stage_share(AiStage::Working { done, total });
+        assert_eq!(working(0, 0), None);
+        assert_eq!(working(0, 8), Some(0.0));
+        assert_eq!(working(3, 8), Some(0.375));
+        assert_eq!(working(8, 8), Some(1.0));
+        assert_eq!(working(9, 8), Some(1.0));
+        for stage in [AiStage::Starting, AiStage::Refining, AiStage::Storing] {
+            assert_eq!(stage_share(stage), None, "{stage:?}");
+        }
+    }
+
+    #[test]
+    fn a_download_of_unknown_size_has_no_share() {
+        assert_eq!(share(5, 0), None);
+        assert_eq!(share(0, 4), Some(0.0));
+        assert_eq!(share(1, 4), Some(0.25));
+        assert_eq!(share(u64::MAX, 4), Some(1.0));
+    }
+}
