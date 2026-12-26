@@ -12,6 +12,16 @@ This project incorporates components from the open source software projects list
 
 ---
 
+## Lensfun database
+
+- **Project URL:** https://github.com/lensfun/lensfun
+- **Files:** `assets/lensfun/db/` (unchanged; the commit is in `assets/lensfun/SOURCE.md`)
+- **License:** Creative Commons Attribution-ShareAlike 3.0 Unported, https://creativecommons.org/licenses/by-sa/3.0/ (text: `assets/lensfun/COPYING.CC_BY-SA_3.0`)
+- **Attribution:** lens correction data by the Lensfun project and its contributors.
+- **Use:** automatic lens correction, read by the app's own code. No code of the Lensfun library or programs is used.
+
+---
+
 ## libjpeg-turbo
 
 - **Project URL:** https://libjpeg-turbo.org / https://github.com/libjpeg-turbo/libjpeg-turbo
