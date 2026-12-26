@@ -105,6 +105,7 @@ impl EditSource for Edits {
                 geometry: Geometry {
                     turns: 1,
                     straighten: 0,
+                    ..Geometry::default()
                 },
                 ..EditLook::default()
             });

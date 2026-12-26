@@ -171,6 +171,7 @@ fn copied() -> EditRecipe {
         geometry: Geometry {
             turns: 1,
             straighten: 0,
+            ..Geometry::default()
         },
         ..EditRecipe::default()
     }
@@ -183,6 +184,7 @@ fn second() -> EditRecipe {
         geometry: Geometry {
             turns: 2,
             straighten: 150,
+            ..Geometry::default()
         },
         ..EditRecipe::default()
     }

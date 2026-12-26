@@ -150,6 +150,7 @@ fn everything() -> EditRecipe {
         geometry: Geometry {
             turns: 3,
             straighten: -120,
+            ..Geometry::default()
         },
         lens: LensRecipe::default(),
         raw: RawRecipe::default(),
@@ -180,6 +181,7 @@ fn single_values() -> [EditRecipe; 5] {
             geometry: Geometry {
                 turns: 1,
                 straighten: 0,
+                ..Geometry::default()
             },
             ..EditRecipe::default()
         },
@@ -187,6 +189,7 @@ fn single_values() -> [EditRecipe; 5] {
             geometry: Geometry {
                 turns: 0,
                 straighten: 1,
+                ..Geometry::default()
             },
             ..EditRecipe::default()
         },
@@ -200,6 +203,7 @@ fn a_develop_set_is_neutral_only_when_nothing_in_it_changes_the_picture() {
         geometry: Geometry {
             turns: 4,
             straighten: 0,
+            ..Geometry::default()
         },
         ..DevelopSet::default()
     };

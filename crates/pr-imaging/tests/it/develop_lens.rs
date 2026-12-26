@@ -116,6 +116,7 @@ fn crop_and_turn_keep_the_corner_light_of_the_whole_photo() {
         geometry: Geometry {
             turns: 1,
             straighten: 0,
+            ..Geometry::default()
         },
         ..Look::default()
     };
@@ -358,7 +359,11 @@ fn a_bent_picture_shows_the_pixels_its_source_points_name() {
     for distortion in [-100, 100] {
         for (turns, straighten, crop) in [(0, 0, None), (1, 300, None), (3, -700, Some(crop))] {
             let look = Look {
-                geometry: Geometry { turns, straighten },
+                geometry: Geometry {
+                    turns,
+                    straighten,
+                    ..Geometry::default()
+                },
                 crop,
                 ..bend(distortion)
             };
@@ -398,7 +403,11 @@ fn a_uniform_picture_stays_uniform_for_every_lens_value() {
             for edge in [-100, 100] {
                 for straighten in [0, 700] {
                     let look = Look {
-                        geometry: Geometry { turns: 0, straighten },
+                        geometry: Geometry {
+                            turns: 0,
+                            straighten,
+                            ..Geometry::default()
+                        },
                         ..with(LensRecipe {
                             distortion,
                             ca_red: edge,

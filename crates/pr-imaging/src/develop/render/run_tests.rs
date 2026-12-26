@@ -74,7 +74,11 @@ fn pixel_by_pixel(src: &PixelBuffer, plan: &Plan) -> PixelBuffer {
 /// Everything that moves pixels, and nothing.
 fn shapes() -> Vec<Look> {
     let turned = |turns, straighten| Look {
-        geometry: Geometry { turns, straighten },
+        geometry: Geometry {
+            turns,
+            straighten,
+            ..Geometry::default()
+        },
         ..Look::default()
     };
     let cropped = |turns| Look {

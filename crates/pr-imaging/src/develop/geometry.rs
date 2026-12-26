@@ -1,10 +1,14 @@
-//! Straighten and quarter turns (Rust-only). One inverse map from each pixel of the result to the source, over the kept part
-//! only, into one new buffer. Without an angle the pixels are copied as they are; with one they are sampled with a
-//! Catmull-Rom cubic. Positions are fixed-point numbers that depend only on the pixel of the straightened photo, so neither
-//! the number of threads, nor the crop, nor the turns can change a byte. The weights of the cubic come from a table over
-//! 1024 fractions of a pixel, which moves a channel by at most one level from the cubic at the exact position.
+//! Straighten, perspective and quarter turns (Rust-only). One inverse map from each pixel of the result to the source,
+//! over the kept part only, into one new buffer. Without an angle the pixels are copied as they are; with one they are
+//! sampled with a Catmull-Rom cubic. Positions are fixed-point numbers that depend only on the pixel of the straightened
+//! photo, so neither the number of threads, nor the crop, nor the turns can change a byte. The weights of the cubic come
+//! from a table over 1024 fractions of a pixel, which moves a channel by at most one level from the cubic at the exact
+//! position.
 //!
-//! A lens correction is part of the same map, so that the photo is sampled once: the position that the angle gives is
+//! With a perspective the angle is inside its homography (`perspective`): a pixel of the whole corrected picture goes
+//! through it, and its position is rounded on its own.
+//!
+//! A lens correction is part of the same map, so that the photo is sampled once: the position that these give is
 //! bent before it is sampled. With colour edges red and blue are sampled at their own positions.
 
 use pr_core::sync::CancelToken;
@@ -12,6 +16,7 @@ use pr_core::sync::CancelToken;
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout};
 
 use super::lens::Warp;
+use super::perspective::{self, Projective};
 use super::render::for_each_band;
 use super::{CropRect, Geometry, STRAIGHTEN_LIMIT};
 
@@ -48,6 +53,8 @@ pub struct SourceRun {
     dy: i64,
     last_x: i64,
     last_y: i64,
+    /// Takes the position, a pixel of the corrected picture, to the photo.
+    projective: Option<Projective>,
     warp: Option<Warp>,
 }
 
@@ -57,6 +64,9 @@ impl SourceRun {
         let index = i64::try_from(index).unwrap_or(i64::MAX);
         let along = |start: i64, step: i64| start.saturating_add(step.saturating_mul(index)) as f64 / ONE_PIXEL;
         let (mut x, mut y) = (along(self.x, self.dx), along(self.y, self.dy));
+        if let Some(projective) = &self.projective {
+            (x, y) = projective.apply(x, y);
+        }
         if let Some(warp) = &self.warp {
             (x, y) = warp.green(x, y);
         }
@@ -66,7 +76,7 @@ impl SourceRun {
 
     /// [`SourceRun::at`] of the pixels from `first` on, as many as `x` and `y` hold.
     pub(super) fn fill(&self, first: usize, x: &mut [f64], y: &mut [f64]) {
-        if self.dy == 0 && self.warp.is_none() {
+        if self.dy == 0 && self.projective.is_none() && self.warp.is_none() {
             y.fill(self.at(first).1);
             for (x, index) in x.iter_mut().zip(first..) {
                 *x = self.at(index).0;
@@ -85,7 +95,9 @@ pub(super) struct Positions {
     steps: Steps,
     /// The last pixel of the source, across and down.
     last: (i64, i64),
-    /// Bends what the steps give.
+    /// With a perspective the steps give pixels of the corrected picture, and this takes them to the photo.
+    projective: Option<Projective>,
+    /// Bends what the steps and the perspective give.
     warp: Option<Warp>,
 }
 
@@ -94,27 +106,22 @@ impl Positions {
     pub(super) fn of(width: i32, height: i32, rect: CropRect, geometry: Geometry) -> Self {
         let geometry = geometry.clamped();
         let (origin, right, down) = pixel_steps(rect, geometry.turns);
-        let (across, deep) = straightened_size(width, height, geometry.straighten);
-        // Without an angle these are exactly 0 and 1, and every position is a whole pixel.
-        let (sin, cos) = (f64::from(geometry.straighten) / 100.0).to_radians().sin_cos();
-        // Turned back by the angle, about the middle of the source; the straightened pixel (0, 0) first.
-        let first_across = 0.5 - f64::from(across) / 2.0;
-        let first_down = 0.5 - f64::from(deep) / 2.0;
-        let x = first_across * cos + first_down * sin + f64::from(width) / 2.0 - 0.5;
-        let y = first_down * cos - first_across * sin + f64::from(height) / 2.0 - 0.5;
-        // A position is within a few pixels of the source, so it fits an `i64` with its fraction.
-        let fixed = |value: f64| (value * ONE_PIXEL).round() as i64;
-        let (sin, cos) = (fixed(sin), fixed(cos));
-        let turned = |(x, y): (i64, i64)| (x * cos + y * sin, y * cos - x * sin);
-        let (from_x, from_y) = turned(origin);
+        let projective = perspective::frame(width, height, geometry).map(|frame| frame.map);
+        let steps = if projective.is_some() {
+            let whole = |(x, y): (i64, i64)| (x << FRACTION, y << FRACTION);
+            Steps {
+                origin: whole(origin),
+                right: whole(right),
+                down: whole(down),
+            }
+        } else {
+            straightened_steps(width, height, geometry.straighten, (origin, right, down))
+        };
         let last = |length: i32| i64::from(length.max(1) - 1) << FRACTION;
         Self {
-            steps: Steps {
-                origin: (fixed(x) + from_x, fixed(y) + from_y),
-                right: turned(right),
-                down: turned(down),
-            },
+            steps,
             last: (last(width), last(height)),
+            projective,
             warp: None,
         }
     }
@@ -134,15 +141,22 @@ impl Positions {
             dy: self.steps.right.1,
             last_x: self.last.0,
             last_y: self.last.1,
+            projective: self.projective,
             warp: self.warp,
         }
     }
 
     /// The position in the source under the position `(x, y)` of the result, not limited to either picture.
     pub(super) fn source(&self, x: f64, y: f64) -> (f64, f64) {
+        let (x, y) = self.upright(x, y);
+        self.warp.map_or((x, y), |warp| warp.green(x, y))
+    }
+
+    /// [`Positions::source`] without the lens warp.
+    pub(super) fn upright(&self, x: f64, y: f64) -> (f64, f64) {
         let ((left, top), (right_x, right_y), (down_x, down_y)) = self.pixels();
         let (x, y) = (left + x * right_x + y * down_x, top + x * right_y + y * down_y);
-        self.warp.map_or((x, y), |warp| warp.green(x, y))
+        self.projective.map_or((x, y), |projective| projective.apply(x, y))
     }
 
     /// The inverse of [`Positions::source`].
@@ -151,6 +165,10 @@ impl Positions {
         // A turned and perhaps straightened unit square: the determinant is 1 or -1 but for rounding.
         let determinant = right_x * down_y - down_x * right_y;
         let (x, y) = self.warp.map_or((x, y), |warp| warp.corrected(x, y));
+        let (x, y) = self
+            .projective
+            .and_then(|projective| projective.inverse())
+            .map_or((x, y), |inverse| inverse.apply(x, y));
         let (across, down) = (x - left, y - top);
         (
             (across * down_y - down_x * down) / determinant,
@@ -166,6 +184,33 @@ impl Positions {
             pixels(self.steps.right),
             pixels(self.steps.down),
         )
+    }
+}
+
+/// The steps in the source of the pixel steps `(origin, right, down)` in the straightened photo.
+fn straightened_steps(
+    width: i32,
+    height: i32,
+    straighten: i32,
+    (origin, right, down): ((i64, i64), (i64, i64), (i64, i64)),
+) -> Steps {
+    let (across, deep) = straightened_size(width, height, straighten);
+    // Without an angle these are exactly 0 and 1, and every position is a whole pixel.
+    let (sin, cos) = (f64::from(straighten) / 100.0).to_radians().sin_cos();
+    // Turned back by the angle, about the middle of the source; the straightened pixel (0, 0) first.
+    let first_across = 0.5 - f64::from(across) / 2.0;
+    let first_down = 0.5 - f64::from(deep) / 2.0;
+    let x = first_across * cos + first_down * sin + f64::from(width) / 2.0 - 0.5;
+    let y = first_down * cos - first_across * sin + f64::from(height) / 2.0 - 0.5;
+    // A position is within a few pixels of the source, so it fits an `i64` with its fraction.
+    let fixed = |value: f64| (value * ONE_PIXEL).round() as i64;
+    let (sin, cos) = (fixed(sin), fixed(cos));
+    let turned = |(x, y): (i64, i64)| (x * cos + y * sin, y * cos - x * sin);
+    let (from_x, from_y) = turned(origin);
+    Steps {
+        origin: (fixed(x) + from_x, fixed(y) + from_y),
+        right: turned(right),
+        down: turned(down),
     }
 }
 
@@ -223,8 +268,8 @@ pub(super) fn reshape(
     let source = src.bytes()?;
     let stride = usize::try_from(src.stride()).unwrap_or(0);
     let positions = Positions::of(src.width(), src.height(), rect, geometry).warped(warp);
-    let from = if let Some(warp) = warp {
-        Origin::Warp(positions.steps, Box::new(warp), weights())
+    let from = if positions.projective.is_some() || warp.is_some() {
+        Origin::Bent(positions.steps, positions.projective, warp.map(Box::new), weights())
     } else if geometry.straighten == 0 {
         let bytes = |(x, y): (i64, i64)| x * i64::from(BYTES_PER_PIXEL) + y * i64::from(src.stride());
         Origin::Copy(Steps {
@@ -286,8 +331,8 @@ enum Origin {
     Copy(Steps),
     /// The position in the source, across and down, with [`FRACTION`] bits below a pixel, and the weights by phase.
     Sample(Steps, Box<[[f32; 4]; PHASES]>),
-    /// As `Sample`, but the position, without the half phase, is bent first.
-    Warp(Steps, Box<Warp>, Box<[[f32; 4]; PHASES]>),
+    /// As `Sample`, but the position, without the half phase, goes through the perspective and the lens warp first.
+    Bent(Steps, Option<Projective>, Option<Box<Warp>>, Box<[[f32; 4]; PHASES]>),
 }
 
 /// The source and the way to it.
@@ -329,8 +374,9 @@ impl Map<'_> {
                     match &self.from {
                         Origin::Copy(steps) => self.copy(steps, left, first_row + y, run),
                         Origin::Sample(steps, weights) => self.sample(steps, weights, left, first_row + y, run),
-                        Origin::Warp(steps, warp, weights) => {
-                            self.sample_warped(steps, warp, weights, left, first_row + y, run);
+                        Origin::Bent(steps, projective, warp, weights) => {
+                            let at = steps.at(left, first_row + y);
+                            self.sample_bent(at, steps.right, (projective.as_ref(), warp.as_deref()), weights, run);
                         }
                     }
                     finish(left, first_row + y, run, self.positions.run(left, first_row + y));
@@ -363,32 +409,34 @@ impl Map<'_> {
         }
     }
 
-    /// The pixels `(left.., y)` of the result, each sampled where `warp` puts it; three times with colour edges.
-    fn sample_warped(
+    /// The pixels of a run from the position `(x, y)` in steps of `right`, each sampled where the perspective and the
+    /// warp put it; three times with colour edges.
+    fn sample_bent(
         &self,
-        steps: &Steps,
-        warp: &Warp,
+        (mut x, mut y): (i64, i64),
+        right: (i64, i64),
+        (projective, warp): (Option<&Projective>, Option<&Warp>),
         weights: &[[f32; 4]; PHASES],
-        left: usize,
-        y: usize,
         run: &mut [u8],
     ) {
-        let (mut x, mut y) = steps.at(left, y);
         let inner = self.inner_limits();
         // A bent position is within a few pictures of the source, so it fits an `i64` with its fraction.
         let fixed = |value: f64| (value * ONE_PIXEL).round() as i64 + HALF_PHASE;
         let sample = |(x, y): (f64, f64)| self.sample_at(fixed(x), fixed(y), inner, weights);
         for to in run.chunks_exact_mut(PIXEL) {
-            let corrected = (x as f64 / ONE_PIXEL, y as f64 / ONE_PIXEL);
-            let green = warp.green(corrected.0, corrected.1);
+            let mut corrected = (x as f64 / ONE_PIXEL, y as f64 / ONE_PIXEL);
+            if let Some(projective) = projective {
+                corrected = projective.apply(corrected.0, corrected.1);
+            }
+            let green = warp.map_or(corrected, |warp| warp.green(corrected.0, corrected.1));
             let mut pixel = sample(green);
-            if let Some([red, blue]) = warp.edges(corrected, green) {
+            if let Some([red, blue]) = warp.and_then(|warp| warp.edges(corrected, green)) {
                 pixel[2] = sample(red)[2];
                 pixel[0] = sample(blue)[0];
             }
             self.store(pixel, to);
-            x += steps.right.0;
-            y += steps.right.1;
+            x += right.0;
+            y += right.1;
         }
     }
 

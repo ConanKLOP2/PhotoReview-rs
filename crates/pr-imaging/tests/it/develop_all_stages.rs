@@ -55,6 +55,7 @@ fn everything() -> EditRecipe {
         geometry: Geometry {
             turns: 1,
             straighten: 0,
+            ..Geometry::default()
         },
         lens: LensRecipe {
             distortion: 70,
@@ -197,6 +198,7 @@ fn a_mask_stays_on_what_the_photo_shows_when_the_photo_is_bent() {
         geometry: Geometry {
             turns: 1,
             straighten: 0,
+            ..Geometry::default()
         },
         ..mask_only
     };

@@ -30,7 +30,11 @@ fn looks(straighten: &[i32]) -> Vec<Look> {
         for turns in 0..4 {
             for crop in [None, Some(crop)] {
                 looks.push(Look {
-                    geometry: Geometry { turns, straighten },
+                    geometry: Geometry {
+                        turns,
+                        straighten,
+                        ..Geometry::default()
+                    },
                     crop,
                     ..Look::default()
                 });
@@ -93,6 +97,7 @@ fn the_first_pixel_of_a_quarter_turn_is_the_bottom_left_of_the_photo() {
         geometry: Geometry {
             turns: 1,
             straighten: 0,
+            ..Geometry::default()
         },
         ..Look::default()
     };
@@ -122,6 +127,7 @@ fn a_photo_of_unknown_size_keeps_the_point() {
         geometry: Geometry {
             turns: 1,
             straighten: 100,
+            ..Geometry::default()
         },
         ..Look::default()
     };

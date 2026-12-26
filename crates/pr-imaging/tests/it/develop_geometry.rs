@@ -54,10 +54,12 @@ fn light_colour_and_geometry_values_are_clamped_at_the_ends_of_i32() {
     let low = Geometry {
         turns: i32::MIN,
         straighten: i32::MIN,
+        ..Geometry::default()
     };
     let high = Geometry {
         turns: i32::MAX,
         straighten: i32::MAX,
+        ..Geometry::default()
     };
     assert_eq!((low.clamped().turns, low.clamped().straighten), (0, -STRAIGHTEN_LIMIT));
     assert_eq!((high.clamped().turns, high.clamped().straighten), (3, STRAIGHTEN_LIMIT));
@@ -138,6 +140,7 @@ fn a_neutral_geometry_is_skipped() {
         geometry: Geometry {
             turns: 4,
             straighten: 0,
+            ..Geometry::default()
         },
         ..Look::default()
     };
@@ -167,6 +170,7 @@ fn a_turned_picture_is_toned() {
         geometry: Geometry {
             turns: 1,
             straighten: 0,
+            ..Geometry::default()
         },
         ..Look::default()
     };
@@ -199,7 +203,11 @@ fn pixel(buffer: &PixelBuffer, x: i32, y: i32) -> [u8; 4] {
 
 fn shaped(source: &PixelBuffer, turns: i32, straighten: i32, crop: Option<CropRecipe>) -> PixelBuffer {
     let look = Look {
-        geometry: Geometry { turns, straighten },
+        geometry: Geometry {
+            turns,
+            straighten,
+            ..Geometry::default()
+        },
         crop,
         ..Look::default()
     };
@@ -260,7 +268,11 @@ fn a_look_has_the_size_of_the_rendered_picture() {
             for turns in 0..4 {
                 for crop in [None, Some(crop)] {
                     let look = Look {
-                        geometry: Geometry { turns, straighten },
+                        geometry: Geometry {
+                            turns,
+                            straighten,
+                            ..Geometry::default()
+                        },
                         crop,
                         ..Look::default()
                     };
@@ -457,7 +469,11 @@ fn a_shaped_and_painted_picture_is_the_shaped_picture_painted() {
     for layout in [PixelLayout::Bgr32, PixelLayout::Pbgra32] {
         let source = noise(1600, 1200, layout);
         for (turns, straighten) in [(1, 0), (0, 120), (3, -700)] {
-            let geometry = Geometry { turns, straighten };
+            let geometry = Geometry {
+                turns,
+                straighten,
+                ..Geometry::default()
+            };
             let actual = render_look(
                 &source,
                 &Look {
@@ -520,7 +536,11 @@ fn the_smallest_and_the_largest_sizes_do_not_panic() {
                 "{width}x{height} {straighten}: {across}x{down}"
             );
             let look = Look {
-                geometry: Geometry { turns: 1, straighten },
+                geometry: Geometry {
+                    turns: 1,
+                    straighten,
+                    ..Geometry::default()
+                },
                 ..Look::default()
             };
             assert_eq!(look.size(width, height), (down, across));

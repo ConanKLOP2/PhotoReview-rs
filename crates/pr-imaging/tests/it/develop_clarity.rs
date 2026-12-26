@@ -140,6 +140,7 @@ fn crop_and_turn_keep_the_clarity_of_the_whole_photo() {
             geometry: Geometry {
                 turns: 1,
                 straighten: 0,
+                ..Geometry::default()
             },
             ..clarity(100)
         },

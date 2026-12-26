@@ -1307,7 +1307,11 @@ mod tests {
         // Above the size that is split between threads, so a band does not start at row 0.
         let source = PixelBuffer::allocate(1280, 1024, PixelLayout::Bgr32).expect("allocate");
         for (turns, straighten) in [(0, 0), (1, 0), (2, 0), (3, 0), (0, 300), (1, -300)] {
-            let shape = Geometry { turns, straighten };
+            let shape = Geometry {
+                turns,
+                straighten,
+                ..Geometry::default()
+            };
             let (width, height) = geometry::straightened_size(source.width(), source.height(), straighten);
             let rect = CropRect {
                 x: 0,
@@ -1421,6 +1425,7 @@ mod tests {
             geometry: Geometry {
                 turns: 1,
                 straighten: 0,
+                ..Geometry::default()
             },
             ..look
         };

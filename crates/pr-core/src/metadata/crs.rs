@@ -54,6 +54,7 @@ pub enum LeftOut {
     Crop,
     Turns,
     Straighten,
+    Perspective,
     Masks,
     Spots,
     ChannelCurves,
@@ -102,6 +103,7 @@ pub fn tone_settings(recipe: &EditRecipe) -> (ToneSettings, Vec<LeftOut>) {
         (recipe.crop.is_some(), LeftOut::Crop),
         (recipe.geometry.turns != 0, LeftOut::Turns),
         (recipe.geometry.straighten != 0, LeftOut::Straighten),
+        (!recipe.geometry.perspective.is_neutral(), LeftOut::Perspective),
         (
             locals.is_some_and(|locals| locals.masks.iter().any(|mask| mask.on)),
             LeftOut::Masks,

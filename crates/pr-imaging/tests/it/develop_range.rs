@@ -251,7 +251,11 @@ fn global_stages_crop_and_turns_leave_the_range_where_it_is_on_the_photo() {
         let render = |look: &Look| {
             let look = Look {
                 crop,
-                geometry: Geometry { turns, straighten: 0 },
+                geometry: Geometry {
+                    turns,
+                    straighten: 0,
+                    ..Geometry::default()
+                },
                 ..look.clone()
             };
             render_look(&source, &look).expect("render").expect("a picture")

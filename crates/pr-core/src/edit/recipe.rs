@@ -21,6 +21,12 @@ pub const CROP_OFFSET_LIMIT: i32 = 1000;
 /// Straighten is in hundredths of a degree: ±15°.
 pub const STRAIGHTEN_LIMIT: i32 = 1500;
 
+/// Largest vertical or horizontal perspective angle, in hundredths of a degree: ±25°.
+pub const PERSPECTIVE_ANGLE_LIMIT: i16 = 2500;
+/// The range of a stored perspective focal length, in hundredths of the half diagonal; 0 stands for 125.
+pub const PERSPECTIVE_FOCAL_MIN: i16 = 100;
+pub const PERSPECTIVE_FOCAL_MAX: i16 = 1000;
+
 /// Sharpening amount, percent: `0..=150`.
 pub const SHARPEN_LIMIT: i32 = 150;
 
@@ -414,26 +420,94 @@ impl DevelopTone {
     }
 }
 
-/// How the upright photo is turned and straightened.
+/// The correction of a tilted camera, all integers. The default changes nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Perspective {
+    /// Hundredths of a degree, `-2500..=2500`; positive widens the top.
+    pub vertical: i16,
+    /// Hundredths of a degree, `-2500..=2500`; positive widens the left.
+    pub horizontal: i16,
+    /// The focal length in hundredths of the half diagonal, `100..=1000`; 0 stands for 125; always 0 without an angle.
+    pub focal: i16,
+    /// `-100..=100`; above 0 widens the picture and lowers it.
+    pub aspect: i8,
+    /// `0..=100`: the picture is cut down by `1 + scale / 100`.
+    pub scale: i8,
+    /// `-100..=100`: where the picture lies in its free space; 0 without an angle, an aspect and a scale.
+    pub offset_x: i8,
+    pub offset_y: i8,
+}
+
+impl Perspective {
+    /// Every value inside its range, and 0 where it would mean nothing.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        let angle = |value: i16| value.clamp(-PERSPECTIVE_ANGLE_LIMIT, PERSPECTIVE_ANGLE_LIMIT);
+        let level = |value: i8| ColorMix::level(i32::from(value));
+        let (vertical, horizontal) = (angle(self.vertical), angle(self.horizontal));
+        let tilted = vertical != 0 || horizontal != 0;
+        let (aspect, scale) = (level(self.aspect), level(self.scale.max(0)));
+        let moves = tilted || aspect != 0 || scale != 0;
+        Self {
+            vertical,
+            horizontal,
+            focal: if tilted && self.focal != 0 {
+                self.focal.clamp(PERSPECTIVE_FOCAL_MIN, PERSPECTIVE_FOCAL_MAX)
+            } else {
+                0
+            },
+            aspect,
+            scale,
+            offset_x: if moves { level(self.offset_x) } else { 0 },
+            offset_y: if moves { level(self.offset_y) } else { 0 },
+        }
+    }
+
+    /// Changes nothing.
+    pub fn is_neutral(&self) -> bool {
+        self.clamped() == Self::default()
+    }
+
+    /// The values that do to a photo after `turns` quarter turns clockwise what these did before them.
+    #[must_use]
+    pub fn turned(self, turns: i32) -> Self {
+        let mut values = self.clamped();
+        for _ in 0..turns.rem_euclid(4) {
+            values = Self {
+                vertical: values.horizontal,
+                horizontal: -values.vertical,
+                aspect: -values.aspect,
+                offset_x: -values.offset_y,
+                offset_y: values.offset_x,
+                ..values
+            };
+        }
+        values
+    }
+}
+
+/// How the upright photo is turned, straightened and corrected for perspective.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Geometry {
     /// Quarter turns clockwise, `0..=3`.
     pub turns: i32,
     /// Hundredths of a degree, positive is clockwise.
     pub straighten: i32,
+    pub perspective: Perspective,
 }
 
 impl Geometry {
-    /// The turns within one round, the angle inside its range.
+    /// The turns within one round, every other value inside its range.
     #[must_use]
     pub fn clamped(self) -> Self {
         Self {
             turns: self.turns.rem_euclid(4),
             straighten: self.straighten.clamp(-STRAIGHTEN_LIMIT, STRAIGHTEN_LIMIT),
+            perspective: self.perspective.clamped(),
         }
     }
 
-    /// Neither turned nor straightened.
+    /// Neither turned, straightened nor corrected for perspective.
     pub fn is_neutral(&self) -> bool {
         self.clamped() == Self::default()
     }

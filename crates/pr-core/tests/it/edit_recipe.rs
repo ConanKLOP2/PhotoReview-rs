@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use pr_core::edit::recipe::{
-    CURVE_POINTS_MAX, ColorMix, CropRecipe, CropRect, Curves, DevelopTone, EXPOSURE_LIMIT, EditRecipe, PointCurve,
-    SLIDER_LIMIT, legacy_points,
+    CURVE_POINTS_MAX, ColorMix, CropRecipe, CropRect, Curves, DevelopTone, EXPOSURE_LIMIT, EditRecipe, Perspective,
+    PointCurve, SLIDER_LIMIT, legacy_points,
 };
 
 fn crop(ratio_width: i32, ratio_height: i32, size: i32, offset_x: i32, offset_y: i32) -> CropRecipe {
@@ -272,4 +272,47 @@ fn a_curve_is_the_identity_only_on_the_whole_diagonal() {
     assert!(!points(&[(2000, 2000), (10_000, 10_000)]).is_identity());
     assert!(!points(&[(0, 0), (8000, 8000)]).is_identity());
     assert!(!points(&[(0, 0), (3000, 3001), (10_000, 10_000)]).is_identity());
+}
+
+#[test]
+fn a_perspective_keeps_nothing_that_means_nothing() {
+    let lost = Perspective {
+        focal: 200,
+        offset_x: 5,
+        offset_y: -5,
+        ..Perspective::default()
+    };
+    assert_eq!(lost.clamped(), Perspective::default());
+    assert!(lost.is_neutral());
+
+    // Without an angle there is no focal length, but an aspect alone leaves room for the offsets.
+    let stretched = Perspective { aspect: 10, ..lost };
+    assert_eq!(stretched.clamped(), Perspective { focal: 0, ..stretched });
+}
+
+#[test]
+fn a_turned_perspective_swaps_the_angles_and_the_offsets() {
+    let values = Perspective {
+        vertical: 100,
+        horizontal: 200,
+        focal: 300,
+        aspect: 40,
+        scale: 5,
+        offset_x: 6,
+        offset_y: 7,
+    };
+    let once = Perspective {
+        vertical: 200,
+        horizontal: -100,
+        aspect: -40,
+        offset_x: -7,
+        offset_y: 6,
+        ..values
+    };
+
+    assert_eq!(values.turned(0), values);
+    assert_eq!(values.turned(1), once);
+    assert_eq!(values.turned(-3), once);
+    assert_eq!(values.turned(2), once.turned(1));
+    assert_eq!(values.turned(4), values);
 }
