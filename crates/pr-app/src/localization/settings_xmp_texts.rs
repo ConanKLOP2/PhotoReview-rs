@@ -38,7 +38,7 @@ fn left_out_name(code: &str, what: LeftOut) -> String {
         LeftOut::Straighten => ("straighten", "chỉnh thẳng"),
         LeftOut::Perspective => ("perspective", "phối cảnh"),
         LeftOut::Masks => ("masks and brush", "vùng chỉnh và cọ"),
-        LeftOut::Spots => ("spot removal", "xoá vết"),
+        LeftOut::Spots => ("spot removal", "xoá mụn"),
         LeftOut::ChannelCurves => ("channel curves", "đường cong từng kênh màu"),
         LeftOut::ColourMix => ("colour mix", "trộn màu"),
         LeftOut::ColourGrading => ("colour grading", "phân cấp màu"),

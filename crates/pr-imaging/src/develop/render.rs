@@ -341,24 +341,29 @@ pub fn healed_base(
     if healing.is_empty() {
         return Ok(None);
     }
-    plane_cache::healed(src.id(), &healing, |kept| match kept {
-        Some((kept, tail)) => grown_copy(kept, tail, cancel),
-        None => healed_copy(src, look, cancel),
+    plane_cache::healed(src.id(), &healing, |kept, spots| match kept {
+        Some(kept) => grown_copy(kept, spots, cancel),
+        None => healed_copy(src, look, spots, cancel),
     })
     .map(Some)
 }
 
-/// A new buffer holding `src` healed by `look`.
-fn healed_copy(src: &PixelBuffer, look: &Look, cancel: &CancelToken) -> Result<PixelBuffer, LookError> {
+/// A new buffer holding `src` healed by the removals of `look` and by `spots`.
+fn healed_copy(
+    src: &PixelBuffer,
+    look: &Look,
+    spots: &[StoredSpot],
+    cancel: &CancelToken,
+) -> Result<PixelBuffer, LookError> {
     let mut copy = render_region(src, whole(src), None, cancel)?;
-    heal(&mut copy, look, cancel)?;
+    heal(&mut copy, look, spots, cancel)?;
     Ok(copy)
 }
 
-/// The patches of the removals of `look`, then its spots, over `image`.
-fn heal(image: &mut PixelBuffer, look: &Look, cancel: &CancelToken) -> Result<(), LookError> {
+/// The patches of the removals of `look`, then `spots`, over `image`.
+fn heal(image: &mut PixelBuffer, look: &Look, spots: &[StoredSpot], cancel: &CancelToken) -> Result<(), LookError> {
     apply_removals(image, look.removals(), look.raw.clamped(), cancel)?;
-    apply_stored(image, look.spots(), cancel)
+    apply_stored(image, spots, cancel)
 }
 
 /// A new buffer holding the healed picture `kept` with the spots `tail` it lacked.
@@ -381,10 +386,10 @@ fn heal_owned(src: Arc<PixelBuffer>, look: &Look, cancel: &CancelToken) -> Resul
     let healed = match Arc::try_unwrap(src) {
         Ok(mut own) => {
             own.renew_id();
-            heal(&mut own, look, cancel)?;
+            heal(&mut own, look, look.spots(), cancel)?;
             own
         }
-        Err(shared) => healed_copy(&shared, look, cancel)?,
+        Err(shared) => healed_copy(&shared, look, look.spots(), cancel)?,
     };
     Ok(Arc::new(healed))
 }

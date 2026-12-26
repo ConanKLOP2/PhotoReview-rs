@@ -137,6 +137,7 @@ pub enum WorkspaceText {
     MaskNoRecycle,
     /// The recycle key while the spot tool is open.
     SpotNoRecycle,
+    RemoveNoRecycle,
     /// A rating, flag or label key while the mask or spot tool is open.
     MaskNoRating,
     /// The button of the neutral point picker.
@@ -311,6 +312,7 @@ impl WorkspaceText {
         Self::MasksFull,
         Self::MaskNoRecycle,
         Self::SpotNoRecycle,
+        Self::RemoveNoRecycle,
         Self::MaskNoRating,
         Self::PickNeutral,
         Self::PickNeutralHint,
@@ -466,6 +468,7 @@ fn english(text: WorkspaceText) -> String {
         WorkspaceText::MasksFull => "A photo can hold up to 8 masks".to_owned(),
         WorkspaceText::MaskNoRecycle => "Close the mask tool (Esc) before deleting a photo".to_owned(),
         WorkspaceText::SpotNoRecycle => "Close the Spot tool (Esc) before deleting a photo".to_owned(),
+        WorkspaceText::RemoveNoRecycle => "Close the Remove tool (Esc) before deleting a photo".to_owned(),
         WorkspaceText::MaskNoRating => "Close the tool (Esc) before rating a photo".to_owned(),
         WorkspaceText::PickNeutral => "Pick neutral point".to_owned(),
         WorkspaceText::PickNeutralHint => "Click something that should be grey (Esc to cancel)".to_owned(),
@@ -624,11 +627,12 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::MaskDelete => "Xoá".to_owned(),
         WorkspaceText::MaskInvert => "Đảo vùng".to_owned(),
         WorkspaceText::MaskFeather => "Làm mềm viền".to_owned(),
-        WorkspaceText::MaskShowOverlay => "Hiện vùng chọn (O)".to_owned(),
+        WorkspaceText::MaskShowOverlay => "Hiện vùng chỉnh (O)".to_owned(),
         WorkspaceText::MaskDone => "Xong".to_owned(),
         WorkspaceText::MasksFull => "Mỗi ảnh chỉ có tối đa 8 vùng chỉnh".to_owned(),
         WorkspaceText::MaskNoRecycle => "Đóng công cụ vùng chỉnh (Esc) rồi mới xoá ảnh".to_owned(),
-        WorkspaceText::SpotNoRecycle => "Đóng công cụ Xoá vết (Esc) rồi mới xoá ảnh".to_owned(),
+        WorkspaceText::SpotNoRecycle => "Đóng công cụ Xoá mụn (Esc) rồi mới xoá ảnh".to_owned(),
+        WorkspaceText::RemoveNoRecycle => "Đóng công cụ Xoá vật (Esc) rồi mới xoá ảnh".to_owned(),
         WorkspaceText::MaskNoRating => "Đóng công cụ (Esc) rồi mới đánh giá ảnh".to_owned(),
         WorkspaceText::PickNeutral => "Chọn điểm xám".to_owned(),
         WorkspaceText::PickNeutralHint => "Bấm vào chỗ đáng lẽ phải xám (Esc để huỷ)".to_owned(),
@@ -637,7 +641,7 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::NeutralUnreadable => "Không đọc được chỗ này".to_owned(),
         WorkspaceText::LocalEdit => "Chỉnh cục bộ".to_owned(),
         WorkspaceText::PanelRetouch => "Chỉnh da và vết".to_owned(),
-        WorkspaceText::SpotTool => "Xoá vết".to_owned(),
+        WorkspaceText::SpotTool => "Xoá mụn".to_owned(),
         WorkspaceText::SpotToolTip => format!(
             "Xoá bụi và vết nhỏ bằng tối đa {MAX_SPOTS} vòng tròn trên nền khá đều màu; không dùng để xoá vật thể. \
              [ và ] đổi cỡ, Backspace xoá."
@@ -650,7 +654,7 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::SpotShowRings => "Hiện vòng tròn (O)".to_owned(),
         WorkspaceText::SpotsFull => format!("Mỗi ảnh chỉ có tối đa {MAX_SPOTS} vết"),
         WorkspaceText::SpotNoSource => "Không tìm được vùng nguồn cho vết này".to_owned(),
-        WorkspaceText::SpotRemoval => "Xoá vết".to_owned(),
+        WorkspaceText::SpotRemoval => "Xoá mụn".to_owned(),
         WorkspaceText::BlemishFind => "Tìm mụn".to_owned(),
         WorkspaceText::BlemishFindHint => "Chỉ tìm trong phần ảnh đang thấy: hãy phóng to khuôn mặt trước".to_owned(),
         WorkspaceText::BlemishCancel => "Huỷ".to_owned(),

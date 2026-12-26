@@ -49,7 +49,7 @@ fn vietnamese(text: ToolText) -> &'static str {
         ToolText::Crop => "Cắt",
         ToolText::Spot => "Xoá mụn",
         ToolText::Remove => "Xoá vật",
-        ToolText::Masks => "Vùng chọn",
+        ToolText::Masks => "Vùng chỉnh",
         ToolText::Neutral => "Điểm xám",
         ToolText::Noise => "Khử nhiễu",
         ToolText::CropTip => "Cắt ảnh (R)",

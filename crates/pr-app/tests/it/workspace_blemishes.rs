@@ -425,6 +425,7 @@ fn a_place_clicked_while_the_search_ran_is_not_proposed() {
 #[test]
 fn a_search_that_ends_during_a_drag_leaves_the_release_to_end_it() {
     let (mut env, _) = spotting(with_spots(vec![old_spot()]));
+    click(&mut env, 0.1, 0.1);
     find(&mut env);
     hold(&mut env, SEARCH);
     let snapshot = overlay_snapshot(&env);
@@ -486,6 +487,7 @@ fn a_search_that_ends_during_a_drag_leaves_the_release_to_end_it() {
 #[test]
 fn a_search_that_ends_during_a_slider_drag_keeps_the_held_spot() {
     let (mut env, _) = spotting(with_spots(vec![old_spot()]));
+    click(&mut env, 0.1, 0.1);
     find(&mut env);
     hold(&mut env, SEARCH);
     let (snapshot, built) = panel(&env, &ShellSnapshot::default());

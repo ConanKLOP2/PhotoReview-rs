@@ -80,6 +80,30 @@ impl Healing {
         self.spots.strip_prefix(old.spots.as_slice())
     }
 
+    pub(super) fn spots(&self) -> &[Spot] {
+        &self.spots
+    }
+
+    /// How many spots `self` and `other` start with alike; `None` when their removals or sensor values differ.
+    pub(super) fn common_spots(&self, other: &Self) -> Option<usize> {
+        (self.removals == other.removals && self.raw == other.raw).then(|| {
+            self.spots
+                .iter()
+                .zip(&other.spots)
+                .take_while(|(one, two)| one == two)
+                .count()
+        })
+    }
+
+    /// `self` with only its first `count` spots.
+    pub(super) fn first_spots(&self, count: usize) -> Self {
+        Self {
+            spots: self.spots.iter().take(count).copied().collect(),
+            removals: self.removals.clone(),
+            raw: self.raw,
+        }
+    }
+
     /// The source is the healed picture.
     pub fn is_empty(&self) -> bool {
         self.spots.is_empty() && self.removals.is_empty()

@@ -462,6 +462,37 @@ fn a_cancelled_job_adds_nothing() {
 }
 
 #[test]
+fn a_reset_ends_the_job_so_nothing_comes_back_onto_the_photo() {
+    for button in [false, true] {
+        let mut rig = rig(true);
+        start_and_hold_the_job(&mut rig.env, PictureOrigin::Subject);
+        if button {
+            let (photo, epoch) = target(&rig.env);
+            rig.env.vm.edit_reset_all(&photo, epoch);
+        } else {
+            rig.env.vm.edit_reset(true);
+        }
+        settle(&mut rig.env);
+
+        assert!(rig.env.vm.masks().is_empty(), "button {button}");
+        assert_eq!(rig.env.vm.edit_recipe(), Some(EditRecipe::default()));
+        assert_eq!(note(&rig.env), None);
+        assert!(!rig.env.vm.is_ai_running());
+    }
+}
+
+#[test]
+fn a_job_asked_in_the_workspace_adds_its_mask_after_a_change_to_classic() {
+    let mut rig = rig(true);
+    start_and_hold_the_job(&mut rig.env, PictureOrigin::Subject);
+    rig.env.vm.switch_layout();
+    settle(&mut rig.env);
+
+    assert_eq!(rig.env.vm.masks().len(), 1);
+    assert!(rig.env.vm.mask_tool().is_none(), "Classic has no mask tool");
+}
+
+#[test]
 fn leaving_the_photo_cancels_the_job() {
     let mut rig = rig(true);
     start_and_hold_the_job(&mut rig.env, PictureOrigin::Subject);

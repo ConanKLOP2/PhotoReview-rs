@@ -42,6 +42,7 @@ pub enum AiText {
     RemoveHint,
     RemoveWait,
     ClearPaint,
+    ShowPaint,
     RemoveSoft,
     RemoveUseSpot,
     RemoveTooLarge,
@@ -65,7 +66,7 @@ pub enum AiText {
 }
 
 impl AiText {
-    pub const ALL: [Self; 47] = [
+    pub const ALL: [Self; 48] = [
         Self::SelectSubject,
         Self::SelectSky,
         Self::SubjectWait,
@@ -94,6 +95,7 @@ impl AiText {
         Self::RemoveHint,
         Self::RemoveWait,
         Self::ClearPaint,
+        Self::ShowPaint,
         Self::RemoveSoft,
         Self::RemoveUseSpot,
         Self::RemoveTooLarge,
@@ -184,13 +186,14 @@ pub fn text_for(language_code: &str, text: AiText) -> String {
             "Khoảng 3 đến 6 giây mỗi vùng, lần đầu nạp mô hình thêm tối đa 26 giây",
         ),
         AiText::ClearPaint => ("Clear painting", "Xoá nét tô"),
+        AiText::ShowPaint => ("Show painting (O)", "Hiện nét tô (O)"),
         AiText::RemoveSoft => (
             "The area is large and will look soft",
             "Vùng tô lớn nên kết quả sẽ bị mờ",
         ),
         AiText::RemoveUseSpot => (
             "For dust and tiny specks use the spot tool",
-            "Với bụi và đốm nhỏ, hãy dùng công cụ xoá vết",
+            "Với bụi và đốm nhỏ, hãy dùng công cụ Xoá mụn",
         ),
         AiText::RemoveTooLarge => (
             "The painted area covers more than 40 % of the photo: paint less",

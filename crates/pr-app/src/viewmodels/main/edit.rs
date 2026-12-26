@@ -48,7 +48,9 @@ use super::blemishes::{
     find_blemish_sources,
 };
 use super::curve::{CurveGrab, points_percent};
-use super::masks::{BrushSettings, MaskTool, SpotFinder, SpotSearch, SpotSettings, find_spot_source};
+use super::masks::{
+    BrushSettings, MaskTool, SpotFinder, SpotSearch, SpotSettings, find_spot_source, one_search_at_a_time,
+};
 use super::range_map::RangeState;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use super::upright::Guides;
@@ -221,6 +223,8 @@ pub(super) enum Gesture {
     Step,
     /// Part of a drag: its step and the save delay wait for its end.
     Drag,
+    /// A [`Self::Step`] of the wheel on this spot; the notches that follow each other are one history step.
+    Notch(usize),
 }
 
 /// `recipe` with the grain seed of the picture `of`, when it has grain that has none yet.
@@ -358,7 +362,7 @@ impl Default for EditMode {
             mask_picture: PictureCache::default(),
             brush: BrushSettings::default(),
             spot: SpotSettings::default(),
-            spot_finder: Arc::new(find_spot_source),
+            spot_finder: one_search_at_a_time(Arc::default(), Arc::new(find_spot_source)),
             blemish_finder: Arc::new(find_blemish_places),
             blemish_sources: Arc::new(find_blemish_sources),
             blemish_sensitivity: SENSITIVITY_DEFAULT,
@@ -372,6 +376,18 @@ impl EditMode {
     pub(super) fn take_id(&mut self) -> u64 {
         self.next_id = self.next_id.wrapping_add(1);
         self.next_id
+    }
+
+    /// The next notch of the wheel begins a history step of its own.
+    pub(super) fn end_notches(&mut self) {
+        self.history.end_notches();
+    }
+
+    /// A wheel notch on `spot`, in the spot tool, which has no crop frame open.
+    fn push_notch(&mut self, of: Fingerprint, before: EditRecipe, after: EditRecipe, spot: usize) {
+        if let Some(session) = self.session.as_ref() {
+            self.history.push_notch(&session.photo, of, before, after, spot);
+        }
     }
 
     /// Records one history step of the photo of the session, and that an open crop frame made it.
@@ -805,7 +821,7 @@ impl MainViewModel {
     pub fn edit_reset(&mut self, all: bool) -> ChangeSet {
         let keeps_masks = !self.workspace_layout_on();
         let mut result = if all {
-            self.drop_searches_for_reset()
+            self.drop_pending_for_reset()
         } else {
             ChangeSet::default()
         };
@@ -819,19 +835,20 @@ impl MainViewModel {
         result
     }
 
-    /// A spot still searched must not come back onto a photo that is reset. Kept where the reset is refused, and in the
-    /// Classic layout, where the masks and spots stay.
-    fn drop_searches_for_reset(&mut self) -> ChangeSet {
-        if !self.workspace_layout_on()
-            || !self.deferred.is_empty()
-            || self.batch_edit_running()
-            || self.pending_spots().is_empty() && self.blemish_view() == BlemishView::Idle
-        {
+    /// Nothing asked before a reset may come back onto the photo: AI jobs, and spots still searched or proposed. Kept
+    /// where the reset is refused. The Classic reset keeps the masks, spots and removals, so their work goes on there.
+    fn drop_pending_for_reset(&mut self) -> ChangeSet {
+        if !self.deferred.is_empty() || self.batch_edit_running() || self.edit_recipe().is_none() {
             return ChangeSet::default();
         }
-        self.forget_spot_searches();
-        self.drop_blemishes();
-        self.crop_changed()
+        let workspace = self.workspace_layout_on();
+        let mut result = self.cancel_ai_for_reset(!workspace);
+        if workspace && (!self.pending_spots().is_empty() || self.blemish_view() != BlemishView::Idle) {
+            self.forget_spot_searches();
+            self.drop_blemishes();
+            result.merge(self.crop_changed());
+        }
+        result
     }
 
     /// The photo edit mode is on; with [`Revisions::folder`](super::Revisions) it says what a panel's command is for.
@@ -949,7 +966,7 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         let keeps_masks = !self.workspace_layout_on();
-        let mut result = self.drop_searches_for_reset();
+        let mut result = self.drop_pending_for_reset();
         result.merge(self.change_edit(Gesture::Step, move |_, recipe| reset_recipe(recipe, keeps_masks)));
         result
     }
@@ -1331,12 +1348,14 @@ impl MainViewModel {
     }
 
     fn show_raw_state(&mut self, state: &RawState) -> ChangeSet {
+        let workspace = self.workspace_layout_on();
         let text = self.with_ctx(|ctx| {
             let code = ctx.texts.code();
             match state {
                 RawState::Developing => text_for(code, FeatureText::RawDeveloping),
                 RawState::Reduced => text_for(code, FeatureText::RawReduced),
-                RawState::Failed(reason) => raw_failed_text(code, reason),
+                // Only the workspace has the "Make again" the short line names.
+                RawState::Failed(reason) => raw_failed_text(code, reason, workspace),
             }
         });
         self.set_edit_status(text)
@@ -1996,7 +2015,7 @@ impl MainViewModel {
             ChangeSet::default()
         };
         match gesture {
-            Gesture::Step => result.merge(self.interrupt_drag()),
+            Gesture::Step | Gesture::Notch(_) => result.merge(self.interrupt_drag()),
             Gesture::Drag => self.begin_drag(held),
         }
         let Some(session) = self.edit.session.as_mut() else {
@@ -2019,9 +2038,11 @@ impl MainViewModel {
             result.merge(self.show_edit_status());
             return result;
         }
-        if gesture == Gesture::Step {
-            let of = handle.fingerprint;
-            self.edit.push_step(of, before, recipe.clone());
+        let of = handle.fingerprint;
+        match gesture {
+            Gesture::Step => self.edit.push_step(of, before, recipe.clone()),
+            Gesture::Notch(spot) => self.edit.push_notch(of, before, recipe.clone(), spot),
+            Gesture::Drag => {}
         }
         result.merge(self.apply_recipe(recipe));
         result

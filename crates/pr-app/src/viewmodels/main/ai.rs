@@ -603,6 +603,15 @@ impl MainViewModel {
         self.cancel_asked(|kind| matches!(kind, Kind::Removal(ask) if ask.replace.is_none() && wanted(ask)))
     }
 
+    /// The photo is reset: no job asked for it may add to it again. Where the reset keeps the masks and removals, only
+    /// a noise reduction ends. A download goes on.
+    pub(super) fn cancel_ai_for_reset(&mut self, keeps_masks: bool) -> ChangeSet {
+        if self.ai.busy.is_none() && self.ai.offer.is_none() {
+            return ChangeSet::default();
+        }
+        self.cancel_asked(|kind| !keeps_masks || kind.is_noise())
+    }
+
     /// The question and the job of an `unwanted` kind end. A download goes on, with nothing to follow it.
     fn cancel_asked(&mut self, unwanted: impl Fn(&Kind) -> bool) -> ChangeSet {
         if self.ai.offer.as_ref().is_some_and(|(ask, _)| unwanted(&ask.kind)) {
@@ -884,7 +893,8 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let changed = self.crop_changed();
-        if !self.takes_mask_commands(&ask.photo, ask.folder_epoch) {
+        // Not the mask commands: a job asked in the workspace goes on after a change to Classic.
+        if !self.takes_commands_for(&ask.photo, ask.folder_epoch) {
             return changed;
         }
         self.ai.noise_asked = ask.kind.is_noise();
@@ -1035,7 +1045,8 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let mut result = self.crop_changed();
-        if !self.takes_mask_commands(&ask.photo, ask.folder_epoch) {
+        // As in `on_ai_prepared`: the edit is the same in both layouts.
+        if !self.takes_commands_for(&ask.photo, ask.folder_epoch) {
             return result;
         }
         self.ai.noise_asked = ask.kind.is_noise();
@@ -1167,9 +1178,10 @@ impl MainViewModel {
     }
 
     /// The mask of `picture`, or that picture in the mask `replace` names, as one step; selected, with the overlay.
-    /// While [`Self::is_in_photo_tool`] or in the Remove tool it only joins the list, and a note says so.
+    /// While [`Self::is_in_photo_tool`], in the Remove tool or in Classic it only joins the list, and a note says so.
     fn add_picture_mask(&mut self, replace: Option<(usize, BlobKey)>, picture: Picture) -> ChangeSet {
-        let in_tool = self.is_in_photo_tool() || self.is_removing();
+        // Classic has no mask tool to open.
+        let in_tool = !self.workspace_layout_on() || self.is_in_photo_tool() || self.is_removing();
         let mut result = ChangeSet::default();
         let count = self.masks().len();
         let index = match replace {

@@ -32,6 +32,9 @@ const FEATHER_LABEL_CODE: u32 = 9;
 const FEATHER_CODE: u32 = 10;
 const REMAKE_CODE: u32 = 11;
 const HINT_CODE: u32 = 12;
+/// After the three rows of the hint.
+const OVERLAY_CODE: u32 = 15;
+const DONE_CODE: u32 = 16;
 /// Three rows for each warning.
 const WARNING_CODE: u32 = 18;
 const SELECT_CODE: u32 = 32;
@@ -57,6 +60,8 @@ pub struct Tool {
     /// The text and the value.
     pub size: (String, i32),
     pub erase: bool,
+    /// Whether the painting is shown.
+    pub overlay: bool,
     /// Something is painted.
     pub painted: bool,
     /// What is to be known before "Remove".
@@ -97,6 +102,8 @@ pub enum Command {
     /// The size of the brush.
     Size(i32),
     Erase,
+    Overlay,
+    Done,
     Clear,
     /// "Remove".
     Run,
@@ -146,7 +153,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
             feather: named(WorkspaceText::MaskFeather, removal.feather),
         })
     });
-    let tool = tool.and_then(|_| {
+    let tool = tool.and_then(|open| {
         let brush: BrushSettings = vm.brush()?;
         // The size in percent of the long side of the photo.
         let size = f64::from(brush.radius) / 1000.0;
@@ -154,6 +161,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
         Some(Tool {
             size: (format!("{name}: {size:.1} %"), brush.radius),
             erase: brush.erase,
+            overlay: open.overlay,
             painted: !vm.painted_strokes().is_empty(),
             warnings: vm.removal_warnings(),
             ai: vm.ai_view(),
@@ -191,6 +199,21 @@ fn build_tool(tool: &Tool, target: &Target, out: &mut PanelBuilder<'_>) {
         },
         true,
     );
+    let area = out.row(ROW);
+    let shown = text(out, AiText::ShowPaint);
+    out.push(
+        target.index(OVERLAY_CODE),
+        area,
+        ItemKind::Check {
+            text: shown,
+            checked: tool.overlay,
+        },
+        true,
+    );
+    // Above "Clear" and "Remove", which come with the first stroke.
+    let area = out.row(ROW);
+    let done = out.text(WorkspaceText::MaskDone);
+    masks::button(out, target.index(DONE_CODE), area, done, false);
     if tool.painted {
         ai_status::wide_button(out, target.index(CLEAR_CODE), AiText::ClearPaint);
         ai_status::primary_button(out, target.index(RUN_CODE), AiText::RemoveRun, true);
@@ -326,6 +349,8 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
         match code {
             TOOL_CODE => Command::Tool,
             ERASE_CODE => Command::Erase,
+            OVERLAY_CODE => Command::Overlay,
+            DONE_CODE => Command::Done,
             CLEAR_CODE => Command::Clear,
             RUN_CODE => Command::Run,
             REMAKE_CODE => Command::Remake(snapshot.selected.as_ref()?.index),
@@ -359,6 +384,8 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         Command::Tool => vm.toggle_removal_tool(photo, epoch),
         Command::Size(to) => vm.set_brush_value(BrushValue::Size, to),
         Command::Erase => vm.toggle_brush_erase(),
+        Command::Overlay => vm.toggle_mask_overlay(),
+        Command::Done => vm.close_masks(),
         Command::Clear => vm.clear_painted(),
         Command::Run => vm.remove_painted(photo, epoch),
         Command::Select(index) => vm.select_removal(photo, epoch, index),

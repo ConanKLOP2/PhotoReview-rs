@@ -159,12 +159,10 @@ fn search_with(
     };
     let long = width.max(height);
     let factor = long.div_ceil(WORK_SIDE);
-    // `scale` is below `SCALES`.
-    let radius_of = |scale: usize| RADIUS_FIRST * RADIUS_STEP.powi(scale as i32) * long as f64 / factor as f64;
-    // Wide enough for the neighbours of a find at the edge of the area, and so for its noise window too.
-    let margin = (NEIGHBOUR_REACH * NEIGHBOUR_RADIUS_MOST * long as f64 / factor as f64).ceil() as usize;
+    let margin = margin_of(long, factor);
     let around = |(first, last): (usize, usize), length: usize| {
-        // A multiple of the coarsest pixel: the halved planes, and so the scores, are the same for every area.
+        // A multiple of the coarsest pixel, so that the halved planes are the same for every area; the noise cells are
+        // anchored to the photo ([`noise`]).
         let start = (first / factor).saturating_sub(margin) / COARSEST * COARSEST;
         let end = (last / factor).saturating_add(margin).min(length.div_ceil(factor) - 1);
         (start, end - start + 1)
@@ -187,17 +185,20 @@ fn search_with(
     let mut planes = vec![source.planes(grid, (left, top), factor, threads, cancel)?];
     let mut levels = Vec::new();
     for scale in 0..SCALES {
-        let full = radius_of(scale);
-        let (mut octave, mut radius) = (0, full);
-        while radius >= HALVED_FROM {
-            octave += 1;
-            radius /= 2.0;
-        }
+        let full = radius_of(scale, long, factor);
+        let (octave, radius) = halved_to(full);
         while planes.len() <= octave {
             let half = planes[planes.len() - 1].halved(threads, cancel)?;
             planes.push(half);
         }
-        levels.push(Level::of(&planes[octave], (octave, radius, full), threads, cancel)?);
+        let origin = (left >> octave, top >> octave);
+        levels.push(Level::of(
+            &planes[octave],
+            (octave, radius, full),
+            origin,
+            threads,
+            cancel,
+        )?);
     }
 
     let search = Search {
@@ -217,6 +218,45 @@ fn search_with(
     let threshold = THRESHOLDS.0 + (THRESHOLDS.1 - THRESHOLDS.0) * share;
     check(cancel)?;
     Ok(chosen(finds, threshold, (columns, rows), asked.avoid, (width, height)))
+}
+
+/// The searched radius number `scale` (below [`SCALES`]), in pixels of a photo of long side `long` reduced by `factor`.
+fn radius_of(scale: usize, long: usize, factor: usize) -> f64 {
+    RADIUS_FIRST * RADIUS_STEP.powi(scale as i32) * long as f64 / factor as f64
+}
+
+/// How many pixels of the reduced photo around the searched area are read: to the neighbours of a find at its edge, and
+/// around the farthest of them all that its score is made of.
+fn margin_of(long: usize, factor: usize) -> usize {
+    let neighbours = (NEIGHBOUR_REACH * NEIGHBOUR_RADIUS_MOST * long as f64 / factor as f64).ceil() as usize;
+    let reach = (0..SCALES).map(|scale| reach_of(radius_of(scale, long, factor))).max();
+    neighbours + reach.unwrap_or(0)
+}
+
+/// How often the planes are halved for a radius of `full` pixels, and that radius on them.
+fn halved_to(full: f64) -> (usize, f64) {
+    let (mut octave, mut radius) = (0, full);
+    while radius >= HALVED_FROM {
+        octave += 1;
+        radius /= 2.0;
+    }
+    (octave, radius)
+}
+
+/// The side of a cell of [`noise`] and half the side of its window, for a blob of `radius`.
+fn noise_cell(radius: f64) -> (usize, usize) {
+    let cell = ((2.0 * radius).round() as usize).max(1);
+    let half = ((WINDOW / 2.0 * radius).round() as usize).max(1);
+    (cell, half)
+}
+
+/// How far, in pixels of the reduced photo, the score at a place looks for a radius of `full` of them: the next noise
+/// cell, its window and the wider Gaussian under it, and the pixels beside them.
+fn reach_of(full: f64) -> usize {
+    let (octave, radius) = halved_to(full);
+    let (cell, half) = noise_cell(radius);
+    let blur: usize = box_radii(2.0 * radius / RADIUS_STEP).iter().sum();
+    (cell + half + blur + 2) << octave
 }
 
 /// The finds by their places, to look only at the near ones.
@@ -640,40 +680,47 @@ fn difference(
     Ok(fine)
 }
 
-/// The two values of a grid of `count` cells of `cell` pixels between which pixel `at` lies, and how far from the first.
-fn between(at: usize, cell: usize, count: usize) -> (usize, usize, f32) {
-    let position = ((at as f64 + 0.5) / cell as f64 - 0.5).clamp(0.0, (count - 1) as f64);
-    let first = position.floor();
+/// The two of the `count` cells of `cell` pixels from cell `first` on between which pixel `at` lies, counted from
+/// `first`, and how far from the lower one. Cells and `at` are counted from the edge of the photo.
+fn between(at: usize, cell: usize, (first, count): (usize, usize)) -> (usize, usize, f32) {
+    let last = first + count - 1;
+    let position = ((at as f64 + 0.5) / cell as f64 - 0.5).clamp(first as f64, last as f64);
+    let low = position.floor();
     (
-        first as usize,
-        (first as usize + 1).min(count - 1),
-        (position - first) as f32,
+        low as usize - first,
+        (low as usize + 1).min(last) - first,
+        (position - low) as f32,
     )
 }
 
 /// How much `difference` varies around each place, as the deviation of normal noise with the same median size in a
 /// window of [`WINDOW`] radii: a hair, an eyebrow or the blob itself fill less than half of it and so weigh nothing.
-/// It is taken on a grid of cells two radii wide and interpolated between them.
+/// It is taken on a grid of cells two radii wide and interpolated between them. The cells are counted from the edge of
+/// the photo, of which the first pixel of `grid` is `origin`, so that they are the same for every searched area.
 fn noise(
     grid: Grid,
     difference: &[f32],
     radius: f64,
+    origin: (usize, usize),
     threads: usize,
     cancel: &CancelToken,
 ) -> Result<Vec<f32>, LookError> {
     let Grid { width, height } = grid;
-    let cell = ((2.0 * radius).round() as usize).max(1);
-    let half = ((WINDOW / 2.0 * radius).round() as usize).max(1);
+    let (cell, half) = noise_cell(radius);
     // About sixteen samples along each side of the window.
     let step = half.div_ceil(8).max(1);
-    let (columns, rows) = (width.div_ceil(cell), height.div_ceil(cell));
+    let (left, top) = (origin.0 / cell, origin.1 / cell);
+    let columns = (origin.0 + width - 1) / cell - left + 1;
+    let rows = (origin.1 + height - 1) / cell - top + 1;
     let mut cells = zeros::<f32>(columns.saturating_mul(rows))?;
     for_rows(&mut cells, columns, COSTLY_BAND_ROWS, threads, cancel, |first, band| {
         let mut window = Vec::new();
         for (row, line) in (first..).zip(band.chunks_exact_mut(columns)) {
-            let middle = (row * cell + cell / 2).min(height - 1);
+            let middle = ((top + row) * cell + cell / 2).saturating_sub(origin.1).min(height - 1);
             for (column, to) in line.iter_mut().enumerate() {
-                let centre = (column * cell + cell / 2).min(width - 1);
+                let centre = ((left + column) * cell + cell / 2)
+                    .saturating_sub(origin.0)
+                    .min(width - 1);
                 window.clear();
                 for down in (0..=2 * half).step_by(step) {
                     let y = (middle + down).saturating_sub(half).min(height - 1);
@@ -691,13 +738,13 @@ fn noise(
     let mut plane = zeros::<f32>(grid.len())?;
     for_rows(&mut plane, width, BAND_ROWS, threads, cancel, |first, band| {
         for (y, line) in (first..).zip(band.chunks_exact_mut(width)) {
-            let (above, below, down) = between(y, cell, rows);
+            let (above, below, down) = between(origin.1 + y, cell, (top, rows));
             for (x, to) in line.iter_mut().enumerate() {
-                let (left, right, across) = between(x, cell, columns);
+                let (before, after, across) = between(origin.0 + x, cell, (left, columns));
                 let at = |column: usize, row: usize| cells[row * columns + column];
-                let top = at(left, above) * (1.0 - across) + at(right, above) * across;
-                let bottom = at(left, below) * (1.0 - across) + at(right, below) * across;
-                *to = top * (1.0 - down) + bottom * down;
+                let upper = at(before, above) * (1.0 - across) + at(after, above) * across;
+                let lower = at(before, below) * (1.0 - across) + at(after, below) * across;
+                *to = upper * (1.0 - down) + lower * down;
             }
         }
     })?;
@@ -723,6 +770,7 @@ impl Level {
     fn of(
         planes: &Colours,
         (octave, radius, full): (usize, f64, f64),
+        origin: (usize, usize),
         threads: usize,
         cancel: &CancelToken,
     ) -> Result<Self, LookError> {
@@ -730,11 +778,11 @@ impl Level {
         let grid = planes.grid;
         let light = difference(grid, &planes.light, radius, threads, cancel)?;
         let red = difference(grid, &planes.red, radius, threads, cancel)?;
-        let mut response = noise(grid, &light, radius, threads, cancel)?;
+        let mut response = noise(grid, &light, radius, origin, threads, cancel)?;
         for (noise, &light) in response.iter_mut().zip(&light) {
             *noise = -light / *noise;
         }
-        let red_noise = noise(grid, &red, radius, threads, cancel)?;
+        let red_noise = noise(grid, &red, radius, origin, threads, cancel)?;
         for ((response, noise), &red) in response.iter_mut().zip(red_noise).zip(&red) {
             *response = response.max(RED_WEIGHT * red / noise);
         }
@@ -1291,6 +1339,44 @@ mod tests {
             find_blemishes(&image, empty, 50, &[], true, &CancelToken::none()),
             Ok(Vec::new())
         );
+    }
+
+    #[test]
+    fn the_scores_of_an_area_are_those_of_the_whole_photo() {
+        let mut image = PixelBuffer::allocate(1_600, 300, PixelLayout::Bgr32).expect("a buffer");
+        grain(&mut image, SKINS[1]);
+        // The searched pixels around an area from column 900 start at a column that is no multiple of a noise cell.
+        for (index, x) in (0..).zip([950, 1_060, 1_170, 1_280]) {
+            dot(&mut image, (x, 150), if index % 2 == 0 { RED } else { DARK });
+        }
+        let column = |x: i64| SpotPoint::at_pixel(x, 0, 1_600, 300).x;
+        let area = (
+            SpotPoint { x: column(900), y: 0 },
+            SpotPoint {
+                x: column(1_330),
+                y: SPOT_SCALE,
+            },
+        );
+
+        let whole_photo = search(&image, 50);
+        let part = find_blemishes(&image, area, 50, &[], true, &CancelToken::none()).expect("search");
+
+        assert!(part.len() >= 4, "{part:?}");
+        for find in &part {
+            let same = whole_photo.iter().find(|other| other.center == find.center);
+            let same = same.unwrap_or_else(|| panic!("{find:?} is not in {whole_photo:?}"));
+            assert!(
+                (same.score - find.score).abs() <= 1e-3 * find.score,
+                "{same:?} {find:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_searched_margin_holds_the_neighbours_and_what_their_scores_read() {
+        // The neighbours reach 154 and 288 pixels, the scores of the largest radius 180 and 336 more.
+        assert_eq!(margin_of(1_600, 1), 334);
+        assert_eq!(margin_of(6_000, 2), 624);
     }
 
     #[test]

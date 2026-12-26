@@ -339,6 +339,9 @@ pub fn paint_mask(
     }
     for &(from, to) in &frame.lines {
         let (from, to) = (mask_overlay::point_on(photo, from), mask_overlay::point_on(photo, to));
+        if !mask_overlay::line_reaches(area, from, to, DOT) {
+            continue;
+        }
         // Between 1 and `MOST_DOTS` (a NaN becomes 0).
         let steps = ((to.x - from.x).hypot(to.y - from.y) / DOT_STEP)
             .ceil()

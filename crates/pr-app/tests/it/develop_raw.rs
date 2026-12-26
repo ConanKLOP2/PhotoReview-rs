@@ -1207,3 +1207,28 @@ fn a_photo_whose_denoised_picture_cannot_be_read_is_not_developed_without_it_and
     assert_eq!(rig.state(), Some(RawState::Failed(NOISE_BASE_LOST.to_owned())));
     assert!(rig.env.vm.status_text().contains(NOISE_BASE_LOST));
 }
+
+#[test]
+fn the_workspace_says_in_one_short_line_how_to_make_a_lost_noise_picture_again() {
+    let recipe = EditRecipe {
+        ai_noise: Some(Arc::new(AiNoise {
+            base: BlobKey::parse(&"ab".repeat(32)).expect("key"),
+            model: "rawnind".to_owned(),
+            version: "1".to_owned(),
+            strength: 60,
+        })),
+        ..from_sensor()
+    };
+
+    let mut rig = workspace(&["a.cr3"], ("a.cr3", &recipe), Linear::default());
+    rig.env.vm.toggle_edit_mode();
+    rig.settle();
+
+    assert_eq!(rig.state(), Some(RawState::Failed(NOISE_BASE_LOST.to_owned())));
+    let status = rig.env.vm.status_text();
+    assert!(
+        status.contains("Noise reduction picture lost: use Make again"),
+        "{status}"
+    );
+    assert!(!status.contains(NOISE_BASE_LOST), "{status}");
+}

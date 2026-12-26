@@ -15,6 +15,7 @@ use pr_app::coordinators::ai::{
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
 use pr_app::coordinators::raw_sensor::RawSensorBackend;
 use pr_app::input::primitives::{PointD, RectD};
+use pr_app::input::review_command::ReviewCommand;
 use pr_app::localization::ai_texts::{self, AiText};
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
 use pr_app::viewmodels::main::{AiDeps, BrushValue, MaskKind, RemovalValue, WorkspaceStore, removal_raw_moved};
@@ -971,6 +972,74 @@ fn the_remove_tool_keeps_one_short_hint_and_the_wait_on_its_buttons() {
 }
 
 #[test]
+fn the_remove_panel_shows_and_hides_the_painting_and_closes_the_tool() {
+    let mut rig = rig();
+    dab(&mut rig.env, 0.5, 0.5);
+    let shown = |env: &MainEnv| env.vm.mask_tool().map(|tool| tool.overlay);
+    assert_eq!(shown(&rig.env), Some(true));
+
+    let label = ai_texts::text_for("en", AiText::ShowPaint);
+    let (_, snapshot, items) = panel(&rig.env, "en");
+    let item = items
+        .iter()
+        .find(|item| matches!(&item.kind, ItemKind::Check { text, .. } if *text == label))
+        .expect("the check of the painting");
+    let outcome = Outcome::Click {
+        id: item.id,
+        at: PointD {
+            x: item.rect.x,
+            y: item.rect.y,
+        },
+        ctrl: false,
+        shift: false,
+    };
+    let action = panels::action(&outcome, Some(item.rect), &snapshot).expect("an action");
+    panels::apply(&mut rig.env.vm, &action);
+    settle(&mut rig.env);
+    assert_eq!(shown(&rig.env), Some(false));
+
+    click(&mut rig.env, &workspace_texts::text_for("en", WorkspaceText::MaskDone));
+    assert!(!rig.env.vm.is_removing());
+}
+
+#[test]
+fn the_recycle_key_is_refused_in_the_words_of_the_remove_tool() {
+    let mut rig = rig();
+    rig.env.vm.apply_workspace_command(ReviewCommand::MASK_NO_RECYCLE);
+    settle(&mut rig.env);
+    assert_eq!(
+        rig.env.vm.status_text(),
+        workspace_texts::text_for("en", WorkspaceText::RemoveNoRecycle)
+    );
+}
+
+#[test]
+fn a_removal_asked_in_the_workspace_arrives_after_a_change_to_classic() {
+    let mut rig = rig();
+    dab(&mut rig.env, 0.5, 0.5);
+    start_and_hold_the_job(&mut rig.env);
+    rig.env.vm.switch_layout();
+    settle(&mut rig.env);
+
+    assert_eq!(rig.env.vm.removals().len(), 1);
+    assert!(rig.env.vm.mask_tool().is_none());
+}
+
+#[test]
+fn a_reset_ends_the_removal_that_is_still_being_made() {
+    let mut rig = rig();
+    dab(&mut rig.env, 0.5, 0.5);
+    start_and_hold_the_job(&mut rig.env);
+    rig.env.vm.edit_reset(true);
+    settle(&mut rig.env);
+
+    assert!(rig.env.vm.removals().is_empty());
+    assert!(!rig.env.vm.is_ai_running());
+    // The painting is no part of the edit.
+    assert_eq!(rig.env.vm.painted_strokes().len(), 1);
+}
+
+#[test]
 fn a_job_that_answers_during_a_stroke_leaves_the_stroke_to_go_on() {
     let mut rig = rig();
     dab(&mut rig.env, 0.25, 0.25);
@@ -1084,8 +1153,8 @@ fn the_masks_panel_selects_no_mask_in_the_remove_tool() {
             assert_eq!(snapshot.rows.len(), 1);
             assert!(!snapshot.rows[0].selected);
             assert!(snapshot.selected.is_none());
-            // The Remove tool has its overlay check and "Done" here.
-            assert!(snapshot.overlay.is_some());
+            // The overlay check and "Done" are in the Remove panel.
+            assert!(snapshot.overlay.is_none());
         }
         other => panic!("not the masks panel: {other:?}"),
     }

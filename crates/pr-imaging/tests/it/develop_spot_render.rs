@@ -294,3 +294,33 @@ fn a_changed_or_removed_spot_heals_from_the_source() {
     }
     assert_eq!((cache.heals(), cache.grown_heals()), (3, 0));
 }
+
+#[test]
+fn a_spot_changed_again_and_again_keeps_the_picture_of_the_spots_before_it() {
+    let source = source();
+    let cache = Arc::new(PlaneCache::default());
+    let lease = cache.lease();
+    let (first, second) = (clone_to(25_000), over(SpotMode::Heal, 27_000, 25_500));
+    let held = |x: i32| over(SpotMode::Clone, x, 26_000);
+    let check = |spots: &[Spot], heals: u64, grown: u64| {
+        let look = Look::of(&recipe(Vec::new(), spots.to_vec()));
+        let shown = lease.run(|| rendered(&source, &look));
+        assert!(shown == bytes(&healed_by_hand(&look)), "{spots:?}");
+        assert_eq!((cache.heals(), cache.grown_heals()), (heals, grown), "{spots:?}");
+    };
+
+    check(&[first, second, held(29_000)], 1, 0);
+    // The first change makes the picture of the two spots before it; the next ones start from it.
+    check(&[first, second, held(30_000)], 2, 0);
+    check(&[first, second, held(31_000)], 3, 1);
+    check(&[first, second, held(32_000)], 4, 2);
+    assert_eq!(cache.healed_bytes(), 2 * BYTES, "never more than two pictures");
+    // Taken back: the kept start is the picture.
+    check(&[first, second], 4, 2);
+    // An earlier spot changed: another start, then that one again.
+    let moved = |x: i32| over(SpotMode::Heal, x, 25_500);
+    check(&[first, moved(27_500), held(32_000)], 5, 2);
+    check(&[first, moved(28_000), held(32_000)], 6, 3);
+    check(&[first, moved(28_000), held(32_000), clone_to(30_000)], 7, 4);
+    assert_eq!(cache.healed_bytes(), 2 * BYTES);
+}

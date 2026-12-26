@@ -286,7 +286,10 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
         target: Some(target),
         rows,
         selected,
-        overlay: tool.filter(|tool| !tool.spots).map(|tool| tool.overlay),
+        // The Remove tool has its own check and "Done" in its panel.
+        overlay: tool
+            .filter(|tool| !tool.spots && !tool.removing)
+            .map(|tool| tool.overlay),
         // In the Remove tool its own panel says how the job stands.
         ai: vm
             .ai_view()
