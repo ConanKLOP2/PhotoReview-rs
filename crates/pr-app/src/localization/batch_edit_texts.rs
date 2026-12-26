@@ -83,6 +83,39 @@ pub fn confirm_paste_lens(code: &str, photos: usize) -> String {
     )
 }
 
+pub fn auto_title(code: &str) -> String {
+    pick(code, || "Auto".to_owned(), || "Tự động".to_owned())
+}
+
+pub fn confirm_auto(code: &str, photos: usize) -> String {
+    let question = pick(
+        code,
+        || format!("Set the light and colour of {photos} photos automatically?"),
+        || format!("Tự động chỉnh sáng và màu cho {photos} ảnh?"),
+    );
+    let kept = pick(
+        code,
+        || {
+            "\nWhite balance, curves, masks, spots and crop stay as they are.\n\nCtrl+Z takes it back while the app stays open."
+                .to_owned()
+        },
+        || {
+            "\nCân bằng trắng, đường cong, vùng chỉnh, điểm sửa và phần cắt được giữ nguyên.\n\nCtrl+Z hoàn tác được khi ứng dụng còn mở."
+                .to_owned()
+        },
+    );
+    question + &kept
+}
+
+/// The photo `at` (from 1) of `photos` is being measured.
+pub fn measuring(code: &str, at: usize, photos: usize) -> String {
+    pick(
+        code,
+        || format!("Auto: photo {at} of {photos}… (Esc stops)"),
+        || format!("Tự động: ảnh {at}/{photos}… (Esc để dừng)"),
+    )
+}
+
 pub fn confirm_undo(code: &str, photos: usize) -> String {
     pick(
         code,

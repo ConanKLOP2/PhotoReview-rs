@@ -6,9 +6,15 @@
 //! with anything else under way it is refused. It asks once, then one job reads the identity of every photo and writes
 //! `edits.json` once, holding the file-action turn, so a window close waits for it. Esc stops before the write. The Undo
 //! puts back the recipe from before, only where the photo still has the recipe that was written.
+//!
+//! Auto for the selected photos goes the same way, after the job has measured them one after another: the preview of
+//! each (of a RAW developed from sensor data: its sensor data, reduced). Esc or a window close stops between two photos.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
+use pr_core::abstractions::SourceReadPriority;
+use pr_core::catalog::types::is_raw_path;
 use pr_core::edit::preset::PresetValues;
 use pr_core::edit::recipe::{EditRecipe, LensRecipe};
 use pr_core::edit::store::{EditBatch, EditFailure, EditTarget, EditUpdate};
@@ -16,23 +22,34 @@ use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
+use pr_imaging::decode_types::{DecodeBox, DecodeRequest};
+use pr_imaging::develop::auto::{AutoTone, SAMPLE_LONG_SIDE, auto_tone};
+use pr_imaging::develop::raw_base::make_base;
+use pr_imaging::raw_linear::HighlightMode;
+use pr_imaging::service::PreviewImageService;
 
-use super::edit::with_grain_seed;
+use super::edit::{with_auto_tone, with_grain_seed};
 use super::notify_move::SinkAction;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::{EditLook, EditSource};
 use crate::coordinators::file_action_gate::GateTurn;
+use crate::coordinators::raw_sensor::RawSensorBackend;
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::{batch_edit_texts, batch_texts};
 use crate::menus::edit::EditAction;
 
 const WORKER: &str = "PhotoReviewRs.BatchEdit";
 
+/// Most pixels of the base made from sensor data to be measured: twice the side that is looked at.
+const SENSOR_PIXELS: i64 = 4 * (SAMPLE_LONG_SIDE as i64) * (SAMPLE_LONG_SIDE as i64);
+
 #[derive(Debug, Default)]
 pub(super) struct BatchEditState {
     run: Option<EditRun>,
-    /// The last paste or preset, for one Ctrl+Z.
+    /// The last paste, preset or Auto, for one Ctrl+Z.
     undo: Option<PastedUndo>,
+    /// Measures a RAW that is developed from its sensor data.
+    pub(super) sensor: Option<RawSensorBackend>,
 }
 
 /// One paste or preset that Ctrl+Z can take back.
@@ -56,9 +73,13 @@ struct EditRun {
 
 #[derive(Debug)]
 enum RunKind {
-    /// (listed path, file whose edit changes) of every selected photo; true when the lens database is switched on for
-    /// them.
-    Apply(Vec<(String, String)>, bool),
+    /// (listed path, file whose edit changes) of every selected photo; `database` when the lens database is switched on
+    /// for them; `auto` when they are measured first.
+    Apply {
+        photos: Vec<(String, String)>,
+        database: bool,
+        auto: bool,
+    },
     Undo(PastedUndo),
 }
 
@@ -66,8 +87,15 @@ enum RunKind {
 #[derive(Debug)]
 pub struct BatchEditEvent {
     ticket: u64,
+    step: BatchStep,
+}
+
+#[derive(Debug)]
+enum BatchStep {
+    /// Auto begins on the photo after this many.
+    Measuring(usize),
     /// `None`: stopped before the write. `Err`: nothing was written.
-    outcome: Result<Option<EditBatch>, String>,
+    Ended(Result<Option<EditBatch>, String>),
 }
 
 /// `recipe` with the copied lens correction. A pasted database switch switches the lens profile of the file off.
@@ -85,13 +113,18 @@ enum Change {
     Preset(PresetValues),
     Paste(PresetValues),
     Lens(LensRecipe),
+    /// The measured values of each file; empty until the job has measured them.
+    Auto(HashMap<String, AutoTone>),
 }
 
 impl Change {
-    fn apply_to(&self, recipe: &EditRecipe) -> EditRecipe {
+    fn apply_to(&self, photo: &str, recipe: &EditRecipe) -> EditRecipe {
         match self {
             Self::Preset(values) | Self::Paste(values) => values.apply_to(recipe),
             Self::Lens(lens) => with_lens(recipe, *lens),
+            Self::Auto(tones) => tones
+                .get(photo)
+                .map_or_else(|| recipe.clone(), |&tone| with_auto_tone(recipe.clone(), tone)),
         }
     }
 
@@ -100,6 +133,7 @@ impl Change {
             Self::Preset(_) => batch_edit_texts::preset_title(code),
             Self::Paste(_) => batch_edit_texts::paste_title(code),
             Self::Lens(_) => batch_edit_texts::paste_lens_title(code),
+            Self::Auto(_) => batch_edit_texts::auto_title(code),
         }
     }
 
@@ -108,6 +142,7 @@ impl Change {
             Self::Preset(_) => batch_edit_texts::confirm_preset(code, photos),
             Self::Paste(_) => batch_edit_texts::confirm_paste(code, photos),
             Self::Lens(_) => batch_edit_texts::confirm_paste_lens(code, photos),
+            Self::Auto(_) => batch_edit_texts::confirm_auto(code, photos),
         }
     }
 }
@@ -138,16 +173,77 @@ fn write_change(
     }
     let mut batch = source
         .update_many(&targets, &|target, before| {
-            let after = change.apply_to(before);
+            let after = change.apply_to(&target.path, before);
             Some(match change {
                 // Each photo gets its own grain.
                 Change::Preset(_) | Change::Paste(_) => with_grain_seed(after, target.identity.fingerprint),
-                Change::Lens(_) => after,
+                Change::Lens(_) | Change::Auto(_) => after,
             })
         })
         .map_err(|error| error.to_string())?;
     batch.failed.extend(unread);
     Ok(Some(batch))
+}
+
+/// The automatic values of the picture at `photo` with the crop, turns and sensor values of `look`; `None` when it
+/// cannot be read.
+fn measure(
+    previews: &PreviewImageService,
+    sensor: Option<&RawSensorBackend>,
+    photo: &str,
+    look: &EditLook,
+    cancel: &CancelToken,
+) -> Option<AutoTone> {
+    if look.raw.is_on() && is_raw_path(photo) {
+        let backend = sensor.filter(|backend| backend.unavailable.is_none())?;
+        let request = DecodeRequest::with_box(photo, DecodeBox::UNBOUNDED).with_priority(SourceReadPriority::Preload);
+        let image = backend
+            .decoder
+            .decode_linear(&request, HighlightMode::Blend, cancel)
+            .ok()?;
+        let base = make_base(&image, &look.raw, SENSOR_PIXELS).ok()?;
+        auto_tone(&base, look, cancel).ok()
+    } else {
+        let preview = previews.get_preview_path(photo).wait().ok()?;
+        auto_tone(preview.platform_image().as_pixels()?, look, cancel).ok()
+    }
+}
+
+/// Measures `photos` one after another, telling `progress` how many are done, then writes their values once; `None`
+/// when stopped before the write.
+fn write_auto(
+    source: &dyn EditSource,
+    previews: &PreviewImageService,
+    sensor: Option<&RawSensorBackend>,
+    photos: &[String],
+    cancel: &CancelToken,
+    progress: &dyn Fn(usize),
+) -> Result<Option<EditBatch>, String> {
+    let mut tones = HashMap::new();
+    let mut measured = Vec::new();
+    let mut unread = Vec::new();
+    for (done, photo) in photos.iter().enumerate() {
+        if cancel.is_canceled() {
+            return Ok(None);
+        }
+        progress(done);
+        let tone = source
+            .open(photo)
+            .ok()
+            .and_then(|handle| measure(previews, sensor, photo, &EditLook::of(&handle.recipe), cancel));
+        match tone {
+            Some(tone) => {
+                tones.insert(photo.clone(), tone);
+                measured.push(photo.clone());
+            }
+            None => unread.push((photo.clone(), EditFailure::Unreadable)),
+        }
+    }
+    let written = write_change(source, &measured, Change::Auto(tones), cancel)?;
+    Ok(written.map(|mut batch| {
+        batch.failed.extend(unread);
+        batch
+    }))
 }
 
 /// Puts back what `updates` replaced, where it is still there.
@@ -190,6 +286,19 @@ impl MainViewModel {
         true
     }
 
+    /// What a window close stops: an Auto, which may measure for minutes and has written nothing yet.
+    pub(super) fn cancel_auto_batch(&self) {
+        if matches!(
+            &self.batch_edit.run,
+            Some(EditRun {
+                kind: RunKind::Apply { auto: true, .. },
+                ..
+            })
+        ) {
+            self.cancel_edit_batch();
+        }
+    }
+
     /// D17: a later single edit ends the Undo of a paste.
     pub(super) fn forget_pasted_undo(&mut self) {
         self.batch_edit.undo = None;
@@ -227,7 +336,7 @@ impl MainViewModel {
             || self.is_merging()
     }
 
-    /// Paste, its lens part or a preset with photos selected.
+    /// Paste, its lens part, a preset or Auto with photos selected.
     pub(super) fn edit_selection(&mut self, action: &EditAction) -> ChangeSet {
         if self.is_closed {
             return ChangeSet::default();
@@ -239,6 +348,7 @@ impl MainViewModel {
             EditAction::ApplyPreset(values) => Some(Change::Preset(values.clone())),
             EditAction::Paste => self.copied_values().map(Change::Paste),
             EditAction::PasteLens => self.copied_lens().map(Change::Lens),
+            EditAction::Auto => Some(Change::Auto(HashMap::new())),
             EditAction::Toggle
             | EditAction::Turn(_)
             | EditAction::Copy
@@ -301,8 +411,17 @@ impl MainViewModel {
         self.active_gate_turn = turn;
         let files: Vec<String> = photos.iter().map(|(_, file)| file.clone()).collect();
         let database = matches!(&change, Change::Lens(lens) if lens.database > 0);
-        self.start_edit_job(RunKind::Apply(photos, database), move |cancel| {
-            write_change(source.as_ref(), &files, change, cancel)
+        let auto = matches!(&change, Change::Auto(_));
+        let kind = RunKind::Apply { photos, database, auto };
+        if !auto {
+            return self.start_edit_job(kind, move |cancel, _| {
+                write_change(source.as_ref(), &files, change, cancel)
+            });
+        }
+        let previews = Arc::clone(&self.preview_service);
+        let sensor = self.batch_edit.sensor.clone();
+        self.start_edit_job(kind, move |cancel, progress| {
+            write_auto(source.as_ref(), &previews, sensor.as_ref(), &files, cancel, progress)
         })
     }
 
@@ -310,18 +429,19 @@ impl MainViewModel {
     fn start_edit_job(
         &mut self,
         kind: RunKind,
-        work: impl FnOnce(&CancelToken) -> Result<Option<EditBatch>, String> + Send + 'static,
+        work: impl FnOnce(&CancelToken, &dyn Fn(usize)) -> Result<Option<EditBatch>, String> + Send + 'static,
     ) -> ChangeSet {
         let ticket = self.next_ticket;
         self.next_ticket += 1;
         let files: Vec<String> = match &kind {
-            RunKind::Apply(photos, _) => photos.iter().map(|(_, file)| file.clone()).collect(),
+            RunKind::Apply { photos, .. } => photos.iter().map(|(_, file)| file.clone()).collect(),
             RunKind::Undo(undo) => undo.updates.iter().map(|update| update.target.path.clone()).collect(),
         };
         // The edit steps of these photos did not lead to what they are about to get.
         for file in &files {
             self.edit_written_elsewhere(file);
         }
+        let auto = matches!(&kind, RunKind::Apply { auto: true, .. });
         let cancel = CancelToken::new();
         self.batch_edit.run = Some(EditRun {
             ticket,
@@ -333,11 +453,19 @@ impl MainViewModel {
         self.runner.run(
             WORKER,
             Box::new(move || {
-                let outcome = catch_job(|| work(&cancel), Err);
-                inbox.send(MainEvent::BatchEdit(BatchEditEvent { ticket, outcome }));
+                let send = |step| inbox.send(MainEvent::BatchEdit(BatchEditEvent { ticket, step }));
+                let progress = |done| send(BatchStep::Measuring(done));
+                let outcome = catch_job(|| work(&cancel, &progress), Err);
+                send(BatchStep::Ended(outcome));
             }),
         );
-        let text = self.edit_text(|code| batch_edit_texts::writing(code, files.len()));
+        let text = self.edit_text(|code| {
+            if auto {
+                batch_edit_texts::measuring(code, 1, files.len())
+            } else {
+                batch_edit_texts::writing(code, files.len())
+            }
+        });
         self.set_status_text(&text)
     }
 
@@ -367,22 +495,44 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let updates = undo.updates.clone();
-        self.start_edit_job(RunKind::Undo(undo), move |cancel| {
+        self.start_edit_job(RunKind::Undo(undo), move |cancel, _| {
             write_back(source.as_ref(), &updates, cancel)
         })
     }
 
+    /// The line of an Auto that measures; not over another folder or a stopped job.
+    fn show_measuring(&mut self, ticket: u64, done: usize) -> ChangeSet {
+        let total = match &self.batch_edit.run {
+            Some(EditRun {
+                ticket: running,
+                epoch,
+                cancel,
+                kind: RunKind::Apply { photos, .. },
+            }) if *running == ticket && *epoch == self.folder_load_epoch && !cancel.is_canceled() => photos.len(),
+            _ => return ChangeSet::default(),
+        };
+        if self.is_closed {
+            return ChangeSet::default();
+        }
+        let text = self.edit_text(|code| batch_edit_texts::measuring(code, done + 1, total));
+        self.set_status_text(&text)
+    }
+
     pub(super) fn handle_batch_edit_event(&mut self, event: BatchEditEvent) -> ChangeSet {
+        let outcome = match event.step {
+            BatchStep::Measuring(done) => return self.show_measuring(event.ticket, done),
+            BatchStep::Ended(outcome) => outcome,
+        };
         let Some(run) = self.batch_edit.run.take_if(|run| run.ticket == event.ticket) else {
             return ChangeSet::default();
         };
         // Before the turn ends: the waiting window close must not run over the report.
         if self.close_deferred.get() {
-            self.report_lost_edits(&event.outcome);
+            self.report_lost_edits(&outcome);
         }
         self.release_active_turn();
         let mut given_up = false;
-        let batch = match event.outcome {
+        let batch = match outcome {
             Ok(Some(batch)) => batch,
             outcome => {
                 // Nothing was written: an Undo is still on offer.
@@ -393,7 +543,7 @@ impl MainViewModel {
                         self.batch_edit.undo = Some(PastedUndo { retried: true, ..undo });
                     }
                     RunKind::Undo(_) => given_up = true,
-                    RunKind::Apply(..) => self.note_nothing_to_undo(run.ticket),
+                    RunKind::Apply { .. } => self.note_nothing_to_undo(run.ticket),
                 }
                 if self.is_closed {
                     return ChangeSet::default();
@@ -428,7 +578,7 @@ impl MainViewModel {
         let same_folder = !self.is_closed && run.epoch == self.folder_load_epoch;
         let written = batch.updates.len();
         let (title, summary, again) = match run.kind {
-            RunKind::Apply(photos, database) => {
+            RunKind::Apply { photos, database, auto } => {
                 if batch.updates.is_empty() {
                     self.note_nothing_to_undo(run.ticket);
                 } else {
@@ -439,7 +589,11 @@ impl MainViewModel {
                     });
                 }
                 let unchanged = photos.len().saturating_sub(written + failed.len());
-                let title = self.edit_text(batch_edit_texts::paste_title);
+                let title = self.edit_text(if auto {
+                    batch_edit_texts::auto_title
+                } else {
+                    batch_edit_texts::paste_title
+                });
                 let mut summary =
                     self.edit_text(|code| batch_edit_texts::summary(code, written, unchanged, failed.len()));
                 if database && written + unchanged > 0 {

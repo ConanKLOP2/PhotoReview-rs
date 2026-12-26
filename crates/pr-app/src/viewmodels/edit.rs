@@ -34,6 +34,15 @@ pub const CROP_RATIOS: [(i32, i32); 10] = [
     (9, 16),
 ];
 
+/// What an Auto command sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoKind {
+    /// Exposure, contrast, highlights, shadows, whites, blacks, vibrance and saturation.
+    Tone,
+    /// Temperature and tint.
+    Balance,
+}
+
 /// What the colour mix changes about one colour range.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum MixAxis {

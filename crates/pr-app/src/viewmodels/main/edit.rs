@@ -12,7 +12,8 @@
 //! recipe, another photo and the end of the mode turn it off.
 //!
 //! The neutral point picker sets the white balance from one click on the photo: the pixels are read on a worker, and
-//! the change is one history step.
+//! the change is one history step. Auto works the same way from the whole picture ([`pr_imaging::develop::auto`]); its
+//! answer is dropped when the recipe is not the one it was asked for.
 //!
 //! The preset file is read when edit mode opens and after a save, one job at a time on a worker. A window close waits
 //! for a preset save.
@@ -25,13 +26,14 @@ use pr_core::abstractions::UiAction;
 use pr_core::catalog::types::is_raw_path;
 use pr_core::edit::local::Point;
 use pr_core::edit::preset::{EditClipboard, Preset, PresetStore, PresetValues, SaveOutcome, preset_name};
-use pr_core::edit::recipe::{CropRecipe, CropRect, EditRecipe, Geometry, LensRecipe, RawRecipe, Vignette};
+use pr_core::edit::recipe::{CropRecipe, CropRect, DevelopTone, EditRecipe, Geometry, LensRecipe, RawRecipe, Vignette};
 use pr_core::edit::store::Fingerprint;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
+use pr_imaging::develop::auto::{AutoTone, auto_balance, auto_tone};
 use pr_imaging::develop::neutral::{NeutralError, WhiteBalance, pick_white_balance};
 use pr_imaging::develop::range::RangeMap;
 use pr_imaging::develop::{ProfileRefusal, ProfileState};
@@ -58,8 +60,8 @@ use crate::menus::edit::{EditAction, EditMenuState};
 use crate::overlay::edit_panel::ROW_IDS;
 use crate::overlay::model::EditPanelModel;
 use crate::viewmodels::edit::{
-    CurveChannel, CurvePoint, EDIT_SAVE_DELAY, EditParam, GradeRange, LookField, MixAxis, PendingSave, RawField,
-    SaveQueue,
+    AutoKind, CurveChannel, CurvePoint, EDIT_SAVE_DELAY, EditParam, GradeRange, LookField, MixAxis, PendingSave,
+    RawField, SaveQueue,
 };
 use crate::viewmodels::edit_history::EditHistory;
 use crate::workspace::crop::{CropPart, dragged};
@@ -92,6 +94,7 @@ const DELAY_THREAD: &str = "PhotoReviewRs.EditDelay";
 const SAVE_THREAD: &str = "PhotoReviewRs.EditSave";
 const PRESET_THREAD: &str = "PhotoReviewRs.Presets";
 const PICK_THREAD: &str = "PhotoReviewRs.EditPick";
+const AUTO_THREAD: &str = "PhotoReviewRs.EditAuto";
 
 /// Work on the preset file.
 #[derive(Debug, Clone)]
@@ -137,6 +140,8 @@ pub enum EditEvent {
         id: u64,
         result: Result<WhiteBalance, NeutralError>,
     },
+    /// Auto measured the photo; `None` when it could not be read.
+    AutoMeasured { id: u64, found: Option<AutoFound> },
     /// The colours of the photo were read for a range mask; `None` when they could not be.
     RangeMapped { id: u64, result: Option<RangeMap> },
     /// The running preset job ended.
@@ -146,6 +151,21 @@ pub enum EditEvent {
         /// The presets after it.
         list: Result<Vec<Preset>, StoreError>,
     },
+}
+
+/// What Auto measured.
+#[derive(Debug, Clone, Copy)]
+pub enum AutoFound {
+    Tone(AutoTone),
+    /// `None`: the photo shows no trustworthy grey.
+    Balance(Option<WhiteBalance>),
+}
+
+/// The Auto that is being measured.
+struct AutoJob {
+    id: u64,
+    /// The recipe it was asked for.
+    recipe: EditRecipe,
 }
 
 /// What a drag holds.
@@ -228,6 +248,7 @@ pub(super) struct Session {
     pub(super) range: RangeState,
     /// The neutral point picker is open.
     pub(super) picking: Option<Picking>,
+    auto: Option<AutoJob>,
     /// The guided upright tool and its lines.
     pub(super) guides: Guides,
     /// The frame and the size of the whole photo as last seen on screen: it stays while a turned photo is rendered.
@@ -375,6 +396,24 @@ fn with_white_balance(recipe: EditRecipe, balance: WhiteBalance) -> EditRecipe {
     }
 }
 
+/// The values of an automatic adjustment over `recipe`.
+pub(super) fn with_auto_tone(recipe: EditRecipe, tone: AutoTone) -> EditRecipe {
+    EditRecipe {
+        exposure: tone.exposure,
+        contrast: tone.contrast,
+        develop: DevelopTone {
+            highlights: tone.highlights,
+            shadows: tone.shadows,
+            whites: tone.whites,
+            blacks: tone.blacks,
+            vibrance: tone.vibrance,
+            saturation: tone.saturation,
+            ..recipe.develop
+        },
+        ..recipe
+    }
+}
+
 /// What Before shows: the unedited photo, in the same quarter turn. It has no lens correction; that keeps the size of
 /// the picture, so Before and After share their frame and only what the correction moves differs.
 fn before_look(recipe: &EditRecipe) -> EditLook {
@@ -483,6 +522,7 @@ impl MainViewModel {
             EditAction::Paste
                 | EditAction::PasteLens
                 | EditAction::ApplyPreset(_)
+                | EditAction::Auto
                 | EditAction::Turn(_)
                 | EditAction::SaveSettingsXmp
                 | EditAction::RemoveSettingsXmp
@@ -492,6 +532,7 @@ impl MainViewModel {
         }
         match action {
             EditAction::Toggle => self.toggle_edit_mode(),
+            EditAction::Auto => self.auto_adjust(photo, folder_epoch, AutoKind::Tone),
             EditAction::Turn(turns) => self.edit_turn(photo, folder_epoch, *turns),
             EditAction::Copy => {
                 let Some(recipe) = self.edit_recipe() else {
@@ -1529,6 +1570,79 @@ impl MainViewModel {
         }
     }
 
+    /// Auto on the `photo` and folder load the command was built for: the whole picture the sliders act on is measured
+    /// on a worker, and the values are one history step. Refused like [`Self::edit_drag`], and while another Auto or a
+    /// write of many photos runs.
+    pub fn auto_adjust(&mut self, photo: &str, folder_epoch: i64, kind: AutoKind) -> ChangeSet {
+        if !self.takes_commands_for(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        let measuring = self.edit.session.as_ref().is_some_and(|session| session.auto.is_some());
+        if measuring || self.batch_edit_running() {
+            return self.show_operation_busy();
+        }
+        let result = self.interrupt_drag();
+        let (Some(recipe), Some(base)) = (self.edit_recipe(), self.presenter.unedited_image()) else {
+            return result;
+        };
+        let id = self.edit.take_id();
+        let Some(session) = self.edit.session.as_mut() else {
+            return result;
+        };
+        let look = EditLook::of(&recipe);
+        session.auto = Some(AutoJob { id, recipe });
+        let sensor = self.presenter.sensor_source();
+        let inbox = self.inbox.clone();
+        self.runner.run(
+            AUTO_THREAD,
+            Box::new(move || {
+                let measure = || -> Option<AutoFound> {
+                    let developed;
+                    let pixels = if look.raw.is_on() {
+                        developed = sensor.as_ref().and_then(|sensor| sensor.base(&look.raw));
+                        developed.as_ref()
+                    } else {
+                        base.as_pixels()
+                    }?;
+                    let cancel = CancelToken::new();
+                    match kind {
+                        AutoKind::Tone => auto_tone(pixels, &look, &cancel).ok().map(AutoFound::Tone),
+                        AutoKind::Balance => auto_balance(pixels, &look, &cancel).ok().map(AutoFound::Balance),
+                    }
+                };
+                let found = catch_job(measure, |_| None);
+                inbox.send(MainEvent::Edit(EditEvent::AutoMeasured { id, found }));
+            }),
+        );
+        result
+    }
+
+    /// The photo was measured. Dropped when it is not the recipe that was asked for any more (another photo has another
+    /// session), and while a drag or a waiting key would be overtaken.
+    fn on_auto_measured(&mut self, id: u64, found: Option<AutoFound>) -> ChangeSet {
+        let Some(session) = self.edit.session.as_mut() else {
+            return ChangeSet::default();
+        };
+        let Some(job) = session.auto.take_if(|job| job.id == id) else {
+            return ChangeSet::default();
+        };
+        if self.edit_recipe() != Some(job.recipe) || self.is_edit_dragging() || !self.deferred.is_empty() {
+            return ChangeSet::default();
+        }
+        let refusal = match found {
+            Some(AutoFound::Tone(tone)) => {
+                return self.change_edit(Gesture::Step, move |_, recipe| with_auto_tone(recipe, tone));
+            }
+            Some(AutoFound::Balance(Some(balance))) => {
+                return self.change_edit(Gesture::Step, move |_, recipe| with_white_balance(recipe, balance));
+            }
+            Some(AutoFound::Balance(None)) => WorkspaceText::AutoNoGrey,
+            None => WorkspaceText::AutoUnreadable,
+        };
+        let text = self.with_ctx(|ctx| workspace_texts::text_for(ctx.texts.code(), refusal));
+        self.set_edit_status(text)
+    }
+
     /// The unedited photo is on screen, turned as the edit turns it.
     pub fn is_before_shown(&self) -> bool {
         !self.is_cropping() && !self.is_guiding() && self.presenter.display_look().is_some()
@@ -2044,6 +2158,7 @@ impl MainViewModel {
             spot_searches: Vec::new(),
             range: RangeState::default(),
             picking: None,
+            auto: None,
             guides: Guides::default(),
             frame: Cell::new(None),
             gesture: open_id,
@@ -2259,6 +2374,7 @@ impl MainViewModel {
             EditEvent::Saved { result } => self.on_edit_saved(result),
             EditEvent::SpotFound { id, source } => self.on_spot_found(id, source),
             EditEvent::Picked { id, result } => self.on_neutral_picked(id, result),
+            EditEvent::AutoMeasured { id, found } => self.on_auto_measured(id, found),
             EditEvent::RangeMapped { id, result } => self.on_range_mapped(id, result),
             EditEvent::Presets { saved, list } => self.on_presets_done(saved, list),
         }

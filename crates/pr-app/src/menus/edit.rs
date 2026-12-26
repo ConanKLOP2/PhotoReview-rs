@@ -89,6 +89,8 @@ pub enum MergeAction {
 pub enum EditAction {
     /// Opens or closes edit mode.
     Toggle,
+    /// Light and colour from the photo itself; with photos selected, from each of them.
+    Auto,
     /// Turns the photo by this many quarter turns clockwise.
     Turn(i32),
     Copy,
@@ -394,6 +396,14 @@ pub fn entries(state: &EditMenuState, settings: &AppSettings, route: RouteState)
         }
         children.push(command(
             &mut menu,
+            "Auto",
+            MenuItemKind::Command,
+            workspace_texts::text_for(&state.language, WorkspaceText::AutoTone),
+            state.ready,
+            EditAction::Auto,
+        ));
+        children.push(command(
+            &mut menu,
             "Copy",
             MenuItemKind::Command,
             text(FeatureText::CopyEdit),
@@ -423,6 +433,14 @@ pub fn entries(state: &EditMenuState, settings: &AppSettings, route: RouteState)
     } else if state.ready {
         // A selection: what acts on all of it.
         children.push(separator(format!("Separator.{SUBMENU_ID}.Values")));
+        children.push(command(
+            &mut menu,
+            "Auto",
+            MenuItemKind::Command,
+            workspace_texts::text_for(&state.language, WorkspaceText::AutoSelected),
+            true,
+            EditAction::Auto,
+        ));
         children.push(command(
             &mut menu,
             "Paste",

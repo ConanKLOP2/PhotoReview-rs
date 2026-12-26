@@ -695,6 +695,7 @@ impl MainViewModel {
     pub fn show_close_deferred_status(&mut self) -> ChangeSet {
         // Rust-only (multi-select): the close waits for the running file only, not for the rest of a batch.
         self.cancel_file_batch();
+        self.cancel_auto_batch();
         // Rust-only (E4): the close must not wait for the save delay.
         self.flush_edit();
         let only_job = (self.is_exporting() || self.is_merging())
