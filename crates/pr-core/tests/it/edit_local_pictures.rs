@@ -192,6 +192,45 @@ fn pixels_do_not_count_for_equality() {
     assert_ne!(content(2), loaded);
 }
 
+/// An edit that counts as equal is never saved, so each value has to count.
+#[test]
+fn every_value_of_a_picture_and_of_a_removal_counts_for_equality() {
+    let key = key_of(&blob(BlobKind::Mask, 1));
+    let other = key_of(&blob(BlobKind::Mask, 2));
+    let same = picture(key, None);
+    let changed: [fn(&mut Picture); 4] = [
+        |picture| picture.origin = PictureOrigin::Subject,
+        |picture| picture.model = "n".to_owned(),
+        |picture| picture.version = "2".to_owned(),
+        |picture| picture.frame = (200, 101),
+    ];
+    for (at, change) in changed.iter().enumerate() {
+        let mut picture = same.clone();
+        change(&mut picture);
+        assert_ne!(picture, same, "{at}");
+        assert_ne!(format!("{picture:?}"), format!("{same:?}"), "{at}");
+    }
+    assert_ne!(picture(other, None), same);
+
+    let same = removal(key, None);
+    let changed: [fn(&mut Removal); 7] = [
+        |removal| removal.on = !removal.on,
+        |removal| removal.strokes.clear(),
+        |removal| removal.area.1.x += 1,
+        |removal| removal.opacity -= 1,
+        |removal| removal.feather += 1,
+        |removal| removal.raw.exposure += 1,
+        |removal| removal.made.of = Some(PRINT),
+    ];
+    for (at, change) in changed.iter().enumerate() {
+        let mut removal = same.clone();
+        change(&mut removal);
+        assert_ne!(removal, same, "{at}");
+        assert_ne!(format!("{removal:?}"), format!("{same:?}"), "{at}");
+    }
+    assert_ne!(removal(other, None), same);
+}
+
 #[test]
 fn removals_their_points_and_model_names_have_limits() {
     let [mask, patch] = blob_keys(&content(1));
