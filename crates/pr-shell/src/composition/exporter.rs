@@ -27,6 +27,7 @@ use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::Watermark;
 use pr_core::edit::recipe::RawRecipe;
 use pr_core::edit::store::identify;
+use pr_core::metadata::{TextValues, XmpError, export_sidecar_text, merge_export_text};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest, PlatformImage, SourceBytes};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
@@ -434,6 +435,31 @@ impl WicJpegExporter {
         Ok((base, bytes, profile))
     }
 
+    /// The texts of the sidecar, asked before the decode: a file command does not wait for an export, and takes the
+    /// sidecar along with the photo. So no sidecar and no photo is a photo that is gone.
+    fn sidecar_texts(&self, path: &str) -> Result<TextValues, ExportFailure> {
+        let sidecar = export_sidecar_text(&*self.file_system, path)
+            .map_err(|error| ExportFailure::PhotoInfo(error.to_string()))?;
+        match sidecar {
+            Some(texts) => Ok(texts),
+            None if self.file_system.file_exists(Path::new(path)) => Ok(TextValues::default()),
+            None => Err(ExportFailure::PhotoMissing),
+        }
+    }
+
+    /// What an export of the photo at `path`, whose file holds `source`, keeps beside the pixels: the camera EXIF and
+    /// the texts, `sidecar` being those of [`Self::sidecar_texts`].
+    fn exif_of(&self, path: &str, sidecar: &TextValues, source: &[u8]) -> Result<ExportExif, ExportFailure> {
+        let texts =
+            merge_export_text(path, sidecar, source).map_err(|error| ExportFailure::PhotoInfo(error.to_string()))?;
+        ExportExif::of(source).with_texts(texts).map_err(|error| {
+            ExportFailure::Process(match error {
+                XmpError::TooLarge => "the title, caption and other texts do not fit in the exported file".to_owned(),
+                other => other.to_string(),
+            })
+        })
+    }
+
     /// The bytes the pixels and the EXIF come from must be the picture every requested version was made for.
     fn check_picture(source: &SourceBytes, requests: &[ExportRequest]) -> Result<(), ExportFailure> {
         if requests.iter().all(|request| request.version.is_none()) {
@@ -463,6 +489,7 @@ impl WicJpegExporter {
         stage(ExportStage::Reading);
         check(cancel)?;
         let versioned = requests.iter().any(|request| request.version.is_some());
+        let sidecar = self.sidecar_texts(path)?;
         // A request with sensor values is loaded alone (`export_each`).
         if let Some(raw) = requests.iter().map(|request| request.edit.raw).find(RawRecipe::is_on) {
             let (base, source, profile) = self.read_sensor(path, &raw, versioned, cancel)?;
@@ -470,7 +497,7 @@ impl WicJpegExporter {
             return Ok(Loaded {
                 pixels: Arc::new(base),
                 scale: RenderScale::FULL,
-                exif: ExportExif::of(&source),
+                exif: self.exif_of(path, &sidecar, &source)?,
                 preview_only: false,
                 profile,
                 lens: self.lens_of(path, &source, requests),
@@ -494,7 +521,7 @@ impl WicJpegExporter {
         let pixels = Arc::clone(decoded);
         drop(image);
         // Only a few tags of the file are needed from here on.
-        let exif = ExportExif::of(&source);
+        let exif = self.exif_of(path, &sidecar, &source)?;
         let lens = self.lens_of(path, &source, requests);
         drop(source);
         Ok(Loaded {

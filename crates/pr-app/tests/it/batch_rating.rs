@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
 use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter, SettingsMetadataWriter};
 use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
 use pr_app::input::review_command::ReviewCommand;
@@ -25,6 +26,7 @@ use pr_core::library::meta::{ExifMeta, Stars, XmpMeta};
 use pr_core::metadata::{LabelNames, Rating, Replaced, XmpChange, patch_jpeg, read_jpeg_xmp, read_photo_xmp};
 use pr_core::model::RawPairMode;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
+use pr_core::sync::CancelToken;
 use pr_test_support::RecordingLog;
 use support::main_env::{EnvOptions, MainEnv};
 use support::preview_fakes::{Gate, lock};
@@ -438,6 +440,42 @@ fn esc_drops_the_changes_that_wait() {
     assert_eq!(rig.env.vm.status_text(), batch_rating_texts::summary("en", 0, 0, 4));
     assert_eq!(rig.env.vm.selected_count(), 4);
     assert_eq!(rig.errors(), Vec::new());
+}
+
+/// Counts the exports that ran.
+#[derive(Default)]
+struct Exports(Mutex<usize>);
+
+impl JpegExporter for Exports {
+    fn export(
+        &self,
+        _request: &ExportRequest,
+        _cancel: &CancelToken,
+        _stage: &dyn Fn(ExportStage),
+    ) -> Result<Exported, ExportFailure> {
+        *lock(&self.0) += 1;
+        Err(ExportFailure::PhotoMissing)
+    }
+}
+
+#[test]
+fn esc_that_drops_the_writes_of_a_photo_starts_its_waiting_export() {
+    let writer = Arc::new(Scripted::default());
+    let mut rig = Rig::scripted(&writer);
+    let exports = Arc::new(Exports::default());
+    rig.env.vm.set_exporter(exports.clone());
+    rig.select_all();
+    rig.press(3);
+    // Classic has no selection; the rating batch goes on.
+    rig.env.vm.switch_layout();
+    rig.env.vm.export_current();
+    assert!(rig.env.vm.is_exporting());
+
+    assert!(rig.env.vm.cancel_batch());
+    rig.env.settle_holding("everything but the writes", &[WRITE], |_| false);
+
+    assert_eq!(*lock(&exports.0), 1);
+    assert!(!rig.env.vm.is_exporting());
 }
 
 #[test]

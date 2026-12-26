@@ -12,6 +12,7 @@ use pr_core::abstractions::FileSystem;
 use pr_core::edit::export_name::{MergeKind, merged_file_name, merged_folder};
 use pr_core::edit::srgb_icc::srgb_icc;
 use pr_core::io::physical::PhysicalFileSystem;
+use pr_core::metadata::{TextField, TextValues, read_text};
 use pr_core::sync::CancelToken;
 use pr_imaging::exif_parser;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
@@ -1052,4 +1053,126 @@ fn a_tiff_that_fails_or_is_changed_on_disk_leaves_nothing() {
 
     assert!(matches!(result, Err(ExportError::Verify)), "{result:?}");
     assert_only_the_source_is_left(&disk);
+}
+
+/// A JPEG source whose IFD0 has the Artist and Copyright given, each ending in NUL and longer than the four bytes
+/// that would be stored in the entry itself.
+fn source_with_authors(artist: &[u8], copyright: &[u8]) -> Vec<u8> {
+    let length = |value: &[u8]| u32::try_from(value.len()).expect("short");
+    source_jpeg(
+        &TiffBytes::new(true, 200)
+            .header(8)
+            .ifd(
+                8,
+                0,
+                &[at(0x013B, 2, length(artist), 60), at(0x8298, 2, length(copyright), 120)],
+            )
+            .put(60, artist)
+            .put(120, copyright)
+            .into_vec(),
+    )
+}
+
+fn creator_of(name: &str) -> TextValues {
+    let mut texts = TextValues::default();
+    texts.values[TextField::Creator.index()] = vec![name.to_owned()];
+    texts
+}
+
+/// The texts of the XMP segment that follows the Exif segment of `jpeg`, and that Exif block.
+fn xmp_and_exif(jpeg: &[u8]) -> (TextValues, &[u8]) {
+    let block = exif_parser::find_exif_tiff_block(jpeg);
+    // SOI, marker, length, "Exif\0\0".
+    let at = 12 + block.len();
+    assert_eq!(jpeg[at..at + 2], [0xFF, 0xE1]);
+    let length = usize::from(u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]]));
+    let segment = &jpeg[at + 4..at + 2 + length];
+    let packet = segment.strip_prefix(b"http://ns.adobe.com/xap/1.0/\0").expect("XMP");
+    (read_text(packet).expect("parses"), block)
+}
+
+fn jpeg_of(exif: &ExportExif) -> Vec<u8> {
+    exif.insert_into(&[0xFF, 0xD8, 0xFF, 0xD9], 4, 4).expect("fits")
+}
+
+#[test]
+fn artist_and_copyright_of_the_source_go_into_ifd0_and_the_xmp() {
+    // A lone Latin-1 copyright sign is not UTF-8.
+    let source = source_with_authors(b" Ann \0", b"\xA9 Ann\0");
+    let exif = ExportExif::of(&source).with_texts(TextValues::default()).expect("fits");
+
+    let out = jpeg_of(&exif);
+
+    let (texts, block) = xmp_and_exif(&out);
+    assert_eq!(texts.get(TextField::Creator), ["Ann"]);
+    assert_eq!(texts.get(TextField::Copyright), ["\u{a9} Ann"]);
+    assert_eq!(value_span(block, 8, 0x013B), Some(b"Ann\0".as_slice()));
+    assert_eq!(value_span(block, 8, 0x8298), Some(b"\xA9 Ann\0".as_slice()));
+}
+
+#[test]
+fn a_long_copyright_of_the_source_is_taken_whole() {
+    let long = "c".repeat(300);
+    let source = TiffBytes::new(true, 400)
+        .header(8)
+        .ifd(8, 0, &[at(0x8298, 2, 301, 60)])
+        .put(60, long.as_bytes())
+        .into_vec();
+
+    let exif = ExportExif::of(&source).with_texts(TextValues::default()).expect("fits");
+
+    let out = jpeg_of(&exif);
+    assert_eq!(xmp_and_exif(&out).0.get(TextField::Copyright), [long]);
+}
+
+#[test]
+fn a_creator_from_elsewhere_keeps_the_artist_of_the_source_out() {
+    let source = source_with_authors(b"Camera Owner\0", b"      \0");
+
+    let exif = ExportExif::of(&source).with_texts(creator_of("Ann")).expect("fits");
+    let out = jpeg_of(&exif);
+
+    let (texts, block) = xmp_and_exif(&out);
+    assert_eq!(texts, creator_of("Ann"));
+    let (main, _) = tags(block, 8);
+    assert!(!main.contains(&0x013B) && !main.contains(&0x8298), "{main:?}");
+    assert!(!contains(&out, b"Camera Owner"));
+}
+
+#[test]
+fn without_any_text_an_export_has_the_bytes_it_had() {
+    let empty = [0xFF, 0xD8, 0xFF, 0xD9];
+    for source in [
+        source_jpeg(&raw::camera_exif_tiff()),
+        source_with_authors(b"     \0", b"     \0"),
+        Vec::new(),
+    ] {
+        let plain = insert_exif(&empty, &build_export_exif(&source, 4, 4)).expect("fits");
+        let exif = ExportExif::of(&source).with_texts(TextValues::default()).expect("fits");
+        assert_eq!(jpeg_of(&exif), plain);
+
+        let pixels = gradient(3, 2, PixelLayout::Bgr32);
+        let tiff = TiffContent::new(Arc::clone(&pixels), false, &exif).expect("tiff");
+        assert_eq!(bytes_of(&tiff), bytes_of(&tiff_of(&pixels, false, &source)));
+    }
+}
+
+#[test]
+fn a_tiff_holds_the_xmp_in_tag_700_and_keeps_its_tags_in_order() {
+    let exif = ExportExif::of(&source_with_authors(b"Ann Lee\0", b"(c) Ann\0"))
+        .with_texts(TextValues::default())
+        .expect("fits");
+    let pixels = gradient(3, 2, PixelLayout::Bgr32);
+
+    let file = bytes_of(&TiffContent::new(Arc::clone(&pixels), false, &exif).expect("tiff"));
+
+    let packet = value_span(&file, 8, 700).expect("XMP");
+    let texts = read_text(packet).expect("parses");
+    assert_eq!(texts.get(TextField::Creator), ["Ann Lee"]);
+    assert_eq!(texts.get(TextField::Copyright), ["(c) Ann"]);
+    let order: Vec<u16> = (0..i32::from(tiff::read_u16(&file, 8, true)))
+        .map(|index| tiff::read_u16(&file, 10 + index * 12, true))
+        .collect();
+    assert!(order.is_sorted(), "{order:?}");
+    assert_eq!(strips(&file), rgb_of_the_jpeg_path(&pixels));
 }

@@ -14,7 +14,7 @@ use pr_imaging::pixels::PixelBuffer;
 use crate::wic::cache_image::EncodeError;
 use crate::wic::export::{ExportContent, ExportError};
 use crate::wic::export_exif::{
-    ExportExif, Field, Fields, LONG, RATIONAL, SHORT, TAG_EXIF_IFD, UNDEFINED, ifd_size, write_ifd,
+    BYTE, ExportExif, Field, Fields, LONG, RATIONAL, SHORT, TAG_EXIF_IFD, UNDEFINED, ifd_size, write_ifd,
 };
 
 /// A strip holds whole rows, about this many bytes of them (one row when a row is longer).
@@ -35,6 +35,7 @@ const TAG_X_RESOLUTION: u16 = 282;
 const TAG_Y_RESOLUTION: u16 = 283;
 const TAG_PLANAR_CONFIGURATION: u16 = 284;
 const TAG_RESOLUTION_UNIT: u16 = 296;
+const TAG_XMP: u16 = 700;
 const TAG_ICC_PROFILE: u16 = 34675;
 
 /// Dots per inch of the file, as the JPEG export writes.
@@ -102,7 +103,19 @@ impl TiffContent {
             })
             .collect();
 
+        let xmp = exif.xmp();
         let (mut main, exif) = exif.fields(width, height);
+        if let Some(packet) = xmp {
+            main.insert(
+                TAG_XMP,
+                Field {
+                    field_type: BYTE,
+                    // At most one JPEG segment.
+                    count: packet.len() as u32,
+                    bytes: packet.to_vec(),
+                },
+            );
+        }
         main.insert(TAG_IMAGE_WIDTH, Field::long(width));
         main.insert(TAG_IMAGE_LENGTH, Field::long(height));
         main.insert(

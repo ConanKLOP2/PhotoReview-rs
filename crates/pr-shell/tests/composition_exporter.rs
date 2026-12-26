@@ -18,6 +18,7 @@ use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape, Spot, SpotMode}
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::identify;
 use pr_core::lens::LensStore;
+use pr_core::metadata::{TextField, TextValues, read_text};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{
     DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage, SourceBytes,
@@ -32,6 +33,7 @@ use pr_imaging::exif_summary::{ExifRational, ExifSummary};
 use pr_imaging::metadata_reader::{ExifRead, ExifReader};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
 use pr_imaging::raw_linear::{HighlightMode, LinearImage, LinearRawDecoder};
+use pr_imaging::tiff;
 use pr_imaging::watermark::WatermarkRaster;
 use pr_platform_win::wic::export::{ExportContent, ExportError};
 use pr_platform_win::wic::export_exif::ExportExif;
@@ -91,6 +93,8 @@ struct Decoder {
     textured: bool,
     /// Cancelled while decoding.
     cancels: Option<CancelToken>,
+    /// Deleted while decoding, as a file command that runs beside the export does.
+    removes: Option<(Arc<FakeFileSystem>, &'static [&'static str])>,
     calls: Mutex<usize>,
     /// The pixels of the last decode.
     decoded: Mutex<Weak<PixelBuffer>>,
@@ -105,6 +109,11 @@ impl ImageDecoder for Decoder {
         assert!(request.apply_orientation);
         if let Some(cancel) = &self.cancels {
             cancel.cancel();
+        }
+        if let Some((disk, paths)) = &self.removes {
+            for path in *paths {
+                disk.delete(Path::new(path)).expect("delete");
+            }
         }
         let image = if self.textured {
             textured()?
@@ -1530,4 +1539,154 @@ fn a_watermark_that_cannot_be_drawn_leaves_no_file_and_no_folder() {
     assert!(lock(&encoded).is_empty());
     assert!(lock(&product_encoded).is_empty());
     assert!(!disk.directory_exists(Path::new(FOLDER)));
+}
+
+// ---- texts ------------------------------------------------------------------------------------------------------------
+
+const PAIRED_RAW: &str = r"C:\photos\a.cr3";
+const SIDECAR: &str = r"C:\photos\a.xmp";
+
+fn xmp(attributes: &str, inside: &str) -> String {
+    format!(
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+         <rdf:Description xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
+         xmlns:photoshop=\"http://ns.adobe.com/photoshop/1.0/\" {attributes}>{inside}</rdf:Description>\
+         </rdf:RDF></x:xmpmeta>"
+    )
+}
+
+fn xmp_rights(text: &str) -> String {
+    format!("<dc:rights><rdf:Alt><rdf:li xml:lang=\"x-default\">{text}</rdf:li></rdf:Alt></dc:rights>")
+}
+
+/// SOI, `packet` as the XMP segment, EOI.
+fn jpeg_with_xmp(packet: &str) -> Vec<u8> {
+    let header = b"http://ns.adobe.com/xap/1.0/\0";
+    let length = u16::try_from(2 + header.len() + packet.len()).expect("one segment");
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    jpeg.extend_from_slice(&length.to_be_bytes());
+    jpeg.extend_from_slice(header);
+    jpeg.extend_from_slice(packet.as_bytes());
+    jpeg.extend_from_slice(&[0xFF, 0xD9]);
+    jpeg
+}
+
+/// The exporter of the product; a TIFF calls no WIC.
+fn product(disk: &Arc<FakeFileSystem>) -> WicJpegExporter {
+    WicJpegExporter::new(
+        disk.clone(),
+        Arc::new(Decoder::default()),
+        Box::new(|_: &str, _: &CancelToken| None),
+        Box::new(|_: &str| None),
+    )
+}
+
+fn as_tiff(mut request: ExportRequest) -> ExportRequest {
+    request.options.format = ExportFormat::Tiff8;
+    request
+}
+
+/// The texts of tag 700 of the TIFF at `path`.
+fn tiff_texts(disk: &FakeFileSystem, path: &Path) -> TextValues {
+    let file = read(disk, path.to_str().expect("path"));
+    let entry = (0..i32::from(tiff::read_u16(&file, 8, true)))
+        .map(|index| 10 + index * 12)
+        .find(|&entry| tiff::read_u16(&file, entry, true) == 700)
+        .expect("XMP tag");
+    let field_type = tiff::read_u16(&file, entry + 2, true);
+    let count = tiff::read_u32(&file, entry + 4, true);
+    let packet = tiff::try_get_value_span(&file, entry, field_type, count, true).expect("packet");
+    read_text(packet).expect("parses")
+}
+
+fn copyright(text: &str) -> TextValues {
+    let mut texts = TextValues::default();
+    texts.values[TextField::Copyright.index()] = vec![text.to_owned()];
+    texts
+}
+
+#[test]
+fn a_rated_jpeg_of_a_pair_keeps_the_copyright_of_its_own_xmp_and_no_place() {
+    let disk = Arc::new(FakeFileSystem::new());
+    disk.add_file(
+        SOURCE,
+        &jpeg_with_xmp(&xmp("photoshop:City=\"Hue\"", &xmp_rights("(c) Inner"))),
+    );
+    disk.add_file(PAIRED_RAW, b"raw");
+    disk.add_file(SIDECAR, xmp("xmp:Rating=\"4\"", "").as_bytes());
+
+    let exported = run(&product(&disk), &as_tiff(request(SOURCE))).expect("export");
+
+    assert_eq!(tiff_texts(&disk, &exported.path), copyright("(c) Inner"));
+}
+
+#[test]
+fn a_raw_and_every_version_take_the_texts_of_the_sidecar() {
+    let disk = disk();
+    disk.add_file(PAIRED_RAW, b"raw");
+    disk.add_file(SIDECAR, xmp("", &xmp_rights("(c) Side")).as_bytes());
+    let exporter = product(&disk);
+
+    let raw = run(&exporter, &as_tiff(request(PAIRED_RAW))).expect("RAW");
+    assert_eq!(tiff_texts(&disk, &raw.path), copyright("(c) Side"));
+
+    let requests = [
+        as_tiff(request(SOURCE)),
+        as_tiff(of_version(2, b"original", exposed(10))),
+    ];
+    for path in each(&exporter, &requests) {
+        assert_eq!(tiff_texts(&disk, &path.expect("export")), copyright("(c) Side"));
+    }
+}
+
+#[test]
+fn a_broken_sidecar_fails_the_export_and_leaves_no_file() {
+    let disk = disk();
+    disk.add_file(PAIRED_RAW, b"raw");
+    disk.add_file(SIDECAR, b"<x:xmpmeta");
+    let before = disk.all_files();
+
+    let result = run(&product(&disk), &as_tiff(request(SOURCE)));
+
+    assert!(matches!(result, Err(ExportFailure::PhotoInfo(_))), "{result:?}");
+    assert_eq!(disk.all_files(), before);
+    assert!(!disk.directory_exists(Path::new(FOLDER)));
+}
+
+#[test]
+fn a_photo_and_sidecar_removed_during_the_decode_keep_the_copyright() {
+    let disk = disk();
+    disk.add_file(PAIRED_RAW, b"raw");
+    disk.add_file(SIDECAR, xmp("", &xmp_rights("(c) Side")).as_bytes());
+    let decoder = Arc::new(Decoder {
+        removes: Some((disk.clone(), &[SOURCE, SIDECAR])),
+        ..Decoder::default()
+    });
+    let exporter = WicJpegExporter::new(
+        disk.clone(),
+        decoder,
+        Box::new(|_: &str, _: &CancelToken| None),
+        Box::new(|_: &str| None),
+    );
+
+    let exported = run(&exporter, &as_tiff(request(SOURCE))).expect("export");
+
+    assert!(!disk.file_exists(Path::new(SIDECAR)));
+    assert_eq!(tiff_texts(&disk, &exported.path), copyright("(c) Side"));
+}
+
+#[test]
+fn a_photo_that_is_gone_is_not_exported_from_the_bytes_in_ram() {
+    let disk = Arc::new(FakeFileSystem::new());
+    let exporter = WicJpegExporter::new(
+        disk.clone(),
+        Arc::new(Decoder::default()),
+        Box::new(|_: &str, _: &CancelToken| None),
+        Box::new(|_: &str| Some(SourceBytes::from(b"original".as_slice()))),
+    );
+
+    let result = run(&exporter, &as_tiff(request(SOURCE)));
+
+    assert_eq!(result, Err(ExportFailure::PhotoMissing));
+    assert!(disk.all_files().is_empty());
 }

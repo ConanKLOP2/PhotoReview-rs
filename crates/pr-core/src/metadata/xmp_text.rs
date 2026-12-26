@@ -2,7 +2,9 @@
 
 use roxmltree::{NS_XML_URI, Node};
 
+use super::jpeg_xmp::MAX_JPEG_XMP_BYTES;
 use super::model::{LabelNames, XmpError};
+use super::sidecar::TEMPLATE;
 use super::text_fields::{TextEdit, TextField, TextValues};
 use super::xmp_keywords::{self, Added, Container, NewProperty};
 use super::xmp_patch::{Splice, apply, check_changeable, is_writable, remove, replace};
@@ -10,6 +12,15 @@ use super::xmp_read::{
     self, CITY, COUNTRY, CREATOR, DESCRIPTION, Found, MAX_XMP_BYTES, METADATA_DATE, NS_RDF, Property, RIGHTS, TITLE,
     USAGE_TERMS,
 };
+
+/// The fields an exported photo keeps: a place says as much as GPS, so city and country stay behind.
+pub(super) const EXPORTED: [TextField; 5] = [
+    TextField::Title,
+    TextField::Caption,
+    TextField::Creator,
+    TextField::Copyright,
+    TextField::UsageTerms,
+];
 
 /// The XMP property of a field and the shape it is written in.
 fn property_of(field: TextField) -> (Property, Container) {
@@ -220,6 +231,27 @@ pub fn patch_text(bytes: &[u8], edit: &TextEdit, metadata_date: &str) -> Result<
     }
     verify(&patched, &descriptions, &expected, &names)?;
     Ok(Some(patched.into_bytes()))
+}
+
+/// The XMP packet of an exported photo: a new document with the title, caption, creator, copyright and usage terms of
+/// `texts`, nothing else. `None` when all are empty, [`XmpError::TooLarge`] when it does not fit one JPEG segment.
+pub fn export_packet(texts: &TextValues) -> Result<Option<Vec<u8>>, XmpError> {
+    let set: Vec<(TextField, Vec<String>)> = EXPORTED
+        .into_iter()
+        .filter(|field| !texts.get(*field).is_empty())
+        .map(|field| (field, texts.get(field).to_vec()))
+        .collect();
+    if set.is_empty() {
+        return Ok(None);
+    }
+    // A new file has no time of a change to tell, so the date of the template goes, and the one given below is only
+    // there to be valid.
+    let template = TEMPLATE.replace("\r\n    xmp:MetadataDate=\"1970-01-01T00:00:00Z\"", "");
+    let packet = patch_text(template.as_bytes(), &TextEdit { set }, "1970-01-01T00:00:00Z")?;
+    match packet {
+        Some(packet) if packet.len() > MAX_JPEG_XMP_BYTES => Err(XmpError::TooLarge),
+        packet => Ok(packet),
+    }
 }
 
 /// The result must list exactly what was meant, and everything else must read as before.

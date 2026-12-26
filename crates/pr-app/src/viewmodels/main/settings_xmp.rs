@@ -154,6 +154,7 @@ impl MainViewModel {
                 result.merge(self.set_failure_status(&text));
             }
         }
+        self.start_held_export();
         // Before anything can release a gate: a waiting close must not run under the dialog.
         self.show_close_failures();
         result.merge(self.resume_after_writes());

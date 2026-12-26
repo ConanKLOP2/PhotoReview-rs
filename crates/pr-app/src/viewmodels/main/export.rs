@@ -3,6 +3,8 @@
 //! - One export at a time, on its own worker. Only its `Done` event ends it, so a cancel leaves the state running until
 //!   the worker has removed its temp file.
 //! - A window close cancels the export and waits for `Done`. File commands do not wait for an export.
+//! - An export reads the sidecar, so while a write of the photo's files is on its way the job is kept and started by the
+//!   last report of that write. It is the running export all along; a cancel starts it, and it ends without reading.
 //! - The export of a selection is a queue over that one job (`batch_export`); it takes the current edit only.
 //! - Stored versions of the photo in edit mode are exported by one such job, which reports every file at its end.
 //! - The last options and the presets are in `export.json` (E4): read once a photo is on screen, written after a change,
@@ -29,7 +31,7 @@ use crate::coordinators::export::{
     ExportSettingsEvent, ExportStage, Exported, JpegExporter, LONG_SIDE_CHOICES, QUALITY_CHOICES, VersionExport,
     VersionExportJob, may_read_later, run_export, run_version_export,
 };
-use crate::coordinators::zoom_detail::catch_job;
+use crate::coordinators::zoom_detail::{BackgroundJob, catch_job};
 use crate::localization::feature_texts::{ExportText, FeatureText, text_for};
 use crate::localization::{batch_export_texts, batch_texts, export_texts, merge_texts};
 use crate::menus::export::{ExportMenuAction, ExportMenuState};
@@ -77,6 +79,8 @@ fn without_paths(error: &StoreError) -> String {
 pub(super) struct ExportState {
     exporter: Option<Arc<dyn JpegExporter>>,
     running: Option<Running>,
+    /// The job of `running`, not started yet: it waits for the metadata writes of its photo.
+    held: RefCell<Option<BackgroundJob>>,
     next_id: u64,
     options: ExportOptions,
     remembered: Remembered,
@@ -321,35 +325,62 @@ impl MainViewModel {
         let unsaved = self.held_look(&source);
         let edits = self.edit.source.clone();
         let inbox = self.inbox.clone();
-        self.runner.run(
-            EXPORT_THREAD,
-            Box::new(move || {
-                let progress = inbox.clone();
-                let result = catch_job(
-                    || {
-                        if let Some((file_system, seen)) = planned {
-                            match file_system.get_file_stat(Path::new(&source)) {
-                                None => return Err(ExportFailure::PhotoMissing),
-                                Some(now) if now != seen => return Err(ExportFailure::Changed),
-                                Some(_) => {}
-                            }
+        self.run_export_job(Box::new(move || {
+            let progress = inbox.clone();
+            let result = catch_job(
+                || {
+                    if let Some((file_system, seen)) = planned {
+                        match file_system.get_file_stat(Path::new(&source)) {
+                            None => return Err(ExportFailure::PhotoMissing),
+                            Some(now) if now != seen => return Err(ExportFailure::Changed),
+                            Some(_) => {}
                         }
-                        let options = options.resolve().map_err(|_| ExportFailure::SettingsUnreadable)?;
-                        run_export(
-                            exporter.as_ref(),
-                            edits.as_deref(),
-                            unsaved,
-                            source,
-                            options,
-                            &cancel,
-                            &|stage| progress.send(MainEvent::Export(ExportEvent::Stage { id, stage })),
-                        )
-                    },
-                    |text| Err(ExportFailure::Process(text)),
-                );
-                inbox.send(MainEvent::Export(ExportEvent::Done { id, result }));
-            }),
-        );
+                    }
+                    let options = options.resolve().map_err(|_| ExportFailure::SettingsUnreadable)?;
+                    run_export(
+                        exporter.as_ref(),
+                        edits.as_deref(),
+                        unsaved,
+                        source,
+                        options,
+                        &cancel,
+                        &|stage| progress.send(MainEvent::Export(ExportEvent::Stage { id, stage })),
+                    )
+                },
+                |text| Err(ExportFailure::Process(text)),
+            );
+            inbox.send(MainEvent::Export(ExportEvent::Done { id, result }));
+        }));
+    }
+
+    /// True while a write of the files of the running export's photo is not reported back.
+    fn export_must_wait(&self) -> bool {
+        self.export.running.as_ref().is_some_and(|running| {
+            !running.cancel.is_canceled()
+                && self
+                    .metadata
+                    .as_ref()
+                    .is_some_and(|metadata| metadata.has_writes_for(&running.source))
+        })
+    }
+
+    /// Starts the job of the running export, or keeps it while its photo is being written.
+    fn run_export_job(&mut self, job: BackgroundJob) {
+        if self.export_must_wait() {
+            *self.export.held.get_mut() = Some(job);
+        } else {
+            self.runner.run(EXPORT_THREAD, job);
+        }
+    }
+
+    /// Starts a kept export job once nothing is left to write for its photo.
+    pub(super) fn start_held_export(&self) {
+        if !self.export_must_wait() {
+            let job = self.export.held.borrow_mut().take();
+            if let Some(job) = job {
+                self.runner.run(EXPORT_THREAD, job);
+            }
+        }
     }
 
     /// What is on screen: a recipe not stored yet, else the look this window read or set, wins over the saved one.
@@ -434,33 +465,30 @@ impl MainViewModel {
         });
         let edits = self.edit.source.clone();
         let inbox = self.inbox.clone();
-        self.runner.run(
-            EXPORT_THREAD,
-            Box::new(move || {
-                let progress = inbox.clone();
-                let results = catch_job(
-                    || {
-                        let Ok(options) = options.resolve() else {
-                            return vec![VersionExport {
-                                version: None,
-                                result: Err(ExportFailure::SettingsUnreadable),
-                            }];
-                        };
-                        let job = VersionExportJob { options, ..job };
-                        run_version_export(exporter.as_ref(), &store, edits.as_deref(), job, &cancel, &|stage| {
-                            progress.send(MainEvent::Export(ExportEvent::Stage { id, stage }))
-                        })
-                    },
-                    |text| {
-                        vec![VersionExport {
+        self.run_export_job(Box::new(move || {
+            let progress = inbox.clone();
+            let results = catch_job(
+                || {
+                    let Ok(options) = options.resolve() else {
+                        return vec![VersionExport {
                             version: None,
-                            result: Err(ExportFailure::Process(text)),
-                        }]
-                    },
-                );
-                inbox.send(MainEvent::Export(ExportEvent::VersionsDone { id, results }));
-            }),
-        );
+                            result: Err(ExportFailure::SettingsUnreadable),
+                        }];
+                    };
+                    let job = VersionExportJob { options, ..job };
+                    run_version_export(exporter.as_ref(), &store, edits.as_deref(), job, &cancel, &|stage| {
+                        progress.send(MainEvent::Export(ExportEvent::Stage { id, stage }))
+                    })
+                },
+                |text| {
+                    vec![VersionExport {
+                        version: None,
+                        result: Err(ExportFailure::Process(text)),
+                    }]
+                },
+            );
+            inbox.send(MainEvent::Export(ExportEvent::VersionsDone { id, results }));
+        }));
         self.show_export_progress()
     }
 
@@ -501,6 +529,8 @@ impl MainViewModel {
             return false;
         }
         cancel.cancel();
+        // A kept job sees the cancel first and reports the end like any other.
+        self.start_held_export();
         true
     }
 
@@ -755,6 +785,7 @@ pub(super) fn failure_reason(language: &str, failure: &ExportFailure) -> String 
         ExportFailure::VersionGone => return batch_export_texts::version_gone(language),
         ExportFailure::Watermark(detail) => return export_texts::watermark_failed(language, detail),
         ExportFailure::SettingsUnreadable => return export_texts::settings_unreadable(language),
+        ExportFailure::PhotoInfo(detail) => return export_texts::photo_info_unreadable(language, detail),
         ExportFailure::Canceled => FeatureText::Export(ExportText::Canceled),
         ExportFailure::EditUnreadable => FeatureText::Export(ExportText::EditUnreadable),
         ExportFailure::PhotoMissing => FeatureText::PhotoMissing,

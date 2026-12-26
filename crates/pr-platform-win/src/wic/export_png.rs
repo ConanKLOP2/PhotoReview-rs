@@ -30,7 +30,7 @@ const DROPPED: [[u8; 4]; 5] = [*b"sRGB", *b"gAMA", *b"cHRM", *b"iCCP", *b"eXIf"]
 /// A PNG file: `head`, then the ranges `kept` of `encoded`.
 #[derive(Debug)]
 pub struct PngContent {
-    /// Signature, IHDR, iCCP and eXIf.
+    /// Signature, IHDR, iCCP, eXIf and, with texts, iTXt.
     head: Vec<u8>,
     encoded: Vec<u8>,
     kept: Vec<Range<usize>>,
@@ -60,6 +60,12 @@ impl PngContent {
         let mut head = encoded.get(..IHDR_END).ok_or(ExportError::BadContent)?.to_vec();
         push_chunk(&mut head, *b"iCCP", &profile_data(&srgb_icc()));
         push_chunk(&mut head, *b"eXIf", &exif.block(width, height));
+        if let Some(packet) = exif.xmp() {
+            // Keyword, not compressed (flag and method), no language and no translated keyword.
+            let mut text = b"XML:com.adobe.xmp\0\0\0\0\0".to_vec();
+            text.extend_from_slice(packet);
+            push_chunk(&mut head, *b"iTXt", &text);
+        }
         Ok(Self {
             head,
             encoded,
@@ -109,7 +115,7 @@ fn kept_ranges(encoded: &[u8]) -> Option<Vec<Range<usize>>> {
     }
 }
 
-/// Appends a chunk. The data made here is a few KiB at most.
+/// Appends a chunk. The data made here is at most a few tens of KiB.
 fn push_chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
     let checked = out.len();

@@ -60,6 +60,15 @@ pub fn presets_menu(code: &str) -> String {
     pick(code, "Presets", "Preset xuất")
 }
 
+/// Why an export made no file when the sidecar of the photo could not be read.
+pub fn photo_info_unreadable(code: &str, detail: &str) -> String {
+    pick(
+        code,
+        &format!("The photo information could not be read: {detail}"),
+        &format!("Không đọc được thông tin ảnh: {detail}"),
+    )
+}
+
 /// Why an export with a watermark made no file.
 pub fn watermark_failed(code: &str, detail: &str) -> String {
     pick(

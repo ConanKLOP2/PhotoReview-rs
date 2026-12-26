@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use pr_core::edit::srgb_icc::srgb_icc;
+use pr_core::metadata::{TextField, TextValues, read_text};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::DecodeBox;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
@@ -168,6 +169,26 @@ fn the_exif_chunk_is_the_block_of_an_export_without_gps() {
     assert!(tags.contains(&0x010F), "{tags:?}");
     assert!(!tags.contains(&0x8825), "{tags:?}");
     assert!(!block.windows(7).any(|window| window == b"GPSHERE"));
+}
+
+#[test]
+fn the_texts_are_an_itxt_chunk_before_the_picture() {
+    let mut texts = TextValues::default();
+    texts.values[TextField::Copyright.index()] = vec!["\u{a9} Ann".to_owned()];
+    let exif = ExportExif::of(&gps_source()).with_texts(texts.clone()).expect("fits");
+
+    let file = bytes_of(&PngContent::from_encoded(encoded(8), false, &exif).expect("png"));
+
+    let kinds: Vec<[u8; 4]> = chunks(&file).into_iter().map(|(kind, _)| kind).collect();
+    assert_eq!(
+        kinds,
+        [*b"IHDR", *b"iCCP", *b"eXIf", *b"iTXt", *b"pHYs", *b"IDAT", *b"IEND"]
+    );
+    let data = data_of(&file, b"iTXt");
+    let packet = data
+        .strip_prefix(b"XML:com.adobe.xmp\0\0\0\0\0")
+        .expect("keyword, uncompressed, no language");
+    assert_eq!(read_text(packet), Ok(texts));
 }
 
 #[test]

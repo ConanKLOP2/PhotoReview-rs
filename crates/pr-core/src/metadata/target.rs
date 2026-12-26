@@ -7,13 +7,15 @@
 //! [`metadata_target`] (R7) also names the JPEG itself, only when its caller asks for embedded XMP.
 
 use std::collections::{HashMap, HashSet};
-use std::io;
+use std::io::{self, Cursor};
 use std::path::{Path, PathBuf};
 
 use super::jpeg_xmp::head_packet;
-use super::model::{LabelNames, XmpMetadata};
+use super::model::{LabelNames, XmpError, XmpMetadata};
 use super::sidecar::{read_bytes, read_limited};
+use super::text_fields::{TextField, TextValues};
 use super::xmp_read::read;
+use super::xmp_text::{EXPORTED, property_name, read_text};
 use crate::abstractions::FileSystem;
 use crate::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_supported_with};
 use crate::file_actions::companions::is_sidecar_owning_raw;
@@ -293,4 +295,55 @@ pub fn read_photo_xmp(fs: &dyn FileSystem, photo: &str, names: &LabelNames) -> i
     Ok(read_photo_sidecar(fs, photo)?
         .and_then(|bytes| read(&bytes, names).ok())
         .unwrap_or_default())
+}
+
+fn refused_text(error: XmpError) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error)
+}
+
+/// The texts of the sidecar `photo` shows, the first half of [`export_text`]; `None` when it shows none. An export reads
+/// them before anything slow, so that a file command cannot take the sidecar away in between.
+pub fn export_sidecar_text(fs: &dyn FileSystem, photo: &str) -> io::Result<Option<TextValues>> {
+    let Some(bytes) = read_photo_sidecar(fs, photo)? else {
+        return Ok(None);
+    };
+    let sidecar = read_text(&bytes).map_err(refused_text)?;
+    for field in [TextField::Creator, TextField::Copyright, TextField::UsageTerms] {
+        if sidecar.is_refused(field) {
+            return Err(refused_text(XmpError::UnsupportedValue(property_name(field))));
+        }
+    }
+    Ok(Some(sidecar))
+}
+
+/// `sidecar` ([`export_sidecar_text`]) over the XMP in the head of the JPEG `photo`, whose file holds `source`.
+pub fn merge_export_text(photo: &str, sidecar: &TextValues, source: &[u8]) -> io::Result<TextValues> {
+    let embedded = if is_jpeg(photo) {
+        head_packet(&mut Cursor::new(source))?
+            .and_then(|packet| read_text(&packet).ok())
+            .unwrap_or_default()
+    } else {
+        TextValues::default()
+    };
+    let mut texts = TextValues::default();
+    for field in EXPORTED {
+        if sidecar.is_refused(field) {
+            continue;
+        }
+        let own = sidecar.get(field);
+        let values = if own.is_empty() { embedded.get(field) } else { own };
+        texts.values[field.index()] = values.to_vec();
+    }
+    Ok(texts)
+}
+
+/// The texts an export of `photo`, whose file holds `source`, keeps: for each field the value of the sidecar the photo
+/// shows, and where that has none, the XMP in the head of a JPEG (whatever the JPEG switch says: a star alone makes a
+/// sidecar without the texts of the JPEG). City and country are never set.
+///
+/// `Err` when there is a sidecar that cannot be read or parsed, or whose creator, copyright or usage terms are refused:
+/// an export must not lose them silently. A refused title or caption, and XMP of a JPEG that is refused, give nothing.
+pub fn export_text(fs: &dyn FileSystem, photo: &str, source: &[u8]) -> io::Result<TextValues> {
+    let sidecar = export_sidecar_text(fs, photo)?.unwrap_or_default();
+    merge_export_text(photo, &sidecar, source)
 }
