@@ -138,7 +138,7 @@ pub enum SpotValue {
 
 /// The values of a mask, in the order of its sliders. Each has the name and the unit of the parameter of the whole
 /// photo, and the range of [`mask_param_range`].
-pub const MASK_PARAMS: [EditParam; 12] = [
+pub const MASK_PARAMS: [EditParam; 13] = [
     EditParam::Exposure,
     EditParam::Temperature,
     EditParam::Tint,
@@ -151,6 +151,7 @@ pub const MASK_PARAMS: [EditParam; 12] = [
     EditParam::Sharpen,
     EditParam::NoiseLuminance,
     EditParam::Clarity,
+    EditParam::Texture,
 ];
 
 /// The range of a mask slider. Sharpening and noise reduction of a mask are added to those of the whole photo, so they
@@ -173,6 +174,57 @@ pub enum MaskKind {
     Luminance,
     /// The whole photo, limited by likeness to colours picked on it.
     Color,
+    /// A brush that softens skin.
+    SoftSkin,
+    /// A brush that whitens teeth.
+    Teeth,
+    /// A brush that brightens eyes.
+    Eyes,
+    /// A brush for red eyes.
+    RedEye,
+}
+
+impl MaskKind {
+    /// The brush masks of the Retouch panel, in the order of their buttons.
+    pub const PORTRAIT: [Self; 4] = [Self::SoftSkin, Self::Teeth, Self::Eyes, Self::RedEye];
+
+    /// The values a new mask starts with.
+    fn tone(self) -> MaskTone {
+        let none = MaskTone::default();
+        match self {
+            Self::SoftSkin => MaskTone {
+                texture: -70,
+                clarity: -15,
+                ..none
+            },
+            Self::Teeth => MaskTone {
+                saturation: -40,
+                exposure: 20,
+                ..none
+            },
+            Self::Eyes => MaskTone {
+                exposure: 30,
+                clarity: 20,
+                sharpness: 20,
+                ..none
+            },
+            Self::RedEye => MaskTone {
+                saturation: -100,
+                exposure: -100,
+                ..none
+            },
+            Self::Linear | Self::Radial | Self::Brush | Self::Luminance | Self::Color => none,
+        }
+    }
+
+    /// The size of the brush when a mask of the Retouch panel is added, as [`BrushSettings::radius`].
+    fn brush_radius(self) -> Option<i32> {
+        match self {
+            Self::SoftSkin => Some(3_000),
+            Self::Teeth | Self::Eyes | Self::RedEye => Some(600),
+            Self::Linear | Self::Radial | Self::Brush | Self::Luminance | Self::Color => None,
+        }
+    }
 }
 
 /// What a mask is limited by.
@@ -302,6 +354,7 @@ fn tone_field(tone: &mut MaskTone, at: usize) -> Option<&mut i32> {
         9 => &mut tone.sharpness,
         10 => &mut tone.noise,
         11 => &mut tone.clarity,
+        12 => &mut tone.texture,
         _ => return None,
     })
 }
@@ -380,20 +433,28 @@ fn new_mask(kind: MaskKind) -> Mask {
             angle: 0,
             feather: DEFAULT_FEATHER,
         },
-        MaskKind::Brush => Shape::Brush { strokes: Vec::new() },
+        MaskKind::Brush | MaskKind::SoftSkin | MaskKind::Teeth | MaskKind::Eyes | MaskKind::RedEye => {
+            Shape::Brush { strokes: Vec::new() }
+        }
         MaskKind::Luminance | MaskKind::Color => Shape::All,
     };
     let range = match kind {
         MaskKind::Luminance => Some(new_luma_range()),
         MaskKind::Color => Some(new_color_range()),
-        MaskKind::Linear | MaskKind::Radial | MaskKind::Brush => None,
+        MaskKind::Linear
+        | MaskKind::Radial
+        | MaskKind::Brush
+        | MaskKind::SoftSkin
+        | MaskKind::Teeth
+        | MaskKind::Eyes
+        | MaskKind::RedEye => None,
     };
     Mask {
         on: true,
         invert: false,
         shape,
         range,
-        tone: MaskTone::default(),
+        tone: kind.tone(),
     }
 }
 
@@ -469,6 +530,14 @@ impl MainViewModel {
         self.edit.mask_picture.get(look, upright, mask, map.as_deref())
     }
 
+    /// The selected mask is a brush that still has the values of a button of the Retouch panel: nothing else says
+    /// which button made a mask.
+    pub fn portrait_mask_selected(&self) -> bool {
+        self.selected_mask().is_some_and(|(_, mask)| {
+            matches!(mask.shape, Shape::Brush { .. }) && MaskKind::PORTRAIT.iter().any(|kind| kind.tone() == mask.tone)
+        })
+    }
+
     /// Adds a mask of `kind` on the `photo` and folder load the button was built for, and opens the tool on it. Refused
     /// outside the workspace, for another photo and for a ninth mask.
     pub fn add_mask(&mut self, photo: &str, folder_epoch: i64, kind: MaskKind) -> ChangeSet {
@@ -485,6 +554,9 @@ impl MainViewModel {
             locals.masks.push(Arc::new(new_mask(kind)));
         }));
         if self.masks().len() > count {
+            if let Some(radius) = kind.brush_radius() {
+                self.edit.brush.radius = radius.clamp(BRUSH_RADIUS_MIN, BRUSH_RADIUS_MAX);
+            }
             // A brush is painted, not placed, and the whole photo has no place.
             let placed = matches!(kind, MaskKind::Linear | MaskKind::Radial);
             result.merge(self.open_mask_tool(count, placed, false));

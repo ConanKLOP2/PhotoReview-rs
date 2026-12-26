@@ -8,8 +8,8 @@
 //!
 //! Surface detail ([`Texture`]) does the same with the band `D` of [`TextureBand`], as a share of white:
 //! `delta = k * w * D / (1 + |D| / 0.08)`, `k = 1.5 s` for a positive strength, `s` for a negative one. Its `delta` and
-//! that of clarity are both taken from the pixel as it was before haze removal. Masks add to the strength of clarity by
-//! place ([`Clarity::with_masks`]).
+//! that of clarity are both taken from the pixel as it was before haze removal. Masks add to the strength of both by
+//! place ([`Clarity::with_masks`], [`Texture::with_masks`]).
 //!
 //! Haze removal ([`Dehaze`]) changes each channel `I` towards or away from the air light `A` of [`Haze`], with the
 //! transmission `t`. For a positive strength `s`, `J = A + (I - A) / max(1 - s (1 - t), 0.2)`; for a negative one the
@@ -44,6 +44,38 @@ fn clarity_gain(value: i32) -> f32 {
     let strength = value as f32 / SLIDER_LIMIT as f32;
     let factor = if value > 0 { 1.2 } else { 0.8 };
     factor * strength
+}
+
+/// The `gain_of` the global `value` plus what `masks` add to `detail`, at each position of a run of `out.len()` pixels.
+fn masked_gains(
+    masks: &MaskStage,
+    detail: DetailValue,
+    value: i32,
+    gain_of: fn(i32) -> f32,
+    (x, y): (&[f64], &[f64]),
+    out: &mut [f32],
+) {
+    let count = out.len();
+    // The positions rounded as the single pixel rounds them.
+    let narrowed = |from: &[f64]| {
+        let mut to = [0.0; RUN_PIXELS];
+        for (to, &from) in to.iter_mut().zip(from) {
+            *to = f64::from(from as f32);
+        }
+        to
+    };
+    let (x, y) = (narrowed(x), narrowed(y));
+    let mut amounts = [0; RUN_PIXELS];
+    masks.amounts(
+        detail,
+        value,
+        (&x[..count], &y[..count]),
+        (-SLIDER_LIMIT, SLIDER_LIMIT),
+        &mut amounts[..count],
+    );
+    for (out, &amount) in out.iter_mut().zip(&amounts) {
+        *out = gain_of(amount);
+    }
 }
 
 impl<'a> Clarity<'a> {
@@ -89,27 +121,7 @@ impl<'a> Clarity<'a> {
             out.fill(self.gain);
             return;
         };
-        let count = out.len();
-        // The positions rounded as the single pixel rounds them.
-        let narrowed = |from: &[f64]| {
-            let mut to = [0.0; RUN_PIXELS];
-            for (to, &from) in to.iter_mut().zip(from) {
-                *to = f64::from(from as f32);
-            }
-            to
-        };
-        let (x, y) = (narrowed(x), narrowed(y));
-        let mut amounts = [0; RUN_PIXELS];
-        masks.amounts(
-            DetailValue::Clarity,
-            self.value,
-            (&x[..count], &y[..count]),
-            (-SLIDER_LIMIT, SLIDER_LIMIT),
-            &mut amounts[..count],
-        );
-        for (out, &amount) in out.iter_mut().zip(&amounts) {
-            *out = clarity_gain(amount);
-        }
+        masked_gains(masks, DetailValue::Clarity, self.value, clarity_gain, (x, y), out);
     }
 
     /// The correction of a pixel of luma `level` where the base is `a * level + b`.
@@ -130,37 +142,74 @@ impl LocalStage for Clarity<'_> {
 #[derive(Debug, Clone, Copy)]
 pub struct Texture<'a> {
     band: &'a TextureBand,
+    /// The global slider, inside `-100..=100`.
+    value: i32,
+    /// Of `value`.
     gain: f32,
+    /// Masks that add to `value` by place.
+    masks: Option<&'a MaskStage>,
+}
+
+/// The factor of the correction at the strength `value` of `-100..=100`.
+fn texture_gain(value: i32) -> f32 {
+    let strength = value as f32 / SLIDER_LIMIT as f32;
+    let factor = if value > 0 { 1.5 } else { 1.0 };
+    factor * strength
 }
 
 impl<'a> Texture<'a> {
     /// `value` is the slider, clamped to `-100..=100`. `None` at 0: nothing changes.
     pub fn new(band: &'a TextureBand, value: i32) -> Option<Self> {
         let value = value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
-        if value == 0 {
-            return None;
+        (value != 0).then(|| Self {
+            band,
+            value,
+            gain: texture_gain(value),
+            masks: None,
+        })
+    }
+
+    /// [`Texture::new`] with what `masks` add by place; `None` when it is 0 and no mask asks for surface detail.
+    pub fn with_masks(band: &'a TextureBand, value: i32, masks: &'a MaskStage) -> Option<Self> {
+        if !masks.asks(DetailValue::Texture) {
+            return Self::new(band, value);
         }
-        let strength = value as f32 / SLIDER_LIMIT as f32;
-        let factor = if value > 0 { 1.5 } else { 1.0 };
+        let value = value.clamp(-SLIDER_LIMIT, SLIDER_LIMIT);
         Some(Self {
             band,
-            gain: factor * strength,
+            value,
+            gain: texture_gain(value),
+            masks: Some(masks),
         })
     }
 
     /// As [`Clarity::correction`].
     pub fn correction(&self, x: f32, y: f32, luma: u8) -> f32 {
-        self.correction_from(self.band.level(x, y), f32::from(luma))
+        let gain = self.masks.map_or(self.gain, |masks| {
+            let range = (-SLIDER_LIMIT, SLIDER_LIMIT);
+            let (x, y) = (f64::from(x), f64::from(y));
+            texture_gain(masks.amount_at(DetailValue::Texture, self.value, x, y, range))
+        });
+        Self::correction_from(gain, self.band.level(x, y), f32::from(luma))
+    }
+
+    /// The gain of each pixel of a run, as [`Texture::correction`] takes it.
+    fn gains(&self, x: &[f64], y: &[f64], out: &mut [f32]) {
+        let Some(masks) = self.masks else {
+            out.fill(self.gain);
+            return;
+        };
+        masked_gains(masks, DetailValue::Texture, self.value, texture_gain, (x, y), out);
     }
 
     /// The correction of a pixel of luma `level` where the band is `detail`, in levels.
     #[inline]
-    fn correction_from(&self, detail: f32, level: f32) -> f32 {
+    fn correction_from(gain: f32, detail: f32, level: f32) -> f32 {
         let detail = detail / 255.0;
         // Strong edges are left alone more than fine structure.
         let held = detail / (1.0 + detail.abs() / 0.08);
         let unit = level / 255.0;
-        self.gain * 4.0 * unit * (1.0 - unit) * held * 255.0
+        gain * 4.0 * unit * (1.0 - unit) * held * 255.0
     }
 }
 
@@ -229,8 +278,10 @@ pub(super) fn apply_run(
     if let Some(texture) = texture {
         let mut band = [0.0; RUN_PIXELS];
         texture.band.level_run(&run, &mut band);
-        for ((to, &luma), &band) in levels.iter_mut().zip(&*lumas).zip(&band) {
-            *to += texture.correction_from(band, luma);
+        let mut gains = [0.0; RUN_PIXELS];
+        texture.gains(x, y, &mut gains[..count]);
+        for (((to, &luma), &band), &gain) in levels.iter_mut().zip(&*lumas).zip(&band).zip(&gains) {
+            *to += Texture::correction_from(gain, band, luma);
         }
     }
     for channel in bgr {
@@ -368,5 +419,53 @@ fn shift_pixel(layout: PixelLayout, from: &[u8], to: &mut [u8], delta: f32) {
                 *colour = premultiply(shift(unpremultiply(*colour, alpha)), alpha);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use pr_core::edit::local::{Mask, MaskTone, Point, Shape};
+
+    use super::*;
+
+    #[test]
+    fn masked_surface_detail_of_a_run_is_that_of_single_pixels() {
+        let mut src = PixelBuffer::allocate(512, 8, PixelLayout::Bgr32).expect("allocate");
+        for (index, to) in src.bytes_mut().expect("bytes").chunks_exact_mut(4).enumerate() {
+            let value = if index % 4 < 2 { 108 } else { 148 };
+            to.copy_from_slice(&[value, value, value, 255]);
+        }
+        let band = TextureBand::of(&src, &CancelToken::none()).expect("band");
+        // A gradient across the picture, so that the weight differs from pixel to pixel.
+        let mask = Arc::new(Mask {
+            on: true,
+            invert: false,
+            shape: Shape::Linear {
+                from: Point { x: 0, y: 0 },
+                to: Point { x: 100_000, y: 0 },
+            },
+            range: None,
+            tone: MaskTone {
+                texture: -90,
+                ..MaskTone::default()
+            },
+        });
+        let masks = MaskStage::new(&[mask], 512, 8).expect("masks");
+        let texture = Texture::with_masks(&band, 30, &masks).expect("a stage");
+        let source = [wide_of(120), wide_of(130), wide_of(140)];
+        // Between whole pixels, where the narrowing of a position counts.
+        let x: [f64; RUN_PIXELS] = std::array::from_fn(|at| 3.3 + 7.7 * at as f64);
+        let y = [2.6; RUN_PIXELS];
+        let mut run: WideRun = source.map(|value| [value; RUN_PIXELS]);
+
+        apply_run(None, None, Some(texture), &x, &y, &mut run);
+
+        for (at, (&x, &y)) in x.iter().zip(&y).enumerate() {
+            let single = add_detail(None, Some(texture), x, y, source, source);
+            assert_eq!(run.map(|channel| channel[at]), single, "{at}");
+        }
+        assert!(run[0].iter().any(|&value| value != source[0]));
     }
 }

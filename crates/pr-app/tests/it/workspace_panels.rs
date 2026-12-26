@@ -541,7 +541,7 @@ fn a_click_that_cuts_the_history_leaves_the_column_under_the_pointer() {
     settle(&mut env);
 
     // High enough for the slider to be on screen with the column at its end.
-    let window = size(1024.0, 1000.0);
+    let window = size(1024.0, 1120.0);
     let mut ui = PanelUi::default();
     chosen_row(&env, window, &mut ui, EditParam::Straighten);
     assert!(ui.scroll_by(GROUP_RIGHT, 10_000.0));

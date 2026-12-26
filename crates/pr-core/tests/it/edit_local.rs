@@ -9,7 +9,7 @@ use pr_core::edit::local::{
 use serde_json::{Value, json};
 
 /// The newest version the format has.
-const ALL: u32 = 7;
+const ALL: u32 = 8;
 
 fn at(x: i32, y: i32) -> Point {
     Point { x, y }
@@ -161,13 +161,13 @@ fn spots_and_brush_round_trip_for_a_build_that_draws_them() {
 
 #[test]
 fn brush_masks_are_stored_as_version_3_and_nothing_newer_is_read() {
-    assert_eq!(NEWEST_LOCALS_VERSION, 7);
+    assert_eq!(NEWEST_LOCALS_VERSION, 8);
     let text = everything().encode().expect("encode");
     assert_eq!(document(&everything())["v"], 3);
     assert_eq!(Locals::decode(text.as_bytes()), Ok(everything()));
     assert_eq!(Locals::decode_for(text.as_bytes(), 2), Err(Unreadable));
     assert_eq!(everything().encode_for(2), Err(EncodeError::Unsupported(3)));
-    assert_eq!(Locals::decode(br#"{"v":8}"#), Err(Unreadable));
+    assert_eq!(Locals::decode(br#"{"v":9}"#), Err(Unreadable));
 }
 
 #[test]
@@ -191,7 +191,7 @@ fn a_version_below_what_the_content_needs_is_unreadable() {
     assert_eq!(read(&value, ALL), Err(Unreadable));
     value["v"] = json!(0);
     assert_eq!(read(&value, ALL), Err(Unreadable));
-    value["v"] = json!(8);
+    value["v"] = json!(9);
     assert_eq!(read(&value, ALL), Err(Unreadable));
 }
 
@@ -559,4 +559,40 @@ fn sharpness_noise_and_local_contrast_of_a_mask_need_version_4() {
     assert_eq!(Locals::decode(early.as_bytes()), Err(Unreadable));
     // Without them nothing changes about the stored form.
     assert_eq!(one(MaskTone::default()).needed_version(), 1);
+}
+
+#[test]
+fn surface_detail_of_a_mask_needs_version_8() {
+    let one = |tone: MaskTone| Locals {
+        masks: vec![mask(
+            Shape::Brush {
+                strokes: vec![stroke(vec![at(1, 2)])],
+            },
+            tone,
+        )],
+        spots: Vec::new(),
+        removals: Vec::new(),
+    };
+    let softened = one(MaskTone {
+        texture: -250,
+        ..MaskTone::default()
+    });
+    assert_eq!(softened.needed_version(), 8);
+    let value = document(&softened);
+    assert_eq!(value["v"], 8);
+    assert_eq!(value["masks"][0]["tone"], json!({"texture": -100}));
+    assert_eq!(softened.encode_for(7), Err(EncodeError::Unsupported(8)));
+    let text = softened.encode().expect("encode");
+    assert_eq!(Locals::decode_for(text.as_bytes(), 7), Err(Unreadable));
+    let back = Locals::decode(text.as_bytes()).expect("decode");
+    assert_eq!(back.masks[0].tone.texture, -100);
+    assert_eq!(back.encode().expect("encode"), text);
+    // Under the number of an earlier version, whose build would not have known the key.
+    let early = text.replace("\"v\":8", "\"v\":7");
+    assert_eq!(Locals::decode(early.as_bytes()), Err(Unreadable));
+    // Without it the content keeps its version and its bytes.
+    assert_eq!(
+        one(MaskTone::default()).encode().expect("encode"),
+        r#"{"masks":[{"invert":false,"on":true,"shape":{"strokes":[{"erase":false,"flow":100,"hardness":50,"points":"1,2","radius":1000}],"type":"brush"},"tone":{}}],"v":3}"#
+    );
 }
