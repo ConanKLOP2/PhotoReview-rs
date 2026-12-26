@@ -20,7 +20,7 @@
 //!
 //! `v` is the smallest version the content needs: 1 linear and radial masks, 2 spots, 3 brush, 4 a mask that changes
 //! sharpness, noise or local contrast (`sharpness`, `noise`, `clarity` in its `tone`), 5 a mask with a `range` or
-//! the shape `{"type": "all"}`, 6 a mask of the shape `picture` or a removal. A build reads nothing
+//! the shape `{"type": "all"}`, 6 a mask of the shape `picture` or a removal, 7 more than 64 spots. A build reads nothing
 //! above [`NEWEST_LOCALS_VERSION`], which rises only together with the code that draws the content. Another version, key
 //! or type, or more than a limit, makes the whole object [`Unreadable`]: nothing is ever left out of it. A number out of
 //! its range is clamped.
@@ -57,19 +57,22 @@ use super::recipe::{AI_NOISE_STRENGTH_MAX, EXPOSURE_LIMIT, RawRecipe, SLIDER_LIM
 use super::store::{Fingerprint, hex, unhex};
 
 /// The newest version of the stored form this build draws, so reads and writes.
-pub const NEWEST_LOCALS_VERSION: u32 = 6;
+pub const NEWEST_LOCALS_VERSION: u32 = 7;
 const VERSION_SPOTS: u32 = 2;
 const VERSION_BRUSH: u32 = 3;
 const VERSION_DETAIL: u32 = 4;
 const VERSION_RANGE: u32 = 5;
 const VERSION_PICTURES: u32 = 6;
+const VERSION_MANY_SPOTS: u32 = 7;
+/// Most spots a form below [`VERSION_MANY_SPOTS`] holds.
+const FEW_SPOTS: usize = 64;
 
 /// Largest stored form.
 pub const MAX_LOCALS_BYTES: usize = 256 * 1024;
 /// Most masks of one photo.
 pub const MAX_MASKS: usize = 8;
 /// Most spots of one photo.
-pub const MAX_SPOTS: usize = 64;
+pub const MAX_SPOTS: usize = 256;
 /// Most removals of one photo.
 pub const MAX_REMOVALS: usize = 16;
 /// Longest id or version of a model, in bytes.
@@ -563,7 +566,9 @@ impl Locals {
 
     /// The smallest version that can hold the content.
     pub fn needed_version(&self) -> u32 {
-        if !self.removals.is_empty() || self.masks.iter().any(|mask| matches!(mask.shape, Shape::Picture(_))) {
+        if self.spots.len() > FEW_SPOTS {
+            VERSION_MANY_SPOTS
+        } else if !self.removals.is_empty() || self.masks.iter().any(|mask| matches!(mask.shape, Shape::Picture(_))) {
             VERSION_PICTURES
         } else if self
             .masks

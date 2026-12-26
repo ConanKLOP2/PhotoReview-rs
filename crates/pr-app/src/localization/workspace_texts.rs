@@ -160,6 +160,8 @@ pub enum WorkspaceText {
     SpotHeal,
     SpotClone,
     SpotOpacity,
+    /// The slider of the radius of a spot.
+    SpotSize,
     SpotShowRings,
     SpotsFull,
     SpotNoSource,
@@ -300,6 +302,7 @@ impl WorkspaceText {
         Self::SpotHeal,
         Self::SpotClone,
         Self::SpotOpacity,
+        Self::SpotSize,
         Self::SpotShowRings,
         Self::SpotsFull,
         Self::SpotNoSource,
@@ -431,15 +434,17 @@ fn english(text: WorkspaceText) -> String {
         WorkspaceText::LocalEdit => "Local edit".to_owned(),
         WorkspaceText::PanelRetouch => "Retouch".to_owned(),
         WorkspaceText::SpotTool => "Spot".to_owned(),
-        WorkspaceText::SpotToolTip => "Removes dust and small blemishes with up to 64 round spots on fairly even \
-                                       surroundings; it does not remove objects. [ and ] size, Backspace deletes."
-            .to_owned(),
+        WorkspaceText::SpotToolTip => format!(
+            "Removes dust and small blemishes with up to {MAX_SPOTS} round spots on fairly even surroundings; it does \
+             not remove objects. [ and ] size, Backspace deletes."
+        ),
         WorkspaceText::SpotHint => "Click a blemish; Backspace deletes".to_owned(),
         WorkspaceText::SpotHeal => "Heal".to_owned(),
         WorkspaceText::SpotClone => "Clone".to_owned(),
         WorkspaceText::SpotOpacity => "Opacity".to_owned(),
+        WorkspaceText::SpotSize => "Size ([ ], wheel)".to_owned(),
         WorkspaceText::SpotShowRings => "Show spots (O)".to_owned(),
-        WorkspaceText::SpotsFull => "A photo can hold up to 64 spots".to_owned(),
+        WorkspaceText::SpotsFull => format!("A photo can hold up to {MAX_SPOTS} spots"),
         WorkspaceText::SpotNoSource => "No source to copy from was found for this spot".to_owned(),
         WorkspaceText::SpotRemoval => "Spot removal".to_owned(),
         WorkspaceText::AutoTone => "Auto".to_owned(),
@@ -569,15 +574,17 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::LocalEdit => "Chỉnh cục bộ".to_owned(),
         WorkspaceText::PanelRetouch => "Chỉnh da và vết".to_owned(),
         WorkspaceText::SpotTool => "Xoá vết".to_owned(),
-        WorkspaceText::SpotToolTip => "Xoá bụi và vết nhỏ bằng tối đa 64 vòng tròn trên nền khá đều màu; không dùng \
-                                       để xoá vật thể. [ và ] đổi cỡ, Backspace xoá."
-            .to_owned(),
+        WorkspaceText::SpotToolTip => format!(
+            "Xoá bụi và vết nhỏ bằng tối đa {MAX_SPOTS} vòng tròn trên nền khá đều màu; không dùng để xoá vật thể. \
+             [ và ] đổi cỡ, Backspace xoá."
+        ),
         WorkspaceText::SpotHint => "Bấm vào vết; Backspace để xoá".to_owned(),
         WorkspaceText::SpotHeal => "Hoà màu".to_owned(),
         WorkspaceText::SpotClone => "Sao chép".to_owned(),
         WorkspaceText::SpotOpacity => "Độ đậm".to_owned(),
+        WorkspaceText::SpotSize => "Cỡ vết ([ ], cuộn chuột)".to_owned(),
         WorkspaceText::SpotShowRings => "Hiện vòng tròn (O)".to_owned(),
-        WorkspaceText::SpotsFull => "Mỗi ảnh chỉ có tối đa 64 vết".to_owned(),
+        WorkspaceText::SpotsFull => format!("Mỗi ảnh chỉ có tối đa {MAX_SPOTS} vết"),
         WorkspaceText::SpotNoSource => "Không tìm được vùng nguồn cho vết này".to_owned(),
         WorkspaceText::SpotRemoval => "Xoá vết".to_owned(),
         WorkspaceText::AutoTone => "Tự động".to_owned(),

@@ -196,6 +196,26 @@ fn a_spot_on_top_of_a_patch_reads_the_patched_picture() {
 }
 
 #[test]
+fn a_spot_added_after_a_patch_is_applied_to_the_kept_picture() {
+    let source = source();
+    let cache = Arc::new(PlaneCache::default());
+    let lease = cache.lease();
+    let second = Spot {
+        target: Point { x: 50_000, y: 33_333 },
+        source: Point { x: 75_000, y: 66_667 },
+        ..spot_from_the_hole()
+    };
+    let one = Look::of(&recipe(vec![middle()], vec![spot_from_the_hole()]));
+    let two = Look::of(&recipe(vec![middle()], vec![spot_from_the_hole(), second]));
+    lease.run(|| rendered(&source, &one));
+
+    let grown = lease.run(|| rendered(&source, &two));
+
+    assert_eq!(bytes(&grown), bytes(&rendered(&source, &two)));
+    assert_eq!((cache.heals(), cache.grown_heals()), (2, 1));
+}
+
+#[test]
 fn the_view_and_the_export_draw_the_same_patch() {
     let look = Look::of(&EditRecipe {
         exposure: 30,

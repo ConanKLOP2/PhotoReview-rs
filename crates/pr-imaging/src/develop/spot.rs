@@ -17,7 +17,7 @@ use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout}
 use super::render::LookError;
 
 /// Most spots of one photo; whoever stores or adds spots enforces it.
-pub const MAX_SPOTS: usize = 64;
+pub use pr_core::edit::local::MAX_SPOTS;
 
 /// A point coordinate of this value is the full width or height; a radius of this value is the long side.
 pub const SPOT_SCALE: i32 = 100_000;

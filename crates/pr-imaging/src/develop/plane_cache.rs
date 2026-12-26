@@ -9,7 +9,7 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use pr_core::edit::local::RangeKind;
+use pr_core::edit::local::{RangeKind, Spot};
 
 use crate::pixels::{PixelBuffer, PixelBufferError};
 
@@ -63,8 +63,8 @@ struct Healed {
     picture: Arc<PixelBuffer>,
 }
 
-/// At most two sets of planes of each kind, two healed pictures of one [`Healing`] and two range maps (in each, the
-/// one used last at the end), and one mask stage.
+/// At most two sets of planes of each kind, two healed pictures (of one [`Healing`], or of one it grew from) and two
+/// range maps (in each, the one used last at the end), and one mask stage.
 #[derive(Debug, Default)]
 pub struct PlaneCache {
     state: Mutex<State>,
@@ -78,6 +78,7 @@ struct State {
     sets: Vec<(PlaneKey, Set)>,
     healed: Vec<Healed>,
     heals: u64,
+    grown: u64,
     ranges: Vec<Ranged>,
     ranges_made: u64,
     range_planes_made: u64,
@@ -117,6 +118,11 @@ impl PlaneCache {
     /// Healed pictures put into the cache since it was made: a render that found its picture adds none.
     pub fn heals(&self) -> u64 {
         self.lock().heals
+    }
+
+    /// Those of [`Self::heals`] that were made from a kept picture and only the spots it lacked.
+    pub fn grown_heals(&self) -> u64 {
+        self.lock().grown
     }
 
     /// Bytes of the healed pictures held now.
@@ -175,14 +181,15 @@ impl PlaneLease {
         work()
     }
 
-    /// The healed picture of `source` and `healing`. Pictures of another healing are freed here, and the oldest one when
-    /// there is no room, before the successor is allocated.
-    fn find_healed(&self, source: i64, healing: &Healing) -> Option<Arc<PixelBuffer>> {
+    /// The healed picture of `source` that is `healing`, or the one it grew from, with the spots it still lacks.
+    /// Pictures that are neither are freed here, and the oldest one when there is no room for `source`, before the
+    /// successor is allocated.
+    fn find_healed<'a>(&self, source: i64, healing: &'a Healing) -> Option<(Arc<PixelBuffer>, &'a [Spot])> {
         let mut state = self.cache.lock();
         if state.generation != self.generation {
             return None;
         }
-        state.healed.retain(|healed| healed.healing == *healing);
+        state.healed.retain(|healed| healing.tail_of(&healed.healing).is_some());
         let Some(at) = state.healed.iter().position(|healed| healed.source == source) else {
             if state.healed.len() >= HEALED_CAPACITY {
                 state.healed.remove(0);
@@ -190,12 +197,13 @@ impl PlaneLease {
             return None;
         };
         let healed = state.healed.remove(at);
+        let tail = healing.tail_of(&healed.healing)?;
         let found = Arc::clone(&healed.picture);
         state.healed.push(healed);
-        Some(found)
+        Some((found, tail))
     }
 
-    fn keep_healed(&self, source: i64, healing: &Healing, picture: &Arc<PixelBuffer>) {
+    fn keep_healed(&self, source: i64, healing: &Healing, picture: &Arc<PixelBuffer>, grown: bool) {
         let mut state = self.cache.lock();
         if state.generation != self.generation {
             return;
@@ -203,7 +211,7 @@ impl PlaneLease {
         // Another render may have kept something since this one looked.
         state
             .healed
-            .retain(|healed| healed.healing == *healing && healed.source != source);
+            .retain(|healed| healed.source != source && healing.tail_of(&healed.healing).is_some());
         if state.healed.len() >= HEALED_CAPACITY {
             state.healed.remove(0);
         }
@@ -213,6 +221,7 @@ impl PlaneLease {
             picture: Arc::clone(picture),
         });
         state.heals = state.heals.saturating_add(1);
+        state.grown = state.grown.saturating_add(u64::from(grown));
     }
 
     fn find_range(&self, buffer: i64, raw: RawRecipe) -> Option<Ranged> {
@@ -306,21 +315,24 @@ pub(super) fn planes<T: Any + Send + Sync>(
     Ok(made)
 }
 
-/// The healed picture of the buffer `source` and `healing` from the cache leased to this thread, else from `make`. No
-/// lock is held while it runs.
+/// The healed picture of the buffer `source` and `healing` from the cache leased to this thread, else from `make`,
+/// which gets the kept picture it grew from and the spots that one lacks, when there is one. No lock is held while it
+/// runs.
 pub(super) fn healed(
     source: i64,
     healing: &Healing,
-    make: impl FnOnce() -> Result<PixelBuffer, LookError>,
+    make: impl FnOnce(Option<(&PixelBuffer, &[Spot])>) -> Result<PixelBuffer, LookError>,
 ) -> Result<Arc<PixelBuffer>, LookError> {
     let Some(lease) = LEASE.with_borrow(Clone::clone) else {
-        return make().map(Arc::new);
+        return make(None).map(Arc::new);
     };
-    if let Some(found) = lease.find_healed(source, healing) {
-        return Ok(found);
-    }
-    let made = Arc::new(make()?);
-    lease.keep_healed(source, healing, &made);
+    let (made, grown) = match lease.find_healed(source, healing) {
+        Some((found, [])) => return Ok(found),
+        Some((kept, tail)) => (make(Some((kept.as_ref(), tail)))?, true),
+        None => (make(None)?, false),
+    };
+    let made = Arc::new(made);
+    lease.keep_healed(source, healing, &made, grown);
     Ok(made)
 }
 

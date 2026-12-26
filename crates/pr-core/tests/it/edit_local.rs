@@ -9,7 +9,7 @@ use pr_core::edit::local::{
 use serde_json::{Value, json};
 
 /// The newest version the format has.
-const ALL: u32 = 6;
+const ALL: u32 = 7;
 
 fn at(x: i32, y: i32) -> Point {
     Point { x, y }
@@ -161,13 +161,13 @@ fn spots_and_brush_round_trip_for_a_build_that_draws_them() {
 
 #[test]
 fn brush_masks_are_stored_as_version_3_and_nothing_newer_is_read() {
-    assert_eq!(NEWEST_LOCALS_VERSION, 6);
+    assert_eq!(NEWEST_LOCALS_VERSION, 7);
     let text = everything().encode().expect("encode");
     assert_eq!(document(&everything())["v"], 3);
     assert_eq!(Locals::decode(text.as_bytes()), Ok(everything()));
     assert_eq!(Locals::decode_for(text.as_bytes(), 2), Err(Unreadable));
     assert_eq!(everything().encode_for(2), Err(EncodeError::Unsupported(3)));
-    assert_eq!(Locals::decode(br#"{"v":7}"#), Err(Unreadable));
+    assert_eq!(Locals::decode(br#"{"v":8}"#), Err(Unreadable));
 }
 
 #[test]
@@ -191,7 +191,7 @@ fn a_version_below_what_the_content_needs_is_unreadable() {
     assert_eq!(read(&value, ALL), Err(Unreadable));
     value["v"] = json!(0);
     assert_eq!(read(&value, ALL), Err(Unreadable));
-    value["v"] = json!(7);
+    value["v"] = json!(8);
     assert_eq!(read(&value, ALL), Err(Unreadable));
 }
 
@@ -467,6 +467,32 @@ fn masks_spots_and_points_over_a_limit_are_refused_not_trimmed() {
         removals: Vec::new(),
     };
     assert_eq!(empty.encode_for(ALL), Err(EncodeError::EmptyStroke));
+}
+
+#[test]
+fn only_more_than_64_spots_need_version_7() {
+    let many = |count: usize| Locals {
+        masks: Vec::new(),
+        spots: vec![spot(SpotMode::Heal); count],
+        removals: Vec::new(),
+    };
+    let one = r#"{"feather":25,"mode":"heal","opacity":100,"radius":1000,"source":[3,4],"target":[1,2]}"#;
+    let text = many(64).encode().expect("encode");
+    assert_eq!(text, format!(r#"{{"spots":[{}],"v":2}}"#, [one; 64].join(",")));
+    assert_eq!(Locals::decode_for(text.as_bytes(), 2), Ok(many(64)));
+
+    assert_eq!(many(65).needed_version(), 7);
+    assert_eq!(many(65).encode_for(6), Err(EncodeError::Unsupported(7)));
+    let mut value = document(&many(65));
+    assert_eq!(value["v"], 7);
+    value["v"] = json!(6);
+    assert_eq!(read(&value, ALL), Err(Unreadable));
+
+    assert_eq!(MAX_SPOTS, 256);
+    let full = many(MAX_SPOTS).encode().expect("encode");
+    assert!(full.len() < MAX_LOCALS_BYTES);
+    assert_eq!(Locals::decode(full.as_bytes()), Ok(many(MAX_SPOTS)));
+    assert_eq!(many(257).encode(), Err(EncodeError::TooManySpots));
 }
 
 #[test]
