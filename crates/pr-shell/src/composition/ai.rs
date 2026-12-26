@@ -13,6 +13,7 @@ use pr_ai::protocol::{Frame, Kind, RunRequest, Tensor, TensorData};
 use pr_app::coordinators::ai::{
     AiAdapter, AiDevice, AiEngine, AiError, AiFeature, AiMemory, AiNoiseRequest, AiStage, AiUnavailable, MIN_AI_BUILD,
 };
+use pr_app::misc::app_log::AppLog;
 use pr_core::ai::models::{self, DiskSpace, ListError, ModelFile, ModelStore};
 use pr_core::edit::blob_store::{BlobKey, BlobStore};
 use pr_core::io::physical::{PhysicalFileSystem, new_guid_n};
@@ -55,6 +56,10 @@ pub trait AiWorker: Send {
     fn is_alive(&self) -> bool;
     /// Ends a running request from another thread.
     fn canceller(&self) -> Box<dyn Fn() + Send>;
+    /// What it said last, without file paths, for the log.
+    fn last_words(&self) -> String {
+        String::new()
+    }
 }
 
 impl AiWorker for AiProcess {
@@ -69,6 +74,10 @@ impl AiWorker for AiProcess {
     fn canceller(&self) -> Box<dyn Fn() + Send> {
         let canceller = AiProcess::canceller(self);
         Box::new(move || canceller.cancel())
+    }
+
+    fn last_words(&self) -> String {
+        self.stderr_tail()
     }
 }
 
@@ -120,6 +129,8 @@ struct Question<'a> {
     tensors: Vec<(&'static str, Tensor)>,
     ones: Vec<ModelInput>,
     optimized: bool,
+    /// See [`RunRequest::lean`].
+    lean: bool,
     /// The first request of its job: a worker found running is then left from an earlier job.
     opening: bool,
 }
@@ -284,6 +295,7 @@ impl WorkerAiEngine {
             inputs,
             ones: question.ones,
             optimized: question.optimized,
+            lean: question.lean,
         };
         let frame = Frame {
             kind: Kind::Run,
@@ -322,6 +334,16 @@ impl WorkerAiEngine {
                 outcome
             });
             check(cancel)?;
+            if !matches!(outcome, Outcome::Done(_) | Outcome::Canceled) {
+                AppLog::global().error(
+                    &format!(
+                        "AI worker, model {}: {outcome:?}. {}",
+                        question.model.id,
+                        worker.last_words()
+                    ),
+                    None,
+                );
+            }
             return match outcome {
                 Outcome::DeviceLost | Outcome::Crashed(_) if left_over => continue,
                 Outcome::Done(reply) => {
@@ -365,6 +387,7 @@ impl WorkerAiEngine {
             tensors: vec![("input_image", picture_tensor(input))],
             ones: Vec::new(),
             optimized: false,
+            lean: true,
             opening: true,
         };
         stage(AiStage::Working { done: 0, total: 1 });
@@ -407,6 +430,7 @@ impl WorkerAiEngine {
                 shape: vec![1, 64, 64],
             }],
             optimized: false,
+            lean: true,
             opening: true,
         };
         stage(AiStage::Working { done: 0, total: 1 });
@@ -462,6 +486,7 @@ impl WorkerAiEngine {
                 ones: Vec::new(),
                 // Loading the model as it is takes 10 to 26 s.
                 optimized: true,
+                lean: false,
                 opening: index == 0,
             };
             let reply = self.ask(question, device, cancel)?;
@@ -502,6 +527,7 @@ impl WorkerAiEngine {
                 tensors: vec![("lin_rec2020", floats([1, 3, side, side], data))],
                 ones: Vec::new(),
                 optimized: false,
+                lean: false,
                 opening: done == 0,
             };
             let reply = self.ask(question, device, cancel)?;

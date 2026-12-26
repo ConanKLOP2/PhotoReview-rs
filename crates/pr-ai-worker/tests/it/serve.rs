@@ -52,6 +52,7 @@ fn serve_greets_refuses_another_file_and_ends_with_its_pipe() {
         inputs: Vec::new(),
         ones: Vec::new(),
         optimized: false,
+        lean: false,
     };
     stdin
         .write_all(&frame(Kind::Run, serde_json::to_string(&request).unwrap()))

@@ -117,6 +117,9 @@ pub struct RunRequest {
     /// Load from, or write, an optimised copy of the model beside it.
     #[serde(default)]
     pub optimized: bool,
+    /// Give memory back while the model runs: slower, for the models that need gigabytes.
+    #[serde(default)]
+    pub lean: bool,
 }
 
 /// Why a run failed, on the first line of a `Failed` frame; the message follows.

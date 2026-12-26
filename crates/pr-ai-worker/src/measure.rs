@@ -309,6 +309,7 @@ pub(crate) fn run(args: &Args, exe_dir: &Path) -> Result<(), Failure> {
         device,
         threads,
         optimized_copy: args.get("optimized").is_some(),
+        lean: args.get("lean").is_some(),
     };
     let opened = session::open(&spec, &mut log)?;
     let mut session = opened.session;

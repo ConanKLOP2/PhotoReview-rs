@@ -431,6 +431,7 @@ fn a_sky_answer_takes_the_query_of_the_sky() {
     let seen = rig.seen.lock().unwrap_or_else(PoisonError::into_inner);
     let request = &seen[0].0;
     assert_eq!(request.inputs, ["pixel_values"]);
+    assert!(request.lean, "gigabytes otherwise");
     assert_eq!(request.ones.len(), 1);
     assert_eq!(request.ones[0].name, "pixel_mask");
     assert_eq!(request.ones[0].shape, [1, 64, 64]);
@@ -485,7 +486,7 @@ fn a_fill_changes_only_the_grown_holes_one_request_each() {
     }
     let seen = rig.seen.lock().unwrap_or_else(PoisonError::into_inner);
     assert_eq!(seen.len(), 2);
-    assert!(seen.iter().all(|(request, _)| request.optimized));
+    assert!(seen.iter().all(|(request, _)| request.optimized && !request.lean));
     assert_eq!(seen[0].0.inputs, ["image", "mask"]);
     assert_eq!(rig.started.load(Ordering::SeqCst), 1);
 }
