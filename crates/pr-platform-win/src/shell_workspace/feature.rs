@@ -2,8 +2,8 @@
 //! the view model, draws the frame (in Classic only the switch button) and runs what its items are clicked for.
 //! Registered after the overlay, so it draws on top, and its mouse handler is inserted first.
 //!
-//! The panels (W6) are read from the view model in a posted refresh only; painting and hit testing use the snapshots, so
-//! a modal dialog that holds the view model is safe.
+//! The panels (W6) are read from the view model in a refresh only (posted; a drag step runs it in its own job);
+//! painting and hit testing use the snapshots, so a modal dialog that holds the view model is safe.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -34,7 +34,7 @@ use pr_l10n::keys::{MAIN_TOOLBAR_OPEN_FOLDER_TOOL_TIP, MAIN_TOOLBAR_SETTINGS_TOO
 use pr_l10n::localizer::Localizer;
 
 use super::input::{WorkspaceHost, WorkspaceInput};
-use super::pace::{DragPacer, Refresh, RefreshNeed};
+use super::pace::{DragPacer, Refresh, RefreshNeed, step_then_refresh};
 use super::paint::{paint, paint_crop, paint_grid, paint_guides, paint_mask, paint_navigator, paint_straighten_grid};
 use super::thumbs::{self, ThumbnailUploads};
 use crate::host::contracts::{ShellWindowApi, WindowMessageHandler};
@@ -366,10 +366,19 @@ impl WorkspaceFeature {
             UiPriority::Background,
             Box::new(move || {
                 if let Some(feature) = weak.upgrade() {
-                    feature.refresh();
+                    feature.posted_refresh();
                 }
             }),
         );
+    }
+
+    /// The posted job: a drag step may have read the panels already.
+    fn posted_refresh(&self) {
+        if self.need.borrow().is_idle() {
+            self.refresh_pending.set(false);
+            return;
+        }
+        self.refresh();
     }
 
     fn shell_snapshot(&self, info: &FrameInfo, layout: &WorkspaceLayout) -> ShellSnapshot {
@@ -832,8 +841,17 @@ impl WorkspaceFeature {
         }
     }
 
-    /// The positions of one frame; several only of a painting brush, which makes one change of them.
+    /// The positions of one frame, and the panels they changed for the same frame.
     fn handle_moves(&self, moves: Vec<(Outcome, Option<RectD>)>) {
+        step_then_refresh(
+            || self.apply_moves(moves),
+            || self.refresh_pending.get(),
+            || self.refresh(),
+        );
+    }
+
+    /// Several positions only of a painting brush, which makes one change of them.
+    fn apply_moves(&self, moves: Vec<(Outcome, Option<RectD>)>) {
         if let [(outcome, item)] = moves[..] {
             self.handle(outcome, item, PointD::default());
             return;

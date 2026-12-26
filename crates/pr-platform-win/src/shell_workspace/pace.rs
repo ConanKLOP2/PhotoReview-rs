@@ -1,7 +1,7 @@
 //! Rust-only (no C# counterpart): how much work follows a change. At most one slider change per frame (step W10) and
 //! one refresh per frame for arriving thumbnails: the newest value replaces the older one until the window's frame clock
 //! ticks. A painting brush is the exception: a frame takes all its positions. And a pan reads only the panels that show
-//! the scroll position again.
+//! the scroll position again. A drag step refreshes in its own job instead of waiting for the posted one.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -100,6 +100,8 @@ pub enum Refresh {
 #[derive(Debug, Default)]
 pub struct RefreshNeed {
     full: bool,
+    /// A viewport layout that no refresh has taken yet, also one that leaves both sizes alone.
+    layout: bool,
     /// Viewport extent and photo size of the last completed full refresh; `None` before it and while one runs.
     done: Option<(SizeD, SizeD)>,
 }
@@ -111,6 +113,7 @@ impl RefreshNeed {
 
     /// A viewport layout: a pan leaves both sizes alone, a zoom or a resize does not.
     pub fn request_layout(&mut self, extent: SizeD, photo: SizeD) {
+        self.layout = true;
         if self.done != Some((extent, photo)) {
             self.full = true;
         }
@@ -118,6 +121,7 @@ impl RefreshNeed {
 
     /// The refresh that starts now.
     pub fn take(&mut self) -> Refresh {
+        self.layout = false;
         if self.full || self.done.is_none() {
             self.begin_full();
             Refresh::Full
@@ -134,6 +138,20 @@ impl RefreshNeed {
 
     pub fn full_done(&mut self, extent: SizeD, photo: SizeD) {
         self.done = Some((extent, photo));
+    }
+
+    /// A full refresh completed and nothing was asked for since: a posted job that is left over has nothing to read.
+    pub fn is_idle(&self) -> bool {
+        !self.full && !self.layout && self.done.is_some()
+    }
+}
+
+/// A drag step, then its refresh in the same job: the posted one runs only after the frame clock, which may draw the
+/// step with the old panels. `pending` is asked after the step; nothing asked for, nothing read.
+pub fn step_then_refresh(step: impl FnOnce(), pending: impl FnOnce() -> bool, refresh: impl FnOnce()) {
+    step();
+    if pending() {
+        refresh();
     }
 }
 
@@ -233,6 +251,57 @@ mod tests {
         need.full_done(EXTENT, PHOTO);
         need.request_layout(EXTENT, PHOTO);
         assert_eq!(need.take(), Refresh::Full);
+    }
+
+    #[test]
+    fn idle_only_after_a_completed_full_refresh_with_no_wish_since() {
+        assert!(!RefreshNeed::default().is_idle());
+        assert!(refreshed().is_idle());
+
+        let mut need = refreshed();
+        need.request_full();
+        assert!(!need.is_idle());
+
+        let wider = SizeD {
+            width: EXTENT.width + 1.0,
+            ..EXTENT
+        };
+        for extent in [EXTENT, wider] {
+            let mut need = refreshed();
+            need.request_layout(extent, PHOTO);
+            assert!(!need.is_idle(), "{extent:?}");
+        }
+
+        let mut need = refreshed();
+        need.begin_full();
+        assert!(!need.is_idle());
+    }
+
+    #[test]
+    fn a_pan_after_an_idle_check_reads_the_viewport_only_and_is_idle_again() {
+        let mut need = refreshed();
+        assert!(need.is_idle());
+        need.request_layout(EXTENT, PHOTO);
+        assert!(!need.is_idle());
+        assert_eq!(need.take(), Refresh::ViewportOnly);
+        assert!(need.is_idle());
+    }
+
+    #[test]
+    fn a_drag_step_refreshes_at_once_only_what_it_asked_for() {
+        for (asks, expected) in [(true, &["step", "refresh"][..]), (false, &["step"][..])] {
+            let pending = Cell::new(false);
+            let calls = RefCell::new(Vec::new());
+            step_then_refresh(
+                || {
+                    calls.borrow_mut().push("step");
+                    pending.set(asks);
+                },
+                || pending.get(),
+                || calls.borrow_mut().push("refresh"),
+            );
+            assert_eq!(*calls.borrow(), expected, "asks {asks}");
+        }
     }
 
     type Handler = Rc<RefCell<FrameHandler>>;
