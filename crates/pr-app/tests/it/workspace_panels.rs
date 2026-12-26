@@ -15,7 +15,7 @@ use pr_app::localization::workspace_texts::{self, WorkspaceText};
 use pr_app::viewmodels::edit::EditParam;
 use pr_app::viewmodels::main::WorkspaceStore;
 use pr_app::workspace::builder::{
-    Built, CHAR_WIDTH, GROUP_FILM, GROUP_RIGHT, HEADER_INDEX, PAD, PanelBuilder, PanelUi,
+    Built, CHAR_WIDTH, GAP, GROUP_FILM, GROUP_RIGHT, HEADER_INDEX, LINE, PAD, PanelBuilder, PanelUi, ROW,
 };
 use pr_app::workspace::frame::{FrameInfo, SWITCH_WIDTH};
 use pr_app::workspace::interact::{Outcome, PointerEvent, PointerMachine};
@@ -267,6 +267,30 @@ fn a_long_text_is_wrapped_into_at_most_three_rows_with_the_whole_on_hover() {
     let tips = built(long).tips;
     assert_eq!(tips.len(), 3);
     assert!(tips.iter().all(|(_, tip)| tip == long));
+}
+
+#[test]
+fn the_lines_of_a_wrapped_text_touch_and_one_gap_follows_them() {
+    let area = RectD {
+        x: 0.0,
+        y: 0.0,
+        width: 100.0,
+        height: 600.0,
+    };
+    let tops = |text: &str| -> Vec<(f64, f64)> {
+        let mut builder = PanelBuilder::new(1, area, "en");
+        builder.wrapped_label([0, 1, 2], text);
+        builder.label(3, "next".to_owned());
+        let items = builder.finish(false).items;
+        items.iter().map(|item| (item.rect.y, item.rect.height)).collect()
+    };
+
+    assert_eq!(
+        tops("one two three four five six seven eight nine ten"),
+        [(0.0, LINE), (LINE, LINE), (2.0 * LINE, LINE), (3.0 * LINE + GAP, ROW)]
+    );
+    assert_eq!(tops("short text"), [(0.0, LINE), (LINE + GAP, ROW)]);
+    assert_eq!(LINE, 16.0);
 }
 
 #[test]

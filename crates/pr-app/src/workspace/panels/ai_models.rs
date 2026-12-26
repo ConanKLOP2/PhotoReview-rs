@@ -46,7 +46,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         let index = at * PER_MODEL;
         out.label(index, ai_texts::model_row(id, *bytes));
         let area: RectD = out.row(ROW);
-        let text = ai_texts::text_for(out.language(), AiText::Remove);
+        let text = ai_texts::text_for(out.language(), AiText::ModelDelete);
         out.push(index + 1, area, ItemKind::Button { text, active: false }, true);
     }
     if snapshot.denoised > 0 {

@@ -15,10 +15,11 @@ use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditSource, render_p
 use pr_app::coordinators::raw_sensor::{RawSensorBackend, RawState};
 use pr_app::input::primitives::{PointD, RectD};
 use pr_app::localization::ai_texts::{self, AiText};
-use pr_app::viewmodels::main::{AiDeps, DEFAULT_NOISE_STRENGTH, WorkspaceStore};
-use pr_app::workspace::builder::PanelBuilder;
+use pr_app::viewmodels::edit::RawField;
+use pr_app::viewmodels::main::{AiDeps, AiNoiseView, AiOfferView, AiPanelView, DEFAULT_NOISE_STRENGTH, WorkspaceStore};
+use pr_app::workspace::builder::{Built, PanelBuilder};
 use pr_app::workspace::interact::Outcome;
-use pr_app::workspace::panels::{self, PanelKind, ShellSnapshot};
+use pr_app::workspace::panels::{self, PanelKind, ShellSnapshot, develop, raw};
 use pr_app::workspace::scene::{ItemKind, SceneItem};
 use pr_core::ai::models::{DiskSpace, DownloadRequest, ModelFile, ModelStore, ModelTransport};
 use pr_core::edit::blob_store::{Blob, BlobKey, BlobKind, BlobShape, BlobStore};
@@ -534,6 +535,10 @@ fn the_new_texts_differ_in_both_languages() {
 
 /// The items of the panel `kind` in a narrow column.
 fn items(env: &MainEnv, kind: PanelKind) -> Vec<SceneItem> {
+    built(env, kind).items
+}
+
+fn built(env: &MainEnv, kind: PanelKind) -> Built {
     let area = RectD {
         x: 0.0,
         y: 0.0,
@@ -543,14 +548,28 @@ fn items(env: &MainEnv, kind: PanelKind) -> Vec<SceneItem> {
     let snapshot = panels::read(kind, &env.vm, &ShellSnapshot::default());
     let mut builder = PanelBuilder::new(kind.owner(), area, "en");
     panels::build(&snapshot, &mut builder);
-    builder.finish(false).items
+    builder.finish(false)
+}
+
+fn tip_of(built: &Built, item: &SceneItem) -> Option<String> {
+    let found = built.tips.iter().find(|(id, _)| *id == item.id);
+    found.map(|(_, tip)| tip.clone())
+}
+
+/// The whole texts of the wrapped lines, one for each line.
+fn line_texts(built: &Built) -> Vec<String> {
+    let labels = built
+        .items
+        .iter()
+        .filter(|item| matches!(item.kind, ItemKind::Label { .. }));
+    labels.filter_map(|item| tip_of(built, item)).collect()
 }
 
 fn button(items: &[SceneItem], text: AiText) -> Option<SceneItem> {
     let label = en(text);
     items
         .iter()
-        .find(|item| matches!(&item.kind, ItemKind::Button { text, .. } if *text == label))
+        .find(|item| matches!(&item.kind, ItemKind::Button { text, .. } | ItemKind::Primary { text } if *text == label))
         .cloned()
 }
 
@@ -596,7 +615,7 @@ fn the_raw_panel_runs_remakes_and_removes_the_noise_reduction() {
     click(&mut rig.env, AiText::MakeAgain);
     assert_eq!(rig.engine.calls.load(Ordering::SeqCst), 2);
 
-    click(&mut rig.env, AiText::Remove);
+    click(&mut rig.env, AiText::NoiseTakeOff);
     assert_eq!(held(&rig.env), None);
 }
 
@@ -803,4 +822,195 @@ fn a_download_left_behind_is_shown_with_the_masks() {
     rig.env.vm.toggle_edit_mode();
 
     assert!(masks(&rig.env).is_some());
+}
+
+#[test]
+fn an_idle_raw_shows_the_button_above_its_only_line() {
+    let rig = rig();
+    let estimate = rig.env.vm.ai_noise_view().expect("a RAW").estimate;
+    assert_eq!(estimate.len(), 2, "the time and the disk space");
+
+    let built = built(&rig.env, PanelKind::Raw);
+    let run = button(&built.items, AiText::NoiseReduce).expect("the button");
+    assert!(matches!(run.kind, ItemKind::Primary { .. }) && run.enabled);
+    let lines = line_texts(&built);
+    assert!(
+        !lines.is_empty() && lines.iter().all(|line| *line == estimate[0]),
+        "{lines:?}"
+    );
+    let labels = built
+        .items
+        .iter()
+        .filter(|item| matches!(item.kind, ItemKind::Label { .. }));
+    for label in labels {
+        assert!(label.rect.y >= run.rect.y + run.rect.height, "{label:?}");
+    }
+    let about = [
+        en(AiText::NoiseStrongOnly),
+        en(AiText::NoiseSensorToo),
+        estimate[1].clone(),
+    ];
+    assert_eq!(tip_of(&built, &run), Some(about.join(". ")));
+}
+
+#[test]
+fn a_reduced_raw_has_no_hint_and_take_off_stays_while_it_is_made_again() {
+    let mut rig = rig();
+    reduce(&mut rig.env);
+    let estimate = rig.env.vm.ai_noise_view().expect("a RAW").estimate;
+
+    let shown = built(&rig.env, PanelKind::Raw);
+    let again = button(&shown.items, AiText::MakeAgain).expect("make again");
+    let off = button(&shown.items, AiText::NoiseTakeOff).expect("take off");
+    assert!(again.enabled);
+    let about = [en(AiText::NoiseStrongOnly), estimate[1].clone(), estimate[0].clone()].join(". ");
+    assert_eq!(tip_of(&shown, &again), Some(about));
+    let hints = [en(AiText::NoiseStrongOnly), estimate[0].clone(), estimate[1].clone()];
+    assert!(line_texts(&shown).iter().all(|line| !hints.contains(line)));
+
+    start_and_hold_the_job(&mut rig.env);
+    let busy = built(&rig.env, PanelKind::Raw);
+    let again = button(&busy.items, AiText::MakeAgain).expect("make again");
+    assert!(!again.enabled);
+    let held = button(&busy.items, AiText::NoiseTakeOff).expect("take off");
+    assert_eq!(held.rect, off.rect);
+}
+
+#[test]
+fn the_state_line_moves_neither_the_sensor_sliders_nor_the_panels_below() {
+    let shown = |state: Option<String>| {
+        let snapshot = raw::Snapshot {
+            content: Some(raw::Content::Switch {
+                target: develop::Target {
+                    photo: "a.cr3".to_owned(),
+                    folder_epoch: 1,
+                    gesture: 1,
+                },
+                text: "switch".to_owned(),
+                on: true,
+                enabled: true,
+                tip: "tip".to_owned(),
+                reason: None,
+                state,
+                rows: RawField::ALL.into_iter().map(|_| ("row".to_owned(), 0)).collect(),
+                noise: None,
+            }),
+        };
+        let area = RectD {
+            x: 0.0,
+            y: 0.0,
+            width: 220.0,
+            height: 3000.0,
+        };
+        let mut builder = PanelBuilder::new(PanelKind::Raw.owner(), area, "en");
+        raw::build(&snapshot, &mut builder);
+        builder.finish(false)
+    };
+    let sliders = |built: &Built| -> Vec<RectD> {
+        let sliders = built
+            .items
+            .iter()
+            .filter(|item| matches!(item.kind, ItemKind::Slider { .. }));
+        sliders.map(|item| item.rect).collect()
+    };
+    let state = "a state long enough to be wrapped into more than one line of the panel".to_owned();
+
+    let without = shown(None);
+    let short = shown(Some("short".to_owned()));
+    let long = shown(Some(state.clone()));
+
+    assert_eq!(sliders(&long).len(), RawField::ALL.len());
+    assert_eq!(sliders(&long), sliders(&without));
+    // The panels below start where this one ends.
+    assert_eq!(short.height, without.height);
+    assert_eq!(long.height, without.height);
+    assert_eq!(line_texts(&without), Vec::<String>::new());
+    assert_eq!(line_texts(&short), ["short"]);
+    assert!(line_texts(&long).len() > 1);
+}
+
+#[test]
+fn the_question_about_the_noise_model_keeps_the_warning_above_it() {
+    let mut rig = rig();
+    rig.engine.missing.store(true, Ordering::SeqCst);
+    reduce(&mut rig.env);
+
+    let built = built(&rig.env, PanelKind::Raw);
+
+    let download = button(&built.items, AiText::Download).expect("the question");
+    let warning = en(AiText::NoiseStrongOnly);
+    let lines: Vec<&SceneItem> = built
+        .items
+        .iter()
+        .filter(|item| tip_of(&built, item).as_ref() == Some(&warning))
+        .collect();
+    assert!(!lines.is_empty());
+    assert!(lines.iter().all(|line| line.rect.y < download.rect.y), "{lines:?}");
+}
+
+#[test]
+fn no_two_items_of_the_raw_panel_share_a_code() {
+    let long = "a text long enough to be wrapped into all of its three lines in a narrow panel".to_owned();
+    let offer = AiOfferView {
+        lines: vec![long.clone(); 7],
+        download: true,
+    };
+    // Each case: the reason, the strength and the question or the progress.
+    for (reason, strength, asked) in [
+        (None, Some(50), true),
+        (Some(long.clone()), Some(50), true),
+        (None, None, false),
+        (None, None, true),
+    ] {
+        let snapshot = raw::Snapshot {
+            content: Some(raw::Content::Switch {
+                target: develop::Target {
+                    photo: "a.cr3".to_owned(),
+                    folder_epoch: 1,
+                    gesture: 1,
+                },
+                text: "switch".to_owned(),
+                on: true,
+                enabled: true,
+                tip: "tip".to_owned(),
+                reason,
+                state: Some(long.clone()),
+                rows: RawField::ALL.into_iter().map(|_| ("row".to_owned(), 0)).collect(),
+                noise: Some(Box::new(AiNoiseView {
+                    strength,
+                    estimate: vec![long.clone(), long.clone()],
+                    turns_on_sensor: true,
+                    status: AiPanelView {
+                        offer: asked.then(|| offer.clone()),
+                        progress: (!asked).then(|| long.clone()),
+                        note: Some(long.clone()),
+                    },
+                })),
+            }),
+        };
+        let area = RectD {
+            x: 0.0,
+            y: 0.0,
+            width: 220.0,
+            height: 3000.0,
+        };
+        let mut builder = PanelBuilder::new(PanelKind::Raw.owner(), area, "en");
+        raw::build(&snapshot, &mut builder);
+        let items = builder.finish(false).items;
+        let mut seen = std::collections::HashSet::new();
+        for item in &items {
+            assert!(seen.insert(item.id.index), "{item:?}");
+        }
+    }
+}
+
+#[test]
+fn the_question_about_the_noise_model_has_the_counted_lines() {
+    let mut rig = rig();
+    rig.engine.missing.store(true, Ordering::SeqCst);
+    reduce(&mut rig.env);
+
+    let offer = rig.env.vm.ai_noise_view().and_then(|view| view.status.offer);
+    // The codes of the RAW panel count on it.
+    assert_eq!(offer.map(|offer| offer.lines.len()), Some(7));
 }

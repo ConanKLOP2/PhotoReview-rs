@@ -579,9 +579,11 @@ fn the_question_with_long_texts_stays_inside_the_panel_without_overlap() {
         let (area, items) = panel(&rig.env, language);
         for text in [AiText::Download, AiText::InstallFromFile, AiText::Cancel] {
             let label = ai_texts::text_for(language, text);
-            let found = items
-                .iter()
-                .any(|item| matches!(&item.kind, ItemKind::Button { text, .. } if *text == label));
+            let found = items.iter().any(|item| match &item.kind {
+                ItemKind::Primary { text: found } => text == AiText::Download && *found == label,
+                ItemKind::Button { text: found, .. } => text != AiText::Download && *found == label,
+                _ => false,
+            });
             assert!(found, "{language}: {label}");
         }
         for (at, item) in items.iter().enumerate() {
@@ -595,6 +597,15 @@ fn the_question_with_long_texts_stays_inside_the_panel_without_overlap() {
                 assert!(apart, "{language}: {item:?} over {other:?}");
             }
         }
+    }
+}
+
+#[test]
+fn the_three_removals_have_labels_of_their_own() {
+    for language in ["en", "vi"] {
+        let [run, noise, model] = [AiText::RemoveRun, AiText::NoiseTakeOff, AiText::ModelDelete]
+            .map(|text| ai_texts::text_for(language, text));
+        assert!(run != noise && noise != model && run != model, "{language}");
     }
 }
 
@@ -685,7 +696,9 @@ fn click(env: &mut MainEnv, kind: PanelKind, text: AiText, nth: usize) {
     let label = ai_texts::text_for("en", text);
     let item = items_of(env, kind)
         .into_iter()
-        .filter(|item| matches!(&item.kind, ItemKind::Button { text, .. } if *text == label))
+        .filter(
+            |item| matches!(&item.kind, ItemKind::Button { text, .. } | ItemKind::Primary { text } if *text == label),
+        )
         .nth(nth)
         .unwrap_or_else(|| panic!("no button {label}"));
     let outcome = Outcome::Click {
@@ -882,7 +895,7 @@ fn the_remove_button_removes_the_model_of_its_row() {
     rig.env.vm.ai_models_want(true);
     settle(&mut rig.env);
 
-    click(&mut rig.env, PanelKind::AiModels, AiText::Remove, 1);
+    click(&mut rig.env, PanelKind::AiModels, AiText::ModelDelete, 1);
     settle(&mut rig.env);
 
     assert!(!rig.store.folder().join("sky.onnx").exists());

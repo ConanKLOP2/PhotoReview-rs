@@ -24,6 +24,7 @@ use super::layout::{Chrome, WorkspaceLayout, WorkspaceModule, WorkspaceView};
 use super::toolbar::{cell_size as tool_cell, rating as tool_rating, sort as tool_sort, zoom as tool_zoom};
 
 pub mod ai_models;
+mod ai_status;
 pub mod collections;
 pub mod colour_mix;
 pub mod crop;

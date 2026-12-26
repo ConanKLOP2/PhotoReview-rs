@@ -14,9 +14,9 @@ use crate::viewmodels::main::{
 };
 use crate::workspace::builder::{GAP, PanelBuilder, ROW};
 use crate::workspace::interact::Outcome;
+use crate::workspace::panels::ai_status::{self, AI_CANCEL_CODE, DOWNLOAD_CODE, INSTALL_CODE};
 use crate::workspace::panels::develop::{self, Target};
-use crate::workspace::panels::masks::{self, AI_CANCEL_CODE, DOWNLOAD_CODE, INSTALL_CODE};
-use crate::workspace::panels::{ShellSnapshot, edit_rows};
+use crate::workspace::panels::{ShellSnapshot, edit_rows, masks};
 use crate::workspace::scene::ItemKind;
 
 /// The item codes, below the ones of the AI status; those of a row add its index.
@@ -32,7 +32,6 @@ const FEATHER_LABEL_CODE: u32 = 9;
 const FEATHER_CODE: u32 = 10;
 const REMAKE_CODE: u32 = 11;
 const HINT_CODE: u32 = 12;
-const WAIT_CODE: u32 = 15;
 /// Three rows for each warning.
 const WARNING_CODE: u32 = 18;
 const SELECT_CODE: u32 = 32;
@@ -172,9 +171,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
 fn build_tool(tool: &Tool, target: &Target, out: &mut PanelBuilder<'_>) {
     let text = |out: &PanelBuilder<'_>, text| ai_texts::text_for(out.language(), text);
     let hint = text(out, AiText::RemoveHint);
-    masks::wrapped(out, target, HINT_CODE, &hint);
-    let wait = text(out, AiText::RemoveWait);
-    masks::wrapped(out, target, WAIT_CODE, &wait);
+    ai_status::wrapped(out, target, HINT_CODE, &hint);
     let ids = (target.index(SIZE_LABEL_CODE), target.index(SIZE_CODE));
     masks::slider(
         out,
@@ -195,16 +192,18 @@ fn build_tool(tool: &Tool, target: &Target, out: &mut PanelBuilder<'_>) {
         true,
     );
     if tool.painted {
-        masks::wide_button(out, target.index(CLEAR_CODE), AiText::ClearPaint);
-        masks::wide_button(out, target.index(RUN_CODE), AiText::Remove);
+        ai_status::wide_button(out, target.index(CLEAR_CODE), AiText::ClearPaint);
+        ai_status::primary_button(out, target.index(RUN_CODE), AiText::RemoveRun, true);
+        let wait = text(out, AiText::RemoveWait);
+        out.tooltip(target.index(RUN_CODE), wait);
     }
     // Below the buttons: a warning that comes up while painting must not move them under the mouse.
     for (first, &warning) in (WARNING_CODE..).step_by(3).zip(&tool.warnings) {
         let line = text(out, warning);
-        masks::wrapped(out, target, first, &line);
+        ai_status::wrapped(out, target, first, &line);
     }
     if let Some(ai) = &tool.ai {
-        masks::build_ai_status(ai, target, out);
+        ai_status::build_ai_status(ai, target, out);
     }
 }
 
@@ -257,7 +256,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         masks::button(out, target.index(DELETE_CODE + at), delete, text, false);
         if row.stale && STALE_CODE + 3 * at < STALE_END {
             let text = ai_texts::text_for(out.language(), AiText::RemoveStale);
-            masks::wrapped(out, target, STALE_CODE + 3 * at, &text);
+            ai_status::wrapped(out, target, STALE_CODE + 3 * at, &text);
         }
     }
     if let Some(selected) = &snapshot.selected {
@@ -272,7 +271,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             (0, LOCAL_FEATHER_MAX),
         );
         if snapshot.available {
-            masks::wide_button(out, target.index(REMAKE_CODE), AiText::MakeAgain);
+            ai_status::wide_button(out, target.index(REMAKE_CODE), AiText::MakeAgain);
         }
     }
 }

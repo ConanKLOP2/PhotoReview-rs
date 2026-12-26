@@ -862,7 +862,7 @@ fn click(env: &mut MainEnv, label: &str) {
     let (_, snapshot, items) = panel(env, "en");
     let item = items
         .into_iter()
-        .find(|item| matches!(&item.kind, ItemKind::Button { text, .. } if text == label))
+        .find(|item| matches!(&item.kind, ItemKind::Button { text, .. } | ItemKind::Primary { text } if text == label))
         .unwrap_or_else(|| panic!("no button {label}"));
     let outcome = Outcome::Click {
         id: item.id,
@@ -882,7 +882,7 @@ fn click(env: &mut MainEnv, label: &str) {
 fn the_panel_removes_what_is_painted_and_stays_without_overlap() {
     let mut rig = rig();
     dab(&mut rig.env, 0.5, 0.5);
-    click(&mut rig.env, &ai_texts::text_for("en", AiText::Remove));
+    click(&mut rig.env, &ai_texts::text_for("en", AiText::RemoveRun));
     assert_eq!(rig.env.vm.removals().len(), 1);
     dab(&mut rig.env, 0.5, 0.5);
 
@@ -891,13 +891,13 @@ fn the_panel_removes_what_is_painted_and_stays_without_overlap() {
         for text in [
             AiText::RemoveTool,
             AiText::ClearPaint,
-            AiText::Remove,
+            AiText::RemoveRun,
             AiText::MakeAgain,
         ] {
             let label = ai_texts::text_for(language, text);
             let found = items
                 .iter()
-                .any(|item| matches!(&item.kind, ItemKind::Button { text, .. } if *text == label));
+                .any(|item| matches!(&item.kind, ItemKind::Button { text, .. } | ItemKind::Primary { text } if *text == label));
             assert!(found, "{language}: {label}");
         }
         for (at, item) in items.iter().enumerate() {
@@ -915,6 +915,59 @@ fn the_panel_removes_what_is_painted_and_stays_without_overlap() {
 
     click(&mut rig.env, &ai_texts::text_for("en", AiText::RemoveTool));
     assert!(!rig.env.vm.is_removing());
+}
+
+#[test]
+fn the_remove_tool_keeps_one_short_hint_and_the_wait_on_its_buttons() {
+    let mut rig = rig();
+    dab(&mut rig.env, 0.5, 0.5);
+    // 220 DIP of panel leave 34 characters a line.
+    for (language, lines) in [("en", 2), ("vi", 1)] {
+        let area = RectD {
+            x: 0.0,
+            y: 0.0,
+            width: 220.0,
+            height: 3000.0,
+        };
+        let snapshot = panels::read(PanelKind::Removal, &rig.env.vm, &ShellSnapshot::default());
+        let mut builder = PanelBuilder::new(PanelKind::Removal.owner(), area, language);
+        panels::build(&snapshot, &mut builder);
+        let built = builder.finish(false);
+        let tips: HashMap<_, _> = built.tips.into_iter().collect();
+        let tip = |item: &SceneItem| tips.get(&item.id).cloned();
+        let hint = Some(ai_texts::text_for(language, AiText::RemoveHint));
+        let wait = Some(ai_texts::text_for(language, AiText::RemoveWait));
+
+        let of_text: Vec<Option<String>> = built
+            .items
+            .iter()
+            .filter(|item| matches!(item.kind, ItemKind::Label { .. }))
+            .map(tip)
+            .filter(Option::is_some)
+            .collect();
+        assert_eq!(of_text, vec![hint; lines], "{language}");
+
+        let label = ai_texts::text_for(language, AiText::RemoveRun);
+        let run = built
+            .items
+            .iter()
+            .find(|item| matches!(&item.kind, ItemKind::Primary { text } if *text == label))
+            .expect("the main button");
+        assert_eq!(tip(run), wait, "{language}");
+        let label = ai_texts::text_for(language, AiText::RemoveTool);
+        let tool = built
+            .items
+            .iter()
+            .find(|item| matches!(&item.kind, ItemKind::Button { text, .. } if *text == label))
+            .expect("the button of the tool");
+        assert_eq!(tip(tool), wait, "{language}");
+        let primary = built
+            .items
+            .iter()
+            .filter(|item| matches!(item.kind, ItemKind::Primary { .. }))
+            .count();
+        assert_eq!(primary, 1, "{language}");
+    }
 }
 
 #[test]
