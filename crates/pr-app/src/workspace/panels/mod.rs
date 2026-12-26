@@ -49,6 +49,7 @@ pub mod mask_overlay;
 pub mod masks;
 pub mod navigator;
 pub mod neutral_pick;
+pub mod perspective;
 pub mod photo_info;
 pub mod presets;
 pub mod rating;
@@ -227,6 +228,7 @@ registry! {
     Effects => effects, Right;
     Lens => lens, Right;
     Geometry => geometry, Right;
+    Perspective => perspective, Right;
     Masks => masks, Right;
     History => history, Right;
     PhotoInfo => photo_info, Right;
@@ -275,6 +277,7 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
                 | PanelKind::Effects
                 | PanelKind::Lens
                 | PanelKind::Geometry
+                | PanelKind::Perspective
                 | PanelKind::History
                 | PanelKind::Masks
                 | PanelKind::Crop

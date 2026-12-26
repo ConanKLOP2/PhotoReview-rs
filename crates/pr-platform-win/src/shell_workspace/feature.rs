@@ -681,7 +681,7 @@ impl WorkspaceFeature {
                     effects::keep_scroll(&mut self.ui.borrow_mut(), &view_model, pressed);
                 }
             }
-            PanelAction::Grading(_) => {
+            PanelAction::Grading(_) | PanelAction::Perspective(_) => {
                 inner.update_view_model(|vm| panels::apply(vm, &action));
                 look_rows::keep_scroll(&mut self.ui.borrow_mut());
             }

@@ -1,7 +1,7 @@
 //! Rust-only (no C# counterpart): the crop frame over the photo (`docs/WORKSPACE-PLAN.md`, W15): an area that moves the
 //! frame, four edges and four corners. It takes every pointer press inside the image area while it is open. The window
-//! paints it ([`frame_rects`]); its items are invisible. It also says where the grid of a held straighten slider lies
-//! ([`Snapshot::grid`]), which takes no press.
+//! paints it ([`frame_rects`]); its items are invisible. It also says where the grid of a held straighten or
+//! perspective slider lies ([`Snapshot::grid`]), which takes no press.
 
 use crate::input::primitives::{PointD, RectD};
 use crate::viewmodels::edit::EditParam;
@@ -9,8 +9,8 @@ use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
 use crate::workspace::builder::PanelBuilder;
 use crate::workspace::crop::CropPart;
 use crate::workspace::interact::Outcome;
-use crate::workspace::panels::ShellSnapshot;
 use crate::workspace::panels::develop::Target;
+use crate::workspace::panels::{PanelKind, ShellSnapshot};
 use crate::workspace::scene::ItemKind;
 
 /// How far an edge can be grabbed, across; a corner takes a square of twice this.
@@ -30,7 +30,7 @@ pub struct Frame {
 pub struct Snapshot {
     /// `None` without the frame, and until the whole photo is on screen.
     pub frame: Option<Frame>,
-    /// The photo in viewport coordinates while the straighten slider is held: a grid lies over it.
+    /// The photo in viewport coordinates while the straighten or a perspective slider is held: a grid lies over it.
     pub grid: Option<RectD>,
 }
 
@@ -76,10 +76,11 @@ pub fn read(vm: &MainViewModel, shell: &ShellSnapshot) -> Snapshot {
             },
         })
     };
-    let straightening = vm.edit_drag_param() == Some(EditParam::Straighten);
+    let aligning =
+        vm.edit_drag_param() == Some(EditParam::Straighten) || vm.edit_drag_panel() == Some(PanelKind::Perspective);
     Snapshot {
         frame: frame(),
-        grid: (placed && straightening).then_some(photo),
+        grid: (placed && aligning).then_some(photo),
     }
 }
 

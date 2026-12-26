@@ -7,7 +7,7 @@ use crate::input::primitives::RectD;
 use crate::localization::feature_texts::{self, FeatureText};
 use crate::localization::look_texts::{self, LookText};
 use crate::localization::workspace_texts::{self, WorkspaceText};
-use crate::viewmodels::edit::{EditParam, LookField, RawField};
+use crate::viewmodels::edit::{EditParam, LookField, RawField, perspective_moves};
 use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
 use crate::workspace::builder::{PanelBuilder, ROW, hashed_index};
 use crate::workspace::interact::Outcome;
@@ -192,6 +192,11 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
     if before.develop.grain != after.develop.grain && only_grain == *after {
         return look_label(language, before, after, LookText::Grain);
     }
+    let mut only_perspective = before.clone();
+    only_perspective.geometry.perspective = after.geometry.perspective;
+    if before.geometry.perspective != after.geometry.perspective && only_perspective == *after {
+        return look_label(language, before, after, LookText::PanelPerspective);
+    }
     // Without corner light there is no midpoint: taking the light away is one change.
     let midpoint_dropped = before.lens.falloff != 0 && after.lens.falloff == 0;
     let (crop, values): (Vec<EditParam>, Vec<EditParam>) = EditParam::ALL
@@ -205,7 +210,7 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
             )
         });
     let crop_changed = before.crop != after.crop;
-    // A turn, the switch of the lens database, grading and grain have no parameter of their own.
+    // A turn, the switch of the lens database, grading, grain and perspective have no parameter of their own.
     let other = before.geometry.turns != after.geometry.turns
         || before.lens.database != after.lens.database
         || LookField::ALL
@@ -237,14 +242,18 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
     }
 }
 
-/// A change of colour grading or grain only: the one value that changed, else `name`.
+/// A change of colour grading, grain or perspective only: the one value that changed, else `name`.
 fn look_label(language: &str, before: &EditRecipe, after: &EditRecipe, name: LookText) -> String {
     // Without an amount there is no size or roughness: taking the grain away is one change.
     let grain_dropped = before.develop.grain.amount != 0 && after.develop.grain.amount == 0;
+    // Nor an offset without a moved picture.
+    let offset_dropped =
+        perspective_moves(before.geometry.perspective) && !perspective_moves(after.geometry.perspective);
     let changed: Vec<LookField> = LookField::ALL
         .into_iter()
         .filter(|field| field.value(before) != field.value(after))
         .filter(|field| !(grain_dropped && matches!(field, LookField::GrainSize | LookField::GrainRoughness)))
+        .filter(|field| !(offset_dropped && matches!(field, LookField::PerspOffsetX | LookField::PerspOffsetY)))
         .collect();
     match changed.as_slice() {
         &[field] => look_texts::text_for(

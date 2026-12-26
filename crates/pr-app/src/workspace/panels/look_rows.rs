@@ -5,7 +5,7 @@ use pr_core::edit::recipe::EditRecipe;
 
 use crate::input::primitives::RectD;
 use crate::localization::look_texts::{self, LookText};
-use crate::viewmodels::edit::LookField;
+use crate::viewmodels::edit::{LookField, perspective_moves};
 use crate::viewmodels::main::{ChangeSet, MainViewModel};
 use crate::workspace::builder::{GROUP_RIGHT, PanelBuilder, PanelUi};
 use crate::workspace::interact::Outcome;
@@ -29,7 +29,7 @@ pub struct LookRow {
     pub field: LookField,
     pub text: String,
     pub value: i32,
-    /// Size and roughness have nothing to change without grain.
+    /// Size and roughness have nothing to change without grain, an offset nothing without a moved picture.
     pub enabled: bool,
 }
 
@@ -58,10 +58,17 @@ pub(super) fn rows(vm: &MainViewModel, recipe: &EditRecipe, fields: &[LookField]
                     value,
                     enabled: match field {
                         LookField::GrainSize | LookField::GrainRoughness => recipe.develop.grain.amount > 0,
+                        LookField::PerspOffsetX | LookField::PerspOffsetY => {
+                            perspective_moves(recipe.geometry.perspective)
+                        }
                         LookField::Grade(..)
                         | LookField::GradeBlending
                         | LookField::GradeBalance
-                        | LookField::GrainAmount => true,
+                        | LookField::GrainAmount
+                        | LookField::PerspVertical
+                        | LookField::PerspHorizontal
+                        | LookField::PerspAspect
+                        | LookField::PerspScale => true,
                     },
                 }
             })
