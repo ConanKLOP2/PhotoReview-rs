@@ -1,5 +1,6 @@
 //! Rust-only: the worker process of the local AI tools. The worker starts inside a job object that ends it with the
-//! app, inherits its three pipe handles and nothing else, and gets a minimal environment. Every wait has a limit.
+//! app and inherits its three pipe handles and nothing else; the serving worker gets a minimal environment. Every
+//! wait has a limit.
 
 use std::ffi::{OsStr, c_void};
 use std::fs::File;
@@ -205,13 +206,24 @@ impl AiProcess {
 
     /// Starts `PhotoReviewAi.exe serve` of `folder`, which must be absolute.
     pub fn start(folder: &Path) -> io::Result<Self> {
+        Self::launch(folder, &[OsStr::new("serve")], Some(environment()))
+    }
+
+    /// Starts `PhotoReviewAi.exe adapters --out <out>` of `folder`, which must be absolute. Dropping the value ends
+    /// the worker and every program it started. It gets the app's environment, for the Windows queries it runs.
+    pub fn list_adapters(folder: &Path, out: &Path) -> io::Result<Self> {
+        let args = [OsStr::new("adapters"), OsStr::new("--out"), out.as_os_str()];
+        Self::launch(folder, &args, None)
+    }
+
+    fn launch(folder: &Path, args: &[&OsStr], environment: Option<Vec<u16>>) -> io::Result<Self> {
         if !folder.is_absolute() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "the worker folder must be absolute",
             ));
         }
-        let started = spawn(folder)?;
+        let started = spawn(folder, args, environment.as_deref())?;
         let shared = Arc::new(Shared {
             job: started.job,
             process: started.process,
@@ -344,6 +356,11 @@ impl AiProcess {
     /// Whether the process has ended, waiting at most `limit`.
     pub fn wait_exit(&self, limit: Duration) -> bool {
         self.shared.wait(limit)
+    }
+
+    /// The exit code of a process that ends within `limit`.
+    pub fn exit_code(&self, limit: Duration) -> Option<u32> {
+        self.shared.wait(limit).then(|| self.shared.exit_code())
     }
 
     /// The end of the worker's stderr without file paths, fit for a log.
@@ -514,7 +531,8 @@ fn environment() -> Vec<u16> {
     block
 }
 
-fn spawn(folder: &Path) -> io::Result<Started> {
+/// `args` hold no quote and do not end in a backslash. Without `environment` the app's own is inherited.
+fn spawn(folder: &Path, args: &[&OsStr], environment: Option<&[u16]>) -> io::Result<Started> {
     let program = folder.join(WORKER_EXE);
     let (child_stdin, stdin) = pipe()?;
     let (stdout, child_stdout) = pipe()?;
@@ -540,9 +558,14 @@ fn spawn(folder: &Path) -> io::Result<Started> {
     // A file name cannot hold a quote, so quoting the path is enough.
     let mut command = vec![u16::from(b'"')];
     command.extend(program.as_os_str().encode_wide());
-    command.extend("\" serve\0".encode_utf16());
+    command.push(u16::from(b'"'));
+    for arg in args {
+        command.extend(" \"".encode_utf16());
+        command.extend(arg.encode_wide());
+        command.push(u16::from(b'"'));
+    }
+    command.push(0);
     let directory = wide(folder.as_os_str());
-    let block = environment();
     let mut info = PROCESS_INFORMATION::default();
     // As late as possible: until they close, any program started with inherited handles gets them too.
     for end in [&child_stdin, &child_stdout, &child_stderr] {
@@ -559,7 +582,7 @@ fn spawn(folder: &Path) -> io::Result<Started> {
             None,
             true,
             CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
-            Some(block.as_ptr().cast::<c_void>()),
+            environment.map(|block| block.as_ptr().cast::<c_void>()),
             PCWSTR(directory.as_ptr()),
             (&raw const startup).cast::<STARTUPINFOW>(),
             &mut info,

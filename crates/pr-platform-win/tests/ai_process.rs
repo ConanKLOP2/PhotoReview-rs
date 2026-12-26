@@ -37,12 +37,58 @@ mod windows_tests {
 
     /// A process that holds the output pipes of the worker after it, until the job ends it.
     #[allow(clippy::zombie_processes)]
-    fn leave_a_child() {
+    fn leave_a_child() -> u32 {
         Command::new(std::env::current_exe().unwrap())
             .arg("linger")
             .stdin(Stdio::null())
             .spawn()
-            .unwrap();
+            .unwrap()
+            .id()
+    }
+
+    /// The `adapters` command. A file named `hang` gets the id of a child, and the command never ends.
+    fn fake_adapters(out: &Path) {
+        if out.file_stem().is_some_and(|name| name == "hang") {
+            let part = out.with_extension("part");
+            std::fs::write(&part, leave_a_child().to_string()).unwrap();
+            std::fs::rename(part, out).unwrap();
+            std::thread::sleep(HANG);
+        } else {
+            std::fs::write(out, "listed").unwrap();
+        }
+    }
+
+    /// Whether the process `id` is gone within `GONE`.
+    fn ends_by_id(id: u32) -> bool {
+        // SAFETY: a plain query by process id; the handle is closed below.
+        let Ok(process) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, id) }) else {
+            // Already gone.
+            return true;
+        };
+        // SAFETY: `process` is the handle just opened.
+        let waited = unsafe { WaitForSingleObject(process, GONE.as_millis() as u32) };
+        // SAFETY: closed once, after its last use.
+        let _ = unsafe { CloseHandle(process) };
+        waited == WAIT_OBJECT_0
+    }
+
+    fn the_adapter_query_runs_and_ends_with_its_children(folder: &Path) {
+        // The space tests the quoting of the path.
+        let listed = folder.join("listed adapters.json");
+        let query = AiProcess::list_adapters(folder, &listed).unwrap();
+        assert_eq!(query.exit_code(LIMIT), Some(0));
+        assert_eq!(std::fs::read_to_string(&listed).unwrap(), "listed");
+
+        let hang = folder.join("hang.json");
+        let query = AiProcess::list_adapters(folder, &hang).unwrap();
+        let since = Instant::now();
+        while !hang.exists() && since.elapsed() < GONE {
+            std::thread::yield_now();
+        }
+        let child: u32 = std::fs::read_to_string(&hang).unwrap().parse().unwrap();
+        assert_eq!(query.exit_code(Duration::ZERO), None);
+        drop(query);
+        assert!(ends_by_id(child), "the child outlived the query");
     }
 
     fn fake_worker() {
@@ -251,16 +297,7 @@ mod windows_tests {
             .unwrap();
         assert!(output.status.success());
         let id: u32 = String::from_utf8(output.stdout).unwrap().trim().parse().unwrap();
-        // SAFETY: a plain query by process id; the handle is closed below.
-        let Ok(worker) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, id) }) else {
-            // Already gone.
-            return;
-        };
-        // SAFETY: `worker` is the handle just opened.
-        let waited = unsafe { WaitForSingleObject(worker, GONE.as_millis() as u32) };
-        // SAFETY: closed once, after its last use.
-        let _ = unsafe { CloseHandle(worker) };
-        assert_eq!(waited, WAIT_OBJECT_0, "the worker outlived the app");
+        assert!(ends_by_id(id), "the worker outlived the app");
     }
 
     pub(crate) fn main() {
@@ -269,6 +306,7 @@ mod windows_tests {
             Some("serve") => return fake_worker(),
             Some("linger") => return std::thread::sleep(HANG),
             Some("abandon") => return abandon(Path::new(&arguments[1])),
+            Some("adapters") => return fake_adapters(Path::new(&arguments[2])),
             _ => {}
         }
         // What `cargo test` may pass: nothing here is ignored, and a name filters.
@@ -277,7 +315,7 @@ mod windows_tests {
         }
         let filter = arguments.iter().find(|a| !a.starts_with('-'));
         let root = worker_folder();
-        let tests: [Case; 9] = [
+        let tests: [Case; 10] = [
             (
                 "answers_several_requests_and_ends_when_dropped",
                 answers_several_requests_and_ends_when_dropped,
@@ -305,6 +343,10 @@ mod windows_tests {
                 a_relative_or_empty_folder_starts_nothing,
             ),
             ("the_worker_ends_with_the_app", the_worker_ends_with_the_app),
+            (
+                "the_adapter_query_runs_and_ends_with_its_children",
+                the_adapter_query_runs_and_ends_with_its_children,
+            ),
         ];
         for (name, test) in tests {
             if filter.is_none_or(|f| name.contains(f.as_str())) {
