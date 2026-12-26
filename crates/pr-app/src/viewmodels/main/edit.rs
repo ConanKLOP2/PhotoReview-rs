@@ -970,6 +970,8 @@ impl MainViewModel {
             Held::Param(param) => Some(edit_rows::panel_of(param)),
             Held::Raw(_) | Held::NoiseStrength => Some(PanelKind::Raw),
             Held::Look(field) => Some(field.panel()),
+            // The sliders of a spot are held as mask sliders, in a panel of their own.
+            Held::MaskSlider if self.is_spotting() => Some(PanelKind::Retouch),
             Held::MaskSlider => Some(PanelKind::Masks),
             Held::RemovalSlider => Some(PanelKind::Removal),
             Held::MaskShape => None,

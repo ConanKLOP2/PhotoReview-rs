@@ -170,6 +170,8 @@ pub enum ReviewCommandType {
     CurveDelete = 68,
     /// Rust-only: light and colour from the photo itself, of the photo in Develop or of the selection.
     AutoTone = 69,
+    /// Rust-only: opens or closes the spot tool of the workspace Develop.
+    ToggleSpot = 70,
 }
 
 impl ReviewCommandType {
@@ -177,7 +179,7 @@ impl ReviewCommandType {
     /// Recycle, RunAction, Undo, MoveToFolder, CopyToFolder, ToggleInfoOverlay, Fullscreen, ToggleCompare, ClickZoom,
     /// ToggleKeepZoom, OpenFolder, CustomZoom, ToggleCaptureMember, Refresh, OpenInDefaultEditor, RenameFile; and for the
     /// Rust-only SetRating, SetFlag, SetLabel, ToggleQuickCollection, MarkForSurvey, ToggleSurvey, SurveyPrevious,
-    /// SurveyNext, SurveyDrop, ExportJpeg, ToggleEdit, EditSelect, EditReset, EditTurn, AddKeywords, MaskKey, ApplyMetadataTemplate, GuideKey, CurveDelete, AutoTone, and every workspace
+    /// SurveyNext, SurveyDrop, ExportJpeg, ToggleEdit, EditSelect, EditReset, EditTurn, AddKeywords, MaskKey, ApplyMetadataTemplate, GuideKey, CurveDelete, AutoTone, ToggleSpot, and every workspace
     /// command except GridMove and CellSize. Every other kind is false, EditAdjust included (`[` and `]` repeat).
     pub fn ignores_auto_repeat(self) -> bool {
         matches!(
@@ -233,6 +235,7 @@ impl ReviewCommandType {
                 | Self::GuideKey
                 | Self::CurveDelete
                 | Self::AutoTone
+                | Self::ToggleSpot
         )
     }
 
@@ -504,6 +507,8 @@ impl ReviewCommand {
     pub const PASTE_EDITS: Self = Self::new(ReviewCommandType::PasteEdits);
     /// Rust-only: Ctrl+U in the workspace.
     pub const AUTO_TONE: Self = Self::new(ReviewCommandType::AutoTone);
+    /// Rust-only: Q in the workspace Develop.
+    pub const TOGGLE_SPOT: Self = Self::new(ReviewCommandType::ToggleSpot);
     pub const EDIT_UNDO: Self = Self::new(ReviewCommandType::EditUndo);
     pub const SELECT_ALL: Self = Self::new(ReviewCommandType::SelectAll);
     pub const EDIT_REDO: Self = Self::new(ReviewCommandType::EditRedo);
