@@ -419,18 +419,24 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_query_that_does_not_end_is_given_up() {
-        use std::process::{Command, Stdio};
-        use std::time::Duration;
+        use std::process::Command;
+        use std::time::{Duration, Instant};
 
         let mut echo = Command::new("cmd");
         echo.args(["/d", "/c", "echo", "ok"]);
         let printed = super::output_within(&mut echo, Duration::from_secs(60));
         assert_eq!(printed.as_deref().map(<[u8]>::trim_ascii), Some(&b"ok"[..]));
 
-        // Waits for a line on a pipe that nobody writes to.
-        let mut stuck = Command::new("cmd");
-        stuck.args(["/d", "/c", "set /p x="]).stdin(Stdio::piped());
+        // Runs about ten minutes unless killed, whatever `wait` does to its pipes. Not through `cmd`, so that the kill
+        // reaches it.
+        let mut stuck = Command::new("ping");
+        stuck.args(["-n", "600", "127.0.0.1"]);
+        let started = Instant::now();
         assert_eq!(super::output_within(&mut stuck, Duration::ZERO), None);
+        assert!(
+            started.elapsed() < Duration::from_secs(300),
+            "the process was waited for, not killed"
+        );
     }
 
     #[test]
