@@ -3,9 +3,11 @@
 //! Providers are LAZY: each closure builds a new decoder when `DefaultImageDecoderFactory` calls it. Pure: no `windows` crate or `unsafe`.
 use std::error::Error;
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use pr_core::abstractions::SourceReader;
+use pr_core::abstractions::{FileSystem, SourceReader};
+use pr_core::edit::blob_store::BlobStore;
 use pr_core::model::enums::DecoderBackend;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::DecodeRequest;
@@ -13,11 +15,12 @@ use pr_imaging::decoder_traits::{DecodeError, ImageDecoder, PlatformImageCodec};
 use pr_imaging::develop::{ProfileRefusal, ProfileState};
 use pr_imaging::factory::DecoderProvider;
 use pr_imaging::memory_headroom::MemoryInfoSource;
-use pr_imaging::raw_linear::{HighlightMode, LinearImage, LinearRawDecoder};
+use pr_imaging::raw_linear::{Denoise, DenoisedError, DenoisedSource, HighlightMode, LinearImage, LinearRawDecoder};
 use pr_imaging_raw::dng_opcodes::read_lens_profile;
 use pr_imaging_raw::header_source::SourceRawHeaderSource;
 use pr_imaging_raw::{RawFormat, RawPreviewFallback};
 use pr_libraw::decoder::{LibRawApi, LibRawDecoder};
+use pr_platform_win::wic::base_picture::{BaseError, apply_denoised};
 use pr_platform_win::wic::decoder::WicDirectDecoder;
 use pr_turbojpeg::decoder::{FineScaler, TurboJpegDecoder, TurboJpegTexts};
 
@@ -201,12 +204,36 @@ impl LinearRawDecoder for ProfiledLinear {
     }
 }
 
+/// Rust-only: the denoised pictures of the RAWs in the blob store.
+struct StoredDenoised(BlobStore);
+
+impl DenoisedSource for StoredDenoised {
+    fn mix(
+        &self,
+        noise: Denoise,
+        image: &mut LinearImage,
+        highlight: HighlightMode,
+        cancel: &CancelToken,
+    ) -> Result<(), DenoisedError> {
+        apply_denoised(&self.0, noise.base, image, highlight, noise.strength, cancel).map_err(|error| match error {
+            BaseError::Canceled => DenoisedError::Canceled,
+            other => DenoisedError::Unusable(other.to_string()),
+        })
+    }
+}
+
+/// The reader of the denoised pictures kept in `folder`; reads nothing until a photo has one.
+pub fn denoised_source(file_system: Arc<dyn FileSystem>, folder: PathBuf) -> Arc<dyn DenoisedSource> {
+    Arc::new(StoredDenoised(BlobStore::new(file_system, folder)))
+}
+
 /// Rust-only: what "develop from sensor data" needs; without LibRaw it carries the reason of the probe.
-pub fn raw_sensor_backend(deps: &DecoderDeps, libraw: &ProbeFn) -> RawSensorBackend {
+pub fn raw_sensor_backend(deps: &DecoderDeps, libraw: &ProbeFn, denoised: Arc<dyn DenoisedSource>) -> RawSensorBackend {
     let probed = libraw();
     RawSensorBackend {
         decoder: linear_decoder(deps),
         memory: Arc::clone(&deps.memory_info),
+        denoised: Some(denoised),
         unavailable: (!probed.available).then(|| probed.reason.unwrap_or_default()),
     }
 }

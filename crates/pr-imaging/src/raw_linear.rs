@@ -2,6 +2,7 @@
 //!
 //! The trait lives here because `pr-app` does not depend on `pr-libraw`, which implements it.
 
+use pr_core::edit::blob_store::BlobKey;
 use pr_core::sync::CancelToken;
 
 use crate::decode_types::DecodeRequest;
@@ -29,6 +30,43 @@ pub struct LinearImage {
     /// `sample / 65535 * scale` is the linear value with `1.0` = display white. Above `1.0` is recoverable highlight
     /// data; `1.0` for [`HighlightMode::Clip`].
     pub scale: f32,
+}
+
+/// The stored denoised picture of a RAW (`crate::ai::base_file`) and how much of it shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Denoise {
+    pub base: BlobKey,
+    /// `0..=100`.
+    pub strength: u8,
+}
+
+impl Denoise {
+    /// The part of `noise` that changes the sensor data: a strength of 0 reads nothing.
+    #[must_use]
+    pub fn visible(noise: Option<Self>) -> Option<Self> {
+        noise.filter(|noise| noise.strength > 0)
+    }
+}
+
+/// Why no denoised picture was mixed in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DenoisedError {
+    Canceled,
+    /// Missing, damaged, or not made from data of this size and highlight mode: the detail, for the log.
+    Unusable(String),
+}
+
+/// Where the denoised pictures are stored.
+pub trait DenoisedSource: Send + Sync {
+    /// Mixes the picture of `noise` into `image`, which was decoded with `highlight`. After an error the image is to
+    /// be thrown away. Reads files: call it on a worker only.
+    fn mix(
+        &self,
+        noise: Denoise,
+        image: &mut LinearImage,
+        highlight: HighlightMode,
+        cancel: &CancelToken,
+    ) -> Result<(), DenoisedError>;
 }
 
 /// A decoder that can give the sensor data of a RAW file.

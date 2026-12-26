@@ -13,7 +13,7 @@ use pr_app::coordinators::develop::{
 };
 use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
 use pr_app::coordinators::merge::{MergeFailure, MergeRequest, MergeStage, Merged, Merger};
-use pr_app::coordinators::raw_sensor::{RawSensorBackend, RawState};
+use pr_app::coordinators::raw_sensor::{NOISE_BASE_LOST, RawSensorBackend, RawState};
 use pr_app::input::primitives::PointD;
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
 use pr_app::viewmodels::edit::{EditParam, RawField};
@@ -21,8 +21,9 @@ use pr_app::viewmodels::main::{MaskKind, WorkspaceStore};
 use pr_app::viewport::fit::ZoomDetailRefreshResult;
 use pr_app::workspace::layout::WorkspaceView;
 use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, raw};
+use pr_core::edit::blob_store::BlobKey;
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Range, RangeKind, Shape, Spot, SpotMode};
-use pr_core::edit::recipe::{EditRecipe, LensRecipe, RawRecipe};
+use pr_core::edit::recipe::{AiNoise, EditRecipe, LensRecipe, RawRecipe};
 use pr_core::edit::store::Fingerprint;
 use pr_core::library::json_store::StoreError;
 use pr_core::model::LoadingMode;
@@ -176,6 +177,7 @@ fn backend(linear: &Arc<Linear>, unavailable: Option<&str>) -> RawSensorBackend 
             total_available: 8 * GIB,
             load: 0,
         }),
+        denoised: None,
         unavailable: unavailable.map(str::to_owned),
     }
 }
@@ -1185,4 +1187,23 @@ fn a_lens_profile_that_is_on_can_be_switched_off_whatever_the_file_says() {
             "{state:?}"
         );
     }
+}
+
+#[test]
+fn a_photo_whose_denoised_picture_cannot_be_read_is_not_developed_without_it_and_says_so() {
+    let recipe = EditRecipe {
+        ai_noise: Some(Arc::new(AiNoise {
+            base: BlobKey::parse(&"ab".repeat(32)).expect("key"),
+            model: "rawnind".to_owned(),
+            version: "1".to_owned(),
+            strength: 60,
+        })),
+        ..from_sensor()
+    };
+
+    let rig = Rig::new(&["a.cr3"], None, &[("a.cr3", recipe)]);
+
+    assert_eq!(rig.developed(), None);
+    assert_eq!(rig.state(), Some(RawState::Failed(NOISE_BASE_LOST.to_owned())));
+    assert!(rig.env.vm.status_text().contains(NOISE_BASE_LOST));
 }

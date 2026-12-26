@@ -3,6 +3,7 @@
 //! current UI language code, English for every other language (like `theme::texts`). A sidecar is called the same as in
 //! `pr_core::file_actions::companion_texts` ("sidecar" / "tệp đi kèm").
 
+use crate::coordinators::raw_sensor::NOISE_BASE_LOST;
 use crate::viewmodels::edit::{CROP_RATIOS, EditParam, MixAxis, MixBand, RawField};
 use pr_core::edit::recipe::LENS_MIDPOINT_LIMIT;
 use pr_imaging::develop::ProfileRefusal;
@@ -320,6 +321,8 @@ pub enum FeatureText<'a> {
     RawFailed {
         reason: &'a str,
     },
+    /// The reason of a photo whose stored noise reduction picture cannot be mixed in; also of its refused export.
+    RawNoiseLost,
     /// Menu entry that opens and closes edit mode.
     EditModeEntry,
     CopyEdit,
@@ -968,6 +971,7 @@ pub fn english(text: FeatureText<'_>) -> String {
         FeatureText::RawFailed { reason } => {
             format!("Not developed from sensor data, the preview is shown: {reason}")
         }
+        FeatureText::RawNoiseLost => NOISE_BASE_LOST.to_owned(),
         FeatureText::EditModeEntry => "Edit mode".to_owned(),
         FeatureText::CopyEdit => "Copy edit settings".to_owned(),
         FeatureText::PasteEdit => "Paste edit settings".to_owned(),
@@ -1187,6 +1191,7 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
         FeatureText::RawFailed { reason } => {
             format!("Chưa phát triển được từ dữ liệu cảm biến, đang hiện ảnh xem trước: {reason}")
         }
+        FeatureText::RawNoiseLost => "ảnh khử nhiễu đã lưu bị mất, hỏng hoặc không khớp với ảnh này".to_owned(),
         FeatureText::EditModeEntry => "Chế độ chỉnh sửa".to_owned(),
         FeatureText::CopyEdit => "Sao chép thông số chỉnh".to_owned(),
         FeatureText::PasteEdit => "Dán thông số chỉnh".to_owned(),
@@ -1453,6 +1458,7 @@ mod tests {
             FeatureText::RawDeveloping,
             FeatureText::RawReduced,
             FeatureText::RawFailed { reason: "R." },
+            FeatureText::RawNoiseLost,
             FeatureText::EditPanelRow {
                 param: EditParam::Exposure,
                 value: -5,

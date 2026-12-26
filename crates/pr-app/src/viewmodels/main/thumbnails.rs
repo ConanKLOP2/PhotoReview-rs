@@ -27,13 +27,14 @@ use pr_core::metadata::{Flag, Label};
 use pr_core::sync::CancelToken;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 use pr_imaging::decode_types::PlatformImage;
-use pr_imaging::develop::{LensProfile, RawRecipe, RenderScale};
+use pr_imaging::develop::{LensProfile, RenderScale};
 use pr_imaging::pixels::PixelBuffer;
 
 use super::state::{ChangeSet, MainViewModel};
 use super::workspace::{WorkspaceEvent, workspace_change};
 use crate::coordinators::develop::{EditAnswer, EditLook};
 use crate::coordinators::lens_lookup::LensFound;
+use crate::coordinators::raw_sensor::BaseValues;
 use crate::coordinators::thumbnail_loader::{ThumbEvent, ThumbRequest, ThumbnailLoader};
 use crate::coordinators::zoom_detail::catch_job;
 
@@ -135,7 +136,7 @@ struct CellWork {
     path: String,
     /// The thumbnail, or the developed picture of `developed`.
     pixels: Arc<PixelBuffer>,
-    developed: Option<RawRecipe>,
+    developed: Option<BaseValues>,
     profile: Option<Arc<LensProfile>>,
     /// The look this window knows.
     look: Option<EditLook>,
@@ -323,10 +324,10 @@ impl MainViewModel {
             let mut profile = None;
             let pixels = match look.as_ref().filter(|look| look.raw.is_on()) {
                 // Never the preview: it would pass for the developed photo.
-                Some(look) => match self.presenter.raw_thumbnail(path, &look.raw) {
+                Some(look) => match self.presenter.raw_thumbnail(path, &BaseValues::of(look)) {
                     Some((made, lens)) => {
                         kept.insert(key.clone());
-                        developed = Some(look.raw);
+                        developed = Some(BaseValues::of(look));
                         profile = lens;
                         Some(made)
                     }
@@ -449,7 +450,7 @@ impl MainViewModel {
                         let drawable = look.filter(|look| {
                             !drawn
                                 && if look.raw.is_on() {
-                                    developed == Some(look.raw)
+                                    developed == Some(BaseValues::of(look))
                                 } else {
                                     developed.is_none()
                                 }
@@ -557,7 +558,7 @@ impl MainViewModel {
         let Some(look) = self.cell_look(path) else {
             return Some(pixels);
         };
-        if look.raw.is_on() && self.presenter.raw_thumbnail(path, &look.raw).is_none() {
+        if look.raw.is_on() && self.presenter.raw_thumbnail(path, &BaseValues::of(&look)).is_none() {
             return Some(pixels);
         }
         let drawn = state.edited.get(&ignore_case_key(path));
@@ -571,8 +572,9 @@ impl MainViewModel {
             quick: self.quick_holds(path),
             marked: self.survey_marks.contains(path),
             edited: look.is_some(),
-            raw_pending: look
-                .is_some_and(|look| look.raw.is_on() && self.presenter.raw_thumbnail(path, &look.raw).is_none()),
+            raw_pending: look.is_some_and(|look| {
+                look.raw.is_on() && self.presenter.raw_thumbnail(path, &BaseValues::of(&look)).is_none()
+            }),
             ..PhotoBadge::default()
         };
         if !self.rating_enabled() {

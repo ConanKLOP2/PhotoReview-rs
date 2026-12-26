@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
+use pr_app::coordinators::raw_sensor::RawSensorBackend;
 use pr_app::input::key_id::KeyId;
 use pr_app::input::primitives::{KeyModifiers, PointD, RectD};
 use pr_app::input::review_command::ReviewCommand;
@@ -23,7 +24,8 @@ use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::WorkspaceView;
 use pr_app::workspace::panels::{self, PanelKind, ShellSnapshot};
 use pr_app::workspace::scene::ItemKind;
-use pr_core::edit::recipe::EditRecipe;
+use pr_core::edit::blob_store::BlobKey;
+use pr_core::edit::recipe::{AiNoise, EditRecipe, RawRecipe};
 use pr_core::edit::store::{EditBatch, EditTarget, EditUpdate, Fingerprint, PhotoIdentity};
 use pr_core::library::json_store::StoreError;
 use pr_core::model::enums::DecoderBackend;
@@ -37,8 +39,11 @@ use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::RenderScale;
 use pr_imaging::develop::auto::{auto_balance, auto_tone};
 use pr_imaging::develop::neutral::WhiteBalance;
+use pr_imaging::develop::raw_base::make_base;
 use pr_imaging::develop::render::LookError;
+use pr_imaging::memory_headroom::MemoryInfo;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
+use pr_imaging::raw_linear::{Denoise, DenoisedError, DenoisedSource, HighlightMode, LinearImage, LinearRawDecoder};
 
 use crate::support::main_env::{EnvOptions, MainEnv};
 use crate::support::preview_fakes::lock;
@@ -518,4 +523,133 @@ fn a_window_close_stops_an_auto_of_the_selection() {
     assert_eq!(edits.writes.load(Ordering::SeqCst), 0);
     assert_eq!(edits.recipe("a.jpg"), stored());
     assert!(!env.vm.is_file_action_in_progress());
+}
+
+/// A dim grey ramp of sensor data.
+fn ramp() -> LinearImage {
+    LinearImage {
+        width: 64,
+        height: 2,
+        rgb: (0..64 * 2 * 3).map(|at: u16| 1_000 + (at / 3 % 64) * 48).collect(),
+        scale: 1.0,
+    }
+}
+
+struct Ramp;
+
+impl LinearRawDecoder for Ramp {
+    fn decode_linear(
+        &self,
+        _request: &DecodeRequest,
+        _highlight: HighlightMode,
+        _cancel: &CancelToken,
+    ) -> Result<LinearImage, DecodeError> {
+        Ok(ramp())
+    }
+}
+
+/// Makes the data four times as light; the picture of strength 13 is lost.
+#[derive(Default)]
+struct Brighter(Mutex<Vec<u8>>);
+
+impl DenoisedSource for Brighter {
+    fn mix(
+        &self,
+        noise: Denoise,
+        image: &mut LinearImage,
+        _highlight: HighlightMode,
+        _cancel: &CancelToken,
+    ) -> Result<(), DenoisedError> {
+        lock(&self.0).push(noise.strength);
+        if noise.strength == 13 {
+            return Err(DenoisedError::Unusable("gone".to_owned()));
+        }
+        for sample in &mut image.rgb {
+            *sample = sample.saturating_mul(4);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn auto_for_the_selection_measures_the_denoised_data_and_nothing_without_it() {
+    let names = ["a.cr3", "b.cr3", "c.cr3"];
+    let plain = EditRecipe {
+        raw: RawRecipe {
+            source: 1,
+            ..RawRecipe::default()
+        },
+        ..EditRecipe::default()
+    };
+    let denoised = |strength: u8| EditRecipe {
+        ai_noise: Some(Arc::new(AiNoise {
+            base: BlobKey::parse(&"ab".repeat(32)).expect("key"),
+            model: "rawnind".to_owned(),
+            version: "1".to_owned(),
+            strength,
+        })),
+        ..plain.clone()
+    };
+    let edits = Arc::new(Edits::default());
+    edits.set("a.cr3", denoised(100));
+    edits.set("b.cr3", denoised(13));
+    edits.set("c.cr3", plain.clone());
+    let source = Arc::new(Brighter::default());
+    let mut env = MainEnv::with_options(EnvOptions {
+        decoder: Arc::new(SceneDecoder {
+            scene: Scene::DimWarm,
+            broken: None,
+        }),
+        ..EnvOptions::default()
+    });
+    let renderer: ToneRenderer =
+        Arc::new(|_: &PlatformImage, _: &EditLook, _: RenderScale, _: &CancelToken| Ok::<_, LookError>(None));
+    env.vm.set_develop(Arc::clone(&edits) as Arc<dyn EditSource>, renderer);
+    env.vm.set_raw_sensor(RawSensorBackend {
+        decoder: Arc::new(Ramp),
+        memory: Arc::new(|| MemoryInfo {
+            total_available: 1 << 33,
+            load: 0,
+        }),
+        denoised: Some(Arc::clone(&source) as Arc<dyn DenoisedSource>),
+        unavailable: None,
+    });
+    env.vm.set_workspace_store(
+        Arc::new(NoWorkspaceFile),
+        WorkspaceSettings {
+            layout: LayoutChoice::Workspace,
+            ..WorkspaceSettings::default()
+        },
+    );
+    let (folder, _) = env.images("album", &names);
+    env.open(&folder);
+    env.vm.show_view(WorkspaceView::Grid);
+    env.settle();
+    let epoch = env.vm.folder_load_epoch();
+    let third = env.vm.catalog().paths()[2].clone();
+    env.vm.select_photo(&third, epoch, SelectKind::Range);
+    env.settle();
+
+    choose_auto(&mut env);
+    env.settle();
+
+    let measured = |image: LinearImage, recipe: &EditRecipe| {
+        let base = make_base(&image, &recipe.raw, i64::MAX).expect("base");
+        auto_tone(&base, &EditLook::of(recipe), &CancelToken::new()).expect("measured")
+    };
+    let mut bright = ramp();
+    for sample in &mut bright.rgb {
+        *sample *= 4;
+    }
+    let expected = measured(bright, &plain);
+    assert_ne!(expected, measured(ramp(), &plain), "the two can be told apart");
+    assert_eq!(edits.recipe("a.cr3").exposure, expected.exposure);
+    assert_eq!(edits.recipe("b.cr3"), denoised(13));
+    assert_eq!(edits.recipe("c.cr3").exposure, measured(ramp(), &plain).exposure);
+    let mut mixed = lock(&source.0).clone();
+    mixed.sort_unstable();
+    // The render of the photo on screen mixes too: which strengths were asked for is what counts here.
+    mixed.dedup();
+    assert_eq!(mixed, [13, 100]);
+    assert_eq!(env.vm.status_text(), batch_edit_texts::summary("en", 2, 0, 1));
 }

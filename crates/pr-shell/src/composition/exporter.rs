@@ -24,11 +24,11 @@ use pr_app::coordinators::export::{
     ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter, fit_longest_side,
 };
 use pr_app::coordinators::lens_lookup::{LensAnswers, LensFound, LensRefusal};
+use pr_app::misc::app_log::AppLog;
 use pr_core::abstractions::{FileSystem, SourceReadPriority};
 use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_raw_path};
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::Watermark;
-use pr_core::edit::recipe::RawRecipe;
 use pr_core::edit::store::identify;
 use pr_core::metadata::{TextValues, XmpError, export_sidecar_text, merge_export_text};
 use pr_core::sync::CancelToken;
@@ -38,7 +38,7 @@ use pr_imaging::develop::raw_base::{make_base, make_base16, reduce_rgb16, sensor
 use pr_imaging::develop::render::{LookError, render_look_owned};
 use pr_imaging::develop::{LensProfile, Look, ProfileState, RenderScale};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
-use pr_imaging::raw_linear::{HighlightMode, LinearImage, LinearRawDecoder};
+use pr_imaging::raw_linear::{Denoise, DenoisedError, DenoisedSource, HighlightMode, LinearImage, LinearRawDecoder};
 use pr_imaging::service::{PreviewImage, PreviewImageService};
 use pr_imaging::watermark::{WatermarkRaster, stamp, stamp16};
 use pr_platform_win::wic::export::{
@@ -209,6 +209,7 @@ pub struct WicJpegExporter {
     full_raw: FullRawDecode,
     cached: CachedBytes,
     linear: Option<Arc<dyn LinearRawDecoder>>,
+    denoised: Option<Arc<dyn DenoisedSource>>,
     lens: Option<Arc<LensAnswers>>,
     renderer: ExportRenderer,
     encoder: PhotoEncoder,
@@ -267,6 +268,7 @@ impl WicJpegExporter {
             full_raw,
             cached,
             linear: None,
+            denoised: None,
             lens: None,
             renderer: Box::new(render_look_owned),
             encoder: Box::new(encode_photo),
@@ -278,6 +280,15 @@ impl WicJpegExporter {
     pub fn with_linear(self, linear: Arc<dyn LinearRawDecoder>) -> Self {
         Self {
             linear: Some(linear),
+            ..self
+        }
+    }
+
+    /// The stored denoised pictures, for an edit that names one. Without them such an edit is not exported.
+    #[must_use]
+    pub fn with_denoised(self, denoised: Arc<dyn DenoisedSource>) -> Self {
+        Self {
+            denoised: Some(denoised),
             ..self
         }
     }
@@ -395,10 +406,12 @@ impl WicJpegExporter {
         Ok((image, bytes, preview_only))
     }
 
-    /// The sensor data of the RAW at `path`, with the decoder and the request that read it.
+    /// The sensor data of the RAW at `path` with the picture of `noise` mixed in, with the decoder and the request
+    /// that read it. Both depths of an export get their data here.
     fn decode_sensor(
         &self,
         path: &str,
+        noise: Option<Denoise>,
         cancel: &CancelToken,
     ) -> Result<(&dyn LinearRawDecoder, DecodeRequest, LinearImage), ExportFailure> {
         let linear = self
@@ -410,26 +423,39 @@ impl WicJpegExporter {
         let decoded = linear.decode_linear(&request, HighlightMode::Blend, cancel);
         // A cancel wins over whatever the decode ended with.
         check(cancel)?;
-        let image = decoded.map_err(decode_failure).map_err(|failure| {
+        let mut image = decoded.map_err(decode_failure).map_err(|failure| {
             if matches!(failure, ExportFailure::Decode(_)) && !self.file_system.file_exists(Path::new(path)) {
                 ExportFailure::PhotoMissing
             } else {
                 failure
             }
         })?;
+        if let Some(noise) = Denoise::visible(noise) {
+            let source = self.denoised.as_ref().ok_or(ExportFailure::NoiseBase)?;
+            let mixed = source.mix(noise, &mut image, HighlightMode::Blend, cancel);
+            check(cancel)?;
+            mixed.map_err(|error| match error {
+                DenoisedError::Canceled => ExportFailure::Canceled,
+                DenoisedError::Unusable(detail) => {
+                    AppLog::global().error(&format!("The noise reduction picture was not used: {detail}"), None);
+                    ExportFailure::NoiseBase
+                }
+            })?;
+        }
         Ok((&**linear, request, image))
     }
 
-    /// The full-size base of a RAW developed with `recipe` from its sensor data, the bytes of the file, and the lens
-    /// profile of the file when `recipe` asks for it.
+    /// The full-size base of a RAW developed with the sensor values and denoised picture of `look`, the bytes of the file, and the lens
+    /// profile of the file when `look` asks for it.
     fn read_sensor(
         &self,
         path: &str,
-        recipe: &RawRecipe,
+        look: &Look,
         fresh: bool,
         cancel: &CancelToken,
     ) -> Result<(PixelBuffer, SourceBytes, Option<Arc<LensProfile>>), ExportFailure> {
-        let (linear, request, image) = self.decode_sensor(path, cancel)?;
+        let recipe = &look.raw;
+        let (linear, request, image) = self.decode_sensor(path, look.noise, cancel)?;
         // An export without the correction the screen showed would be another picture.
         let profile = if recipe.profile > 0 {
             match linear.lens_profile(&request, image.width, image.height) {
@@ -503,8 +529,12 @@ impl WicJpegExporter {
         let versioned = requests.iter().any(|request| request.version.is_some());
         let sidecar = self.sidecar_texts(path)?;
         // A request with sensor values is loaded alone (`export_each`).
-        if let Some(raw) = requests.iter().map(|request| request.edit.raw).find(RawRecipe::is_on) {
-            let (base, source, profile) = self.read_sensor(path, &raw, versioned, cancel)?;
+        if let Some(look) = requests
+            .iter()
+            .map(|request| &request.edit)
+            .find(|look| look.raw.is_on())
+        {
+            let (base, source, profile) = self.read_sensor(path, look, versioned, cancel)?;
             Self::check_picture(&source, requests)?;
             return Ok(Loaded {
                 pixels: Arc::new(base),
@@ -682,7 +712,7 @@ impl WicJpegExporter {
         stage(ExportStage::Reading);
         check(cancel)?;
         let sidecar = self.sidecar_texts(path)?;
-        let (_, _, image) = self.decode_sensor(path, cancel)?;
+        let (_, _, image) = self.decode_sensor(path, request.edit.noise, cancel)?;
         let source = self.bytes_of(path, request.version.is_some())?;
         Self::check_picture(&source, std::slice::from_ref(request))?;
         let exif = self.exif_of(path, &sidecar, &source)?;

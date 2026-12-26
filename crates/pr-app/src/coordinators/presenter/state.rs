@@ -12,7 +12,6 @@ use pr_core::abstractions::{FileStat, FileSystem, UiScheduler};
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::diagnostics::metrics::ReviewMetrics;
-use pr_core::edit::recipe::RawRecipe;
 use pr_core::io::navigation_stat::NavigationStatWorker;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::model::LoadingMode;
@@ -42,7 +41,7 @@ use crate::viewmodels::survey::SurveyViewModel;
 use crate::coordinators::develop::{DevelopLoader, Developed, EditLook, EditSource, Shown, ToneRenderer};
 use crate::coordinators::lens_lookup::{LensAnswers, LensBackend};
 use crate::coordinators::multi_detail::MultiDetailLoader;
-use crate::coordinators::raw_sensor::{RawSensorBackend, RawState};
+use crate::coordinators::raw_sensor::{BaseValues, RawSensorBackend, RawState};
 
 use super::compare_pair::{BusyRetryDelay, ComparePairCache, default_busy_retry_delay};
 use super::missing::MissingRun;
@@ -836,13 +835,13 @@ impl ImagePresenter {
         self.develop.raw_profile(&self.clock)
     }
 
-    /// Rust-only: the developed base of `path` with `recipe` and the lens profile of the file, when this session made one.
+    /// Rust-only: the developed base of `path` with `values` and the lens profile of the file, when this session made one.
     pub(crate) fn raw_thumbnail(
         &self,
         path: &str,
-        recipe: &RawRecipe,
+        values: &BaseValues,
     ) -> Option<(Arc<PixelBuffer>, Option<Arc<LensProfile>>)> {
-        self.develop.raw_sensor()?.thumbnail(&ignore_case_key(path), recipe)
+        self.develop.raw_sensor()?.thumbnail(&ignore_case_key(path), values)
     }
 
     /// Rust-only: what reads the sensor base of the photo on screen on a worker.

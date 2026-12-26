@@ -8,6 +8,12 @@
 //! canceled when the photo is left, not when a render job of the photo is replaced. A failure is kept until the photo
 //! is left. There is no fallback: a photo that cannot be developed is reported, never developed from its preview.
 //!
+//! A look with a denoised picture ([`Denoise`]) has that mixed into the sensor data right after the decode, so the data,
+//! its bases and its thumbnail belong to one picture and strength: another one decodes again. For a drag of the strength
+//! a reduced pair of the data, without the picture and with all of it, is kept beside it; when memory is to be saved
+//! there is none, and a drag shows the held strength until the rest. A picture that cannot be mixed in is a failure of
+//! its own ([`NOISE_BASE_LOST`]): the photo is never developed without it in silence.
+//!
 //! The lens profile of the file is read with its sensor data and goes with every base made from it. What a file says
 //! about it is remembered per photo, as a photo seen again may be shown without a decode.
 
@@ -16,16 +22,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pr_core::abstractions::SourceReadPriority;
+use pr_core::edit::blob_store::BlobKey;
 use pr_core::edit::recipe::RawRecipe;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest};
 use pr_imaging::decoder_traits::DecodeError;
 use pr_imaging::develop::proxy::shrink;
-use pr_imaging::develop::raw_base::{make_base, reduce_linear};
-use pr_imaging::develop::{LensProfile, ProfileState};
+use pr_imaging::develop::raw_base::{blend_linear, make_base, reduce_linear};
+use pr_imaging::develop::{LensProfile, Look, ProfileState};
 use pr_imaging::memory_headroom::{MemoryInfoSource, has_headroom_from};
 use pr_imaging::pixels::PixelBuffer;
-use pr_imaging::raw_linear::{HighlightMode, LinearImage, LinearRawDecoder};
+use pr_imaging::raw_linear::{Denoise, DenoisedError, DenoisedSource, HighlightMode, LinearImage, LinearRawDecoder};
+
+use crate::misc::app_log::AppLog;
+
+/// Why a photo with a denoised picture was not developed when that picture cannot be mixed in.
+pub const NOISE_BASE_LOST: &str = "the stored noise reduction picture is missing, damaged or does not fit this photo";
 
 /// Most pixels of sensor data kept when the full size is not (48 MB).
 pub const RAW_KEPT_PIXELS: i64 = 8_000_000;
@@ -44,6 +56,8 @@ const RENDER_BYTES_PER_PIXEL: i64 = 12;
 pub struct RawSensorBackend {
     pub decoder: Arc<dyn LinearRawDecoder>,
     pub memory: Arc<dyn MemoryInfoSource>,
+    /// The stored denoised pictures; `None`: none can be read.
+    pub denoised: Option<Arc<dyn DenoisedSource>>,
     /// Why no photo can be developed (LibRaw is missing); `None` when it can.
     pub unavailable: Option<String>,
 }
@@ -86,31 +100,83 @@ pub(crate) struct SensorBase {
     pub(crate) profile: Option<Arc<LensProfile>>,
 }
 
-/// A base with the sensor values and the pixel limit it was made for.
+/// What of a look the base is made with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BaseValues {
+    pub(crate) raw: RawRecipe,
+    pub(crate) noise: Option<Denoise>,
+}
+
+impl BaseValues {
+    pub(crate) fn of(look: &Look) -> Self {
+        Self {
+            raw: look.raw,
+            noise: look.noise,
+        }
+    }
+
+    /// The values give the same base: the lens profile is applied to the base, not part of it.
+    fn same_base(&self, other: &Self) -> bool {
+        RawRecipe { profile: 0, ..self.raw }
+            == RawRecipe {
+                profile: 0,
+                ..other.raw
+            }
+            && Denoise::visible(self.noise) == Denoise::visible(other.noise)
+    }
+}
+
+/// What a base is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BaseUse {
+    /// The render at rest.
+    Rest,
+    /// The render while a slider is held: it may show the held noise strength.
+    Drag,
+    /// A measurement of the picture: it may end after the values changed, so it takes neither the thumbnail nor the
+    /// kept base at rest, and it is made with exactly the values asked for.
+    Read,
+}
+
+impl BaseUse {
+    pub(crate) const fn of_drag(drag: bool) -> Self {
+        if drag { Self::Drag } else { Self::Rest }
+    }
+}
+
+/// A base with the values and the pixel limit it was made for.
 struct MadeBase {
-    recipe: RawRecipe,
+    values: BaseValues,
     max_pixels: i64,
+    /// Made from the reduced pair: good for a drag only.
+    rough: bool,
     base: SensorBase,
 }
 
 impl MadeBase {
     /// Whether [`make_base`] would give the same picture for these values.
-    fn answers(&self, recipe: &RawRecipe, max_pixels: i64) -> bool {
+    fn answers(&self, values: &BaseValues, max_pixels: i64) -> bool {
         let pixels = &self.base.pixels;
-        same_base(&self.recipe, recipe)
+        self.values.same_base(values)
             && (self.max_pixels == max_pixels
                 || (!self.base.limited
                     && i64::from(pixels.width()).saturating_mul(i64::from(pixels.height())) <= max_pixels))
     }
 }
 
-/// The values give the same base: the lens profile is applied to the base, not part of it.
-fn same_base(one: &RawRecipe, other: &RawRecipe) -> bool {
-    RawRecipe { profile: 0, ..*one } == RawRecipe { profile: 0, ..*other }
-}
-
 struct Held {
     image: LinearImage,
+    sensor: (i32, i32),
+    profile: ProfileState,
+    /// The denoised picture mixed into `image`.
+    noise: Option<Denoise>,
+}
+
+/// The data of the photo without its denoised picture and with all of it, each at most [`RAW_KEPT_PIXELS`].
+struct Pair {
+    base: BlobKey,
+    plain: LinearImage,
+    mixed: LinearImage,
     sensor: (i32, i32),
     profile: ProfileState,
 }
@@ -121,6 +187,9 @@ struct Slot {
     cancel: CancelToken,
     held: Option<Arc<Held>>,
     failed: Option<String>,
+    /// A denoised picture that could not be mixed in: not tried again until the photo is left.
+    lost: Option<BlobKey>,
+    pair: Option<Arc<Pair>>,
     /// The latest bases made from `held`: at rest and of a drag. A drag that changes no sensor value leaves the first
     /// one as it is, so what was computed from that buffer stays good.
     bases: [Option<MadeBase>; 2],
@@ -137,13 +206,15 @@ impl Slot {
         self.cancel = CancelToken::new();
         self.held = None;
         self.failed = None;
+        self.lost = None;
+        self.pair = None;
         self.bases = [None, None];
         self.reduced = false;
     }
 }
 
-/// A developed picture kept for the thumbnail: photo key, sensor values, pixels, lens profile of the file.
-type Thumbnail = (String, RawRecipe, Arc<PixelBuffer>, Option<Arc<LensProfile>>);
+/// A developed picture kept for the thumbnail: photo key, values, pixels, lens profile of the file.
+type Thumbnail = (String, BaseValues, Arc<PixelBuffer>, Option<Arc<LensProfile>>);
 
 /// See the module documentation. Shared by the UI thread and the render jobs.
 pub(crate) struct RawSensor {
@@ -168,6 +239,8 @@ impl RawSensor {
                 cancel: CancelToken::new(),
                 held: None,
                 failed: None,
+                lost: None,
+                pair: None,
                 bases: [None, None],
                 reduced: false,
                 releases: 0,
@@ -238,11 +311,13 @@ impl RawSensor {
         }
     }
 
-    /// Frees the sensor data (an export is about to decode its own); the next render decodes again. A decode that
-    /// is running still answers its job, but neither its data nor its failure (likely memory) is kept.
+    /// Frees the sensor data and the reduced pair (an export is about to decode its own); the next render decodes
+    /// again. A decode that is running still answers its job, but neither its data nor its failure (likely memory) is
+    /// kept.
     pub(crate) fn release(&self) {
         let mut slot = self.slot();
         slot.held = None;
+        slot.pair = None;
         slot.bases = [None, None];
         slot.releases = slot.releases.wrapping_add(1);
     }
@@ -273,45 +348,57 @@ impl RawSensor {
             .map_or(ProfileState::None, |(_, state)| state.clone())
     }
 
-    /// The developed base of `key` with `recipe` and the lens profile of the file, when this session made one.
+    /// The developed base of `key` with `values` and the lens profile of the file, when this session made one.
     pub(crate) fn thumbnail(
         &self,
         key: &str,
-        recipe: &RawRecipe,
+        values: &BaseValues,
     ) -> Option<(Arc<PixelBuffer>, Option<Arc<LensProfile>>)> {
         self.thumbnails()
             .iter()
-            .find(|(of, with, ..)| of == key && same_base(with, recipe))
+            .find(|(of, with, ..)| of == key && with.same_base(values))
             .map(|(.., pixels, profile)| (Arc::clone(pixels), profile.clone()))
     }
 
-    /// The base of the photo at `path` developed with `recipe`, of at most `max_pixels`; `drag` says that a
-    /// slider is held. Decodes on first use; call it on a worker only. `cancel` is that of the job.
+    /// The base of the photo at `path` developed with `values`, of at most `max_pixels`. Decodes on first use; call it
+    /// on a worker only. `cancel` is that of the job.
     pub(crate) fn base(
         &self,
         path: &str,
         key: &str,
-        recipe: &RawRecipe,
+        values: BaseValues,
         max_pixels: i64,
-        drag: bool,
+        usage: BaseUse,
         cancel: &CancelToken,
     ) -> Result<SensorBase, SensorError> {
+        let drag = usage != BaseUse::Rest;
         if let Some(reason) = &self.backend.unavailable {
             return Err(SensorError::Failed(reason.clone()));
         }
-        if let Some(made) = self.kept_base(key, recipe, max_pixels) {
+        if let Some(made) = self.kept_base(key, &values, max_pixels, drag) {
             // It may be the base of a drag, which left no thumbnail.
             if !drag {
-                self.remember_thumbnail(key, *recipe, &made);
+                self.remember_thumbnail(key, values, &made);
             }
             return Ok(made);
         }
-        let held = self.held(path, key, cancel)?;
+        if drag && let Some(made) = self.pair_base(key, values, max_pixels, cancel) {
+            return made;
+        }
+        let other = (usage == BaseUse::Drag)
+            .then(|| self.other_strength(key, values.noise))
+            .flatten();
+        // Not what was asked for: it is neither kept nor remembered.
+        let stale = other.is_some();
+        let held = match other {
+            Some(held) => held,
+            None => self.held(path, key, values.noise, cancel)?,
+        };
         if cancel.is_canceled() {
             return Err(SensorError::Canceled);
         }
         let pixels =
-            make_base(&held.image, recipe, max_pixels).map_err(|error| SensorError::Failed(error.to_string()))?;
+            make_base(&held.image, &values.raw, max_pixels).map_err(|error| SensorError::Failed(error.to_string()))?;
         // A job replaced meanwhile must not put its older values over those of the job that replaced it.
         if cancel.is_canceled() {
             return Err(SensorError::Canceled);
@@ -324,48 +411,123 @@ impl RawSensor {
         };
         // Values of a drag may be taken back: the thumbnail is that of the latest base at rest.
         if !drag {
-            self.remember_thumbnail(key, *recipe, &made);
+            self.remember_thumbnail(key, values, &made);
         }
         let mut slot = self.slot();
-        if slot.key == key && slot.held.as_ref().is_some_and(|now| Arc::ptr_eq(now, &held)) {
+        if !stale && slot.key == key && slot.held.as_ref().is_some_and(|now| Arc::ptr_eq(now, &held)) {
             slot.bases[usize::from(drag)] = Some(MadeBase {
-                recipe: *recipe,
+                values,
                 max_pixels,
+                rough: false,
                 base: made.clone(),
             });
         }
         Ok(made)
     }
 
-    /// A kept base, when it is the one asked for.
-    fn kept_base(&self, key: &str, recipe: &RawRecipe, max_pixels: i64) -> Option<SensorBase> {
+    /// The held data of the picture of `noise` at another strength: what a drag shows without a reduced pair, as a
+    /// decode for each step would take seconds.
+    fn other_strength(&self, key: &str, noise: Option<Denoise>) -> Option<Arc<Held>> {
+        let noise = noise?;
+        let slot = self.slot();
+        if slot.key != key || slot.lost == Some(noise.base) {
+            return None;
+        }
+        let shown = Denoise::visible(Some(noise));
+        slot.held
+            .as_ref()
+            .filter(|held| held.noise != shown && held.noise.is_none_or(|of| of.base == noise.base))
+            .map(Arc::clone)
+    }
+
+    /// The base of a drag of the noise strength, from the reduced pair; `None` when the held data has this strength or
+    /// there is no pair of this picture.
+    fn pair_base(
+        &self,
+        key: &str,
+        values: BaseValues,
+        max_pixels: i64,
+        cancel: &CancelToken,
+    ) -> Option<Result<SensorBase, SensorError>> {
+        let noise = values.noise?;
+        let pair = {
+            let slot = self.slot();
+            let shown = Denoise::visible(Some(noise));
+            if slot.key != key || slot.held.as_ref().is_some_and(|held| held.noise == shown) {
+                return None;
+            }
+            Arc::clone(slot.pair.as_ref().filter(|pair| pair.base == noise.base)?)
+        };
+        let made = blend_linear(&pair.plain, &pair.mixed, noise.strength)
+            .and_then(|image| make_base(&image, &values.raw, max_pixels))
+            .map_err(|error| SensorError::Failed(error.to_string()));
+        let pixels = match made {
+            Ok(pixels) => pixels,
+            Err(error) => return Some(Err(error)),
+        };
+        if cancel.is_canceled() {
+            return Some(Err(SensorError::Canceled));
+        }
+        let made = SensorBase {
+            limited: pixels.width() < pair.sensor.0,
+            pixels: Arc::new(pixels),
+            sensor: pair.sensor,
+            profile: pair.profile.usable().cloned(),
+        };
+        let mut slot = self.slot();
+        if slot.key == key && slot.pair.as_ref().is_some_and(|now| Arc::ptr_eq(now, &pair)) {
+            slot.bases[1] = Some(MadeBase {
+                values,
+                max_pixels,
+                rough: true,
+                base: made.clone(),
+            });
+        }
+        Some(Ok(made))
+    }
+
+    /// A kept base, when it is the one asked for. One made from the reduced pair answers a drag only.
+    fn kept_base(&self, key: &str, values: &BaseValues, max_pixels: i64, drag: bool) -> Option<SensorBase> {
         let slot = self.slot();
         slot.bases
             .iter()
             .flatten()
-            .find(|made| slot.key == key && made.answers(recipe, max_pixels))
+            .find(|made| slot.key == key && (drag || !made.rough) && made.answers(values, max_pixels))
             .map(|made| made.base.clone())
     }
 
-    fn held(&self, path: &str, key: &str, cancel: &CancelToken) -> Result<Arc<Held>, SensorError> {
+    fn held(
+        &self,
+        path: &str,
+        key: &str,
+        noise: Option<Denoise>,
+        cancel: &CancelToken,
+    ) -> Result<Arc<Held>, SensorError> {
         let _turn = self.decoding.lock().unwrap_or_else(PoisonError::into_inner);
         if cancel.is_canceled() {
             return Err(SensorError::Canceled);
         }
-        let (token, releases) = {
-            let slot = self.slot();
+        let mixed = Denoise::visible(noise);
+        let (token, releases, paired) = {
+            let mut slot = self.slot();
             if slot.key != key {
                 return Err(SensorError::Canceled);
             }
             if let Some(reason) = &slot.failed {
                 return Err(SensorError::Failed(reason.clone()));
             }
-            if let Some(held) = &slot.held {
+            if mixed.is_some_and(|noise| slot.lost == Some(noise.base)) {
+                return Err(SensorError::Failed(NOISE_BASE_LOST.to_owned()));
+            }
+            if let Some(held) = slot.held.as_ref().filter(|held| held.noise == mixed) {
                 return Ok(Arc::clone(held));
             }
-            (slot.cancel.clone(), slot.releases)
+            // Freed before the decode: two full pictures are not held at once.
+            slot.held = None;
+            let paired = noise.is_some_and(|noise| slot.pair.as_ref().is_some_and(|pair| pair.base == noise.base));
+            (slot.cancel.clone(), slot.releases, paired)
         };
-        let decoded = self.decode(path, &token);
+        let decoded = self.decode(path, noise, paired, &token);
         let mut slot = self.slot();
         // The photo was left: nothing of this decode is kept.
         if token.is_canceled() {
@@ -373,19 +535,28 @@ impl RawSensor {
         }
         let kept = slot.releases == releases;
         match decoded {
-            Ok(held) => {
+            Ok((held, pair)) => {
                 let held = Arc::new(held);
                 slot.reduced = held.image.width < held.sensor.0;
                 // Under the key of the slot: the file may have been renamed during the decode.
                 self.remember_profile(&slot.key, &held.profile);
                 if kept {
                     slot.held = Some(Arc::clone(&held));
+                    if let Some(pair) = pair {
+                        slot.pair = Some(Arc::new(pair));
+                    }
                 }
                 Ok(held)
             }
             Err(SensorError::Failed(reason)) => {
                 if kept {
-                    slot.failed = Some(reason.clone());
+                    match mixed {
+                        Some(noise) if reason == NOISE_BASE_LOST => {
+                            slot.lost = Some(noise.base);
+                            slot.pair = None;
+                        }
+                        _ => slot.failed = Some(reason.clone()),
+                    }
                 }
                 Err(SensorError::Failed(reason))
             }
@@ -393,10 +564,61 @@ impl RawSensor {
         }
     }
 
-    fn decode(&self, path: &str, cancel: &CancelToken) -> Result<Held, SensorError> {
+    /// Mixes the denoised picture of `noise` into `image`, decoded with [`HighlightMode::Blend`].
+    fn mix(&self, noise: Denoise, image: &mut LinearImage, cancel: &CancelToken) -> Result<(), SensorError> {
+        let lost = || SensorError::Failed(NOISE_BASE_LOST.to_owned());
+        let source = self.backend.denoised.as_ref().ok_or_else(lost)?;
+        source
+            .mix(noise, image, HighlightMode::Blend, cancel)
+            .map_err(|error| match error {
+                DenoisedError::Canceled => SensorError::Canceled,
+                DenoisedError::Unusable(detail) => {
+                    AppLog::global().error(&format!("The noise reduction picture was not used: {detail}"), None);
+                    lost()
+                }
+            })
+    }
+
+    /// The reduced pair of `image`, which holds no denoised picture yet; `None` when memory is to be saved (it takes a
+    /// second picture at full size) or it cannot be made (the mix at rest says why).
+    fn reduced_pair(
+        &self,
+        base: BlobKey,
+        image: &LinearImage,
+        cancel: &CancelToken,
+    ) -> Option<(LinearImage, LinearImage)> {
+        let bytes = i64::try_from(size_of_val(image.rgb.as_slice())).unwrap_or(i64::MAX);
+        if self.low_resource.load(Ordering::SeqCst) || !has_headroom_from(&*self.backend.memory, bytes) {
+            return None;
+        }
+        let mut rgb = Vec::new();
+        rgb.try_reserve_exact(image.rgb.len()).ok()?;
+        rgb.extend_from_slice(&image.rgb);
+        let mut full = LinearImage {
+            width: image.width,
+            height: image.height,
+            rgb,
+            scale: image.scale,
+        };
+        self.mix(Denoise { base, strength: 100 }, &mut full, cancel).ok()?;
+        let mixed = reduce_linear(&full, RAW_KEPT_PIXELS).ok()?.unwrap_or(full);
+        let plain = reduce_linear(image, RAW_KEPT_PIXELS)
+            .ok()?
+            .unwrap_or_else(|| image.clone());
+        Some((plain, mixed))
+    }
+
+    /// The data of the photo with the picture of `noise` mixed in, and its reduced pair unless it is `paired` already.
+    fn decode(
+        &self,
+        path: &str,
+        noise: Option<Denoise>,
+        paired: bool,
+        cancel: &CancelToken,
+    ) -> Result<(Held, Option<Pair>), SensorError> {
         let request = DecodeRequest::with_box(path, DecodeBox::UNBOUNDED).with_priority(SourceReadPriority::Viewer);
         // Blend keeps the data above white, which exposure and highlight recovery work on.
-        let image = self
+        let mut image = self
             .backend
             .decoder
             .decode_linear(&request, HighlightMode::Blend, cancel)
@@ -409,6 +631,21 @@ impl RawSensor {
             })?;
         let sensor = (image.width, image.height);
         let profile = self.backend.decoder.lens_profile(&request, image.width, image.height);
+        // Before the mix below: the pair needs the data without the picture.
+        let pair = noise.filter(|_| !paired).and_then(|noise| {
+            let (plain, mixed) = self.reduced_pair(noise.base, &image, cancel)?;
+            Some(Pair {
+                base: noise.base,
+                plain,
+                mixed,
+                sensor,
+                profile: profile.clone(),
+            })
+        });
+        let noise = Denoise::visible(noise);
+        if let Some(noise) = noise {
+            self.mix(noise, &mut image, cancel)?;
+        }
         let bytes = i64::from(image.width.max(0))
             .saturating_mul(i64::from(image.height.max(0)))
             .saturating_mul(RENDER_BYTES_PER_PIXEL);
@@ -420,7 +657,13 @@ impl RawSensor {
                 .map_err(|error| SensorError::Failed(error.to_string()))?
                 .unwrap_or(image)
         };
-        Ok(Held { image, sensor, profile })
+        let held = Held {
+            image,
+            sensor,
+            profile,
+            noise,
+        };
+        Ok((held, pair))
     }
 
     fn remember_profile(&self, key: &str, state: &ProfileState) {
@@ -435,9 +678,9 @@ impl RawSensor {
         profiles.push((key.to_owned(), state.clone()));
     }
 
-    fn remember_thumbnail(&self, key: &str, recipe: RawRecipe, base: &SensorBase) {
+    fn remember_thumbnail(&self, key: &str, values: BaseValues, base: &SensorBase) {
         let SensorBase { pixels, profile, .. } = base;
-        if self.thumbnail(key, &recipe).is_some() {
+        if self.thumbnail(key, &values).is_some() {
             return;
         }
         let small = match shrink(pixels, THUMBNAIL_PIXELS) {
@@ -450,7 +693,7 @@ impl RawSensor {
         if thumbnails.len() >= MAX_THUMBNAILS {
             thumbnails.remove(0);
         }
-        thumbnails.push((key.to_owned(), recipe, small, profile.clone()));
+        thumbnails.push((key.to_owned(), values, small, profile.clone()));
     }
 }
 
@@ -499,7 +742,221 @@ mod tests {
         }
     }
 
+    /// Adds 100 to every sample for each percent of strength.
+    #[derive(Default)]
+    struct Mixer {
+        lost: AtomicBool,
+        /// The strength of every mix.
+        mixed: Mutex<Vec<u8>>,
+    }
+
+    impl DenoisedSource for Mixer {
+        fn mix(
+            &self,
+            noise: Denoise,
+            image: &mut LinearImage,
+            _highlight: HighlightMode,
+            _cancel: &CancelToken,
+        ) -> Result<(), DenoisedError> {
+            if self.lost.load(Ordering::SeqCst) {
+                return Err(DenoisedError::Unusable("gone".to_owned()));
+            }
+            self.mixed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(noise.strength);
+            for sample in &mut image.rgb {
+                *sample = sample.saturating_add(u16::from(noise.strength) * 100);
+            }
+            Ok(())
+        }
+    }
+
+    fn mixes(mixer: &Mixer) -> Vec<u8> {
+        mixer.mixed.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn denoising(width: i32, height: i32) -> (Arc<RawSensor>, Arc<Linear>, Arc<Mixer>) {
+        let mixer = Arc::new(Mixer::default());
+        let (sensor, linear) = sensor_with(width, height, Some(Arc::clone(&mixer) as Arc<dyn DenoisedSource>));
+        (sensor, linear, mixer)
+    }
+
+    fn noisy(strength: u8) -> BaseValues {
+        let base = BlobKey::parse(&"ab".repeat(32)).expect("key");
+        BaseValues {
+            raw: neutral(),
+            noise: Some(Denoise { base, strength }),
+        }
+    }
+
+    /// The bytes of the neutral base of a 4 x 2 picture whose samples are all `value`.
+    fn flat(value: u16) -> Vec<u8> {
+        let image = LinearImage {
+            width: 4,
+            height: 2,
+            rgb: vec![value; 4 * 2 * 3],
+            scale: 1.0,
+        };
+        let base = make_base(&image, &neutral(), i64::MAX).expect("base");
+        base.bytes().expect("bytes").to_vec()
+    }
+
+    fn shown(sensor: &RawSensor, key: &str, values: BaseValues, drag: bool) -> Option<Vec<u8>> {
+        let made = sensor.base(key, key, values, i64::MAX, BaseUse::of_drag(drag), &CancelToken::new());
+        made.ok().map(|made| made.pixels.bytes().expect("bytes").to_vec())
+    }
+
+    fn lost(sensor: &RawSensor, values: BaseValues) -> bool {
+        matches!(
+            sensor.base("a", "a", values, i64::MAX, BaseUse::Rest, &CancelToken::new()),
+            Err(SensorError::Failed(reason)) if reason == NOISE_BASE_LOST
+        )
+    }
+
+    #[test]
+    fn a_drag_of_the_strength_mixes_the_reduced_pair_and_the_rest_decodes_again() {
+        let (sensor, linear, mixer) = denoising(4, 2);
+        sensor.focus("a");
+
+        assert_eq!(shown(&sensor, "a", noisy(100), false), Some(flat(42_768)));
+        assert_eq!((decodes(&linear), mixes(&mixer)), (1, vec![100, 100]));
+
+        assert_eq!(shown(&sensor, "a", noisy(50), true), Some(flat(37_768)));
+        assert_eq!((decodes(&linear), mixes(&mixer)), (1, vec![100, 100]));
+
+        // The base of the drag does not answer at rest, and the pair is made once.
+        assert_eq!(shown(&sensor, "a", noisy(50), false), Some(flat(37_768)));
+        assert_eq!((decodes(&linear), mixes(&mixer)), (2, vec![100, 100, 50]));
+        assert!(sensor.thumbnail("a", &noisy(50)).is_some());
+        assert!(sensor.thumbnail("a", &noisy(100)).is_none(), "one for each photo");
+        assert!(sensor.thumbnail("a", &plain(neutral())).is_none());
+
+        // At 0 nothing is read, and the data is that of the photo without a picture.
+        assert_eq!(shown(&sensor, "a", noisy(0), false), Some(flat(32_768)));
+        assert_eq!(shown(&sensor, "a", plain(neutral()), false), Some(flat(32_768)));
+        assert_eq!((decodes(&linear), mixes(&mixer)), (3, vec![100, 100, 50]));
+    }
+
+    #[test]
+    fn a_picture_that_cannot_be_mixed_in_gives_no_base_and_is_not_tried_again() {
+        let (sensor, linear, mixer) = denoising(4, 2);
+        mixer.lost.store(true, Ordering::SeqCst);
+        sensor.focus("a");
+
+        assert!(lost(&sensor, noisy(60)));
+        assert!(lost(&sensor, noisy(70)));
+        assert_eq!(decodes(&linear), 1);
+        assert_eq!(
+            shown(&sensor, "a", noisy(60), true),
+            None,
+            "a drag shows nothing either"
+        );
+        assert!(sensor.thumbnail("a", &noisy(60)).is_none());
+        // The photo without the picture is another matter.
+        assert_eq!(shown(&sensor, "a", plain(neutral()), false), Some(flat(32_768)));
+        assert_eq!(decodes(&linear), 2);
+
+        mixer.lost.store(false, Ordering::SeqCst);
+        sensor.focus("");
+        sensor.focus("a");
+        assert!(!lost(&sensor, noisy(60)));
+    }
+
+    #[test]
+    fn without_a_reader_of_denoised_pictures_the_photo_is_not_developed() {
+        let (sensor, _linear) = sensor(4, 2);
+        sensor.focus("a");
+
+        assert!(lost(&sensor, noisy(60)));
+    }
+
+    #[test]
+    fn a_renamed_photo_keeps_its_data_and_pair_and_a_changed_one_neither() {
+        let (sensor, linear, mixer) = denoising(4, 2);
+        sensor.focus("a");
+        assert!(shown(&sensor, "a", noisy(40), false).is_some());
+
+        sensor.rename(&HashMap::from([("a".to_owned(), ("b".to_owned(), "b"))]));
+
+        assert_eq!(shown(&sensor, "b", noisy(40), false), Some(flat(36_768)));
+        assert_eq!(shown(&sensor, "b", noisy(10), true), Some(flat(33_768)));
+        assert_eq!((decodes(&linear), mixes(&mixer)), (1, vec![100, 40]));
+
+        sensor.forget("b");
+        assert!(!sensor.is_held("b") && sensor.slot().pair.is_none());
+        assert!(sensor.thumbnail("b", &noisy(40)).is_none());
+        assert!(shown(&sensor, "b", noisy(40), false).is_some());
+        assert_eq!((decodes(&linear), mixes(&mixer)), (2, vec![100, 40, 100, 40]));
+    }
+
+    #[test]
+    fn the_denoised_picture_adds_only_the_reduced_pair_and_low_resource_mode_frees_it() {
+        let (sensor, _linear, _mixer) = denoising(4000, 2001);
+        let widths = |sensor: &RawSensor| {
+            let slot = sensor.slot();
+            let held = slot.held.as_ref().map(|held| held.image.width);
+            let pair = slot.pair.as_ref().map(|pair| (pair.plain.width, pair.mixed.width));
+            (held, pair, slot.bases.iter().flatten().count())
+        };
+        sensor.focus("a");
+
+        assert!(shown(&sensor, "a", noisy(40), false).is_some());
+        assert_eq!(widths(&sensor), (Some(4000), Some((2000, 2000)), 1));
+
+        sensor.set_low_resource(true);
+        assert_eq!(widths(&sensor), (None, None, 0));
+
+        assert!(shown(&sensor, "a", noisy(40), false).is_some());
+        assert_eq!(widths(&sensor), (Some(2000), None, 1));
+    }
+
+    #[test]
+    fn without_a_pair_a_drag_of_the_strength_shows_the_held_one_and_the_rest_decodes() {
+        let (sensor, linear, mixer) = denoising(4, 2);
+        sensor.set_low_resource(true);
+        sensor.focus("a");
+
+        assert_eq!(shown(&sensor, "a", noisy(40), false), Some(flat(36_768)));
+        // No second picture at full size is mixed for a pair.
+        assert_eq!((decodes(&linear), mixes(&mixer)), (1, vec![40]));
+        assert_eq!(shown(&sensor, "a", noisy(60), true), Some(flat(36_768)));
+        assert_eq!(shown(&sensor, "a", noisy(0), true), Some(flat(36_768)));
+        assert_eq!((decodes(&linear), mixes(&mixer)), (1, vec![40]));
+        assert!(sensor.thumbnail("a", &noisy(40)).is_some());
+        assert!(sensor.thumbnail("a", &noisy(60)).is_none());
+
+        assert_eq!(shown(&sensor, "a", noisy(60), false), Some(flat(38_768)));
+        assert_eq!((decodes(&linear), mixes(&mixer)), (2, vec![40, 60]));
+    }
+
+    #[test]
+    fn without_a_pair_a_read_of_another_strength_decodes_it() {
+        let (sensor, linear, mixer) = denoising(4, 2);
+        sensor.set_low_resource(true);
+        sensor.focus("a");
+        assert_eq!(shown(&sensor, "a", noisy(40), false), Some(flat(36_768)));
+
+        let read = sensor.base("a", "a", noisy(60), i64::MAX, BaseUse::Read, &CancelToken::new());
+
+        let bytes = read.ok().map(|made| made.pixels.bytes().expect("bytes").to_vec());
+        assert_eq!(bytes, Some(flat(38_768)));
+        assert_eq!((decodes(&linear), mixes(&mixer)), (2, vec![40, 60]));
+        assert!(
+            sensor.thumbnail("a", &noisy(60)).is_none(),
+            "a read leaves no thumbnail"
+        );
+    }
+
     fn sensor(width: i32, height: i32) -> (Arc<RawSensor>, Arc<Linear>) {
+        sensor_with(width, height, None)
+    }
+
+    fn sensor_with(
+        width: i32,
+        height: i32,
+        denoised: Option<Arc<dyn DenoisedSource>>,
+    ) -> (Arc<RawSensor>, Arc<Linear>) {
         let linear = Arc::new(Linear {
             size: (width, height),
             decodes: AtomicUsize::new(0),
@@ -512,6 +969,7 @@ mod tests {
                 total_available: 1 << 33,
                 load: 0,
             }),
+            denoised,
             unavailable: None,
         });
         (Arc::new(sensor), linear)
@@ -524,8 +982,12 @@ mod tests {
         }
     }
 
+    fn plain(raw: RawRecipe) -> BaseValues {
+        BaseValues { raw, noise: None }
+    }
+
     fn base(sensor: &RawSensor, key: &str) -> Result<SensorBase, SensorError> {
-        sensor.base(key, key, &neutral(), i64::MAX, false, &CancelToken::new())
+        sensor.base(key, key, plain(neutral()), i64::MAX, BaseUse::Rest, &CancelToken::new())
     }
 
     fn decodes(linear: &Linear) -> usize {
@@ -545,7 +1007,7 @@ mod tests {
             temperature: 50,
             ..neutral()
         };
-        let Ok(third) = sensor.base("a", "a", &warmer, i64::MAX, false, &CancelToken::new()) else {
+        let Ok(third) = sensor.base("a", "a", plain(warmer), i64::MAX, BaseUse::Rest, &CancelToken::new()) else {
             panic!("no base");
         };
         assert!(!Arc::ptr_eq(&first.pixels, &third.pixels));
@@ -557,9 +1019,12 @@ mod tests {
         sensor.focus("b");
         assert!(!sensor.is_held("a"));
         assert!(matches!(base(&sensor, "a"), Err(SensorError::Canceled)));
-        assert!(sensor.thumbnail("a", &neutral()).is_some(), "the thumbnail stays");
+        assert!(
+            sensor.thumbnail("a", &plain(neutral())).is_some(),
+            "the thumbnail stays"
+        );
         sensor.forget("a");
-        assert!(sensor.thumbnail("a", &neutral()).is_none());
+        assert!(sensor.thumbnail("a", &plain(neutral())).is_none());
     }
 
     #[test]
@@ -569,7 +1034,14 @@ mod tests {
         let made = |recipe: &RawRecipe, drag| {
             assert!(
                 sensor
-                    .base("a", "a", recipe, i64::MAX, drag, &CancelToken::new())
+                    .base(
+                        "a",
+                        "a",
+                        plain(*recipe),
+                        i64::MAX,
+                        BaseUse::of_drag(drag),
+                        &CancelToken::new()
+                    )
                     .is_ok()
             );
         };
@@ -579,12 +1051,12 @@ mod tests {
         };
         made(&neutral(), false);
         made(&warmer, true);
-        assert!(sensor.thumbnail("a", &neutral()).is_some());
-        assert!(sensor.thumbnail("a", &warmer).is_none());
+        assert!(sensor.thumbnail("a", &plain(neutral())).is_some());
+        assert!(sensor.thumbnail("a", &plain(warmer)).is_none());
 
         // The drag ends on these values, and its base answers the render at rest.
         made(&warmer, false);
-        assert!(sensor.thumbnail("a", &warmer).is_some());
+        assert!(sensor.thumbnail("a", &plain(warmer)).is_some());
     }
 
     #[test]
@@ -592,7 +1064,8 @@ mod tests {
         let (sensor, _linear) = sensor(40, 20);
         sensor.focus("a");
         let made = |recipe: &RawRecipe, max_pixels, drag| {
-            let made = sensor.base("a", "a", recipe, max_pixels, drag, &CancelToken::new());
+            let usage = BaseUse::of_drag(drag);
+            let made = sensor.base("a", "a", plain(*recipe), max_pixels, usage, &CancelToken::new());
             let Ok(made) = made else {
                 panic!("no base");
             };
@@ -676,13 +1149,13 @@ mod tests {
         *linear.during.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move || canceled.cancel()));
 
         assert!(matches!(
-            sensor.base("a", "a", &neutral(), i64::MAX, false, &job),
+            sensor.base("a", "a", plain(neutral()), i64::MAX, BaseUse::Rest, &job),
             Err(SensorError::Canceled)
         ));
 
         // The data is that of the photo, not of the job.
         assert!(sensor.is_held("a"));
-        assert!(sensor.thumbnail("a", &neutral()).is_none());
+        assert!(sensor.thumbnail("a", &plain(neutral())).is_none());
     }
 
     #[test]

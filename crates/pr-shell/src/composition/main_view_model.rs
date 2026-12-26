@@ -25,7 +25,7 @@ use pr_core::library::searches::SearchStore;
 use pr_imaging::cache_key::ImageCacheKey;
 use pr_imaging::preload::scheduler::{EntriesSnapshotFn, RunHandle, SnapshotVersionFn};
 
-use super::decoders::{libraw_probe, raw_sensor_backend};
+use super::decoders::{denoised_source, libraw_probe, raw_sensor_backend};
 use super::registry::{RegistryError, SharedServices};
 use super::workspace_thumbnails::create_thumbnail_loader;
 
@@ -417,7 +417,11 @@ pub fn create_main_view_model(
     // Rust-only: the lens database is read when a photo with its switch on, or the lens panel, first asks.
     view_model.set_lens_database(services.lens_backend());
     // Rust-only: nothing is decoded until a RAW is developed from its sensor data.
-    view_model.set_raw_sensor(raw_sensor_backend(&services.decoder_deps(), &libraw_probe()));
+    view_model.set_raw_sensor(raw_sensor_backend(
+        &services.decoder_deps(),
+        &libraw_probe(),
+        denoised_source(services.file_system(), services.paths().edit_blobs_dir()),
+    ));
     // Rust-only (E5): read when edit mode opens, not here.
     view_model.set_preset_store(Arc::new(PresetStore::new(
         services.file_system(),

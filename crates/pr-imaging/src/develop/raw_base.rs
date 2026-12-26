@@ -170,6 +170,29 @@ pub fn reduce_linear(image: &LinearImage, max_pixels: i64) -> Result<Option<Line
     }))
 }
 
+/// `plain` moved towards `mixed` by `strength` percent (above 100 counts as 100). With `mixed` the sensor data holding
+/// its denoised picture at full strength, this is `plain` holding it at `strength`, to within rounding.
+pub fn blend_linear(plain: &LinearImage, mixed: &LinearImage, strength: u8) -> Result<LinearImage, RawBaseError> {
+    checked_sides(plain)?;
+    checked_sides(mixed)?;
+    if (plain.width, plain.height) != (mixed.width, mixed.height) {
+        return Err(RawBaseError::InvalidImage);
+    }
+    let share = u32::from(strength.min(100));
+    let mut rgb = reserved(plain.rgb.len())?;
+    rgb.extend(plain.rgb.iter().zip(&mixed.rgb).map(|(&from, &to)| {
+        // At most 100 x 65535 + 50.
+        let value = (u32::from(from) * (100 - share) + u32::from(to) * share + 50) / 100;
+        u16::try_from(value).unwrap_or(u16::MAX)
+    }));
+    Ok(LinearImage {
+        width: plain.width,
+        height: plain.height,
+        rgb,
+        scale: plain.scale,
+    })
+}
+
 /// The development of one recipe, the same for a table of any width.
 struct Development {
     shape: Shape,
@@ -348,6 +371,8 @@ impl fmt::Debug for RgbU16 {
 pub fn sensor_values_only(look: &Look) -> bool {
     let mut rest = look.clone();
     rest.raw = RawRecipe::default();
+    // Mixed into the sensor data itself, so it keeps its 16 bits.
+    rest.noise = None;
     rest.crop = None;
     rest.geometry.turns = 0;
     look.raw.is_on() && look.raw.profile == 0 && look.profile.is_none() && look.database.is_none() && rest.is_neutral()

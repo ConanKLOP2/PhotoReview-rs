@@ -2,11 +2,13 @@
 
 use std::sync::Arc;
 
+use pr_core::edit::blob_store::BlobKey;
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Range, RangeKind, Shape, Spot, SpotMode};
-use pr_core::edit::recipe::EditRecipe;
+use pr_core::edit::recipe::{AiNoise, EditRecipe};
 use pr_core::sync::CancelToken;
 use pr_imaging::develop::raw_base::{
-    RawBaseError, RawRecipe, RgbU16, make_base, make_base16, reduce_linear, reduce_rgb16, sensor_values_only,
+    RawBaseError, RawRecipe, RgbU16, blend_linear, make_base, make_base16, reduce_linear, reduce_rgb16,
+    sensor_values_only,
 };
 use pr_imaging::develop::render::render_look_owned;
 use pr_imaging::develop::{
@@ -14,7 +16,7 @@ use pr_imaging::develop::{
     Perspective, PointCurve, Presence, RenderScale, Vignette,
 };
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
-use pr_imaging::raw_linear::LinearImage;
+use pr_imaging::raw_linear::{Denoise, LinearImage};
 
 /// Samples of the linear values 0.18, 0.5 and 0.75 at scale 1, rounded.
 const GREY_18: u16 = 11_796;
@@ -668,4 +670,47 @@ fn a_reduction_never_enlarges() {
     }
     assert!(RgbU16::new(2, 2, vec![0; 11]).is_none());
     assert!(RgbU16::new(0, 2, Vec::new()).is_none());
+}
+
+#[test]
+fn a_blend_of_the_pair_is_between_the_data_and_the_denoised_one() {
+    let plain = image(1, 1, 2.0, &[[32_768, 0, 65_535]]);
+    let mixed = image(1, 1, 2.0, &[[42_768, 3, 0]]);
+
+    let at = |strength| blend_linear(&plain, &mixed, strength).expect("blend").rgb;
+
+    assert_eq!(at(0), plain.rgb);
+    assert_eq!(at(100), mixed.rgb);
+    assert_eq!(at(200), mixed.rgb);
+    assert_eq!(at(25), [35_268, 1, 49_151]);
+    assert_eq!(
+        blend_linear(&plain, &mixed, 25).expect("blend").scale.to_bits(),
+        2.0_f32.to_bits()
+    );
+    let wider = image(2, 1, 2.0, &[[0; 3], [0; 3]]);
+    assert_eq!(blend_linear(&plain, &wider, 50), Err(RawBaseError::InvalidImage));
+}
+
+#[test]
+fn a_look_names_the_denoised_picture_only_with_the_sensor_data_and_keeps_16_bits() {
+    let base = BlobKey::parse(&"ab".repeat(32)).expect("key");
+    let mut edit = EditRecipe {
+        raw: recipe(50, 0, 0, 0),
+        ai_noise: Some(Arc::new(AiNoise {
+            base,
+            model: "rawnind".to_owned(),
+            version: "1".to_owned(),
+            strength: 0,
+        })),
+        ..EditRecipe::default()
+    };
+
+    let look = Look::of(&edit);
+    // Kept at 0, where a drag of the strength starts.
+    assert_eq!(look.noise, Some(Denoise { base, strength: 0 }));
+    assert!(sensor_values_only(&look));
+
+    edit.raw = RawRecipe::default();
+    assert_eq!(Look::of(&edit).noise, None);
+    assert!(Look::of(&edit).is_neutral());
 }
