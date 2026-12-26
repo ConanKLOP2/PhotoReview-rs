@@ -273,6 +273,7 @@ dependencies = [
 name = "pr-platform-win"
 version = "0.1.0"
 dependencies = [
+ "pr-ai",
  "pr-app",
  "pr-bench",
  "pr-core",

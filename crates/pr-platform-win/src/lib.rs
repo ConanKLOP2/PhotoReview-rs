@@ -1,6 +1,10 @@
 //! Port targets: `PhotoReview.Platform.Windows` (Explorer order, Recycle Bin, `WindowsMemoryProbe`, `WindowsNaturalComparer`,
 //! `WindowsDarkTitleBar`, `WindowsLiveOperationRegistry`).
 
+// Rust-only: the worker process of the local AI tools.
+#[cfg(windows)]
+pub mod ai_process;
+
 #[cfg(windows)]
 pub(crate) mod explorer_com_interop;
 
