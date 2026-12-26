@@ -23,7 +23,7 @@ use pr_app::coordinators::develop::CachedBytes;
 use pr_app::coordinators::export::{
     ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter, fit_longest_side,
 };
-use pr_app::coordinators::lens_lookup::{LensAnswers, LensFound};
+use pr_app::coordinators::lens_lookup::{LensAnswers, LensFound, LensRefusal};
 use pr_core::abstractions::{FileSystem, SourceReadPriority};
 use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_raw_path};
 use pr_core::edit::export_format::ExportFormat;
@@ -183,11 +183,9 @@ fn look_of<'a>(request: &'a ExportRequest, loaded: &Loaded) -> Result<Cow<'a, Lo
     let database = if request.edit.asks_database() {
         match &loaded.lens {
             Some(LensFound::Found { profile, .. }) => Some(*profile),
-            found => {
-                return Err(ExportFailure::Decode(format!(
-                    "the lens database correction cannot be applied: {found:?}"
-                )));
-            }
+            Some(LensFound::Refused(reason)) => return Err(ExportFailure::LensDatabase(*reason)),
+            // No database is connected.
+            None => return Err(ExportFailure::LensDatabase(LensRefusal::NotInstalled)),
         }
     } else {
         None
@@ -436,11 +434,8 @@ impl WicJpegExporter {
         let profile = if recipe.profile > 0 {
             match linear.lens_profile(&request, image.width, image.height) {
                 ProfileState::Usable(profile) => Some(profile),
-                state => {
-                    return Err(ExportFailure::Decode(format!(
-                        "the lens profile of the file cannot be applied: {state:?}"
-                    )));
-                }
+                ProfileState::Refused(reason) => return Err(ExportFailure::LensProfile(Some(reason))),
+                ProfileState::None => return Err(ExportFailure::LensProfile(None)),
             }
         } else {
             None

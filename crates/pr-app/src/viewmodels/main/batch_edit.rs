@@ -56,8 +56,9 @@ struct EditRun {
 
 #[derive(Debug)]
 enum RunKind {
-    /// (listed path, file whose edit changes) of every selected photo.
-    Apply(Vec<(String, String)>),
+    /// (listed path, file whose edit changes) of every selected photo; true when the lens database is switched on for
+    /// them.
+    Apply(Vec<(String, String)>, bool),
     Undo(PastedUndo),
 }
 
@@ -299,7 +300,8 @@ impl MainViewModel {
         }
         self.active_gate_turn = turn;
         let files: Vec<String> = photos.iter().map(|(_, file)| file.clone()).collect();
-        self.start_edit_job(RunKind::Apply(photos), move |cancel| {
+        let database = matches!(&change, Change::Lens(lens) if lens.database > 0);
+        self.start_edit_job(RunKind::Apply(photos, database), move |cancel| {
             write_change(source.as_ref(), &files, change, cancel)
         })
     }
@@ -313,7 +315,7 @@ impl MainViewModel {
         let ticket = self.next_ticket;
         self.next_ticket += 1;
         let files: Vec<String> = match &kind {
-            RunKind::Apply(photos) => photos.iter().map(|(_, file)| file.clone()).collect(),
+            RunKind::Apply(photos, _) => photos.iter().map(|(_, file)| file.clone()).collect(),
             RunKind::Undo(undo) => undo.updates.iter().map(|update| update.target.path.clone()).collect(),
         };
         // The edit steps of these photos did not lead to what they are about to get.
@@ -391,7 +393,7 @@ impl MainViewModel {
                         self.batch_edit.undo = Some(PastedUndo { retried: true, ..undo });
                     }
                     RunKind::Undo(_) => given_up = true,
-                    RunKind::Apply(_) => self.note_nothing_to_undo(run.ticket),
+                    RunKind::Apply(..) => self.note_nothing_to_undo(run.ticket),
                 }
                 if self.is_closed {
                     return ChangeSet::default();
@@ -426,7 +428,7 @@ impl MainViewModel {
         let same_folder = !self.is_closed && run.epoch == self.folder_load_epoch;
         let written = batch.updates.len();
         let (title, summary, again) = match run.kind {
-            RunKind::Apply(photos) => {
+            RunKind::Apply(photos, database) => {
                 if batch.updates.is_empty() {
                     self.note_nothing_to_undo(run.ticket);
                 } else {
@@ -438,7 +440,12 @@ impl MainViewModel {
                 }
                 let unchanged = photos.len().saturating_sub(written + failed.len());
                 let title = self.edit_text(batch_edit_texts::paste_title);
-                let summary = self.edit_text(|code| batch_edit_texts::summary(code, written, unchanged, failed.len()));
+                let mut summary =
+                    self.edit_text(|code| batch_edit_texts::summary(code, written, unchanged, failed.len()));
+                if database && written + unchanged > 0 {
+                    summary.push(' ');
+                    summary.push_str(&self.edit_text(batch_edit_texts::lens_database_note));
+                }
                 // D5: what failed is selected again, while the set of the key is still the selection.
                 let unsaved: Vec<String> = photos
                     .iter()

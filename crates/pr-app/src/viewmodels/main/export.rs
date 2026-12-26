@@ -1167,6 +1167,14 @@ pub(super) fn failure_reason(language: &str, failure: &ExportFailure) -> String 
         ExportFailure::Watermark(detail) => return export_texts::watermark_failed(language, detail),
         ExportFailure::SettingsUnreadable => return export_texts::settings_unreadable(language),
         ExportFailure::PhotoInfo(detail) => return export_texts::photo_info_unreadable(language, detail),
+        ExportFailure::LensDatabase(reason) => {
+            let reason = text_for(language, FeatureText::LensDatabaseRefused(*reason));
+            return export_texts::lens_database_refused(language, &reason);
+        }
+        ExportFailure::LensProfile(reason) => {
+            let reason = reason.map(|reason| text_for(language, FeatureText::LensProfileRefused(reason)));
+            return export_texts::lens_profile_refused(language, reason.as_deref());
+        }
         ExportFailure::Canceled => FeatureText::Export(ExportText::Canceled),
         ExportFailure::EditUnreadable => FeatureText::Export(ExportText::EditUnreadable),
         ExportFailure::PhotoMissing => FeatureText::PhotoMissing,
@@ -1178,4 +1186,47 @@ pub(super) fn failure_reason(language: &str, failure: &ExportFailure) -> String 
         ExportFailure::Write(detail) => FeatureText::Export(ExportText::WriteFailed { detail }),
     };
     text_for(language, text)
+}
+
+#[cfg(test)]
+mod tests {
+    use pr_imaging::develop::ProfileRefusal;
+
+    use super::{ExportFailure, FeatureText, failure_reason, text_for};
+    use crate::coordinators::lens_lookup::LensRefusal;
+
+    #[test]
+    fn a_refused_lens_correction_is_said_in_the_language_of_the_window() {
+        for language in ["en", "vi"] {
+            let database = text_for(language, FeatureText::LensDatabaseRefused(LensRefusal::UnknownLens));
+            let profile = text_for(language, FeatureText::LensProfileRefused(ProfileRefusal::Damaged));
+            let cases = [
+                (ExportFailure::LensDatabase(LensRefusal::UnknownLens), database.as_str()),
+                (
+                    ExportFailure::LensProfile(Some(ProfileRefusal::Damaged)),
+                    profile.as_str(),
+                ),
+                (ExportFailure::LensProfile(None), ""),
+            ];
+            for (failure, reason) in cases {
+                let sentence = failure_reason(language, &failure);
+
+                assert!(sentence.starts_with(reason), "{sentence}");
+                // The line around the reason already says that nothing was exported.
+                let (repeated, layout) = match language {
+                    "vi" => ("chưa được xuất", "bố cục không gian làm việc"),
+                    _ => ("not exported", "workspace layout"),
+                };
+                assert!(!sentence.contains(repeated), "{sentence}");
+                assert!(sentence.contains(layout), "{sentence}");
+                for debug in ["Refused(", "Some(", "None"] {
+                    assert!(!sentence.contains(debug), "{sentence}");
+                }
+            }
+        }
+        let english = failure_reason("en", &ExportFailure::LensProfile(None));
+        let vietnamese = failure_reason("vi", &ExportFailure::LensProfile(None));
+        assert!(english.starts_with("The file has no lens profile."), "{english}");
+        assert!(vietnamese.starts_with("Tệp không có hồ sơ ống kính."), "{vietnamese}");
+    }
 }

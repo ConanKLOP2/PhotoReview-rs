@@ -275,14 +275,18 @@ impl Look {
     /// number is the centre of a pixel. A position outside either picture is not moved into it; an unknown size gives
     /// `(x, y)` back.
     pub fn source_point(&self, x: f64, y: f64, width: i32, height: i32) -> (f64, f64) {
-        self.positions(width, height)
-            .map_or((x, y), |positions| positions.source(x, y))
+        self.point_map(width, height).source(x, y)
     }
 
     /// The inverse of [`Look::source_point`]: where the position `(x, y)` of the photo appears in the rendered picture.
     pub fn shown_point(&self, x: f64, y: f64, width: i32, height: i32) -> (f64, f64) {
-        self.positions(width, height)
-            .map_or((x, y), |positions| positions.shown(x, y))
+        self.point_map(width, height).shown(x, y)
+    }
+
+    /// [`Look::source_point`] and [`Look::shown_point`] of a `width` x `height` photo, for many positions: the lens
+    /// correction is set up once, which is costly with a profile of the lens database.
+    pub fn point_map(&self, width: i32, height: i32) -> PointMap {
+        PointMap(self.positions(width, height))
     }
 
     /// [`Look::source_point`] without the lens correction: the position in the upright photo as the lens correction
@@ -316,6 +320,22 @@ impl Look {
             height,
         };
         (full, self.crop.map_or(full, |crop| crop.rect(width, height)))
+    }
+}
+
+/// The map of [`Look::point_map`].
+#[derive(Debug, Clone, Copy)]
+pub struct PointMap(Option<geometry::Positions>);
+
+impl PointMap {
+    /// [`Look::source_point`].
+    pub fn source(&self, x: f64, y: f64) -> (f64, f64) {
+        self.0.map_or((x, y), |positions| positions.source(x, y))
+    }
+
+    /// [`Look::shown_point`].
+    pub fn shown(&self, x: f64, y: f64) -> (f64, f64) {
+        self.0.map_or((x, y), |positions| positions.shown(x, y))
     }
 }
 

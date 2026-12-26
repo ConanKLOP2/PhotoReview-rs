@@ -98,6 +98,37 @@ pub fn watermark_failed(code: &str, detail: &str) -> String {
     )
 }
 
+/// Why an export made no file when the lens database gives no profile for the photo; `reason` is a whole sentence.
+pub fn lens_database_refused(code: &str, reason: &str) -> String {
+    pick(
+        code,
+        &format!(
+            "{reason} Turn off \"Correct with the lens database\" in the Lens corrections panel of the workspace layout to export it."
+        ),
+        &format!(
+            "{reason} Hãy tắt \"Chỉnh theo cơ sở dữ liệu ống kính\" ở mục Hiệu chỉnh ống kính (bố cục không gian làm việc) để xuất ảnh."
+        ),
+    )
+}
+
+/// Why an export made no file when the lens profile inside the file cannot be used; `reason` is a whole sentence,
+/// `None` when the file carries no profile.
+pub fn lens_profile_refused(code: &str, reason: Option<&str>) -> String {
+    let reason = reason.map_or_else(
+        || pick(code, "The file has no lens profile.", "Tệp không có hồ sơ ống kính."),
+        str::to_owned,
+    );
+    pick(
+        code,
+        &format!(
+            "{reason} Turn off \"Use the lens profile in the file\" in the Lens corrections panel of the workspace layout to export it."
+        ),
+        &format!(
+            "{reason} Hãy tắt \"Dùng hồ sơ ống kính trong tệp\" ở mục Hiệu chỉnh ống kính (bố cục không gian làm việc) để xuất ảnh."
+        ),
+    )
+}
+
 /// Shown when `export.json` cannot be read: a stored watermark is not known then.
 pub fn settings_not_read(code: &str) -> String {
     pick(

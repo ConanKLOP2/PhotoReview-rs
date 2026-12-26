@@ -2,7 +2,7 @@
 
 use pr_core::lens::{LensDatabase, PhotoLens};
 use pr_imaging::develop::render::render_look;
-use pr_imaging::develop::{DatabaseProfile, LensProfile, LensRecipe, Look, RawRecipe};
+use pr_imaging::develop::{CropRecipe, DatabaseProfile, Geometry, LensProfile, LensRecipe, Look, RawRecipe};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
 const WIDTH: i32 = 601;
@@ -180,6 +180,36 @@ fn the_database_profile_comes_before_the_manual_values_in_one_map() {
         assert_point(from, expected, 1e-4);
         assert_point(both.shown_point(from.0, from.1, WIDTH, HEIGHT), (x, y), 1e-6);
     }
+}
+
+#[test]
+fn a_point_map_places_every_position_as_the_single_calls_do() {
+    let mut look = with(&format!(
+        r#"{BARREL}<tca model="linear" focal="20" kr="1.01" kb="0.99"/>"#
+    ));
+    look.lens.distortion = 40;
+    look.geometry = Geometry {
+        turns: 1,
+        straighten: 300,
+        ..Geometry::default()
+    };
+    look.crop = Some(CropRecipe {
+        size: 700,
+        offset_x: 300,
+        ..CropRecipe::default()
+    });
+
+    for (width, height) in [(WIDTH, HEIGHT), (0, HEIGHT), (WIDTH, -1)] {
+        let map = look.point_map(width, height);
+        for (x, y) in [(0.0, 0.0), (10.25, 33.75), (150.0, 420.0), (600.0, 800.0)] {
+            assert_eq!(map.source(x, y), look.source_point(x, y, width, height));
+            assert_eq!(map.shown(x, y), look.shown_point(x, y, width, height));
+        }
+    }
+    let map = look.point_map(WIDTH, HEIGHT);
+    let from = map.source(150.0, 220.0);
+    assert_ne!(from, (150.0, 220.0));
+    assert_point(map.shown(from.0, from.1), (150.0, 220.0), 1e-6);
 }
 
 #[test]
