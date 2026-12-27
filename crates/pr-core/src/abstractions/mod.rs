@@ -22,7 +22,10 @@ mod source_reader;
 mod ui;
 
 pub use clock::{Clock, SystemClock};
-pub use dialog::{BatchReviewItem, DialogService, RenamePromptRequest, RenameValidateFn, SettingsTarget};
+pub use dialog::{
+    BatchReviewItem, DialogService, FormField, FormFieldKind, FormLogic, FormState, FormValue, FormValues,
+    RenamePromptRequest, RenameValidateFn, SettingsTarget, commit_number, complete_values, settle_form,
+};
 pub use display::{DisplayClock, DisplayTiming};
 pub use explorer::ExplorerOrderProvider;
 pub use file_replacer::FileReplacer;

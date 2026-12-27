@@ -14,7 +14,9 @@ use std::path::Path;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-use pr_core::abstractions::{BatchReviewItem, Log, RenamePromptRequest, SettingsTarget, SkippedEntry};
+use pr_core::abstractions::{
+    BatchReviewItem, FormLogic, FormValues, Log, RenamePromptRequest, SettingsTarget, SkippedEntry,
+};
 use pr_core::edit::export_settings::{ExportDialogRequest, ExportDialogResult};
 use pr_core::settings::external_editors::ExternalEditor;
 use pr_core::settings::shortcuts::ReviewAction;
@@ -155,6 +157,14 @@ pub trait SecondaryWindowDialogs {
             request.clone(),
             None,
         ))
+    }
+
+    /// Rust-only: the form dialog of `logic`; `finish` answers as [`DialogService::show_form`]. The default shows the
+    /// real dialog with the default chrome.
+    ///
+    /// [`DialogService::show_form`]: pr_core::abstractions::DialogService::show_form
+    fn form(&self, title: &str, logic: Rc<dyn FormLogic>) -> Option<PreparedDialog<Option<FormValues>>> {
+        Some(super::form::FormDialog::prepare(title, logic, None))
     }
 
     /// W9-R8, C# `new RenamePromptDialog(request, chrome)`; `finish(ID_OK)` is `Some(trimmed name part)`, any other id `None`. The default shows the real dialog with
@@ -565,6 +575,16 @@ impl SecondaryWindowPort for Win32SecondaryWindowPort {
             .and_then(|prepared| self.run_prepared(prepared, owner))
     }
 
+    /// Rust-only: disposed -> `None`; else the form dialog runs modally over `owner`.
+    fn show_form(&self, owner: Hwnd, title: &str, logic: Rc<dyn FormLogic>) -> Option<FormValues> {
+        if self.state.disposed.get() {
+            return None;
+        }
+        self.dialogs
+            .form(title, logic)
+            .and_then(|prepared| self.run_prepared(prepared, owner))
+    }
+
     /// C# `Dispose` (lines 301-314): idempotent. `disposed = true`; snapshot of `open`; `close()` each from the LAST to the first (innermost first; a modeless
     /// dialog removes itself from `open` when it closes, hence the snapshot). After it every command answers as "cancelled".
     fn dispose(&self) {
@@ -718,6 +738,12 @@ impl SecondaryWindowPort for SecondaryWindowRouter {
     fn show_export_options(&self, owner: Hwnd, request: &ExportDialogRequest) -> Option<ExportDialogResult> {
         self.pick(SecondaryWindowKind::RenamePrompt)
             .and_then(|port| port.show_export_options(owner, request))
+    }
+
+    /// Rust-only: picked like [`prompt_text`](Self::prompt_text).
+    fn show_form(&self, owner: Hwnd, title: &str, logic: Rc<dyn FormLogic>) -> Option<FormValues> {
+        self.pick(SecondaryWindowKind::RenamePrompt)
+            .and_then(|port| port.show_form(owner, title, logic))
     }
 
     /// C# `Dispose() => (_native as IDisposable)?.Dispose()`.

@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use pr_core::abstractions::{BatchReviewItem, DialogService, Log, RenamePromptRequest, SettingsTarget, SkippedEntry};
+use pr_core::abstractions::{
+    BatchReviewItem, DialogService, FormLogic, FormValues, Log, RenamePromptRequest, SettingsTarget, SkippedEntry,
+};
 use pr_core::edit::export_settings::{ExportDialogRequest, ExportDialogResult};
 use pr_core::settings::external_editors::ExternalEditor;
 use pr_core::settings::shortcuts::ReviewAction;
@@ -102,6 +104,10 @@ pub trait SecondaryWindowPort {
     }
     /// Rust-only (E6): the modal export options dialog over `owner`; `None` as [`DialogService::show_export_options`].
     fn show_export_options(&self, _owner: Hwnd, _request: &ExportDialogRequest) -> Option<ExportDialogResult> {
+        None
+    }
+    /// Rust-only: the modal form dialog over `owner`; `None` as [`DialogService::show_form`].
+    fn show_form(&self, _owner: Hwnd, _title: &str, _logic: Rc<dyn FormLogic>) -> Option<FormValues> {
         None
     }
     /// C# `IDisposable.Dispose` of the router (`SecondaryWindowPortHost` calls it when the port was created): closes every secondary dialog that is still open. Default: nothing.
@@ -359,6 +365,11 @@ impl DialogService for Win32DialogService {
     /// Rust-only (E6).
     fn show_export_options(&self, request: &ExportDialogRequest) -> Option<ExportDialogResult> {
         self.secondary.get()?.show_export_options((self.owner)(), request)
+    }
+
+    /// Rust-only.
+    fn show_form(&self, title: &str, logic: Rc<dyn FormLogic>) -> Option<FormValues> {
+        self.secondary.get()?.show_form((self.owner)(), title, logic)
     }
 
     /// Rust-only (L8).

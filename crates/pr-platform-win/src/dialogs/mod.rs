@@ -8,6 +8,7 @@ pub mod dialog_service;
 pub mod export_options;
 pub mod file_dialog;
 pub mod folder_dialog;
+pub mod form;
 pub mod native;
 pub mod recovery;
 pub mod rename_prompt;
