@@ -216,7 +216,7 @@ pub fn confirm_suggested_keywords(
 ) -> String {
     let mut text = pick(
         code,
-        || format!("Add the suggested keywords to {photos} photos?"),
+        || format!("Add the suggested keywords to {}?", photos_en(photos)),
         || format!("Thêm từ khoá gợi ý vào {photos} ảnh?"),
     );
     if !words.is_empty() {
@@ -243,6 +243,13 @@ pub fn confirm_suggested_keywords(
     text
 }
 
+fn photos_en(photos: usize) -> String {
+    match photos {
+        1 => "1 photo".to_owned(),
+        more => format!("{more} photos"),
+    }
+}
+
 /// [`confirm_suggested_keywords`] for ratings.
 pub fn confirm_suggested_ratings(
     code: &str,
@@ -253,7 +260,12 @@ pub fn confirm_suggested_ratings(
 ) -> String {
     let mut text = pick(
         code,
-        || format!("Set the suggested ratings on {photos} photos? Existing ratings are replaced."),
+        || {
+            format!(
+                "Set the suggested ratings on {}? Existing ratings are replaced.",
+                photos_en(photos)
+            )
+        },
         || format!("Đặt số sao gợi ý cho {photos} ảnh? Số sao đang có sẽ bị thay."),
     );
     text.push_str(&file_lines(code, first, rewrites, lone_jpeg));

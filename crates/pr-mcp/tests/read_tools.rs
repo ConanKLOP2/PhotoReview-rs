@@ -730,11 +730,20 @@ fn a_path_with_hidden_text_is_left_out_or_refused_and_counted() {
     fixture.collections(&json!([
         {"name": "Trip", "members": [fixture.path(tagged), fixture.path("c.jpg")]},
     ]));
+    for name in ["Old", "New\u{202E}"] {
+        std::fs::create_dir(fixture.photos().join(name)).expect("subfolder");
+    }
     let mut server = fixture.server();
     let folder = fixture.photos().to_string_lossy().into_owned();
 
     let listed = ok(&mut server, "list_photos", json!({"folder": folder}));
     assert_eq!(listed["total"], 1);
+    assert_eq!(listed["subfolders"], json!(["Old"]));
+    let collections = ok(&mut server, "list_collections", json!({}));
+    assert_eq!(
+        collections["collections"],
+        json!([{"name": "Trip", "visible_photos": 1}])
+    );
     assert_eq!(listed["left_out"], 2);
     assert_eq!(names(&listed), ["c.jpg"]);
     let collection = ok(&mut server, "get_collection", json!({"name": "Trip"}));
