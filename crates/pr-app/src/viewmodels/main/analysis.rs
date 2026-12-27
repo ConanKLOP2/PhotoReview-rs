@@ -5,7 +5,7 @@
 //! the user applies their keywords or rating. The settings and the stored results are read and written on workers, one
 //! operation at a time and in the order asked for.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -20,6 +20,7 @@ use pr_core::library::analysis_results::StoredResult;
 use pr_core::metadata::{KeywordEdit, Rating, XmpChange};
 use pr_core::settings::analysis_settings::{AnalysisSettings, AnalysisSettingsFile, RUN_LIMITS_CENTS};
 use pr_core::sync::CancelToken;
+use pr_core::text::untrusted::clean_text;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 
 use super::batch_rating::EachQuestion;
@@ -31,12 +32,16 @@ use crate::coordinators::analysis::{
     run,
 };
 use crate::coordinators::zoom_detail::catch_job;
-use crate::localization::analysis_texts;
+use crate::localization::analysis_texts::{self, PanelText};
 use crate::misc::app_log::AppLog;
 
 const RUN_THREAD: &str = "photo-analysis";
 const KEY_THREAD: &str = "photo-analysis-key";
 const STORE_THREAD: &str = "photo-analysis-store";
+
+/// The most characters of the name of an unknown model, and those of a date.
+const MAX_MODEL_CHARS: usize = 40;
+const DATE_CHARS: usize = 10;
 
 /// What the workers of the analysis answer.
 #[derive(Debug)]
@@ -107,6 +112,10 @@ pub struct AnalysisDescriptionView {
     pub technical: String,
     pub aesthetic: String,
     pub rating: u8,
+    /// The model that answered, as it is shown.
+    pub model: String,
+    /// The day of the answer (UTC), `yyyy-MM-dd`.
+    pub date: String,
     pub applied_keywords: bool,
     pub applied_rating: bool,
 }
@@ -139,6 +148,10 @@ pub struct AnalysisView {
     pub comparison: Vec<AnalysisRow>,
     pub summary: String,
     pub note: Option<String>,
+    /// The photos of the last run that have a result, when it was about more than one photo; else 0.
+    pub analysed: usize,
+    /// Results are stored.
+    pub stored: bool,
 }
 
 enum StoreOp {
@@ -252,6 +265,8 @@ struct Running {
     left_out: usize,
     stage: RunStage,
     done: usize,
+    /// One for each photo of a description, one for a comparison.
+    requests: usize,
     /// In nano-dollars.
     spent: u64,
     /// Descriptions that are only in memory.
@@ -264,11 +279,17 @@ struct Compared {
     comparison: Comparison,
 }
 
+/// Folder load, list, selection and selected photos a selection was counted for.
+type SelectionKey = (i64, i32, u64, usize);
+
 /// The photo analysis of one window.
 #[derive(Default)]
 pub(super) struct AnalysisState {
     setup: Option<Setup>,
     wanted: bool,
+    /// The photos of the selection that "Describe" would send, kept: walking a large one at every read would block the
+    /// keys.
+    selected_count: Cell<Option<(SelectionKey, usize)>>,
     settings: Option<AnalysisSettingsFile>,
     /// Reads and changes of the settings that have not answered.
     pending_settings: u32,
@@ -532,6 +553,30 @@ impl MainViewModel {
         one_per_pair(photos)
     }
 
+    /// How many photos "Describe" would send; 0 while the panel does not show it.
+    fn analysis_describe_count(&self) -> usize {
+        if !self.analysis.wanted {
+            return 0;
+        }
+        let selected = self.selected_count();
+        if selected == 0 {
+            return usize::from(self.action_source().is_some());
+        }
+        let revisions = self.workspace_revisions();
+        let key = (revisions.folder, revisions.list, revisions.selection, selected);
+        if let Some((_, count)) = self
+            .analysis
+            .selected_count
+            .get()
+            .filter(|(counted, _)| *counted == key)
+        {
+            return count;
+        }
+        let count = self.analysis_targets(AnalysisKind::Describe).len();
+        self.analysis.selected_count.set(Some((key, count)));
+        count
+    }
+
     /// The size and time the list holds of `photo`.
     fn analysis_stat(&self, photo: &str) -> Option<FileStat> {
         let entry = self.catalog.find(photo)?;
@@ -639,6 +684,7 @@ impl MainViewModel {
             .collect();
         let id = self.analysis.take_id();
         let cancel = CancelToken::new();
+        let requests = consent.requests();
         for item in &items {
             self.analysis.failures.remove(&ignore_case_key(&item.path));
         }
@@ -664,6 +710,7 @@ impl MainViewModel {
             left_out,
             stage: RunStage::Preparing,
             done: 0,
+            requests,
             spent: 0,
             unsaved: 0,
         });
@@ -1080,6 +1127,21 @@ impl MainViewModel {
         self.analysis_changed()
     }
 
+    /// "Delete all stored results": asks first.
+    pub fn analysis_forget_all(&mut self) -> ChangeSet {
+        if self.analysis.setup.is_none() || self.is_closed {
+            return ChangeSet::default();
+        }
+        let code = self.language();
+        let title = analysis_texts::panel(&code, PanelText::DeleteAllTitle);
+        let question = analysis_texts::panel(&code, PanelText::DeleteAllQuestion);
+        // The dialog runs a nested loop.
+        if !self.dialog_service.show_confirmation(&title, &question) || self.is_closed {
+            return ChangeSet::default();
+        }
+        self.analysis_forget(None)
+    }
+
     fn analysis_description(&self, photo: &str, result: &StoredResult) -> AnalysisDescriptionView {
         let present = self.analysis_present_words(photo);
         let unticked = self.analysis.unticked.get(&ignore_case_key(photo));
@@ -1108,6 +1170,11 @@ impl MainViewModel {
             technical,
             aesthetic,
             rating,
+            model: AnalysisModel::from_id(&result.model).map_or_else(
+                || clean_text(&result.model, MAX_MODEL_CHARS),
+                |model| model.name().to_owned(),
+            ),
+            date: clean_text(&result.at.chars().take(DATE_CHARS).collect::<String>(), DATE_CHARS),
             applied_keywords: result.applied_keywords,
             applied_rating: result.applied_rating,
         }
@@ -1122,7 +1189,12 @@ impl MainViewModel {
             AnalysisViewState::Running {
                 done: run.done,
                 total: run.items.len(),
-                stage: analysis_texts::stage(&code, run.stage),
+                stage: analysis_texts::stage(
+                    &code,
+                    run.stage,
+                    run.done.saturating_add(1).min(run.requests),
+                    run.requests,
+                ),
                 spent: analysis_texts::money(&code, run.spent),
             }
         } else {
@@ -1137,7 +1209,7 @@ impl MainViewModel {
                     command: analysis_texts::KEY_COMMAND,
                 },
                 (Some(settings), KeyState::Found(Some(_))) => {
-                    let count = self.analysis_targets(AnalysisKind::Describe).len();
+                    let count = self.analysis_describe_count();
                     let likely = estimate(AnalysisKind::Describe, settings.model, LONG_EDGE, count);
                     AnalysisViewState::Ready {
                         count,
@@ -1176,7 +1248,18 @@ impl MainViewModel {
             ),
             None => (Vec::new(), String::new()),
         };
+        let analysed = if self.analysis.last_run.len() > 1 {
+            self.analysis
+                .last_run
+                .iter()
+                .filter(|photo| self.analysis_result(photo).is_some())
+                .count()
+        } else {
+            0
+        };
         Some(AnalysisView {
+            analysed,
+            stored: !self.analysis.results.is_empty(),
             state,
             settings: file.map(|file| file.settings.clone()),
             damaged: file

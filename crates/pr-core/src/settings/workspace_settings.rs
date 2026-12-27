@@ -8,7 +8,8 @@
 //! newer version. `"saveCpuAndRam":true` is written only while that switch is on; a value that is not a boolean reads as
 //! off and leaves the other fields alone. `"closed":["curve",...]`, the closed sections in the order of
 //! [`SECTION_NAMES`], is written only once the user has opened or closed one; unknown names, entries that are no string
-//! and a value that is no list are ignored.
+//! and a value that is no list are ignored. `"known"` beside it is how many sections the writer had: a later one that
+//! starts closed stays closed.
 
 use std::io;
 use std::path::Path;
@@ -60,12 +61,16 @@ pub const SECTION_NAMES: &[&str] = &[
     "info",
     "keywords",
     "assistant",
+    "analysis",
 ];
 
 const _: () = assert!(SECTION_NAMES.len() <= 64);
 
+/// The sections a list without `"known"` was written for: those before "analysis".
+const KNOWN_WITHOUT_MARKER: usize = 29;
+
 /// The sections that start closed while the user has not chosen.
-const INITIALLY_CLOSED: [&str; 8] = [
+const INITIALLY_CLOSED: [&str; 9] = [
     "curve",
     "mix",
     "grading",
@@ -74,6 +79,7 @@ const INITIALLY_CLOSED: [&str; 8] = [
     "perspective",
     "models",
     "assistant",
+    "analysis",
 ];
 
 /// A set of closed sections, a bit for each of [`SECTION_NAMES`].
@@ -214,10 +220,17 @@ fn try_parse(text: &str) -> Option<WorkspaceSettings> {
         result.cell_dip = u16::try_from(cell).unwrap_or(DEFAULT_CELL_DIP);
     }
     result.save_cpu_and_ram = object.get("saveCpuAndRam").and_then(Value::as_bool).unwrap_or(false);
-    result.closed = object
-        .get("closed")
-        .and_then(Value::as_array)
-        .map(|list| ClosedSections::from_names(list.iter().filter_map(Value::as_str)));
+    let known = object
+        .get("known")
+        .and_then(Value::as_u64)
+        .and_then(|known| usize::try_from(known).ok())
+        .unwrap_or(KNOWN_WITHOUT_MARKER);
+    // A section newer than the list cannot be in it: it starts as on a new install.
+    let newer = SECTION_NAMES.get(known..).unwrap_or_default();
+    result.closed = object.get("closed").and_then(Value::as_array).map(|list| {
+        let added = newer.iter().copied().filter(|name| INITIALLY_CLOSED.contains(name));
+        ClosedSections::from_names(list.iter().filter_map(Value::as_str).chain(added))
+    });
     Some(result)
 }
 
@@ -239,7 +252,8 @@ pub fn to_text(value: &WorkspaceSettings) -> String {
     };
     let closed = value.closed.map_or_else(String::new, |set| {
         let names: Vec<String> = set.names().map(|name| format!("\"{name}\"")).collect();
-        format!(",\"closed\":[{}]", names.join(","))
+        let known = SECTION_NAMES.len();
+        format!(",\"known\":{known},\"closed\":[{}]", names.join(","))
     });
     format!(
         "{{\"version\":{VERSION},\"layout\":\"{}\",\"panels\":{{\"top\":{top},\"left\":{left},\"right\":{right},\"film\":{film}}},\"cell\":{}{low_resource}{closed}}}",

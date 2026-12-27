@@ -5,13 +5,83 @@
 #[path = "common/composition_fixture.rs"]
 mod composition_fixture;
 
-use pr_app::services::prewarm::PrewarmPreviews;
+use pr_app::{
+    coordinators::{
+        sink_callbacks::{MainViewModelSinkCallbacks, PresentationSinkFactory},
+        traits::{IPreloadController, IPresentationSink},
+        zoom_detail::ThreadRunner,
+    },
+    services::{
+        contracts::{ClipboardService, NullPresentationObserver},
+        prewarm::PrewarmPreviews,
+    },
+    viewmodels::main::AnalysisViewState,
+};
 use pr_core::settings::app_settings::SettingsTexts;
-use pr_shell::composition::{adapters::LazyPrewarmPreviews, graph::dialog_services_of};
+use pr_imaging::{cache_key::ImageCacheKey, preload::scheduler::RunHandle};
+use pr_shell::composition::{
+    adapters::LazyPrewarmPreviews,
+    analysis::connect_analysis,
+    graph::dialog_services_of,
+    main_view_model::{MainViewModelHost, create_main_view_model},
+};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
+
+struct NoClipboard;
+impl ClipboardService for NoClipboard {
+    fn try_set_text(&self, _: &str) -> bool {
+        false
+    }
+}
+struct SinkFactory;
+impl PresentationSinkFactory for SinkFactory {
+    fn create(&self, _: MainViewModelSinkCallbacks) -> Box<dyn IPresentationSink> {
+        Box::new(composition_fixture::Sink)
+    }
+}
+struct NoPreload;
+impl IPreloadController for NoPreload {
+    fn preload_around(&self, _: i32) -> RunHandle {
+        panic!("construction must not preload")
+    }
+    fn try_consume_preloaded_key(&self, _: &ImageCacheKey) -> bool {
+        false
+    }
+    fn cancel(&self) {}
+    fn remove_preloaded_keys_for_path(&self, _: &str) {}
+    fn clear_preloaded_keys(&self) {}
+}
+
+#[test]
+fn connecting_the_analysis_reads_and_writes_nothing() {
+    // new: the analysis touches neither its files nor the key until its panel is shown.
+    let (services, _root, _) = composition_fixture::shared_services();
+    let host = MainViewModelHost {
+        ui_scheduler: Arc::new(pr_test_support::QueuedUiScheduler::new()),
+        dialog_service: Arc::new(composition_fixture::Dialogs),
+        folder_picker: None,
+        clipboard: Box::new(NoClipboard),
+        sink_factory: Box::new(SinkFactory),
+        observer: std::rc::Rc::new(NullPresentationObserver),
+        wake: Arc::new(|| {}),
+        preload_controller: Some(Arc::new(NoPreload)),
+        runner: Arc::new(ThreadRunner),
+    };
+    let mut view_model = create_main_view_model(&services, host).unwrap();
+    assert!(view_model.analysis_view().is_none());
+
+    connect_analysis(&mut view_model, &services);
+
+    let view = view_model.analysis_view().expect("a backend");
+    // Settings or a key that had been read would show another state.
+    assert_eq!(view.state, AnalysisViewState::Loading);
+    assert!(view.settings.is_none());
+    assert!(!services.paths().analysis_settings_file().exists());
+    assert!(!services.paths().analysis_results_file().exists());
+}
 
 #[test]
 fn dialog_services_fills_the_fourteen_fields_as_documented() {

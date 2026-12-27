@@ -2,6 +2,7 @@
 //! here holds a path or a key.
 
 use pr_core::analysis::consent::{AnalysisQuestion, JobRefusal};
+use pr_core::analysis::models::AnalysisModel;
 use pr_core::analysis::secret::{SecretKind, SecretProblem};
 use pr_core::analysis::transport::ApiProblem;
 
@@ -217,14 +218,23 @@ pub fn not_saved(code: &str, descriptions: usize) -> String {
     )
 }
 
-pub fn stage(code: &str, stage: RunStage) -> String {
+/// The stage of request `at` of `of`.
+pub fn stage(code: &str, stage: RunStage, at: usize, of: usize) -> String {
     match stage {
-        RunStage::Preparing => fixed(code, "Preparing the photo...", "Đang chuẩn bị ảnh..."),
-        RunStage::Sending => fixed(code, "Waiting for the answer...", "Đang chờ câu trả lời..."),
+        RunStage::Preparing => pick(
+            code,
+            || format!("Preparing {at} of {of}"),
+            || format!("Đang chuẩn bị {at}/{of}"),
+        ),
+        RunStage::Sending => pick(
+            code,
+            || format!("Waiting for the answer {at} of {of}"),
+            || format!("Đang chờ trả lời {at}/{of}"),
+        ),
         RunStage::Waiting { seconds } => pick(
             code,
-            || format!("The service is busy. Trying again in {seconds} s."),
-            || format!("Dịch vụ đang bận. Thử lại sau {seconds} giây."),
+            || format!("The service is busy, trying again in {seconds} s"),
+            || format!("Dịch vụ đang bận, thử lại sau {seconds} giây"),
         ),
     }
 }
@@ -363,4 +373,184 @@ pub fn end(code: &str, end: &RunEnd) -> String {
             format!("Đã phân tích {done}, lỗi {failed}, chưa gửi {not_tried}. Chi phí: {most}{cost}.")
         },
     )
+}
+
+/// The texts of the panel that hold no value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelText {
+    Title,
+    Reading,
+    Off,
+    TurnOn,
+    TurnOff,
+    CopyCommand,
+    CheckAgain,
+    DescribeThis,
+    CompareTip,
+    ModelTip,
+    Stop,
+    Suggestions,
+    Technical,
+    Impression,
+    AddKeywords,
+    RatingsOff,
+    DeleteResult,
+    AllKeywords,
+    AllKeywordsTip,
+    AllStars,
+    AllStarsTip,
+    Ranking,
+    DeleteAll,
+    DeleteAllTitle,
+    DeleteAllQuestion,
+}
+
+impl PanelText {
+    pub const ALL: [Self; 25] = [
+        Self::Title,
+        Self::Reading,
+        Self::Off,
+        Self::TurnOn,
+        Self::TurnOff,
+        Self::CopyCommand,
+        Self::CheckAgain,
+        Self::DescribeThis,
+        Self::CompareTip,
+        Self::ModelTip,
+        Self::Stop,
+        Self::Suggestions,
+        Self::Technical,
+        Self::Impression,
+        Self::AddKeywords,
+        Self::RatingsOff,
+        Self::DeleteResult,
+        Self::AllKeywords,
+        Self::AllKeywordsTip,
+        Self::AllStars,
+        Self::AllStarsTip,
+        Self::Ranking,
+        Self::DeleteAll,
+        Self::DeleteAllTitle,
+        Self::DeleteAllQuestion,
+    ];
+}
+
+pub fn panel(code: &str, text: PanelText) -> String {
+    let (english, vietnamese) = match text {
+        PanelText::Title => ("AI analysis (Claude API)", "Phân tích AI (Claude API)"),
+        PanelText::Reading => ("Reading...", "Đang đọc..."),
+        PanelText::Off => (
+            "Off. When it is on, photos are sent only after you agree, each time.",
+            "Đang tắt. Khi bật, ảnh chỉ được gửi sau khi bạn đồng ý, mỗi lần một câu hỏi.",
+        ),
+        PanelText::TurnOn => ("Turn on", "Bật"),
+        PanelText::TurnOff => ("Turn off", "Tắt"),
+        PanelText::CopyCommand => ("Copy command", "Chép lệnh"),
+        PanelText::CheckAgain => ("Check again", "Kiểm tra lại"),
+        PanelText::DescribeThis => ("Describe this photo", "Mô tả ảnh này"),
+        PanelText::CompareTip => (
+            "Composition and expression. Sharpness is not checked: the pictures are reduced.",
+            "Bố cục và biểu cảm. Không kiểm tra độ nét vì ảnh đã thu nhỏ.",
+        ),
+        PanelText::ModelTip => (
+            "Price per million tokens. A click takes the next model.",
+            "Giá cho mỗi triệu token. Bấm để đổi sang model kế tiếp.",
+        ),
+        PanelText::Stop => ("Stop", "Dừng"),
+        PanelText::Suggestions => (
+            "Suggestions only. Nothing is written until you click.",
+            "Chỉ là gợi ý. Chưa ghi gì cho tới khi bạn bấm.",
+        ),
+        PanelText::Technical => ("Technical:", "Kỹ thuật:"),
+        PanelText::Impression => ("Impression:", "Cảm nhận:"),
+        PanelText::AddKeywords => ("Add keywords", "Thêm từ khoá"),
+        // The names of the Rating panel and of its button.
+        PanelText::RatingsOff => (
+            "Turn on ratings first (panel Rating).",
+            "Hãy bật xếp hạng trước (mục Xếp hạng).",
+        ),
+        PanelText::DeleteResult => ("Delete this result", "Xoá kết quả này"),
+        PanelText::AllKeywords => ("Add keywords to all analysed…", "Thêm từ khoá cho mọi ảnh…"),
+        PanelText::AllKeywordsTip => (
+            "Add the keywords to all analysed photos…",
+            "Thêm từ khoá cho mọi ảnh đã phân tích…",
+        ),
+        PanelText::AllStars => ("Set suggested stars on all…", "Đặt sao gợi ý cho mọi ảnh…"),
+        PanelText::AllStarsTip => (
+            "Set the suggested stars on all analysed photos…",
+            "Đặt sao gợi ý cho tất cả ảnh đã phân tích…",
+        ),
+        PanelText::Ranking => ("Ranking (sharpness not checked)", "Xếp hạng (không kiểm tra độ nét)"),
+        PanelText::DeleteAll => ("Delete all stored results", "Xoá mọi kết quả đã lưu"),
+        PanelText::DeleteAllTitle => ("Delete stored results", "Xoá kết quả đã lưu"),
+        PanelText::DeleteAllQuestion => (
+            "Delete the stored analysis results? Ratings and keywords already written stay.",
+            "Xoá các kết quả phân tích đã lưu? Sao và từ khoá đã ghi vẫn giữ nguyên.",
+        ),
+    };
+    fixed(code, english, vietnamese)
+}
+
+/// Dollars for a million tokens of a price in nano-dollars for one, as short as it can be.
+fn per_million(code: &str, nano: u64) -> String {
+    let cents = nano / 10;
+    let (dollars, rest) = (cents / 100, cents % 100);
+    let point = if is_vietnamese(code) { ',' } else { '.' };
+    match rest {
+        0 => dollars.to_string(),
+        rest if rest % 10 == 0 => format!("{dollars}{point}{}", rest / 10),
+        rest => format!("{dollars}{point}{rest:02}"),
+    }
+}
+
+/// `name` with the prices of `model` for a million tokens.
+pub fn model_button(code: &str, name: &str, model: AnalysisModel) -> String {
+    let input = per_million(code, model.input_price());
+    let output = per_million(code, model.output_price());
+    pick(
+        code,
+        || format!("{name} (${input} in, ${output} out)"),
+        || format!("{name} (vào {input}, ra {output} USD)"),
+    )
+}
+
+pub fn limit_button(code: &str, limit: &str) -> String {
+    pick(
+        code,
+        || format!("Limit per run: {limit}"),
+        || format!("Giới hạn mỗi lượt: {limit}"),
+    )
+}
+
+pub fn describe_button(code: &str, photos: usize) -> String {
+    if photos == 1 {
+        return panel(code, PanelText::DescribeThis);
+    }
+    pick(
+        code,
+        || format!("Describe {photos} photos"),
+        || format!("Mô tả {photos} ảnh"),
+    )
+}
+
+pub fn compare_button(code: &str, photos: usize) -> String {
+    let unit = if photos == 1 { "photo" } else { "photos" };
+    pick(
+        code,
+        || format!("Compare {photos} {unit}"),
+        || format!("So sánh {photos} ảnh"),
+    )
+}
+
+pub fn spent(code: &str, amount: &str) -> String {
+    pick(
+        code,
+        || format!("Spent so far: {amount}"),
+        || format!("Đã tốn: {amount}"),
+    )
+}
+
+pub fn stars_button(code: &str, stars: u8) -> String {
+    let unit = if stars == 1 { "star" } else { "stars" };
+    pick(code, || format!("Set {stars} {unit}"), || format!("Đặt {stars} sao"))
 }

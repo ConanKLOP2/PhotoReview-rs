@@ -168,8 +168,8 @@ fn stars(value: u8) -> XmpChange {
     XmpChange::Rating(Rating::new(value).expect("stars"))
 }
 
-struct Rig {
-    env: MainEnv,
+pub(crate) struct Rig {
+    pub(crate) env: MainEnv,
     paths: Vec<String>,
     transport: Arc<Transport>,
     pictures: Arc<Pictures>,
@@ -181,7 +181,7 @@ struct Rig {
 impl Rig {
     /// `files` opened in the grid of the workspace with ratings written to sidecars, the analysis switched on and its
     /// panel not shown yet.
-    fn new(files: &[&str]) -> Self {
+    pub(crate) fn new(files: &[&str]) -> Self {
         Self::with_jpeg_writes(files, false)
     }
 
@@ -267,7 +267,7 @@ impl Rig {
         self.env.settle();
     }
 
-    fn shown(files: &[&str]) -> Self {
+    pub(crate) fn shown(files: &[&str]) -> Self {
         let mut rig = Self::new(files);
         rig.show();
         rig
@@ -282,7 +282,7 @@ impl Rig {
         self.env.settle();
     }
 
-    fn view(&self) -> AnalysisView {
+    pub(crate) fn view(&self) -> AnalysisView {
         self.env.vm.analysis_view().expect("a backend")
     }
 
@@ -290,7 +290,7 @@ impl Rig {
         self.view().photo
     }
 
-    fn calls(&self) -> usize {
+    pub(crate) fn calls(&self) -> usize {
         self.transport.calls.load(Ordering::SeqCst)
     }
 
@@ -310,7 +310,7 @@ impl Rig {
         *lock(&self.env.dialog.on_confirm) = Some(Box::new(hook));
     }
 
-    fn sidecar_stars(&self, photo: usize) -> Option<u8> {
+    pub(crate) fn sidecar_stars(&self, photo: usize) -> Option<u8> {
         read_photo_xmp(&PhysicalFileSystem, &self.paths[photo], &LabelNames::default())
             .expect("sidecar")
             .rating
@@ -880,6 +880,57 @@ fn a_comparison_ranks_the_selected_photos() {
         .collect();
     assert_eq!(rows, [("b.jpg".to_owned(), "sharper"), ("a.jpg".to_owned(), "soft")]);
     assert_eq!(view.summary, "Two.");
+}
+
+fn ready_count(rig: &Rig) -> usize {
+    match rig.view().state {
+        AnalysisViewState::Ready { count, .. } => count,
+        state => panic!("not ready: {state:?}"),
+    }
+}
+
+#[test]
+fn the_count_follows_the_selection_and_a_closed_section_does_not_count() {
+    let mut rig = Rig::shown(&["a.jpg", "b.jpg"]);
+    assert_eq!(ready_count(&rig), 1);
+    rig.env.vm.select_all_shown();
+    assert_eq!(ready_count(&rig), 2);
+
+    rig.env.vm.analysis_want(false);
+    assert_eq!(ready_count(&rig), 0);
+    rig.show();
+    assert_eq!(ready_count(&rig), 2);
+}
+
+#[test]
+fn only_a_run_over_several_photos_counts_the_analysed() {
+    let mut two = Rig::shown(&["a.jpg", "b.jpg"]);
+    two.env.vm.select_all_shown();
+    two.describe();
+    assert_eq!(two.view().analysed, 2);
+
+    let mut one = Rig::shown(&["a.jpg"]);
+    one.describe();
+    assert!(one.view().stored);
+    assert_eq!(one.view().analysed, 0);
+}
+
+#[test]
+fn the_stage_counts_the_requests_not_the_photos() {
+    for (kind, expected) in [
+        (AnalysisKind::Describe, "Preparing 1 of 2"),
+        (AnalysisKind::Compare, "Preparing 1 of 1"),
+    ] {
+        let mut rig = Rig::shown(&["a.jpg", "b.jpg"]);
+        rig.env.vm.select_all_shown();
+        rig.env.vm.analysis_start(kind);
+        match rig.view().state {
+            AnalysisViewState::Running { stage, total, .. } => {
+                assert_eq!((stage.as_str(), total), (expected, 2));
+            }
+            state => panic!("not running: {state:?}"),
+        }
+    }
 }
 
 #[test]

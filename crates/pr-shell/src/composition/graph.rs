@@ -168,6 +168,7 @@ pub fn build_shared_view_model(
     let mut view_model = create_main_view_model(services, host)?;
     connect_rating(&mut view_model, services);
     connect_ai(&mut view_model, services);
+    super::analysis::connect_analysis(&mut view_model, services);
     connect_assistant(&mut view_model, services);
     Ok(Rc::new(RefCell::new(view_model)))
 }
