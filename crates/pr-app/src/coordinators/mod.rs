@@ -1,6 +1,7 @@
 //! Coordinator seams and small coordinators.
 
 pub mod ai;
+pub mod analysis;
 pub mod autohide;
 pub mod batch_files;
 pub(crate) mod collection_paths;
