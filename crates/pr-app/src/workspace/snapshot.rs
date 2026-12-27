@@ -39,8 +39,14 @@ impl PanelCache {
             }
             let snapshot = panels::read(kind, vm, shell);
             *self.reads.entry(kind).or_default() += 1;
-            changed |= self.slots.get(&kind).is_none_or(|(_, old)| *old != snapshot);
-            self.slots.insert(kind, (key, snapshot));
+            match self.slots.get_mut(&kind) {
+                // The held one stays, with what was worked out from it.
+                Some((held_key, held)) if *held == snapshot => *held_key = key,
+                _ => {
+                    self.slots.insert(kind, (key, snapshot));
+                    changed = true;
+                }
+            }
         }
         if changed {
             self.generation = self.generation.wrapping_add(1);

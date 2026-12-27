@@ -1,6 +1,8 @@
 //! Rust-only (no C# counterpart): the History panel of Develop (step D12): the edit steps of the photo in this session,
 //! the newest on top and the current one marked. A click jumps there; that is no new step.
 
+use std::cell::OnceCell;
+
 use pr_core::edit::recipe::{EditRecipe, Geometry, LensRecipe, RawRecipe};
 
 use crate::input::primitives::RectD;
@@ -16,7 +18,7 @@ use crate::workspace::panels::{PanelKind, ShellSnapshot, edit_rows};
 use crate::workspace::scene::ItemKind;
 
 /// One state of the history.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Row {
     /// Its place in the history, 0 the oldest.
     pub state: usize,
@@ -24,7 +26,35 @@ pub struct Row {
     /// What led to it.
     pub text: String,
     pub current: bool,
+    /// The item index, once [`Snapshot::row_index`] was asked for it: printing a recipe with many spots or brush points
+    /// is too slow for every frame.
+    id: OnceCell<u32>,
 }
+
+impl Row {
+    /// For the tests: whether the item index is worked out.
+    #[doc(hidden)]
+    pub fn id_known(&self) -> bool {
+        self.id.get().is_some()
+    }
+}
+
+/// Without the item index, which follows from the other values and the photo.
+impl PartialEq for Row {
+    fn eq(&self, other: &Self) -> bool {
+        // No `..`: a new field has to be placed here.
+        let Self {
+            state,
+            recipe,
+            text,
+            current,
+            id: _,
+        } = self;
+        *state == other.state && *recipe == other.recipe && *text == other.text && *current == other.current
+    }
+}
+
+impl Eq for Row {}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
@@ -35,9 +65,11 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    /// The item index of `row`: a press on a row is never released as another state that took its place.
+    /// The item index of `row`, one of [`Self::rows`]: a press on a row is never released as another state that took
+    /// its place.
     pub fn row_index(&self, row: &Row) -> u32 {
-        hashed_index(&format!("{}\n{}\n{:?}", self.photo, row.state, row.recipe), 1 << 31)
+        *row.id
+            .get_or_init(|| hashed_index(&format!("{}\n{}\n{:?}", self.photo, row.state, row.recipe), 1 << 31))
     }
 }
 
@@ -73,6 +105,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
                     recipe,
                 ),
                 current: state == at,
+                id: OnceCell::new(),
             })
             .collect()
     });
