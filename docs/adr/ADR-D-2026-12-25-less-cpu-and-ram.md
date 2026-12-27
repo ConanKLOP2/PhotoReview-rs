@@ -36,6 +36,22 @@ Smaller ones:
 - **Edit fingerprints** are hashed with Windows CNG instead of the portable SHA-256; the digests are the same.
 - **Ratings:** the filter panel counts once per key; a successful write counts again only when the index reported something in between.
 
+### Round three (2026-12-27, the features added since round two)
+
+- **A look with only spots or removals** is shown as the healed picture the plane cache keeps, not as a copy of it.
+- **Noise reduction** is not run again while another slider is dragged: the denoised copy of a picture of at most 4 megapixels is kept (one, at most 16 MB). An export that also crops, turns or warps denoises its own buffer in place.
+- **The spot, blemish and range workers** read the kept healed picture through a lease that cannot change the cache.
+- **Edits of copied or renamed photos** found by the thumbnails are written once per thumbnail job, before any change of an edit. Their entries appear up to one job later; a failed write leaves the whole group for the next lookup.
+- **Marks of a batch from the analysis** are one write of `analysis-results.json`, also when the batch is undone. When that write fails, all marks of the batch are missing in the file.
+- **History rows** compute their id once per step; an unchanged panel snapshot is kept.
+- **A model** is hashed once when it is loaded; the hash checked by `serve` also names its optimised copy.
+- **Saving** a mask or removal picture whose file is intact does not encode and hash it again; the file is still read and checked. A write into a JPEG does not parse the analysis results again when that photo has none and the file kept its length and time.
+- **Whether an index asks for an update** is told from its head; only one that asks is read whole.
+- **A radial mask** calls `hypot` only near its edges; the blemish finder no longer holds its color planes twice. The results are bit-identical.
+- **Less code:** the same helper written many times became one (language pick, panel clicks, batch checks, rating switches, stored-file key, SHA-256), the three test programs of `pr-mcp` are one, and the `score` command of the AI worker is gone (P-590).
+
+Not done: reading the picture once instead of three times for the haze analysis (written, measured, dropped: about 6 % more CPU time at 24 MP); a limit for the undo history (P-591); keeping the full-size denoised picture (96 to 180 MB); keeping blemish finds across sensitivity changes; `opt-level = 2` for `pr-imaging` in dev builds (gain not measured).
+
 ## Deliberately not done
 
 - Trimming the preview RAM cache after a long minimise: an owner decision (P-521).
@@ -67,6 +83,21 @@ One Windows 11 PC, release builds, generated JPEGs, three rounds each, window 15
 | | after, switch on | 2.7 to 3.3 s | 267 to 268 MB |
 
 With the switch off round two changes neither folder beyond the noise. With it on, stepping through the 24 MP photos cost more CPU time while moving (1.6 to 2.0 s against 0.3 to 1.1 s), because less was decoded ahead; the delay a user sees was not measured.
+
+### Round three
+
+One Windows 11 PC, release builds of the develop code alone, a generated picture, before (f483b0dc) and after in turns, other programs running (2026-12-27).
+
+| Work | Before | After |
+|---|---|---|
+| Drag of Exposure with noise reduction and clarity, 3.8 MP, median of 24 | 62 to 64 ms | 23 to 24 ms |
+| Drag of Exposure with a radial mask, 3.8 MP, median of 24 | 32 ms | 27 to 29 ms |
+| Showing 10 spots again, 24 MP | 15 ms and a second full-size buffer | under 0.05 ms, none |
+| Healed picture for a source search, 24 MP | 32 ms | under 0.05 ms |
+| Export with crop, noise reduction and clarity, 24 MP: peak memory of the process, five runs | 266 MB | 174 MB |
+| The same export: CPU time of the run, making the picture included | 10.2 to 10.5 s | 9.2 to 10.3 s |
+
+The whole app opens and rests as before: 1,000 photos with 20 steps took 66.4 s of CPU time before and 65.6 s after (one run each, both 6.1 GB, "Save CPU and RAM" off); four photos took 82 MB before and 84 MB after (mean of nine runs, 78 to 92 and 74 to 92 MB). At rest neither used CPU time worth naming.
 
 ## To measure (not measured yet)
 
