@@ -20,6 +20,13 @@ Rust-only: C# has no twin. User guide: [assistant access](../ASSISTANT-ACCESS.md
   (`TextEdit::only_if`, checked at the write). It cannot remove a text and refuses a value that cleaning would change.
 - The server writes `.xmp` sidecars and `collections.json` only, never a JPEG; it cannot delete, move or rename a photo.
   Its changes are not in the app's Undo.
+- What a changing call replaces is recorded in `assistant-changes`, one JSON file per call, so that a damaged or newer
+  file spoils only its own entry. The entry exists before the first write and each photo's old values are saved before
+  the next photo is written; without the record nothing is changed. The newest 200 are kept, never removing a call that
+  is still open and younger than a day. The app gets no Undo from this yet.
+- A server with a package identity (`GetCurrentPackageFullName` answers anything but `APPMODEL_ERROR_NO_PACKAGE`) reads
+  but changes nothing: its new files under `AppData` could be private to the package (Microsoft Learn, "Understanding how
+  packaged desktop apps run on Windows - MSIX").
 - Previews carry the saved edits and are refused when the edit cannot be read or drawn. They are encoded from pixels,
   without metadata.
 - The server code makes no network call and reads no API key. It does link `winhttp.dll` through the shared libraries.
@@ -39,8 +46,11 @@ Rust-only: C# has no twin. User guide: [assistant access](../ASSISTANT-ACCESS.md
   a write and the fill-or-named-replace rule limit what such text can cause; they do not prevent it.
 - Ctrl+Z does not take back a title or caption the assistant wrote.
 
-- A change made by the assistant cannot be taken back with Ctrl+Z. Each reply holds the previous values and replaced
-  `.xmp` files are backed up within the size limit of the backup folder.
+- A change made by the assistant cannot be taken back with Ctrl+Z. Each reply and the record of the call hold the
+  previous values, and replaced `.xmp` files are backed up within the size limit of the backup folder.
+- A process ended between a write and its record leaves that photo marked as being written: its result is unknown.
+- Package identity is taken as the sign of redirected files. A package without redirection is refused too, and whether
+  a server started by Claude Desktop, or from a packaged terminal, has an identity was not checked.
 - The app shows a change only when it reads the photo again.
 - A rename or move in the app while the server writes can leave an orphan `.xmp`.
 - Another program does not know the lock. A process killed during a swap can leave a `.tmp` or `<sidecar>.<hex>.old`.

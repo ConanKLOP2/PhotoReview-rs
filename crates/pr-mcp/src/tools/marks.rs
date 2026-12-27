@@ -3,9 +3,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use pr_app::coordinators::folder_load::FolderListing;
 use pr_app::coordinators::metadata::{MetadataFailure, SidecarOnlyFailure};
+use pr_core::library::assistant_log::{
+    AssistantLog, ChangeRecord, CollectionRecord, Entry, EntryState, PhotoRecord, PhotoState,
+};
+use pr_core::library::json_store::StoreError;
 use pr_core::metadata::{
     Flag, KeywordEdit, Label, LabelNames, MAX_KEYWORD_CHARS, MAX_KEYWORDS_PER_ENTRY, Rating, Replaced, SidecarError,
     TextField, XmpChange, parse_keywords, sidecar_target,
@@ -14,11 +19,12 @@ use pr_core::settings::app_settings::AppSettings;
 use pr_core::settings::metadata_settings::{MetadataSettings, MetadataSettingsFile};
 use pr_core::text::untrusted::clean_text;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
+use pr_core::time::DateTimeUtc;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::{Stop, ToolReply, ToolSpec, parse_arguments, texts};
-use crate::access::Access;
+use super::{Refusal, Stop, ToolReply, ToolSpec, parse_arguments, texts};
+use crate::access::{Access, require_unpackaged};
 use crate::guard::{Guard, GuardError, MAX_PATH_CHARS};
 use crate::limits::Limits;
 use crate::server::Services;
@@ -28,8 +34,13 @@ pub(super) const SET_NAME: &str = "set_marks";
 pub(super) const KEYWORDS_NAME: &str = "edit_keywords";
 pub(super) const MAX_PATHS: usize = 50;
 
-const NOTE: &str = "PhotoReview shows these changes when it reads the photo again. Its Undo does not take them back; \
-the old .xmp files are kept in its backup folder.";
+const NOTE: &str = "PhotoReview shows these changes when it reads the photo again. The old values are recorded on \
+this PC, but Ctrl+Z does not take the changes back; the old .xmp files are kept in its backup folder.";
+/// [`NOTE`] for a call that changed something it could not record.
+const NOTE_UNRECORDED: &str = "PhotoReview shows these changes when it reads the photo again. Not every old value \
+could be recorded, and Ctrl+Z does not take the changes back; the old .xmp files are kept in its backup folder.";
+pub(super) const UNRECORDED: &str = "The change was made, but what it replaced could not be recorded.";
+const LOG_UNAVAILABLE: &str = "log_unavailable";
 const WARNING: &str = "The photo was moved or renamed at the same time; an .xmp file may be left behind.";
 const BAD_WORD: &str = "each keyword must be one word or phrase of at most 64 plain characters, without , ; or |";
 
@@ -328,13 +339,147 @@ fn field(change: &XmpChange) -> &'static str {
     }
 }
 
+/// The entry of one call in the log of changes.
+pub(super) struct Recording {
+    log: AssistantLog,
+    pub(super) entry: Entry,
+}
+
+impl Recording {
+    /// # Errors
+    /// `log_unavailable`: nothing may be changed then.
+    pub(super) fn begin(
+        services: &Services,
+        tool: &str,
+        photos: Vec<PhotoRecord>,
+        collection: Option<CollectionRecord>,
+    ) -> Result<Self, Refusal> {
+        let log = AssistantLog::new(
+            Arc::clone(&services.file_system),
+            services.paths.assistant_changes_dir(),
+        );
+        let mut entry = Entry {
+            id: String::new(),
+            time: DateTimeUtc::now(),
+            tool: tool.to_owned(),
+            state: EntryState::Writing,
+            photos,
+            collection,
+        };
+        log.begin(&mut entry).map_err(|error| match error {
+            StoreError::Busy => Refusal::retry(
+                LOG_UNAVAILABLE,
+                "PhotoReview is using the record of changes, so nothing was changed. Try again.",
+            ),
+            _ => Refusal::new(
+                LOG_UNAVAILABLE,
+                "What a change replaces cannot be recorded, so nothing was changed.",
+            ),
+        })?;
+        Ok(Self { log, entry })
+    }
+
+    /// Saves what is known of the photo at `at`.
+    fn photo(
+        &mut self,
+        at: usize,
+        state: PhotoState,
+        changes: Vec<ChangeRecord>,
+        unknown: bool,
+    ) -> Result<(), StoreError> {
+        if let Some(photo) = self.entry.photos.get_mut(at) {
+            photo.state = state;
+            photo.changes = changes;
+            photo.unknown = unknown;
+        }
+        self.log.update(&self.entry)
+    }
+
+    fn holds_a_change(&self) -> bool {
+        let members = self
+            .entry
+            .collection
+            .as_ref()
+            .is_some_and(|record| record.created || !record.added.is_empty() || !record.removed.is_empty());
+        members
+            || self
+                .entry
+                .photos
+                .iter()
+                .any(|photo| !photo.changes.is_empty() || photo.unknown)
+    }
+
+    /// Best effort: an entry that stays says that its result is not known.
+    pub(super) fn discard(&self) {
+        let _ = self.log.remove(std::slice::from_ref(&self.entry.id));
+    }
+
+    /// Ends the call: an entry that changed nothing goes. `false`: the end could not be saved.
+    pub(super) fn finish(mut self) -> bool {
+        if !self.holds_a_change() {
+            self.discard();
+            return true;
+        }
+        // Photos without a change stay: a change is named by its place in this list.
+        self.entry.state = EntryState::Done;
+        self.log.update(&self.entry).is_ok()
+    }
+}
+
+/// What the log keeps of one write.
+struct Noted {
+    record: Option<ChangeRecord>,
+    /// What is on disk is not known.
+    stranded: bool,
+}
+
+fn note(change: &XmpChange, done: &Result<Replaced, SidecarOnlyFailure>, names: &LabelNames) -> Noted {
+    let kept = match done {
+        Ok(Replaced::Value { previous, written }) => Some((Some(previous.clone()), written.clone())),
+        // A label by its exact text: the names may change before an undo.
+        Ok(Replaced::Unknown) => Some((
+            None,
+            match change {
+                XmpChange::Label(Some(label)) => XmpChange::Label(Some(Label::Custom(names.text_of(label).to_owned()))),
+                other => other.clone(),
+            },
+        )),
+        Ok(Replaced::Nothing) | Err(_) => None,
+    };
+    // A new sidecar that only took what the JPEG holds: nothing to take back.
+    let record = kept
+        .filter(|(_, written)| match written {
+            XmpChange::Keywords(edit) => {
+                !(edit.add.is_empty()
+                    && edit.remove.is_empty()
+                    && edit.add_paths.is_empty()
+                    && edit.remove_paths.is_empty())
+            }
+            XmpChange::Text(edit) => !edit.set.is_empty(),
+            _ => true,
+        })
+        .map(|(previous, written)| ChangeRecord {
+            previous,
+            written,
+            undone: false,
+        });
+    let stranded = matches!(
+        done,
+        Err(SidecarOnlyFailure::Metadata(MetadataFailure::Sidecar(
+            SidecarError::Stranded { .. }
+        )))
+    );
+    Noted { record, stranded }
+}
+
 /// Writes one change and says what became of it.
-fn apply(services: &Services, photo: &Photo, change: &XmpChange, names: &LabelNames) -> Value {
+fn apply(services: &Services, photo: &Photo, change: &XmpChange, names: &LabelNames) -> (Value, Noted) {
     let field = field(change);
-    match services
+    let done = services
         .writer
-        .write_sidecar_only(&photo.path, change, photo.jpeg.as_deref())
-    {
+        .write_sidecar_only(&photo.path, change, photo.jpeg.as_deref());
+    let noted = note(change, &done, names);
+    let result = match done {
         Ok(Replaced::Nothing) => json!({"field": field, "ok": true, "unchanged": true}),
         // A text is never given out through `shown`.
         Ok(Replaced::Unknown) if matches!(change, XmpChange::Text(_)) => json!({"field": field, "ok": true}),
@@ -353,22 +498,38 @@ fn apply(services: &Services, photo: &Photo, change: &XmpChange, names: &LabelNa
             "current": shown(&written, names),
         }),
         Err(failure) => json!({"field": field, "ok": false, "error": Failure::from(failure).json()}),
-    }
+    };
+    (result, noted)
 }
 
 /// Counts the writes of the whole call, then makes them photo by photo. A failed change stops no other one. `changes`
-/// gets the position of the photo in `photos`.
+/// gets the position of the photo in `photos`. What is replaced is recorded photo by photo; once that fails, no further
+/// photo is written.
 pub(super) fn write_all(
     services: &Services,
     limits: &mut Limits,
+    tool: &str,
     names: &LabelNames,
     photos: Vec<Checked>,
     changes: impl Fn(usize, &Photo) -> Vec<XmpChange>,
 ) -> Result<ToolReply, Stop> {
-    let ready = photos.iter().filter(|photo| photo.is_ok()).count();
-    limits.photo_writes(ready)?;
+    let waiting: Vec<PhotoRecord> = photos
+        .iter()
+        .filter_map(|photo| photo.as_ref().ok())
+        .map(|photo| PhotoRecord::waiting(photo.path.clone()))
+        .collect();
+    limits.photo_writes(waiting.len())?;
+    let mut recording = if waiting.is_empty() {
+        None
+    } else {
+        Some(Recording::begin(services, tool, waiting, None)?)
+    };
     let mut changed = 0_usize;
     let mut failed = 0_usize;
+    let mut tried = 0_usize;
+    let mut next = 0_usize;
+    let mut lost: Option<Failure> = None;
+    let mut gap = false;
     let mut items = Vec::with_capacity(photos.len());
     let mut stranded: HashSet<String> = HashSet::new();
     for (at, photo) in photos.into_iter().enumerate() {
@@ -380,17 +541,43 @@ pub(super) fn write_all(
                 continue;
             }
         };
+        let slot = next;
+        next = next.saturating_add(1);
+        if lost.is_none()
+            && let Some(recording) = recording.as_mut()
+            && let Err(error) = recording.photo(slot, PhotoState::Trying, Vec::new(), false)
+        {
+            lost = Some(unlogged(&error));
+        }
+        if let Some(failure) = lost {
+            failed = failed.saturating_add(1);
+            items.push(refused_item(&photo.path, failure));
+            continue;
+        }
+        tried = tried.saturating_add(1);
         let mut done = Vec::new();
+        let mut records = Vec::new();
+        let mut unknown = false;
         for change in changes(at, &photo) {
             let result = if stranded.contains(&photo.sidecar) {
                 json!({"field": field(&change), "ok": false, "error": STRANDED.json()})
             } else {
-                apply(services, &photo, &change, names)
+                let (result, noted) = apply(services, &photo, &change, names);
+                records.extend(noted.record);
+                unknown |= noted.stranded;
+                result
             };
             if result["error"]["code"] == STRANDED.code {
                 stranded.insert(photo.sidecar.clone());
             }
             done.push(result);
+        }
+        let mut unrecorded = false;
+        if let Some(recording) = recording.as_mut()
+            && let Err(error) = recording.photo(slot, PhotoState::Done, records, unknown)
+        {
+            lost = Some(unlogged(&error));
+            unrecorded = true;
         }
         let ok = done.iter().all(|change| change["ok"] == true);
         let saved = done
@@ -398,18 +585,44 @@ pub(super) fn write_all(
             .any(|change| change["ok"] == true && change.get("unchanged").is_none());
         changed = changed.saturating_add(usize::from(saved));
         failed = failed.saturating_add(usize::from(!ok));
+        gap |= unrecorded && (saved || unknown);
         let mut item = json!({"path": photo.path, "ok": ok, "changes": done});
+        let mut warnings = Vec::new();
+        if saved && unrecorded {
+            warnings.push(UNRECORDED);
+        }
         if saved && !services.file_system.file_exists(Path::new(&photo.path)) {
-            item["warning"] = json!(WARNING);
+            warnings.push(WARNING);
+        }
+        if !warnings.is_empty() {
+            item["warning"] = json!(warnings.join(" "));
         }
         items.push(item);
     }
-    let reply = json!({"photos": items, "changed": changed, "failed": failed, "note": NOTE});
-    Ok(if ready == 0 {
+    if let Some(recording) = recording {
+        if lost.is_none() {
+            // Every photo is on record already: a failure here leaves only the entry open.
+            recording.finish();
+        } else if !recording.holds_a_change() {
+            recording.discard();
+        }
+    }
+    let note = if gap { NOTE_UNRECORDED } else { NOTE };
+    let reply = json!({"photos": items, "changed": changed, "failed": failed, "note": note});
+    Ok(if tried == 0 {
         ToolReply::Untried(reply)
     } else {
         ToolReply::Json(reply)
     })
+}
+
+/// Why a photo is not written after the record of the call failed.
+fn unlogged(error: &StoreError) -> Failure {
+    Failure {
+        code: LOG_UNAVAILABLE,
+        message: "Changes can no longer be recorded, so this photo was not changed.",
+        retry: matches!(error, StoreError::Busy),
+    }
 }
 
 fn paths_schema() -> Value {
@@ -538,6 +751,7 @@ pub(super) fn set_marks(
     let file_system = services.file_system.as_ref();
     let access = Access::load(file_system, &services.paths);
     access.require_writes()?;
+    require_unpackaged(services.packaged)?;
     let arguments: SetArguments = parse_arguments(
         arguments,
         "params.arguments takes paths and at least one of rating (0 to 5), flag (pick, reject, none) and label (red, \
@@ -579,7 +793,9 @@ pub(super) fn set_marks(
     let settings = metadata_settings(services);
     let guard = access.guard(file_system);
     let photos = check_all(services, &guard, &settings, &paths);
-    write_all(services, limits, &settings.label_names, photos, |_, _| changes.clone())
+    write_all(services, limits, SET_NAME, &settings.label_names, photos, |_, _| {
+        changes.clone()
+    })
 }
 
 #[derive(Deserialize)]
@@ -654,6 +870,7 @@ pub(super) fn edit_keywords(
     let file_system = services.file_system.as_ref();
     let access = Access::load(file_system, &services.paths);
     access.require_writes()?;
+    require_unpackaged(services.packaged)?;
     let arguments: KeywordArguments = parse_arguments(
         arguments,
         "params.arguments takes paths and add and remove, lists of keywords",
@@ -676,12 +893,19 @@ pub(super) fn edit_keywords(
     } else {
         used_words(services, &guard, &settings, &photos)
     };
-    write_all(services, limits, &settings.label_names, photos, |_, photo| {
-        let held = used.get(&folder_key(&photo.path)).map_or(&[][..], Vec::as_slice);
-        vec![XmpChange::Keywords(KeywordEdit {
-            add: add.iter().map(|word| spelled(word, held)).collect(),
-            remove: remove.clone(),
-            ..KeywordEdit::default()
-        })]
-    })
+    write_all(
+        services,
+        limits,
+        KEYWORDS_NAME,
+        &settings.label_names,
+        photos,
+        |_, photo| {
+            let held = used.get(&folder_key(&photo.path)).map_or(&[][..], Vec::as_slice);
+            vec![XmpChange::Keywords(KeywordEdit {
+                add: add.iter().map(|word| spelled(word, held)).collect(),
+                remove: remove.clone(),
+                ..KeywordEdit::default()
+            })]
+        },
+    )
 }

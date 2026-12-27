@@ -15,6 +15,7 @@ use pr_core::settings::app_settings::AppSettings;
 use pr_core::settings::store::SettingsStore;
 use pr_core::sync::CancelToken;
 use pr_platform_win::file_replacer::WindowsFileReplacer;
+use pr_platform_win::package_identity::is_packaged;
 use pr_shell::composition::cloud_files::cloud_only;
 use pr_shell::composition::reduced_picture::{ReducedPictures, standalone, standalone_exif_readers};
 use pr_shell::composition::texts::LocalizedTexts;
@@ -114,6 +115,7 @@ pub fn services(paths: AppPaths, program_folder: PathBuf) -> Result<Services, St
         pictures: Arc::new(pictures),
         texts: Arc::new(LocalizedTexts),
         offline: Arc::new(cloud_only),
+        packaged: is_packaged(),
     })
 }
 

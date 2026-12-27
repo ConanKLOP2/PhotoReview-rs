@@ -118,6 +118,19 @@ paid for again. It analyses nothing, sends nothing to the Claude API, needs no k
 - A folder lists only the stored ones and says in `changed` how many no longer match.
 - Comparisons of photos are not stored, so they cannot be read.
 
+## What a change replaced
+
+Before a changing call writes anything, the server records it in `%LOCALAPPDATA%\PhotoReviewRs\assistant-changes`,
+one file per call, and it adds the old and new values photo by photo, before the next photo is written.
+
+- A file holds the time, the tool, the photo paths, the old and new ratings, flags, labels, keywords, titles and
+  captions, and for collections the name and the members added or removed. Nothing else, and it stays on this PC.
+- The newest 200 calls are kept. A call that changed nothing leaves no file.
+- A record left open (the program ended or failed during the call) means that its result is not fully known. For a
+  collection it then names the photos the call asked for, not necessarily those that changed.
+- If the record cannot be written, nothing is changed. If it fails during a call, no further photo is written.
+- PhotoReview has no command yet that takes a change back from these records.
+
 ## What leaves the PC
 
 - What a tool returns (file names, paths, ratings, keywords, collections, camera data and, if allowed, pictures,
@@ -136,7 +149,11 @@ paid for again. It analyses nothing, sends nothing to the Claude API, needs no k
 - Ratings must be on in the app (the switch at the end of the Tools menu) for `set_marks`, `edit_keywords` and
   `set_text`.
 - The app shows a change when it reads the photo again. Ctrl+Z does not take it back; replaced `.xmp` files are kept in
-  `%LOCALAPPDATA%\PhotoReviewRs\xmp-backup`, within its size limit.
+  `%LOCALAPPDATA%\PhotoReviewRs\xmp-backup`, within its size limit, and the old values in `assistant-changes`.
+- An AI app that runs the server inside its own app package (MSIX) can read but not change. Microsoft Learn,
+  "Understanding how packaged desktop apps run on Windows - MSIX", says that for virtualized apps new files under
+  `AppData` are written to a private per-user, per-app location; such a record, collection list or lock file might
+  never reach PhotoReview. Whether a server started by Claude Desktop is affected is not known.
 - Per 10 minutes and per server process: 60 pictures, and 300 photos written to (marks, keywords, texts and collections). One
   changing call takes at most 50 paths.
 - Files that are only in the cloud are not opened.
@@ -167,6 +184,8 @@ paid for again. It analyses nothing, sends nothing to the Claude API, needs no k
 | `no_sidecar` | The server has no `.xmp` it may write for this photo. A JPEG without a RAW can be rated in PhotoReview with writing into JPEG files on. PhotoReview cannot rate a DNG, TIFF, PNG or HEIC either (except a DNG shown as one photo with its JPEG: saved into the JPEG, same switch); use a collection. |
 | `value_in_jpeg` | The value to remove is inside the JPEG, which the server never changes; change it in PhotoReview. |
 | `busy` | Another program is writing or reading the file; try again. |
+| `log_unavailable` | What a change replaces cannot be recorded in `assistant-changes`, so nothing (more) was changed. Try again when it says so; else check that the folder can be written. |
+| `packaged_client` | The AI app runs the server inside its own app package. Use Claude Code or another client for changes; reading works. |
 | `stranded` | An `.xmp` was not saved safely; look for a copy under a temporary name beside the photo before retrying. |
 
 Claude Desktop writes its MCP logs to `%APPDATA%\Claude\logs`. The server writes one line per call to its error output:

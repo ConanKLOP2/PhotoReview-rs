@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use pr_core::library::assistant_log::CollectionRecord;
 use pr_core::library::collections::{Collection, CollectionStore, MemberChange};
 use pr_core::library::json_store::StoreError;
 use pr_core::text::untrusted::clean_text;
@@ -12,9 +13,9 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::collections::load;
-use super::marks::{Failure, Listings, MAX_PATHS, distinct, error_schema};
+use super::marks::{Failure, Listings, MAX_PATHS, Recording, UNRECORDED, distinct, error_schema};
 use super::{Refusal, Stop, ToolReply, ToolSpec, parse_arguments};
-use crate::access::Access;
+use crate::access::{Access, require_unpackaged};
 use crate::guard::{Guard, GuardError, GuardedPath, MAX_PATH_CHARS, Members};
 use crate::limits::Limits;
 use crate::server::Services;
@@ -44,6 +45,7 @@ fn reply_schema(counts: [(&str, &str); 2], created: bool) -> Value {
         properties.insert("created".to_owned(), json!({"type": "boolean"}));
         required.push("created");
     }
+    properties.insert("warning".to_owned(), json!({"type": "string"}));
     json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false})
 }
 
@@ -205,6 +207,43 @@ fn change(
         .ok_or_else(missing)
 }
 
+/// The change as asked for, until what it did is known: should that never be saved, the files are still on record.
+fn collection_record(name: &str, add: &[String], remove: &[String]) -> CollectionRecord {
+    CollectionRecord {
+        name: name.to_owned(),
+        added: add.to_vec(),
+        removed: remove.to_vec(),
+        created: false,
+        undone: false,
+    }
+}
+
+/// Changes the members between the two records of the call. The flag: what was done is recorded.
+fn recorded_change(
+    services: &Services,
+    tool: &str,
+    name: &str,
+    add: &[String],
+    remove: &[String],
+    create: bool,
+) -> Result<(MemberChange, bool), Refusal> {
+    let mut recording = Recording::begin(services, tool, Vec::new(), Some(collection_record(name, add, remove)))?;
+    let done = match change(services, name, add, remove, create) {
+        Ok(done) => done,
+        Err(refusal) => {
+            recording.discard();
+            return Err(refusal);
+        }
+    };
+    if let Some(record) = recording.entry.collection.as_mut() {
+        record.added.clone_from(&done.added);
+        record.removed.clone_from(&done.removed);
+        record.created = done.created;
+    }
+    let recorded = recording.finish();
+    Ok((done, recorded))
+}
+
 pub(super) fn add_to_collection(
     services: &Services,
     limits: &mut Limits,
@@ -213,6 +252,7 @@ pub(super) fn add_to_collection(
     let file_system = services.file_system.as_ref();
     let access = Access::load(file_system, &services.paths);
     access.require_writes()?;
+    require_unpackaged(services.packaged)?;
     let arguments: AddArguments = parse_arguments(
         arguments,
         "params.arguments takes name (text), paths and optionally create (true or false)",
@@ -240,15 +280,20 @@ pub(super) fn add_to_collection(
     let Some(stored) = stored else {
         return Err(Refusal::new("name_taken", "Choose another name.").into());
     };
-    let done = change(services, stored, &photos.files(), &[], arguments.create)?;
+    let files = photos.files();
+    let (done, recorded) = recorded_change(services, ADD_NAME, stored, &files, &[], arguments.create)?;
     let added = photos.count_in(&done.added);
-    Ok(ToolReply::Json(json!({
+    let mut reply = json!({
         "name": shown,
         "created": done.created,
         "added": added,
         "already_there": photos.groups.len().saturating_sub(added),
         "errors": photos.errors,
-    })))
+    });
+    if !recorded {
+        reply["warning"] = json!(UNRECORDED);
+    }
+    Ok(ToolReply::Json(reply))
 }
 
 pub(super) fn remove_from_collection(
@@ -259,6 +304,7 @@ pub(super) fn remove_from_collection(
     let file_system = services.file_system.as_ref();
     let access = Access::load(file_system, &services.paths);
     access.require_writes()?;
+    require_unpackaged(services.packaged)?;
     let arguments: RemoveArguments = parse_arguments(arguments, "params.arguments takes name (text) and paths")?;
     let name = collection_name(&arguments.name)?;
     let paths = distinct(&arguments.paths)?;
@@ -273,12 +319,17 @@ pub(super) fn remove_from_collection(
         ));
     }
     limits.photo_writes(photos.groups.len())?;
-    let done = change(services, stored, &[], &photos.files(), false)?;
+    let files = photos.files();
+    let (done, recorded) = recorded_change(services, REMOVE_NAME, stored, &[], &files, false)?;
     let removed = photos.count_in(&done.removed);
-    Ok(ToolReply::Json(json!({
+    let mut reply = json!({
         "name": shown,
         "removed": removed,
         "not_there": photos.groups.len().saturating_sub(removed),
         "errors": photos.errors,
-    })))
+    });
+    if !recorded {
+        reply["warning"] = json!(UNRECORDED);
+    }
+    Ok(ToolReply::Json(reply))
 }

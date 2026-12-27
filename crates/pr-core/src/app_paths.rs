@@ -121,6 +121,11 @@ impl AppPaths {
         self.user_root().join("mcp-settings.json")
     }
 
+    /// Rust-only: what the assistant server changed, one file per call.
+    pub fn assistant_changes_dir(&self) -> PathBuf {
+        self.user_root().join("assistant-changes")
+    }
+
     /// Rust-only: settings of the photo analysis.
     pub fn analysis_settings_file(&self) -> PathBuf {
         self.user_root().join("analysis-settings.json")
@@ -337,6 +342,7 @@ mod tests {
         assert_eq!(p.edit_blobs_dir(), app.join("edit-blobs"));
         assert_eq!(p.presets_file(), app.join("presets.json"));
         assert_eq!(p.export_file(), app.join("export.json"));
+        assert_eq!(p.assistant_changes_dir(), app.join("assistant-changes"));
         assert_eq!(p.workspace_file(), app.join("workspace.json"));
         let isolated = AppPaths::new(&local(), Some(r"D:\data"), true);
         assert_eq!(isolated.xmp_backup_dir(), PathBuf::from(r"D:\data\xmp-backup"));
@@ -352,6 +358,10 @@ mod tests {
         assert_eq!(isolated.edit_blobs_dir(), PathBuf::from(r"D:\data\edit-blobs"));
         assert_eq!(isolated.presets_file(), PathBuf::from(r"D:\data\presets.json"));
         assert_eq!(isolated.export_file(), PathBuf::from(r"D:\data\export.json"));
+        assert_eq!(
+            isolated.assistant_changes_dir(),
+            PathBuf::from(r"D:\data\assistant-changes")
+        );
         assert_eq!(isolated.workspace_file(), PathBuf::from(r"D:\data\workspace.json"));
     }
 

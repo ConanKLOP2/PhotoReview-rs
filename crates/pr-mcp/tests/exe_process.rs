@@ -249,6 +249,12 @@ fn a_session_with_access_off_answers_each_request_and_logs_no_path() {
     assert_eq!(status.code(), Some(0), "{errors}");
     assert_eq!(answers.len(), 3, "{answers:?}");
     assert_eq!(answers[2]["result"]["structuredContent"]["enabled"], false);
+    // A test run has no package, so the real program may change things.
+    assert_eq!(
+        answers[2]["result"]["structuredContent"].get("changes_blocked"),
+        None,
+        "{answers:?}"
+    );
     assert_eq!(errors.lines().count(), 1, "{errors}");
     assert!(errors.starts_with("photoreview_status ok "), "{errors}");
     let folder = home.root.path().file_name().expect("name").to_string_lossy();
