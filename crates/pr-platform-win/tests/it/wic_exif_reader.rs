@@ -1042,10 +1042,14 @@ mod repair_round_1 {
 
     #[test]
     fn clear_zeroes() {
-        let mut bytes = [0u8; PROP_VARIANT_SIZE];
-        bytes[0] = 2;
-        bytes[8] = 7;
-        let mut variant = PropVariant::from_bytes(bytes);
+        let mut variant = PropVariant::zeroed();
+        let pointer = variant.as_mut_ptr();
+        // SAFETY: both offsets are inside the 24-byte buffer; the result is a VT_I2 scalar, which owns no memory.
+        unsafe {
+            *pointer = 2; // vt = VT_I2
+            *pointer.add(PROP_VARIANT_DATA_OFFSET) = 7;
+        }
+        assert_ne!(variant.as_bytes(), &[0u8; PROP_VARIANT_SIZE]);
         variant.clear();
         assert_eq!(variant.as_bytes(), &[0u8; PROP_VARIANT_SIZE]);
     }

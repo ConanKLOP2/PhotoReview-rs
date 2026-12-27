@@ -61,9 +61,14 @@ unsafe extern "system" {
 pub type HResult = i32;
 
 /// The 24-byte PROPVARIANT buffer WIC fills for one query (C# `Marshal.AllocHGlobal(24)` + `ZeroPropVariant`).
-/// 8-byte aligned (WIC writes pointers and `ULONGLONG`s into it). Owned by the caller of the query.
+/// 8-byte aligned (WIC writes pointers and `ULONGLONG`s into it). It owns whatever WIC allocated into it; a byte
+/// snapshot that is only decoded is a plain `[u8; PROP_VARIANT_SIZE]` and is never cleared.
+///
+/// P-475, stricter than the C# raw buffer: no constructor from bytes and no `Clone` (a shallow copy would free the
+/// same allocation twice), so non-zero contents only arrive by an `unsafe` write through [`PropVariant::as_mut_ptr`].
+/// [`PropVariant::clear`] is sound only as long as that holds.
 #[repr(C, align(8))]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct PropVariant {
     bytes: [u8; PROP_VARIANT_SIZE],
 }
@@ -74,11 +79,6 @@ impl PropVariant {
         Self {
             bytes: [0; PROP_VARIANT_SIZE],
         }
-    }
-
-    /// Wraps a snapshot (tests and the golden harness build variants from bytes).
-    pub const fn from_bytes(bytes: [u8; PROP_VARIANT_SIZE]) -> Self {
-        Self { bytes }
     }
 
     /// The raw 24 bytes.
@@ -95,7 +95,8 @@ impl PropVariant {
     /// zeroed buffer. The return HRESULT of the C# call is ignored.
     pub fn clear(&mut self) {
         // SAFETY: `self.bytes` is a live, 8-byte aligned, 24-byte buffer (the size of a PROPVARIANT); it is either all
-        // zero (`VT_EMPTY`) or was filled by WIC through `as_mut_ptr`, so `PropVariantClear` may free what it owns.
+        // zero (`VT_EMPTY`) or was filled through `as_mut_ptr` (by WIC, or by an `unsafe` writer that owes a valid
+        // PROPVARIANT), and no copy of it exists, so `PropVariantClear` may free what it owns.
         let _ = unsafe { PropVariantClear(self.as_mut_ptr()) };
         self.bytes = [0; PROP_VARIANT_SIZE];
     }
