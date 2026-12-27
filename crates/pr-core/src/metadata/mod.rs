@@ -36,7 +36,7 @@ pub use target::{
     read_photo_xmp, settings_target, sidecar_target, takes_settings, try_read_jpeg_xmp,
 };
 pub use text_fields::{TextEdit, TextError, TextField, TextValues, parse_text};
-pub use writer::{Replaced, SettingsExpected, SettingsWrite, SidecarError, SidecarWriter, WriteOutcome};
+pub use writer::{LockedWriter, Replaced, SettingsExpected, SettingsWrite, SidecarError, SidecarWriter, WriteOutcome};
 pub use xmp_patch::patch;
 pub use xmp_read::{MAX_XMP_BYTES, read};
 pub use xmp_text::{export_packet, patch_text, read_text};

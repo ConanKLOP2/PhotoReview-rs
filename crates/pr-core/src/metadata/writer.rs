@@ -11,14 +11,20 @@
 //! exactly there leaves the other program's content in `<sidecar>.<hex>.old` next to the sidecar. A process that dies
 //! before the swap can leave a `.tmp` file; the sidecar itself is then untouched.
 //!
+//! The writers of this app and of its MCP server can share one lock file ([`SidecarWriter::with_lock`]); the checks
+//! above are what remains against every other program.
+//!
 //! `jpeg_writer.rs` (R7) writes the XMP inside a JPEG through the same swap, put-back and recovery (`Kind`).
 
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::abstractions::{Clock, FileReplacer, FileSystem};
 use crate::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension};
+use crate::library::json_store::lock_file;
 
 use super::crs::{SettingsBlock, SettingsState, patch_settings, settings_state};
 use super::jpeg_writer::MAX_JPEG_FILE_BYTES;
@@ -63,6 +69,9 @@ impl Kind {
         }
     }
 }
+
+/// How long one write waits for the lock of [`SidecarWriter::with_lock`].
+const WRITE_LOCK_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WriteOutcome {
@@ -378,6 +387,43 @@ pub struct SidecarWriter {
     pub(super) clock: Arc<dyn Clock>,
     pub(super) backups: BackupStore,
     pub(super) max_jpeg_bytes: usize,
+    lock: Option<PathBuf>,
+    lock_wait: Duration,
+}
+
+/// A [`SidecarWriter`] holding its lock: [`SidecarWriter::locked`].
+#[derive(Debug)]
+pub struct LockedWriter<'a> {
+    pub(super) writer: &'a SidecarWriter,
+    _lock: Option<File>,
+}
+
+impl LockedWriter<'_> {
+    /// [`SidecarWriter::write_seeded`] under the lock already held.
+    pub fn write_seeded(
+        &self,
+        image: &Path,
+        sidecar: &Path,
+        change: &XmpChange,
+        names: &LabelNames,
+        expected: Option<&XmpChange>,
+        seed: &XmpMetadata,
+    ) -> Result<(WriteOutcome, Replaced), SidecarError> {
+        self.writer.seeded_held(image, sidecar, change, names, expected, seed)
+    }
+
+    /// [`SidecarWriter::write_settings`] under the lock already held.
+    pub fn write_settings(
+        &self,
+        image: &Path,
+        sidecar: &Path,
+        block: Option<&SettingsBlock>,
+        expected: SettingsExpected<'_>,
+        names: &LabelNames,
+        seed: &XmpMetadata,
+    ) -> Result<SettingsWrite, SidecarError> {
+        self.writer.settings_held(image, sidecar, block, expected, names, seed)
+    }
 }
 
 impl std::fmt::Debug for SidecarWriter {
@@ -401,7 +447,44 @@ impl SidecarWriter {
             clock,
             backups,
             max_jpeg_bytes: MAX_JPEG_FILE_BYTES,
+            lock: None,
+            lock_wait: WRITE_LOCK_WAIT,
         }
+    }
+
+    /// Hold the lock file `path` around the whole of every write, so that writers given the same path, in any process,
+    /// take turns: without it, two of them that meet in the put-back can drop a change already reported as saved. A
+    /// write that cannot get the lock in 5 s fails with [`SidecarError::Changed`]; one whose lock file cannot be
+    /// created or opened fails with [`SidecarError::Io`], as the JSON stores do. Neither writes anything.
+    ///
+    /// The only lock taken while it is held is that of the backup usage count, which is never held while this one is
+    /// waited for. A write blocks while it waits, so it belongs on a worker thread.
+    #[must_use]
+    pub fn with_lock(mut self, path: PathBuf) -> Self {
+        self.lock = Some(path);
+        self
+    }
+
+    /// Replaces the 5 s wait for the lock of [`with_lock`](Self::with_lock).
+    #[must_use]
+    pub fn with_lock_wait(mut self, wait: Duration) -> Self {
+        self.lock_wait = wait;
+        self
+    }
+
+    /// The lock of [`with_lock`](Self::with_lock), held until the result is dropped, for a change that reads or writes
+    /// more than once. It is not re-entrant: meanwhile, write through the result only.
+    pub fn locked(&self) -> Result<LockedWriter<'_>, SidecarError> {
+        let file = match &self.lock {
+            Some(path) => {
+                Some(lock_file(self.file_system.as_ref(), path, self.lock_wait)?.ok_or(SidecarError::Changed)?)
+            }
+            None => None,
+        };
+        Ok(LockedWriter {
+            writer: self,
+            _lock: file,
+        })
     }
 
     /// Refuse JPEG files above `max` bytes instead of [`MAX_JPEG_FILE_BYTES`].
@@ -439,6 +522,19 @@ impl SidecarWriter {
     /// [`write_replacing`](Self::write_replacing) where a sidecar this call creates starts with the values of `seed`,
     /// shown until now from elsewhere. An undo goes back to them.
     pub fn write_seeded(
+        &self,
+        image: &Path,
+        sidecar: &Path,
+        change: &XmpChange,
+        names: &LabelNames,
+        expected: Option<&XmpChange>,
+        seed: &XmpMetadata,
+    ) -> Result<(WriteOutcome, Replaced), SidecarError> {
+        self.locked()?
+            .write_seeded(image, sidecar, change, names, expected, seed)
+    }
+
+    fn seeded_held(
         &self,
         image: &Path,
         sidecar: &Path,
@@ -488,6 +584,19 @@ impl SidecarWriter {
     /// call creates starts with the values of `seed`, as in [`write_seeded`](Self::write_seeded). Settings of another
     /// program are [`XmpError::ForeignSettings`] and the file is left alone.
     pub fn write_settings(
+        &self,
+        image: &Path,
+        sidecar: &Path,
+        block: Option<&SettingsBlock>,
+        expected: SettingsExpected<'_>,
+        names: &LabelNames,
+        seed: &XmpMetadata,
+    ) -> Result<SettingsWrite, SidecarError> {
+        self.locked()?
+            .write_settings(image, sidecar, block, expected, names, seed)
+    }
+
+    fn settings_held(
         &self,
         image: &Path,
         sidecar: &Path,

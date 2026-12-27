@@ -483,13 +483,16 @@ pub fn create_main_view_model(
 /// Rust-only (R5b): connects rating, flag and label to `view_model`. The switch is off until `metadata-settings.json` has
 /// been read on a worker; the writer reads the same file at every use.
 pub fn connect_rating(view_model: &mut MainViewModel, services: &SharedServices) {
-    let metadata = Arc::new(SettingsMetadataWriter::new(
-        services.file_system(),
-        Arc::new(pr_platform_win::file_replacer::WindowsFileReplacer),
-        services.clock(),
-        services.paths().metadata_settings_file(),
-        services.paths().xmp_backup_dir(),
-    ));
+    let metadata = Arc::new(
+        SettingsMetadataWriter::new(
+            services.file_system(),
+            Arc::new(pr_platform_win::file_replacer::WindowsFileReplacer),
+            services.clock(),
+            services.paths().metadata_settings_file(),
+            services.paths().xmp_backup_dir(),
+        )
+        .with_lock(services.paths().metadata_write_lock_file()),
+    );
     view_model.set_metadata_writer(metadata.clone(), false);
     view_model.set_rating_store(metadata);
 }
