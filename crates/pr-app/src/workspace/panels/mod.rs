@@ -31,6 +31,7 @@ mod ai_status;
 pub mod analysis;
 pub mod assistant;
 pub mod bursts;
+pub mod calibration;
 pub mod collections;
 pub mod colour_mix;
 pub mod crop;
@@ -57,9 +58,12 @@ pub mod mask_overlay;
 pub mod masks;
 pub mod navigator;
 pub mod neutral_pick;
+pub mod people;
 pub mod perspective;
 pub mod photo_info;
+pub mod places;
 pub mod presets;
+pub mod proof;
 pub mod rating;
 pub mod raw;
 pub mod removal;
@@ -236,6 +240,8 @@ registry! {
     Filters => filters, Left;
     Searches => searches, Left;
     Bursts => bursts, Left;
+    Places => places, Left;
+    People => people, Left;
     Export => export, LeftFooter;
     Histogram => histogram, Right;
     Rating => rating, Right;
@@ -247,6 +253,7 @@ registry! {
     Grading => grading, Right;
     Sharpness => sharpness, Right;
     Effects => effects, Right;
+    Calibration => calibration, Right;
     Lens => lens, Right;
     Geometry => geometry, Right;
     Perspective => perspective, Right;
@@ -259,6 +266,7 @@ registry! {
     Keywords => keywords, Right;
     Analysis => analysis, Right;
     Assistant => assistant, Right;
+    Proof => proof, Right;
     Filmstrip => filmstrip, Film;
     Grid => grid, Grid;
     FilterBar => filter_bar, FilterBar;
@@ -320,6 +328,10 @@ impl PanelKind {
             Self::Keywords => Some("keywords"),
             Self::Analysis => Some("analysis"),
             Self::Assistant => Some("assistant"),
+            Self::Places => Some("places"),
+            Self::People => Some("people"),
+            Self::Proof => Some("proof"),
+            Self::Calibration => Some("calibration"),
             Self::Export
             | Self::Filmstrip
             | Self::Grid
@@ -383,6 +395,8 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
                 | PanelKind::Grading
                 | PanelKind::Sharpness
                 | PanelKind::Effects
+                | PanelKind::Calibration
+                | PanelKind::Proof
                 | PanelKind::Lens
                 | PanelKind::Geometry
                 | PanelKind::Perspective
@@ -401,6 +415,8 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
                 | PanelKind::Filters
                 | PanelKind::Searches
                 | PanelKind::Bursts
+                | PanelKind::Places
+                | PanelKind::People
                 | PanelKind::Details => library,
                 // They share the zoom place of the toolbar.
                 PanelKind::ToolZoom => chrome.view != WorkspaceView::Grid,

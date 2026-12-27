@@ -14,6 +14,7 @@ pub mod presenters;
 pub mod services;
 pub mod startup;
 pub mod theme;
+pub mod video;
 pub mod viewing;
 pub mod viewmodels;
 pub mod viewport;

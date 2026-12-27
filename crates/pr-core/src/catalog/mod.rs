@@ -12,5 +12,6 @@ pub mod rename;
 pub mod review_catalog;
 pub mod snapshot_validator;
 pub mod sorting;
+pub mod stack_view;
 pub mod types;
 pub mod view_state;

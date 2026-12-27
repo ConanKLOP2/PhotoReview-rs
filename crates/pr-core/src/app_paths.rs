@@ -141,6 +141,46 @@ impl AppPaths {
         self.user_root().join("analysis-spending.json")
     }
 
+    /// Rust-only: settings of the second screen.
+    pub fn second_screen_file(&self) -> PathBuf {
+        self.user_root().join("second-screen.json")
+    }
+
+    /// Rust-only: the stacks of photos, shared by every window.
+    pub fn stacks_file(&self) -> PathBuf {
+        self.user_root().join("stacks.json")
+    }
+
+    /// Rust-only: settings of colour management.
+    pub fn colour_settings_file(&self) -> PathBuf {
+        self.user_root().join("colour-settings.json")
+    }
+
+    /// Rust-only: settings of printing, photo books and web galleries.
+    pub fn output_settings_file(&self) -> PathBuf {
+        self.user_root().join("output-settings.json")
+    }
+
+    /// Rust-only: settings of the slideshow.
+    pub fn slideshow_file(&self) -> PathBuf {
+        self.user_root().join("slideshow.json")
+    }
+
+    /// Rust-only: settings of the import.
+    pub fn import_settings_file(&self) -> PathBuf {
+        self.user_root().join("import-settings.json")
+    }
+
+    /// Rust-only: settings of video playback.
+    pub fn video_settings_file(&self) -> PathBuf {
+        self.user_root().join("video-settings.json")
+    }
+
+    /// Rust-only: the stored faces and names.
+    pub fn faces_dir(&self) -> PathBuf {
+        self.user_root().join("faces")
+    }
+
     /// Rust-only: layout choice and panel flags, next to `config.json`.
     pub fn workspace_file(&self) -> PathBuf {
         self.config_file
@@ -363,6 +403,40 @@ mod tests {
             PathBuf::from(r"D:\data\assistant-changes")
         );
         assert_eq!(isolated.workspace_file(), PathBuf::from(r"D:\data\workspace.json"));
+    }
+
+    #[test]
+    fn feature_files_follow_the_user_root() {
+        let files = |p: &AppPaths| {
+            [
+                p.second_screen_file(),
+                p.stacks_file(),
+                p.colour_settings_file(),
+                p.output_settings_file(),
+                p.slideshow_file(),
+                p.import_settings_file(),
+                p.video_settings_file(),
+                p.faces_dir(),
+            ]
+        };
+        let names = [
+            "second-screen.json",
+            "stacks.json",
+            "colour-settings.json",
+            "output-settings.json",
+            "slideshow.json",
+            "import-settings.json",
+            "video-settings.json",
+            "faces",
+        ];
+        let app = local().join("PhotoReviewRs");
+        let normal = AppPaths::new(&local(), None, false);
+        assert_eq!(files(&normal), names.map(|name| app.join(name)));
+        // A data root without isolation leaves the user's own files where they are.
+        let data_only = AppPaths::new(&local(), Some(r"D:\iso"), false);
+        assert_eq!(files(&data_only), names.map(|name| app.join(name)));
+        let isolated = AppPaths::new(&local(), Some(r"D:\iso"), true);
+        assert_eq!(files(&isolated), names.map(|name| PathBuf::from(r"D:\iso").join(name)));
     }
 
     #[test]

@@ -14,3 +14,4 @@ pub mod dwrite;
 pub mod dxgi;
 pub mod extras;
 pub mod guids;
+pub mod lut;

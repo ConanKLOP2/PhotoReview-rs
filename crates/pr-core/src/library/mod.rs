@@ -12,4 +12,5 @@ pub mod json_store;
 pub mod meta;
 pub mod query;
 pub mod searches;
+pub mod stacks;
 pub mod view;
