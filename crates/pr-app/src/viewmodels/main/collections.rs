@@ -537,9 +537,9 @@ impl MainViewModel {
         text
     }
 
-    /// What a file action could not write to the stores (collections and versions), told once the action is over so
-    /// that its own status line does not cover it. One status line holds both kinds: the last of one must not hide
-    /// the other.
+    /// What a file action could not write to the stores (collections, stacks and versions), told once the action is
+    /// over so that its own status line does not cover it. One status line holds every kind: the last of one must not
+    /// hide the others.
     pub(super) fn report_follow_failures(&mut self) -> ChangeSet {
         if self.active_gate_turn.is_some() {
             return ChangeSet::default();
@@ -548,8 +548,9 @@ impl MainViewModel {
         for detail in self.file_action_controller.take_collection_failures() {
             collections = Some(self.note_collection_failure(&detail));
         }
+        let stacks = self.note_stack_follow_failures();
         let versions = self.note_version_follow_failures();
-        let told: Vec<String> = [collections, versions].into_iter().flatten().collect();
+        let told: Vec<String> = [collections, stacks, versions].into_iter().flatten().collect();
         if told.is_empty() {
             return ChangeSet::default();
         }

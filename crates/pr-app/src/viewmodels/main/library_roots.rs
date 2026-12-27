@@ -25,6 +25,7 @@ use pr_core::library::collections::CollectionStore;
 use pr_core::library::index::{LibraryFollow, LibraryRoot, LibraryStore, is_within};
 use pr_core::library::json_store::StoreError;
 use pr_core::library::searches::{SavedSearch, Scope, SearchStore};
+use pr_core::library::stacks::StackStore;
 use pr_core::library::view::SortSpec;
 use pr_core::sync::CancelToken;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
@@ -183,6 +184,8 @@ struct Querying {
 #[derive(Default)]
 pub(super) struct LibraryRootsState {
     connected: Option<Connected>,
+    /// Set apart from `connected`: it may be connected before or after the library.
+    stacks: Option<Arc<StackStore>>,
     roots: Vec<LibraryRoot>,
     states: HashMap<String, RootState>,
     unreadable: bool,
@@ -227,6 +230,10 @@ impl LibraryRootsState {
                 .any(|job| !matches!(job, RootJob::Load))
     }
 
+    pub(super) fn set_stacks(&mut self, stacks: Arc<StackStore>) {
+        self.stacks = Some(stacks);
+    }
+
     pub(super) fn set_follow(&mut self, follow: Arc<LibraryFollow>) {
         if let Some(connected) = self.connected.as_mut() {
             connected.worker.set_follow(follow);
@@ -244,6 +251,7 @@ fn run_job(
     file_system: &dyn FileSystem,
     store: &LibraryStore,
     collections: &CollectionStore,
+    stacks: Option<&StackStore>,
     searches: &SearchStore,
     job: &RootJob,
 ) -> Result<Option<FindOutcome>, StoreError> {
@@ -257,6 +265,7 @@ fn run_job(
                 file_system,
                 library: store,
                 collections,
+                stacks,
                 searches,
             };
             find_again(stores, old, new).map(Some)
@@ -486,6 +495,7 @@ impl MainViewModel {
         let store = Arc::clone(&connected.store);
         let collections = Arc::clone(&connected.collections);
         let searches = Arc::clone(&connected.searches);
+        let stacks = self.roots.stacks.clone();
         let Some(job) = self.roots.queue.pop_front() else {
             return;
         };
@@ -496,8 +506,15 @@ impl MainViewModel {
             Box::new(move || {
                 let (result, roots) = catch_job(
                     || {
-                        let result = run_job(file_system.as_ref(), &store, &collections, &searches, &job)
-                            .map_err(|error| error.to_string());
+                        let result = run_job(
+                            file_system.as_ref(),
+                            &store,
+                            &collections,
+                            stacks.as_deref(),
+                            &searches,
+                            &job,
+                        )
+                        .map_err(|error| error.to_string());
                         (result, store.root_entries().ok())
                     },
                     |message| (Err(message), None),

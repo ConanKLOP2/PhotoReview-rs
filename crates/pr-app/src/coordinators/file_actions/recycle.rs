@@ -23,6 +23,7 @@ use pr_core::file_actions::types::{CaptureGroupActionResult, FileActionResult, U
 use pr_core::file_actions::undo::UndoService;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::index::LibraryFollow;
+use pr_core::library::stacks::StackStore;
 use pr_core::model::FileOperationType;
 use pr_core::settings::app_settings::AppSettings;
 use pr_l10n::keys;
@@ -205,6 +206,9 @@ pub struct FileActionController {
     pub(super) collections: Option<Arc<CollectionStore>>,
     /// Rust-only (L8): what the jobs could not write to that store.
     follow_failures: FollowFailures,
+    /// Rust-only: `None` until [`FileActionController::set_stack_store`].
+    stacks: Option<Arc<StackStore>>,
+    stack_failures: FollowFailures,
     /// Rust-only: `None` until [`FileActionController::set_version_store`].
     versions: Option<Arc<EditStore>>,
     version_failures: FollowFailures,
@@ -250,6 +254,8 @@ impl FileActionController {
             renamed_to: pr_core::file_actions::rename::PathKeyMap::new(),
             collections: None,
             follow_failures: FollowFailures::default(),
+            stacks: None,
+            stack_failures: FollowFailures::default(),
             versions: None,
             version_failures: FollowFailures::default(),
             library: None,
@@ -260,6 +266,11 @@ impl FileActionController {
     /// Rust-only (L7): the collections whose members follow moves, renames and their undo.
     pub fn set_collection_store(&mut self, store: Arc<CollectionStore>) {
         self.collections = Some(store);
+    }
+
+    /// Rust-only: the stacks whose members follow moves, renames and their undo.
+    pub fn set_stack_store(&mut self, store: Arc<StackStore>) {
+        self.stacks = Some(store);
     }
 
     /// Rust-only: the store whose versions follow moves, copies, renames and their undo.
@@ -275,14 +286,17 @@ impl FileActionController {
 
     /// For a file-action job: what follows the files it moves.
     pub(crate) fn collection_follower(&self) -> Option<CollectionFollower> {
-        let follows = self.collections.is_some() || self.versions.is_some() || self.library.is_some();
+        let follows =
+            self.collections.is_some() || self.stacks.is_some() || self.versions.is_some() || self.library.is_some();
         follows.then(|| CollectionFollower {
             store: self.collections.clone(),
+            stacks: self.stacks.clone(),
             versions: self.versions.clone(),
             library: self.library.clone(),
             log: Arc::clone(&self.deps.log),
             failures: Arc::clone(&self.follow_failures),
             version_failures: Arc::clone(&self.version_failures),
+            stack_failures: Arc::clone(&self.stack_failures),
         })
     }
 
@@ -296,6 +310,16 @@ impl FileActionController {
         std::mem::take(
             &mut *self
                 .follow_failures
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
+    /// Rust-only: the same for the stacks.
+    pub(crate) fn take_stack_failures(&self) -> Vec<String> {
+        std::mem::take(
+            &mut *self
+                .stack_failures
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         )
