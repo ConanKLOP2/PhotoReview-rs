@@ -152,8 +152,9 @@ impl LocalStore {
         self.put(locals).map(drop).map_err(io::Error::other)
     }
 
-    /// [`Self::put`] after the pictures `locals` names. A picture that is loaded is stored as [`BlobStore::put`] does;
-    /// one that is not must be there already. Nothing is written for content without a stored form.
+    /// [`Self::put`] after the pictures `locals` names. A picture with an intact file of its key is kept, its loaded
+    /// pixels not looked at; otherwise a loaded one is stored as [`BlobStore::put`] does and one that is not loaded
+    /// must be there already. Nothing is written for content without a stored form.
     pub fn put_with(&self, blobs: &BlobStore, locals: &Locals) -> Result<LocalsKey, PutError> {
         locals.encode().map_err(PutError::Encode)?;
         for (kind, key, pixels) in locals.blobs() {
@@ -162,6 +163,10 @@ impl LocalStore {
                     let wrong = || PutError::Io(io::Error::from(io::ErrorKind::InvalidInput));
                     if blob.kind != kind {
                         return Err(wrong());
+                    }
+                    // Nothing would be written from the pixels, so they are not encoded and hashed for their key.
+                    if blobs.keep_intact(key) {
+                        continue;
                     }
                     let stored = blobs.put(blob).map_err(|error| match error {
                         blob_store::PutError::Invalid => wrong(),

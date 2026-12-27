@@ -501,3 +501,21 @@ fn a_shard_is_deleted_only_when_what_it_holds_is_unwanted() {
     assert!(matches!(newer, Err(StoreError::Newer)));
     assert!(file.exists());
 }
+
+#[test]
+fn a_shard_head_is_read_without_its_photos() {
+    let fixture = Fixture::new();
+    fixture.put_shard(r#"{"version":1,"folder":"D:\\Photos","stale":{"reread":true},"photos":[{}]}"#);
+    let file = fixture.shard_file(FOLDER);
+
+    let head = fixture.store.read_shard_head(&file).expect("read").expect("head");
+
+    assert_eq!(head.folder, FOLDER);
+    assert!(head.needs_update());
+    // Not a whole index: no settings, and a photo record without a name.
+    assert_eq!(fixture.store.read_shard_file(&file).expect("read"), None);
+
+    let other = fixture.index_dir.join("other.json");
+    fs::copy(&file, &other).expect("copy");
+    assert_eq!(fixture.store.read_shard_head(&other).expect("read"), None);
+}

@@ -17,7 +17,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -175,10 +175,15 @@ fn trim(list: &mut Vec<Value>) {
         .collect();
 }
 
+/// The paths of the entries, and the stat of the file that holds them.
+type Listed = Option<(FileStat, HashSet<String>)>;
+
 /// The results of `analysis-results.json`. Every call may read or write; none belongs on the UI thread.
 #[derive(Debug)]
 pub struct AnalysisResults {
     store: JsonStore,
+    /// Set when [`restat`](Self::restat) parsed the file and left it as it was.
+    listed: Mutex<Listed>,
 }
 
 impl AnalysisResults {
@@ -186,6 +191,7 @@ impl AnalysisResults {
     pub fn new(file_system: Arc<dyn FileSystem>, path: PathBuf) -> Self {
         Self {
             store: JsonStore::new(file_system, path, VERSION).with_max_bytes(MAX_BYTES),
+            listed: Mutex::new(None),
         }
     }
 
@@ -354,7 +360,22 @@ impl AnalysisResults {
         })
     }
 
-    /// `change` on the entry of `path`, when there is one. Nothing is created when there is no file.
+    fn listed(&self) -> MutexGuard<'_, Listed> {
+        self.listed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The file is still the one last parsed, and that one held no entry of `key`.
+    fn known_absent(&self, key: &str) -> Result<bool, StoreError> {
+        // Under the lock, so that a write in progress is waited for.
+        let _lock = self.store.lock()?;
+        Ok(self
+            .listed()
+            .as_ref()
+            .is_some_and(|(stat, keys)| !keys.contains(key) && self.store.stat() == Some(*stat)))
+    }
+
+    /// `change` on the entry of `path`, when there is one. Nothing is created when there is no file, and a file known
+    /// to have no such entry is not parsed again.
     fn change_entry(
         &self,
         path: &str,
@@ -364,13 +385,26 @@ impl AnalysisResults {
             return Ok(());
         }
         let key = ignore_case_key(path);
+        if self.known_absent(&key)? {
+            return Ok(());
+        }
         self.change(|list| {
+            // Taken under the lock, so it belongs to the content parsed here.
+            let stat = self.store.stat();
+            let mut keys = HashSet::new();
             let mut changed = false;
-            for item in list.iter_mut().filter(|item| path_key(item).as_ref() == Some(&key)) {
-                if let Some(item) = item.as_object_mut() {
-                    changed |= change(item);
+            for item in list.iter_mut() {
+                let Some(item_key) = path_key(item) else {
+                    continue;
+                };
+                let entry = if item_key == key { item.as_object_mut() } else { None };
+                if let Some(entry) = entry {
+                    changed |= change(entry);
                 }
+                keys.insert(item_key);
             }
+            // A changed list is about to be written, and the stat of that file is not known.
+            *self.listed() = stat.filter(|_| !changed).map(|stat| (stat, keys));
             changed
         })
     }
@@ -382,6 +416,8 @@ impl AnalysisResults {
                 .or_insert_with(|| Value::Array(Vec::new()))
                 .as_array_mut()
                 .ok_or(StoreError::Damaged)?;
+            // Content written now can have the length and time of the file it replaces, where times are coarse.
+            *self.listed() = None;
             Ok(change(list))
         })
     }

@@ -23,7 +23,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::abstractions::FileSystem;
+use crate::abstractions::{FileStat, FileSystem};
 
 /// How long one access waits for another process to let go of the lock.
 pub const DEFAULT_LOCK_WAIT: Duration = Duration::from_secs(2);
@@ -113,6 +113,11 @@ impl JsonStore {
     /// Whether the file is there at all; takes no lock and creates nothing.
     pub fn exists(&self) -> bool {
         self.file_system.file_exists(&self.path)
+    }
+
+    /// Length and write time of the file, to tell whether it is the one read before; takes no lock.
+    pub(super) fn stat(&self) -> Option<FileStat> {
+        self.file_system.get_file_stat(&self.path)
     }
 
     /// The object of the file; empty when there is no file.
@@ -266,7 +271,7 @@ impl JsonStore {
         }
     }
 
-    fn lock(&self) -> Result<File, StoreError> {
+    pub(super) fn lock(&self) -> Result<File, StoreError> {
         let mut name = self.path.clone().into_os_string();
         name.push(".lock");
         lock_file(self.file_system.as_ref(), Path::new(&name), self.lock_wait)?.ok_or(StoreError::Busy)
