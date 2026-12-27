@@ -18,6 +18,7 @@ graph LR
   app[pr-app]
   win[pr-platform-win]
   shell[pr-shell]
+  mcp[pr-mcp]
   imaging --> core
   raw --> core
   raw --> imaging
@@ -52,11 +53,16 @@ graph LR
   shell --> libraw
   shell --> turbo
   shell --> win
+  mcp --> app
+  mcp --> core
+  mcp --> imaging
+  mcp --> win
+  mcp --> shell
 ```
 
 `pr-test-support` is a dev-dependency of test consumers, not a production edge. `pr-core` has no workspace-crate dependency in `[dependencies]`; `pr-app` and `pr-platform-win` both depend on `pr-bench`, which makes shared benchmark types available at both layers.
 
-`pr-core` contains platform independent application data and services and must not depend on UI or Windows crates. `pr-app` contains app/UI logic, view models, coordinators, presenters and services; the executable composition root is in `pr-shell`. `pr-platform-win` implements Windows and rendering adapters and depends on `pr-app` contracts. The actual edges are in each `crates/*/Cargo.toml`.
+`pr-core` contains platform independent application data and services and must not depend on UI or Windows crates. `pr-app` contains app/UI logic, view models, coordinators, presenters and services; the app's composition root is in `pr-shell`. The second program, `PhotoReviewMcp.exe` (`pr-mcp`), has its own composition root in `pr_mcp::compose`. `pr-platform-win` implements Windows and rendering adapters and depends on `pr-app` contracts. The actual edges are in each `crates/*/Cargo.toml`.
 
 | Crate | Responsibility |
 |---|---|
@@ -66,6 +72,7 @@ graph LR
 | `pr-app` | App/UI logic, view models, coordinators, presenters and service traits; executable composition root is in `pr-shell`. |
 | `pr-platform-win` | Windows adapters, Win32, Shell, WIC, graphics and native hosting. |
 | `pr-shell` | Thin executable, startup and composition root. |
+| `pr-mcp` | Assistant (MCP) server over stdio (`PhotoReviewMcp.exe`): protocol, access gate, path guard and tools; on Windows it takes its adapters from `pr-platform-win` and `pr-shell`. |
 | `pr-l10n` | Localizer over shared JSON language catalogs. |
 | `pr-perf` | Performance session CSV analysis and reporting. |
 | `pr-libraw` | Dynamically linked LibRaw sensor decoder. |
