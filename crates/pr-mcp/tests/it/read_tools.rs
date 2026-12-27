@@ -223,6 +223,13 @@ impl Fixture {
         Self::write(&self.paths.mcp_settings_file(), text.to_string().as_bytes());
     }
 
+    /// Access with titles and captions on.
+    fn texts(&self) {
+        let text = json!({"version": 1, "enabled": true, "allowTexts": true,
+            "folders": [self.photos().to_string_lossy()]});
+        Self::write(&self.paths.mcp_settings_file(), text.to_string().as_bytes());
+    }
+
     fn metadata_settings(&self, text: &str) {
         Self::write(&self.paths.metadata_settings_file(), text.as_bytes());
     }
@@ -1348,4 +1355,158 @@ fn stored_descriptions_in_use_are_answered_as_busy() {
         json!({"paths": [fixture.path("a.jpg")]}),
     );
     assert_eq!((&error["code"], &error["retry"]), (&json!("busy"), &json!(true)));
+}
+
+/// A RAW whose sidecar holds these title and description properties.
+fn described_raw(fixture: &Fixture, base: &str, title: &str, caption: &str) {
+    let alt = |name: &str, text: &str| {
+        format!("<dc:{name}><rdf:Alt><rdf:li xml:lang=\"x-default\">{text}</rdf:li></rdf:Alt></dc:{name}>")
+    };
+    let properties = format!(
+        "{}{}</rdf:Description>",
+        alt("title", title),
+        alt("description", caption)
+    );
+    fixture.photo(&format!("{base}.cr3"));
+    Fixture::write(
+        &fixture.photos().join(format!("{base}.xmp")),
+        xmp("", &[]).replace("</rdf:Description>", &properties).as_bytes(),
+    );
+}
+
+#[test]
+fn titles_and_captions_are_given_only_when_asked_for_and_allowed() {
+    let fixture = Fixture::new("mcp-text-read-gate");
+    described_raw(&fixture, "a", "Secret title", "Secret caption");
+    let mut server = fixture.server();
+    let paths = json!([fixture.path("a.cr3")]);
+    let with_text = json!({"paths": paths, "include_text": true});
+
+    assert_eq!(code(&mut server, "get_photo_info", with_text.clone()), "texts_off");
+    fixture.texts();
+    let plain = ok(&mut server, "get_photo_info", json!({"paths": paths}));
+    assert!(!plain.to_string().contains("Secret"), "{plain}");
+    assert_eq!(plain["photos"][0].get("title"), None);
+    let listed = ok(
+        &mut server,
+        "list_photos",
+        json!({"folder": fixture.photos().to_string_lossy()}),
+    );
+    assert!(!listed.to_string().contains("Secret"), "{listed}");
+
+    let reply = ok(&mut server, "get_photo_info", with_text);
+    assert_eq!(reply["photos"][0]["title"], "Secret title");
+    assert_eq!(reply["photos"][0]["caption"], "Secret caption");
+
+    let ten = json!(vec![fixture.path("a.cr3"); 10]);
+    ok(
+        &mut server,
+        "get_photo_info",
+        json!({"paths": ten, "include_text": true}),
+    );
+    let eleven = json!(vec![fixture.path("a.cr3"); 11]);
+    ok(&mut server, "get_photo_info", json!({"paths": eleven}));
+    let arguments = json!({"paths": eleven, "include_text": true});
+    assert_eq!(code(&mut server, "get_photo_info", arguments), "bad_arguments");
+}
+
+#[test]
+fn a_text_is_exact_only_when_it_is_given_as_it_is_stored() {
+    let fixture = Fixture::new("mcp-text-read-exact");
+    fixture.texts();
+    described_raw(&fixture, "a", "Biển", "one\ntwo");
+    described_raw(&fixture, "b", "\u{1F468}\u{200D}\u{1F469}", "a\n\n\nb");
+    described_raw(&fixture, "c", &"x".repeat(300), &"y".repeat(2001));
+    fixture.photo("d.cr3");
+    fixture.photo("cloud.cr3");
+    let mut server = fixture.server();
+    let paths: Vec<String> = ["a", "b", "c", "d", "cloud"]
+        .iter()
+        .map(|base| fixture.path(&format!("{base}.cr3")))
+        .collect();
+
+    let reply = ok(
+        &mut server,
+        "get_photo_info",
+        json!({"paths": paths, "include_text": true}),
+    );
+    let given = |photo: usize| {
+        let photo = &reply["photos"][photo];
+        json!([
+            photo["title"],
+            photo["title_exact"],
+            photo["caption"],
+            photo["caption_exact"]
+        ])
+    };
+    assert_eq!(given(0), json!(["Biển", true, "one\ntwo", true]));
+    assert_eq!(given(1), json!(["\u{1F468}\u{1F469}", false, "a\nb", false]));
+    let cut_title = format!("{}\u{2026}", "x".repeat(255));
+    let cut_caption = format!("{}\u{2026}", "y".repeat(1999));
+    assert_eq!(given(2), json!([cut_title, false, cut_caption, false]));
+    assert_eq!(given(3), json!([null, true, null, true]));
+    assert_eq!(given(4), json!([null, false, null, false]));
+}
+
+#[test]
+fn the_texts_of_a_sidecar_that_is_refused_are_not_called_empty() {
+    let fixture = Fixture::new("mcp-text-read-refused");
+    fixture.texts();
+    // Two ratings that differ.
+    let properties = "<xmp:Rating>3</xmp:Rating><dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Held</rdf:li></rdf:Alt>\
+</dc:title></rdf:Description>";
+    fixture.photo("a.cr3");
+    Fixture::write(
+        &fixture.photos().join("a.xmp"),
+        xmp("xmp:Rating=\"2\"", &[])
+            .replace("</rdf:Description>", properties)
+            .as_bytes(),
+    );
+    let mut server = fixture.server();
+
+    let reply = ok(
+        &mut server,
+        "get_photo_info",
+        json!({"paths": [fixture.path("a.cr3")], "include_text": true}),
+    );
+    let photo = &reply["photos"][0];
+    assert_eq!((&photo["title"], &photo["title_exact"]), (&json!(null), &json!(false)));
+    assert_eq!(
+        (&photo["caption"], &photo["caption_exact"]),
+        (&json!(null), &json!(false))
+    );
+}
+
+#[test]
+fn the_texts_inside_a_jpeg_that_is_refused_are_not_called_empty() {
+    let fixture = Fixture::new("mcp-text-read-refused-jpeg");
+    fixture.texts();
+    fixture.metadata_settings(r#"{"version":1,"ratingEnabled":true,"jpegXmp":true}"#);
+    // Two ratings that differ.
+    let properties = "<xmp:Rating>3</xmp:Rating><dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Held</rdf:li></rdf:Alt>\
+</dc:title></rdf:Description>";
+    let packet = xmp("xmp:Rating=\"2\"", &[]).replace("</rdf:Description>", properties);
+    let payload = [b"http://ns.adobe.com/xap/1.0/\0".as_slice(), packet.as_bytes()].concat();
+    let length = u16::try_from(payload.len() + 2).expect("short segment");
+    let jpeg = [
+        &[0xFF, 0xD8, 0xFF, 0xE1][..],
+        &length.to_be_bytes(),
+        &payload,
+        &[0xFF, 0xD9],
+    ]
+    .concat();
+    Fixture::write(&fixture.photos().join("a.jpg"), &jpeg);
+    let mut server = fixture.server();
+
+    let reply = ok(
+        &mut server,
+        "get_photo_info",
+        json!({"paths": [fixture.path("a.jpg")], "include_text": true}),
+    );
+    let photo = &reply["photos"][0];
+    assert_eq!((&photo["title"], &photo["title_exact"]), (&json!(null), &json!(false)));
+    assert_eq!(
+        (&photo["caption"], &photo["caption_exact"]),
+        (&json!(null), &json!(false))
+    );
 }

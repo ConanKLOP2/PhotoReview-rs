@@ -15,6 +15,8 @@ const PICTURES_OFF: &str = "Showing pictures to the assistant is off. The user c
 workspace layout, panel Assistant access.";
 const WRITES_OFF: &str = "Changes by the assistant are off. The user can turn them on in PhotoReview: workspace \
 layout, panel Assistant access.";
+const TEXTS_OFF: &str = "Titles and captions are off for the assistant. The user can turn them on in PhotoReview: \
+workspace layout, panel Assistant access.";
 
 /// The permissions of one call. Nothing is allowed while access is off.
 #[derive(Debug, Clone)]
@@ -43,6 +45,10 @@ impl Access {
 
     pub fn allows_writes(&self) -> bool {
         self.settings.enabled && self.settings.allow_writes
+    }
+
+    pub fn allows_texts(&self) -> bool {
+        self.settings.enabled && self.settings.allow_texts
     }
 
     /// The listed folders; none while access is off.
@@ -89,6 +95,17 @@ impl Access {
             Ok(())
         } else {
             Err(Refusal::new("writes_off", WRITES_OFF))
+        }
+    }
+
+    /// # Errors
+    /// `access_off`, else `texts_off`.
+    pub fn require_texts(&self) -> Result<(), Refusal> {
+        self.require_enabled()?;
+        if self.settings.allow_texts {
+            Ok(())
+        } else {
+            Err(Refusal::new("texts_off", TEXTS_OFF))
         }
     }
 }

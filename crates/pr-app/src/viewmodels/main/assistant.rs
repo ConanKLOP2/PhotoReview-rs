@@ -44,6 +44,7 @@ pub enum AssistantChange {
     Enabled(bool),
     Pictures(bool),
     Writes(bool),
+    Texts(bool),
     AddFolder(String),
     RemoveFolder(String),
 }
@@ -76,6 +77,7 @@ impl AssistantStore for FileAssistantStore {
             AssistantChange::Enabled(on) => settings.enabled = *on,
             AssistantChange::Pictures(on) => settings.allow_pictures = *on,
             AssistantChange::Writes(on) => settings.allow_writes = *on,
+            AssistantChange::Texts(on) => settings.allow_texts = *on,
             AssistantChange::AddFolder(folder) => match check_folder(&settings.folders, folder) {
                 Ok(folder) => settings.folders.push(folder),
                 Err(FolderRefusal::AlreadyThere) => return Ok(AssistantSaved::Saved(file)),
@@ -127,6 +129,7 @@ pub enum AssistantRequest {
     TurnOff,
     Pictures(bool),
     Writes(bool),
+    Texts(bool),
     AddFolder,
     RemoveFolder(String),
     CopyClaudeCode,
@@ -302,6 +305,12 @@ impl MainViewModel {
                     return self.change_assistant(AssistantChange::Writes(*on), on.then_some(named));
                 }
             }
+            AssistantRequest::Texts(on) if named.enabled && *on != named.allow_texts => {
+                let question = assistant_texts::text(&code, AssistantText::TextsQuestion);
+                if !*on || self.assistant_confirmed(&named, &question) {
+                    return self.change_assistant(AssistantChange::Texts(*on), on.then_some(named));
+                }
+            }
             AssistantRequest::AddFolder if named.enabled => return self.add_assistant_folder(&named),
             AssistantRequest::RemoveFolder(folder) if named.folders.contains(folder) => {
                 return self.change_assistant(AssistantChange::RemoveFolder(folder.clone()), None);
@@ -411,6 +420,7 @@ fn push_also_allowed(code: &str, settings: &McpSettings, question: &mut String) 
     for (allowed, text) in [
         (settings.allow_pictures, AssistantText::AlsoPictures),
         (settings.allow_writes, AssistantText::AlsoWrites),
+        (settings.allow_texts, AssistantText::AlsoTexts),
     ] {
         if allowed {
             question.push_str("\n\n");

@@ -13,6 +13,11 @@ Rust-only: C# has no twin. User guide: [assistant access](../ASSISTANT-ACCESS.md
   "method not found". The `rmcp` crate is not used: it brings tokio and needs Rust 1.88, above the declared 1.86.
 - The app owns `mcp-settings.json`. Access, pictures and changes are three switches, all off, and the folder list comes
   only from that file, read at every call. There is no folder argument on the command line.
+- Titles and captions have a fourth switch, `allowTexts`, default off: consent given to access and changes did not name
+  them. It gates reading them (`get_photo_info` with `include_text`, at most 10 photos) and `set_text`, which also needs
+  changes on.
+- `set_text` writes a field only while it is empty, or while it holds exactly the text the call names
+  (`TextEdit::only_if`, checked at the write). It cannot remove a text and refuses a value that cleaning would change.
 - The server writes `.xmp` sidecars and `collections.json` only, never a JPEG; it cannot delete, move or rename a photo.
   Its changes are not in the app's Undo.
 - Previews carry the saved edits and are refused when the edit cannot be read or drawn. They are encoded from pixels,
@@ -29,6 +34,10 @@ Rust-only: C# has no twin. User guide: [assistant access](../ASSISTANT-ACCESS.md
   folder is resolved once per call.
 
 ## Known limits and accepted risks
+
+- Text in titles and captions can carry instructions meant for the assistant. The switch, the client's question before
+  a write and the fill-or-named-replace rule limit what such text can cause; they do not prevent it.
+- Ctrl+Z does not take back a title or caption the assistant wrote.
 
 - A change made by the assistant cannot be taken back with Ctrl+Z. Each reply holds the previous values and replaced
   `.xmp` files are backed up within the size limit of the backup folder.

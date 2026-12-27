@@ -2,7 +2,7 @@
 //! ([`AppPaths::mcp_settings_file`](crate::app_paths::AppPaths)). The app owns the file.
 //!
 //! ```json
-//! {"version": 1, "enabled": false, "allowPictures": false, "allowWrites": false, "folders": []}
+//! {"version": 1, "enabled": false, "allowPictures": false, "allowWrites": false, "allowTexts": false, "folders": []}
 //! ```
 //!
 //! A missing file gives the defaults (everything off) and is writable. A file that cannot be understood (unreadable,
@@ -22,6 +22,7 @@ const VERSION: u64 = 1;
 const ENABLED: &str = "enabled";
 const ALLOW_PICTURES: &str = "allowPictures";
 const ALLOW_WRITES: &str = "allowWrites";
+const ALLOW_TEXTS: &str = "allowTexts";
 const FOLDERS: &str = "folders";
 
 /// The most folders the list holds.
@@ -32,6 +33,8 @@ pub struct McpSettings {
     pub enabled: bool,
     pub allow_pictures: bool,
     pub allow_writes: bool,
+    /// Titles and captions may be read, and with `allow_writes` written.
+    pub allow_texts: bool,
     /// The folders the server may work in, as [`check_folder`] returns them.
     pub folders: Vec<String>,
 }
@@ -100,6 +103,7 @@ fn parse(fields: &Map<String, Value>) -> Option<McpSettings> {
         enabled: flag(ENABLED)?,
         allow_pictures: flag(ALLOW_PICTURES)?,
         allow_writes: flag(ALLOW_WRITES)?,
+        allow_texts: flag(ALLOW_TEXTS)?,
         folders,
     })
 }
@@ -170,6 +174,7 @@ impl McpSettingsFile {
         fields.insert(ENABLED.into(), settings.enabled.into());
         fields.insert(ALLOW_PICTURES.into(), settings.allow_pictures.into());
         fields.insert(ALLOW_WRITES.into(), settings.allow_writes.into());
+        fields.insert(ALLOW_TEXTS.into(), settings.allow_texts.into());
         fields.insert(FOLDERS.into(), settings.folders.clone().into());
         let text = serde_json::to_string_pretty(&Value::Object(fields)).map_err(io::Error::other)?;
         if text.contains(char::REPLACEMENT_CHARACTER) {

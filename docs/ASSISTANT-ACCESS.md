@@ -10,17 +10,18 @@ and output, has no window and makes no network connection of its own. Everything
 |---|---|---|
 | `photoreview_status` | What is on and which folders are visible (also answers while access is off) | reads |
 | `list_photos` | Photos of one folder with rating, flag, label and keywords; filters | reads |
-| `get_photo_info` | The same for named photos, plus camera data and whether a change can be saved | reads |
+| `get_photo_info` | The same for named photos, plus camera data and whether a change can be saved; with `include_text` also title and caption | reads, texts need titles and captions on |
 | `get_photo_preview` | One reduced picture (long edge 256 to 1024 px) with your saved edits | reads, needs pictures on |
 | `get_analysis_results` | Descriptions PhotoReview already stored from its [photo analysis](PHOTO-ANALYSIS.md), for up to 20 photos or the photos of one folder | reads, needs pictures on |
 | `list_collections` | Collections that have photos in the visible folders | reads |
 | `get_collection` | The photo paths of one collection | reads |
 | `set_marks` | Rating, flag, colour label | writes `.xmp` files |
 | `edit_keywords` | Adds and removes keywords | writes `.xmp` files |
+| `set_text` | Writes a title and/or caption of its own per photo | writes `.xmp` files, needs titles and captions on |
 | `add_to_collection` | Adds photos to a collection, or creates one | writes `collections.json` |
 | `remove_from_collection` | Takes photos out of a collection | writes `collections.json` |
 
-The four writing tools also need changes to be on. A RAW and JPEG of one shot count as one photo
+The five writing tools also need changes to be on. A RAW and JPEG of one shot count as one photo
 only when PhotoReview shows them as one (the **JPEG+RAW pairs** setting; by default they are separate).
 
 ## Turn it on in the app
@@ -33,6 +34,8 @@ closed.
 3. **Give pictures and descriptions** only if the assistant should know what is in the photos.
 4. **Allow rating and keyword changes** only when you want it to change things; this covers collections too. While
    ratings are off in the app, the panel says that marks and keywords cannot be changed yet.
+5. **Titles and captions too** only if the assistant should read them, and with changes allowed write them. It is off
+   also for someone who allowed everything else before.
 
 The listed folders and their **Remove** buttons are shown while access is off too, so a folder can be taken out without
 turning access on. A change in the panel applies to the next call; the AI app need not be restarted. The settings are in
@@ -79,6 +82,24 @@ when the program can start.
   collection with no such member does not exist for the assistant, also when it asks to add or remove photos. Creating
   one under its name answers `name_taken`, only when the call names a usable photo and counts against the write limit.
 
+## Titles and captions
+
+- `get_photo_info` with `include_text` gives `title` and `caption` (or `null`) for at most 10 photos per call. They are
+  cleaned of control and invisible characters and cut at 256 and 2000 characters. `title_exact` and `caption_exact` are
+  true only when the text shown is exactly the stored one; for an `.xmp`, or XMP inside a JPEG, that PhotoReview cannot
+  read both texts are `null` and not exact. `list_photos` never gives them.
+- `set_text` takes 1 to 50 `photos`, each a `path` with `title`, `caption` or both. A field is written only while it is
+  empty. To replace a text the call names it in `expected_title` or `expected_caption`; the field is written only while
+  the file holds exactly that text, checked at the write. Otherwise the answer is `text_there` and nothing changes.
+- A text is never removed. A value that cleaning would change is refused: empty, control, invisible or direction
+  characters (the joiners of emoji and of some scripts between two visible characters stay), a line break in a title,
+  tabs or blank lines in a caption, spaces at the ends, or too long. A CRLF in a caption is stored as a line feed.
+- Two photos of one call that share an `.xmp` (a RAW and its JPEG) get one title and caption: the second is answered
+  with `same_sidecar`.
+- When the JPEG values are used (writing into JPEG files is on) and the RAW has no `.xmp` yet, a text inside the JPEG
+  counts as there: `get_photo_info` on the RAW gives that field as `null` and not exact. With RAW and JPEG shown as
+  separate photos, read it from the JPEG; a pair shown as its RAW does not give it.
+
 ## Stored descriptions
 
 `get_analysis_results` hands over what the photo analysis of the app already got, so that the photos are not sent and
@@ -97,23 +118,24 @@ paid for again. It analyses nothing, sends nothing to the Claude API, needs no k
 
 ## What leaves the PC
 
-- What a tool returns (file names, paths, ratings, keywords, collections, camera data and, if allowed, pictures and
-  stored descriptions) goes to the connected app, which may send it to its provider. Claude Code can also save returned
+- What a tool returns (file names, paths, ratings, keywords, collections, camera data and, if allowed, pictures,
+  stored descriptions, titles and captions, which can hold names and places) goes to the connected app, which may send it to its provider. Claude Code can also save returned
   pictures and long lists in its session folder.
 - The folder list is a boundary that this server keeps. An AI app that also has file or shell tools can read files
   without the server. Use an app you trust, and keep changes off when you do not need them.
-- Text inside photos, metadata, file names and stored descriptions can try to instruct the assistant. That is why changes are off by default
+- Text inside photos, metadata (titles and captions included), file names and stored descriptions can try to instruct the assistant. That is why changes are off by default
   and every changing tool asks you first where the client supports it.
 
 ## Limits
 
 - No delete, move, rename, export or Develop edits. Photo files are never changed.
-- Ratings, flags, labels and keywords are written only to the `.xmp` of a proprietary RAW. A JPEG with such a RAW of the
+- Ratings, flags, labels, keywords, titles and captions are written only to the `.xmp` of a proprietary RAW. A JPEG with such a RAW of the
   same name can be named; a lone JPEG, a DNG, TIFF, PNG or HEIC cannot be rated this way. Use a collection instead.
-- Ratings must be on in the app (the switch at the end of the Tools menu) for `set_marks` and `edit_keywords`.
+- Ratings must be on in the app (the switch at the end of the Tools menu) for `set_marks`, `edit_keywords` and
+  `set_text`.
 - The app shows a change when it reads the photo again. Ctrl+Z does not take it back; replaced `.xmp` files are kept in
   `%LOCALAPPDATA%\PhotoReviewRs\xmp-backup`, within its size limit.
-- Per 10 minutes and per server process: 60 pictures, and 300 photos written to (marks, keywords and collections). One
+- Per 10 minutes and per server process: 60 pictures, and 300 photos written to (marks, keywords, texts and collections). One
   changing call takes at most 50 paths.
 - Files that are only in the cloud are not opened.
 - One `get_analysis_results` call gives at most 20 items.
@@ -130,7 +152,9 @@ paid for again. It analyses nothing, sends nothing to the Claude API, needs no k
 | Answer | Meaning |
 |---|---|
 | `access_off` | Turn access on in the panel. Also given when `mcp-settings.json` cannot be read. |
-| `pictures_off`, `writes_off` | Tick the matching box in the panel. |
+| `pictures_off`, `writes_off`, `texts_off` | Tick the matching box in the panel. |
+| `text_there` | The photo has another title or caption. Read it with `get_photo_info` and name it to replace it. |
+| `same_sidecar` | Another photo of the call uses the same `.xmp`; give the file one title and caption. |
 | `results_unreadable` | The stored descriptions are damaged or from a newer version; the file is left as it is. |
 | `listing_changed` | The list changed between two pages; start again without a cursor. |
 | `ratings_off` | Turn ratings on in the app. |

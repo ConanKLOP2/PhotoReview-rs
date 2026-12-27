@@ -1,20 +1,24 @@
 //! Rust-only, no C# counterpart: what the read tools share. The photo object and its values, the page cursor and the
 //! app settings, read without a write.
 
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
 use pr_app::coordinators::folder_load::state::FolderLoadError;
 use pr_app::coordinators::folder_load::{FolderListing, list_folder_photos};
 use pr_app::coordinators::metadata::shown_photo_values;
-use pr_core::catalog::types::CatalogEntry;
-use pr_core::metadata::{Flag, Label};
+use pr_core::abstractions::FileSystem;
+use pr_core::catalog::types::{CatalogEntry, JPEG_EXTENSIONS, extension_in, get_extension};
+use pr_core::metadata::{
+    Flag, Label, TextField, TextValues, read, read_photo_sidecar, sidecar_target, try_read_jpeg_xmp,
+};
 use pr_core::settings::app_settings::AppSettings;
 use pr_core::settings::metadata_settings::MetadataSettings;
 use pr_core::settings::store::SettingsStore;
-use pr_core::text::dotnet_path::get_file_name;
+use pr_core::text::dotnet_path::{get_file_name, get_file_name_without_extension};
 use pr_core::text::eq_ignore_case;
-use pr_core::text::untrusted::{clean_text, has_hidden_text};
+use pr_core::text::untrusted::{clean_lines, clean_text, has_hidden_text};
 use pr_core::time::DateTimeUtc;
 use serde_json::{Map, Value, json};
 
@@ -26,6 +30,9 @@ pub(crate) const NAME_CHARS: usize = 260;
 pub(crate) const CAMERA_CHARS: usize = 120;
 pub(crate) const KEYWORD_CHARS: usize = 64;
 pub(crate) const COLLECTION_CHARS: usize = 200;
+/// The typed limits of a title and a caption.
+const TITLE_CHARS: usize = 256;
+const CAPTION_CHARS: usize = 2000;
 const MAX_KEYWORDS: usize = 50;
 const MAX_PAGE: i64 = 100;
 const DEFAULT_PAGE: i64 = 50;
@@ -65,6 +72,78 @@ pub(crate) fn partner<'a>(entry: &'a CatalogEntry, path: &str) -> Option<&'a str
         .find(|member| !eq_ignore_case(member, path))
 }
 
+pub(crate) fn is_jpeg(path: &str) -> bool {
+    extension_in(JPEG_EXTENSIONS, get_extension(path))
+}
+
+/// The first JPEG with the base name of `path` in its folder: the one the writer would read.
+pub(crate) fn jpeg_beside(file_system: &dyn FileSystem, path: &str) -> io::Result<Option<String>> {
+    let Some(folder) = Path::new(path).parent() else {
+        return Ok(None);
+    };
+    let base = get_file_name_without_extension(path);
+    Ok(file_system
+        .enumerate_files(folder, &format!("{base}.*"))?
+        .into_iter()
+        .filter_map(|file| file.into_os_string().into_string().ok())
+        .find(|file| is_jpeg(file) && eq_ignore_case(get_file_name_without_extension(file), base)))
+}
+
+/// The texts inside the JPEG that speaks for `path` while it has no `.xmp`: itself, or the one a new sidecar of this
+/// photo would start with. `Err` when they are not known.
+fn jpeg_texts(
+    services: &Services,
+    guard: &Guard<'_>,
+    settings: &MetadataSettings,
+    path: &str,
+    paired: Option<&str>,
+) -> Result<Option<Arc<TextValues>>, ()> {
+    let file_system = services.file_system.as_ref();
+    let jpeg = if is_jpeg(path) {
+        path.to_owned()
+    } else {
+        // A photo that gets no sidecar takes nothing from a JPEG.
+        if sidecar_target(file_system, path).map_err(drop)?.is_err() {
+            return Ok(None);
+        }
+        let found = match paired.filter(|paired| is_jpeg(paired)) {
+            Some(paired) => Some(paired.to_owned()),
+            None => jpeg_beside(file_system, path).map_err(drop)?,
+        };
+        let Some(jpeg) = found else {
+            return Ok(None);
+        };
+        jpeg
+    };
+    if guard.photo(&jpeg).is_err() || (services.offline)(Path::new(&jpeg)) {
+        return Err(());
+    }
+    match try_read_jpeg_xmp(file_system, &jpeg, &settings.label_names) {
+        Ok(values) => Ok(values.text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+/// A title as one line, a caption with its line feeds, at most as long as a typed one.
+pub(crate) fn clean_field(field: TextField, text: &str) -> String {
+    if field == TextField::Caption {
+        clean_lines(text, CAPTION_CHARS)
+    } else {
+        clean_text(text, TITLE_CHARS)
+    }
+}
+
+/// What is given out for the stored values of a title or caption, and whether that is exactly what is stored.
+pub(crate) fn given_text(field: TextField, stored: &[String]) -> (Option<String>, bool) {
+    let Some(first) = stored.first() else {
+        return (None, true);
+    };
+    let clean = clean_field(field, first);
+    let exact = stored.len() == 1 && clean == *first;
+    ((!clean.is_empty()).then_some(clean), exact)
+}
+
 /// The values of one photo, cleaned. The default is that of a photo that cannot be read.
 #[derive(Debug, Default)]
 pub(crate) struct PhotoValues {
@@ -75,6 +154,12 @@ pub(crate) struct PhotoValues {
     pub(crate) custom_label: bool,
     pub(crate) keywords: Vec<String>,
     pub(crate) readable: bool,
+    /// As stored; given out only through [`PhotoValues::text_field`].
+    text: Option<Arc<TextValues>>,
+    /// The sidecar, or the XMP of the JPEG, is refused as a whole or cannot be read, so the texts are not known.
+    text_refused: bool,
+    /// The texts of the JPEG that `text` does not show; a field it holds is not called empty.
+    jpeg_text: Option<Arc<TextValues>>,
 }
 
 impl PhotoValues {
@@ -112,6 +197,50 @@ impl PhotoValues {
                 .filter(|keyword| !keyword.is_empty())
                 .collect(),
             readable: true,
+            text: values.text,
+            text_refused: false,
+            jpeg_text: None,
+        }
+    }
+
+    /// Call before [`PhotoValues::text_field`], with what [`PhotoValues::read`] got: a sidecar or JPEG the app cannot
+    /// read shows no text there, though it may hold one. `paired` is the other file of the pair `path` stands for.
+    pub(crate) fn check_text(
+        &mut self,
+        services: &Services,
+        guard: &Guard<'_>,
+        settings: &MetadataSettings,
+        path: &str,
+        paired: Option<&str>,
+    ) {
+        if !self.readable || self.text.is_some() {
+            return;
+        }
+        match read_photo_sidecar(services.file_system.as_ref(), path) {
+            Ok(Some(bytes)) => self.text_refused = read(&bytes, &settings.label_names).is_err(),
+            Ok(None) if settings.jpeg_xmp => match jpeg_texts(services, guard, settings, path, paired) {
+                Ok(texts) => self.jpeg_text = texts,
+                Err(()) => self.text_refused = true,
+            },
+            Ok(None) => {}
+            Err(_) => self.text_refused = true,
+        }
+    }
+
+    /// [`given_text`] of `field`; nothing, and not exact, when it is not known.
+    pub(crate) fn text_field(&self, field: TextField) -> (Option<String>, bool) {
+        match &self.text {
+            _ if !self.readable || self.text_refused => (None, false),
+            None if self
+                .jpeg_text
+                .as_ref()
+                .is_some_and(|text| text.is_refused(field) || !text.get(field).is_empty()) =>
+            {
+                (None, false)
+            }
+            None => (None, true),
+            Some(text) if text.is_refused(field) => (None, false),
+            Some(text) => given_text(field, text.get(field)),
         }
     }
 

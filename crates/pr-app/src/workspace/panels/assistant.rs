@@ -25,6 +25,7 @@ const MISSING_EXE: [u32; 3] = [0x6000_000C, 0x6000_000D, 0x6000_000E];
 const PROBLEM: [u32; 3] = [0x6000_000F, 0x6000_0010, 0x6000_0011];
 const DAMAGED: [u32; 3] = [0x6000_0012, 0x6000_0013, 0x6000_0014];
 const RATINGS_OFF: [u32; 3] = [0x6000_0015, 0x6000_0016, 0x6000_0017];
+const TEXTS: u32 = 0x6000_0018;
 
 /// The items of one folder, see [`row_index`].
 const PATH: u8 = 0;
@@ -118,6 +119,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         usable,
     );
     check(out, WRITES, text(AssistantText::Writes), settings.allow_writes, usable);
+    check(out, TEXTS, text(AssistantText::Texts), settings.allow_texts, usable);
     if settings.enabled && settings.allow_writes && !snapshot.ratings {
         out.wrapped_label(RATINGS_OFF, &text(AssistantText::RatingsOff));
     }
@@ -158,6 +160,7 @@ pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> O
         TOGGLE => Some(AssistantRequest::TurnOn),
         PICTURES => Some(AssistantRequest::Pictures(!settings.allow_pictures)),
         WRITES => Some(AssistantRequest::Writes(!settings.allow_writes)),
+        TEXTS => Some(AssistantRequest::Texts(!settings.allow_texts)),
         ADD => Some(AssistantRequest::AddFolder),
         CLAUDE_CODE => Some(AssistantRequest::CopyClaudeCode),
         CLAUDE_DESKTOP => Some(AssistantRequest::CopyClaudeDesktop),

@@ -382,7 +382,8 @@ fn status(server: &mut Server) -> Value {
 fn status_follows_the_settings_from_one_call_to_the_next() {
     let fixture = Fixture::new();
     let mut server = fixture.server();
-    let off = json!({"enabled": false, "allow_pictures": false, "allow_writes": false, "ratings_enabled": false,
+    let off = json!({"enabled": false, "allow_pictures": false, "allow_writes": false, "allow_texts": false,
+        "ratings_enabled": false,
         "folders": [], "version": env!("CARGO_PKG_VERSION")});
     assert_eq!(status(&mut server), off);
 
@@ -393,7 +394,8 @@ fn status_follows_the_settings_from_one_call_to_the_next() {
     );
     assert_eq!(
         status(&mut server),
-        json!({"enabled": true, "allow_pictures": true, "allow_writes": false, "ratings_enabled": true,
+        json!({"enabled": true, "allow_pictures": true, "allow_writes": false, "allow_texts": false,
+            "ratings_enabled": true,
             "folders": [r"D:\Photos"], "version": env!("CARGO_PKG_VERSION")})
     );
 
@@ -407,6 +409,12 @@ fn status_follows_the_settings_from_one_call_to_the_next() {
     assert_eq!(reply["folders"], json!([]));
     assert_eq!(reply["allow_pictures"], false);
     assert_eq!(reply["allow_writes"], false);
+
+    let texts_on = ON.replace(r#""allowWrites":false"#, r#""allowTexts":true"#);
+    fixture.settings(&texts_on);
+    assert_eq!(status(&mut server)["allow_texts"], true);
+    fixture.settings(&texts_on.replace(r#""enabled":true"#, r#""enabled":false"#));
+    assert_eq!(status(&mut server)["allow_texts"], false);
 }
 
 #[test]
@@ -418,6 +426,7 @@ fn access_gates_refuse_until_the_user_allows() {
         fixture.access().require_enabled(),
         fixture.access().require_pictures(),
         fixture.access().require_writes(),
+        fixture.access().require_texts(),
     ] {
         let refusal = refused(result);
         assert_eq!(refusal.code, "access_off");
@@ -428,10 +437,14 @@ fn access_gates_refuse_until_the_user_allows() {
     assert_eq!(fixture.access().require_enabled(), Ok(()));
     assert_eq!(refused(fixture.access().require_pictures()).code, "pictures_off");
     assert_eq!(refused(fixture.access().require_writes()).code, "writes_off");
+    assert_eq!(refused(fixture.access().require_texts()).code, "texts_off");
 
     fixture.settings(r#"{"version":1,"enabled":true,"allowPictures":true,"allowWrites":true}"#);
     assert_eq!(fixture.access().require_pictures(), Ok(()));
     assert_eq!(fixture.access().require_writes(), Ok(()));
+    assert_eq!(refused(fixture.access().require_texts()).code, "texts_off");
+    fixture.settings(r#"{"version":1,"enabled":true,"allowTexts":true}"#);
+    assert_eq!(fixture.access().require_texts(), Ok(()));
 
     fixture.settings(r#"{"version":1,"enabled":false,"allowPictures":true,"allowWrites":true}"#);
     assert_eq!(refused(fixture.access().require_pictures()).code, "access_off");

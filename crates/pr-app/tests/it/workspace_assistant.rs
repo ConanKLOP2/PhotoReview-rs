@@ -258,6 +258,7 @@ fn a_no_to_each_question_changes_nothing() {
         (r#"{"version":1,"folders":["D:\\Photos"]}"#, AssistantRequest::TurnOn),
         (ON, AssistantRequest::Pictures(true)),
         (ON, AssistantRequest::Writes(true)),
+        (ON, AssistantRequest::Texts(true)),
         (ON, AssistantRequest::AddFolder),
     ] {
         let mut rig = Rig::shown(Some(json));
@@ -284,6 +285,11 @@ fn a_yes_writes_exactly_one_change() {
             AssistantRequest::Writes(true),
             AssistantChange::Writes(true),
             "change ratings",
+        ),
+        (
+            AssistantRequest::Texts(true),
+            AssistantChange::Texts(true),
+            "read the titles and captions",
         ),
         (
             AssistantRequest::AddFolder,
@@ -321,12 +327,13 @@ fn turning_on_without_a_file_makes_it_and_says_that_nothing_is_visible() {
 
 #[test]
 fn switching_off_and_removing_need_no_question() {
-    let all = r#"{"version":1,"enabled":true,"allowPictures":true,"allowWrites":true,"folders":["D:\\Photos"]}"#;
+    let all = r#"{"version":1,"enabled":true,"allowPictures":true,"allowWrites":true,"allowTexts":true,"folders":["D:\\Photos"]}"#;
     let mut rig = Rig::shown(Some(all));
     rig.answer(false);
 
     rig.ask(AssistantRequest::Pictures(false));
     rig.ask(AssistantRequest::Writes(false));
+    rig.ask(AssistantRequest::Texts(false));
     rig.ask(AssistantRequest::RemoveFolder(r"D:\Photos".to_owned()));
     rig.ask(AssistantRequest::TurnOff);
 
@@ -336,18 +343,19 @@ fn switching_off_and_removing_need_no_question() {
         [
             AssistantChange::Pictures(false),
             AssistantChange::Writes(false),
+            AssistantChange::Texts(false),
             AssistantChange::RemoveFolder(r"D:\Photos".to_owned()),
             AssistantChange::Enabled(false),
         ]
     );
     let settings = rig.store.file.load().settings;
-    assert!(!settings.enabled && !settings.allow_pictures && !settings.allow_writes);
+    assert!(!settings.enabled && !settings.allow_pictures && !settings.allow_writes && !settings.allow_texts);
     assert!(settings.folders.is_empty());
 }
 
 #[test]
 fn switched_off_keeps_the_other_switches_and_turning_on_names_them() {
-    let kept = r#"{"version":1,"allowPictures":true,"allowWrites":true,"folders":["D:\\Photos"]}"#;
+    let kept = r#"{"version":1,"allowPictures":true,"allowWrites":true,"allowTexts":true,"folders":["D:\\Photos"]}"#;
     let mut rig = Rig::shown(Some(kept));
     let checks: Vec<(bool, bool)> = rig
         .items("en")
@@ -357,7 +365,7 @@ fn switched_off_keeps_the_other_switches_and_turning_on_names_them() {
             _ => None,
         })
         .collect();
-    assert_eq!(checks, [(true, false), (true, false)]);
+    assert_eq!(checks, [(true, false), (true, false), (true, false)]);
     assert_eq!(buttons(&rig.items("en"))[0], "Turn on…");
 
     rig.ask(AssistantRequest::TurnOn);
@@ -367,9 +375,32 @@ fn switched_off_keeps_the_other_switches_and_turning_on_names_them() {
         r"D:\Photos",
         "Also allowed: reduced pictures and stored AI descriptions.",
         "Also allowed: changes.",
+        "Also allowed: titles and captions.",
     ] {
         assert!(question.contains(part), "{part}: {question}");
     }
+}
+
+#[test]
+fn the_titles_and_captions_row_asks_in_both_languages() {
+    for (language, row, asked) in [
+        ("en", "Titles and captions too", "read the titles and captions"),
+        ("vi", "Cả tiêu đề và chú thích", "đọc tiêu đề và chú thích"),
+    ] {
+        let mut rig = Rig::shown(Some(ON));
+        rig.env.format.use_language(language == "vi");
+        rig.answer(false);
+        assert!(buttons(&rig.items(language)).contains(&row), "{language}");
+
+        rig.ask(AssistantRequest::Texts(true));
+
+        assert!(rig.questions()[0].contains(asked), "{:?}", rig.questions());
+    }
+    let rig = Rig::shown(Some(ON));
+    assert_eq!(
+        rig.action("Titles and captions too"),
+        Some(PanelAction::Assistant(AssistantRequest::Texts(true)))
+    );
 }
 
 #[test]
@@ -391,7 +422,7 @@ fn a_folder_question_names_the_folder() {
 
 #[test]
 fn a_folder_question_names_what_is_already_allowed() {
-    let all = r#"{"version":1,"enabled":true,"allowPictures":true,"allowWrites":true,"folders":["D:\\Photos"]}"#;
+    let all = r#"{"version":1,"enabled":true,"allowPictures":true,"allowWrites":true,"allowTexts":true,"folders":["D:\\Photos"]}"#;
     let mut rig = Rig::shown(Some(all));
     rig.pick(r"D:\Other");
 
@@ -402,6 +433,7 @@ fn a_folder_question_names_what_is_already_allowed() {
         r"D:\Other",
         "Also allowed: reduced pictures and stored AI descriptions.",
         "Also allowed: changes.",
+        "Also allowed: titles and captions.",
     ] {
         assert!(question.contains(part), "{part}: {question}");
     }
@@ -416,6 +448,7 @@ fn a_yes_about_settings_that_changed_on_disk_saves_nothing() {
         (off, elsewhere, AssistantRequest::TurnOn),
         (ON, elsewhere_on, AssistantRequest::Pictures(true)),
         (ON, elsewhere_on, AssistantRequest::Writes(true)),
+        (ON, elsewhere_on, AssistantRequest::Texts(true)),
         (ON, elsewhere_on, AssistantRequest::AddFolder),
     ] {
         let mut rig = Rig::shown(Some(shown));
