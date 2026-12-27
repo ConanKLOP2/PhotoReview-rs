@@ -3,7 +3,7 @@
 //! preview with their removals and spots applied, their range maps with the planes of the last ranges, the masks of the
 //! last render with their tables, and one small picture with its noise reduced before the local stages. Only a render run
 //! under a [`PlaneLease`] reads or fills the cache. A render without one (prefetch, thumbnail, export) makes everything
-//! for itself and cannot push anything out.
+//! for itself and cannot push anything out. A worker beside the renders takes a [`PlaneCache::reader`], which only looks.
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -96,6 +96,7 @@ struct State {
     healed: Vec<Healed>,
     heals: u64,
     grown: u64,
+    healed_reads: u64,
     ranges: Vec<Ranged>,
     ranges_made: u64,
     range_planes_made: u64,
@@ -111,6 +112,17 @@ impl PlaneCache {
         PlaneLease {
             cache: Arc::clone(self),
             generation: self.lock().generation,
+            read_only: false,
+        }
+    }
+
+    /// [`PlaneCache::lease`] that takes what is kept and changes none of it: it keeps, frees and reorders nothing, and
+    /// the only count it raises is [`PlaneCache::healed_reads`]. For a worker whose look may be outdated by the time it
+    /// runs, which must not push out what the renders of the photo on screen keep.
+    pub fn reader(self: &Arc<Self>) -> PlaneLease {
+        PlaneLease {
+            read_only: true,
+            ..self.lease()
         }
     }
 
@@ -143,6 +155,11 @@ impl PlaneCache {
     /// Those of [`Self::heals`] that were made from a kept picture and only the spots it lacked.
     pub fn grown_heals(&self) -> u64 {
         self.lock().grown
+    }
+
+    /// Healed pictures a [`PlaneCache::reader`] found, whole or to grow a copy from.
+    pub fn healed_reads(&self) -> u64 {
+        self.lock().healed_reads
     }
 
     /// Bytes of the healed pictures held now.
@@ -179,11 +196,12 @@ impl PlaneCache {
     }
 }
 
-/// See [`PlaneCache::lease`].
+/// See [`PlaneCache::lease`] and [`PlaneCache::reader`].
 #[derive(Debug, Clone)]
 pub struct PlaneLease {
     cache: Arc<PlaneCache>,
     generation: u64,
+    read_only: bool,
 }
 
 thread_local! {
@@ -206,12 +224,28 @@ impl PlaneLease {
         work()
     }
 
+    /// Whether this lease may change what is kept in `state`.
+    fn writes(&self, state: &State) -> bool {
+        !self.read_only && state.generation == self.generation
+    }
+
     /// The healed picture of `source` that is `healing`, or the one it grew from. Pictures that are neither are freed
-    /// here, and the oldest one when there is no room for `source`, before the successor is allocated.
+    /// here, and the oldest one when there is no room for `source`, before the successor is allocated. A reader frees
+    /// nothing and is told of no spots alike, so that no start picture is made for it.
     fn find_healed(&self, source: i64, healing: &Healing) -> Found {
         let mut state = self.cache.lock();
         if state.generation != self.generation {
             return Found::default();
+        }
+        if self.read_only {
+            let kept = state
+                .healed
+                .iter()
+                .filter(|healed| healed.source == source && healing.tail_of(&healed.healing).is_some())
+                .max_by_key(|healed| healed.healing.spots().len())
+                .map(|healed| (Arc::clone(&healed.picture), healed.healing.spots().len()));
+            state.healed_reads = state.healed_reads.saturating_add(u64::from(kept.is_some()));
+            return Found { kept, alike: 0 };
         }
         let alike = state
             .healed
@@ -242,7 +276,7 @@ impl PlaneLease {
 
     fn keep_healed(&self, source: i64, healing: &Healing, picture: &Arc<PixelBuffer>, start: bool, grown: bool) {
         let mut state = self.cache.lock();
-        if state.generation != self.generation {
+        if !self.writes(&state) {
             return;
         }
         // Another render may have kept something since this one looked. The start of `source` stays beside the picture
@@ -281,7 +315,7 @@ impl PlaneLease {
     /// Keeps `ranged` as the one used last. `made_map` and `made_planes` say what was computed for it.
     fn keep_range(&self, ranged: Ranged, made_map: bool, made_planes: u64) {
         let mut state = self.cache.lock();
-        if state.generation != self.generation {
+        if !self.writes(&state) {
             return;
         }
         state
@@ -304,7 +338,7 @@ impl PlaneLease {
 
     fn keep_masks(&self, masks: &MaskStage) {
         let mut state = self.cache.lock();
-        if state.generation != self.generation {
+        if !self.writes(&state) {
             return;
         }
         state.masks = Some(masks.clone());
@@ -318,6 +352,10 @@ impl PlaneLease {
         if state.generation != self.generation {
             return None;
         }
+        if self.read_only {
+            let kept = state.denoised.as_ref().filter(|(held, _)| *held == key);
+            return kept.map(|(_, picture)| Arc::clone(picture));
+        }
         let kept = state.denoised.take().filter(|(held, _)| *held == key);
         let found = kept.as_ref().map(|(_, picture)| Arc::clone(picture));
         state.denoised = kept;
@@ -326,7 +364,7 @@ impl PlaneLease {
 
     fn keep_denoised(&self, key: DenoisedKey, picture: &Arc<PixelBuffer>) {
         let mut state = self.cache.lock();
-        if state.generation != self.generation {
+        if !self.writes(&state) {
             return;
         }
         state.denoised = Some((key, Arc::clone(picture)));
@@ -342,15 +380,17 @@ impl PlaneLease {
             .sets
             .iter()
             .position(|(held, set)| *held == key && set.is::<T>())?;
-        let set = state.sets.remove(at);
-        let found = Arc::clone(&set.1);
-        state.sets.push(set);
+        let found = Arc::clone(&state.sets[at].1);
+        if !self.read_only {
+            let set = state.sets.remove(at);
+            state.sets.push(set);
+        }
         found.downcast::<T>().ok()
     }
 
     fn keep<T: Any + Send + Sync>(&self, key: PlaneKey, planes: &Arc<T>) {
         let mut state = self.cache.lock();
-        if state.generation != self.generation {
+        if !self.writes(&state) {
             return;
         }
         state.sets.retain(|(held, set)| *held != key || !set.is::<T>());

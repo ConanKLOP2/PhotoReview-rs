@@ -5,7 +5,7 @@ use std::sync::Arc;
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape, Spot, SpotMode};
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::sync::CancelToken;
-use pr_imaging::develop::plane_cache::PlaneCache;
+use pr_imaging::develop::plane_cache::{PlaneCache, PlaneLease};
 use pr_imaging::develop::render::{
     LookError, healed_base, render_look, render_look_cancellable, render_look_owned, render_look_shared,
 };
@@ -378,4 +378,71 @@ fn a_spot_changed_again_and_again_keeps_the_picture_of_the_spots_before_it() {
     check(&[first, moved(28_000), held(32_000)], 6, 3);
     check(&[first, moved(28_000), held(32_000), clone_to(30_000)], 7, 4);
     assert_eq!(cache.healed_bytes(), 2 * BYTES);
+}
+
+#[test]
+fn a_reader_takes_the_kept_healed_pictures_and_changes_none() {
+    let source = source();
+    let cache = Arc::new(PlaneCache::default());
+    let lease = cache.lease();
+    let none = CancelToken::none();
+    let heal = |lease: &PlaneLease, look: &Look| {
+        lease
+            .run(|| healed_base(&source, look, &none))
+            .expect("heal")
+            .expect("a healed picture")
+    };
+    let spots = [clone_to(25_000), over(SpotMode::Heal, 27_000, 25_500)];
+    let look = |spots: &[Spot]| Look::of(&recipe(Vec::new(), spots.to_vec()));
+    let first = look(&spots);
+    let kept = heal(&lease, &first);
+    let counts = || (cache.heals(), cache.grown_heals(), cache.healed_bytes());
+    let before = counts();
+    let reader = cache.reader();
+
+    assert!(Arc::ptr_eq(&heal(&reader, &first), &kept));
+
+    // One more spot, a changed last one, fewer and others.
+    let longer = look(&[spots[0], spots[1], over(SpotMode::Clone, 29_000, 26_000)]);
+    let changed = look(&[spots[0], over(SpotMode::Heal, 28_000, 25_500)]);
+    let fewer = look(&spots[..1]);
+    let other = look(&[clone_to(40_000)]);
+    for asked in [&longer, &changed, &fewer, &other] {
+        let healed = heal(&reader, asked);
+        assert!(!Arc::ptr_eq(&healed, &kept));
+        assert_eq!(bytes(&healed), bytes(&healed_by_hand(asked)));
+        assert_eq!(counts(), before);
+    }
+    assert!(Arc::ptr_eq(&heal(&lease, &first), &kept));
+    assert_eq!(counts(), before);
+    // The same look and the longer one; a lease counts no read.
+    assert_eq!(cache.healed_reads(), 2);
+
+    let stale = cache.reader();
+    cache.clear();
+    let again = heal(&cache.lease(), &first);
+    let healed = heal(&stale, &first);
+    assert!(!Arc::ptr_eq(&healed, &again));
+    assert_eq!(bytes(&healed), bytes(&healed_by_hand(&first)));
+    assert_eq!(cache.healed_reads(), 2);
+}
+
+#[test]
+fn a_reader_does_not_change_which_buffer_is_evicted_next() {
+    let (oldest, newest, third) = (source(), source(), source());
+    let cache = Arc::new(PlaneCache::default());
+    let lease = cache.lease();
+    let shown = |picture: &PixelBuffer| lease.run(|| rendered(picture, &spots_only()));
+
+    shown(&oldest);
+    shown(&newest);
+    cache
+        .reader()
+        .run(|| healed_base(&oldest, &spots_only(), &CancelToken::none()))
+        .expect("heal");
+    shown(&third);
+    shown(&newest);
+    assert_eq!(cache.heals(), 3, "the buffer read is still the one used longest ago");
+    shown(&oldest);
+    assert_eq!(cache.heals(), 4);
 }

@@ -170,6 +170,7 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         let sensor = self.presenter.sensor_source();
+        let reader = self.presenter.develop_planes().reader();
         let id = self.edit.take_id();
         let Some(session) = self.edit.session.as_mut() else {
             return ChangeSet::default();
@@ -182,7 +183,7 @@ impl MainViewModel {
             RANGE_THREAD,
             Box::new(move || {
                 let result = catch_job(
-                    || read_map(&base, sensor.as_ref(), &look),
+                    || reader.run(|| read_map(&base, sensor.as_ref(), &look)),
                     |text| {
                         AppLog::global().error(&format!("Reading a photo for a range mask panicked: {text}"), None);
                         None
