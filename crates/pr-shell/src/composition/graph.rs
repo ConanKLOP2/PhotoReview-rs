@@ -176,6 +176,7 @@ pub fn build_shared_view_model(
 /// Rust-only: assistant access to chosen folders. The settings file is read only when its panel is on screen.
 fn connect_assistant(view_model: &mut MainViewModel, services: &SharedServices) {
     use pr_app::viewmodels::main::{AssistantDeps, FileAssistantStore};
+    use pr_core::library::assistant_log::AssistantLog;
 
     // The server lies beside the app.
     let server_exe = std::env::current_exe()
@@ -188,6 +189,10 @@ fn connect_assistant(view_model: &mut MainViewModel, services: &SharedServices) 
             file_system: services.file_system(),
             path: services.paths().mcp_settings_file(),
         }),
+        log: Arc::new(AssistantLog::new(
+            services.file_system(),
+            services.paths().assistant_changes_dir(),
+        )),
         server_exe,
     });
 }

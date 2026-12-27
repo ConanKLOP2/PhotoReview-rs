@@ -3,27 +3,39 @@
 //!
 //! Not looked at: the window itself; a window close or changed settings while a question is open (the fake dialog
 //! cannot reach the view model).
+//!
+//! The list of the assistant's changes is a real `AssistantLog` under the `TempRoot`; a change is made by the real
+//! sidecar writer and recorded as the server records it.
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use pr_app::coordinators::metadata::SettingsMetadataWriter;
+use pr_app::coordinators::metadata::{MetadataWriter, SettingsMetadataWriter, SidecarMetadataWriter};
 use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::viewmodels::main::{
     AssistantChange, AssistantDeps, AssistantRequest, AssistantSaved, AssistantStore, AssistantView,
-    FileAssistantStore, claude_code_command, claude_desktop_settings,
+    FileAssistantStore, LogStatus, claude_code_command, claude_desktop_settings,
 };
 use pr_app::workspace::builder::{CHAR_WIDTH, HEADER_INDEX, PanelBuilder};
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::{Chrome, WorkspaceModule, WorkspaceView, compute};
 use pr_app::workspace::panels::{self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot};
 use pr_app::workspace::scene::{ItemKind, SceneItem, WidgetId};
-use pr_core::abstractions::{FileReplacer, SystemClock};
+use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::io::physical::PhysicalFileSystem;
+use pr_core::library::assistant_log::{
+    AssistantLog, ChangeRecord, CollectionRecord, Entry, EntryState, PhotoRecord, PhotoState,
+};
+use pr_core::library::collections::CollectionStore;
+use pr_core::metadata::{
+    BackupStore, Flag, KeywordEdit, Label, LabelNames, Rating, Replaced, SidecarWriter, TextEdit, TextField, XmpChange,
+    XmpMetadata, read,
+};
 use pr_core::settings::mcp_settings::{McpSettings, McpSettingsFile};
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
+use pr_core::time::{DateTimeUtc, TICKS_PER_SECOND};
 use pr_test_support::TempRoot;
 
 use crate::support;
@@ -76,7 +88,8 @@ struct Rig {
     env: MainEnv,
     store: Arc<Recording>,
     path: PathBuf,
-    _root: TempRoot,
+    log: Arc<AssistantLog>,
+    root: TempRoot,
 }
 
 impl Rig {
@@ -99,15 +112,21 @@ impl Rig {
             failing: AtomicBool::new(false),
         });
         let mut env = MainEnv::new();
+        let log = Arc::new(AssistantLog::new(
+            Arc::new(PhysicalFileSystem),
+            root.path().join("data").join("assistant-changes"),
+        ));
         env.vm.set_assistant(AssistantDeps {
             store: store.clone(),
+            log: Arc::clone(&log),
             server_exe: server_exe.map(str::to_owned),
         });
         Self {
             env,
             store,
             path,
-            _root: root,
+            log,
+            root,
         }
     }
 
@@ -723,4 +742,813 @@ fn the_classic_layout_has_no_assistant_panel() {
         assert!(shown(LayoutChoice::Workspace, module).contains(&PanelKind::Assistant));
         assert!(!shown(LayoutChoice::Classic, module).contains(&PanelKind::Assistant));
     }
+}
+
+// ---- the changes of the assistant -------------------------------------------------------------------------------------
+
+/// `ReplaceFileW` in miniature (two renames), on files of the test root only.
+struct RenameReplacer;
+
+impl FileReplacer for RenameReplacer {
+    fn is_read_only(&self, path: &Path) -> io::Result<bool> {
+        Ok(std::fs::metadata(path)?.permissions().readonly())
+    }
+
+    fn replace(&self, target: &Path, replacement: &Path, displaced: &Path) -> io::Result<()> {
+        std::fs::rename(target, displaced)?;
+        std::fs::rename(replacement, target)
+    }
+}
+
+/// The panel with ratings on and the writer the server's changes are made with.
+struct Changes {
+    rig: Rig,
+    writer: Arc<SidecarMetadataWriter>,
+}
+
+impl Changes {
+    fn new() -> Self {
+        let mut rig = Rig::shown(Some(ON));
+        let file_system: Arc<dyn FileSystem> = Arc::new(PhysicalFileSystem);
+        let backups = BackupStore::new(Arc::clone(&file_system), rig.root.path().join("xmp-backup"), 1 << 24);
+        let writer = SidecarWriter::new(
+            Arc::clone(&file_system),
+            Arc::new(RenameReplacer),
+            Arc::new(SystemClock),
+            backups,
+        );
+        let writer = Arc::new(SidecarMetadataWriter::new(
+            file_system,
+            writer,
+            Box::new(LabelNames::default),
+        ));
+        rig.env.vm.set_metadata_writer(writer.clone(), true);
+        Self { rig, writer }
+    }
+
+    /// A RAW that exists.
+    fn photo(&self, name: &str) -> String {
+        let folder = self.rig.root.path().join("photos");
+        std::fs::create_dir_all(&folder).expect("folder");
+        let path = folder.join(name);
+        std::fs::write(&path, b"raw").expect("photo");
+        path.to_str().expect("path").to_owned()
+    }
+
+    fn write(&self, photo: &str, change: &XmpChange) -> ChangeRecord {
+        match self.writer.write(photo, change, None).expect("written") {
+            Replaced::Value { previous, written } => ChangeRecord {
+                previous: Some(previous),
+                written,
+                undone: false,
+            },
+            other => panic!("nothing was replaced: {other:?}"),
+        }
+    }
+
+    /// One call of the assistant: made, and recorded as the server records it.
+    fn assistant(&self, calls: &[(&str, Vec<XmpChange>)]) -> String {
+        let photos = calls
+            .iter()
+            .map(|(photo, changes)| PhotoRecord {
+                path: (*photo).to_owned(),
+                state: PhotoState::Done,
+                changes: changes.iter().map(|change| self.write(photo, change)).collect(),
+                unknown: false,
+            })
+            .collect();
+        self.record(EntryState::Done, DateTimeUtc::now(), photos, None)
+    }
+
+    fn record(
+        &self,
+        state: EntryState,
+        time: DateTimeUtc,
+        photos: Vec<PhotoRecord>,
+        collection: Option<CollectionRecord>,
+    ) -> String {
+        let mut entry = Entry {
+            id: String::new(),
+            time,
+            tool: "set_marks".to_owned(),
+            state: EntryState::Writing,
+            photos,
+            collection,
+        };
+        self.rig.log.begin(&mut entry).expect("recorded");
+        entry.state = state;
+        self.rig.log.update(&entry).expect("recorded");
+        entry.id
+    }
+
+    /// The panel comes on screen again and reads the list.
+    fn reopen(&mut self) {
+        self.rig.env.vm.want_panels(&[]);
+        self.rig.show();
+    }
+
+    fn undo(&mut self, id: &str) {
+        self.rig.ask(AssistantRequest::Undo(id.to_owned()));
+    }
+
+    fn values(&self, photo: &str) -> XmpMetadata {
+        let sidecar = Path::new(photo).with_extension("xmp");
+        let bytes = std::fs::read(sidecar).expect("sidecar");
+        read(&bytes, &LabelNames::default()).expect("XMP")
+    }
+
+    fn stars(&self, photo: &str) -> u8 {
+        self.values(photo).rating.map_or(0, Rating::stars)
+    }
+
+    fn status(&self) -> String {
+        self.rig.env.vm.status_text()
+    }
+
+    fn row_status(&self, id: &str) -> LogStatus {
+        let view = self.rig.view();
+        let row = view.changes.iter().find(|row| row.id == id).expect("a row");
+        row.what.as_ref().expect("readable").status
+    }
+
+    fn list_problem(&self) -> Option<String> {
+        self.rig.view().changes_problem
+    }
+}
+
+fn rating(stars: u8) -> XmpChange {
+    XmpChange::Rating(Rating::new(stars).expect("stars"))
+}
+
+fn title(text: &str) -> XmpChange {
+    XmpChange::Text(TextEdit {
+        set: vec![(TextField::Title, vec![text.to_owned()])],
+        only_if: Vec::new(),
+    })
+}
+
+fn caption(text: &str) -> XmpChange {
+    XmpChange::Text(TextEdit {
+        set: vec![(TextField::Caption, vec![text.to_owned()])],
+        only_if: Vec::new(),
+    })
+}
+
+fn text_of(values: &XmpMetadata, field: TextField) -> Vec<String> {
+    values
+        .text
+        .as_deref()
+        .map_or_else(Vec::new, |text| text.get(field).to_vec())
+}
+
+#[test]
+fn every_kind_of_value_goes_back_and_the_jpeg_is_not_touched() {
+    let mut changes = Changes::new();
+    let photo = changes.photo("a.cr3");
+    let jpeg = Path::new(&photo).with_extension("jpg");
+    std::fs::write(&jpeg, b"jpeg bytes").expect("jpeg");
+    let words = XmpChange::Keywords(KeywordEdit {
+        add: vec!["Hanoi".to_owned()],
+        add_paths: vec!["Places|Hanoi".to_owned()],
+        ..KeywordEdit::default()
+    });
+    let id = changes.assistant(&[(
+        &photo,
+        vec![
+            rating(4),
+            XmpChange::Flag(Flag::Picked),
+            XmpChange::Label(Some(Label::Custom("Keep".to_owned()))),
+            words,
+            title("A title"),
+            caption("A caption"),
+        ],
+    )]);
+    let sidecar = Path::new(&photo).with_extension("xmp");
+    assert!(
+        std::fs::read_to_string(&sidecar)
+            .expect("sidecar")
+            .contains("Places|Hanoi")
+    );
+    changes.reopen();
+    assert_eq!(changes.row_status(&id), LogStatus::Undoable);
+
+    changes.undo(&id);
+
+    let values = changes.values(&photo);
+    assert_eq!(changes.stars(&photo), 0);
+    assert!(values.flag.is_none_or(|flag| flag == Flag::Unflagged));
+    assert_eq!(values.label, None);
+    assert!(values.keywords.is_empty(), "{:?}", values.keywords);
+    assert!(
+        !std::fs::read_to_string(&sidecar)
+            .expect("sidecar")
+            .contains("Places|Hanoi")
+    );
+    assert!(text_of(&values, TextField::Title).is_empty());
+    assert!(text_of(&values, TextField::Caption).is_empty());
+    assert_eq!(std::fs::read(&jpeg).expect("jpeg"), b"jpeg bytes");
+    assert_eq!(changes.status(), "Taken back 6, left as they are 0, failed 0.");
+    assert_eq!(changes.row_status(&id), LogStatus::Undone);
+    let question = &changes.rig.questions()[0];
+    for part in [
+        "1 photo",
+        "photos",
+        "rating: 0 \u{2192} 4",
+        "Values changed since then are left as they are.",
+    ] {
+        assert!(question.contains(part), "{part}: {question}");
+    }
+}
+
+#[test]
+fn a_no_writes_nothing() {
+    let mut changes = Changes::new();
+    let photo = changes.photo("a.cr3");
+    let id = changes.assistant(&[(&photo, vec![rating(5)])]);
+    changes.reopen();
+    changes.rig.answer(false);
+
+    changes.undo(&id);
+
+    assert_eq!(changes.stars(&photo), 5);
+    assert_eq!(changes.rig.questions().len(), 1);
+    assert_eq!(changes.row_status(&id), LogStatus::Undoable);
+}
+
+#[test]
+fn a_second_click_while_one_runs_does_nothing() {
+    let mut changes = Changes::new();
+    let photo = changes.photo("a.cr3");
+    let id = changes.assistant(&[(&photo, vec![rating(5)])]);
+    changes.reopen();
+
+    changes
+        .rig
+        .env
+        .vm
+        .assistant_request(&AssistantRequest::Undo(id.clone()));
+    assert!(changes.rig.view().changes_busy);
+    changes.undo(&id);
+
+    assert_eq!(changes.rig.questions().len(), 1);
+    assert_eq!(changes.status(), "Taken back 1, left as they are 0, failed 0.");
+}
+
+#[test]
+fn a_value_the_user_set_later_is_kept() {
+    let mut changes = Changes::new();
+    let photo = changes.photo("a.cr3");
+    let id = changes.assistant(&[(&photo, vec![rating(5)])]);
+    changes.write(&photo, &rating(2));
+    changes.reopen();
+
+    changes.undo(&id);
+
+    assert_eq!(changes.stars(&photo), 2);
+    assert_eq!(changes.status(), "Taken back 0, left as they are 1, failed 0.");
+    assert_eq!(changes.row_status(&id), LogStatus::Undone);
+}
+
+#[test]
+fn the_newer_change_of_a_value_goes_first_and_the_users_value_between_survives() {
+    let mut changes = Changes::new();
+    let photo = changes.photo("a.cr3");
+    let first = changes.assistant(&[(&photo, vec![rating(5)])]);
+    changes.write(&photo, &rating(3));
+    let second = changes.assistant(&[(&photo, vec![rating(5)])]);
+    changes.reopen();
+
+    changes.undo(&first);
+    assert_eq!(changes.list_problem().as_deref(), Some("Undo the newer change first."));
+    assert!(changes.rig.questions().is_empty());
+    assert_eq!(changes.stars(&photo), 5);
+
+    changes.undo(&second);
+    assert_eq!(changes.stars(&photo), 3);
+    changes.undo(&first);
+
+    assert_eq!(changes.stars(&photo), 3);
+    assert_eq!(changes.status(), "Taken back 0, left as they are 1, failed 0.");
+}
+
+#[test]
+fn a_newer_change_of_another_field_does_not_block() {
+    let mut changes = Changes::new();
+    let photo = changes.photo("a.cr3");
+    let first = changes.assistant(&[(&photo, vec![title("One")])]);
+    changes.assistant(&[(&photo, vec![caption("Two")])]);
+    changes.reopen();
+
+    changes.undo(&first);
+
+    let values = changes.values(&photo);
+    assert!(text_of(&values, TextField::Title).is_empty());
+    assert_eq!(text_of(&values, TextField::Caption), ["Two"]);
+}
+
+#[test]
+fn a_newer_change_is_seen_on_the_fresh_list_after_the_question() {
+    let mut changes = Changes::new();
+    let photo = changes.photo("a.cr3");
+    let first = changes.assistant(&[(&photo, vec![rating(4)])]);
+    changes.reopen();
+    // Recorded after the panel read its list.
+    changes.assistant(&[(&photo, vec![rating(5)])]);
+
+    changes.undo(&first);
+
+    assert_eq!(changes.rig.questions().len(), 1);
+    assert_eq!(changes.list_problem().as_deref(), Some("Undo the newer change first."));
+    assert_eq!(changes.stars(&photo), 5);
+}
+
+#[test]
+fn a_missing_photo_is_said_and_stays_on_offer() {
+    let mut changes = Changes::new();
+    let gone = changes.photo("gone.cr3");
+    let here = changes.photo("here.cr3");
+    let id = changes.assistant(&[(&gone, vec![rating(5)]), (&here, vec![rating(5)])]);
+    std::fs::remove_file(&gone).expect("removed");
+    changes.reopen();
+
+    changes.undo(&id);
+
+    assert_eq!(changes.stars(&here), 0);
+    assert_eq!(
+        changes.status(),
+        "Taken back 1, left as they are 0, failed 0. Not found 1."
+    );
+    assert_eq!(changes.row_status(&id), LogStatus::Undoable);
+}
+
+#[test]
+fn nothing_is_asked_with_ratings_off_or_while_a_file_action_runs() {
+    let mut changes = Changes::new();
+    let photo = changes.photo("a.cr3");
+    let id = changes.assistant(&[(&photo, vec![rating(5)])]);
+    changes.reopen();
+
+    changes.rig.env.vm.set_rating_enabled(false);
+    changes.undo(&id);
+    changes.rig.env.vm.set_rating_enabled(true);
+    let mut held = None;
+    assert!(changes.rig.env.gate.run_exclusive(|turn| held = Some(turn)));
+    changes.undo(&id);
+    if let Some(turn) = held {
+        turn.finish();
+    }
+
+    assert!(changes.rig.questions().is_empty());
+    assert_eq!(changes.stars(&photo), 5);
+}
+
+#[test]
+fn a_window_close_waits_for_the_writes() {
+    let mut changes = Changes::new();
+    let photo = changes.photo("a.cr3");
+    let id = changes.assistant(&[(&photo, vec![rating(5)])]);
+    changes.reopen();
+    changes.rig.env.vm.assistant_request(&AssistantRequest::Undo(id));
+    let closed = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&closed);
+
+    let ran_now = changes
+        .rig
+        .env
+        .vm
+        .when_file_action_idle(Box::new(move || flag.store(true, Ordering::SeqCst)));
+
+    assert!(!ran_now);
+    assert!(!closed.load(Ordering::SeqCst));
+    changes.rig.env.settle();
+    assert!(closed.load(Ordering::SeqCst));
+    assert_eq!(changes.stars(&photo), 0);
+}
+
+#[test]
+fn unreadable_and_unfinished_entries_say_so() {
+    let mut changes = Changes::new();
+    let photo = changes.photo("a.cr3");
+    let earlier = changes.write(&photo, &rating(2));
+    let record = changes.write(&photo, &rating(5));
+    let two_hours_ago = DateTimeUtc::now()
+        .checked_add_ticks(-7_200 * TICKS_PER_SECOND)
+        .expect("a time");
+    let older = changes.record(
+        EntryState::Done,
+        two_hours_ago,
+        vec![PhotoRecord {
+            path: photo.clone(),
+            state: PhotoState::Done,
+            changes: vec![earlier],
+            unknown: false,
+        }],
+        None,
+    );
+    let hour_ago = DateTimeUtc::now()
+        .checked_add_ticks(-3_600 * TICKS_PER_SECOND)
+        .expect("a time");
+    let done_photo = PhotoRecord {
+        path: photo.clone(),
+        state: PhotoState::Done,
+        changes: vec![record],
+        unknown: false,
+    };
+    let trying = PhotoRecord {
+        state: PhotoState::Trying,
+        ..PhotoRecord::waiting(changes.photo("b.cr3"))
+    };
+    let old = changes.record(EntryState::Writing, hour_ago, vec![done_photo, trying.clone()], None);
+    let young = changes.record(EntryState::Writing, DateTimeUtc::now(), vec![trying], None);
+    let damaged = "20200101T0000000000000Z-0000000001-0000000000.json";
+    std::fs::write(
+        changes.rig.root.path().join("data/assistant-changes").join(damaged),
+        "x",
+    )
+    .expect("damaged");
+    changes.reopen();
+
+    assert_eq!(changes.row_status(&old), LogStatus::Unknown { undoable: true });
+    assert_eq!(changes.row_status(&young), LogStatus::Unknown { undoable: false });
+    let items = changes.rig.items("en");
+    let undo = buttons(&items).iter().filter(|text| **text == "Undo…").count();
+    assert_eq!(undo, 2);
+    let said: Vec<&str> = items.iter().filter_map(said).collect();
+    assert!(said.join(" ").contains("One entry cannot be read."), "{said:?}");
+    assert!(
+        said.join(" ").contains("Result unknown: check these photos."),
+        "{said:?}"
+    );
+
+    changes.undo(&young);
+    assert!(changes.rig.questions().is_empty());
+    changes.undo(&old);
+
+    assert_eq!(changes.stars(&photo), 2);
+    assert_eq!(changes.row_status(&old), LogStatus::Unknown { undoable: false });
+    let listed = changes.rig.log.list().expect("list");
+    let marked = listed
+        .iter()
+        .find(|listed| listed.id == old)
+        .and_then(|listed| listed.entry.as_ref());
+    assert!(marked.expect("entry").photos[0].changes[0].undone);
+
+    // The newer entry is taken back, so it holds the older one no longer.
+    changes.undo(&older);
+
+    assert_eq!(changes.list_problem(), None);
+    assert_eq!(changes.stars(&photo), 0);
+}
+
+#[test]
+fn an_undone_entry_and_the_heading_in_both_languages() {
+    let mut changes = Changes::new();
+    let photo = changes.photo("a.cr3");
+    let id = changes.assistant(&[(&photo, vec![rating(5)])]);
+    changes.reopen();
+    assert_eq!(
+        changes.rig.action("Undo…"),
+        Some(PanelAction::Assistant(AssistantRequest::Undo(id.clone())))
+    );
+    changes.undo(&id);
+
+    for (language, heading, undone) in [
+        ("en", "Changes by the assistant", "Undone"),
+        ("vi", "Thay đổi của trợ lý", "Đã hoàn tác"),
+    ] {
+        let items = changes.rig.items(language);
+        let said: Vec<&str> = items.iter().filter_map(said).collect();
+        assert!(said.contains(&heading), "{said:?}");
+        assert!(said.contains(&undone), "{said:?}");
+        assert!(!said.contains(&"Undo…") && !said.contains(&"Hoàn tác…"), "{said:?}");
+    }
+}
+
+#[test]
+fn long_and_hostile_names_are_cleaned_and_fit() {
+    let mut changes = Changes::new();
+    let folder = format!("D:\\{}\u{202e}evil", "f".repeat(300));
+    let record = ChangeRecord {
+        previous: None,
+        written: XmpChange::Keywords(KeywordEdit::adding(vec![format!("\u{202e}{}", "w".repeat(300))])),
+        undone: false,
+    };
+    let photo = PhotoRecord {
+        path: format!("{folder}\\a.cr3"),
+        state: PhotoState::Done,
+        changes: vec![record],
+        unknown: false,
+    };
+    changes.record(EntryState::Done, DateTimeUtc::now(), vec![photo], None);
+    let collection = CollectionRecord {
+        name: format!("\u{202e}{}", "n".repeat(300)),
+        added: vec!["D:\\a.cr3".to_owned()],
+        removed: Vec::new(),
+        created: false,
+        undone: false,
+    };
+    changes.record(EntryState::Done, DateTimeUtc::now(), Vec::new(), Some(collection));
+    changes.reopen();
+
+    for language in ["en", "vi"] {
+        let items = changes.rig.items(language);
+        assert!(items.iter().filter_map(said).all(|text| !text.contains('\u{202e}')));
+        assert!(assert_rows_fit(&items, language) > 0);
+    }
+}
+
+#[test]
+fn members_go_back_and_a_collection_that_is_gone_is_skipped() {
+    let mut changes = Changes::new();
+    let file = changes.rig.root.path().join("collections.json");
+    let store = Arc::new(CollectionStore::new(Arc::new(PhysicalFileSystem), file));
+    changes.rig.env.vm.set_collection_store(Arc::clone(&store));
+    let (old, new) = ("D:\\old.cr3".to_owned(), "D:\\new.cr3".to_owned());
+    store.add("Trip", std::slice::from_ref(&new)).expect("added");
+    let record = CollectionRecord {
+        name: "Trip".to_owned(),
+        added: vec![new],
+        removed: vec![old.clone()],
+        created: true,
+        undone: false,
+    };
+    let id = changes.record(EntryState::Done, DateTimeUtc::now(), Vec::new(), Some(record.clone()));
+    changes.reopen();
+
+    changes.undo(&id);
+
+    let list = store.load().expect("collections");
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].members, [old]);
+    assert_eq!(changes.status(), "Taken back 2, left as they are 0, failed 0.");
+    assert_eq!(changes.row_status(&id), LogStatus::Undone);
+
+    let gone = changes.record(EntryState::Done, DateTimeUtc::now(), Vec::new(), Some(record));
+    store.delete("Trip").expect("deleted");
+    changes.reopen();
+    changes.undo(&gone);
+
+    assert!(store.load().expect("collections").is_empty());
+    assert_eq!(changes.status(), "Skipped: the collection is gone or was renamed.");
+}
+
+#[test]
+fn clearing_asks_and_keeps_what_has_not_ended() {
+    let mut changes = Changes::new();
+    let photo = changes.photo("a.cr3");
+    let ended = changes.assistant(&[(&photo, vec![rating(5)])]);
+    let open = changes.record(
+        EntryState::Writing,
+        DateTimeUtc::now(),
+        vec![PhotoRecord::waiting(photo.clone())],
+        None,
+    );
+    changes.reopen();
+    let ids = |changes: &Changes| -> Vec<String> {
+        let list = changes.rig.log.list().expect("list");
+        list.into_iter().map(|listed| listed.id).collect()
+    };
+
+    changes.rig.answer(false);
+    changes.rig.ask(AssistantRequest::ClearList);
+    assert_eq!(ids(&changes), [open.clone(), ended]);
+
+    changes.rig.answer(true);
+    changes.rig.ask(AssistantRequest::ClearList);
+
+    assert_eq!(ids(&changes), [open]);
+    assert_eq!(changes.rig.view().changes.len(), 1);
+    assert!(!changes.rig.view().clearable);
+    assert_eq!(changes.stars(&photo), 5);
+}
+
+/// A record of one photo of a call, as made by hand.
+fn recorded(path: &str, state: PhotoState, changes: Vec<ChangeRecord>) -> PhotoRecord {
+    PhotoRecord {
+        path: path.to_owned(),
+        state,
+        changes,
+        unknown: false,
+    }
+}
+
+fn seconds_ago(seconds: i64) -> DateTimeUtc {
+    DateTimeUtc::now()
+        .checked_add_ticks(-seconds * TICKS_PER_SECOND)
+        .expect("a time")
+}
+
+#[test]
+fn clearing_keeps_what_holds_back_an_unfinished_entry() {
+    let mut changes = Changes::new();
+    let photo = changes.photo("a.cr3");
+    let other = changes.photo("b.cr3");
+    let record = changes.write(&photo, &rating(5));
+    let open = changes.record(
+        EntryState::Writing,
+        seconds_ago(3_600),
+        vec![recorded(&photo, PhotoState::Done, vec![record])],
+        None,
+    );
+    changes.write(&photo, &rating(3));
+    let newer = changes.assistant(&[(&photo, vec![rating(5)])]);
+    changes.assistant(&[(&other, vec![rating(5)])]);
+    changes.reopen();
+
+    changes.rig.ask(AssistantRequest::ClearList);
+
+    let left: Vec<String> = changes
+        .rig
+        .log
+        .list()
+        .expect("list")
+        .into_iter()
+        .map(|listed| listed.id)
+        .collect();
+    assert_eq!(left, [newer, open.clone()]);
+    assert!(!changes.rig.view().clearable);
+    changes.undo(&open);
+    assert_eq!(changes.list_problem().as_deref(), Some("Undo the newer change first."));
+    assert_eq!(changes.stars(&photo), 5);
+}
+
+#[test]
+fn a_photo_a_dead_call_was_writing_holds_back_older_entries() {
+    let mut changes = Changes::new();
+    let photo = changes.photo("a.cr3");
+    let record = changes.write(&photo, &rating(5));
+    let first = changes.record(
+        EntryState::Done,
+        seconds_ago(7_200),
+        vec![recorded(&photo, PhotoState::Done, vec![record])],
+        None,
+    );
+    changes.write(&photo, &rating(3));
+    // Written, but the call ended before it recorded the result.
+    changes.write(&photo, &rating(5));
+    changes.record(
+        EntryState::Writing,
+        seconds_ago(3_600),
+        vec![recorded(&photo, PhotoState::Trying, Vec::new())],
+        None,
+    );
+    changes.reopen();
+
+    changes.undo(&first);
+
+    assert!(changes.rig.questions().is_empty());
+    assert_eq!(changes.stars(&photo), 5);
+    let problem = changes.list_problem().expect("said");
+    assert!(problem.contains("without recording it"), "{problem}");
+}
+
+#[test]
+fn a_list_that_can_be_read_again_takes_the_message_away() {
+    let mut changes = Changes::new();
+    let photo = changes.photo("a.cr3");
+    changes.assistant(&[(&photo, vec![rating(5)])]);
+    // A folder in the place of the lock file cannot be opened.
+    let lock_file = changes.rig.root.path().join("data/assistant-changes/log.lock");
+    std::fs::remove_file(&lock_file).expect("lock file");
+    std::fs::create_dir(&lock_file).expect("folder");
+    changes.reopen();
+    assert_eq!(
+        changes.list_problem().as_deref(),
+        Some("The list of changes cannot be read now.")
+    );
+
+    std::fs::remove_dir(&lock_file).expect("removed");
+    changes.reopen();
+
+    assert_eq!(changes.list_problem(), None);
+    assert_eq!(changes.rig.view().changes.len(), 1);
+}
+
+#[test]
+fn words_that_are_not_named_are_counted_and_still_compared() {
+    let mut changes = Changes::new();
+    changes.rig.answer(false);
+    let words = |last: &str| -> Vec<String> {
+        let mut words: Vec<String> = (0..24).map(|number| format!("word{number}")).collect();
+        words.push(last.to_owned());
+        words
+    };
+    let record = |last: &str| ChangeRecord {
+        previous: None,
+        written: XmpChange::Keywords(KeywordEdit::adding(words(last))),
+        undone: false,
+    };
+    let (one, two) = (changes.photo("a.cr3"), changes.photo("b.cr3"));
+    let same = changes.record(
+        EntryState::Done,
+        seconds_ago(60),
+        vec![recorded(&one, PhotoState::Done, vec![record("x")])],
+        None,
+    );
+    let differing = changes.record(
+        EntryState::Done,
+        DateTimeUtc::now(),
+        vec![
+            recorded(&two, PhotoState::Done, vec![record("x")]),
+            recorded(&changes.photo("c.cr3"), PhotoState::Done, vec![record("y")]),
+        ],
+        None,
+    );
+    changes.reopen();
+
+    changes.undo(&same);
+    changes.undo(&differing);
+
+    let questions = changes.rig.questions();
+    assert_eq!(questions.len(), 2);
+    assert!(questions[0].contains("+word9, +15 more"), "{questions:?}");
+    assert!(questions[1].contains("keywords: several values"), "{questions:?}");
+}
+
+#[test]
+fn a_photo_that_is_gone_stops_holding_back_the_others() {
+    let mut changes = Changes::new();
+    let gone = changes.photo("gone.cr3");
+    let here = changes.photo("here.cr3");
+    let first = changes.assistant(&[(&gone, vec![rating(4)]), (&here, vec![rating(4)])]);
+    let second = changes.assistant(&[(&gone, vec![rating(5)])]);
+    std::fs::remove_file(&gone).expect("removed");
+    changes.reopen();
+
+    changes.undo(&first);
+    assert_eq!(changes.list_problem().as_deref(), Some("Undo the newer change first."));
+    changes.undo(&second);
+    assert_eq!(
+        changes.status(),
+        "Taken back 0, left as they are 0, failed 0. Not found 1."
+    );
+    changes.undo(&first);
+
+    assert_eq!(changes.stars(&here), 0);
+    assert_eq!(
+        changes.status(),
+        "Taken back 1, left as they are 0, failed 0. Not found 1."
+    );
+}
+
+#[test]
+fn a_photo_that_came_back_is_not_written_over_a_newer_change() {
+    let mut changes = Changes::new();
+    let gone = changes.photo("gone.cr3");
+    let here = changes.photo("here.cr3");
+    let first = changes.assistant(&[(&gone, vec![rating(5)]), (&here, vec![rating(5)])]);
+    changes.write(&gone, &rating(3));
+    let second = changes.assistant(&[(&gone, vec![rating(5)])]);
+    std::fs::remove_file(&gone).expect("removed");
+    changes.reopen();
+    changes.undo(&second);
+    std::fs::write(&gone, b"raw").expect("back");
+
+    changes.undo(&first);
+
+    assert_eq!(changes.stars(&gone), 5);
+    assert_eq!(changes.stars(&here), 0);
+    assert_eq!(
+        changes.status(),
+        "Taken back 1, left as they are 0, failed 0. Not found 1."
+    );
+    let listed = changes.rig.log.list().expect("list");
+    let entry = listed
+        .iter()
+        .find(|listed| listed.id == first)
+        .and_then(|listed| listed.entry.as_ref())
+        .expect("the first call");
+    assert!(!entry.photos[0].changes[0].undone);
+}
+
+#[test]
+fn a_photo_a_dead_call_was_writing_does_not_hold_back_the_others() {
+    let mut changes = Changes::new();
+    let held = changes.photo("a.cr3");
+    let free = changes.photo("b.cr3");
+    let photos = [&held, &free]
+        .map(|photo| recorded(photo, PhotoState::Done, vec![changes.write(photo, &rating(5))]))
+        .to_vec();
+    let first = changes.record(EntryState::Done, seconds_ago(7_200), photos, None);
+    changes.record(
+        EntryState::Writing,
+        seconds_ago(3_600),
+        vec![recorded(&held, PhotoState::Trying, Vec::new())],
+        None,
+    );
+    changes.reopen();
+
+    changes.undo(&first);
+
+    assert_eq!(changes.stars(&held), 5);
+    assert_eq!(changes.stars(&free), 0);
+    assert_eq!(changes.status(), "Taken back 1, left as they are 1, failed 0.");
+    assert_eq!(changes.row_status(&first), LogStatus::Undoable);
+
+    changes.undo(&first);
+
+    assert_eq!(changes.rig.questions().len(), 1);
+    let problem = changes.list_problem().expect("said");
+    assert!(problem.contains("without recording it"), "{problem}");
+    assert_eq!(changes.stars(&held), 5);
 }

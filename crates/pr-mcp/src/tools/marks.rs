@@ -35,10 +35,12 @@ pub(super) const KEYWORDS_NAME: &str = "edit_keywords";
 pub(super) const MAX_PATHS: usize = 50;
 
 const NOTE: &str = "PhotoReview shows these changes when it reads the photo again. The old values are recorded on \
-this PC, but Ctrl+Z does not take the changes back; the old .xmp files are kept in its backup folder.";
+this PC: the user can undo them in PhotoReview (workspace layout, panel Assistant access), Ctrl+Z does not. The old \
+.xmp files are kept in its backup folder.";
 /// [`NOTE`] for a call that changed something it could not record.
 const NOTE_UNRECORDED: &str = "PhotoReview shows these changes when it reads the photo again. Not every old value \
-could be recorded, and Ctrl+Z does not take the changes back; the old .xmp files are kept in its backup folder.";
+could be recorded, so not every change can be undone in PhotoReview, and Ctrl+Z does not take them back; the old \
+.xmp files are kept in its backup folder.";
 pub(super) const UNRECORDED: &str = "The change was made, but what it replaced could not be recorded.";
 const LOG_UNAVAILABLE: &str = "log_unavailable";
 const WARNING: &str = "The photo was moved or renamed at the same time; an .xmp file may be left behind.";

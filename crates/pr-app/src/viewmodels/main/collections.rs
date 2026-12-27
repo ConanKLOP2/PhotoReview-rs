@@ -108,6 +108,10 @@ impl CollectionsState {
         self.store = Some(store);
     }
 
+    pub(super) fn store(&self) -> Option<Arc<CollectionStore>> {
+        self.store.clone()
+    }
+
     pub(super) fn idle(&self) -> bool {
         self.running.is_none() && self.queue.is_empty()
     }

@@ -1,6 +1,7 @@
 //! Rust-only, no C# counterpart: assistant access to chosen folders (MCP). This is the only place that writes
 //! `mcp-settings.json`: one change at a time, on a worker, read afresh from the file. Everything that lets an app see or
-//! do more is asked first; switching something off is not.
+//! do more is asked first; switching something off is not. The list of what the assistant changed and its Undo are in
+//! `assistant_undo`.
 
 use std::fmt;
 use std::io;
@@ -8,9 +9,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use pr_core::abstractions::FileSystem;
+use pr_core::library::assistant_log::{AssistantLog, Listed};
 use pr_core::settings::mcp_settings::{FolderRefusal, McpSettings, McpSettingsFile, check_folder};
 use pr_core::text::untrusted::clean_text;
 
+use super::assistant_undo::{LogRow, LogSettled, LogState};
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::assistant_texts::{self, AssistantText};
@@ -101,6 +104,8 @@ impl AssistantStore for FileAssistantStore {
 /// What the composition root connects.
 pub struct AssistantDeps {
     pub store: Arc<dyn AssistantStore>,
+    /// What the server recorded of its changes. Read and written on workers only.
+    pub log: Arc<AssistantLog>,
     /// The full path of the server program beside the app; `None` when it is not there.
     pub server_exe: Option<String>,
 }
@@ -120,6 +125,18 @@ pub enum AssistantEvent {
         file: McpSettingsFile,
     },
     Changed(Result<AssistantSaved, String>),
+    /// The list of changes, newest first. `request`: as for `Loaded`.
+    Listed {
+        request: u64,
+        entries: Result<Vec<Listed>, String>,
+    },
+    /// The list read again before an Undo writes.
+    Checked(Result<Vec<Listed>, String>),
+    Settled(LogSettled),
+    Cleared {
+        cleared: Result<(), String>,
+        entries: Option<Vec<Listed>>,
+    },
 }
 
 /// What a click of the panel asks for.
@@ -134,6 +151,9 @@ pub enum AssistantRequest {
     RemoveFolder(String),
     CopyClaudeCode,
     CopyClaudeDesktop,
+    /// Takes back the change of the entry with this id.
+    Undo(String),
+    ClearList,
 }
 
 /// What the panel shows.
@@ -146,11 +166,19 @@ pub struct AssistantView {
     pub busy: bool,
     pub server_exe: bool,
     pub problem: Option<String>,
+    /// The newest changes of the assistant.
+    pub changes: Arc<[LogRow]>,
+    /// An Undo or a Clear is running.
+    pub changes_busy: bool,
+    /// The list holds an ended entry.
+    pub clearable: bool,
+    pub changes_problem: Option<String>,
 }
 
 #[derive(Default)]
 pub(super) struct AssistantState {
-    deps: Option<AssistantDeps>,
+    pub(super) deps: Option<AssistantDeps>,
+    pub(super) log: LogState,
     file: Option<McpSettingsFile>,
     /// The open panel was on screen at the last ask.
     shown: bool,
@@ -162,7 +190,11 @@ pub(super) struct AssistantState {
 
 impl AssistantState {
     pub(super) fn is_idle(&self) -> bool {
-        !self.changing
+        !self.changing && self.log.is_idle()
+    }
+
+    pub(super) fn undo_running(&self) -> bool {
+        self.log.undo_running()
     }
 }
 
@@ -202,6 +234,10 @@ impl MainViewModel {
             busy: self.assistant.changing,
             server_exe: deps.server_exe.is_some(),
             problem: self.assistant.problem.clone(),
+            changes: Arc::clone(&self.assistant.log.rows),
+            changes_busy: !self.assistant.log.is_idle(),
+            clearable: self.assistant.log.clearable(),
+            changes_problem: self.assistant.log.problem.clone(),
         })
     }
 
@@ -212,6 +248,9 @@ impl MainViewModel {
         // A running change brings the file itself.
         if came && !self.assistant.changing {
             self.load_assistant();
+        }
+        if came {
+            self.load_assistant_log();
         }
         ChangeSet::default()
     }
@@ -242,6 +281,10 @@ impl MainViewModel {
                 }
                 self.assistant.file = Some(file);
             }
+            AssistantEvent::Listed { request, entries } => return self.assistant_listed(request, entries),
+            AssistantEvent::Checked(entries) => return self.assistant_checked(entries),
+            AssistantEvent::Settled(settled) => return self.assistant_settled(settled),
+            AssistantEvent::Cleared { cleared, entries } => return self.assistant_cleared(cleared, entries),
             AssistantEvent::Changed(result) => {
                 self.assistant.changing = false;
                 match result {
@@ -265,6 +308,12 @@ impl MainViewModel {
 
     /// A click of the panel.
     pub fn assistant_request(&mut self, request: &AssistantRequest) -> ChangeSet {
+        // The user's own commands: they need neither the settings file nor its switches.
+        match request {
+            AssistantRequest::Undo(id) => return self.ask_assistant_undo(id),
+            AssistantRequest::ClearList => return self.ask_assistant_clear(),
+            _ => {}
+        }
         if self.is_closed || self.assistant.changing {
             return ChangeSet::default();
         }

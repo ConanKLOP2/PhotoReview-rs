@@ -129,7 +129,37 @@ one file per call, and it adds the old and new values photo by photo, before the
 - A record left open (the program ended or failed during the call) means that its result is not fully known. For a
   collection it then names the photos the call asked for, not necessarily those that changed.
 - If the record cannot be written, nothing is changed. If it fails during a call, no further photo is written.
-- PhotoReview has no command yet that takes a change back from these records.
+- The app lists these records and can take a change back, see below.
+
+## Take a change back in the app
+
+The end of the panel section **Assistant access (MCP)** lists the newest 20 records under **Changes by the assistant**,
+also while access is off: local time, folder, number of photos and each field with its old and new value (`several
+values` when the photos differ), or a collection's name with the members added and removed. The list is read when the
+section comes on screen and after an Undo.
+
+- **Undo…** asks first. It is your own command, so it needs neither the switches nor the folder list; for ratings,
+  flags, labels, keywords, titles and captions ratings must be on, and no batch or file action may run.
+- A value goes back only while the file still holds what the assistant wrote; what you changed since stays. Only `.xmp`
+  files are written, never a JPEG, and a sidecar the assistant created stays.
+- When a newer record that is not undone touched the same field of the same photo (a RAW and its JPEG count as one) or
+  the same member of a collection, you are asked to undo the newer one first.
+- A newer call that ended without recording what it left in a photo holds back the older records of that photo for
+  good: nothing can tell which values it wrote. An Undo of such a record leaves that photo as it is and takes back the
+  others.
+- A photo that an Undo did not find no longer holds back the other photos of older records, until PhotoReview is closed.
+  It is not written by those older records while it has a newer change.
+- Added members are taken out and removed ones put back. A collection the assistant created stays, maybe empty; one that
+  is gone or was renamed is skipped.
+- The status line says how many values were taken back, left as they are and failed, and how many photos were not found
+  (those stay on offer). A value whose old value was not recorded is left as it is. A closing window waits for the
+  writes.
+- **Result unknown** marks a call that did not tell how it ended. From ten minutes after the call it can be undone for
+  the photos whose values were recorded; its collection members cannot.
+- **Clear list…** asks, then removes the records that have ended. Photos and collections stay as they are. Unreadable
+  and unfinished records stay, and so do the ended ones that hold back the Undo of an unfinished one.
+- Ctrl+Z does not undo the assistant's changes, and its Undo here does not change what Ctrl+Z takes back. The Classic
+  layout has no such list.
 
 ## What leaves the PC
 
@@ -148,7 +178,7 @@ one file per call, and it adds the old and new values photo by photo, before the
   same name can be named; a lone JPEG, a DNG, TIFF, PNG or HEIC cannot be rated this way. Use a collection instead.
 - Ratings must be on in the app (the switch at the end of the Tools menu) for `set_marks`, `edit_keywords` and
   `set_text`.
-- The app shows a change when it reads the photo again. Ctrl+Z does not take it back; replaced `.xmp` files are kept in
+- The app shows a change when it reads the photo again. Ctrl+Z does not take it back (the panel's **Undo…** does); replaced `.xmp` files are kept in
   `%LOCALAPPDATA%\PhotoReviewRs\xmp-backup`, within its size limit, and the old values in `assistant-changes`.
 - An AI app that runs the server inside its own app package (MSIX) can read but not change. Microsoft Learn,
   "Understanding how packaged desktop apps run on Windows - MSIX", says that for virtualized apps new files under
