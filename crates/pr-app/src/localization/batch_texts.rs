@@ -1,24 +1,12 @@
 //! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): the texts of an action over the selected photos,
 //! in English and Vietnamese.
 
+use super::pick_with as pick;
 use pr_core::file_actions::batch::BatchStop;
 use pr_core::model::FileOperationType;
 
 /// Names listed in one dialog; the rest are counted.
 pub const MAX_LISTED_NAMES: usize = 20;
-
-fn is_vietnamese(language_code: &str) -> bool {
-    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
-    primary.eq_ignore_ascii_case("vi")
-}
-
-fn pick(language_code: &str, english: impl FnOnce() -> String, vietnamese: impl FnOnce() -> String) -> String {
-    if is_vietnamese(language_code) {
-        vietnamese()
-    } else {
-        english()
-    }
-}
 
 /// "1 photo", "3 photos" (English only).
 fn counted(count: usize, noun: &str) -> String {

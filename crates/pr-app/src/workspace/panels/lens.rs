@@ -233,13 +233,7 @@ fn wrapped(out: &mut PanelBuilder<'_>, target: &Target, code: u32, more: [u32; 2
 }
 
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
-    let id = match *outcome {
-        Outcome::Click { id, .. } | Outcome::Drag { id, .. } | Outcome::DragEnd { id, .. } => id,
-        Outcome::DoubleClick(id) | Outcome::DragCancel(id) => id,
-        _ => return None,
-    };
-    let target = snapshot.target.as_ref()?;
-    let code = target.code(id.index)?;
+    let (target, code) = develop::hit(outcome, snapshot.target.as_ref())?;
     let command = if code == PROFILE_CODE && matches!(outcome, Outcome::Click { .. }) {
         develop::Command::LensProfile
     } else if code == DATABASE_CODE && matches!(outcome, Outcome::Click { .. }) {

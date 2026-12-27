@@ -340,8 +340,7 @@ impl PanelKind {
 
 /// The hover text of a section header, for a language code (`"vi"`, `"vi-VN"` = Vietnamese; everything else English).
 pub fn header_tip(language_code: &str) -> &'static str {
-    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
-    if primary.eq_ignore_ascii_case("vi") {
+    if crate::localization::is_vietnamese(language_code) {
         "Ctrl+bấm: đóng các mục khác"
     } else {
         "Ctrl+click: close the other sections"

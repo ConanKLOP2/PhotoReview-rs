@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use super::{fixed as pick, is_vietnamese};
 use pr_core::ai::models::ModelError;
 use pr_core::edit::local::PictureOrigin;
 
@@ -116,19 +117,6 @@ impl AiText {
         Self::PhotoChanged,
         Self::MaskAdded,
     ];
-}
-
-fn is_vietnamese(language_code: &str) -> bool {
-    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
-    primary.eq_ignore_ascii_case("vi")
-}
-
-fn pick(language_code: &str, english: &str, vietnamese: &str) -> String {
-    if is_vietnamese(language_code) {
-        vietnamese.to_owned()
-    } else {
-        english.to_owned()
-    }
 }
 
 /// The text for a language code, as [`super::workspace_texts::text_for`].

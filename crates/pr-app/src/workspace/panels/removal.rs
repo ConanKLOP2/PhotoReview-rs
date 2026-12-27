@@ -12,7 +12,7 @@ use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::viewmodels::main::{
     AiPanelView, BrushSettings, BrushValue, ChangeSet, MainViewModel, RemovalValue, Revisions,
 };
-use crate::workspace::builder::{GAP, PanelBuilder, ROW};
+use crate::workspace::builder::{PanelBuilder, ROW};
 use crate::workspace::interact::Outcome;
 use crate::workspace::panels::ai_status::{self, AI_CANCEL_CODE, DOWNLOAD_CODE, INSTALL_CODE};
 use crate::workspace::panels::develop::{self, Target};
@@ -246,37 +246,8 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         build_tool(tool, target, out);
     }
     for (at, row) in (0..).zip(&snapshot.rows) {
-        let area = out.row(ROW);
-        let part = ((area.width - 2.0 * GAP) / 4.0).max(0.0);
-        let name = RectD {
-            width: 2.0 * part,
-            ..area
-        };
-        masks::button(
-            out,
-            target.index(SELECT_CODE + at),
-            name,
-            row.name.clone(),
-            row.selected,
-        );
-        let text = out.text(WorkspaceText::MaskOn);
-        out.push(
-            target.index(ON_CODE + at),
-            RectD {
-                x: name.right() + GAP,
-                width: part,
-                ..area
-            },
-            ItemKind::Check { text, checked: row.on },
-            true,
-        );
-        let text = out.text(WorkspaceText::MaskDelete);
-        let delete = RectD {
-            x: area.right() - part,
-            width: part,
-            ..area
-        };
-        masks::button(out, target.index(DELETE_CODE + at), delete, text, false);
+        let ids = [SELECT_CODE, ON_CODE, DELETE_CODE].map(|code| target.index(code + at));
+        masks::list_row(out, ids, row.name.clone(), row.selected, row.on);
         if row.stale && STALE_CODE + 3 * at < STALE_END {
             let text = ai_texts::text_for(out.language(), AiText::RemoveStale);
             ai_status::wrapped(out, target, STALE_CODE + 3 * at, &text);
@@ -309,13 +280,7 @@ fn slider_of(code: u32) -> Option<(RemovalValue, (i32, i32), i32)> {
 }
 
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
-    let id = match *outcome {
-        Outcome::Click { id, .. } | Outcome::Drag { id, .. } | Outcome::DragEnd { id, .. } => id,
-        Outcome::DoubleClick(id) | Outcome::DragCancel(id) => id,
-        _ => return None,
-    };
-    let target = snapshot.target.as_ref()?;
-    let code = target.code(id.index)?;
+    let (target, code) = develop::hit(outcome, snapshot.target.as_ref())?;
     let command = if let Some((value, range, neutral)) = slider_of(code) {
         let index = snapshot.selected.as_ref()?.index;
         let at = |position| item.and_then(|item| edit_rows::value_at(item, position, range));
@@ -370,16 +335,10 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
 }
 
 pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
-    let Target {
-        photo,
-        folder_epoch,
-        gesture,
-    } = &action.target;
     // The scene on screen may be older than a photo change, a cancelled drag or another list.
-    if vm.edit_gesture() != Some(*gesture) {
+    let Some((photo, epoch)) = action.target.live(vm) else {
         return ChangeSet::default();
-    }
-    let epoch = *folder_epoch;
+    };
     match action.command {
         Command::Tool => vm.toggle_removal_tool(photo, epoch),
         Command::Size(to) => vm.set_brush_value(BrushValue::Size, to),

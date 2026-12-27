@@ -137,16 +137,9 @@ pub(super) fn command(code: u32, outcome: Outcome, item: Option<RectD>) -> Optio
 }
 
 pub(super) fn apply(vm: &mut MainViewModel, target: &Target, command: Command) -> ChangeSet {
-    let Target {
-        photo,
-        folder_epoch,
-        gesture,
-    } = target;
-    // The scene on screen may be older than a photo change or a cancelled drag.
-    if vm.edit_gesture() != Some(*gesture) {
+    let Some((photo, epoch)) = target.live(vm) else {
         return ChangeSet::default();
-    }
-    let epoch = *folder_epoch;
+    };
     match command {
         Command::Set(field, value) => vm.look_set(photo, epoch, field, value),
         Command::Drag(field, value) => vm.look_drag(photo, epoch, field, value),

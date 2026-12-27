@@ -1,18 +1,7 @@
 //! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): the texts of adding the selected photos to a
 //! collection, and of its Undo, in English and Vietnamese. `name` is the collection as the menus show it.
 
-fn is_vietnamese(language_code: &str) -> bool {
-    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
-    primary.eq_ignore_ascii_case("vi")
-}
-
-fn pick(language_code: &str, english: impl FnOnce() -> String, vietnamese: impl FnOnce() -> String) -> String {
-    if is_vietnamese(language_code) {
-        vietnamese()
-    } else {
-        english()
-    }
-}
+use super::pick_with as pick;
 
 /// "1 photo", "3 photos" (English only).
 fn photos_of(count: usize) -> String {

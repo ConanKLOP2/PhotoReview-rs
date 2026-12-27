@@ -106,13 +106,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
 }
 
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
-    let id = match *outcome {
-        Outcome::Click { id, .. } | Outcome::Drag { id, .. } | Outcome::DragEnd { id, .. } => id,
-        Outcome::DoubleClick(id) | Outcome::DragCancel(id) => id,
-        _ => return None,
-    };
-    let target = snapshot.target.as_ref()?;
-    let code = target.code(id.index)?;
+    let (target, code) = develop::hit(outcome, snapshot.target.as_ref())?;
     let command = match (edit_rows::param_of(code), *outcome) {
         (Some(param), outcome) => develop::slider_command(param, outcome, item)?,
         (None, Outcome::Click { .. }) if code == CROP_CODE => Command::Crop,

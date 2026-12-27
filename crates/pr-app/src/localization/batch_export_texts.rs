@@ -1,22 +1,10 @@
 //! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): the texts of the export of the selected photos, in
 //! English and Vietnamese. Also the reasons only an export of stored versions has.
 
+use super::pick_with as pick;
 use pr_core::edit::export_format::ExportFormat;
 
 use super::export_texts::file_kind;
-
-fn is_vietnamese(language_code: &str) -> bool {
-    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
-    primary.eq_ignore_ascii_case("vi")
-}
-
-fn pick(language_code: &str, english: impl FnOnce() -> String, vietnamese: impl FnOnce() -> String) -> String {
-    if is_vietnamese(language_code) {
-        vietnamese()
-    } else {
-        english()
-    }
-}
 
 pub fn title(code: &str) -> String {
     pick(code, || "Export photos".to_owned(), || "Xuất ảnh".to_owned())

@@ -1,6 +1,7 @@
 //! Rust-only, no C# counterpart: the texts of the "Assistant access (MCP)" panel and of its questions, in English and
 //! Vietnamese.
 
+use super::pick;
 use pr_core::settings::mcp_settings::FolderRefusal;
 
 /// One text without a value in it.
@@ -30,19 +31,6 @@ pub enum AssistantText {
     Outdated,
     Damaged,
     MissingExe,
-}
-
-fn is_vietnamese(language_code: &str) -> bool {
-    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
-    primary.eq_ignore_ascii_case("vi")
-}
-
-fn pick<T>(language_code: &str, english: T, vietnamese: T) -> T {
-    if is_vietnamese(language_code) {
-        vietnamese
-    } else {
-        english
-    }
 }
 
 pub fn text(code: &str, text: AssistantText) -> String {

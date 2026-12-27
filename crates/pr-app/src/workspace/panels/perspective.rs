@@ -108,13 +108,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
 }
 
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
-    let id = match *outcome {
-        Outcome::Click { id, .. } | Outcome::Drag { id, .. } | Outcome::DragEnd { id, .. } => id,
-        Outcome::DoubleClick(id) | Outcome::DragCancel(id) => id,
-        _ => return None,
-    };
-    let target = snapshot.target.as_ref()?;
-    let code = target.code(id.index)?;
+    let (target, code) = develop::hit(outcome, snapshot.target.as_ref())?;
     let command = match (code, outcome) {
         (GUIDE_CODE, Outcome::Click { .. }) => Command::Guided,
         (DONE_CODE, Outcome::Click { .. }) => Command::Done,
@@ -128,22 +122,17 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
 }
 
 pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
-    let Target {
-        photo,
-        folder_epoch,
-        gesture,
-    } = &action.target;
     if let Command::Slider(command) = action.command {
         return look_rows::apply(vm, &action.target, command);
     }
     // The scene on screen may be older than a photo change or a removed line.
-    if vm.edit_gesture() != Some(*gesture) {
+    let Some((photo, epoch)) = action.target.live(vm) else {
         return ChangeSet::default();
-    }
+    };
     match action.command {
-        Command::Guided => vm.toggle_guided_upright(photo, *folder_epoch),
+        Command::Guided => vm.toggle_guided_upright(photo, epoch),
         Command::Done => vm.finish_guided_upright(),
-        Command::ClearLines => vm.clear_guides(photo, *folder_epoch),
+        Command::ClearLines => vm.clear_guides(photo, epoch),
         Command::Slider(_) => ChangeSet::default(),
     }
 }

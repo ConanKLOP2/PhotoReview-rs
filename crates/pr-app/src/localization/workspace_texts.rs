@@ -1,6 +1,7 @@
 //! Rust-only, no C# counterpart (ADR-D-2026-12-24): the texts of the workspace layout, in English and Vietnamese, in a
 //! table of their own beside [`feature_texts`](super::feature_texts).
 
+use super::is_vietnamese;
 use pr_core::edit::local::MAX_SPOTS;
 
 use crate::coordinators::folder_load::state::ListReport;
@@ -681,11 +682,6 @@ fn vietnamese(text: WorkspaceText) -> String {
         WorkspaceText::AutoNoGrey => "Ảnh không có vùng xám đáng tin: giữ nguyên cân bằng trắng".to_owned(),
         WorkspaceText::AutoUnreadable => "Tự động không đọc được ảnh này".to_owned(),
     }
-}
-
-fn is_vietnamese(language_code: &str) -> bool {
-    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
-    primary.eq_ignore_ascii_case("vi")
 }
 
 /// The text for a language code (`"vi"`, `"vi-VN"`, any case = Vietnamese; everything else English).

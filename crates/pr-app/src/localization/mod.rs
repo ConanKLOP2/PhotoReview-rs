@@ -27,3 +27,31 @@ pub mod tool_texts;
 pub mod translation_problems;
 pub mod upright_texts;
 pub mod workspace_texts;
+
+/// `"vi"`, `"vi-VN"`, `"vi_VN"`, in any case.
+pub(crate) fn is_vietnamese(language_code: &str) -> bool {
+    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
+    primary.eq_ignore_ascii_case("vi")
+}
+
+fn pick<T>(language_code: &str, english: T, vietnamese: T) -> T {
+    if is_vietnamese(language_code) {
+        vietnamese
+    } else {
+        english
+    }
+}
+
+/// [`pick`] that builds only the sentence it returns.
+fn pick_with(language_code: &str, english: impl FnOnce() -> String, vietnamese: impl FnOnce() -> String) -> String {
+    if is_vietnamese(language_code) {
+        vietnamese()
+    } else {
+        english()
+    }
+}
+
+/// [`pick`] of two sentences without arguments.
+fn fixed(language_code: &str, english: &str, vietnamese: &str) -> String {
+    pick(language_code, english, vietnamese).to_owned()
+}
