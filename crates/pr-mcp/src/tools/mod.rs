@@ -7,6 +7,7 @@ mod members;
 mod photos;
 mod preview;
 mod status;
+mod texts;
 
 use std::sync::LazyLock;
 
@@ -55,7 +56,7 @@ impl ToolSpec {
         }
     }
 
-    /// A tool that changes marks or collections. Repeating a call changes nothing more.
+    /// A tool that changes marks, texts or collections. Repeating a call changes nothing more.
     fn writing(
         name: &'static str,
         title: &'static str,
@@ -107,6 +108,7 @@ pub fn specs() -> &'static [ToolSpec] {
             collections::get_spec(),
             marks::set_spec(),
             marks::keywords_spec(),
+            texts::spec(),
             members::add_spec(),
             members::remove_spec(),
         ]
@@ -234,6 +236,7 @@ pub(crate) fn call(
         collections::GET_NAME => Some(collections::get_collection(services, arguments)),
         marks::SET_NAME => Some(marks::set_marks(services, limits, arguments)),
         marks::KEYWORDS_NAME => Some(marks::edit_keywords(services, limits, arguments)),
+        texts::NAME => Some(texts::set_text(services, limits, arguments)),
         members::ADD_NAME => Some(members::add_to_collection(services, limits, arguments)),
         members::REMOVE_NAME => Some(members::remove_from_collection(services, limits, arguments)),
         _ => None,

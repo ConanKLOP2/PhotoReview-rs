@@ -15,6 +15,8 @@ pub enum AssistantText {
     TurnOff,
     Pictures,
     Writes,
+    /// Titles and captions may be read, and with changes written.
+    Texts,
     /// Changes are allowed while the ratings of the app are off.
     RatingsOff,
     AddFolder,
@@ -26,8 +28,10 @@ pub enum AssistantText {
     NotCopied,
     AlsoPictures,
     AlsoWrites,
+    AlsoTexts,
     PicturesQuestion,
     WritesQuestion,
+    TextsQuestion,
     Outdated,
     Damaged,
     MissingExe,
@@ -48,6 +52,7 @@ pub fn text(code: &str, text: AssistantText) -> String {
         AssistantText::TurnOff => ("Turn off", "Tắt"),
         AssistantText::Pictures => ("Give pictures and descriptions", "Cho xem ảnh và mô tả đã lưu"),
         AssistantText::Writes => ("Allow rating and keyword changes", "Cho đổi sao và từ khoá"),
+        AssistantText::Texts => ("Titles and captions too", "Cả tiêu đề và chú thích"),
         AssistantText::RatingsOff => (
             "Ratings are off, so ratings, flags, labels and keywords cannot be changed yet.",
             "Xếp hạng đang tắt nên chưa đổi được sao, cờ, nhãn màu và từ khoá.",
@@ -67,6 +72,10 @@ pub fn text(code: &str, text: AssistantText) -> String {
             "Đang cho phép thêm: ảnh thu nhỏ và mô tả AI đã lưu.",
         ),
         AssistantText::AlsoWrites => ("Also allowed: changes.", "Đang cho phép thêm: thay đổi."),
+        AssistantText::AlsoTexts => (
+            "Also allowed: titles and captions.",
+            "Đang cho phép thêm: tiêu đề và chú thích.",
+        ),
         AssistantText::PicturesQuestion => (
             "Also give reduced pictures (up to 1024 px, with your saved edits) and the stored AI descriptions of the photos in these folders?\n\nEverything visible in the pictures, faces and documents included, and what the descriptions say about them may be sent to the provider of the connected app. Pictures use the most tokens.",
             "Cho xem cả ảnh thu nhỏ (tối đa 1024 px, đã áp dụng chỉnh sửa đã lưu) và mô tả AI đã lưu của ảnh trong các thư mục này?\n\nMọi thứ nhìn thấy trong ảnh, kể cả khuôn mặt và giấy tờ, cũng như nội dung mô tả về chúng, có thể được gửi tới nhà cung cấp của ứng dụng được kết nối. Ảnh tốn nhiều token nhất.",
@@ -74,6 +83,10 @@ pub fn text(code: &str, text: AssistantText) -> String {
         AssistantText::WritesQuestion => (
             "Let the connected app change ratings, flags, labels, keywords and collections in these folders?\n\nPhotos are never changed, moved or deleted. Changes go to .xmp files beside RAW photos. Ctrl+Z does not undo them.",
             "Cho ứng dụng được kết nối đổi sao, cờ, nhãn, từ khoá và bộ sưu tập trong các thư mục này?\n\nẢnh không bao giờ bị sửa, chuyển hay xoá. Thay đổi được ghi vào tệp .xmp cạnh ảnh RAW. Ctrl+Z không hoàn tác được.",
+        ),
+        AssistantText::TextsQuestion => (
+            "Let the connected app read the titles and captions of photos in these folders? They can hold names and places and may be sent to its provider. With changes allowed it can also write them.",
+            "Cho ứng dụng được kết nối đọc tiêu đề và chú thích của ảnh trong các thư mục này? Chúng có thể chứa tên người, địa điểm và có thể được gửi tới nhà cung cấp của ứng dụng. Nếu đã cho phép thay đổi, ứng dụng cũng ghi được chúng.",
         ),
         AssistantText::Outdated => (
             "Settings changed elsewhere. Nothing was saved; try again.",

@@ -13,7 +13,9 @@ use pr_core::abstractions::{AppendStream, FileReplacer, FileStat, FileSystem, Re
 use pr_core::app_paths::AppPaths;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
-use pr_core::metadata::{Flag, KeywordEdit, Label, LabelNames, Rating, XmpChange, XmpMetadata, patch_jpeg, read};
+use pr_core::metadata::{
+    Flag, KeywordEdit, Label, LabelNames, Rating, TextEdit, TextField, XmpChange, XmpMetadata, patch_jpeg, read,
+};
 use pr_core::settings::app_settings::EnglishSettingsTexts;
 use pr_mcp::tools::specs;
 use pr_mcp::{Server, Services};
@@ -198,6 +200,19 @@ impl Fixture {
         Self::write(&self.paths.mcp_settings_file(), text.to_string().as_bytes());
     }
 
+    /// Access on for the folder, with changes and titles and captions as said.
+    fn texts(&self, writes: bool, texts: bool) {
+        let text = json!({"version": 1, "enabled": true, "allowWrites": writes, "allowTexts": texts,
+            "folders": [self.photos().to_string_lossy()]});
+        Self::write(&self.paths.mcp_settings_file(), text.to_string().as_bytes());
+    }
+
+    fn text(&self, base: &str, field: TextField) -> Vec<String> {
+        self.values(base)
+            .text
+            .map_or_else(Vec::new, |text| text.get(field).to_vec())
+    }
+
     fn ratings(&self, enabled: bool, jpeg: bool) {
         let text = json!({"version": 1, "ratingEnabled": enabled, "jpegXmp": jpeg});
         Self::write(&self.paths.metadata_settings_file(), text.to_string().as_bytes());
@@ -329,6 +344,7 @@ fn the_write_tools_are_listed_as_writing() {
         ("edit_keywords", true),
         ("add_to_collection", false),
         ("remove_from_collection", true),
+        ("set_text", true),
     ] {
         let listing = specs().iter().find(|spec| spec.name == name).expect("spec").listing();
         assert_eq!(listing["annotations"]["readOnlyHint"], false, "{name}");
@@ -356,6 +372,10 @@ fn every_write_tool_needs_access_and_changes_switched_on() {
             json!({"name": "Trip", "paths": paths, "create": true}),
         ),
         ("remove_from_collection", json!({"name": "Trip", "paths": paths})),
+        (
+            "set_text",
+            json!({"photos": [{"path": fixture.path("a.cr3"), "title": "x"}]}),
+        ),
     ];
     for (enabled, writes, expected) in [(false, true, "access_off"), (true, false, "writes_off")] {
         fixture.access(enabled, writes);
@@ -1005,5 +1025,368 @@ fn writers_of_one_collection_at_the_same_time_lose_no_member() {
         });
     });
     assert_eq!(fixture.members("Trip"), ["a.jpg", "b.jpg", "c.jpg", "d.jpg"]);
+    fixture.assert_photos_untouched();
+}
+
+/// A JPEG that holds the title `Old` inside, beside the marks of [`marked_jpeg`].
+fn titled_jpeg() -> Vec<u8> {
+    let change = XmpChange::Text(TextEdit {
+        set: vec![(TextField::Title, vec!["Old".to_owned()])],
+        only_if: Vec::new(),
+    });
+    patch_jpeg(&marked_jpeg(), &change, &LabelNames::default(), "2030-01-01T00:00:00Z")
+        .expect("patch")
+        .expect("a change")
+}
+
+#[test]
+fn titles_and_captions_need_their_own_switch() {
+    let fixture = Fixture::new("mcp-text-switch");
+    fixture.photo("a.cr3");
+    let mut server = fixture.server();
+    let arguments = json!({"photos": [{"path": fixture.path("a.cr3"), "title": "x"}]});
+    for (writes, texts, expected) in [(true, false, "texts_off"), (false, true, "writes_off")] {
+        fixture.texts(writes, texts);
+        assert_eq!(code(&mut server, "set_text", arguments.clone()), expected);
+    }
+    assert!(!fixture.sidecar("a").exists());
+    fixture.texts(true, true);
+    assert_eq!(ok(&mut server, "set_text", arguments)["changed"], 1);
+}
+
+#[test]
+fn a_title_and_a_caption_of_several_lines_are_written_to_the_sidecar() {
+    let fixture = Fixture::new("mcp-text-write");
+    fixture.rated("a", "xmp:Rating=\"2\"", &["keep"]);
+    fixture.texts(true, true);
+    let mut server = fixture.server();
+    let arguments = json!({"photos": [{"path": fixture.path("a.cr3"), "title": "Đà Lạt sương sớm",
+        "caption": "Dòng một\r\nDòng hai"}]});
+
+    let reply = ok(&mut server, "set_text", arguments.clone());
+    assert_eq!(
+        reply["photos"][0]["changes"],
+        json!([
+            {"field": "title", "ok": true, "previous": null, "previous_exact": true, "current": "Đà Lạt sương sớm"},
+            {"field": "caption", "ok": true, "previous": null, "previous_exact": true,
+                "current": "Dòng một\nDòng hai"},
+        ])
+    );
+    assert_eq!((&reply["changed"], &reply["failed"]), (&json!(1), &json!(0)));
+    assert_eq!(fixture.text("a", TextField::Title), ["Đà Lạt sương sớm"]);
+    assert_eq!(fixture.text("a", TextField::Caption), ["Dòng một\nDòng hai"]);
+    assert_eq!(fixture.values("a").rating, Rating::new(2));
+    assert_eq!(fixture.words("a"), ["keep"]);
+
+    let again = ok(&mut server, "set_text", arguments);
+    assert_eq!(
+        again["photos"][0]["changes"],
+        json!([
+            {"field": "title", "ok": true, "unchanged": true},
+            {"field": "caption", "ok": true, "unchanged": true},
+        ])
+    );
+    fixture.assert_photos_untouched();
+}
+
+#[test]
+fn a_text_that_is_there_is_replaced_only_when_it_is_named() {
+    let fixture = Fixture::new("mcp-text-replace");
+    fixture.photo("a.cr3");
+    fixture.texts(true, true);
+    let mut server = fixture.server();
+    let path = fixture.path("a.cr3");
+    let set = |title: &str, expected: Option<&str>| match expected {
+        None => json!({"photos": [{"path": path, "title": title}]}),
+        Some(expected) => json!({"photos": [{"path": path, "title": title, "expected_title": expected}]}),
+    };
+    ok(&mut server, "set_text", set("Mine", None));
+    let before = std::fs::read(fixture.sidecar("a")).expect("sidecar");
+
+    for expected in [None, Some("mine"), Some("Mine ")] {
+        let reply = ok(&mut server, "set_text", set("Theirs", expected));
+        assert_eq!(change_code(&reply), "text_there", "{expected:?}");
+        assert!(!reply.to_string().contains("Mine\""), "{reply}");
+        assert_eq!(reply["failed"], 1);
+        assert_eq!(std::fs::read(fixture.sidecar("a")).expect("sidecar"), before);
+    }
+
+    let reply = ok(&mut server, "set_text", set("Theirs", Some("Mine")));
+    assert_eq!(
+        reply["photos"][0]["changes"],
+        json!([{"field": "title", "ok": true, "previous": "Mine", "previous_exact": true, "current": "Theirs"}])
+    );
+    assert_eq!(fixture.text("a", TextField::Title), ["Theirs"]);
+}
+
+#[test]
+fn a_caption_is_replaced_only_when_it_is_named_and_a_crlf_names_a_line_feed() {
+    let fixture = Fixture::new("mcp-text-replace-caption");
+    fixture.photo("a.cr3");
+    fixture.texts(true, true);
+    let mut server = fixture.server();
+    let path = fixture.path("a.cr3");
+    ok(
+        &mut server,
+        "set_text",
+        json!({"photos": [{"path": path, "caption": "a\nb"}]}),
+    );
+    let set = |expected: &str| json!({"photos": [{"path": path, "caption": "c", "expected_caption": expected}]});
+
+    let reply = ok(&mut server, "set_text", set("a b"));
+    assert_eq!(change_code(&reply), "text_there");
+    assert_eq!(fixture.text("a", TextField::Caption), ["a\nb"]);
+
+    let reply = ok(&mut server, "set_text", set("a\r\nb"));
+    assert_eq!(
+        reply["photos"][0]["changes"],
+        json!([{"field": "caption", "ok": true, "previous": "a\nb", "previous_exact": true, "current": "c"}])
+    );
+    assert_eq!(fixture.text("a", TextField::Caption), ["c"]);
+}
+
+#[test]
+fn the_text_of_the_jpeg_sent_again_is_not_reported_as_empty() {
+    let fixture = Fixture::new("mcp-text-jpeg-same");
+    fixture.photo("a.cr3");
+    fixture.photo_holding("a.jpg", &titled_jpeg());
+    fixture.ratings(true, true);
+    fixture.texts(true, true);
+    let mut server = fixture.server();
+
+    let reply = ok(
+        &mut server,
+        "set_text",
+        json!({"photos": [{"path": fixture.path("a.cr3"), "title": "Old"}]}),
+    );
+    assert_eq!(reply["photos"][0]["changes"], json!([{"field": "title", "ok": true}]));
+    assert_eq!((&reply["changed"], &reply["failed"]), (&json!(1), &json!(0)));
+    assert_eq!(fixture.text("a", TextField::Title), ["Old"]);
+    fixture.assert_photos_untouched();
+}
+
+#[test]
+fn a_text_that_only_the_jpeg_holds_is_not_hidden() {
+    let fixture = Fixture::new("mcp-text-jpeg");
+    fixture.photo("a.cr3");
+    fixture.photo_holding("a.jpg", &titled_jpeg());
+    fixture.ratings(true, true);
+    fixture.texts(true, true);
+    let mut server = fixture.server();
+    let path = fixture.path("a.cr3");
+
+    let reply = ok(
+        &mut server,
+        "set_text",
+        json!({"photos": [{"path": path, "title": "New"}]}),
+    );
+    assert_eq!(change_code(&reply), "text_there");
+    assert!(!fixture.sidecar("a").exists());
+
+    let reply = ok(
+        &mut server,
+        "set_text",
+        json!({"photos": [{"path": path, "title": "New", "caption": "Words"}]}),
+    );
+    assert_eq!(change_code(&reply), "text_there");
+    assert_eq!(reply["photos"][0]["changes"][1]["ok"], true);
+    assert_eq!(fixture.text("a", TextField::Title), ["Old"]);
+    assert_eq!(fixture.text("a", TextField::Caption), ["Words"]);
+    assert_eq!(fixture.values("a").rating, Rating::new(4));
+    fixture.assert_photos_untouched();
+}
+
+#[test]
+fn a_raw_does_not_call_a_text_empty_that_only_its_jpeg_holds() {
+    for (mode, title_of_jpeg) in [("Separate", true), ("PreferRaw", false)] {
+        let fixture = Fixture::new("mcp-text-jpeg-read");
+        fixture.photo("a.cr3");
+        fixture.photo_holding("a.jpg", &titled_jpeg());
+        let config = json!({"RawPairMode": mode}).to_string();
+        Fixture::write(&fixture.paths.config_file, config.as_bytes());
+        fixture.ratings(true, true);
+        fixture.texts(true, true);
+        let mut server = fixture.server();
+        let paths = json!([fixture.path("a.cr3"), fixture.path("a.jpg")]);
+
+        let reply = ok(
+            &mut server,
+            "get_photo_info",
+            json!({"paths": paths, "include_text": true}),
+        );
+        let given = |photo: usize| {
+            let photo = &reply["photos"][photo];
+            json!([
+                photo["title"],
+                photo["title_exact"],
+                photo["caption"],
+                photo["caption_exact"]
+            ])
+        };
+        assert_eq!(given(0), json!([null, false, null, true]), "{mode}");
+        // Shown as the RAW of the pair, the JPEG's text cannot be read by either name.
+        let jpeg = if title_of_jpeg {
+            json!(["Old", true, null, true])
+        } else {
+            json!([null, false, null, true])
+        };
+        assert_eq!(given(1), jpeg, "{mode}");
+        fixture.assert_photos_untouched();
+    }
+}
+
+#[test]
+fn texts_that_would_remove_or_change_are_refused() {
+    let fixture = Fixture::new("mcp-text-refused");
+    fixture.photo("a.cr3");
+    fixture.texts(true, true);
+    let mut server = fixture.server();
+    let path = fixture.path("a.cr3");
+
+    let long_title = "x".repeat(257);
+    let long_caption = "x".repeat(2001);
+    let titles = [
+        "",
+        " ",
+        "\t",
+        "\n",
+        "\u{3000}",
+        "\u{200B}",
+        "\u{200D}",
+        "a\u{200D}",
+        "a \u{200C}b",
+        " padded",
+        "a\nb",
+        "a\u{202E}b",
+        &long_title,
+    ];
+    let captions = [
+        "",
+        " \t\n",
+        "\u{3000}",
+        "a\n\nb",
+        "a\tb",
+        "a\rb",
+        "a\u{200B}b",
+        &long_caption,
+    ];
+    let entries = titles
+        .iter()
+        .map(|title| json!({"path": path, "title": title}))
+        .chain(captions.iter().map(|caption| json!({"path": path, "caption": caption})))
+        .chain([
+            json!({"path": path}),
+            json!({"path": path, "title": "x", "expected_title": ""}),
+            json!({"path": path, "title": "x", "expected_caption": "y"}),
+            json!({"path": path, "title": "x", "creator": "y"}),
+        ]);
+    for entry in entries {
+        let arguments = json!({"photos": [entry]});
+        assert_eq!(
+            code(&mut server, "set_text", arguments.clone()),
+            "bad_arguments",
+            "{arguments}"
+        );
+    }
+    let many: Vec<Value> = (0..51)
+        .map(|n| json!({"path": fixture.path(&format!("{n}.cr3")), "title": "x"}))
+        .collect();
+    let slashes = path.replace('\\', "/").to_uppercase();
+    for photos in [
+        json!([]),
+        json!(many),
+        json!([{"path": path, "title": "x"}, {"path": slashes, "caption": "y"}]),
+    ] {
+        let arguments = json!({"photos": photos});
+        assert_eq!(code(&mut server, "set_text", arguments), "bad_arguments");
+    }
+    assert!(!fixture.sidecar("a").exists());
+}
+
+#[test]
+fn joiners_between_visible_characters_and_the_longest_texts_are_written() {
+    let fixture = Fixture::new("mcp-text-joiners");
+    fixture.texts(true, true);
+    let longest = "x".repeat(256);
+    let titles = [
+        "\u{1F468}\u{200D}\u{1F469}",
+        "\u{2764}\u{FE0F}\u{200D}\u{1F525}",
+        "\u{645}\u{6CC}\u{200C}\u{62E}",
+        longest.as_str(),
+    ];
+    let mut server = fixture.server();
+    for (n, title) in titles.iter().enumerate() {
+        let base = format!("p{n}");
+        fixture.photo(&format!("{base}.cr3"));
+        let arguments = json!({"photos": [{"path": fixture.path(&format!("{base}.cr3")), "title": title,
+            "caption": "c".repeat(2000)}]});
+        assert_eq!(ok(&mut server, "set_text", arguments)["failed"], 0, "{title}");
+        assert_eq!(fixture.text(&base, TextField::Title), [*title]);
+    }
+}
+
+#[test]
+fn photos_that_share_a_sidecar_or_have_none_are_not_written_twice() {
+    let fixture = Fixture::new("mcp-text-shared");
+    for name in ["a.cr3", "a.jpg", "lone.jpg"] {
+        fixture.photo(name);
+    }
+    fixture.texts(true, true);
+    let mut server = fixture.server();
+    let photos = json!([
+        {"path": fixture.path("a.cr3"), "title": "raw"},
+        {"path": fixture.path("a.jpg"), "title": "jpeg"},
+        {"path": fixture.path("lone.jpg"), "title": "x"},
+    ]);
+
+    let reply = ok(&mut server, "set_text", json!({"photos": photos}));
+    assert_eq!(reply["photos"][1]["error"]["code"], "same_sidecar");
+    assert_eq!(reply["photos"][2]["error"]["code"], "no_sidecar");
+    assert_eq!((&reply["changed"], &reply["failed"]), (&json!(1), &json!(2)));
+    assert_eq!(fixture.text("a", TextField::Title), ["raw"]);
+    assert!(!fixture.sidecar("lone").exists());
+    fixture.assert_photos_untouched();
+}
+
+#[test]
+fn texts_keep_the_ratings_switch_the_limit_and_the_stranded_rule() {
+    let fixture = Fixture::new("mcp-text-rules");
+    fixture.rated("a", "xmp:Rating=\"2\"", &[]);
+    fixture.texts(true, true);
+    let mut server = fixture.server();
+    let arguments = json!({"photos": [{"path": fixture.path("a.cr3"), "title": "x", "caption": "y"}]});
+
+    fixture.ratings(false, false);
+    let reply = ok(&mut server, "set_text", arguments.clone());
+    assert_eq!(change_code(&reply), "ratings_off");
+    assert!(fixture.text("a", TextField::Title).is_empty());
+    fixture.ratings(true, false);
+
+    // 1 write is taken above; 299 more fill the window.
+    let paths: Vec<String> = (0..50)
+        .map(|n| {
+            let name = format!("p{n:02}.cr3");
+            fixture.photo(&name);
+            fixture.path(&name)
+        })
+        .collect();
+    for _ in 0..5 {
+        ok(&mut server, "set_marks", json!({"paths": paths, "rating": 3}));
+    }
+    ok(&mut server, "set_marks", json!({"paths": paths[..49], "rating": 3}));
+    assert_eq!(code(&mut server, "set_text", arguments.clone()), "rate_limited");
+    assert!(fixture.text("a", TextField::Title).is_empty());
+
+    let mut server = fixture.server();
+    fixture.replacer.fail.store(true, Ordering::SeqCst);
+    fixture.files.stuck.store(true, Ordering::SeqCst);
+    let reply = ok(&mut server, "set_text", arguments);
+    for change in 0..2 {
+        assert_eq!(
+            reply["photos"][0]["changes"][change]["error"]["code"], "stranded",
+            "{reply}"
+        );
+    }
+    assert!(!fixture.sidecar("a").exists());
     fixture.assert_photos_untouched();
 }

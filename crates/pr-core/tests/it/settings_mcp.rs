@@ -39,6 +39,7 @@ fn a_missing_file_is_everything_off_and_writable() {
     let loaded = f.load();
     assert_eq!(loaded.settings, McpSettings::default());
     assert!(!loaded.settings.enabled && !loaded.settings.allow_pictures && !loaded.settings.allow_writes);
+    assert!(!loaded.settings.allow_texts);
     assert!(loaded.is_writable());
     assert!(!f.file.exists());
 }
@@ -54,6 +55,7 @@ fn a_file_that_is_not_understood_is_everything_off_and_is_not_overwritten() {
         r#"{"version":1,"enabled":1}"#,
         r#"{"version":1,"enabled":true,"allowPictures":"yes"}"#,
         r#"{"version":1,"enabled":true,"allowWrites":null}"#,
+        r#"{"version":1,"enabled":true,"allowTexts":1}"#,
         r#"{"version":1,"enabled":true,"folders":"D:\\Photos"}"#,
         r#"{"version":1,"enabled":true,"folders":[1]}"#,
         r#"{"version":1,"enabled":true,"folders":["D:\\"]}"#,
@@ -114,6 +116,7 @@ fn save_then_load_round_trips_and_keeps_an_unknown_field() {
         enabled: true,
         allow_pictures: true,
         allow_writes: true,
+        allow_texts: true,
         folders: vec![r"D:\Ảnh cưới\Đà Lạt".to_owned()],
     };
     file.save(&PhysicalFileSystem, &f.file).expect("save");
@@ -126,6 +129,17 @@ fn save_then_load_round_trips_and_keeps_an_unknown_field() {
     assert_eq!(value["version"], 1);
     assert_eq!(value["allowPictures"], true);
     assert_eq!(value["allowWrites"], true);
+    assert_eq!(value["allowTexts"], true);
+}
+
+#[test]
+fn a_file_from_before_titles_and_captions_leaves_them_off() {
+    let f = Fixture::new();
+    f.put(r#"{"version":1,"enabled":true,"allowPictures":true,"allowWrites":true,"folders":["D:\\Photos"]}"#);
+    let loaded = f.load();
+    assert!(loaded.settings.enabled && loaded.settings.allow_writes);
+    assert!(!loaded.settings.allow_texts);
+    assert!(loaded.is_writable());
 }
 
 #[test]

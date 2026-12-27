@@ -1,32 +1,28 @@
-//! Rust-only, no C# counterpart: `set_marks` and `edit_keywords`. They write .xmp sidecars and nothing else: no photo
-//! is changed, moved or deleted.
+//! Rust-only, no C# counterpart: `set_marks` and `edit_keywords`, and the writing that `set_text` shares with them. They
+//! write .xmp sidecars and nothing else: no photo is changed, moved or deleted.
 
 use std::collections::{HashMap, HashSet};
-use std::io;
 use std::path::Path;
 
 use pr_app::coordinators::folder_load::FolderListing;
 use pr_app::coordinators::metadata::{MetadataFailure, SidecarOnlyFailure};
-use pr_core::abstractions::FileSystem;
-use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension};
 use pr_core::metadata::{
     Flag, KeywordEdit, Label, LabelNames, MAX_KEYWORD_CHARS, MAX_KEYWORDS_PER_ENTRY, Rating, Replaced, SidecarError,
-    XmpChange, parse_keywords, sidecar_target,
+    TextField, XmpChange, parse_keywords, sidecar_target,
 };
 use pr_core::settings::app_settings::AppSettings;
 use pr_core::settings::metadata_settings::{MetadataSettings, MetadataSettingsFile};
-use pr_core::text::dotnet_path::get_file_name_without_extension;
 use pr_core::text::untrusted::clean_text;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::{Stop, ToolReply, ToolSpec, parse_arguments};
+use super::{Stop, ToolReply, ToolSpec, parse_arguments, texts};
 use crate::access::Access;
 use crate::guard::{Guard, GuardError, MAX_PATH_CHARS};
 use crate::limits::Limits;
 use crate::server::Services;
-use crate::values::{KEYWORD_CHARS, PhotoValues, app_settings, list};
+use crate::values::{KEYWORD_CHARS, PhotoValues, app_settings, is_jpeg, jpeg_beside, list};
 
 pub(super) const SET_NAME: &str = "set_marks";
 pub(super) const KEYWORDS_NAME: &str = "edit_keywords";
@@ -97,6 +93,15 @@ const BUSY: Failure = Failure {
 };
 const READ_ONLY: Failure = Failure::new("read_only", "The .xmp file is read-only.");
 const GONE: Failure = Failure::new("not_found", "There is nothing to open at this path.");
+const TEXT_THERE: Failure = Failure::new(
+    "text_there",
+    "The photo has another text here. Read it with get_photo_info; send it as expected_title or expected_caption to \
+replace it.",
+);
+pub(super) const SAME_SIDECAR: Failure = Failure::new(
+    "same_sidecar",
+    "Another photo of this call uses the same .xmp file. Give the file one title and caption.",
+);
 const WRITE_FAILED: Failure = Failure::new("write_failed", "The change could not be saved.");
 /// The writer could not finish: the sidecar may be missing, so another write would start a new one without its content.
 const STRANDED: Failure = Failure::new(
@@ -116,6 +121,7 @@ impl From<SidecarOnlyFailure> for Failure {
                 MetadataFailure::Refused(_) => NO_SIDECAR,
                 MetadataFailure::Sidecar(SidecarError::Changed) => BUSY,
                 MetadataFailure::Sidecar(SidecarError::ReadOnly) => READ_ONLY,
+                MetadataFailure::Sidecar(SidecarError::HeldBack) => TEXT_THERE,
                 MetadataFailure::Sidecar(SidecarError::ImageMissing) => GONE,
                 MetadataFailure::Sidecar(SidecarError::Stranded { .. }) => STRANDED,
                 _ => WRITE_FAILED,
@@ -133,8 +139,13 @@ pub(super) fn distinct(paths: &[String]) -> Result<Vec<&str>, Stop> {
     Ok(paths
         .iter()
         .map(String::as_str)
-        .filter(|path| seen.insert(ignore_case_key(path.replace('/', "\\").trim_end_matches('\\'))))
+        .filter(|path| seen.insert(path_key(path)))
         .collect())
+}
+
+/// Equal for two spellings of one path that differ in case or the kind of slash.
+pub(super) fn path_key(path: &str) -> String {
+    ignore_case_key(path.replace('/', "\\").trim_end_matches('\\'))
 }
 
 /// Which files make up a photo, with each folder listed once per call.
@@ -181,33 +192,16 @@ impl<'a> Listings<'a> {
 }
 
 /// A photo that may be written.
-struct Photo {
+pub(super) struct Photo {
     path: String,
     /// Key of the .xmp file, which other photos of the call may share.
-    sidecar: String,
+    pub(super) sidecar: String,
     /// The JPEG whose values a new sidecar starts with.
     jpeg: Option<String>,
 }
 
 /// A photo that may be written, else its result item.
-type Checked = Result<Photo, Value>;
-
-fn is_jpeg(path: &str) -> bool {
-    extension_in(JPEG_EXTENSIONS, get_extension(path))
-}
-
-/// The first JPEG with the base name of `path` in its folder: the one the writer would read.
-fn jpeg_beside(file_system: &dyn FileSystem, path: &str) -> io::Result<Option<String>> {
-    let Some(folder) = Path::new(path).parent() else {
-        return Ok(None);
-    };
-    let base = get_file_name_without_extension(path);
-    Ok(file_system
-        .enumerate_files(folder, &format!("{base}.*"))?
-        .into_iter()
-        .filter_map(|file| file.into_os_string().into_string().ok())
-        .find(|file| is_jpeg(file) && eq_ignore_case(get_file_name_without_extension(file), base)))
-}
+pub(super) type Checked = Result<Photo, Value>;
 
 /// Everything that is checked of one photo before anything is written.
 fn check(
@@ -258,24 +252,32 @@ fn check(
     Ok(Photo { path, sidecar, jpeg })
 }
 
-fn check_all(services: &Services, guard: &Guard<'_>, settings: &MetadataSettings, paths: &[&str]) -> Vec<Checked> {
+/// The result item of a photo that is not tried.
+pub(super) fn refused_item(asked: &str, failure: Failure) -> Value {
+    json!({
+        "path": clean_text(asked, MAX_PATH_CHARS),
+        "ok": false,
+        "changes": [],
+        "error": failure.json(),
+    })
+}
+
+pub(super) fn check_all(
+    services: &Services,
+    guard: &Guard<'_>,
+    settings: &MetadataSettings,
+    paths: &[&str],
+) -> Vec<Checked> {
     let mut listings = Listings::new(services);
     paths
         .iter()
         .map(|asked| {
-            check(services, guard, settings, &mut listings, asked).map_err(|failure| {
-                json!({
-                    "path": clean_text(asked, MAX_PATH_CHARS),
-                    "ok": false,
-                    "changes": [],
-                    "error": failure.json(),
-                })
-            })
+            check(services, guard, settings, &mut listings, asked).map_err(|failure| refused_item(asked, failure))
         })
         .collect()
 }
 
-fn metadata_settings(services: &Services) -> MetadataSettings {
+pub(super) fn metadata_settings(services: &Services) -> MetadataSettings {
     MetadataSettingsFile::load(services.file_system.as_ref(), &services.paths.metadata_settings_file()).settings
 }
 
@@ -317,7 +319,11 @@ fn field(change: &XmpChange) -> &'static str {
         XmpChange::Flag(_) => "flag",
         XmpChange::Label(_) => "label",
         XmpChange::Keywords(_) => "keywords",
-        XmpChange::Text(_) => "text",
+        XmpChange::Text(edit) => match edit.set.first() {
+            Some((TextField::Title, _)) => "title",
+            Some((TextField::Caption, _)) => "caption",
+            _ => "text",
+        },
     }
 }
 
@@ -329,9 +335,15 @@ fn apply(services: &Services, photo: &Photo, change: &XmpChange, names: &LabelNa
         .write_sidecar_only(&photo.path, change, photo.jpeg.as_deref())
     {
         Ok(Replaced::Nothing) => json!({"field": field, "ok": true, "unchanged": true}),
+        // A text is never given out through `shown`.
+        Ok(Replaced::Unknown) if matches!(change, XmpChange::Text(_)) => json!({"field": field, "ok": true}),
         Ok(Replaced::Unknown) => {
             json!({"field": field, "ok": true, "previous": "unknown", "current": shown(change, names)})
         }
+        Ok(Replaced::Value {
+            previous: XmpChange::Text(previous),
+            written: XmpChange::Text(written),
+        }) => texts::replaced(field, &previous, &written),
         // The words an undo would add back are the words that were removed.
         Ok(Replaced::Value { previous, written }) => json!({
             "field": field,
@@ -343,13 +355,14 @@ fn apply(services: &Services, photo: &Photo, change: &XmpChange, names: &LabelNa
     }
 }
 
-/// Counts the writes of the whole call, then makes them photo by photo. A failed change stops no other one.
-fn write_all(
+/// Counts the writes of the whole call, then makes them photo by photo. A failed change stops no other one. `changes`
+/// gets the position of the photo in `photos`.
+pub(super) fn write_all(
     services: &Services,
     limits: &mut Limits,
     names: &LabelNames,
     photos: Vec<Checked>,
-    changes: impl Fn(&Photo) -> Vec<XmpChange>,
+    changes: impl Fn(usize, &Photo) -> Vec<XmpChange>,
 ) -> Result<ToolReply, Stop> {
     let ready = photos.iter().filter(|photo| photo.is_ok()).count();
     limits.photo_writes(ready)?;
@@ -357,7 +370,7 @@ fn write_all(
     let mut failed = 0_usize;
     let mut items = Vec::with_capacity(photos.len());
     let mut stranded: HashSet<String> = HashSet::new();
-    for photo in photos {
+    for (at, photo) in photos.into_iter().enumerate() {
         let photo = match photo {
             Ok(photo) => photo,
             Err(item) => {
@@ -367,7 +380,7 @@ fn write_all(
             }
         };
         let mut done = Vec::new();
-        for change in changes(&photo) {
+        for change in changes(at, &photo) {
             let result = if stranded.contains(&photo.sidecar) {
                 json!({"field": field(&change), "ok": false, "error": STRANDED.json()})
             } else {
@@ -411,7 +424,7 @@ pub(super) fn error_schema() -> Value {
     })
 }
 
-fn reply_schema() -> Value {
+pub(super) fn reply_schema() -> Value {
     let value = json!({"type": ["integer", "string", "array"], "items": {"type": "string"}});
     json!({
         "type": "object",
@@ -565,7 +578,7 @@ pub(super) fn set_marks(
     let settings = metadata_settings(services);
     let guard = access.guard(file_system);
     let photos = check_all(services, &guard, &settings, &paths);
-    write_all(services, limits, &settings.label_names, photos, |_| changes.clone())
+    write_all(services, limits, &settings.label_names, photos, |_, _| changes.clone())
 }
 
 #[derive(Deserialize)]
@@ -662,7 +675,7 @@ pub(super) fn edit_keywords(
     } else {
         used_words(services, &guard, &settings, &photos)
     };
-    write_all(services, limits, &settings.label_names, photos, |photo| {
+    write_all(services, limits, &settings.label_names, photos, |_, photo| {
         let held = used.get(&folder_key(&photo.path)).map_or(&[][..], Vec::as_slice);
         vec![XmpChange::Keywords(KeywordEdit {
             add: add.iter().map(|word| spelled(word, held)).collect(),
