@@ -58,6 +58,8 @@ pub(super) struct RatingRun {
     noted: HashMap<String, XmpChange>,
     /// Noted values to forget, all in one pass at the end.
     pub(super) forget: Vec<(String, XmpChange)>,
+    /// Undone photos whose analysis result lost its mark, to be stored all in one write at the end.
+    pub(super) unmarked: Vec<String>,
     failures: Vec<String>,
     /// `ignore_case_key` of the photos whose write failed, and of those whose write was dropped.
     failed: HashSet<String>,
@@ -404,6 +406,7 @@ impl MainViewModel {
             covers,
             noted,
             forget: Vec::new(),
+            unmarked: Vec::new(),
             failures: Vec::new(),
             failed: HashSet::new(),
             dropped: HashSet::new(),
@@ -496,6 +499,7 @@ impl MainViewModel {
             covers,
             noted,
             forget: Vec::new(),
+            unmarked: Vec::new(),
             failures,
             failed,
             dropped: HashSet::new(),
@@ -580,6 +584,8 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         self.flush_library_follow();
+        let unmarked = std::mem::take(&mut run.unmarked);
+        self.analysis_store_unmark(unmarked, matches!(run.change, XmpChange::Keywords(_)));
         // Nothing held the value already, every write failed or Esc dropped them all.
         if !run.undo
             && !self

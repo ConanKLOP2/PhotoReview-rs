@@ -13,7 +13,7 @@ use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::analysis_results::{AnalysisResults, MAX_RESULTS, StoredResult};
 use pr_core::library::json_store::StoreError;
 use pr_core::time::DateTimeUtc;
-use pr_test_support::TempRoot;
+use pr_test_support::{FakeFileSystem, FsOp, TempRoot};
 use serde_json::{Value, json};
 
 const MODIFIED: &str = "2026-12-01T10:00:00.25Z";
@@ -88,6 +88,9 @@ fn without_a_file_there_is_nothing_and_nothing_is_created() {
     assert_eq!(store.load().expect("load"), []);
     store.put(&[]).expect("put");
     store.mark_applied(r"D:\Photos\1.jpg", true, true).expect("mark");
+    let one = [r"D:\Photos\1.jpg".to_owned()];
+    store.mark_applied_many(&one, true, true).expect("mark");
+    store.mark_not_applied_many(&one, true, true).expect("unmark");
     let same = stat(1000, MODIFIED);
     store.restat(r"D:\Photos\1.jpg", &same, &same).expect("restat");
     store.forget(None).expect("forget");
@@ -308,4 +311,101 @@ fn a_held_lock_is_reported_and_nothing_is_written() {
     drop(held);
 
     assert_eq!(fs::read(&f.file).expect("file"), before);
+}
+
+#[test]
+fn marking_many_gives_the_file_of_a_loop_of_single_marks() {
+    let seed = Fixture::new();
+    let names = [r"D:\a.jpg", r"D:\b.jpg", r"D:\c.jpg", r"D:\d.jpg"];
+    seed.store().put(&names.map(result)).expect("put");
+    let mut document = seed.document();
+    document["later"] = json!(true);
+    // Entries this build cannot list, one of them a second one of `a`.
+    let mut again = document["results"][0].clone();
+    again["path"] = json!(r"D:\A.JPG");
+    again["cost"] = json!("free");
+    document["results"][1]["description"]["rating"] = json!(9);
+    // Flags that are set already, or not there.
+    document["results"][2]["appliedKeywords"] = json!(true);
+    document["results"][2]
+        .as_object_mut()
+        .expect("entry")
+        .remove("appliedRating");
+    let list = document["results"].as_array_mut().expect("list");
+    list.push(again);
+    list.push(json!("not an entry"));
+    let content = document.to_string();
+    let paths = [r"d:\A.JPG", r"D:\b.jpg", r"D:\unknown.jpg", r"D:\a.jpg", r"D:\c.jpg"].map(str::to_owned);
+
+    for (keywords, rating) in [(true, false), (false, true), (true, true)] {
+        let (many, single) = (Fixture::new(), Fixture::new());
+        many.put(content.as_bytes());
+        single.put(content.as_bytes());
+        for set in [true, false] {
+            let store = single.store();
+            for path in &paths {
+                if set {
+                    store.mark_applied(path, keywords, rating).expect("mark");
+                } else {
+                    store.mark_not_applied(path, keywords, rating).expect("unmark");
+                }
+            }
+            if set {
+                many.store().mark_applied_many(&paths, keywords, rating).expect("mark");
+            } else {
+                many.store()
+                    .mark_not_applied_many(&paths, keywords, rating)
+                    .expect("unmark");
+            }
+            assert_eq!(
+                fs::read(&many.file).expect("file"),
+                fs::read(&single.file).expect("file")
+            );
+            let after = many.document();
+            for at in [0_usize, 1, 2, 4] {
+                let entry = &after["results"][at];
+                if keywords {
+                    assert_eq!(entry["appliedKeywords"], json!(set), "{at}");
+                }
+                if rating {
+                    assert_eq!(entry["appliedRating"], json!(set), "{at}");
+                }
+            }
+            assert_eq!(after["results"][3]["appliedKeywords"], json!(false));
+            assert_eq!(after["results"][3]["appliedRating"], json!(false));
+            assert_eq!(after["results"][5], json!("not an entry"));
+            assert_eq!(after["later"], json!(true));
+        }
+    }
+}
+
+#[test]
+fn marking_many_replaces_the_file_once() {
+    let root = TempRoot::new("analysis-marks");
+    // The lock file is a real one, so its folder has to be.
+    let file = root.path().join("analysis-results.json");
+    let fake = Arc::new(FakeFileSystem::new());
+    let store = AnalysisResults::new(fake.clone(), file);
+    let names = [r"D:\a.jpg", r"D:\b.jpg", r"D:\c.jpg"];
+    store.put(&names.map(result)).expect("put");
+    let paths = names.map(str::to_owned);
+    let writes = |change: &dyn Fn() -> Result<(), StoreError>| {
+        fake.reset_counts();
+        change().expect("change");
+        fake.count(FsOp::WriteAtomic)
+    };
+
+    assert_eq!(writes(&|| store.mark_applied_many(&paths, true, true)), 1);
+    assert_eq!(writes(&|| store.mark_applied_many(&paths, true, true)), 0);
+    assert_eq!(writes(&|| store.mark_applied_many(&[], true, true)), 0);
+    let unknown = [r"D:\unknown.jpg".to_owned()];
+    assert_eq!(writes(&|| store.mark_not_applied_many(&unknown, true, true)), 0);
+    assert_eq!(writes(&|| store.mark_not_applied_many(&paths, false, true)), 1);
+    assert_eq!(writes(&|| store.mark_not_applied_many(&paths, false, true)), 0);
+    let loaded = store.load().expect("load");
+    assert!(
+        loaded
+            .iter()
+            .all(|result| result.applied_keywords && !result.applied_rating)
+    );
 }
