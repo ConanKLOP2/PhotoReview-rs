@@ -624,16 +624,87 @@ fn get_async_with_known_stat_keys_by_that_version() {
     assert!(Arc::ptr_eq(&first, &again), "the same version is one RAM entry");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-    let changed = FileStat {
-        length: stat.length + 1,
-        last_write_utc: stat
-            .last_write_utc
-            .checked_add_ticks(10_000_000)
-            .expect("one second later is in range"),
-    };
+    let later = stat
+        .last_write_utc
+        .checked_add_ticks(10_000_000)
+        .expect("one second later is in range");
+    fx.fs.add_file_at(SOURCE, b"fake-jpeg-2", later);
+    let changed = fx.fs.peek_stat(SOURCE).expect("the source exists");
     let other = settle(cache.get(SOURCE, Some(changed)).expect("valid path")).expect("has a thumbnail");
     assert!(!Arc::ptr_eq(&first, &other), "a new version is another key");
     assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+/// Another version of [`SOURCE`], longer than [`SOURCE_BYTES`].
+const OTHER_BYTES: &[u8] = b"other-version";
+
+/// An embedded thumbnail as wide as the source file is long at the time of the read.
+fn picture_of_current_source(fs: &FakeFileSystem) -> ThumbnailResult {
+    let bytes = fs.file_content(SOURCE).expect("the source exists");
+    let width = i32::try_from(bytes.len()).expect("a tiny fake file");
+    Ok(Some(decoded_image(width, width, (64, 64))))
+}
+
+/// Replaces [`SOURCE`] by `bytes`, written one second after `base`.
+fn replace_source(fs: &FakeFileSystem, bytes: &[u8], base: DateTimeUtc) {
+    let later = base.checked_add_ticks(10_000_000).expect("in range");
+    fs.add_file_at(SOURCE, bytes, later);
+}
+
+/// Puts the first version of [`SOURCE`] back, with its original stat, and asks for it again.
+fn assert_old_version_loads_again(fx: &Fixture, cache: &ThumbnailCache, old: FileStat) {
+    fx.fs.add_file_at(SOURCE, SOURCE_BYTES, old.last_write_utc);
+    assert_eq!(fx.fs.peek_stat(SOURCE), Some(old), "the old version is back");
+    let image = settle(cache.get(SOURCE, Some(old)).expect("valid path")).expect("has a thumbnail");
+    assert_eq!(
+        usize::try_from(image.pixel_width()).ok(),
+        Some(SOURCE_BYTES.len()),
+        "the old version's picture, not the other one"
+    );
+}
+
+#[test]
+fn source_swapped_during_the_read_is_neither_returned_nor_cached() {
+    // Rust-only (P-476): C# caches the other version's picture under the old key
+    let fx = Fixture::new(FakeCacheReader::failing(|| DecodeError::Canceled));
+    let old = fx.fs.peek_stat(SOURCE).expect("the source exists");
+    let fs = fx.fs.clone();
+    let (embedded, calls) = counting_embedded(move |index, _, _| {
+        if index == 0 {
+            replace_source(&fs, OTHER_BYTES, old.last_write_utc);
+        }
+        picture_of_current_source(&fs)
+    });
+    let cache = fx.cache(embedded);
+
+    let first = cache.get(SOURCE, Some(old)).expect("valid path").wait();
+
+    assert!(matches!(first, Err(ThumbnailError::Stat(_))), "not this key's picture");
+    assert_old_version_loads_again(&fx, &cache, old);
+    assert_eq!(calls.load(Ordering::SeqCst), 2, "nothing was cached by the first load");
+}
+
+#[test]
+fn source_swapped_before_the_read_and_back_during_it_is_not_cached() {
+    // Rust-only (P-476): only the stat before the read sees this swap
+    let fx = Fixture::new(FakeCacheReader::failing(|| DecodeError::Canceled));
+    let old = fx.fs.peek_stat(SOURCE).expect("the source exists");
+    let fs = fx.fs.clone();
+    let (embedded, calls) = counting_embedded(move |index, _, _| {
+        let picture = picture_of_current_source(&fs);
+        if index == 0 {
+            fs.add_file_at(SOURCE, SOURCE_BYTES, old.last_write_utc);
+        }
+        picture
+    });
+    let cache = fx.cache(embedded);
+    replace_source(&fx.fs, OTHER_BYTES, old.last_write_utc);
+
+    let first = cache.get(SOURCE, Some(old)).expect("valid path").wait();
+
+    assert!(matches!(first, Err(ThumbnailError::Stat(_))), "not this key's picture");
+    assert_old_version_loads_again(&fx, &cache, old);
+    assert_eq!(calls.load(Ordering::SeqCst), 2, "nothing was cached by the first load");
 }
 
 #[test]

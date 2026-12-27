@@ -81,6 +81,8 @@ const DISK_ENTRY_READ_BUFFER_SIZE: usize = 1;
 const LOAD_THREAD_NAME: &str = "PhotoReview.ThumbnailLoad";
 /// Thread name of the start-up temp sweep started by the default spawner.
 const CLEANUP_THREAD_NAME: &str = "PhotoReview.ThumbnailCleanup";
+/// The error text of a load whose source is not the version its key names.
+const SOURCE_CHANGED: &str = "The source file changed while its thumbnail was read.";
 
 // ---- Public types ----------------------------------------------------------------------------------------------
 
@@ -108,7 +110,7 @@ pub enum ThumbnailError {
     /// `Path.GetFullPath` refused the source path (C# `ArgumentException` / `PathTooLongException`): a faulted request.
     InvalidPath(PathError),
     /// The stat for the key failed (C# `new FileInfo(path).Length`: `FileNotFoundException` for a missing file or a
-    /// directory): a faulted request.
+    /// directory): a faulted request. Also a load that found another version of the source than its key names.
     Stat(Arc<io::Error>),
     /// C# `OperationCanceledException` from the dispose token (load started after `Dispose`, or a step checked it).
     Canceled,
@@ -481,7 +483,8 @@ impl ThumbnailCache {
     }
 
     /// C# `GetAsync(sourcePath, knownStat)` (Q-R29 option C). `known_stat` is a stat of `source_path` the caller just
-    /// took; `None` = stat it here (through the file system). The key names exactly that Length/LastWriteUtc version.
+    /// took; `None` = stat it here (through the file system). The key names exactly that Length/LastWriteUtc version;
+    /// a load that reads another one fails with [`ThumbnailError::Stat`] and nothing is cached.
     ///
     /// Order: blank path -> `Err(BlankPath)`; disposed -> `Err(Disposed)` (both synchronous, C# throws); full path and
     /// key (failure -> `Ready(Err)`); RAM hit -> `Ready(Ok(Some))` with a `ram` perf event; else join or start the
@@ -556,14 +559,14 @@ impl ThumbnailCache {
             generation,
         };
         if inserted {
-            self.start_load(full_path, key, load, dispose_token);
+            self.start_load(full_path, stat, key, load, dispose_token);
         }
         Ok(ThumbnailRequest::Pending(pending))
     }
 
     /// C# `lazy.Value` + the `ContinueWith` that removes the in-flight entry: runs [`load_or_create`] on a worker,
     /// forgets the entry if it is still this load, then publishes the outcome.
-    fn start_load(&self, full_path: String, key: String, load: Arc<SharedLoad>, token: CancelToken) {
+    fn start_load(&self, full_path: String, stat: FileStat, key: String, load: Arc<SharedLoad>, token: CancelToken) {
         // The nav context is thread-local: capture it on the caller's thread (C# reads its AsyncLocal there too).
         let perf_context = PhotoReviewPerf::log().is_enabled().then(|| LoadPerf {
             t0: perf::timestamp(),
@@ -575,7 +578,7 @@ impl ThumbnailCache {
         let job_key = key.clone();
         let job = Box::new(move || {
             let outcome = catch_unwind(AssertUnwindSafe(|| {
-                load_or_create(&inner, &full_path, &job_key, &token, perf_context.as_ref())
+                load_or_create(&inner, &full_path, stat, &job_key, &token, perf_context.as_ref())
             }))
             .unwrap_or_else(|payload| Err(ThumbnailError::Panicked(panic_message(payload.as_ref()))));
             finish_load(&inner, &job_key, &job_load, outcome);
@@ -849,6 +852,7 @@ fn panic_message(payload: &(dyn Any + Send)) -> String {
 fn load_or_create(
     inner: &Inner,
     full_path: &str,
+    expected: FileStat,
     key: &str,
     token: &CancelToken,
     perf: Option<&LoadPerf>,
@@ -881,7 +885,14 @@ fn load_or_create(
     if is_raw_path(full_path) {
         return Ok(None);
     }
+    // P-476, intentional divergence (C# has the gap): the bytes read must be the version the key names, or a file
+    // swapped away and back would keep the other version's picture under this key. The error is not cached.
+    let source = Path::new(full_path);
+    let before = inner.fs.get_file_stat(source);
     let embedded = (inner.embedded_reader)(full_path, token)?;
+    if embedded.is_some() && (before != Some(expected) || inner.fs.get_file_stat(source) != Some(expected)) {
+        return Err(ThumbnailError::Stat(Arc::new(io::Error::other(SOURCE_CHANGED))));
+    }
     if let Some(perf) = perf {
         thumb_end(perf, if embedded.is_some() { "embedded" } else { "none" });
     }
