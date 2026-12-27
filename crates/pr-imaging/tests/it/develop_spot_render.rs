@@ -6,7 +6,9 @@ use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape, Spot, SpotMode}
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::sync::CancelToken;
 use pr_imaging::develop::plane_cache::PlaneCache;
-use pr_imaging::develop::render::{LookError, healed_base, render_look, render_look_owned};
+use pr_imaging::develop::render::{
+    LookError, healed_base, render_look, render_look_cancellable, render_look_owned, render_look_shared,
+};
 use pr_imaging::develop::spot::{self, apply_spots};
 use pr_imaging::develop::{Look, RenderScale};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
@@ -173,6 +175,59 @@ fn under_a_lease_the_healed_picture_is_kept_for_the_same_buffer_and_spots() {
         (cache.heals(), cache.healed_bytes()),
         (3, 0),
         "a lease of before keeps nothing"
+    );
+}
+
+#[test]
+fn under_a_lease_a_look_with_only_spots_is_given_as_the_kept_picture_itself() {
+    let source = source();
+    let cache = Arc::new(PlaneCache::default());
+    let lease = cache.lease();
+    let none = CancelToken::none();
+    let shared = |look: &Look| {
+        render_look_shared(&source, look, RenderScale::FULL, &none)
+            .expect("render")
+            .expect("an edited picture")
+    };
+    let own = |look: &Look| {
+        render_look_cancellable(&source, look, RenderScale::FULL, &none)
+            .expect("render")
+            .expect("an edited picture")
+    };
+    let look = spots_only();
+
+    let first = lease.run(|| shared(&look));
+    let kept = lease
+        .run(|| healed_base(&source, &look, &none))
+        .expect("heal")
+        .expect("a healed picture");
+    assert!(Arc::ptr_eq(&first, &kept));
+    assert!(Arc::ptr_eq(&lease.run(|| shared(&look)), &first));
+    assert_eq!(cache.heals(), 1);
+
+    let copy = lease.run(|| own(&look));
+    assert_ne!(copy.id(), kept.id());
+    assert_eq!(bytes(&copy), bytes(&first));
+    assert_eq!(bytes(&own(&look)), bytes(&first));
+    let unleased = shared(&look);
+    assert!(!Arc::ptr_eq(&unleased, &first));
+    assert_eq!(bytes(&unleased), bytes(&first));
+
+    let before = bytes(&first);
+    let exposed_look = spots_and_exposure(30, 25_000);
+    let exposed = lease.run(|| shared(&exposed_look));
+    assert!(!Arc::ptr_eq(&exposed, &first));
+    assert_eq!(bytes(&exposed), bytes(&own(&exposed_look)));
+    assert_ne!(bytes(&exposed), before);
+    assert_eq!(bytes(&first), before);
+    assert_eq!(cache.heals(), 1);
+
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let canceled = lease.run(|| render_look_shared(&source, &look, RenderScale::FULL, &cancel));
+    assert_eq!(
+        canceled.map(|picture| picture.map(|picture| picture.id())),
+        Err(LookError::Canceled)
     );
 }
 

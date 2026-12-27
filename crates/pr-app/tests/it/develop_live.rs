@@ -916,6 +916,28 @@ fn reduced_preview(look: &EditLook) -> PixelBuffer {
 }
 
 #[test]
+fn a_look_with_only_spots_is_shown_as_the_kept_healed_picture() {
+    let mut rig = spot_rig(&Drawn::default());
+    set_look(&mut rig, spot_look(0));
+
+    let planes = rig.f.presenter.develop_planes();
+    let base = rig.f.presenter.unedited_image().expect("a photo on screen");
+    let base = base.as_pixels().expect("pixels");
+    let kept = planes
+        .lease()
+        .run(|| healed_base(base, &spot_look(0), &CancelToken::none()))
+        .expect("heal")
+        .expect("a healed picture");
+    let call = rig.images().pop().expect("an image call");
+    let shown = call.image.as_ref().and_then(PlatformImage::as_pixels).expect("pixels");
+
+    assert_eq!(shown.id(), kept.id());
+    assert_eq!(planes.heals(), 1);
+    rig.show(1);
+    assert_eq!(planes.healed_bytes(), 0);
+}
+
+#[test]
 fn a_drag_of_a_look_with_only_spots_shows_the_healed_copy() {
     let drawn = Drawn::default();
     let mut rig = spot_rig(&drawn);
