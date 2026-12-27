@@ -3,6 +3,7 @@
 
 pub mod abstractions;
 pub mod ai;
+pub mod analysis;
 pub mod app_paths;
 pub mod caching;
 pub mod catalog;
