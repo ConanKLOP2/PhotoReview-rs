@@ -33,6 +33,7 @@ use pr_imaging::service::PreviewImageService;
 use pr_l10n::template::LocArg;
 
 use super::ai::{AiEvent, AiState};
+use super::analysis::{AnalysisEvent, AnalysisState};
 use super::assistant::{AssistantEvent, AssistantState};
 use super::batch::BatchState;
 use super::batch_edit::{BatchEditEvent, BatchEditState};
@@ -741,6 +742,8 @@ pub enum MainEvent {
     Edit(EditEvent),
     /// Rust-only: a worker of the AI tools answered.
     Ai(AiEvent),
+    /// Rust-only: a worker of the photo analysis answered.
+    Analysis(AnalysisEvent),
     /// Rust-only: `mcp-settings.json` was read or written.
     Assistant(AssistantEvent),
     /// Rust-only: the versions of a photo were listed or changed.
@@ -1025,6 +1028,8 @@ pub struct MainViewModel {
     pub(super) versions: VersionsState,
     /// Rust-only: the AI masks and their model files.
     pub(super) ai: AiState,
+    /// Rust-only: the photo analysis by a hosted model.
+    pub(super) analysis: AnalysisState,
     pub(super) assistant: AssistantState,
     pub(super) removal: RemovalState,
 
@@ -1154,6 +1159,7 @@ impl MainViewModel {
             edit: EditMode::default(),
             versions: VersionsState::default(),
             ai: AiState::default(),
+            analysis: AnalysisState::default(),
             assistant: AssistantState::default(),
             removal: RemovalState::default(),
             workspace: WorkspaceState::default(),
@@ -1592,6 +1598,7 @@ impl MainViewModel {
             && !self.is_merging()
             && !self.edit_busy()
             && self.ai_idle()
+            && self.analysis.idle()
             && self.assistant.is_idle()
             && !self.workspace_outstanding()
             && self.settings_reloads_waiting == 0
@@ -1661,6 +1668,7 @@ impl MainViewModel {
             MainEvent::Merge(event) => self.handle_merge_event(event),
             MainEvent::Edit(event) => self.handle_edit_event(event),
             MainEvent::Ai(event) => self.handle_ai_event(event),
+            MainEvent::Analysis(event) => self.handle_analysis_event(event),
             MainEvent::Assistant(event) => self.handle_assistant_event(event),
             MainEvent::Versions(event) => self.handle_versions_event(event),
             MainEvent::Workspace(event) => self.handle_workspace_event(event),

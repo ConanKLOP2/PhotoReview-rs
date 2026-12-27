@@ -1,0 +1,1191 @@
+//! Rust-only, no C# counterpart: the photo analysis by a hosted model, everything but its panel.
+//!
+//! Nothing is sent without a click on Describe or Compare and a yes to the question that follows. The run works on a
+//! worker ([`run`]) and goes on while the user browses; closing the window cancels it. Results are only shown, until
+//! the user applies their keywords or rating. The settings and the stored results are read and written on workers, one
+//! operation at a time and in the order asked for.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use pr_core::abstractions::{FileStat, UiAction};
+use pr_core::analysis::AnswerLanguage;
+use pr_core::analysis::answer::{Comparison, Description};
+use pr_core::analysis::consent::{AnalysisConsent, AnalysisItem, AnalysisJob, AnalysisQuestion};
+use pr_core::analysis::models::{AnalysisKind, AnalysisModel, COMPARE_MAX, COMPARE_MIN, LONG_EDGE, estimate};
+use pr_core::analysis::secret::{SecretKind, SecretProblem};
+use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_raw_path};
+use pr_core::library::analysis_results::StoredResult;
+use pr_core::metadata::{KeywordEdit, Rating, XmpChange};
+use pr_core::settings::analysis_settings::{AnalysisSettings, AnalysisSettingsFile, RUN_LIMITS_CENTS};
+use pr_core::sync::CancelToken;
+use pr_core::text::{eq_ignore_case, ignore_case_key};
+
+use super::batch_rating::EachQuestion;
+use super::photo_info::PhotoInfoRead;
+use super::rating::NamedApply;
+use super::state::{ChangeSet, MainEvent, MainViewModel};
+use crate::coordinators::analysis::{
+    AnalysisBackend, AnalysisSettingChange, ItemFailure, ItemOutcome, RunEnd, RunEvent, RunInput, RunStage, StopReason,
+    run,
+};
+use crate::coordinators::zoom_detail::catch_job;
+use crate::localization::analysis_texts;
+use crate::misc::app_log::AppLog;
+
+const RUN_THREAD: &str = "photo-analysis";
+const KEY_THREAD: &str = "photo-analysis-key";
+const STORE_THREAD: &str = "photo-analysis-store";
+
+/// What the workers of the analysis answer.
+#[derive(Debug)]
+pub enum AnalysisEvent {
+    /// The settings were read or changed.
+    Settings {
+        file: Box<AnalysisSettingsFile>,
+        /// A change was not saved.
+        failed: bool,
+    },
+    /// The stored results were read; `None` when they cannot be.
+    Results {
+        load: u64,
+        results: Option<Vec<StoredResult>>,
+    },
+    Key {
+        check: u64,
+        found: Result<Option<SecretKind>, SecretProblem>,
+    },
+    Run {
+        id: u64,
+        event: RunEvent,
+    },
+    /// A change of the settings or of the stored results is done with, saved or not.
+    Written,
+}
+
+/// What the panel can do now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AnalysisViewState {
+    /// The settings or the key are not known yet.
+    Loading,
+    Off,
+    NoKey {
+        help: String,
+        command: &'static str,
+    },
+    KeyProblem(String),
+    Ready {
+        /// The photos "Describe" would send.
+        count: usize,
+        model: AnalysisModel,
+        price: String,
+        limit: String,
+    },
+    Running {
+        done: usize,
+        total: usize,
+        stage: String,
+        /// What the requests answered or given up so far cost, each unknown one with its most.
+        spent: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnalysisKeywordView {
+    pub word: String,
+    pub ticked: bool,
+    /// The photo has it already.
+    pub present: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnalysisDescriptionView {
+    pub title: String,
+    pub caption: String,
+    pub keywords: Vec<AnalysisKeywordView>,
+    pub technical: String,
+    pub aesthetic: String,
+    pub rating: u8,
+    pub applied_keywords: bool,
+    pub applied_rating: bool,
+}
+
+/// What the analysis has of the photo on screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnalysisPhotoView {
+    pub path: String,
+    pub result: Option<AnalysisDescriptionView>,
+    /// Why the last run gave nothing for it.
+    pub failure: Option<String>,
+}
+
+/// One photo of the last comparison, the best first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnalysisRow {
+    pub path: String,
+    pub reason: String,
+}
+
+/// Everything a panel draws.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnalysisView {
+    pub state: AnalysisViewState,
+    /// `None` until they were read.
+    pub settings: Option<AnalysisSettings>,
+    /// The settings file is left as it is.
+    pub damaged: Option<String>,
+    pub photo: Option<AnalysisPhotoView>,
+    pub comparison: Vec<AnalysisRow>,
+    pub summary: String,
+    pub note: Option<String>,
+}
+
+enum StoreOp {
+    LoadSettings,
+    Change(AnalysisSettingChange),
+    LoadResults(u64),
+    Restat {
+        path: String,
+        before: FileStat,
+        after: FileStat,
+    },
+    Unmark {
+        path: String,
+        keywords: bool,
+        rating: bool,
+    },
+    Mark {
+        path: String,
+        keywords: bool,
+        rating: bool,
+    },
+    Forget(Option<Vec<String>>),
+}
+
+impl StoreOp {
+    fn writes(&self) -> bool {
+        !matches!(self, Self::LoadSettings | Self::LoadResults(_))
+    }
+}
+
+/// The reads and writes that wait, and the turn of the worker that does them.
+#[derive(Default)]
+struct StoreQueue {
+    ops: Mutex<VecDeque<StoreOp>>,
+    turn: Mutex<()>,
+}
+
+impl StoreQueue {
+    fn push(&self, op: StoreOp) {
+        self.ops.lock().unwrap_or_else(PoisonError::into_inner).push_back(op);
+    }
+
+    fn take(&self) -> Option<StoreOp> {
+        self.ops.lock().unwrap_or_else(PoisonError::into_inner).pop_front()
+    }
+}
+
+/// Runs on a worker.
+fn store_op(backend: &AnalysisBackend, op: StoreOp) -> Option<AnalysisEvent> {
+    let settings = |file, failed| {
+        Some(AnalysisEvent::Settings {
+            file: Box::new(file),
+            failed,
+        })
+    };
+    let written = match op {
+        StoreOp::LoadSettings => return settings(backend.settings.load(), false),
+        StoreOp::Change(change) => {
+            return match backend.settings.change(&change) {
+                Ok(file) => settings(file, false),
+                Err(error) => {
+                    AppLog::global().error(&format!("analysis settings not saved: {}", error.kind()), None);
+                    settings(backend.settings.load(), true)
+                }
+            };
+        }
+        StoreOp::LoadResults(load) => {
+            let results = backend.results.load().ok();
+            return Some(AnalysisEvent::Results { load, results });
+        }
+        StoreOp::Restat { path, before, after } => backend.results.restat(&path, &before, &after),
+        StoreOp::Unmark { path, keywords, rating } => backend.results.mark_not_applied(&path, keywords, rating),
+        StoreOp::Mark { path, keywords, rating } => backend.results.mark_applied(&path, keywords, rating),
+        StoreOp::Forget(paths) => backend.results.forget(paths.as_deref()),
+    };
+    if written.is_err() {
+        // The error may name the file.
+        AppLog::global().error("analysis results not written", None);
+    }
+    None
+}
+
+struct Setup {
+    backend: Arc<AnalysisBackend>,
+    queue: Arc<StoreQueue>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum KeyState {
+    #[default]
+    Unknown,
+    Found(Option<SecretKind>),
+    Problem(SecretProblem),
+}
+
+struct RunItem {
+    path: String,
+    /// The stat the picture is made from.
+    sent: FileStat,
+    /// The stat the file has after the writes of this window.
+    now: FileStat,
+}
+
+struct Running {
+    id: u64,
+    cancel: CancelToken,
+    model: AnalysisModel,
+    language: AnswerLanguage,
+    limit: u64,
+    items: Vec<RunItem>,
+    left_out: usize,
+    stage: RunStage,
+    done: usize,
+    /// In nano-dollars.
+    spent: u64,
+    /// Descriptions that are only in memory.
+    unsaved: usize,
+}
+
+struct Compared {
+    /// In the order they were sent.
+    paths: Vec<String>,
+    comparison: Comparison,
+}
+
+/// The photo analysis of one window.
+#[derive(Default)]
+pub(super) struct AnalysisState {
+    setup: Option<Setup>,
+    wanted: bool,
+    settings: Option<AnalysisSettingsFile>,
+    /// Reads and changes of the settings that have not answered.
+    pending_settings: u32,
+    /// Writes to the settings and the stored results that have not finished; a window close waits for them.
+    writing: u32,
+    /// The window-close waiters kept until then.
+    waiters: RefCell<Vec<UiAction>>,
+    key: KeyState,
+    key_check: Option<u64>,
+    /// By path key.
+    results: HashMap<String, StoredResult>,
+    results_asked: bool,
+    /// The read of the results that counts, while it has not answered.
+    results_load: Option<u64>,
+    running: Option<Running>,
+    last_run: Vec<String>,
+    comparison: Option<Compared>,
+    failures: HashMap<String, ItemFailure>,
+    note: Option<String>,
+    /// By path key, the keys of the words the user unticked.
+    unticked: HashMap<String, HashSet<String>>,
+    next_id: u64,
+}
+
+impl AnalysisState {
+    fn take_id(&mut self) -> u64 {
+        self.next_id = self.next_id.wrapping_add(1);
+        self.next_id
+    }
+
+    pub(super) fn idle(&self) -> bool {
+        self.running.is_none()
+            && self.pending_settings == 0
+            && self.writing == 0
+            && self.key_check.is_none()
+            && self.results_load.is_none()
+    }
+}
+
+/// A RAW and the JPEG of the same name are one photo here: the JPEG is sent.
+fn one_per_pair(photos: Vec<String>) -> Vec<String> {
+    let stem = |path: &str| ignore_case_key(&path[..path.len() - get_extension(path).len()]);
+    let jpegs: HashSet<String> = photos
+        .iter()
+        .filter(|path| extension_in(JPEG_EXTENSIONS, get_extension(path)))
+        .map(|path| stem(path))
+        .collect();
+    photos
+        .into_iter()
+        .filter(|path| !(is_raw_path(path) && jpegs.contains(&stem(path))))
+        .collect()
+}
+
+impl MainViewModel {
+    /// Connects the analysis. Once; nothing is read until the panel is shown.
+    pub fn set_analysis(&mut self, backend: AnalysisBackend) {
+        self.analysis.setup = Some(Setup {
+            backend: Arc::new(backend),
+            queue: Arc::default(),
+        });
+    }
+
+    fn analysis_backend(&self) -> Option<Arc<AnalysisBackend>> {
+        self.analysis.setup.as_ref().map(|setup| Arc::clone(&setup.backend))
+    }
+
+    fn analysis_changed(&self) -> ChangeSet {
+        ChangeSet {
+            metadata: true,
+            workspace: self.workspace_layout_on(),
+            ..ChangeSet::default()
+        }
+    }
+
+    fn analysis_store(&mut self, op: StoreOp) {
+        let Some(setup) = &self.analysis.setup else {
+            return;
+        };
+        let (backend, queue) = (Arc::clone(&setup.backend), Arc::clone(&setup.queue));
+        // A read of the results on its way would bring back what this changes.
+        let reread = self.analysis.results_load.is_some()
+            && matches!(
+                op,
+                StoreOp::Restat { .. } | StoreOp::Mark { .. } | StoreOp::Unmark { .. } | StoreOp::Forget(_)
+            );
+        if op.writes() {
+            self.analysis.writing = self.analysis.writing.saturating_add(1);
+        }
+        queue.push(op);
+        if reread {
+            let load = self.analysis.take_id();
+            self.analysis.results_load = Some(load);
+            queue.push(StoreOp::LoadResults(load));
+        }
+        let inbox = self.inbox.clone();
+        self.runner.run(
+            STORE_THREAD,
+            Box::new(move || {
+                let _turn = queue.turn.lock().unwrap_or_else(PoisonError::into_inner);
+                while let Some(op) = queue.take() {
+                    let writes = op.writes();
+                    // A panic must not leave a close waiting.
+                    let event = catch_job(
+                        || store_op(&backend, op),
+                        |_| {
+                            AppLog::global().error("analysis store panicked", None);
+                            None
+                        },
+                    );
+                    if let Some(event) = event {
+                        inbox.send(MainEvent::Analysis(event));
+                    }
+                    if writes {
+                        inbox.send(MainEvent::Analysis(AnalysisEvent::Written));
+                    }
+                }
+            }),
+        );
+    }
+
+    /// A write of the analysis has not finished.
+    pub(super) fn analysis_outstanding(&self) -> bool {
+        self.analysis.writing > 0
+    }
+
+    /// Asks `when_file_action_idle` again for `waiter` once the writes are done.
+    pub(super) fn hold_for_analysis(&self, waiter: UiAction) {
+        self.analysis.waiters.borrow_mut().push(waiter);
+    }
+
+    fn analysis_written(&mut self) {
+        self.analysis.writing = self.analysis.writing.saturating_sub(1);
+        if self.analysis_outstanding() {
+            return;
+        }
+        for waiter in std::mem::take(self.analysis.waiters.get_mut()) {
+            self.when_file_action_idle(waiter);
+        }
+        // What waited for a rating waited for this write as well.
+        self.release_idle_waiters();
+    }
+
+    /// The panel is on screen, or not any more. The first time reads the settings and the stored results; each time
+    /// looks for the key again.
+    pub fn analysis_want(&mut self, visible: bool) -> ChangeSet {
+        if self.analysis.setup.is_none() || self.analysis.wanted == visible {
+            return ChangeSet::default();
+        }
+        self.analysis.wanted = visible;
+        if !visible {
+            return ChangeSet::default();
+        }
+        if self.analysis.settings.is_none() && self.analysis.pending_settings == 0 {
+            self.analysis.pending_settings = 1;
+            self.analysis_store(StoreOp::LoadSettings);
+        }
+        if !self.analysis.results_asked {
+            self.analysis.results_asked = true;
+            let load = self.analysis.take_id();
+            self.analysis.results_load = Some(load);
+            self.analysis_store(StoreOp::LoadResults(load));
+        }
+        self.analysis_check_key()
+    }
+
+    /// "Check again".
+    pub fn analysis_check_key(&mut self) -> ChangeSet {
+        let Some(backend) = self.analysis_backend() else {
+            return ChangeSet::default();
+        };
+        let check = self.analysis.take_id();
+        self.analysis.key_check = Some(check);
+        let inbox = self.inbox.clone();
+        self.runner.run(
+            KEY_THREAD,
+            Box::new(move || {
+                let found = catch_job(|| backend.secrets.find(), |_| Err(SecretProblem::Unreadable));
+                inbox.send(MainEvent::Analysis(AnalysisEvent::Key { check, found }));
+            }),
+        );
+        self.analysis_changed()
+    }
+
+    pub fn analysis_copy_key_command(&mut self) -> ChangeSet {
+        if self.analysis.setup.is_none() || self.clipboard.try_set_text(analysis_texts::KEY_COMMAND) {
+            return ChangeSet::default();
+        }
+        let text = analysis_texts::command_not_copied(&self.language());
+        self.analysis_tell(text)
+    }
+
+    /// Saves the change, and shows it at once when the file may be written.
+    fn analysis_change(&mut self, change: AnalysisSettingChange) -> ChangeSet {
+        if self.analysis.setup.is_none() || self.is_closed {
+            return ChangeSet::default();
+        }
+        if let Some(file) = self.analysis.settings.as_mut().filter(|file| file.is_writable()) {
+            match change {
+                AnalysisSettingChange::Enabled(enabled) => file.settings.enabled = enabled,
+                AnalysisSettingChange::Model(model) => file.settings.model = model,
+                AnalysisSettingChange::RunLimitCents(cents) => file.settings.run_limit_cents = cents,
+            }
+        }
+        self.analysis.pending_settings = self.analysis.pending_settings.saturating_add(1);
+        self.analysis_store(StoreOp::Change(change));
+        self.analysis_changed()
+    }
+
+    /// Saves the setting only: nothing is sent and nothing is asked.
+    pub fn analysis_set_enabled(&mut self, enabled: bool) -> ChangeSet {
+        self.analysis_change(AnalysisSettingChange::Enabled(enabled))
+    }
+
+    pub fn analysis_set_model(&mut self, model: AnalysisModel) -> ChangeSet {
+        self.analysis_change(AnalysisSettingChange::Model(model))
+    }
+
+    /// The next of the run limits, after the highest the lowest.
+    pub fn analysis_cycle_limit(&mut self) -> ChangeSet {
+        let Some(file) = &self.analysis.settings else {
+            return ChangeSet::default();
+        };
+        let current = file.settings.run_limit_cents;
+        let [lowest, ..] = RUN_LIMITS_CENTS;
+        let next = RUN_LIMITS_CENTS
+            .into_iter()
+            .find(|&limit| limit > current)
+            .unwrap_or(lowest);
+        self.analysis_change(AnalysisSettingChange::RunLimitCents(next))
+    }
+
+    /// The note, also in the status line.
+    fn analysis_tell(&mut self, text: String) -> ChangeSet {
+        let mut result = self.set_failure_status(&text);
+        self.analysis.note = Some(text);
+        result.merge(self.analysis_changed());
+        result
+    }
+
+    fn analysis_busy(&self) -> bool {
+        self.is_closed
+            || self.close_deferred.get()
+            || self.analysis.running.is_some()
+            || self.analysis.pending_settings > 0
+            || self.is_exporting()
+            || self.is_merging()
+            || self.is_ai_running()
+            || self.is_file_action_in_progress()
+            || !self.queued_file_commands.is_empty()
+            || self.batch_running()
+            || !self.deferred.is_empty()
+            || self.pending_open.is_some()
+    }
+
+    /// The photos a run of `kind` is about: the selection, else for a description the photo on screen.
+    fn analysis_targets(&self, kind: AnalysisKind) -> Vec<String> {
+        let mut photos = self.selected_photos();
+        if photos.is_empty() && kind == AnalysisKind::Describe {
+            photos.extend(self.action_source());
+        }
+        one_per_pair(photos)
+    }
+
+    /// The size and time the list holds of `photo`.
+    fn analysis_stat(&self, photo: &str) -> Option<FileStat> {
+        let entry = self.catalog.find(photo)?;
+        Some(FileStat {
+            length: u64::try_from(entry.length?).ok()?,
+            last_write_utc: entry.last_write_utc?,
+        })
+    }
+
+    fn analysis_items(&self, photos: &[String]) -> Vec<AnalysisItem> {
+        photos
+            .iter()
+            .filter_map(|path| {
+                Some(AnalysisItem {
+                    path: path.clone(),
+                    stat: self.analysis_stat(path)?,
+                })
+            })
+            .collect()
+    }
+
+    fn analysis_ask(&self, question: &AnalysisQuestion<'_>) -> bool {
+        let code = self.language();
+        self.dialog_service.show_confirmation(
+            &analysis_texts::question_title(&code),
+            &analysis_texts::question(&code, question),
+        )
+    }
+
+    /// "Describe" or "Compare": the question, and after a yes the run.
+    pub fn analysis_start(&mut self, kind: AnalysisKind) -> ChangeSet {
+        self.analysis_start_asking(kind, |vm, question| vm.analysis_ask(question))
+    }
+
+    /// [`analysis_start`](Self::analysis_start) with the question put by `ask`. For tests: a dialog cannot reach the
+    /// window, but what its nested loop may change has to be noticed.
+    #[doc(hidden)]
+    pub fn analysis_start_asking(
+        &mut self,
+        kind: AnalysisKind,
+        ask: impl FnOnce(&mut Self, &AnalysisQuestion<'_>) -> bool,
+    ) -> ChangeSet {
+        let Some(backend) = self.analysis_backend() else {
+            return ChangeSet::default();
+        };
+        if self.analysis_busy() {
+            return self.show_operation_busy();
+        }
+        let Some(settings) = self
+            .analysis
+            .settings
+            .as_ref()
+            .map(|file| file.settings.clone())
+            .filter(|settings| settings.enabled)
+        else {
+            return ChangeSet::default();
+        };
+        let code = self.language();
+        let secret = match self.analysis.key {
+            KeyState::Found(Some(secret)) => secret,
+            KeyState::Found(None) => return self.analysis_tell(analysis_texts::no_key(&code)),
+            KeyState::Problem(problem) => {
+                return self.analysis_tell(analysis_texts::secret_problem(&code, problem));
+            }
+            KeyState::Unknown => return ChangeSet::default(),
+        };
+        let targets = self.analysis_targets(kind);
+        if kind == AnalysisKind::Compare && !(COMPARE_MIN..=COMPARE_MAX).contains(&targets.len()) {
+            return self.analysis_tell(analysis_texts::compare_needs(&code));
+        }
+        let items = self.analysis_items(&targets);
+        let left_out = targets.len().saturating_sub(items.len());
+        let limit = settings.limit_nano();
+        let language = AnswerLanguage::from_ui_code(&code);
+        let job = AnalysisJob {
+            kind,
+            model: settings.model,
+            language,
+            secret,
+            items: items.clone(),
+            limit,
+        };
+        let epoch = self.folder_load_epoch;
+        let folder_before = self.clock.current_folder();
+        let consent = match AnalysisConsent::ask(job, |question: &AnalysisQuestion<'_>| ask(self, question)) {
+            Ok(Some(consent)) => consent,
+            Ok(None) => return ChangeSet::default(),
+            Err(refusal) => return self.analysis_tell(analysis_texts::refusal(&code, refusal, limit)),
+        };
+        // The dialog ran a nested loop.
+        if self.analysis_busy()
+            || self.clock.current_folder() != folder_before
+            || epoch != self.folder_load_epoch
+            || self.analysis.settings.as_ref().map(|file| &file.settings) != Some(&settings)
+            || self.analysis.key != KeyState::Found(Some(secret))
+            || self.analysis_targets(kind) != targets
+            || self.analysis_items(&targets) != items
+        {
+            return self.analysis_tell(analysis_texts::changed_list(&code));
+        }
+
+        let held: Vec<_> = items
+            .iter()
+            .filter_map(|item| self.held_look(&item.path).map(|look| (item.path.clone(), look)))
+            .collect();
+        let id = self.analysis.take_id();
+        let cancel = CancelToken::new();
+        for item in &items {
+            self.analysis.failures.remove(&ignore_case_key(&item.path));
+        }
+        self.analysis.last_run = items.iter().map(|item| item.path.clone()).collect();
+        if kind == AnalysisKind::Compare {
+            self.analysis.comparison = None;
+        }
+        self.analysis.note = (left_out > 0).then(|| analysis_texts::left_out(&code, left_out));
+        self.analysis.running = Some(Running {
+            id,
+            cancel: cancel.clone(),
+            model: settings.model,
+            language,
+            limit,
+            items: items
+                .into_iter()
+                .map(|item| RunItem {
+                    path: item.path,
+                    sent: item.stat,
+                    now: item.stat,
+                })
+                .collect(),
+            left_out,
+            stage: RunStage::Preparing,
+            done: 0,
+            spent: 0,
+            unsaved: 0,
+        });
+        let inbox = self.inbox.clone();
+        self.runner.run(
+            RUN_THREAD,
+            Box::new(move || {
+                run(RunInput { consent, held }, &backend, &cancel, &|event| {
+                    inbox.send(MainEvent::Analysis(AnalysisEvent::Run { id, event }));
+                });
+            }),
+        );
+        let text = self.analysis.note.clone().unwrap_or_default();
+        let mut result = self.set_status_text(&text);
+        result.merge(self.analysis_changed());
+        result
+    }
+
+    /// Asks the run to stop; a request that was sent is still billed.
+    pub fn analysis_cancel(&mut self) -> ChangeSet {
+        self.stop_analysis();
+        ChangeSet::default()
+    }
+
+    /// For a closing window: it does not wait for the run.
+    pub(super) fn stop_analysis(&self) {
+        if let Some(run) = &self.analysis.running {
+            run.cancel.cancel();
+        }
+    }
+
+    pub(super) fn handle_analysis_event(&mut self, event: AnalysisEvent) -> ChangeSet {
+        match event {
+            AnalysisEvent::Settings { file, failed } => {
+                self.analysis.pending_settings = self.analysis.pending_settings.saturating_sub(1);
+                let writable = file.is_writable();
+                self.analysis.settings = Some(*file);
+                if failed {
+                    let code = self.language();
+                    let text = if writable {
+                        analysis_texts::settings_not_saved(&code)
+                    } else {
+                        analysis_texts::settings_damaged(&code)
+                    };
+                    return self.analysis_tell(text);
+                }
+            }
+            AnalysisEvent::Results { load, results } => {
+                if self.analysis.results_load != Some(load) {
+                    return ChangeSet::default();
+                }
+                self.analysis.results_load = None;
+                for result in results.into_iter().flatten() {
+                    // What a run brought meanwhile is newer.
+                    self.analysis
+                        .results
+                        .entry(ignore_case_key(&result.path))
+                        .or_insert(result);
+                }
+            }
+            AnalysisEvent::Key { check, found } => {
+                if self.analysis.key_check != Some(check) {
+                    return ChangeSet::default();
+                }
+                self.analysis.key_check = None;
+                self.analysis.key = match found {
+                    Ok(kind) => KeyState::Found(kind),
+                    Err(problem) => KeyState::Problem(problem),
+                };
+            }
+            AnalysisEvent::Written => {
+                self.analysis_written();
+                return ChangeSet::default();
+            }
+            AnalysisEvent::Run { id, event } => {
+                if self.analysis.running.as_ref().is_none_or(|run| run.id != id) {
+                    return ChangeSet::default();
+                }
+                return self.handle_run_event(event);
+            }
+        }
+        self.analysis_changed()
+    }
+
+    fn handle_run_event(&mut self, event: RunEvent) -> ChangeSet {
+        match event {
+            RunEvent::Stage { stage, .. } => {
+                if let Some(run) = self.analysis.running.as_mut() {
+                    run.stage = stage;
+                }
+            }
+            RunEvent::Item { index, outcome } => self.analysis_item(index, outcome),
+            RunEvent::Compared(comparison) => {
+                if let Some(run) = self.analysis.running.as_mut() {
+                    run.done = run.items.len();
+                    self.analysis.comparison = Some(Compared {
+                        paths: run.items.iter().map(|item| item.path.clone()).collect(),
+                        comparison,
+                    });
+                }
+            }
+            RunEvent::Spent(nano) => {
+                if let Some(run) = self.analysis.running.as_mut() {
+                    run.spent = nano;
+                }
+            }
+            RunEvent::Ended(end) => return self.analysis_ended(&end),
+        }
+        self.analysis_changed()
+    }
+
+    fn analysis_item(&mut self, index: usize, outcome: ItemOutcome) {
+        let Some(backend) = self.analysis_backend() else {
+            return;
+        };
+        let Some(run) = self.analysis.running.as_mut() else {
+            return;
+        };
+        let Some(item) = run.items.get(index) else {
+            return;
+        };
+        let (path, sent, now) = (item.path.clone(), item.sent, item.now);
+        let key = ignore_case_key(&path);
+        match outcome {
+            ItemOutcome::Described {
+                description,
+                cost,
+                stored,
+            } => {
+                run.done = run.done.saturating_add(1);
+                if !stored {
+                    run.unsaved = run.unsaved.saturating_add(1);
+                }
+                let language = match run.language {
+                    AnswerLanguage::English => "en",
+                    AnswerLanguage::Vietnamese => "vi",
+                };
+                let result = StoredResult {
+                    path: path.clone(),
+                    length: now.length,
+                    modified: now.last_write_utc.to_json(),
+                    model: run.model.id().to_owned(),
+                    at: backend.clock.utc_now().to_json(),
+                    language: language.to_owned(),
+                    description,
+                    cost: cost.unwrap_or(0),
+                    applied_keywords: false,
+                    applied_rating: false,
+                };
+                self.analysis.failures.remove(&key);
+                self.analysis.unticked.remove(&key);
+                self.analysis.results.insert(key, result);
+                // The run kept it under the stat it read; a rating was written into the file meanwhile.
+                if stored && now != sent {
+                    self.analysis_store(StoreOp::Restat {
+                        path,
+                        before: sent,
+                        after: now,
+                    });
+                }
+            }
+            ItemOutcome::Failed(ItemFailure::NotTried) => {}
+            ItemOutcome::Failed(failure) => {
+                run.done = run.done.saturating_add(1);
+                self.analysis.failures.insert(key, failure);
+            }
+        }
+    }
+
+    fn analysis_ended(&mut self, end: &RunEnd) -> ChangeSet {
+        let Some(run) = self.analysis.running.take() else {
+            return ChangeSet::default();
+        };
+        let code = self.language();
+        let stop = end
+            .stopped
+            .and_then(|reason| analysis_texts::stop(&code, reason, run.limit));
+        let failed = end.stopped.is_some_and(|reason| reason != StopReason::Canceled) || run.unsaved > 0;
+        let parts = [
+            (run.left_out > 0).then(|| analysis_texts::left_out(&code, run.left_out)),
+            stop,
+            Some(analysis_texts::end(&code, end)),
+            (run.unsaved > 0).then(|| analysis_texts::not_saved(&code, run.unsaved)),
+        ];
+        let text = parts.into_iter().flatten().collect::<Vec<_>>().join(" ");
+        let mut result = if failed {
+            self.set_failure_status(&text)
+        } else {
+            self.set_status_text(&text)
+        };
+        self.analysis.note = Some(text);
+        result.merge(self.analysis_changed());
+        result
+    }
+
+    /// A write of this window changed the stat of `path`, not its pixels: what was made for `before` stays good.
+    pub(super) fn analysis_file_rewritten(&mut self, path: &str, before: FileStat, after: FileStat) {
+        if self.analysis.setup.is_none() {
+            return;
+        }
+        if let Some(run) = self.analysis.running.as_mut() {
+            for item in &mut run.items {
+                if item.now == before && eq_ignore_case(&item.path, path) {
+                    item.now = after;
+                }
+            }
+        }
+        if let Some(result) = self.analysis.results.get_mut(&ignore_case_key(path))
+            && result.matches(&before)
+        {
+            result.length = after.length;
+            result.modified = after.last_write_utc.to_json();
+        }
+        self.analysis_store(StoreOp::Restat {
+            path: path.to_owned(),
+            before,
+            after,
+        });
+    }
+
+    /// The result of `photo` while the file is still the one that was described.
+    fn analysis_result(&self, photo: &str) -> Option<&StoredResult> {
+        let stat = self.analysis_stat(photo)?;
+        self.analysis
+            .results
+            .get(&ignore_case_key(photo))
+            .filter(|result| result.matches(&stat))
+    }
+
+    /// The keys of the keywords `photo` has, as far as they are known.
+    fn analysis_present_words(&self, photo: &str) -> HashSet<String> {
+        let shown = self.metadata_value(photo).keywords;
+        let indexed = (self.photo_info_read(photo) != PhotoInfoRead::Known)
+            .then(|| self.indexed_keywords(photo))
+            .flatten();
+        shown
+            .iter()
+            .chain(indexed.iter().flat_map(|words| words.iter()))
+            .map(|word| ignore_case_key(word))
+            .collect()
+    }
+
+    /// The ticked words of the result of `photo` that it does not have yet, with the spelling of the folder.
+    fn analysis_new_words(&self, photo: &str, folder: &[(String, usize)]) -> Vec<String> {
+        let Some(result) = self.analysis_result(photo) else {
+            return Vec::new();
+        };
+        let present = self.analysis_present_words(photo);
+        let unticked = self.analysis.unticked.get(&ignore_case_key(photo));
+        result
+            .description
+            .keywords
+            .iter()
+            .filter(|word| {
+                let key = ignore_case_key(word);
+                !present.contains(&key) && unticked.is_none_or(|unticked| !unticked.contains(&key))
+            })
+            .map(|word| {
+                folder
+                    .iter()
+                    .find(|(spelling, _)| eq_ignore_case(spelling, word))
+                    .map_or_else(|| word.clone(), |(spelling, _)| spelling.clone())
+            })
+            .collect()
+    }
+
+    fn analysis_rating(&self, photo: &str) -> Option<Rating> {
+        self.analysis_result(photo)
+            .and_then(|result| Rating::new(result.description.rating))
+    }
+
+    pub fn analysis_toggle_keyword(&mut self, photo: &str, word: &str) -> ChangeSet {
+        if self.analysis_result(photo).is_none() {
+            return ChangeSet::default();
+        }
+        let words = self.analysis.unticked.entry(ignore_case_key(photo)).or_default();
+        let word = ignore_case_key(word);
+        if !words.remove(&word) {
+            words.insert(word);
+        }
+        self.analysis_changed()
+    }
+
+    /// Marks the results of `photos` as applied, here and in the store.
+    fn analysis_mark(&mut self, photos: &[String], keywords: bool, rating: bool) -> ChangeSet {
+        for path in photos {
+            if let Some(result) = self.analysis.results.get_mut(&ignore_case_key(path)) {
+                result.applied_keywords |= keywords;
+                result.applied_rating |= rating;
+                self.analysis_store(StoreOp::Mark {
+                    path: path.clone(),
+                    keywords,
+                    rating,
+                });
+            }
+        }
+        self.analysis_changed()
+    }
+
+    /// A write of `photo` failed: when it was the one of its result, that is not applied any more.
+    pub(super) fn analysis_not_applied(&mut self, photo: &str, change: &XmpChange) -> ChangeSet {
+        let Some(result) = self.analysis.results.get_mut(&ignore_case_key(photo)) else {
+            return ChangeSet::default();
+        };
+        let keywords = result.applied_keywords && matches!(change, XmpChange::Keywords(_));
+        let rating = result.applied_rating && matches!(change, XmpChange::Rating(_));
+        if !keywords && !rating {
+            return ChangeSet::default();
+        }
+        result.applied_keywords &= !keywords;
+        result.applied_rating &= !rating;
+        self.analysis_store(StoreOp::Unmark {
+            path: photo.to_owned(),
+            keywords,
+            rating,
+        });
+        self.analysis_changed()
+    }
+
+    fn analysis_apply(&mut self, photo: &str, change: XmpChange) -> ChangeSet {
+        let keywords = matches!(change, XmpChange::Keywords(_));
+        match self.apply_to_photo(photo, change) {
+            NamedApply::Started(mut result) => {
+                result.merge(self.analysis_mark(&[photo.to_owned()], keywords, !keywords));
+                result
+            }
+            NamedApply::Refused(result) => result,
+        }
+    }
+
+    /// Adds the ticked keywords of the result to `photo`.
+    pub fn analysis_apply_keywords(&mut self, photo: &str) -> ChangeSet {
+        let words = self.analysis_new_words(photo, &self.folder_keywords());
+        if words.is_empty() {
+            return ChangeSet::default();
+        }
+        self.analysis_apply(photo, XmpChange::Keywords(KeywordEdit::adding(words)))
+    }
+
+    /// Writes the rating of the result to `photo`.
+    pub fn analysis_apply_rating(&mut self, photo: &str) -> ChangeSet {
+        match self.analysis_rating(photo) {
+            Some(rating) => self.analysis_apply(photo, XmpChange::Rating(rating)),
+            None => ChangeSet::default(),
+        }
+    }
+
+    fn analysis_apply_each(&mut self, changes: Vec<(String, XmpChange)>, question: EachQuestion) -> ChangeSet {
+        if changes.is_empty() {
+            return ChangeSet::default();
+        }
+        let photos: Vec<String> = changes.iter().map(|(photo, _)| photo.clone()).collect();
+        match self.apply_to_each(changes, question) {
+            NamedApply::Started(mut result) => {
+                let keywords = question == EachQuestion::Keywords;
+                result.merge(self.analysis_mark(&photos, keywords, !keywords));
+                result
+            }
+            NamedApply::Refused(result) => result,
+        }
+    }
+
+    /// The keywords of every result of the last run, with one question and one Undo.
+    pub fn analysis_apply_all_keywords(&mut self) -> ChangeSet {
+        let folder = self.folder_keywords();
+        let changes = self
+            .analysis
+            .last_run
+            .iter()
+            .filter_map(|photo| {
+                let words = self.analysis_new_words(photo, &folder);
+                (!words.is_empty()).then(|| (photo.clone(), XmpChange::Keywords(KeywordEdit::adding(words))))
+            })
+            .collect();
+        self.analysis_apply_each(changes, EachQuestion::Keywords)
+    }
+
+    /// The ratings of every result of the last run, with one question and one Undo.
+    pub fn analysis_apply_all_ratings(&mut self) -> ChangeSet {
+        let changes = self
+            .analysis
+            .last_run
+            .iter()
+            .filter_map(|photo| Some((photo.clone(), XmpChange::Rating(self.analysis_rating(photo)?))))
+            .collect();
+        self.analysis_apply_each(changes, EachQuestion::Ratings)
+    }
+
+    /// Selects a photo of the comparison, as a click on its thumbnail does.
+    pub fn analysis_show(&mut self, photo: &str) -> ChangeSet {
+        self.show_photo(photo, self.folder_load_epoch)
+    }
+
+    /// Removes what is kept of `photo`, or of every photo.
+    pub fn analysis_forget(&mut self, photo: Option<&str>) -> ChangeSet {
+        if self.analysis.setup.is_none() {
+            return ChangeSet::default();
+        }
+        match photo {
+            Some(photo) => {
+                let key = ignore_case_key(photo);
+                self.analysis.results.remove(&key);
+                self.analysis.failures.remove(&key);
+                self.analysis.unticked.remove(&key);
+            }
+            None => {
+                self.analysis.results.clear();
+                self.analysis.failures.clear();
+                self.analysis.unticked.clear();
+                self.analysis.comparison = None;
+            }
+        }
+        self.analysis_store(StoreOp::Forget(photo.map(|photo| vec![photo.to_owned()])));
+        self.analysis_changed()
+    }
+
+    fn analysis_description(&self, photo: &str, result: &StoredResult) -> AnalysisDescriptionView {
+        let present = self.analysis_present_words(photo);
+        let unticked = self.analysis.unticked.get(&ignore_case_key(photo));
+        let Description {
+            title,
+            caption,
+            keywords,
+            technical,
+            aesthetic,
+            rating,
+        } = result.description.clone();
+        AnalysisDescriptionView {
+            title,
+            caption,
+            keywords: keywords
+                .into_iter()
+                .map(|word| {
+                    let key = ignore_case_key(&word);
+                    AnalysisKeywordView {
+                        ticked: unticked.is_none_or(|unticked| !unticked.contains(&key)),
+                        present: present.contains(&key),
+                        word,
+                    }
+                })
+                .collect(),
+            technical,
+            aesthetic,
+            rating,
+            applied_keywords: result.applied_keywords,
+            applied_rating: result.applied_rating,
+        }
+    }
+
+    /// What a panel shows; `None` without a backend.
+    pub fn analysis_view(&self) -> Option<AnalysisView> {
+        self.analysis.setup.as_ref()?;
+        let code = self.language();
+        let file = self.analysis.settings.as_ref();
+        let state = if let Some(run) = &self.analysis.running {
+            AnalysisViewState::Running {
+                done: run.done,
+                total: run.items.len(),
+                stage: analysis_texts::stage(&code, run.stage),
+                spent: analysis_texts::money(&code, run.spent),
+            }
+        } else {
+            match (file.map(|file| &file.settings), self.analysis.key) {
+                (Some(settings), _) if !settings.enabled => AnalysisViewState::Off,
+                (None, _) | (_, KeyState::Unknown) => AnalysisViewState::Loading,
+                (_, KeyState::Problem(problem)) => {
+                    AnalysisViewState::KeyProblem(analysis_texts::secret_problem(&code, problem))
+                }
+                (_, KeyState::Found(None)) => AnalysisViewState::NoKey {
+                    help: analysis_texts::key_help(&code),
+                    command: analysis_texts::KEY_COMMAND,
+                },
+                (Some(settings), KeyState::Found(Some(_))) => {
+                    let count = self.analysis_targets(AnalysisKind::Describe).len();
+                    let likely = estimate(AnalysisKind::Describe, settings.model, LONG_EDGE, count);
+                    AnalysisViewState::Ready {
+                        count,
+                        model: settings.model,
+                        price: analysis_texts::price_line(&code, likely),
+                        limit: analysis_texts::money(&code, settings.limit_nano()),
+                    }
+                }
+            }
+        };
+        let photo = self.action_source().and_then(|path| {
+            let result = self
+                .analysis_result(&path)
+                .map(|result| self.analysis_description(&path, result));
+            let failure = self
+                .analysis
+                .failures
+                .get(&ignore_case_key(&path))
+                .map(|&failure| analysis_texts::item_failure(&code, failure));
+            (result.is_some() || failure.is_some()).then_some(AnalysisPhotoView { path, result, failure })
+        });
+        let (comparison, summary) = match &self.analysis.comparison {
+            Some(compared) => (
+                compared
+                    .comparison
+                    .ranking
+                    .iter()
+                    .filter_map(|ranked| {
+                        Some(AnalysisRow {
+                            path: compared.paths.get(ranked.photo)?.clone(),
+                            reason: ranked.reason.clone(),
+                        })
+                    })
+                    .collect(),
+                compared.comparison.summary.clone(),
+            ),
+            None => (Vec::new(), String::new()),
+        };
+        Some(AnalysisView {
+            state,
+            settings: file.map(|file| file.settings.clone()),
+            damaged: file
+                .is_some_and(|file| !file.is_writable())
+                .then(|| analysis_texts::settings_damaged(&code)),
+            photo,
+            comparison,
+            summary,
+            note: self.analysis.note.clone(),
+        })
+    }
+}

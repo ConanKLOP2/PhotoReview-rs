@@ -214,6 +214,8 @@ impl MainViewModel {
         self.cancel_export();
         // Rust-only: nor a blend.
         self.cancel_merge();
+        // Rust-only: nor a photo analysis.
+        self.stop_analysis();
         // Rust-only (multi-select): nor the rest of a batch.
         self.close_batch();
         // Rust-only: nor a library search or scan.

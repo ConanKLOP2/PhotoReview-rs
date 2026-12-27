@@ -24,6 +24,7 @@
 //! | `versions` | Rust-only: the stored versions of the edits of the photo in edit mode |
 //! | `ai` | Rust-only: the AI masks and their model files |
 //! | `assistant` | Rust-only: assistant access (MCP) to chosen folders |
+//! | `analysis` | Rust-only: the photo analysis by a hosted model |
 //! | `removal` | Rust-only: the Remove tool |
 //! | `blemishes` | Rust-only: "Find blemishes" of the spot tool |
 //! | `batch` | Rust-only (multi-select): the Delete of the selected photos and its Undo |
@@ -34,6 +35,7 @@
 //! | `thumbnails` | Rust-only (W7): the thumbnails and badges of the workspace cells |
 
 mod ai;
+mod analysis;
 mod assistant;
 mod batch;
 mod batch_collection;
@@ -73,6 +75,10 @@ mod workspace;
 pub use ai::{
     AiClock, AiDeps, AiEvent, AiNoiseView, AiOfferView, AiPanelView, AiPicture, AiPrepareError, AiProgressView,
     DEFAULT_NOISE_STRENGTH, StoredPicture,
+};
+pub use analysis::{
+    AnalysisDescriptionView, AnalysisEvent, AnalysisKeywordView, AnalysisPhotoView, AnalysisRow, AnalysisView,
+    AnalysisViewState,
 };
 pub use assistant::{
     AssistantChange, AssistantDeps, AssistantEvent, AssistantRequest, AssistantSaved, AssistantStore, AssistantView,

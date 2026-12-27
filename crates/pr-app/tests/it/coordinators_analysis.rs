@@ -502,6 +502,7 @@ fn two_photos_are_two_calls_in_order_and_the_results_are_kept() {
             RunEvent::Stage { request, stage } => format!("{request} {stage:?}"),
             RunEvent::Item { index, .. } => format!("item {index}"),
             RunEvent::Compared(_) => "compared".to_owned(),
+            RunEvent::Spent(nano) => format!("spent {nano}"),
             RunEvent::Ended(_) => "ended".to_owned(),
         })
         .collect();
@@ -510,9 +511,11 @@ fn two_photos_are_two_calls_in_order_and_the_results_are_kept() {
         [
             "0 Preparing",
             "0 Sending",
+            "spent 6000000",
             "item 0",
             "1 Preparing",
             "1 Sending",
+            "spent 12000000",
             "item 1",
             "ended"
         ]

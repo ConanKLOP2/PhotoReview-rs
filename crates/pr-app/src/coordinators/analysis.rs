@@ -152,6 +152,8 @@ pub enum RunEvent {
         outcome: ItemOutcome,
     },
     Compared(Comparison),
+    /// What the settled requests cost so far, in nano-dollars.
+    Spent(u64),
     /// Always the last event.
     Ended(RunEnd),
 }
@@ -560,6 +562,7 @@ impl Run<'_> {
         self.consent.settle(request, billing);
         self.unknown |= billing == Billing::Unknown;
         self.open = None;
+        (self.report)(RunEvent::Spent(self.consent.spent()));
     }
 
     fn stage(&self, request: usize, stage: RunStage) {
