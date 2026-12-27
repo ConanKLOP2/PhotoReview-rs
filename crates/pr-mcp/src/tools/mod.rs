@@ -1,6 +1,8 @@
 //! Rust-only, no C# counterpart: the tools, their listing and the shape of their answers.
 
 mod collections;
+mod marks;
+mod members;
 mod photos;
 mod preview;
 mod status;
@@ -52,6 +54,23 @@ impl ToolSpec {
         }
     }
 
+    /// A tool that changes marks or collections. Repeating a call changes nothing more.
+    fn writing(
+        name: &'static str,
+        title: &'static str,
+        description: &'static str,
+        destructive: bool,
+        input_schema: Value,
+        output_schema: Value,
+    ) -> Self {
+        Self {
+            read_only: false,
+            destructive,
+            writes: true,
+            ..Self::reading(name, title, description, input_schema, output_schema)
+        }
+    }
+
     pub fn listing(&self) -> Value {
         let mut listing = json!({
             "name": self.name,
@@ -84,6 +103,10 @@ pub fn specs() -> &'static [ToolSpec] {
             preview::spec(),
             collections::list_spec(),
             collections::get_spec(),
+            marks::set_spec(),
+            marks::keywords_spec(),
+            members::add_spec(),
+            members::remove_spec(),
         ]
     });
     &TOOLS
@@ -123,6 +146,8 @@ impl Refusal {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ToolReply {
     Json(Value),
+    /// An error result that still tells what became of each photo: not one could be tried.
+    Untried(Value),
     Picture {
         json: Value,
         jpeg: Vec<u8>,
@@ -150,6 +175,7 @@ impl ToolReply {
         let text = |value: &Value| json!({"type": "text", "text": value.to_string()});
         match self {
             Self::Json(json) => json!({"content": [text(&json)], "structuredContent": json}),
+            Self::Untried(json) => json!({"content": [text(&json)], "structuredContent": json, "isError": true}),
             Self::Picture { json, jpeg } => {
                 let image = json!({"type": "image", "data": base64::encode(&jpeg), "mimeType": "image/jpeg"});
                 json!({"content": [image, text(&json)], "structuredContent": json})
@@ -203,6 +229,10 @@ pub(crate) fn call(
         preview::NAME => Some(preview::run(services, limits, arguments)),
         collections::LIST_NAME => Some(collections::list_collections(services, arguments)),
         collections::GET_NAME => Some(collections::get_collection(services, arguments)),
+        marks::SET_NAME => Some(marks::set_marks(services, limits, arguments)),
+        marks::KEYWORDS_NAME => Some(marks::edit_keywords(services, limits, arguments)),
+        members::ADD_NAME => Some(members::add_to_collection(services, limits, arguments)),
+        members::REMOVE_NAME => Some(members::remove_from_collection(services, limits, arguments)),
         _ => None,
     }
 }

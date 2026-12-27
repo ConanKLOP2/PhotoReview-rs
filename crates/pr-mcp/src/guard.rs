@@ -94,13 +94,22 @@ impl<'a> Guard<'a> {
     /// # Errors
     /// See [`GuardError`].
     pub fn photo(&self, path: &str) -> Result<GuardedPath, GuardError> {
+        let photo = self.member(path)?;
+        if !self.file_system.file_exists(photo.as_path()) {
+            return Err(GuardError::NotFound);
+        }
+        Ok(photo)
+    }
+
+    /// [`photo`](Self::photo) for a file that may be gone, as a member of a collection may be.
+    ///
+    /// # Errors
+    /// See [`GuardError`].
+    pub fn member(&self, path: &str) -> Result<GuardedPath, GuardError> {
         let (path, listed) = self.listed(path)?;
         self.resolve_inside(&path, &listed)?;
         if !is_supported_with(&path, true, true) {
             return Err(GuardError::NotAPhoto);
-        }
-        if !self.file_system.file_exists(Path::new(&path)) {
-            return Err(GuardError::NotFound);
         }
         Ok(GuardedPath(PathBuf::from(path)))
     }
