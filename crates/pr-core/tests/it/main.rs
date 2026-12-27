@@ -48,6 +48,7 @@ mod file_actions_carry_recycle;
 mod file_actions_carry_rename;
 mod file_actions_compaction;
 mod file_actions_companions;
+mod file_actions_copy_ownership;
 mod file_actions_data_safety_mutation;
 mod file_actions_destination_policy;
 mod file_actions_duplicates;

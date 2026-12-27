@@ -53,6 +53,8 @@ impl ShellStartup {
     pub fn run<S: AsRef<str>>(args: &[S], options: ShellStartupOptions) -> i32 {
         // Before any worker starts, so every sidecar listing of the run uses the same lister.
         install_filtered_lister(pr_platform_win::filtered_listing::list_filtered);
+        // Before any file action: a rollback removes only copies whose identity this gave it.
+        pr_platform_win::owned_copy::install();
         let log = global_log();
         let launch = ShellLaunch::parse(args, &PhysicalFileSystem, &*log);
         let args: Vec<String> = args.iter().map(|arg| arg.as_ref().to_owned()).collect();

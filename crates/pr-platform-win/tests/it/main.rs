@@ -48,6 +48,7 @@ mod mut3_wic_decoder_proofs;
 mod mut6_cache_image;
 mod mut7_wic_decoder_orientation;
 mod mut7_wic_decoder_proofs;
+mod owned_copy;
 mod physical_memory;
 mod preview_cache_wic;
 mod rc_dialogs_startup_dialogs;

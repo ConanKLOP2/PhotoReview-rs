@@ -7,7 +7,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::abstractions::{AppendStream, CopyCreationProof, FileStat, FileSystem, ReadSeek, SkippedEntry};
+use crate::abstractions::{
+    AppendStream, CopyCreationProof, FileIdentity, FileStat, FileSystem, ReadSeek, SkippedEntry,
+};
 
 /// Counts metadata queries (C# `ReviewMetrics.RecordStat`). `ReviewMetrics` implements it; any `Fn()` closure does
 /// too, so tests can pass a counter.
@@ -86,6 +88,10 @@ impl FileSystem for CountingFileSystem {
 
     fn delete(&self, path: &Path) -> io::Result<()> {
         self.inner.delete(path)
+    }
+
+    fn delete_created_copy(&self, path: &Path, identity: Option<FileIdentity>, created: &FileStat) -> io::Result<bool> {
+        self.inner.delete_created_copy(path, identity, created)
     }
 
     fn open_read_shared(&self, path: &Path, buffer_size: usize) -> io::Result<Box<dyn ReadSeek>> {

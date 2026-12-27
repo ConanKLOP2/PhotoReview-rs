@@ -7,8 +7,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use pr_core::abstractions::{AppendStream, CopyCreationProof, FileStat, FileSystem, ReadSeek, SkippedEntry};
+use pr_core::abstractions::{
+    AppendStream, CopyCreationProof, FileIdentity, FileStat, FileSystem, ReadSeek, SkippedEntry,
+};
 use pr_core::io::counting::{CountingFileSystem, StatCounter};
+use pr_core::time::DateTimeUtc;
 use pr_test_support::{FakeFileSystem, FsOp};
 
 fn counter() -> (Arc<AtomicU64>, Arc<dyn StatCounter>) {
@@ -239,6 +242,10 @@ impl FileSystem for RecordingFs {
         self.record("delete");
         Ok(())
     }
+    fn delete_created_copy(&self, _: &Path, _: Option<FileIdentity>, _: &FileStat) -> io::Result<bool> {
+        self.record("delete_created_copy");
+        Ok(true)
+    }
     fn open_read_shared(&self, _: &Path, _: usize) -> io::Result<Box<dyn ReadSeek>> {
         self.record("open_read_shared");
         Ok(Box::new(io::Cursor::new(Vec::new())))
@@ -340,6 +347,13 @@ fn counting_file_system_forwards_every_method_to_the_inner_file_system() {
         fs.try_copy_new(&a, &b).unwrap();
     });
     check("delete", &|| fs.delete(&a).unwrap());
+    check("delete_created_copy", &|| {
+        let stat = FileStat {
+            length: 1,
+            last_write_utc: DateTimeUtc::MIN,
+        };
+        fs.delete_created_copy(&a, None, &stat).unwrap();
+    });
     check("open_read_shared", &|| {
         fs.open_read_shared(&a, 16).unwrap();
     });
