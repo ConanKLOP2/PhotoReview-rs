@@ -233,8 +233,23 @@ impl AnalysisResults {
         })
     }
 
+    /// Takes back what [`mark_applied`](Self::mark_applied) recorded, for a write that failed afterwards.
+    pub fn mark_not_applied(&self, path: &str, keywords: bool, rating: bool) -> Result<(), StoreError> {
+        let marks = [(APPLIED_KEYWORDS, keywords), (APPLIED_RATING, rating)];
+        self.change_entry(path, |item| {
+            let mut changed = false;
+            for (name, _) in marks.into_iter().filter(|(_, clear)| *clear) {
+                if item.get(name).and_then(Value::as_bool) == Some(true) {
+                    item.insert(name.into(), false.into());
+                    changed = true;
+                }
+            }
+            changed
+        })
+    }
+
     /// Records that the keywords or the rating of the result of `path` were written to the photo. A mark is only set
-    /// here; a new [`put`](Self::put) replaces it.
+    /// here; [`mark_not_applied`](Self::mark_not_applied) clears it and a new [`put`](Self::put) replaces it.
     pub fn mark_applied(&self, path: &str, keywords: bool, rating: bool) -> Result<(), StoreError> {
         let marks = [(APPLIED_KEYWORDS, keywords), (APPLIED_RATING, rating)];
         self.change_entry(path, |item| {

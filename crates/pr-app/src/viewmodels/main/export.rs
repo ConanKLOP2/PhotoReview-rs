@@ -564,7 +564,7 @@ impl MainViewModel {
     }
 
     /// What is on screen: a recipe not stored yet, else the look this window read or set, wins over the saved one.
-    fn held_look(&self, photo: &str) -> Option<EditLook> {
+    pub(super) fn held_look(&self, photo: &str) -> Option<EditLook> {
         self.unsaved_edit(photo)
             .map(|recipe| EditLook::of(&recipe))
             .or_else(|| self.presenter.window_look(photo))

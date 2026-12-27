@@ -554,6 +554,11 @@ impl MainViewModel {
             metadata.add_idle_waiter(waiter);
             return false;
         }
+        // Rust-only: the analysis results are being written.
+        if self.analysis_outstanding() {
+            self.hold_for_analysis(waiter);
+            return false;
+        }
         // Rust-only (E6): a running export holds the waiter until its `Done`.
         if self.is_exporting() {
             self.keep_export_waiter(waiter);
@@ -1229,6 +1234,8 @@ impl MainViewModel {
         if merging {
             self.cancel_merge();
         }
+        // Rust-only: a photo analysis is cancelled; the close does not wait for it.
+        self.stop_analysis();
         // Rust-only: a library scan is stopped, and the close waits until it has written what it holds.
         let library = self.library_outstanding();
         if library {
@@ -1242,6 +1249,8 @@ impl MainViewModel {
             self.metadata_outstanding()
                 || self.collections_outstanding()
                 || self.searches_outstanding()
+                // Rust-only: a paid result must not be left with a stale stat, nor a forgotten one on disk.
+                || self.analysis_outstanding()
                 || self.edit_outstanding()
                 || self.edit_retry_waiting()
                 // Rust-only (W4).

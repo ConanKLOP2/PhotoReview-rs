@@ -723,6 +723,7 @@ impl MainViewModel {
             rewrites.note(path, before, after);
         }
         self.ai_file_rewritten(path, before, after);
+        self.analysis_file_rewritten(path, before, after);
         let mut result = ChangeSet::default();
         match self.presenter.restat_cached_path(path, before, after) {
             Ok(changes) => result.merge(self.finish_presenter_call(changes)),
@@ -957,6 +958,9 @@ impl MainViewModel {
             {
                 self.forget_after_write(in_batch, not_saved.photo.clone(), not_saved.change.clone());
             }
+            if !not_saved.undo && !matches!(not_saved.failure, MetadataFailure::Partly { .. }) {
+                result.merge(self.analysis_not_applied(&not_saved.photo, &not_saved.change));
+            }
             let text = self.with_ctx(|ctx| not_saved.message(ctx.texts.code()));
             self.log.error(&text, None);
             if self.close_deferred.get() {
@@ -1012,6 +1016,7 @@ impl MainViewModel {
             || self.collections_outstanding()
             || self.edit_outstanding()
             || self.workspace_outstanding()
+            || self.analysis_outstanding()
         {
             return;
         }
