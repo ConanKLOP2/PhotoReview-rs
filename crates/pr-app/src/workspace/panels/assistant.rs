@@ -24,6 +24,7 @@ const NONE: [u32; 3] = [0x6000_0009, 0x6000_000A, 0x6000_000B];
 const MISSING_EXE: [u32; 3] = [0x6000_000C, 0x6000_000D, 0x6000_000E];
 const PROBLEM: [u32; 3] = [0x6000_000F, 0x6000_0010, 0x6000_0011];
 const DAMAGED: [u32; 3] = [0x6000_0012, 0x6000_0013, 0x6000_0014];
+const RATINGS_OFF: [u32; 3] = [0x6000_0015, 0x6000_0016, 0x6000_0017];
 
 /// The items of one folder, see [`row_index`].
 const PATH: u8 = 0;
@@ -35,6 +36,8 @@ pub struct Snapshot {
     pub connected: bool,
     /// `None` while nothing was read.
     pub view: Option<AssistantView>,
+    /// Ratings are on in the app; without them a connected app cannot change marks or keywords.
+    pub ratings: bool,
 }
 
 pub type Action = AssistantRequest;
@@ -47,6 +50,7 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     Snapshot {
         connected: vm.assistant_connected(),
         view: vm.assistant_view(),
+        ratings: vm.rating_enabled(),
     }
 }
 
@@ -114,16 +118,20 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         usable,
     );
     check(out, WRITES, text(AssistantText::Writes), settings.allow_writes, usable);
+    if settings.enabled && settings.allow_writes && !snapshot.ratings {
+        out.wrapped_label(RATINGS_OFF, &text(AssistantText::RatingsOff));
+    }
+    // Also while off: a folder can be taken out without first letting a connected app see it.
+    // Not negative, and far below `usize::MAX`.
+    let width = ((out.area().width - 2.0 * PAD).max(0.0) / CHAR_WIDTH) as usize;
+    for folder in &settings.folders {
+        let full = clean_text(folder, usize::MAX);
+        let index = row_index(folder, PATH);
+        out.label(index, shortened(&full, width));
+        out.tooltip(index, full);
+        button(out, row_index(folder, REMOVE), text(AssistantText::Remove), idle);
+    }
     if settings.enabled {
-        // Not negative, and far below `usize::MAX`.
-        let width = ((out.area().width - 2.0 * PAD).max(0.0) / CHAR_WIDTH) as usize;
-        for folder in &settings.folders {
-            let full = clean_text(folder, usize::MAX);
-            let index = row_index(folder, PATH);
-            out.label(index, shortened(&full, width));
-            out.tooltip(index, full);
-            button(out, row_index(folder, REMOVE), text(AssistantText::Remove), idle);
-        }
         if settings.folders.is_empty() {
             out.wrapped_label(NONE, &text(AssistantText::NoFolder));
         }

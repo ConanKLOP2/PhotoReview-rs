@@ -15,7 +15,7 @@ use super::collections::load;
 use super::marks::{Failure, Listings, MAX_PATHS, distinct, error_schema};
 use super::{Refusal, Stop, ToolReply, ToolSpec, parse_arguments};
 use crate::access::Access;
-use crate::guard::{Guard, GuardError, GuardedPath, MAX_PATH_CHARS};
+use crate::guard::{Guard, GuardError, GuardedPath, MAX_PATH_CHARS, Members};
 use crate::limits::Limits;
 use crate::server::Services;
 use crate::values::COLLECTION_CHARS;
@@ -118,10 +118,11 @@ fn find<'a>(guard: &Guard<'_>, collections: &'a [Collection], name: &str, empty_
         .iter()
         .filter(|collection| eq_ignore_case(&clean_text(&collection.name, COLLECTION_CHARS), name))
         .collect();
+    let mut shown = Members::new(guard);
     let usable = same
         .iter()
         .copied()
-        .find(|collection| collection.members.iter().any(|member| guard.contains(member)))
+        .find(|collection| collection.members.iter().any(|member| shown.shows(member)))
         .or_else(|| {
             same.iter()
                 .copied()
@@ -221,21 +222,24 @@ pub(super) fn add_to_collection(
     let guard = access.guard(file_system);
     let collections = load(services)?;
     let stored = match find(&guard, &collections, name, true) {
-        (Some(stored), _) => stored,
-        (None, false) if arguments.create => name,
-        (None, true) if arguments.create => {
-            return Err(Refusal::new("name_taken", "Choose another name.").into());
-        }
+        (Some(stored), _) => Some(stored),
+        (None, false) if arguments.create => Some(name),
+        // Taken by a collection that does not exist here. That is said only to a call that would have created one and
+        // has been counted, so that asking about names is neither free nor possible without a photo.
+        (None, true) if arguments.create => None,
         (None, _) => return Err(missing().into()),
     };
     let photos = Photos::collect(services, &paths, |path| guard.photo(path));
-    let shown = clean_text(stored, COLLECTION_CHARS);
+    let shown = clean_text(stored.unwrap_or(name), COLLECTION_CHARS);
     if photos.groups.is_empty() {
         return Ok(ToolReply::Untried(
             json!({"name": shown, "created": false, "added": 0, "already_there": 0, "errors": photos.errors}),
         ));
     }
     limits.photo_writes(photos.groups.len())?;
+    let Some(stored) = stored else {
+        return Err(Refusal::new("name_taken", "Choose another name.").into());
+    };
     let done = change(services, stored, &photos.files(), &[], arguments.create)?;
     let added = photos.count_in(&done.added);
     Ok(ToolReply::Json(json!({

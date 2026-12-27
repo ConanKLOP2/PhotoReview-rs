@@ -42,7 +42,7 @@ const RATINGS_OFF: &str = "Ratings are off in PhotoReview.";
 const CHANGES_OFF: &str = "Assistant changes are off in PhotoReview.";
 /// The label words that name a colour in a filter.
 const COLOURS: [&str; 4] = ["red", "yellow", "green", "blue"];
-const NO_SIDECAR: &str = "This file type keeps no .xmp file, so only the app can rate it. A collection works.";
+const NO_SIDECAR: &str = "This file type keeps no .xmp file. Use a collection instead.";
 
 pub(super) fn list_spec() -> ToolSpec {
     ToolSpec::reading(
@@ -85,6 +85,7 @@ JPEG of one shot are one photo when PhotoReview pairs them (see paired_path), el
                 "next_cursor": {"type": ["string", "null"]},
                 "sort_note": {"type": ["string", "null"]},
                 "subfolders": {"type": "array", "items": {"type": "string"}},
+                "left_out": {"type": "integer", "description": "Photos whose path holds hidden characters."},
             },
             "required": ["folder", "total", "photos", "next_cursor", "sort_note"],
             "additionalProperties": false,
@@ -236,6 +237,7 @@ pub(super) fn list_photos(services: &Services, arguments: &Map<String, Value>) -
         return Err(Refusal::new("folder_too_large", "The folder holds too many files to list.").into());
     }
     let entries: Vec<&CatalogEntry> = listing.entries.iter().filter(|entry| shareable(entry.path())).collect();
+    let left_out = listing.entries.len().saturating_sub(entries.len());
     let paged = Paged::new(entries.iter().map(|entry| entry.path()));
     let mut at = paged.start(cursor)?;
 
@@ -273,6 +275,9 @@ pub(super) fn list_photos(services: &Services, arguments: &Map<String, Value>) -
     });
     if cursor.is_none() {
         reply["subfolders"] = json!(subfolders(services, guarded.as_path()));
+    }
+    if left_out > 0 {
+        reply["left_out"] = json!(left_out);
     }
     Ok(ToolReply::Json(reply))
 }

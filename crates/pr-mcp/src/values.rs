@@ -14,7 +14,7 @@ use pr_core::settings::metadata_settings::MetadataSettings;
 use pr_core::settings::store::SettingsStore;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::eq_ignore_case;
-use pr_core::text::untrusted::clean_text;
+use pr_core::text::untrusted::{clean_text, has_hidden_text};
 use pr_core::time::DateTimeUtc;
 use serde_json::{Map, Value, json};
 
@@ -30,9 +30,9 @@ const MAX_KEYWORDS: usize = 50;
 const MAX_PAGE: i64 = 100;
 const DEFAULT_PAGE: i64 = 50;
 
-/// Whether a path may be given out: it is passed on unchanged, so one with control characters is left out.
+/// Whether a path may be given out: it is passed on unchanged, so one with hidden text is left out.
 pub(crate) fn shareable(path: &str) -> bool {
-    !path.chars().any(char::is_control)
+    !has_hidden_text(path)
 }
 
 /// The settings of the app, read and never written: a missing or unreadable file gives the defaults.

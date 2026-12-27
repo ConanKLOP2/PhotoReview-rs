@@ -5,10 +5,11 @@
 //! cannot reach the view model).
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use pr_app::coordinators::metadata::SettingsMetadataWriter;
 use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::viewmodels::main::{
     AssistantChange, AssistantDeps, AssistantRequest, AssistantSaved, AssistantStore, AssistantView,
@@ -19,6 +20,7 @@ use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::layout::{Chrome, WorkspaceModule, WorkspaceView, compute};
 use pr_app::workspace::panels::{self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot};
 use pr_app::workspace::scene::{ItemKind, SceneItem, WidgetId};
+use pr_core::abstractions::{FileReplacer, SystemClock};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::settings::mcp_settings::{McpSettings, McpSettingsFile};
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
@@ -31,6 +33,19 @@ use support::preview_fakes::lock;
 const LOAD: &str = "PhotoReviewRs.AssistantLoad";
 const SAVE: &str = "PhotoReviewRs.AssistantSave";
 const EXE: &str = r"D:\App\PhotoReviewMcp.exe";
+
+/// Nothing is written in these tests.
+struct NoReplacer;
+
+impl FileReplacer for NoReplacer {
+    fn is_read_only(&self, _: &Path) -> io::Result<bool> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    fn replace(&self, _: &Path, _: &Path, _: &Path) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
 
 /// The file store, counting what is asked of it.
 struct Recording {
@@ -100,6 +115,17 @@ impl Rig {
         let mut rig = Self::closed(json, Some(EXE));
         rig.show();
         rig
+    }
+
+    fn ratings_on(&mut self) {
+        let writer = SettingsMetadataWriter::new(
+            Arc::new(PhysicalFileSystem),
+            Arc::new(NoReplacer),
+            Arc::new(SystemClock),
+            self.path.with_file_name("metadata-settings.json"),
+            self.path.with_file_name("xmp-backup"),
+        );
+        self.env.vm.set_metadata_writer(Arc::new(writer), true);
     }
 
     fn show(&mut self) {
@@ -590,6 +616,50 @@ fn every_row_fits_a_narrow_column_in_both_languages() {
         rig.ask(AssistantRequest::AddFolder);
         assert!(rig.view().problem.is_some());
         assert_rows_fit(&rig.items(language), language);
+    }
+}
+
+#[test]
+fn a_folder_can_be_removed_while_access_is_off() {
+    let off = r#"{"version":1,"folders":["D:\\Private"]}"#;
+    let mut rig = Rig::shown(Some(off));
+    assert_eq!(buttons(&rig.items("en")).last(), Some(&"Remove"));
+    assert!(rig.items("en").iter().any(|item| said(item) == Some(r"D:\Private")));
+
+    let action = rig.action("Remove").expect("the button does something");
+    panels::apply(&mut rig.env.vm, &action);
+    rig.env.settle();
+
+    assert!(rig.questions().is_empty());
+    assert_eq!(rig.changes(), [AssistantChange::RemoveFolder(r"D:\Private".to_owned())]);
+    let settings = rig.store.file.load().settings;
+    assert!(settings.folders.is_empty() && !settings.enabled);
+}
+
+#[test]
+fn ratings_that_are_off_are_said_while_changes_are_allowed() {
+    let writes = r#"{"version":1,"enabled":true,"allowWrites":true,"folders":["D:\\Photos"]}"#;
+    let kept_off = r#"{"version":1,"allowWrites":true,"folders":["D:\\Photos"]}"#;
+    let note = |rig: &Rig, language: &str, start: &str| {
+        rig.items(language)
+            .iter()
+            .any(|item| said(item).is_some_and(|text| text.starts_with(start)))
+    };
+    for (json, ratings, said_so) in [
+        (writes, false, true),
+        (writes, true, false),
+        (ON, false, false),
+        (kept_off, false, false),
+    ] {
+        let mut rig = Rig::shown(Some(json));
+        if ratings {
+            rig.ratings_on();
+        }
+
+        assert_eq!(note(&rig, "en", "Ratings are off"), said_so, "{json} {ratings}");
+        assert_eq!(note(&rig, "vi", "Xếp hạng đang tắt"), said_so, "{json} {ratings}");
+        assert_rows_fit(&rig.items("en"), "en");
+        assert_rows_fit(&rig.items("vi"), "vi");
     }
 }
 
