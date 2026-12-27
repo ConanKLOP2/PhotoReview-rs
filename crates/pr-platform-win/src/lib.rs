@@ -29,6 +29,10 @@ pub mod forward_client;
 #[cfg(windows)]
 pub mod http;
 
+// Rust-only: the key of the photo analysis (Credential Manager or environment), read only.
+#[cfg(windows)]
+pub mod credentials;
+
 #[cfg(windows)]
 pub mod instance_scope;
 
