@@ -1524,3 +1524,147 @@ fn a_read_only_source_removes_no_unused_file_of_masks() {
 
     assert!(file.exists());
 }
+
+/// A saved photo and a copy of it, which has no entry yet.
+fn saved_and_copied(root: &TempRoot) -> (String, Vec<u8>) {
+    let edited = photo(root, "a.jpg");
+    save(root, &edited, brighter());
+    let copy = photo(root, "copy.jpg");
+    (copy, edits_of(root))
+}
+
+fn edits_of(root: &TempRoot) -> Vec<u8> {
+    std::fs::read(root.join("edits.json")).expect("edits.json")
+}
+
+#[test]
+fn a_copy_found_by_a_cell_is_written_later_as_a_lookup_writes_it() {
+    let root = TempRoot::new("develop-source");
+    let (copy, before) = saved_and_copied(&root);
+    let cells = source(&root, no_cache());
+
+    assert_eq!(cells.lookup_cell(&copy), brighter_tone());
+    cells.reset();
+    assert_eq!(cells.lookup_cell(&copy), brighter_tone());
+    assert_eq!(edits_of(&root), before);
+    cells.reset();
+
+    cells.store_copies();
+    let stored = edits_of(&root);
+    std::fs::write(root.join("edits.json"), &before).expect("as before");
+    cells.store_copies();
+    assert_eq!(edits_of(&root), before, "written once");
+
+    assert_eq!(source(&root, no_cache()).lookup(&copy), brighter_tone());
+    assert_eq!(edits_of(&root), stored);
+    assert_ne!(stored, before);
+}
+
+#[test]
+fn a_change_of_the_original_comes_after_the_copy_a_cell_found() {
+    for neutral in [false, true] {
+        let root = TempRoot::new("develop-source");
+        let (copy, _) = saved_and_copied(&root);
+        let cells = source(&root, no_cache());
+        let original = root.join("a.jpg").to_string_lossy().into_owned();
+        let mut handle = cells.open(&original).expect("the original");
+        assert_eq!(cells.lookup_cell(&copy), brighter_tone());
+
+        handle.recipe = if neutral {
+            EditRecipe::default()
+        } else {
+            EditRecipe {
+                exposure: -20,
+                ..EditRecipe::default()
+            }
+        };
+        cells.save(&original, &handle).expect("save");
+        cells.store_copies();
+
+        assert_eq!(
+            cells.open(&copy).expect("the copy").recipe,
+            brighter(),
+            "neutral={neutral}"
+        );
+        assert_eq!(cells.open(&original).expect("the original").recipe, handle.recipe);
+    }
+}
+
+#[test]
+fn the_copies_found_by_cells_are_one_write() {
+    let root = TempRoot::new("develop-source");
+    let disk = Arc::new(FakeFileSystem::new());
+    let [original, b, c, d] = ["a.jpg", "b.jpg", "c.jpg", "d.jpg"].map(|name| {
+        let path = root.join(name);
+        disk.add_file(&path, BYTES);
+        path.to_string_lossy().into_owned()
+    });
+    let files = Arc::new(HookFileSystem::new(disk));
+    let store = EditStore::new(Arc::clone(&files) as Arc<dyn FileSystem>, root.join("edits.json"));
+    let identity = identify(&mut Cursor::new(BYTES)).expect("identity");
+    store.save(&original, identity.fingerprint, &brighter()).expect("save");
+    let cells = StoreEditSource::new(
+        Arc::clone(&files) as Arc<dyn FileSystem>,
+        root.join("edits.json"),
+        no_cache(),
+    );
+    for copy in [&b, &c, &d] {
+        assert_eq!(cells.lookup_cell(copy), brighter_tone());
+    }
+    let writes = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&writes);
+    let hook: PathHook = Arc::new(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        None
+    });
+    files.set_write_hook(Some(hook));
+
+    cells.store_copies();
+
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+    let book = store.load().expect("load");
+    for copy in [&b, &c, &d] {
+        assert_eq!(book.entry(copy).map(|entry| entry.recipe.clone()), Some(brighter()));
+    }
+}
+
+#[test]
+fn a_read_only_source_keeps_no_copy_to_write() {
+    let root = TempRoot::new("develop-source");
+    let (copy, before) = saved_and_copied(&root);
+    let cells = source(&root, no_cache()).read_only();
+
+    assert_eq!(cells.lookup_cell(&copy), brighter_tone());
+    cells.store_copies();
+
+    assert_eq!(edits_of(&root), before);
+}
+
+#[test]
+fn a_save_between_a_cell_lookup_and_the_write_of_its_copy_wins() {
+    let darker = EditRecipe {
+        exposure: -100,
+        ..EditRecipe::default()
+    };
+    let darker_tone = EditAnswer::Edit(EditLook {
+        tone: ToneRecipe {
+            exposure: -100,
+            ..ToneRecipe::default()
+        },
+        ..EditLook::default()
+    });
+    for (recipe, answer) in [(darker, darker_tone), (EditRecipe::default(), EditAnswer::Unchanged)] {
+        let root = TempRoot::new("develop-source");
+        let (copy, _) = saved_and_copied(&root);
+        let cells = source(&root, no_cache());
+        assert_eq!(cells.lookup_cell(&copy), brighter_tone());
+
+        save(&root, &copy, recipe);
+        let saved = edits_of(&root);
+        cells.store_copies();
+
+        assert_eq!(edits_of(&root), saved);
+        cells.reset();
+        assert_eq!(cells.lookup_cell(&copy), answer);
+    }
+}

@@ -4,8 +4,9 @@
 use crate::support;
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -120,10 +121,30 @@ impl EditSource for Unedited {
     }
 }
 
-/// A real store; counts the cells asked.
+/// A real store; counts the cells asked and the writes of their copies.
 struct Watched {
     store: StoreEditSource,
+    file: PathBuf,
     cells: AtomicUsize,
+    /// Cell lookups that changed `edits.json`.
+    lookup_writes: AtomicUsize,
+    stores: AtomicUsize,
+    /// When set, the next cell lookup says that it ran and waits to be let go.
+    hold: Mutex<Option<(Sender<()>, Receiver<()>)>>,
+}
+
+impl Watched {
+    fn new(root: &TempRoot) -> Self {
+        let file = root.join("edits.json");
+        Self {
+            store: StoreEditSource::new(Arc::new(PhysicalFileSystem), file.clone(), Box::new(|_| None)),
+            file,
+            cells: AtomicUsize::new(0),
+            lookup_writes: AtomicUsize::new(0),
+            stores: AtomicUsize::new(0),
+            hold: Mutex::default(),
+        }
+    }
 }
 
 impl EditSource for Watched {
@@ -133,7 +154,22 @@ impl EditSource for Watched {
 
     fn lookup_cell(&self, photo: &str) -> EditAnswer {
         self.cells.fetch_add(1, Ordering::SeqCst);
-        self.store.lookup_cell(photo)
+        let before = std::fs::read(&self.file).ok();
+        let answer = self.store.lookup_cell(photo);
+        if std::fs::read(&self.file).ok() != before {
+            self.lookup_writes.fetch_add(1, Ordering::SeqCst);
+        }
+        let hold = lock(&self.hold).take();
+        if let Some((ran, go)) = hold {
+            ran.send(()).expect("the test waits");
+            go.recv().expect("the test lets go");
+        }
+        answer
+    }
+
+    fn store_copies(&self) {
+        self.stores.fetch_add(1, Ordering::SeqCst);
+        self.store.store_copies();
     }
 
     fn reset(&self) {
@@ -417,14 +453,7 @@ fn a_store_without_edits_is_asked_about_one_cell_only() {
 #[test]
 fn a_known_edit_is_drawn_before_any_cell_is_looked_up() {
     let root = TempRoot::new("thumb-edits");
-    let source = Arc::new(Watched {
-        store: StoreEditSource::new(
-            Arc::new(PhysicalFileSystem),
-            root.join("edits.json"),
-            Box::new(|_| None),
-        ),
-        cells: AtomicUsize::new(0),
-    });
+    let source = Arc::new(Watched::new(&root));
     let mut env = MainEnv::new();
     open_album(&mut env, &NAMES, Arc::clone(&source) as Arc<dyn EditSource>, |paths| {
         store(&root, &paths[5], &toned(40));
@@ -524,4 +553,83 @@ fn a_cell_passes_for_edited_only_when_an_edit_is_known_to_be_there() {
 
         assert_eq!(cell(&env, 4), (edited, PLAIN));
     }
+}
+
+/// The cells whose photos are copies of one that is gone.
+const COPIES: [usize; 4] = [4, 5, 6, 7];
+
+/// An env on photos of which [`COPIES`] are one edited picture whose file is not there any more, as after its folder was
+/// renamed outside the app; their lookup job is queued.
+fn with_copies(root: &TempRoot, source: &Arc<Watched>) -> MainEnv {
+    let mut env = MainEnv::new();
+    open_album(&mut env, &NAMES, Arc::clone(source) as Arc<dyn EditSource>, |paths| {
+        let original = root.join("original.jpg").to_string_lossy().into_owned();
+        for path in COPIES.iter().map(|&index| &paths[index]).chain([&original]) {
+            std::fs::write(path, [7_u8; 40]).expect("a photo");
+        }
+        store(root, &original, &toned(40));
+        std::fs::remove_file(&original).expect("moved away");
+    });
+    queue_lookups(&mut env, &COPIES);
+    env
+}
+
+/// Which of [`COPIES`] have an entry of their own.
+fn entered(root: &TempRoot, env: &MainEnv) -> Vec<usize> {
+    let book = EditStore::new(Arc::new(PhysicalFileSystem), root.join("edits.json"))
+        .load()
+        .expect("a book");
+    COPIES
+        .into_iter()
+        .filter(|&index| {
+            book.entry(env.vm.catalog().path_at(index))
+                .is_some_and(|entry| entry.recipe == toned(40))
+        })
+        .collect()
+}
+
+#[test]
+fn the_copies_of_one_job_are_written_once_after_its_lookups() {
+    let root = TempRoot::new("thumb-edits");
+    let source = Arc::new(Watched::new(&root));
+    let mut env = with_copies(&root, &source);
+    assert_eq!(entered(&root, &env), Vec::<usize>::new());
+
+    assert!(env.runner.run_tagged(EDIT_JOB));
+    env.pump();
+
+    assert_eq!(source.cells.load(Ordering::SeqCst), COPIES.len());
+    assert_eq!(source.lookup_writes.load(Ordering::SeqCst), 0);
+    assert_eq!(source.stores.load(Ordering::SeqCst), 1);
+    assert_eq!(entered(&root, &env), COPIES);
+    for index in COPIES {
+        assert_eq!(cell(&env, index), (true, DRAWN));
+    }
+}
+
+#[test]
+fn a_job_stopped_in_the_middle_still_writes_what_it_found() {
+    let root = TempRoot::new("thumb-edits");
+    let source = Arc::new(Watched::new(&root));
+    let mut env = with_copies(&root, &source);
+    let (ran, has_run) = channel();
+    let (let_go, go) = channel();
+    *lock(&source.hold) = Some((ran, go));
+    let runner = env.runner.clone();
+    let held = Arc::clone(&source);
+    let job = std::thread::spawn(move || {
+        let ran = runner.run_tagged(EDIT_JOB);
+        // A job without a lookup lets the wait below fail instead of hang.
+        lock(&held.hold).take();
+        ran
+    });
+    has_run.recv().expect("the first lookup");
+
+    env.vm.close_session();
+    let_go.send(()).expect("the job waits");
+
+    assert!(job.join().expect("the job"));
+    assert_eq!(source.cells.load(Ordering::SeqCst), 1);
+    assert_eq!(source.stores.load(Ordering::SeqCst), 1);
+    assert_eq!(entered(&root, &env), [COPIES[0]]);
 }
