@@ -24,6 +24,22 @@ and output, has no window and makes no network connection of its own. Everything
 The five writing tools also need changes to be on. A RAW and JPEG of one shot count as one photo
 only when PhotoReview shows them as one (the **JPEG+RAW pairs** setting; by default they are separate).
 
+## Ready-made prompts
+
+Three prompts can be started from the AI app (in Claude Code as slash commands; where they appear depends on the app).
+Each asks for a folder and sends one message that says which tools to use, to propose first and to wait for your yes.
+
+| Prompt | Arguments | What it asks for |
+|---|---|---|
+| `cull_folder` | `folder` | Stars and flags; a collection for photos that cannot be rated |
+| `add_keywords` | `folder`, `language` (`en` or `vi`, optional) | Keywords, from stored descriptions first |
+| `write_captions` | `folder`, `language` (`en` or `vi`, optional) | Titles and captions for photos without one |
+
+Their titles and descriptions (also those of the arguments) are in the language of the app; the names are fixed. The
+message asks for answers in that language; the message itself is English. `language` is the language of the keywords
+or texts to write. A prompt reads no photo or folder and allows nothing: the switches, the folder list and the limits
+above and below hold as for any request. The instruction to wait is a request to the model, not a lock.
+
 ## Turn it on in the app
 
 In the workspace layout (the last toolbar button), open the section **Assistant access (MCP)** on the right. It starts
@@ -228,4 +244,7 @@ list, filter, a preview without EXIF, marks and Vietnamese keywords on a RAW, a 
 folders and with each switch off. The panel was looked at in Vietnamese at 1400x860 and 100 % scaling. Claude Code
 2.1.332 was then connected with a temporary configuration: it reported the server as connected and listed its ten tools.
 No tool was called by it, because its sign-in had expired. Claude Desktop has not been tried.
+Later that day the program with titles, stored descriptions and the change record was driven the same way, and the list of
+its changes was looked at in the app (1400x1000, 100 % scaling): five changes were listed, and an Undo put a rating back
+in the `.xmp`. The prompts have not been tried in a client.
 Design: [ADR](adr/ADR-D-2026-12-27-assistant-access.md).

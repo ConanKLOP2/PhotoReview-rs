@@ -116,7 +116,9 @@ mod program {
                 return ExitCode::FAILURE;
             }
         };
-        let server = Server::new(services).on_call(call_line);
+        let server = Server::new(services)
+            .on_call(call_line)
+            .system_vietnamese(compose::system_is_vietnamese());
         match mode {
             Mode::Check => {
                 say(&format!("PhotoReviewMcp {}: ok", env!("CARGO_PKG_VERSION")));

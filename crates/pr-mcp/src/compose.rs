@@ -14,6 +14,7 @@ use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::settings::app_settings::AppSettings;
 use pr_core::settings::store::SettingsStore;
 use pr_core::sync::CancelToken;
+use pr_platform_win::culture::installed_ui_culture;
 use pr_platform_win::file_replacer::WindowsFileReplacer;
 use pr_platform_win::package_identity::is_packaged;
 use pr_shell::composition::cloud_files::cloud_only;
@@ -80,6 +81,13 @@ impl ReducedPictureSource for LazyPictures {
     ) -> Result<ReducedPicture, ReducedPictureError> {
         self.current()?.render(photo, held, longest_side, cancel)
     }
+}
+
+/// Whether Windows itself is in Vietnamese, which the app follows while its language is "auto".
+pub fn system_is_vietnamese() -> bool {
+    installed_ui_culture()
+        .two_letter_iso_language_name
+        .eq_ignore_ascii_case("vi")
 }
 
 /// The services over the files under `paths`; `program_folder` holds the lens database. Reads no file.

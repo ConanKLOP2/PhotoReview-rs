@@ -9,6 +9,7 @@ pub mod access;
 pub mod compose;
 pub mod guard;
 pub mod limits;
+mod prompts;
 pub mod protocol;
 pub mod server;
 pub mod tools;

@@ -10,13 +10,14 @@ use pr_app::coordinators::metadata::SettingsMetadataWriter;
 use pr_app::coordinators::reduced_picture::ReducedPictureSource;
 use pr_core::abstractions::FileSystem;
 use pr_core::app_paths::AppPaths;
-use pr_core::settings::app_settings::SettingsTexts;
+use pr_core::settings::app_settings::{AUTO_LANGUAGE_CODE, SettingsTexts};
 use pr_imaging::metadata_reader::ExifReader;
 use serde_json::{Map, Value, json};
 
 use crate::limits::{Limits, MonotonicClock};
 use crate::protocol::{RpcError, failure, success};
 use crate::tools::{self, Refusal, Stop, ToolReply};
+use crate::{prompts, values};
 
 /// The protocol revisions spoken, the preferred one first.
 const VERSIONS: [&str; 2] = ["2025-11-25", "2025-06-18"];
@@ -59,6 +60,8 @@ pub struct Server {
     services: Services,
     limits: Limits,
     initialized: bool,
+    /// Windows itself is in Vietnamese: what the app speaks while its language is "auto".
+    system_vietnamese: bool,
     on_call: Option<CallObserver>,
 }
 
@@ -69,6 +72,7 @@ impl Server {
             services,
             limits,
             initialized: false,
+            system_vietnamese: false,
             on_call: None,
         }
     }
@@ -77,6 +81,23 @@ impl Server {
     pub fn on_call(mut self, observer: CallObserver) -> Self {
         self.on_call = Some(observer);
         self
+    }
+
+    #[must_use]
+    pub fn system_vietnamese(mut self, vietnamese: bool) -> Self {
+        self.system_vietnamese = vietnamese;
+        self
+    }
+
+    /// Whether the app speaks Vietnamese, from its settings, which are read and never written.
+    fn vietnamese(&self) -> bool {
+        let language = values::app_settings(&self.services).ui_language;
+        let language = language.trim();
+        if language.is_empty() || language.eq_ignore_ascii_case(AUTO_LANGUAGE_CODE) {
+            self.system_vietnamese
+        } else {
+            language.eq_ignore_ascii_case("vi")
+        }
     }
 
     /// The answer to one parsed message; `None` for a notification or a response.
@@ -108,9 +129,13 @@ impl Server {
         match method {
             "initialize" => self.initialize(params),
             "ping" => Ok(json!({})),
-            "tools/list" | "tools/call" if !self.initialized => Err(RpcError::NOT_INITIALIZED),
+            "tools/list" | "tools/call" | "prompts/list" | "prompts/get" if !self.initialized => {
+                Err(RpcError::NOT_INITIALIZED)
+            }
             "tools/list" => Ok(tools::list()),
             "tools/call" => self.call(params),
+            "prompts/list" => Ok(prompts::list(self.vietnamese())),
+            "prompts/get" => prompts::get(self.vietnamese(), params),
             _ => Err(RpcError::METHOD_NOT_FOUND),
         }
     }
@@ -127,7 +152,7 @@ impl Server {
         self.initialized = true;
         Ok(json!({
             "protocolVersion": version,
-            "capabilities": {"tools": {}},
+            "capabilities": {"tools": {}, "prompts": {}},
             "serverInfo": {"name": "photoreview", "title": "PhotoReview", "version": env!("CARGO_PKG_VERSION")},
             "instructions": INSTRUCTIONS,
         }))
