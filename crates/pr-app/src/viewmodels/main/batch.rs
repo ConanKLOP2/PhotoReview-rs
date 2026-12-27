@@ -369,7 +369,7 @@ impl MainViewModel {
     }
 
     /// The set the question is about is still what a command would act on.
-    fn batch_set_unchanged(&self, epoch: i64, list: i32, selected: &[String]) -> bool {
+    pub(super) fn batch_set_unchanged(&self, epoch: i64, list: i32, selected: &[String]) -> bool {
         epoch == self.folder_load_epoch
             && list == self.catalog.structural_version()
             && self.selected_photos() == selected

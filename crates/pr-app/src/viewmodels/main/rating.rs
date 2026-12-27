@@ -2,6 +2,7 @@
 //! and what waits for their writes (file actions, Undo, duplicate cleanup, the window close).
 
 use std::cell::Cell;
+use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -22,7 +23,7 @@ use crate::coordinators::file_actions::recycle::{ExecOutcome, FileActionEvent, U
 use crate::coordinators::metadata::{
     MetadataCoordinator, MetadataEvent, MetadataFailure, MetadataWriter, Place, RatingStore, Rewritten, field,
 };
-use crate::coordinators::zoom_detail::catch_job;
+use crate::coordinators::zoom_detail::{BackgroundRunner, CompletionInbox, catch_job};
 use crate::input::review_command::ReviewCommand;
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::{batch_rating_texts, batch_texts, photo_info_texts, settings_xmp_texts};
@@ -121,6 +122,33 @@ impl RatingSwitch {
     pub(super) fn is_idle(&self) -> bool {
         !self.loading && self.saves == 0 && self.template.saves == 0
     }
+
+    /// Writes the newest `wanted` to `store` on a worker, one save at a time; `done` carries the result back.
+    fn save(
+        &mut self,
+        store: Arc<dyn RatingStore>,
+        runner: &dyn BackgroundRunner,
+        inbox: CompletionInbox<MainEvent>,
+        write: fn(&dyn RatingStore, bool) -> io::Result<()>,
+        done: fn(Result<(), String>) -> RatingSwitchEvent,
+    ) {
+        self.saves = self.saves.saturating_add(1);
+        let wanted = Arc::clone(&self.wanted);
+        let save_lock = Arc::clone(&self.save_lock);
+        runner.run(
+            "rating-switch",
+            Box::new(move || {
+                let result = catch_job(
+                    || {
+                        let _one_at_a_time = save_lock.lock().unwrap_or_else(PoisonError::into_inner);
+                        write(store.as_ref(), wanted.load(Ordering::SeqCst)).map_err(|error| error.to_string())
+                    },
+                    Err,
+                );
+                inbox.send(MainEvent::RatingSwitch(done(result)));
+            }),
+        );
+    }
 }
 
 impl MainViewModel {
@@ -214,24 +242,12 @@ impl MainViewModel {
         self.jpeg_switch.wanted.store(enabled, Ordering::SeqCst);
         if let Some(store) = self.jpeg_switch.store.clone() {
             store.announce_jpeg(enabled);
-            self.jpeg_switch.saves = self.jpeg_switch.saves.saturating_add(1);
-            let inbox = self.inbox.clone();
-            let wanted = Arc::clone(&self.jpeg_switch.wanted);
-            let save_lock = Arc::clone(&self.jpeg_switch.save_lock);
-            self.runner.run(
-                "rating-switch",
-                Box::new(move || {
-                    let result = catch_job(
-                        || {
-                            let _one_at_a_time = save_lock.lock().unwrap_or_else(PoisonError::into_inner);
-                            store
-                                .save_jpeg_xmp(wanted.load(Ordering::SeqCst))
-                                .map_err(|error| error.to_string())
-                        },
-                        Err,
-                    );
-                    inbox.send(MainEvent::RatingSwitch(RatingSwitchEvent::JpegSaved(result)));
-                }),
+            self.jpeg_switch.save(
+                store,
+                self.runner.as_ref(),
+                self.inbox.clone(),
+                |store, on| store.save_jpeg_xmp(on),
+                RatingSwitchEvent::JpegSaved,
             );
         }
         self.set_jpeg_xmp(enabled)
@@ -248,24 +264,12 @@ impl MainViewModel {
         self.settings_xmp_switch.wanted.store(enabled, Ordering::SeqCst);
         if let Some(store) = self.settings_xmp_switch.store.clone() {
             store.announce_settings_xmp(enabled);
-            self.settings_xmp_switch.saves = self.settings_xmp_switch.saves.saturating_add(1);
-            let inbox = self.inbox.clone();
-            let wanted = Arc::clone(&self.settings_xmp_switch.wanted);
-            let save_lock = Arc::clone(&self.settings_xmp_switch.save_lock);
-            self.runner.run(
-                "rating-switch",
-                Box::new(move || {
-                    let result = catch_job(
-                        || {
-                            let _one_at_a_time = save_lock.lock().unwrap_or_else(PoisonError::into_inner);
-                            store
-                                .save_settings_xmp(wanted.load(Ordering::SeqCst))
-                                .map_err(|error| error.to_string())
-                        },
-                        Err,
-                    );
-                    inbox.send(MainEvent::RatingSwitch(RatingSwitchEvent::SettingsXmpSaved(result)));
-                }),
+            self.settings_xmp_switch.save(
+                store,
+                self.runner.as_ref(),
+                self.inbox.clone(),
+                |store, on| store.save_settings_xmp(on),
+                RatingSwitchEvent::SettingsXmpSaved,
             );
         }
         ChangeSet::default()
@@ -308,24 +312,12 @@ impl MainViewModel {
         self.rating_switch.wanted.store(enabled, Ordering::SeqCst);
         if let Some(store) = self.rating_switch.store.clone() {
             store.announce(enabled);
-            self.rating_switch.saves = self.rating_switch.saves.saturating_add(1);
-            let inbox = self.inbox.clone();
-            let wanted = Arc::clone(&self.rating_switch.wanted);
-            let save_lock = Arc::clone(&self.rating_switch.save_lock);
-            self.runner.run(
-                "rating-switch",
-                Box::new(move || {
-                    let result = catch_job(
-                        || {
-                            let _one_at_a_time = save_lock.lock().unwrap_or_else(PoisonError::into_inner);
-                            store
-                                .save_enabled(wanted.load(Ordering::SeqCst))
-                                .map_err(|error| error.to_string())
-                        },
-                        Err,
-                    );
-                    inbox.send(MainEvent::RatingSwitch(RatingSwitchEvent::Saved(result)));
-                }),
+            self.rating_switch.save(
+                store,
+                self.runner.as_ref(),
+                self.inbox.clone(),
+                |store, on| store.save_enabled(on),
+                RatingSwitchEvent::Saved,
             );
         }
         self.set_rating_enabled(enabled)

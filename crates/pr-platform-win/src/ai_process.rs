@@ -197,13 +197,6 @@ pub struct AiProcess {
 }
 
 impl AiProcess {
-    /// Starts the worker beside the running executable.
-    pub fn start_beside_app() -> io::Result<Self> {
-        let exe = std::env::current_exe()?;
-        let folder = exe.parent().ok_or_else(|| io::Error::other("no executable folder"))?;
-        Self::start(folder)
-    }
-
     /// Starts `PhotoReviewAi.exe serve` of `folder`, which must be absolute.
     pub fn start(folder: &Path) -> io::Result<Self> {
         Self::launch(folder, &[OsStr::new("serve")], Some(environment()))
