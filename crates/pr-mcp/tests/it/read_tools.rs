@@ -1,7 +1,7 @@
 //! The tools that only read, over real files under a `TempRoot` and fakes for the camera data and the pictures.
 
 use std::collections::BTreeMap;
-use std::io::{self, BufReader, Cursor};
+use std::io::{self, Cursor};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,7 +11,7 @@ use pr_app::coordinators::develop::EditLook;
 use pr_app::coordinators::metadata::SettingsMetadataWriter;
 use pr_app::coordinators::reduced_picture::{ReducedPicture, ReducedPictureError, ReducedPictureSource};
 use pr_core::abstractions::{
-    AppendStream, FileReplacer, FileStat, FileSystem, ReadSeek, SkippedEntry, SourceReadPriority, SystemClock,
+    AppendStream, FileStat, FileSystem, ReadSeek, SkippedEntry, SourceReadPriority, SystemClock,
 };
 use pr_core::app_paths::AppPaths;
 use pr_core::edit::recipe::EditRecipe;
@@ -22,9 +22,11 @@ use pr_core::sync::CancelToken;
 use pr_imaging::exif_summary::{ExifRational, ExifSummary};
 use pr_imaging::metadata_reader::{ExifRead, ExifReader};
 use pr_mcp::tools::specs;
-use pr_mcp::{Server, Services, serve};
+use pr_mcp::{Server, Services};
 use pr_test_support::TempRoot;
 use serde_json::{Value, json};
+
+use crate::common::{Unused, call, check_schema, send, xmp};
 
 #[derive(Default)]
 struct Exif {
@@ -77,18 +79,6 @@ impl ReducedPictureSource for Pictures {
             height: longest_side / 2,
             edited: true,
         })
-    }
-}
-
-struct NoReplacer;
-
-impl FileReplacer for NoReplacer {
-    fn is_read_only(&self, _: &Path) -> io::Result<bool> {
-        Err(io::ErrorKind::Unsupported.into())
-    }
-
-    fn replace(&self, _: &Path, _: &Path, _: &Path) -> io::Result<()> {
-        Err(io::ErrorKind::Unsupported.into())
     }
 }
 
@@ -246,7 +236,7 @@ impl Fixture {
         let file_system: Arc<dyn FileSystem> = self.files.clone();
         let writer = SettingsMetadataWriter::new(
             Arc::clone(&file_system),
-            Arc::new(NoReplacer),
+            Arc::new(Unused),
             Arc::new(SystemClock),
             self.paths.metadata_settings_file(),
             self.paths.xmp_backup_dir(),
@@ -269,55 +259,6 @@ impl Fixture {
             &json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}}),
         );
         server
-    }
-}
-
-fn send(server: &mut Server, message: &Value) -> Value {
-    let mut reader = BufReader::new(Cursor::new(format!("{message}\n").into_bytes()));
-    let mut output = Vec::new();
-    serve(&mut reader, &mut output, server).expect("serve");
-    serde_json::from_slice(&output).expect("one answer")
-}
-
-fn call(server: &mut Server, name: &str, arguments: &Value) -> Value {
-    send(
-        server,
-        &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": {"name": name, "arguments": arguments}}),
-    )
-}
-
-/// Checks types, `required` and `additionalProperties`, the parts of JSON Schema the tools use.
-fn check_schema(schema: &Value, value: &Value, at: &str) {
-    let fits = |kind: &str| match kind {
-        "object" => value.is_object(),
-        "array" => value.is_array(),
-        "string" => value.is_string(),
-        "boolean" => value.is_boolean(),
-        "integer" => value.is_i64() || value.is_u64(),
-        "number" => value.is_number(),
-        "null" => value.is_null(),
-        other => panic!("{at}: unexpected schema type {other}"),
-    };
-    let allowed = match &schema["type"] {
-        Value::Array(kinds) => kinds.iter().any(|kind| fits(kind.as_str().expect("type"))),
-        kind => fits(kind.as_str().expect("type")),
-    };
-    assert!(allowed, "{at}: {value} is not {}", schema["type"]);
-    if let Some(object) = value.as_object() {
-        for name in schema["required"].as_array().into_iter().flatten() {
-            let name = name.as_str().expect("name");
-            assert!(object.contains_key(name), "{at}: {name} is missing");
-        }
-        for (name, value) in object {
-            match schema["properties"].get(name) {
-                Some(schema) => check_schema(schema, value, name),
-                None => assert_ne!(schema["additionalProperties"], false, "{at}: {name} is extra"),
-            }
-        }
-    }
-    for item in value.as_array().into_iter().flatten() {
-        check_schema(&schema["items"], item, at);
     }
 }
 
@@ -354,21 +295,6 @@ fn names(reply: &Value) -> Vec<String> {
         .iter()
         .map(|photo| photo["name"].as_str().expect("name").to_owned())
         .collect()
-}
-
-fn xmp(attributes: &str, keywords: &[&str]) -> String {
-    let items: String = keywords.iter().map(|word| format!("<rdf:li>{word}</rdf:li>")).collect();
-    let subject = if keywords.is_empty() {
-        String::new()
-    } else {
-        format!("<dc:subject><rdf:Bag>{items}</rdf:Bag></dc:subject>")
-    };
-    format!(
-        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
-<rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" \
-xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:xmpDM=\"http://ns.adobe.com/xmp/1.0/DynamicMedia/\" \
-{attributes}>{subject}</rdf:Description></rdf:RDF></x:xmpmeta>"
-    )
 }
 
 fn rated(fixture: &Fixture, base: &str, attributes: &str, keywords: &[&str]) {

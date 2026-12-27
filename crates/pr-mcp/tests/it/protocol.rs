@@ -6,14 +6,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use pr_app::coordinators::develop::EditLook;
 use pr_app::coordinators::metadata::SettingsMetadataWriter;
-use pr_app::coordinators::reduced_picture::{ReducedPicture, ReducedPictureError, ReducedPictureSource};
-use pr_core::abstractions::{FileReplacer, FileSystem, SourceReadPriority, SystemClock};
+use pr_core::abstractions::{FileSystem, SystemClock};
 use pr_core::app_paths::AppPaths;
 use pr_core::settings::app_settings::EnglishSettingsTexts;
-use pr_core::sync::CancelToken;
-use pr_imaging::metadata_reader::{ExifRead, ExifReader};
 use pr_mcp::access::Access;
 use pr_mcp::guard::{Guard, GuardError};
 use pr_mcp::limits::{Limits, MonotonicClock};
@@ -23,43 +19,14 @@ use pr_mcp::{Server, Services, serve};
 use pr_test_support::FakeFileSystem;
 use serde_json::{Value, json};
 
+use crate::common::{Unused, check_schema};
+
 const INIT: &str = r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}"#;
 const LIST: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
 const PING: &str = r#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#;
 const STATUS: &str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"photoreview_status"}}"#;
 
 const ON: &str = r#"{"version":1,"enabled":true,"allowPictures":true,"allowWrites":false,"folders":["D:\\Photos"]}"#;
-
-/// Stands for what `photoreview_status` never calls.
-struct Unused;
-
-impl FileReplacer for Unused {
-    fn is_read_only(&self, _: &Path) -> io::Result<bool> {
-        Err(io::ErrorKind::Unsupported.into())
-    }
-
-    fn replace(&self, _: &Path, _: &Path, _: &Path) -> io::Result<()> {
-        Err(io::ErrorKind::Unsupported.into())
-    }
-}
-
-impl ExifReader for Unused {
-    fn read_exif(&self, _: &str, _: SourceReadPriority) -> ExifRead {
-        ExifRead::Absent
-    }
-}
-
-impl ReducedPictureSource for Unused {
-    fn render(
-        &self,
-        _: &str,
-        _: Option<EditLook>,
-        _: i32,
-        _: &CancelToken,
-    ) -> Result<ReducedPicture, ReducedPictureError> {
-        Err(ReducedPictureError::Missing)
-    }
-}
 
 struct Fixture {
     file_system: Arc<FakeFileSystem>,
@@ -378,36 +345,6 @@ fn replies_have_the_shape_of_a_tool_result() {
         error,
         json!({"error": {"code": "rate_limited", "message": "wait", "retry": true}})
     );
-}
-
-/// Checks types, `required` and `additionalProperties`, the parts of JSON Schema the tools use.
-fn check_schema(schema: &Value, value: &Value, at: &str) {
-    match schema["type"].as_str() {
-        Some("object") => {
-            let object = value.as_object().unwrap_or_else(|| panic!("{at}: not an object"));
-            let properties = schema["properties"].as_object().expect("properties");
-            for name in schema["required"].as_array().into_iter().flatten() {
-                let name = name.as_str().expect("name");
-                assert!(object.contains_key(name), "{at}: {name} is missing");
-            }
-            for (name, value) in object {
-                match properties.get(name) {
-                    Some(schema) => check_schema(schema, value, name),
-                    None => assert_ne!(schema["additionalProperties"], false, "{at}: {name} is extra"),
-                }
-            }
-        }
-        Some("array") => {
-            for item in value.as_array().unwrap_or_else(|| panic!("{at}: not an array")) {
-                check_schema(&schema["items"], item, at);
-            }
-        }
-        Some("string") => assert!(value.is_string(), "{at}"),
-        Some("boolean") => assert!(value.is_boolean(), "{at}"),
-        Some("integer") => assert!(value.is_i64() || value.is_u64(), "{at}"),
-        Some("number") => assert!(value.is_number(), "{at}"),
-        other => panic!("{at}: unexpected schema type {other:?}"),
-    }
 }
 
 fn status(server: &mut Server) -> Value {

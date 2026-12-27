@@ -1,11 +1,10 @@
 //! Worker process that runs the local AI models.
 //!
-//! Commands: `serve`, `check` (the runtime beside the executable loads), `measure`, `adapters`, `score`. The runtime is loaded from the folder of the executable only.
+//! Commands: `serve`, `check` (the runtime beside the executable loads), `measure`, `adapters`. The runtime is loaded from the folder of the executable only.
 //! The exit code of a handled failure names the step. A crash (a GPU driver can take the process down) has no such
 //! code: the last line of the log names the step then.
 
 mod measure;
-mod score;
 mod serve;
 mod session;
 
@@ -20,24 +19,10 @@ pub(crate) const EXIT_RUNTIME_LOAD: u8 = 11;
 pub(crate) const EXIT_MODEL: u8 = 12;
 pub(crate) const EXIT_RUN: u8 = 13;
 pub(crate) const EXIT_OUTPUT: u8 = 14;
-pub(crate) const EXIT_SCORE: u8 = 15;
 
 const SWITCHES: [&str; 3] = ["cpu", "optimized", "lean"];
-const OPTIONS: [&str; 14] = [
-    "model",
-    "out",
-    "log",
-    "manifest",
-    "id",
-    "input",
-    "adapter",
-    "threads",
-    "dump",
-    "compare",
-    "reference",
-    "a",
-    "b",
-    "png",
+const OPTIONS: [&str; 10] = [
+    "model", "out", "log", "manifest", "id", "input", "adapter", "threads", "dump", "compare",
 ];
 
 #[derive(Debug)]
@@ -126,7 +111,7 @@ fn run(raw: &[String], exe_dir: &Path) -> Result<(), Failure> {
     let (command, rest) = raw.split_first().ok_or_else(|| {
         Failure::new(
             EXIT_USAGE,
-            "usage: PhotoReviewAi serve|check|measure|adapters|score [options]",
+            "usage: PhotoReviewAi serve|check|measure|adapters [options]",
         )
     })?;
     let args = Args::parse(rest)?;
@@ -138,7 +123,6 @@ fn run(raw: &[String], exe_dir: &Path) -> Result<(), Failure> {
         }
         "measure" => measure::run(&args, exe_dir),
         "adapters" => measure::adapters(&args),
-        "score" => score::run(&args),
         other => Err(Failure::new(EXIT_USAGE, format!("unknown command '{other}'"))),
     }
 }
