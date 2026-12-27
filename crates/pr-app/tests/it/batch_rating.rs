@@ -25,7 +25,8 @@ use pr_core::library::collections::CollectionStore;
 use pr_core::library::index::{LibraryFollow, LibraryStore, PhotoRecord, SettingsMarks, Shard, Staleness};
 use pr_core::library::meta::{ExifMeta, Stars, XmpMeta};
 use pr_core::metadata::{
-    Flag, KeywordEdit, LabelNames, Rating, Replaced, XmpChange, patch_jpeg, read_jpeg_xmp, read_photo_xmp,
+    Flag, KeywordEdit, LabelNames, Rating, Replaced, TextEdit, TextField, XmpChange, patch_jpeg, read_jpeg_xmp,
+    read_photo_xmp,
 };
 use pr_core::model::RawPairMode;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
@@ -867,6 +868,68 @@ fn a_rating_key_reaches_the_library_index_when_a_collection_opens() {
 
 fn words(word: &str) -> XmpChange {
     XmpChange::Keywords(KeywordEdit::adding(vec![word.to_owned()]))
+}
+
+/// Title and caption, each written only while the file holds none; an empty one is not named.
+fn filling(title: &str, caption: &str) -> XmpChange {
+    let set: Vec<(TextField, Vec<String>)> = [(TextField::Title, title), (TextField::Caption, caption)]
+        .into_iter()
+        .filter(|(_, value)| !value.is_empty())
+        .map(|(field, value)| (field, vec![value.to_owned()]))
+        .collect();
+    let only_if = set.iter().map(|&(field, _)| (field, Vec::new())).collect();
+    XmpChange::Text(TextEdit { set, only_if })
+}
+
+/// Title and caption of the sidecar of `photo`.
+fn sidecar_texts(rig: &Rig, photo: &str) -> (String, String) {
+    let text = read_photo_xmp(&PhysicalFileSystem, &rig.path(photo), &LabelNames::default())
+        .expect("sidecar")
+        .text
+        .unwrap_or_default();
+    (
+        text.get(TextField::Title).concat(),
+        text.get(TextField::Caption).concat(),
+    )
+}
+
+#[test]
+fn a_pair_gets_one_write_with_the_texts_of_both_by_field() {
+    let mut rig = Rig::real(&["a.cr3", "a.jpg"], false);
+    let changes = [("a.cr3", filling("", "First")), ("a.jpg", filling("Second", ""))];
+    assert!(!refused(&rig.apply_each(&changes, EachQuestion::Texts)));
+    rig.env.settle();
+    assert_eq!(sidecar_texts(&rig, "a.cr3"), ("Second".to_owned(), "First".to_owned()));
+
+    let mut both = Rig::real(&["a.cr3", "a.jpg"], false);
+    let changes = [("a.cr3", filling("First", "One")), ("a.jpg", filling("Second", ""))];
+    assert!(!refused(&both.apply_each(&changes, EachQuestion::Texts)));
+    both.env.settle();
+    assert_eq!(sidecar_texts(&both, "a.cr3"), ("Second".to_owned(), "One".to_owned()));
+
+    // The condition of each field travels with it.
+    let mut held = Rig::real(&["a.cr3", "a.jpg"], false);
+    assert!(!refused(&held.apply_one("a.cr3", filling("", "Mine"))));
+    held.env.settle();
+    let changes = [("a.cr3", filling("New", "")), ("a.jpg", filling("", "Other"))];
+    assert!(!refused(&held.apply_each(&changes, EachQuestion::Texts)));
+    held.env.settle();
+    assert_eq!(sidecar_texts(&held, "a.cr3"), ("New".to_owned(), "Mine".to_owned()));
+}
+
+#[test]
+fn the_texts_about_kept_titles_exist_in_both_languages() {
+    let none = XmpChange::Text(TextEdit::default());
+    assert_eq!(
+        batch_rating_texts::confirm_suggested_texts("en", &none, 1, 0, false),
+        "Add the suggested title and caption to 1 photo? Only empty fields are filled; existing text stays."
+    );
+    assert_eq!(
+        batch_rating_texts::confirm_suggested_texts("vi", &none, 2, 0, false),
+        "Thêm tiêu đề và chú thích gợi ý cho 2 ảnh? Chỉ điền chỗ còn trống, chữ đang có được giữ."
+    );
+    assert_eq!(batch_rating_texts::kept("en", 2), "Kept 2 that already have text.");
+    assert_eq!(batch_rating_texts::kept("vi", 2), "Giữ nguyên 2 ảnh đã có chữ.");
 }
 
 fn refused(result: &NamedApply) -> bool {

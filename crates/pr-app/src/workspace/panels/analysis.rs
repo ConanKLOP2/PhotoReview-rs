@@ -40,6 +40,8 @@ const IMPRESSION_HEAD: u32 = 0x3000_0012;
 const RANKING: u32 = 0x3000_0013;
 const SPENT: u32 = 0x3000_0014;
 const MODEL_LINE: u32 = 0x3000_0015;
+const SET_TEXT: u32 = 0x3000_0016;
+const ALL_TEXT: u32 = 0x3000_0017;
 
 /// The wrapped texts, three indexes each, see [`block`].
 const DAMAGED: u32 = 0;
@@ -88,10 +90,12 @@ pub enum Action {
     Toggle { photo: String, word: String },
     AddKeywords(String),
     SetStars(String),
+    SetText(String),
     Delete(String),
     DeleteAll,
     AllKeywords,
     AllStars,
+    AllText,
     Show(String),
 }
 
@@ -260,6 +264,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         for (index, label, tip) in [
             (ALL_KEYWORDS, PanelText::AllKeywords, PanelText::AllKeywordsTip),
             (ALL_STARS, PanelText::AllStars, PanelText::AllStarsTip),
+            (ALL_TEXT, PanelText::AllText, PanelText::AllTextTip),
         ] {
             button(out, index, text(label), snapshot.ratings);
             out.tooltip(index, text(tip));
@@ -284,6 +289,9 @@ fn build_result(result: &AnalysisDescriptionView, ratings: bool, out: &mut Panel
     wrapped(out, HINT, &text(PanelText::Suggestions));
     whole(out, TITLE, &result.title);
     whole(out, CAPTION, &result.caption);
+    if !result.title.is_empty() || !result.caption.is_empty() {
+        button(out, SET_TEXT, text(PanelText::SetText), ratings && result.new_text);
+    }
     for (head, label, at, body) in [
         (TECHNICAL_HEAD, PanelText::Technical, TECHNICAL, &result.technical),
         (IMPRESSION_HEAD, PanelText::Impression, AESTHETIC, &result.aesthetic),
@@ -380,10 +388,12 @@ pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> O
         STOP => Some(Action::Stop),
         ADD_KEYWORDS => photo.map(|(path, _)| Action::AddKeywords(path.clone())),
         SET_STARS => photo.map(|(path, _)| Action::SetStars(path.clone())),
+        SET_TEXT => photo.map(|(path, _)| Action::SetText(path.clone())),
         DELETE => photo.map(|(path, _)| Action::Delete(path.clone())),
         DELETE_ALL => Some(Action::DeleteAll),
         ALL_KEYWORDS => Some(Action::AllKeywords),
         ALL_STARS => Some(Action::AllStars),
+        ALL_TEXT => Some(Action::AllText),
         index => {
             let word = photo.and_then(|(path, result)| {
                 let keyword = result
@@ -417,10 +427,12 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         Action::Toggle { photo, word } => vm.analysis_toggle_keyword(photo, word),
         Action::AddKeywords(photo) => vm.analysis_apply_keywords(photo),
         Action::SetStars(photo) => vm.analysis_apply_rating(photo),
+        Action::SetText(photo) => vm.analysis_apply_text(photo),
         Action::Delete(photo) => vm.analysis_forget(Some(photo)),
         Action::DeleteAll => vm.analysis_forget_all(),
         Action::AllKeywords => vm.analysis_apply_all_keywords(),
         Action::AllStars => vm.analysis_apply_all_ratings(),
+        Action::AllText => vm.analysis_apply_all_text(),
         Action::Show(photo) => vm.analysis_show(photo),
     }
 }

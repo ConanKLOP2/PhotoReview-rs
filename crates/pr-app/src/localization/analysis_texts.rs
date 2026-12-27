@@ -212,6 +212,31 @@ pub fn no_stars(code: &str) -> String {
     )
 }
 
+pub fn no_new_texts(code: &str) -> String {
+    fixed(
+        code,
+        "There are no new titles or captions to set.",
+        "Không có tiêu đề hay chú thích mới để đặt.",
+    )
+}
+
+/// The question before the suggested title or caption takes the place of `old`.
+pub fn replace_text(code: &str, old: &str) -> String {
+    pick(
+        code,
+        || format!("Replace the title or caption of this photo?\nNow: {old}"),
+        || format!("Thay tiêu đề hoặc chú thích của ảnh này?\nHiện có: {old}"),
+    )
+}
+
+pub fn text_kept(code: &str) -> String {
+    fixed(
+        code,
+        "The photo already has a title or caption; it was kept.",
+        "Ảnh đã có tiêu đề hoặc chú thích nên được giữ nguyên.",
+    )
+}
+
 pub fn settings_damaged(code: &str) -> String {
     fixed(
         code,
@@ -517,6 +542,9 @@ pub enum PanelText {
     AllKeywordsTip,
     AllStars,
     AllStarsTip,
+    SetText,
+    AllText,
+    AllTextTip,
     Ranking,
     SentNumbers,
     DeleteAll,
@@ -525,7 +553,7 @@ pub enum PanelText {
 }
 
 impl PanelText {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 29] = [
         Self::Title,
         Self::Reading,
         Self::Off,
@@ -547,6 +575,9 @@ impl PanelText {
         Self::AllKeywordsTip,
         Self::AllStars,
         Self::AllStarsTip,
+        Self::SetText,
+        Self::AllText,
+        Self::AllTextTip,
         Self::Ranking,
         Self::SentNumbers,
         Self::DeleteAll,
@@ -599,6 +630,12 @@ pub fn panel(code: &str, text: PanelText) -> String {
         PanelText::AllStarsTip => (
             "Set the suggested stars on all analysed photos…",
             "Đặt sao gợi ý cho tất cả ảnh đã phân tích…",
+        ),
+        PanelText::SetText => ("Set title and caption", "Đặt tiêu đề và chú thích"),
+        PanelText::AllText => ("All titles and captions", "Tiêu đề và chú thích cho tất cả"),
+        PanelText::AllTextTip => (
+            "Fill the empty titles and captions of all analysed photos…",
+            "Điền tiêu đề và chú thích còn trống cho mọi ảnh đã phân tích…",
         ),
         PanelText::Ranking => ("Ranking (sharpness not checked)", "Xếp hạng (không kiểm tra độ nét)"),
         PanelText::SentNumbers => (

@@ -2,7 +2,7 @@
 //!
 //! Nothing is sent without a click on Describe or Compare and a yes to the question that follows. The run works on a
 //! worker ([`run`]) and goes on while the user browses; closing the window cancels it. Results are only shown, until
-//! the user applies their keywords or rating. The settings and the stored results are read and written on workers, one
+//! the user applies their keywords, rating or title and caption. The settings and the stored results are read and written on workers, one
 //! operation at a time and in the order asked for.
 
 use std::cell::{Cell, RefCell};
@@ -20,7 +20,7 @@ use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_r
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::analysis_results::StoredResult;
 use pr_core::library::json_store::StoreError;
-use pr_core::metadata::{KeywordEdit, Rating, XmpChange, metadata_key};
+use pr_core::metadata::{KeywordEdit, Rating, TextEdit, TextField, XmpChange, metadata_key, parse_text};
 use pr_core::settings::analysis_settings::{AnalysisSettings, AnalysisSettingsFile, RUN_LIMITS_CENTS};
 use pr_core::sync::CancelToken;
 use pr_core::text::untrusted::clean_text;
@@ -36,7 +36,9 @@ use crate::coordinators::analysis::{
 };
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::analysis_texts::{self, PanelText};
+use crate::localization::photo_info_texts;
 use crate::misc::app_log::AppLog;
+use crate::workspace::panels::photo_info as info_panel;
 
 const RUN_THREAD: &str = "photo-analysis";
 const KEY_THREAD: &str = "photo-analysis-key";
@@ -45,6 +47,8 @@ const STORE_THREAD: &str = "photo-analysis-store";
 /// The most characters of the name of an unknown model, and those of a date.
 const MAX_MODEL_CHARS: usize = 40;
 const DATE_CHARS: usize = 10;
+/// The most characters of one old text a question names.
+const OLD_TEXT_CHARS: usize = 200;
 
 /// What the workers of the analysis answer.
 #[derive(Debug)]
@@ -117,6 +121,8 @@ pub struct AnalysisDescriptionView {
     pub technical: String,
     pub aesthetic: String,
     pub rating: u8,
+    /// A suggested title or caption differs from what the photo shows.
+    pub new_text: bool,
     /// The model that answered, as it is shown.
     pub model: String,
     /// The day of the answer (UTC), `yyyy-MM-dd`.
@@ -308,6 +314,14 @@ struct Compared {
     /// In the order they were sent.
     paths: Vec<String>,
     comparison: Comparison,
+}
+
+/// What "Set title and caption" would write to one photo, and the texts it would replace.
+#[derive(PartialEq, Eq)]
+struct TextPlan {
+    edit: TextEdit,
+    /// One line for each field that holds another text; empty when there is none, or none is known.
+    old: String,
 }
 
 /// What one apply of the analysis marked, for when it is dropped or undone.
@@ -1290,18 +1304,87 @@ impl MainViewModel {
         }
     }
 
-    fn analysis_apply(&mut self, photo: &str, change: XmpChange) -> ChangeSet {
-        let keywords = matches!(change, XmpChange::Keywords(_));
-        match self.apply_to_photo(photo, change) {
+    /// The mark and the ticket of a write of one photo that [`apply_to_photo`](Self::apply_to_photo) answered.
+    fn analysis_applied(&mut self, photo: &str, keywords: Option<bool>, applied: NamedApply) -> ChangeSet {
+        match applied {
             NamedApply::Started(mut result) => {
-                // A ticket of its own, so that only the Undo of this write takes the mark back.
+                // A ticket of its own, so that only the Undo of this write takes the mark back, and a file command
+                // pressed after it counts as newer.
                 let stamp = self.next_ticket;
                 self.next_ticket = self.next_ticket.saturating_add(1);
-                result.merge(self.analysis_mark(&[photo.to_owned()], keywords, !keywords, stamp));
+                if let Some(keywords) = keywords {
+                    result.merge(self.analysis_mark(&[photo.to_owned()], keywords, !keywords, stamp));
+                }
                 result
             }
             NamedApply::Refused(result) => result,
         }
+    }
+
+    fn analysis_apply(&mut self, photo: &str, change: XmpChange) -> ChangeSet {
+        let keywords = matches!(change, XmpChange::Keywords(_));
+        let applied = self.apply_to_photo(photo, change);
+        self.analysis_applied(photo, Some(keywords), applied)
+    }
+
+    /// The suggested title and caption that `photo` does not show yet. A field without a suggestion is never named:
+    /// no value would remove the text of the photo.
+    fn analysis_text_fields(&self, photo: &str) -> Vec<(TextField, Vec<String>)> {
+        let Some(result) = self.analysis_result(photo) else {
+            return Vec::new();
+        };
+        [
+            (TextField::Title, &result.description.title),
+            (TextField::Caption, &result.description.caption),
+        ]
+        .into_iter()
+        .filter_map(|(field, suggested)| {
+            let values = parse_text(field, suggested).ok().filter(|values| !values.is_empty())?;
+            let row = info_panel::row(self, photo, field);
+            (!row.refused && row.values != values).then_some((field, values))
+        })
+        .collect()
+    }
+
+    /// `None` when there is nothing to write. A text is replaced only when it was read, and so can be asked about.
+    fn analysis_text_plan(&self, photo: &str) -> Option<TextPlan> {
+        let set = self.analysis_text_fields(photo);
+        if set.is_empty() {
+            return None;
+        }
+        let known = self.photo_info_read(photo) == PhotoInfoRead::Known;
+        let code = self.language();
+        let mut only_if = Vec::new();
+        let mut old = Vec::new();
+        for &(field, _) in &set {
+            let row = info_panel::row(self, photo, field);
+            let shown = if known { row.values } else { Vec::new() };
+            if !shown.is_empty() {
+                let label = photo_info_texts::field_label(&code, field);
+                let text = clean_text(&info_panel::joined(&shown), OLD_TEXT_CHARS);
+                old.push(format!("{label}: {text}"));
+            }
+            // A text that only the JPEG holds is not in the file that is written.
+            only_if.push((field, if row.in_file { Vec::new() } else { shown }));
+        }
+        Some(TextPlan {
+            edit: TextEdit { set, only_if },
+            old: old.join("\n"),
+        })
+    }
+
+    /// Writes the suggested title and caption to `photo`, after a question when it would replace a text.
+    pub fn analysis_apply_text(&mut self, photo: &str) -> ChangeSet {
+        let Some(plan) = self.analysis_text_plan(photo) else {
+            return ChangeSet::default();
+        };
+        let question = (!plan.old.is_empty()).then(|| analysis_texts::replace_text(&self.language(), &plan.old));
+        let change = XmpChange::Text(plan.edit.clone());
+        let applied = self.apply_to_photo_asking(photo, change, question, |vm| {
+            vm.analysis_text_plan(photo).as_ref() == Some(&plan)
+        });
+        // The results keep no mark for texts.
+        self.analysis_applied(photo, None, applied)
     }
 
     /// Adds the ticked keywords of the result to `photo`.
@@ -1327,13 +1410,19 @@ impl MainViewModel {
             let text = match question {
                 EachQuestion::Keywords => analysis_texts::no_new_keywords(&code),
                 EachQuestion::Ratings => analysis_texts::no_stars(&code),
+                EachQuestion::Texts => analysis_texts::no_new_texts(&code),
             };
             return self.analysis_tell(text);
         }
         let photos: Vec<String> = changes.iter().map(|(photo, _)| photo.clone()).collect();
         match self.apply_to_each(changes, question) {
             NamedApply::Started(mut result) => {
-                let keywords = question == EachQuestion::Keywords;
+                let keywords = match question {
+                    EachQuestion::Keywords => true,
+                    EachQuestion::Ratings => false,
+                    // The results keep no mark for texts.
+                    EachQuestion::Texts => return result,
+                };
                 // The batch took the ticket before the next one.
                 let stamp = self.next_ticket.saturating_sub(1);
                 result.merge(self.analysis_mark(&photos, keywords, !keywords, stamp));
@@ -1367,6 +1456,42 @@ impl MainViewModel {
             .filter_map(|photo| Some((photo.clone(), XmpChange::Rating(self.analysis_rating(photo)?))))
             .collect();
         self.analysis_apply_each(changes, EachQuestion::Ratings)
+    }
+
+    /// The titles and captions of every result of the last run, with one question and one Undo. Only empty fields are
+    /// filled. A suggestion that was cut at its limit ends with an ellipsis and is left out.
+    pub fn analysis_apply_all_text(&mut self) -> ChangeSet {
+        // A capture pair shares its sidecar, so a text only inside the JPEG counts for the RAW too. The Info panel holds
+        // at most the read of the photo on screen, which need not be in the run.
+        let on_screen = self.photo_info_target().and_then(|target| target.photo);
+        let inside: Vec<(String, TextField)> = self
+            .analysis
+            .last_run
+            .iter()
+            .chain(&on_screen)
+            .flat_map(|photo| [TextField::Title, TextField::Caption].map(|field| (photo, field)))
+            .filter(|&(photo, field)| info_panel::row(self, photo, field).in_file)
+            .map(|(photo, field)| (metadata_key(photo), field))
+            .collect();
+        let changes = self
+            .analysis
+            .last_run
+            .iter()
+            .filter_map(|photo| {
+                let mut set = self.analysis_text_fields(photo);
+                let key = metadata_key(photo);
+                set.retain(|&(field, ref values)| {
+                    // A text shown from inside the JPEG is not in the sidecar, so the write would take it as empty.
+                    !values.iter().any(|value| value.ends_with('\u{2026}')) && !inside.contains(&(key.clone(), field))
+                });
+                if set.is_empty() {
+                    return None;
+                }
+                let only_if = set.iter().map(|&(field, _)| (field, Vec::new())).collect();
+                Some((photo.clone(), XmpChange::Text(TextEdit { set, only_if })))
+            })
+            .collect();
+        self.analysis_apply_each(changes, EachQuestion::Texts)
     }
 
     /// Selects a photo of the comparison, as a click on its thumbnail does.
@@ -1415,6 +1540,7 @@ impl MainViewModel {
     fn analysis_description(&self, photo: &str, result: &StoredResult) -> AnalysisDescriptionView {
         let present = self.analysis_present_words(photo);
         let unticked = self.analysis.unticked.get(&ignore_case_key(photo));
+        let new_text = !self.analysis_text_fields(photo).is_empty();
         let Description {
             title,
             caption,
@@ -1440,6 +1566,7 @@ impl MainViewModel {
             technical,
             aesthetic,
             rating,
+            new_text,
             model: AnalysisModel::from_id(&result.model).map_or_else(
                 || clean_text(&result.model, MAX_MODEL_CHARS),
                 |model| model.name().to_owned(),

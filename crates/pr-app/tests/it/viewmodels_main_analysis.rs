@@ -17,13 +17,15 @@ use pr_app::coordinators::develop::EditLook;
 use pr_app::coordinators::metadata::SettingsMetadataWriter;
 use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
 use pr_app::coordinators::reduced_picture::{ReducedPicture, ReducedPictureError, ReducedPictureSource};
-use pr_app::localization::analysis_texts;
+use pr_app::input::review_command::ReviewCommand;
+use pr_app::localization::{analysis_texts, batch_rating_texts};
 use pr_app::menus::library::LibraryAction;
 use pr_app::services::contracts::ClipboardService;
 use pr_app::viewmodels::main::{
     AnalysisEvent, AnalysisPhotoView, AnalysisView, AnalysisViewState, MainEvent, WorkspaceStore,
 };
 use pr_app::workspace::layout::WorkspaceView;
+use pr_app::workspace::panels::PanelKind;
 use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::analysis::models::{AnalysisKind, AnalysisModel};
 use pr_core::analysis::secret::{Secret, SecretKind, SecretProblem, SecretSource};
@@ -32,7 +34,9 @@ use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::analysis_results::AnalysisResults;
 use pr_core::library::json_store::StoreError;
 use pr_core::library::meta::{ExifMeta, XmpMeta};
-use pr_core::metadata::{KeywordEdit, LabelNames, Rating, XmpChange, read_jpeg_xmp, read_photo_xmp};
+use pr_core::metadata::{
+    KeywordEdit, LabelNames, Rating, TextEdit, TextField, XmpChange, read_jpeg_xmp, read_photo_xmp,
+};
 use pr_core::model::RawPairMode;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_core::sync::CancelToken;
@@ -208,6 +212,11 @@ impl Rig {
 
     /// As [`with_jpeg_writes`](Self::with_jpeg_writes), with the results file kept on `results_files`.
     fn with_results_on(files: &[&str], jpeg_on: bool, results_files: Arc<dyn FileSystem>) -> Self {
+        Self::with_photos(files, jpeg_on, results_files, &photo_jpeg())
+    }
+
+    /// As [`with_results_on`](Self::with_results_on), with `content` in every file.
+    fn with_photos(files: &[&str], jpeg_on: bool, results_files: Arc<dyn FileSystem>, content: &[u8]) -> Self {
         let mut env = MainEnv::with_options(EnvOptions {
             settings: Box::new(|settings| {
                 settings.raw_support_enabled = true;
@@ -267,7 +276,7 @@ impl Rig {
 
         let (folder, paths) = env.images("album", files);
         for path in paths.iter() {
-            std::fs::write(path, photo_jpeg()).expect("photo");
+            std::fs::write(path, content).expect("photo");
         }
         env.open(&folder);
         env.vm.show_view(WorkspaceView::Grid);
@@ -1477,4 +1486,426 @@ fn one_photo_is_told_as_one() {
         analysis_texts::not_saved("en", 1),
         "1 description could not be saved and is kept only until the window is closed."
     );
+}
+
+// Writing the suggested title and caption.
+
+fn description_with(title: &str, caption: &str) -> String {
+    json!({
+        "title": title,
+        "caption": caption,
+        "keywords": [],
+        "technical": "Fine.",
+        "aesthetic": "Calm.",
+        "rating": 4,
+    })
+    .to_string()
+}
+
+fn text_change(title: &str, caption: &str) -> XmpChange {
+    let set = [(TextField::Title, title), (TextField::Caption, caption)]
+        .into_iter()
+        .filter(|(_, value)| !value.is_empty())
+        .map(|(field, value)| (field, vec![value.to_owned()]))
+        .collect();
+    XmpChange::Text(TextEdit {
+        set,
+        only_if: Vec::new(),
+    })
+}
+
+/// Title and caption of the sidecar, empty when it has none.
+fn texts(rig: &Rig, photo: usize) -> (String, String) {
+    let text = read_photo_xmp(&PhysicalFileSystem, &rig.paths[photo], &LabelNames::default())
+        .expect("sidecar")
+        .text
+        .unwrap_or_default();
+    (
+        text.get(TextField::Title).concat(),
+        text.get(TextField::Caption).concat(),
+    )
+}
+
+fn pair(title: &str, caption: &str) -> (String, String) {
+    (title.to_owned(), caption.to_owned())
+}
+
+fn set_texts(rig: &mut Rig, photo: usize, title: &str, caption: &str) {
+    let path = rig.paths[photo].clone();
+    rig.env.vm.apply_to_photo(&path, text_change(title, caption));
+    rig.env.settle();
+}
+
+fn apply_text(rig: &mut Rig, photo: usize) {
+    let path = rig.paths[photo].clone();
+    rig.env.vm.analysis_apply_text(&path);
+    rig.env.settle();
+}
+
+fn new_text(rig: &Rig) -> bool {
+    rig.photo().and_then(|photo| photo.result).expect("a result").new_text
+}
+
+/// The text question without the one about the JPEG.
+fn replacing(old: &str) -> (String, String) {
+    (
+        batch_rating_texts::title("en", &text_change("", "")),
+        analysis_texts::replace_text("en", old),
+    )
+}
+
+#[test]
+fn title_and_caption_are_written_and_one_undo_takes_them_back() {
+    let mut rig = Rig::shown(&["a.cr3"]);
+    rig.describe();
+    assert!(new_text(&rig));
+
+    apply_text(&mut rig, 0);
+    assert_eq!(texts(&rig, 0), pair("Boats", "Two boats."));
+    assert!(!new_text(&rig), "the photo holds both");
+    assert_eq!(rig.questions().len(), 1, "only the one before the run");
+
+    rig.env.vm.undo();
+    rig.env.settle();
+    assert_eq!(texts(&rig, 0), pair("", ""));
+    assert!(new_text(&rig));
+}
+
+#[test]
+fn a_blank_suggestion_never_clears_a_text() {
+    let mut rig = Rig::shown(&["a.cr3", "b.cr3"]);
+    set_texts(&mut rig, 0, "Mine", "My caption");
+    lock(&rig.transport.script).push_back(answer(&description_with("", " ")));
+    rig.describe();
+    assert!(!new_text(&rig));
+    apply_text(&mut rig, 0);
+    rig.env.vm.analysis_apply_all_text();
+    assert_eq!(rig.view().note, Some(analysis_texts::no_new_texts("en")));
+    rig.env.settle();
+    assert_eq!(texts(&rig, 0), pair("Mine", "My caption"));
+    assert_eq!(rig.questions().len(), 1);
+
+    let mut one = Rig::shown(&["a.cr3"]);
+    set_texts(&mut one, 0, "Mine", "");
+    lock(&one.transport.script).push_back(answer(&description_with("", "Two boats.")));
+    one.describe();
+    apply_text(&mut one, 0);
+    assert_eq!(texts(&one, 0), pair("Mine", "Two boats."));
+    assert_eq!(one.questions().len(), 1, "nothing is replaced");
+}
+
+#[test]
+fn a_text_is_replaced_only_after_a_yes_that_names_it() {
+    // Longer than a question names.
+    let long = "x".repeat(250);
+    let named = format!("Title: {}\u{2026}", "x".repeat(199));
+    let mut rig = Rig::shown(&["a.cr3"]);
+    set_texts(&mut rig, 0, &long, "");
+    rig.describe();
+    assert!(new_text(&rig));
+
+    rig.env.dialog.confirm_answer.store(false, Ordering::SeqCst);
+    apply_text(&mut rig, 0);
+    assert_eq!(rig.questions().last(), Some(&replacing(&named)));
+    assert_eq!(texts(&rig, 0), pair(&long, ""));
+
+    rig.env.dialog.confirm_answer.store(true, Ordering::SeqCst);
+    apply_text(&mut rig, 0);
+    assert_eq!(texts(&rig, 0), pair("Boats", "Two boats."));
+    assert_eq!(rig.questions().len(), 3);
+}
+
+#[test]
+fn the_question_about_a_text_is_vietnamese_too() {
+    let mut rig = Rig::shown(&["a.cr3"]);
+    set_texts(&mut rig, 0, "Mine", "");
+    rig.describe();
+    rig.env.format.use_language(true);
+    rig.env.dialog.confirm_answer.store(false, Ordering::SeqCst);
+    apply_text(&mut rig, 0);
+    assert_eq!(
+        rig.questions().last().map(|question| question.1.as_str()),
+        Some("Thay tiêu đề hoặc chú thích của ảnh này?\nHiện có: Tiêu đề: Mine")
+    );
+}
+
+#[test]
+fn a_text_that_was_not_read_is_never_replaced() {
+    let mut rig = Rig::shown(&["a.cr3", "b.cr3"]);
+    rig.env.vm.select_all_shown();
+    rig.describe();
+    // `b` was never on screen: what it holds is not known to the window.
+    set_texts(&mut rig, 1, "Mine", "");
+    apply_text(&mut rig, 1);
+    assert_eq!(texts(&rig, 1), pair("Mine", "Two boats."));
+
+    set_texts(&mut rig, 1, "Mine", "My caption");
+    apply_text(&mut rig, 1);
+    assert_eq!(texts(&rig, 1), pair("Mine", "My caption"));
+    assert_eq!(rig.env.vm.status_text(), analysis_texts::text_kept("en"));
+    assert!(lock(&rig.env.dialog.errors).is_empty());
+    assert_eq!(rig.questions().len(), 1, "no question about an unread text");
+}
+
+#[test]
+fn a_text_changed_on_disk_after_the_question_is_kept() {
+    let mut rig = Rig::shown(&["a.cr3"]);
+    set_texts(&mut rig, 0, "Mine", "My caption");
+    rig.describe();
+    let sidecar = Path::new(&rig.paths[0]).with_extension("xmp");
+    rig.in_dialog(move || {
+        let text = std::fs::read_to_string(&sidecar).expect("sidecar");
+        let text = text.replace("Mine", "Theirs").replace("My caption", "Their caption");
+        std::fs::write(&sidecar, text).expect("sidecar");
+    });
+    apply_text(&mut rig, 0);
+
+    assert_eq!(texts(&rig, 0), pair("Theirs", "Their caption"));
+    assert_eq!(rig.env.vm.status_text(), analysis_texts::text_kept("en"));
+    let shown = rig.env.vm.metadata_value(&rig.paths[0]).text.unwrap_or_default();
+    assert_eq!(shown.get(TextField::Title).concat(), "Theirs", "read again");
+    assert!(lock(&rig.env.dialog.errors).is_empty());
+}
+
+#[test]
+fn a_folder_that_changed_inside_the_text_question_writes_nothing() {
+    let mut rig = Rig::shown(&["a.cr3"]);
+    set_texts(&mut rig, 0, "Mine", "");
+    rig.describe();
+    let clock = Arc::clone(&rig.env.clock);
+    rig.in_dialog(move || {
+        clock.next_folder();
+    });
+    apply_text(&mut rig, 0);
+    assert_eq!(rig.env.vm.status_text(), batch_rating_texts::list_changed("en"));
+    assert_eq!(texts(&rig, 0), pair("Mine", ""));
+}
+
+#[test]
+fn a_text_with_ratings_off_is_not_written() {
+    let mut rig = Rig::shown(&["a.cr3"]);
+    rig.describe();
+    rig.env.vm.set_rating_enabled(false);
+    apply_text(&mut rig, 0);
+    assert_eq!(rig.env.vm.status_text(), batch_rating_texts::switched_off("en"));
+    assert_eq!(rig.sidecar_count(), 0);
+}
+
+#[test]
+fn a_jpeg_that_is_rewritten_gets_one_question_for_both() {
+    let mut empty = Rig::with_jpeg_writes(&["a.jpg"], true);
+    empty.show();
+    empty.describe();
+    apply_text(&mut empty, 0);
+    assert_eq!(empty.questions().len(), 2);
+    assert_eq!(
+        empty.questions()[1],
+        (
+            batch_rating_texts::write_jpeg_title("en"),
+            batch_rating_texts::confirm_write_jpeg("en")
+        )
+    );
+
+    let mut held = Rig::with_jpeg_writes(&["a.jpg"], true);
+    held.show();
+    held.describe();
+    set_texts(&mut held, 0, "Mine", "");
+    let before = held.questions().len();
+    apply_text(&mut held, 0);
+    let questions = held.questions();
+    assert_eq!(questions.len(), before + 1);
+    let (title, question) = replacing("Title: Mine");
+    let both = format!("{question}\n\n{}", batch_rating_texts::confirm_write_jpeg("en"));
+    assert_eq!(questions.last(), Some(&(title, both)));
+    let written = read_jpeg_xmp(&PhysicalFileSystem, &held.paths[0], &LabelNames::default()).expect("jpeg");
+    let text = written.text.unwrap_or_default();
+    assert_eq!(text.get(TextField::Title).concat(), "Boats");
+}
+
+#[test]
+fn all_titles_and_captions_fill_only_what_is_empty() {
+    let mut rig = Rig::shown(&["a.cr3", "b.cr3", "c.cr3"]);
+    rig.env.vm.select_all_shown();
+    rig.describe();
+    set_texts(&mut rig, 1, "Mine", "My caption");
+
+    rig.env.vm.analysis_apply_all_text();
+    rig.env.settle();
+    let first = text_change("", "");
+    assert_eq!(
+        rig.questions()[1].1,
+        batch_rating_texts::confirm_suggested_texts("en", &first, 3, 0, false)
+    );
+    assert_eq!(texts(&rig, 0), pair("Boats", "Two boats."));
+    assert_eq!(texts(&rig, 1), pair("Mine", "My caption"));
+    assert_eq!(texts(&rig, 2), pair("Boats", "Two boats."));
+    let summary = format!(
+        "{} {}",
+        batch_rating_texts::summary("en", 2, 0, 0),
+        batch_rating_texts::kept("en", 1)
+    );
+    assert_eq!(rig.env.vm.status_text(), summary);
+    assert!(lock(&rig.env.dialog.errors).is_empty());
+
+    rig.env.vm.undo();
+    rig.env.settle();
+    assert_eq!(texts(&rig, 0), pair("", ""));
+    assert_eq!(texts(&rig, 1), pair("Mine", "My caption"));
+    assert_eq!(texts(&rig, 2), pair("", ""));
+}
+
+#[test]
+fn a_suggestion_that_was_cut_is_left_to_the_single_button() {
+    let long = "t".repeat(130);
+    let cut = format!("{}\u{2026}", "t".repeat(119));
+    let mut rig = Rig::shown(&["a.cr3", "b.cr3"]);
+    for _ in 0..2 {
+        lock(&rig.transport.script).push_back(answer(&description_with(&long, "Two boats.")));
+    }
+    rig.env.vm.select_all_shown();
+    rig.describe();
+    rig.env.vm.analysis_apply_all_text();
+    rig.env.settle();
+    assert_eq!(texts(&rig, 0), pair("", "Two boats."));
+    assert_eq!(texts(&rig, 1), pair("", "Two boats."));
+
+    apply_text(&mut rig, 0);
+    assert_eq!(texts(&rig, 0), pair(&cut, "Two boats."));
+}
+
+#[test]
+fn texts_leave_the_marks_of_the_results_alone() {
+    let (mut rig, results_files) = described_three();
+    apply_text(&mut rig, 0);
+    rig.env.vm.analysis_apply_all_text();
+    rig.env.settle();
+    rig.env.vm.undo();
+    rig.env.settle();
+    assert_eq!(results_files.count(FsOp::WriteAtomic), 0);
+
+    let (mut dropped, results_files) = described_three();
+    dropped.env.vm.analysis_apply_all_text();
+    assert!(dropped.env.vm.cancel_batch());
+    dropped.env.settle();
+    assert_eq!(results_files.count(FsOp::WriteAtomic), 0);
+    assert_eq!(dropped.sidecar_count(), 0);
+
+    // `b` is a JPEG without a RAW file, with writing into JPEG files off.
+    let results_files = Arc::new(FakeFileSystem::new());
+    let mut failed = Rig::with_results_on(&["a.cr3", "b.jpg", "c.cr3"], false, results_files.clone());
+    failed.show();
+    failed.env.vm.select_all_shown();
+    failed.describe();
+    results_files.reset_counts();
+    failed.env.vm.analysis_apply_all_text();
+    failed.env.settle();
+    assert_eq!(failed.env.vm.status_text(), batch_rating_texts::summary("en", 2, 1, 0));
+    apply_text(&mut failed, 1);
+    assert_eq!(results_files.count(FsOp::WriteAtomic), 0);
+}
+
+#[test]
+fn a_batch_is_refused_while_a_text_is_being_written() {
+    let mut rig = Rig::shown(&["a.cr3", "b.cr3"]);
+    rig.env.vm.select_all_shown();
+    rig.describe();
+    let path = rig.paths[0].clone();
+    rig.env.vm.analysis_apply_text(&path);
+    rig.env.vm.analysis_apply_all_ratings();
+    assert!(!rig.env.vm.cancel_batch(), "no batch was started");
+    rig.env.settle();
+    assert_eq!(texts(&rig, 0), pair("Boats", "Two boats."));
+    assert!(applied_ratings(&rig).is_empty());
+}
+
+#[test]
+fn undo_takes_back_a_rename_before_the_text_written_ahead_of_it() {
+    let mut rig = Rig::shown(&["a.cr3"]);
+    rig.describe();
+    apply_text(&mut rig, 0);
+    rig.env.vm.rename_current("z");
+    rig.env.settle();
+
+    rig.env.vm.undo();
+    rig.env.settle();
+    assert_eq!(rig.env.names(), ["a.cr3"]);
+    assert_eq!(texts(&rig, 0), pair("Boats", "Two boats."));
+
+    rig.env.vm.undo();
+    rig.env.settle();
+    assert_eq!(texts(&rig, 0), pair("", ""));
+}
+
+/// A JPEG whose own XMP holds the title "Inside".
+fn titled_jpeg() -> Vec<u8> {
+    let packet = concat!(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">"#,
+        r#"<rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/">"#,
+        r#"<dc:title><rdf:Alt><rdf:li xml:lang="x-default">Inside</rdf:li></rdf:Alt></dc:title>"#,
+        "</rdf:Description></rdf:RDF></x:xmpmeta>"
+    );
+    let xmp = [&b"http://ns.adobe.com/xap/1.0/\0"[..], packet.as_bytes()].concat();
+    [vec![0xFF, 0xD8], segment(0xE1, &xmp), photo_jpeg().split_off(2)].concat()
+}
+
+/// A capture pair whose JPEG holds a title of its own, its analysis panel shown.
+fn titled_pair() -> Rig {
+    let mut rig = Rig::with_photos(&["a.cr3", "a.jpg"], false, Arc::new(PhysicalFileSystem), &titled_jpeg());
+    rig.show();
+    rig
+}
+
+/// Puts the JPEG on screen and lets the Info panel read its title from inside the file.
+fn read_inside(rig: &mut Rig) {
+    let path = rig.paths[1].clone();
+    rig.env.vm.analysis_show(&path);
+    for _ in 0..3 {
+        rig.env.settle();
+        rig.env.vm.want_panels(&[PanelKind::PhotoInfo, PanelKind::Analysis]);
+    }
+    rig.env.settle();
+}
+
+/// The JPEG of a capture pair on screen and described, its title read by the Info panel from inside the file.
+fn titled_inside() -> Rig {
+    let mut rig = titled_pair();
+    read_inside(&mut rig);
+    rig.describe();
+    rig
+}
+
+#[test]
+fn a_title_that_only_the_jpeg_holds_is_named_and_replaced_after_a_yes() {
+    let mut rig = titled_inside();
+    apply_text(&mut rig, 1);
+    assert_eq!(rig.questions().last(), Some(&replacing("Title: Inside")));
+    assert_eq!(texts(&rig, 1), pair("Boats", "Two boats."));
+}
+
+#[test]
+fn all_titles_and_captions_leave_a_title_that_only_the_jpeg_holds() {
+    let mut rig = titled_inside();
+    rig.env.vm.analysis_apply_all_text();
+    rig.env.settle();
+    assert_eq!(texts(&rig, 1), pair("", "Two boats."));
+}
+
+/// The pair shares one sidecar: the RAW must not write over the title that the panel shows for the JPEG, whether the
+/// JPEG is in the run or not.
+#[test]
+fn all_titles_and_captions_leave_the_title_inside_the_jpeg_for_the_raw_too() {
+    for both in [true, false] {
+        let mut rig = titled_pair();
+        if both {
+            rig.env.vm.select_all_shown();
+        }
+        rig.describe();
+        rig.env.vm.apply_workspace_command(ReviewCommand::WORKSPACE_ESCAPE);
+        assert_eq!(rig.env.vm.selected_count(), 0);
+        read_inside(&mut rig);
+
+        rig.env.vm.analysis_apply_all_text();
+        rig.env.settle();
+        assert_eq!(texts(&rig, 0), pair("", "Two boats."), "both in the run: {both}");
+    }
 }

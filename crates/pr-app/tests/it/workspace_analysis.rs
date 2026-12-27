@@ -76,6 +76,7 @@ fn description(keywords: Vec<AnalysisKeywordView>) -> AnalysisDescriptionView {
         technical: "Fine.".to_owned(),
         aesthetic: "Calm.".to_owned(),
         rating: 4,
+        new_text: true,
         model: "Claude Opus 5.6".to_owned(),
         date: "2026-12-27".to_owned(),
         applied_keywords: false,
@@ -349,6 +350,35 @@ fn a_result_has_its_keywords_and_applies() {
 }
 
 #[test]
+fn the_title_and_caption_button_is_shown_grey_or_hidden() {
+    let path = r"D:\Photos\a.jpg".to_owned();
+    let shown = snapshot(described(Vec::new()));
+    assert!(find(&shown, "Set title and caption").enabled);
+    assert_eq!(clicked(&shown, "Set title and caption"), Some(Action::SetText(path)));
+
+    let edited = |edit: fn(&mut AnalysisDescriptionView)| {
+        let mut view = described(Vec::new());
+        if let Some(result) = view.photo.as_mut().and_then(|photo| photo.result.as_mut()) {
+            edit(result);
+        }
+        snapshot(view)
+    };
+    let held = edited(|result| result.new_text = false);
+    assert!(!find(&held, "Set title and caption").enabled);
+    let blank = edited(|result| {
+        result.title.clear();
+        result.caption.clear();
+    });
+    assert!(!controls(&blank).contains(&"Set title and caption".to_owned()));
+    let vietnamese = built(&shown, "vi", false).0;
+    assert!(
+        vietnamese
+            .iter()
+            .any(|item| said(item) == Some("Đặt tiêu đề và chú thích"))
+    );
+}
+
+#[test]
 fn without_ratings_nothing_is_applied_and_the_panel_says_why() {
     let shown = Snapshot {
         ratings: false,
@@ -360,8 +390,10 @@ fn without_ratings_nothing_is_applied_and_the_panel_says_why() {
     for text in [
         "Add keywords",
         "Set 4 stars",
+        "Set title and caption",
         "Add keywords to all analysed\u{2026}",
         "Set suggested stars on all\u{2026}",
+        "All titles and captions",
     ] {
         assert!(!find(&shown, text).enabled, "{text}");
     }
@@ -385,8 +417,10 @@ fn the_buttons_for_all_photos_come_after_a_run_over_several() {
         clicked(&two, "Set suggested stars on all\u{2026}"),
         Some(Action::AllStars)
     );
+    assert_eq!(clicked(&two, "All titles and captions"), Some(Action::AllText));
     for hidden in [all(1, ready(1)), all(0, ready(1)), all(2, running())] {
         assert!(!controls(&hidden).iter().any(|text| text.ends_with('\u{2026}')));
+        assert!(!controls(&hidden).contains(&"All titles and captions".to_owned()));
     }
 }
 
