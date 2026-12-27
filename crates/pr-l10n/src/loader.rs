@@ -7,10 +7,12 @@
 
 use std::cmp::Ordering;
 use std::collections::HashSet;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use pr_core::abstractions::FileSystem;
+use pr_core::io::physical::decode_text_like_dotnet;
 use pr_core::text::dotnet_path::get_file_name_without_extension;
 use pr_core::text::{cmp_ignore_case, eq_ignore_case, ignore_case_key};
 
@@ -310,23 +312,37 @@ impl LanguageLoader {
                 warnings.push(format!("{name}: larger than {MAX_FILE_BYTES} bytes, skipped"));
                 continue;
             }
-            let json = match self.file_system.read_all_text(&file) {
-                Ok(json) => json,
+            let json = match self.read_capped(&file) {
+                Ok(Some(json)) => json,
+                Ok(None) => {
+                    warnings.push(format!("{name}: larger than {MAX_FILE_BYTES} bytes, skipped"));
+                    continue;
+                }
                 Err(err) => {
                     warnings.push(format!("{name}: cannot read ({err})"));
                     continue;
                 }
             };
-            // The stat above can be missing or stale (the file grew after it): its UTF-8 byte count is the last line
-            // of defence.
-            if json.len() as u64 > MAX_FILE_BYTES {
-                warnings.push(format!("{name}: larger than {MAX_FILE_BYTES} bytes, skipped"));
-                continue;
-            }
             if let Some(catalog) = LanguageCatalog::try_parse(&json, &name, warnings) {
                 catalogs.push(catalog);
             }
         }
         catalogs
+    }
+
+    /// `File.ReadAllText` with a ceiling; `None` when the file or its decoded text exceeds [`MAX_FILE_BYTES`].
+    /// Differs from C# on purpose (P-474): the stat can be missing or stale, so the read itself is bounded.
+    fn read_capped(&self, file: &Path) -> io::Result<Option<String>> {
+        let mut bytes = Vec::new();
+        self.file_system
+            .open_read_shared(file, 1)?
+            .take(MAX_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_FILE_BYTES {
+            return Ok(None);
+        }
+        // UTF-16 text can be longer as UTF-8 than the file.
+        let text = decode_text_like_dotnet(&bytes);
+        Ok((text.len() as u64 <= MAX_FILE_BYTES).then_some(text))
     }
 }
