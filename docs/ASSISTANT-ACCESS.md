@@ -12,6 +12,7 @@ and output, has no window and makes no network connection of its own. Everything
 | `list_photos` | Photos of one folder with rating, flag, label and keywords; filters | reads |
 | `get_photo_info` | The same for named photos, plus camera data and whether a change can be saved | reads |
 | `get_photo_preview` | One reduced picture (long edge 256 to 1024 px) with your saved edits | reads, needs pictures on |
+| `get_analysis_results` | Descriptions PhotoReview already stored from its [photo analysis](PHOTO-ANALYSIS.md), for up to 20 photos or the photos of one folder | reads, needs pictures on |
 | `list_collections` | Collections that have photos in the visible folders | reads |
 | `get_collection` | The photo paths of one collection | reads |
 | `set_marks` | Rating, flag, colour label | writes `.xmp` files |
@@ -29,7 +30,7 @@ closed.
 
 1. **Turn on…** and confirm.
 2. **Add folder…** for each folder the assistant may see, with its subfolders (at most 32; not a whole drive).
-3. **Give reduced pictures** only if the assistant should look at the photos themselves.
+3. **Give pictures and descriptions** only if the assistant should know what is in the photos.
 4. **Allow rating and keyword changes** only when you want it to change things; this covers collections too. While
    ratings are off in the app, the panel says that marks and keywords cannot be changed yet.
 
@@ -78,14 +79,30 @@ when the program can start.
   collection with no such member does not exist for the assistant, also when it asks to add or remove photos. Creating
   one under its name answers `name_taken`, only when the call names a usable photo and counts against the write limit.
 
+## Stored descriptions
+
+`get_analysis_results` hands over what the photo analysis of the app already got, so that the photos are not sent and
+paid for again. It analyses nothing, sends nothing to the Claude API, needs no key and changes no stored result.
+
+- Ask with `paths` (1 to 20) or with `folder` (only the photos directly in it; `limit` 1 to 20, default 10, and
+  `cursor` for the next page), not both.
+- Each item is `stored`, `changed` (the file has another size or time than the one described, so no texts are given),
+  `none` or `error`. A stored one has title, caption, keywords, technical and aesthetic notes, suggested rating, model,
+  language and time. Cost and whether the app applied keywords or rating are not given: `get_photo_info` shows what the
+  photo holds.
+- When the app shows a RAW and JPEG as one photo, the description of the other file is used if the named one has none,
+  and `result_path` says which file it belongs to.
+- A folder lists only the stored ones and says in `changed` how many no longer match.
+- Comparisons of photos are not stored, so they cannot be read.
+
 ## What leaves the PC
 
-- What a tool returns (file names, paths, ratings, keywords, collections, camera data and, if allowed, pictures) goes to
-  the connected app, which may send it to its provider. Claude Code can also save returned pictures and long lists in its
-  session folder.
+- What a tool returns (file names, paths, ratings, keywords, collections, camera data and, if allowed, pictures and
+  stored descriptions) goes to the connected app, which may send it to its provider. Claude Code can also save returned
+  pictures and long lists in its session folder.
 - The folder list is a boundary that this server keeps. An AI app that also has file or shell tools can read files
   without the server. Use an app you trust, and keep changes off when you do not need them.
-- Text inside photos, metadata and file names can try to instruct the assistant. That is why changes are off by default
+- Text inside photos, metadata, file names and stored descriptions can try to instruct the assistant. That is why changes are off by default
   and every changing tool asks you first where the client supports it.
 
 ## Limits
@@ -99,6 +116,7 @@ when the program can start.
 - Per 10 minutes and per server process: 60 pictures, and 300 photos written to (marks, keywords and collections). One
   changing call takes at most 50 paths.
 - Files that are only in the cloud are not opened.
+- One `get_analysis_results` call gives at most 20 items.
 - Folders on mapped drives work; network paths (`\\server\share`) do not.
 - The app and the server take turns on metadata files; other programs do not, and a move or rename in the app during a
   change can leave an `.xmp` behind.
@@ -113,6 +131,8 @@ when the program can start.
 |---|---|
 | `access_off` | Turn access on in the panel. Also given when `mcp-settings.json` cannot be read. |
 | `pictures_off`, `writes_off` | Tick the matching box in the panel. |
+| `results_unreadable` | The stored descriptions are damaged or from a newer version; the file is left as it is. |
+| `listing_changed` | The list changed between two pages; start again without a cursor. |
 | `ratings_off` | Turn ratings on in the app. |
 | `outside_folders` | Add the folder in the panel, or ask for a path inside a listed one. |
 | `bad_path` | Give the real path: no short name, link below the folder or hidden character. |
@@ -120,7 +140,7 @@ when the program can start.
 | `rate_limited` | Wait for the time named in the message, or ask for less. |
 | `no_sidecar` | The server has no `.xmp` it may write for this photo. A JPEG without a RAW can be rated in PhotoReview with writing into JPEG files on. PhotoReview cannot rate a DNG, TIFF, PNG or HEIC either (except a DNG shown as one photo with its JPEG: saved into the JPEG, same switch); use a collection. |
 | `value_in_jpeg` | The value to remove is inside the JPEG, which the server never changes; change it in PhotoReview. |
-| `busy` | Another program is writing the file; try again. |
+| `busy` | Another program is writing or reading the file; try again. |
 | `stranded` | An `.xmp` was not saved safely; look for a copy under a temporary name beside the photo before retrying. |
 
 Claude Desktop writes its MCP logs to `%APPDATA%\Claude\logs`. The server writes one line per call to its error output:

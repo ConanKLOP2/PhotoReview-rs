@@ -46,7 +46,7 @@ pub fn text(code: &str, text: AssistantText) -> String {
         ),
         AssistantText::TurnOn => ("Turn on…", "Bật…"),
         AssistantText::TurnOff => ("Turn off", "Tắt"),
-        AssistantText::Pictures => ("Give reduced pictures", "Cho xem ảnh thu nhỏ"),
+        AssistantText::Pictures => ("Give pictures and descriptions", "Cho xem ảnh và mô tả đã lưu"),
         AssistantText::Writes => ("Allow rating and keyword changes", "Cho đổi sao và từ khoá"),
         AssistantText::RatingsOff => (
             "Ratings are off, so ratings, flags, labels and keywords cannot be changed yet.",
@@ -62,11 +62,14 @@ pub fn text(code: &str, text: AssistantText) -> String {
         AssistantText::CopyClaudeDesktop => ("Copy settings for Claude Desktop", "Chép cấu hình cho Claude Desktop"),
         AssistantText::Copied => ("Copied.", "Đã chép."),
         AssistantText::NotCopied => ("Could not copy.", "Không chép được."),
-        AssistantText::AlsoPictures => ("Also allowed: reduced pictures.", "Đang cho phép thêm: ảnh thu nhỏ."),
+        AssistantText::AlsoPictures => (
+            "Also allowed: reduced pictures and stored AI descriptions.",
+            "Đang cho phép thêm: ảnh thu nhỏ và mô tả AI đã lưu.",
+        ),
         AssistantText::AlsoWrites => ("Also allowed: changes.", "Đang cho phép thêm: thay đổi."),
         AssistantText::PicturesQuestion => (
-            "Also give reduced pictures (up to 1024 px, with your saved edits)?\n\nEverything visible in them, faces and documents included, may be sent to the provider of the connected app. Pictures use the most tokens.",
-            "Cho xem cả ảnh thu nhỏ (tối đa 1024 px, đã áp dụng chỉnh sửa đã lưu)?\n\nMọi thứ nhìn thấy trong ảnh, kể cả khuôn mặt và giấy tờ, có thể được gửi tới nhà cung cấp của ứng dụng được kết nối. Ảnh tốn nhiều token nhất.",
+            "Also give reduced pictures (up to 1024 px, with your saved edits) and the stored AI descriptions of the photos in these folders?\n\nEverything visible in the pictures, faces and documents included, and what the descriptions say about them may be sent to the provider of the connected app. Pictures use the most tokens.",
+            "Cho xem cả ảnh thu nhỏ (tối đa 1024 px, đã áp dụng chỉnh sửa đã lưu) và mô tả AI đã lưu của ảnh trong các thư mục này?\n\nMọi thứ nhìn thấy trong ảnh, kể cả khuôn mặt và giấy tờ, cũng như nội dung mô tả về chúng, có thể được gửi tới nhà cung cấp của ứng dụng được kết nối. Ảnh tốn nhiều token nhất.",
         ),
         AssistantText::WritesQuestion => (
             "Let the connected app change ratings, flags, labels, keywords and collections in these folders?\n\nPhotos are never changed, moved or deleted. Changes go to .xmp files beside RAW photos. Ctrl+Z does not undo them.",
