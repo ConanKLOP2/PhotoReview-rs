@@ -1,11 +1,15 @@
 //! Rust-only (no C# counterpart): the "Assistant access (MCP)" panel: the on/off switch, what a connected AI app may
-//! get and do, the folders it may see and the texts that connect it. A damaged settings file shows only that.
+//! get and do, the folders it may see and the texts that connect it. At its end, also while access is off and with a
+//! damaged settings file, what the assistant changed, with an Undo per entry.
 
 use pr_core::text::untrusted::clean_text;
+use pr_core::time::TICKS_PER_SECOND;
 
 use crate::input::primitives::RectD;
 use crate::localization::assistant_texts::{self, AssistantText};
-use crate::viewmodels::main::{AssistantRequest, AssistantView, ChangeSet, MainViewModel, Revisions};
+use crate::viewmodels::main::{
+    AssistantRequest, AssistantView, ChangeSet, LogPlace, LogRow, LogStatus, MainViewModel, Revisions,
+};
 use crate::workspace::builder::{CHAR_WIDTH, PAD, PanelBuilder, ROW, hashed_index};
 use crate::workspace::interact::Outcome;
 use crate::workspace::panels::ShellSnapshot;
@@ -26,10 +30,19 @@ const PROBLEM: [u32; 3] = [0x6000_000F, 0x6000_0010, 0x6000_0011];
 const DAMAGED: [u32; 3] = [0x6000_0012, 0x6000_0013, 0x6000_0014];
 const RATINGS_OFF: [u32; 3] = [0x6000_0015, 0x6000_0016, 0x6000_0017];
 const TEXTS: u32 = 0x6000_0018;
+const CHANGES: [u32; 3] = [0x6000_0019, 0x6000_001A, 0x6000_001B];
+const CHANGES_PROBLEM: [u32; 3] = [0x6000_001C, 0x6000_001D, 0x6000_001E];
+const CLEAR: u32 = 0x6000_001F;
 
 /// The items of one folder, see [`row_index`].
 const PATH: u8 = 0;
 const REMOVE: u8 = 1;
+
+/// The items of one entry of the changes, see [`entry_index`].
+const WHERE: u8 = 0;
+const WHAT: u8 = 1;
+const STATE: u8 = 2;
+const UNDO: u8 = 5;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
@@ -76,6 +89,20 @@ fn shortened(path: &str, width: usize) -> String {
     format!("{head}\u{2026}{tail}")
 }
 
+/// The item index of a part of the entry `id` of the changes: 0 where, 1 what, 2 to 4 its state, 5 Undo.
+pub fn entry_index(id: &str, part: u8) -> u32 {
+    hashed_index(&format!("change{part}:{id}"), NAMED)
+}
+
+/// `text` in at most `width` characters: as much of its start as fits.
+fn cut(text: &str, width: usize) -> String {
+    if text.chars().count() <= width {
+        return text.to_owned();
+    }
+    let head: String = text.chars().take(width.saturating_sub(1)).collect();
+    format!("{head}\u{2026}")
+}
+
 fn button(out: &mut PanelBuilder<'_>, index: u32, text: String, enabled: bool) {
     let rect = out.row(ROW);
     out.push(index, rect, ItemKind::Button { text, active: false }, enabled);
@@ -97,10 +124,19 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     let Some(view) = &snapshot.view else {
         return;
     };
-    if !view.writable {
+    // Not negative, and far below `usize::MAX`.
+    let width = ((out.area().width - 2.0 * PAD).max(0.0) / CHAR_WIDTH) as usize;
+    if view.writable {
+        settings_items(snapshot, view, width, out);
+    } else {
         out.wrapped_label(DAMAGED, &text(AssistantText::Damaged));
-        return;
     }
+    changes_items(view, width, out);
+}
+
+fn settings_items(snapshot: &Snapshot, view: &AssistantView, width: usize, out: &mut PanelBuilder<'_>) {
+    let language = out.language().to_owned();
+    let text = |text: AssistantText| assistant_texts::text(&language, text);
     let settings = &view.settings;
     let idle = !view.busy;
     let (intro, toggle) = if settings.enabled {
@@ -124,8 +160,6 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
         out.wrapped_label(RATINGS_OFF, &text(AssistantText::RatingsOff));
     }
     // Also while off: a folder can be taken out without first letting a connected app see it.
-    // Not negative, and far below `usize::MAX`.
-    let width = ((out.area().width - 2.0 * PAD).max(0.0) / CHAR_WIDTH) as usize;
     for folder in &settings.folders {
         let full = clean_text(folder, usize::MAX);
         let index = row_index(folder, PATH);
@@ -150,11 +184,76 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     }
 }
 
+/// What the assistant changed, newest first; nothing without an entry.
+fn changes_items(view: &AssistantView, width: usize, out: &mut PanelBuilder<'_>) {
+    let language = out.language().to_owned();
+    let text = |text: AssistantText| assistant_texts::text(&language, text);
+    if view.changes.is_empty() && view.changes_problem.is_none() {
+        return;
+    }
+    out.wrapped_label(CHANGES, &text(AssistantText::ChangesHeading));
+    if let Some(problem) = &view.changes_problem {
+        out.wrapped_label(CHANGES_PROBLEM, problem);
+    }
+    for row in view.changes.iter() {
+        entry_items(row, !view.changes_busy, width, &language, out);
+    }
+    if view.clearable {
+        button(out, CLEAR, text(AssistantText::ClearList), !view.changes_busy);
+    }
+}
+
+fn entry_items(row: &LogRow, idle: bool, width: usize, language: &str, out: &mut PanelBuilder<'_>) {
+    let text = |text: AssistantText| assistant_texts::text(language, text);
+    let lines =
+        |part: u8| [part, part.saturating_add(1), part.saturating_add(2)].map(|part| entry_index(&row.id, part));
+    let Some(summary) = &row.what else {
+        out.wrapped_label(lines(STATE), &text(AssistantText::EntryUnreadable));
+        return;
+    };
+    let (year, month, day) = summary.time.date();
+    let seconds = summary.time.ticks().rem_euclid(86_400 * TICKS_PER_SECOND) / TICKS_PER_SECOND;
+    let time = format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}",
+        seconds / 3600,
+        seconds / 60 % 60
+    );
+    let place = assistant_texts::place(language, &summary.place);
+    let room = width.saturating_sub(time.chars().count() + 3);
+    let short = match &summary.place {
+        LogPlace::Folder(_) => shortened(&place, room),
+        LogPlace::SeveralFolders | LogPlace::Collection(_) => cut(&place, room),
+    };
+    let head = entry_index(&row.id, WHERE);
+    out.label(head, cut(&format!("{time} \u{b7} {short}"), width));
+    out.tooltip(head, format!("{time} \u{b7} {place}"));
+    let detail = assistant_texts::change_detail(language, &summary.detail);
+    let what = entry_index(&row.id, WHAT);
+    out.label(what, cut(&detail, width));
+    out.tooltip(what, detail);
+    let undo = match summary.status {
+        LogStatus::Undoable => true,
+        LogStatus::Undone => {
+            out.wrapped_label(lines(STATE), &text(AssistantText::Undone));
+            false
+        }
+        LogStatus::Unknown { undoable } => {
+            out.wrapped_label(lines(STATE), &text(AssistantText::ResultUnknown));
+            undoable
+        }
+        LogStatus::Nothing => false,
+    };
+    if undo {
+        button(out, entry_index(&row.id, UNDO), text(AssistantText::Undo), idle);
+    }
+}
+
 pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
     let Outcome::Click { id, .. } = *outcome else {
         return None;
     };
-    let settings = &snapshot.view.as_ref()?.settings;
+    let view = snapshot.view.as_ref()?;
+    let settings = &view.settings;
     match id.index {
         TOGGLE if settings.enabled => Some(AssistantRequest::TurnOff),
         TOGGLE => Some(AssistantRequest::TurnOn),
@@ -164,11 +263,18 @@ pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> O
         ADD => Some(AssistantRequest::AddFolder),
         CLAUDE_CODE => Some(AssistantRequest::CopyClaudeCode),
         CLAUDE_DESKTOP => Some(AssistantRequest::CopyClaudeDesktop),
+        CLEAR => Some(AssistantRequest::ClearList),
         index => settings
             .folders
             .iter()
             .find(|folder| row_index(folder, REMOVE) == index)
-            .map(|folder| AssistantRequest::RemoveFolder(folder.clone())),
+            .map(|folder| AssistantRequest::RemoveFolder(folder.clone()))
+            .or_else(|| {
+                view.changes
+                    .iter()
+                    .find(|row| entry_index(&row.id, UNDO) == index)
+                    .map(|row| AssistantRequest::Undo(row.id.clone()))
+            }),
     }
 }
 

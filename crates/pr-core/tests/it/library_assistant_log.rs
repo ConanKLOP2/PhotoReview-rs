@@ -292,9 +292,18 @@ fn a_call_that_may_still_run_is_not_marked_as_taken_back() {
     ));
     assert_eq!(fs::read(fixture.file(&running.id)).expect("entry"), before);
 
-    // Left open two days ago: it runs no more.
+    // Nine minutes old: it may still run.
+    let mut young = entry(0, EntryState::Writing);
+    young.time = now.checked_add_ticks(-540 * TICKS_PER_SECOND).expect("in range");
+    fixture.log().begin(&mut young).expect("begin");
+    assert!(matches!(
+        fixture.log().mark_undone(&young.id, &[], true),
+        Err(StoreError::Busy)
+    ));
+
+    // Left open for eleven minutes: the app offers its Undo, so it can be marked.
     let mut left = entry(0, EntryState::Writing);
-    left.time = now.checked_add_ticks(-2 * 86_400 * TICKS_PER_SECOND).expect("in range");
+    left.time = now.checked_add_ticks(-660 * TICKS_PER_SECOND).expect("in range");
     fixture.log().begin(&mut left).expect("begin");
     assert!(fixture.log().mark_undone(&left.id, &[], true).expect("mark"));
 }

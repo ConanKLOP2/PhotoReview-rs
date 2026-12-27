@@ -7,15 +7,15 @@ use std::io;
 use std::sync::{Arc, Mutex};
 
 use pr_app::coordinators::metadata::{
-    BatchChange, MetadataCoordinator, MetadataEvent, MetadataFailure, MetadataWriter, NotSaved, UndoRecord,
-    WriteReport, WriteRequest,
+    BatchChange, LogUndo, LogUndoResult, MetadataCoordinator, MetadataEvent, MetadataFailure, MetadataWriter, NotSaved,
+    UndoRecord, WriteReport, WriteRequest,
 };
 use pr_app::coordinators::zoom_detail::{BackgroundJob, BackgroundRunner};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::index::{LibraryFollow, LibraryStore, PhotoRecord, SettingsMarks, Shard, Staleness};
 use pr_core::library::meta::XmpMeta;
-use pr_core::metadata::{Flag, KeywordEdit, Rating, Replaced, XmpChange};
+use pr_core::metadata::{Flag, KeywordEdit, Rating, Replaced, SidecarError, XmpChange};
 use pr_test_support::{RecordingLog, TempRoot};
 
 // ---- fixture ----------------------------------------------------------------------------------------------------------------
@@ -753,4 +753,89 @@ fn of_a_photo_rated_twice_in_one_batch_the_last_rating_is_written() {
     assert!(rig.settle().is_empty());
     let written: Vec<_> = rig.calls().into_iter().map(|call| (call.0, call.1)).collect();
     assert_eq!(written, [(TWO.to_owned(), stars(2)), (ONE.to_owned(), stars(5))]);
+}
+
+// ---- undo of recorded changes ---------------------------------------------------------------------------------------
+
+fn recorded(photo: &str, written: u8, previous: u8) -> LogUndo {
+    LogUndo {
+        photo: photo.to_owned(),
+        written: stars(written),
+        previous: stars(previous),
+    }
+}
+
+fn outcomes(events: &[MetadataEvent]) -> Vec<(usize, LogUndoResult)> {
+    events.iter().filter_map(MetadataEvent::log_undo).collect()
+}
+
+#[test]
+fn a_recorded_undo_writes_the_sidecar_only_while_it_holds_what_was_written() {
+    let mut rig = Rig::new();
+    rig.coordinator.submit_stamped(ONE, stars(2), 1);
+    rig.settle();
+    rig.calls();
+
+    rig.coordinator.submit_log_undo(&[recorded(ONE, 4, 3)], 9);
+    let events = rig.work();
+
+    assert_eq!(outcomes(&events), [(0, LogUndoResult::Undone)]);
+    assert_eq!(rig.calls(), [(ONE.to_owned(), stars(3), Some(stars(4)))]);
+    assert!(rig.apply(events).is_empty());
+    assert_eq!(
+        rig.coordinator.undo_stamp(),
+        Some(1),
+        "the user's own change stays on offer"
+    );
+}
+
+#[test]
+fn a_failed_recorded_undo_is_counted_and_never_offered() {
+    let mut rig = Rig::new();
+    rig.push(Err(MetadataFailure::Sidecar(SidecarError::NotExpected)));
+    rig.push(Err(MetadataFailure::Sidecar(SidecarError::ImageMissing)));
+    rig.push(Err(MetadataFailure::Sidecar(SidecarError::Changed)));
+
+    rig.coordinator
+        .submit_log_undo(&[recorded(ONE, 5, 0), recorded(TWO, 5, 0), recorded(THREE, 5, 0)], 9);
+    let events = rig.work();
+
+    assert_eq!(
+        outcomes(&events),
+        [
+            (0, LogUndoResult::Kept),
+            (1, LogUndoResult::Missing),
+            (2, LogUndoResult::Failed)
+        ]
+    );
+    assert_eq!(rig.apply(events).len(), 3);
+    assert_eq!(rig.coordinator.undo_stamp(), None);
+}
+
+#[test]
+fn a_recorded_undo_and_a_key_of_the_same_value_do_not_replace_each_other() {
+    let mut rig = Rig::new();
+    rig.coordinator.submit_stamped(ONE, stars(2), 1);
+    rig.coordinator.submit_log_undo(&[recorded(ONE, 5, 0)], 9);
+    rig.coordinator.submit_stamped(ONE, stars(4), 10);
+
+    let events = rig.work();
+
+    assert_eq!(outcomes(&events), [(0, LogUndoResult::Undone)]);
+    assert_eq!(
+        events.len(),
+        2,
+        "the newer key replaced the waiting one, not the recorded undo"
+    );
+}
+
+#[test]
+fn a_cancelled_recorded_undo_is_not_offered() {
+    let mut rig = Rig::new();
+    rig.coordinator.submit_log_undo(&[recorded(ONE, 5, 0)], 9);
+
+    rig.coordinator.cancel_waiting(9);
+
+    assert_eq!(rig.coordinator.undo_stamp(), None);
+    assert!(!rig.coordinator.is_busy());
 }

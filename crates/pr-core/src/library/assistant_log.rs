@@ -36,6 +36,8 @@ const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const LOCK_NAME: &str = "log.lock";
 const EXTENSION: &str = ".json";
 const TICKS_PER_DAY: i64 = 86_400 * TICKS_PER_SECOND;
+/// A call that has not ended and is younger than this may still be writing: it cannot be marked as taken back.
+pub const OPEN_CALL_TICKS: i64 = 600 * TICKS_PER_SECOND;
 
 /// What one call changed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,14 +202,15 @@ impl AssistantLog {
     /// back. `false`: there is no such entry.
     ///
     /// # Errors
-    /// The file is as it was. [`StoreError::Busy`] also for a call that may still run: its next update would take the
-    /// marks away again.
+    /// The file is as it was. [`StoreError::Busy`] also for a call that has not ended and is younger than
+    /// [`OPEN_CALL_TICKS`]. An older one that still runs takes the marks away again with its next update.
     pub fn mark_undone(&self, id: &str, changes: &[(usize, usize)], collection: bool) -> Result<bool, StoreError> {
         let _lock = self.lock()?;
         let Some(mut entry) = self.load(id)? else {
             return Ok(false);
         };
-        if may_still_run(&entry, DateTimeUtc::now()) {
+        let age = DateTimeUtc::now().ticks().saturating_sub(entry.time.ticks());
+        if entry.state == EntryState::Writing && age < OPEN_CALL_TICKS {
             return Err(StoreError::Busy);
         }
         for &(photo, change) in changes {

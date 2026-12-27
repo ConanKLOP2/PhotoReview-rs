@@ -861,6 +861,8 @@ impl MainViewModel {
             || self.jpeg_switch.saves > 0
             || self.settings_xmp_switch.saves > 0
             || self.rating_switch.template.saves > 0
+            // An Undo of the assistant's change, from its question to its mark in the record.
+            || self.assistant.undo_running()
             || self
                 .deferred
                 .iter()
@@ -878,8 +880,10 @@ impl MainViewModel {
         let known_shown = shown
             .as_deref()
             .filter(|photo| self.metadata.as_ref().is_some_and(|metadata| metadata.is_known(photo)));
-        // A batch reports once, at its end.
-        let in_batch = event.stamp().is_some_and(|stamp| self.is_rating_batch(stamp));
+        let stamp = event.stamp();
+        let logged = event.log_undo();
+        // A batch reports once, at its end; so does the Undo of an assistant's change.
+        let in_batch = logged.is_some() || stamp.is_some_and(|stamp| self.is_rating_batch(stamp));
         let Some(metadata) = self.metadata.as_mut() else {
             return ChangeSet::default();
         };
@@ -956,6 +960,7 @@ impl MainViewModel {
         }
         if let Some((photo, stamp)) = &taken_back
             && not_saved.is_none()
+            && logged.is_none()
         {
             let (paths, keywords) = self.analysis_clear_marks(*stamp, std::slice::from_ref(photo));
             match self.rating_batch.as_mut().filter(|_| in_batch) {
@@ -963,6 +968,14 @@ impl MainViewModel {
                 None => self.analysis_store_unmark(paths, keywords),
             }
         }
+        // Its failures are counted, not told one by one, and they cancel no Ctrl+Z.
+        let not_saved = match not_saved {
+            Some(not_saved) if logged.is_some() => {
+                result.merge(self.assistant_write_not_saved(&not_saved));
+                None
+            }
+            other => other,
+        };
         if let Some(not_saved) = not_saved {
             // An Undo that waited for this write would now revert something older than what was asked for.
             if matches!(self.after_writes, Some(AfterWrites::Undo { .. })) {
@@ -1019,6 +1032,9 @@ impl MainViewModel {
             }
         }
         result.merge(self.finish_rating_batch_when_written());
+        if let Some((at, outcome)) = logged {
+            result.merge(self.assistant_write_done(stamp, at, outcome));
+        }
         // Ahead of what waited for these writes: the export reads the sidecar first thing.
         self.start_held_export();
         // Before anything can release a gate: a waiting close must not run under the dialog.

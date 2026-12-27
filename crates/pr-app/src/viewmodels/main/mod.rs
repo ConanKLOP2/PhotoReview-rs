@@ -24,6 +24,7 @@
 //! | `versions` | Rust-only: the stored versions of the edits of the photo in edit mode |
 //! | `ai` | Rust-only: the AI masks and their model files |
 //! | `assistant` | Rust-only: assistant access (MCP) to chosen folders |
+//! | `assistant_undo` | Rust-only: the list of the assistant's changes and their Undo |
 //! | `analysis` | Rust-only: the photo analysis by a hosted model |
 //! | `bursts` | Rust-only: the photos taken in a row |
 //! | `removal` | Rust-only: the Remove tool |
@@ -38,6 +39,7 @@
 mod ai;
 mod analysis;
 mod assistant;
+mod assistant_undo;
 mod batch;
 mod batch_collection;
 mod batch_edit;
@@ -85,6 +87,10 @@ pub use analysis::{
 pub use assistant::{
     AssistantChange, AssistantDeps, AssistantEvent, AssistantRequest, AssistantSaved, AssistantStore, AssistantView,
     FileAssistantStore, claude_code_command, claude_desktop_settings,
+};
+pub use assistant_undo::{
+    LogDetail, LogField, LogFieldLine, LogPlace, LogRow, LogSettled, LogStatus, LogSummary, LogTally, LogValue,
+    LogValues,
 };
 pub use batch_edit::BatchEditEvent;
 pub use batch_rating::EachQuestion;

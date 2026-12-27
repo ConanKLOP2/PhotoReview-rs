@@ -88,7 +88,7 @@ impl CollectionMenu {
     }
 }
 
-fn is_quick(name: &str) -> bool {
+pub(crate) fn is_quick(name: &str) -> bool {
     eq_ignore_case(name, QUICK_COLLECTION)
 }
 

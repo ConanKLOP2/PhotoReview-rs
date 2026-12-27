@@ -23,7 +23,9 @@
 //!   the JPEG ([`WriteRequest`]). Each place succeeds or fails on its own, and an undo remembers each one's old value;
 //! - what was written is noted for the index of the library folders ([`MetadataCoordinator::set_library_follow`]);
 //! - develop settings ([`MetadataCoordinator::submit_settings`]) wait in the same queue, under the same holds, and have
-//!   an Undo of their own.
+//!   an Undo of their own;
+//! - [`MetadataCoordinator::submit_log_undo`] takes back changes another process recorded. They are never offered to
+//!   Undo.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -1165,6 +1167,26 @@ impl MetadataEvent {
         }
     }
 
+    /// For a write of [`MetadataCoordinator::submit_log_undo`]: its place in what was submitted, and what became of it.
+    pub fn log_undo(&self) -> Option<(usize, LogUndoResult)> {
+        let Done::Write { change, report } = &self.0 else {
+            return None;
+        };
+        let at = change.logged?;
+        let result = match &report.sidecar {
+            Some(Ok(_)) => LogUndoResult::Undone,
+            Some(Err(MetadataFailure::Sidecar(SidecarError::NotExpected | SidecarError::HeldBack))) => {
+                LogUndoResult::Kept
+            }
+            Some(Err(MetadataFailure::Sidecar(SidecarError::ImageMissing))) => LogUndoResult::Missing,
+            Some(Err(MetadataFailure::Folder(error))) if error.kind() == io::ErrorKind::NotFound => {
+                LogUndoResult::Missing
+            }
+            _ => LogUndoResult::Failed,
+        };
+        Some((at, result))
+    }
+
     /// The `stamp` the write was submitted with; `None` for a read.
     pub fn stamp(&self) -> Option<u64> {
         match &self.0 {
@@ -1188,6 +1210,26 @@ struct JpegUndo {
     path: String,
     written: XmpChange,
     previous: Option<XmpChange>,
+}
+
+/// One recorded change of a sidecar to take back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogUndo {
+    pub photo: String,
+    /// What was written; nothing changes unless the file still holds it.
+    pub written: XmpChange,
+    pub previous: XmpChange,
+}
+
+/// What became of one [`LogUndo`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogUndoResult {
+    Undone,
+    /// The field no longer holds what was written.
+    Kept,
+    /// The photo is gone.
+    Missing,
+    Failed,
 }
 
 /// One photo of a batch.
@@ -1595,6 +1637,8 @@ struct Change {
     batch: Option<u64>,
     /// An undo that is a second attempt.
     retry: bool,
+    /// Its place in a [`MetadataCoordinator::submit_log_undo`].
+    logged: Option<usize>,
     /// `metadata_key` of `photo`, kept because every shown photo is compared with every waiting change.
     key: String,
     jpeg_key: Option<String>,
@@ -1619,6 +1663,7 @@ impl Change {
             skipped: None,
             batch: None,
             retry: false,
+            logged: None,
             key: String::new(),
             jpeg_key: None,
         }
@@ -1650,6 +1695,7 @@ impl Change {
             skipped: record.skipped,
             batch: None,
             retry: record.retry,
+            logged: None,
             key: String::new(),
             jpeg_key: None,
         }
@@ -1692,9 +1738,10 @@ impl Change {
     }
 
     /// What a newer change replaces: the same field of the same photo. A keyword or text change replaces nothing (its
-    /// number makes the slot its own): it changes only a part, so the older one still has to be written.
+    /// number makes the slot its own): it changes only a part, so the older one still has to be written. An undo from
+    /// the log neither replaces nor is replaced, so that each one reports.
     fn slot(&self) -> (String, Discriminant<XmpChange>, u64) {
-        let own = if matches!(self.change, XmpChange::Keywords(_) | XmpChange::Text(_)) {
+        let own = if self.logged.is_some() || matches!(self.change, XmpChange::Keywords(_) | XmpChange::Text(_)) {
             self.seq
         } else {
             0
@@ -1704,7 +1751,8 @@ impl Change {
 
     /// Whether this change makes a failure of `change` of `photo` not worth telling.
     fn same_slot(&self, photo: &str, change: &XmpChange) -> bool {
-        !matches!(change, XmpChange::Keywords(_) | XmpChange::Text(_))
+        self.logged.is_none()
+            && !matches!(change, XmpChange::Keywords(_) | XmpChange::Text(_))
             && field(&self.change) == field(change)
             && eq_ignore_case(&self.photo, photo)
     }
@@ -2025,6 +2073,24 @@ impl MetadataCoordinator {
         self.enqueue(changes, true);
     }
 
+    /// Write `previous` into the sidecar of each photo, but only while the file still holds what `written` left there.
+    /// Never into a JPEG and never offered to Undo, also when it fails; each one reports
+    /// ([`MetadataEvent::log_undo`]).
+    pub fn submit_log_undo(&mut self, undos: &[LogUndo], stamp: u64) {
+        let changes = undos
+            .iter()
+            .enumerate()
+            .map(|(at, undo)| Change {
+                expected: Some(undo.written.clone()),
+                // A failed one is not offered again.
+                retry: true,
+                logged: Some(at),
+                ..Change::pressed(&undo.photo, undo.previous.clone(), stamp, None)
+            })
+            .collect();
+        self.enqueue(changes, false);
+    }
+
     /// Drop the changes submitted with `stamp` that the worker has not taken, and return their photos. A dropped undo
     /// stays on offer.
     pub fn cancel_waiting(&mut self, stamp: u64) -> Vec<String> {
@@ -2038,7 +2104,10 @@ impl MetadataCoordinator {
         });
         let numbers: HashSet<u64> = cancelled.iter().map(|change| change.seq).collect();
         self.unsaved.retain(|change| !numbers.contains(&change.seq));
-        for change in cancelled.iter().filter(|change| change.is_undo()) {
+        for change in cancelled
+            .iter()
+            .filter(|change| change.is_undo() && change.logged.is_none())
+        {
             if let Some(mut record) = change.record_of_undo(&change.photo, true, true) {
                 record.skipped = change.skipped;
                 self.offer(record, change.batch);
