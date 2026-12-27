@@ -263,7 +263,9 @@ dependencies = [
 name = "pr-mcp"
 version = "0.1.0"
 dependencies = [
+ "pr-app",
  "pr-core",
+ "pr-imaging",
  "pr-test-support",
  "serde",
  "serde_json",

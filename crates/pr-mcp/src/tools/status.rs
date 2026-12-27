@@ -4,7 +4,7 @@ use pr_core::settings::metadata_settings::MetadataSettingsFile;
 use pr_core::text::untrusted::clean_text;
 use serde_json::{Map, Value, json};
 
-use super::{BadArguments, ToolReply, ToolSpec};
+use super::{Stop, ToolReply, ToolSpec};
 use crate::access::Access;
 use crate::guard::MAX_PATH_CHARS;
 use crate::server::Services;
@@ -37,9 +37,9 @@ pub(super) fn spec() -> ToolSpec {
     }
 }
 
-pub(super) fn run(services: &Services, arguments: &Map<String, Value>) -> Result<ToolReply, BadArguments> {
+pub(super) fn run(services: &Services, arguments: &Map<String, Value>) -> Result<ToolReply, Stop> {
     if !arguments.is_empty() {
-        return Err(BadArguments("params.arguments takes no fields"));
+        return Err(Stop::Arguments("params.arguments takes no fields"));
     }
     let file_system = services.file_system.as_ref();
     let access = Access::load(file_system, &services.paths);

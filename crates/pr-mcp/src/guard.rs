@@ -105,6 +105,14 @@ impl<'a> Guard<'a> {
         Ok(GuardedPath(PathBuf::from(path)))
     }
 
+    /// Whether a file read along with a photo, such as its sidecar, stays in the listed folders after its links are
+    /// followed. It need not exist.
+    pub fn leads_inside(&self, path: &str) -> bool {
+        self.listed(path)
+            .and_then(|(path, listed)| self.resolve_inside(&path, &listed))
+            .is_ok()
+    }
+
     /// The normalized path and the listed folders its text lies in.
     fn listed(&self, path: &str) -> Result<(String, Vec<&'a str>), GuardError> {
         let path = normalize(path).ok_or(GuardError::BadPath)?;
