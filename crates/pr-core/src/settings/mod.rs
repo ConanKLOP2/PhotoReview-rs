@@ -1,5 +1,6 @@
 //! Port target: `PhotoReview.Core/Settings`.
 
+pub mod analysis_settings;
 pub mod app_settings;
 pub mod appearance;
 pub mod context_menu;
