@@ -1917,6 +1917,35 @@ fn all_titles_and_captions_leave_the_title_inside_the_jpeg_for_the_raw_too() {
     }
 }
 
+#[test]
+fn the_button_for_all_keeps_a_title_inside_a_jpeg_that_was_never_read() {
+    let mut rig = titled_pair();
+    lock(&rig.transport.script).push_back(answer(&description_with("Boats", "")));
+    rig.describe();
+
+    rig.env.vm.analysis_apply_all_text();
+    rig.env.settle();
+
+    assert_eq!(rig.sidecar_count(), 0);
+    let summary = format!(
+        "{} {}",
+        batch_rating_texts::summary("en", 0, 0, 0),
+        batch_rating_texts::kept("en", 1)
+    );
+    assert_eq!(rig.env.vm.status_text(), summary);
+}
+
+#[test]
+fn the_single_button_keeps_a_title_inside_a_jpeg_that_was_never_read() {
+    let mut rig = titled_pair();
+    rig.describe();
+
+    apply_text(&mut rig, 0);
+
+    assert_eq!(texts(&rig, 0), pair("", "Two boats."));
+    assert_eq!(rig.questions().len(), 1, "only the one before the run");
+}
+
 /// The lines about this month and the month limit, as the panel has them.
 fn month_of(rig: &Rig) -> (String, Vec<String>) {
     match rig.view().state {

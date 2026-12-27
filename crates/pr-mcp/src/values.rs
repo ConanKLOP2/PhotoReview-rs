@@ -89,8 +89,8 @@ pub(crate) fn jpeg_beside(file_system: &dyn FileSystem, path: &str) -> io::Resul
         .find(|file| is_jpeg(file) && eq_ignore_case(get_file_name_without_extension(file), base)))
 }
 
-/// The texts inside the JPEG that speaks for `path` while it has no `.xmp`: itself, or the one a new sidecar of this
-/// photo would start with. `Err` when they are not known.
+/// The texts inside the JPEG that speaks for `path` in a field its `.xmp` does not hold: itself, or the one a new
+/// sidecar of this photo would start with. `Err` when they are not known.
 fn jpeg_texts(
     services: &Services,
     guard: &Guard<'_>,
@@ -160,6 +160,8 @@ pub(crate) struct PhotoValues {
     text_refused: bool,
     /// The texts of the JPEG that `text` does not show; a field it holds is not called empty.
     jpeg_text: Option<Arc<TextValues>>,
+    /// The JPEG's texts are not known, so a field that `text` does not hold is not called empty.
+    jpeg_unknown: bool,
 }
 
 impl PhotoValues {
@@ -200,6 +202,7 @@ impl PhotoValues {
             text: values.text,
             text_refused: false,
             jpeg_text: None,
+            jpeg_unknown: false,
         }
     }
 
@@ -213,17 +216,27 @@ impl PhotoValues {
         path: &str,
         paired: Option<&str>,
     ) {
-        if !self.readable || self.text.is_some() {
+        let lacking = |field: TextField| {
+            self.text
+                .as_ref()
+                .is_none_or(|text| !text.is_refused(field) && text.get(field).is_empty())
+        };
+        if !self.readable || !(lacking(TextField::Title) || lacking(TextField::Caption)) {
             return;
         }
-        match read_photo_sidecar(services.file_system.as_ref(), path) {
-            Ok(Some(bytes)) => self.text_refused = read(&bytes, &settings.label_names).is_err(),
-            Ok(None) if settings.jpeg_xmp => match jpeg_texts(services, guard, settings, path, paired) {
-                Ok(texts) => self.jpeg_text = texts,
-                Err(()) => self.text_refused = true,
-            },
-            Ok(None) => {}
-            Err(_) => self.text_refused = true,
+        if self.text.is_none() {
+            match read_photo_sidecar(services.file_system.as_ref(), path) {
+                Ok(Some(bytes)) => self.text_refused = read(&bytes, &settings.label_names).is_err(),
+                Ok(None) => {}
+                Err(_) => self.text_refused = true,
+            }
+            if self.text_refused {
+                return;
+            }
+        }
+        match jpeg_texts(services, guard, settings, path, paired) {
+            Ok(texts) => self.jpeg_text = texts,
+            Err(()) => self.jpeg_unknown = true,
         }
     }
 
@@ -231,16 +244,17 @@ impl PhotoValues {
     pub(crate) fn text_field(&self, field: TextField) -> (Option<String>, bool) {
         match &self.text {
             _ if !self.readable || self.text_refused => (None, false),
-            None if self
-                .jpeg_text
-                .as_ref()
-                .is_some_and(|text| text.is_refused(field) || !text.get(field).is_empty()) =>
+            Some(text) if text.is_refused(field) => (None, false),
+            Some(text) if !text.get(field).is_empty() => given_text(field, text.get(field)),
+            _ if self.jpeg_unknown
+                || self
+                    .jpeg_text
+                    .as_ref()
+                    .is_some_and(|text| text.is_refused(field) || !text.get(field).is_empty()) =>
             {
                 (None, false)
             }
-            None => (None, true),
-            Some(text) if text.is_refused(field) => (None, false),
-            Some(text) => given_text(field, text.get(field)),
+            _ => (None, true),
         }
     }
 

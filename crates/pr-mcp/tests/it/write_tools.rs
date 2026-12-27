@@ -1390,3 +1390,80 @@ fn texts_keep_the_ratings_switch_the_limit_and_the_stranded_rule() {
     assert!(!fixture.sidecar("a").exists());
     fixture.assert_photos_untouched();
 }
+
+#[test]
+fn a_text_is_kept_while_the_jpeg_cannot_be_read() {
+    // Two ratings that contradict each other: the XMP is refused as a whole.
+    let packet = concat!(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">"#,
+        r#"<rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="1"/>"#,
+        r#"<rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="2"/>"#,
+        "</rdf:RDF></x:xmpmeta>"
+    );
+    let header = b"http://ns.adobe.com/xap/1.0/\0";
+    let length = u16::try_from(2 + header.len() + packet.len()).expect("one segment");
+    let jpeg = [
+        &[0xFF, 0xD8, 0xFF, 0xE1][..],
+        &length.to_be_bytes(),
+        header,
+        packet.as_bytes(),
+        &[0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 63, 0, 7, 0xFF, 0xD9],
+    ]
+    .concat();
+    let fixture = Fixture::new("mcp-text-jpeg-refused");
+    fixture.photo("a.cr3");
+    fixture.photo_holding("a.jpg", &jpeg);
+    fixture.texts(true, true);
+    let mut server = fixture.server();
+    let path = fixture.path("a.cr3");
+
+    for expected in [None, Some("Old")] {
+        let mut photo = json!({"path": path, "title": "New"});
+        if let Some(expected) = expected {
+            photo["expected_title"] = json!(expected);
+        }
+        let reply = ok(&mut server, "set_text", json!({"photos": [photo]}));
+        assert_eq!(change_code(&reply), "text_there", "{expected:?}");
+        assert!(!fixture.sidecar("a").exists());
+    }
+    fixture.assert_photos_untouched();
+}
+
+#[test]
+fn a_text_of_the_jpeg_is_not_hidden_with_writing_into_jpeg_files_off() {
+    let fixture = Fixture::new("mcp-text-jpeg-off");
+    fixture.photo("a.cr3");
+    fixture.photo_holding("a.jpg", &titled_jpeg());
+    fixture.texts(true, true);
+    let mut server = fixture.server();
+    let path = fixture.path("a.cr3");
+
+    let reply = ok(
+        &mut server,
+        "set_text",
+        json!({"photos": [{"path": path, "title": "New"}]}),
+    );
+    assert_eq!(change_code(&reply), "text_there");
+    assert!(!fixture.sidecar("a").exists());
+
+    let reply = ok(
+        &mut server,
+        "get_photo_info",
+        json!({"paths": [path], "include_text": true}),
+    );
+    let photo = &reply["photos"][0];
+    assert_eq!((&photo["title"], &photo["title_exact"]), (&json!(null), &json!(false)));
+    assert_eq!(
+        (&photo["caption"], &photo["caption_exact"]),
+        (&json!(null), &json!(true))
+    );
+
+    let reply = ok(
+        &mut server,
+        "set_text",
+        json!({"photos": [{"path": path, "title": "New", "expected_title": "Old"}]}),
+    );
+    assert_eq!(reply["changed"], 1);
+    assert_eq!(fixture.text("a", TextField::Title), ["New"]);
+    fixture.assert_photos_untouched();
+}

@@ -117,22 +117,16 @@ question says how many of the photos have a result already and will be paid for 
 
 **Set title and caption**, under the caption, writes the suggested title and caption to that photo; it is grey when the
 photo holds both already. When the photo has another title or caption, it is named in a question first. A text the app
-has not read is not replaced: it is kept, except as listed below. An empty suggestion never removes anything. **All
-titles and captions** does it for the last run with one question and one Undo, and only fills empty fields, also leaving
-out a text the Info panel shows from inside the JPEG, for the RAW beside it too; the closing line says how many photos kept their text. A suggestion
+has not read is not replaced: it is kept. An empty suggestion never removes anything. **All
+titles and captions** does it for the last run with one question and one Undo, and only fills empty fields; the closing
+line says how many photos kept their text. A field the `.xmp` does not hold counts as filled when the JPEG of the photo
+(itself, or the one beside a RAW) holds a text for it, whether the app has shown that text or not, and also when the JPEG
+cannot be read or is only in the cloud (it is not downloaded for this; while writing into JPEG files is on, the write
+opens that JPEG anyway, so it is read). A suggestion
 that was cut at its limit (120 characters for a title, 600 for a caption) ends with an ellipsis: the "all" button leaves
 it out, the single button writes it.
 
-Limits, when a title or caption is only inside a JPEG that has a RAW beside it (the sidecar has none). In the first two
-the JPEG file keeps its text, but the app and exported copies take the sidecar's, which is now the suggestion:
-
-- Writing into JPEG files is off and the Info panel does not hold the read of that JPEG (it reads only the one photo on
-  screen, and none while photos are selected): neither button knows of the text, so it is not named and the suggestion
-  goes into the sidecar.
-- Writing into JPEG files is on and the sidecar exists without that field: the sidecar is filled, and nothing says that
-  the JPEG kept its own.
-
-And while writing into JPEG files is on, a JPEG whose text differs from the one a question named (an empty one included,
+While writing into JPEG files is on, a JPEG whose text differs from the one a question named (an empty one included,
 when only the sidecar held the old text) is left as it is, without a message, although the question said the photo file
 is written too.
 

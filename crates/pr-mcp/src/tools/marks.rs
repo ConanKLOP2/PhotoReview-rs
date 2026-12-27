@@ -95,8 +95,9 @@ const READ_ONLY: Failure = Failure::new("read_only", "The .xmp file is read-only
 const GONE: Failure = Failure::new("not_found", "There is nothing to open at this path.");
 const TEXT_THERE: Failure = Failure::new(
     "text_there",
-    "The photo has another text here. Read it with get_photo_info; send it as expected_title or expected_caption to \
-replace it.",
+    "The photo has another text here, or its JPEG cannot be checked (unreadable or only in the cloud). Read it with \
+get_photo_info and send it as expected_title or expected_caption to replace it; when none is given there, the user can \
+change it in PhotoReview.",
 );
 pub(super) const SAME_SIDECAR: Failure = Failure::new(
     "same_sidecar",

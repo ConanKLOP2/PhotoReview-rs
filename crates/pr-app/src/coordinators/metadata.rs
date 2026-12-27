@@ -25,6 +25,7 @@
 //! - develop settings ([`MetadataCoordinator::submit_settings`]) wait in the same queue, under the same holds, and have
 //!   an Undo of their own.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::io;
@@ -41,9 +42,9 @@ use pr_core::library::index::LibraryFollow;
 use pr_core::library::json_store::LOCK_HANDOVER;
 use pr_core::metadata::{
     BackupStore, BackupUsage, Flag, LabelNames, Rating, Replaced, SettingsBlock, SettingsExpected, SettingsRefusal,
-    SettingsWrite, SidecarError, SidecarWriter, TargetRefusal, TextField, TextValues, WriteOutcome, XmpChange,
-    XmpError, XmpMetadata, metadata_key, read, read_jpeg_xmp, read_photo_sidecar, settings_target, sidecar_target,
-    try_read_jpeg_xmp,
+    SettingsWrite, SidecarError, SidecarWriter, TargetRefusal, TextEdit, TextField, TextValues, WriteOutcome,
+    XmpChange, XmpError, XmpMetadata, metadata_key, read, read_jpeg_xmp, read_photo_sidecar, read_text,
+    settings_target, sidecar_target, try_read_jpeg_xmp,
 };
 use pr_core::settings::metadata_settings::{MetadataSettings, MetadataSettingsFile, MetadataTemplate};
 use pr_core::text::dotnet_path::{get_directory_name, get_file_name, get_file_name_without_extension};
@@ -284,11 +285,33 @@ fn jpeg_beside(fs: &dyn FileSystem, photo: &str) -> io::Result<Option<String>> {
         }))
 }
 
+/// What a write of what [`SidecarMetadataWriter::over_shown`] left says: a field left out is held back, so a write that
+/// changed nothing else says so.
+fn told(left_out: bool, done: Result<Replaced, SidecarError>) -> Result<Replaced, SidecarError> {
+    match done {
+        Ok(Replaced::Nothing) if left_out => Err(SidecarError::HeldBack),
+        done => done,
+    }
+}
+
+/// Where [`SidecarMetadataWriter::over_shown`] finds the texts of the JPEG.
+#[derive(Clone, Copy)]
+enum Inside<'a> {
+    /// The values a new sidecar starts with, already read from the JPEG.
+    Seed(&'a XmpMetadata),
+    /// The JPEG is only judged: it is not opened when that would download it.
+    Judged,
+    /// The JPEG gets the write too, so opening it downloads nothing more.
+    Written,
+}
+
 /// The production [`MetadataWriter`]: the sidecar rules of `pr_core::metadata` over the safe writer.
 pub struct SidecarMetadataWriter {
     file_system: Arc<dyn FileSystem>,
     writer: SidecarWriter,
     label_names: Box<dyn Fn() -> LabelNames + Send + Sync>,
+    /// Whether opening a file would download it.
+    cloud_only: fn(&Path) -> bool,
 }
 
 impl SidecarMetadataWriter {
@@ -302,7 +325,139 @@ impl SidecarMetadataWriter {
             file_system,
             writer,
             label_names,
+            cloud_only: |_| false,
         }
+    }
+
+    /// The texts inside the JPEG that belongs to `photo`: `jpeg` when given, else the photo itself or the one beside it.
+    /// Empty without one; `None` when they are not known. `written`: the caller writes into that JPEG anyway.
+    fn texts_of_jpeg(&self, photo: &str, jpeg: Option<&str>, names: &LabelNames, written: bool) -> Option<TextValues> {
+        let file_system = self.file_system.as_ref();
+        let jpeg = match jpeg {
+            Some(jpeg) => jpeg.to_owned(),
+            None if extension_in(JPEG_EXTENSIONS, get_extension(photo)) => photo.to_owned(),
+            None => match jpeg_beside(file_system, photo).ok()? {
+                Some(jpeg) => jpeg,
+                None => return Some(TextValues::default()),
+            },
+        };
+        if !written && (self.cloud_only)(Path::new(&jpeg)) {
+            return None;
+        }
+        match try_read_jpeg_xmp(file_system, &jpeg, names) {
+            Ok(values) => Some(values.text.as_deref().cloned().unwrap_or_default()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Some(TextValues::default()),
+            Err(_) => None,
+        }
+    }
+
+    /// `change` as the sidecar of `photo` may take it, when it has conditions and is no undo, and whether a field was
+    /// left out. A field the sidecar has no value for still shows the one inside the JPEG, so it is written only when a
+    /// condition names that value or it is the wanted one. [`SidecarError::HeldBack`] when no field is left. Call it under
+    /// the write lock.
+    fn over_shown<'a>(
+        &self,
+        photo: &str,
+        jpeg: Option<&str>,
+        names: &LabelNames,
+        expected: Option<&XmpChange>,
+        change: &'a XmpChange,
+        source: Inside<'_>,
+    ) -> Result<(Cow<'a, XmpChange>, bool), SidecarError> {
+        let edit = match change {
+            XmpChange::Text(edit) if expected.is_none() && !edit.only_if.is_empty() => edit,
+            _ => return Ok((Cow::Borrowed(change), false)),
+        };
+        let sidecar = match read_photo_sidecar(self.file_system.as_ref(), photo).map_err(SidecarError::Io)? {
+            Some(bytes) => match read_text(&bytes) {
+                Ok(texts) => texts,
+                // The write refuses the document and says why.
+                Err(_) => return Ok((Cow::Borrowed(change), false)),
+            },
+            None => TextValues::default(),
+        };
+        // A removal hides nothing: the value inside the JPEG is shown again.
+        let open = |field: TextField, wanted: &[String]| {
+            !wanted.is_empty()
+                && edit.only_if.iter().any(|(named, _)| *named == field)
+                && !sidecar.is_refused(field)
+                && sidecar.get(field).is_empty()
+        };
+        if !edit.set.iter().any(|(field, wanted)| open(*field, wanted)) {
+            return Ok((Cow::Borrowed(change), false));
+        }
+        let inside = match source {
+            Inside::Seed(seed) => Some(seed.text.as_deref().cloned().unwrap_or_default()),
+            Inside::Judged => self.texts_of_jpeg(photo, jpeg, names, false),
+            Inside::Written => self.texts_of_jpeg(photo, jpeg, names, true),
+        };
+        let mut set = Vec::with_capacity(edit.set.len());
+        let mut only_if = edit.only_if.clone();
+        for (field, wanted) in &edit.set {
+            let field = *field;
+            if open(field, wanted) {
+                let Some(inside) = &inside else {
+                    continue;
+                };
+                if inside.is_refused(field) {
+                    continue;
+                }
+                let shown = inside.get(field);
+                if !shown.is_empty() {
+                    let named = edit
+                        .only_if
+                        .iter()
+                        .filter(|(named, _)| *named == field)
+                        .all(|(_, old)| old.as_slice() == shown);
+                    if !named && wanted.as_slice() != shown {
+                        continue;
+                    }
+                    // The condition becomes what the document that gets the write holds: a new sidecar is judged by the
+                    // seed, one that is there has nothing.
+                    only_if.retain(|(named, _)| *named != field);
+                    let held = match source {
+                        Inside::Seed(_) => shown.to_vec(),
+                        Inside::Judged | Inside::Written => Vec::new(),
+                    };
+                    only_if.push((field, held));
+                }
+            }
+            set.push((field, wanted.clone()));
+        }
+        let left_out = set.len() < edit.set.len();
+        if set.is_empty() {
+            return Err(SidecarError::HeldBack);
+        }
+        Ok((Cow::Owned(XmpChange::Text(TextEdit { set, only_if })), left_out))
+    }
+
+    /// [`MetadataWriter::write`], with the JPEG that belongs to `photo` when the caller knows it.
+    fn write_shown(
+        &self,
+        photo: &str,
+        jpeg: Option<&str>,
+        change: &XmpChange,
+        expected: Option<&XmpChange>,
+    ) -> Result<Replaced, MetadataFailure> {
+        let target = sidecar_target(self.file_system.as_ref(), photo)
+            .map_err(MetadataFailure::Folder)?
+            .map_err(MetadataFailure::Refused)?;
+        let names = (self.label_names)();
+        let locked = self.writer.locked().map_err(MetadataFailure::Sidecar)?;
+        let (change, left_out) = self
+            .over_shown(photo, jpeg, &names, expected, change, Inside::Judged)
+            .map_err(MetadataFailure::Sidecar)?;
+        let done = locked
+            .write_seeded(
+                &target.image,
+                &target.sidecar,
+                &change,
+                &names,
+                expected,
+                &XmpMetadata::default(),
+            )
+            .map(|(_, replaced)| replaced);
+        told(left_out, done).map_err(MetadataFailure::Sidecar)
     }
 }
 
@@ -319,13 +474,7 @@ impl MetadataWriter for SidecarMetadataWriter {
         change: &XmpChange,
         expected: Option<&XmpChange>,
     ) -> Result<Replaced, MetadataFailure> {
-        let target = sidecar_target(self.file_system.as_ref(), photo)
-            .map_err(MetadataFailure::Folder)?
-            .map_err(MetadataFailure::Refused)?;
-        self.writer
-            .write_replacing(&target.image, &target.sidecar, change, &(self.label_names)(), expected)
-            .map(|(_, replaced)| replaced)
-            .map_err(MetadataFailure::Sidecar)
+        self.write_shown(photo, None, change, expected)
     }
 
     fn write_places(&self, photo: &str, request: &WriteRequest<'_>) -> WriteReport {
@@ -386,17 +535,32 @@ impl MetadataWriter for SidecarMetadataWriter {
                         // is the only one.
                         Ok(_) if absent && removes_conditionally => None,
                         Ok(values) => Some(
-                            locked
-                                .write_seeded(
-                                    &target.image,
-                                    &target.sidecar,
-                                    request.change,
-                                    &names,
-                                    request.expected,
-                                    &values,
-                                )
-                                .map(|(_, replaced)| replaced)
-                                .map_err(MetadataFailure::Sidecar),
+                            self.over_shown(
+                                photo,
+                                Some(jpeg.path),
+                                &names,
+                                request.expected,
+                                request.change,
+                                if creates && absent {
+                                    Inside::Seed(&values)
+                                } else {
+                                    Inside::Written
+                                },
+                            )
+                            .and_then(|(change, left_out)| {
+                                let done = locked
+                                    .write_seeded(
+                                        &target.image,
+                                        &target.sidecar,
+                                        &change,
+                                        &names,
+                                        request.expected,
+                                        &values,
+                                    )
+                                    .map(|(_, replaced)| replaced);
+                                told(left_out, done)
+                            })
+                            .map_err(MetadataFailure::Sidecar),
                         ),
                         // Without the JPEG's words a new sidecar would hide them for good.
                         Err(error) => Some(Err(MetadataFailure::Sidecar(SidecarError::Io(error)))),
@@ -540,6 +704,8 @@ pub struct SettingsMetadataWriter {
     /// Kept across writes, so that each one need not list `backup_dir`.
     backup_usage: Arc<BackupUsage>,
     lock_file: Option<PathBuf>,
+    /// [`SidecarMetadataWriter`]'s, kept for each one made.
+    cloud_only: fn(&Path) -> bool,
     own_choice: Mutex<OwnChoice>,
     jpeg_choice: Mutex<OwnChoice>,
     settings_choice: Mutex<OwnChoice>,
@@ -563,6 +729,7 @@ impl SettingsMetadataWriter {
             backup_dir,
             backup_usage: Arc::default(),
             lock_file: None,
+            cloud_only: |_| false,
             own_choice: Mutex::new(OwnChoice::None),
             jpeg_choice: Mutex::new(OwnChoice::None),
             settings_choice: Mutex::new(OwnChoice::None),
@@ -574,6 +741,13 @@ impl SettingsMetadataWriter {
     #[must_use]
     pub fn with_lock(mut self, path: PathBuf) -> Self {
         self.lock_file = Some(path);
+        self
+    }
+
+    /// A JPEG that `cloud_only` names is not opened only to judge a conditional text: the field is held back.
+    #[must_use]
+    pub fn with_cloud_check(mut self, cloud_only: fn(&Path) -> bool) -> Self {
+        self.cloud_only = cloud_only;
         self
     }
 
@@ -610,7 +784,10 @@ impl SettingsMetadataWriter {
             writer = writer.with_lock(path.clone());
         }
         let names = settings.label_names;
-        SidecarMetadataWriter::new(Arc::clone(&self.file_system), writer, Box::new(move || names.clone()))
+        let mut sidecars =
+            SidecarMetadataWriter::new(Arc::clone(&self.file_system), writer, Box::new(move || names.clone()));
+        sidecars.cloud_only = self.cloud_only;
+        sidecars
     }
 }
 
@@ -673,9 +850,10 @@ impl MetadataWriter for SettingsMetadataWriter {
         // A switch off in this window is not news to the user; one from another window is, and so is an undo.
         let tell = jpeg_choice == OwnChoice::None || request.jpeg.and_then(|jpeg| jpeg.expected).is_some();
         WriteReport {
-            sidecar: request
-                .sidecar
-                .then(|| writer.write(photo, request.change, request.expected)),
+            sidecar: request.sidecar.then(|| {
+                let jpeg = request.jpeg.map(|jpeg| jpeg.path);
+                writer.write_shown(photo, jpeg, request.change, request.expected)
+            }),
             jpeg: tell.then_some(Err(MetadataFailure::JpegSwitchedOff)),
             rewritten: None,
         }
@@ -806,6 +984,8 @@ impl SettingsMetadataWriter {
     /// `jpegXmp` on and no sidecar yet, a new one starts with the values inside it, so that it hides none of them; a
     /// removal of a value that only the JPEG holds is refused. With `None` (a listing that keeps RAW and JPEG apart)
     /// the JPEG of the same base name is looked for, because it shows the new sidecar as well.
+    ///
+    /// Whatever `jpegXmp` says, a conditional text is also judged by the texts inside that JPEG.
     pub fn write_sidecar_only(
         &self,
         photo: &str,
@@ -828,14 +1008,14 @@ impl SettingsMetadataWriter {
         let sidecars = self.sidecars(file.settings);
         // From before the JPEG is read: a value removed meanwhile would come back in the new sidecar.
         let locked = sidecars.writer.locked().map_err(MetadataFailure::Sidecar)?;
-        let jpeg = if !jpeg_xmp || file_system.file_exists(&target.sidecar) {
+        let seeding = if !jpeg_xmp || file_system.file_exists(&target.sidecar) {
             None
         } else if let Some(jpeg) = jpeg {
             Some(jpeg.to_owned())
         } else {
             jpeg_beside(file_system, photo).map_err(MetadataFailure::Folder)?
         };
-        let seed = match jpeg {
+        let seed = match seeding {
             Some(jpeg) => {
                 let values = match try_read_jpeg_xmp(file_system, &jpeg, &names) {
                     Ok(values) => values,
@@ -857,14 +1037,19 @@ impl SettingsMetadataWriter {
                         Ok(Replaced::Nothing)
                     };
                 }
-                values
+                Some(values)
             }
-            None => XmpMetadata::default(),
+            None => None,
         };
-        locked
-            .write_seeded(&target.image, &target.sidecar, change, &names, None, &seed)
-            .map(|(_, replaced)| replaced)
-            .map_err(|error| MetadataFailure::Sidecar(error).into())
+        let source = seed.as_ref().map_or(Inside::Judged, Inside::Seed);
+        let (change, left_out) = sidecars
+            .over_shown(photo, jpeg, &names, None, change, source)
+            .map_err(MetadataFailure::Sidecar)?;
+        let seed = seed.unwrap_or_default();
+        let done = locked
+            .write_seeded(&target.image, &target.sidecar, &change, &names, None, &seed)
+            .map(|(_, replaced)| replaced);
+        told(left_out, done).map_err(|error| MetadataFailure::Sidecar(error).into())
     }
 }
 

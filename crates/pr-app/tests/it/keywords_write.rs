@@ -97,6 +97,10 @@ struct Rig {
 
 impl Rig {
     fn new(jpeg_on: bool) -> Self {
+        Self::with_cloud_check(jpeg_on, |_| false)
+    }
+
+    fn with_cloud_check(jpeg_on: bool, cloud_only: fn(&Path) -> bool) -> Self {
         let disk = Arc::new(FakeFileSystem::new());
         disk.add_file(RAW, b"raw");
         disk.add_file(PAIR_JPEG, &jpeg());
@@ -106,13 +110,16 @@ impl Rig {
             disk: disk.clone(),
             read_only: Mutex::new(HashSet::new()),
         });
-        let writer = Arc::new(SettingsMetadataWriter::new(
-            disk.clone(),
-            replacer.clone(),
-            Arc::new(SystemClock),
-            SETTINGS.into(),
-            r"C:\data\xmp-backup".into(),
-        ));
+        let writer = Arc::new(
+            SettingsMetadataWriter::new(
+                disk.clone(),
+                replacer.clone(),
+                Arc::new(SystemClock),
+                SETTINGS.into(),
+                r"C:\data\xmp-backup".into(),
+            )
+            .with_cloud_check(cloud_only),
+        );
         let runner = ManualRunner::new();
         let events = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&events);
@@ -1046,4 +1053,201 @@ fn a_conditioned_removal_without_a_sidecar_is_decided_by_the_jpeg() {
     assert!(failed.is_empty(), "{failed:?}");
     assert_ne!(rig.disk.file_content(PAIR_JPEG).expect("jpeg"), captioned);
     assert_eq!(rig.disk.file_content(SIDECAR), None);
+}
+
+// ---- conditional texts over a field that only the JPEG holds -----------------------------------------------------------------
+
+/// A rig with writing into JPEG files off and the title "J" inside the JPEG.
+fn titled_rig(sidecar: Option<&[u8]>) -> Rig {
+    let rig = Rig::new(false);
+    rig.disk.add_file(PAIR_JPEG, &jpeg_titled("J"));
+    if let Some(sidecar) = sidecar {
+        rig.disk.add_file(SIDECAR, sidecar);
+    }
+    rig
+}
+
+fn retitle(wanted: &str, over: &[&str]) -> XmpChange {
+    only_if(&[(TextField::Title, &[wanted])], &[(TextField::Title, over)])
+}
+
+fn assert_kept(rig: &mut Rig, change: XmpChange) {
+    let sidecar = rig.disk.file_content(SIDECAR);
+    rig.coordinator.submit(RAW, change);
+    let (_, failed) = rig.settle();
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(failed[0].held_back(), "{failed:?}");
+    assert_eq!(rig.disk.file_content(SIDECAR), sidecar);
+}
+
+fn assert_titled(rig: &mut Rig, change: XmpChange, title: &str) {
+    rig.coordinator.submit(RAW, change);
+    let (_, failed) = rig.settle();
+    assert!(failed.is_empty(), "{failed:?}");
+    assert_eq!(held(&rig.values(SIDECAR), TextField::Title), [title]);
+}
+
+#[test]
+fn a_text_only_the_jpeg_holds_is_written_over_only_when_it_is_named_or_wanted() {
+    for sidecar in [None, Some(sidecar_holding(&["x"]))] {
+        let mut rig = titled_rig(sidecar.as_deref());
+        assert_kept(&mut rig, retitle("N", NONE));
+        assert_kept(&mut rig, retitle("N", &["Other"]));
+        assert_titled(&mut rig, retitle("N", &["J"]), "N");
+
+        let mut rig = titled_rig(sidecar.as_deref());
+        assert_titled(&mut rig, retitle("J", NONE), "J");
+    }
+}
+
+#[test]
+fn a_field_left_out_for_the_jpeg_does_not_stop_the_others() {
+    let mut rig = titled_rig(None);
+    let change = only_if(
+        &[(TextField::Title, &["N"]), (TextField::City, &["Hue"])],
+        &[(TextField::Title, NONE), (TextField::City, NONE)],
+    );
+
+    rig.coordinator.submit(RAW, change.clone());
+    let (_, failed) = rig.settle();
+
+    assert!(failed.is_empty(), "{failed:?}");
+    let values = rig.values(SIDECAR);
+    assert!(held(&values, TextField::Title).is_empty());
+    assert_eq!(held(&values, TextField::City), ["Hue"]);
+    // Nothing else is left to change.
+    assert_kept(&mut rig, change);
+}
+
+#[test]
+fn a_jpeg_that_cannot_be_read_holds_the_text_back() {
+    let mut refused = Rig::new(false);
+    refused.disk.add_file(PAIR_JPEG, &jpeg_captioned_with_odd_ratings());
+    assert_kept(&mut refused, retitle("N", NONE));
+
+    let mut unreadable = titled_rig(None);
+    unreadable
+        .disk
+        .fail(FsOp::OpenRead, PAIR_JPEG, io::ErrorKind::PermissionDenied);
+    assert_kept(&mut unreadable, retitle("N", &["J"]));
+}
+
+#[test]
+fn a_jpeg_that_is_gone_shows_no_text() {
+    let mut rig = titled_rig(None);
+    rig.disk.delete(Path::new(PAIR_JPEG)).expect("delete");
+    assert_titled(&mut rig, retitle("N", NONE), "N");
+}
+
+#[test]
+fn a_change_without_conditions_does_not_open_the_jpeg() {
+    let mut rig = titled_rig(None);
+    rig.disk
+        .fail_times(FsOp::OpenRead, PAIR_JPEG, io::ErrorKind::PermissionDenied, 1);
+    rig.coordinator.submit(RAW, text(&[(TextField::City, &["Hue"])]));
+    assert!(rig.settle().1.is_empty());
+    assert_eq!(held(&rig.values(SIDECAR), TextField::City), ["Hue"]);
+    // The one fault is still there: the JPEG was not opened.
+    assert_kept(&mut rig, retitle("N", &["J"]));
+}
+
+#[test]
+fn a_seeded_sidecar_is_written_over_the_named_text_of_the_jpeg() {
+    let mut rig = Rig::new(true);
+    rig.disk.add_file(PAIR_JPEG, &jpeg_titled("J"));
+
+    rig.coordinator.submit_to(RAW, retitle("N", &["J"]), 0, Some(PAIR_JPEG));
+    let (_, failed) = rig.settle();
+
+    assert!(failed.is_empty(), "{failed:?}");
+    assert_eq!(held(&rig.values(SIDECAR), TextField::Title), ["N"]);
+    let inside = read_jpeg_xmp(rig.disk.as_ref(), PAIR_JPEG, &LabelNames::default()).expect("jpeg");
+    assert_eq!(held(&inside, TextField::Title), ["N"]);
+}
+
+#[test]
+fn with_the_jpeg_switch_on_a_sidecar_that_lacks_the_field_does_not_hide_the_jpeg_text() {
+    let mut rig = Rig::new(true);
+    let (sidecar, jpeg) = (sidecar_holding(&["x"]), jpeg_titled("J"));
+    rig.disk.add_file(SIDECAR, &sidecar);
+    rig.disk.add_file(PAIR_JPEG, &jpeg);
+
+    rig.coordinator.submit_to(RAW, retitle("N", NONE), 0, Some(PAIR_JPEG));
+    let (_, failed) = rig.settle();
+
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(failed[0].held_back(), "{failed:?}");
+    assert_eq!(rig.disk.file_content(SIDECAR).expect("sidecar"), sidecar);
+    assert_eq!(rig.disk.file_content(PAIR_JPEG).expect("jpeg"), jpeg);
+
+    rig.coordinator.submit_to(RAW, retitle("N", &["J"]), 0, Some(PAIR_JPEG));
+    let (_, failed) = rig.settle();
+
+    assert!(failed.is_empty(), "{failed:?}");
+    let inside = |rig: &Rig| read_jpeg_xmp(rig.disk.as_ref(), PAIR_JPEG, &LabelNames::default()).expect("jpeg");
+    assert_eq!(held(&rig.values(SIDECAR), TextField::Title), ["N"]);
+    assert_eq!(held(&inside(&rig), TextField::Title), ["N"]);
+
+    rig.undo();
+    assert!(held(&rig.values(SIDECAR), TextField::Title).is_empty());
+    assert_eq!(held(&inside(&rig), TextField::Title), ["J"]);
+}
+
+#[test]
+fn a_lone_jpeg_is_still_judged_by_its_own_bytes() {
+    const LONE: &str = r"C:\photos\lone.jpg";
+    let mut rig = Rig::new(true);
+    let bytes = jpeg_titled("J");
+    rig.disk.add_file(LONE, &bytes);
+
+    rig.coordinator.submit_to(LONE, retitle("N", NONE), 0, Some(LONE));
+    let (_, failed) = rig.settle();
+
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(failed[0].held_back(), "{failed:?}");
+    assert_eq!(rig.disk.file_content(LONE).expect("jpeg"), bytes);
+}
+
+#[test]
+fn a_jpeg_that_is_only_in_the_cloud_is_not_opened() {
+    let disk = Arc::new(FakeFileSystem::new());
+    disk.add_file(RAW, b"raw");
+    disk.add_file(PAIR_JPEG, &jpeg());
+    disk.add_file(SETTINGS, br#"{"ratingEnabled":true}"#);
+    let replacer = Arc::new(Replacer {
+        disk: disk.clone(),
+        read_only: Mutex::new(HashSet::new()),
+    });
+    let writer = SettingsMetadataWriter::new(
+        disk.clone(),
+        replacer,
+        Arc::new(SystemClock),
+        SETTINGS.into(),
+        r"C:\data\xmp-backup".into(),
+    )
+    .with_cloud_check(|path| path.extension().is_some_and(|extension| extension == "jpg"));
+
+    let result = writer.write(RAW, &retitle("N", NONE), None);
+
+    assert!(
+        matches!(result, Err(MetadataFailure::Sidecar(SidecarError::HeldBack))),
+        "{result:?}"
+    );
+    assert_eq!(disk.file_content(SIDECAR), None);
+}
+
+#[test]
+fn a_cloud_jpeg_that_gets_the_write_is_read_for_the_sidecar_too() {
+    let mut rig = Rig::with_cloud_check(true, |path| {
+        path.extension().is_some_and(|extension| extension == "jpg")
+    });
+    rig.disk.add_file(SIDECAR, &sidecar_holding(&["x"]));
+
+    rig.coordinator.submit_to(RAW, retitle("N", NONE), 0, Some(PAIR_JPEG));
+    let (_, failed) = rig.settle();
+
+    assert!(failed.is_empty(), "{failed:?}");
+    assert_eq!(held(&rig.values(SIDECAR), TextField::Title), ["N"]);
+    let inside = read_jpeg_xmp(rig.disk.as_ref(), PAIR_JPEG, &LabelNames::default()).expect("jpeg");
+    assert_eq!(held(&inside, TextField::Title), ["N"]);
 }

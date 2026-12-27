@@ -1415,8 +1415,7 @@ impl MainViewModel {
                 let text = clean_text(&info_panel::joined(&shown), OLD_TEXT_CHARS);
                 old.push(format!("{label}: {text}"));
             }
-            // A text that only the JPEG holds is not in the file that is written.
-            only_if.push((field, if row.in_file { Vec::new() } else { shown }));
+            only_if.push((field, shown));
         }
         Some(TextPlan {
             edit: TextEdit { set, only_if },
@@ -1512,29 +1511,13 @@ impl MainViewModel {
     /// The titles and captions of every result of the last run, with one question and one Undo. Only empty fields are
     /// filled. A suggestion that was cut at its limit ends with an ellipsis and is left out.
     pub fn analysis_apply_all_text(&mut self) -> ChangeSet {
-        // A capture pair shares its sidecar, so a text only inside the JPEG counts for the RAW too. The Info panel holds
-        // at most the read of the photo on screen, which need not be in the run.
-        let on_screen = self.photo_info_target().and_then(|target| target.photo);
-        let inside: Vec<(String, TextField)> = self
-            .analysis
-            .last_run
-            .iter()
-            .chain(&on_screen)
-            .flat_map(|photo| [TextField::Title, TextField::Caption].map(|field| (photo, field)))
-            .filter(|&(photo, field)| info_panel::row(self, photo, field).in_file)
-            .map(|(photo, field)| (metadata_key(photo), field))
-            .collect();
         let changes = self
             .analysis
             .last_run
             .iter()
             .filter_map(|photo| {
                 let mut set = self.analysis_text_fields(photo);
-                let key = metadata_key(photo);
-                set.retain(|&(field, ref values)| {
-                    // A text shown from inside the JPEG is not in the sidecar, so the write would take it as empty.
-                    !values.iter().any(|value| value.ends_with('\u{2026}')) && !inside.contains(&(key.clone(), field))
-                });
+                set.retain(|(_, values)| !values.iter().any(|value| value.ends_with('\u{2026}')));
                 if set.is_empty() {
                     return None;
                 }
