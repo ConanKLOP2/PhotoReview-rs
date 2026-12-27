@@ -169,7 +169,18 @@ pub fn confirm(code: &str, change: &XmpChange, photos: usize, rewrites: usize, l
             )
         }
     };
-    text.push_str(&rewrite_line(code, rewrites));
+    text.push_str(&file_lines(code, change, rewrites, lone_jpeg));
+    text.push_str(&pick(
+        code,
+        || "\n\nCtrl+Z takes it back while the app stays open.".to_owned(),
+        || "\n\nCtrl+Z hoàn tác được khi ứng dụng còn mở.".to_owned(),
+    ));
+    text
+}
+
+/// The lines of a question about files: the JPEG files written into, and the ones that cannot take `change`.
+fn file_lines(code: &str, change: &XmpChange, rewrites: usize, lone_jpeg: bool) -> String {
+    let mut text = rewrite_line(code, rewrites);
     if lone_jpeg {
         let (english, vietnamese) = match change {
             XmpChange::Keywords(_) => (
@@ -187,12 +198,71 @@ pub fn confirm(code: &str, change: &XmpChange, photos: usize, rewrites: usize, l
         };
         text.push_str(&pick(code, || english.to_owned(), || vietnamese.to_owned()));
     }
-    text.push_str(&pick(
-        code,
-        || "\n\nCtrl+Z takes it back while the app stays open.".to_owned(),
-        || "\n\nCtrl+Z hoàn tác được khi ứng dụng còn mở.".to_owned(),
-    ));
     text
+}
+
+/// The question before each photo gets its own suggested keywords. `first` is one of the changes; the rest as
+/// [`confirm`].
+pub fn confirm_suggested_keywords(
+    code: &str,
+    first: &XmpChange,
+    photos: usize,
+    rewrites: usize,
+    lone_jpeg: bool,
+) -> String {
+    let mut text = pick(
+        code,
+        || format!("Add the suggested keywords to {photos} photos?"),
+        || format!("Thêm từ khoá gợi ý vào {photos} ảnh?"),
+    );
+    text.push_str(&file_lines(code, first, rewrites, lone_jpeg));
+    text
+}
+
+/// [`confirm_suggested_keywords`] for ratings.
+pub fn confirm_suggested_ratings(
+    code: &str,
+    first: &XmpChange,
+    photos: usize,
+    rewrites: usize,
+    lone_jpeg: bool,
+) -> String {
+    let mut text = pick(
+        code,
+        || format!("Set the suggested ratings on {photos} photos? Existing ratings are replaced."),
+        || format!("Đặt số sao gợi ý cho {photos} ảnh? Số sao đang có sẽ bị thay."),
+    );
+    text.push_str(&file_lines(code, first, rewrites, lone_jpeg));
+    text
+}
+
+pub fn write_jpeg_title(code: &str) -> String {
+    pick(code, || "Write to photo".to_owned(), || "Ghi vào ảnh".to_owned())
+}
+
+/// The question before a value for one named photo is also written into its JPEG.
+pub fn confirm_write_jpeg(code: &str) -> String {
+    pick(
+        code,
+        || {
+            "The value is also written into the photo file (XMP inside the JPEG), because that is switched on. \
+             The picture itself does not change. Continue?"
+                .to_owned()
+        },
+        || {
+            "Giá trị cũng được ghi vào chính tệp ảnh (XMP trong JPEG) vì bạn đã bật tuỳ chọn đó. \
+             Hình ảnh không đổi. Tiếp tục?"
+                .to_owned()
+        },
+    )
+}
+
+pub fn switched_off(code: &str) -> String {
+    pick(
+        code,
+        || "Ratings and keywords are switched off. Nothing was saved.".to_owned(),
+        || "Tính năng đánh giá và từ khoá đang tắt. Chưa ghi gì.".to_owned(),
+    )
 }
 
 pub fn confirm_undo(code: &str, photos: usize, rewrites: usize) -> String {

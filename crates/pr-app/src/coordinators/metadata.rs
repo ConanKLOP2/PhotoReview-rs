@@ -17,8 +17,8 @@
 //! - the newest write that changed a file can be undone once ([`MetadataCoordinator::take_undo`], R6): an ordinary
 //!   queued write that is made only while the file still holds what that write left there; one that fails and may
 //!   succeed later is offered once more. Memory only, no journal;
-//! - a batch ([`MetadataCoordinator::submit_batch`]) is one such write per photo, queued in one pass; its records are
-//!   collected and undone together ([`MetadataCoordinator::take_undo_batch`]);
+//! - a batch ([`MetadataCoordinator::submit_batch`], or [`MetadataCoordinator::submit_batch_each`] with a value per
+//!   photo) is one such write per photo, queued in one pass; its records are collected and undone together ([`MetadataCoordinator::take_undo_batch`]);
 //! - with the JPEG switch on (R7b) a change goes to two places: the sidecar, when the photo gets one, and the XMP inside
 //!   the JPEG ([`WriteRequest`]). Each place succeeds or fails on its own, and an undo remembers each one's old value;
 //! - what was written is noted for the index of the library folders ([`MetadataCoordinator::set_library_follow`]);
@@ -1583,6 +1583,17 @@ impl MetadataCoordinator {
         let changes = photos
             .iter()
             .map(|one| Change::pressed(&one.photo, change.clone(), stamp, one.jpeg.as_deref()))
+            .collect();
+        self.enqueue(changes, true);
+    }
+
+    /// [`submit_batch`](Self::submit_batch) with a change per photo, undone as one. All changes are of one kind (all
+    /// keywords or all ratings): the Undo is named by any one of them. Of a photo named twice the last rating wins;
+    /// every keyword change is written.
+    pub fn submit_batch_each(&mut self, changes: &[(BatchChange, XmpChange)], stamp: u64) {
+        let changes = changes
+            .iter()
+            .map(|(one, change)| Change::pressed(&one.photo, change.clone(), stamp, one.jpeg.as_deref()))
             .collect();
         self.enqueue(changes, true);
     }

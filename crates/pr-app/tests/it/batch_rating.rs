@@ -14,16 +14,19 @@ use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Ex
 use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter, SettingsMetadataWriter};
 use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
 use pr_app::input::review_command::ReviewCommand;
+use pr_app::localization::feature_texts::{FeatureText, text_for};
 use pr_app::localization::{batch_rating_texts, batch_texts};
 use pr_app::menus::library::{FacetValue, LibraryAction};
-use pr_app::viewmodels::main::WorkspaceStore;
+use pr_app::viewmodels::main::{EachQuestion, NamedApply, WorkspaceStore};
 use pr_app::workspace::layout::WorkspaceView;
 use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::index::{LibraryFollow, LibraryStore, PhotoRecord, SettingsMarks, Shard, Staleness};
 use pr_core::library::meta::{ExifMeta, Stars, XmpMeta};
-use pr_core::metadata::{LabelNames, Rating, Replaced, XmpChange, patch_jpeg, read_jpeg_xmp, read_photo_xmp};
+use pr_core::metadata::{
+    Flag, KeywordEdit, LabelNames, Rating, Replaced, XmpChange, patch_jpeg, read_jpeg_xmp, read_photo_xmp,
+};
 use pr_core::model::RawPairMode;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_core::sync::CancelToken;
@@ -858,4 +861,373 @@ fn a_rating_key_reaches_the_library_index_when_a_collection_opens() {
 
     assert!(rig.env.vm.is_list_view());
     assert_eq!(indexed_stars(&store, &rig.folder), [4, 0, 0, 0]);
+}
+
+// ---- photos named by path ---------------------------------------------------------------------------------------------
+
+fn words(word: &str) -> XmpChange {
+    XmpChange::Keywords(KeywordEdit::adding(vec![word.to_owned()]))
+}
+
+fn refused(result: &NamedApply) -> bool {
+    matches!(result, NamedApply::Refused(_))
+}
+
+impl Rig {
+    fn apply_one(&mut self, name: &str, change: XmpChange) -> NamedApply {
+        let path = self.path(name);
+        self.env.vm.apply_to_photo(&path, change)
+    }
+
+    fn apply_each(&mut self, changes: &[(&str, XmpChange)], question: EachQuestion) -> NamedApply {
+        let changes = changes
+            .iter()
+            .map(|(name, change)| (self.path(name), change.clone()))
+            .collect();
+        self.env.vm.apply_to_each(changes, question)
+    }
+
+    fn sidecar_words(&self, photo: &str) -> Vec<String> {
+        read_photo_xmp(&PhysicalFileSystem, &self.path(photo), &LabelNames::default())
+            .expect("sidecar")
+            .keywords
+            .to_vec()
+    }
+
+    fn shown_stars(&self, name: &str) -> Option<u8> {
+        self.env.vm.metadata_value(&self.path(name)).rating.map(Rating::stars)
+    }
+}
+
+#[test]
+fn a_named_photo_is_changed_alone_and_the_selection_stays() {
+    let writer = Arc::new(Scripted::default());
+    let mut rig = Rig::scripted(&writer);
+    rig.select_all();
+    let shown = rig.env.vm.catalog().current_index();
+
+    assert!(!refused(&rig.apply_one("2.jpg", stars(4))));
+    rig.env.settle();
+
+    assert_eq!(*lock(&writer.calls), ["2.jpg"]);
+    assert_eq!(rig.env.vm.selected_count(), 4);
+    assert_eq!(rig.env.vm.catalog().current_index(), shown, "no auto-advance");
+    assert_eq!(rig.confirmations(), Vec::<String>::new());
+}
+
+#[test]
+fn keywords_and_a_rating_of_one_photo_need_no_wait_between_them() {
+    let mut rig = Rig::real(&["a.cr3", "b.cr3"], false);
+
+    assert!(!refused(&rig.apply_one("a.cr3", words("sea"))));
+    assert!(!refused(&rig.apply_one("a.cr3", stars(4))));
+    rig.env.settle();
+
+    assert_eq!(rig.sidecar_words("a.cr3"), ["sea"]);
+    assert_eq!(rig.sidecar_stars("a.cr3"), Some(4));
+    assert_eq!(rig.sidecars(), ["a.xmp"]);
+}
+
+#[test]
+fn a_named_photo_waits_for_no_batch_file_action_or_closed_window() {
+    let writer = Arc::new(Scripted::default());
+    let mut rig = Rig::scripted(&writer);
+    let busy = rig.env.text("core.undo.busy");
+
+    rig.select_all();
+    rig.press(3);
+    assert!(refused(&rig.apply_one("2.jpg", stars(4))), "a rating batch");
+    assert_eq!(rig.env.vm.status_text(), busy);
+    rig.env.settle();
+    assert_eq!(lock(&writer.calls).len(), 4);
+
+    rig.env.vm.switch_layout();
+    rig.env.settle();
+    rig.env.vm.set_status_text("");
+    rig.env.vm.recycle();
+    assert!(rig.env.vm.is_file_action_in_progress());
+    assert!(refused(&rig.apply_one("2.jpg", stars(4))), "a file action");
+    assert_eq!(rig.env.vm.status_text(), busy);
+    rig.env.settle();
+
+    rig.env.vm.close_session();
+    assert!(refused(&rig.apply_one("2.jpg", stars(4))), "a closed window");
+    assert_eq!(rig.env.runner.count_of(WRITE), 0);
+    assert_eq!(lock(&writer.calls).len(), 4);
+}
+
+#[test]
+fn a_photo_that_left_the_list_or_rating_switched_off_is_refused() {
+    let writer = Arc::new(Scripted::default());
+    let mut rig = Rig::scripted(&writer);
+    rig.env.vm.recycle();
+    rig.env.settle();
+    assert_eq!(rig.env.names().len(), 3);
+
+    assert!(refused(&rig.apply_one("0.jpg", stars(4))));
+    assert_eq!(rig.env.vm.status_text(), text_for("en", FeatureText::ActionNotRun));
+
+    rig.env.vm.set_rating_enabled(false);
+    assert!(refused(&rig.apply_one("2.jpg", stars(4))));
+    assert_eq!(rig.env.vm.status_text(), batch_rating_texts::switched_off("en"));
+    rig.env.vm.set_status_text("");
+    assert!(refused(&rig.apply_each(&[("2.jpg", stars(4))], EachQuestion::Ratings)));
+    assert_eq!(rig.env.vm.status_text(), batch_rating_texts::switched_off("en"));
+
+    rig.env.settle();
+    assert!(lock(&writer.calls).is_empty());
+    assert_eq!(rig.confirmations(), Vec::<String>::new());
+}
+
+#[test]
+fn a_named_photo_is_written_into_its_jpeg_only_after_a_yes() {
+    let mut rig = Rig::real(&["a.cr3", "a.jpg"], true);
+    rig.env.dialog.confirm_answer.store(false, Ordering::SeqCst);
+
+    assert!(refused(&rig.apply_one("a.jpg", stars(4))));
+    rig.env.settle();
+
+    assert_eq!(
+        *lock(&rig.env.dialog.confirmations),
+        [(
+            batch_rating_texts::write_jpeg_title("en"),
+            batch_rating_texts::confirm_write_jpeg("en")
+        )]
+    );
+    assert_eq!(rig.sidecars(), Vec::<String>::new());
+    assert_eq!(rig.jpeg_stars("a.jpg"), None);
+
+    rig.env.dialog.confirm_answer.store(true, Ordering::SeqCst);
+    assert!(!refused(&rig.apply_one("a.jpg", stars(4))));
+    rig.env.settle();
+
+    assert_eq!(rig.sidecar_stars("a.cr3"), Some(4));
+    assert_eq!(rig.jpeg_stars("a.jpg"), Some(4));
+    assert_eq!(rig.errors(), Vec::new());
+}
+
+#[test]
+fn another_folder_while_the_jpeg_question_is_open_writes_nothing() {
+    let mut rig = Rig::real(&["a.cr3", "a.jpg"], true);
+    let clock = Arc::clone(&rig.env.clock);
+    *lock(&rig.env.dialog.on_confirm) = Some(Box::new(move || {
+        clock.next_folder();
+    }));
+
+    assert!(refused(&rig.apply_one("a.jpg", stars(4))));
+    assert_eq!(rig.env.vm.status_text(), batch_rating_texts::list_changed("en"));
+    rig.env.settle();
+
+    assert_eq!(rig.sidecars(), Vec::<String>::new());
+    assert_eq!(rig.jpeg_stars("a.jpg"), None);
+}
+
+#[test]
+fn each_named_photo_gets_its_own_rating_and_one_ctrl_z_takes_all_back() {
+    let mut rig = Rig::real(&["a.cr3", "b.cr3", "c.cr3"], false);
+    let changes = [("a.cr3", stars(1)), ("b.cr3", stars(2)), ("c.cr3", stars(3))];
+
+    assert!(!refused(&rig.apply_each(&changes, EachQuestion::Ratings)));
+    rig.env.settle();
+
+    assert_eq!(
+        rig.confirmations(),
+        [batch_rating_texts::confirm_suggested_ratings(
+            "en",
+            &stars(1),
+            3,
+            0,
+            false
+        )]
+    );
+    assert_eq!(rig.sidecar_stars("a.cr3"), Some(1));
+    assert_eq!(rig.sidecar_stars("b.cr3"), Some(2));
+    assert_eq!(rig.sidecar_stars("c.cr3"), Some(3));
+    assert_eq!(rig.env.vm.status_text(), batch_rating_texts::summary("en", 3, 0, 0));
+
+    rig.undo();
+
+    assert_eq!(rig.confirmations()[1], batch_rating_texts::confirm_undo("en", 3, 0));
+    for name in ["a.cr3", "b.cr3", "c.cr3"] {
+        assert_eq!(rig.sidecar_stars(name), Some(0), "{name}");
+    }
+}
+
+#[test]
+fn each_named_photo_gets_its_own_keywords() {
+    let mut rig = Rig::real(&["a.cr3", "b.cr3"], false);
+    let changes = [("a.cr3", words("sea")), ("b.cr3", words("hill"))];
+
+    assert!(!refused(&rig.apply_each(&changes, EachQuestion::Keywords)));
+    rig.env.settle();
+
+    assert_eq!(
+        rig.confirmations(),
+        [batch_rating_texts::confirm_suggested_keywords(
+            "en",
+            &words("sea"),
+            2,
+            0,
+            false
+        )]
+    );
+    assert_eq!(rig.sidecar_words("a.cr3"), ["sea"]);
+    assert_eq!(rig.sidecar_words("b.cr3"), ["hill"]);
+
+    rig.undo();
+
+    assert_eq!(rig.sidecar_words("a.cr3"), Vec::<String>::new());
+    assert_eq!(rig.sidecar_words("b.cr3"), Vec::<String>::new());
+}
+
+#[test]
+fn of_a_photo_named_twice_the_last_change_counts() {
+    let mut rig = Rig::real(&["a.cr3"], false);
+    let changes = [("a.cr3", stars(1)), ("a.cr3", stars(5))];
+
+    assert!(!refused(&rig.apply_each(&changes, EachQuestion::Ratings)));
+    rig.env.settle();
+
+    assert_eq!(
+        rig.confirmations(),
+        [batch_rating_texts::confirm_suggested_ratings(
+            "en",
+            &stars(5),
+            1,
+            0,
+            false
+        )]
+    );
+    assert_eq!(rig.sidecar_stars("a.cr3"), Some(5));
+}
+
+#[test]
+fn a_no_to_the_suggestions_writes_nothing() {
+    let writer = Arc::new(Scripted::default());
+    let mut rig = Rig::scripted(&writer);
+    rig.env.dialog.confirm_answer.store(false, Ordering::SeqCst);
+    let changes = [("0.jpg", stars(1)), ("1.jpg", stars(2))];
+
+    assert!(refused(&rig.apply_each(&changes, EachQuestion::Ratings)));
+    rig.env.settle();
+
+    assert_eq!(
+        rig.confirmations(),
+        [batch_rating_texts::confirm_suggested_ratings(
+            "en",
+            &stars(1),
+            2,
+            0,
+            true
+        )]
+    );
+    assert!(lock(&writer.calls).is_empty());
+}
+
+#[test]
+fn another_folder_while_the_suggestions_are_asked_writes_nothing() {
+    let writer = Arc::new(Scripted::default());
+    let mut rig = Rig::scripted(&writer);
+    let clock = Arc::clone(&rig.env.clock);
+    *lock(&rig.env.dialog.on_confirm) = Some(Box::new(move || {
+        clock.next_folder();
+    }));
+
+    assert!(refused(&rig.apply_each(&[("0.jpg", stars(1))], EachQuestion::Ratings)));
+    assert_eq!(rig.env.vm.status_text(), batch_rating_texts::list_changed("en"));
+    rig.env.settle();
+
+    assert!(lock(&writer.calls).is_empty());
+}
+
+#[test]
+fn a_named_photo_that_fails_is_reported_and_the_others_stay() {
+    let writer = Arc::new(Scripted {
+        failing: HashSet::from(["1.jpg"]),
+        ..Scripted::default()
+    });
+    let mut rig = Rig::scripted(&writer);
+    let changes = [("0.jpg", stars(1)), ("1.jpg", stars(2)), ("2.jpg", stars(3))];
+
+    assert!(!refused(&rig.apply_each(&changes, EachQuestion::Ratings)));
+    rig.env.settle();
+
+    assert_eq!(rig.env.vm.status_text(), batch_rating_texts::summary("en", 2, 1, 0));
+    let errors = rig.errors();
+    assert_eq!(errors.len(), 1, "one dialog");
+    assert!(errors[0].1.contains("1.jpg"), "{errors:?}");
+    assert_eq!((rig.shown_stars("0.jpg"), rig.shown_stars("2.jpg")), (Some(1), Some(3)));
+}
+
+#[test]
+fn a_raw_and_jpeg_shown_apart_with_one_sidecar_are_written_once() {
+    let writer = Arc::new(Scripted::default());
+    let connected = Arc::clone(&writer);
+    let mut rig = Rig::new(&["a.cr3", "a.jpg"], move |env| {
+        env.vm.set_metadata_writer(connected, true);
+    });
+    let changes = [("a.cr3", stars(2)), ("a.jpg", stars(2))];
+
+    assert!(!refused(&rig.apply_each(&changes, EachQuestion::Ratings)));
+    rig.env.settle();
+
+    assert_eq!(*lock(&writer.calls), ["a.cr3"]);
+    assert_eq!(rig.env.vm.status_text(), batch_rating_texts::summary("en", 2, 0, 0));
+}
+
+#[test]
+fn keywords_of_photos_that_share_a_file_are_added_up() {
+    for jpeg_on in [false, true] {
+        let mut rig = Rig::real(&["a.cr3", "a.jpg"], jpeg_on);
+        let changes = [("a.cr3", words("sea")), ("a.jpg", words("hill"))];
+
+        assert!(!refused(&rig.apply_each(&changes, EachQuestion::Keywords)));
+        rig.env.settle();
+
+        assert_eq!(rig.sidecar_words("a.cr3"), ["sea", "hill"], "JPEG switch {jpeg_on}");
+        if jpeg_on {
+            let inside = read_jpeg_xmp(&PhysicalFileSystem, &rig.path("a.jpg"), &LabelNames::default()).expect("jpeg");
+            assert_eq!(inside.keywords.to_vec(), ["sea", "hill"]);
+        }
+        assert_eq!(rig.env.vm.status_text(), batch_rating_texts::summary("en", 2, 0, 0));
+    }
+}
+
+#[test]
+fn of_the_ratings_of_photos_that_share_a_file_the_last_named_counts() {
+    for jpeg_on in [false, true] {
+        for changes in [
+            [("a.cr3", stars(2)), ("a.jpg", stars(5))],
+            [("a.jpg", stars(5)), ("a.cr3", stars(2))],
+        ] {
+            let mut rig = Rig::real(&["a.cr3", "a.jpg"], jpeg_on);
+            let last = if changes[1].0 == "a.jpg" { 5 } else { 2 };
+
+            assert!(!refused(&rig.apply_each(&changes, EachQuestion::Ratings)));
+            rig.env.settle();
+
+            assert_eq!(rig.sidecar_stars("a.cr3"), Some(last), "JPEG switch {jpeg_on}");
+            assert_eq!(rig.jpeg_stars("a.jpg"), jpeg_on.then_some(last));
+        }
+    }
+}
+
+#[test]
+fn nothing_is_asked_for_unknown_photos_other_kinds_or_while_a_batch_runs() {
+    let writer = Arc::new(Scripted::default());
+    let mut rig = Rig::scripted(&writer);
+    let flag = XmpChange::Flag(Flag::Picked);
+
+    assert!(refused(
+        &rig.apply_each(&[("gone.jpg", stars(1))], EachQuestion::Ratings)
+    ));
+    assert!(refused(&rig.apply_each(&[("0.jpg", flag)], EachQuestion::Ratings)));
+    assert!(refused(&rig.apply_each(&[("0.jpg", stars(1))], EachQuestion::Keywords)));
+    assert_eq!(rig.confirmations(), Vec::<String>::new());
+
+    rig.select_all();
+    rig.press(3);
+    assert!(refused(&rig.apply_each(&[("0.jpg", stars(1))], EachQuestion::Ratings)));
+    assert_eq!(rig.env.vm.status_text(), rig.env.text("core.undo.busy"));
+    assert_eq!(rig.confirmations().len(), 1, "the batch of the key only");
 }
