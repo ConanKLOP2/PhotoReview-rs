@@ -1,8 +1,7 @@
 //! Rust-only, no C# counterpart: the services of the assistant server on Windows. It takes the file system, the sidecar
 //! writer, the decoders and the reduced pictures of the app, and none of its stores, caches or network.
 
-use std::os::windows::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
@@ -16,22 +15,11 @@ use pr_core::settings::app_settings::AppSettings;
 use pr_core::settings::store::SettingsStore;
 use pr_core::sync::CancelToken;
 use pr_platform_win::file_replacer::WindowsFileReplacer;
+use pr_shell::composition::cloud_files::cloud_only;
 use pr_shell::composition::reduced_picture::{ReducedPictures, standalone, standalone_exif_readers};
 use pr_shell::composition::texts::LocalizedTexts;
 
 use crate::server::Services;
-
-/// `FILE_ATTRIBUTE_OFFLINE`, `FILE_ATTRIBUTE_RECALL_ON_OPEN` and `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`.
-const CLOUD_ONLY: u32 = 0x1000 | 0x0004_0000 | 0x0040_0000;
-
-/// Reads the attributes only, which does not download the file.
-fn cloud_only(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|metadata| is_cloud_only(metadata.file_attributes()))
-}
-
-fn is_cloud_only(attributes: u32) -> bool {
-    attributes & CLOUD_ONLY != 0
-}
 
 /// The renderer is built at the first preview, and again when `config.json` changes what it may decode.
 struct LazyPictures {
@@ -107,7 +95,9 @@ pub fn services(paths: AppPaths, program_folder: PathBuf) -> Result<Services, St
         paths.xmp_backup_dir(),
     )
     // The one the app holds too: both write the same sidecars.
-    .with_lock(paths.metadata_write_lock_file());
+    .with_lock(paths.metadata_write_lock_file())
+    // A link can lead out of the listed folders: what is behind it is not judged.
+    .with_cloud_check(|path| cloud_only(path) || path.is_symlink());
     let pictures = LazyPictures {
         file_system: Arc::clone(&file_system),
         paths: paths.clone(),
@@ -134,15 +124,6 @@ mod tests {
     use pr_test_support::TempRoot;
 
     use super::*;
-
-    #[test]
-    fn each_cloud_attribute_marks_a_file_and_ordinary_ones_do_not() {
-        for attribute in [0x1000, 0x0004_0000, 0x0040_0000] {
-            assert!(is_cloud_only(attribute | 0x20), "{attribute:#x}");
-        }
-        // Read-only, hidden, system, archive, normal, reparse point.
-        assert!(!is_cloud_only(0x1 | 0x2 | 0x4 | 0x20 | 0x80 | 0x400));
-    }
 
     #[test]
     fn the_services_report_an_offline_file() {

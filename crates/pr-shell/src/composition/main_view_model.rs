@@ -14,7 +14,8 @@ use pr_app::coordinators::traits::{IFolderPicker, IPreloadController};
 use pr_app::coordinators::zoom_detail::{BackgroundRunner, WakeFn};
 use pr_app::services::contracts::{ClipboardService, PresentationObserver};
 use pr_app::viewmodels::main::{LibraryDeps, MainViewModel};
-use pr_core::abstractions::{DialogService, UiScheduler};
+use pr_core::abstractions::{Clock, DialogService, FileSystem, UiScheduler};
+use pr_core::app_paths::AppPaths;
 use pr_core::catalog::review_catalog::ReviewCatalog;
 use pr_core::catalog::types::CatalogEntry;
 use pr_core::edit::export_settings::ExportStore;
@@ -490,16 +491,78 @@ pub fn create_main_view_model(
 /// Rust-only (R5b): connects rating, flag and label to `view_model`. The switch is off until `metadata-settings.json` has
 /// been read on a worker; the writer reads the same file at every use.
 pub fn connect_rating(view_model: &mut MainViewModel, services: &SharedServices) {
-    let metadata = Arc::new(
-        SettingsMetadataWriter::new(
-            services.file_system(),
-            Arc::new(pr_platform_win::file_replacer::WindowsFileReplacer),
-            services.clock(),
-            services.paths().metadata_settings_file(),
-            services.paths().xmp_backup_dir(),
-        )
-        .with_lock(services.paths().metadata_write_lock_file()),
-    );
+    let metadata = Arc::new(metadata_writer(
+        services.file_system(),
+        services.clock(),
+        services.paths(),
+    ));
     view_model.set_metadata_writer(metadata.clone(), false);
     view_model.set_rating_store(metadata);
+}
+
+fn metadata_writer(
+    file_system: Arc<dyn FileSystem>,
+    clock: Arc<dyn Clock>,
+    paths: &AppPaths,
+) -> SettingsMetadataWriter {
+    SettingsMetadataWriter::new(
+        file_system,
+        Arc::new(pr_platform_win::file_replacer::WindowsFileReplacer),
+        clock,
+        paths.metadata_settings_file(),
+        paths.xmp_backup_dir(),
+    )
+    .with_lock(paths.metadata_write_lock_file())
+    // A JPEG in the cloud is not downloaded to judge a conditional text.
+    .with_cloud_check(super::cloud_files::cloud_only)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::io::Write;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter};
+    use pr_core::abstractions::SystemClock;
+    use pr_core::io::physical::PhysicalFileSystem;
+    use pr_core::metadata::{SidecarError, TextEdit, TextField, XmpChange};
+    use pr_test_support::TempRoot;
+
+    use super::*;
+
+    #[test]
+    fn the_app_does_not_open_a_jpeg_in_the_cloud_to_judge_a_text() {
+        let root = TempRoot::new("shell-cloud-jpeg");
+        let paths = AppPaths::new(root.path(), None, true);
+        let settings = paths.metadata_settings_file();
+        std::fs::create_dir_all(settings.parent().expect("a folder")).expect("folder");
+        std::fs::write(&settings, br#"{"version":1,"ratingEnabled":true}"#).expect("settings");
+        let photo = root.join("a.cr3");
+        std::fs::write(&photo, b"x").expect("photo");
+        // A JPEG without a text, marked offline.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .attributes(0x1000)
+            .open(root.join("a.jpg"))
+            .expect("create")
+            .write_all(&[
+                0xFF, 0xD8, 0xFF, 0xC0, 0, 11, 8, 0, 1, 0, 1, 1, 1, 0x11, 0, 0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 63, 0, 7,
+                0xFF, 0xD9,
+            ])
+            .expect("jpeg");
+        let writer = metadata_writer(Arc::new(PhysicalFileSystem), Arc::new(SystemClock), &paths);
+        let change = XmpChange::Text(TextEdit {
+            set: vec![(TextField::Title, vec!["N".to_owned()])],
+            only_if: vec![(TextField::Title, Vec::new())],
+        });
+
+        let result = writer.write(&photo.to_string_lossy(), &change, None);
+
+        assert!(
+            matches!(result, Err(MetadataFailure::Sidecar(SidecarError::HeldBack))),
+            "{result:?}"
+        );
+        assert!(!root.join("a.xmp").exists());
+    }
 }

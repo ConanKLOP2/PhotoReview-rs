@@ -13,6 +13,8 @@ pub mod ai;
 /// The production parts of the photo analysis by a hosted model (its transport and key store are Windows only).
 #[cfg(windows)]
 pub mod analysis;
+/// Whether a file is only in the cloud (Windows file attributes).
+pub mod cloud_files;
 /// The production `GraphBuilder` (needs the shell host services, so Windows only like `startup`).
 #[cfg(windows)]
 pub mod graph;

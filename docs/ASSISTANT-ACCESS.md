@@ -96,9 +96,11 @@ when the program can start.
   tabs or blank lines in a caption, spaces at the ends, or too long. A CRLF in a caption is stored as a line feed.
 - Two photos of one call that share an `.xmp` (a RAW and its JPEG) get one title and caption: the second is answered
   with `same_sidecar`.
-- When the JPEG values are used (writing into JPEG files is on) and the RAW has no `.xmp` yet, a text inside the JPEG
-  counts as there: `get_photo_info` on the RAW gives that field as `null` and not exact. With RAW and JPEG shown as
-  separate photos, read it from the JPEG; a pair shown as its RAW does not give it.
+- A field the `.xmp` does not hold counts as there when the JPEG of the photo (itself, or the one beside a RAW) holds a
+  text for it, also while writing into JPEG files is off: `get_photo_info` gives that field as `null` and not exact, and
+  `set_text` answers `text_there`. The same when that JPEG cannot be read or is only in the cloud (it is not downloaded).
+  While writing into JPEG files is on, RAW and JPEG shown as separate photos let you read the text from the JPEG; a pair
+  shown as its RAW does not give it.
 
 ## Stored descriptions
 
@@ -153,7 +155,7 @@ paid for again. It analyses nothing, sends nothing to the Claude API, needs no k
 |---|---|
 | `access_off` | Turn access on in the panel. Also given when `mcp-settings.json` cannot be read. |
 | `pictures_off`, `writes_off`, `texts_off` | Tick the matching box in the panel. |
-| `text_there` | The photo has another title or caption. Read it with `get_photo_info` and name it to replace it. |
+| `text_there` | The photo has another title or caption, or its JPEG cannot be checked. Read the text with `get_photo_info` and name it to replace it; when none is given, change it in PhotoReview. |
 | `same_sidecar` | Another photo of the call uses the same `.xmp`; give the file one title and caption. |
 | `results_unreadable` | The stored descriptions are damaged or from a newer version; the file is left as it is. |
 | `listing_changed` | The list changed between two pages; start again without a cursor. |
