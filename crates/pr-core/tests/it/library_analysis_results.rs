@@ -409,3 +409,42 @@ fn marking_many_replaces_the_file_once() {
             .all(|result| result.applied_keywords && !result.applied_rating)
     );
 }
+
+#[test]
+fn restat_of_a_path_without_a_result_does_not_read_an_unchanged_file_again() {
+    let root = TempRoot::new("analysis-restat");
+    // The lock file is a real one, so its folder has to be.
+    let file = root.path().join("analysis-results.json");
+    let fake = Arc::new(FakeFileSystem::new());
+    let store = AnalysisResults::new(fake.clone(), file.clone());
+    store.put(&[result(r"D:\a.jpg")]).expect("put");
+    let before = stat(1000, MODIFIED);
+    let after = stat(1200, "2026-12-03T00:00:00Z");
+    let reads = |path: &str| {
+        fake.reset_counts();
+        store.restat(path, &before, &after).expect("restat");
+        fake.count(FsOp::OpenRead)
+    };
+
+    assert_eq!(reads(r"D:\x.jpg"), 1);
+    assert_eq!(reads(r"D:\y.jpg"), 0);
+
+    // Another window adds a result: the file has another length.
+    AnalysisResults::new(fake.clone(), file.clone())
+        .put(&[result(r"D:\x.jpg")])
+        .expect("put");
+    assert_eq!(reads(r"d:\X.jpg"), 1);
+    assert!(store.load().expect("load")[1].matches(&after));
+
+    // That restat wrote the file, so it is read once more.
+    assert_eq!(reads(r"D:\y.jpg"), 1);
+    assert_eq!(reads(r"D:\y.jpg"), 0);
+
+    // The same length at another time is another file too.
+    let (later, _) = DateTimeUtc::parse_json("2030-01-01T00:00:00Z").expect("time");
+    fake.set_last_write(&file, later);
+    assert_eq!(reads(r"D:\y.jpg"), 1);
+
+    assert_eq!(reads(r"D:\a.jpg"), 1);
+    assert!(store.load().expect("load")[0].matches(&after));
+}

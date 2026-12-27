@@ -157,7 +157,7 @@ pub struct AnalysisView {
     pub comparison: Vec<AnalysisRow>,
     pub summary: String,
     pub note: Option<String>,
-    /// The photos of the last run that have a result, when it was about more than one photo; else 0.
+    /// The photos of the last run that have a result, counted up to 2, when it was about more than one photo; else 0.
     pub analysed: usize,
     /// Results are stored.
     pub stored: bool,
@@ -1532,6 +1532,8 @@ impl MainViewModel {
                 .last_run
                 .iter()
                 .filter(|photo| self.analysis_result(photo).is_some())
+                // The panel only asks whether there are several.
+                .take(2)
                 .count()
         } else {
             0

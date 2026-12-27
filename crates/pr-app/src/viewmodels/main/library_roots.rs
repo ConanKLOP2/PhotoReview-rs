@@ -264,20 +264,22 @@ fn run_job(
     }
 }
 
-/// The roots below which a folder that is there has an index asking for an update. Reads every index.
+/// The roots below which a folder that is there has an index asking for an update. Reads the head of every index, and
+/// all of one that asks: a damaged index of a folder without photos is never written again, so it would ask for good.
 fn stale_roots(file_system: &dyn FileSystem, store: &LibraryStore, roots: Vec<String>) -> Vec<String> {
     let folders: Vec<String> = store
         .shard_files()
         .unwrap_or_default()
         .iter()
-        .filter_map(|file| store.read_shard_file(file).ok().flatten())
-        // A folder that is gone, hidden or too deep is in no update, so it would ask for good.
-        .filter(|shard| {
-            shard.needs_update()
-                && file_system.directory_exists(Path::new(&shard.folder))
-                && store.scan_reaches(&roots, &shard.folder)
+        .filter_map(|file| {
+            let head = store.read_shard_head(file).ok().flatten()?;
+            // A folder that is gone, hidden or too deep is in no update, so it would ask for good.
+            let asks = head.needs_update()
+                && file_system.directory_exists(Path::new(&head.folder))
+                && store.scan_reaches(&roots, &head.folder)
+                && matches!(store.read_shard_file(file), Ok(Some(_)));
+            asks.then_some(head.folder)
         })
-        .map(|shard| shard.folder)
         .collect();
     roots
         .into_iter()

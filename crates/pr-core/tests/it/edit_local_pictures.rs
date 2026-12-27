@@ -592,3 +592,27 @@ fn what_a_patch_was_made_from_round_trips_and_another_picture_loses_the_pixels()
     assert!(elsewhere.removals[0].pixels.is_none());
     assert_eq!(*elsewhere, *locals, "only the pixels differ");
 }
+
+#[test]
+fn an_intact_picture_file_is_kept_without_looking_at_the_loaded_pixels() {
+    let root = TempRoot::new("pictures-intact");
+    let (locals, blobs, _) = real(&root);
+    let patch = blob(BlobKind::Patch, 1);
+    let key = blobs.put(&patch).expect("patch");
+    age(&blobs.path(key));
+    let written = |path: PathBuf| fs::metadata(path).and_then(|file| file.modified()).expect("write time");
+    let aged = written(blobs.path(key));
+    // Other pixels under the key: hashing them would refuse the save.
+    let other = blob(BlobKind::Patch, 2);
+    let content = only_removals(vec![Arc::new(removal(key, Some(Arc::new(other.clone()))))]);
+
+    locals.put_with(&blobs, &content).expect("kept");
+
+    assert!(!blobs.exists(key_of(&other)));
+    assert!(written(blobs.path(key)) > aged, "kept from the removal of unused files");
+
+    fs::write(blobs.path(key), b"damaged").expect("damage");
+    let content = only_removals(vec![Arc::new(removal(key, Some(Arc::new(patch.clone()))))]);
+    locals.put_with(&blobs, &content).expect("written again");
+    assert_eq!(blobs.get(key).expect("get"), patch);
+}

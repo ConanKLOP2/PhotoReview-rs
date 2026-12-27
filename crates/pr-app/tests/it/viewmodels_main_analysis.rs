@@ -951,6 +951,12 @@ fn only_a_run_over_several_photos_counts_the_analysed() {
     two.describe();
     assert_eq!(two.view().analysed, 2);
 
+    // Counted only as far as the panel asks.
+    let mut three = Rig::shown(&["a.jpg", "b.jpg", "c.jpg"]);
+    three.env.vm.select_all_shown();
+    three.describe();
+    assert_eq!(three.view().analysed, 2);
+
     let mut one = Rig::shown(&["a.jpg"]);
     one.describe();
     assert!(one.view().stored);

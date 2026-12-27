@@ -17,6 +17,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -298,6 +299,21 @@ pub struct Shard {
     #[serde(rename = "gen", default, skip_serializing_if = "is_no_batch")]
     pub changes: u32,
     pub photos: Vec<PhotoRecord>,
+}
+
+/// The head of a [`Shard`], read without building one of its photos.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct ShardHead {
+    pub folder: String,
+    #[serde(default)]
+    pub stale: Staleness,
+}
+
+impl ShardHead {
+    /// As [`Shard::needs_update`].
+    pub fn needs_update(&self) -> bool {
+        !self.stale.is_fresh()
+    }
 }
 
 impl Shard {
@@ -729,16 +745,29 @@ impl LibraryStore {
     /// damaged, or its name is not the one of the folder it holds; the last two are logged. A file of a newer version
     /// is an error.
     pub fn read_shard_file(&self, path: &Path) -> Result<Option<Shard>, StoreError> {
-        match self.file_store(path).read_typed::<Shard>() {
-            Ok(Some(shard)) => {
-                let name = shard_file_name(&shard.folder);
+        self.read_named(path, |shard: &Shard| &shard.folder)
+    }
+
+    /// [`read_shard_file`](Self::read_shard_file) for the head alone: a damaged photo record goes unnoticed.
+    pub fn read_shard_head(&self, path: &Path) -> Result<Option<ShardHead>, StoreError> {
+        self.read_named(path, |head: &ShardHead| &head.folder)
+    }
+
+    fn read_named<T: DeserializeOwned>(
+        &self,
+        path: &Path,
+        folder: impl Fn(&T) -> &str,
+    ) -> Result<Option<T>, StoreError> {
+        match self.file_store(path).read_typed::<T>() {
+            Ok(Some(index)) => {
+                let name = shard_file_name(folder(&index));
                 if path.file_name().and_then(|file| file.to_str()) == Some(name.as_str()) {
-                    Ok(Some(shard))
+                    Ok(Some(index))
                 } else {
                     self.log.warn(&format!(
                         "library index {} holds {}: ignored",
                         path.display(),
-                        shard.folder
+                        folder(&index)
                     ));
                     Ok(None)
                 }

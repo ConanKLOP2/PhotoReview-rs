@@ -371,6 +371,15 @@ impl BlobStore {
         let _ = file.and_then(|file| file.set_modified(std::time::SystemTime::now()));
     }
 
+    /// Whether the file of `key` is there and intact; it is then [touched](Self::touch). It reads the whole file.
+    pub(super) fn keep_intact(&self, key: BlobKey) -> bool {
+        let intact = self.holds(key);
+        if intact {
+            self.touch(key);
+        }
+        intact
+    }
+
     /// Stores a mask or a patch durably and returns its key. A damaged file of that key is replaced; an intact one is
     /// left alone.
     pub fn put(&self, blob: &Blob) -> Result<BlobKey, PutError> {
@@ -379,8 +388,7 @@ impl BlobStore {
         hasher.update(&header.encode());
         hasher.update(&payload);
         let key = BlobKey(hasher.finalize());
-        if self.holds(key) {
-            self.touch(key);
+        if self.keep_intact(key) {
             return Ok(key);
         }
         let mut source: &[u8] = &payload;

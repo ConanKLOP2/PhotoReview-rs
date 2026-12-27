@@ -28,7 +28,7 @@ use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::{EditStore, Fingerprint};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
-use pr_core::library::index::LibraryStore;
+use pr_core::library::index::{LibraryStore, shard_file_name};
 use pr_core::library::json_store::StoreError;
 use pr_core::library::meta::{ExifMeta, Stars, XmpMeta};
 use pr_core::library::query::{MatchMode, Query, RatingRule, Rule};
@@ -1249,6 +1249,31 @@ fn a_rating_and_a_move_reach_the_index_of_a_library_folder() {
     rig.root(RootAction::Update(album));
 
     assert!(!rig.roots().rows[0].needs_update);
+}
+
+#[test]
+fn an_index_with_a_damaged_photo_record_asks_for_no_update() {
+    let mut rig = Rig::new(&[]);
+    let album = rig.album.clone();
+    rig.index(&album);
+    rig.refresh();
+    assert!(!rig.roots().rows[0].needs_update);
+    let index = rig.env.root.join("data").join("library-index");
+    let shard = serde_json::json!({
+        "version": 1,
+        "folder": album,
+        "stale": {"reread": true},
+        "photos": [{}],
+    });
+    std::fs::write(index.join(shard_file_name(&album)), shard.to_string()).expect("index");
+    let (other, _) = rig.env.images("other", &["9.jpg"]);
+
+    // Adding a folder reads the indexes again.
+    rig.root(RootAction::Add(other));
+
+    let rows = rig.roots().rows;
+    let row = rows.iter().find(|row| row.path == album).expect("album");
+    assert!(!row.needs_update);
 }
 
 #[test]
