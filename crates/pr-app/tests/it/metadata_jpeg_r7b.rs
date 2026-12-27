@@ -8,16 +8,18 @@ use std::sync::{Arc, Mutex};
 
 use pr_app::coordinators::metadata::{
     MetadataCoordinator, MetadataEvent, MetadataFailure, MetadataWriter, NotSaved, Place, RatingStore,
-    SettingsMetadataWriter,
+    SettingsMetadataWriter, SidecarOnlyFailure, shown_photo_values,
 };
 use pr_app::localization::feature_texts::{FeatureText, text_for};
 use pr_app::overlay::tools_menu;
 use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::metadata::{
-    LabelNames, Rating, SidecarError, TargetRefusal, XmpChange, patch_jpeg, read_jpeg_xmp, read_photo_xmp,
+    Flag, KeywordEdit, Label, LabelNames, Rating, Replaced, SidecarError, TargetRefusal, TextEdit, TextField,
+    XmpChange, patch_jpeg, read_jpeg_xmp, read_photo_xmp,
 };
-use pr_test_support::FakeFileSystem;
+use pr_core::settings::metadata_settings::MetadataSettings;
+use pr_test_support::{FakeFileSystem, FsOp};
 
 use crate::support;
 use support::main_env::{EnvOptions, MainEnv, ManualRunner};
@@ -376,6 +378,348 @@ fn a_write_does_not_start_reading_jpegs_in_a_window_whose_switch_is_off() {
     assert!(rig.rate(RAW, 4, None).is_empty());
 
     assert_eq!(rig.writer.read(LONE).and_then(|values| values.rating), None);
+}
+
+// ---- sidecar-only writes of a second process ----------------------------------------------------------------------------------
+
+fn adding(word: &str) -> XmpChange {
+    XmpChange::Keywords(KeywordEdit::adding(vec![word.to_owned()]))
+}
+
+fn removing(word: &str) -> XmpChange {
+    XmpChange::Keywords(KeywordEdit::removing(vec![word.to_owned()]))
+}
+
+fn creator(values: &[&str]) -> XmpChange {
+    XmpChange::Text(TextEdit {
+        set: vec![(
+            TextField::Creator,
+            values.iter().map(|value| (*value).to_owned()).collect(),
+        )],
+    })
+}
+
+/// [`jpeg`] with these changes in its XMP.
+fn jpeg_holding(changes: &[XmpChange]) -> Vec<u8> {
+    changes.iter().fold(jpeg(), |bytes, change| {
+        patch_jpeg(&bytes, change, &LabelNames::default(), "2030-01-01T00:00:00Z")
+            .expect("patch")
+            .expect("changed")
+    })
+}
+
+/// Rating 4, the red label and two keywords.
+fn rated_jpeg() -> Vec<u8> {
+    jpeg_holding(&[
+        stars(4),
+        XmpChange::Label(Some(Label::Red)),
+        adding("Sun"),
+        adding("sea"),
+    ])
+}
+
+/// A pair whose JPEG holds `bytes`, without a sidecar.
+fn pair_holding(jpeg_on: bool, bytes: &[u8]) -> Rig {
+    let rig = Rig::new(jpeg_on);
+    rig.disk.add_file(PAIR_JPEG, bytes);
+    rig
+}
+
+#[test]
+fn a_sidecar_only_write_creates_a_sidecar_with_the_values_of_the_jpeg() {
+    let rig = pair_holding(true, &rated_jpeg());
+
+    let replaced = rig
+        .writer
+        .write_sidecar_only(RAW, &adding("new"), Some(PAIR_JPEG))
+        .expect("written");
+
+    assert!(!matches!(replaced, Replaced::Nothing), "{replaced:?}");
+    let values = read_photo_xmp(rig.disk.as_ref(), RAW, &LabelNames::default()).expect("sidecar");
+    assert_eq!(values.rating.map(Rating::stars), Some(4));
+    assert_eq!(values.label, Some(Label::Red));
+    assert_eq!(values.keywords.to_vec(), ["Sun", "sea", "new"]);
+    assert_eq!(rig.bytes(PAIR_JPEG), rated_jpeg());
+}
+
+#[test]
+fn a_sidecar_only_write_with_the_switch_off_takes_nothing_from_the_jpeg() {
+    let rig = pair_holding(false, &rated_jpeg());
+    // A switch chosen in this object is not the second process's: the file decides.
+    rig.writer.announce_jpeg(true);
+
+    rig.writer
+        .write_sidecar_only(RAW, &adding("new"), Some(PAIR_JPEG))
+        .expect("written");
+
+    let values = read_photo_xmp(rig.disk.as_ref(), RAW, &LabelNames::default()).expect("sidecar");
+    assert_eq!(values.rating, None);
+    assert_eq!(values.label, None);
+    assert_eq!(values.keywords.to_vec(), ["new"]);
+    assert_eq!(rig.bytes(PAIR_JPEG), rated_jpeg());
+}
+
+#[test]
+fn a_removal_of_a_value_held_only_in_the_jpeg_is_refused() {
+    let bytes = jpeg_holding(&[
+        stars(4),
+        XmpChange::Flag(Flag::Picked),
+        XmpChange::Label(Some(Label::Red)),
+        adding("Sun"),
+        creator(&["Ann"]),
+    ]);
+    let rig = pair_holding(true, &bytes);
+
+    for change in [
+        stars(0),
+        XmpChange::Flag(Flag::Unflagged),
+        XmpChange::Label(None),
+        removing("SUN"),
+        creator(&[]),
+    ] {
+        let result = rig.writer.write_sidecar_only(RAW, &change, Some(PAIR_JPEG));
+        assert!(
+            matches!(result, Err(SidecarOnlyFailure::ValueInJpeg)),
+            "{change:?}: {result:?}"
+        );
+    }
+    assert_eq!(rig.disk.file_content(PAIR_SIDECAR), None);
+    assert_eq!(rig.bytes(PAIR_JPEG), bytes);
+}
+
+#[test]
+fn a_removal_of_what_the_jpeg_does_not_show_writes_nothing() {
+    let rig = pair_holding(true, &jpeg_holding(&[adding("Sun")]));
+
+    for change in [
+        stars(0),
+        XmpChange::Flag(Flag::Unflagged),
+        XmpChange::Label(None),
+        removing("moon"),
+        creator(&[]),
+    ] {
+        let result = rig.writer.write_sidecar_only(RAW, &change, Some(PAIR_JPEG));
+        assert!(matches!(result, Ok(Replaced::Nothing)), "{change:?}: {result:?}");
+    }
+    assert_eq!(rig.disk.file_content(PAIR_SIDECAR), None);
+}
+
+#[test]
+fn an_unrated_or_unflagged_value_in_the_jpeg_is_nothing_to_remove() {
+    let bytes = jpeg_holding(&[
+        stars(4),
+        stars(0),
+        XmpChange::Flag(Flag::Picked),
+        XmpChange::Flag(Flag::Unflagged),
+    ]);
+    let rig = pair_holding(true, &bytes);
+    let held = read_jpeg_xmp(rig.disk.as_ref(), PAIR_JPEG, &LabelNames::default()).expect("jpeg");
+    assert_eq!((held.rating, held.flag), (Some(Rating::UNRATED), Some(Flag::Unflagged)));
+
+    for change in [stars(0), XmpChange::Flag(Flag::Unflagged)] {
+        let result = rig.writer.write_sidecar_only(RAW, &change, Some(PAIR_JPEG));
+        assert!(matches!(result, Ok(Replaced::Nothing)), "{change:?}: {result:?}");
+    }
+    assert_eq!(rig.disk.file_content(PAIR_SIDECAR), None);
+}
+
+#[test]
+fn a_text_removal_looks_at_the_fields_it_names() {
+    let rig = pair_holding(true, &jpeg_holding(&[creator(&["Ann"])]));
+    let clearing = |fields: &[TextField]| {
+        let set = fields.iter().map(|&field| (field, Vec::new())).collect();
+        rig.writer
+            .write_sidecar_only(RAW, &XmpChange::Text(TextEdit { set }), Some(PAIR_JPEG))
+    };
+
+    let other = clearing(&[TextField::Copyright]);
+    assert!(matches!(other, Ok(Replaced::Nothing)), "{other:?}");
+    let both = clearing(&[TextField::Copyright, TextField::Creator]);
+    assert!(matches!(both, Err(SidecarOnlyFailure::ValueInJpeg)), "{both:?}");
+    assert_eq!(rig.disk.file_content(PAIR_SIDECAR), None);
+}
+
+#[test]
+fn a_raw_listed_apart_from_its_jpeg_still_takes_over_the_values() {
+    let rig = pair_holding(true, &rated_jpeg());
+
+    let removal = rig.writer.write_sidecar_only(RAW, &stars(0), None);
+    assert!(matches!(removal, Err(SidecarOnlyFailure::ValueInJpeg)), "{removal:?}");
+
+    rig.writer
+        .write_sidecar_only(RAW, &adding("new"), None)
+        .expect("written");
+
+    let values = read_photo_xmp(rig.disk.as_ref(), RAW, &LabelNames::default()).expect("sidecar");
+    assert_eq!(values.rating.map(Rating::stars), Some(4));
+    assert_eq!(values.keywords.to_vec(), ["Sun", "sea", "new"]);
+    assert_eq!(rig.bytes(PAIR_JPEG), rated_jpeg());
+}
+
+#[test]
+fn a_folder_that_cannot_be_searched_for_the_jpeg_gets_no_sidecar() {
+    let rig = pair_holding(true, &rated_jpeg());
+    rig.disk
+        .fail(FsOp::EnumerateFiles, r"C:\photos", io::ErrorKind::PermissionDenied);
+
+    let result = rig.writer.write_sidecar_only(RAW, &stars(2), None);
+
+    assert!(
+        matches!(result, Err(SidecarOnlyFailure::Metadata(MetadataFailure::Folder(_)))),
+        "{result:?}"
+    );
+    assert_eq!(rig.disk.file_content(PAIR_SIDECAR), None);
+}
+
+#[test]
+fn a_sidecar_only_write_does_not_open_the_jpeg_when_the_sidecar_exists() {
+    let rig = pair_holding(true, &rated_jpeg());
+    rig.writer.write(RAW, &stars(5), None).expect("the sidecar");
+    rig.disk
+        .fail(FsOp::OpenRead, PAIR_JPEG, io::ErrorKind::PermissionDenied);
+
+    rig.writer
+        .write_sidecar_only(RAW, &adding("new"), Some(PAIR_JPEG))
+        .expect("written");
+
+    let values = read_photo_xmp(rig.disk.as_ref(), RAW, &LabelNames::default()).expect("sidecar");
+    assert_eq!(values.rating.map(Rating::stars), Some(5));
+    assert_eq!(values.keywords.to_vec(), ["new"]);
+}
+
+#[test]
+fn a_jpeg_that_cannot_be_taken_over_gets_no_sidecar() {
+    let unreadable = pair_holding(true, &rated_jpeg());
+    unreadable
+        .disk
+        .fail(FsOp::OpenRead, PAIR_JPEG, io::ErrorKind::PermissionDenied);
+    let result = unreadable.writer.write_sidecar_only(RAW, &stars(2), Some(PAIR_JPEG));
+    assert!(
+        matches!(
+            &result,
+            Err(SidecarOnlyFailure::JpegUnreadable(error)) if error.kind() == io::ErrorKind::PermissionDenied
+        ),
+        "{result:?}"
+    );
+    assert_eq!(unreadable.disk.file_content(PAIR_SIDECAR), None);
+
+    // Keywords as an attribute are a shape that is not understood.
+    let mut payload = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
+    payload.extend_from_slice(
+        br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" dc:subject="word"/></rdf:RDF></x:xmpmeta>"#,
+    );
+    let plain = jpeg();
+    let bytes = [&plain[..2], &segment(0xE1, &payload), &plain[2..]].concat();
+    let refused = pair_holding(true, &bytes);
+    let result = refused.writer.write_sidecar_only(RAW, &stars(2), Some(PAIR_JPEG));
+    assert!(
+        matches!(
+            &result,
+            Err(SidecarOnlyFailure::JpegUnreadable(error)) if error.kind() == io::ErrorKind::InvalidData
+        ),
+        "{result:?}"
+    );
+    assert_eq!(refused.disk.file_content(PAIR_SIDECAR), None);
+
+    // XML that the parser refuses is not "nothing set".
+    let payload = b"http://ns.adobe.com/xap/1.0/\0<x:xmpmeta";
+    let bytes = [&plain[..2], &segment(0xE1, payload), &plain[2..]].concat();
+    let broken = pair_holding(true, &bytes);
+    let result = broken.writer.write_sidecar_only(RAW, &stars(2), Some(PAIR_JPEG));
+    assert!(
+        matches!(
+            &result,
+            Err(SidecarOnlyFailure::JpegUnreadable(error)) if error.kind() == io::ErrorKind::InvalidData
+        ),
+        "{result:?}"
+    );
+    assert_eq!(broken.disk.file_content(PAIR_SIDECAR), None);
+}
+
+#[test]
+fn a_jpeg_that_is_gone_counts_as_one_without_values() {
+    let rig = Rig::new(true);
+
+    rig.writer
+        .write_sidecar_only(RAW, &stars(2), Some(r"C:\photos\gone.jpg"))
+        .expect("written");
+
+    assert_eq!(rig.sidecar_stars(), Some(2));
+}
+
+#[test]
+fn a_sidecar_only_write_is_refused_as_an_ordinary_write_is() {
+    const DNG: &str = r"C:\photos\d.dng";
+    let rig = Rig::new(true);
+    rig.disk.add_file(DNG, b"raw");
+    let refused = |photo: &str| rig.writer.write_sidecar_only(photo, &stars(2), Some(photo));
+
+    let lone = refused(LONE);
+    assert!(
+        matches!(
+            lone,
+            Err(SidecarOnlyFailure::Metadata(MetadataFailure::Refused(
+                TargetRefusal::LoneJpeg
+            )))
+        ),
+        "{lone:?}"
+    );
+    assert_eq!(rig.bytes(LONE), jpeg());
+    let dng = refused(DNG);
+    assert!(
+        matches!(
+            dng,
+            Err(SidecarOnlyFailure::Metadata(MetadataFailure::Refused(
+                TargetRefusal::ReadOnlyFormat
+            )))
+        ),
+        "{dng:?}"
+    );
+
+    rig.disk.add_file(SETTINGS, br#"{"ratingEnabled":false}"#);
+    // Off in the file wins over a switch being saved by this object.
+    rig.writer.announce(true);
+    let off = refused(RAW);
+    assert!(
+        matches!(off, Err(SidecarOnlyFailure::Metadata(MetadataFailure::SwitchedOff))),
+        "{off:?}"
+    );
+
+    rig.disk.add_file(SETTINGS, b"not json");
+    let damaged = refused(RAW);
+    assert!(
+        matches!(
+            damaged,
+            Err(SidecarOnlyFailure::Metadata(MetadataFailure::SettingsNotUnderstood))
+        ),
+        "{damaged:?}"
+    );
+    assert_eq!(rig.disk.file_content(PAIR_SIDECAR), None);
+}
+
+#[test]
+fn the_shown_values_come_from_the_sidecar_else_from_the_jpeg_with_the_switch_on() {
+    let rig = Rig::new(true);
+    rig.disk.add_file(LONE, &rated_jpeg());
+    rig.disk.add_file(PAIR_JPEG, &rated_jpeg());
+    let shown = |photo: &str, jpeg_xmp: bool| {
+        let settings = MetadataSettings {
+            jpeg_xmp,
+            ..MetadataSettings::default()
+        };
+        shown_photo_values(rig.disk.as_ref(), photo, &settings)
+            .expect("readable")
+            .rating
+            .map(Rating::stars)
+    };
+
+    assert_eq!(shown(LONE, true), Some(4));
+    assert_eq!(shown(LONE, false), None);
+
+    rig.writer
+        .write_sidecar_only(RAW, &stars(5), None)
+        .expect("the sidecar");
+    assert_eq!(shown(PAIR_JPEG, true), Some(5));
 }
 
 // ---- view model ---------------------------------------------------------------------------------------------------------------
