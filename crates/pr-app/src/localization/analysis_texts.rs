@@ -185,8 +185,8 @@ pub fn results_unreadable(code: &str, error: &StoreError) -> String {
 pub fn not_deleted(code: &str) -> String {
     fixed(
         code,
-        "The stored results were not deleted. What is still on this PC is shown again.",
-        "Chưa xoá được kết quả đã lưu. Những gì còn trên máy được hiện lại.",
+        "The stored results were not deleted. What can still be read is shown again.",
+        "Chưa xoá được kết quả đã lưu. Những gì còn đọc được sẽ hiện lại.",
     )
 }
 

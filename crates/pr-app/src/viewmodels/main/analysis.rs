@@ -504,13 +504,20 @@ impl MainViewModel {
             self.analysis.pending_settings = 1;
             self.analysis_store(StoreOp::LoadSettings);
         }
-        if !self.analysis.results_asked {
-            self.analysis.results_asked = true;
-            let load = self.analysis.take_id();
-            self.analysis.results_load = Some(load);
-            self.analysis_store(StoreOp::LoadResults(load));
-        }
+        self.analysis_load_results();
         self.analysis_look_for_key(false)
+    }
+
+    /// Reads the stored results once, and again while the last read failed: a file that was busy hides paid results.
+    fn analysis_load_results(&mut self) {
+        let again = self.analysis.results_problem.is_some() && self.analysis.results_load.is_none();
+        if self.analysis.results_asked && !again {
+            return;
+        }
+        self.analysis.results_asked = true;
+        let load = self.analysis.take_id();
+        self.analysis.results_load = Some(load);
+        self.analysis_store(StoreOp::LoadResults(load));
     }
 
     /// "Check again".
@@ -1037,6 +1044,9 @@ impl MainViewModel {
         };
         self.analysis.note = Some(text);
         self.analysis.key_note = None;
+        if self.analysis.results_problem.is_some() {
+            self.analysis_load_results();
+        }
         result.merge(self.analysis_changed());
         result
     }

@@ -289,6 +289,8 @@ fn subfolders(services: &Services, folder: &Path) -> Vec<String> {
         .unwrap_or_default()
         .iter()
         .filter_map(|path| path.file_name())
+        // One given out under another name could not be opened.
+        .filter(|name| shareable(&name.to_string_lossy()))
         .map(|name| clean_text(&name.to_string_lossy(), NAME_CHARS))
         .take(MAX_SUBFOLDERS)
         .collect()

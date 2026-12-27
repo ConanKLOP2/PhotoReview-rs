@@ -101,7 +101,10 @@ pub(super) fn list_collections(services: &Services, arguments: &Map<String, Valu
     let collections: Vec<Value> = load(services)?
         .iter()
         .filter_map(|collection| {
-            let photos = visible(&mut shown, collection).len();
+            let photos = visible(&mut shown, collection)
+                .into_iter()
+                .filter(|member| shareable(member))
+                .count();
             (photos > 0)
                 .then(|| json!({"name": clean_text(&collection.name, COLLECTION_CHARS), "visible_photos": photos}))
         })

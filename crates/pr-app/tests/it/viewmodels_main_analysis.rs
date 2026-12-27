@@ -1171,6 +1171,32 @@ fn a_result_file_that_cannot_be_read_is_told() {
 }
 
 #[test]
+fn results_that_could_not_be_read_are_read_again_when_the_panel_opens_and_after_a_run() {
+    for by_a_run in [false, true] {
+        let mut rig = Rig::shown(&["a.jpg", "b.jpg"]);
+        rig.describe();
+        let file = rig.env.root.join("analysis-results.json");
+        let good = std::fs::read(&file).expect("results");
+        let mut late = Rig::new(&["a.jpg", "b.jpg"]);
+        let other = late.env.root.join("analysis-results.json");
+        std::fs::write(&other, "not json").expect("write");
+        late.show();
+        assert!(late.view().results_problem.is_some());
+
+        std::fs::write(&other, good).expect("write");
+        if by_a_run {
+            late.describe();
+        } else {
+            late.env.vm.analysis_want(false);
+            late.env.vm.analysis_want(true);
+            late.env.settle();
+        }
+        assert_eq!(late.view().results_problem, None, "{by_a_run}");
+        assert!(late.view().stored, "{by_a_run}");
+    }
+}
+
+#[test]
 fn a_ranking_of_another_folder_is_not_shown() {
     let mut rig = Rig::shown(&["a.jpg", "b.jpg"]);
     lock(&rig.transport.script).push_back(answer(
