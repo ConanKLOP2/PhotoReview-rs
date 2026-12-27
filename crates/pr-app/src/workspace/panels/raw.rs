@@ -337,15 +337,10 @@ fn field_of(code: u32) -> Option<RawField> {
 }
 
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
-    let id = match *outcome {
-        Outcome::Click { id, .. } | Outcome::Drag { id, .. } | Outcome::DragEnd { id, .. } => id,
-        Outcome::DoubleClick(id) | Outcome::DragCancel(id) => id,
-        _ => return None,
-    };
     let Some(Content::Switch { target, .. }) = &snapshot.content else {
         return None;
     };
-    let code = target.code(id.index)?;
+    let (target, code) = develop::hit(outcome, Some(target))?;
     if let Some(command) = noise_command(code, outcome, item) {
         return Some(Action {
             target: target.clone(),
@@ -399,16 +394,9 @@ fn noise_command(code: u32, outcome: &Outcome, item: Option<RectD>) -> Option<Co
 }
 
 pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
-    let Target {
-        photo,
-        folder_epoch,
-        gesture,
-    } = &action.target;
-    // The scene on screen may be older than a photo change or a cancelled drag.
-    if vm.edit_gesture() != Some(*gesture) {
+    let Some((photo, epoch)) = action.target.live(vm) else {
         return ChangeSet::default();
-    }
-    let epoch = *folder_epoch;
+    };
     match action.command {
         Command::Toggle => vm.raw_toggle(photo, epoch),
         Command::Set(field, value) => vm.raw_set(photo, epoch, field, value),

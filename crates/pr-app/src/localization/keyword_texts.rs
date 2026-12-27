@@ -1,15 +1,7 @@
 //! Rust-only, no C# counterpart: the texts of the Keywords panel and of adding keywords, in English and Vietnamese.
 
+use super::fixed as pick;
 use pr_core::metadata::{KeywordError, MAX_KEYWORD_CHARS, MAX_KEYWORDS_PER_ENTRY};
-
-fn pick(language_code: &str, english: &str, vietnamese: &str) -> String {
-    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
-    if primary.eq_ignore_ascii_case("vi") {
-        vietnamese.to_owned()
-    } else {
-        english.to_owned()
-    }
-}
 
 /// The title of the panel.
 pub fn panel_title(code: &str) -> String {

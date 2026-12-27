@@ -337,13 +337,7 @@ fn slider_of(code: u32) -> Option<(SpotValue, (i32, i32), i32)> {
 }
 
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
-    let id = match *outcome {
-        Outcome::Click { id, .. } | Outcome::Drag { id, .. } | Outcome::DragEnd { id, .. } => id,
-        Outcome::DoubleClick(id) | Outcome::DragCancel(id) => id,
-        _ => return None,
-    };
-    let target = snapshot.target.as_ref()?;
-    let code = target.code(id.index)?;
+    let (target, code) = develop::hit(outcome, snapshot.target.as_ref())?;
     let selected = || -> Option<usize> { Some(snapshot.spotting.as_ref()?.selected.as_ref()?.index) };
     let command = if code == SENSITIVITY_CODE {
         let visible = snapshot.spotting.as_ref()?.visible;
@@ -401,16 +395,9 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
 }
 
 pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
-    let Target {
-        photo,
-        folder_epoch,
-        gesture,
-    } = &action.target;
-    // The scene on screen may be older than a photo change or a cancelled drag.
-    if vm.edit_gesture() != Some(*gesture) {
+    let Some((photo, epoch)) = action.target.live(vm) else {
         return ChangeSet::default();
-    }
-    let epoch = *folder_epoch;
+    };
     match action.command {
         Command::Spot => vm.toggle_spot_tool(photo, epoch),
         Command::Portrait(kind) => vm.add_mask(photo, epoch, kind),

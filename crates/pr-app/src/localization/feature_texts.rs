@@ -1217,8 +1217,7 @@ pub fn vietnamese(text: FeatureText<'_>) -> String {
 
 /// The sentence for a language code (`"vi"`, `"vi-VN"`, any case = Vietnamese; everything else English).
 pub fn text_for(language_code: &str, text: FeatureText<'_>) -> String {
-    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
-    if primary.eq_ignore_ascii_case("vi") {
+    if super::is_vietnamese(language_code) {
         vietnamese(text)
     } else {
         english(text)

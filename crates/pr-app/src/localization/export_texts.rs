@@ -1,15 +1,7 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`): the texts of the export formats and presets, in English and Vietnamese.
 
+use super::fixed as pick;
 use pr_core::edit::export_format::ExportFormat;
-
-fn pick(language_code: &str, english: &str, vietnamese: &str) -> String {
-    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
-    if primary.eq_ignore_ascii_case("vi") {
-        vietnamese.to_owned()
-    } else {
-        english.to_owned()
-    }
-}
 
 /// The name of the submenu of the formats.
 pub fn format_menu(code: &str) -> String {

@@ -1,5 +1,7 @@
 //! Rust-only, no C# counterpart: the texts of the masks by brightness and by colour, in English and Vietnamese.
 
+use super::is_vietnamese;
+
 /// A text of the range controls of the Masks panel and of its status line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RangeText {
@@ -53,11 +55,6 @@ impl RangeText {
         Self::ColorsFull,
         Self::RemoveColor,
     ];
-}
-
-fn is_vietnamese(language_code: &str) -> bool {
-    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
-    primary.eq_ignore_ascii_case("vi")
 }
 
 /// The text for a language code, as [`super::workspace_texts::text_for`].

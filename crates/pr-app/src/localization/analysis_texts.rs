@@ -1,6 +1,7 @@
 //! Rust-only, no C# counterpart: the texts of the photo analysis by a hosted model, in English and Vietnamese. No text
 //! here holds a path or a key.
 
+use super::{fixed, is_vietnamese, pick_with as pick};
 use pr_core::analysis::consent::{AnalysisQuestion, JobRefusal};
 use pr_core::analysis::models::AnalysisModel;
 use pr_core::analysis::secret::{SecretKind, SecretProblem};
@@ -13,23 +14,6 @@ use crate::coordinators::analysis::{ItemFailure, ResultsProblem, RunEnd, RunStag
 pub const KEY_COMMAND: &str = "cmdkey /generic:PhotoReviewRs/AnthropicApiKey /user:api /pass";
 
 const NANO_PER_CENT: u64 = 10_000_000;
-
-fn is_vietnamese(language_code: &str) -> bool {
-    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
-    primary.eq_ignore_ascii_case("vi")
-}
-
-fn pick(language_code: &str, english: impl FnOnce() -> String, vietnamese: impl FnOnce() -> String) -> String {
-    if is_vietnamese(language_code) {
-        vietnamese()
-    } else {
-        english()
-    }
-}
-
-fn fixed(code: &str, english: &str, vietnamese: &str) -> String {
-    pick(code, || english.to_owned(), || vietnamese.to_owned())
-}
 
 /// Dollars of an amount in nano-dollars, rounded up to cents.
 pub fn money(code: &str, nano: u64) -> String {

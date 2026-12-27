@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use super::{fixed, pick_with as pick};
 use crate::coordinators::merge::{MAX_MERGE_PHOTOS, MIN_MERGE_PHOTOS, MergeFailure, MergeOptions, MergeStage};
 
 /// The texts of "Make panorama" that differ from those of a blend.
@@ -10,23 +11,6 @@ pub mod panorama;
 
 /// A smaller exposure range (in stops) is said to change little.
 pub const LITTLE_RANGE_EV: f64 = 0.7;
-
-fn is_vietnamese(language_code: &str) -> bool {
-    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
-    primary.eq_ignore_ascii_case("vi")
-}
-
-fn pick(language_code: &str, english: impl FnOnce() -> String, vietnamese: impl FnOnce() -> String) -> String {
-    if is_vietnamese(language_code) {
-        vietnamese()
-    } else {
-        english()
-    }
-}
-
-fn fixed(code: &str, english: &str, vietnamese: &str) -> String {
-    pick(code, || english.to_owned(), || vietnamese.to_owned())
-}
 
 /// The name of the command, also the title of its question.
 pub fn title(code: &str) -> String {

@@ -1,15 +1,7 @@
 //! Rust-only, no C# counterpart: the texts of "Save settings to XMP", in English and Vietnamese.
 
+use super::fixed;
 use pr_core::metadata::{LeftOut, SettingsRefusal};
-
-fn fixed(code: &str, english: &str, vietnamese: &str) -> String {
-    let primary = code.trim().split(['-', '_']).next().unwrap_or("");
-    if primary.eq_ignore_ascii_case("vi") {
-        vietnamese.to_owned()
-    } else {
-        english.to_owned()
-    }
-}
 
 /// The on/off entry of the menu.
 pub fn switch(code: &str) -> String {

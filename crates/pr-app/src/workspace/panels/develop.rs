@@ -48,6 +48,24 @@ impl Target {
         let code = index & ((1 << CODE_BITS) - 1);
         (self.index(code) == index).then_some(code)
     }
+
+    /// The photo and the folder epoch while the gesture of the target is still the current one; `None` once the scene
+    /// on screen is older than a photo change or a cancelled drag.
+    pub(super) fn live(&self, vm: &MainViewModel) -> Option<(&str, i64)> {
+        (vm.edit_gesture() == Some(self.gesture)).then_some((self.photo.as_str(), self.folder_epoch))
+    }
+}
+
+/// The target and the item code behind a click or a slider gesture; `None` for another outcome, without a target, or
+/// for an id of another target.
+pub(super) fn hit<'a>(outcome: &Outcome, target: Option<&'a Target>) -> Option<(&'a Target, u32)> {
+    let id = match *outcome {
+        Outcome::Click { id, .. } | Outcome::Drag { id, .. } | Outcome::DragEnd { id, .. } => id,
+        Outcome::DoubleClick(id) | Outcome::DragCancel(id) => id,
+        _ => return None,
+    };
+    let target = target?;
+    Some((target, target.code(id.index)?))
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -197,13 +215,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
 }
 
 pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {
-    let id = match *outcome {
-        Outcome::Click { id, .. } | Outcome::Drag { id, .. } | Outcome::DragEnd { id, .. } => id,
-        Outcome::DoubleClick(id) | Outcome::DragCancel(id) => id,
-        _ => return None,
-    };
-    let target = snapshot.target.as_ref()?;
-    let code = target.code(id.index)?;
+    let (target, code) = hit(outcome, snapshot.target.as_ref())?;
     let param = edit_rows::param_of(code);
     let command = match (param, *outcome) {
         (Some(param), outcome) => slider_command(param, outcome, item)?,
@@ -237,16 +249,9 @@ pub(super) fn slider_command(param: EditParam, outcome: Outcome, item: Option<Re
 }
 
 pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
-    let Target {
-        photo,
-        folder_epoch,
-        gesture,
-    } = &action.target;
-    // The scene on screen may be older than a photo change or a cancelled drag.
-    if vm.edit_gesture() != Some(*gesture) {
+    let Some((photo, epoch)) = action.target.live(vm) else {
         return ChangeSet::default();
-    }
-    let epoch = *folder_epoch;
+    };
     match action.command {
         Command::Drag(param, value) => vm.edit_drag(photo, epoch, param, value),
         Command::DragEnd(last) => {

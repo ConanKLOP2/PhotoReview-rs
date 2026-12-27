@@ -1,18 +1,10 @@
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, E6): the texts of the export options dialog, in English and
 //! Vietnamese.
 
+use super::fixed as pick;
 use pr_core::edit::export_settings::{MAX_PRESETS, MAX_WATERMARK_TEXT, WatermarkAnchor};
 
 use crate::viewmodels::export_dialog::{ExportDialogError, MarkKind};
-
-fn pick(language_code: &str, english: &str, vietnamese: &str) -> String {
-    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
-    if primary.eq_ignore_ascii_case("vi") {
-        vietnamese.to_owned()
-    } else {
-        english.to_owned()
-    }
-}
 
 /// The caption of the dialog and of its questions.
 pub fn title(code: &str) -> String {

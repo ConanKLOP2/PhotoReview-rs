@@ -157,26 +157,20 @@ pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> O
 }
 
 pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
-    let Target {
-        photo,
-        folder_epoch,
-        gesture,
-    } = &action.target;
-    // The scene on screen may be older than a photo change or a cancelled drag.
-    if vm.edit_gesture() != Some(*gesture) {
+    let Some((photo, epoch)) = action.target.live(vm) else {
         return ChangeSet::default();
-    }
+    };
     match action.tool {
         Tool::Crop => vm.toggle_crop(),
-        Tool::Spot => vm.toggle_spot_tool(photo, *folder_epoch),
-        Tool::Remove => vm.toggle_removal_tool(photo, *folder_epoch),
-        Tool::Neutral => vm.toggle_neutral_pick(photo, *folder_epoch),
+        Tool::Spot => vm.toggle_spot_tool(photo, epoch),
+        Tool::Remove => vm.toggle_removal_tool(photo, epoch),
+        Tool::Neutral => vm.toggle_neutral_pick(photo, epoch),
         Tool::Masks => {
             if open_tool(vm) == Some(Tool::Masks) {
                 return vm.close_masks();
             }
             match vm.masks().len().checked_sub(1) {
-                Some(last) => vm.select_mask(photo, *folder_epoch, last),
+                Some(last) => vm.select_mask(photo, epoch, last),
                 // Nothing to select: the other tool closes, and the column goes to the buttons that add a mask.
                 None => match open_tool(vm) {
                     Some(Tool::Spot | Tool::Remove) => vm.close_masks(),

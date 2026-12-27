@@ -1,18 +1,7 @@
 //! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): the texts of a paste or a preset on the selected
 //! photos, and of its Undo, in English and Vietnamese.
 
-fn is_vietnamese(language_code: &str) -> bool {
-    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
-    primary.eq_ignore_ascii_case("vi")
-}
-
-fn pick(language_code: &str, english: impl FnOnce() -> String, vietnamese: impl FnOnce() -> String) -> String {
-    if is_vietnamese(language_code) {
-        vietnamese()
-    } else {
-        english()
-    }
-}
+use super::pick_with as pick;
 
 pub fn paste_title(code: &str) -> String {
     pick(code, || "Paste edits".to_owned(), || "Dán chỉnh sửa".to_owned())

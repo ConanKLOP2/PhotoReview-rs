@@ -1,6 +1,7 @@
 //! Rust-only, no C# counterpart: the texts of saved filters, their rule editor and the library folders, in English and
 //! Vietnamese.
 
+use super::fixed as pick;
 use pr_core::library::meta::{CaptureDay, FlagValue};
 use pr_core::library::query::{CapturedRule, IsoRule, MatchMode, PhotoKind, RatingRule, Rule};
 
@@ -154,15 +155,6 @@ pub fn grouped(code: &str, number: usize) -> String {
 /// Photos read of those to read.
 pub fn progress(code: &str, done: usize, total: usize) -> String {
     format!("{} / {}", grouped(code, done), grouped(code, total))
-}
-
-fn pick(language_code: &str, english: &str, vietnamese: &str) -> String {
-    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
-    if primary.eq_ignore_ascii_case("vi") {
-        vietnamese.to_owned()
-    } else {
-        english.to_owned()
-    }
 }
 
 pub fn text(code: &str, sentence: SearchText<'_>) -> String {

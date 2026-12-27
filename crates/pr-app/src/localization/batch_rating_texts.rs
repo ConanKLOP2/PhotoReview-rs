@@ -1,23 +1,11 @@
 //! Rust-only, no C# counterpart (ADR-D-2026-12-24, multi-select): the texts of a rating, flag, label, keywords or photo
 //! information on the selected photos, and of its Undo, in English and Vietnamese.
 
+use super::pick_with as pick;
 use pr_core::metadata::{Flag, KeywordEdit, Label, TextEdit, TextField, XmpChange};
 
 /// The words a question names before it cuts the list.
 const SHOWN_WORDS: usize = 5;
-
-fn is_vietnamese(language_code: &str) -> bool {
-    let primary = language_code.trim().split(['-', '_']).next().unwrap_or("");
-    primary.eq_ignore_ascii_case("vi")
-}
-
-fn pick(language_code: &str, english: impl FnOnce() -> String, vietnamese: impl FnOnce() -> String) -> String {
-    if is_vietnamese(language_code) {
-        vietnamese()
-    } else {
-        english()
-    }
-}
 
 pub fn title(code: &str, change: &XmpChange) -> String {
     let (english, vietnamese) = match change {
