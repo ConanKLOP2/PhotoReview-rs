@@ -260,6 +260,7 @@ impl Fixture {
                 path.file_name()
                     .is_some_and(|name| name.to_string_lossy().starts_with("cloud") || name == "side.xmp")
             }),
+            packaged: false,
         });
         send(
             &mut server,

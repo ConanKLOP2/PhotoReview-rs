@@ -12,7 +12,7 @@ use super::marks::{
     MAX_PATHS, SAME_SIDECAR, check_all, metadata_settings, path_key, refused_item, reply_schema, write_all,
 };
 use super::{Stop, ToolReply, ToolSpec, parse_arguments};
-use crate::access::Access;
+use crate::access::{Access, require_unpackaged};
 use crate::limits::Limits;
 use crate::server::Services;
 use crate::values::{clean_field, given_text};
@@ -194,6 +194,7 @@ pub(super) fn set_text(
     let access = Access::load(file_system, &services.paths);
     access.require_writes()?;
     access.require_texts()?;
+    require_unpackaged(services.packaged)?;
     let arguments: Arguments = parse_arguments(
         arguments,
         "params.arguments takes photos, a list of path with title and/or caption, and optionally expected_title and \
@@ -219,7 +220,7 @@ pub(super) fn set_text(
             other => other,
         })
         .collect();
-    write_all(services, limits, &settings.label_names, photos, |at, _| {
+    write_all(services, limits, NAME, &settings.label_names, photos, |at, _| {
         changes.get(at).cloned().unwrap_or_default()
     })
 }

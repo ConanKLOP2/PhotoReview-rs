@@ -4,7 +4,7 @@ use pr_core::settings::metadata_settings::MetadataSettingsFile;
 use serde_json::{Map, Value, json};
 
 use super::{Stop, ToolReply, ToolSpec};
-use crate::access::Access;
+use crate::access::{Access, PACKAGED_CLIENT};
 use crate::server::Services;
 use crate::values::shareable;
 
@@ -25,6 +25,7 @@ pub(super) fn spec() -> ToolSpec {
                 "allow_texts": {"type": "boolean"},
                 "ratings_enabled": {"type": "boolean"},
                 "folders": {"type": "array", "items": {"type": "string"}},
+                "changes_blocked": {"type": "string"},
                 "version": {"type": "string"},
             },
             "required": [
@@ -47,7 +48,7 @@ pub(super) fn run(services: &Services, arguments: &Map<String, Value>) -> Result
     let access = Access::load(file_system, &services.paths);
     let metadata = MetadataSettingsFile::load(file_system, &services.paths.metadata_settings_file());
     let folders: Vec<&String> = access.folders().iter().filter(|folder| shareable(folder)).collect();
-    Ok(ToolReply::Json(json!({
+    let mut reply = json!({
         "enabled": access.enabled(),
         "allow_pictures": access.allows_pictures(),
         "allow_writes": access.allows_writes(),
@@ -55,5 +56,10 @@ pub(super) fn run(services: &Services, arguments: &Map<String, Value>) -> Result
         "ratings_enabled": metadata.settings.rating_enabled,
         "folders": folders,
         "version": env!("CARGO_PKG_VERSION"),
-    })))
+    });
+    // Whatever the switches say, no change can be made from here.
+    if services.packaged {
+        reply["changes_blocked"] = json!(PACKAGED_CLIENT);
+    }
+    Ok(ToolReply::Json(reply))
 }

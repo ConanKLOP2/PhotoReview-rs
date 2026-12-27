@@ -12,11 +12,13 @@ use pr_app::coordinators::metadata::{MetadataWriter, SettingsMetadataWriter};
 use pr_core::abstractions::{AppendStream, FileReplacer, FileStat, FileSystem, ReadSeek, SystemClock};
 use pr_core::app_paths::AppPaths;
 use pr_core::io::physical::PhysicalFileSystem;
+use pr_core::library::assistant_log::{AssistantLog, Entry, EntryState, MAX_ENTRIES, PhotoState};
 use pr_core::library::collections::CollectionStore;
 use pr_core::metadata::{
     Flag, KeywordEdit, Label, LabelNames, Rating, TextEdit, TextField, XmpChange, XmpMetadata, patch_jpeg, read,
 };
 use pr_core::settings::app_settings::EnglishSettingsTexts;
+use pr_core::time::DateTimeUtc;
 use pr_mcp::tools::specs;
 use pr_mcp::{Server, Services};
 use pr_test_support::TempRoot;
@@ -34,6 +36,9 @@ struct Replacer {
     fail: AtomicBool,
     /// Removed right after the next swap, as if renamed by another program.
     vanish: Mutex<Option<PathBuf>>,
+    /// A folder whose JSON files are read at every swap, into `seen`.
+    watched: Mutex<Option<PathBuf>>,
+    seen: Mutex<Vec<Vec<Value>>>,
 }
 
 impl FileReplacer for Replacer {
@@ -46,6 +51,16 @@ impl FileReplacer for Replacer {
         if self.fail.load(Ordering::SeqCst) {
             std::fs::rename(target, displaced)?;
             return Err(io::Error::other("SECRET"));
+        }
+        if let Some(folder) = self.watched.lock().expect("watched").as_ref() {
+            let mut files = Vec::new();
+            for file in std::fs::read_dir(folder)? {
+                let path = file?.path();
+                if path.extension().is_some_and(|extension| extension == "json") {
+                    files.push(serde_json::from_slice(&std::fs::read(path)?)?);
+                }
+            }
+            self.seen.lock().expect("seen").push(files);
         }
         std::fs::copy(target, displaced)?;
         std::fs::rename(replacement, target)?;
@@ -62,6 +77,8 @@ struct Files {
     linked_out: Mutex<Option<&'static str>>,
     /// A file a swap moved away cannot be moved back.
     stuck: AtomicBool,
+    /// How many writes into the log of changes work before every later one fails.
+    log_writes: Mutex<Option<usize>>,
 }
 
 impl FileSystem for Files {
@@ -96,6 +113,18 @@ impl FileSystem for Files {
         PhysicalFileSystem.open_append(path, durable)
     }
     fn write_all_text_atomic(&self, path: &Path, text: &str, durable: bool) -> io::Result<()> {
+        if path
+            .parent()
+            .is_some_and(|folder| folder.ends_with("assistant-changes"))
+        {
+            let mut left = self.log_writes.lock().expect("log");
+            if let Some(left) = left.as_mut() {
+                if *left == 0 {
+                    return Err(io::Error::other("SECRET"));
+                }
+                *left -= 1;
+            }
+        }
         PhysicalFileSystem.write_all_text_atomic(path, text, durable)
     }
     fn read_all_text(&self, path: &Path) -> io::Result<String> {
@@ -126,6 +155,8 @@ struct Fixture {
     replacer: Arc<Replacer>,
     /// The bytes every photo was made with.
     photos_made: Mutex<BTreeMap<PathBuf, Vec<u8>>>,
+    /// The server runs inside an app package.
+    packaged: bool,
 }
 
 impl Fixture {
@@ -138,6 +169,7 @@ impl Fixture {
             files: Arc::default(),
             replacer: Arc::default(),
             photos_made: Mutex::default(),
+            packaged: false,
             root,
         };
         std::fs::create_dir_all(fixture.photos()).expect("folder");
@@ -252,6 +284,16 @@ impl Fixture {
         .with_lock(self.paths.metadata_write_lock_file())
     }
 
+    /// The entries of the log of changes, the newest first.
+    fn log(&self) -> Vec<Entry> {
+        AssistantLog::new(self.files.clone(), self.paths.assistant_changes_dir())
+            .list()
+            .expect("log")
+            .into_iter()
+            .map(|listed| listed.entry.expect("a readable entry"))
+            .collect()
+    }
+
     fn server(&self) -> Server {
         let mut server = Server::new(Services {
             file_system: self.files.clone(),
@@ -267,6 +309,7 @@ impl Fixture {
                     name.starts_with("cloud") || name == "away.jpg"
                 })
             }),
+            packaged: self.packaged,
         });
         send(
             &mut server,
@@ -759,6 +802,16 @@ fn a_sidecar_left_under_a_temporary_name_is_not_started_anew() {
     assert!(!reply.to_string().contains("SECRET"), "{reply}");
     assert!(!fixture.sidecar("a").exists());
     fixture.assert_photos_untouched();
+
+    let log = fixture.log();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].state, EntryState::Done);
+    assert_eq!(log[0].photos.len(), 2);
+    assert!(log[0].photos[0].unknown);
+    assert!(log[0].photos[0].changes.is_empty());
+    // Not tried, and still in its place.
+    assert!(!log[0].photos[1].unknown);
+    assert!(log[0].photos[1].changes.is_empty());
 }
 
 #[test]
@@ -1466,4 +1519,317 @@ fn a_text_of_the_jpeg_is_not_hidden_with_writing_into_jpeg_files_off() {
     assert_eq!(reply["changed"], 1);
     assert_eq!(fixture.text("a", TextField::Title), ["New"]);
     fixture.assert_photos_untouched();
+}
+
+/// One call of each tool that changes something, over `a.cr3` (a member of `Trip`) and `b.cr3`.
+fn every_change(fixture: &Fixture) -> [(&'static str, Value); 5] {
+    let (a, b) = (fixture.path("a.cr3"), fixture.path("b.cr3"));
+    [
+        ("set_marks", json!({"paths": [a], "rating": 5})),
+        (
+            "edit_keywords",
+            json!({"paths": [a], "add": ["Biển"], "remove": ["keep"]}),
+        ),
+        ("set_text", json!({"photos": [{"path": a, "title": "Biển chiều"}]})),
+        ("add_to_collection", json!({"name": "Trip", "paths": [b]})),
+        ("remove_from_collection", json!({"name": "Trip", "paths": [a]})),
+    ]
+}
+
+fn two_rated(label: &str) -> Fixture {
+    let fixture = Fixture::new(label);
+    fixture.rated("a", "xmp:Rating=\"2\"", &["keep"]);
+    fixture.rated("b", "xmp:Rating=\"3\"", &[]);
+    fixture.texts(true, true);
+    fixture.collections(&json!([{"name": "Trip", "members": [fixture.path("a.cr3")]}]));
+    fixture
+}
+
+fn rating(stars: u8) -> XmpChange {
+    XmpChange::Rating(Rating::new(stars).expect("stars"))
+}
+
+#[test]
+fn what_each_tool_replaced_is_recorded() {
+    let fixture = two_rated("mcp-log-tools");
+    let mut server = fixture.server();
+    for (name, arguments) in every_change(&fixture) {
+        let reply = ok(&mut server, name, arguments);
+        assert_eq!(reply.get("warning"), None, "{name}");
+    }
+
+    let log = fixture.log();
+    let tools: Vec<&str> = log.iter().map(|entry| entry.tool.as_str()).collect();
+    assert_eq!(
+        tools,
+        [
+            "remove_from_collection",
+            "add_to_collection",
+            "set_text",
+            "edit_keywords",
+            "set_marks",
+        ]
+    );
+    assert!(log.iter().all(|entry| entry.state == EntryState::Done));
+
+    let removed = log[0].collection.as_ref().expect("collection");
+    assert_eq!((removed.name.as_str(), removed.created), ("Trip", false));
+    assert!(removed.added.is_empty());
+    assert!(removed.removed.len() == 1 && removed.removed[0].ends_with("a.cr3"));
+    let added = log[1].collection.as_ref().expect("collection");
+    assert!(added.added.len() == 1 && added.added[0].ends_with("b.cr3"));
+    assert!(added.removed.is_empty());
+
+    let title = |values: &[&str]| {
+        XmpChange::Text(TextEdit {
+            set: vec![(
+                TextField::Title,
+                values.iter().map(|value| (*value).to_owned()).collect(),
+            )],
+            only_if: Vec::new(),
+        })
+    };
+    let text = &log[2].photos[0].changes[0];
+    assert_eq!(text.previous, Some(title(&[])));
+    assert_eq!(text.written, title(&["Biển chiều"]));
+
+    let Some(XmpChange::Keywords(written)) = log[3].photos[0].changes.first().map(|change| &change.written) else {
+        panic!("keywords");
+    };
+    assert_eq!(written.add, ["Biển"]);
+    assert_eq!(written.remove, ["keep"]);
+
+    let marks = &log[4].photos[0];
+    assert!(marks.path.ends_with("a.cr3"));
+    assert_eq!(marks.state, PhotoState::Done);
+    assert!(!marks.unknown);
+    assert_eq!(marks.changes.len(), 1);
+    assert_eq!(marks.changes[0].previous, Some(rating(2)));
+    assert_eq!(marks.changes[0].written, rating(5));
+    assert!(!marks.changes[0].undone);
+
+    // Paths, values and names: nothing else is in a file.
+    let file = fixture
+        .paths
+        .assistant_changes_dir()
+        .join(format!("{}.json", log[4].id));
+    let stored: Value = serde_json::from_slice(&std::fs::read(file).expect("entry")).expect("JSON");
+    let keys = |value: &Value| {
+        let mut keys: Vec<String> = value.as_object().expect("object").keys().cloned().collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(keys(&stored), ["id", "photos", "state", "time", "tool", "version"]);
+    assert_eq!(keys(&stored["photos"][0]), ["changes", "path", "state", "unknown"]);
+    assert_eq!(
+        keys(&stored["photos"][0]["changes"][0]),
+        ["previous", "undone", "written"]
+    );
+}
+
+#[test]
+fn a_call_that_changes_nothing_leaves_no_entry() {
+    let fixture = two_rated("mcp-log-nothing");
+    let mut server = fixture.server();
+    let (a, b) = (fixture.path("a.cr3"), fixture.path("b.cr3"));
+    ok(&mut server, "set_marks", json!({"paths": [a], "rating": 2}));
+    ok(&mut server, "add_to_collection", json!({"name": "Trip", "paths": [a]}));
+    ok(
+        &mut server,
+        "remove_from_collection",
+        json!({"name": "Trip", "paths": [b]}),
+    );
+    fixture.ratings(false, false);
+    ok(&mut server, "set_marks", json!({"paths": [a], "rating": 5}));
+    assert!(fixture.log().is_empty());
+}
+
+#[test]
+fn nothing_is_changed_when_the_record_cannot_be_written() {
+    let fixture = two_rated("mcp-log-blocked");
+    // A file where the folder of the log belongs.
+    Fixture::write(&fixture.paths.assistant_changes_dir(), b"");
+    let files = || {
+        [
+            fixture.sidecar("a"),
+            fixture.sidecar("b"),
+            fixture.paths.collections_file(),
+        ]
+        .map(|file| std::fs::read(file).expect("file"))
+    };
+    let before = files();
+    let mut server = fixture.server();
+    for (name, arguments) in every_change(&fixture) {
+        assert_eq!(code(&mut server, name, arguments), "log_unavailable", "{name}");
+    }
+    assert!(files() == before);
+}
+
+#[test]
+fn the_old_values_are_on_disk_before_the_next_photo_is_written() {
+    let fixture = two_rated("mcp-log-order");
+    *fixture.replacer.watched.lock().expect("watched") = Some(fixture.paths.assistant_changes_dir());
+    let mut server = fixture.server();
+    let paths = json!([fixture.path("a.cr3"), fixture.path("b.cr3")]);
+    ok(&mut server, "set_marks", json!({"paths": paths, "rating": 5}));
+
+    let seen = fixture.replacer.seen.lock().expect("seen");
+    assert_eq!(seen.len(), 2);
+    let during = |swap: usize| {
+        assert_eq!(seen[swap].len(), 1);
+        seen[swap][0].clone()
+    };
+    let first = during(0);
+    assert_eq!(first["state"], "writing");
+    assert_eq!(first["photos"][0]["state"], "trying");
+    assert_eq!(first["photos"][1]["state"], "waiting");
+    let second = during(1);
+    assert_eq!(second["photos"][0]["state"], "done");
+    assert_eq!(
+        second["photos"][0]["changes"][0]["previous"],
+        json!({"kind": "rating", "value": 2})
+    );
+    assert_eq!(second["photos"][1]["state"], "trying");
+}
+
+#[test]
+fn a_record_that_fails_during_a_call_stops_the_writing() {
+    // Writes that work: the entry, then "trying" and "done" of each photo.
+    for writes in [1, 2, 3] {
+        let fixture = two_rated("mcp-log-lost");
+        *fixture.files.log_writes.lock().expect("log") = Some(writes);
+        let before = std::fs::read(fixture.sidecar("b")).expect("sidecar");
+        let mut server = fixture.server();
+        let paths = json!([fixture.path("a.cr3"), fixture.path("b.cr3")]);
+        let arguments = json!({"paths": paths, "rating": 5});
+        let reply = if writes == 1 {
+            untried(&mut server, "set_marks", arguments)
+        } else {
+            ok(&mut server, "set_marks", arguments)
+        };
+
+        assert_eq!(reply["photos"][1]["error"]["code"], "log_unavailable", "{writes}");
+        assert_eq!(std::fs::read(fixture.sidecar("b")).expect("sidecar"), before);
+        assert!(!reply.to_string().contains("SECRET"), "{reply}");
+        let note = reply["note"].as_str().expect("note");
+        assert_eq!(note.contains("Not every old value"), writes == 2, "{writes} {note}");
+        assert_eq!(
+            note.contains("The old values are recorded"),
+            writes != 2,
+            "{writes} {note}"
+        );
+        let log = fixture.log();
+        match writes {
+            1 => {
+                assert_eq!(reply["photos"][0]["error"]["code"], "log_unavailable");
+                assert_eq!(fixture.values("a").rating, Rating::new(2));
+                assert!(log.is_empty());
+            }
+            2 => {
+                assert_eq!(reply["photos"][0]["ok"], true);
+                assert_eq!(
+                    reply["photos"][0]["warning"],
+                    "The change was made, but what it replaced could not be recorded."
+                );
+                assert_eq!(fixture.values("a").rating, Rating::new(5));
+                assert_eq!(log[0].state, EntryState::Writing);
+                assert_eq!(log[0].photos[0].state, PhotoState::Trying);
+            }
+            _ => {
+                assert_eq!(reply["photos"][0].get("warning"), None);
+                assert_eq!(log[0].state, EntryState::Writing);
+                assert_eq!(log[0].photos[0].state, PhotoState::Done);
+                assert_eq!(log[0].photos[0].changes[0].previous, Some(rating(2)));
+                assert_eq!(log[0].photos[1].state, PhotoState::Waiting);
+            }
+        }
+    }
+}
+
+#[test]
+fn members_that_could_not_be_recorded_afterwards_are_warned_about() {
+    let fixture = two_rated("mcp-log-members");
+    *fixture.files.log_writes.lock().expect("log") = Some(1);
+    let mut server = fixture.server();
+    let arguments = json!({"name": "Trip", "paths": [fixture.path("b.cr3")]});
+    let reply = ok(&mut server, "add_to_collection", arguments);
+    assert_eq!(
+        reply["warning"],
+        "The change was made, but what it replaced could not be recorded."
+    );
+    assert_eq!(fixture.members("Trip"), ["a.cr3", "b.cr3"]);
+    let log = fixture.log();
+    assert_eq!(log[0].state, EntryState::Writing);
+    let asked = log[0].collection.as_ref().expect("collection");
+    assert!(asked.added.len() == 1 && asked.added[0].ends_with("b.cr3"));
+    assert!(asked.removed.is_empty());
+}
+
+#[test]
+fn members_taken_out_are_on_record_when_the_end_cannot_be_saved() {
+    let fixture = two_rated("mcp-log-removed");
+    *fixture.files.log_writes.lock().expect("log") = Some(1);
+    let mut server = fixture.server();
+    let arguments = json!({"name": "Trip", "paths": [fixture.path("a.cr3")]});
+    let reply = ok(&mut server, "remove_from_collection", arguments);
+    assert_eq!(reply["removed"], 1);
+    assert!(fixture.members("Trip").is_empty());
+    let log = fixture.log();
+    assert_eq!(log[0].state, EntryState::Writing);
+    let asked = log[0].collection.as_ref().expect("collection");
+    assert!(asked.removed.len() == 1 && asked.removed[0].ends_with("a.cr3"));
+}
+
+#[test]
+fn a_call_that_changes_nothing_costs_a_full_log_no_entry() {
+    let fixture = two_rated("mcp-log-full");
+    let log = AssistantLog::new(fixture.files.clone(), fixture.paths.assistant_changes_dir());
+    let (time, _) = DateTimeUtc::parse_json("2026-01-01T00:00:00Z").expect("time");
+    for _ in 0..MAX_ENTRIES {
+        let mut entry = Entry {
+            id: String::new(),
+            time,
+            tool: "set_marks".to_owned(),
+            state: EntryState::Done,
+            photos: Vec::new(),
+            collection: None,
+        };
+        log.begin(&mut entry).expect("begin");
+    }
+    let oldest = fixture.log().pop().expect("oldest").id;
+    let mut server = fixture.server();
+    let a = fixture.path("a.cr3");
+
+    ok(&mut server, "set_marks", json!({"paths": [a], "rating": 2}));
+    let kept = fixture.log();
+    assert_eq!(kept.len(), MAX_ENTRIES);
+    assert!(kept.iter().any(|entry| entry.id == oldest));
+
+    ok(&mut server, "set_marks", json!({"paths": [a], "rating": 5}));
+    let kept = fixture.log();
+    assert_eq!(kept.len(), MAX_ENTRIES);
+    assert!(!kept.iter().any(|entry| entry.id == oldest));
+}
+
+#[test]
+fn a_packaged_server_changes_nothing_and_still_reads() {
+    let mut fixture = two_rated("mcp-packaged");
+    fixture.packaged = true;
+    let files =
+        || [fixture.sidecar("a"), fixture.paths.collections_file()].map(|file| std::fs::read(file).expect("file"));
+    let before = files();
+    let mut server = fixture.server();
+    for (name, arguments) in every_change(&fixture) {
+        assert_eq!(code(&mut server, name, arguments), "packaged_client", "{name}");
+    }
+    assert!(files() == before);
+    assert!(!fixture.paths.assistant_changes_dir().exists());
+
+    let status = ok(&mut server, "photoreview_status", json!({}));
+    let blocked = status["changes_blocked"].as_str().expect("reason");
+    assert!(blocked.contains("inside its own package"), "{blocked}");
+    let info = ok(&mut server, "get_photo_info", json!({"paths": [fixture.path("a.cr3")]}));
+    assert_eq!(info["photos"][0]["can_write"], false);
+    assert_eq!(info["photos"][0]["write_note"], status["changes_blocked"]);
+    ok(&mut server, "list_collections", json!({}));
 }

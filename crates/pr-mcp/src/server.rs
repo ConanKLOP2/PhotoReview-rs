@@ -43,6 +43,8 @@ pub struct Services {
     pub pictures: Arc<dyn ReducedPictureSource>,
     pub texts: Arc<dyn SettingsTexts>,
     pub offline: Offline,
+    /// The process has a package identity: what it writes may not reach the app, so it changes nothing.
+    pub packaged: bool,
 }
 
 impl fmt::Debug for Services {

@@ -20,7 +20,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::{Refusal, Stop, ToolReply, ToolSpec, parse_arguments};
-use crate::access::Access;
+use crate::access::{Access, PACKAGED_CLIENT};
 use crate::guard::{Guard, MAX_PATH_CHARS};
 use crate::server::Services;
 use crate::values::{
@@ -469,6 +469,8 @@ impl Info<'_> {
             (false, Some(RATINGS_OFF))
         } else if !self.access.allows_writes() {
             (false, Some(CHANGES_OFF))
+        } else if self.services.packaged {
+            (false, Some(PACKAGED_CLIENT))
         } else {
             match sidecar_target(self.services.file_system.as_ref(), path) {
                 Ok(Ok(_)) => (true, None),

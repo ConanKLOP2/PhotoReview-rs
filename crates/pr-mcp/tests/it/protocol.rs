@@ -62,6 +62,7 @@ impl Fixture {
             pictures: Arc::new(Unused),
             texts: Arc::new(EnglishSettingsTexts),
             offline: Arc::new(|_: &Path| false),
+            packaged: false,
             paths: self.paths.clone(),
             clock: Arc::new(|| Duration::ZERO),
         })

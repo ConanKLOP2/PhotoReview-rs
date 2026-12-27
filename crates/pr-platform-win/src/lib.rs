@@ -86,6 +86,10 @@ pub mod memory_probe;
 #[cfg(windows)]
 pub mod file_mode;
 
+// Rust-only: whether the process runs inside an app package.
+#[cfg(windows)]
+pub mod package_identity;
+
 // Rust-only: let the file system match `<name>.*` listings (sidecar lookups).
 #[cfg(windows)]
 pub mod filtered_listing;

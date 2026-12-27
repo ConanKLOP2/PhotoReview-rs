@@ -17,6 +17,20 @@ const WRITES_OFF: &str = "Changes by the assistant are off. The user can turn th
 layout, panel Assistant access.";
 const TEXTS_OFF: &str = "Titles and captions are off for the assistant. The user can turn them on in PhotoReview: \
 workspace layout, panel Assistant access.";
+pub(crate) const PACKAGED_CLIENT: &str = "This AI app runs PhotoReviewMcp inside its own package, so changes might not \
+reach PhotoReview. Reading works; use Claude Code or another client for changes.";
+
+/// Asked by every tool that changes something, before it touches anything.
+///
+/// # Errors
+/// `packaged_client`.
+pub(crate) fn require_unpackaged(packaged: bool) -> Result<(), Refusal> {
+    if packaged {
+        Err(Refusal::new("packaged_client", PACKAGED_CLIENT))
+    } else {
+        Ok(())
+    }
+}
 
 /// The permissions of one call. Nothing is allowed while access is off.
 #[derive(Debug, Clone)]
