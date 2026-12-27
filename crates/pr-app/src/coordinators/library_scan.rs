@@ -36,6 +36,7 @@ use pr_core::library::index::{
 use pr_core::library::json_store::StoreError;
 use pr_core::library::meta::{ExifMeta, XmpMeta};
 use pr_core::library::searches::SearchStore;
+use pr_core::library::stacks::StackStore;
 use pr_core::metadata::{FolderSidecars, LabelNames};
 use pr_core::sync::CancelToken;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
@@ -677,6 +678,7 @@ pub struct FindStores<'a> {
     pub file_system: &'a dyn FileSystem,
     pub library: &'a LibraryStore,
     pub collections: &'a CollectionStore,
+    pub stacks: Option<&'a StackStore>,
     pub searches: &'a SearchStore,
 }
 
@@ -693,6 +695,7 @@ pub fn find_again(stores: FindStores<'_>, old: &str, new: &str) -> Result<FindOu
         file_system,
         library,
         collections,
+        stacks,
         searches,
     } = stores;
     if file_system.directory_exists(Path::new(old)) {
@@ -752,6 +755,9 @@ pub fn find_again(stores: FindStores<'_>, old: &str, new: &str) -> Result<FindOu
         }
     }
     collections.follow(&moves)?;
+    if let Some(stacks) = stacks {
+        move_stacks(stacks, old, new)?;
+    }
     searches.move_folder(old, new)?;
     library.move_roots(old, new)?;
     // A scan in another window may have taken a copy for one outside the library before the move was written. A
@@ -762,6 +768,23 @@ pub fn find_again(stores: FindStores<'_>, old: &str, new: &str) -> Result<FindOu
         let _ = library.delete_shard_file(file);
     }
     Ok(FindOutcome::Moved)
+}
+
+/// The stack members under `old` are now under `new`. A damaged or newer file of stacks stays as it is and does not
+/// hold the folder back: it could not be changed by a later run either.
+fn move_stacks(stacks: &StackStore, old: &str, new: &str) -> Result<(), StoreError> {
+    let moved = stacks.load().and_then(|list| {
+        let moves: PathKeyMap = list
+            .into_iter()
+            .flat_map(|stack| stack.members)
+            .filter_map(|member| moved_path(&member, old, new).map(|moved| (member, moved)))
+            .collect();
+        stacks.follow(&moves)
+    });
+    match moved {
+        Err(StoreError::Damaged | StoreError::Newer) => Ok(()),
+        other => other,
+    }
 }
 
 /// Writes the indexes in `files`, of folders under `old`, for the same folders under `new`.

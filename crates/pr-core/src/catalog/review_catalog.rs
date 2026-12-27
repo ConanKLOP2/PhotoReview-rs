@@ -316,11 +316,19 @@ impl ReviewCatalog {
             if let Some(at) = self.view.hidden_position(path) {
                 let gone = self.view.hidden.remove(at);
                 self.view.record_removed(&gone);
+                // A hidden photo is never the shown one of a stack, so nothing takes its place.
+                self.view.leave_stack(&gone);
             }
             return self.current_index;
         };
         let gone = self.entries[removed_at].clone();
         self.view.record_removed(&gone);
+        if let Some(next) = self.view.leave_stack(&gone) {
+            // The same place, so the current index stays.
+            self.entries[removed_at] = next;
+            self.invalidate_index();
+            return self.current_index;
+        }
 
         let stored = if !self.index_has_duplicate_keys.get()
             && self.removed_positions.borrow().len() < MAX_REMOVED_BEFORE_REBUILD
@@ -393,6 +401,7 @@ impl ReviewCatalog {
         };
         self.view.record_removed(&self.entries[at]);
         self.view.fill_stats(&mut entry);
+        self.view.respell_stacks(&self.entries[at], survivor);
         self.entries[at] = entry;
         self.invalidate_index();
         true
@@ -735,24 +744,50 @@ impl ReviewCatalog {
         let old_current = self.current_index;
         let gone = self.current().cloned();
         let mut next_current: i32 = -1;
+        // The hidden ones first: a stack must not promote a photo that goes too.
+        let mut removed_hidden: Vec<String> = Vec::new();
+        let mut gone_hidden: Vec<CatalogEntry> = Vec::new();
+        let mut kept_hidden: Vec<CatalogEntry> = Vec::with_capacity(self.view.hidden.len());
+        for original in std::mem::take(&mut self.view.hidden) {
+            match prune_entry(&original, &is_doomed, &mut removed_hidden) {
+                Some(entry) => {
+                    if entry.path() != original.path() {
+                        self.view.respell_stacks(&original, entry.path());
+                    }
+                    kept_hidden.push(entry);
+                }
+                None => gone_hidden.push(original),
+            }
+        }
+        self.view.hidden = kept_hidden;
+        for original in &gone_hidden {
+            self.view.leave_stack(original);
+        }
         for (i, original) in self.entries.iter().enumerate() {
-            let Some(entry) = prune_entry(original, &is_doomed, &mut removed) else {
-                self.view.record_removed(original);
-                continue;
+            let entry = match prune_entry(original, &is_doomed, &mut removed) {
+                Some(entry) => {
+                    if entry.path() != original.path() {
+                        self.view.respell_stacks(original, entry.path());
+                    }
+                    entry
+                }
+                None => {
+                    self.view.record_removed(original);
+                    match self.view.leave_stack(original) {
+                        Some(next) => next,
+                        None => continue,
+                    }
+                }
             };
             if next_current < 0 && old_current >= 0 && i as i32 >= old_current {
                 next_current = kept.len() as i32;
             }
             kept.push(entry);
         }
-        let mut kept_hidden: Vec<CatalogEntry> = Vec::with_capacity(self.view.hidden.len());
-        for original in std::mem::take(&mut self.view.hidden) {
-            match prune_entry(&original, &is_doomed, &mut removed) {
-                Some(entry) => kept_hidden.push(entry),
-                None => self.view.record_removed(&original),
-            }
+        for original in &gone_hidden {
+            self.view.record_removed(original);
         }
-        self.view.hidden = kept_hidden;
+        removed.append(&mut removed_hidden);
 
         if removed.is_empty() {
             return Vec::new();

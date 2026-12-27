@@ -1,8 +1,13 @@
 //! Rust-only, no C# counterpart: stacks of photos. Its state, events and hooks; `features` calls them.
 
+use std::sync::Arc;
+
+use pr_core::library::stacks::StackStore;
+
 use super::state::{ChangeSet, MainViewModel};
 use super::thumbnails::StackBadge;
 use crate::input::feature_keys::FeatureKey;
+use crate::localization::stack_texts;
 use crate::menus::model::MenuItemModel;
 
 #[derive(Debug, Default)]
@@ -13,6 +18,27 @@ pub(super) struct StacksState {}
 pub enum StacksEvent {}
 
 impl MainViewModel {
+    /// Connect the stack store: its members follow moves, renames, their undo and a folder of the library found
+    /// again. Once, before the first key. Nothing is read here.
+    pub fn set_stack_store(&mut self, store: Arc<StackStore>) {
+        self.file_action_controller.set_stack_store(Arc::clone(&store));
+        self.roots.set_stacks(store);
+    }
+
+    /// Logs the stacks a file action could not take along; the last sentence is for the status line.
+    pub(super) fn note_stack_follow_failures(&mut self) -> Option<String> {
+        let mut last = None;
+        for detail in self.file_action_controller.take_stack_failures() {
+            let text = self.with_ctx(|ctx| stack_texts::not_followed(ctx.texts.code(), &detail));
+            self.log.error(&text, None);
+            if self.close_deferred.get() {
+                self.close_failures.push(text.clone());
+            }
+            last = Some(text);
+        }
+        last
+    }
+
     pub(super) fn stacks_idle(&self) -> bool {
         true
     }

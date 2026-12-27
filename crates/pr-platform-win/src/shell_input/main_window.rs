@@ -7,6 +7,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use pr_app::input::feature_keys::FeatureKeySet;
+use pr_app::input::key_id::KeyId;
 use pr_app::input::primitives::PointD;
 use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
 use pr_app::input::shortcut_router::WorkspaceKeys;
@@ -25,11 +26,32 @@ use pr_core::text::eq_ignore_case;
 use super::dispatch::{InputSurface, ShellInput, ShellInputDeps, ShellInputHost};
 use super::drop_target::{DropCallbacks, ShellDropTarget};
 use super::environment::ShellInputEnvironment;
+use super::handlers::KeyInputPort;
 use super::native;
 use super::surface::{ViewportControllerApi, ViewportImageSurface};
 use crate::host::contracts::{EventHandlerId, ShellWindowApi, ShellWindowEvent};
 use crate::host::main_window::core::{MainWindowFeature, MainWindowId, MainWindowInner, with_window};
 use crate::shell_workspace::feature::WorkspaceFeature;
+use crate::win32::dialog_native::user32::is_window_enabled;
+
+/// Which window the key that is being handled was pressed in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum KeyOrigin {
+    #[default]
+    Main,
+    Second,
+}
+
+/// What becomes of a command whose key was pressed in the second window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SecondKeyPolicy {
+    /// It runs as if pressed in the main window.
+    #[default]
+    Pass,
+    CloseSecond,
+    ToggleSecondFullScreen,
+    Refuse,
+}
 
 /// What the input wiring needs from the main window. Everything runs on the UI thread; `&self` because the window is re-entered.
 pub trait MainWindowInputServices {
@@ -94,6 +116,17 @@ pub trait MainWindowInputServices {
     fn close_window(&self);
     /// C# `_viewport.InvalidateLayout()` + `_window.Invalidate()` of `RefreshView`.
     fn invalidate_layout_and_window(&self);
+    /// Rust-only: whether a key of the second window may act now (the main window takes input and the view model is free).
+    fn second_window_keys_allowed(&self) -> bool {
+        true
+    }
+    /// Rust-only: asked before a command of the second window reaches the view model. Only commands that reach the host are asked: zoom and fit,
+    /// arrow panning and the Esc cancellations of `ShellInput` act on the main window without it.
+    fn second_key_policy(&self, _command: ReviewCommand) -> SecondKeyPolicy {
+        SecondKeyPolicy::Pass
+    }
+    /// Rust-only: does what a policy other than `Pass` asks; the command itself is used up.
+    fn apply_second_key_policy(&self, _policy: SecondKeyPolicy) {}
 }
 
 /// The `Tr.*` strings `ShellMainWindow.Input.cs` passes to `RunGuardedAsync` (the name in the "action failed" status).
@@ -382,6 +415,21 @@ impl ShellInputHost for MainWindowInputHost {
     fn execute(&self, command: ReviewCommand) -> Result<(), Box<dyn Error>> {
         let names = self.services.action_names();
         let owner = self.owner.upgrade();
+        // Rust-only: the origin is taken, so a key of the main window that arrives in a nested loop of this command counts as its own.
+        if owner
+            .as_ref()
+            .is_some_and(|owner| owner.origin.replace(KeyOrigin::Main) == KeyOrigin::Second)
+        {
+            let policy = self.services.second_key_policy(command);
+            if policy != SecondKeyPolicy::Pass {
+                self.services.apply_second_key_policy(policy);
+                return Ok(());
+            }
+            // The second window never closes the application, whatever the policy says.
+            if command.kind == ReviewCommandType::Close {
+                return Ok(());
+            }
+        }
         // Rust-only: a list from several folders runs only the commands it allows.
         if !list_view_allows(command.kind) && self.query(|vm| vm.is_list_view()).unwrap_or(false) {
             self.call(MainViewModel::show_not_in_list);
@@ -546,6 +594,48 @@ pub struct MainWindowInput {
     host: Rc<MainWindowInputHost>,
     drop_target: RefCell<Option<ShellDropTarget>>,
     closed_subscription: Cell<Option<EventHandlerId>>,
+    origin: Cell<KeyOrigin>,
+}
+
+/// Puts the previous key origin back, also when the key handling panics.
+struct OriginGuard<'a> {
+    cell: &'a Cell<KeyOrigin>,
+    previous: KeyOrigin,
+}
+
+impl Drop for OriginGuard<'_> {
+    fn drop(&mut self) {
+        self.cell.set(self.previous);
+    }
+}
+
+/// The key port of the second window: the main window's own, with the origin noted. Holds a `Weak`. A key it does not handle stays with the
+/// second window.
+struct SecondKeyPort(Weak<MainWindowInput>);
+
+impl KeyInputPort for SecondKeyPort {
+    fn handle_key_down(&self, key: KeyId, is_system_key: bool, is_repeat: bool, message_time: i32) -> bool {
+        let Some(owner) = self.0.upgrade() else {
+            return false;
+        };
+        if !owner.services.second_window_keys_allowed() {
+            return false;
+        }
+        let _guard = OriginGuard {
+            cell: &owner.origin,
+            previous: owner.origin.replace(KeyOrigin::Second),
+        };
+        owner
+            .input
+            .key_port()
+            .handle_key_down(key, is_system_key, is_repeat, message_time)
+    }
+
+    fn message_time(&self) -> i32 {
+        self.0
+            .upgrade()
+            .map_or(0, |owner| owner.input.key_port().message_time())
+    }
 }
 
 impl fmt::Debug for MainWindowInput {
@@ -586,6 +676,7 @@ impl MainWindowInput {
                 host,
                 drop_target: RefCell::new(None),
                 closed_subscription: Cell::new(None),
+                origin: Cell::new(KeyOrigin::Main),
             }
         });
         this.register_drop_target();
@@ -679,6 +770,16 @@ impl MainWindowInput {
     /// C# `Input`.
     pub fn input(&self) -> &ShellInput {
         &self.input
+    }
+
+    /// Rust-only: the port for the keyboard handler of the second window.
+    pub fn key_port_for_second(self: &Rc<Self>) -> Rc<dyn KeyInputPort> {
+        Rc::new(SecondKeyPort(Rc::downgrade(self)))
+    }
+
+    /// Rust-only: the window of the key being handled; `Main` between keys.
+    pub fn key_origin(&self) -> KeyOrigin {
+        self.origin.get()
     }
 
     /// The host the wiring gave to `ShellInput` (also what the Tools/overlay buttons use).
@@ -957,6 +1058,11 @@ impl MainWindowInputServices for MainWindowInputAdapter {
     fn invalidate_layout_and_window(&self) {
         self.viewport.invalidate_layout();
         self.window.invalidate();
+    }
+    fn second_window_keys_allowed(&self) -> bool {
+        // A modal dialog disables the main window; a borrowed view model means a command is running.
+        is_window_enabled(self.window.hwnd())
+            && with_window(self.id, |inner| inner.view_model().try_borrow_mut().is_ok()).unwrap_or(false)
     }
 }
 

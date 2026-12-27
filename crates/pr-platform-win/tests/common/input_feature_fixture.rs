@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use pr_app::input::primitives::{PointD, SizeD};
+use pr_app::input::review_command::ReviewCommand;
 use pr_app::input::surface::{RenderFrameHandler, RenderHookId};
 use pr_app::services::contracts::ZoomPromptService;
 use pr_app::viewmodels::main::{ChangeSet, MainViewModel, PresentationBridge, SettingsSource, ViewerHandle};
@@ -19,7 +20,9 @@ use pr_core::abstractions::{DisplayTiming, Log, UiDispatcher};
 use pr_platform_win::host::contracts::ShellWindowApi;
 use pr_platform_win::host::frame_clock::base::HostFrameClock;
 use pr_platform_win::shell_input::environment::ShellInputEnvironment;
-use pr_platform_win::shell_input::main_window::{InputActionNames, MainWindowInput, MainWindowInputServices};
+use pr_platform_win::shell_input::main_window::{
+    InputActionNames, MainWindowInput, MainWindowInputServices, SecondKeyPolicy,
+};
 use pr_platform_win::shell_input::surface::ViewportControllerApi;
 use pr_platform_win::shell_viewing::viewport_controller::{ViewportController, ViewportControllerOptions};
 use pr_test_support::RecordingLog;
@@ -255,6 +258,13 @@ pub struct FakeServices {
     pub close_outside_borrow: RefCell<Vec<bool>>,
     pub invalidations: Cell<u32>,
     pub events: RefCell<Vec<String>>,
+    /// The second window: whether its keys are allowed, the policy it gets, what was asked and applied.
+    pub second_allowed: Cell<bool>,
+    pub second_policy: Cell<SecondKeyPolicy>,
+    pub second_asked: RefCell<Vec<ReviewCommand>>,
+    pub second_applied: RefCell<Vec<SecondKeyPolicy>>,
+    /// `with_view_model` panics.
+    pub view_model_panics: Cell<bool>,
 }
 
 impl MainWindowInputServices for FakeServices {
@@ -289,7 +299,18 @@ impl MainWindowInputServices for FakeServices {
     fn ticks_per_ms(&self) -> f64 {
         pr_core::diagnostics::perf::STOPWATCH_FREQUENCY as f64 / 1000.0
     }
+    fn second_window_keys_allowed(&self) -> bool {
+        self.second_allowed.get()
+    }
+    fn second_key_policy(&self, command: ReviewCommand) -> SecondKeyPolicy {
+        self.second_asked.borrow_mut().push(command);
+        self.second_policy.get()
+    }
+    fn apply_second_key_policy(&self, policy: SecondKeyPolicy) {
+        self.second_applied.borrow_mut().push(policy);
+    }
     fn with_view_model(&self, f: &mut dyn FnMut(&mut MainViewModel) -> ChangeSet) {
+        assert!(!self.view_model_panics.get(), "view model call (expected by the test)");
         self.vm_calls.set(self.vm_calls.get() + 1);
         let changes = {
             let mut env = self.env.borrow_mut();
@@ -396,6 +417,11 @@ impl FeatureRig {
             close_outside_borrow: RefCell::new(Vec::new()),
             invalidations: Cell::new(0),
             events: RefCell::new(Vec::new()),
+            second_allowed: Cell::new(true),
+            second_policy: Cell::new(SecondKeyPolicy::Pass),
+            second_asked: RefCell::new(Vec::new()),
+            second_applied: RefCell::new(Vec::new()),
+            view_model_panics: Cell::new(false),
         });
         let input = MainWindowInput::register(Rc::clone(&services) as Rc<dyn MainWindowInputServices>);
         let rig = FeatureRig {

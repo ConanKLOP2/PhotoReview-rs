@@ -27,7 +27,7 @@ use pr_app::viewport::render_geometry::{ColorF, color_from_rgb};
 use pr_app::windowing::contracts::WindowShowState;
 use pr_core::abstractions::{Log, UiDispatcher, UiPriority};
 use pr_core::diagnostics::perf::{ShellPerfMarks, startup_mark};
-use pr_imaging::decode_types::PlatformImage;
+use pr_imaging::decode_types::{DecodeBox, PlatformImage};
 use pr_imaging::pixels::PixelBuffer;
 
 use super::frame::FrameState;
@@ -44,6 +44,7 @@ use crate::render::device::RenderFault;
 use crate::render::image_cache::policy::{DEFAULT_STRIPE_BYTES, StripeScheduler, StripeToken};
 use crate::render::image_cache::upload::{D2dGpuImageCache, DEFAULT_GUTTER, ResourcesBitmapDevice};
 use crate::render::surface::{D2dRenderSurface, SurfaceOptions};
+use crate::shell_second::MainPictureSnapshot;
 use crate::shell_viewing::keep_warm::{KeepWarmRegistration, KeepWarmSetup, KeepWarmWindow, register_keep_warm};
 use crate::shell_viewing::presentation_sink::ImageChangedHandler;
 use crate::shell_viewing::viewport_controller::{RenderPoster, ViewportController};
@@ -269,6 +270,13 @@ pub trait MainWindowFeature {
     fn on_image_area_changed(&self) {}
     /// Rust-only: the image area is about to change; the old one still answers, so an active drag can end in it.
     fn on_image_area_changing(&self) {}
+    /// Rust-only: a box this feature also needs photos decoded for; the decode box is the per-side maximum of the main window's and these.
+    /// Call `MainWindowInner::refresh_decode_box` when the answer changes.
+    fn extra_decode_box(&self) -> Option<DecodeBox> {
+        None
+    }
+    /// Rust-only: the main window is now on another monitor, or the monitors changed. Always posted, never inside the message that told.
+    fn on_monitor_changed(&self) {}
     /// Down-cast support (the owning unit finds its own object again).
     fn as_any(&self) -> &dyn Any;
 }
@@ -759,6 +767,8 @@ pub struct MainWindowInner {
     /// The shared viewer handle, cloned once from the view model (the layout callbacks read the viewer without borrowing the view model).
     pub(super) viewer: ViewerHandle,
     pub(super) size_source: Arc<ViewportSizeSource>,
+    /// Rust-only: the box of the main window alone; `size_source` holds it widened by the features' boxes.
+    pub(super) main_decode_box: Cell<Option<DecodeBox>>,
     /// The last viewport size published for `size_source` (the accessor installed in the constructor reads it; `Send + Sync` as the accessor type demands).
     pub(super) published_viewport: Arc<Mutex<(f64, f64)>>,
     pub(super) hub: Rc<dyn PresentationHubPort>,
@@ -883,6 +893,7 @@ impl MainWindowInner {
             view_model,
             viewer,
             size_source,
+            main_decode_box: Cell::new(None),
             published_viewport: Arc::new(Mutex::new(initial_size)),
             hub,
             cloak,
@@ -1093,6 +1104,49 @@ impl MainWindowInner {
     #[allow(dead_code)] // No caller yet; kept as the poster accessor next to the other plug-in accessors.
     pub(crate) fn poster(&self) -> &UiLocalPoster {
         &self.poster
+    }
+
+    /// Rust-only: the presentation hub (what the main window shows now).
+    #[allow(dead_code)] // For the second window, which is not wired yet.
+    pub(crate) fn hub(&self) -> &Rc<dyn PresentationHubPort> {
+        &self.hub
+    }
+
+    /// Rust-only: how the main window shows its photo, read without the view model; `None` while the viewer is being changed.
+    #[allow(dead_code)] // For the second window, which is not wired yet.
+    pub(crate) fn main_picture_snapshot(&self) -> Option<MainPictureSnapshot> {
+        let (is_fit, source) = {
+            let viewer = self.viewer.try_borrow()?;
+            (
+                viewer.is_fit(),
+                (viewer.source_pixel_width(), viewer.source_pixel_height()),
+            )
+        };
+        Some(MainPictureSnapshot {
+            is_fit,
+            image: self.viewport.photo_rect(),
+            client: self.area_window.client_size_dip(),
+            dpi: self.window.dpi_scale(),
+            source,
+        })
+    }
+
+    /// Rust-only: `handler` runs after every layout pass of the viewport; the id unsubscribes.
+    #[allow(dead_code)] // For the second window, which is not wired yet.
+    pub(crate) fn subscribe_viewport_layout(&self, handler: Rc<dyn Fn()>) -> u64 {
+        self.viewport.subscribe_layout_updated(handler)
+    }
+
+    /// Removes a [`Self::subscribe_viewport_layout`] handler.
+    #[allow(dead_code)] // For the second window, which is not wired yet.
+    pub(crate) fn unsubscribe_viewport_layout(&self, id: u64) {
+        self.viewport.unsubscribe_layout_updated(id);
+    }
+
+    /// Rust-only: the colour behind the photo now.
+    #[allow(dead_code)] // For the second window, which is not wired yet.
+    pub(crate) fn shown_canvas_color(&self) -> ColorF {
+        self.canvas_override.get().unwrap_or_else(canvas_color)
     }
 
     /// Accessor: the registry id.

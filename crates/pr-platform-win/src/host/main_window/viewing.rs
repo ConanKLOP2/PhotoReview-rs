@@ -31,6 +31,7 @@ use super::lookup_pool::{LookupPool, lookup_work};
 use pr_app::viewport::sync_view::SyncView;
 
 use crate::host::contracts::ShellWindowApi;
+use crate::shell_second::MainCells;
 use crate::shell_viewing::compare::{CompareFrame, CompareSide, GridFrame, layout};
 use crate::shell_viewing::composer::{
     ComposedFrame, ComposerOptions, PresentationComposer, PresentationInputs, ScheduleOnUi,
@@ -595,6 +596,57 @@ impl MainWindowInner {
         self.window.invalidate();
     }
 
+    /// The compare state as a paint reads it. The view model is not lent out; the borrow ends with the clones. A modal command (`show_settings`)
+    /// holds the mutable borrow for its whole nested message loop and that loop paints (C# has no lock: the paint reads the object as it is):
+    /// `try_borrow` then falls back to the compare state of the last frame that could read it, instead of panicking on the UI thread.
+    fn compare_paint(&self) -> ComparePaintSnapshot {
+        match self.view_model.try_borrow() {
+            Ok(view_model) => {
+                let compare = view_model.compare();
+                let snapshot = (
+                    view_model.multi_view_visible(),
+                    compare.left_shown().cloned(),
+                    compare.right_shown().cloned(),
+                    compare.is_left_selected(),
+                    compare.is_right_selected(),
+                    compare.view(),
+                    survey_paint(&view_model),
+                );
+                *self.viewing.compare_paint_cache.borrow_mut() = snapshot.clone();
+                snapshot
+            }
+            Err(_) => self.viewing.compare_paint_cache.borrow().clone(),
+        }
+    }
+
+    /// Rust-only: the cells the main window draws for Compare or the survey now; `None` while it shows one photo.
+    #[allow(dead_code)] // For the second window, which is not wired yet.
+    pub(crate) fn main_cells(&self) -> Option<MainCells> {
+        let (visible, left, right, left_selected, right_selected, view, survey) = self.compare_paint();
+        if !visible {
+            return None;
+        }
+        if let Some(paint) = survey {
+            return Some(MainCells {
+                images: paint.images[..paint.count].to_vec(),
+                selected: Some(paint.selected),
+                view: SyncView::fit(),
+            });
+        }
+        let pixels =
+            |image: Option<Arc<DecodedImage>>| image.and_then(|image| image.platform_image().as_pixels().cloned());
+        let selected = if left_selected {
+            Some(0)
+        } else {
+            right_selected.then_some(1)
+        };
+        Some(MainCells {
+            images: vec![pixels(left), pixels(right)],
+            selected,
+            view,
+        })
+    }
+
     /// C# `DrawPresentation(context)` (229-261): without a composer nothing. `inputs` from the viewer (`effective_scaling_quality`, `scaling_quality`), the
     /// viewport (`image_origin`, `image_actual_width/height`), the image area (`client_size_dip` converted to `pr_app`'s `SizeD`, `dpi_scale`) and `vm.compare()`
     /// (short borrow); `frame = composer.draw(context, &inputs)` (an `Err` is logged and the frame goes on). `image_drawn_in_frame = true` when `frame.main_drawn`
@@ -614,27 +666,7 @@ impl MainWindowInner {
             width: self.viewport.image_actual_width(),
             height: self.viewport.image_actual_height(),
         };
-        // the view model is not lent to the composer; the borrow ends with the clones. A modal command (`show_settings`) holds the mutable
-        // borrow for its whole nested message loop and that loop paints (C# has no lock: the paint reads the object as it is): `try_borrow` then
-        // falls back to the compare state of the last frame that could read it, instead of panicking on the UI thread.
-        let (compare_visible, left, right, left_selected, right_selected, compare_view, survey) =
-            match self.view_model.try_borrow() {
-                Ok(view_model) => {
-                    let compare = view_model.compare();
-                    let snapshot = (
-                        view_model.multi_view_visible(),
-                        compare.left_shown().cloned(),
-                        compare.right_shown().cloned(),
-                        compare.is_left_selected(),
-                        compare.is_right_selected(),
-                        compare.view(),
-                        survey_paint(&view_model),
-                    );
-                    *self.viewing.compare_paint_cache.borrow_mut() = snapshot.clone();
-                    snapshot
-                }
-                Err(_) => self.viewing.compare_paint_cache.borrow().clone(),
-            };
+        let (compare_visible, left, right, left_selected, right_selected, compare_view, survey) = self.compare_paint();
         let client = self.area_window.client_size_dip();
         let inputs = PresentationInputs {
             viewport: SizeD {

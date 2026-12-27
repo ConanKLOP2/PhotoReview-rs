@@ -13,6 +13,7 @@ use pr_core::library::index::{
 };
 use pr_core::library::query::{MatchMode, Query, Rule};
 use pr_core::library::searches::{SavedSearch, Scope, SearchEntry, SearchStore};
+use pr_core::library::stacks::StackStore;
 use pr_test_support::{FakeClock, FakeFileSystem, RecordingLog, TempRoot};
 
 /// Photos of the folder, as many as a search samples.
@@ -104,6 +105,7 @@ impl Rig {
             file_system: &PhysicalFileSystem,
             library: &self.library,
             collections: &self.collections,
+            stacks: None,
             searches: &self.searches,
         };
         find_again(stores, &self.old, &self.new)
@@ -194,6 +196,7 @@ fn a_folder_that_is_there_or_a_wrong_target_changes_nothing() {
         file_system: &PhysicalFileSystem,
         library: &rig.library,
         collections: &rig.collections,
+        stacks: None,
         searches: &rig.searches,
     };
 
@@ -210,6 +213,40 @@ fn a_folder_that_is_there_or_a_wrong_target_changes_nothing() {
     let nothing = find_again(stores, &unknown, &rig.new).expect("find");
     assert_eq!(nothing, FindOutcome::NothingToCompare);
     rig.assert_old_library();
+}
+
+#[test]
+fn the_stacks_of_a_found_folder_move_with_it_and_a_damaged_stack_file_holds_nothing_back() {
+    for damaged in [false, true] {
+        let rig = Rig::new("find-stacks");
+        let file = rig.data("stacks.json");
+        let stacks = StackStore::new(Arc::new(PhysicalFileSystem), file.clone());
+        let members = [joined(&rig.old, "p00.jpg"), joined(&rig.old, "p01.jpg")];
+        assert!(stacks.group(&members, true).expect("group"));
+        if damaged {
+            std::fs::write(&file, b"x").expect("damage");
+        }
+        let stores = FindStores {
+            file_system: &PhysicalFileSystem,
+            library: &rig.library,
+            collections: &rig.collections,
+            stacks: Some(&stacks),
+            searches: &rig.searches,
+        };
+
+        assert_eq!(
+            find_again(stores, &rig.old, &rig.new).expect("find"),
+            FindOutcome::Moved
+        );
+
+        rig.assert_moved();
+        if damaged {
+            assert_eq!(std::fs::read(&file).expect("stacks.json"), b"x");
+        } else {
+            let moved = [joined(&rig.new, "p00.jpg"), joined(&rig.new, "p01.jpg")];
+            assert_eq!(stacks.load().expect("load")[0].members, moved);
+        }
+    }
 }
 
 #[test]
