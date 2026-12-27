@@ -260,6 +260,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pr-mcp"
+version = "0.1.0"
+dependencies = [
+ "pr-core",
+ "pr-test-support",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pr-perf"
 version = "0.1.0"
 dependencies = [

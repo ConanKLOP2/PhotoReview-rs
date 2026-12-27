@@ -254,7 +254,7 @@ jobs:
 
   # Most `pr-app` integration tests link as one binary (`crates/pr-app/tests/it`, tools/dev/merge-tests.py); the files that change
   # process-global state stay binaries of their own. `--test '*'` runs all of them, so a new test file needs no workflow edit. The
-  # old crates-rest group was the critical path, so it is split into `crates-shell` (pr-shell, pr-turbojpeg and three small crates)
+  # old crates-rest group was the critical path, so it is split into `crates-shell` (pr-shell, pr-turbojpeg and four small crates)
   # and `crates-rest` (everything else); crates-rest is computed with --exclude, so a new workspace crate is tested there without a
   # workflow edit.
   test:
@@ -300,10 +300,10 @@ jobs:
           }
           switch ($group) {
             'core' { Invoke-Cargo test -p pr-core --locked }
-            'crates-shell' { Invoke-Cargo test -p pr-shell -p pr-turbojpeg -p pr-bench-win -p pr-perf -p pr-test-support --locked }
+            'crates-shell' { Invoke-Cargo test -p pr-shell -p pr-turbojpeg -p pr-bench-win -p pr-perf -p pr-test-support -p pr-mcp --locked }
             'crates-rest' {
               Invoke-Cargo test --workspace --exclude pr-app --exclude pr-core --exclude pr-platform-win `
-                --exclude pr-shell --exclude pr-turbojpeg --exclude pr-bench-win --exclude pr-perf --exclude pr-test-support --locked
+                --exclude pr-shell --exclude pr-turbojpeg --exclude pr-bench-win --exclude pr-perf --exclude pr-test-support --exclude pr-mcp --locked
             }
             'win' {
               Invoke-Cargo test -p pr-platform-win --locked
