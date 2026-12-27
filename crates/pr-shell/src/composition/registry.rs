@@ -30,10 +30,10 @@ use pr_core::session::writer::SessionWriter;
 use pr_core::settings::metadata_settings::MetadataSettingsFile;
 use pr_core::settings::perf_options;
 use pr_core::settings::store::SettingsStore;
-use pr_imaging::cache::source_bytes::SourceBytesCachePolicy;
+use pr_imaging::cache::source_bytes::{SourceBytesCache, SourceBytesCachePolicy};
 use pr_imaging::cache::thumbnails::ThumbnailCache;
 use pr_imaging::decode_types::SourceBytes;
-use pr_imaging::decoder_traits::ImageDecoderFactory;
+use pr_imaging::decoder_traits::{ImageDecoder, ImageDecoderFactory};
 use pr_imaging::metadata_reader::{ExifRead, JpegHeaderExifReader, exif_from_jpeg_bytes};
 use pr_imaging::preload::scheduler::{EntriesSnapshotFn, PreloadScheduler, SnapshotVersionFn};
 use pr_imaging::service::PreviewImageService;
@@ -43,6 +43,54 @@ use super::decoders::{DecoderDeps, denoised_source, linear_decoder};
 use super::exporter::{WicJpegExporter, full_raw_decode};
 use super::merger::{WicMerger, trim_previews};
 use super::platform::PlatformServices;
+use super::reduced_picture::ReducedPictures;
+
+/// The WebP/HEIC and RAW routing around every decoder of the app; `webp` decodes what the routing takes for WebP/HEIC.
+pub(super) fn routing_decorator(
+    deps: DecoderDeps,
+    webp: Arc<dyn ImageDecoder>,
+    webp_heic_enabled: Arc<dyn Fn() -> bool + Send + Sync>,
+    raw_enabled: Arc<dyn Fn() -> bool + Send + Sync>,
+    source_bytes_cache: Option<Arc<SourceBytesCache>>,
+) -> pr_imaging::factory::DecoderDecorator {
+    let codecs: Arc<dyn Fn() -> pr_imaging::webp_heic::WicCodecSupport + Send + Sync> =
+        Arc::new(|| pr_platform_win::wic::availability::current().clone());
+    Arc::new(move |_backend, standard| {
+        let texts: Arc<dyn pr_imaging::webp_heic::WebpHeicTexts> = Arc::new(super::texts::LocalizedTexts);
+        let standard: Arc<dyn ImageDecoder> = Arc::new(pr_imaging::webp_heic::WebpHeicRoutingDecoder::new(
+            standard,
+            Arc::clone(&webp),
+            Arc::clone(&webp_heic_enabled),
+            Arc::clone(&codecs),
+            texts,
+            None,
+        ));
+        let raw = super::factories::create_raw_decoder(Arc::clone(&standard), source_bytes_cache.clone(), &deps);
+        let raw_texts: Arc<dyn pr_imaging_raw::routing::RawRoutingTexts> = Arc::new(super::texts::LocalizedTexts);
+        let routed: Arc<dyn ImageDecoder> = Arc::new(pr_imaging_raw::routing::FormatRoutingDecoder::new(
+            standard,
+            Arc::new(raw),
+            Arc::clone(&raw_enabled),
+            raw_texts,
+        ));
+        routed
+    })
+}
+
+/// The header readers of EXIF: no source-bytes cache, so a read evicts nothing.
+pub(super) fn exif_readers(deps: &DecoderDeps) -> ExifReaders {
+    let wic = Arc::new(pr_platform_win::wic::decoder::WicDirectDecoder::new(
+        Arc::clone(&deps.codec),
+        Some(Arc::clone(&deps.source_reader)),
+        Arc::clone(&deps.memory_info),
+    ));
+    let standard: Arc<dyn ImageDecoder> = wic.clone();
+    ExifReaders {
+        jpeg: Arc::new(JpegHeaderExifReader::new(Arc::clone(&deps.source_reader))),
+        raw: Arc::new(super::factories::create_raw_decoder(standard, None, deps)),
+        other: wic,
+    }
+}
 
 /// The Rust form of C# `AppHost.BuildServices(Action<IServiceCollection> overrides)` for ONE decoder-related override the integration tests use: receives the factory the registry built and returns the one to share.
 pub type DecoderFactoryWrapper =
@@ -585,8 +633,6 @@ impl SharedServices {
             let store = self.settings_store();
             let enabled: Arc<dyn Fn() -> bool + Send + Sync> =
                 Arc::new(move || store.current().webp_heic_support_enabled);
-            let codecs: Arc<dyn Fn() -> pr_imaging::webp_heic::WicCodecSupport + Send + Sync> =
-                Arc::new(|| pr_platform_win::wic::availability::current().clone());
             let raw_setting_store = self.settings_store();
             let is_libraw_needed: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || {
                 let settings = raw_setting_store.current();
@@ -600,30 +646,10 @@ impl SharedServices {
             );
             // The store, not `self.clone()`: a clone of the registry inside a closure that the registry itself stores (`decoder_factory`) is an `Arc` cycle that keeps the whole graph
             // (Explorer pump thread, preview persist workers) alive after the shutdown.
-            let raw_setting_store_for_decorator = self.settings_store();
-            let decoder_decorator: pr_imaging::factory::DecoderDecorator = Arc::new(move |_backend, standard| {
-                let texts: Arc<dyn pr_imaging::webp_heic::WebpHeicTexts> = Arc::new(super::texts::LocalizedTexts);
-                let standard: Arc<dyn pr_imaging::decoder_traits::ImageDecoder> =
-                    Arc::new(pr_imaging::webp_heic::WebpHeicRoutingDecoder::new(
-                        standard,
-                        Arc::clone(&webp),
-                        Arc::clone(&enabled),
-                        Arc::clone(&codecs),
-                        Arc::clone(&texts),
-                        None,
-                    ));
-                let raw_enabled_store = Arc::clone(&raw_setting_store_for_decorator);
-                let raw_enabled: Arc<dyn Fn() -> bool + Send + Sync> =
-                    Arc::new(move || raw_enabled_store.current().raw_support_enabled);
-                let raw =
-                    super::factories::create_raw_decoder(Arc::clone(&standard), source_bytes_cache.clone(), &deps);
-                let raw_texts: Arc<dyn pr_imaging_raw::routing::RawRoutingTexts> =
-                    Arc::new(super::texts::LocalizedTexts);
-                let routed: Arc<dyn pr_imaging::decoder_traits::ImageDecoder> = Arc::new(
-                    pr_imaging_raw::routing::FormatRoutingDecoder::new(standard, Arc::new(raw), raw_enabled, raw_texts),
-                );
-                routed
-            });
+            let raw_enabled_store = self.settings_store();
+            let raw_enabled: Arc<dyn Fn() -> bool + Send + Sync> =
+                Arc::new(move || raw_enabled_store.current().raw_support_enabled);
+            let decoder_decorator = routing_decorator(deps, webp, enabled, raw_enabled, source_bytes_cache);
             let factory = pr_imaging::factory::DefaultImageDecoderFactory::new(
                 providers,
                 pr_imaging::factory::DecoderFactoryOptions {
@@ -776,15 +802,27 @@ impl SharedServices {
     /// Rust-only (plan PR E3): the edits of `edits.json`, matched against the cached source bytes when there are any.
     /// A new value per call (one per window).
     pub fn edit_source(&self) -> Result<Arc<StoreEditSource>, RegistryError> {
+        Ok(Arc::new(self.new_edit_source()?))
+    }
+
+    fn new_edit_source(&self) -> Result<StoreEditSource, RegistryError> {
         let source_bytes = self.source_bytes_policy()?.cache().cloned();
         let cached = Box::new(move |photo: &str| -> Option<SourceBytes> {
             source_bytes.as_ref()?.peek_file(std::path::Path::new(photo))
         });
         let source = StoreEditSource::new(self.file_system(), self.paths().edits_file(), cached);
         // Windows CNG, as in `file_hash_service`.
-        Ok(Arc::new(
-            source.with_sha256(Arc::new(pr_platform_win::cng_sha256::CngSha256Provider)),
-        ))
+        Ok(source.with_sha256(Arc::new(pr_platform_win::cng_sha256::CngSha256Provider)))
+    }
+
+    /// Rust-only: reduced pictures of photos with their saved edits, made as [`Self::jpeg_exporter`] makes them, over
+    /// edits it cannot change. Resolving it builds the preview service: call it only after the settings are loaded. A
+    /// new value per call.
+    pub fn reduced_pictures(&self) -> Result<Arc<ReducedPictures>, RegistryError> {
+        Ok(Arc::new(ReducedPictures::new(
+            self.jpeg_exporter()?,
+            self.new_edit_source()?.read_only(),
+        )))
     }
 
     /// Rust-only (plan PR E6): the JPEG exporter. It decodes with `WicDirect` (which converts to sRGB) and, for a RAW
@@ -827,20 +865,9 @@ impl SharedServices {
         }
     }
 
-    /// The header readers of EXIF: no source-bytes cache, so a read evicts nothing.
+    /// See [`exif_readers`].
     fn exif_readers(&self) -> ExifReaders {
-        let deps = self.decoder_deps();
-        let wic = Arc::new(pr_platform_win::wic::decoder::WicDirectDecoder::new(
-            Arc::clone(&deps.codec),
-            Some(Arc::clone(&deps.source_reader)),
-            Arc::clone(&deps.memory_info),
-        ));
-        let standard: Arc<dyn pr_imaging::decoder_traits::ImageDecoder> = wic.clone();
-        ExifReaders {
-            jpeg: Arc::new(JpegHeaderExifReader::new(self.source_reader())),
-            raw: Arc::new(super::factories::create_raw_decoder(standard, None, &deps)),
-            other: wic,
-        }
+        exif_readers(&self.decoder_deps())
     }
 
     /// Rust-only: the exposure blend. It decodes like [`Self::jpeg_exporter`] and lowers the RAM preview cache while it

@@ -442,6 +442,8 @@ pub struct StoreEditSource {
     noise_held: Mutex<HashMap<Fingerprint, BlobKey>>,
     /// [`EditSource::remove_unused_locals`] ran.
     swept: AtomicBool,
+    /// See [`StoreEditSource::read_only`].
+    read_only: bool,
 }
 
 impl std::fmt::Debug for StoreEditSource {
@@ -467,11 +469,31 @@ impl StoreEditSource {
             held: Mutex::default(),
             noise_held: Mutex::default(),
             swept: AtomicBool::new(false),
+            read_only: false,
             store: EditStore::new(Arc::clone(&file_system), edits_file),
             file_system,
             cached,
             sha256: Arc::new(PortableSha256Provider),
             book: Mutex::new(Arc::default()),
+        }
+    }
+
+    /// For a reader that must leave the edits as they are (a process beside the app, a picture made in memory): a
+    /// copied photo is answered without giving it an entry of its own, a photo whose copies disagree is
+    /// [`EditAnswer::Unloadable`] rather than shown unedited, nothing is written, and no path is logged. Reading
+    /// `edits.json` still takes its lock file.
+    #[must_use]
+    pub fn read_only(mut self) -> Self {
+        self.read_only = true;
+        self
+    }
+
+    /// The refusal of a write in [`Self::read_only`].
+    fn writable(&self) -> Result<(), StoreError> {
+        if self.read_only {
+            Err(StoreError::Io(io::Error::from(io::ErrorKind::PermissionDenied)))
+        } else {
+            Ok(())
         }
     }
 
@@ -504,7 +526,8 @@ impl StoreEditSource {
     /// The versions of a file that was rewritten in place follow it. A failure is only logged: it must not keep the
     /// photo from being edited.
     fn carry_versions(&self, book: &EditBook, photo: &str, identity: &PhotoIdentity) {
-        if book.has_versions(photo)
+        if !self.read_only
+            && book.has_versions(photo)
             && let Err(error) = self.store.carry_versions(photo, identity)
         {
             AppLog::global().error(
@@ -597,11 +620,13 @@ impl StoreEditSource {
 
     fn read_file_of_locals(&self, key: LocalsKey) -> LoadedLocals {
         self.locals.get_with(&self.blobs, key).map(Arc::new).map_err(|error| {
-            let file = self.locals.path(key);
-            AppLog::global().error(
-                &format!("Local edits are not usable file={}", file.display()),
-                Some(&error),
-            );
+            if !self.read_only {
+                let file = self.locals.path(key);
+                AppLog::global().error(
+                    &format!("Local edits are not usable file={}", file.display()),
+                    Some(&error),
+                );
+            }
             match error {
                 GetError::Missing | GetError::Damaged => LocalsFault::Lost,
                 GetError::Unreadable => LocalsFault::Newer,
@@ -650,20 +675,26 @@ impl StoreEditSource {
         let lookup = match looked {
             Ok(lookup) => lookup,
             Err(error) => {
-                AppLog::global().error(&format!("Edit lookup failed path={photo}"), Some(&error));
+                if !self.read_only {
+                    AppLog::global().error(&format!("Edit lookup failed path={photo}"), Some(&error));
+                }
                 return EditAnswer::Unreadable;
             }
         };
         let mut recipe = match lookup.found {
+            Match::Ambiguous if self.read_only => return EditAnswer::Unloadable,
             Match::None | Match::Ambiguous => return EditAnswer::Unchanged,
             Match::Unreadable => return EditAnswer::Unloadable,
             Match::Exact(recipe) => recipe,
             Match::Changed(recipe) => {
-                AppLog::global().info(&format!("Photo changed since it was edited path={photo}"));
+                if !self.read_only {
+                    AppLog::global().info(&format!("Photo changed since it was edited path={photo}"));
+                }
                 recipe
             }
             Match::Cloned { recipe, from } => {
-                if let Some(identity) = lookup.identity
+                if !self.read_only
+                    && let Some(identity) = lookup.identity
                     && let Err(error) = self.store.adopt(photo, identity.fingerprint, &from)
                 {
                     AppLog::global().error(&format!("Edit could not be copied path={photo}"), Some(&error));
@@ -765,11 +796,15 @@ impl EditSource for StoreEditSource {
             handle.recipe.locals = Some(locals.for_picture(handle.fingerprint));
         }
         self.hold((ignore_case_key(photo), handle.fingerprint), key.is_some());
-        self.hold_noise(handle.fingerprint, &handle.recipe);
+        // It renews the file of a replaced picture.
+        if !self.read_only {
+            self.hold_noise(handle.fingerprint, &handle.recipe);
+        }
         Ok(handle)
     }
 
     fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError> {
+        self.writable()?;
         match self.file_system.open_read_shared(Path::new(photo), 64 * 1024) {
             Ok(mut stream) => {
                 if identify_with(&mut *stream, self.sha256.as_ref())?.fingerprint != handle.fingerprint {
@@ -823,7 +858,7 @@ impl EditSource for StoreEditSource {
     }
 
     fn remove_unused_locals(&self) {
-        if self.swept.swap(true, Ordering::Relaxed) {
+        if self.read_only || self.swept.swap(true, Ordering::Relaxed) {
             return;
         }
         match self
@@ -837,6 +872,7 @@ impl EditSource for StoreEditSource {
     }
 
     fn store_locals(&self, locals: &Arc<Locals>) -> Result<LocalsKey, StoreError> {
+        self.writable()?;
         let key = self
             .locals
             .put_with(&self.blobs, locals)
@@ -849,6 +885,9 @@ impl EditSource for StoreEditSource {
     }
 
     fn restore_locals(&self, key: LocalsKey, locals: &Locals) -> io::Result<()> {
+        if self.read_only {
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        }
         self.locals.restore_with(&self.blobs, key, locals)
     }
 
@@ -875,6 +914,7 @@ impl EditSource for StoreEditSource {
     }
 
     fn drop_locals(&self, photo: &str) -> Result<(), StoreError> {
+        self.writable()?;
         let book = self.store.load()?;
         let exists = |path: &str| self.file_system.file_exists(Path::new(path));
         let lookup = self
@@ -912,6 +952,7 @@ impl EditSource for StoreEditSource {
         targets: &[EditTarget],
         change: &dyn Fn(&EditTarget, &EditRecipe) -> Option<EditRecipe>,
     ) -> Result<EditBatch, StoreError> {
+        self.writable()?;
         let book = self.store.load()?;
         let exists = |path: &str| self.file_system.file_exists(Path::new(path));
         // A photo whose local adjustments cannot be loaded could not be shown with its new values.

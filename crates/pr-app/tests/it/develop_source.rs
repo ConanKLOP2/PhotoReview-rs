@@ -24,6 +24,7 @@ use pr_core::edit::recipe::{AiNoise, CropRecipe, DevelopTone, EditRecipe, RawRec
 use pr_core::edit::store::{EditFailure, EditStore, EditTarget, LocalsChange, identify};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::io::physical::PhysicalFileSystem;
+use pr_core::library::json_store::StoreError;
 use pr_core::session::sha256_stream::{PortableSha256Provider, Sha256Provider, Sha256Stream};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{PlatformImage, SourceBytes};
@@ -1424,4 +1425,102 @@ fn a_denoised_picture_that_is_gone_is_not_named_again_and_a_dropped_one_is_renew
     source
         .save(&path, &handle)
         .expect_err("an undo cannot bring the reference back");
+}
+
+#[test]
+fn a_read_only_source_shows_a_copied_photo_without_giving_it_an_entry() {
+    let root = TempRoot::new("develop-source");
+    let edited = photo(&root, "a.jpg");
+    save(&root, &edited, brighter());
+    let copy = photo(&root, "copy.jpg");
+    let before = std::fs::read(root.join("edits.json")).expect("read");
+
+    assert_eq!(source(&root, no_cache()).read_only().lookup(&copy), brighter_tone());
+
+    assert_eq!(std::fs::read(root.join("edits.json")).expect("read"), before);
+    // The same lookup of a source that may write gives the copy its entry.
+    assert_eq!(source(&root, no_cache()).lookup(&copy), brighter_tone());
+    assert_ne!(std::fs::read(root.join("edits.json")).expect("read"), before);
+}
+
+#[test]
+fn a_read_only_source_does_not_show_a_photo_whose_copies_disagree_as_unedited() {
+    let root = TempRoot::new("develop-source");
+    let first = photo(&root, "a.jpg");
+    let second = photo(&root, "b.jpg");
+    save(&root, &first, brighter());
+    let other = EditRecipe {
+        exposure: -100,
+        ..EditRecipe::default()
+    };
+    save(&root, &second, other);
+    let third = photo(&root, "c.jpg");
+
+    assert_eq!(
+        source(&root, no_cache()).read_only().lookup(&third),
+        EditAnswer::Unloadable
+    );
+    assert_eq!(source(&root, no_cache()).lookup(&third), EditAnswer::Unchanged);
+}
+
+#[test]
+fn a_read_only_source_refuses_every_write() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    save(&root, &path, brighter());
+    let before = std::fs::read(root.join("edits.json")).expect("read");
+    let source = source(&root, no_cache()).read_only();
+    let mut handle = source.open(&path).expect("open");
+    handle.recipe.exposure = 50;
+    let target = EditTarget {
+        path: path.clone(),
+        identity: source.identity(&path).expect("identity"),
+    };
+    let locals = Arc::new(Locals::default());
+    let denied =
+        |error: StoreError| matches!(&error, StoreError::Io(error) if error.kind() == io::ErrorKind::PermissionDenied);
+
+    assert!(source.save(&path, &handle).is_err_and(denied));
+    assert!(source.drop_locals(&path).is_err_and(denied));
+    assert!(source.store_locals(&locals).is_err_and(denied));
+    assert!(
+        source
+            .update_many(&[target], &|_, _| Some(EditRecipe::default()))
+            .is_err_and(denied)
+    );
+    assert!(source.restore_locals(LocalsKey::of(b"a key"), &locals).is_err());
+    source.remove_unused_locals();
+
+    assert_eq!(std::fs::read(root.join("edits.json")).expect("read"), before);
+    assert!(!root.join("edit-locals").exists());
+}
+
+#[test]
+fn a_read_only_source_leaves_the_versions_of_a_rewritten_photo_where_they_are() {
+    let root = TempRoot::new("develop-source");
+    let path = rewritten_tiff(&root, false);
+    let before = std::fs::read(root.join("edits.json")).expect("read");
+
+    source(&root, no_cache()).read_only().open(&path).expect("open");
+
+    assert_eq!(std::fs::read(root.join("edits.json")).expect("read"), before);
+    // A source that may write moves them to the new writing.
+    source(&root, no_cache()).open(&path).expect("open");
+    assert_ne!(std::fs::read(root.join("edits.json")).expect("read"), before);
+}
+
+#[test]
+fn a_read_only_source_removes_no_unused_file_of_masks() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    let file = save_masked(&root, &path);
+    let writable = source(&root, no_cache());
+    let mut handle = writable.open(&path).expect("open");
+    handle.recipe.locals = None;
+    writable.save(&path, &handle).expect("save");
+    age(&file);
+
+    source(&root, no_cache()).read_only().remove_unused_locals();
+
+    assert!(file.exists());
 }

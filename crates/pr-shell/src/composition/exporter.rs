@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use pr_app::coordinators::develop::CachedBytes;
 use pr_app::coordinators::export::{
-    ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter, fit_longest_side,
+    ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter, fit_longest_side,
 };
 use pr_app::coordinators::lens_lookup::{LensAnswers, LensFound, LensRefusal};
 use pr_app::misc::app_log::AppLog;
@@ -144,6 +144,16 @@ pub(super) fn decode_upright(
     }
 }
 
+/// The decoded pixels of a photo and the file they came from.
+struct Decoded {
+    pixels: Arc<PixelBuffer>,
+    scale: RenderScale,
+    /// Always there for a JPEG; a RAW is read into it only when the caller asks for the file.
+    file: Option<SourceBytes>,
+    preview_only: bool,
+    profile: Option<Arc<LensProfile>>,
+}
+
 /// What one decode of a photo gives every render of it.
 struct Loaded {
     pixels: Arc<PixelBuffer>,
@@ -177,11 +187,15 @@ fn copy_of(pixels: &PixelBuffer) -> Result<PixelBuffer, PixelBufferError> {
     Ok(copy)
 }
 
-/// The edit of `request`, with the lens profiles of the photo it asks for. Refused when it asks for the correction of
+/// `edit`, with the lens profiles of the photo it asks for. Refused when it asks for the correction of
 /// the lens database and there is none: the export would be another picture than the screen showed.
-fn look_of<'a>(request: &'a ExportRequest, loaded: &Loaded) -> Result<Cow<'a, Look>, ExportFailure> {
-    let database = if request.edit.asks_database() {
-        match &loaded.lens {
+fn look_of<'a>(
+    edit: &'a Look,
+    profile: Option<&Arc<LensProfile>>,
+    lens: Option<&LensFound>,
+) -> Result<Cow<'a, Look>, ExportFailure> {
+    let database = if edit.asks_database() {
+        match lens {
             Some(LensFound::Found { profile, .. }) => Some(*profile),
             Some(LensFound::Refused(reason)) => return Err(ExportFailure::LensDatabase(*reason)),
             // No database is connected.
@@ -190,16 +204,33 @@ fn look_of<'a>(request: &'a ExportRequest, loaded: &Loaded) -> Result<Cow<'a, Lo
     } else {
         None
     };
-    let profile = loaded.profile.clone();
+    let profile = profile.cloned();
     Ok(if profile.is_none() && database.is_none() {
-        Cow::Borrowed(&request.edit)
+        Cow::Borrowed(edit)
     } else {
         Cow::Owned(Look {
             profile,
             database,
-            ..request.edit.clone()
+            ..edit.clone()
         })
     })
+}
+
+fn render_failure(error: LookError) -> ExportFailure {
+    match error {
+        LookError::Canceled => ExportFailure::Canceled,
+        LookError::Pixels(error) => ExportFailure::Process(error.to_string()),
+    }
+}
+
+/// `picture` with its longer side at most `limit`; the picture itself when it fits.
+fn reduced(picture: Arc<PixelBuffer>, limit: Option<i32>) -> Result<Arc<PixelBuffer>, ExportFailure> {
+    let Some((width, height)) = fit_longest_side(picture.width(), picture.height(), limit) else {
+        return Ok(picture);
+    };
+    resize(&picture, width, height)
+        .map(Arc::new)
+        .map_err(|error| ExportFailure::Process(error.to_string()))
 }
 
 /// See the module documentation.
@@ -215,6 +246,9 @@ pub struct WicJpegExporter {
     encoder: PhotoEncoder,
     raster: Box<dyn WatermarkRaster>,
 }
+
+/// The pixels of a photo, its bytes when they were asked for, and the lens profile of its sensor data.
+type ReadPixels = (PixelBuffer, Option<SourceBytes>, Option<Arc<LensProfile>>);
 
 impl std::fmt::Debug for WicJpegExporter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -302,10 +336,10 @@ impl WicJpegExporter {
         }
     }
 
-    /// Asks the lens database about the photo at `path`, whose file holds `bytes`, when a request wants it.
-    fn lens_of(&self, path: &str, bytes: &[u8], requests: &[ExportRequest]) -> Option<LensFound> {
+    /// Asks the lens database about the photo at `path`, whose file holds `bytes`, when it is `wanted`.
+    fn lens_of(&self, path: &str, bytes: &[u8], wanted: bool) -> Option<LensFound> {
         let lens = self.lens.as_ref()?;
-        if !requests.iter().any(|request| request.edit.asks_database()) {
+        if !wanted {
             return None;
         }
         let jpeg = extension_in(JPEG_EXTENSIONS, get_extension(path)).then_some(bytes);
@@ -368,13 +402,15 @@ impl WicJpegExporter {
     }
 
     /// The decoded image, the bytes of the file, and whether the image is only the preview of a RAW. `fresh`: the
-    /// bytes come from the file, not from RAM, which may still hold the picture that was there before.
+    /// bytes come from the file, not from RAM, which may still hold the picture that was there before. A RAW is read
+    /// for them only with `keep_file`.
     fn read(
         &self,
         path: &str,
         fresh: bool,
+        keep_file: bool,
         cancel: &CancelToken,
-    ) -> Result<(PreviewImage, SourceBytes, bool), ExportFailure> {
+    ) -> Result<(PreviewImage, Option<SourceBytes>, bool), ExportFailure> {
         let whole = |path: &str| self.bytes_of(path, fresh);
         // A RAW decoder reads the file itself; its bytes are read afterwards, for the EXIF and the identity only.
         let (image, bytes, without_full_decode) = if is_raw_path(path) {
@@ -397,8 +433,8 @@ impl WicJpegExporter {
             }
         })?;
         let bytes = match bytes {
-            Some(bytes) => bytes,
-            None => whole(path)?,
+            None if keep_file => Some(whole(path)?),
+            bytes => bytes,
         };
         // Without the full decode a RAW gives its embedded preview, also when the container declares no sensor size
         // and the decoder therefore cannot mark it as downscaled.
@@ -445,15 +481,16 @@ impl WicJpegExporter {
         Ok((&**linear, request, image))
     }
 
-    /// The full-size base of a RAW developed with the sensor values and denoised picture of `look`, the bytes of the file, and the lens
-    /// profile of the file when `look` asks for it.
+    /// The full-size base of a RAW developed with the sensor values and denoised picture of `look`, the bytes of the file
+    /// with `keep_file`, and the lens profile of the file when `look` asks for it.
     fn read_sensor(
         &self,
         path: &str,
         look: &Look,
         fresh: bool,
+        keep_file: bool,
         cancel: &CancelToken,
-    ) -> Result<(PixelBuffer, SourceBytes, Option<Arc<LensProfile>>), ExportFailure> {
+    ) -> Result<ReadPixels, ExportFailure> {
         let recipe = &look.raw;
         let (linear, request, image) = self.decode_sensor(path, look.noise, cancel)?;
         // An export without the correction the screen showed would be another picture.
@@ -469,7 +506,11 @@ impl WicJpegExporter {
         let base = make_base(&image, recipe, i64::MAX).map_err(|error| ExportFailure::Process(error.to_string()))?;
         drop(image);
         check(cancel)?;
-        let bytes = self.bytes_of(path, fresh)?;
+        let bytes = if keep_file {
+            Some(self.bytes_of(path, fresh)?)
+        } else {
+            None
+        };
         Ok((base, bytes, profile))
     }
 
@@ -526,28 +567,70 @@ impl WicJpegExporter {
     ) -> Result<Loaded, ExportFailure> {
         stage(ExportStage::Reading);
         check(cancel)?;
-        let versioned = requests.iter().any(|request| request.version.is_some());
         let sidecar = self.sidecar_texts(path)?;
         // A request with sensor values is loaded alone (`export_each`).
-        if let Some(look) = requests
+        let sensor = requests
             .iter()
             .map(|request| &request.edit)
-            .find(|look| look.raw.is_on())
-        {
-            let (base, source, profile) = self.read_sensor(path, look, versioned, cancel)?;
-            Self::check_picture(&source, requests)?;
-            return Ok(Loaded {
+            .find(|look| look.raw.is_on());
+        let Decoded {
+            pixels,
+            scale,
+            file,
+            preview_only,
+            profile,
+        } = self.decode_photo(path, sensor, requests, true, cancel)?;
+        let Some(source) = file else {
+            return Err(ExportFailure::Process("the file of the photo was not read".to_owned()));
+        };
+        // Only a few tags of the file are needed from here on.
+        let exif = self.exif_of(path, &sidecar, &source)?;
+        let lens = self.lens_of(
+            path,
+            &source,
+            requests.iter().any(|request| request.edit.asks_database()),
+        );
+        drop(source);
+        Ok(Loaded {
+            pixels,
+            scale,
+            exif,
+            preview_only,
+            profile,
+            lens,
+        })
+    }
+
+    /// The pixels of the photo at `path`, developed from its sensor data when `sensor` is given, and its file.
+    /// `requests` are those of an export, whose versions say which picture it must be. `keep_file`: the caller needs
+    /// the file (see [`Decoded::file`]).
+    fn decode_photo(
+        &self,
+        path: &str,
+        sensor: Option<&Look>,
+        requests: &[ExportRequest],
+        keep_file: bool,
+        cancel: &CancelToken,
+    ) -> Result<Decoded, ExportFailure> {
+        let versioned = requests.iter().any(|request| request.version.is_some());
+        if let Some(look) = sensor {
+            let (base, file, profile) = self.read_sensor(path, look, versioned, keep_file, cancel)?;
+            if let Some(file) = &file {
+                Self::check_picture(file, requests)?;
+            }
+            return Ok(Decoded {
                 pixels: Arc::new(base),
                 scale: RenderScale::FULL,
-                exif: self.exif_of(path, &sidecar, &source)?,
+                file,
                 preview_only: false,
                 profile,
-                lens: self.lens_of(path, &source, requests),
             });
         }
-        let (image, source, preview_only) = self.read(path, versioned, cancel)?;
+        let (image, file, preview_only) = self.read(path, versioned, keep_file, cancel)?;
         // The bytes the pixels and the EXIF come from; a RAW decoder read the same file just before.
-        Self::check_picture(&source, requests)?;
+        if let Some(file) = &file {
+            Self::check_picture(file, requests)?;
+        }
         if image.is_degraded_fallback() {
             return Err(ExportFailure::ReducedOnly);
         }
@@ -562,18 +645,49 @@ impl WicJpegExporter {
         // Each full-size buffer is released as soon as the next one replaces it.
         let pixels = Arc::clone(decoded);
         drop(image);
-        // Only a few tags of the file are needed from here on.
-        let exif = self.exif_of(path, &sidecar, &source)?;
-        let lens = self.lens_of(path, &source, requests);
-        drop(source);
-        Ok(Loaded {
+        Ok(Decoded {
             pixels,
             scale,
-            exif,
+            file,
             preview_only,
             profile: None,
-            lens,
         })
+    }
+
+    /// The photo at `photo` with `edit` applied, its longer side at most `longest_side` (never enlarged), decoded and
+    /// rendered as an export does it, and refused where an export is. Nothing is written, marked or published. Call it
+    /// on a worker only.
+    pub fn render_reduced(
+        &self,
+        photo: &str,
+        edit: &ExportEdit,
+        longest_side: i32,
+        cancel: &CancelToken,
+    ) -> Result<Arc<PixelBuffer>, ExportFailure> {
+        check(cancel)?;
+        let sensor = Some(edit).filter(|look| look.raw.is_on());
+        let Decoded {
+            pixels,
+            scale,
+            file,
+            profile,
+            ..
+        } = self.decode_photo(photo, sensor, &[], false, cancel)?;
+        // The lens database reads the bytes of a JPEG only, and those are always there.
+        let lens = self.lens_of(photo, file.as_deref().unwrap_or_default(), edit.asks_database());
+        drop(file);
+        let look = look_of(edit, profile.as_ref(), lens.as_ref())?;
+        let current = self
+            .render(&look, pixels, scale, cancel, &|_| {})
+            .map_err(render_failure)?;
+        let output = reduced(current, Some(longest_side))?;
+        check(cancel)?;
+        Ok(output)
+    }
+
+    /// There is a file at `photo`.
+    pub(super) fn has_file(&self, photo: &str) -> bool {
+        self.file_system.file_exists(Path::new(photo))
     }
 
     /// `look` on `pixels`; a buffer nothing else holds may be painted over.
@@ -650,19 +764,8 @@ impl WicJpegExporter {
         cancel: &CancelToken,
         stage: &dyn Fn(ExportStage),
     ) -> Result<Exported, ExportFailure> {
-        let current = rendered.map_err(|error| match error {
-            LookError::Canceled => ExportFailure::Canceled,
-            LookError::Pixels(error) => ExportFailure::Process(error.to_string()),
-        })?;
-        let output = match fit_longest_side(current.width(), current.height(), request.options.longest_side) {
-            Some((width, height)) => {
-                let resized =
-                    resize(&current, width, height).map_err(|error| ExportFailure::Process(error.to_string()))?;
-                drop(current);
-                Arc::new(resized)
-            }
-            None => current,
-        };
+        let current = rendered.map_err(render_failure)?;
+        let output = reduced(current, request.options.longest_side)?;
         let output = match &request.options.watermark {
             Some(mark) => self.watermarked(output, mark, with.overlay)?,
             None => output,
@@ -758,7 +861,7 @@ impl WicJpegExporter {
         cancel: &CancelToken,
         stage: &dyn Fn(ExportStage),
     ) -> Result<Exported, ExportFailure> {
-        let look = look_of(request, &loaded)?;
+        let look = look_of(&request.edit, loaded.profile.as_ref(), loaded.lens.as_ref())?;
         let Loaded {
             pixels,
             scale,
@@ -831,7 +934,7 @@ impl JpegExporter for WicJpegExporter {
                 continue;
             }
             // Shared, so the renderer copies and the decoded picture stays as it is for the next request.
-            let look = match look_of(request, &loaded) {
+            let look = match look_of(&request.edit, loaded.profile.as_ref(), loaded.lens.as_ref()) {
                 Ok(look) => look,
                 Err(failure) => {
                     results.push(Err(failure));
