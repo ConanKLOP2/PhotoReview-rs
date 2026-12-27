@@ -21,7 +21,7 @@ use crate::host::contracts::{ShellWindowApi, ShellWindowEvent, WindowMessage, Wi
 use crate::win32::api::{dwmapi, user32};
 use crate::win32::messages::{
     GWL_STYLE, MONITOR_DEFAULTTONEAREST, SW_SHOWMAXIMIZED, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER,
-    WM_DISPLAYCHANGE, WM_SETTINGCHANGE,
+    WM_DISPLAYCHANGE, WM_EXITSIZEMOVE, WM_SETTINGCHANGE,
 };
 use crate::win32::startup;
 use crate::win32::structs::{Hwnd, Lresult, MonitorInfo, Rect, WindowPlacement};
@@ -416,6 +416,10 @@ pub struct WindowingState {
     pub(super) windowing_disposed: Cell<bool>,
     /// Id of the `DpiChanged` subscription (`OnWindowingDpiChanged`).
     pub(super) dpi_subscription: Cell<Option<u64>>,
+    /// Rust-only: id of the `Activated` subscription (the monitor check).
+    pub(super) activated_subscription: Cell<Option<u64>>,
+    /// Rust-only: the `HMONITOR` the window was last seen on; 0 = not known.
+    pub(super) last_monitor: Cell<isize>,
 }
 
 impl std::fmt::Debug for WindowingState {
@@ -432,8 +436,19 @@ impl Default for WindowingState {
             display_change_handler: RefCell::new(None),
             windowing_disposed: Cell::new(false),
             dpi_subscription: Cell::new(None),
+            activated_subscription: Cell::new(None),
+            last_monitor: Cell::new(0),
         }
     }
+}
+
+/// Rust-only: records the monitor `current` in `last` and answers whether the features hear about it: it differs from the last one seen, or the
+/// monitors themselves changed. An unknown monitor (0) is not recorded.
+pub fn note_monitor(last: &Cell<isize>, current: isize, display_changed: bool) -> bool {
+    if current == 0 {
+        return display_changed;
+    }
+    last.replace(current) != current || display_changed
 }
 
 /// C# `DisplayChangeHandler(owner)`: observes `WM_DISPLAYCHANGE` (and, Rust-only, the "ImmersiveColorSet" `WM_SETTINGCHANGE`) and ALWAYS returns `None` (default processing still runs). Holds a `Weak`.
@@ -448,11 +463,16 @@ impl std::fmt::Debug for DisplayChangeHandler {
 }
 
 impl WindowMessageHandler for DisplayChangeHandler {
-    /// `WM_DISPLAYCHANGE` -> `owner.on_display_changed()`; every message -> `None`.
+    /// `WM_DISPLAYCHANGE` -> `owner.on_display_changed()`; (Rust-only) the end of a move or resize loop -> the monitor check; every message ->
+    /// `None`.
     fn try_handle(&self, message: &WindowMessage) -> Option<Lresult> {
         if message.msg == WM_DISPLAYCHANGE {
             if let Some(owner) = self.owner.upgrade() {
                 owner.on_display_changed();
+            }
+        } else if message.msg == WM_EXITSIZEMOVE {
+            if let Some(owner) = self.owner.upgrade() {
+                owner.post_monitor_check();
             }
         } else if message.msg == WM_SETTINGCHANGE && message.wparam == 0 {
             // Rust-only: Windows switched between light and dark ("ImmersiveColorSet"): the iOS-auto theme follows (still observed only: `None`).
@@ -505,6 +525,18 @@ impl MainWindowInner {
             }),
         );
         self.windowing.dpi_subscription.set(Some(id));
+
+        self.windowing.last_monitor.set(Win32MonitorLayout.monitor_of(hwnd));
+        let weak = self.weak_self.clone();
+        let id = self.window.subscribe(
+            ShellWindowEvent::Activated,
+            Box::new(move || {
+                if let Some(inner) = weak.upgrade() {
+                    inner.post_monitor_check();
+                }
+            }),
+        );
+        self.windowing.activated_subscription.set(Some(id));
     }
 
     /// C# `DisposeWindowing()` (47-58), once: unsubscribe `DpiChanged`; `fullscreen.reset()`.
@@ -513,6 +545,9 @@ impl MainWindowInner {
             return;
         }
         if let Some(id) = self.windowing.dpi_subscription.take() {
+            self.window.unsubscribe(id);
+        }
+        if let Some(id) = self.windowing.activated_subscription.take() {
             self.window.unsubscribe(id);
         }
         let fullscreen = self.windowing.fullscreen.borrow().clone();
@@ -553,10 +588,39 @@ impl MainWindowInner {
         if let Some(shell) = shell {
             shell.refit(self.window.hwnd());
         }
+        self.post_monitor_check();
     }
 
-    /// C# `OnDisplayChanged()` (97-112): when not disposed and F11 is active, post (`UiPriority::Render`, through `post_to_window`) a job that, if the window is alive,
-    /// not destroyed and `fullscreen.refit(hwnd)` moved it, calls `viewport.invalidate_layout()` and `window.invalidate()`. Not in F11: nothing.
+    /// Rust-only: posted, so that the features never run inside the message that told of a move.
+    fn post_monitor_check(&self) {
+        if self.windowing.windowing_disposed.get() {
+            return;
+        }
+        post_to_window(&self.dispatcher, self.id, UiPriority::Render, Self::check_monitor);
+    }
+
+    fn check_monitor(&self) {
+        self.report_monitor(false);
+    }
+
+    fn check_monitor_after_display_change(&self) {
+        self.report_monitor(true);
+    }
+
+    fn report_monitor(&self, display_changed: bool) {
+        if self.windowing.windowing_disposed.get() || self.window.is_destroyed() {
+            return;
+        }
+        let current = Win32MonitorLayout.monitor_of(self.window.hwnd());
+        if note_monitor(&self.windowing.last_monitor, current, display_changed) {
+            for feature in self.feature_snapshot() {
+                feature.on_monitor_changed();
+            }
+        }
+    }
+
+    /// C# `OnDisplayChanged()` (97-112; the monitor report to the features is Rust-only): when not disposed and F11 is active, post (`UiPriority::Render`, through `post_to_window`) a job that, if the window is alive,
+    /// not destroyed and `fullscreen.refit(hwnd)` moved it, calls `viewport.invalidate_layout()` and `window.invalidate()`. Not in F11: no refit.
     pub(super) fn on_display_changed(&self) {
         if self.windowing.windowing_disposed.get() {
             return;
@@ -567,15 +631,21 @@ impl MainWindowInner {
             .borrow()
             .as_ref()
             .is_some_and(|shell| shell.is_active());
-        if !active {
-            return;
+        if active {
+            // Posted, not inline: the job runs AFTER the OS finished moving the window.
+            post_to_window(
+                &self.dispatcher,
+                self.id,
+                UiPriority::Render,
+                Self::refit_after_display_change,
+            );
         }
-        // Posted, not inline: the job runs AFTER the OS finished moving the window.
+        // Rust-only: after the refit (same priority), the features hear of the change, also out of F11.
         post_to_window(
             &self.dispatcher,
             self.id,
             UiPriority::Render,
-            Self::refit_after_display_change,
+            Self::check_monitor_after_display_change,
         );
     }
 
@@ -608,5 +678,24 @@ impl MainWindow {
     /// `try_handle` on it directly, without a monitor change; the window itself never needs it).
     pub fn display_change_handler(&self) -> Option<Rc<DisplayChangeHandler>> {
         self.inner.windowing.display_change_handler.borrow().clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Rust-only: one report per change of monitor, one for every change of the monitors.
+    #[test]
+    fn monitor_change_is_reported_once_per_change() {
+        let last = Cell::new(1);
+        assert!(!note_monitor(&last, 1, false));
+        assert!(note_monitor(&last, 2, false));
+        assert!(!note_monitor(&last, 2, false), "the second message of the same move");
+        assert!(note_monitor(&last, 2, true), "the monitors changed");
+        assert!(!note_monitor(&last, 0, false), "unknown: the last one stays");
+        assert!(!note_monitor(&last, 2, false));
+        assert!(note_monitor(&last, 0, true));
+        assert!(note_monitor(&last, 1, false));
     }
 }

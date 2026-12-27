@@ -255,6 +255,15 @@ pub fn keeps_decode_box(explicit: bool, client_width: f64, client_height: f64, c
     !explicit && (client_width <= 1.0 || client_height <= 1.0) && current != DecodeBox::UNBOUNDED
 }
 
+/// Rust-only: the decode box that serves `main` and every box of `extra`: the maximum of each side, where an unconstrained side (`<= 0`) wins.
+/// Without extra boxes it is `main` itself.
+pub fn union_decode_box(main: DecodeBox, extra: impl IntoIterator<Item = DecodeBox>) -> DecodeBox {
+    let side = |a: i32, b: i32| if a <= 0 || b <= 0 { 0 } else { a.max(b) };
+    extra.into_iter().fold(main, |all, one| {
+        DecodeBox::new(side(all.width, one.width), side(all.height, one.height))
+    })
+}
+
 /// C# `ContentFromViewer`'s bitmap size: the width and height of the image when there is one that is not disposed, else `(0, 0)`.
 pub fn bitmap_size(image: Option<&PixelBuffer>) -> (f64, f64) {
     match image {
@@ -493,21 +502,42 @@ impl MainWindowInner {
             viewer.set_dpi_scale(dpi)
         };
         self.apply_viewer_changes(changes);
-        if keeps_decode_box(
-            viewport_size.is_some(),
-            width,
-            height,
-            self.size_source.target_decode_box(),
-        ) {
+        // The main window's own box: `size_source` may hold a wider one. Before the first calculation it holds the startup prediction.
+        let current = self
+            .main_decode_box
+            .get()
+            .unwrap_or_else(|| self.size_source.target_decode_box());
+        if keeps_decode_box(viewport_size.is_some(), width, height, current) {
+            self.main_decode_box.set(Some(current));
             return;
         }
         // C# throws only for an invalid argument (NaN, infinite or non-positive) and the fallbacks make a bad size unreachable; a bad dpi keeps the old box.
         match target_decode_box_for(width, height, dpi) {
-            Ok(decode_box) => self.size_source.set_target_decode_box(decode_box),
+            Ok(decode_box) => {
+                self.main_decode_box.set(Some(decode_box));
+                self.publish_decode_box(decode_box);
+            }
             Err(error) => self
                 .log
                 .error("The target decode box could not be calculated", Some(&error)),
         }
+    }
+
+    /// Rust-only: publishes the decode box again, after a feature's [`MainWindowFeature::extra_decode_box`] changed.
+    #[allow(dead_code)] // For the second window, which is not wired yet.
+    pub(crate) fn refresh_decode_box(&self) {
+        if let Some(main) = self.main_decode_box.get() {
+            self.publish_decode_box(main);
+        }
+    }
+
+    /// `main` widened by the features' boxes goes to the decoders. The feature list is a copy: no borrow is held while they answer.
+    fn publish_decode_box(&self, main: DecodeBox) {
+        let extra = self
+            .feature_snapshot()
+            .into_iter()
+            .filter_map(|feature| feature.extra_decode_box());
+        self.size_source.set_target_decode_box(union_decode_box(main, extra));
     }
 
     /// C# `UpdateFitSizeIfAlive()` (306-312): `update_fit_size()` unless disposed.
@@ -726,5 +756,46 @@ impl MainWindowInner {
         if rethrow {
             self.window.dispose();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Rust-only: without a second window the published box is the main window's, bit for bit.
+    #[test]
+    fn decode_box_without_extra_boxes_is_the_main_box() {
+        for main in [DecodeBox::UNBOUNDED, DecodeBox::new(2760, 1840), DecodeBox::new(0, -5)] {
+            assert_eq!(union_decode_box(main, []), main);
+        }
+    }
+
+    // Rust-only: the union takes each side on its own, and the main box comes back once the other window is gone.
+    #[test]
+    fn decode_box_union_is_per_side_and_unconstrained_wins() {
+        let main = DecodeBox::new(2000, 1500);
+        let extra = [DecodeBox::new(3840, 1000), DecodeBox::new(100, 2160)];
+        assert_eq!(union_decode_box(main, extra), DecodeBox::new(3840, 2160));
+        assert_eq!(union_decode_box(main, []), main);
+        assert_eq!(
+            union_decode_box(main, [DecodeBox::new(0, 100)]),
+            DecodeBox::new(0, 1500)
+        );
+        assert_eq!(
+            union_decode_box(DecodeBox::UNBOUNDED, [DecodeBox::new(100, 100)]),
+            DecodeBox::UNBOUNDED
+        );
+    }
+
+    // Rust-only: a minimised main window keeps its own box, so the union with the other window's box stays.
+    #[test]
+    fn minimised_main_window_keeps_its_box_in_the_union() {
+        let main = DecodeBox::new(2000, 1500);
+        assert!(keeps_decode_box(false, 0.0, 0.0, main));
+        assert_eq!(
+            union_decode_box(main, [DecodeBox::new(3840, 2160)]),
+            DecodeBox::new(3840, 2160)
+        );
     }
 }

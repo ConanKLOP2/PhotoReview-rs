@@ -39,7 +39,7 @@ use pr_imaging::decode_types::DecodeBox;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_platform_win::host::contracts::{ShellWindowApi, ShellWindowEvent, new_rect};
 use pr_platform_win::host::frame_clock::base::HostFrameClock;
-use pr_platform_win::host::main_window::core::{MainWindowError, MainWindowOptions};
+use pr_platform_win::host::main_window::core::{MainWindowError, MainWindowFeature, MainWindowOptions};
 use pr_platform_win::host::main_window::lifecycle::{
     ChangeSteps, bitmap_size, fan_out_changes, fan_out_viewer, run_pump, target_decode_box_for, view_model_wake,
 };
@@ -747,6 +747,48 @@ fn dpi_change_with_the_same_dip_size_still_updates_the_viewer_scale_and_decode_b
         "the decode box follows the new dpi in the same turn"
     );
     assert_ne!(decode_box, DecodeBox::UNBOUNDED);
+    finish(ui);
+}
+
+/// A feature that asks for a decode box of its own.
+struct BoxFeature(Cell<Option<DecodeBox>>);
+
+impl MainWindowFeature for BoxFeature {
+    fn name(&self) -> &'static str {
+        "extra-box"
+    }
+    fn extra_decode_box(&self) -> Option<DecodeBox> {
+        self.0.get()
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+// Rust-only: the published box is the union with a feature's box, and the main window's own again once the feature asks for none.
+#[test]
+#[ignore = "native: needs desktop"]
+fn a_features_box_widens_the_published_decode_box_until_it_asks_for_none() {
+    let ui = start_ui();
+    run(&ui, || {
+        let b = build(BuildOptions::default());
+        let feature = Rc::new(BoxFeature(Cell::new(Some(DecodeBox::new(20_000, 30_000)))));
+        b.window.add_feature(feature.clone());
+        let hwnd = b.shell.hwnd();
+        let outer = window_rect(hwnd);
+        let old_dpi = (b.shell.dpi_scale() * 96.0).round() as i32;
+
+        send_dpi_changed(hwnd, old_dpi * 3 / 2, outer);
+        assert_eq!(b.size_source.target_decode_box(), DecodeBox::new(20_000, 30_000));
+
+        feature.0.set(None);
+        send_dpi_changed(hwnd, old_dpi, outer);
+        let client = b.shell.client_size_dip();
+        assert_eq!(
+            b.size_source.target_decode_box(),
+            target_decode_box_for(client.width, client.height, b.shell.dpi_scale()).expect("a valid dpi")
+        );
+    });
     finish(ui);
 }
 

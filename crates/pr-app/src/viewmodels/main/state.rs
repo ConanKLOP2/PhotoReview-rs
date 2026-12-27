@@ -475,6 +475,11 @@ impl ViewerHandle {
         self.0.borrow()
     }
 
+    /// Shared read access, `None` while the viewer is being changed.
+    pub fn try_borrow(&self) -> Option<Ref<'_, ViewerState>> {
+        self.0.try_borrow().ok()
+    }
+
     /// Exclusive access (panics when already borrowed: a bug, see the RULE above).
     pub fn borrow_mut(&self) -> RefMut<'_, ViewerState> {
         self.0.borrow_mut()

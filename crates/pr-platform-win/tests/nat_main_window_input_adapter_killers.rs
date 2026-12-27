@@ -25,9 +25,11 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use main_window_fixture::{BuildOptions, build, built, finish, run, start_ui, wait_until};
+use pr_app::input::key_id::KeyId;
 use pr_app::viewmodels::main::ChangeSet;
 use pr_platform_win::host::main_window::core::MainWindowFeature;
 use pr_platform_win::shell_input::main_window::{MainWindowInputFeature, MainWindowInputServices};
+use pr_platform_win::win32::dialog_native::user32::enable_window;
 
 fn services() -> Rc<dyn MainWindowInputServices> {
     built()
@@ -181,6 +183,35 @@ fn invalidate_layout_and_window_invalidates_the_viewport_layout() {
             built().window.viewport().is_layout_posted(),
             "the layout pass is posted again"
         );
+    });
+    finish(ui);
+}
+
+// Rust-only: the real gate of the second window's keys: a disabled main window (a modal dialog) or a borrowed view model refuses them.
+#[test]
+#[ignore = "native: needs desktop"]
+fn a_disabled_or_busy_main_window_refuses_the_keys_of_the_second() {
+    let ui = start_ui();
+    run(&ui, || {
+        let b = build(BuildOptions::default());
+        let services = services();
+        let second = b
+            .window
+            .with_feature::<MainWindowInputFeature, _>(|feature| feature.input().key_port_for_second())
+            .expect("the input feature is registered");
+        assert!(services.second_window_keys_allowed());
+
+        enable_window(b.window.hwnd(), false);
+        assert!(!services.second_window_keys_allowed(), "disabled");
+        assert!(!second.handle_key_down(KeyId::F11, false, false, 0));
+        enable_window(b.window.hwnd(), true);
+        assert!(services.second_window_keys_allowed());
+
+        b.window.update_view_model(|vm| {
+            assert!(!services.second_window_keys_allowed(), "the view model is borrowed");
+            assert!(!second.handle_key_down(KeyId::F11, false, false, 0));
+            vm.set_instance_label(None)
+        });
     });
     finish(ui);
 }
