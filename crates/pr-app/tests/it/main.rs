@@ -41,6 +41,7 @@ mod benchmark_presenter;
 mod compare_full_res;
 mod compare_synced_view;
 mod coordinators_ai;
+mod coordinators_analysis;
 mod coordinators_autohide;
 mod coordinators_fade_gate;
 mod coordinators_file_action_gate;
