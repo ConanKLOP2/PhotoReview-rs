@@ -144,6 +144,7 @@ mod n1_proof_transaction_drop;
 mod n1_service_result_killers;
 mod n1_stj_string_cursor_killers;
 mod natural_cmp;
+mod output_layout;
 mod p393_single_failure_seam;
 mod p393b_group_member_exists_guard;
 mod p467_unc_link_target;
