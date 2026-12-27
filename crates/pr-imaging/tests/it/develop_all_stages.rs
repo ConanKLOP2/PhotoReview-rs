@@ -121,6 +121,46 @@ fn every_stage_together_gives_the_same_bytes_on_screen_and_in_an_owned_picture()
 }
 
 #[test]
+fn a_reshaped_picture_denoised_over_itself_is_the_one_denoised_in_a_copy() {
+    let cancel = CancelToken::none();
+    let base = || {
+        let mut recipe = EditRecipe::default();
+        recipe.develop.presence.clarity = 60;
+        recipe.develop.detail.noise_luminance = 60;
+        recipe.develop.detail.noise_color = 40;
+        recipe
+    };
+    let shapes: [(&str, Remove); 4] = [
+        ("crop", |recipe| {
+            recipe.crop = Some(CropRecipe {
+                size: 600,
+                offset_x: 300,
+                offset_y: -200,
+                ..CropRecipe::default()
+            });
+        }),
+        ("turn", |recipe| recipe.geometry.turns = 1),
+        ("straighten", |recipe| recipe.geometry.straighten = 300),
+        ("lens warp", |recipe| recipe.lens.distortion = 70),
+    ];
+    for (name, reshape) in shapes {
+        let mut recipe = base();
+        reshape(&mut recipe);
+        let look = Look::of(&recipe);
+        let src = textured();
+        let expected = rendered(&src, &look);
+
+        let owned = render_look_owned(Arc::new(textured()), &look, RenderScale::FULL, &cancel).expect("render");
+        let shared = Arc::new(textured());
+        let copied = render_look_owned(Arc::clone(&shared), &look, RenderScale::FULL, &cancel).expect("render");
+
+        assert!(bytes(&owned) == bytes(&expected), "{name}");
+        assert!(bytes(&copied) == bytes(&expected), "{name}");
+        assert!(bytes(&shared) == bytes(&src), "{name}: a shared picture is not written");
+    }
+}
+
+#[test]
 fn every_stage_has_its_part_in_the_picture_of_all() {
     let src = textured();
     let all = rendered(&src, &Look::of(&everything()));

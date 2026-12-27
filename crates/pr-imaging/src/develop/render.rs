@@ -57,6 +57,7 @@ use super::mix::MixTable;
 use super::patch::apply_removals;
 use super::plane_cache::{self, PlaneKey, RangePlanes};
 use super::presence::{self, Clarity, Dehaze, Texture, add_detail};
+use super::proxy::LIVE_PIXELS;
 use super::range::RangeMap;
 use super::spot::{Spot, apply_spots};
 use super::vignette::VignetteMap;
@@ -323,8 +324,9 @@ pub fn render_look_shared(
 }
 
 /// [`render_look_cancellable`] for a caller that gives its picture up: a picture that keeps its shape is painted over
-/// `src` when nothing else holds it, so that no second full-size buffer is made. A shared picture is copied, never
-/// written. A look that changes nothing gives `src` back.
+/// `src` when nothing else holds it, so that no second full-size buffer is made. One that is reshaped has the noise
+/// reduction that comes before its local stages done over `src` itself, under the same condition. A shared picture is
+/// copied, never written. A look that changes nothing gives `src` back.
 pub fn render_look_owned(
     src: Arc<PixelBuffer>,
     look: &Look,
@@ -333,13 +335,15 @@ pub fn render_look_owned(
 ) -> Result<Arc<PixelBuffer>, LookError> {
     let src = heal_owned(src, look, cancel)?;
     // Nothing of the ranges is kept: this buffer may be painted over under its id.
-    let plan = Plan::of(&src, look, scale, false)?;
+    let mut plan = Plan::of(&src, look, scale, false)?;
     let packed = src.stride() == src.width().saturating_mul(BYTES_PER_PIXEL);
     let rendered = if plan.work() == Work::InPlace && packed {
         match Arc::try_unwrap(src) {
             Ok(buffer) => render_in_place(buffer, &plan, cancel).map(Arc::new),
             Err(shared) => render_or_keep(shared, &plan, cancel),
         }
+    } else if plan.work() == Work::NewBuffer && packed {
+        render_denoised_in_place(src, &mut plan, cancel)
     } else {
         render_or_keep(src, &plan, cancel)
     };
@@ -425,6 +429,30 @@ fn render_or_keep(
         Some(rendered) => Arc::new(rendered),
         None => src,
     })
+}
+
+/// [`render_or_keep`] of a reshaping `plan` over a source whose rows have no padding. When nothing else holds it, the
+/// noise reduction that comes first is done over the source itself, so that no denoised copy stands beside it.
+fn render_denoised_in_place(
+    src: Arc<PixelBuffer>,
+    plan: &mut Plan,
+    cancel: &CancelToken,
+) -> Result<Arc<PixelBuffer>, PixelBufferError> {
+    if plan.noise_first.is_none() {
+        return render_or_keep(src, plan, cancel);
+    }
+    let src = match Arc::try_unwrap(src) {
+        Ok(mut own) => {
+            own.renew_id();
+            if let Some(noise) = plan.noise_first.take() {
+                noise.apply(&mut own, cancel)?;
+            }
+            plan.planes.buffer = own.id();
+            Arc::new(own)
+        }
+        Err(shared) => shared,
+    };
+    render_or_keep(src, plan, cancel)
 }
 
 /// [`render_plan`] over `buffer` itself, which `plan` does not reshape and whose rows have no padding.
@@ -538,6 +566,8 @@ struct Plan {
     /// Noise reduction that runs before everything else; without a stage of [`Stages`] it is part of `detail`.
     noise_first: Option<DetailPlan>,
     planes: PlaneKey,
+    /// The development of the source, which the ranges of the masks are taken with.
+    raw: RawRecipe,
     mix: Option<MixTable>,
     color: Option<ColorTable>,
     grade: Option<GradeTable>,
@@ -681,6 +711,7 @@ impl Plan {
             masked_texture,
             noise_first,
             planes,
+            raw: look.raw.clamped(),
             mix,
             color,
             grade,
@@ -853,6 +884,12 @@ fn owned(picture: Option<Arc<PixelBuffer>>, cancel: &CancelToken) -> Result<Opti
         .transpose()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Denoised copies made by [`render_plan`] on this thread.
+    static DENOISED_COPIES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// A new buffer for `plan`, or `None` when it changes nothing.
 fn render_plan(
     src: &PixelBuffer,
@@ -863,22 +900,31 @@ fn render_plan(
     if plan.work() == Work::Nothing {
         return Ok(None);
     }
-    let denoised = match &plan.noise_first {
-        Some(noise) => {
+    // The source after noise reduction: this render's own copy, or the one the plane cache holds, which is only read.
+    let (mut own, mut kept) = (None, None);
+    if let Some(noise) = &plan.noise_first {
+        let make = || -> Result<PixelBuffer, PixelBufferError> {
+            #[cfg(test)]
+            DENOISED_COPIES.set(DENOISED_COPIES.get() + 1);
             let mut copy = render_region(src, whole(src), None, cancel)?;
             noise.apply(&mut copy, cancel)?;
-            Some(copy)
+            Ok(copy)
+        };
+        // Only a small picture is kept: what a slider is dragged over.
+        if plane_cache::is_leased() && i64::from(src.width()) * i64::from(src.height()) <= LIVE_PIXELS {
+            kept = Some(plane_cache::denoised((plan.planes, plan.raw), cancel, make)?);
+        } else {
+            own = Some(make()?);
         }
-        None => None,
-    };
-    let planes = plan.analyses(denoised.as_ref().unwrap_or(src), true, cancel)?;
+    }
+    let planes = plan.analyses(own.as_ref().or(kept.as_deref()).unwrap_or(src), true, cancel)?;
     let stages = planes.stages(plan, local);
-    let denoised = match denoised {
+    let own = match own {
         // The copy is this render's own: no further buffer.
         Some(copy) if plan.work() == Work::InPlace => return paint_over(copy, plan, &stages, cancel).map(Some),
-        denoised => denoised,
+        own => own,
     };
-    let src = denoised.as_ref().unwrap_or(src);
+    let src = own.as_ref().or(kept.as_deref()).unwrap_or(src);
     let painter = plan.painter(Some(&stages));
     let mut rendered = if !plan.shape.is_neutral() || plan.warp.is_some() {
         let layout = src.layout();
@@ -1311,6 +1357,47 @@ mod tests {
             (i32::MAX, i32::MAX, false),
         ] {
             assert_eq!(keeps_band(band_bytes(width, height)), kept, "{width}x{height}");
+        }
+    }
+
+    #[test]
+    fn a_reshaped_picture_of_its_own_is_denoised_without_a_copy() {
+        let shapes = [
+            Geometry {
+                turns: 1,
+                ..Geometry::default()
+            },
+            Geometry {
+                straighten: 300,
+                ..Geometry::default()
+            },
+        ];
+        for geometry in shapes {
+            let look = Look {
+                geometry,
+                develop: DevelopTone {
+                    presence: Presence {
+                        clarity: 40,
+                        ..Presence::default()
+                    },
+                    detail: Detail {
+                        noise_luminance: 60,
+                        ..Detail::default()
+                    },
+                    ..DevelopTone::default()
+                },
+                ..Look::default()
+            };
+            let picture = || Arc::new(PixelBuffer::allocate(96, 64, PixelLayout::Bgr32).expect("allocate"));
+            let copies = |src: Arc<PixelBuffer>| {
+                let before = DENOISED_COPIES.get();
+                render_look_owned(src, &look, RenderScale::FULL, &CancelToken::none()).expect("render");
+                DENOISED_COPIES.get() - before
+            };
+            let shared = picture();
+
+            assert_eq!(copies(picture()), 0, "{geometry:?}");
+            assert_eq!(copies(Arc::clone(&shared)), 1, "{geometry:?}");
         }
     }
 

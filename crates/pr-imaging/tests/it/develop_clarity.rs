@@ -2,12 +2,16 @@
 
 use std::sync::Arc;
 
+use pr_core::edit::local::{Locals, Mask, MaskTone, Range, RangeKind, Shape};
+use pr_core::edit::recipe::RawRecipe;
 use pr_core::sync::CancelToken;
 use pr_imaging::develop::analysis::Analysis;
 use pr_imaging::develop::plane_cache::PlaneCache;
 use pr_imaging::develop::presence::apply_clarity;
 use pr_imaging::develop::proxy::shrink;
-use pr_imaging::develop::render::{render_look, render_look_cancellable, render_look_local, render_look_owned};
+use pr_imaging::develop::render::{
+    LookError, render_look, render_look_cancellable, render_look_local, render_look_owned,
+};
 use pr_imaging::develop::wide::LocalStage;
 use pr_imaging::develop::{CropRecipe, Detail, DevelopTone, Geometry, Look, Presence, RenderScale, ToneRecipe};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
@@ -318,4 +322,222 @@ fn clear_frees_the_planes_and_an_older_lease_keeps_nothing() {
     older.run(|| rendered(&src, &clarity(30)));
 
     assert_eq!((cache.held(), cache.made()), (0, 1));
+}
+
+/// Opaque, clear and half-clear pixels, no colour above its alpha.
+fn translucent(width: i32, height: i32) -> PixelBuffer {
+    let mut buffer = PixelBuffer::allocate(width, height, PixelLayout::Pbgra32).expect("allocate");
+    let across = usize::try_from(width).expect("width");
+    for (index, to) in buffer.bytes_mut().expect("bytes").chunks_exact_mut(4).enumerate() {
+        let (x, y) = (index % across, index / across);
+        let block = if (x / 16 + y / 16) % 2 == 0 { 90 } else { 160 };
+        let level = u8::try_from(block + (x * 7 + y * 13) % 11).expect("level");
+        let alpha = [255, 255, 200, 0][(x / 40) % 4];
+        let level = level.min(alpha);
+        to.copy_from_slice(&[level, level / 2, level, alpha]);
+    }
+    buffer
+}
+
+/// One mask over the whole photo.
+fn mask_everywhere(range: Option<Range>, tone: MaskTone) -> Option<Arc<Locals>> {
+    let mask = Mask {
+        on: true,
+        invert: false,
+        shape: Shape::All,
+        range,
+        tone,
+    };
+    Some(Arc::new(Locals {
+        masks: vec![Arc::new(mask)],
+        spots: Vec::new(),
+        removals: Vec::new(),
+    }))
+}
+
+/// A mask that paints and adds `noise` to the noise reduction.
+fn noisy_mask(range: Option<Range>, noise: i32) -> Option<Arc<Locals>> {
+    let tone = MaskTone {
+        exposure: 40,
+        noise,
+        ..MaskTone::default()
+    };
+    mask_everywhere(range, tone)
+}
+
+fn with_noise(mut look: Look, luminance: i32, color: i32) -> Look {
+    look.develop.detail = Detail {
+        noise_luminance: luminance,
+        noise_color: color,
+        ..NOISE
+    };
+    look
+}
+
+#[test]
+fn one_denoised_picture_serves_every_exposure_of_a_drag() {
+    let mut dehaze = Look::default();
+    dehaze.develop.presence.dehaze = 50;
+    let mut texture = Look::default();
+    texture.develop.presence.texture = 60;
+    let masked = Look {
+        locals: noisy_mask(None, 50),
+        ..Look::default()
+    };
+    let turned = Look {
+        geometry: Geometry {
+            turns: 1,
+            ..Geometry::default()
+        },
+        ..clarity(60)
+    };
+    let cropped = Look {
+        crop: Some(CropRecipe {
+            size: 600,
+            ..CropRecipe::default()
+        }),
+        ..clarity(60)
+    };
+    let locals = [clarity(60), dehaze, texture, masked, turned, cropped];
+    for src in [textured(320, 220), translucent(320, 220)] {
+        for (number, local) in locals.iter().enumerate() {
+            for (luminance, color) in [(60, 0), (0, 40), (60, 40)] {
+                let cache = Arc::new(PlaneCache::default());
+                let lease = cache.lease();
+                // The first look comes again after others drew over the same kept picture.
+                for exposure in [-50, 0, 40, -50] {
+                    let mut look = with_noise(local.clone(), luminance, color);
+                    look.tone.exposure = exposure;
+
+                    let kept = lease.run(|| rendered(&src, &look));
+
+                    let what = (src.layout(), number, luminance, color, exposure);
+                    assert!(bytes(&kept) == bytes(&rendered(&src, &look)), "{what:?}");
+                }
+                assert_eq!(cache.denoised_made(), 1, "{number} {luminance} {color}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_denoised_picture_is_made_again_for_other_noise_scale_or_source() {
+    let (first, second) = (textured(320, 220), textured(320, 220));
+    let cache = Arc::new(PlaneCache::default());
+    let lease = cache.lease();
+    let half = RenderScale::of((160, 110), (320, 220));
+    let drawn = |src: &PixelBuffer, (luminance, color, mask): (i32, i32, i32), scale: RenderScale| {
+        let mut look = with_noise(clarity(30), luminance, color);
+        look.locals = noisy_mask(None, mask);
+        let render = || {
+            render_look_cancellable(src, &look, scale, &CancelToken::none())
+                .expect("render")
+                .expect("a picture")
+        };
+        let kept = lease.run(render);
+        assert!(bytes(&kept) == bytes(&render()), "{luminance} {color} {mask} {scale:?}");
+        cache.denoised_made()
+    };
+    let full = RenderScale::FULL;
+
+    assert_eq!(drawn(&first, (60, 40, 20), full), 1);
+    assert_eq!(drawn(&first, (60, 40, 20), full), 1);
+    assert_eq!(drawn(&first, (80, 40, 20), full), 2);
+    assert_eq!(drawn(&first, (80, 70, 20), full), 3);
+    assert_eq!(drawn(&first, (60, 40, 20), full), 4, "one picture is kept");
+    assert_eq!(drawn(&first, (60, 40, 20), half), 5);
+    assert_eq!(drawn(&first, (60, 40, 50), half), 6);
+    assert_eq!(drawn(&second, (60, 40, 50), half), 7);
+}
+
+/// The range of a mask is taken with the development of the source, so it says where the noise reduction of the mask
+/// works.
+#[test]
+fn the_denoised_picture_is_made_again_for_another_development_under_a_range() {
+    let src = textured(320, 220);
+    let range = Range {
+        invert: false,
+        kind: RangeKind::Luma {
+            from: 50,
+            to: 100,
+            soft_from: 10,
+            soft_to: 10,
+        },
+    };
+    let cache = Arc::new(PlaneCache::default());
+    let lease = cache.lease();
+    for (made, temperature) in [(1, 0), (2, 80)] {
+        let look = Look {
+            raw: RawRecipe {
+                source: 1,
+                temperature,
+                ..RawRecipe::default()
+            },
+            locals: noisy_mask(Some(range.clone()), 60),
+            ..Look::default()
+        };
+
+        let kept = lease.run(|| rendered(&src, &look));
+
+        assert!(bytes(&kept) == bytes(&rendered(&src, &look)), "{temperature}");
+        assert_eq!(cache.denoised_made(), made);
+    }
+}
+
+#[test]
+fn only_a_picture_as_small_as_that_of_a_drag_is_kept_denoised() {
+    let look = with_noise(
+        Look {
+            locals: noisy_mask(None, 0),
+            ..Look::default()
+        },
+        60,
+        0,
+    );
+    // 4,000,000 pixels and 2,000 more.
+    for (height, made) in [(2000, 1), (2001, 0)] {
+        let src = textured(2000, height);
+        let cache = Arc::new(PlaneCache::default());
+
+        let leased = cache.lease().run(|| rendered(&src, &look));
+
+        assert!(bytes(&leased) == bytes(&rendered(&src, &look)), "{height}");
+        assert_eq!(cache.denoised_made(), made, "{height}");
+    }
+}
+
+#[test]
+fn an_older_lease_keeps_no_denoised_picture_after_clear() {
+    let src = textured(96, 64);
+    let look = busy(30);
+    let cache = Arc::new(PlaneCache::default());
+    let older = cache.lease();
+    older.run(|| rendered(&src, &look));
+    assert_eq!(cache.denoised_made(), 1);
+
+    cache.clear();
+    let after = older.run(|| rendered(&src, &look));
+    assert_eq!(cache.denoised_made(), 1);
+    cache.lease().run(|| rendered(&src, &look));
+
+    assert_eq!(cache.denoised_made(), 2, "the picture of before was freed");
+    assert!(bytes(&after) == bytes(&rendered(&src, &look)));
+}
+
+#[test]
+fn a_canceled_render_keeps_no_denoised_picture() {
+    let src = textured(96, 64);
+    let look = busy(30);
+    let cache = Arc::new(PlaneCache::default());
+    let lease = cache.lease();
+    let canceled = CancelToken::new();
+    canceled.cancel();
+
+    let result = lease.run(|| render_look_cancellable(&src, &look, RenderScale::FULL, &canceled));
+
+    assert!(matches!(result, Err(LookError::Canceled)));
+    assert_eq!(cache.denoised_made(), 0);
+    let next = lease.run(|| rendered(&src, &look));
+    assert!(bytes(&next) == bytes(&rendered(&src, &look)));
+    assert_eq!(cache.denoised_made(), 1);
 }
