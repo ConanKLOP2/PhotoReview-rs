@@ -28,6 +28,7 @@ use super::toolbar::{cell_size as tool_cell, rating as tool_rating, sort as tool
 
 pub mod ai_models;
 mod ai_status;
+pub mod analysis;
 pub mod assistant;
 pub mod collections;
 pub mod colour_mix;
@@ -140,6 +141,7 @@ pub(crate) fn want(vm: &mut MainViewModel, visible: &[PanelKind]) -> ChangeSet {
     result.merge(versions::want(vm, visible.contains(&PanelKind::Versions)));
     result.merge(lens::want(vm, visible.contains(&PanelKind::Lens)));
     result.merge(ai_models::want(vm, visible.contains(&PanelKind::AiModels)));
+    result.merge(analysis::want(vm, visible.contains(&PanelKind::Analysis)));
     result.merge(assistant::want(vm, visible.contains(&PanelKind::Assistant)));
     if !visible.contains(&PanelKind::Curve) {
         result.merge(vm.curve_panel_hidden());
@@ -253,6 +255,7 @@ registry! {
     History => history, Right;
     PhotoInfo => photo_info, Right;
     Keywords => keywords, Right;
+    Analysis => analysis, Right;
     Assistant => assistant, Right;
     Filmstrip => filmstrip, Film;
     Grid => grid, Grid;
@@ -312,6 +315,7 @@ impl PanelKind {
             Self::History => Some("history"),
             Self::PhotoInfo => Some("info"),
             Self::Keywords => Some("keywords"),
+            Self::Analysis => Some("analysis"),
             Self::Assistant => Some("assistant"),
             Self::Export
             | Self::Filmstrip

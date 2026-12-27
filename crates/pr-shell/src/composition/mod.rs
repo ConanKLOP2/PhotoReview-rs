@@ -10,6 +10,9 @@ pub mod adapters;
 /// The engine of the local AI tools (the worker process is Windows only).
 #[cfg(windows)]
 pub mod ai;
+/// The production parts of the photo analysis by a hosted model (its transport and key store are Windows only).
+#[cfg(windows)]
+pub mod analysis;
 /// The production `GraphBuilder` (needs the shell host services, so Windows only like `startup`).
 #[cfg(windows)]
 pub mod graph;

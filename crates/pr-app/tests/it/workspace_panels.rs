@@ -799,6 +799,7 @@ fn visible_panels_follow_module_layout_and_flags() {
             P::Details,
             P::PhotoInfo,
             P::Keywords,
+            P::Analysis,
             P::Assistant,
             P::Filmstrip,
             P::ToolRating,
@@ -1057,6 +1058,7 @@ fn the_default_closed_sections_start_no_worker() {
             PanelKind::Geometry,
             PanelKind::Perspective,
             PanelKind::AiModels,
+            PanelKind::Analysis,
             PanelKind::Assistant,
         ]
     );
@@ -1110,8 +1112,12 @@ fn each_module_keeps_its_own_offsets_of_the_columns() {
 
 #[test]
 fn every_section_header_has_a_stored_name_and_the_hover_text() {
-    let names: Vec<&str> = panels::ALL.iter().filter_map(|kind| kind.section_name()).collect();
-    assert_eq!(names, SECTION_NAMES);
+    // The stored names are append only, so their order is not the order of the panels.
+    let mut names: Vec<&str> = panels::ALL.iter().filter_map(|kind| kind.section_name()).collect();
+    let mut stored = SECTION_NAMES.to_vec();
+    names.sort_unstable();
+    stored.sort_unstable();
+    assert_eq!(names, stored);
 
     let mut env = env();
     for module in [WorkspaceModule::Library, WorkspaceModule::Develop] {
