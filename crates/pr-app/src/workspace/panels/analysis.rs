@@ -9,7 +9,7 @@ use crate::localization::analysis_texts::{self, PanelText};
 use crate::viewmodels::main::{
     AnalysisDescriptionView, AnalysisView, AnalysisViewState, ChangeSet, MainViewModel, Revisions,
 };
-use crate::workspace::builder::{BAR, CHAR_WIDTH, PAD, PanelBuilder, ROW, hashed_index};
+use crate::workspace::builder::{BAR, CHAR_WIDTH, PAD, PanelBuilder, ROW, WHOLE_LINES, hashed_index};
 use crate::workspace::interact::Outcome;
 use crate::workspace::panels::ShellSnapshot;
 use crate::workspace::scene::ItemKind;
@@ -56,6 +56,8 @@ const AESTHETIC: u32 = 10;
 const RATINGS_OFF: u32 = 11;
 const SUMMARY: u32 = 12;
 const NOTE: u32 = 13;
+const SENT_NUMBERS: u32 = 14;
+const RESULTS_PROBLEM: u32 = 15;
 /// Plus the place of the sentence of the key help.
 const HELP: u32 = 100;
 /// Plus the place in the ranking.
@@ -145,6 +147,14 @@ fn wrapped(out: &mut PanelBuilder<'_>, at: u32, text: &str) {
     }
 }
 
+/// A text shown to its end, for answers and notes.
+fn whole(out: &mut PanelBuilder<'_>, at: u32, text: &str) {
+    if !text.is_empty() {
+        // Above every `block`; `at` is below a few hundred.
+        out.whole_label(0x5000_0000 + at * WHOLE_LINES, text);
+    }
+}
+
 fn button(out: &mut PanelBuilder<'_>, index: u32, text: String, enabled: bool) {
     let rect = out.row(ROW);
     out.push(index, rect, ItemKind::Button { text, active: false }, enabled);
@@ -165,6 +175,9 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     if let Some(damaged) = &view.damaged {
         wrapped(out, DAMAGED, damaged);
     }
+    if let Some(problem) = &view.results_problem {
+        whole(out, RESULTS_PROBLEM, problem);
+    }
     match &view.state {
         AnalysisViewState::Loading => out.label(READING, text(PanelText::Reading)),
         AnalysisViewState::Off => {
@@ -179,11 +192,13 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             }
             button(out, COPY_COMMAND, text(PanelText::CopyCommand), true);
             button(out, CHECK_AGAIN, text(PanelText::CheckAgain), true);
+            button(out, TURN_OFF, text(PanelText::TurnOff), true);
         }
         AnalysisViewState::KeyProblem(problem) => {
             wrapped(out, PROBLEM, problem);
             button(out, COPY_COMMAND, text(PanelText::CopyCommand), true);
             button(out, CHECK_AGAIN, text(PanelText::CheckAgain), true);
+            button(out, TURN_OFF, text(PanelText::TurnOff), true);
         }
         AnalysisViewState::Ready {
             count,
@@ -212,6 +227,9 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             let compare = analysis_texts::compare_button(&language, *count);
             button(out, COMPARE, compare, comparable(*count));
             out.tooltip(COMPARE, text(PanelText::CompareTip));
+            if view.key_rejected {
+                button(out, COPY_COMMAND, text(PanelText::CopyCommand), true);
+            }
             button(out, TURN_OFF, text(PanelText::TurnOff), true);
         }
         AnalysisViewState::Running {
@@ -233,7 +251,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     }
     let described = view.photo.as_ref().and_then(|photo| photo.result.as_ref());
     if let Some(failure) = view.photo.as_ref().and_then(|photo| photo.failure.as_ref()) {
-        wrapped(out, FAILURE, failure);
+        whole(out, FAILURE, failure);
     }
     if let Some(result) = described {
         build_result(result, snapshot.ratings, out);
@@ -252,7 +270,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
     }
     build_comparison(view, out);
     if let Some(note) = &view.note {
-        wrapped(out, NOTE, note);
+        whole(out, NOTE, note);
     }
     if view.stored {
         button(out, DELETE_ALL, text(PanelText::DeleteAll), true);
@@ -264,15 +282,15 @@ fn build_result(result: &AnalysisDescriptionView, ratings: bool, out: &mut Panel
     let language = out.language().to_owned();
     let text = |text: PanelText| analysis_texts::panel(&language, text);
     wrapped(out, HINT, &text(PanelText::Suggestions));
-    wrapped(out, TITLE, &result.title);
-    wrapped(out, CAPTION, &result.caption);
+    whole(out, TITLE, &result.title);
+    whole(out, CAPTION, &result.caption);
     for (head, label, at, body) in [
         (TECHNICAL_HEAD, PanelText::Technical, TECHNICAL, &result.technical),
         (IMPRESSION_HEAD, PanelText::Impression, AESTHETIC, &result.aesthetic),
     ] {
         if !body.is_empty() {
             out.label(head, text(label));
-            wrapped(out, at, body);
+            whole(out, at, body);
         }
     }
     let width = width_of(out, CHECK_INSET);
@@ -309,8 +327,8 @@ fn build_comparison(view: &AnalysisView, out: &mut PanelBuilder<'_>) {
     if view.comparison.is_empty() {
         return;
     }
-    let ranking = analysis_texts::panel(out.language(), PanelText::Ranking);
-    out.label(RANKING, ranking);
+    let language = out.language().to_owned();
+    out.label(RANKING, analysis_texts::panel(&language, PanelText::Ranking));
     let width = width_of(out, 0.0);
     for (place, row) in (1_u32..).zip(&view.comparison) {
         let leaf = row.path.rsplit(['\\', '/']).next().unwrap_or_default();
@@ -318,13 +336,18 @@ fn build_comparison(view: &AnalysisView, out: &mut PanelBuilder<'_>) {
         let index = rank_index(&row.path);
         let rect = out.row(ROW);
         let kind = ItemKind::Row {
-            text: fit(&format!("{place}. {name}"), width),
+            text: fit(
+                &format!("{place}. {} {name}", analysis_texts::sent_label(&language, row.sent)),
+                width,
+            ),
         };
-        out.push(index, rect, kind, true);
+        out.push(index, rect, kind, row.listed);
         out.tooltip(index, name);
-        wrapped(out, REASON + place, &row.reason);
+        whole(out, REASON + place, &row.reason);
     }
-    wrapped(out, SUMMARY, &view.summary);
+    let numbers = analysis_texts::panel(&language, PanelText::SentNumbers);
+    wrapped(out, SENT_NUMBERS, &numbers);
+    whole(out, SUMMARY, &view.summary);
 }
 
 pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> Option<Action> {

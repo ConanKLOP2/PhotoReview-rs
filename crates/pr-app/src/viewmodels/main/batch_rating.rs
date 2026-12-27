@@ -12,6 +12,7 @@ use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension};
 use pr_core::metadata::{XmpChange, metadata_key};
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::ignore_case_key;
+use pr_core::text::untrusted::clean_text;
 
 use super::notify_move::SinkAction;
 use super::rating::NamedApply;
@@ -67,6 +68,33 @@ pub(super) struct RatingRun {
 
 fn hit(names: &[String], set: &HashSet<String>) -> bool {
     names.iter().any(|name| set.contains(name))
+}
+
+/// Each word `writes` adds with the number of writes that add it, the most frequent first.
+fn added_words(writes: &[(BatchChange, XmpChange)]) -> Vec<(String, usize)> {
+    let mut words: Vec<(String, usize)> = Vec::new();
+    let mut places: HashMap<String, usize> = HashMap::new();
+    for (_, change) in writes {
+        let XmpChange::Keywords(edit) = change else {
+            continue;
+        };
+        for word in &edit.add {
+            match places.get(&ignore_case_key(word)) {
+                Some(&place) => {
+                    if let Some((_, count)) = words.get_mut(place) {
+                        *count = count.saturating_add(1);
+                    }
+                }
+                None => {
+                    places.insert(ignore_case_key(word), words.len());
+                    words.push((clean_text(word, usize::MAX), 1));
+                }
+            }
+        }
+    }
+    // Stable: words of one count stay in the order they came.
+    words.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    words
 }
 
 fn record_names(record: &UndoRecord) -> Vec<String> {
@@ -314,7 +342,8 @@ impl MainViewModel {
         let title = self.rating_text(|code| batch_rating_texts::title(code, &first));
         let text = self.rating_text(|code| match question {
             EachQuestion::Keywords => {
-                batch_rating_texts::confirm_suggested_keywords(code, &first, photos.len(), rewrites, lone_jpeg)
+                let words = added_words(&writes);
+                batch_rating_texts::confirm_suggested_keywords(code, &first, &words, photos.len(), rewrites, lone_jpeg)
             }
             EachQuestion::Ratings => {
                 batch_rating_texts::confirm_suggested_ratings(code, &first, photos.len(), rewrites, lone_jpeg)
@@ -513,6 +542,11 @@ impl MainViewModel {
             }
         }
         let writing = metadata.has_writes_stamped(run.stamp);
+        let (stamp, undo) = (run.stamp, run.undo);
+        // Dropped writes of an apply send no report: what the analysis marked for them goes now.
+        if !undo {
+            self.analysis_taken_back(stamp, &photos);
+        }
         // With a write on its way, its report ends the batch.
         if !writing {
             self.inbox.send(MainEvent::RatingBatchStopped);

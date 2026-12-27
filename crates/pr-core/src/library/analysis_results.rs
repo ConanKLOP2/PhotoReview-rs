@@ -25,6 +25,7 @@ use serde_json::{Map, Value, json};
 use super::json_store::{JsonStore, StoreError};
 use crate::abstractions::{FileStat, FileSystem};
 use crate::analysis::answer::Description;
+use crate::file_actions::rename::PathKeyMap;
 use crate::text::ignore_case_key;
 use crate::text::untrusted::clean_text;
 use crate::time::DateTimeUtc;
@@ -287,6 +288,34 @@ impl AnalysisResults {
             }
             item.insert(LENGTH.into(), after.length.into());
             item.insert(MODIFIED.into(), after.last_write_utc.to_json().into());
+            true
+        })
+    }
+
+    /// Moves the results of renamed or moved files (old path to new) along with them. The entry of a new path goes
+    /// away when a result comes to it, and stays when none does.
+    pub fn rename(&self, renames: &PathKeyMap) -> Result<(), StoreError> {
+        if renames.is_empty() || !self.store.exists() {
+            return Ok(());
+        }
+        self.change(|list| {
+            let path = |item: &Value| item.get(PATH).and_then(Value::as_str).map(str::to_owned);
+            let taken: HashSet<String> = list
+                .iter()
+                .filter_map(|item| renames.get(&path(item)?).map(|to| ignore_case_key(to)))
+                .collect();
+            if taken.is_empty() {
+                return false;
+            }
+            list.retain(|item| {
+                path(item).is_none_or(|path| renames.contains_key(&path) || !taken.contains(&ignore_case_key(&path)))
+            });
+            for item in list.iter_mut() {
+                let to = path(item).and_then(|path| renames.get(&path));
+                if let (Some(to), Some(item)) = (to, item.as_object_mut()) {
+                    item.insert(PATH.into(), to.clone().into());
+                }
+            }
             true
         })
     }

@@ -878,6 +878,7 @@ impl MainViewModel {
         // A rating or flag was counted when its key noted it, unless its sidecar was not read by then: a report
         // since that count (a badge) may have brought it.
         let recount = written.is_some() || undone.is_some() || (saved.is_some() && self.library.reported_since_count());
+        let taken_back = event.undone().map(|(photo, _)| photo.to_owned()).zip(event.stamp());
         let not_saved = metadata.complete(event);
         self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
         let newest = |(photo, change): &(String, XmpChange)| !metadata.has_newer_write(photo, change);
@@ -930,6 +931,11 @@ impl MainViewModel {
             } else {
                 result.merge(self.after_rewrite(rewritten));
             }
+        }
+        if let Some((photo, stamp)) = &taken_back
+            && not_saved.is_none()
+        {
+            self.analysis_taken_back(*stamp, std::slice::from_ref(photo));
         }
         if let Some(not_saved) = not_saved {
             // An Undo that waited for this write would now revert something older than what was asked for.
@@ -1177,12 +1183,14 @@ impl MainViewModel {
                 self.collections.retarget(&restored);
                 self.retarget_list(&restored);
                 self.retarget_pasted_undo(&restored);
+                self.retarget_analysis(&restored);
                 return;
             }
             FileActionEvent::Executed { outcome, .. } => {
                 let moved = moved_paths(outcome);
                 self.collections.retarget(&moved);
                 self.retarget_list(&moved);
+                self.retarget_analysis(&moved);
                 return self.forget_removed_by(outcome);
             }
             _ => return,
@@ -1217,6 +1225,7 @@ impl MainViewModel {
         self.retarget_list(&renames);
         // The sink callback does not run once another folder is open.
         self.retarget_pasted_undo(&renames);
+        self.retarget_analysis(&renames);
     }
 
     /// Rust-only (L5): the files a Move or Delete took out of their folder. An Undo that brings one back reads it anew.
