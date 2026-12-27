@@ -25,6 +25,7 @@
 //! | `ai` | Rust-only: the AI masks and their model files |
 //! | `assistant` | Rust-only: assistant access (MCP) to chosen folders |
 //! | `analysis` | Rust-only: the photo analysis by a hosted model |
+//! | `bursts` | Rust-only: the photos taken in a row |
 //! | `removal` | Rust-only: the Remove tool |
 //! | `blemishes` | Rust-only: "Find blemishes" of the spot tool |
 //! | `batch` | Rust-only (multi-select): the Delete of the selected photos and its Undo |
@@ -43,6 +44,7 @@ mod batch_edit;
 mod batch_export;
 mod batch_rating;
 mod blemishes;
+mod bursts;
 mod collections;
 pub mod commands;
 mod curve;
@@ -90,6 +92,7 @@ pub use blemishes::{
     BlemishFinder, BlemishProposal, BlemishRequest, BlemishSources, BlemishView, SENSITIVITY_DEFAULT, VisiblePart,
     find_blemish_places, find_blemish_sources,
 };
+pub use bursts::{BurstRowView, BurstsResultView, BurstsView};
 pub use collections::{CollectionDone, CollectionsEvent};
 pub use commands::{ExternalEditorBug, ExternalEditorFailure, ExternalEditorLauncher, ProcessEditorLauncher};
 pub use edit::{EditEvent, LensDatabaseInfo, LensProfileInfo, RawPanelInfo};

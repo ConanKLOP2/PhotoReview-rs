@@ -38,6 +38,7 @@ mod batch_recycle;
 mod benchmark_presentation;
 mod benchmark_presentation_golden;
 mod benchmark_presenter;
+mod bursts;
 mod compare_full_res;
 mod compare_synced_view;
 mod coordinators_ai;

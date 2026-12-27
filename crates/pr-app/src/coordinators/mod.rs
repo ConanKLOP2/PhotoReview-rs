@@ -4,6 +4,7 @@ pub mod ai;
 pub mod analysis;
 pub mod autohide;
 pub mod batch_files;
+pub mod bursts;
 pub(crate) mod collection_paths;
 pub mod develop;
 pub mod duplicate_cleanup;

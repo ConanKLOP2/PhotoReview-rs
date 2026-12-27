@@ -30,6 +30,7 @@ pub mod ai_models;
 mod ai_status;
 pub mod analysis;
 pub mod assistant;
+pub mod bursts;
 pub mod collections;
 pub mod colour_mix;
 pub mod crop;
@@ -234,6 +235,7 @@ registry! {
     Collections => collections, Left;
     Filters => filters, Left;
     Searches => searches, Left;
+    Bursts => bursts, Left;
     Export => export, LeftFooter;
     Histogram => histogram, Right;
     Rating => rating, Right;
@@ -295,6 +297,7 @@ impl PanelKind {
             Self::Collections => Some("collections"),
             Self::Filters => Some("filters"),
             Self::Searches => Some("searches"),
+            Self::Bursts => Some("bursts"),
             Self::Histogram => Some("histogram"),
             Self::Rating => Some("rating"),
             Self::Details => Some("details"),
@@ -397,6 +400,7 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
                 | PanelKind::LibraryRoots
                 | PanelKind::Filters
                 | PanelKind::Searches
+                | PanelKind::Bursts
                 | PanelKind::Details => library,
                 // They share the zoom place of the toolbar.
                 PanelKind::ToolZoom => chrome.view != WorkspaceView::Grid,

@@ -216,6 +216,8 @@ impl MainViewModel {
         self.cancel_merge();
         // Rust-only: nor a photo analysis.
         self.stop_analysis();
+        // Rust-only: nor a search for bursts, which only reads.
+        self.bursts.reset();
         // Rust-only (multi-select): nor the rest of a batch.
         self.close_batch();
         // Rust-only: nor a library search or scan.

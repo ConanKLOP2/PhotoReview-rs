@@ -5,6 +5,7 @@
 //! command for one photo acts on all of it (`batch`, `batch_rating`, `batch_collection`, `batch_export`) or is refused.
 
 use pr_core::metadata::XmpChange;
+use pr_core::text::eq_ignore_case;
 
 use super::state::{ChangeSet, MainProperty, MainViewModel};
 use super::workspace::workspace_change;
@@ -121,6 +122,30 @@ impl MainViewModel {
         Some(self.set_failure_status(&text))
     }
 
+    /// Selects exactly `paths`, which the list shows, with the first of them on screen. The caller checked
+    /// [`can_select`](Self::can_select), so the show is not parked.
+    pub(super) fn select_listed(&mut self, paths: &[String]) -> ChangeSet {
+        let Some(first) = paths.first() else {
+            return ChangeSet::default();
+        };
+        let had_selection = self.selected_count() > 0;
+        let mut result = ChangeSet::default();
+        if !self
+            .catalog
+            .current()
+            .is_some_and(|entry| eq_ignore_case(entry.path(), first))
+        {
+            result.merge(self.show_core(first, self.folder_load_epoch));
+        }
+        result.merge(self.select_again(paths));
+        // An older message gives way to the count, which the status line reads from the set.
+        result.merge(self.set_status_text(""));
+        if !had_selection && self.selected_count() > 0 {
+            self.load_presets();
+        }
+        result
+    }
+
     /// The photos of a batch that did not go are selected again (nothing when the current photo is not one of them,
     /// or there is only one).
     pub(super) fn select_again(&mut self, paths: &[String]) -> ChangeSet {
@@ -149,11 +174,11 @@ impl MainViewModel {
     }
 
     /// The Library Grid or Loupe of the workspace layout is shown.
-    fn selection_view(&self) -> bool {
+    pub(super) fn selection_view(&self) -> bool {
         !self.is_closed && matches!(self.workspace_keys(), WorkspaceKeys::Loupe | WorkspaceKeys::Grid)
     }
 
-    fn can_select(&self) -> bool {
+    pub(super) fn can_select(&self) -> bool {
         self.selection_view()
             && self.pending_open.is_none()
             && self.deferred.is_empty()

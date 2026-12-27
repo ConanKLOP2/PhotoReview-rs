@@ -8,6 +8,7 @@ pub mod batch_edit_texts;
 pub mod batch_export_texts;
 pub mod batch_rating_texts;
 pub mod batch_texts;
+pub mod burst_texts;
 pub mod curve_texts;
 pub mod export;
 pub mod export_dialog_texts;

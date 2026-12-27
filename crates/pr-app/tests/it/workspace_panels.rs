@@ -793,6 +793,7 @@ fn visible_panels_follow_module_layout_and_flags() {
             P::Collections,
             P::Filters,
             P::Searches,
+            P::Bursts,
             P::Export,
             P::Histogram,
             P::Rating,
@@ -1051,6 +1052,7 @@ fn the_default_closed_sections_start_no_worker() {
     assert_eq!(
         closed,
         [
+            PanelKind::Bursts,
             PanelKind::Curve,
             PanelKind::ColourMix,
             PanelKind::Grading,
