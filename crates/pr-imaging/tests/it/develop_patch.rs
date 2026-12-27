@@ -11,7 +11,9 @@ use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::sync::CancelToken;
 use pr_imaging::develop::plane_cache::PlaneCache;
 use pr_imaging::develop::raw_base::{make_base, sensor_values_only};
-use pr_imaging::develop::render::{LookError, healed_base, render_look, render_look_cancellable, render_look_owned};
+use pr_imaging::develop::render::{
+    LookError, healed_base, render_look, render_look_cancellable, render_look_owned, render_look_shared,
+};
 use pr_imaging::develop::spot::{self, apply_spots};
 use pr_imaging::develop::{Look, RenderScale};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
@@ -431,6 +433,32 @@ fn under_a_lease_the_healed_picture_is_kept_for_the_same_removals() {
     assert_eq!(cache.heals(), 3);
     shown(30, 50, 30);
     assert_eq!(cache.heals(), 3);
+}
+
+#[test]
+fn under_a_lease_a_look_with_only_a_removal_is_given_as_the_kept_picture_itself() {
+    let source = source();
+    let cache = Arc::new(PlaneCache::default());
+    let lease = cache.lease();
+    let none = CancelToken::none();
+    let look = look(vec![middle()]);
+    let shared = || {
+        lease
+            .run(|| render_look_shared(&source, &look, RenderScale::FULL, &none))
+            .expect("render")
+            .expect("an edited picture")
+    };
+
+    let first = shared();
+    let kept = lease
+        .run(|| healed_base(&source, &look, &none))
+        .expect("heal")
+        .expect("a healed picture");
+
+    assert!(Arc::ptr_eq(&first, &kept));
+    assert!(Arc::ptr_eq(&shared(), &first));
+    assert_eq!(cache.heals(), 1);
+    assert_eq!(bytes(&first), bytes(&rendered(&source, &look)));
 }
 
 #[test]

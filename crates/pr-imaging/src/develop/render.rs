@@ -236,7 +236,11 @@ pub fn render_look_local(
     look: &Look,
     local: &dyn LocalStage,
 ) -> Result<Option<PixelBuffer>, PixelBufferError> {
-    shape_and_paint(src, look, RenderScale::FULL, Some(local), &CancelToken::none())
+    let cancel = CancelToken::none();
+    owned(
+        shape_and_paint(src, look, RenderScale::FULL, Some(local), &cancel)?,
+        &cancel,
+    )
 }
 
 /// Why [`render_look_cancellable`] gave no picture.
@@ -282,7 +286,8 @@ pub fn render_crop(src: &PixelBuffer, crop: &CropRecipe) -> Result<Option<PixelB
 /// Everything a [`Look`] does, the one entry point of the screen and the export. `None` when nothing changes. `src` must
 /// already be upright. `Err` as [`render_tone`].
 pub fn render_look(src: &PixelBuffer, look: &Look) -> Result<Option<PixelBuffer>, PixelBufferError> {
-    shape_and_paint(src, look, RenderScale::FULL, None, &CancelToken::none())
+    let cancel = CancelToken::none();
+    owned(shape_and_paint(src, look, RenderScale::FULL, None, &cancel)?, &cancel)
 }
 
 /// [`render_look`] of a buffer at `scale` that stops soon after `cancel`. A canceled token always gives
@@ -293,6 +298,22 @@ pub fn render_look_cancellable(
     scale: RenderScale,
     cancel: &CancelToken,
 ) -> Result<Option<PixelBuffer>, LookError> {
+    let rendered = shape_and_paint(src, look, scale, None, cancel).and_then(|picture| owned(picture, cancel));
+    // Asked after every thread joined.
+    if cancel.is_canceled() {
+        return Err(LookError::Canceled);
+    }
+    Ok(rendered?)
+}
+
+/// [`render_look_cancellable`] for a caller that only reads its picture. A look that only removes and heals gives the
+/// healed picture itself, which the plane cache may hold too: it must not be written.
+pub fn render_look_shared(
+    src: &PixelBuffer,
+    look: &Look,
+    scale: RenderScale,
+    cancel: &CancelToken,
+) -> Result<Option<Arc<PixelBuffer>>, LookError> {
     let rendered = shape_and_paint(src, look, scale, None, cancel);
     // Asked after every thread joined.
     if cancel.is_canceled() {
@@ -808,7 +829,7 @@ fn shape_and_paint(
     scale: RenderScale,
     local: Option<&dyn LocalStage>,
     cancel: &CancelToken,
-) -> Result<Option<PixelBuffer>, PixelBufferError> {
+) -> Result<Option<Arc<PixelBuffer>>, PixelBufferError> {
     let healed = match healed_base(src, look, cancel) {
         Ok(healed) => healed,
         // The caller asks the token.
@@ -821,14 +842,15 @@ fn shape_and_paint(
         plan.wide = Some(WideLut::from_look(&look.tone, &look.develop));
     }
     let rendered = render_plan(base, &plan, local, cancel)?;
-    match (rendered, healed) {
-        // The healing is all there is: the healed picture, copied when the cache holds it.
-        (None, Some(healed)) => match Arc::try_unwrap(healed) {
-            Ok(own) => Ok(Some(own)),
-            Err(kept) => render_region(&kept, whole(&kept), None, cancel).map(Some),
-        },
-        (rendered, _) => Ok(rendered),
-    }
+    // Without another stage the healing is all there is.
+    Ok(rendered.map(Arc::new).or(healed))
+}
+
+/// `picture` as a buffer of the caller's own: copied when the plane cache holds it too.
+fn owned(picture: Option<Arc<PixelBuffer>>, cancel: &CancelToken) -> Result<Option<PixelBuffer>, PixelBufferError> {
+    picture
+        .map(|picture| Arc::try_unwrap(picture).or_else(|kept| render_region(&kept, whole(&kept), None, cancel)))
+        .transpose()
 }
 
 /// A new buffer for `plan`, or `None` when it changes nothing.

@@ -65,7 +65,7 @@ use pr_core::time::DateTimeUtc;
 use pr_imaging::decode_types::{PlatformImage, SourceBytes};
 use pr_imaging::develop::plane_cache::{PlaneCache, PlaneLease};
 use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
-use pr_imaging::develop::render::{LookError, healed_base, render_look_cancellable};
+use pr_imaging::develop::render::{LookError, healed_base, render_look_shared};
 use pr_imaging::develop::{Healing, ProfileState, RenderScale};
 use pr_imaging::pixels::PixelBuffer;
 use pr_imaging::raw_linear::{Denoise, LinearImage};
@@ -358,8 +358,8 @@ pub fn render_platform_image(
     let Some(pixels) = base.as_pixels() else {
         return Ok(None);
     };
-    Ok(match render_look_cancellable(pixels, look, scale, cancel)? {
-        Some(buffer) => Some(PlatformImage::Pixels(Arc::new(buffer))),
+    Ok(match render_look_shared(pixels, look, scale, cancel)? {
+        Some(buffer) => Some(PlatformImage::Pixels(buffer)),
         // A look that changes no pixel (a crop that keeps them all, a curve point that rounds away) still is an
         // answer: it replaces the render of an earlier look on screen.
         None => (!look.is_neutral()).then(|| base.clone()),
