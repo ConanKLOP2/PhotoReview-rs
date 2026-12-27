@@ -814,3 +814,47 @@ fn file_actions_and_recovery_follow_the_carry_sidecars_setting_read_at_every_use
         assert_eq!(retry.carries_sidecars(), carried, "{content:?}");
     }
 }
+
+#[test]
+fn reduced_pictures_show_the_edit_of_a_copied_photo_and_leave_the_edits_as_they_are() {
+    use pr_app::coordinators::reduced_picture::ReducedPictureSource;
+    use pr_core::edit::recipe::{CropRecipe, EditRecipe};
+    use pr_core::edit::store::{EditStore, identify};
+    use pr_imaging::pixels::{PixelBuffer, PixelLayout};
+
+    let photos = composition_fixture::temp_root();
+    let (services, _root, _log) = composition_fixture::shared_services();
+    let edits = services.paths().edits_file();
+    std::fs::create_dir_all(edits.parent().expect("a folder")).expect("folder");
+    let mut pixels = PixelBuffer::allocate(400, 200, PixelLayout::Bgr32).expect("allocate");
+    pixels.bytes_mut().expect("bytes").fill(100);
+    let mut jpeg = Vec::new();
+    pr_platform_win::wic::cache_image::encode_jpeg(&pixels, &mut jpeg, 90).expect("encode");
+    let original = photos.path().join("a.jpg");
+    let copy = photos.path().join("b.jpg");
+    std::fs::write(&original, &jpeg).expect("photo");
+    std::fs::write(&copy, &jpeg).expect("copy");
+    let identity = identify(&mut std::io::Cursor::new(&jpeg[..])).expect("identity");
+    let square = EditRecipe {
+        crop: Some(CropRecipe {
+            ratio_width: 1,
+            ratio_height: 1,
+            size: 1000,
+            ..CropRecipe::default()
+        }),
+        ..EditRecipe::default()
+    };
+    EditStore::new(services.file_system(), edits.clone())
+        .save(&original.to_string_lossy(), identity.fingerprint, &square)
+        .expect("save");
+    let before = std::fs::read(&edits).expect("read");
+
+    let picture = services
+        .reduced_pictures()
+        .expect("reduced pictures")
+        .render(&copy.to_string_lossy(), None, 100, &pr_core::sync::CancelToken::new())
+        .expect("render");
+
+    assert_eq!((picture.width, picture.height), (100, 100));
+    assert_eq!(std::fs::read(&edits).expect("read"), before);
+}

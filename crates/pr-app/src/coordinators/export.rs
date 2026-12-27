@@ -253,6 +253,20 @@ pub fn saved_edit(edits: Option<&dyn EditSource>, photo: &str) -> Result<ExportE
     }
 }
 
+/// The edit a picture of `photo` is made with: `held` (what the window shows) when given, else the saved one. Refused
+/// when it cannot be read, or would not be drawn whole.
+pub fn drawable_edit(
+    edits: Option<&dyn EditSource>,
+    held: Option<EditLook>,
+    photo: &str,
+) -> Result<ExportEdit, ExportFailure> {
+    let look = match held {
+        Some(look) => look,
+        None => saved_edit(edits, photo)?,
+    };
+    whole_look(look)
+}
+
 /// The new size of a `width` x `height` image whose longer side exceeds `limit`, keeping the ratio (rounded to the
 /// nearest pixel, at least 1). `None` when the image already fits: it is never enlarged.
 pub fn fit_longest_side(width: i32, height: i32, limit: Option<i32>) -> Option<(i32, i32)> {
@@ -291,15 +305,12 @@ pub fn run_export(
     stage: &dyn Fn(ExportStage),
 ) -> Result<Exported, ExportFailure> {
     check(cancel)?;
-    let edit = match unsaved {
-        Some(look) => Ok(look),
-        None => saved_edit(edits, &source),
-    };
+    let edit = drawable_edit(edits, unsaved, &source);
     // A cancel during the lookup wins over what the lookup said.
     check(cancel)?;
     let request = ExportRequest {
         source,
-        edit: whole_look(edit?)?,
+        edit: edit?,
         options,
         version: None,
     };

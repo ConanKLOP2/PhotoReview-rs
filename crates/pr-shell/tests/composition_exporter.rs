@@ -43,7 +43,9 @@ use pr_platform_win::wic::export::{ExportContent, ExportError};
 use pr_platform_win::wic::export_exif::ExportExif;
 use pr_shell::composition::decoders::denoised_source;
 use pr_shell::composition::exporter::{FullRawDecode, WicJpegExporter};
-use pr_test_support::{FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan, TempRoot};
+use pr_test_support::{
+    FakeFileSystem, FaultInjectionFileSystem, FaultKind, FaultPlan, HookFileSystem, PathHook, TempRoot,
+};
 
 const SOURCE: &str = r"C:\photos\a.jpg";
 const FIRST: &str = r"C:\photos\Export\a.jpg";
@@ -1916,4 +1918,33 @@ fn a_decode_of_another_size_than_the_denoised_picture_is_refused() {
 
     assert_eq!(result, Err(ExportFailure::NoiseBase));
     assert!(lock(&encoded).is_empty());
+}
+
+#[test]
+fn a_reduced_picture_of_a_raw_does_not_read_the_file_into_memory() {
+    let disk = disk();
+    disk.add_file(RAW_SOURCE, b"sensor");
+    let files = Arc::new(HookFileSystem::new(Arc::clone(&disk)));
+    let opened = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&opened);
+    let hook: PathHook = Arc::new(move |path: &Path| {
+        lock(&seen).push(path.to_path_buf());
+        None
+    });
+    files.set_open_read_hook(Some(hook));
+    let (exporter, _) = exporter(files, Arc::default());
+    let exporter = exporter.with_linear(Arc::new(Linear(Some(sensor_data()), ProfileState::None)));
+    let render = |photo: &str, edit: &ExportEdit| {
+        lock(&opened).clear();
+        exporter
+            .render_reduced(photo, edit, 64, &CancelToken::new())
+            .expect("render");
+        lock(&opened).iter().filter(|path| *path == Path::new(photo)).count()
+    };
+
+    // The embedded preview, then the sensor data.
+    assert_eq!(render(RAW_SOURCE, &ExportEdit::default()), 0);
+    assert_eq!(render(RAW_SOURCE, &from_sensor().edit), 0);
+    // A JPEG is read once, for its decoder.
+    assert_eq!(render(SOURCE, &ExportEdit::default()), 1);
 }
