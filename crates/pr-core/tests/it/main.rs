@@ -21,6 +21,7 @@ mod catalog_drag_drop;
 mod catalog_review_catalog;
 mod catalog_snapshot_validator;
 mod catalog_sorting;
+mod catalog_stacks;
 mod catalog_types;
 mod catalog_view;
 mod catalog_view_f916_mutants;

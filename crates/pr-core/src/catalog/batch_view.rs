@@ -19,7 +19,8 @@ pub struct TakenOut {
 impl ReviewCatalog {
     /// Removes the entries that hold any of `paths` (a capture goes whole, whichever member is named), shown ones
     /// first in list order. The current photo stays; when it goes, the next one left takes its place, else the
-    /// previous one. Starts the base order, so [`put_back`](Self::put_back) knows each place.
+    /// previous one. Starts the base order, so [`put_back`](Self::put_back) knows each place. A collapsed stack that
+    /// loses its shown photo lists its next one in that place, as with [`remove`](Self::remove).
     pub fn take_out(&mut self, paths: &[String]) -> Vec<TakenOut> {
         self.assert_owner_thread("TakeOut");
         let wanted: HashSet<String> = paths
@@ -39,15 +40,28 @@ impl ReviewCatalog {
             self.view.base_order = Some(expanded(&self.entries));
         }
 
+        // The hidden ones first: a stack must not promote a photo that goes too.
+        let (gone_hidden, kept_hidden): (Vec<CatalogEntry>, Vec<CatalogEntry>) = std::mem::take(&mut self.view.hidden)
+            .into_iter()
+            .partition(|entry| holds_any(entry, &wanted));
+        self.view.hidden = kept_hidden;
+        for entry in &gone_hidden {
+            self.view.leave_stack(entry);
+        }
+
         let gone = self.current().filter(|entry| holds_any(entry, &wanted)).cloned();
         let old_current = usize::try_from(self.current_index).unwrap_or(0);
         let mut taken: Vec<TakenOut> = Vec::new();
         let mut kept: Vec<CatalogEntry> = Vec::with_capacity(self.entries.len());
         let mut next_current: Option<usize> = None;
-        for (i, entry) in std::mem::take(&mut self.entries).into_iter().enumerate() {
+        for (i, mut entry) in std::mem::take(&mut self.entries).into_iter().enumerate() {
             if holds_any(&entry, &wanted) {
+                let next = self.view.leave_stack(&entry);
                 taken.push(TakenOut { entry, index: i as i32 });
-                continue;
+                let Some(next) = next else {
+                    continue;
+                };
+                entry = next;
             }
             if next_current.is_none() && i >= old_current {
                 next_current = Some(kept.len());
@@ -55,10 +69,6 @@ impl ReviewCatalog {
             kept.push(entry);
         }
         self.entries = kept;
-        let (gone_hidden, kept_hidden): (Vec<CatalogEntry>, Vec<CatalogEntry>) = std::mem::take(&mut self.view.hidden)
-            .into_iter()
-            .partition(|entry| holds_any(entry, &wanted));
-        self.view.hidden = kept_hidden;
         taken.extend(gone_hidden.into_iter().map(|entry| TakenOut { entry, index: -1 }));
 
         self.view.record_taken(taken.iter().map(|item| &item.entry));

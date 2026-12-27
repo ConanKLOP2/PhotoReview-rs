@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::review_catalog::ReviewCatalog;
+use crate::catalog::stack_view::StackGroup;
 use crate::catalog::types::CatalogEntry;
 use crate::file_actions::rename::PathKeyMap;
 use crate::text::{eq_ignore_case, ignore_case_key};
@@ -42,6 +43,8 @@ pub(super) struct ViewState {
     pub(super) dropped_paths: Vec<String>,
     /// Shown entries put back that the applied view never ordered (see [`ReviewCatalog::place_in_view`]).
     pub(super) unplaced: Vec<String>,
+    /// The collapsed stacks of the applied view (see [`ReviewCatalog::set_stack_groups`]).
+    stacks: Vec<StackGroup>,
 }
 
 /// The entry path, then the other image members of its capture group.
@@ -105,6 +108,52 @@ impl ViewState {
         }
     }
 
+    /// `gone` left the list. A stack that folded it away gets shorter; when it was the shown one of a stack, the next
+    /// member still hidden is taken out of `hidden` and returned: it has to stand where `gone` stood.
+    pub(super) fn leave_stack(&mut self, gone: &CatalogEntry) -> Option<CatalogEntry> {
+        let is_gone = |path: &str| entry_paths(gone).any(|own| eq_ignore_case(own, path));
+        let at = self
+            .stacks
+            .iter()
+            .position(|stack| is_gone(&stack.shown) || stack.others.iter().any(|path| is_gone(path)))?;
+        let mut stack = self.stacks.remove(at);
+        let was_shown = is_gone(&stack.shown);
+        stack.others.retain(|path| !is_gone(path));
+        let mut next = None;
+        while was_shown && next.is_none() && !stack.others.is_empty() {
+            let path = stack.others.remove(0);
+            if let Some(hidden) = self.hidden_position(&path) {
+                let entry = self.hidden.remove(hidden);
+                stack.shown = entry.path().to_owned();
+                next = Some(entry);
+            }
+        }
+        // Behind the paths of `gone`, so an undo puts it back in front of its successor.
+        if let (Some(entry), Some(order)) = (&next, self.view_order.as_mut()) {
+            order.retain(|path| !entry_paths(entry).any(|own| eq_ignore_case(own, path)));
+            if let Some(last) = order.iter().rposition(|path| is_gone(path)) {
+                for (offset, path) in entry_paths(entry).enumerate() {
+                    order.insert(last + 1 + offset, path.to_owned());
+                }
+            }
+        }
+        if (!was_shown || next.is_some()) && !stack.others.is_empty() {
+            self.stacks.insert(at, stack);
+        }
+        next
+    }
+
+    /// The entry `old` goes on as the file `new` (its pair lost a half).
+    pub(super) fn respell_stacks(&mut self, old: &CatalogEntry, new: &str) {
+        for stack in &mut self.stacks {
+            for path in std::iter::once(&mut stack.shown).chain(&mut stack.others) {
+                if entry_paths(old).any(|own| eq_ignore_case(own, path)) {
+                    new.clone_into(path);
+                }
+            }
+        }
+    }
+
     /// A restored entry gets back the size, time and dimensions it had when it was removed. Only with a base order.
     pub(super) fn fill_stats(&self, entry: &mut CatalogEntry) {
         if self.base_order.is_none() {
@@ -135,7 +184,11 @@ impl ViewState {
                 path.clone_from(new);
             }
         }
-        for path in &mut self.unplaced {
+        let stacked = self
+            .stacks
+            .iter_mut()
+            .flat_map(|stack| std::iter::once(&mut stack.shown).chain(&mut stack.others));
+        for path in self.unplaced.iter_mut().chain(stacked) {
             if let Some(new) = renames.get(path) {
                 path.clone_from(new);
             }
@@ -303,6 +356,31 @@ impl ReviewCatalog {
         }
     }
 
+    /// Remembers the collapsed stacks of the view just applied, so that removing a shown photo (`remove`,
+    /// `remove_paths`, `take_out`) lists the next one of its stack in its place. Only a shown photo that is listed and
+    /// members the view hides are kept. Every `apply_view`, `clear_view` and `reset` forgets them; after `restore` or
+    /// `put_back` the caller arranges again.
+    pub fn set_stack_groups(&mut self, groups: &[StackGroup]) {
+        self.assert_owner_thread("SetStackGroups");
+        let mut stacks = Vec::new();
+        for group in groups.iter().filter(|group| group.collapsed) {
+            if self.index_of(&group.shown) < 0 {
+                continue;
+            }
+            let mut stack = group.clone();
+            stack.others.retain(|path| self.view.hidden_position(path).is_some());
+            if !stack.others.is_empty() {
+                stacks.push(stack);
+            }
+        }
+        self.view.stacks = stacks;
+    }
+
+    /// The collapsed stacks as they are now.
+    pub fn stack_groups(&self) -> &[StackGroup] {
+        &self.view.stacks
+    }
+
     /// Shows the listed photos in that order and hides all the others. Unknown paths and repeats are ignored. The
     /// current photo stays when it is shown; else the next shown one in the unfiltered order, else the previous one.
     pub fn apply_view(&mut self, visible: &[String]) -> ViewOutcome {
@@ -310,6 +388,7 @@ impl ReviewCatalog {
         // An unread "dropped" notice is stale once the caller applies a new view.
         self.view.dropped = false;
         self.view.unplaced.clear();
+        self.view.stacks.clear();
         if self.entries.is_empty() && self.view.hidden.is_empty() {
             return ViewOutcome::Applied { shown: 0, hidden: 0 };
         }
@@ -366,6 +445,7 @@ impl ReviewCatalog {
     /// Shows every photo again in the unfiltered order; the current photo stays. False when no view is active.
     pub fn clear_view(&mut self) -> bool {
         self.assert_owner_thread("ClearView");
+        self.view.stacks.clear();
         if !self.view_active() {
             return false;
         }
