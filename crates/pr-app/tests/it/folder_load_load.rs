@@ -9,6 +9,7 @@
 use crate::common::folder_load_harness as harness;
 
 use harness::*;
+use pr_app::coordinators::folder_load::{FolderListing, list_folder_photos};
 // FolderLoadCoordinatorTests.cs
 
 // C#: FolderLoadCoordinatorTests.LoadAsync_NormalFolder_PopulatesCatalogAndPresentsFirstImage
@@ -1311,4 +1312,146 @@ fn unreadable_folder_itself_fails_loudly_instead_of_showing_empty_catalog() {
 
     assert_eq!(p.env.sink.failures().len(), 1);
     assert!(p.env.sink.skipped_calls().is_empty());
+}
+
+// ---- the listing of a process without a window (Rust-only) ----
+
+fn listing(env: &Env, folder: &str) -> Result<FolderListing, FolderLoadError> {
+    let file_system = Arc::clone(&env.fs) as Arc<dyn FileSystem>;
+    list_folder_photos(file_system, folder, &env.settings.current())
+}
+
+fn listed_paths(listing: &FolderListing) -> Vec<&str> {
+    listing.entries.iter().map(|entry| entry.path()).collect()
+}
+
+/// A pair with its sidecar, a lone JPEG and a file of no supported type.
+fn mixed_folder() -> Env {
+    let env = Env::new();
+    env.add_dir("C:\\photos");
+    env.add("C:\\photos\\a.jpg", 9);
+    env.add("C:\\photos\\a.cr2", 3);
+    env.add("C:\\photos\\a.xmp", 7);
+    env.add("C:\\photos\\b.jpg", 2);
+    env.add("C:\\photos\\c.jpg", 5);
+    env.add("C:\\photos\\notes.txt", 1);
+    env
+}
+
+#[test]
+fn a_listing_equals_what_the_coordinator_loads() {
+    let mut env = mixed_folder();
+    env.set_raw(true, RawPairMode::PreferJpeg);
+    env.fs.inner.reset_counts();
+
+    let found = listing(&env, "C:\\photos\\").expect("listing");
+
+    for op in [FsOp::WriteAtomic, FsOp::Move, FsOp::Delete, FsOp::OpenRead] {
+        assert_eq!(env.fs.inner.count(op), 0, "{op:?}");
+    }
+    assert_eq!(
+        listed_paths(&found),
+        ["C:\\photos\\a.jpg", "C:\\photos\\b.jpg", "C:\\photos\\c.jpg"]
+    );
+    let group = found.entries[0].capture_group.as_ref().expect("pair");
+    assert_eq!(group.raw_path(), "C:\\photos\\a.cr2");
+    assert_eq!(group.xmp_path(), Some("C:\\photos\\a.xmp"));
+    assert_eq!(found.skipped, 0);
+
+    env.open("C:\\photos", None);
+    env.pump();
+    assert_eq!(found.entries, env.catalog.entries_snapshot());
+}
+
+#[test]
+fn a_listing_with_raw_off_holds_no_raw_and_no_pair() {
+    let env = mixed_folder();
+    env.set_raw(false, RawPairMode::PreferJpeg);
+
+    let found = listing(&env, "C:\\photos").expect("listing");
+
+    assert_eq!(
+        listed_paths(&found),
+        ["C:\\photos\\a.jpg", "C:\\photos\\b.jpg", "C:\\photos\\c.jpg"]
+    );
+    assert!(found.entries.iter().all(|entry| entry.capture_group.is_none()));
+}
+
+#[test]
+fn a_listing_follows_the_pair_mode_and_the_webp_heic_switch() {
+    let env = mixed_folder();
+    env.add("C:\\photos\\d.webp", 4);
+
+    env.set_raw(true, RawPairMode::PreferRaw);
+    let found = listing(&env, "C:\\photos").expect("listing");
+    assert_eq!(
+        listed_paths(&found),
+        [
+            "C:\\photos\\a.cr2",
+            "C:\\photos\\b.jpg",
+            "C:\\photos\\c.jpg",
+            "C:\\photos\\d.webp"
+        ]
+    );
+
+    env.set_raw(true, RawPairMode::Separate);
+    update_settings(&env.settings, |s| s.webp_heic_support_enabled = false);
+    let found = listing(&env, "C:\\photos").expect("listing");
+    assert_eq!(
+        listed_paths(&found),
+        [
+            "C:\\photos\\a.cr2",
+            "C:\\photos\\a.jpg",
+            "C:\\photos\\b.jpg",
+            "C:\\photos\\c.jpg"
+        ]
+    );
+    assert!(found.entries.iter().all(|entry| entry.capture_group.is_none()));
+}
+
+#[test]
+fn a_listing_follows_the_sort_mode_and_says_when_the_app_would_ask_explorer() {
+    let env = mixed_folder();
+    env.set_raw(false, RawPairMode::Separate);
+    for (mode, order, explorer) in [
+        (ImageSortMode::NameAscending, ["a", "b", "c"], false),
+        (ImageSortMode::NameDescending, ["c", "b", "a"], false),
+        (ImageSortMode::SizeAscending, ["b", "c", "a"], true),
+        (ImageSortMode::SizeDescending, ["a", "c", "b"], true),
+    ] {
+        env.set_sort(mode);
+        let found = listing(&env, "C:\\photos").expect("listing");
+        let expected = order.map(|name| format!("C:\\photos\\{name}.jpg"));
+        assert_eq!(listed_paths(&found), expected, "{mode:?}");
+        assert_eq!(found.explorer_order, explorer, "{mode:?}");
+    }
+}
+
+#[test]
+fn a_listing_counts_what_could_not_be_read() {
+    let env = mixed_folder();
+    env.fs
+        .skipped_to_report
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(SkippedEntry {
+            path: PathBuf::from("C:\\photos\\locked.jpg"),
+            reason: "locked".to_owned(),
+            kind: SkippedKind::FileUnreadable,
+        });
+
+    assert_eq!(listing(&env, "C:\\photos").expect("listing").skipped, 1);
+}
+
+#[test]
+fn a_listing_of_a_missing_or_blank_folder_is_an_error() {
+    let env = Env::new();
+
+    let missing = listing(&env, "C:\\gone");
+    assert!(
+        matches!(missing, Err(FolderLoadError::DirectoryNotFound { .. })),
+        "{missing:?}"
+    );
+    let blank = listing(&env, "  ");
+    assert!(matches!(blank, Err(FolderLoadError::BlankFolder)), "{blank:?}");
 }

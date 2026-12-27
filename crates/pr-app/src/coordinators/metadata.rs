@@ -38,12 +38,13 @@ use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::index::LibraryFollow;
 use pr_core::metadata::{
-    BackupStore, BackupUsage, LabelNames, Replaced, SettingsBlock, SettingsExpected, SettingsRefusal, SettingsWrite,
-    SidecarError, SidecarWriter, TargetRefusal, TextField, TextValues, WriteOutcome, XmpChange, XmpError, XmpMetadata,
-    metadata_key, read, read_jpeg_xmp, read_photo_sidecar, settings_target, sidecar_target,
+    BackupStore, BackupUsage, Flag, LabelNames, Rating, Replaced, SettingsBlock, SettingsExpected, SettingsRefusal,
+    SettingsWrite, SidecarError, SidecarWriter, TargetRefusal, TextField, TextValues, WriteOutcome, XmpChange,
+    XmpError, XmpMetadata, metadata_key, read, read_jpeg_xmp, read_photo_sidecar, settings_target, sidecar_target,
+    try_read_jpeg_xmp,
 };
 use pr_core::settings::metadata_settings::{MetadataSettings, MetadataSettingsFile, MetadataTemplate};
-use pr_core::text::dotnet_path::get_file_name;
+use pr_core::text::dotnet_path::{get_directory_name, get_file_name, get_file_name_without_extension};
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 
 use crate::coordinators::collection_paths::mark_library_later;
@@ -185,6 +186,81 @@ fn shown_values(
         // A document the parser refuses shows nothing: what it held before is not on disk any more.
         Some(bytes) => Some(read(&bytes, &names()).unwrap_or_default()),
     }
+}
+
+/// What the app shows for `photo` with these settings, for a process without a window: the sidecar first, else (with
+/// `jpeg_xmp`) the XMP inside a JPEG. `None` when it cannot be read now.
+pub fn shown_photo_values(fs: &dyn FileSystem, photo: &str, settings: &MetadataSettings) -> Option<XmpMetadata> {
+    shown_values(fs, photo, settings.jpeg_xmp, || settings.label_names.clone())
+}
+
+/// Why [`SettingsMetadataWriter::write_sidecar_only`] saved nothing.
+#[derive(Debug)]
+pub enum SidecarOnlyFailure {
+    /// The value to remove is held only inside the JPEG.
+    ValueInJpeg,
+    /// The JPEG's values could not be taken over.
+    JpegUnreadable(io::Error),
+    Metadata(MetadataFailure),
+}
+
+impl From<MetadataFailure> for SidecarOnlyFailure {
+    fn from(failure: MetadataFailure) -> Self {
+        Self::Metadata(failure)
+    }
+}
+
+/// Holds no path, so it can be logged.
+impl fmt::Display for SidecarOnlyFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::ValueInJpeg => "the value to remove is held only inside the JPEG",
+            Self::JpegUnreadable(_) => "the values inside the JPEG could not be taken over",
+            Self::Metadata(_) => "the sidecar was not written",
+        })
+    }
+}
+
+impl std::error::Error for SidecarOnlyFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::JpegUnreadable(error) => Some(error),
+            Self::ValueInJpeg | Self::Metadata(_) => None,
+        }
+    }
+}
+
+/// Whether `values` show something that the clearing `change` would remove.
+fn shows(values: &XmpMetadata, change: &XmpChange) -> bool {
+    match change {
+        XmpChange::Rating(_) => values.rating.is_some_and(|rating| rating != Rating::UNRATED),
+        XmpChange::Flag(_) => values.flag.is_some_and(|flag| flag != Flag::Unflagged),
+        XmpChange::Label(_) => values.label.is_some(),
+        XmpChange::Keywords(edit) => edit
+            .remove
+            .iter()
+            .any(|word| values.keywords.iter().any(|held| eq_ignore_case(held, word))),
+        XmpChange::Text(edit) => values
+            .text
+            .as_deref()
+            .is_some_and(|text| edit.set.iter().any(|&(field, _)| !text.get(field).is_empty())),
+    }
+}
+
+/// The first JPEG with the base name of `photo` in its folder.
+fn jpeg_beside(fs: &dyn FileSystem, photo: &str) -> io::Result<Option<String>> {
+    let Some(directory) = get_directory_name(photo) else {
+        return Ok(None);
+    };
+    let base = get_file_name_without_extension(photo);
+    Ok(fs
+        .enumerate_files(Path::new(&directory), &format!("{base}.*"))?
+        .into_iter()
+        .filter_map(|path| path.into_os_string().into_string().ok())
+        .find(|path| {
+            extension_in(JPEG_EXTENSIONS, get_extension(path))
+                && eq_ignore_case(get_file_name_without_extension(path), base)
+        }))
 }
 
 /// The production [`MetadataWriter`]: the sidecar rules of `pr_core::metadata` over the safe writer.
@@ -659,6 +735,72 @@ impl SettingsMetadataWriter {
             self.file_system.create_directory(folder)?;
         }
         file.save(self.file_system.as_ref(), &self.settings_file)
+    }
+}
+
+impl SettingsMetadataWriter {
+    /// One change for a process other than the app's window: only the sidecar is written, never the JPEG (no path here
+    /// calls `write_jpeg_stamped`). The settings file alone decides; a switch chosen in this object is not consulted.
+    ///
+    /// `jpeg` is the JPEG shown together with `photo`: `photo` itself for a JPEG, else that of its pair. With
+    /// `jpegXmp` on and no sidecar yet, a new one starts with the values inside it, so that it hides none of them; a
+    /// removal of a value that only the JPEG holds is refused. With `None` (a listing that keeps RAW and JPEG apart)
+    /// the JPEG of the same base name is looked for, because it shows the new sidecar as well.
+    pub fn write_sidecar_only(
+        &self,
+        photo: &str,
+        change: &XmpChange,
+        jpeg: Option<&str>,
+    ) -> Result<Replaced, SidecarOnlyFailure> {
+        let file = self.load();
+        if !file.is_writable() {
+            return Err(MetadataFailure::SettingsNotUnderstood.into());
+        }
+        if !file.settings.rating_enabled {
+            return Err(MetadataFailure::SwitchedOff.into());
+        }
+        let file_system = self.file_system.as_ref();
+        let target = sidecar_target(file_system, photo)
+            .map_err(MetadataFailure::Folder)?
+            .map_err(MetadataFailure::Refused)?;
+        let jpeg_xmp = file.settings.jpeg_xmp;
+        let names = file.settings.label_names.clone();
+        let jpeg = if !jpeg_xmp || file_system.file_exists(&target.sidecar) {
+            None
+        } else if let Some(jpeg) = jpeg {
+            Some(jpeg.to_owned())
+        } else {
+            jpeg_beside(file_system, photo).map_err(MetadataFailure::Folder)?
+        };
+        let seed = match jpeg {
+            Some(jpeg) => {
+                let values = match try_read_jpeg_xmp(file_system, &jpeg, &names) {
+                    Ok(values) => values,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => XmpMetadata::default(),
+                    Err(error) => return Err(SidecarOnlyFailure::JpegUnreadable(error)),
+                };
+                if values.keywords_refused {
+                    return Err(SidecarOnlyFailure::JpegUnreadable(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "the keywords are not understood",
+                    )));
+                }
+                if change.clears() {
+                    return if shows(&values, change) {
+                        Err(SidecarOnlyFailure::ValueInJpeg)
+                    } else {
+                        Ok(Replaced::Nothing)
+                    };
+                }
+                values
+            }
+            None => XmpMetadata::default(),
+        };
+        self.sidecars(file.settings)
+            .writer
+            .write_seeded(&target.image, &target.sidecar, change, &names, None, &seed)
+            .map(|(_, replaced)| replaced)
+            .map_err(|error| MetadataFailure::Sidecar(error).into())
     }
 }
 
