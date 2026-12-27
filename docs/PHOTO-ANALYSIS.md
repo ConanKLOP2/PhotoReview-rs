@@ -82,8 +82,22 @@ The **limit per run** is 0.50, 1 (default), 2 or 5 USD; a click on it takes the 
 above it is not asked about. During a run, a request goes out only if the money spent plus the most that request could
 cost still fits, so a run near the limit can stop a few photos early. That "most" (about $0.10 per photo with Opus 5.6)
 includes a tenth extra in case the workspace runs inference inside the US; the estimates above do not, and the actual
-cost does when the answer says so. The limit covers one run, not a day or a month: the spending limit in the Console is
-the real guard.
+cost does when the answer says so.
+
+The **limit per month** is 5, 10, 20 (default), 50 USD or none; a click on it takes the next value. Another amount can be
+written by hand as `monthLimitCents` in `analysis-settings.json` (0 is no limit); it is used as written. The month is the
+calendar month in UTC. Before each request, and before it is sent again after an attempt that may have been billed, the
+most it could cost is written into `analysis-spending.json`; it is not sent when that would pass the limit (spent, not
+confirmed and reserved amounts together) or cannot be written. This holds with no limit too: nothing is paid for that
+cannot be recorded. The panel shows what this month holds, and the question before a run repeats it and, for a
+description, gives the estimate with each cheaper model.
+
+The record is this PC's own count from the prices above, not the bill:
+
+- Other PCs, and other tools that use the same key, are not counted. The spending limit in the Console is the real guard.
+- Deleting `analysis-spending.json` starts the count again.
+- A window closed, or a program ended, while a request is on its way can leave its amount as "not confirmed" until the
+  month ends. Raise the limit to go on.
 
 A request that was sent can be billed even if you press **Stop** or the connection is lost. A request that got no answer
 is not sent again, and neither is one that ended in a gateway or server timeout. A busy answer or another server error
@@ -135,7 +149,8 @@ clicked, and a ranking with none left is hidden.
 
 ## Stored on this PC
 
-In `%LOCALAPPDATA%\PhotoReviewRs`: `analysis-settings.json` (on or off, model, limit) and `analysis-results.json`
+In `%LOCALAPPDATA%\PhotoReviewRs`: `analysis-settings.json` (on or off, model, limits), `analysis-spending.json`
+(amounts and request counts of the last 24 months, and reservations; no paths, texts or key) and `analysis-results.json`
 (descriptions by photo path, at most 2000, plain text, no pictures). A result is shown while the file keeps its size and
 time, and follows a rename or Move made in PhotoReview, and its Undo. Comparisons are not stored. Delete with
 **Delete this result** or **Delete all stored results**; keywords, stars, titles and captions already written stay.
@@ -179,6 +194,9 @@ If `analysis-results.json` cannot be used:
 | The request was refused. Possible reasons: ... / (status N) | Credit, a spending limit or retention; try another model; check `ANTHROPIC_WORKSPACE_ID`. |
 | The service is busy... | Try again later. |
 | Stopped at the limit of X. | Run the rest again, or raise the limit. |
+| The month limit of X has no room for the next request: Y spent, up to Z not confirmed. Nothing was sent. / The run stopped. | The next request does not fit this month. Raise the limit per month, or wait for the next month (UTC). |
+| This month (UTC): X of Y / Up to Z more is not confirmed. | What this PC recorded this month. |
+| The spending record (analysis-spending.json) is kept busy by another window / is damaged / is from a newer version / cannot be read or written. | Nothing more is sent. Try again; rename or remove a damaged file (the count starts again), or fix its access. |
 | Stopped after three failures in a row. / The analysis failed. | Try again later. |
 | The analysis was switched off or its model was changed... | The run stopped for that reason. |
 | N descriptions could not be saved... | They are kept until the window is closed. |

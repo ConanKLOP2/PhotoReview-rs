@@ -9,6 +9,7 @@ use pr_app::coordinators::reduced_picture::{ReducedPicture, ReducedPictureError,
 use pr_app::misc::app_log::AppLog;
 use pr_app::viewmodels::main::MainViewModel;
 use pr_core::library::analysis_results::AnalysisResults;
+use pr_core::library::analysis_spending::AnalysisSpending;
 use pr_core::sync::CancelToken;
 use pr_platform_win::credentials::WindowsSecretSource;
 use pr_platform_win::http::WinHttpMessagesTransport;
@@ -59,6 +60,10 @@ pub fn connect_analysis(view_model: &mut MainViewModel, services: &SharedService
         results: Arc::new(AnalysisResults::new(
             Arc::clone(&file_system),
             services.paths().analysis_results_file(),
+        )),
+        spending: Arc::new(AnalysisSpending::new(
+            Arc::clone(&file_system),
+            services.paths().analysis_spending_file(),
         )),
         settings: Arc::new(FileAnalysisSettings::new(
             Arc::clone(&file_system),

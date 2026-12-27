@@ -3,9 +3,10 @@
 
 use super::{fixed, is_vietnamese, pick_with as pick};
 use pr_core::analysis::consent::{AnalysisQuestion, JobRefusal};
-use pr_core::analysis::models::AnalysisModel;
+use pr_core::analysis::models::{AnalysisKind, AnalysisModel, PRICES_AS_OF, estimate};
 use pr_core::analysis::secret::{SecretKind, SecretProblem};
 use pr_core::analysis::transport::ApiProblem;
+use pr_core::library::analysis_spending::MonthSpending;
 use pr_core::library::json_store::StoreError;
 
 use crate::coordinators::analysis::{ItemFailure, ResultsProblem, RunEnd, RunStage, StopReason};
@@ -48,8 +49,31 @@ fn source(code: &str, kind: SecretKind) -> String {
     }
 }
 
+/// The estimate of the same descriptions with each model that costs less.
+fn cheaper(code: &str, question: &AnalysisQuestion<'_>) -> String {
+    let job = question.job;
+    if job.kind != AnalysisKind::Describe {
+        return String::new();
+    }
+    AnalysisModel::ALL
+        .into_iter()
+        .filter(|model| model.input_price() < job.model.input_price())
+        .map(|model| {
+            let amount = estimate(job.kind, model, question.long_edge, job.items.len());
+            let amount = estimated(code, amount);
+            let name = model.name();
+            pick(
+                code,
+                || format!(" With {name}: {amount}."),
+                || format!(" Với {name}: {amount}."),
+            )
+        })
+        .collect()
+}
+
 /// The question before a run. `again`: how many of the photos have a result already and are paid for once more.
-pub fn question(code: &str, question: &AnalysisQuestion<'_>, again: usize) -> String {
+/// `month`: the lines of [`month_lines`], empty while the record was not read.
+pub fn question(code: &str, question: &AnalysisQuestion<'_>, again: usize, month: &[String]) -> String {
     let n = question.job.items.len();
     let photos = if n == 1 { "photo" } else { "photos" };
     let again = if again == 0 {
@@ -68,6 +92,12 @@ pub fn question(code: &str, question: &AnalysisQuestion<'_>, again: usize) -> St
     let paid = source(code, question.job.secret);
     let estimate = estimated(code, question.estimate);
     let limit = money(code, question.job.limit);
+    let cheaper = cheaper(code, question);
+    let month = if month.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n{}", month.join("\n"))
+    };
     pick(
         code,
         || {
@@ -75,9 +105,9 @@ pub fn question(code: &str, question: &AnalysisQuestion<'_>, again: usize) -> St
                 "Send {n} {photos} to Anthropic ({host}) for analysis?{again}\n\nSent: a reduced copy of each photo (up to \
                  {edge} px, with your edits). No file names, dates or location. Everything visible in the pictures is \
                  sent, faces and documents included.\nModel: {model}.\nPaid with: {paid}.\nEstimated cost: \
-                 {estimate}. The run stops before it can cost more than {limit}. A request that was sent is billed \
+                 {estimate}.{cheaper} The run stops before it can cost more than {limit}. A request that was sent is billed \
                  even if you stop.\nAnthropic may keep what is sent for up to 30 days, and up to 2 years if its safety \
-                 systems flag it. Your organisation's agreement may differ."
+                 systems flag it. Your organisation's agreement may differ.{month}"
             )
         },
         || {
@@ -85,9 +115,9 @@ pub fn question(code: &str, question: &AnalysisQuestion<'_>, again: usize) -> St
                 "Gửi {n} ảnh tới Anthropic ({host}) để phân tích?{again}\n\nĐược gửi: bản thu nhỏ của từng ảnh (tối đa \
                  {edge} px, đã áp dụng chỉnh sửa). Không gửi tên tệp, ngày giờ hay vị trí. Mọi thứ nhìn thấy trong ảnh \
                  đều được gửi, kể cả khuôn mặt và giấy tờ.\nModel: {model}.\nTrả bằng: {paid}.\nChi phí ước tính: \
-                 {estimate}. Lượt chạy dừng trước khi có thể tốn hơn {limit}. Yêu cầu đã gửi vẫn bị tính tiền \
+                 {estimate}.{cheaper} Lượt chạy dừng trước khi có thể tốn hơn {limit}. Yêu cầu đã gửi vẫn bị tính tiền \
                  dù bạn bấm dừng.\nAnthropic có thể giữ dữ liệu đã gửi tới 30 ngày, và tới 2 năm nếu hệ thống an toàn \
-                 gắn cờ. Thoả thuận của tổ chức bạn có thể khác."
+                 gắn cờ. Thoả thuận của tổ chức bạn có thể khác.{month}"
             )
         },
     )
@@ -454,6 +484,83 @@ fn results_problem(code: &str, problem: ResultsProblem) -> String {
     }
 }
 
+/// An amount of the month limit; `None` is no limit.
+pub fn month_limit(code: &str, limit: Option<u64>) -> String {
+    match limit {
+        Some(limit) => money(code, limit),
+        None => fixed(code, "none", "không giới hạn"),
+    }
+}
+
+/// What the record of this month holds, against `limit`.
+pub fn month_lines(code: &str, month: MonthSpending, limit: Option<u64>) -> Vec<String> {
+    let spent = money(code, month.spent);
+    let mut lines = vec![match limit.map(|limit| money(code, limit)) {
+        Some(limit) => pick(
+            code,
+            || format!("This month (UTC): {spent} of {limit}"),
+            || format!("Tháng này (UTC): {spent} trên {limit}"),
+        ),
+        None => pick(
+            code,
+            || format!("This month (UTC): {spent}, no limit"),
+            || format!("Tháng này (UTC): {spent}, không giới hạn"),
+        ),
+    }];
+    if month.unconfirmed > 0 {
+        let unconfirmed = money(code, month.unconfirmed);
+        lines.push(pick(
+            code,
+            || format!("Up to {unconfirmed} more is not confirmed."),
+            || format!("Thêm tối đa {unconfirmed} chưa xác nhận."),
+        ));
+    }
+    lines
+}
+
+/// What the amounts of the month are worth.
+pub fn month_note(code: &str) -> String {
+    pick(
+        code,
+        || {
+            format!(
+                "Estimated from prices read {PRICES_AS_OF}, counted on this PC only. The Console has the real bill."
+            )
+        },
+        || format!("Ước tính theo giá đọc {PRICES_AS_OF}, chỉ tính trên máy này. Hoá đơn thật xem ở Console."),
+    )
+}
+
+pub fn month_unreadable(code: &str, problem: ResultsProblem) -> String {
+    let (english, vietnamese) = spending_reason(problem);
+    pick(
+        code,
+        || format!("The spending record (analysis-spending.json) {english}."),
+        || format!("Tệp ghi chi tiêu (analysis-spending.json) {vietnamese}."),
+    )
+}
+
+fn spending_reason(problem: ResultsProblem) -> (&'static str, &'static str) {
+    match problem {
+        ResultsProblem::Busy => ("is kept busy by another window", "đang bị cửa sổ khác giữ"),
+        ResultsProblem::Damaged => (
+            "is damaged; rename or remove it first",
+            "bị hỏng; hãy đổi tên hoặc xoá tệp trước",
+        ),
+        ResultsProblem::Newer => ("is from a newer version", "thuộc phiên bản mới hơn"),
+        ResultsProblem::Unreadable => ("cannot be read or written", "không đọc hoặc ghi được"),
+    }
+}
+
+/// What a refusal of the record led to: before the first request, or during the run.
+fn after_refusal(code: &str, sent: bool) -> String {
+    if sent {
+        fixed(code, "The run stopped.", "Đã dừng lượt chạy.")
+    } else {
+        fixed(code, "Nothing was sent.", "Chưa gửi gì.")
+    }
+}
+
 /// `None` when the user stopped the run: its end line says enough.
 pub fn stop(code: &str, reason: StopReason, limit: u64) -> Option<String> {
     Some(match reason {
@@ -473,6 +580,32 @@ pub fn stop(code: &str, reason: StopReason, limit: u64) -> Option<String> {
                 || format!("Stopped at the limit of {limit}."),
                 || format!("Đã dừng ở giới hạn {limit}."),
             )
+        }
+        StopReason::MonthLimit { month, limit, sent } => {
+            let limit = money(code, limit);
+            let spent = money(code, month.spent);
+            let unconfirmed = money(code, month.unconfirmed);
+            let after = after_refusal(code, sent);
+            pick(
+                code,
+                || {
+                    format!(
+                        "The month limit of {limit} has no room for the next request: {spent} spent, up to \
+                         {unconfirmed} not confirmed. {after}"
+                    )
+                },
+                || {
+                    format!(
+                        "Trần tháng {limit} không còn đủ cho yêu cầu tiếp theo: đã chi {spent}, tối đa {unconfirmed} \
+                         chưa xác nhận. {after}"
+                    )
+                },
+            )
+        }
+        StopReason::Spending { problem, sent } => {
+            let record = month_unreadable(code, problem);
+            let after = after_refusal(code, sent);
+            format!("{record} {after}")
         }
         StopReason::TooManyFailures => fixed(
             code,
@@ -680,6 +813,14 @@ pub fn limit_button(code: &str, limit: &str) -> String {
         code,
         || format!("Limit per run: {limit}"),
         || format!("Giới hạn mỗi lượt: {limit}"),
+    )
+}
+
+pub fn month_limit_button(code: &str, limit: &str) -> String {
+    pick(
+        code,
+        || format!("Limit per month: {limit}"),
+        || format!("Trần mỗi tháng: {limit}"),
     )
 }
 
