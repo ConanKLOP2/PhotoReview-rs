@@ -11,7 +11,7 @@
 //! one that was not.
 
 use std::collections::{HashMap, HashSet};
-use std::fmt::{self, Write as _};
+use std::fmt;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -48,23 +48,11 @@ impl LocalsKey {
 
     /// The key written by [`Self::to_hex`]; `None` for anything else than 64 lower-case hex digits.
     pub fn parse(text: &str) -> Option<Self> {
-        let digits = text.as_bytes();
-        if digits.len() != 64 || !digits.iter().all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f')) {
-            return None;
-        }
-        let mut hash = [0u8; 32];
-        for (byte, pair) in hash.iter_mut().zip(digits.chunks_exact(2)) {
-            *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
-        }
-        Some(Self(hash))
+        BlobKey::parse(text).map(|key| Self(key.0))
     }
 
     pub fn to_hex(self) -> String {
-        self.0.iter().fold(String::with_capacity(64), |mut text, byte| {
-            // Writing into a String cannot fail.
-            let _ = write!(text, "{byte:02x}");
-            text
-        })
+        BlobKey(self.0).to_hex()
     }
 }
 
@@ -416,10 +404,7 @@ fn key_of_file(path: &Path, extension: &str) -> Option<LocalsKey> {
 
 /// The pictures `locals` names, their keys written as those of the files here are.
 fn blobs_of(locals: &Locals) -> Vec<LocalsKey> {
-    locals
-        .blobs()
-        .filter_map(|(_, key, _)| LocalsKey::parse(&key.to_hex()))
-        .collect()
+    locals.blobs().map(|(_, key, _)| LocalsKey(key.0)).collect()
 }
 
 fn load(blobs: &BlobStore, key: BlobKey, kind: BlobKind) -> Result<Arc<Blob>, GetError> {

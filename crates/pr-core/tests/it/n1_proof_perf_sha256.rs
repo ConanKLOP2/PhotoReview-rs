@@ -1,7 +1,7 @@
-//! Run-proof that three `sha256` mutants in `diagnostics/perf.rs` are equivalent (`^` -> `|` in `ch`, and in each of the two `^` of `maj`).
+//! Run-proof that the `^` of SHA-256's `Ch` and `Maj` may be written `|`, plus a differential run behind `diagnostics::perf::path_id`.
 //! (1) Bit-level truth tables: the operators act per bit, so the 8 combinations of (x, y, z) bits as all-zero / all-one words plus 200 000 pseudo-random
-//! triples cover every `u32`. (2) A differential run of the real `sha256` (via `path_id`) against an independent textbook SHA-256 with equivalent
-//! formulas, for path lengths 0 to 300 and 3 000 random paths. Meant to PASS with the original code and each mutant (proof of equivalence, not a killer).
+//! triples cover every `u32`. (2) The SHA-256 reached through `path_id` against an independent textbook SHA-256 with equivalent
+//! formulas, for path lengths 0 to 300 and 3 000 random paths.
 
 #![cfg(windows)]
 

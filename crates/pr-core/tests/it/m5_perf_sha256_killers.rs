@@ -1,4 +1,4 @@
-//! Tests for the private `sha256` of `diagnostics/perf.rs`, reached through the public `path_id`. Expected ids are the first 8 bytes of
+//! Tests for the SHA-256 behind `diagnostics::perf::path_id`, reached through that public function. Expected ids are the first 8 bytes of
 //! SHA-256 over the upper-cased UTF-8 path (computed with Python `hashlib`). The lengths sit on the padding boundaries (55/56/63/64
 //! bytes in one block, 119/120/128 across blocks).
 

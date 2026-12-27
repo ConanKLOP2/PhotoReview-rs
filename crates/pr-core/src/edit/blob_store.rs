@@ -48,7 +48,7 @@ pub const MAX_BASE_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// The name of a stored content: the SHA-256 of its file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct BlobKey([u8; 32]);
+pub struct BlobKey(pub(super) [u8; 32]);
 
 impl BlobKey {
     /// The key written by [`Self::to_hex`]; `None` for anything else than 64 lower-case hex digits.
