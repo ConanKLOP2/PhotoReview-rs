@@ -435,14 +435,23 @@ impl MaskWeight {
                 inner,
             } => {
                 let (dx, dy) = (x - center.0, y - center.1);
-                let d = ((dx * cos + dy * sin) / radii.0).hypot((dy * cos - dx * sin) / radii.1);
-                // In this order a feather of 0 (`inner` 1) never divides by zero.
-                if d >= 1.0 {
+                let (u, v) = ((dx * cos + dy * sin) / radii.0, (dy * cos - dx * sin) / radii.1);
+                let square = u * u + v * v;
+                // Clear of both limits by far more than rounding, `hypot` cannot decide otherwise: it is left out.
+                if square > 1.000_001 {
                     0.0
-                } else if d <= *inner {
+                } else if square < inner * inner * 0.999_999 {
                     1.0
                 } else {
-                    1.0 - smooth((d - inner) / (1.0 - inner))
+                    let d = u.hypot(v);
+                    // In this order a feather of 0 (`inner` 1) never divides by zero.
+                    if d >= 1.0 {
+                        0.0
+                    } else if d <= *inner {
+                        1.0
+                    } else {
+                        1.0 - smooth((d - inner) / (1.0 - inner))
+                    }
                 }
             }
             WeightArea::Brush { source, size, mask } => sample_plane(mask, *size, *source, x, y),
