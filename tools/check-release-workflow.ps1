@@ -10,7 +10,7 @@ foreach ($line in $text -split "`n") {
     }
 }
 if ($text -match '(?m)^\s{2}(pull_request|push|schedule|pull_request_target):' -or $text -notmatch '(?m)^  workflow_dispatch:') { throw 'Release must be manual dispatch only' }
-foreach ($required in @('checks: read','contents: write','--verify-tag','build-test','continue-on-error: false','PHOTOREVIEW_RS_ISOLATE_CONFIG','fetch-release-native.ps1','verify-release-native.ps1','PHOTOREVIEW_RS_RELEASE','SHA256SUMS','cargo build --release --locked -p pr-ai-worker','cargo test -p pr-ai-worker --locked --test it -- exe_imports',"-ArgumentList 'check'",'cargo test -p pr-libraw -p pr-turbojpeg --locked -- --include-ignored')) {
+foreach ($required in @('checks: read','contents: write','--verify-tag','build-test','continue-on-error: false','PHOTOREVIEW_RS_ISOLATE_CONFIG','fetch-release-native.ps1','verify-release-native.ps1','PHOTOREVIEW_RS_RELEASE','SHA256SUMS','cargo build --release --locked -p pr-ai-worker','cargo test -p pr-ai-worker --locked --test it -- exe_imports','cargo build --release --locked -p pr-mcp','cargo test -p pr-mcp --locked --test exe_imports','Smoke MCP server',"'PhotoReviewAi.exe') -ArgumentList 'check'","'PhotoReviewMcp.exe') -ArgumentList 'check'",'cargo test -p pr-libraw -p pr-turbojpeg --locked -- --include-ignored')) {
     if (-not $text.Contains($required)) { throw "Missing release gate: $required" }
 }
 # Least privilege: the write token lives only in `publish`, which runs no repository code; `build` leaves no token in the checkout.

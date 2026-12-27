@@ -8,6 +8,7 @@ $root = Split-Path $PSScriptRoot
 if (Test-Path -LiteralPath $Destination) { throw 'Release destination must not exist (refusing stale files)' }
 $map = @{
     'PhotoReviewRs.exe'='target/release/PhotoReviewRs.exe'; 'PhotoReviewAi.exe'='target/release/PhotoReviewAi.exe';
+    'PhotoReviewMcp.exe'='target/release/PhotoReviewMcp.exe';
     'onnxruntime.dll'='native/x64/onnxruntime.dll'; 'DirectML.dll'='native/x64/DirectML.dll';
     'libraw.dll'='native/x64/libraw.dll'; 'turbojpeg.dll'='native/x64/turbojpeg.dll';
     'LibRaw-LICENSE.LGPL'='native/libraw/LICENSE.LGPL'; 'LibRaw-LICENSE.CDDL'='native/libraw/LICENSE.CDDL'; 'LibRaw-NOTICE.txt'='native/libraw/NOTICE.txt';

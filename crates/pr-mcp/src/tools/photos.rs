@@ -49,7 +49,7 @@ pub(super) fn list_spec() -> ToolSpec {
         LIST_NAME,
         "List photos",
         "Lists the photos of one visible folder with rating, flag, label and keywords, in PhotoReview's order. RAW and \
-JPEG of one shot are one photo.",
+JPEG of one shot are one photo when PhotoReview pairs them (see paired_path), else two.",
         json!({
             "type": "object",
             "properties": {
@@ -75,7 +75,7 @@ JPEG of one shot are one photo.",
             "type": "object",
             "properties": {
                 "folder": {"type": "string"},
-                "total": {"type": "integer"},
+                "total": {"type": "integer", "description": "All photos of the folder, also those a filter leaves out."},
                 "photos": {"type": "array", "items": {
                     "type": "object",
                     "properties": photo_properties(),
