@@ -6,6 +6,8 @@
 //! Delete keeps the member. A store that cannot be written is logged and never fails the file action; the failure is
 //! kept for the view model, which tells the user once the action is over (L8).
 //!
+//! The stacks of photos follow like the collections.
+//!
 //! The stored versions of the edits follow the same way, and a Copy also gives the new file its own copy of them.
 //! The index of the library folders follows the moves too; it notes them here ([`LibraryFollow`]) and
 //! marks its folders on a job of its own.
@@ -19,6 +21,7 @@ use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::index::LibraryFollow;
 use pr_core::library::json_store::StoreError;
+use pr_core::library::stacks::StackStore;
 use pr_core::model::FileOperationType;
 
 use crate::coordinators::file_actions::recycle::ExecOutcome;
@@ -104,6 +107,7 @@ pub(crate) fn mark_library_later(library: &Arc<LibraryFollow>, runner: &dyn Back
 #[derive(Clone)]
 pub(crate) struct CollectionFollower {
     pub store: Option<Arc<CollectionStore>>,
+    pub stacks: Option<Arc<StackStore>>,
     /// The versions of the edits, which are stored by path.
     pub versions: Option<Arc<EditStore>>,
     /// The index of the library folders, and where its folders are marked.
@@ -111,6 +115,7 @@ pub(crate) struct CollectionFollower {
     pub log: Arc<dyn Log>,
     pub failures: FollowFailures,
     pub version_failures: FollowFailures,
+    pub stack_failures: FollowFailures,
 }
 
 impl CollectionFollower {
@@ -133,6 +138,7 @@ impl CollectionFollower {
     /// After an Undo: `moves` are the paths it took files from and back to.
     pub fn follow(&self, moves: &PathKeyMap) {
         self.follow_collections(moves);
+        self.follow_stacks(moves);
         self.follow_versions(moves);
         self.follow_library(moves);
     }
@@ -141,6 +147,10 @@ impl CollectionFollower {
     /// over to the source, which kept its own.
     pub fn follow_undone(&self, operation: Option<FileOperationType>, moves: &PathKeyMap) {
         self.follow_collections(moves);
+        // The Undo of a Copy removes the copy; the source never left its stack.
+        if operation != Some(FileOperationType::Copy) {
+            self.follow_stacks(moves);
+        }
         if operation != Some(FileOperationType::Copy) {
             self.follow_versions(moves);
             self.follow_library(moves);
@@ -173,6 +183,24 @@ impl CollectionFollower {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(error.to_string());
+        }
+    }
+
+    /// A damaged or newer file is only logged, like the versions: it is never rewritten, so the user would be told
+    /// after every file action.
+    fn follow_stacks(&self, moves: &PathKeyMap) {
+        let Some(stacks) = &self.stacks else {
+            return;
+        };
+        if let Err(error) = stacks.follow(moves) {
+            self.log
+                .error(&format!("Stacks did not follow a moved file: {error}"), None);
+            if !matches!(error, StoreError::Damaged | StoreError::Newer) {
+                self.stack_failures
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(error.to_string());
+            }
         }
     }
 
