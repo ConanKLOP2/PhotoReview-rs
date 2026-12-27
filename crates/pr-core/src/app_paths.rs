@@ -131,6 +131,11 @@ impl AppPaths {
         self.user_root().join("analysis-results.json")
     }
 
+    /// Rust-only: what the photo analysis spent, month by month.
+    pub fn analysis_spending_file(&self) -> PathBuf {
+        self.user_root().join("analysis-spending.json")
+    }
+
     /// Rust-only: layout choice and panel flags, next to `config.json`.
     pub fn workspace_file(&self) -> PathBuf {
         self.config_file
@@ -258,9 +263,15 @@ mod tests {
                 p.mcp_settings_file(),
                 p.analysis_settings_file(),
                 p.analysis_results_file(),
+                p.analysis_spending_file(),
             ]
         };
-        let names = ["mcp-settings.json", "analysis-settings.json", "analysis-results.json"];
+        let names = [
+            "mcp-settings.json",
+            "analysis-settings.json",
+            "analysis-results.json",
+            "analysis-spending.json",
+        ];
         let app = local().join("PhotoReviewRs");
         let normal = AppPaths::new(&local(), None, false);
         assert_eq!(files(&normal), names.map(|name| app.join(name)));

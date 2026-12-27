@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pr_app::coordinators::analysis::{
-    AnalysisBackend, AnalysisSettingChange, AnalysisSettingsStore, FileAnalysisSettings, RunEnd, RunEvent, TokenWait,
+    AnalysisBackend, AnalysisSettingChange, AnalysisSettingsStore, FileAnalysisSettings, ResultsProblem, RunEnd,
+    RunEvent, StopReason, TokenWait,
 };
 use pr_app::coordinators::develop::EditLook;
 use pr_app::coordinators::metadata::SettingsMetadataWriter;
@@ -32,6 +33,7 @@ use pr_core::analysis::secret::{Secret, SecretKind, SecretProblem, SecretSource}
 use pr_core::analysis::transport::{ApiResponse, AuthorizedRequest, MessagesTransport, SendFailure};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::analysis_results::AnalysisResults;
+use pr_core::library::analysis_spending::{AnalysisSpending, MonthSpending};
 use pr_core::library::json_store::StoreError;
 use pr_core::library::meta::{ExifMeta, XmpMeta};
 use pr_core::metadata::{
@@ -259,6 +261,10 @@ impl Rig {
             results_files,
             env.root.join("analysis-results.json"),
         ));
+        let spending = Arc::new(AnalysisSpending::new(
+            Arc::clone(&file_system),
+            env.root.join("analysis-spending.json"),
+        ));
         let transport: Arc<Transport> = Arc::default();
         let pictures: Arc<Pictures> = Arc::default();
         let secrets = Arc::new(Secrets(Mutex::new(Ok(Some(SecretKind::Environment)))));
@@ -268,6 +274,7 @@ impl Rig {
             pictures: pictures.clone(),
             file_system,
             results: results.clone(),
+            spending,
             settings: settings.clone(),
             clock: Arc::new(FakeClock::new()),
             wait: Arc::new(TokenWait),
@@ -1907,5 +1914,140 @@ fn all_titles_and_captions_leave_the_title_inside_the_jpeg_for_the_raw_too() {
         rig.env.vm.analysis_apply_all_text();
         rig.env.settle();
         assert_eq!(texts(&rig, 0), pair("", "Two boats."), "both in the run: {both}");
+    }
+}
+
+/// The lines about this month and the month limit, as the panel has them.
+fn month_of(rig: &Rig) -> (String, Vec<String>) {
+    match rig.view().state {
+        AnalysisViewState::Ready { month_limit, month, .. } => (month_limit, month),
+        state => panic!("not ready: {state:?}"),
+    }
+}
+
+#[test]
+fn the_month_is_told_in_the_panel_and_the_question_and_read_again_after_a_run() {
+    for (vietnamese, before, after, note, cheaper) in [
+        (
+            false,
+            "This month (UTC): $0.00 of $20.00",
+            "This month (UTC): $0.02 of $20.00",
+            "Estimated from prices read 2026-12, counted on this PC only. The Console has the real bill.",
+            [
+                "With Claude Sonnet 5.6: about $0.03.",
+                "With Claude Haiku 5.5: less than $0.01.",
+            ],
+        ),
+        (
+            true,
+            "Tháng này (UTC): 0,00 USD trên 20,00 USD",
+            "Tháng này (UTC): 0,02 USD trên 20,00 USD",
+            "Ước tính theo giá đọc 2026-12, chỉ tính trên máy này. Hoá đơn thật xem ở Console.",
+            [
+                "Với Claude Sonnet 5.6: khoảng 0,03 USD.",
+                "Với Claude Haiku 5.5: dưới 0,01 USD.",
+            ],
+        ),
+    ] {
+        let mut rig = Rig::new(&["a.jpg", "b.jpg"]);
+        rig.env.format.use_language(vietnamese);
+        rig.show();
+        rig.env.vm.select_all_shown();
+        assert_eq!(month_of(&rig).1, [before, note]);
+
+        rig.describe();
+        let question = &rig.questions()[0].1;
+        assert!(question.contains(before), "{question}");
+        for part in cheaper {
+            assert!(question.contains(part), "{part}: {question}");
+        }
+        // Two answers of 1000 input and 100 output tokens are 1.2 cents, rounded up.
+        assert_eq!(month_of(&rig).1, [after, note]);
+    }
+}
+
+#[test]
+fn the_month_limit_button_goes_round_the_listed_limits() {
+    let mut rig = Rig::shown(&["a.jpg"]);
+    assert_eq!(month_of(&rig).0, "$20.00");
+    for (cents, shown) in [(5000, "$50.00"), (0, "none"), (500, "$5.00"), (1000, "$10.00")] {
+        rig.env.vm.analysis_cycle_month_limit();
+        rig.env.settle();
+        assert_eq!(rig.settings.load().settings.month_limit_cents, cents);
+        assert_eq!(month_of(&rig).0, shown);
+    }
+
+    // An amount that is not listed goes on to the next higher one, above them all to no limit.
+    for (written, next) in [(300, 500), (9000, 0)] {
+        let mut rig = Rig::new(&["a.jpg"]);
+        rig.settings
+            .change(&AnalysisSettingChange::MonthLimitCents(written))
+            .expect("saved");
+        rig.show();
+        rig.env.vm.analysis_cycle_month_limit();
+        rig.env.settle();
+        assert_eq!(rig.settings.load().settings.month_limit_cents, next);
+    }
+}
+
+#[test]
+fn a_run_the_month_limit_refuses_says_so_in_both_languages() {
+    let mut rig = Rig::new(&["a.jpg"]);
+    rig.settings
+        .change(&AnalysisSettingChange::MonthLimitCents(1))
+        .expect("saved");
+    rig.show();
+    rig.describe();
+    assert_eq!(rig.calls(), 0);
+    let note = rig.view().note.expect("a note");
+    let refused = "The month limit of $0.01 has no room for the next request: $0.00 spent, up to $0.00 not confirmed. Nothing was sent.";
+    assert!(note.starts_with(refused), "{note}");
+
+    let month = MonthSpending {
+        spent: 10_000_000,
+        unconfirmed: 20_000_000,
+    };
+    let reason = |sent| StopReason::MonthLimit {
+        month,
+        limit: 30_000_000,
+        sent,
+    };
+    assert_eq!(
+        analysis_texts::stop("en", reason(true), 0).as_deref(),
+        Some(
+            "The month limit of $0.03 has no room for the next request: $0.01 spent, up to $0.02 not confirmed. The run stopped."
+        )
+    );
+    assert_eq!(
+        analysis_texts::stop("vi", reason(false), 0).as_deref(),
+        Some(
+            "Trần tháng 0,03 USD không còn đủ cho yêu cầu tiếp theo: đã chi 0,01 USD, tối đa 0,02 USD chưa xác nhận. Chưa gửi gì."
+        )
+    );
+    assert_eq!(
+        analysis_texts::month_lines("en", month, None),
+        [
+            "This month (UTC): $0.01, no limit",
+            "Up to $0.02 more is not confirmed."
+        ]
+    );
+    assert_eq!(
+        analysis_texts::month_lines("vi", month, None),
+        [
+            "Tháng này (UTC): 0,01 USD, không giới hạn",
+            "Thêm tối đa 0,02 USD chưa xác nhận."
+        ]
+    );
+    for problem in [
+        ResultsProblem::Busy,
+        ResultsProblem::Damaged,
+        ResultsProblem::Newer,
+        ResultsProblem::Unreadable,
+    ] {
+        for code in ["en", "vi"] {
+            let reason = StopReason::Spending { problem, sent: false };
+            let text = analysis_texts::stop(code, reason, 0).expect("a text");
+            assert!(text.contains("analysis-spending.json"), "{text}");
+        }
     }
 }

@@ -45,8 +45,10 @@ fn a_missing_file_is_off_with_the_defaults_and_writable() {
             enabled: false,
             model: AnalysisModel::Opus56,
             run_limit_cents: 100,
+            month_limit_cents: 2000,
         }
     );
+    assert_eq!(loaded.settings.month_limit_nano(), Some(20_000_000_000));
     assert_eq!(loaded.settings.limit_nano(), 1_000_000_000);
     assert!(loaded.is_writable());
     assert!(!f.file.exists());
@@ -54,7 +56,10 @@ fn a_missing_file_is_off_with_the_defaults_and_writable() {
     loaded.save(&PhysicalFileSystem, &f.file).expect("save");
     assert_eq!(
         f.saved(),
-        json!({"version": 1, "enabled": false, "model": "claude-opus-5-6", "runLimitCents": 100})
+        json!({
+            "version": 1, "enabled": false, "model": "claude-opus-5-6",
+            "runLimitCents": 100, "monthLimitCents": 2000,
+        })
     );
 }
 
@@ -68,6 +73,7 @@ fn saved_settings_load_again() {
                 enabled: true,
                 model,
                 run_limit_cents: limit,
+                month_limit_cents: 500,
             };
             file.save(&PhysicalFileSystem, &f.file).expect("save");
             assert_eq!(f.load().settings, file.settings);
@@ -77,7 +83,7 @@ fn saved_settings_load_again() {
 
 #[test]
 fn a_file_that_is_not_understood_is_off_and_is_not_overwritten() {
-    let contents: [&[u8]; 12] = [
+    let contents: [&[u8]; 15] = [
         b"not json",
         b"[]",
         br#"{"version":2,"enabled":true}"#,
@@ -89,6 +95,9 @@ fn a_file_that_is_not_understood_is_off_and_is_not_overwritten() {
         br#"{"version":1,"enabled":true,"runLimitCents":-1}"#,
         br#"{"version":1,"enabled":true,"runLimitCents":150.5}"#,
         br#"{"version":1,"enabled":true,"model":null}"#,
+        br#"{"version":1,"enabled":true,"monthLimitCents":"2000"}"#,
+        br#"{"version":1,"enabled":true,"monthLimitCents":-1}"#,
+        br#"{"version":1,"enabled":true,"monthLimitCents":null}"#,
         b"{\"version\":1,\"enabled\":true,\"note\":\"\xFF\"}",
     ];
     for content in contents {
@@ -152,6 +161,30 @@ fn a_limit_outside_the_list_falls_to_the_lower_one() {
     file.settings.run_limit_cents = 499;
     file.save(&PhysicalFileSystem, &f.file).expect("save");
     assert_eq!(f.saved()["runLimitCents"], 200);
+}
+
+#[test]
+fn a_month_limit_is_used_as_written_and_only_zero_is_no_limit() {
+    let f = Fixture::new();
+    for (written, nano) in [
+        (0_u64, None),
+        (1, Some(10_000_000)),
+        (300, Some(3_000_000_000)),
+        (500, Some(5_000_000_000)),
+        (1_000_000, Some(10_000_000_000_000)),
+        (u64::MAX, Some(u64::MAX)),
+    ] {
+        f.put(json!({"version": 1, "monthLimitCents": written}).to_string().as_bytes());
+        let mut loaded = f.load();
+        assert!(loaded.is_writable(), "{written}");
+        assert_eq!(loaded.settings.month_limit_cents, written);
+        assert_eq!(loaded.settings.month_limit_nano(), nano, "{written}");
+
+        // Saving another setting keeps it.
+        loaded.settings.enabled = true;
+        loaded.save(&PhysicalFileSystem, &f.file).expect("save");
+        assert_eq!(f.saved()["monthLimitCents"], written);
+    }
 }
 
 #[test]

@@ -42,6 +42,7 @@ const SPENT: u32 = 0x3000_0014;
 const MODEL_LINE: u32 = 0x3000_0015;
 const SET_TEXT: u32 = 0x3000_0016;
 const ALL_TEXT: u32 = 0x3000_0017;
+const MONTH_LIMIT: u32 = 0x3000_0018;
 
 /// The wrapped texts, three indexes each, see [`block`].
 const DAMAGED: u32 = 0;
@@ -64,6 +65,8 @@ const RESULTS_PROBLEM: u32 = 15;
 const HELP: u32 = 100;
 /// Plus the place in the ranking.
 const REASON: u32 = 200;
+/// Plus the place of the line about this month.
+const MONTH: u32 = 20;
 
 /// The box of a check row and its gap, DIP.
 const CHECK_INSET: f64 = 18.0;
@@ -84,6 +87,7 @@ pub enum Action {
     CheckAgain,
     Model(AnalysisModel),
     Limit,
+    MonthLimit,
     Describe,
     Compare,
     Stop,
@@ -209,6 +213,8 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             model,
             price,
             limit,
+            month_limit,
+            month,
         } => {
             let full = analysis_texts::model_button(&language, model.name(), *model);
             // The maker's name goes first when the prices would not fit beside the whole name.
@@ -222,6 +228,11 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             button(out, MODEL, shown, true);
             out.tooltip(MODEL, format!("{full}\n{}", text(PanelText::ModelTip)));
             button(out, LIMIT, analysis_texts::limit_button(&language, limit), true);
+            let monthly = analysis_texts::month_limit_button(&language, month_limit);
+            button(out, MONTH_LIMIT, monthly, true);
+            for (at, line) in (MONTH..).zip(month) {
+                whole(out, at, line);
+            }
             wrapped(out, PRICE, price);
             let rect = out.row(ROW);
             let kind = ItemKind::Primary {
@@ -380,6 +391,7 @@ pub fn action(outcome: &Outcome, _item: Option<RectD>, snapshot: &Snapshot) -> O
             _ => None,
         },
         LIMIT => Some(Action::Limit),
+        MONTH_LIMIT => Some(Action::MonthLimit),
         DESCRIBE => Some(Action::Describe),
         COMPARE => match view.state {
             AnalysisViewState::Ready { count, .. } => comparable(count).then_some(Action::Compare),
@@ -421,6 +433,7 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
         Action::CheckAgain => vm.analysis_check_key(),
         Action::Model(model) => vm.analysis_set_model(*model),
         Action::Limit => vm.analysis_cycle_limit(),
+        Action::MonthLimit => vm.analysis_cycle_month_limit(),
         Action::Describe => vm.analysis_start(AnalysisKind::Describe),
         Action::Compare => vm.analysis_start(AnalysisKind::Compare),
         Action::Stop => vm.analysis_cancel(),

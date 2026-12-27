@@ -96,6 +96,7 @@ mod lens_database;
 mod lens_match;
 mod lens_profile;
 mod library_analysis_results;
+mod library_analysis_spending;
 mod library_collections;
 mod library_follow;
 mod library_index;

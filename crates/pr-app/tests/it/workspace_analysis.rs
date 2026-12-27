@@ -48,6 +48,8 @@ fn ready(count: usize) -> AnalysisViewState {
         model: AnalysisModel::Opus56,
         price: "Estimated cost: about $0.06".to_owned(),
         limit: "$1.00".to_owned(),
+        month_limit: "$20.00".to_owned(),
+        month: Vec::new(),
     }
 }
 
@@ -239,6 +241,7 @@ fn each_state_gives_its_rows() {
         [
             "Claude Opus 5.6 ($4 in, $20 out)",
             "Limit per run: $1.00",
+            "Limit per month: $20.00",
             "Describe this photo",
             "Compare 1 photo",
             "Turn off",
@@ -291,6 +294,7 @@ fn clicks_map_to_their_commands() {
         Some(Action::Model(AnalysisModel::Sonnet56))
     );
     assert_eq!(clicked(&ready, "Limit per run: $1.00"), Some(Action::Limit));
+    assert_eq!(clicked(&ready, "Limit per month: $20.00"), Some(Action::MonthLimit));
     assert_eq!(clicked(&ready, "Describe 2 photos"), Some(Action::Describe));
     assert_eq!(clicked(&ready, "Compare 2 photos"), Some(Action::Compare));
     assert_eq!(clicked(&ready, "Turn off"), Some(Action::TurnOff));
@@ -301,6 +305,8 @@ fn clicks_map_to_their_commands() {
         model: AnalysisModel::Haiku55,
         price: String::new(),
         limit: "$1.00".to_owned(),
+        month_limit: "$20.00".to_owned(),
+        month: Vec::new(),
     }));
     assert_eq!(
         clicked(&last, "Claude Haiku 5.5 ($0.1 in, $0.5 out)"),
@@ -525,6 +531,8 @@ fn every_row_fits_a_narrow_column_in_both_languages() {
                 model,
                 price: analysis_texts::price_line(language, 60_000_000),
                 limit: analysis_texts::money(language, 10_000_000_000),
+                month_limit: analysis_texts::month_limit(language, None),
+                month: vec![analysis_texts::month_note(language)],
             }));
         }
         for (state, ratings) in states

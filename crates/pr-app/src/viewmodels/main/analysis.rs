@@ -19,9 +19,12 @@ use pr_core::analysis::transport::ApiProblem;
 use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_raw_path};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::analysis_results::StoredResult;
+use pr_core::library::analysis_spending::MonthSpending;
 use pr_core::library::json_store::StoreError;
 use pr_core::metadata::{KeywordEdit, Rating, TextEdit, TextField, XmpChange, metadata_key, parse_text};
-use pr_core::settings::analysis_settings::{AnalysisSettings, AnalysisSettingsFile, RUN_LIMITS_CENTS};
+use pr_core::settings::analysis_settings::{
+    AnalysisSettings, AnalysisSettingsFile, MONTH_LIMITS_CENTS, RUN_LIMITS_CENTS,
+};
 use pr_core::sync::CancelToken;
 use pr_core::text::untrusted::clean_text;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
@@ -31,8 +34,8 @@ use super::photo_info::PhotoInfoRead;
 use super::rating::NamedApply;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::analysis::{
-    AnalysisBackend, AnalysisSettingChange, ItemFailure, ItemOutcome, RunEnd, RunEvent, RunInput, RunStage, StopReason,
-    run,
+    AnalysisBackend, AnalysisSettingChange, ItemFailure, ItemOutcome, ResultsProblem, RunEnd, RunEvent, RunInput,
+    RunStage, StopReason, run,
 };
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::analysis_texts::{self, PanelText};
@@ -64,6 +67,8 @@ pub enum AnalysisEvent {
         load: u64,
         results: Result<Vec<StoredResult>, StoreError>,
     },
+    /// The spending record of this month was read, or cannot be.
+    Spending(Result<MonthSpending, StoreError>),
     /// Results asked to be deleted are still on the disk.
     NotForgotten,
     Key {
@@ -95,6 +100,10 @@ pub enum AnalysisViewState {
         model: AnalysisModel,
         price: String,
         limit: String,
+        /// The month limit, as an amount or "none".
+        month_limit: String,
+        /// What this PC spent this month; empty while the record was not read.
+        month: Vec<String>,
     },
     Running {
         done: usize,
@@ -177,6 +186,7 @@ enum StoreOp {
     LoadSettings,
     Change(AnalysisSettingChange),
     LoadResults(u64),
+    LoadSpending,
     Restat {
         path: String,
         before: FileStat,
@@ -198,7 +208,7 @@ enum StoreOp {
 
 impl StoreOp {
     fn writes(&self) -> bool {
-        !matches!(self, Self::LoadSettings | Self::LoadResults(_))
+        !matches!(self, Self::LoadSettings | Self::LoadResults(_) | Self::LoadSpending)
     }
 }
 
@@ -241,6 +251,10 @@ fn store_op(backend: &AnalysisBackend, op: StoreOp) -> Option<AnalysisEvent> {
         StoreOp::LoadResults(load) => {
             let results = backend.results.load();
             return Some(AnalysisEvent::Results { load, results });
+        }
+        StoreOp::LoadSpending => {
+            let month = backend.spending.month(backend.clock.utc_now());
+            return Some(AnalysisEvent::Spending(month));
         }
         StoreOp::Restat { path, before, after } => backend.results.restat(&path, &before, &after),
         StoreOp::Unmark {
@@ -378,6 +392,8 @@ pub(super) struct AnalysisState {
     results_asked: bool,
     /// The read of the results that counts, while it has not answered.
     results_load: Option<u64>,
+    /// This month as last read; `None` before the first read.
+    month: Option<Result<MonthSpending, ResultsProblem>>,
     running: Option<Running>,
     last_run: Vec<String>,
     comparison: Option<Compared>,
@@ -527,6 +543,8 @@ impl MainViewModel {
             self.analysis_store(StoreOp::LoadSettings);
         }
         self.analysis_load_results();
+        // Another window may have spent meanwhile.
+        self.analysis_store(StoreOp::LoadSpending);
         self.analysis_look_for_key(false)
     }
 
@@ -594,6 +612,7 @@ impl MainViewModel {
                 AnalysisSettingChange::Enabled(enabled) => file.settings.enabled = enabled,
                 AnalysisSettingChange::Model(model) => file.settings.model = model,
                 AnalysisSettingChange::RunLimitCents(cents) => file.settings.run_limit_cents = cents,
+                AnalysisSettingChange::MonthLimitCents(cents) => file.settings.month_limit_cents = cents,
             }
         }
         self.analysis.pending_settings = self.analysis.pending_settings.saturating_add(1);
@@ -622,6 +641,34 @@ impl MainViewModel {
             .find(|&limit| limit > current)
             .unwrap_or(lowest);
         self.analysis_change(AnalysisSettingChange::RunLimitCents(next))
+    }
+
+    /// The next of the month limits; "no limit" is the last one. An amount that is not listed is followed by the next
+    /// higher one.
+    pub fn analysis_cycle_month_limit(&mut self) -> ChangeSet {
+        let Some(file) = &self.analysis.settings else {
+            return ChangeSet::default();
+        };
+        let current = file.settings.month_limit_cents;
+        let next = MONTH_LIMITS_CENTS
+            .into_iter()
+            .find(|&limit| limit > current)
+            .unwrap_or(0);
+        self.analysis_change(AnalysisSettingChange::MonthLimitCents(next))
+    }
+
+    /// The lines of this month against the limit as it is set; empty while the record was not read.
+    fn analysis_month_lines(&self, code: &str) -> Vec<String> {
+        let limit = self
+            .analysis
+            .settings
+            .as_ref()
+            .and_then(|file| file.settings.month_limit_nano());
+        match self.analysis.month {
+            Some(Ok(month)) => analysis_texts::month_lines(code, month, limit),
+            Some(Err(problem)) => vec![analysis_texts::month_unreadable(code, problem)],
+            None => Vec::new(),
+        }
     }
 
     /// The note, also in the status line.
@@ -716,7 +763,7 @@ impl MainViewModel {
         };
         self.dialog_service.show_confirmation(
             &analysis_texts::question_title(&code),
-            &analysis_texts::question(&code, question, again),
+            &analysis_texts::question(&code, question, again, &self.analysis_month_lines(&code)),
         )
     }
 
@@ -903,6 +950,9 @@ impl MainViewModel {
                     }
                 }
             }
+            AnalysisEvent::Spending(month) => {
+                self.analysis.month = Some(month.map_err(|error| ResultsProblem::of(&error)));
+            }
             AnalysisEvent::NotForgotten => {
                 // What the disk still holds comes back.
                 let load = self.analysis.take_id();
@@ -1066,6 +1116,7 @@ impl MainViewModel {
         };
         self.analysis.note = Some(text);
         self.analysis.key_note = None;
+        self.analysis_store(StoreOp::LoadSpending);
         if self.analysis.results_problem.is_some() {
             self.analysis_load_results();
         }
@@ -1613,6 +1664,14 @@ impl MainViewModel {
                         model: settings.model,
                         price: analysis_texts::price_line(&code, likely),
                         limit: analysis_texts::money(&code, settings.limit_nano()),
+                        month_limit: analysis_texts::month_limit(&code, settings.month_limit_nano()),
+                        month: {
+                            let mut lines = self.analysis_month_lines(&code);
+                            if !lines.is_empty() {
+                                lines.push(analysis_texts::month_note(&code));
+                            }
+                            lines
+                        },
                     }
                 }
             }

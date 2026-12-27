@@ -23,8 +23,10 @@ use pr_core::analysis::transport::{ApiProblem, ApiResponse, AuthorizedRequest, M
 use pr_core::file_actions::undo::RewriteLog;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::analysis_results::AnalysisResults;
+use pr_core::library::analysis_spending::{AnalysisSpending, MonthSpending};
 use pr_core::sync::CancelToken;
 use pr_core::text::base64;
+use pr_core::time::DateTimeUtc;
 use pr_test_support::{FakeClock, TempRoot};
 use serde_json::json;
 
@@ -97,6 +99,9 @@ struct Transport {
     change: Mutex<Option<(Arc<FileAnalysisSettings>, AnalysisSettingChange)>>,
     /// Damaged while the next call is on its way.
     damage: Mutex<Option<PathBuf>>,
+    /// Locked, as another window would, while the next call is on its way; let go by dropping `held`.
+    lock: Mutex<Option<PathBuf>>,
+    held: Mutex<Option<std::fs::File>>,
 }
 
 impl MessagesTransport for Transport {
@@ -109,6 +114,9 @@ impl MessagesTransport for Transport {
         }
         if let Some(path) = self.damage.lock().expect("damage").take() {
             std::fs::write(path, "[").expect("write");
+        }
+        if let Some(path) = self.lock.lock().expect("lock").take() {
+            *self.held.lock().expect("held") = Some(locked(&path));
         }
         let step = self.script.lock().expect("script").pop_front();
         match step.expect("a call that was not scripted") {
@@ -124,6 +132,18 @@ impl MessagesTransport for Transport {
             Step::Panic => panic!("the transport broke"),
         }
     }
+}
+
+/// The file held so that nobody else can open it.
+fn locked(path: &Path) -> std::fs::File {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        options.share_mode(0);
+    }
+    options.open(path).expect("lock file")
 }
 
 #[derive(Clone)]
@@ -234,6 +254,8 @@ struct Rig {
     wait: Arc<Wait>,
     settings: Arc<FileAnalysisSettings>,
     results: Arc<AnalysisResults>,
+    spending: Arc<AnalysisSpending>,
+    clock: Arc<FakeClock>,
     rewrites: RewriteLog,
     cancel: CancelToken,
 }
@@ -254,7 +276,13 @@ impl Rig {
             root.join("analysis-settings.json"),
         ));
         settings.change(&AnalysisSettingChange::Enabled(true)).expect("saved");
-        let results = Arc::new(AnalysisResults::new(file_system, root.join("analysis-results.json")));
+        let results = Arc::new(AnalysisResults::new(
+            Arc::clone(&file_system),
+            root.join("analysis-results.json"),
+        ));
+        // No wait, so that a held record is told at once.
+        let spending = AnalysisSpending::new(file_system, root.join("analysis-spending.json"));
+        let spending = Arc::new(spending.with_lock_wait(Duration::ZERO));
         let transport = Transport::default();
         transport.script.lock().expect("script").extend(script);
         Self {
@@ -266,6 +294,8 @@ impl Rig {
             wait: Arc::default(),
             settings,
             results,
+            spending,
+            clock: Arc::default(),
             rewrites: RewriteLog::default(),
             cancel: CancelToken::new(),
         }
@@ -297,18 +327,27 @@ impl Rig {
     }
 
     fn run_input(&self, input: RunInput) -> Vec<RunEvent> {
+        self.run_watched(input, &|_| {})
+    }
+
+    /// `watch` sees each event while the run is at it.
+    fn run_watched(&self, input: RunInput, watch: &dyn Fn(&RunEvent)) -> Vec<RunEvent> {
         let backend = AnalysisBackend {
             transport: self.transport.clone(),
             secrets: self.secrets.clone(),
             pictures: self.pictures.clone(),
             file_system: Arc::new(PhysicalFileSystem),
             results: self.results.clone(),
+            spending: self.spending.clone(),
             settings: self.settings.clone(),
-            clock: Arc::new(FakeClock::new()),
+            clock: self.clock.clone(),
             wait: self.wait.clone(),
         };
         let events = RefCell::new(Vec::new());
-        run(input, &backend, &self.cancel, &|event| events.borrow_mut().push(event));
+        run(input, &backend, &self.cancel, &|event| {
+            watch(&event);
+            events.borrow_mut().push(event);
+        });
         events.into_inner()
     }
 
@@ -322,6 +361,29 @@ impl Rig {
 
     fn describe(&self) -> Vec<RunEvent> {
         self.run_consent(self.consent(AnalysisKind::Describe, PLENTY))
+    }
+
+    fn watch(&self, watch: &dyn Fn(&RunEvent)) -> Vec<RunEvent> {
+        let input = RunInput {
+            consent: self.consent(AnalysisKind::Describe, PLENTY),
+            held: Vec::new(),
+            rewrites: self.rewrites.clone(),
+        };
+        self.run_watched(input, watch)
+    }
+
+    fn month_limit(&self, cents: u64) {
+        let change = AnalysisSettingChange::MonthLimitCents(cents);
+        self.settings.change(&change).expect("saved");
+    }
+
+    /// What the record holds of the month the clock is in.
+    fn month(&self) -> MonthSpending {
+        self.spending.month(self.clock.utc_now()).expect("readable")
+    }
+
+    fn record_file(&self) -> PathBuf {
+        self.root.join("analysis-spending.json")
     }
 
     fn calls(&self) -> usize {
@@ -1034,4 +1096,233 @@ fn the_log_line_holds_the_status_type_id_and_counts_only() {
         request_log_line(&answered, Some(usage)),
         "analysis request status=200 type=- id=- in=7 out=9"
     );
+}
+
+fn month(spent: u64, unconfirmed: u64) -> MonthSpending {
+    MonthSpending { spent, unconfirmed }
+}
+
+fn over(spent: u64, unconfirmed: u64, cents: u64, sent: bool) -> Option<StopReason> {
+    Some(StopReason::MonthLimit {
+        month: month(spent, unconfirmed),
+        limit: cents * 10_000_000,
+        sent,
+    })
+}
+
+#[test]
+fn a_request_is_in_the_record_before_it_is_sent_and_booked_after_it() {
+    let rig = Rig::new(2, vec![described(), described()]);
+    let at_send = RefCell::new(Vec::new());
+    rig.watch(&|event| {
+        if let RunEvent::Stage {
+            stage: RunStage::Sending,
+            ..
+        } = event
+        {
+            at_send.borrow_mut().push(rig.month());
+        }
+    });
+    assert_eq!(*at_send.borrow(), [month(0, WORST_ONE), month(PAID, WORST_ONE)]);
+    assert_eq!(rig.month(), month(2 * PAID, 0));
+}
+
+#[test]
+fn a_request_that_does_not_fit_the_month_is_not_sent() {
+    // One request at its most is a little under 10 cents.
+    let rig = Rig::new(2, Vec::new());
+    rig.month_limit(9);
+    let events = rig.describe();
+    assert_eq!(rig.calls(), 0);
+    assert_eq!(end(&events), summary(0, 0, 2, 0, true, over(0, 0, 9, false)));
+    assert_eq!(rig.month(), month(0, 0));
+
+    // The second one does not fit any more.
+    let rig = Rig::new(2, vec![described()]);
+    rig.month_limit(10);
+    let events = rig.describe();
+    assert_eq!(rig.calls(), 1);
+    assert_eq!(end(&events), summary(1, 0, 1, PAID, true, over(PAID, 0, 10, true)));
+    assert_eq!(rig.month(), month(PAID, 0));
+
+    // Without a limit it goes on, and is recorded all the same.
+    let rig = Rig::new(2, vec![described(), described()]);
+    rig.month_limit(0);
+    rig.describe();
+    assert_eq!(rig.month(), month(2 * PAID, 0));
+}
+
+#[test]
+fn a_month_limit_lowered_during_a_run_counts() {
+    let rig = Rig::new(2, vec![described()]);
+    let lowered = AnalysisSettingChange::MonthLimitCents(10);
+    *rig.transport.change.lock().expect("change") = Some((Arc::clone(&rig.settings), lowered));
+    let events = rig.describe();
+    assert_eq!(rig.calls(), 1);
+    assert_eq!(end(&events), summary(1, 0, 1, PAID, true, over(PAID, 0, 10, true)));
+}
+
+#[test]
+fn a_retry_that_would_pass_the_month_limit_is_not_sent() {
+    let rig = Rig::new(2, vec![error(500, "api_error")]);
+    rig.month_limit(15);
+    let events = rig.describe();
+    assert_eq!(rig.calls(), 1);
+    assert!(rig.waits().is_empty());
+    assert_eq!(
+        outcomes(&events),
+        [(0, Some(ItemFailure::MaybeBilled)), (1, Some(ItemFailure::NotTried))]
+    );
+    let stopped = over(0, WORST_ONE, 15, true);
+    assert_eq!(end(&events), summary(0, 1, 1, WORST_ONE, false, stopped));
+    assert_eq!(rig.month(), month(0, WORST_ONE));
+}
+
+#[test]
+fn a_retry_that_cannot_be_recorded_is_not_sent() {
+    let rig = Rig::new(2, vec![error(500, "api_error")]);
+    *rig.transport.damage.lock().expect("damage") = Some(rig.record_file());
+    let events = rig.describe();
+    assert_eq!(rig.calls(), 1);
+    assert!(rig.waits().is_empty());
+    assert_eq!(
+        outcomes(&events),
+        [(0, Some(ItemFailure::MaybeBilled)), (1, Some(ItemFailure::NotTried))]
+    );
+    let problem = ResultsProblem::Damaged;
+    let stopped = Some(StopReason::Spending { problem, sent: true });
+    assert_eq!(end(&events), summary(0, 1, 1, WORST_ONE, false, stopped));
+}
+
+#[test]
+fn a_booking_that_fails_after_the_last_request_is_told() {
+    let rig = Rig::new(1, vec![described()]);
+    *rig.transport.damage.lock().expect("damage") = Some(rig.record_file());
+    let events = rig.describe();
+    let problem = ResultsProblem::Damaged;
+    let stopped = Some(StopReason::Spending { problem, sent: true });
+    assert_eq!(end(&events), summary(1, 0, 0, PAID, true, stopped));
+}
+
+#[test]
+fn a_request_answered_after_a_billed_attempt_books_both() {
+    let rig = Rig::new(1, vec![error(502, "api_error"), described()]);
+    rig.describe();
+    assert_eq!(rig.month(), month(PAID, WORST_ONE));
+}
+
+#[test]
+fn a_request_that_cost_nothing_leaves_nothing() {
+    let rig = Rig::new(1, vec![error(413, "request_too_large")]);
+    rig.describe();
+    assert_eq!(rig.month(), month(0, 0));
+}
+
+#[test]
+fn each_request_is_booked_in_the_month_it_was_reserved_in() {
+    let rig = Rig::new(2, vec![described(), described()]);
+    let january = DateTimeUtc::parse_json("2026-01-31T23:59:59Z").expect("a time").0;
+    rig.clock.set(january);
+    // The month ends while the first answer is on its way.
+    rig.watch(&|event| {
+        if let RunEvent::Stage {
+            request: 0,
+            stage: RunStage::Sending,
+        } = event
+        {
+            rig.clock.advance_seconds(2);
+        }
+    });
+    assert_eq!(rig.spending.month(january).expect("readable"), month(PAID, 0));
+    assert_eq!(rig.month(), month(PAID, 0));
+}
+
+#[test]
+fn a_panic_still_books_the_request() {
+    let rig = Rig::new(2, vec![Step::Panic]);
+    rig.describe();
+    assert_eq!(rig.month(), month(0, WORST_ONE));
+    let text = std::fs::read_to_string(rig.record_file()).expect("record");
+    let saved: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    assert_eq!(saved["pending"], json!([]));
+}
+
+#[test]
+fn a_record_that_cannot_take_a_request_means_nothing_is_sent() {
+    for kind in [AnalysisKind::Describe, AnalysisKind::Compare] {
+        for (content, readonly, problem) in [
+            ("[", false, ResultsProblem::Damaged),
+            (r#"{"version":2}"#, false, ResultsProblem::Newer),
+            (r#"{"version":1}"#, true, ResultsProblem::Unreadable),
+        ] {
+            let rig = Rig::new(2, Vec::new());
+            std::fs::write(rig.record_file(), content).expect("write");
+            set_readonly(&rig.record_file(), readonly);
+            let events = rig.run_consent(rig.consent(kind, PLENTY));
+            set_readonly(&rig.record_file(), false);
+            assert_eq!(rig.calls(), 0, "{content}");
+            let stopped = Some(StopReason::Spending { problem, sent: false });
+            assert_eq!(end(&events), summary(0, 0, 2, 0, true, stopped), "{content}");
+            assert_eq!(std::fs::read_to_string(rig.record_file()).expect("read"), content);
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_record_another_window_holds_means_nothing_is_sent() {
+    let rig = Rig::new(2, Vec::new());
+    let held = locked(&rig.root.join("analysis-spending.json.lock"));
+    let events = rig.describe();
+    drop(held);
+    assert_eq!(rig.calls(), 0);
+    let problem = ResultsProblem::Busy;
+    let stopped = Some(StopReason::Spending { problem, sent: false });
+    assert_eq!(end(&events), summary(0, 0, 2, 0, true, stopped));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_booking_the_record_was_too_busy_for_is_made_later() {
+    // Let go after the first photo: booked before the second request. After the second: booked at the end.
+    for photos in [2, 1] {
+        let rig = Rig::new(photos, (0..photos).map(|_| described()).collect());
+        *rig.transport.lock.lock().expect("lock") = Some(rig.root.join("analysis-spending.json.lock"));
+        let events = rig.watch(&|event| {
+            if matches!(event, RunEvent::Item { index: 0, .. }) {
+                rig.transport.held.lock().expect("held").take();
+            }
+        });
+        assert_eq!(rig.calls(), photos);
+        assert_eq!(end(&events).stopped, None);
+        let paid = if photos == 1 { PAID } else { 2 * PAID };
+        assert_eq!(rig.month(), month(paid, 0));
+    }
+
+    // Held to the end of the run: the next request cannot be recorded, and the first stays as not confirmed.
+    let rig = Rig::new(2, vec![described()]);
+    *rig.transport.lock.lock().expect("lock") = Some(rig.root.join("analysis-spending.json.lock"));
+    let events = rig.describe();
+    rig.transport.held.lock().expect("held").take();
+    assert_eq!(rig.calls(), 1);
+    let problem = ResultsProblem::Busy;
+    let stopped = Some(StopReason::Spending { problem, sent: true });
+    assert_eq!(end(&events), summary(1, 0, 1, PAID, true, stopped));
+    assert_eq!(rig.month(), month(0, WORST_ONE));
+}
+
+#[test]
+fn a_booking_the_record_refuses_stops_the_run_before_the_next_request() {
+    let rig = Rig::new(2, vec![described()]);
+    *rig.transport.damage.lock().expect("damage") = Some(rig.record_file());
+    // Whole again before the next request, which the reservation alone would then let through.
+    let events = rig.watch(&|event| {
+        if matches!(event, RunEvent::Item { index: 0, .. }) {
+            std::fs::write(rig.record_file(), r#"{"version":1}"#).expect("write");
+        }
+    });
+    assert_eq!(rig.calls(), 1);
+    let problem = ResultsProblem::Damaged;
+    let stopped = Some(StopReason::Spending { problem, sent: true });
+    assert_eq!(end(&events), summary(1, 0, 1, PAID, true, stopped));
 }

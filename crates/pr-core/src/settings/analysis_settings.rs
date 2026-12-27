@@ -3,14 +3,15 @@
 //! types.
 //!
 //! ```json
-//! {"version": 1, "enabled": false, "model": "claude-opus-5-6", "runLimitCents": 100}
+//! {"version": 1, "enabled": false, "model": "claude-opus-5-6", "runLimitCents": 100,
+//!  "monthLimitCents": 2000}
 //! ```
 //!
 //! A missing file gives the defaults (off) and is writable. A file that cannot be understood (unreadable, not a JSON
 //! object, newer version, a field of the wrong type, a model this build does not know, bytes that are not text) gives
 //! the defaults, so the analysis is off, and is never overwritten: nothing is sent to a model the user did not choose.
-//! A run limit that is not one of [`RUN_LIMITS_CENTS`] reads as the next lower one, or the lowest. Unknown fields
-//! survive a save. U+FFFD counts as "not text": the reader puts it in place of bytes it cannot decode.
+//! A run limit that is not one of [`RUN_LIMITS_CENTS`] reads as the next lower one, or the lowest. A month limit is
+//! used exactly as written, listed or not; only 0 is no limit. Unknown fields survive a save. U+FFFD counts as "not text": the reader puts it in place of bytes it cannot decode.
 
 use std::fmt;
 use std::io;
@@ -25,10 +26,14 @@ const VERSION: u64 = 1;
 const ENABLED: &str = "enabled";
 const MODEL: &str = "model";
 const RUN_LIMIT: &str = "runLimitCents";
+const MONTH_LIMIT: &str = "monthLimitCents";
 
 /// The limits of one run the user chooses from, in cents, ascending.
 pub const RUN_LIMITS_CENTS: [u32; 4] = [50, 100, 200, 500];
 const DEFAULT_RUN_LIMIT_CENTS: u32 = 100;
+/// The limits of one month the user chooses from, in cents, in the order of the button; 0 is no limit.
+pub const MONTH_LIMITS_CENTS: [u64; 5] = [500, 1000, 2000, 5000, 0];
+const DEFAULT_MONTH_LIMIT_CENTS: u64 = 2000;
 const NANO_PER_CENT: u64 = 10_000_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +42,8 @@ pub struct AnalysisSettings {
     pub model: AnalysisModel,
     /// The most one run may cost.
     pub run_limit_cents: u32,
+    /// The most one month (UTC) may cost on this PC; 0 is no limit.
+    pub month_limit_cents: u64,
 }
 
 impl Default for AnalysisSettings {
@@ -45,6 +52,7 @@ impl Default for AnalysisSettings {
             enabled: false,
             model: AnalysisModel::default(),
             run_limit_cents: DEFAULT_RUN_LIMIT_CENTS,
+            month_limit_cents: DEFAULT_MONTH_LIMIT_CENTS,
         }
     }
 }
@@ -53,6 +61,11 @@ impl AnalysisSettings {
     /// The run limit in nano-dollars, the unit of the prices.
     pub fn limit_nano(&self) -> u64 {
         u64::from(self.run_limit_cents).saturating_mul(NANO_PER_CENT)
+    }
+
+    /// The month limit in nano-dollars; `None` is no limit.
+    pub fn month_limit_nano(&self) -> Option<u64> {
+        (self.month_limit_cents != 0).then(|| self.month_limit_cents.saturating_mul(NANO_PER_CENT))
     }
 }
 
@@ -79,6 +92,9 @@ fn parse(fields: &Map<String, Value>) -> Option<AnalysisSettings> {
             None => defaults.run_limit_cents,
             Some(cents) => listed_limit(cents.as_u64()?),
         },
+        month_limit_cents: fields
+            .get(MONTH_LIMIT)
+            .map_or(Some(defaults.month_limit_cents), Value::as_u64)?,
     })
 }
 
@@ -151,6 +167,7 @@ impl AnalysisSettingsFile {
         fields.insert(ENABLED.into(), settings.enabled.into());
         fields.insert(MODEL.into(), settings.model.id().into());
         fields.insert(RUN_LIMIT.into(), listed_limit(settings.run_limit_cents.into()).into());
+        fields.insert(MONTH_LIMIT.into(), settings.month_limit_cents.into());
         let text = serde_json::to_string_pretty(&Value::Object(fields)).map_err(io::Error::other)?;
         file_system.write_all_text_atomic(path, &text, true)
     }

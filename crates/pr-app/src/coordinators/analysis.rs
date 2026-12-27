@@ -9,6 +9,7 @@ use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use pr_core::abstractions::{Clock, FileSystem};
@@ -25,10 +26,12 @@ use pr_core::analysis::transport::{
 };
 use pr_core::file_actions::undo::RewriteLog;
 use pr_core::library::analysis_results::{AnalysisResults, StoredResult};
+use pr_core::library::analysis_spending::{AnalysisSpending, MonthSpending, Reserved};
 use pr_core::library::json_store::StoreError;
 use pr_core::settings::analysis_settings::AnalysisSettingsFile;
 use pr_core::sync::CancelToken;
 use pr_core::text::eq_ignore_case;
+use pr_core::time::DateTimeUtc;
 use serde_json::Value;
 
 use super::develop::EditLook;
@@ -39,6 +42,8 @@ use crate::misc::app_log::AppLog;
 /// Failed requests in a row after which a run stops.
 const MAX_FAILURES_IN_A_ROW: u32 = 3;
 const MAX_ERROR_TYPE_CHARS: usize = 40;
+/// How often a booking is tried at once while another window holds the spending record.
+const SETTLE_TRIES: u32 = 3;
 
 /// What a run works with.
 pub struct AnalysisBackend {
@@ -47,6 +52,8 @@ pub struct AnalysisBackend {
     pub pictures: Arc<dyn ReducedPictureSource>,
     pub file_system: Arc<dyn FileSystem>,
     pub results: Arc<AnalysisResults>,
+    /// What was spent, month by month. Nothing is sent that cannot be recorded there.
+    pub spending: Arc<AnalysisSpending>,
     pub settings: Arc<dyn AnalysisSettingsStore>,
     pub clock: Arc<dyn Clock>,
     pub wait: Arc<dyn AnalysisWait>,
@@ -74,6 +81,7 @@ pub enum AnalysisSettingChange {
     Enabled(bool),
     Model(AnalysisModel),
     RunLimitCents(u32),
+    MonthLimitCents(u64),
 }
 
 /// The settings in `analysis-settings.json`, read afresh on every call. No call belongs on the UI thread.
@@ -106,6 +114,7 @@ impl AnalysisSettingsStore for FileAnalysisSettings {
             AnalysisSettingChange::Enabled(enabled) => file.settings.enabled = enabled,
             AnalysisSettingChange::Model(model) => file.settings.model = model,
             AnalysisSettingChange::RunLimitCents(cents) => file.settings.run_limit_cents = cents,
+            AnalysisSettingChange::MonthLimitCents(cents) => file.settings.month_limit_cents = cents,
         }
         file.save(&*self.file_system, &self.path)?;
         // As saved: a limit that is not listed was written as a listed one.
@@ -213,6 +222,20 @@ pub enum StopReason {
     Api(ApiProblem),
     Offline,
     Limit,
+    /// The next request does not fit the month limit.
+    MonthLimit {
+        month: MonthSpending,
+        /// In nano-dollars.
+        limit: u64,
+        /// A request of this run was sent before.
+        sent: bool,
+    },
+    /// The spending record cannot take a request, so it is not paid for.
+    Spending {
+        problem: ResultsProblem,
+        /// A request of this run was sent before.
+        sent: bool,
+    },
     TooManyFailures,
     Panicked,
     /// The stored results cannot be read or written, so a paid description could not be kept.
@@ -221,7 +244,7 @@ pub enum StopReason {
     NotStored,
 }
 
-/// Why `analysis-results.json` cannot take a description.
+/// Why `analysis-results.json` cannot take a description, or `analysis-spending.json` a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResultsProblem {
     Busy,
@@ -231,7 +254,7 @@ pub enum ResultsProblem {
 }
 
 impl ResultsProblem {
-    fn of(error: &StoreError) -> Self {
+    pub(crate) fn of(error: &StoreError) -> Self {
         match error {
             StoreError::Busy => Self::Busy,
             StoreError::Damaged | StoreError::TooLarge => Self::Damaged,
@@ -293,6 +316,10 @@ pub fn run(input: RunInput, backend: &AnalysisBackend, cancel: &CancelToken, rep
         failed: 0,
         unknown: false,
         open: None,
+        reservation: None,
+        unbooked: Vec::new(),
+        record_problem: None,
+        sent: false,
         failures_in_a_row: 0,
     };
     // The panic text may name files, so it is not logged here.
@@ -320,7 +347,34 @@ struct Run<'a> {
     unknown: bool,
     /// The request that is authorized and not settled, and whether the transport was called for it.
     open: Option<(usize, bool)>,
+    /// The month reservation of the open request.
+    reservation: Option<Reservation>,
+    /// Settled requests the spending record did not take yet.
+    unbooked: Vec<Booking>,
+    /// Why the spending record takes no booking; no further request is sent.
+    record_problem: Option<ResultsProblem>,
+    /// The transport was called.
+    sent: bool,
     failures_in_a_row: u32,
+}
+
+/// The reservation of the open request, and what the consent had counted before it.
+struct Reservation {
+    id: String,
+    before: u64,
+}
+
+struct Booking {
+    id: String,
+    sure: u64,
+    at_most: u64,
+}
+
+/// An id no other request of any window has.
+fn reservation_id(now: DateTimeUtc) -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{}-{}-{count}", std::process::id(), now.ticks())
 }
 
 impl Run<'_> {
@@ -347,6 +401,13 @@ impl Run<'_> {
             if self.cancel.is_canceled() {
                 return Err(StopReason::Canceled);
             }
+            self.book();
+            if let Some(problem) = self.record_problem {
+                return Err(StopReason::Spending {
+                    problem,
+                    sent: self.sent,
+                });
+            }
             self.stage(request, RunStage::Preparing);
             let photos = match self.job.kind {
                 AnalysisKind::Describe => request..request.saturating_add(1),
@@ -355,6 +416,7 @@ impl Run<'_> {
             let Some(pictures) = self.prepare(photos.clone(), held)? else {
                 continue;
             };
+            let before = self.consent.spent();
             let authorized = match self.consent.authorize(request, pictures, &secret) {
                 Ok(authorized) => authorized,
                 Err(ConsentRefusal::LimitReached) => return Err(StopReason::Limit),
@@ -366,9 +428,104 @@ impl Run<'_> {
                 }
             };
             self.open = Some((request, false));
+            self.reserve(request, before)?;
             self.exchange(request, photos, &authorized)?;
         }
         Ok(())
+    }
+
+    /// The month limit as the settings are now. Settings that cannot be read may hold a lower one than the default.
+    fn month_limit(&self) -> Result<Option<u64>, StopReason> {
+        let file = self.backend.settings.load();
+        if file.is_writable() {
+            Ok(file.settings.month_limit_nano())
+        } else {
+            Err(StopReason::Off)
+        }
+    }
+
+    fn over_month(&self, month: MonthSpending, limit: Option<u64>) -> StopReason {
+        StopReason::MonthLimit {
+            month,
+            // Only a limit refuses.
+            limit: limit.unwrap_or_default(),
+            sent: self.sent,
+        }
+    }
+
+    fn unrecorded(&self, error: &StoreError) -> StopReason {
+        // The error may name the file.
+        AppLog::global().error("analysis spending not recorded, run stopped", None);
+        StopReason::Spending {
+            problem: ResultsProblem::of(error),
+            sent: self.sent,
+        }
+    }
+
+    /// Records in the month what the consent has just reserved. When that fails, the request is not sent.
+    fn reserve(&mut self, request: usize, before: u64) -> Result<(), StopReason> {
+        let nano = self.consent.spent().saturating_sub(before);
+        let now = self.backend.clock.utc_now();
+        let id = reservation_id(now);
+        let limit = match self.month_limit() {
+            Ok(limit) => limit,
+            Err(reason) => {
+                self.settle(request, Billing::Nothing);
+                return Err(reason);
+            }
+        };
+        let reason = match self.backend.spending.reserve(&id, now, nano, limit) {
+            Ok(Reserved::Yes) => {
+                self.reservation = Some(Reservation { id, before });
+                return Ok(());
+            }
+            Ok(Reserved::Refused(month)) => self.over_month(month, limit),
+            Err(error) => self.unrecorded(&error),
+        };
+        self.settle(request, Billing::Nothing);
+        Err(reason)
+    }
+
+    /// Records one more attempt of the open request. When that fails, it is not sent again.
+    fn raise(&self, extra: u64) -> Result<(), StopReason> {
+        let limit = self.month_limit()?;
+        // The open request always has a reservation here.
+        let id = self
+            .reservation
+            .as_ref()
+            .map_or("", |reservation| reservation.id.as_str());
+        match self.backend.spending.raise(id, extra, limit) {
+            Ok(Reserved::Yes) => Ok(()),
+            Ok(Reserved::Refused(month)) => Err(self.over_month(month, limit)),
+            Err(error) => Err(self.unrecorded(&error)),
+        }
+    }
+
+    /// Writes what is settled into the spending record. What another window keeps from it waits for the next call.
+    fn book(&mut self) {
+        let spending = &self.backend.spending;
+        let mut problem = None;
+        self.unbooked.retain(|booking| {
+            let settle = || spending.settle(&booking.id, booking.sure, booking.at_most);
+            let mut result = settle();
+            for _ in 1..SETTLE_TRIES {
+                if !matches!(result, Err(StoreError::Busy)) {
+                    break;
+                }
+                result = settle();
+            }
+            match result {
+                Ok(()) => false,
+                Err(StoreError::Busy) => true,
+                // The reservation stays in the record, as money that is not confirmed.
+                Err(error) => {
+                    AppLog::global().error("analysis spending not recorded", None);
+                    problem = Some(ResultsProblem::of(&error));
+                    false
+                }
+            }
+        });
+        self.record_problem = self.record_problem.or(problem);
     }
 
     /// The pictures of one request; `None` when one of them failed, which is then told.
@@ -460,6 +617,7 @@ impl Run<'_> {
             }
             self.stage(request, RunStage::Sending);
             self.open = Some((request, true));
+            self.sent = true;
             let response = match self.backend.transport.send(authorized, self.cancel) {
                 Ok(response) => response,
                 Err(failure) => return self.unanswered(request, photos, failure, billed),
@@ -476,10 +634,14 @@ impl Run<'_> {
                     if perhaps == Billing::Unknown {
                         billed = true;
                         self.unknown = true;
+                        let before = self.consent.spent();
                         let room = self.consent.bill_attempt(request);
                         (self.report)(RunEvent::Spent(self.consent.spent()));
                         if !room {
                             return self.abandon(request, photos, Billing::Nothing, billed, StopReason::Limit);
+                        }
+                        if let Err(reason) = self.raise(self.consent.spent().saturating_sub(before)) {
+                            return self.abandon(request, photos, Billing::Nothing, billed, reason);
                         }
                     }
                     self.stage(
@@ -649,6 +811,17 @@ impl Run<'_> {
         self.consent.settle(request, billing);
         self.unknown |= billing == Billing::Unknown;
         self.open = None;
+        if let Some(Reservation { id, before }) = self.reservation.take() {
+            let billed = self.consent.spent().saturating_sub(before);
+            let sure = match billing {
+                Billing::Used(usage) => cost(self.job.model, usage).min(billed),
+                Billing::Nothing | Billing::Unknown => 0,
+            };
+            // The rest is the attempts that may have been billed.
+            let at_most = billed.saturating_sub(sure);
+            self.unbooked.push(Booking { id, sure, at_most });
+            self.book();
+        }
         (self.report)(RunEvent::Spent(self.consent.spent()));
     }
 
@@ -668,7 +841,7 @@ impl Run<'_> {
         (self.report)(RunEvent::Item { index, outcome });
     }
 
-    fn end(mut self, stopped: Option<StopReason>) {
+    fn end(mut self, mut stopped: Option<StopReason>) {
         // Only a panic leaves a request open.
         if let Some((request, called)) = self.open {
             self.settle(request, if called { Billing::Unknown } else { Billing::Nothing });
@@ -691,6 +864,15 @@ impl Run<'_> {
         let not_tried = left.len();
         for index in left {
             self.item(index, ItemOutcome::Failed(ItemFailure::NotTried));
+        }
+        // The last try for what another window kept from the record.
+        self.book();
+        let busy = (!self.unbooked.is_empty()).then_some(ResultsProblem::Busy);
+        if let Some(problem) = self.record_problem.or(busy) {
+            stopped = stopped.or(Some(StopReason::Spending {
+                problem,
+                sent: self.sent,
+            }));
         }
         (self.report)(RunEvent::Ended(RunEnd {
             done: self.done,
