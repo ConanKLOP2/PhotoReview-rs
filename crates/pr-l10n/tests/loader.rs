@@ -2,9 +2,10 @@
 //! The loader always merges over the embedded English catalog, so these tests rely on its `app.title` key.
 //! Each test names its C# twin in a comment. The "real file" variants are covered by the `l10n-loader` golden.
 
-use std::io;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use pr_core::abstractions::{AppendStream, FileStat, FileSystem, ReadSeek};
 use pr_l10n::catalog::{MAX_FILE_BYTES, PluralRule};
@@ -214,7 +215,7 @@ fn load_unreadable_file_reported_in_warnings() {
     let f = Fixture::new();
     f.add_simple(SHIPPED_DIR, "vi.json", "vi", "Tiếng Việt", Some("Tiêu đề"));
     f.fs.fail(
-        FsOp::ReadText,
+        FsOp::OpenRead,
         Path::new(SHIPPED_DIR).join("vi.json"),
         io::ErrorKind::PermissionDenied,
     );
@@ -654,7 +655,7 @@ fn load_shipped_english_file_is_neither_stated_nor_read() {
 
     assert_eq!(english.get(KEY), "My Review");
     assert_eq!(f.fs.count(FsOp::Stat), 3);
-    assert_eq!(f.fs.count(FsOp::ReadText), 3);
+    assert_eq!(f.fs.count(FsOp::OpenRead), 3);
 }
 
 #[test]
@@ -665,5 +666,142 @@ fn discover_languages_shipped_folder_with_only_english_reads_nothing() {
 
     assert_eq!(codes(&f.loader()), ["en"]);
     assert_eq!(f.fs.count(FsOp::Stat), 0);
-    assert_eq!(f.fs.count(FsOp::ReadText), 0);
+    assert_eq!(f.fs.count(FsOp::OpenRead), 0);
+}
+
+/// A stream four times the limit that counts the bytes it hands out.
+struct SwappedStream {
+    left: u64,
+    served: Arc<AtomicU64>,
+}
+
+impl Read for SwappedStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = buf.len().min(usize::try_from(self.left).unwrap_or(usize::MAX));
+        buf[..n].fill(b' ');
+        self.left -= n as u64;
+        self.served.fetch_add(n as u64, Ordering::SeqCst);
+        Ok(n)
+    }
+}
+
+impl Seek for SwappedStream {
+    fn seek(&mut self, _pos: SeekFrom) -> io::Result<u64> {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
+/// File system whose files grow between the stat (small) and the open (huge).
+struct SwappedFileSystem {
+    inner: FakeFileSystem,
+    served: Arc<AtomicU64>,
+}
+
+impl FileSystem for SwappedFileSystem {
+    fn file_exists(&self, path: &Path) -> bool {
+        self.inner.file_exists(path)
+    }
+    fn directory_exists(&self, path: &Path) -> bool {
+        self.inner.directory_exists(path)
+    }
+    fn get_file_stat(&self, path: &Path) -> Option<FileStat> {
+        self.inner.get_file_stat(path)
+    }
+    fn move_file(&self, source: &Path, destination: &Path) -> io::Result<()> {
+        self.inner.move_file(source, destination)
+    }
+    fn copy_file(&self, source: &Path, destination: &Path) -> io::Result<()> {
+        self.inner.copy_file(source, destination)
+    }
+    fn delete(&self, path: &Path) -> io::Result<()> {
+        self.inner.delete(path)
+    }
+    fn open_read_shared(&self, _path: &Path, _buffer_size: usize) -> io::Result<Box<dyn ReadSeek>> {
+        Ok(Box::new(SwappedStream {
+            left: 4 * MAX_FILE_BYTES,
+            served: self.served.clone(),
+        }))
+    }
+    fn open_append(&self, path: &Path, durable: bool) -> io::Result<Box<dyn AppendStream>> {
+        self.inner.open_append(path, durable)
+    }
+    fn write_all_text_atomic(&self, path: &Path, text: &str, durable: bool) -> io::Result<()> {
+        self.inner.write_all_text_atomic(path, text, durable)
+    }
+    fn read_all_text(&self, path: &Path) -> io::Result<String> {
+        self.inner.read_all_text(path)
+    }
+    fn enumerate_files(&self, directory: &Path, pattern: &str) -> io::Result<Vec<PathBuf>> {
+        self.inner.enumerate_files(directory, pattern)
+    }
+    fn enumerate_directories(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
+        self.inner.enumerate_directories(directory)
+    }
+    fn create_directory(&self, path: &Path) -> io::Result<()> {
+        self.inner.create_directory(path)
+    }
+}
+
+#[test]
+fn file_that_grew_after_the_stat_is_read_only_to_the_limit() {
+    // Rust addition (P-474).
+    let inner = FakeFileSystem::new();
+    inner.add_file(r"C:\App\Languages\big.json", br#"{ "_meta": {"code":"bg"} }"#);
+    let served = Arc::new(AtomicU64::new(0));
+    let file_system: Arc<dyn FileSystem> = Arc::new(SwappedFileSystem {
+        inner,
+        served: served.clone(),
+    });
+    let loader = LanguageLoader::new(file_system, r"C:\App\Languages", None);
+
+    let localizer = loader.load(Some("bg"), None);
+
+    assert_eq!(localizer.code(), "en");
+    assert!(has_warning(
+        localizer.warnings(),
+        &format!("big.json: larger than {MAX_FILE_BYTES} bytes, skipped")
+    ));
+    assert_eq!(served.load(Ordering::SeqCst), MAX_FILE_BYTES + 1);
+}
+
+#[test]
+fn file_of_exactly_the_limit_is_accepted() {
+    // Rust addition (P-474): the cap rejects only what is above the limit.
+    let head = r#"{ "_meta": {"code":"bg"}, "pad": ""#;
+    let tail = r#"" }"#;
+    let padding = "x".repeat(MAX_FILE_BYTES as usize - head.len() - tail.len());
+    let json = format!("{head}{padding}{tail}");
+    assert_eq!(json.len() as u64, MAX_FILE_BYTES);
+    let fs = FakeFileSystem::new();
+    fs.add_file(r"C:\App\Languages\big.json", json.as_bytes());
+    let file_system: Arc<dyn FileSystem> = Arc::new(NoStatFileSystem(fs));
+    let loader = LanguageLoader::new(file_system, r"C:\App\Languages", None);
+
+    let localizer = loader.load(Some("bg"), None);
+
+    assert_eq!(localizer.code(), "bg");
+    assert!(!has_warning(localizer.warnings(), "larger than"));
+}
+
+#[test]
+fn file_whose_decoded_text_is_above_the_limit_is_skipped() {
+    // Rust addition (P-474): UTF-16 CJK text is under the limit on disk and over it as UTF-8.
+    let text = format!(
+        r#"{{ "_meta": {{"code":"bg"}}, "pad": "{}" }}"#,
+        "\u{4E00}".repeat(400_000)
+    );
+    let mut bytes = vec![0xFF, 0xFE];
+    bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+    assert!((bytes.len() as u64) < MAX_FILE_BYTES);
+    assert!(text.len() as u64 > MAX_FILE_BYTES);
+    let f = Fixture::new();
+    f.fs.add_file(Path::new(SHIPPED_DIR).join("big.json"), &bytes);
+
+    let localizer = f.loader().load(Some("bg"), None);
+
+    assert_eq!(localizer.code(), "en");
+    assert!(has_warning(
+        localizer.warnings(),
+        &format!("big.json: larger than {MAX_FILE_BYTES} bytes, skipped")
+    ));
 }

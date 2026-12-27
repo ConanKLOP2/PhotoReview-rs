@@ -358,7 +358,7 @@ fn loader_matches_the_csharp_oracle() {
             Some(user.clone())
         };
         for locked in case.get("locked").map(strings).unwrap_or_default() {
-            fs.fail_locked(FsOp::ReadText, root.join(locked.replace('/', "\\")));
+            fs.fail_locked(FsOp::OpenRead, root.join(locked.replace('/', "\\")));
         }
         let file_system: Arc<dyn FileSystem> = fs.clone();
         let loader = LanguageLoader::new(file_system, shipped, user_dir);
