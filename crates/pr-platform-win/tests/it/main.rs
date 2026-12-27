@@ -26,6 +26,7 @@ mod dialogs_editor_prompts;
 mod dialogs_export_options;
 mod dialogs_external_editors;
 mod dialogs_folder_picker;
+mod dialogs_form;
 mod dialogs_painter_geometry;
 mod dialogs_recovery_actions;
 mod dialogs_recovery_details;

@@ -71,6 +71,7 @@ mod file_actions_undo;
 mod file_actions_undo_golden;
 mod file_actions_undo_journal_error;
 mod file_actions_undo_recycle_journal;
+mod form_dialog;
 mod g19_journal_cache_loss;
 mod g20_rename_strengthen;
 mod generation_clock;
