@@ -292,6 +292,8 @@ pub struct RecordingHost {
     pub survey_selections: RefCell<Vec<usize>>,
     /// What `workspace_keys` answers (default: Classic).
     pub workspace: Cell<pr_app::input::shortcut_router::WorkspaceKeys>,
+    /// What `feature_keys` answers (default: none).
+    pub features: Cell<pr_app::input::feature_keys::FeatureKeySet>,
     /// The selected grid cell is off screen.
     pub selection_hidden: Cell<bool>,
     /// Several photos are selected.
@@ -329,6 +331,7 @@ impl RecordingHost {
             survey_cells: Cell::new(None),
             survey_selections: RefCell::new(Vec::new()),
             workspace: Cell::default(),
+            features: Cell::default(),
             selection_hidden: Cell::new(false),
             several_selected: Cell::new(false),
             reveals: Cell::new(0),
@@ -389,6 +392,9 @@ impl ShellInputHost for RecordingHost {
     }
     fn workspace_keys(&self) -> pr_app::input::shortcut_router::WorkspaceKeys {
         self.workspace.get()
+    }
+    fn feature_keys(&self) -> pr_app::input::feature_keys::FeatureKeySet {
+        self.features.get()
     }
     fn grid_selection_visible(&self) -> bool {
         !self.selection_hidden.get()

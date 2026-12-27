@@ -574,6 +574,11 @@ impl MainViewModel {
             self.keep_merge_waiter(waiter);
             return false;
         }
+        // Rust-only: and a heavy job of a feature.
+        if self.features_heavy() {
+            self.keep_feature_waiter(waiter);
+            return false;
+        }
         if self.edit_outstanding() {
             self.add_edit_waiter(waiter);
             return false;
@@ -1234,6 +1239,11 @@ impl MainViewModel {
         if merging {
             self.cancel_merge();
         }
+        // Rust-only: so is a heavy job of a feature.
+        let heavy = self.features_heavy();
+        if heavy {
+            self.features_stop_jobs();
+        }
         // Rust-only: a photo analysis is cancelled; the close does not wait for it.
         self.stop_analysis();
         // Rust-only: a library scan is stopped, and the close waits until it has written what it holds.
@@ -1259,7 +1269,7 @@ impl MainViewModel {
                 || self.export_settings_writing()
                 || self.library_follow().is_some_and(|follow| follow.is_outstanding())
         };
-        let defer = defer || exporting || merging || library;
+        let defer = defer || exporting || merging || heavy || library;
         self.close_deferred.set(self.close_deferred.get() || defer);
         defer
     }

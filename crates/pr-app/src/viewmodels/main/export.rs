@@ -470,6 +470,10 @@ impl MainViewModel {
         if self.is_ai_running() {
             return self.show_ai_waits();
         }
+        // A job of a feature.
+        if self.other_heavy_job() {
+            return self.show_operation_busy();
+        }
         // Keys wait to move on: the photo on screen is not certainly the one meant.
         if !self.deferred.is_empty() {
             return self.show_action_not_run();
@@ -576,9 +580,7 @@ impl MainViewModel {
         self.export.exporter.as_ref()?;
         let refused = self.is_closed
             || self.multi_view_visible()
-            || self.is_exporting()
-            || self.is_merging()
-            || self.is_ai_running()
+            || self.other_heavy_job()
             || !self.deferred.is_empty()
             || self.file_action_gate.is_held()
             || self.batch_edit_running()
@@ -613,6 +615,9 @@ impl MainViewModel {
         }
         if self.is_ai_running() {
             return self.show_ai_waits();
+        }
+        if self.other_heavy_job() {
+            return self.show_operation_busy();
         }
         if !self.deferred.is_empty() {
             return self.show_action_not_run();
@@ -809,6 +814,9 @@ impl MainViewModel {
         }
         if self.is_ai_running() {
             return Some(self.show_ai_waits());
+        }
+        if self.other_heavy_job() {
+            return Some(self.show_operation_busy());
         }
         if !self.deferred.is_empty() {
             return Some(self.show_action_not_run());

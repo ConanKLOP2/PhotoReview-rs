@@ -157,6 +157,7 @@ impl MainViewModel {
             || self.selection_export_waits()
             || self.is_exporting()
             || self.is_merging()
+            || self.features_heavy()
     }
 
     /// One change per JPEG to write, and one for a sidecar that no such change writes. Two JPEGs of one base name

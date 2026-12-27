@@ -4,6 +4,8 @@ pub mod contracts;
 pub mod decoders;
 pub mod exporter;
 pub mod factories;
+/// The connections of the features of the view model to the services.
+pub mod features;
 
 // The shared service graph (`registry`, `main_view_model`), the production text/format adapters, the OS seams and the glue to the shell start-up (`graph`).
 pub mod adapters;

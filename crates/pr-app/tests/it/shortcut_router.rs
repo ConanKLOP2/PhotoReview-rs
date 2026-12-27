@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use pr_app::input::feature_keys::FeatureKeySet;
 use pr_app::input::key_id::KeyId;
 use pr_app::input::primitives::KeyModifiers;
 use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
@@ -1142,6 +1143,7 @@ fn state_at(inputs: &Value, index: i64) -> RouteState {
         is_edit_mode: false,
         workspace: WorkspaceKeys::Off,
         curve_point: false,
+        features: FeatureKeySet::default(),
     }
 }
 

@@ -170,6 +170,7 @@ pub fn build_shared_view_model(
     connect_ai(&mut view_model, services);
     super::analysis::connect_analysis(&mut view_model, services);
     connect_assistant(&mut view_model, services);
+    super::features::connect_features(&mut view_model, services);
     Ok(Rc::new(RefCell::new(view_model)))
 }
 

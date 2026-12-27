@@ -214,6 +214,8 @@ impl MainViewModel {
         self.cancel_export();
         // Rust-only: nor a blend.
         self.cancel_merge();
+        // Rust-only: nor what the features run.
+        self.features_close();
         // Rust-only: nor a photo analysis.
         self.stop_analysis();
         // Rust-only: nor a search for bursts, which only reads.

@@ -246,6 +246,7 @@ impl MainViewModel {
             || self.versions_writing()
             || self.is_exporting()
             || self.is_merging()
+            || self.features_heavy()
         {
             return self.show_operation_busy();
         }

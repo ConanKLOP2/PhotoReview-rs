@@ -43,6 +43,7 @@ use super::collections::{CollectionsEvent, CollectionsState};
 use super::commands::{ExternalEditorLauncher, QueuedFileCommand, UndoContext};
 use super::edit::{EditEvent, EditMode};
 use super::export::ExportState;
+use super::features::{FeatureEvent, Features};
 use super::library::LibraryState;
 use super::library_roots::{LibraryEvent, LibraryRootsState};
 use super::list_view::ListState;
@@ -240,6 +241,8 @@ pub struct ChangeSet {
     pub workspace: bool,
     /// Rust-only: a thumbnail of a cell on screen was stored. The shell may let these wait for the next frame.
     pub thumbnails: bool,
+    /// Rust-only: something of a feature changed; repaint.
+    pub features: bool,
 }
 
 impl ChangeSet {
@@ -255,6 +258,7 @@ impl ChangeSet {
             && !self.metadata
             && !self.workspace
             && !self.thumbnails
+            && !self.features
     }
 
     /// True when a stored thumbnail is all that changed.
@@ -271,6 +275,7 @@ impl ChangeSet {
             metadata,
             workspace,
             thumbnails,
+            features,
         } = self;
         *thumbnails
             && main.is_empty()
@@ -282,6 +287,7 @@ impl ChangeSet {
             && !*catalog_changed
             && !*metadata
             && !*workspace
+            && !*features
     }
 
     /// Adds `other` to `self` (set unions; `image_changing` keeps the first `Some`; `catalog_changed` is or-ed).
@@ -296,6 +302,7 @@ impl ChangeSet {
         self.metadata |= other.metadata;
         self.workspace |= other.workspace;
         self.thumbnails |= other.thumbnails;
+        self.features |= other.features;
         if self.image_changing.is_none() {
             self.image_changing = other.image_changing;
         }
@@ -762,6 +769,8 @@ pub enum MainEvent {
     RatingBatchStopped,
     /// Rust-only: the library index was written, or the gate a close waited for before that became free.
     LibraryFollowed,
+    /// Rust-only: a worker of a feature answered.
+    Feature(FeatureEvent),
 }
 
 /// Adapter the composition root uses to build the `WorkerPort<E>` of each coordinator: runs the job on a [`BackgroundRunner`]
@@ -1041,6 +1050,11 @@ pub struct MainViewModel {
 
     // ---- Rust-only (W4): the workspace layout (`workspace`) ----
     pub(super) workspace: WorkspaceState,
+
+    // ---- Rust-only: the state of the features (`features`) ----
+    // Read by the features themselves; empty ones read nothing.
+    #[allow(dead_code)]
+    pub(super) features: Features,
 }
 
 impl fmt::Debug for MainViewModel {
@@ -1170,6 +1184,7 @@ impl MainViewModel {
             bursts: BurstsState::default(),
             removal: RemovalState::default(),
             workspace: WorkspaceState::default(),
+            features: Features::default(),
         }
     }
 
@@ -1609,6 +1624,7 @@ impl MainViewModel {
             && self.assistant.is_idle()
             && self.bursts.idle()
             && !self.workspace_outstanding()
+            && self.features_idle()
             && self.settings_reloads_waiting == 0
             && self.pending_worker_jobs == 0
             && !self.controller_present_outstanding
@@ -1641,6 +1657,7 @@ impl MainViewModel {
         // Rust-only (L5): a removal by the presenter may have emptied the view; what blocked a view may be over.
         result.merge(self.settle_dropped_view());
         result.merge(self.try_apply_view());
+        result.merge(self.features_pumped());
         // Rust-only (L8): last, so that the status line of the action does not cover it.
         result.merge(self.report_follow_failures());
         // Rust-only (W4): Develop may wait for a photo that is on screen now.
@@ -1685,6 +1702,7 @@ impl MainViewModel {
             MainEvent::BatchEdit(event) => self.handle_batch_edit_event(event),
             MainEvent::RatingBatchStopped => self.on_rating_batch_stopped(),
             MainEvent::LibraryFollowed => self.on_library_followed(),
+            MainEvent::Feature(event) => self.handle_feature_event(event),
         }
     }
 

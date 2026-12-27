@@ -12,6 +12,7 @@ use pr_app::menus::collections::{CollectionAction, CollectionMenuState};
 use pr_app::menus::edit::{EditAction, EditMenuState};
 use pr_app::menus::export::{ExportMenuAction, ExportMenuState};
 use pr_app::menus::library::{LibraryAction, LibraryMenuState};
+use pr_app::menus::model::MenuItemModel;
 use pr_app::viewmodels::main::{ChangeSet, MainViewModel, SettingsSource};
 use pr_core::abstractions::Log;
 use pr_core::metadata::{XmpChange, XmpMetadata};
@@ -311,6 +312,13 @@ impl ContextMenuActions for MainWindowMenuActions {
     }
     fn switch_layout(&self) -> ActionResult {
         self.services.with_view_model(&mut MainViewModel::switch_layout);
+        Ok(())
+    }
+    fn feature_menu(&self) -> Vec<MenuItemModel> {
+        self.read(MainViewModel::feature_menu)
+    }
+    fn apply_feature(&self, id: &str) -> ActionResult {
+        self.services.with_view_model(&mut |vm| vm.apply_feature(id));
         Ok(())
     }
     fn report_action_failed(&self, action_name: &str, error: &dyn Error) {

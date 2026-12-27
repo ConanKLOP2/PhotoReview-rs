@@ -21,6 +21,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use pr_app::input::feature_keys::FeatureKeySet;
 use pr_app::input::key_id::KeyId;
 use pr_app::input::mouse_gestures::resolve_keyboard_zoom_anchor;
 use pr_app::input::mouse_gestures::resolve_middle_click;
@@ -162,6 +163,10 @@ pub trait ShellInputHost {
     /// Rust-only: a point of the tone curve is selected, so the recycle key is about it. Default: no.
     fn curve_point_armed(&self) -> bool {
         false
+    }
+    /// Rust-only: the feature keys that are on. Default: none.
+    fn feature_keys(&self) -> FeatureKeySet {
+        FeatureKeySet::default()
     }
     /// Rust-only (W4): how many photos a grid key moves; only the grid knows its columns. Default: it does not say.
     fn grid_step(&self, _key: GridKey) -> Option<i32> {
@@ -1250,6 +1255,7 @@ impl InputCore {
             is_edit_mode: editing,
             workspace,
             curve_point: host.curve_point_armed(),
+            features: host.feature_keys(),
         };
         let command = self.state.borrow().router.try_resolve(
             if is_system_key { KeyId::SYSTEM } else { key },
@@ -1261,12 +1267,13 @@ impl InputCore {
             return false;
         };
         // R2-F-06: a file action never repeats while the key is held; the key is still swallowed.
-        if !(is_repeat && command.kind.ignores_auto_repeat()) {
+        if !(is_repeat && command.ignores_auto_repeat()) {
             // Rust-only: an Esc that leaves edit mode or the survey is used up. (W4) In the workspace every Esc is:
             // holding it must not end in the Classic "close".
             if key == KeyId::ESCAPE
                 && (command.kind == ReviewCommandType::ToggleEdit
                     || command == ReviewCommand::TOGGLE_SURVEY
+                    || command.kind == ReviewCommandType::Feature
                     || workspace != WorkspaceKeys::Off)
             {
                 self.escape_used.set(true);
