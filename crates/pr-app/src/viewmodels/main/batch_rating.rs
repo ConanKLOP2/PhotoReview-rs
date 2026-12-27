@@ -14,10 +14,27 @@ use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::ignore_case_key;
 
 use super::notify_move::SinkAction;
+use super::rating::NamedApply;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::metadata::{BatchChange, MetadataCoordinator, UndoRecord, field};
 use crate::localization::feature_texts::{FeatureText, text_for};
 use crate::localization::{batch_rating_texts, batch_texts};
+
+/// What [`MainViewModel::apply_to_each`] asks about; changes of the other kinds are left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EachQuestion {
+    Keywords,
+    Ratings,
+}
+
+impl EachQuestion {
+    fn asks(self, change: &XmpChange) -> bool {
+        matches!(
+            (self, change),
+            (Self::Keywords, XmpChange::Keywords(_)) | (Self::Ratings, XmpChange::Rating(_))
+        )
+    }
+}
 
 /// Per photo, the `ignore_case_key` of every photo and JPEG that is written for it.
 pub(super) type Covers = Vec<Vec<String>>;
@@ -32,7 +49,7 @@ pub(super) struct RatingRun {
     undo: bool,
     /// The change asked for, or what one record of an Undo wrote: it names the dialog of the failures.
     change: XmpChange,
-    /// The selected photos at the key; empty for an Undo.
+    /// The selected photos at the key, or the named ones; empty for an Undo.
     selected: Vec<String>,
     /// One entry per photo counted; for a batch in the order of `selected`.
     covers: Covers,
@@ -61,6 +78,25 @@ fn record_names(record: &UndoRecord) -> Vec<String> {
 
 fn is_jpeg(path: &str) -> bool {
     extension_in(JPEG_EXTENSIONS, get_extension(path))
+}
+
+fn add_new(into: &mut Vec<String>, more: &[String], key: fn(&str) -> String) {
+    let mut held: HashSet<String> = into.iter().map(|one| key(one)).collect();
+    into.extend(more.iter().filter(|one| held.insert(key(one))).cloned());
+}
+
+/// The one change of a file that two named photos share: keywords add up, of any other value `next` counts.
+fn merge_change(into: &mut XmpChange, next: &XmpChange) {
+    match (into, next) {
+        (XmpChange::Keywords(all), XmpChange::Keywords(more)) => {
+            add_new(&mut all.add, &more.add, ignore_case_key);
+            add_new(&mut all.remove, &more.remove, ignore_case_key);
+            add_new(&mut all.add_paths, &more.add_paths, str::to_owned);
+            add_new(&mut all.remove_paths, &more.remove_paths, str::to_owned);
+            all.exact &= more.exact;
+        }
+        (into, next) => *into = next.clone(),
+    }
 }
 
 impl MainViewModel {
@@ -137,6 +173,37 @@ impl MainViewModel {
             .collect()
     }
 
+    /// One write per target, with the changes of every named photo that [`rating_covers`](Self::rating_covers) counts
+    /// as saved by it, merged in the order named.
+    fn each_writes(&self, named: &[(String, XmpChange)], targets: &[BatchChange]) -> Vec<(BatchChange, XmpChange)> {
+        let mut by_jpeg: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut by_key: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, (photo, _)) in named.iter().enumerate() {
+            match self.jpeg_target(photo) {
+                Some(jpeg) => by_jpeg.entry(ignore_case_key(&jpeg)).or_default().push(index),
+                None => by_key.entry(metadata_key(photo)).or_default().push(index),
+            }
+        }
+        targets
+            .iter()
+            .filter_map(|one| {
+                let own_jpeg = one.jpeg.as_ref().and_then(|jpeg| by_jpeg.get(&ignore_case_key(jpeg)));
+                let sidecar_only = by_key.get(&metadata_key(&one.photo));
+                let mut held: Vec<usize> = own_jpeg.into_iter().chain(sidecar_only).flatten().copied().collect();
+                held.sort_unstable();
+                let mut changes = held
+                    .iter()
+                    .filter_map(|&index| named.get(index))
+                    .map(|(_, change)| change);
+                let mut merged = changes.next()?.clone();
+                for next in changes {
+                    merge_change(&mut merged, next);
+                }
+                Some((one.clone(), merged))
+            })
+            .collect()
+    }
+
     /// The photos the Undo of `records` takes back: those of the batch with `stamp` that one of them was written for.
     fn undo_covers(&self, stamp: u64, records: &[UndoRecord]) -> Covers {
         let names: Covers = records.iter().map(record_names).collect();
@@ -206,9 +273,84 @@ impl MainViewModel {
             return self.set_failure_status(&text);
         }
 
+        let writes = targets.into_iter().map(|one| (one, change.clone())).collect();
+        self.start_rating_run(writes, selected, change)
+    }
+
+    /// A batch like that of a key on the selection, for the named photos, each with its own value, whatever is
+    /// selected or on screen: one question, one Undo. Photos that are not in the list are left out, and of a photo
+    /// named twice the last change counts. Photos that share one file to write get one write: their keywords are added
+    /// up, and of their ratings the last named counts.
+    pub fn apply_to_each(&mut self, changes: Vec<(String, XmpChange)>, question: EachQuestion) -> NamedApply {
+        if self.is_closed {
+            return NamedApply::Refused(self.show_operation_busy());
+        }
+        if !self.rating_enabled() {
+            return NamedApply::Refused(self.show_rating_off());
+        }
+        if self.batch_refused_now() {
+            return NamedApply::Refused(self.show_operation_busy());
+        }
+        let mut seen = HashSet::new();
+        let mut named: Vec<(String, XmpChange)> = changes
+            .into_iter()
+            .rev()
+            .filter(|(photo, change)| {
+                question.asks(change) && self.catalog.find(photo).is_some() && seen.insert(ignore_case_key(photo))
+            })
+            .collect();
+        named.reverse();
+        let photos: Vec<String> = named.iter().map(|(photo, _)| photo.clone()).collect();
+        let targets = self.rating_targets(&photos);
+        let writes = self.each_writes(&named, &targets);
+        let Some(first) = writes.first().map(|(_, change)| change.clone()) else {
+            return NamedApply::Refused(ChangeSet::default());
+        };
+        let epoch = self.folder_load_epoch;
+        let list = self.catalog.structural_version();
+        let selected = self.selected_photos();
+        let rewrites = targets.iter().filter(|one| one.jpeg.is_some()).count();
+        let lone_jpeg = !self.jpeg_xmp && self.holds_jpeg_without_raw(&photos);
+        let title = self.rating_text(|code| batch_rating_texts::title(code, &first));
+        let text = self.rating_text(|code| match question {
+            EachQuestion::Keywords => {
+                batch_rating_texts::confirm_suggested_keywords(code, &first, photos.len(), rewrites, lone_jpeg)
+            }
+            EachQuestion::Ratings => {
+                batch_rating_texts::confirm_suggested_ratings(code, &first, photos.len(), rewrites, lone_jpeg)
+            }
+        });
+        let folder_before = self.clock.current_folder();
+        if !self.dialog_service.show_confirmation(&title, &text) {
+            return NamedApply::Refused(self.set_status_text(""));
+        }
+        // The dialog ran a nested loop.
+        if self.is_closed
+            || self.clock.current_folder() != folder_before
+            || epoch != self.folder_load_epoch
+            || list != self.catalog.structural_version()
+            || self.selected_photos() != selected
+            || !self.rating_enabled()
+            || self.batch_refused_now()
+            || self.rating_targets(&photos) != targets
+        {
+            let text = self.rating_text(batch_rating_texts::list_changed);
+            return NamedApply::Refused(self.set_failure_status(&text));
+        }
+        NamedApply::Started(self.start_rating_run(writes, photos, first))
+    }
+
+    /// Queues one write per target of a batch that was confirmed. `change` names its dialogs.
+    fn start_rating_run(
+        &mut self,
+        writes: Vec<(BatchChange, XmpChange)>,
+        selected: Vec<String>,
+        change: XmpChange,
+    ) -> ChangeSet {
         // Its own ticket: no other write carries it, and R6 orders the batch against file actions by it.
         let stamp = self.next_ticket;
         self.next_ticket += 1;
+        let targets: Vec<BatchChange> = writes.iter().map(|(one, _)| one.clone()).collect();
         let covers = self.rating_covers(&selected, &targets);
         self.rating_covers = Some((stamp, covers.clone()));
         let photos = covers.len();
@@ -216,17 +358,17 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let mut noted = HashMap::new();
-        for one in &targets {
+        for (one, own) in &writes {
             if let Some(jpeg) = &one.jpeg {
                 self.presenter.note_rewriting(jpeg);
             }
-            self.library.note_change(&one.photo, &change);
-            noted.insert(one.photo.clone(), change.clone());
+            self.library.note_change(&one.photo, own);
+            noted.insert(one.photo.clone(), own.clone());
         }
-        metadata.submit_batch(&targets, &change, stamp);
+        metadata.submit_batch_each(&writes, stamp);
         self.rating_batch = Some(RatingRun {
             stamp,
-            epoch,
+            epoch: self.folder_load_epoch,
             undo: false,
             change,
             selected,

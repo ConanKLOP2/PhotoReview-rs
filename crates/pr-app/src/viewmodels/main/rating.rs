@@ -25,7 +25,7 @@ use crate::coordinators::metadata::{
 use crate::coordinators::zoom_detail::catch_job;
 use crate::input::review_command::ReviewCommand;
 use crate::localization::feature_texts::{FeatureText, text_for};
-use crate::localization::{batch_texts, photo_info_texts, settings_xmp_texts};
+use crate::localization::{batch_rating_texts, batch_texts, photo_info_texts, settings_xmp_texts};
 use crate::overlay::metadata_badge::badge_text;
 use crate::workspace::panels::PanelKind;
 
@@ -53,6 +53,16 @@ pub(super) enum AfterWrites {
         epoch: i64,
         cancelled: Cell<bool>,
     },
+}
+
+/// What became of a change for photos named by path ([`MainViewModel::apply_to_photo`],
+/// [`MainViewModel::apply_to_each`]); both carry what to repaint.
+#[derive(Debug)]
+pub enum NamedApply {
+    /// The writes are queued.
+    Started(ChangeSet),
+    /// Nothing was queued.
+    Refused(ChangeSet),
 }
 
 /// Rust-only (R5b): a load or save of the rating switch finished.
@@ -588,21 +598,86 @@ impl MainViewModel {
         self.apply_metadata(change, false)
     }
 
+    /// Changes `photo` of the current list, whatever is selected or on screen; no auto-advance. A write of this photo
+    /// that is still on its way is no reason to refuse. With writing into JPEG files on, it asks first.
+    pub fn apply_to_photo(&mut self, photo: &str, change: XmpChange) -> NamedApply {
+        if let Some(refused) = self.named_apply_refused(photo) {
+            return NamedApply::Refused(refused);
+        }
+        if let Some(jpeg) = self.jpeg_target(photo) {
+            let title = self.with_ctx(|ctx| batch_rating_texts::write_jpeg_title(ctx.texts.code()));
+            let question = self.with_ctx(|ctx| batch_rating_texts::confirm_write_jpeg(ctx.texts.code()));
+            let epoch = self.folder_load_epoch;
+            let folder_before = self.clock.current_folder();
+            if !self.dialog_service.show_confirmation(&title, &question) {
+                return NamedApply::Refused(self.set_status_text(""));
+            }
+            // The dialog ran a nested loop.
+            if let Some(refused) = self.named_apply_refused(photo) {
+                return NamedApply::Refused(refused);
+            }
+            if self.clock.current_folder() != folder_before
+                || epoch != self.folder_load_epoch
+                || self.jpeg_target(photo).as_deref() != Some(jpeg.as_str())
+            {
+                let text = self.with_ctx(|ctx| batch_rating_texts::list_changed(ctx.texts.code()));
+                return NamedApply::Refused(self.set_failure_status(&text));
+            }
+        }
+        if !self.submit_change(photo, change, self.next_ticket) {
+            return NamedApply::Refused(ChangeSet::default());
+        }
+        NamedApply::Started(ChangeSet {
+            metadata: true,
+            ..ChangeSet::default()
+        })
+    }
+
+    /// Why [`apply_to_photo`](Self::apply_to_photo) cannot run now, already told in the status line.
+    fn named_apply_refused(&mut self, photo: &str) -> Option<ChangeSet> {
+        if self.is_closed {
+            return Some(self.show_operation_busy());
+        }
+        if !self.rating_enabled() {
+            return Some(self.show_rating_off());
+        }
+        if self.catalog.find(photo).is_none() {
+            return Some(self.show_action_not_run());
+        }
+        let busy = self.batch_running()
+            || self.rating_batch.is_some()
+            || self.is_file_action_in_progress()
+            || !self.queued_file_commands.is_empty()
+            || !self.deferred.is_empty()
+            || matches!(self.after_writes, Some(AfterWrites::Undo { .. }));
+        busy.then(|| self.show_operation_busy())
+    }
+
+    pub(super) fn show_rating_off(&mut self) -> ChangeSet {
+        let text = self.with_ctx(|ctx| batch_rating_texts::switched_off(ctx.texts.code()));
+        self.set_failure_status(&text)
+    }
+
     /// Queues `change` for the photo on screen. False when there is none. `pressed_at` is the `next_ticket` of the key
     /// press: a file command with a smaller ticket was pressed before it.
     pub(super) fn submit_metadata(&mut self, change: XmpChange, pressed_at: u64) -> bool {
         let Some(photo) = self.action_source() else {
             return false;
         };
-        let jpeg = self.jpeg_target(&photo);
+        self.submit_change(&photo, change, pressed_at)
+    }
+
+    /// [`submit_metadata`](Self::submit_metadata) for `photo`. False without a writer.
+    fn submit_change(&mut self, photo: &str, change: XmpChange, pressed_at: u64) -> bool {
+        let jpeg = self.jpeg_target(photo);
         let Some(metadata) = self.metadata.as_mut() else {
             return false;
         };
         if let Some(jpeg) = &jpeg {
             self.presenter.note_rewriting(jpeg);
         }
-        self.library.note_change(&photo, &change);
-        metadata.submit_to(&photo, change, pressed_at, jpeg.as_deref());
+        self.library.note_change(photo, &change);
+        metadata.submit_to(photo, change, pressed_at, jpeg.as_deref());
         self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
         self.workspace.library_rev = self.workspace.library_rev.wrapping_add(1);
         self.library.note_counted();

@@ -15,7 +15,7 @@ use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::index::{LibraryFollow, LibraryStore, PhotoRecord, SettingsMarks, Shard, Staleness};
 use pr_core::library::meta::XmpMeta;
-use pr_core::metadata::{Flag, Rating, Replaced, XmpChange};
+use pr_core::metadata::{Flag, KeywordEdit, Rating, Replaced, XmpChange};
 use pr_test_support::{RecordingLog, TempRoot};
 
 // ---- fixture ----------------------------------------------------------------------------------------------------------------
@@ -174,6 +174,10 @@ fn replaced(change: &XmpChange) -> Replaced {
         },
         written: change.clone(),
     }
+}
+
+fn words(word: &str) -> XmpChange {
+    XmpChange::Keywords(KeywordEdit::adding(vec![word.to_owned()]))
 }
 
 fn failure() -> MetadataFailure {
@@ -677,4 +681,76 @@ fn a_write_of_unknown_outcome_makes_the_library_record_unread() {
 
     let shard = store.read_shard(&folder).expect("read").expect("shard");
     assert!(shard.photos.iter().all(PhotoRecord::is_unread));
+}
+
+#[test]
+fn a_batch_with_keywords_per_photo_is_undone_as_one() {
+    let mut rig = Rig::new();
+    let changes = [
+        (alone(ONE), words("sea")),
+        (alone(TWO), words("hill")),
+        (alone(THREE), words("town")),
+    ];
+    rig.coordinator.submit_batch_each(&changes, 7);
+    assert_eq!(rig.runner.queued(), 1);
+    assert!(rig.settle().is_empty());
+    let written: Vec<_> = rig.calls().into_iter().map(|call| (call.0, call.1)).collect();
+    assert_eq!(
+        written,
+        [
+            (ONE.to_owned(), words("sea")),
+            (TWO.to_owned(), words("hill")),
+            (THREE.to_owned(), words("town")),
+        ]
+    );
+
+    let records = rig.taken();
+    assert_eq!(photos(&records), [ONE, TWO, THREE]);
+    rig.coordinator.submit_undo_batch(&records);
+    assert!(rig.settle().is_empty());
+    let undone: Vec<_> = rig.calls().into_iter().map(|call| (call.0, call.2)).collect();
+    assert_eq!(
+        undone,
+        [
+            (ONE.to_owned(), Some(words("sea"))),
+            (TWO.to_owned(), Some(words("hill"))),
+            (THREE.to_owned(), Some(words("town"))),
+        ]
+    );
+}
+
+#[test]
+fn a_batch_with_a_rating_per_photo_is_undone_as_one() {
+    let mut rig = Rig::new();
+    let changes = [(alone(ONE), stars(1)), (alone(TWO), stars(2)), (alone(THREE), stars(3))];
+    rig.coordinator.submit_batch_each(&changes, 7);
+    assert!(rig.settle().is_empty());
+    assert_eq!(
+        (rig.stars(ONE), rig.stars(TWO), rig.stars(THREE)),
+        (Some(1), Some(2), Some(3))
+    );
+    rig.calls();
+
+    let records = rig.taken();
+    rig.coordinator.submit_undo_batch(&records);
+    assert!(rig.settle().is_empty());
+    let undone: Vec<_> = rig.calls().into_iter().map(|call| (call.0, call.1, call.2)).collect();
+    assert_eq!(
+        undone,
+        [
+            (ONE.to_owned(), stars(0), Some(stars(1))),
+            (TWO.to_owned(), stars(0), Some(stars(2))),
+            (THREE.to_owned(), stars(0), Some(stars(3))),
+        ]
+    );
+}
+
+#[test]
+fn of_a_photo_rated_twice_in_one_batch_the_last_rating_is_written() {
+    let mut rig = Rig::new();
+    let changes = [(alone(ONE), stars(1)), (alone(TWO), stars(2)), (alone(ONE), stars(5))];
+    rig.coordinator.submit_batch_each(&changes, 7);
+    assert!(rig.settle().is_empty());
+    let written: Vec<_> = rig.calls().into_iter().map(|call| (call.0, call.1)).collect();
+    assert_eq!(written, [(TWO.to_owned(), stars(2)), (ONE.to_owned(), stars(5))]);
 }

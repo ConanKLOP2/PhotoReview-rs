@@ -79,6 +79,7 @@ pub use assistant::{
     FileAssistantStore, claude_code_command, claude_desktop_settings,
 };
 pub use batch_edit::BatchEditEvent;
+pub use batch_rating::EachQuestion;
 pub use blemishes::{
     BlemishFinder, BlemishProposal, BlemishRequest, BlemishSources, BlemishView, SENSITIVITY_DEFAULT, VisiblePart,
     find_blemish_places, find_blemish_sources,
@@ -99,6 +100,7 @@ pub use navigation::{OpenFolderError, OpenPurpose, OwnershipRequest};
 pub use notify_move::{SinkLog, remember_move_copy_folder};
 pub use photo_info::{PhotoInfoPrompt, PhotoInfoRead, PhotoInfoTarget};
 pub(crate) use range_map::HeldRangeMap;
+pub use rating::NamedApply;
 pub use removal::{FillInput, RemovalValue, removal_raw_moved};
 pub use searches::{DraftView, FoundRow, RuleField, SearchAction, SearchDone, SearchRow, SearchesEvent, SearchesView};
 pub use selection::SelectKind;
