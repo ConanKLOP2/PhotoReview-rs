@@ -2,8 +2,8 @@
 
 PhotoReview can ask a Claude model to describe photos (title, caption, keywords, a technical and an aesthetic note,
 suggested stars) or to rank 2 to 8 selected photos by composition and expression. It is off until you turn it on, asks
-before every run and costs money on your own account. It only suggests: keywords and stars are written when you click,
-and it never rejects, moves or deletes.
+before every run and costs money on your own account. It only suggests: keywords, stars, titles and captions are written
+when you click, and it never rejects, moves or deletes.
 
 Not yet tried for real: no photo has been analysed with a valid key, and costs below are estimates. One request with an
 invalid key and a drawn test picture was sent on 2026-12-27: it was asked for, refused by the API and told as such.
@@ -101,13 +101,36 @@ on while you browse; closing the window stops it. Under a result, **Add keywords
 question for all keywords names up to 20 words with the number of photos that get each. Before a description, the
 question says how many of the photos have a result already and will be paid for again.
 
+**Set title and caption**, under the caption, writes the suggested title and caption to that photo; it is grey when the
+photo holds both already. When the photo has another title or caption, it is named in a question first. A text the app
+has not read is not replaced: it is kept, except as listed below. An empty suggestion never removes anything. **All
+titles and captions** does it for the last run with one question and one Undo, and only fills empty fields, also leaving
+out a text the Info panel shows from inside the JPEG, for the RAW beside it too; the closing line says how many photos kept their text. A suggestion
+that was cut at its limit (120 characters for a title, 600 for a caption) ends with an ellipsis: the "all" button leaves
+it out, the single button writes it.
+
+Limits, when a title or caption is only inside a JPEG that has a RAW beside it (the sidecar has none). In the first two
+the JPEG file keeps its text, but the app and exported copies take the sidecar's, which is now the suggestion:
+
+- Writing into JPEG files is off and the Info panel does not hold the read of that JPEG (it reads only the one photo on
+  screen, and none while photos are selected): neither button knows of the text, so it is not named and the suggestion
+  goes into the sidecar.
+- Writing into JPEG files is on and the sidecar exists without that field: the sidecar is filled, and nothing says that
+  the JPEG kept its own.
+
+And while writing into JPEG files is on, a JPEG whose text differs from the one a question named (an empty one included,
+when only the sidecar held the old text) is left as it is, without a message, although the question said the photo file
+is written too.
+
+Titles and captions go along into exported photos, and they can be wrong: read them before you pass the photos on.
+
 Answers and notes are shown whole. In a ranking, each photo has the number it was sent under, for example `[Photo 3]`:
 numbers in the text mean those, not the place in the ranking. A ranked photo that is no longer in the list cannot be
 clicked, and a ranking with none left is hidden.
 
 - At most 50 photos per run. Sharpness is not judged. Answers can be wrong.
-- Ratings must be on in the app to write anything. A JPEG without a RAW takes stars and keywords only while writing into JPEG
-  files is on (you are asked first). Formats without a sidecar cannot be written.
+- Ratings must be on in the app to write anything. A JPEG without a RAW takes stars, keywords and texts only while writing
+  into JPEG files is on (you are asked first). Formats without a sidecar cannot be written.
 - A photo the list has no size and time for is left out, and the panel says how many.
 
 ## Stored on this PC
@@ -115,7 +138,7 @@ clicked, and a ranking with none left is hidden.
 In `%LOCALAPPDATA%\PhotoReviewRs`: `analysis-settings.json` (on or off, model, limit) and `analysis-results.json`
 (descriptions by photo path, at most 2000, plain text, no pictures). A result is shown while the file keeps its size and
 time, and follows a rename or Move made in PhotoReview, and its Undo. Comparisons are not stored. Delete with
-**Delete this result** or **Delete all stored results**; keywords and stars already written stay.
+**Delete this result** or **Delete all stored results**; keywords, stars, titles and captions already written stay.
 
 If `analysis-results.json` cannot be used:
 
@@ -164,7 +187,9 @@ If `analysis-results.json` cannot be used:
 | The stored results could not be read (analysis-results.json)... | See above; close and open the section after fixing it. |
 | The stored results were not deleted... | Try again. |
 | Checked again. ... / No API key was found. / Copied. | The answer of **Check again** or **Copy command**. |
-| There is nothing new to add. / There are no suggested stars to set. | An "all" button had nothing to write. |
+| There is nothing new to add. / There are no suggested stars to set. / There are no new titles or captions to set. | An "all" button had nothing to write. |
+| The photo already has a title or caption; it was kept. | The photo held a text that was not asked about, so it was not replaced. |
+| Kept N that already have text. | **All titles and captions** left those photos as they were. |
 
 A finished run also says how many photos were analysed, failed and not sent, and the cost ("at most" when some request
 may have been billed without an answer).

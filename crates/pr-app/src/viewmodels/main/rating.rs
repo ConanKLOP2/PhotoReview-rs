@@ -26,7 +26,7 @@ use crate::coordinators::metadata::{
 use crate::coordinators::zoom_detail::{BackgroundRunner, CompletionInbox, catch_job};
 use crate::input::review_command::ReviewCommand;
 use crate::localization::feature_texts::{FeatureText, text_for};
-use crate::localization::{batch_rating_texts, batch_texts, photo_info_texts, settings_xmp_texts};
+use crate::localization::{analysis_texts, batch_rating_texts, batch_texts, photo_info_texts, settings_xmp_texts};
 use crate::overlay::metadata_badge::badge_text;
 use crate::workspace::panels::PanelKind;
 
@@ -593,12 +593,36 @@ impl MainViewModel {
     /// Changes `photo` of the current list, whatever is selected or on screen; no auto-advance. A write of this photo
     /// that is still on its way is no reason to refuse. With writing into JPEG files on, it asks first.
     pub fn apply_to_photo(&mut self, photo: &str, change: XmpChange) -> NamedApply {
+        self.apply_to_photo_asking(photo, change, None, |_| true)
+    }
+
+    /// [`apply_to_photo`](Self::apply_to_photo) with a question of the caller ahead: one dialog with the one about the
+    /// JPEG. After a yes nothing is written unless `holds` still says that what was asked about is so.
+    pub(super) fn apply_to_photo_asking(
+        &mut self,
+        photo: &str,
+        change: XmpChange,
+        leading: Option<String>,
+        holds: impl FnOnce(&Self) -> bool,
+    ) -> NamedApply {
         if let Some(refused) = self.named_apply_refused(photo) {
             return NamedApply::Refused(refused);
         }
-        if let Some(jpeg) = self.jpeg_target(photo) {
-            let title = self.with_ctx(|ctx| batch_rating_texts::write_jpeg_title(ctx.texts.code()));
-            let question = self.with_ctx(|ctx| batch_rating_texts::confirm_write_jpeg(ctx.texts.code()));
+        let jpeg = self.jpeg_target(photo);
+        let code = self.language();
+        let asked = match (leading, &jpeg) {
+            (None, None) => None,
+            (None, Some(_)) => Some((
+                batch_rating_texts::write_jpeg_title(&code),
+                batch_rating_texts::confirm_write_jpeg(&code),
+            )),
+            (Some(question), None) => Some((batch_rating_texts::title(&code, &change), question)),
+            (Some(question), Some(_)) => Some((
+                batch_rating_texts::title(&code, &change),
+                format!("{question}\n\n{}", batch_rating_texts::confirm_write_jpeg(&code)),
+            )),
+        };
+        if let Some((title, question)) = asked {
             let epoch = self.folder_load_epoch;
             let folder_before = self.clock.current_folder();
             if !self.dialog_service.show_confirmation(&title, &question) {
@@ -610,7 +634,8 @@ impl MainViewModel {
             }
             if self.clock.current_folder() != folder_before
                 || epoch != self.folder_load_epoch
-                || self.jpeg_target(photo).as_deref() != Some(jpeg.as_str())
+                || self.jpeg_target(photo) != jpeg
+                || !holds(self)
             {
                 let text = self.with_ctx(|ctx| batch_rating_texts::list_changed(ctx.texts.code()));
                 return NamedApply::Refused(self.set_failure_status(&text));
@@ -968,15 +993,29 @@ impl MainViewModel {
             if !not_saved.undo && !matches!(not_saved.failure, MetadataFailure::Partly { .. }) {
                 result.merge(self.analysis_not_applied(&not_saved.photo, &not_saved.change));
             }
-            let text = self.with_ctx(|ctx| not_saved.message(ctx.texts.code()));
-            self.log.error(&text, None);
-            if self.close_deferred.get() {
-                self.close_failures.push(text.clone());
-            }
-            if in_batch {
-                self.note_batch_failure(&not_saved.photo, text);
+            // Kept by a condition of the change: nothing went wrong.
+            if !not_saved.undo && not_saved.held_back() {
+                if !(reread || dropped) && shown.as_deref() == Some(not_saved.photo.as_str()) {
+                    self.metadata_requested = None;
+                    self.refresh_metadata_read();
+                }
+                if in_batch {
+                    self.note_batch_kept(&not_saved.photo);
+                } else {
+                    let text = self.with_ctx(|ctx| analysis_texts::text_kept(ctx.texts.code()));
+                    result.merge(self.set_status_text(&text));
+                }
             } else {
-                result.merge(self.set_failure_status(&text));
+                let text = self.with_ctx(|ctx| not_saved.message(ctx.texts.code()));
+                self.log.error(&text, None);
+                if self.close_deferred.get() {
+                    self.close_failures.push(text.clone());
+                }
+                if in_batch {
+                    self.note_batch_failure(&not_saved.photo, text);
+                } else {
+                    result.merge(self.set_failure_status(&text));
+                }
             }
         }
         result.merge(self.finish_rating_batch_when_written());

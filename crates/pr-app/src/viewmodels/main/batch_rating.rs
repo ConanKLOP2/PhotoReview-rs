@@ -26,13 +26,16 @@ use crate::localization::{batch_rating_texts, batch_texts};
 pub enum EachQuestion {
     Keywords,
     Ratings,
+    Texts,
 }
 
 impl EachQuestion {
     fn asks(self, change: &XmpChange) -> bool {
         matches!(
             (self, change),
-            (Self::Keywords, XmpChange::Keywords(_)) | (Self::Ratings, XmpChange::Rating(_))
+            (Self::Keywords, XmpChange::Keywords(_))
+                | (Self::Ratings, XmpChange::Rating(_))
+                | (Self::Texts, XmpChange::Text(_))
         )
     }
 }
@@ -64,6 +67,8 @@ pub(super) struct RatingRun {
     /// `ignore_case_key` of the photos whose write failed, and of those whose write was dropped.
     failed: HashSet<String>,
     dropped: HashSet<String>,
+    /// Of those whose write kept the text the photo holds.
+    kept: HashSet<String>,
     /// `Some` once a file was rewritten; true when the list got a new stat.
     rewritten: Option<bool>,
 }
@@ -115,7 +120,8 @@ fn add_new(into: &mut Vec<String>, more: &[String], key: fn(&str) -> String) {
     into.extend(more.iter().filter(|one| held.insert(key(one))).cloned());
 }
 
-/// The one change of a file that two named photos share: keywords add up, of any other value `next` counts.
+/// The one change of a file that two named photos share: keywords add up, texts add up by field with `next` counting
+/// for a field both name, of any other value `next` counts.
 fn merge_change(into: &mut XmpChange, next: &XmpChange) {
     match (into, next) {
         (XmpChange::Keywords(all), XmpChange::Keywords(more)) => {
@@ -124,6 +130,16 @@ fn merge_change(into: &mut XmpChange, next: &XmpChange) {
             add_new(&mut all.add_paths, &more.add_paths, str::to_owned);
             add_new(&mut all.remove_paths, &more.remove_paths, str::to_owned);
             all.exact &= more.exact;
+        }
+        (XmpChange::Text(all), XmpChange::Text(more)) => {
+            for (field, values) in &more.set {
+                all.set.retain(|(held, _)| held != field);
+                all.only_if.retain(|(named, _)| named != field);
+                all.set.push((*field, values.clone()));
+                all.only_if
+                    .extend(more.only_if.iter().filter(|(named, _)| named == field).cloned());
+            }
+            all.set.sort_by_key(|(field, _)| field.index());
         }
         (into, next) => *into = next.clone(),
     }
@@ -300,7 +316,7 @@ impl MainViewModel {
     /// A batch like that of a key on the selection, for the named photos, each with its own value, whatever is
     /// selected or on screen: one question, one Undo. Photos that are not in the list are left out, and of a photo
     /// named twice the last change counts. Photos that share one file to write get one write: their keywords are added
-    /// up, and of their ratings the last named counts.
+    /// up, their texts field by field, and of their ratings the last named counts.
     pub fn apply_to_each(&mut self, changes: Vec<(String, XmpChange)>, question: EachQuestion) -> NamedApply {
         if self.is_closed {
             return NamedApply::Refused(self.show_operation_busy());
@@ -339,6 +355,9 @@ impl MainViewModel {
             }
             EachQuestion::Ratings => {
                 batch_rating_texts::confirm_suggested_ratings(code, &first, photos.len(), rewrites, lone_jpeg)
+            }
+            EachQuestion::Texts => {
+                batch_rating_texts::confirm_suggested_texts(code, &first, photos.len(), rewrites, lone_jpeg)
             }
         });
         let folder_before = self.clock.current_folder();
@@ -398,6 +417,7 @@ impl MainViewModel {
             failures: Vec::new(),
             failed: HashSet::new(),
             dropped: HashSet::new(),
+            kept: HashSet::new(),
             rewritten: None,
         });
         let mut result = self.rating_values_changed();
@@ -491,6 +511,7 @@ impl MainViewModel {
             failures,
             failed,
             dropped: HashSet::new(),
+            kept: HashSet::new(),
             rewritten: None,
         });
         let mut result = self.rating_values_changed();
@@ -509,6 +530,12 @@ impl MainViewModel {
         if let Some(run) = self.rating_batch.as_mut() {
             run.failed.insert(ignore_case_key(photo));
             run.failures.push(text);
+        }
+    }
+
+    pub(super) fn note_batch_kept(&mut self, photo: &str) {
+        if let Some(run) = self.rating_batch.as_mut() {
+            run.kept.insert(ignore_case_key(photo));
         }
     }
 
@@ -608,14 +635,23 @@ impl MainViewModel {
             .iter()
             .filter(|one| !hit(one, &run.failed) && hit(one, &run.dropped))
             .count();
-        let done = run.covers.len().saturating_sub(failed + dropped);
+        let kept = run
+            .covers
+            .iter()
+            .filter(|one| !hit(one, &run.failed) && !hit(one, &run.dropped) && hit(one, &run.kept))
+            .count();
+        let done = run.covers.len().saturating_sub(failed + dropped + kept);
         let any_failed = !run.failures.is_empty();
         let summary = self.rating_text(|code| {
             if run.undo {
-                batch_rating_texts::undo_summary(code, done, failed, dropped)
-            } else {
-                batch_rating_texts::summary(code, done, failed, dropped)
+                return batch_rating_texts::undo_summary(code, done, failed, dropped);
             }
+            let mut text = batch_rating_texts::summary(code, done, failed, dropped);
+            if kept > 0 {
+                text.push(' ');
+                text.push_str(&batch_rating_texts::kept(code, kept));
+            }
+            text
         });
         result.merge(match (same_folder, any_failed) {
             (true, true) => self.set_failure_status(&summary),

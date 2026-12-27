@@ -260,6 +260,28 @@ pub fn confirm_suggested_ratings(
     text
 }
 
+/// [`confirm_suggested_keywords`] for titles and captions, which only fill empty fields.
+pub fn confirm_suggested_texts(
+    code: &str,
+    first: &XmpChange,
+    photos: usize,
+    rewrites: usize,
+    lone_jpeg: bool,
+) -> String {
+    let mut text = pick(
+        code,
+        || {
+            format!(
+                "Add the suggested title and caption to {}? Only empty fields are filled; existing text stays.",
+                photos_en(photos)
+            )
+        },
+        || format!("Thêm tiêu đề và chú thích gợi ý cho {photos} ảnh? Chỉ điền chỗ còn trống, chữ đang có được giữ."),
+    );
+    text.push_str(&file_lines(code, first, rewrites, lone_jpeg));
+    text
+}
+
 pub fn write_jpeg_title(code: &str) -> String {
     pick(code, || "Write to photo".to_owned(), || "Ghi vào ảnh".to_owned())
 }
@@ -320,6 +342,15 @@ pub fn summary(code: &str, done: usize, failed: usize, not_written: usize) -> St
         code,
         || format!("Saved {done}, failed {failed}, not written {not_written}."),
         || format!("Đã ghi {done}, lỗi {failed}, chưa ghi {not_written}."),
+    )
+}
+
+/// Added to [`summary`] for the photos whose text was not replaced.
+pub fn kept(code: &str, photos: usize) -> String {
+    pick(
+        code,
+        || format!("Kept {photos} that already have text."),
+        || format!("Giữ nguyên {photos} ảnh đã có chữ."),
     )
 }
 
