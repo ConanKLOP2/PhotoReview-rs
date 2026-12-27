@@ -20,7 +20,7 @@ try {
     $actual | Write-Output
 } finally { $zip.Dispose() }
 $lines = @()
-foreach ($name in @('PhotoReviewRs.exe','PhotoReviewAi.exe','onnxruntime.dll','DirectML.dll','libraw.dll','turbojpeg.dll','LibRaw-SOURCE.zip')) {
+foreach ($name in @('PhotoReviewRs.exe','PhotoReviewAi.exe','PhotoReviewMcp.exe','onnxruntime.dll','DirectML.dll','libraw.dll','turbojpeg.dll','LibRaw-SOURCE.zip')) {
     $lines += "$((Get-FileHash -LiteralPath (Join-Path $ReleaseDirectory $name) -Algorithm SHA256).Hash)  $name"
 }
 $lines += "$((Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash)  $([IO.Path]::GetFileName($zipPath))"

@@ -55,6 +55,16 @@ Before a release:
   latest release (the update check would offer it), and give changed models a new tag;
 - get legal advice on the training data before the app is sold ([ADR](adr/ADR-D-2026-12-26-local-ai.md)).
 
+## Assistant server
+
+The zip holds `PhotoReviewMcp.exe` (built from `pr-mcp`, see [assistant access](ASSISTANT-ACCESS.md)). The workflow builds
+it on its own, fails when that changes `PhotoReviewRs.exe`, checks its static imports and `/DEPENDENTLOADFLAG:0x800`
+(`pr-mcp` test `exe_imports`, on the shipped exe) and runs `PhotoReviewMcp.exe check` in the staged folder. It is never
+started without `check` there: it would wait on standard input. It has no version resource and no size bounds.
+
+Before the first release with it, the owner checks by hand with the built exe: connect Claude Code and Claude Desktop
+once, and in each list a test folder, ask for one preview and set one rating (on copies of test photos).
+
 ## Build and verify locally
 
 Use Windows PowerShell 5.1 with `powershell -NoProfile -ExecutionPolicy Bypass -File`
@@ -65,10 +75,13 @@ for the scripts. Set `CARGO_TARGET_DIR` to this worktree's target directory,
 ```powershell
 cargo build --release --locked -p pr-shell
 cargo build --release --locked -p pr-ai-worker
+cargo build --release --locked -p pr-mcp
 $env:PHOTOREVIEW_RS_RESOURCE_EXE = Join-Path $env:CARGO_TARGET_DIR 'release/PhotoReviewRs.exe'
 cargo test -p pr-shell --locked --test build_version_info --test build_res_writer --test exe_resources --test exe_dll_imports
 $env:PHOTOREVIEW_RS_AI_EXE = Join-Path $env:CARGO_TARGET_DIR 'release/PhotoReviewAi.exe'
 cargo test -p pr-ai-worker --locked --test it -- exe_imports
+$env:PHOTOREVIEW_RS_MCP_EXE = Join-Path $env:CARGO_TARGET_DIR 'release/PhotoReviewMcp.exe'
+cargo test -p pr-mcp --locked --test exe_imports
 ./tools/fetch-release-native.ps1
 ./tools/fetch-release-native.ps1 -Verify
 ./tools/stage-release.ps1 -Version X.Y.Z
@@ -82,7 +95,7 @@ written; every DLL hash precedes staging. No fallback to a system DLL exists. Th
 verifier enforces a complete file allowlist, pinned DLL/source hashes, exact notice and
 catalog bytes, measured exe-size policy, icon/manifest types and actual PE version.
 Packing compares zip file entries to the verified stage and writes SHA256SUMS for the
-two exes, DLLs, source archive and zip. The source archive inside the zip is a durable source
+three exes, DLLs, source archive and zip. The source archive inside the zip is a durable source
 asset; release notes identify its exact upstream name/hash.
 
 Run `tools/dev/test/release-selftest.ps1`, `tools/dev/test/release-workflow-selftest.ps1` and

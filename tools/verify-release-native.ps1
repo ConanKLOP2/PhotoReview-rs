@@ -11,7 +11,7 @@ $review = Get-Content -LiteralPath (Join-Path $root 'native/release-review.json'
 foreach ($gate in @('native_notices_reviewed','libraw_source_offer_reviewed','application_license_reviewed','languages_runtime_validated')) {
     if ($review.$gate -isnot [bool] -or -not $review.$gate) { throw "Release review not completed: $gate (P-54/P-55)" }
 }
-$required = @('PhotoReviewRs.exe','PhotoReviewAi.exe','onnxruntime.dll','DirectML.dll','libraw.dll','turbojpeg.dll','LibRaw-LICENSE.LGPL','LibRaw-LICENSE.CDDL',
+$required = @('PhotoReviewRs.exe','PhotoReviewAi.exe','PhotoReviewMcp.exe','onnxruntime.dll','DirectML.dll','libraw.dll','turbojpeg.dll','LibRaw-LICENSE.LGPL','LibRaw-LICENSE.CDDL',
     'LibRaw-NOTICE.txt','LibRaw-SOURCE.zip','TurboJPEG-NOTICE.txt','LICENSE','THIRD-PARTY-NOTICES.md','Languages/en.json','Languages/vi.json')
 $lensData = Get-ReleaseLensData $root
 $required += @($lensData.Keys)
@@ -53,4 +53,5 @@ $length = (Get-Item -LiteralPath $exe).Length
 if ($length -lt [long]$policy.min_bytes -or $length -gt [long]$policy.max_bytes) { throw "Implausible exe length: $length" }
 Assert-ReleasePe $exe $Version
 Assert-ReleaseAmd64 ([IO.File]::ReadAllBytes((Join-Path $ReleaseDirectory 'PhotoReviewAi.exe')))
+Assert-ReleaseAmd64 ([IO.File]::ReadAllBytes((Join-Path $ReleaseDirectory 'PhotoReviewMcp.exe')))
 Write-Output 'PASS: release hashes, notices, layout, measured size, icon, manifest and exact version'

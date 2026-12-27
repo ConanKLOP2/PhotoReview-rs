@@ -49,7 +49,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $repo "tools/$name") -Destination $tools
     }
     # Only the PE call is substituted in fixture packaging tests. Linked PE tests use the real writer/parser.
-    Write-Utf8 (Join-Path $tools 'release-pe.ps1') 'function Assert-ReleasePe($Path,$Version) { if ($Version -cne ''1.2.3'') { throw ''wrong fixture PE version'' } }; function Assert-ReleaseAmd64([byte[]]$Bytes) { }'
+    Write-Utf8 (Join-Path $tools 'release-pe.ps1') 'function Assert-ReleasePe($Path,$Version) { if ($Version -cne ''1.2.3'') { throw ''wrong fixture PE version'' } }; function Assert-ReleaseAmd64([byte[]]$Bytes) { if ([Text.Encoding]::UTF8.GetString($Bytes) -ceq ''not amd64'') { throw ''wrong fixture PE machine'' } }'
     $cache = Join-Path $fixture 'target/release-inputs'
     [void][IO.Directory]::CreateDirectory($cache)
     $rawPackage = Join-Path $cache 'LibRaw-0.22.2-Win64.zip'
@@ -78,7 +78,7 @@ try {
     Write-Utf8 $badPin '# not reviewed'
     Reject { & $fetch } 'reviewed SHA-256' 'missing package pin is fatal before network'
     Write-Utf8 $badPin $originalPin
-    foreach ($file in @('native/libraw/LICENSE.LGPL','native/libraw/LICENSE.CDDL','native/libraw/NOTICE.txt','native/turbojpeg/NOTICE.txt','LICENSE','THIRD-PARTY-NOTICES.md','assets/languages/en.json','assets/languages/vi.json','assets/lensfun/db/lenses.xml','assets/lensfun/db/timestamp.txt','assets/lensfun/COPYING.CC_BY-SA_3.0','assets/lensfun/SOURCE.md','target/release/PhotoReviewRs.exe','target/release/PhotoReviewAi.exe')) {
+    foreach ($file in @('native/libraw/LICENSE.LGPL','native/libraw/LICENSE.CDDL','native/libraw/NOTICE.txt','native/turbojpeg/NOTICE.txt','LICENSE','THIRD-PARTY-NOTICES.md','assets/languages/en.json','assets/languages/vi.json','assets/lensfun/db/lenses.xml','assets/lensfun/db/timestamp.txt','assets/lensfun/COPYING.CC_BY-SA_3.0','assets/lensfun/SOURCE.md','target/release/PhotoReviewRs.exe','target/release/PhotoReviewAi.exe','target/release/PhotoReviewMcp.exe')) {
         Write-Utf8 (Join-Path $fixture $file) "fixture $file"
     }
     $size = (Get-Item -LiteralPath (Join-Path $fixture 'target/release/PhotoReviewRs.exe')).Length
@@ -94,12 +94,19 @@ try {
     }
     Assert (-not (Test-Path -LiteralPath (Join-Path $stage 'Lensfun/db/timestamp.txt'))) 'stage ships only the data files of the lens database'
     $verify = Join-Path $tools 'verify-release-native.ps1'
-    foreach ($name in @('PhotoReviewAi.exe','onnxruntime.dll','DirectML.dll','onnxruntime-LICENSE.txt','DirectML-LICENSE.txt')) {
+    foreach ($name in @('PhotoReviewAi.exe','PhotoReviewMcp.exe','onnxruntime.dll','DirectML.dll','onnxruntime-LICENSE.txt','DirectML-LICENSE.txt')) {
         $path = Join-Path $stage $name
         $kept = Join-Path $scratch 'kept'
         Move-Item -LiteralPath $path -Destination $kept
         Reject { & $verify -ReleaseDirectory $stage -Version '1.2.3' } 'Missing/empty' "a missing $name is fatal"
         Move-Item -LiteralPath $kept -Destination $path
+    }
+    foreach ($name in @('PhotoReviewAi.exe','PhotoReviewMcp.exe')) {
+        $path = Join-Path $stage $name
+        $original = [IO.File]::ReadAllText($path)
+        Write-Utf8 $path 'not amd64'
+        Reject { & $verify -ReleaseDirectory $stage -Version '1.2.3' } 'wrong fixture PE machine' "the PE machine of $name is checked"
+        Write-Utf8 $path $original
     }
     foreach ($name in @('onnxruntime.dll','DirectML.dll','DirectML-LICENSE.txt')) {
         $path = Join-Path $stage $name
@@ -140,7 +147,8 @@ try {
     Copy-Item -LiteralPath (Join-Path $fixture 'assets/lensfun/db/lenses.xml') -Destination $lensFile
     & (Join-Path $tools 'pack-release.ps1') -Tag 'v1.2.3' | Out-Null
     $sums = Get-Content -LiteralPath (Join-Path $fixture 'SHA256SUMS')
-    Assert ($sums.Count -eq 8 -and $sums[-1] -match 'PhotoReviewRs-v1.2.3-win-x64.zip$') 'zip contains exact layout and sums cover exe, DLLs, source and zip'
+    Assert ($sums.Count -eq 9 -and $sums[-1] -match 'PhotoReviewRs-v1.2.3-win-x64.zip$') 'zip contains exact layout and sums cover exes, DLLs, source and zip'
+    Assert (@($sums -cmatch '\A[0-9A-F]{64}  PhotoReviewMcp\.exe\z').Count -eq 1) 'sums cover the assistant server'
     Write-Utf8 (Join-Path $fixture 'native/release-size.json') '{"min_bytes":null,"max_bytes":null,"measured_commit":null}'
     Reject { & $verify -ReleaseDirectory $stage -Version '1.2.3' } 'measured Rust release' 'unset size bounds fail closed'
     # Exercise the exact inline workflow preflight with fake gh; no GitHub request occurs.

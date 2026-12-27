@@ -13,7 +13,11 @@ try {
         @{ Name='smoke gate'; Text=$workflow.Replace('continue-on-error: false','continue-on-error: true'); Error='Missing release gate' },
         @{ Name='no AI worker build'; Text=$workflow.Replace('-p pr-ai-worker','-p pr-shell'); Error='Missing release gate' },
         @{ Name='no AI worker import check'; Text=$workflow.Replace('-- exe_imports','-- serve'); Error='Missing release gate' },
-        @{ Name='no AI runtime smoke'; Text=$workflow.Replace("-ArgumentList 'check'","-ArgumentList 'adapters'"); Error='Missing release gate' },
+        @{ Name='no AI runtime smoke'; Text=$workflow.Replace("'PhotoReviewAi.exe') -ArgumentList 'check'","'PhotoReviewAi.exe') -ArgumentList 'adapters'"); Error='Missing release gate' },
+        @{ Name='no MCP server build'; Text=$workflow.Replace('cargo build --release --locked -p pr-mcp','cargo build --release --locked -p pr-shell'); Error='Missing release gate' },
+        @{ Name='no MCP server import check'; Text=$workflow.Replace('-p pr-mcp --locked --test exe_imports','-p pr-mcp --locked --test protocol'); Error='Missing release gate' },
+        @{ Name='no MCP server smoke'; Text=$workflow.Replace('Smoke MCP server','MCP server'); Error='Missing release gate' },
+        @{ Name='no MCP server runtime smoke'; Text=$workflow.Replace("'PhotoReviewMcp.exe') -ArgumentList 'check'","'PhotoReviewMcp.exe') -ArgumentList 'serve'"); Error='Missing release gate' },
         @{ Name='no native decoder tests'; Text=$workflow.Replace('-- --include-ignored','--'); Error='Missing release gate' },
         @{ Name='persisted credentials'; Text=$workflow.Replace('persist-credentials: false','persist-credentials: true'); Error='persist-credentials' },
         @{ Name='writing build job'; Text=$workflow.Replace('      checks: read',"      checks: read`n      packages: write"); Error='Only the publish job' },
@@ -107,7 +111,7 @@ try {
         if ([IO.File]::ReadAllText((Join-Path $scratch 'release-notes.md')) -cne "notice`n`ngenerated changes") { throw 'FAIL publish notes' }
         Write-Output 'ok publish creates the release from the downloaded assets'
     } finally { Pop-Location }
-    Write-Output 'release workflow selftest PASSED (11 rejection cases, real workflow, 8 preflight check-run cases, 3 publish cases)'
+    Write-Output 'release workflow selftest PASSED (16 rejection cases, real workflow, 8 preflight check-run cases, 3 publish cases)'
 } finally { Remove-ReleaseScratch $scratch ([IO.Path]::GetTempPath()) }
 # Explicit success code: child processes started by the rejection cases leave a non-zero $LASTEXITCODE behind, which the CI step would otherwise report as a failure.
 exit 0
