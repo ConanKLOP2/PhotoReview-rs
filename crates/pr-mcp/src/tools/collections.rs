@@ -67,7 +67,7 @@ pub(super) fn get_spec() -> ToolSpec {
     )
 }
 
-fn load(services: &Services) -> Result<Vec<Collection>, Refusal> {
+pub(super) fn load(services: &Services) -> Result<Vec<Collection>, Refusal> {
     CollectionStore::new(services.file_system.clone(), services.paths.collections_file())
         .load()
         .map_err(|error| match error {
