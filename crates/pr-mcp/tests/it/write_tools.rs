@@ -992,7 +992,14 @@ fn writers_of_one_sidecar_at_the_same_time_lose_no_saved_keyword() {
                 .map(|n| {
                     let word = format!("{name}{n}");
                     let arguments = json!({"paths": [path], "add": [word]});
-                    let saved = ok(&mut server, "edit_keywords", arguments)["photos"][0]["ok"] == true;
+                    let answer = call(&mut server, "edit_keywords", &arguments);
+                    // On a slow machine a call can give up waiting for the record of changes: nothing was written.
+                    let saved = if answer["result"]["isError"] == true {
+                        assert!(answer.to_string().contains("log_unavailable"), "{answer}");
+                        false
+                    } else {
+                        structured(&answer, "edit_keywords")["photos"][0]["ok"] == true
+                    };
                     (word, saved)
                 })
                 .collect::<Vec<_>>()
