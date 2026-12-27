@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use pr_core::edit::local::{Mask, MaskTone, Point, Shape, Stroke};
+use pr_core::edit::local::{
+    LOCAL_FEATHER_MAX, LOCALS_SCALE, MASK_ANGLE_LIMIT, MASK_RADIUS_MAX, Mask, MaskTone, Point, Shape, Stroke,
+};
 use pr_imaging::develop::color::ColorTable;
 use pr_imaging::develop::lut::ToneLut;
 use pr_imaging::develop::mask::{BrushRaster, LocalTable, MaskStage, MaskWeight, RASTER_CACHE_BYTES, keeps_point};
@@ -81,6 +83,90 @@ fn a_linear_mask_falls_smoothly_from_its_first_point_to_its_second() {
     let nothing = MaskWeight::of(&nothing, false, 200, 100).expect("allocate");
     assert_weight(&nothing, 19.5, 9.5, 0.0);
     assert_weight(&nothing, 150.0, 80.0, 0.0);
+}
+
+/// The weight of a radial mask with `hypot` asked at every place.
+fn radial_weight(shape: &Shape, (width, height): (i32, i32), (x, y): (f64, f64)) -> f64 {
+    let Shape::Radial {
+        center,
+        rx,
+        ry,
+        angle,
+        feather,
+    } = shape
+    else {
+        panic!("a radial shape");
+    };
+    let pixels = |value: i32, side: f64| f64::from(value) * side / f64::from(LOCALS_SCALE);
+    let (w, h) = (f64::from(width), f64::from(height));
+    let radius = |value: i32| pixels(value.clamp(1, MASK_RADIUS_MAX), w.max(h));
+    let angle = (f64::from((*angle).clamp(-MASK_ANGLE_LIMIT, MASK_ANGLE_LIMIT)) / 100.0).to_radians();
+    let (sin, cos) = angle.sin_cos();
+    let inner = 1.0 - f64::from((*feather).clamp(0, LOCAL_FEATHER_MAX)) / 100.0;
+    let (dx, dy) = (x - (pixels(center.x, w) - 0.5), y - (pixels(center.y, h) - 0.5));
+    let d = ((dx * cos + dy * sin) / radius(*rx)).hypot((dy * cos - dx * sin) / radius(*ry));
+    if d >= 1.0 {
+        0.0
+    } else if d <= inner {
+        1.0
+    } else {
+        let t = (d - inner) / (1.0 - inner);
+        1.0 - t * t * (3.0 - 2.0 * t)
+    }
+}
+
+#[test]
+fn a_radial_mask_weighs_to_the_bit_what_the_distance_of_every_place_says() {
+    let (width, height) = (640, 480);
+    for (rx, ry, angle, feather) in [
+        (20_000, 10_000, 0, 50),
+        (7_000, 31_000, 3_700, 0),
+        (45_000, 45_000, -12_300, 100),
+        (12_345, 6_789, 9_000, 1),
+        (1, 300_000, 18_000, 99),
+    ] {
+        let shape = Shape::Radial {
+            center: point(43_210, 56_789),
+            rx,
+            ry,
+            angle,
+            feather,
+        };
+        let weight = MaskWeight::of(&shape, false, width, height).expect("allocate");
+        let inverted = MaskWeight::of(&shape, true, width, height).expect("allocate");
+        let mut places: Vec<(f64, f64)> = (0..60)
+            .flat_map(|row| (0..80).map(move |column| (f64::from(column) * 8.3 - 10.0, f64::from(row) * 8.3 - 10.0)))
+            .collect();
+        // Places on and beside the edge and the start of the feather, all around.
+        let long = f64::from(width.max(height));
+        let across = f64::from(rx) * long / f64::from(LOCALS_SCALE);
+        let down = f64::from(ry) * long / f64::from(LOCALS_SCALE);
+        let centre = (
+            f64::from(43_210) * f64::from(width) / f64::from(LOCALS_SCALE) - 0.5,
+            f64::from(56_789) * f64::from(height) / f64::from(LOCALS_SCALE) - 0.5,
+        );
+        let (sin, cos) = (f64::from(angle) / 100.0).to_radians().sin_cos();
+        let inner = 1.0 - f64::from(feather) / 100.0;
+        for limit in [inner, 1.0] {
+            for off in [-1e-5, -5e-7, -1e-7, -1e-12, 0.0, 1e-12, 1e-7, 5e-7, 1e-5] {
+                for turn in 0..16 {
+                    let (v, u) = (f64::from(turn) * std::f64::consts::PI / 8.0).sin_cos();
+                    let (u, v) = (u * (limit + off) * across, v * (limit + off) * down);
+                    places.push((centre.0 + u * cos - v * sin, centre.1 + u * sin + v * cos));
+                }
+            }
+        }
+        for &(x, y) in &places {
+            let expected = radial_weight(&shape, (width, height), (x, y));
+            let what = format!("{rx} x {ry}, {angle}, {feather} at ({x}, {y})");
+            assert_eq!(weight.at(x, y).to_bits(), expected.to_bits(), "{what}");
+            assert_eq!(
+                inverted.at(x, y).to_bits(),
+                (1.0 - expected).to_bits(),
+                "{what}, inverted"
+            );
+        }
+    }
 }
 
 #[test]

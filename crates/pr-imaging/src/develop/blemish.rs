@@ -182,24 +182,8 @@ fn search_with(
     };
     let threads = if grid.len() < THREADED_PIXELS { 1 } else { threads };
 
-    let mut planes = vec![source.planes(grid, (left, top), factor, threads, cancel)?];
-    let mut levels = Vec::new();
-    for scale in 0..SCALES {
-        let full = radius_of(scale, long, factor);
-        let (octave, radius) = halved_to(full);
-        while planes.len() <= octave {
-            let half = planes[planes.len() - 1].halved(threads, cancel)?;
-            planes.push(half);
-        }
-        let origin = (left >> octave, top >> octave);
-        levels.push(Level::of(
-            &planes[octave],
-            (octave, radius, full),
-            origin,
-            threads,
-            cancel,
-        )?);
-    }
+    let finest = source.planes(grid, (left, top), factor, threads, cancel)?;
+    let (planes, levels) = pyramid(finest, (long, factor), (left, top), threads, cancel)?;
 
     let search = Search {
         planes: &planes,
@@ -218,6 +202,41 @@ fn search_with(
     let threshold = THRESHOLDS.0 + (THRESHOLDS.1 - THRESHOLDS.0) * share;
     check(cancel)?;
     Ok(chosen(finds, threshold, (columns, rows), asked.avoid, (width, height)))
+}
+
+/// The level of every searched radius, and the planes by how often `finest` is halved. When no radius is searched on
+/// `finest` itself, its values are freed as soon as they are halved and the first entry is empty.
+fn pyramid(
+    finest: Colours,
+    (long, factor): (usize, usize),
+    (left, top): (usize, usize),
+    threads: usize,
+    cancel: &CancelToken,
+) -> Result<(Vec<Colours>, Vec<Level>), LookError> {
+    // The radii only grow, and with them how often their planes are halved.
+    let least_octave = halved_to(radius_of(0, long, factor)).0;
+    let mut planes = vec![finest];
+    let mut levels = Vec::new();
+    for scale in 0..SCALES {
+        let full = radius_of(scale, long, factor);
+        let (octave, radius) = halved_to(full);
+        while planes.len() <= octave {
+            let half = planes[planes.len() - 1].halved(threads, cancel)?;
+            planes.push(half);
+            if least_octave > 0 && planes.len() == 2 {
+                planes[0].release();
+            }
+        }
+        let origin = (left >> octave, top >> octave);
+        levels.push(Level::of(
+            &planes[octave],
+            (octave, radius, full),
+            origin,
+            threads,
+            cancel,
+        )?);
+    }
+    Ok((planes, levels))
 }
 
 /// The searched radius number `scale` (below [`SCALES`]), in pixels of a photo of long side `long` reduced by `factor`.
@@ -487,28 +506,31 @@ impl Source<'_> {
         threads: usize,
         cancel: &CancelToken,
     ) -> Result<Colours, LookError> {
-        let mut colours = zeros::<[f32; 3]>(grid.len())?;
-        for_rows(&mut colours, grid.width, BAND_ROWS, threads, cancel, |first, band| {
-            for (row, line) in (first..).zip(band.chunks_exact_mut(grid.width)) {
+        let mut light = zeros::<f32>(grid.len())?;
+        let mut red = zeros::<f32>(grid.len())?;
+        let mut yellow = zeros::<f32>(grid.len())?;
+        // The same row of each plane together.
+        let mut lines: Vec<_> = light
+            .chunks_exact_mut(grid.width)
+            .zip(red.chunks_exact_mut(grid.width))
+            .zip(yellow.chunks_exact_mut(grid.width))
+            .collect();
+        for_rows(&mut lines, 1, BAND_ROWS, threads, cancel, |first, band| {
+            for (row, ((light, red), yellow)) in (first..).zip(band) {
                 let top = (origin.1 + row) * factor;
-                for (column, to) in line.iter_mut().enumerate() {
+                let pixels = light.iter_mut().zip(red.iter_mut()).zip(yellow.iter_mut());
+                for (column, ((light, red), yellow)) in pixels.enumerate() {
                     let left = (origin.0 + column) * factor;
-                    *to = oklab(self.mean((left, top), factor)).map(|value| value as f32);
+                    [*light, *red, *yellow] = oklab(self.mean((left, top), factor)).map(|value| value as f32);
                 }
             }
         })?;
-        let plane = |index: usize| {
-            let mut plane = zeros::<f32>(grid.len())?;
-            for (to, colour) in plane.iter_mut().zip(&colours) {
-                *to = colour[index];
-            }
-            Ok::<_, LookError>(plane)
-        };
+        drop(lines);
         Ok(Colours {
             grid,
-            light: plane(0)?,
-            red: plane(1)?,
-            yellow: plane(2)?,
+            light,
+            red,
+            yellow,
         })
     }
 
@@ -553,6 +575,13 @@ struct Colours {
 }
 
 impl Colours {
+    /// Frees the values of planes that nothing reads any more.
+    fn release(&mut self) {
+        self.light = Vec::new();
+        self.red = Vec::new();
+        self.yellow = Vec::new();
+    }
+
     /// The planes at half the size.
     fn halved(&self, threads: usize, cancel: &CancelToken) -> Result<Self, LookError> {
         let grid = Grid {
@@ -1741,6 +1770,62 @@ mod tests {
                 find_blemishes(&tiny, whole(), 100, &[], true, &CancelToken::none()),
                 Err(LookError::Pixels(PixelBufferError::Disposed))
             );
+        }
+    }
+
+    #[test]
+    fn the_planes_hold_the_colour_of_each_reduced_pixel() {
+        let (width, height) = (300, 420);
+        let stride = width * BYTES_PER_PIXEL as usize;
+        let bytes: Vec<u8> = (0..stride * height).map(|i| (i * 7919 % 251) as u8).collect();
+        let source = Source {
+            bytes: &bytes,
+            layout: PixelLayout::Pbgra32,
+            width,
+            height,
+            stride,
+        };
+        for (factor, origin) in [(1, (0, 0)), (3, (16, 32))] {
+            let grid = Grid {
+                width: width / factor - origin.0,
+                height: height / factor - origin.1,
+            };
+
+            let planes = source
+                .planes(grid, origin, factor, 4, &CancelToken::none())
+                .expect("planes");
+
+            for row in 0..grid.height {
+                for column in 0..grid.width {
+                    let corner = ((origin.0 + column) * factor, (origin.1 + row) * factor);
+                    let expected = oklab(source.mean(corner, factor)).map(|value| (value as f32).to_bits());
+                    let at = row * grid.width + column;
+                    let found = [planes.light[at], planes.red[at], planes.yellow[at]].map(f32::to_bits);
+                    assert_eq!(found, expected, "factor {factor}, ({column}, {row})");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_full_planes_are_kept_only_when_a_radius_is_searched_on_them() {
+        let grid = Grid { width: 64, height: 48 };
+        // The smallest radius is 6 pixels at a long side of 3000, and halved; just below 6 at 2999.
+        for (long, kept) in [(2_999, true), (3_000, false)] {
+            let finest = Colours {
+                grid,
+                light: vec![0.5; grid.len()],
+                red: vec![0.0; grid.len()],
+                yellow: vec![0.0; grid.len()],
+            };
+
+            let (planes, levels) = pyramid(finest, (long, 1), (0, 0), 1, &CancelToken::none()).expect("levels");
+
+            assert_eq!(levels.len(), SCALES);
+            assert_eq!(levels[0].octave == 0, kept, "long side {long}");
+            let held = [&planes[0].light, &planes[0].red, &planes[0].yellow].map(Vec::capacity);
+            assert_eq!(held, [if kept { grid.len() } else { 0 }; 3], "long side {long}");
+            assert_eq!(planes[1].light.len(), 32 * 24);
         }
     }
 }
