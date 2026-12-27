@@ -309,6 +309,7 @@ mod windowing_visibility;
 mod workspace_ai_masks;
 mod workspace_ai_noise;
 mod workspace_ai_remove;
+mod workspace_assistant;
 mod workspace_blemishes;
 mod workspace_brush;
 mod workspace_click_zoom;
