@@ -168,7 +168,27 @@ pub fn build_shared_view_model(
     let mut view_model = create_main_view_model(services, host)?;
     connect_rating(&mut view_model, services);
     connect_ai(&mut view_model, services);
+    connect_assistant(&mut view_model, services);
     Ok(Rc::new(RefCell::new(view_model)))
+}
+
+/// Rust-only: assistant access to chosen folders. The settings file is read only when its panel is on screen.
+fn connect_assistant(view_model: &mut MainViewModel, services: &SharedServices) {
+    use pr_app::viewmodels::main::{AssistantDeps, FileAssistantStore};
+
+    // The server lies beside the app.
+    let server_exe = std::env::current_exe()
+        .ok()
+        .and_then(|app| app.parent().map(|folder| folder.join("PhotoReviewMcp.exe")))
+        .filter(|server| server.is_file())
+        .and_then(|server| server.to_str().map(str::to_owned));
+    view_model.set_assistant(AssistantDeps {
+        store: Arc::new(FileAssistantStore {
+            file_system: services.file_system(),
+            path: services.paths().mcp_settings_file(),
+        }),
+        server_exe,
+    });
 }
 
 /// Rust-only: the local AI tools. Nothing is read, fetched or started until a click. Without them the app works as

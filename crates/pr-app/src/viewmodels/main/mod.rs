@@ -23,6 +23,7 @@
 //! | `range_map` | Rust-only: the colours of the photo for the red picture of a range mask |
 //! | `versions` | Rust-only: the stored versions of the edits of the photo in edit mode |
 //! | `ai` | Rust-only: the AI masks and their model files |
+//! | `assistant` | Rust-only: assistant access (MCP) to chosen folders |
 //! | `removal` | Rust-only: the Remove tool |
 //! | `blemishes` | Rust-only: "Find blemishes" of the spot tool |
 //! | `batch` | Rust-only (multi-select): the Delete of the selected photos and its Undo |
@@ -33,6 +34,7 @@
 //! | `thumbnails` | Rust-only (W7): the thumbnails and badges of the workspace cells |
 
 mod ai;
+mod assistant;
 mod batch;
 mod batch_collection;
 mod batch_edit;
@@ -71,6 +73,10 @@ mod workspace;
 pub use ai::{
     AiClock, AiDeps, AiEvent, AiNoiseView, AiOfferView, AiPanelView, AiPicture, AiPrepareError, AiProgressView,
     DEFAULT_NOISE_STRENGTH, StoredPicture,
+};
+pub use assistant::{
+    AssistantChange, AssistantDeps, AssistantEvent, AssistantRequest, AssistantSaved, AssistantStore, AssistantView,
+    FileAssistantStore, claude_code_command, claude_desktop_settings,
 };
 pub use batch_edit::BatchEditEvent;
 pub use blemishes::{

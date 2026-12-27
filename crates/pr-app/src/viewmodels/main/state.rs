@@ -33,6 +33,7 @@ use pr_imaging::service::PreviewImageService;
 use pr_l10n::template::LocArg;
 
 use super::ai::{AiEvent, AiState};
+use super::assistant::{AssistantEvent, AssistantState};
 use super::batch::BatchState;
 use super::batch_edit::{BatchEditEvent, BatchEditState};
 use super::batch_rating::{Covers, RatingRun};
@@ -740,6 +741,8 @@ pub enum MainEvent {
     Edit(EditEvent),
     /// Rust-only: a worker of the AI tools answered.
     Ai(AiEvent),
+    /// Rust-only: `mcp-settings.json` was read or written.
+    Assistant(AssistantEvent),
     /// Rust-only: the versions of a photo were listed or changed.
     Versions(VersionsEvent),
     /// Rust-only (W4): `workspace.json` was written.
@@ -1022,6 +1025,7 @@ pub struct MainViewModel {
     pub(super) versions: VersionsState,
     /// Rust-only: the AI masks and their model files.
     pub(super) ai: AiState,
+    pub(super) assistant: AssistantState,
     pub(super) removal: RemovalState,
 
     // ---- Rust-only (W4): the workspace layout (`workspace`) ----
@@ -1150,6 +1154,7 @@ impl MainViewModel {
             edit: EditMode::default(),
             versions: VersionsState::default(),
             ai: AiState::default(),
+            assistant: AssistantState::default(),
             removal: RemovalState::default(),
             workspace: WorkspaceState::default(),
         }
@@ -1587,6 +1592,7 @@ impl MainViewModel {
             && !self.is_merging()
             && !self.edit_busy()
             && self.ai_idle()
+            && self.assistant.is_idle()
             && !self.workspace_outstanding()
             && self.settings_reloads_waiting == 0
             && self.pending_worker_jobs == 0
@@ -1655,6 +1661,7 @@ impl MainViewModel {
             MainEvent::Merge(event) => self.handle_merge_event(event),
             MainEvent::Edit(event) => self.handle_edit_event(event),
             MainEvent::Ai(event) => self.handle_ai_event(event),
+            MainEvent::Assistant(event) => self.handle_assistant_event(event),
             MainEvent::Versions(event) => self.handle_versions_event(event),
             MainEvent::Workspace(event) => self.handle_workspace_event(event),
             MainEvent::BatchFiles(event) => self.handle_batch_event(event),

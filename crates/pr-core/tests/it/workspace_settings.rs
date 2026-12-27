@@ -206,7 +206,16 @@ fn a_new_install_starts_with_the_rarely_used_sections_closed() {
     let names: Vec<&str> = ClosedSections::initial().names().collect();
     assert_eq!(
         names,
-        ["curve", "mix", "grading", "lens", "geometry", "perspective", "models"]
+        [
+            "curve",
+            "mix",
+            "grading",
+            "lens",
+            "geometry",
+            "perspective",
+            "models",
+            "assistant"
+        ]
     );
     assert!(ClosedSections::initial().contains("lens"));
     assert!(!ClosedSections::initial().contains("develop"));

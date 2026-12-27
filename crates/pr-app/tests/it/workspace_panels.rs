@@ -799,6 +799,7 @@ fn visible_panels_follow_module_layout_and_flags() {
             P::Details,
             P::PhotoInfo,
             P::Keywords,
+            P::Assistant,
             P::Filmstrip,
             P::ToolRating,
             P::ToolSort,
@@ -1056,6 +1057,7 @@ fn the_default_closed_sections_start_no_worker() {
             PanelKind::Geometry,
             PanelKind::Perspective,
             PanelKind::AiModels,
+            PanelKind::Assistant,
         ]
     );
     assert_eq!(ui.closed(), ClosedSections::initial());
