@@ -363,13 +363,14 @@ impl MainViewModel {
             cancel: cancel.clone(),
         });
         let finder = Arc::clone(&self.edit.blemish_finder);
+        let reader = self.presenter.develop_planes().reader();
         let inbox = self.inbox.clone();
         self.runner.run(
             SEARCH_THREAD,
             Box::new(move || {
                 let found = catch_job(
                     || -> Option<Vec<Blemish>> {
-                        let mut found = finder(&base, &look, &request, &cancel)?;
+                        let mut found = reader.run(|| finder(&base, &look, &request, &cancel))?;
                         // The area is the box around the part on screen: larger than it on a straightened photo.
                         let shown = shown_spot_points(&look, upright);
                         found.retain(|blemish| {
@@ -609,12 +610,13 @@ impl MainViewModel {
             targets: targets.clone(),
         });
         let finder = Arc::clone(&self.edit.blemish_sources);
+        let reader = self.presenter.develop_planes().reader();
         let inbox = self.inbox.clone();
         self.runner.run(
             HEAL_THREAD,
             Box::new(move || {
                 let sources = catch_job(
-                    || finder(&base, &look, &targets, &avoid, &cancel),
+                    || reader.run(|| finder(&base, &look, &targets, &avoid, &cancel)),
                     |text| {
                         AppLog::global().error(&format!("The source search of blemishes panicked: {text}"), None);
                         None

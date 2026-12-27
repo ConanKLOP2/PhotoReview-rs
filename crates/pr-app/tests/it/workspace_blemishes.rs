@@ -31,7 +31,7 @@ use pr_imaging::decode_types::{
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::RenderScale;
 use pr_imaging::develop::blemish::Blemish;
-use pr_imaging::develop::render::LookError;
+use pr_imaging::develop::render::{LookError, healed_base};
 use pr_imaging::develop::spot::SpotPoint;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
@@ -877,7 +877,7 @@ fn skin() -> PixelBuffer {
 
 /// Every decode gives [`skin`].
 #[derive(Debug)]
-struct Skin;
+pub(crate) struct Skin;
 
 impl ImageDecoder for Skin {
     fn decode(&self, _request: &DecodeRequest) -> Result<Arc<dyn DecodedImageView>, DecodeError> {
@@ -1039,4 +1039,54 @@ fn the_real_finder_proposes_painted_dots_and_heals_the_chosen_one() {
     );
     assert!(!spots.iter().any(|spot| at(spot.target, MOLE_DOT)), "{spots:?}");
     assert_eq!(states(&env), 2);
+}
+
+#[test]
+fn the_searches_read_the_healed_picture_the_renders_keep() {
+    let mut env = MainEnv::with_options(EnvOptions {
+        decoder: Arc::new(Skin),
+        ..EnvOptions::default()
+    });
+    let seen: Arc<Mutex<Vec<Arc<PixelBuffer>>>> = Arc::default();
+    let healed = |base: &PlatformImage, look: &EditLook| {
+        healed_base(base.as_pixels().expect("pixels"), look, &CancelToken::none())
+            .expect("heal")
+            .expect("a healed picture")
+    };
+    let record = Arc::clone(&seen);
+    let finder: BlemishFinder = Arc::new(
+        move |base: &PlatformImage, look: &EditLook, _: &BlemishRequest, _: &CancelToken| {
+            lock(&record).push(healed(base, look));
+            Some(three())
+        },
+    );
+    env.vm.set_blemish_finder(finder);
+    let record = Arc::clone(&seen);
+    let sources: BlemishSources = Arc::new(
+        move |base: &PlatformImage, look: &EditLook, _: &[(Point, i32)], _: &[(SpotPoint, i32)], _: &CancelToken| {
+            lock(&record).push(healed(base, look));
+            None
+        },
+    );
+    env.vm.set_blemish_sources(sources);
+    let store = FakeStore::default();
+    lock(&store.recipes).insert(NAMES[0].to_owned(), with_spots(vec![old_spot()]));
+    open_develop(&mut env, store);
+
+    // The renderer is a fake: the cache is filled as a render fills it.
+    let planes = env.vm.presenter().develop_planes();
+    let base = env.vm.presenter().unedited_image().expect("a photo on screen");
+    let look = EditLook::of(&env.vm.edit_recipe().expect("a recipe"));
+    let kept = planes.lease().run(|| healed(&base, &look));
+    assert_eq!(planes.heals(), 1);
+
+    found(&mut env);
+    heal(&mut env);
+    settle(&mut env);
+
+    let seen = lock(&seen);
+    assert_eq!(seen.len(), 2);
+    assert!(seen.iter().all(|picture| Arc::ptr_eq(picture, &kept)));
+    assert_eq!(planes.heals(), 1);
+    assert_eq!(planes.healed_reads(), 2, "both searches only read the cache");
 }

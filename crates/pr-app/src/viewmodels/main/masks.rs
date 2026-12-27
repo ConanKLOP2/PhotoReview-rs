@@ -83,9 +83,9 @@ pub fn find_spot_source(
     }
 }
 
-/// Runs `finder` for one search at a time, holding `turn`: each search makes a full-size copy of the picture with the
-/// spots applied, and clicks faster than the searches must not add those copies up. A search dropped while it waited
-/// does not run.
+/// Runs `finder` for one search at a time, holding `turn`: a search may make a full-size copy of the picture with the
+/// spots applied (when the renders keep none it can use), and clicks faster than the searches must not add those copies
+/// up. A search dropped while it waited does not run.
 pub fn one_search_at_a_time(turn: Arc<Mutex<()>>, finder: SpotFinder) -> SpotFinder {
     Arc::new(
         move |base: &PlatformImage, look: &EditLook, target: Point, radius: i32, cancel: &CancelToken| {
@@ -1290,12 +1290,13 @@ impl MainViewModel {
             cancel: cancel.clone(),
         });
         let finder = Arc::clone(&self.edit.spot_finder);
+        let reader = self.presenter.develop_planes().reader();
         let inbox = self.inbox.clone();
         self.runner.run(
             SPOT_THREAD,
             Box::new(move || {
                 let source = catch_job(
-                    || finder(&base, &look, target, settings.radius, &cancel),
+                    || reader.run(|| finder(&base, &look, target, settings.radius, &cancel)),
                     |text| {
                         AppLog::global().error(&format!("The source search of a spot panicked: {text}"), None);
                         None

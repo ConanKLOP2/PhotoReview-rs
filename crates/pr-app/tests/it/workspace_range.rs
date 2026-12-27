@@ -15,7 +15,7 @@ use pr_app::workspace::builder::PanelBuilder;
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot};
 use pr_app::workspace::scene::{ItemKind, SceneItem};
-use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Range, RangeKind, Shape};
+use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Range, RangeKind, Shape, Spot, SpotMode};
 use pr_core::edit::recipe::{CropRecipe, EditRecipe, Geometry};
 use pr_core::edit::store::Fingerprint;
 use pr_core::library::json_store::StoreError;
@@ -29,7 +29,7 @@ use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::RenderScale;
 use pr_imaging::develop::mask::MaskWeight;
 use pr_imaging::develop::range::range_weight;
-use pr_imaging::develop::render::{LookError, render_look};
+use pr_imaging::develop::render::{LookError, healed_base, render_look};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
 use crate::support::main_env::{EnvOptions, MainEnv};
@@ -1124,4 +1124,59 @@ fn while_picking_the_photo_takes_clicks_and_has_no_handles_and_no_brush() {
         settle(&mut env);
         assert_eq!(colours(&env, 0), [GREEN], "{kind:?}");
     }
+}
+
+#[test]
+fn reading_a_map_takes_the_kept_healed_picture_and_changes_nothing_in_the_cache() {
+    let recipe = EditRecipe {
+        locals: Some(Arc::new(Locals {
+            masks: Vec::new(),
+            spots: vec![Spot {
+                mode: SpotMode::Clone,
+                target: Point { x: 50_000, y: 50_000 },
+                source: Point { x: 10_000, y: 50_000 },
+                radius: 5_000,
+                feather: 0,
+                opacity: 100,
+            }],
+            removals: Vec::new(),
+        })),
+        ..EditRecipe::default()
+    };
+    let picture = |env: &MainEnv| {
+        let picture = overlay_frame(env).and_then(|frame| frame.picture).expect("a picture").0;
+        picture.bytes().expect("bytes").to_vec()
+    };
+    let mut plain = editing_with(recipe.clone());
+    add(&mut plain, MaskKind::Luminance);
+    let planes = plain.vm.presenter().develop_planes();
+    assert_eq!((planes.heals(), planes.healed_bytes()), (0, 0), "the job keeps nothing");
+
+    let mut env = editing_with(recipe);
+    add_without_map(&mut env);
+    let planes = env.vm.presenter().develop_planes();
+    let base = env.vm.presenter().unedited_image().expect("a photo on screen");
+    let look = EditLook::of(&env.vm.edit_recipe().expect("a recipe"));
+    planes
+        .lease()
+        .run(|| healed_base(base.as_pixels().expect("pixels"), &look, &CancelToken::none()))
+        .expect("heal");
+    let counts = || {
+        (
+            planes.heals(),
+            planes.grown_heals(),
+            planes.healed_bytes(),
+            planes.made(),
+            planes.ranges_made(),
+            planes.range_planes_made(),
+        )
+    };
+    let before = counts();
+    assert_eq!(planes.healed_reads(), 0);
+
+    settle(&mut env);
+
+    assert_eq!(planes.healed_reads(), 1, "the job took the kept picture as a reader");
+    assert_eq!(counts(), before);
+    assert!(picture(&env) == picture(&plain), "the same map");
 }

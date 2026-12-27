@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer};
+use pr_app::coordinators::develop::{
+    EditAnswer, EditHandle, EditLook, EditSource, ToneRenderer, render_platform_image,
+};
 use pr_app::input::primitives::{PointD, RectD};
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
@@ -25,11 +27,12 @@ use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::PlatformImage;
 use pr_imaging::develop::RenderScale;
-use pr_imaging::develop::render::LookError;
+use pr_imaging::develop::render::{LookError, healed_base};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 
-use crate::support::main_env::MainEnv;
+use crate::support::main_env::{EnvOptions, MainEnv};
 use crate::support::preview_fakes::lock;
+use crate::workspace_blemishes::Skin;
 
 const NAMES: [&str; 3] = ["a.jpg", "b.jpg", "c.jpg"];
 const SEARCH: &str = "PhotoReviewRs.SpotSearch";
@@ -105,10 +108,14 @@ fn hold_searches(env: &mut MainEnv) {
 
 /// Develop open on the first photo, which has `recipe`; a source is always a tenth of the width to the right.
 fn editing(recipe: EditRecipe) -> (MainEnv, Asked) {
-    let mut env = MainEnv::new();
     let renderer: ToneRenderer = Arc::new(|_: &PlatformImage, look: &EditLook, _: RenderScale, _: &CancelToken| {
         Ok::<_, LookError>(Some(PlatformImage::Opaque(Arc::new(look.tone))))
     });
+    editing_in(MainEnv::new(), renderer, recipe)
+}
+
+/// [`editing`] in `env` with `renderer`.
+fn editing_in(mut env: MainEnv, renderer: ToneRenderer, recipe: EditRecipe) -> (MainEnv, Asked) {
     let store = FakeStore::default();
     lock(&store.recipes).insert(NAMES[0].to_owned(), recipe);
     env.vm.set_develop(Arc::new(store) as Arc<dyn EditSource>, renderer);
@@ -1233,4 +1240,49 @@ fn the_spot_texts_are_in_both_languages() {
         );
         assert!(!en.is_empty() && !vi.is_empty() && en != vi, "{text:?}");
     }
+}
+
+#[test]
+fn the_source_search_reads_the_healed_picture_the_render_kept() {
+    let skin = MainEnv::with_options(EnvOptions {
+        decoder: Arc::new(Skin),
+        ..EnvOptions::default()
+    });
+    let recipe = with_spots(vec![spot_at(10_000, 10_000, 200)]);
+    let (mut env, _) = editing_in(skin, Arc::new(render_platform_image), recipe);
+    let (photo, epoch) = target(&env);
+    env.vm.toggle_spot_tool(&photo, epoch);
+    settle(&mut env);
+    let seen: Arc<Mutex<Vec<Arc<PixelBuffer>>>> = Arc::default();
+    let record = Arc::clone(&seen);
+    let finder: SpotFinder = Arc::new(
+        move |base: &PlatformImage, look: &EditLook, _: Point, _: i32, cancel: &CancelToken| {
+            let healed = healed_base(base.as_pixels().expect("pixels"), look, cancel)
+                .expect("heal")
+                .expect("a healed picture");
+            lock(&record).push(healed);
+            // No source: no spot is added, so the picture stays.
+            None
+        },
+    );
+    env.vm.set_spot_finder(finder);
+    let planes = env.vm.presenter().develop_planes();
+    let heals = planes.heals();
+    assert!(heals > 0, "the photo was rendered with its spot");
+
+    place(&mut env, 0.5, 0.5);
+
+    assert_eq!(planes.heals(), heals);
+    assert_eq!(planes.healed_reads(), 1, "the search only reads the cache");
+    let base = env.vm.presenter().unedited_image().expect("a photo on screen");
+    let look = EditLook::of(&env.vm.edit_recipe().expect("a recipe"));
+    let kept = planes
+        .lease()
+        .run(|| healed_base(base.as_pixels().expect("pixels"), &look, &CancelToken::none()))
+        .expect("heal")
+        .expect("a healed picture");
+    assert_eq!(planes.heals(), heals, "the render had kept it");
+    let seen = lock(&seen);
+    assert_eq!(seen.len(), 1);
+    assert!(Arc::ptr_eq(&seen[0], &kept));
 }
