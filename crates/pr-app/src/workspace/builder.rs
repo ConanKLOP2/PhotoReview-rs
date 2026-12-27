@@ -30,6 +30,8 @@ pub const LINE: f64 = 16.0;
 pub const BAR: f64 = 8.0;
 /// Width of a character of the panel font, DIP: an estimate, as no font is measured while a panel is built.
 pub const CHAR_WIDTH: f64 = 6.0;
+/// The item indexes a [`whole_label`](PanelBuilder::whole_label) takes, one for each of its lines.
+pub const WHOLE_LINES: u32 = 256;
 /// The item index of a section header; a click on it collapses the section.
 pub const HEADER_INDEX: u32 = u32::MAX;
 
@@ -54,8 +56,8 @@ pub fn hashed_index(key: &str, limit: u32) -> u32 {
     hash & (limit - 1)
 }
 
-/// Breaks `text` between words into at most three lines of `width` characters; the last one takes the rest.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+/// Breaks `text` between words into at most `most` lines of `width` characters; the last one takes the rest.
+fn wrap(text: &str, width: usize, most: usize) -> Vec<String> {
     if text.chars().count() <= width {
         return vec![text.to_owned()];
     }
@@ -63,7 +65,7 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut line = String::new();
     for word in text.split_whitespace() {
         let longer = line.chars().count() + 1 + word.chars().count();
-        if !line.is_empty() && longer > width && lines.len() < 2 {
+        if !line.is_empty() && longer > width && lines.len() + 1 < most {
             lines.push(std::mem::take(&mut line));
         }
         if !line.is_empty() {
@@ -230,9 +232,19 @@ impl<'a> PanelBuilder<'a> {
 
     /// A text of up to three lines, broken between words: one of `indices` per line, each with the whole text on hover.
     pub fn wrapped_label(&mut self, indices: [u32; 3], text: &str) {
+        self.lines_label(indices.into_iter(), 3, text);
+    }
+
+    /// As [`wrapped_label`](Self::wrapped_label), with as many lines as the text needs: the indexes from `first`, up to
+    /// [`WHOLE_LINES`] of them.
+    pub fn whole_label(&mut self, first: u32, text: &str) {
+        self.lines_label(first..first.saturating_add(WHOLE_LINES), WHOLE_LINES as usize, text);
+    }
+
+    fn lines_label(&mut self, indices: impl Iterator<Item = u32>, most: usize, text: &str) {
         // Not negative, and far below `usize::MAX`.
         let width = ((self.area.width - 2.0 * PAD).max(0.0) / CHAR_WIDTH) as usize;
-        for (index, line) in indices.into_iter().zip(wrap(text, width)) {
+        for (index, line) in indices.zip(wrap(text, width, most)) {
             let rect = self.place(LINE);
             self.push(index, rect, ItemKind::Label { text: line }, true);
             self.tooltip(index, text.to_owned());

@@ -1066,6 +1066,7 @@ fn each_named_photo_gets_its_own_keywords() {
         [batch_rating_texts::confirm_suggested_keywords(
             "en",
             &words("sea"),
+            &[("sea".to_owned(), 1), ("hill".to_owned(), 1)],
             2,
             0,
             false

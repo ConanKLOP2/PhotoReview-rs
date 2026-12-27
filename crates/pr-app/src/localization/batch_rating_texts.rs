@@ -201,11 +201,15 @@ fn file_lines(code: &str, change: &XmpChange, rewrites: usize, lone_jpeg: bool) 
     text
 }
 
-/// The question before each photo gets its own suggested keywords. `first` is one of the changes; the rest as
-/// [`confirm`].
+/// The words a question about suggested keywords names.
+const WORDS_NAMED: usize = 20;
+
+/// The question before each photo gets its own suggested keywords. `first` is one of the changes, `words` each word
+/// with the number of photos that get it, the most frequent first; the rest as [`confirm`].
 pub fn confirm_suggested_keywords(
     code: &str,
     first: &XmpChange,
+    words: &[(String, usize)],
     photos: usize,
     rewrites: usize,
     lone_jpeg: bool,
@@ -215,6 +219,26 @@ pub fn confirm_suggested_keywords(
         || format!("Add the suggested keywords to {photos} photos?"),
         || format!("Thêm từ khoá gợi ý vào {photos} ảnh?"),
     );
+    if !words.is_empty() {
+        let named: Vec<String> = words
+            .iter()
+            .take(WORDS_NAMED)
+            .map(|(word, count)| format!("{word} ({count})"))
+            .collect();
+        let named = named.join(", ");
+        let more = words.len().saturating_sub(WORDS_NAMED);
+        text.push_str(&pick(
+            code,
+            || match more {
+                0 => format!("\nWords (photos): {named}."),
+                more => format!("\nWords (photos): {named}, and {more} more."),
+            },
+            || match more {
+                0 => format!("\nTừ khoá (số ảnh): {named}."),
+                more => format!("\nTừ khoá (số ảnh): {named}, và {more} từ nữa."),
+            },
+        ));
+    }
     text.push_str(&file_lines(code, first, rewrites, lone_jpeg));
     text
 }

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use pr_core::abstractions::FileStat;
 use pr_core::analysis::answer::Description;
+use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::analysis_results::{AnalysisResults, MAX_RESULTS, StoredResult};
 use pr_core::library::json_store::StoreError;
@@ -162,6 +163,32 @@ fn forget_removes_some_results_or_all() {
     f.store().forget(None).expect("forget");
     assert_eq!(f.load(), []);
     assert_eq!(f.document()["results"], json!([]));
+}
+
+#[test]
+fn a_renamed_file_takes_its_result_along() {
+    let f = Fixture::new();
+    let renames = |pairs: &[(&str, &str)]| {
+        pairs
+            .iter()
+            .map(|(from, to)| ((*from).to_owned(), (*to).to_owned()))
+            .collect::<PathKeyMap>()
+    };
+    f.store()
+        .rename(&renames(&[(r"D:\a.jpg", r"D:\z.jpg")]))
+        .expect("no file");
+    assert!(!f.file.exists());
+
+    // `c` holds a stale result that the one of `b` replaces; nothing comes to `a`, so it stays.
+    f.store()
+        .put(&[result(r"D:\a.jpg"), result(r"D:\b.jpg"), result(r"D:\c.jpg")])
+        .expect("put");
+    let moved = renames(&[(r"d:\B.jpg", r"D:\c.jpg"), (r"D:\gone.jpg", r"D:\a.jpg")]);
+    f.store().rename(&moved).expect("rename");
+    assert_eq!(paths(&f.load()), [r"D:\a.jpg", r"D:\c.jpg"]);
+    // A second time there is nothing left to move.
+    f.store().rename(&moved).expect("rename");
+    assert_eq!(paths(&f.load()), [r"D:\a.jpg", r"D:\c.jpg"]);
 }
 
 #[test]

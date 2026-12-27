@@ -5,6 +5,7 @@ use pr_core::analysis::consent::{AnalysisQuestion, JobRefusal};
 use pr_core::analysis::models::AnalysisModel;
 use pr_core::analysis::secret::{SecretKind, SecretProblem};
 use pr_core::analysis::transport::ApiProblem;
+use pr_core::library::json_store::StoreError;
 
 use crate::coordinators::analysis::{ItemFailure, ResultsProblem, RunEnd, RunStage, StopReason};
 
@@ -63,8 +64,20 @@ fn source(code: &str, kind: SecretKind) -> String {
     }
 }
 
-pub fn question(code: &str, question: &AnalysisQuestion<'_>) -> String {
+/// The question before a run. `again`: how many of the photos have a result already and are paid for once more.
+pub fn question(code: &str, question: &AnalysisQuestion<'_>, again: usize) -> String {
     let n = question.job.items.len();
+    let photos = if n == 1 { "photo" } else { "photos" };
+    let again = if again == 0 {
+        String::new()
+    } else {
+        let have = if again == 1 { "has" } else { "have" };
+        pick(
+            code,
+            || format!("\n\n{again} of them already {have} a result and will be paid for again."),
+            || format!("\n\n{again} ảnh trong số đó đã có kết quả và sẽ bị tính tiền lại."),
+        )
+    };
     let host = question.host;
     let edge = question.long_edge;
     let model = question.job.model.name();
@@ -75,7 +88,7 @@ pub fn question(code: &str, question: &AnalysisQuestion<'_>) -> String {
         code,
         || {
             format!(
-                "Send {n} photos to Anthropic ({host}) for analysis?\n\nSent: a reduced copy of each photo (up to \
+                "Send {n} {photos} to Anthropic ({host}) for analysis?{again}\n\nSent: a reduced copy of each photo (up to \
                  {edge} px, with your edits). No file names, dates or location. Everything visible in the pictures is \
                  sent, faces and documents included.\nModel: {model}.\nPaid with: {paid}.\nEstimated cost: \
                  {estimate}. The run stops before it can cost more than {limit}. A request that was sent is billed \
@@ -85,7 +98,7 @@ pub fn question(code: &str, question: &AnalysisQuestion<'_>) -> String {
         },
         || {
             format!(
-                "Gửi {n} ảnh tới Anthropic ({host}) để phân tích?\n\nĐược gửi: bản thu nhỏ của từng ảnh (tối đa \
+                "Gửi {n} ảnh tới Anthropic ({host}) để phân tích?{again}\n\nĐược gửi: bản thu nhỏ của từng ảnh (tối đa \
                  {edge} px, đã áp dụng chỉnh sửa). Không gửi tên tệp, ngày giờ hay vị trí. Mọi thứ nhìn thấy trong ảnh \
                  đều được gửi, kể cả khuôn mặt và giấy tờ.\nModel: {model}.\nTrả bằng: {paid}.\nChi phí ước tính: \
                  {estimate}. Lượt chạy dừng trước khi có thể tốn hơn {limit}. Yêu cầu đã gửi vẫn bị tính tiền \
@@ -142,6 +155,41 @@ pub fn command_not_copied(code: &str) -> String {
     fixed(code, "The command could not be copied.", "Không chép được lệnh.")
 }
 
+pub fn command_copied(code: &str) -> String {
+    fixed(code, "Copied.", "Đã chép.")
+}
+
+/// The label a photo was sent under, in the words of the interface.
+pub fn sent_label(code: &str, number: usize) -> String {
+    pick(code, || format!("[Photo {number}]"), || format!("[Ảnh {number}]"))
+}
+
+pub fn results_unreadable(code: &str, error: &StoreError) -> String {
+    let (english, vietnamese) = match error {
+        StoreError::Busy => ("another window kept it locked", "cửa sổ khác đang khoá tệp"),
+        StoreError::Damaged => ("it is damaged and is left as it is", "tệp bị hỏng và được giữ nguyên"),
+        StoreError::Newer => (
+            "it is from a newer version and is left as it is",
+            "tệp của phiên bản mới hơn và được giữ nguyên",
+        ),
+        StoreError::TooLarge => ("it is too large", "tệp quá lớn"),
+        StoreError::Io(_) => ("the file cannot be read", "không đọc được tệp"),
+    };
+    pick(
+        code,
+        || format!("The stored results could not be read (analysis-results.json): {english}."),
+        || format!("Không đọc được kết quả đã lưu (analysis-results.json): {vietnamese}."),
+    )
+}
+
+pub fn not_deleted(code: &str) -> String {
+    fixed(
+        code,
+        "The stored results were not deleted. What is still on this PC is shown again.",
+        "Chưa xoá được kết quả đã lưu. Những gì còn trên máy được hiện lại.",
+    )
+}
+
 pub fn no_key(code: &str) -> String {
     fixed(code, "No API key was found.", "Không tìm thấy khoá API.")
 }
@@ -156,6 +204,28 @@ pub fn secret_problem(code: &str, problem: SecretProblem) -> String {
         ),
         SecretProblem::Unreadable => fixed(code, "The API key cannot be read.", "Không đọc được khoá API."),
     }
+}
+
+/// The answer of "Check again" for a key that is still not usable.
+pub fn checked_again(code: &str, problem: SecretProblem) -> String {
+    let problem = secret_problem(code, problem);
+    pick(
+        code,
+        || format!("Checked again. {problem}"),
+        || format!("Đã kiểm tra lại. {problem}"),
+    )
+}
+
+pub fn no_new_keywords(code: &str) -> String {
+    fixed(code, "There is nothing new to add.", "Không có gì mới để thêm.")
+}
+
+pub fn no_stars(code: &str) -> String {
+    fixed(
+        code,
+        "There are no suggested stars to set.",
+        "Không có sao gợi ý nào để đặt.",
+    )
 }
 
 pub fn settings_damaged(code: &str) -> String {
@@ -217,7 +287,13 @@ pub fn refusal(code: &str, refusal: JobRefusal, limit: u64) -> String {
 pub fn left_out(code: &str, photos: usize) -> String {
     pick(
         code,
-        || format!("{photos} photos without a known size and time were left out."),
+        || {
+            if photos == 1 {
+                "1 photo without a known size and time was left out.".to_owned()
+            } else {
+                format!("{photos} photos without a known size and time were left out.")
+            }
+        },
         || format!("Đã bỏ qua {photos} ảnh không rõ kích thước và thời gian."),
     )
 }
@@ -225,7 +301,13 @@ pub fn left_out(code: &str, photos: usize) -> String {
 pub fn not_saved(code: &str, descriptions: usize) -> String {
     pick(
         code,
-        || format!("{descriptions} descriptions could not be saved and are kept only until the window is closed."),
+        || {
+            if descriptions == 1 {
+                "1 description could not be saved and is kept only until the window is closed.".to_owned()
+            } else {
+                format!("{descriptions} descriptions could not be saved and are kept only until the window is closed.")
+            }
+        },
         || format!("Không lưu được {descriptions} mô tả; chúng chỉ còn đến khi đóng cửa sổ."),
     )
 }
@@ -452,13 +534,14 @@ pub enum PanelText {
     AllStars,
     AllStarsTip,
     Ranking,
+    SentNumbers,
     DeleteAll,
     DeleteAllTitle,
     DeleteAllQuestion,
 }
 
 impl PanelText {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Title,
         Self::Reading,
         Self::Off,
@@ -481,6 +564,7 @@ impl PanelText {
         Self::AllStars,
         Self::AllStarsTip,
         Self::Ranking,
+        Self::SentNumbers,
         Self::DeleteAll,
         Self::DeleteAllTitle,
         Self::DeleteAllQuestion,
@@ -533,6 +617,10 @@ pub fn panel(code: &str, text: PanelText) -> String {
             "Đặt sao gợi ý cho tất cả ảnh đã phân tích…",
         ),
         PanelText::Ranking => ("Ranking (sharpness not checked)", "Xếp hạng (không kiểm tra độ nét)"),
+        PanelText::SentNumbers => (
+            "Numbers in the text are the ones in brackets.",
+            "Số ảnh trong lời nhận xét là số trong ngoặc vuông.",
+        ),
         PanelText::DeleteAll => ("Delete all stored results", "Xoá mọi kết quả đã lưu"),
         PanelText::DeleteAllTitle => ("Delete stored results", "Xoá kết quả đã lưu"),
         PanelText::DeleteAllQuestion => (

@@ -29,6 +29,7 @@ impl MainViewModel {
         self.survey_marks.retarget(renames); // Rust-only (C6)
         self.retarget_edit(renames); // Rust-only (E4)
         self.retarget_pasted_undo(renames); // Rust-only (multi-select)
+        self.retarget_analysis(renames); // Rust-only
         // Rust-only: a name typed for this photo and still waiting for its turn follows it to the new path.
         for record in self.queued_file_commands.values_mut() {
             if let QueuedKind::Rename {

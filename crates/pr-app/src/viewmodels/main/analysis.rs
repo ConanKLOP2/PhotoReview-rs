@@ -15,9 +15,12 @@ use pr_core::analysis::answer::{Comparison, Description};
 use pr_core::analysis::consent::{AnalysisConsent, AnalysisItem, AnalysisJob, AnalysisQuestion};
 use pr_core::analysis::models::{AnalysisKind, AnalysisModel, COMPARE_MAX, COMPARE_MIN, LONG_EDGE, estimate};
 use pr_core::analysis::secret::{SecretKind, SecretProblem};
+use pr_core::analysis::transport::ApiProblem;
 use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_raw_path};
+use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::analysis_results::StoredResult;
-use pr_core::metadata::{KeywordEdit, Rating, XmpChange};
+use pr_core::library::json_store::StoreError;
+use pr_core::metadata::{KeywordEdit, Rating, XmpChange, metadata_key};
 use pr_core::settings::analysis_settings::{AnalysisSettings, AnalysisSettingsFile, RUN_LIMITS_CENTS};
 use pr_core::sync::CancelToken;
 use pr_core::text::untrusted::clean_text;
@@ -52,11 +55,13 @@ pub enum AnalysisEvent {
         /// A change was not saved.
         failed: bool,
     },
-    /// The stored results were read; `None` when they cannot be.
+    /// The stored results were read, or cannot be.
     Results {
         load: u64,
-        results: Option<Vec<StoredResult>>,
+        results: Result<Vec<StoredResult>, StoreError>,
     },
+    /// Results asked to be deleted are still on the disk.
+    NotForgotten,
     Key {
         check: u64,
         found: Result<Option<SecretKind>, SecretProblem>,
@@ -134,6 +139,10 @@ pub struct AnalysisPhotoView {
 pub struct AnalysisRow {
     pub path: String,
     pub reason: String,
+    /// The number the photo was sent under, from 1: the model may name it by that in its texts.
+    pub sent: usize,
+    /// The photo is in the list on screen.
+    pub listed: bool,
 }
 
 /// Everything a panel draws.
@@ -152,6 +161,10 @@ pub struct AnalysisView {
     pub analysed: usize,
     /// Results are stored.
     pub stored: bool,
+    /// Why the stored results are not shown.
+    pub results_problem: Option<String>,
+    /// The last run stopped at the key: the command to store one is offered again.
+    pub key_rejected: bool,
 }
 
 enum StoreOp {
@@ -174,6 +187,7 @@ enum StoreOp {
         rating: bool,
     },
     Forget(Option<Vec<String>>),
+    Rename(PathKeyMap),
 }
 
 impl StoreOp {
@@ -219,13 +233,19 @@ fn store_op(backend: &AnalysisBackend, op: StoreOp) -> Option<AnalysisEvent> {
             };
         }
         StoreOp::LoadResults(load) => {
-            let results = backend.results.load().ok();
+            let results = backend.results.load();
             return Some(AnalysisEvent::Results { load, results });
         }
         StoreOp::Restat { path, before, after } => backend.results.restat(&path, &before, &after),
         StoreOp::Unmark { path, keywords, rating } => backend.results.mark_not_applied(&path, keywords, rating),
         StoreOp::Mark { path, keywords, rating } => backend.results.mark_applied(&path, keywords, rating),
-        StoreOp::Forget(paths) => backend.results.forget(paths.as_deref()),
+        StoreOp::Forget(paths) => {
+            return backend.results.forget(paths.as_deref()).err().map(|_| {
+                AppLog::global().error("analysis results not deleted", None);
+                AnalysisEvent::NotForgotten
+            });
+        }
+        StoreOp::Rename(renames) => backend.results.rename(&renames),
     };
     if written.is_err() {
         // The error may name the file.
@@ -248,7 +268,10 @@ enum KeyState {
 }
 
 struct RunItem {
+    /// Where the file is now.
     path: String,
+    /// The path the run knows it by, and keeps its result under.
+    sent_path: String,
     /// The stat the picture is made from.
     sent: FileStat,
     /// The stat the file has after the writes of this window.
@@ -279,6 +302,30 @@ struct Compared {
     comparison: Comparison,
 }
 
+/// What one apply of the analysis marked, for when it is dropped or undone.
+struct Applied {
+    /// The stamp of its writes.
+    stamp: u64,
+    keywords: bool,
+    /// The photos whose mark it set; one marked before keeps its mark.
+    photos: Vec<String>,
+}
+
+/// Moves what is kept under the old path keys of `renames` to the new ones.
+fn rekey<V>(map: &mut HashMap<String, V>, renames: &PathKeyMap) {
+    let moved: Vec<(String, V)> = renames
+        .iter()
+        .filter_map(|(from, to)| Some((ignore_case_key(to), map.remove(&ignore_case_key(from))?)))
+        .collect();
+    map.extend(moved);
+}
+
+/// The notes that are there, as one text.
+fn joined(notes: &[&Option<String>]) -> Option<String> {
+    let notes: Vec<&str> = notes.iter().filter_map(|note| note.as_deref()).collect();
+    (!notes.is_empty()).then(|| notes.join(" "))
+}
+
 /// Folder load, list, selection and selected photos a selection was counted for.
 type SelectionKey = (i64, i32, u64, usize);
 
@@ -299,6 +346,11 @@ pub(super) struct AnalysisState {
     waiters: RefCell<Vec<UiAction>>,
     key: KeyState,
     key_check: Option<u64>,
+    /// The check that runs was asked for by a click: its answer is told.
+    key_asked: bool,
+    key_rejected: bool,
+    applied: Vec<Applied>,
+    results_problem: Option<String>,
     /// By path key.
     results: HashMap<String, StoredResult>,
     results_asked: bool,
@@ -309,6 +361,8 @@ pub(super) struct AnalysisState {
     comparison: Option<Compared>,
     failures: HashMap<String, ItemFailure>,
     note: Option<String>,
+    /// The answer of a key button, shown after the note so that it never takes the place of a run's last words.
+    key_note: Option<String>,
     /// By path key, the keys of the words the user unticked.
     unticked: HashMap<String, HashSet<String>>,
     next_id: u64,
@@ -373,7 +427,11 @@ impl MainViewModel {
         let reread = self.analysis.results_load.is_some()
             && matches!(
                 op,
-                StoreOp::Restat { .. } | StoreOp::Mark { .. } | StoreOp::Unmark { .. } | StoreOp::Forget(_)
+                StoreOp::Restat { .. }
+                    | StoreOp::Mark { .. }
+                    | StoreOp::Unmark { .. }
+                    | StoreOp::Forget(_)
+                    | StoreOp::Rename(_)
             );
         if op.writes() {
             self.analysis.writing = self.analysis.writing.saturating_add(1);
@@ -452,16 +510,25 @@ impl MainViewModel {
             self.analysis.results_load = Some(load);
             self.analysis_store(StoreOp::LoadResults(load));
         }
-        self.analysis_check_key()
+        self.analysis_look_for_key(false)
     }
 
     /// "Check again".
     pub fn analysis_check_key(&mut self) -> ChangeSet {
+        self.analysis_look_for_key(true)
+    }
+
+    fn analysis_look_for_key(&mut self, asked: bool) -> ChangeSet {
         let Some(backend) = self.analysis_backend() else {
             return ChangeSet::default();
         };
         let check = self.analysis.take_id();
         self.analysis.key_check = Some(check);
+        self.analysis.key_asked = asked;
+        if asked {
+            // The same answer as before must be seen to come again.
+            self.analysis.key_note = None;
+        }
         let inbox = self.inbox.clone();
         self.runner.run(
             KEY_THREAD,
@@ -474,11 +541,18 @@ impl MainViewModel {
     }
 
     pub fn analysis_copy_key_command(&mut self) -> ChangeSet {
-        if self.analysis.setup.is_none() || self.clipboard.try_set_text(analysis_texts::KEY_COMMAND) {
+        if self.analysis.setup.is_none() {
             return ChangeSet::default();
         }
+        if self.clipboard.try_set_text(analysis_texts::KEY_COMMAND) {
+            self.analysis.key_note = Some(analysis_texts::command_copied(&self.language()));
+            return self.analysis_changed();
+        }
         let text = analysis_texts::command_not_copied(&self.language());
-        self.analysis_tell(text)
+        let mut result = self.set_failure_status(&text);
+        self.analysis.key_note = Some(text);
+        result.merge(self.analysis_changed());
+        result
     }
 
     /// Saves the change, and shows it at once when the file may be written.
@@ -525,6 +599,7 @@ impl MainViewModel {
     fn analysis_tell(&mut self, text: String) -> ChangeSet {
         let mut result = self.set_failure_status(&text);
         self.analysis.note = Some(text);
+        self.analysis.key_note = None;
         result.merge(self.analysis_changed());
         result
     }
@@ -600,9 +675,19 @@ impl MainViewModel {
 
     fn analysis_ask(&self, question: &AnalysisQuestion<'_>) -> bool {
         let code = self.language();
+        let again = match question.job.kind {
+            AnalysisKind::Describe => question
+                .job
+                .items
+                .iter()
+                .filter(|item| self.analysis_result(&item.path).is_some())
+                .count(),
+            // No comparison is stored.
+            AnalysisKind::Compare => 0,
+        };
         self.dialog_service.show_confirmation(
             &analysis_texts::question_title(&code),
-            &analysis_texts::question(&code, question),
+            &analysis_texts::question(&code, question, again),
         )
     }
 
@@ -693,6 +778,8 @@ impl MainViewModel {
             self.analysis.comparison = None;
         }
         self.analysis.note = (left_out > 0).then(|| analysis_texts::left_out(&code, left_out));
+        self.analysis.key_rejected = false;
+        self.analysis.key_note = None;
         self.analysis.running = Some(Running {
             id,
             cancel: cancel.clone(),
@@ -702,6 +789,7 @@ impl MainViewModel {
             items: items
                 .into_iter()
                 .map(|item| RunItem {
+                    sent_path: item.path.clone(),
                     path: item.path,
                     sent: item.stat,
                     now: item.stat,
@@ -769,23 +857,53 @@ impl MainViewModel {
                     return ChangeSet::default();
                 }
                 self.analysis.results_load = None;
-                for result in results.into_iter().flatten() {
-                    // What a run brought meanwhile is newer.
-                    self.analysis
-                        .results
-                        .entry(ignore_case_key(&result.path))
-                        .or_insert(result);
+                match results {
+                    Ok(results) => {
+                        self.analysis.results_problem = None;
+                        for result in results {
+                            // What a run brought meanwhile is newer.
+                            self.analysis
+                                .results
+                                .entry(ignore_case_key(&result.path))
+                                .or_insert(result);
+                        }
+                    }
+                    Err(error) => {
+                        let text = analysis_texts::results_unreadable(&self.language(), &error);
+                        self.analysis.results_problem = Some(text);
+                    }
                 }
+            }
+            AnalysisEvent::NotForgotten => {
+                // What the disk still holds comes back.
+                let load = self.analysis.take_id();
+                self.analysis.results_load = Some(load);
+                self.analysis_store(StoreOp::LoadResults(load));
+                let text = analysis_texts::not_deleted(&self.language());
+                return self.analysis_tell(text);
             }
             AnalysisEvent::Key { check, found } => {
                 if self.analysis.key_check != Some(check) {
                     return ChangeSet::default();
                 }
                 self.analysis.key_check = None;
-                self.analysis.key = match found {
+                let key = match found {
                     Ok(kind) => KeyState::Found(kind),
                     Err(problem) => KeyState::Problem(problem),
                 };
+                // What a button answered about another state of the key is not true any more.
+                if key != self.analysis.key || matches!(found, Ok(Some(_))) {
+                    self.analysis.key_note = None;
+                }
+                self.analysis.key = key;
+                if std::mem::take(&mut self.analysis.key_asked) {
+                    let code = self.language();
+                    self.analysis.key_note = match found {
+                        Ok(Some(_)) => None,
+                        Ok(None) => Some(analysis_texts::no_key(&code)),
+                        Err(problem) => Some(analysis_texts::checked_again(&code, problem)),
+                    };
+                }
             }
             AnalysisEvent::Written => {
                 self.analysis_written();
@@ -839,6 +957,7 @@ impl MainViewModel {
             return;
         };
         let (path, sent, now) = (item.path.clone(), item.sent, item.now);
+        let sent_path = item.sent_path.clone();
         let key = ignore_case_key(&path);
         match outcome {
             ItemOutcome::Described {
@@ -869,6 +988,11 @@ impl MainViewModel {
                 self.analysis.failures.remove(&key);
                 self.analysis.unticked.remove(&key);
                 self.analysis.results.insert(key, result);
+                // The run kept it under the path it knew; the file was renamed meanwhile.
+                if stored && path != sent_path {
+                    let renames = std::iter::once((sent_path, path.clone())).collect();
+                    self.analysis_store(StoreOp::Rename(renames));
+                }
                 // The run kept it under the stat it read; a rating was written into the file meanwhile.
                 if stored && now != sent {
                     self.analysis_store(StoreOp::Restat {
@@ -891,6 +1015,10 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let code = self.language();
+        self.analysis.key_rejected = matches!(
+            end.stopped,
+            Some(StopReason::Secret(_) | StopReason::Api(ApiProblem::SignIn))
+        );
         let stop = end
             .stopped
             .and_then(|reason| analysis_texts::stop(&code, reason, run.limit));
@@ -908,6 +1036,7 @@ impl MainViewModel {
             self.set_status_text(&text)
         };
         self.analysis.note = Some(text);
+        self.analysis.key_note = None;
         result.merge(self.analysis_changed());
         result
     }
@@ -935,6 +1064,45 @@ impl MainViewModel {
             before,
             after,
         });
+    }
+
+    /// Files were renamed or moved (old path to new): what is kept of them follows.
+    pub(super) fn retarget_analysis(&mut self, renames: &PathKeyMap) {
+        if self.analysis.setup.is_none() || renames.is_empty() {
+            return;
+        }
+        let state = &mut self.analysis;
+        let moved: Vec<StoredResult> = renames
+            .iter()
+            .filter_map(|(from, to)| {
+                let mut result = state.results.remove(&ignore_case_key(from))?;
+                result.path.clone_from(to);
+                Some(result)
+            })
+            .collect();
+        state
+            .results
+            .extend(moved.into_iter().map(|result| (ignore_case_key(&result.path), result)));
+        rekey(&mut state.failures, renames);
+        rekey(&mut state.unticked, renames);
+        let follow = |path: &mut String| {
+            if let Some(to) = renames.get(path) {
+                path.clone_from(to);
+            }
+        };
+        state.last_run.iter_mut().for_each(follow);
+        if let Some(compared) = state.comparison.as_mut() {
+            compared.paths.iter_mut().for_each(follow);
+        }
+        if let Some(run) = state.running.as_mut() {
+            run.items.iter_mut().map(|item| &mut item.path).for_each(follow);
+        }
+        state
+            .applied
+            .iter_mut()
+            .flat_map(|applied| &mut applied.photos)
+            .for_each(follow);
+        self.analysis_store(StoreOp::Rename(renames.clone()));
     }
 
     /// The result of `photo` while the file is still the one that was described.
@@ -1000,10 +1168,14 @@ impl MainViewModel {
         self.analysis_changed()
     }
 
-    /// Marks the results of `photos` as applied, here and in the store.
-    fn analysis_mark(&mut self, photos: &[String], keywords: bool, rating: bool) -> ChangeSet {
+    /// Marks the results of `photos` as applied, here and in the store, by the writes with `stamp`.
+    fn analysis_mark(&mut self, photos: &[String], keywords: bool, rating: bool, stamp: u64) -> ChangeSet {
+        let mut newly = Vec::new();
         for path in photos {
             if let Some(result) = self.analysis.results.get_mut(&ignore_case_key(path)) {
+                if (keywords && !result.applied_keywords) || (rating && !result.applied_rating) {
+                    newly.push(path.clone());
+                }
                 result.applied_keywords |= keywords;
                 result.applied_rating |= rating;
                 self.analysis_store(StoreOp::Mark {
@@ -1013,18 +1185,27 @@ impl MainViewModel {
                 });
             }
         }
+        // An apply that marked nothing new has nothing to take back, and its write may leave the Undo of an earlier
+        // one on offer.
+        if !newly.is_empty() {
+            self.analysis.applied.push(Applied {
+                stamp,
+                keywords,
+                photos: newly,
+            });
+        }
         self.analysis_changed()
     }
 
-    /// A write of `photo` failed: when it was the one of its result, that is not applied any more.
-    pub(super) fn analysis_not_applied(&mut self, photo: &str, change: &XmpChange) -> ChangeSet {
+    /// Takes a mark of the result of `photo` back; false when it has none of them.
+    fn analysis_unmark(&mut self, photo: &str, keywords: bool, rating: bool) -> bool {
         let Some(result) = self.analysis.results.get_mut(&ignore_case_key(photo)) else {
-            return ChangeSet::default();
+            return false;
         };
-        let keywords = result.applied_keywords && matches!(change, XmpChange::Keywords(_));
-        let rating = result.applied_rating && matches!(change, XmpChange::Rating(_));
+        let keywords = keywords && result.applied_keywords;
+        let rating = rating && result.applied_rating;
         if !keywords && !rating {
-            return ChangeSet::default();
+            return false;
         }
         result.applied_keywords &= !keywords;
         result.applied_rating &= !rating;
@@ -1033,14 +1214,52 @@ impl MainViewModel {
             keywords,
             rating,
         });
-        self.analysis_changed()
+        true
+    }
+
+    /// A write of `photo` failed: when it was the one of its result, that is not applied any more.
+    pub(super) fn analysis_not_applied(&mut self, photo: &str, change: &XmpChange) -> ChangeSet {
+        let keywords = matches!(change, XmpChange::Keywords(_));
+        let rating = matches!(change, XmpChange::Rating(_));
+        if self.analysis_unmark(photo, keywords, rating) {
+            self.analysis_changed()
+        } else {
+            ChangeSet::default()
+        }
+    }
+
+    /// The writes with `stamp` for `photos` were dropped or undone: the results they marked are not applied.
+    pub(super) fn analysis_taken_back(&mut self, stamp: u64, photos: &[String]) {
+        let Some(at) = self.analysis.applied.iter().position(|applied| applied.stamp == stamp) else {
+            return;
+        };
+        let Some(applied) = self.analysis.applied.get_mut(at) else {
+            return;
+        };
+        // A RAW and its JPEG share what is written.
+        let written: HashSet<String> = photos.iter().map(|photo| metadata_key(photo)).collect();
+        let keywords = applied.keywords;
+        let (gone, kept): (Vec<String>, Vec<String>) = std::mem::take(&mut applied.photos)
+            .into_iter()
+            .partition(|photo| written.contains(&metadata_key(photo)));
+        if kept.is_empty() {
+            self.analysis.applied.remove(at);
+        } else {
+            applied.photos = kept;
+        }
+        for photo in gone {
+            self.analysis_unmark(&photo, keywords, !keywords);
+        }
     }
 
     fn analysis_apply(&mut self, photo: &str, change: XmpChange) -> ChangeSet {
         let keywords = matches!(change, XmpChange::Keywords(_));
         match self.apply_to_photo(photo, change) {
             NamedApply::Started(mut result) => {
-                result.merge(self.analysis_mark(&[photo.to_owned()], keywords, !keywords));
+                // A ticket of its own, so that only the Undo of this write takes the mark back.
+                let stamp = self.next_ticket;
+                self.next_ticket = self.next_ticket.saturating_add(1);
+                result.merge(self.analysis_mark(&[photo.to_owned()], keywords, !keywords, stamp));
                 result
             }
             NamedApply::Refused(result) => result,
@@ -1066,13 +1285,20 @@ impl MainViewModel {
 
     fn analysis_apply_each(&mut self, changes: Vec<(String, XmpChange)>, question: EachQuestion) -> ChangeSet {
         if changes.is_empty() {
-            return ChangeSet::default();
+            let code = self.language();
+            let text = match question {
+                EachQuestion::Keywords => analysis_texts::no_new_keywords(&code),
+                EachQuestion::Ratings => analysis_texts::no_stars(&code),
+            };
+            return self.analysis_tell(text);
         }
         let photos: Vec<String> = changes.iter().map(|(photo, _)| photo.clone()).collect();
         match self.apply_to_each(changes, question) {
             NamedApply::Started(mut result) => {
                 let keywords = question == EachQuestion::Keywords;
-                result.merge(self.analysis_mark(&photos, keywords, !keywords));
+                // The batch took the ticket before the next one.
+                let stamp = self.next_ticket.saturating_sub(1);
+                result.merge(self.analysis_mark(&photos, keywords, !keywords, stamp));
                 result
             }
             NamedApply::Refused(result) => result,
@@ -1244,15 +1470,24 @@ impl MainViewModel {
                     .ranking
                     .iter()
                     .filter_map(|ranked| {
+                        let path = compared.paths.get(ranked.photo)?.clone();
                         Some(AnalysisRow {
-                            path: compared.paths.get(ranked.photo)?.clone(),
+                            listed: self.catalog.find(&path).is_some(),
+                            path,
                             reason: ranked.reason.clone(),
+                            sent: ranked.photo.saturating_add(1),
                         })
                     })
-                    .collect(),
+                    .collect::<Vec<_>>(),
                 compared.comparison.summary.clone(),
             ),
             None => (Vec::new(), String::new()),
+        };
+        // Of another folder, or all gone: nothing of it is shown.
+        let (comparison, summary) = if comparison.iter().any(|row| row.listed) {
+            (comparison, summary)
+        } else {
+            (Vec::new(), String::new())
         };
         let analysed = if self.analysis.last_run.len() > 1 {
             self.analysis
@@ -1274,7 +1509,9 @@ impl MainViewModel {
             photo,
             comparison,
             summary,
-            note: self.analysis.note.clone(),
+            note: joined(&[&self.analysis.note, &self.analysis.key_note]),
+            results_problem: self.analysis.results_problem.clone(),
+            key_rejected: self.analysis.key_rejected,
         })
     }
 }

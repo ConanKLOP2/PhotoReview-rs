@@ -19,6 +19,7 @@ use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
 use pr_app::coordinators::reduced_picture::{ReducedPicture, ReducedPictureError, ReducedPictureSource};
 use pr_app::localization::analysis_texts;
 use pr_app::menus::library::LibraryAction;
+use pr_app::services::contracts::ClipboardService;
 use pr_app::viewmodels::main::{
     AnalysisEvent, AnalysisPhotoView, AnalysisView, AnalysisViewState, MainEvent, WorkspaceStore,
 };
@@ -29,6 +30,7 @@ use pr_core::analysis::secret::{Secret, SecretKind, SecretProblem, SecretSource}
 use pr_core::analysis::transport::{ApiResponse, AuthorizedRequest, MessagesTransport, SendFailure};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::analysis_results::AnalysisResults;
+use pr_core::library::json_store::StoreError;
 use pr_core::library::meta::{ExifMeta, XmpMeta};
 use pr_core::metadata::{KeywordEdit, LabelNames, Rating, XmpChange, read_jpeg_xmp, read_photo_xmp};
 use pr_core::model::RawPairMode;
@@ -68,6 +70,8 @@ fn answer(text: &str) -> String {
 struct Transport {
     /// Answered in order; after them every request gets the description.
     script: Mutex<VecDeque<String>>,
+    /// Every key is turned down.
+    reject: AtomicBool,
     calls: AtomicUsize,
     /// Damaged while the next call is on its way.
     damage: Mutex<Option<PathBuf>>,
@@ -81,7 +85,7 @@ impl MessagesTransport for Transport {
         }
         let body = lock(&self.script).pop_front().unwrap_or_else(|| answer(&description()));
         Ok(ApiResponse {
-            status: 200,
+            status: if self.reject.load(Ordering::SeqCst) { 401 } else { 200 },
             headers: Vec::new(),
             body: body.into_bytes(),
         })
@@ -128,6 +132,14 @@ impl SecretSource for Secrets {
 
     fn load(&self, _kind: SecretKind) -> Result<Secret, SecretProblem> {
         Secret::from_text(KEY)
+    }
+}
+
+struct Clipboard;
+
+impl ClipboardService for Clipboard {
+    fn try_set_text(&self, _text: &str) -> bool {
+        true
     }
 }
 
@@ -965,7 +977,7 @@ fn a_raw_and_its_jpeg_are_sent_once() {
     assert_eq!(rig.env.vm.selected_count(), 2);
     rig.describe();
     assert_eq!(rig.calls(), 1);
-    assert!(rig.questions()[0].1.starts_with("Send 1 photos"));
+    assert!(rig.questions()[0].1.starts_with("Send 1 photo to "));
 }
 
 #[test]
@@ -1007,4 +1019,329 @@ fn forgetting_removes_the_result_here_and_in_the_file() {
     rig.env.settle();
     assert_eq!(rig.photo(), None);
     assert!(rig.results.load().expect("results").is_empty());
+}
+
+fn leaves(rig: &Rig) -> Vec<String> {
+    let mut leaves: Vec<String> = rig
+        .results
+        .load()
+        .expect("results")
+        .iter()
+        .map(|result| MainEnv::leaf(&result.path))
+        .collect();
+    leaves.sort();
+    leaves
+}
+
+fn applied_ratings(rig: &Rig) -> Vec<String> {
+    let mut applied: Vec<String> = rig
+        .results
+        .load()
+        .expect("results")
+        .iter()
+        .filter(|result| result.applied_rating)
+        .map(|result| MainEnv::leaf(&result.path))
+        .collect();
+    applied.sort();
+    applied
+}
+
+#[test]
+fn the_question_says_how_many_photos_are_paid_for_again() {
+    let mut rig = Rig::shown(&["a.jpg", "b.jpg"]);
+    rig.describe();
+    rig.env.vm.select_all_shown();
+    rig.env.dialog.confirm_answer.store(false, Ordering::SeqCst);
+    rig.describe();
+    let questions = rig.questions();
+    assert!(!questions[0].1.contains("already"), "{}", questions[0].1);
+    let expected = "for analysis?\n\n1 of them already has a result and will be paid for again.\n\nSent:";
+    assert!(questions[1].1.contains(expected), "{}", questions[1].1);
+}
+
+#[test]
+fn the_question_about_all_keywords_names_the_words() {
+    let mut rig = Rig::shown(&["a.cr3", "b.cr3"]);
+    rig.env.vm.select_all_shown();
+    rig.describe();
+    rig.env.dialog.confirm_answer.store(false, Ordering::SeqCst);
+    rig.env.vm.analysis_apply_all_keywords();
+    let question = &rig.questions()[1].1;
+    assert!(question.contains("\nWords (photos): boat (2), sea (2)."), "{question}");
+}
+
+#[test]
+fn a_renamed_photo_keeps_its_result() {
+    let mut rig = Rig::shown(&["a.cr3"]);
+    rig.describe();
+    rig.env.vm.rename_current("z");
+    rig.env.settle();
+    let shown = rig.photo().expect("the photo");
+    assert_eq!(MainEnv::leaf(&shown.path), "z.cr3");
+    assert!(shown.result.is_some());
+    assert_eq!(leaves(&rig), ["z.cr3"]);
+
+    rig.env.vm.undo();
+    rig.env.settle();
+    assert!(rig.photo().and_then(|photo| photo.result).is_some());
+    assert_eq!(leaves(&rig), ["a.cr3"]);
+}
+
+#[test]
+fn a_photo_renamed_while_it_is_described_keeps_the_answer() {
+    let mut rig = Rig::shown(&["a.cr3"]);
+    let old = rig.paths[0].clone();
+    rig.start();
+    assert!(rig.env.runner.run_tagged(RUN));
+    let held = rig.env.inbox.drain();
+    rig.env.vm.rename_current("z");
+    rig.env.settle_holding("the rename", &["none"], |_| false);
+    // As if the run had saved the result only now, after the rename: under the path it read.
+    let new = rig.env.vm.catalog().paths()[0].clone();
+    let renames = std::iter::once((new, old)).collect();
+    rig.results.rename(&renames).expect("rename");
+    for event in held {
+        rig.env.inbox.send(event);
+    }
+    rig.env.settle();
+
+    assert!(rig.photo().and_then(|photo| photo.result).is_some());
+    assert_eq!(leaves(&rig), ["z.cr3"]);
+}
+
+#[test]
+fn a_dropped_or_undone_apply_takes_its_marks_back() {
+    let mut rig = Rig::shown(&["a.cr3", "b.cr3", "c.cr3"]);
+    rig.env.vm.select_all_shown();
+    rig.describe();
+    rig.env.vm.analysis_apply_rating(&rig.paths[1]);
+    rig.env.settle();
+
+    // Esc before a write is taken: the mark of the earlier apply stays.
+    rig.env.vm.analysis_apply_all_ratings();
+    assert!(rig.env.vm.cancel_batch());
+    rig.env.settle();
+    assert_eq!(applied_ratings(&rig), ["b.cr3"]);
+
+    rig.env.vm.analysis_apply_all_ratings();
+    rig.env.settle();
+    assert_eq!(applied_ratings(&rig), ["a.cr3", "b.cr3", "c.cr3"]);
+    rig.env.vm.undo();
+    rig.env.settle();
+    assert_eq!(applied_ratings(&rig), ["b.cr3"]);
+}
+
+#[test]
+fn an_undone_single_apply_is_not_applied() {
+    let mut rig = Rig::shown(&["a.cr3"]);
+    rig.describe();
+    rig.env.vm.analysis_apply_rating(&rig.paths[0]);
+    rig.env.settle();
+    assert_eq!(applied_ratings(&rig), ["a.cr3"]);
+    rig.env.vm.undo();
+    rig.env.settle();
+    assert!(applied_ratings(&rig).is_empty());
+}
+
+#[test]
+fn a_delete_that_fails_is_told_and_shows_what_is_left() {
+    let mut rig = Rig::shown(&["a.jpg"]);
+    rig.describe();
+    let file = rig.env.root.join("analysis-results.json");
+    let good = std::fs::read(&file).expect("results");
+    std::fs::write(&file, "not json").expect("write");
+    rig.env.vm.analysis_forget(Some(&rig.paths[0]));
+    assert!(rig.env.runner.run_tagged(STORE));
+    // Readable again for the read that follows.
+    std::fs::write(&file, good).expect("write");
+    rig.env.settle();
+
+    assert_eq!(rig.view().note, Some(analysis_texts::not_deleted("en")));
+    assert!(rig.photo().and_then(|photo| photo.result).is_some());
+}
+
+#[test]
+fn a_result_file_that_cannot_be_read_is_told() {
+    let mut rig = Rig::new(&["a.jpg"]);
+    std::fs::write(rig.env.root.join("analysis-results.json"), "not json").expect("write");
+    rig.show();
+    let problem = analysis_texts::results_unreadable("en", &StoreError::Damaged);
+    assert!(problem.contains("analysis-results.json"));
+    assert_eq!(rig.view().results_problem, Some(problem));
+}
+
+#[test]
+fn a_ranking_of_another_folder_is_not_shown() {
+    let mut rig = Rig::shown(&["a.jpg", "b.jpg"]);
+    lock(&rig.transport.script).push_back(answer(
+        &json!({
+            "ranking": [{"photo": 2, "reason": "sharper"}, {"photo": 1, "reason": "soft"}],
+            "summary": "Two.",
+        })
+        .to_string(),
+    ));
+    rig.env.vm.select_all_shown();
+    rig.env.vm.analysis_start(AnalysisKind::Compare);
+    rig.env.settle();
+    let sent: Vec<(usize, bool)> = rig.view().comparison.iter().map(|row| (row.sent, row.listed)).collect();
+    assert_eq!(sent, [(2, true), (1, true)]);
+
+    let (other, _) = rig.env.images("other", &["x.jpg"]);
+    rig.env.open(&other);
+    assert!(rig.view().comparison.is_empty());
+    assert_eq!(rig.view().summary, "");
+}
+
+#[test]
+fn the_key_buttons_answer() {
+    let mut rig = Rig::new(&["a.jpg"]);
+    *lock(&rig.secrets.0) = Ok(None);
+    rig.env.vm.set_clipboard(Box::new(Clipboard));
+    rig.show();
+    assert_eq!(rig.view().note, None, "nothing was clicked");
+
+    rig.env.vm.analysis_copy_key_command();
+    assert_eq!(rig.view().note, Some(analysis_texts::command_copied("en")));
+    rig.env.vm.analysis_check_key();
+    rig.env.settle();
+    assert_eq!(rig.view().note, Some(analysis_texts::no_key("en")));
+
+    *lock(&rig.secrets.0) = Ok(Some(SecretKind::Environment));
+    rig.env.vm.analysis_check_key();
+    rig.env.settle();
+    assert_eq!(rig.view().note, None);
+}
+
+#[test]
+fn checking_an_unusable_key_again_answers_each_time() {
+    let mut rig = Rig::new(&["a.jpg"]);
+    *lock(&rig.secrets.0) = Err(SecretProblem::Empty);
+    rig.show();
+    assert_eq!(rig.view().note, None, "nothing was clicked");
+
+    let answer = analysis_texts::checked_again("en", SecretProblem::Empty);
+    rig.env.vm.analysis_check_key();
+    rig.env.settle();
+    assert_eq!(rig.view().note, Some(answer.clone()));
+    rig.env.vm.analysis_check_key();
+    assert_eq!(rig.view().note, None, "cleared until the answer is back");
+    rig.env.settle();
+    assert_eq!(rig.view().note, Some(answer));
+}
+
+#[test]
+fn a_key_found_later_takes_the_old_answer_away() {
+    let mut rig = Rig::new(&["a.jpg"]);
+    *lock(&rig.secrets.0) = Ok(None);
+    rig.show();
+    rig.env.vm.analysis_check_key();
+    rig.env.settle();
+    assert_eq!(rig.view().note, Some(analysis_texts::no_key("en")));
+
+    *lock(&rig.secrets.0) = Ok(Some(SecretKind::Environment));
+    rig.env.vm.analysis_want(false);
+    rig.show();
+    assert_eq!(rig.view().note, None);
+}
+
+#[test]
+fn copying_the_command_keeps_what_the_run_said() {
+    let mut rig = Rig::shown(&["a.jpg"]);
+    rig.env.vm.set_clipboard(Box::new(Clipboard));
+    rig.transport.reject.store(true, Ordering::SeqCst);
+    rig.describe();
+    let run = rig.view().note.expect("the end of the run");
+
+    rig.env.vm.analysis_copy_key_command();
+    let copied = analysis_texts::command_copied("en");
+    assert_eq!(rig.view().note, Some(format!("{run} {copied}")));
+}
+
+#[test]
+fn an_apply_to_all_with_nothing_to_write_says_so() {
+    let mut rig = Rig::shown(&["a.cr3", "b.cr3"]);
+    rig.env.vm.select_all_shown();
+    rig.describe();
+    for photo in rig.paths.clone() {
+        rig.env.vm.analysis_toggle_keyword(&photo, "boat");
+        rig.env.vm.analysis_toggle_keyword(&photo, "sea");
+    }
+    rig.env.settle();
+    rig.env.vm.analysis_apply_all_keywords();
+    assert_eq!(rig.view().note, Some(analysis_texts::no_new_keywords("en")));
+
+    rig.env.vm.analysis_forget(None);
+    rig.env.settle();
+    rig.env.vm.analysis_apply_all_ratings();
+    assert_eq!(rig.view().note, Some(analysis_texts::no_stars("en")));
+    assert_eq!(rig.questions().len(), 1, "only the one before the run");
+}
+
+#[test]
+fn an_apply_that_changes_nothing_leaves_the_earlier_marks_undoable() {
+    let mut rig = Rig::shown(&["a.cr3", "b.cr3"]);
+    rig.env.vm.select_all_shown();
+    rig.describe();
+    rig.env.vm.analysis_apply_all_ratings();
+    rig.env.settle();
+    // The file holds this rating already: the Undo on offer stays that of the batch.
+    rig.env.vm.analysis_apply_rating(&rig.paths[0]);
+    rig.env.settle();
+    assert_eq!(applied_ratings(&rig), ["a.cr3", "b.cr3"]);
+
+    rig.env.vm.undo();
+    rig.env.settle();
+    assert_eq!((rig.sidecar_stars(0), rig.sidecar_stars(1)), (Some(0), Some(0)));
+    assert!(applied_ratings(&rig).is_empty());
+}
+
+#[test]
+fn a_moved_photo_keeps_its_result() {
+    let mut rig = Rig::shown(&["a.cr3", "b.cr3"]);
+    rig.describe();
+    let target = rig.env.folder("target");
+    *lock(&rig.env.picker.answer) = Some(target);
+    let parent = |rig: &Rig| {
+        let stored = rig.results.load().expect("results");
+        assert_eq!(stored.len(), 1);
+        MainEnv::leaf(
+            Path::new(&stored[0].path)
+                .parent()
+                .and_then(Path::to_str)
+                .expect("folder"),
+        )
+    };
+
+    rig.env.vm.move_to_folder(false);
+    rig.env.settle();
+    assert_eq!(parent(&rig), "target");
+    assert_eq!(leaves(&rig), ["a.cr3"]);
+
+    rig.env.vm.undo();
+    rig.env.settle();
+    assert_eq!(parent(&rig), "album");
+}
+
+#[test]
+fn a_key_that_is_turned_down_offers_the_command_again() {
+    let mut rig = Rig::shown(&["a.jpg"]);
+    rig.transport.reject.store(true, Ordering::SeqCst);
+    rig.describe();
+    assert!(rig.view().key_rejected);
+
+    rig.transport.reject.store(false, Ordering::SeqCst);
+    rig.describe();
+    assert!(!rig.view().key_rejected);
+}
+
+#[test]
+fn one_photo_is_told_as_one() {
+    assert_eq!(
+        analysis_texts::left_out("en", 1),
+        "1 photo without a known size and time was left out."
+    );
+    assert_eq!(
+        analysis_texts::not_saved("en", 1),
+        "1 description could not be saved and is kept only until the window is closed."
+    );
 }

@@ -37,6 +37,8 @@ fn view(state: AnalysisViewState) -> AnalysisView {
         note: None,
         analysed: 0,
         stored: false,
+        results_problem: None,
+        key_rejected: false,
     }
 }
 
@@ -92,13 +94,17 @@ fn described(keywords: Vec<AnalysisKeywordView>) -> AnalysisView {
     }
 }
 
+/// A ranking of `paths`, sent in the reverse order.
 fn compared(paths: &[&str]) -> AnalysisView {
     AnalysisView {
         comparison: paths
             .iter()
-            .map(|path| AnalysisRow {
+            .enumerate()
+            .map(|(place, path)| AnalysisRow {
                 path: (*path).to_owned(),
                 reason: "Better framing.".to_owned(),
+                sent: paths.len() - place,
+                listed: true,
             })
             .collect(),
         summary: "The first one.".to_owned(),
@@ -218,12 +224,12 @@ fn each_state_gives_its_rows() {
         help: analysis_texts::key_help("en"),
         command: analysis_texts::KEY_COMMAND,
     }));
-    assert_eq!(controls(&no_key), ["Copy command", "Check again"]);
+    assert_eq!(controls(&no_key), ["Copy command", "Check again", "Turn off"]);
     assert_eq!(labels(&no_key), analysis_texts::key_help("en"));
 
     let unusable = analysis_texts::secret_problem("en", SecretProblem::NotUsable);
     let problem = snapshot(view(AnalysisViewState::KeyProblem(unusable.clone())));
-    assert_eq!(controls(&problem), ["Copy command", "Check again"]);
+    assert_eq!(controls(&problem), ["Copy command", "Check again", "Turn off"]);
     assert_eq!(labels(&problem), unusable);
 
     let one = snapshot(view(ready(1)));
@@ -387,15 +393,60 @@ fn the_buttons_for_all_photos_come_after_a_run_over_several() {
 #[test]
 fn a_comparison_lists_the_photos_and_a_click_shows_one() {
     let shown = snapshot(compared(&[r"D:\Photos\b.jpg", r"D:\Photos\a.jpg"]));
-    assert!(controls(&shown).ends_with(&["1. b.jpg".to_owned(), "2. a.jpg".to_owned()]));
+    assert!(controls(&shown).ends_with(&["1. [Photo 2] b.jpg".to_owned(), "2. [Photo 1] a.jpg".to_owned()]));
     assert!(labels(&shown).contains("Ranking (sharpness not checked)"));
     assert!(labels(&shown).contains("Better framing."));
-    assert!(labels(&shown).ends_with("The first one."));
-    let first = find(&shown, "1. b.jpg").id.index;
+    assert!(labels(&shown).ends_with("Numbers in the text are the ones in brackets. The first one."));
+    let vietnamese = built(&shown, "vi", false).0;
+    assert!(vietnamese.iter().any(|item| said(item) == Some("1. [Ảnh 2] b.jpg")));
+    let first = find(&shown, "1. [Photo 2] b.jpg").id.index;
     assert_eq!(click(&shown, first), Some(Action::Show(r"D:\Photos\b.jpg".to_owned())));
     // Another ranking: the row of the press went away.
     let other = snapshot(compared(&[r"D:\Photos\c.jpg"]));
     assert_eq!(click(&other, first), None);
+}
+
+#[test]
+fn a_ranked_photo_that_left_the_list_cannot_be_picked() {
+    let mut gone = compared(&[r"D:\Photos\b.jpg", r"D:\Photos\a.jpg"]);
+    if let Some(row) = gone.comparison.first_mut() {
+        row.listed = false;
+    }
+    let shown = snapshot(gone);
+    assert!(!find(&shown, "1. [Photo 2] b.jpg").enabled);
+    assert!(find(&shown, "2. [Photo 1] a.jpg").enabled);
+}
+
+#[test]
+fn a_long_answer_and_note_are_shown_to_their_end() {
+    let caption = vec!["word"; 120].join(" ");
+    let note = vec!["note"; 40].join(" ");
+    let mut long = described(Vec::new());
+    if let Some(result) = long.photo.as_mut().and_then(|photo| photo.result.as_mut()) {
+        result.caption.clone_from(&caption);
+        result.technical.clone_from(&caption);
+    }
+    long.note = Some(note.clone());
+    let shown = snapshot(long);
+
+    assert_eq!(labels(&shown).matches(&caption).count(), 2);
+    assert!(labels(&shown).contains(&note));
+    let items = items(&shown);
+    let ids: std::collections::HashSet<u32> = items.iter().map(|item| item.id.index).collect();
+    assert_eq!(ids.len(), items.len());
+}
+
+#[test]
+fn what_keeps_results_or_the_key_away_is_shown() {
+    let problem = "The stored results could not be read.";
+    let shown = snapshot(AnalysisView {
+        results_problem: Some(problem.to_owned()),
+        key_rejected: true,
+        ..view(ready(1))
+    });
+    assert!(labels(&shown).starts_with(problem));
+    assert_eq!(clicked(&shown, "Copy command"), Some(Action::CopyCommand));
+    assert!(!controls(&snapshot(view(ready(1)))).contains(&"Copy command".to_owned()));
 }
 
 #[test]
