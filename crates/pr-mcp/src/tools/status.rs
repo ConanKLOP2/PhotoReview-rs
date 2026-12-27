@@ -1,13 +1,12 @@
 //! Rust-only, no C# counterpart: `photoreview_status`, the one tool that answers while access is off.
 
 use pr_core::settings::metadata_settings::MetadataSettingsFile;
-use pr_core::text::untrusted::clean_text;
 use serde_json::{Map, Value, json};
 
 use super::{Stop, ToolReply, ToolSpec};
 use crate::access::Access;
-use crate::guard::MAX_PATH_CHARS;
 use crate::server::Services;
+use crate::values::shareable;
 
 pub(super) const NAME: &str = "photoreview_status";
 
@@ -44,11 +43,7 @@ pub(super) fn run(services: &Services, arguments: &Map<String, Value>) -> Result
     let file_system = services.file_system.as_ref();
     let access = Access::load(file_system, &services.paths);
     let metadata = MetadataSettingsFile::load(file_system, &services.paths.metadata_settings_file());
-    let folders: Vec<String> = access
-        .folders()
-        .iter()
-        .map(|folder| clean_text(folder, MAX_PATH_CHARS))
-        .collect();
+    let folders: Vec<&String> = access.folders().iter().filter(|folder| shareable(folder)).collect();
     Ok(ToolReply::Json(json!({
         "enabled": access.enabled(),
         "allow_pictures": access.allows_pictures(),

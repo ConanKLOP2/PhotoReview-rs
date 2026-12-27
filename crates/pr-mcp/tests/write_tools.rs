@@ -846,6 +846,52 @@ fn a_photo_that_vanishes_during_the_write_is_warned_about() {
 }
 
 #[test]
+fn a_hidden_name_answers_like_a_free_one_until_a_counted_call_would_create_it() {
+    let fixture = Fixture::new("mcp-probe");
+    let paths: Vec<String> = (0..50).map(|number| format!("{number}.jpg")).collect();
+    for name in &paths {
+        fixture.photo(name);
+    }
+    let paths: Vec<String> = paths.iter().map(|name| fixture.path(name)).collect();
+    fixture.collections(&json!([{"name": "Hidden", "members": [r"Z:\elsewhere\x.jpg"]}]));
+    let mut server = fixture.server();
+
+    let ask = |name: &str| json!({"name": name, "paths": [r"Z:\elsewhere\x.jpg"], "create": true});
+    let hidden = untried(&mut server, "add_to_collection", ask("Hidden"));
+    let mut free = untried(&mut server, "add_to_collection", ask("Free"));
+    free["name"] = json!("Hidden");
+    assert_eq!(hidden, free);
+
+    for _ in 0..6 {
+        let arguments = json!({"name": "Trip", "paths": paths, "create": true});
+        ok(&mut server, "add_to_collection", arguments);
+    }
+    let probe = json!({"name": "Hidden", "paths": [paths[0]], "create": true});
+    assert_eq!(code(&mut server, "add_to_collection", probe), "rate_limited");
+    assert_eq!(fixture.members("Hidden"), ["x.jpg"]);
+}
+
+#[test]
+fn a_short_name_writes_no_second_sidecar_and_stores_no_member() {
+    let fixture = Fixture::new("mcp-alias-write");
+    fixture.photo("holiday raw picture.cr3");
+    let alias = fixture.path("HOLIDA~1.CR3");
+    // A volume without 8.3 names has nothing to refuse.
+    if !Path::new(&alias).exists() {
+        return;
+    }
+    let mut server = fixture.server();
+
+    let reply = untried(&mut server, "set_marks", json!({"paths": [alias], "rating": 5}));
+    assert_eq!(reply["photos"][0]["error"]["code"], "bad_path");
+    let arguments = json!({"name": "Trip", "paths": [alias], "create": true});
+    let reply = untried(&mut server, "add_to_collection", arguments);
+    assert_eq!(reply["errors"][0]["error"]["code"], "bad_path");
+    assert!(!fixture.sidecar("HOLIDA~1").exists());
+    assert!(!fixture.sidecar("holiday raw picture").exists());
+}
+
+#[test]
 fn collections_take_and_lose_both_files_of_a_pair() {
     let fixture = Fixture::new("mcp-members");
     Fixture::write(&fixture.paths.config_file, br#"{"RawPairMode":"PreferJpeg"}"#);

@@ -2,12 +2,14 @@
 //! any disk access; then the path and the listed folder are both resolved, so a junction or a symbolic link does not
 //! lead outside.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 use pr_core::abstractions::FileSystem;
 use pr_core::catalog::types::is_supported_with;
-use pr_core::text::eq_ignore_case;
+use pr_core::text::untrusted::has_hidden_text;
+use pr_core::text::{eq_ignore_case, ignore_case_key};
 
 use crate::tools::Refusal;
 
@@ -45,7 +47,10 @@ impl GuardError {
 
     pub fn message(self) -> &'static str {
         match self {
-            Self::BadPath => "The path must be a plain absolute path on a drive, such as D:\\Photos.",
+            Self::BadPath => {
+                "The path must be a plain absolute path on a drive, such as D:\\Photos, without hidden characters, short \
+(8.3) names or links below a listed folder."
+            }
             Self::OutsideFolders => "The path is not inside a folder the user listed for assistant access.",
             Self::NotFound => "There is nothing to open at this path.",
             Self::NotAPhoto => "The file is not a supported photo.",
@@ -75,7 +80,7 @@ impl<'a> Guard<'a> {
         Self { file_system, folders }
     }
 
-    /// Whether the text of `path` lies in a listed folder. No disk access: for filtering lists, not for opening.
+    /// Whether the text of `path` lies in a listed folder. No disk access.
     pub fn contains(&self, path: &str) -> bool {
         self.listed(path).is_ok()
     }
@@ -83,8 +88,8 @@ impl<'a> Guard<'a> {
     /// # Errors
     /// See [`GuardError`].
     pub fn folder(&self, path: &str) -> Result<GuardedPath, GuardError> {
-        let (path, listed) = self.listed(path)?;
-        self.resolve_inside(&path, &listed)?;
+        let (path, listed) = self.openable(path)?;
+        self.spelled_once(&path, &listed)?;
         if !self.file_system.directory_exists(Path::new(&path)) {
             return Err(GuardError::NotFound);
         }
@@ -106,8 +111,8 @@ impl<'a> Guard<'a> {
     /// # Errors
     /// See [`GuardError`].
     pub fn member(&self, path: &str) -> Result<GuardedPath, GuardError> {
-        let (path, listed) = self.listed(path)?;
-        self.resolve_inside(&path, &listed)?;
+        let (path, listed) = self.openable(path)?;
+        self.spelled_once(&path, &listed)?;
         if !is_supported_with(&path, true, true) {
             return Err(GuardError::NotAPhoto);
         }
@@ -120,6 +125,15 @@ impl<'a> Guard<'a> {
         self.listed(path)
             .and_then(|(path, listed)| self.resolve_inside(&path, &listed))
             .is_ok()
+    }
+
+    /// [`listed`](Self::listed) for a path that a reply may repeat: one with hidden text could not be given back as
+    /// it is.
+    fn openable(&self, path: &str) -> Result<(String, Vec<&'a str>), GuardError> {
+        if has_hidden_text(path) {
+            return Err(GuardError::BadPath);
+        }
+        self.listed(path)
     }
 
     /// The normalized path and the listed folders its text lies in.
@@ -137,22 +151,73 @@ impl<'a> Guard<'a> {
         Ok((path, listed))
     }
 
-    fn resolve_inside(&self, path: &str, listed: &[&str]) -> Result<(), GuardError> {
+    /// Refuses a second spelling of a file: an 8.3 short name, or a link below a listed folder. Saved edits,
+    /// collection members and sidecar names go by the spelling the app browses. A listed folder may be a link itself.
+    fn spelled_once(&self, path: &str, listed: &[&str]) -> Result<(), GuardError> {
+        if self.resolve_inside(path, listed)? {
+            Ok(())
+        } else {
+            Err(GuardError::BadPath)
+        }
+    }
+
+    /// Fails when the links of `path` lead outside the listed folders. `true` when below one of them it goes by the
+    /// names it was given with.
+    fn resolve_inside(&self, path: &str, listed: &[&str]) -> Result<bool, GuardError> {
         let real = self
             .file_system
             .resolve_real_path(Path::new(path))
             .map_err(|_| GuardError::NotFound)?;
         let real = real.to_string_lossy();
-        let inside = listed.iter().any(|folder| {
-            self.file_system
-                .resolve_real_path(Path::new(folder))
-                .is_ok_and(|folder| within(&real, &folder.to_string_lossy()))
-        });
+        let mut inside = false;
+        for folder in listed {
+            let Ok(real_folder) = self.file_system.resolve_real_path(Path::new(folder)) else {
+                continue;
+            };
+            let real_folder = real_folder.to_string_lossy();
+            if within(&real, &real_folder) {
+                if same_below(path, folder, &real, &real_folder) {
+                    return Ok(true);
+                }
+                inside = true;
+            }
+        }
         if inside {
-            Ok(())
+            Ok(false)
         } else {
             Err(GuardError::OutsideFolders)
         }
+    }
+}
+
+/// Which collection members exist for a client: in a listed folder by their text, and in a folder whose links do not
+/// lead outside. Each folder is resolved once. A file that is a link itself shows only its name in the listed folder.
+#[derive(Debug)]
+pub struct Members<'g, 'a> {
+    guard: &'g Guard<'a>,
+    folders: HashMap<String, bool>,
+}
+
+impl<'g, 'a> Members<'g, 'a> {
+    pub fn new(guard: &'g Guard<'a>) -> Self {
+        Self {
+            guard,
+            folders: HashMap::new(),
+        }
+    }
+
+    pub fn shows(&mut self, member: &str) -> bool {
+        if !self.guard.contains(member) {
+            return false;
+        }
+        let Some(folder) = Path::new(member).parent().and_then(Path::to_str) else {
+            return false;
+        };
+        let guard = self.guard;
+        *self
+            .folders
+            .entry(ignore_case_key(folder))
+            .or_insert_with(|| guard.leads_inside(folder))
     }
 }
 
@@ -201,12 +266,57 @@ fn is_device(name: &str) -> bool {
         })
 }
 
+fn names(path: &str) -> impl Iterator<Item = &str> {
+    path.split(['\\', '/']).filter(|name| !name.is_empty())
+}
+
+/// Whether `typed` below `folder` and `real` below `real_folder` are the same names, ignoring case.
+fn same_below(typed: &str, folder: &str, real: &str, real_folder: &str) -> bool {
+    let mut typed = names(typed).skip(names(folder).count());
+    let mut real = names(real).skip(names(real_folder).count());
+    loop {
+        match (typed.next(), real.next()) {
+            (None, None) => return true,
+            (Some(typed), Some(real)) if eq_ignore_case(typed, real) => {}
+            _ => return false,
+        }
+    }
+}
+
 /// Whether `path` is `folder` or below it, comparing whole names ignoring case.
 fn within(path: &str, folder: &str) -> bool {
-    fn names(path: &str) -> impl Iterator<Item = &str> {
-        path.split(['\\', '/']).filter(|name| !name.is_empty())
-    }
     let mut own = names(path);
     names(folder).next().is_some()
         && names(folder).all(|name| own.next().is_some_and(|part| eq_ignore_case(part, name)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_below;
+
+    #[test]
+    fn only_the_names_below_the_folder_have_to_match() {
+        let real = r"D:\Photos\Holiday 2024\scan.tif";
+        for alias in [
+            r"D:\Photos\HOLIDA~1\scan.tif",
+            r"D:\Photos\Holiday 2024\SCAN~1.TIF",
+            r"D:\Photos\Link\scan.tif",
+            r"D:\Photos\scan.tif",
+        ] {
+            assert!(!same_below(alias, r"D:\Photos", real, r"D:\Photos"), "{alias}");
+        }
+        assert!(same_below(
+            r"D:\PHOTOS\holiday 2024\scan.tif",
+            r"D:\Photos",
+            real,
+            r"D:\Photos"
+        ));
+        // The listed folder is a short name or a link itself.
+        assert!(same_below(
+            r"C:\Users\LONGNA~1\Photos\a~b.jpg",
+            r"C:\Users\LONGNA~1\Photos",
+            r"E:\Store\a~b.jpg",
+            r"E:\Store"
+        ));
+    }
 }

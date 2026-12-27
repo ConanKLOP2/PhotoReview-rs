@@ -10,9 +10,9 @@ use serde_json::{Map, Value, json};
 
 use super::{Refusal, Stop, ToolReply, ToolSpec, parse_arguments};
 use crate::access::Access;
-use crate::guard::Guard;
+use crate::guard::Members;
 use crate::server::Services;
-use crate::values::{COLLECTION_CHARS, Cursor, Paged, page_limit};
+use crate::values::{COLLECTION_CHARS, Cursor, Paged, page_limit, shareable};
 
 pub(super) const LIST_NAME: &str = "list_collections";
 pub(super) const GET_NAME: &str = "get_collection";
@@ -60,6 +60,7 @@ pub(super) fn get_spec() -> ToolSpec {
                 "name": {"type": "string"},
                 "paths": {"type": "array", "items": {"type": "string"}},
                 "next_cursor": {"type": ["string", "null"]},
+                "left_out": {"type": "integer", "description": "Members whose path holds hidden characters."},
             },
             "required": ["name", "paths", "next_cursor"],
             "additionalProperties": false,
@@ -78,13 +79,13 @@ pub(super) fn load(services: &Services) -> Result<Vec<Collection>, Refusal> {
         })
 }
 
-/// The members inside the listed folders, judged by their text alone.
-fn visible<'a>(guard: &Guard<'_>, collection: &'a Collection) -> Vec<&'a str> {
+/// The members that exist for a client.
+fn visible<'a>(shown: &mut Members<'_, '_>, collection: &'a Collection) -> Vec<&'a str> {
     collection
         .members
         .iter()
         .map(String::as_str)
-        .filter(|member| guard.contains(member))
+        .filter(|member| shown.shows(member))
         .collect()
 }
 
@@ -96,10 +97,11 @@ pub(super) fn list_collections(services: &Services, arguments: &Map<String, Valu
         return Err(Stop::Arguments("params.arguments takes no fields"));
     }
     let guard = access.guard(file_system);
+    let mut shown = Members::new(&guard);
     let collections: Vec<Value> = load(services)?
         .iter()
         .filter_map(|collection| {
-            let photos = visible(&guard, collection).len();
+            let photos = visible(&mut shown, collection).len();
             (photos > 0)
                 .then(|| json!({"name": clean_text(&collection.name, COLLECTION_CHARS), "visible_photos": photos}))
         })
@@ -129,11 +131,12 @@ pub(super) fn get_collection(services: &Services, arguments: &Map<String, Value>
     // The client knows the name only as it was cleaned.
     let wanted = clean_text(&arguments.name, COLLECTION_CHARS);
     let collections = load(services)?;
+    let mut shown = Members::new(&guard);
     let (name, members) = collections
         .iter()
         .map(|collection| (clean_text(&collection.name, COLLECTION_CHARS), collection))
         .filter(|(name, _)| eq_ignore_case(name, &wanted))
-        .map(|(name, collection)| (name, visible(&guard, collection)))
+        .map(|(name, collection)| (name, visible(&mut shown, collection)))
         .find(|(_, members)| !members.is_empty())
         .ok_or_else(|| {
             Refusal::new(
@@ -141,13 +144,20 @@ pub(super) fn get_collection(services: &Services, arguments: &Map<String, Value>
                 "There is no collection of this name with photos in the visible folders.",
             )
         })?;
+    let found = members.len();
+    let members: Vec<&str> = members.into_iter().filter(|member| shareable(member)).collect();
+    let left_out = found.saturating_sub(members.len());
     let paged = Paged::new(members.iter().copied());
     let start = paged.start(cursor)?;
     let paths: Vec<&str> = members.iter().copied().skip(start).take(limit).collect();
     let end = start.saturating_add(paths.len());
-    Ok(ToolReply::Json(json!({
+    let mut reply = json!({
         "name": name,
         "paths": paths,
         "next_cursor": paged.next(end, members.len()),
-    })))
+    });
+    if left_out > 0 {
+        reply["left_out"] = json!(left_out);
+    }
+    Ok(ToolReply::Json(reply))
 }

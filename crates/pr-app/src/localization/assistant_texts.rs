@@ -14,6 +14,8 @@ pub enum AssistantText {
     TurnOff,
     Pictures,
     Writes,
+    /// Changes are allowed while the ratings of the app are off.
+    RatingsOff,
     AddFolder,
     Remove,
     NoFolder,
@@ -58,6 +60,10 @@ pub fn text(code: &str, text: AssistantText) -> String {
         AssistantText::TurnOff => ("Turn off", "Tắt"),
         AssistantText::Pictures => ("Give reduced pictures", "Cho xem ảnh thu nhỏ"),
         AssistantText::Writes => ("Allow rating and keyword changes", "Cho đổi sao và từ khoá"),
+        AssistantText::RatingsOff => (
+            "Ratings are off, so ratings, flags, labels and keywords cannot be changed yet.",
+            "Xếp hạng đang tắt nên chưa đổi được sao, cờ, nhãn màu và từ khoá.",
+        ),
         AssistantText::AddFolder => ("Add folder…", "Thêm thư mục…"),
         AssistantText::Remove => ("Remove", "Bỏ"),
         AssistantText::NoFolder => (
