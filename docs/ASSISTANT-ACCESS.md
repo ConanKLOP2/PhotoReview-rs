@@ -243,8 +243,15 @@ On 2026-12-27 the real `PhotoReviewMcp.exe` was driven over stdio by a small tes
 list, filter, a preview without EXIF, marks and Vietnamese keywords on a RAW, a collection, and the refusals outside the
 folders and with each switch off. The panel was looked at in Vietnamese at 1400x860 and 100 % scaling. Claude Code
 2.1.332 was then connected with a temporary configuration: it reported the server as connected and listed its ten tools.
-No tool was called by it, because its sign-in had expired. Claude Desktop has not been tried.
+No tool was called by it then, because its sign-in had expired. Claude Desktop has not been tried.
 Later that day the program with titles, stored descriptions and the change record was driven the same way, and the list of
 its changes was looked at in the app (1400x1000, 100 % scaling): five changes were listed, and an Undo put a rating back
-in the `.xmp`. The prompts have not been tried in a client.
+in the `.xmp`.
+With a sign-in, Claude Code 2.1.332 (Sonnet) then used the server on temporary photos. It listed 12 tools and 3 prompts.
+Reading, previews and the refusals `outside_folders`, `bad_path`, `pictures_off` and `texts_off` came out as described.
+Each prompt ended with a proposal and wrote nothing. In print mode (`claude -p`) Claude Code answered every changing
+call with `MCPTool requires permission`, also with the server in `--allowedTools`. In an interactive session the user
+allowed the five changing tools one by one: marks, keywords, title and caption were in the `.xmp`, the collection was
+right, the change record held all five calls and the photo files were unchanged. An interactive session can take the
+first message before the server is connected; the assistant then says that it has no tools, and asking again is enough.
 Design: [ADR](adr/ADR-D-2026-12-27-assistant-access.md).
