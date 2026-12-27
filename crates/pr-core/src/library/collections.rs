@@ -34,6 +34,16 @@ pub struct Collection {
     pub members: Vec<String>,
 }
 
+/// What one [`CollectionStore::change_members`] did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemberChange {
+    /// This call made the collection.
+    pub created: bool,
+    pub added: Vec<String>,
+    /// The members taken out, spelled as they were stored.
+    pub removed: Vec<String>,
+}
+
 #[derive(Debug)]
 pub struct CollectionStore {
     store: JsonStore,
@@ -124,22 +134,24 @@ fn is_writable(stored: &[Stored], name: &str) -> bool {
     key == ignore_case_key(QUICK_COLLECTION) || stored.iter().any(|item| ignore_case_key(&item.collection.name) == key)
 }
 
-/// Takes `paths` out of every collection called `name`. True when something changed.
-fn take_out(stored: &mut [Stored], name: &str, paths: &[String]) -> bool {
+/// Takes `paths` out of every collection called `name`. The members that went, as they were stored.
+fn take_out(stored: &mut [Stored], name: &str, paths: &[String]) -> Vec<String> {
     let gone: HashSet<String> = paths.iter().map(|path| ignore_case_key(path)).collect();
     let key = ignore_case_key(name);
-    let mut changed = false;
+    let mut taken = Vec::new();
     for item in stored
         .iter_mut()
         .filter(|item| ignore_case_key(&item.collection.name) == key)
     {
-        let before = item.collection.members.len();
-        item.collection
-            .members
-            .retain(|member| !gone.contains(&ignore_case_key(member)));
-        changed |= item.collection.members.len() != before;
+        item.collection.members.retain(|member| {
+            let keep = !gone.contains(&ignore_case_key(member));
+            if !keep {
+                taken.push(member.clone());
+            }
+            keep
+        });
     }
-    changed
+    taken
 }
 
 impl CollectionStore {
@@ -188,7 +200,7 @@ impl CollectionStore {
 
     /// Takes `paths` out of the collection `name`; the collection stays.
     pub fn remove(&self, name: &str, paths: &[String]) -> Result<(), StoreError> {
-        self.change(|stored| take_out(stored, name, paths))
+        self.change(|stored| !take_out(stored, name, paths).is_empty())
     }
 
     /// One photo's files in one locked step: when any of `paths` is in the collection `name` they are all taken out
@@ -200,7 +212,7 @@ impl CollectionStore {
             if !is_writable(stored, name) {
                 return false;
             }
-            if take_out(stored, name, paths) {
+            if !take_out(stored, name, paths).is_empty() {
                 added = Some(false);
                 return true;
             }
@@ -208,6 +220,37 @@ impl CollectionStore {
             insert(stored, name, paths).is_some()
         })?;
         Ok(added)
+    }
+
+    /// Takes `remove` out of the collection `name`, then adds `add`, in one locked step that tells what it did.
+    /// `create`: make the collection when there is none. `None`: there is none and `create` is false; nothing is
+    /// written, for the [`QUICK_COLLECTION`] too.
+    pub fn change_members(
+        &self,
+        name: &str,
+        add: &[String],
+        remove: &[String],
+        create: bool,
+    ) -> Result<Option<MemberChange>, StoreError> {
+        let key = ignore_case_key(name);
+        let mut done = None;
+        self.change(|stored| {
+            let created = !stored.iter().any(|item| ignore_case_key(&item.collection.name) == key);
+            if created && !create {
+                return false;
+            }
+            let removed = take_out(stored, name, remove);
+            // `None` from `insert`: the collection was there and got no new member.
+            let added = insert(stored, name, add);
+            let changed = added.is_some() || !removed.is_empty();
+            done = Some(MemberChange {
+                created,
+                added: added.unwrap_or_default(),
+                removed,
+            });
+            changed
+        })?;
+        Ok(done)
     }
 
     /// A new, empty collection. `false`: the name is taken (ignoring case).

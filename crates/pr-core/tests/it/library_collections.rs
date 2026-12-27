@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::io::physical::PhysicalFileSystem;
-use pr_core::library::collections::{Collection, CollectionStore, QUICK_COLLECTION};
+use pr_core::library::collections::{Collection, CollectionStore, MemberChange, QUICK_COLLECTION};
 use pr_core::library::json_store::StoreError;
 use pr_test_support::TempRoot;
 
@@ -452,4 +452,171 @@ fn adding_new_members_creates_a_missing_quick_collection() {
             members: pair,
         }]
     );
+}
+
+#[test]
+fn change_members_removes_then_adds_in_one_step_and_tells_both() {
+    let f = Fixture::new();
+    let store = f.store();
+    store
+        .add("Trip", &paths(&[r"C:\p\One.jpg", r"C:\p\2.jpg"]))
+        .expect("add");
+
+    let done = store
+        .change_members(
+            "trip",
+            &paths(&[r"c:\P\2.JPG", r"C:\p\3.jpg"]),
+            &paths(&[r"c:\p\ONE.JPG", r"C:\p\absent.jpg"]),
+            false,
+        )
+        .expect("change");
+
+    assert_eq!(
+        done,
+        Some(MemberChange {
+            created: false,
+            added: paths(&[r"C:\p\3.jpg"]),
+            removed: paths(&[r"C:\p\One.jpg"]),
+        })
+    );
+    assert_eq!(members(&store), paths(&[r"C:\p\2.jpg", r"C:\p\3.jpg"]));
+}
+
+#[test]
+fn change_members_keeps_a_path_that_is_both_removed_and_added() {
+    let f = Fixture::new();
+    let store = f.store();
+    let one = paths(&[r"C:\p\1.jpg"]);
+    store.add("Trip", &one).expect("add");
+
+    let done = store.change_members("Trip", &one, &one, false).expect("change");
+
+    assert_eq!(
+        done,
+        Some(MemberChange {
+            created: false,
+            added: one.clone(),
+            removed: one.clone(),
+        })
+    );
+    assert_eq!(members(&store), one);
+}
+
+#[test]
+fn change_members_of_no_collection_writes_nothing_without_create() {
+    let f = Fixture::new();
+    let store = f.store();
+    let one = paths(&[r"C:\1.jpg"]);
+    for name in ["Trip", QUICK_COLLECTION] {
+        assert_eq!(store.change_members(name, &one, &[], false).expect("no file"), None);
+    }
+    assert!(!f.file.exists());
+
+    f.put(br#"{"version":1,"collections":[{"name":"a","members":["C:\\9.jpg"]}]}"#);
+    let before = f.text();
+    for name in ["Trip", QUICK_COLLECTION] {
+        assert_eq!(store.change_members(name, &one, &one, false).expect("not there"), None);
+    }
+    assert_eq!(f.text(), before);
+}
+
+#[test]
+fn change_members_that_changes_nothing_writes_nothing() {
+    let f = Fixture::new();
+    f.put(br#"{"version":1,"collections":[{"name":"a","members":["C:\\9.jpg"]}]}"#);
+    let before = f.text();
+
+    let done = f
+        .store()
+        .change_members("a", &paths(&[r"c:\9.JPG"]), &paths(&[r"C:\1.jpg"]), true)
+        .expect("change");
+
+    assert_eq!(done, Some(MemberChange::default()));
+    assert_eq!(f.text(), before);
+}
+
+#[test]
+fn change_members_with_create_makes_the_collection_once() {
+    let f = Fixture::new();
+    let store = f.store();
+
+    let made = store.change_members("Trip", &[], &[], true).expect("create");
+    let again = store
+        .change_members("TRIP", &paths(&[r"C:\1.jpg"]), &[], true)
+        .expect("there");
+
+    assert_eq!(made.map(|done| done.created), Some(true));
+    assert_eq!(
+        again,
+        Some(MemberChange {
+            created: false,
+            added: paths(&[r"C:\1.jpg"]),
+            removed: Vec::new(),
+        })
+    );
+    assert_eq!(store.load().expect("load").len(), 1);
+}
+
+#[test]
+fn change_members_of_two_stores_on_one_file_loses_nothing() {
+    let f = Fixture::new();
+    let (first, second) = (f.store(), f.store());
+    first
+        .change_members("a", &paths(&[r"C:\1.jpg"]), &[], true)
+        .expect("first");
+    second
+        .change_members("a", &paths(&[r"C:\2.jpg"]), &[], true)
+        .expect("second");
+    assert_eq!(members(&first), paths(&[r"C:\1.jpg", r"C:\2.jpg"]));
+}
+
+#[test]
+fn change_members_of_same_named_collections_removes_from_all_and_adds_to_the_first() {
+    let f = Fixture::new();
+    f.put(
+        br#"{"version":1,"collections":[{"name":"a","members":["C:\\1.jpg"]},{"name":"A","members":["c:\\1.JPG"]}]}"#,
+    );
+    let store = f.store();
+
+    let done = store
+        .change_members("a", &paths(&[r"C:\2.jpg"]), &paths(&[r"C:\1.jpg"]), false)
+        .expect("change");
+
+    assert_eq!(done.map(|done| done.removed), Some(paths(&[r"C:\1.jpg", r"c:\1.JPG"])));
+    let lists: Vec<_> = store.load().expect("load").into_iter().map(|c| c.members).collect();
+    assert_eq!(lists, [paths(&[r"C:\2.jpg"]), Vec::new()]);
+}
+
+#[test]
+fn change_members_leaves_a_damaged_file_as_it_is() {
+    let f = Fixture::new();
+    f.put(b"{");
+    let result = f.store().change_members("a", &paths(&[r"C:\1.jpg"]), &[], true);
+    assert!(matches!(result, Err(StoreError::Damaged)), "{result:?}");
+    assert_eq!(f.text(), "{");
+}
+
+#[test]
+fn change_members_reports_a_held_lock_and_writes_nothing() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let f = Fixture::new();
+    f.store().add("a", &paths(&[r"C:\1.jpg"])).expect("add");
+    let before = f.text();
+    let mut lock = f.file.clone().into_os_string();
+    lock.push(".lock");
+    let held = fs::OpenOptions::new()
+        .write(true)
+        .share_mode(0)
+        .open(&lock)
+        .expect("lock");
+
+    let result = f
+        .store()
+        .with_lock_wait(Duration::ZERO)
+        .change_members("a", &paths(&[r"C:\2.jpg"]), &[], false);
+
+    assert!(matches!(result, Err(StoreError::Busy)), "{result:?}");
+    drop(held);
+    assert_eq!(f.text(), before);
 }

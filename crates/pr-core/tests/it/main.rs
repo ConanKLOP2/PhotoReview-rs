@@ -161,6 +161,7 @@ mod session_store;
 mod settings_app_settings;
 mod settings_context_menu;
 mod settings_journal_durability;
+mod settings_mcp;
 mod settings_normalizer;
 mod settings_perf_options;
 mod settings_shortcuts;
