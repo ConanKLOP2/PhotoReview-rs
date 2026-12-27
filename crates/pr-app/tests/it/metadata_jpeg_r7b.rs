@@ -8,18 +8,18 @@ use std::sync::{Arc, Mutex};
 
 use pr_app::coordinators::metadata::{
     MetadataCoordinator, MetadataEvent, MetadataFailure, MetadataWriter, NotSaved, Place, RatingStore,
-    SettingsMetadataWriter, SidecarOnlyFailure, shown_photo_values,
+    SettingsMetadataWriter, SettingsRequest, SidecarOnlyFailure, shown_photo_values,
 };
 use pr_app::localization::feature_texts::{FeatureText, text_for};
 use pr_app::overlay::tools_menu;
 use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::metadata::{
-    Flag, KeywordEdit, Label, LabelNames, Rating, Replaced, SidecarError, TargetRefusal, TextEdit, TextField,
-    XmpChange, patch_jpeg, read_jpeg_xmp, read_photo_xmp,
+    Flag, KeywordEdit, Label, LabelNames, Rating, Replaced, SettingsBlock, SettingsExpected, SidecarError,
+    TargetRefusal, TextEdit, TextField, ToneSettings, XmpChange, patch_jpeg, read_jpeg_xmp, read_photo_xmp,
 };
 use pr_core::settings::metadata_settings::MetadataSettings;
-use pr_test_support::{FakeFileSystem, FsOp};
+use pr_test_support::{FakeFileSystem, FsOp, HookFileSystem, TempRoot};
 
 use crate::support;
 use support::main_env::{EnvOptions, MainEnv, ManualRunner};
@@ -79,6 +79,16 @@ struct Rig {
 impl Rig {
     fn new(jpeg_on: bool) -> Self {
         let disk = Arc::new(FakeFileSystem::new());
+        Self::over(jpeg_on, disk.clone(), disk, None)
+    }
+
+    /// `file_system` is what the writer sees of `disk`; `lock` is its lock file.
+    fn over(
+        jpeg_on: bool,
+        disk: Arc<FakeFileSystem>,
+        file_system: Arc<dyn FileSystem>,
+        lock_file: Option<PathBuf>,
+    ) -> Self {
         disk.add_file(RAW, b"raw");
         disk.add_file(PAIR_JPEG, &jpeg());
         disk.add_file(LONE, &jpeg());
@@ -88,13 +98,17 @@ impl Rig {
             disk: disk.clone(),
             read_only: Mutex::new(HashSet::new()),
         });
-        let writer = Arc::new(SettingsMetadataWriter::new(
-            disk.clone(),
+        let mut writer = SettingsMetadataWriter::new(
+            file_system,
             replacer.clone(),
             Arc::new(SystemClock),
             SETTINGS.into(),
             r"C:\data\xmp-backup".into(),
-        ));
+        );
+        if let Some(path) = lock_file {
+            writer = writer.with_lock(path);
+        }
+        let writer = Arc::new(writer);
         let runner = ManualRunner::new();
         let events = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&events);
@@ -720,6 +734,114 @@ fn the_shown_values_come_from_the_sidecar_else_from_the_jpeg_with_the_switch_on(
         .write_sidecar_only(RAW, &stars(5), None)
         .expect("the sidecar");
     assert_eq!(shown(PAIR_JPEG, true), Some(5));
+}
+
+// ---- the lock over a whole change ---------------------------------------------------------------------------------------------
+
+/// A rig with a lock file that notes, at every read of the pair's JPEG, whether another process could take the lock.
+/// Windows only: nothing excludes a second holder elsewhere.
+#[cfg(windows)]
+fn probed_rig(root: &TempRoot) -> (Rig, Arc<Mutex<Vec<bool>>>) {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let lock_file = root.join("metadata-write.lock");
+    let disk = Arc::new(FakeFileSystem::new());
+    let hooked = Arc::new(HookFileSystem::new(disk.clone()));
+    let held: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let (sink, probed) = (Arc::clone(&held), lock_file.clone());
+    hooked.set_open_read_hook(Some(Arc::new(move |path: &Path| {
+        if path == Path::new(PAIR_JPEG) {
+            let other = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .share_mode(0)
+                .open(&probed);
+            lock(&sink).push(other.is_err());
+        }
+        None
+    })));
+    (Rig::over(true, disk, hooked, Some(lock_file)), held)
+}
+
+/// Every read of the JPEG, the one a new sidecar takes its values from included, was made under the lock.
+#[cfg(windows)]
+fn assert_all_held(held: &Mutex<Vec<bool>>) {
+    let held = lock(held);
+    assert!(!held.is_empty() && held.iter().all(|held| *held), "{held:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_change_of_both_places_takes_the_lock_once_before_it_reads_the_jpeg() {
+    let root = TempRoot::new("meta-lock-both");
+    let (mut rig, held) = probed_rig(&root);
+    rig.disk.reset_counts();
+
+    assert!(rig.rate(RAW, 4, Some(PAIR_JPEG)).is_empty());
+
+    assert_all_held(&held);
+    // Each take of the lock makes sure of its folder, and nothing else here creates one.
+    assert_eq!(rig.disk.count(FsOp::CreateDirectory), 1);
+    assert_eq!((rig.sidecar_stars(), rig.jpeg_stars(PAIR_JPEG)), (Some(4), Some(4)));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_sidecar_only_write_reads_the_jpeg_under_the_lock() {
+    let root = TempRoot::new("meta-lock-only");
+    let (rig, held) = probed_rig(&root);
+    rig.disk.add_file(PAIR_JPEG, &rated_jpeg());
+
+    rig.writer
+        .write_sidecar_only(RAW, &adding("new"), Some(PAIR_JPEG))
+        .expect("written");
+
+    assert_all_held(&held);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_write_of_settings_reads_the_jpeg_under_the_lock() {
+    let root = TempRoot::new("meta-lock-settings");
+    let (rig, held) = probed_rig(&root);
+    rig.disk.add_file(PAIR_JPEG, &rated_jpeg());
+    let block = SettingsBlock::of(&ToneSettings {
+        exposure: 10,
+        ..ToneSettings::default()
+    })
+    .expect("something to write");
+    let request = SettingsRequest {
+        photo: RAW,
+        block: Some(&block),
+        expected: SettingsExpected::Anything,
+        jpeg: Some(PAIR_JPEG),
+    };
+
+    // The switch for settings is off in this rig's file.
+    rig.disk
+        .add_file(SETTINGS, br#"{"ratingEnabled":true,"jpegXmp":true,"settingsXmp":true}"#);
+    rig.writer.write_settings(&request).expect("written");
+
+    assert_all_held(&held);
+}
+
+#[test]
+fn a_lock_that_cannot_be_had_fails_both_places_and_writes_neither() {
+    let root = TempRoot::new("meta-lock-failed");
+    let folder = root.join("metadata-write.lock");
+    std::fs::create_dir(&folder).expect("a folder in its place");
+    let disk = Arc::new(FakeFileSystem::new());
+    let mut rig = Rig::over(true, disk.clone(), disk, Some(folder));
+
+    let failed = rig.rate(RAW, 4, Some(PAIR_JPEG));
+
+    assert!(
+        matches!(&failed[0].failure, MetadataFailure::Sidecar(SidecarError::Io(_))),
+        "{failed:?}"
+    );
+    assert_eq!(rig.disk.file_content(PAIR_SIDECAR), None);
+    assert_eq!(rig.bytes(PAIR_JPEG), jpeg());
 }
 
 // ---- view model ---------------------------------------------------------------------------------------------------------------

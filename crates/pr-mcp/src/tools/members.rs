@@ -1,5 +1,6 @@
 //! Rust-only, no C# counterpart: `add_to_collection` and `remove_from_collection`. Only `collections.json` is written.
-//! As in `get_collection`, a collection without a member in the listed folders does not exist here.
+//! As in `get_collection`, a collection without a member in the listed folders does not exist here, except that a
+//! collection with no member at all hides nothing and can be added to.
 
 use std::collections::HashSet;
 
@@ -110,18 +111,23 @@ fn collection_name(typed: &str) -> Result<&str, Stop> {
     Ok(name)
 }
 
-/// The stored name of the collection shown as `name` that has a member in the listed folders, and whether any
-/// collection is shown as `name` at all.
-fn find<'a>(guard: &Guard<'_>, collections: &'a [Collection], name: &str) -> (Option<&'a str>, bool) {
-    let mut same = collections
+/// The stored name of the collection shown as `name` that has a member in the listed folders, or else, with
+/// `empty_too`, of one without any member; and whether any collection is shown as `name` at all.
+fn find<'a>(guard: &Guard<'_>, collections: &'a [Collection], name: &str, empty_too: bool) -> (Option<&'a str>, bool) {
+    let same: Vec<&'a Collection> = collections
         .iter()
         .filter(|collection| eq_ignore_case(&clean_text(&collection.name, COLLECTION_CHARS), name))
-        .peekable();
-    let taken = same.peek().is_some();
-    let visible = same
+        .collect();
+    let usable = same
+        .iter()
+        .copied()
         .find(|collection| collection.members.iter().any(|member| guard.contains(member)))
-        .map(|collection| collection.name.as_str());
-    (visible, taken)
+        .or_else(|| {
+            same.iter()
+                .copied()
+                .find(|collection| empty_too && collection.members.is_empty())
+        });
+    (usable.map(|collection| collection.name.as_str()), !same.is_empty())
 }
 
 fn missing() -> Refusal {
@@ -214,7 +220,7 @@ pub(super) fn add_to_collection(
     let paths = distinct(&arguments.paths)?;
     let guard = access.guard(file_system);
     let collections = load(services)?;
-    let stored = match find(&guard, &collections, name) {
+    let stored = match find(&guard, &collections, name, true) {
         (Some(stored), _) => stored,
         (None, false) if arguments.create => name,
         (None, true) if arguments.create => {
@@ -254,7 +260,7 @@ pub(super) fn remove_from_collection(
     let paths = distinct(&arguments.paths)?;
     let guard = access.guard(file_system);
     let collections = load(services)?;
-    let stored = find(&guard, &collections, name).0.ok_or_else(missing)?;
+    let stored = find(&guard, &collections, name, false).0.ok_or_else(missing)?;
     let photos = Photos::collect(services, &paths, |path| guard.member(path));
     let shown = clean_text(stored, COLLECTION_CHARS);
     if photos.groups.is_empty() {

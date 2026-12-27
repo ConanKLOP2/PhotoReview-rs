@@ -17,7 +17,9 @@ use crate::edit::store::{Fingerprint, identify};
 use super::jpeg_xmp::{JpegXmpError, jpeg_packet, patch_jpeg, verify_jpeg_patch};
 use super::model::{LabelNames, XmpChange};
 use super::sidecar::read_up_to;
-use super::writer::{ATTEMPTS, Kind, Replaced, SidecarError, SidecarWriter, WriteOutcome, held, restoring};
+use super::writer::{
+    ATTEMPTS, Kind, LockedWriter, Replaced, SidecarError, SidecarWriter, WriteOutcome, held, restoring,
+};
 
 /// Larger files, old or new, are refused: the whole file is held in memory.
 pub const MAX_JPEG_FILE_BYTES: usize = 256 * 1024 * 1024;
@@ -51,6 +53,16 @@ impl SidecarWriter {
     /// [`write_jpeg_replacing`](Self::write_jpeg_replacing) that also says what the file's size and write time were and
     /// are. The [`Restamp`] is `None` when nothing was written or the new stat could not be read.
     pub fn write_jpeg_stamped(
+        &self,
+        image: &Path,
+        change: &XmpChange,
+        names: &LabelNames,
+        expected: Option<&XmpChange>,
+    ) -> Result<(WriteOutcome, Replaced, Option<Restamp>), SidecarError> {
+        self.locked()?.write_jpeg_stamped(image, change, names, expected)
+    }
+
+    fn jpeg_held(
         &self,
         image: &Path,
         change: &XmpChange,
@@ -128,5 +140,18 @@ impl SidecarWriter {
             }
         }
         Err(SidecarError::Changed)
+    }
+}
+
+impl LockedWriter<'_> {
+    /// [`SidecarWriter::write_jpeg_stamped`] under the lock already held.
+    pub fn write_jpeg_stamped(
+        &self,
+        image: &Path,
+        change: &XmpChange,
+        names: &LabelNames,
+        expected: Option<&XmpChange>,
+    ) -> Result<(WriteOutcome, Replaced, Option<Restamp>), SidecarError> {
+        self.writer.jpeg_held(image, change, names, expected)
     }
 }

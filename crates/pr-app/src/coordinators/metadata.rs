@@ -247,6 +247,14 @@ fn shows(values: &XmpMetadata, change: &XmpChange) -> bool {
     }
 }
 
+/// The failed lock of a change, told again for its other place.
+fn again(error: &SidecarError) -> SidecarError {
+    match error {
+        SidecarError::Io(error) => SidecarError::Io(io::Error::new(error.kind(), error.to_string())),
+        _ => SidecarError::Changed,
+    }
+}
+
 /// The first JPEG with the base name of `photo` in its folder.
 fn jpeg_beside(fs: &dyn FileSystem, photo: &str) -> io::Result<Option<String>> {
     let Some(directory) = get_directory_name(photo) else {
@@ -316,53 +324,59 @@ impl MetadataWriter for SidecarMetadataWriter {
             };
         };
         let names = (self.label_names)();
+        // Held across both places: another writer in between would make a sidecar from the values this change removes.
+        let locked = self.writer.locked();
         let sidecar = match request
             .sidecar
             .then(|| sidecar_target(self.file_system.as_ref(), photo))
         {
-            Some(Ok(Ok(target))) => {
-                // A new sidecar is what gets shown, so it starts with the values the JPEG showed until now. Read
-                // before the JPEG is written.
-                let adds = matches!(request.change, XmpChange::Keywords(edit) if !edit.exact && !edit.add.is_empty());
-                let creates = match request.change {
-                    XmpChange::Keywords(_) => adds,
-                    // An undo (`expected`) never creates a sidecar.
-                    change => !change.clears() && request.expected.is_none(),
-                };
-                let shown = if creates && !self.file_system.file_exists(&target.sidecar) {
-                    read_jpeg_xmp(self.file_system.as_ref(), jpeg.path, &names).or_else(|error| {
-                        // A JPEG that is gone shows no word: the RAW still gets its rating, flag or label.
-                        if !adds && error.kind() == io::ErrorKind::NotFound {
-                            Ok(XmpMetadata::default())
-                        } else {
-                            Err(error)
-                        }
-                    })
-                } else {
-                    Ok(XmpMetadata::default())
-                };
-                match shown {
-                    // No sidecar: it would hide the words that could not be taken over. The JPEG write refuses such
-                    // lists too and says why. A rating, flag or label still gets its sidecar: a refused list shows no
-                    // word that it could hide.
-                    Ok(values) if adds && values.keywords_refused => None,
-                    Ok(values) => Some(
-                        self.writer
-                            .write_seeded(
-                                &target.image,
-                                &target.sidecar,
-                                request.change,
-                                &names,
-                                request.expected,
-                                &values,
-                            )
-                            .map(|(_, replaced)| replaced)
-                            .map_err(MetadataFailure::Sidecar),
-                    ),
-                    // Without the JPEG's words a new sidecar would hide them for good.
-                    Err(error) => Some(Err(MetadataFailure::Sidecar(SidecarError::Io(error)))),
+            Some(Ok(Ok(target))) => match &locked {
+                Err(error) => Some(Err(MetadataFailure::Sidecar(again(error)))),
+                Ok(locked) => {
+                    // A new sidecar is what gets shown, so it starts with the values the JPEG showed until now. Read
+                    // before the JPEG is written.
+                    let adds =
+                        matches!(request.change, XmpChange::Keywords(edit) if !edit.exact && !edit.add.is_empty());
+                    let creates = match request.change {
+                        XmpChange::Keywords(_) => adds,
+                        // An undo (`expected`) never creates a sidecar.
+                        change => !change.clears() && request.expected.is_none(),
+                    };
+                    let shown = if creates && !self.file_system.file_exists(&target.sidecar) {
+                        read_jpeg_xmp(self.file_system.as_ref(), jpeg.path, &names).or_else(|error| {
+                            // A JPEG that is gone shows no word: the RAW still gets its rating, flag or label.
+                            if !adds && error.kind() == io::ErrorKind::NotFound {
+                                Ok(XmpMetadata::default())
+                            } else {
+                                Err(error)
+                            }
+                        })
+                    } else {
+                        Ok(XmpMetadata::default())
+                    };
+                    match shown {
+                        // No sidecar: it would hide the words that could not be taken over. The JPEG write refuses such
+                        // lists too and says why. A rating, flag or label still gets its sidecar: a refused list shows no
+                        // word that it could hide.
+                        Ok(values) if adds && values.keywords_refused => None,
+                        Ok(values) => Some(
+                            locked
+                                .write_seeded(
+                                    &target.image,
+                                    &target.sidecar,
+                                    request.change,
+                                    &names,
+                                    request.expected,
+                                    &values,
+                                )
+                                .map(|(_, replaced)| replaced)
+                                .map_err(MetadataFailure::Sidecar),
+                        ),
+                        // Without the JPEG's words a new sidecar would hide them for good.
+                        Err(error) => Some(Err(MetadataFailure::Sidecar(SidecarError::Io(error)))),
+                    }
                 }
-            }
+            },
             Some(Err(error)) => Some(Err(MetadataFailure::Folder(error))),
             // A pair shown as its RAW: that RAW gets nothing, which must be said. Not told by comparing the paths: a lone
             // JPEG renamed while its change waited keeps its old name in `photo`.
@@ -373,9 +387,8 @@ impl MetadataWriter for SidecarMetadataWriter {
             Some(Ok(Err(_))) | None => None,
         };
         let mut rewritten = None;
-        let embedded = self
-            .writer
-            .write_jpeg_stamped(Path::new(jpeg.path), jpeg.change, &names, jpeg.expected)
+        let embedded = locked
+            .and_then(|locked| locked.write_jpeg_stamped(Path::new(jpeg.path), jpeg.change, &names, jpeg.expected))
             .map(|(_, replaced, restamp)| {
                 rewritten = restamp.map(|restamp| Rewritten {
                     path: jpeg.path.to_owned(),
@@ -401,6 +414,8 @@ impl MetadataWriter for SidecarMetadataWriter {
             .map_err(MetadataFailure::Folder)?
             .map_err(MetadataFailure::SettingsRefused)?;
         let names = (self.label_names)();
+        // From before the JPEG is read, so that the seed is still its value when the sidecar is made.
+        let locked = self.writer.locked().map_err(MetadataFailure::Sidecar)?;
         let creates = request.block.is_some() && !self.file_system.file_exists(&target.sidecar);
         let seed = match request.jpeg.filter(|_| creates) {
             Some(jpeg) => match read_jpeg_xmp(self.file_system.as_ref(), jpeg, &names) {
@@ -411,7 +426,7 @@ impl MetadataWriter for SidecarMetadataWriter {
             },
             None => XmpMetadata::default(),
         };
-        self.writer
+        locked
             .write_settings(
                 &target.image,
                 &target.sidecar,
@@ -498,6 +513,7 @@ pub struct SettingsMetadataWriter {
     backup_dir: PathBuf,
     /// Kept across writes, so that each one need not list `backup_dir`.
     backup_usage: Arc<BackupUsage>,
+    lock_file: Option<PathBuf>,
     own_choice: Mutex<OwnChoice>,
     jpeg_choice: Mutex<OwnChoice>,
     settings_choice: Mutex<OwnChoice>,
@@ -520,11 +536,19 @@ impl SettingsMetadataWriter {
             settings_file,
             backup_dir,
             backup_usage: Arc::default(),
+            lock_file: None,
             own_choice: Mutex::new(OwnChoice::None),
             jpeg_choice: Mutex::new(OwnChoice::None),
             settings_choice: Mutex::new(OwnChoice::None),
             embedded: AtomicBool::new(false),
         }
+    }
+
+    /// Every write takes the lock file `path` ([`SidecarWriter::with_lock`]).
+    #[must_use]
+    pub fn with_lock(mut self, path: PathBuf) -> Self {
+        self.lock_file = Some(path);
+        self
     }
 
     fn load(&self) -> MetadataSettingsFile {
@@ -550,12 +574,15 @@ impl SettingsMetadataWriter {
             settings.backup_cap_bytes,
         )
         .with_usage(Arc::clone(&self.backup_usage));
-        let writer = SidecarWriter::new(
+        let mut writer = SidecarWriter::new(
             Arc::clone(&self.file_system),
             Arc::clone(&self.replacer),
             Arc::clone(&self.clock),
             store,
         );
+        if let Some(path) = &self.lock_file {
+            writer = writer.with_lock(path.clone());
+        }
         let names = settings.label_names;
         SidecarMetadataWriter::new(Arc::clone(&self.file_system), writer, Box::new(move || names.clone()))
     }
@@ -765,6 +792,9 @@ impl SettingsMetadataWriter {
             .map_err(MetadataFailure::Refused)?;
         let jpeg_xmp = file.settings.jpeg_xmp;
         let names = file.settings.label_names.clone();
+        let sidecars = self.sidecars(file.settings);
+        // From before the JPEG is read: a value removed meanwhile would come back in the new sidecar.
+        let locked = sidecars.writer.locked().map_err(MetadataFailure::Sidecar)?;
         let jpeg = if !jpeg_xmp || file_system.file_exists(&target.sidecar) {
             None
         } else if let Some(jpeg) = jpeg {
@@ -796,8 +826,7 @@ impl SettingsMetadataWriter {
             }
             None => XmpMetadata::default(),
         };
-        self.sidecars(file.settings)
-            .writer
+        locked
             .write_seeded(&target.image, &target.sidecar, change, &names, None, &seed)
             .map(|(_, replaced)| replaced)
             .map_err(|error| MetadataFailure::Sidecar(error).into())

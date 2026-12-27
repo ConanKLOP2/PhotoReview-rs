@@ -258,6 +258,7 @@ impl Fixture {
             self.paths.metadata_settings_file(),
             self.paths.xmp_backup_dir(),
         )
+        .with_lock(self.paths.metadata_write_lock_file())
     }
 
     fn server(&self) -> Server {
@@ -919,46 +920,104 @@ fn collections_take_and_lose_both_files_of_a_pair() {
     assert!(fixture.members("Trip").is_empty());
     let hidden = json!({"name": "Hidden", "paths": jpeg});
     assert_eq!(code(&mut server, "remove_from_collection", hidden), "not_found");
+
+    // Without a member there is nothing to take out, and nothing that adding could give away.
+    let empty = json!({"name": "Trip", "paths": jpeg});
+    assert_eq!(code(&mut server, "remove_from_collection", empty), "not_found");
+    for (create, added, already_there) in [(false, 1, 0), (true, 0, 1)] {
+        let arguments = json!({"name": "trip", "paths": raw, "create": create});
+        let reply = ok(&mut server, "add_to_collection", arguments);
+        assert_eq!(
+            reply,
+            json!({"name": "Trip", "created": false, "added": added, "already_there": already_there, "errors": []})
+        );
+    }
+    assert_eq!(fixture.members("Trip"), ["c.cr3", "c.jpg"]);
+    let reply = ok(
+        &mut server,
+        "remove_from_collection",
+        json!({"name": "Trip", "paths": raw}),
+    );
+    assert_eq!(reply["removed"], 1);
+    assert!(fixture.members("Trip").is_empty());
+    let arguments = json!({"name": "Trip", "paths": raw, "create": true});
+    let reply = ok(&mut server, "add_to_collection", arguments);
+    assert_eq!((&reply["created"], &reply["added"]), (&json!(false), &json!(1)));
 }
 
-/// Each writer writes once. With a further write the writer's put-back of a lost race can drop a saved word: it can
-/// undo a save made between its swap and that put-back.
 #[test]
 fn writers_of_one_sidecar_at_the_same_time_lose_no_saved_keyword() {
     for app_writer in [false, true] {
         let fixture = Fixture::new("mcp-write-race");
         fixture.rated("a", "", &["start"]);
         let path = fixture.path("a.cr3");
-        let barrier = Barrier::new(2);
-        let by_server = |word: &str| {
+        let barrier = Barrier::new(3);
+        let by_server = |name: &str| {
             let mut server = fixture.server();
             barrier.wait();
-            let arguments = json!({"paths": [path], "add": [word]});
-            ok(&mut server, "edit_keywords", arguments)["photos"][0]["ok"] == true
+            (0..5)
+                .map(|n| {
+                    let word = format!("{name}{n}");
+                    let arguments = json!({"paths": [path], "add": [word]});
+                    let saved = ok(&mut server, "edit_keywords", arguments)["photos"][0]["ok"] == true;
+                    (word, saved)
+                })
+                .collect::<Vec<_>>()
         };
-        let by_app = |word: &str| {
+        let by_app = |name: &str| {
             let writer = fixture.writer();
             barrier.wait();
-            let change = XmpChange::Keywords(KeywordEdit::adding(vec![word.to_owned()]));
-            writer.write(&path, &change, None).is_ok()
+            (0..5)
+                .map(|n| {
+                    let word = format!("{name}{n}");
+                    let change = XmpChange::Keywords(KeywordEdit::adding(vec![word.clone()]));
+                    let saved = writer.write(&path, &change, None).is_ok();
+                    (word, saved)
+                })
+                .collect::<Vec<_>>()
         };
-        let saved = thread::scope(|scope| {
+        let saved: Vec<(String, bool)> = thread::scope(|scope| {
             let first = scope.spawn(|| by_server("one"));
-            let second = scope.spawn(|| if app_writer { by_app("two") } else { by_server("two") });
-            [
-                ("one", first.join().expect("first")),
-                ("two", second.join().expect("second")),
-            ]
+            let second = scope.spawn(|| by_server("two"));
+            let third = scope.spawn(|| {
+                if app_writer {
+                    by_app("three")
+                } else {
+                    by_server("three")
+                }
+            });
+            [first, second, third]
+                .into_iter()
+                .flat_map(|writer| writer.join().expect("writer"))
+                .collect()
         });
 
         let words = fixture.words("a");
         assert!(words.iter().any(|word| word == "start"), "{words:?}");
         assert!(saved.iter().any(|(_, ok)| *ok));
         for (word, ok) in saved {
-            assert!(!ok || words.iter().any(|held| held == word), "{word} {words:?}");
+            assert!(!ok || words.contains(&word), "{word} {words:?}");
         }
         fixture.assert_photos_untouched();
     }
+}
+
+#[test]
+fn the_sidecar_writes_of_the_server_go_through_the_lock_file() {
+    let fixture = Fixture::new("mcp-write-lock");
+    fixture.rated("a", "xmp:Rating=\"2\"", &[]);
+    let before = std::fs::read(fixture.sidecar("a")).expect("sidecar");
+    // A folder where the lock file belongs cannot be opened as one.
+    std::fs::create_dir_all(fixture.paths.metadata_write_lock_file()).expect("folder");
+    let mut server = fixture.server();
+
+    let reply = ok(
+        &mut server,
+        "set_marks",
+        json!({"paths": [fixture.path("a.cr3")], "rating": 5}),
+    );
+    assert_eq!(change_code(&reply), "write_failed");
+    assert_eq!(std::fs::read(fixture.sidecar("a")).expect("sidecar"), before);
 }
 
 #[test]

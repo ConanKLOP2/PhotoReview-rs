@@ -265,21 +265,27 @@ impl JsonStore {
     fn lock(&self) -> Result<File, StoreError> {
         let mut name = self.path.clone().into_os_string();
         name.push(".lock");
-        if let Some(folder) = self.path.parent().filter(|folder| !folder.as_os_str().is_empty()) {
-            self.file_system.create_directory(folder)?;
-        }
-        let started = Instant::now();
-        loop {
-            match open_exclusive(Path::new(&name)) {
-                Ok(file) => return Ok(file),
-                Err(error) if is_sharing_violation(&error) => {
-                    if started.elapsed() >= self.lock_wait {
-                        return Err(StoreError::Busy);
-                    }
-                    thread::sleep(LOCK_RETRY);
+        lock_file(self.file_system.as_ref(), Path::new(&name), self.lock_wait)?.ok_or(StoreError::Busy)
+    }
+}
+
+/// The lock file `path`, held until the returned handle is closed or the process ends. `None`: someone else held it for
+/// all of `wait`. A file that cannot be created or opened is an error.
+pub(crate) fn lock_file(file_system: &dyn FileSystem, path: &Path, wait: Duration) -> io::Result<Option<File>> {
+    if let Some(folder) = path.parent().filter(|folder| !folder.as_os_str().is_empty()) {
+        file_system.create_directory(folder)?;
+    }
+    let started = Instant::now();
+    loop {
+        match open_exclusive(path) {
+            Ok(file) => return Ok(Some(file)),
+            Err(error) if is_sharing_violation(&error) => {
+                if started.elapsed() >= wait {
+                    return Ok(None);
                 }
-                Err(error) => return Err(error.into()),
+                thread::sleep(LOCK_RETRY);
             }
+            Err(error) => return Err(error),
         }
     }
 }
