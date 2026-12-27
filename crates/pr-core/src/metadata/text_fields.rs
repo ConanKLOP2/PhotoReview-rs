@@ -74,6 +74,37 @@ impl TextValues {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextEdit {
     pub set: Vec<(TextField, Vec<String>)>,
+    /// A field of `set` named here is written only while the document holds exactly these values, none meaning only
+    /// while it is empty; a field not named is written whatever it holds.
+    pub only_if: Vec<(TextField, Vec<String>)>,
+}
+
+impl TextEdit {
+    /// The part of this change that may be made over `document`, without conditions, and whether a field was held
+    /// back. A field that already holds its new values is not held back; a named field of a refused shape is.
+    pub fn narrowed(&self, document: &TextValues) -> (TextEdit, bool) {
+        let set: Vec<(TextField, Vec<String>)> = self
+            .set
+            .iter()
+            .filter(|(field, wanted)| self.permits(document, *field, wanted))
+            .cloned()
+            .collect();
+        let held_back = set.len() < self.set.len();
+        let edit = TextEdit {
+            set,
+            only_if: Vec::new(),
+        };
+        (edit, held_back)
+    }
+
+    fn permits(&self, document: &TextValues, field: TextField, wanted: &[String]) -> bool {
+        let mut conditions = self.only_if.iter().filter(|(named, _)| *named == field).peekable();
+        if conditions.peek().is_none() {
+            return true;
+        }
+        !document.is_refused(field)
+            && (document.get(field) == wanted || conditions.all(|(_, old)| document.get(field) == old.as_slice()))
+    }
 }
 
 /// Why a typed entry is refused.

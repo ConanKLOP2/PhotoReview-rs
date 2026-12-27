@@ -16,6 +16,7 @@
 //!
 //! `jpeg_writer.rs` (R7) writes the XMP inside a JPEG through the same swap, put-back and recovery (`Kind`).
 
+use std::borrow::Cow;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -191,6 +192,30 @@ impl Held {
     }
 }
 
+/// `change` as it may be made over the texts of a document, which are asked for only when it has conditions, and
+/// whether a field was held back. [`SidecarError::HeldBack`] when one was and no other field would change.
+pub(super) fn permitted(
+    change: &XmpChange,
+    document: impl FnOnce() -> Result<TextValues, XmpError>,
+) -> Result<(Cow<'_, XmpChange>, bool), SidecarError> {
+    let edit = match change {
+        XmpChange::Text(edit) if !edit.only_if.is_empty() => edit,
+        _ => return Ok((Cow::Borrowed(change), false)),
+    };
+    let document = document()?;
+    let (edit, held_back) = edit.narrowed(&document);
+    // A refused field that has no condition is left in, for its error.
+    if held_back
+        && edit
+            .set
+            .iter()
+            .all(|(field, wanted)| !document.is_refused(*field) && document.get(*field) == wanted.as_slice())
+    {
+        return Err(SidecarError::HeldBack);
+    }
+    Ok((Cow::Owned(XmpChange::Text(edit)), held_back))
+}
+
 /// The document a sidecar that is about to be created starts from: the values of `seed`, which another place shows until
 /// now and the new sidecar would hide. `None`: nothing to take over. A value that cannot be written is left out.
 fn seeded(seed: &XmpMetadata, names: &LabelNames, date: &str) -> Result<Option<Vec<u8>>, XmpError> {
@@ -231,7 +256,10 @@ fn writable_texts(seed: &TextValues) -> TextEdit {
             (!values.is_empty()).then_some((field, values))
         })
         .collect();
-    TextEdit { set }
+    TextEdit {
+        set,
+        only_if: Vec::new(),
+    }
 }
 
 /// `change` with the label text it writes under `names`, so that it says the same after the names change.
@@ -266,8 +294,14 @@ pub(super) fn restoring(change: &XmpChange, before: &Held, names: &LabelNames) -
                 .map(|(field, _)| (*field, held.get(*field).to_vec()))
                 .collect();
             return Replaced::Value {
-                previous: XmpChange::Text(TextEdit { set: old }),
-                written: XmpChange::Text(TextEdit { set: done }),
+                previous: XmpChange::Text(TextEdit {
+                    set: old,
+                    only_if: Vec::new(),
+                }),
+                written: XmpChange::Text(TextEdit {
+                    set: done,
+                    only_if: Vec::new(),
+                }),
             };
         }
         (_, Held::Text(text)) => text.as_deref(),
@@ -311,6 +345,8 @@ pub enum SidecarError {
     Changed,
     /// The field no longer holds the value the caller expected, so it is left as it is.
     NotExpected,
+    /// Nothing was written: a field does not hold what the change is conditional on ([`TextEdit::only_if`]).
+    HeldBack,
     /// The document is refused and stays as it is.
     Xmp(XmpError),
     /// The JPEG is refused and stays as it is (never [`JpegXmpError::Xmp`], which is [`Self::Xmp`]).
@@ -335,6 +371,7 @@ impl std::fmt::Display for SidecarError {
             SidecarError::Ambiguous => f.write_str("several XMP files differ only in letter case"),
             SidecarError::Changed => f.write_str("another program is changing the XMP file"),
             SidecarError::NotExpected => f.write_str("the value in the XMP file has been changed since"),
+            SidecarError::HeldBack => f.write_str("a value that was not to be replaced was kept"),
             SidecarError::Xmp(error) => error.fmt(f),
             SidecarError::Jpeg(error) => error.fmt(f),
             SidecarError::Backup(error) => write!(f, "no backup of the XMP file could be made: {error}"),
@@ -546,6 +583,9 @@ impl SidecarWriter {
         if !is_sidecar_path(sidecar) || is_sidecar_path(image) {
             return Err(SidecarError::NotASidecar);
         }
+        // Removals alone make no sidecar. Judged on what was asked: a change that a condition narrows to its removals
+        // still takes them out of the values a new sidecar starts with.
+        let only_removes = change.clears();
         for _ in 0..ATTEMPTS {
             if !self.file_system.file_exists(image) {
                 return Err(SidecarError::ImageMissing);
@@ -559,20 +599,28 @@ impl SidecarWriter {
             } else {
                 None
             };
-            let before = held(old.as_deref().or(start.as_deref()), change)?;
+            // Narrowed for each attempt, over the bytes that are patched. A new sidecar is judged by the seed itself,
+            // which also knows the fields that could not be taken over.
+            let (change, held_back) = permitted(change, || match &old {
+                Some(old) => read_text(old),
+                None => Ok(seed.text.as_deref().cloned().unwrap_or_default()),
+            })?;
+            let before = held(old.as_deref().or(start.as_deref()), &change)?;
             if let Some(expected) = expected
                 && (old.is_none() || !before.is(expected, names))
             {
                 return Err(SidecarError::NotExpected);
             }
             let done = match old {
-                Some(old) => self.update(image, &target, &old, change, names, &date)?,
-                None => self.create(image, &target, change, names, &date, start.as_deref())?,
+                Some(old) => self.update(image, &target, &old, &change, names, &date)?,
+                None if only_removes => Some(WriteOutcome::Unchanged),
+                None => self.create(image, &target, &change, names, &date, start.as_deref())?,
             };
             if let Some(outcome) = done {
                 let replaced = match outcome {
+                    WriteOutcome::Unchanged if held_back => return Err(SidecarError::HeldBack),
                     WriteOutcome::Unchanged => Replaced::Nothing,
-                    WriteOutcome::Created | WriteOutcome::Updated => restoring(change, &before, names),
+                    WriteOutcome::Created | WriteOutcome::Updated => restoring(&change, &before, names),
                 };
                 return Ok((outcome, replaced));
             }
@@ -688,9 +736,6 @@ impl SidecarWriter {
         date: &str,
         start: Option<&[u8]>,
     ) -> Result<Option<WriteOutcome>, SidecarError> {
-        if change.clears() {
-            return Ok(Some(WriteOutcome::Unchanged));
-        }
         // Unchanged by `change`, a document with values from elsewhere is still written: it is what the user asked for.
         let new = match (patch(start.unwrap_or(TEMPLATE.as_bytes()), change, names, date)?, start) {
             (Some(new), _) => new,

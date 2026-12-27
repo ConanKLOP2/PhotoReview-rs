@@ -15,7 +15,7 @@ use pr_app::workspace::builder::{Built, HEADER_INDEX, PanelBuilder};
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, photo_info};
 use pr_app::workspace::scene::{ItemKind, SceneItem, WidgetId};
-use pr_core::metadata::{Replaced, TextEdit, TextError, TextField, TextValues, XmpChange, XmpMetadata};
+use pr_core::metadata::{Replaced, SidecarError, TextEdit, TextError, TextField, TextValues, XmpChange, XmpMetadata};
 use pr_core::settings::metadata_settings::MetadataTemplate;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 
@@ -84,6 +84,9 @@ impl MetadataWriter for Disk {
         lock(&self.writes).push((name.clone(), edit.clone()));
         let mut texts = lock(&self.texts);
         let held = texts.entry(name).or_default();
+        if edit.narrowed(held).1 {
+            return Err(MetadataFailure::Sidecar(SidecarError::HeldBack));
+        }
         let old: Vec<(TextField, Vec<String>)> = edit
             .set
             .iter()
@@ -96,7 +99,10 @@ impl MetadataWriter for Disk {
             held.values[field.index()] = values.clone();
         }
         Ok(Replaced::Value {
-            previous: XmpChange::Text(TextEdit { set: old }),
+            previous: XmpChange::Text(TextEdit {
+                set: old,
+                only_if: Vec::new(),
+            }),
             written: XmpChange::Text(edit.clone()),
         })
     }
@@ -124,6 +130,7 @@ fn owned(values: &[&str]) -> Vec<String> {
 fn one_field(name: &str, field: TextField, values: &[&str]) -> (String, TextEdit) {
     let edit = TextEdit {
         set: vec![(field, owned(values))],
+        only_if: Vec::new(),
     };
     (name.to_owned(), edit)
 }
@@ -494,6 +501,21 @@ fn an_empty_ok_removes_the_field() {
 }
 
 #[test]
+fn a_held_back_change_leaves_the_shown_values_on_screen() {
+    let mut rig = Rig::new(1, |disk| disk.set("0.jpg", TextField::Title, &["Sea"]));
+    let edit = TextEdit {
+        set: vec![(TextField::Title, owned(&["AI"]))],
+        only_if: vec![(TextField::Title, Vec::new())],
+    };
+
+    rig.env.vm.apply_metadata(XmpChange::Text(edit), false);
+    rig.refresh();
+
+    assert_eq!(rig.disk.writes().len(), 1);
+    assert_eq!(rig.texts()[0], "Title: Sea");
+}
+
+#[test]
 fn cancel_and_an_unchanged_text_write_nothing() {
     let mut rig = Rig::new(1, |disk| {
         disk.set("0.jpg", TextField::Caption, &["one\ntwo"]);
@@ -594,6 +616,7 @@ fn nothing_is_written_when_the_photo_or_the_value_changed_under_the_box() {
     let asked = asked.expect("a box");
     let other = TextEdit {
         set: vec![(TextField::Title, owned(&["other"]))],
+        only_if: Vec::new(),
     };
     rig.env.vm.apply_metadata(XmpChange::Text(other), false);
     rig.refresh();
@@ -828,6 +851,7 @@ fn the_button_writes_only_the_fields_of_the_template_and_one_undo_takes_them_bac
             (TextField::Creator, owned(&["Ann"])),
             (TextField::Copyright, owned(&["(c) Ann"])),
         ],
+        only_if: Vec::new(),
     };
     assert_eq!(rig.disk.writes(), [("0.jpg".to_owned(), edit)]);
     assert_eq!(rig.confirmations(), 0);

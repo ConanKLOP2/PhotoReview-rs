@@ -850,6 +850,9 @@ impl MainViewModel {
         let shown = self.action_source();
         let before = shown.as_deref().map(|photo| self.metadata_value(photo));
         let read_before = shown.as_deref().map(|photo| self.photo_info_read(photo));
+        let known_shown = shown
+            .as_deref()
+            .filter(|photo| self.metadata.as_ref().is_some_and(|metadata| metadata.is_known(photo)));
         // A batch reports once, at its end.
         let in_batch = event.stamp().is_some_and(|stamp| self.is_rating_batch(stamp));
         let Some(metadata) = self.metadata.as_mut() else {
@@ -872,6 +875,8 @@ impl MainViewModel {
         let recount = written.is_some() || undone.is_some() || (saved.is_some() && self.library.reported_since_count());
         let taken_back = event.undone().map(|(photo, _)| photo.to_owned()).zip(event.stamp());
         let not_saved = metadata.complete(event);
+        // A value that was kept drops what was known without saving anything: read it again.
+        let dropped = known_shown.is_some_and(|photo| !metadata.is_known(photo));
         self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
         let newest = |(photo, change): &(String, XmpChange)| !metadata.has_newer_write(photo, change);
         let saved = saved.filter(newest);
@@ -904,7 +909,7 @@ impl MainViewModel {
                 result.workspace |= self.workspace_layout_on();
             }
         }
-        if reread {
+        if reread || dropped {
             self.metadata_requested = None;
             self.refresh_metadata_read();
         }

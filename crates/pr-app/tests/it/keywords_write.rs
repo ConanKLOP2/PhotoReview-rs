@@ -654,6 +654,7 @@ fn the_batch_question_names_the_words() {
 fn text(set: &[(TextField, &[&str])]) -> XmpChange {
     XmpChange::Text(TextEdit {
         set: set.iter().map(|(field, values)| (*field, strings(values))).collect(),
+        only_if: Vec::new(),
     })
 }
 
@@ -830,4 +831,219 @@ fn the_questions_of_a_batch_of_texts_name_the_fields() {
     assert_eq!(batch_rating_texts::title("vi", &set), "Đổi thông tin ảnh");
     assert_eq!(batch_rating_texts::undo_title("en", &set), "Undo photo information");
     assert_eq!(batch_rating_texts::undo_title("vi", &set), "Hoàn tác thông tin ảnh");
+}
+
+/// `set`, each field of `conditions` written only over the value given there.
+fn only_if(set: &[(TextField, &[&str])], conditions: &[(TextField, &[&str])]) -> XmpChange {
+    let XmpChange::Text(mut edit) = text(set) else {
+        unreachable!("a text")
+    };
+    let XmpChange::Text(conditions) = text(conditions) else {
+        unreachable!("a text")
+    };
+    edit.only_if = conditions.set;
+    XmpChange::Text(edit)
+}
+
+fn sidecar_titled(title: &str) -> Vec<u8> {
+    let set = text(&[(TextField::Title, &[title])]);
+    patch(&sidecar_holding(&["x"]), &set, &LabelNames::default(), DATE)
+        .expect("patch")
+        .expect("a change")
+}
+
+fn jpeg_titled(title: &str) -> Vec<u8> {
+    let set = text(&[(TextField::Title, &[title])]);
+    patch_jpeg(&jpeg(), &set, &LabelNames::default(), DATE)
+        .expect("patch")
+        .expect("a change")
+}
+
+const NONE: &[&str] = &[];
+
+#[test]
+fn each_place_checks_its_own_value_and_one_kept_is_still_a_success() {
+    let mut rig = Rig::new(true);
+    rig.disk.add_file(SIDECAR, &sidecar_titled("S"));
+    let jpeg = jpeg_titled("J");
+    rig.disk.add_file(PAIR_JPEG, &jpeg);
+    let change = only_if(&[(TextField::Title, &["N"])], &[(TextField::Title, &["S"])]);
+
+    rig.coordinator.submit_to(RAW, change, 0, Some(PAIR_JPEG));
+    let (_, failed) = rig.settle();
+
+    assert!(failed.is_empty(), "{failed:?}");
+    assert_eq!(held(&rig.values(SIDECAR), TextField::Title), ["N"]);
+    assert_eq!(rig.disk.file_content(PAIR_JPEG).expect("jpeg"), jpeg);
+    rig.undo();
+    assert_eq!(held(&rig.values(SIDECAR), TextField::Title), ["S"]);
+    assert_eq!(rig.disk.file_content(PAIR_JPEG).expect("jpeg"), jpeg);
+}
+
+#[test]
+fn a_change_kept_in_every_place_is_told_as_held_back_and_offers_no_undo() {
+    let mut rig = Rig::new(true);
+    let sidecar = sidecar_titled("S");
+    let jpeg = jpeg_titled("J");
+    rig.disk.add_file(SIDECAR, &sidecar);
+    rig.disk.add_file(PAIR_JPEG, &jpeg);
+    let change = only_if(&[(TextField::Title, &["N"])], &[(TextField::Title, NONE)]);
+
+    rig.coordinator.submit_to(RAW, change, 0, Some(PAIR_JPEG));
+    let (_, failed) = rig.settle();
+
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(failed[0].held_back(), "{failed:?}");
+    assert_eq!(rig.disk.file_content(SIDECAR).expect("sidecar"), sidecar);
+    assert_eq!(rig.disk.file_content(PAIR_JPEG).expect("jpeg"), jpeg);
+    assert!(rig.coordinator.take_undo().is_none());
+}
+
+#[test]
+fn a_value_kept_in_one_place_does_not_hide_the_failure_of_the_other() {
+    let mut rig = Rig::new(true);
+    rig.disk.add_file(SIDECAR, &sidecar_titled("S"));
+    lock(&rig.replacer.read_only).insert(PathBuf::from(PAIR_JPEG));
+    let change = only_if(&[(TextField::Title, &["N"])], &[(TextField::Title, NONE)]);
+
+    rig.coordinator.submit_to(RAW, change, 0, Some(PAIR_JPEG));
+    let (_, failed) = rig.settle();
+
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(!failed[0].held_back(), "{failed:?}");
+    assert!(
+        matches!(
+            &failed[0].failure,
+            MetadataFailure::InJpeg(cause) if matches!(**cause, MetadataFailure::Sidecar(SidecarError::ReadOnly))
+        ),
+        "{failed:?}"
+    );
+}
+
+#[test]
+fn a_waiting_value_is_not_shown_over_one_its_condition_keeps() {
+    let mut rig = Rig::new(false);
+    rig.disk.add_file(SIDECAR, &sidecar_titled("S"));
+    rig.coordinator.request_read(RAW);
+    rig.settle();
+    let change = only_if(
+        &[(TextField::Title, &["N"]), (TextField::City, &["Hue"])],
+        &[(TextField::Title, NONE), (TextField::City, NONE)],
+    );
+
+    rig.coordinator.submit(RAW, change);
+
+    let waiting = rig.coordinator.value(RAW);
+    assert_eq!(held(&waiting, TextField::Title), ["S"]);
+    assert_eq!(held(&waiting, TextField::City), ["Hue"]);
+    assert!(rig.settle().1.is_empty());
+    let saved = rig.coordinator.value(RAW);
+    assert_eq!(held(&saved, TextField::Title), ["S"]);
+    assert_eq!(held(&saved, TextField::City), ["Hue"]);
+}
+
+#[test]
+fn a_field_that_was_held_back_is_not_learned() {
+    let mut rig = Rig::new(false);
+    rig.coordinator.request_read(RAW);
+    rig.settle();
+    // Saved by another program after the read.
+    rig.disk.add_file(SIDECAR, &sidecar_titled("Theirs"));
+    let change = only_if(
+        &[(TextField::Title, &["Mine"]), (TextField::City, &["Hue"])],
+        &[(TextField::Title, NONE), (TextField::City, NONE)],
+    );
+
+    rig.coordinator.submit(RAW, change);
+    assert!(rig.settle().1.is_empty());
+
+    let known = rig.coordinator.value(RAW);
+    assert!(held(&known, TextField::Title).is_empty());
+    assert_eq!(held(&known, TextField::City), ["Hue"]);
+}
+
+#[test]
+fn a_held_back_change_drops_the_known_values() {
+    let mut rig = Rig::new(false);
+    rig.coordinator.request_read(RAW);
+    rig.settle();
+    rig.disk.add_file(SIDECAR, &sidecar_titled("Theirs"));
+    let change = only_if(&[(TextField::Title, &["Mine"])], &[(TextField::Title, NONE)]);
+
+    rig.coordinator.submit(RAW, change);
+    let (_, failed) = rig.settle();
+
+    assert!(failed.iter().all(NotSaved::held_back), "{failed:?}");
+    assert_eq!(failed.len(), 1);
+    assert!(!rig.coordinator.is_known(RAW));
+    assert_eq!(rig.coordinator.value(RAW).text, None);
+}
+
+/// A JPEG with the caption "Mine" and two ratings that contradict each other, so only its texts can be read.
+fn jpeg_captioned_with_odd_ratings() -> Vec<u8> {
+    let packet = concat!(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">"#,
+        r#"<rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" "#,
+        r#"xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="1">"#,
+        r#"<dc:description><rdf:Alt><rdf:li xml:lang="x-default">Mine</rdf:li></rdf:Alt></dc:description>"#,
+        r#"</rdf:Description><rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="2"/>"#,
+        "</rdf:RDF></x:xmpmeta>"
+    );
+    let header = b"http://ns.adobe.com/xap/1.0/\0";
+    let length = u16::try_from(2 + header.len() + packet.len()).expect("one segment");
+    let plain = jpeg();
+    [
+        &plain[..2],
+        &[0xFF, 0xE1],
+        &length.to_be_bytes(),
+        header,
+        packet.as_bytes(),
+        &plain[2..],
+    ]
+    .concat()
+}
+
+#[test]
+fn a_new_sidecar_does_not_hide_a_text_of_a_jpeg_whose_ratings_are_refused() {
+    let mut rig = Rig::new(true);
+    let jpeg = jpeg_captioned_with_odd_ratings();
+    rig.disk.add_file(PAIR_JPEG, &jpeg);
+    let change = only_if(&[(TextField::Caption, &["AI"])], &[(TextField::Caption, NONE)]);
+
+    rig.coordinator.submit_to(RAW, change, 0, Some(PAIR_JPEG));
+    let (_, failed) = rig.settle();
+
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(
+        matches!(failed[0].failure, MetadataFailure::Sidecar(SidecarError::Io(_))),
+        "{failed:?}"
+    );
+    assert_eq!(rig.disk.file_content(SIDECAR), None);
+    assert_eq!(rig.disk.file_content(PAIR_JPEG).expect("jpeg"), jpeg);
+}
+
+#[test]
+fn a_conditioned_removal_without_a_sidecar_is_decided_by_the_jpeg() {
+    let set = text(&[(TextField::Caption, &["y"])]);
+    let captioned = patch_jpeg(&jpeg(), &set, &LabelNames::default(), DATE)
+        .expect("patch")
+        .expect("a change");
+    let mut rig = Rig::new(true);
+    rig.disk.add_file(PAIR_JPEG, &captioned);
+
+    let kept = only_if(&[(TextField::Caption, NONE)], &[(TextField::Caption, &["x"])]);
+    rig.coordinator.submit_to(RAW, kept, 0, Some(PAIR_JPEG));
+    let (_, failed) = rig.settle();
+
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(failed[0].held_back(), "{failed:?}");
+    assert_eq!(rig.disk.file_content(PAIR_JPEG).expect("jpeg"), captioned);
+
+    let removed = only_if(&[(TextField::Caption, NONE)], &[(TextField::Caption, &["y"])]);
+    rig.coordinator.submit_to(RAW, removed, 0, Some(PAIR_JPEG));
+    let (_, failed) = rig.settle();
+
+    assert!(failed.is_empty(), "{failed:?}");
+    assert_ne!(rig.disk.file_content(PAIR_JPEG).expect("jpeg"), captioned);
+    assert_eq!(rig.disk.file_content(SIDECAR), None);
 }
