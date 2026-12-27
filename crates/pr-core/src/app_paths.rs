@@ -111,6 +111,21 @@ impl AppPaths {
         self.user_root().join("export.json")
     }
 
+    /// Rust-only: what the assistant-access (MCP) server may do; written by the app.
+    pub fn mcp_settings_file(&self) -> PathBuf {
+        self.user_root().join("mcp-settings.json")
+    }
+
+    /// Rust-only: settings of the photo analysis.
+    pub fn analysis_settings_file(&self) -> PathBuf {
+        self.user_root().join("analysis-settings.json")
+    }
+
+    /// Rust-only: the results of the photo analysis.
+    pub fn analysis_results_file(&self) -> PathBuf {
+        self.user_root().join("analysis-results.json")
+    }
+
     /// Rust-only: layout choice and panel flags, next to `config.json`.
     pub fn workspace_file(&self) -> PathBuf {
         self.config_file
@@ -229,6 +244,23 @@ mod tests {
         assert_eq!(p.preview_cache_dir, app.join("cache"));
         assert_eq!(p.thumbnail_cache_dir, app.join("thumbnails"));
         assert_eq!(p.window_placement_file, app.join("window-placement.json"));
+    }
+
+    #[test]
+    fn assistant_and_analysis_files_follow_the_isolated_root() {
+        let files = |p: &AppPaths| {
+            [
+                p.mcp_settings_file(),
+                p.analysis_settings_file(),
+                p.analysis_results_file(),
+            ]
+        };
+        let names = ["mcp-settings.json", "analysis-settings.json", "analysis-results.json"];
+        let app = local().join("PhotoReviewRs");
+        let normal = AppPaths::new(&local(), None, false);
+        assert_eq!(files(&normal), names.map(|name| app.join(name)));
+        let isolated = AppPaths::new(&local(), Some(r"D:\iso"), true);
+        assert_eq!(files(&isolated), names.map(|name| PathBuf::from(r"D:\iso").join(name)));
     }
 
     #[test]
