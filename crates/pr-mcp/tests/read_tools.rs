@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::io::{self, BufReader, Cursor};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -53,6 +53,8 @@ struct Pictures {
     asked: Mutex<Vec<i32>>,
     failure: Mutex<Option<ReducedPictureError>>,
     bytes_per_pixel_of_the_side: Mutex<usize>,
+    /// Stands for a bug in a tool.
+    panics: AtomicBool,
 }
 
 impl ReducedPictureSource for Pictures {
@@ -63,6 +65,7 @@ impl ReducedPictureSource for Pictures {
         longest_side: i32,
         _: &CancelToken,
     ) -> Result<ReducedPicture, ReducedPictureError> {
+        assert!(!self.panics.load(Ordering::SeqCst), "a bug");
         self.asked.lock().expect("asked").push(longest_side);
         if let Some(failure) = self.failure.lock().expect("failure").clone() {
             return Err(failure);
@@ -934,4 +937,25 @@ fn reading_changes_no_file_and_creates_none() {
     snapshot(fixture.root.path(), &mut after);
     assert_eq!(before, after);
     assert!(!fixture.paths.config_file.exists());
+}
+
+#[test]
+fn a_panic_in_a_tool_is_answered_and_the_server_goes_on() {
+    static CALLS: Mutex<Vec<(&str, &str)>> = Mutex::new(Vec::new());
+    fn note(tool: &'static str, outcome: &'static str, _: Duration) {
+        CALLS.lock().expect("calls").push((tool, outcome));
+    }
+    let fixture = Fixture::new("mcp-panic");
+    fixture.photo("a.jpg");
+    fixture.pictures.panics.store(true, Ordering::SeqCst);
+    let mut server = fixture.server().on_call(note);
+
+    let arguments = json!({"path": fixture.path("a.jpg")});
+    let error = refused(&mut server, "get_photo_preview", arguments);
+    assert_eq!(error["code"], "internal_error");
+    ok(&mut server, "photoreview_status", json!({}));
+    assert_eq!(
+        *CALLS.lock().expect("calls"),
+        [("get_photo_preview", "internal_error"), ("photoreview_status", "ok")]
+    );
 }

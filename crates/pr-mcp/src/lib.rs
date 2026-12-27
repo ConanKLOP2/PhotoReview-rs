@@ -5,6 +5,8 @@
 //! is "method not found" (-32601), so a client that also speaks 2026-07-28 falls back to `initialize`.
 
 pub mod access;
+#[cfg(windows)]
+pub mod compose;
 pub mod guard;
 pub mod limits;
 pub mod protocol;
@@ -13,4 +15,4 @@ pub mod tools;
 mod values;
 
 pub use protocol::serve;
-pub use server::{Server, Services};
+pub use server::{CallObserver, Server, Services};

@@ -266,6 +266,8 @@ dependencies = [
  "pr-app",
  "pr-core",
  "pr-imaging",
+ "pr-platform-win",
+ "pr-shell",
  "pr-test-support",
  "serde",
  "serde_json",
