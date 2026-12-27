@@ -29,7 +29,7 @@ fn wide(path: &Path) -> io::Result<Vec<u16>> {
 }
 
 /// The Win32 code of an `HRESULT_FROM_WIN32` failure, so callers see the usual `raw_os_error`.
-fn io_error(error: &windows_core::Error) -> io::Error {
+pub(crate) fn io_error(error: &windows_core::Error) -> io::Error {
     let code = error.code().0 as u32;
     if code >> 16 == 0x8007 {
         io::Error::from_raw_os_error((code & 0xFFFF) as i32)

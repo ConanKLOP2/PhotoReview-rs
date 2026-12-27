@@ -15,7 +15,7 @@ use pr_bench::slow_link_fs::{
     ThrottledReadStream, TimeSource,
 };
 use pr_core::abstractions::{
-    AppendStream, CopyCreationProof, FileStat, FileSystem, ReadSeek, SkippedEntry, SkippedKind,
+    AppendStream, CopyCreationProof, FileIdentity, FileStat, FileSystem, ReadSeek, SkippedEntry, SkippedKind,
 };
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::time::DateTimeUtc;
@@ -292,6 +292,11 @@ impl FileSystem for RecordingFs {
         Ok(())
     }
 
+    fn delete_created_copy(&self, path: &Path, _: Option<FileIdentity>, _: &FileStat) -> io::Result<bool> {
+        self.note("delete_created_copy", name_of(path));
+        Ok(true)
+    }
+
     fn open_read_shared(&self, path: &Path, buffer_size: usize) -> io::Result<Box<dyn ReadSeek>> {
         self.note("open_read_shared", format!("{},{buffer_size}", name_of(path)));
         if let Some(kind) = self.open_error {
@@ -439,6 +444,9 @@ fn drive(method: &str, fs: &dyn FileSystem, dir: &Path) {
         }
         "delete" => {
             let _ = fs.delete(&a);
+        }
+        "delete_created_copy" => {
+            let _ = fs.delete_created_copy(&a, None, &stat(1));
         }
         "open_read_shared" => {
             let _ = fs.open_read_shared(&a, 4096);
@@ -1076,7 +1084,7 @@ fn zero_latency_never_sleeps() {
     assert!(!events(&log).iter().any(|event| event == "sleep"));
 }
 
-const FORWARDING_TABLE: [(&str, &str); 22] = [
+const FORWARDING_TABLE: [(&str, &str); 23] = [
     ("file_exists", "a.jpg"),
     ("directory_exists", "a.jpg"),
     ("get_file_stat", "a.jpg"),
@@ -1086,6 +1094,7 @@ const FORWARDING_TABLE: [(&str, &str); 22] = [
     ("try_copy_new", "a.jpg>b.jpg"),
     ("try_copy_new_with_proof", "a.jpg>b.jpg"),
     ("delete", "a.jpg"),
+    ("delete_created_copy", "a.jpg"),
     ("open_read_shared", "a.jpg,4096"),
     ("open_append", "a.jpg,durable=true"),
     ("write_all_text_atomic", "a.jpg,durable=false"),

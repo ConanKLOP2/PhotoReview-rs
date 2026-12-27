@@ -18,6 +18,21 @@ use crate::abstractions::{FileStat, FileSystem};
 /// be inspected (`get_file_stat` returns `None`) or deleted (`delete` returns `Err`) stays; the caller reports its own
 /// original error. Exactly one `get_file_stat` and at most one `delete` call; no other file-system call.
 pub fn remove_if_partial(file_system: &dyn FileSystem, destination: &Path, source_size: i64, created: &FileStat) {
+    remove_if_partial_with(file_system, destination, source_size, created, || {
+        // Best effort (C# `catch (Exception)`): a file that cannot be deleted stays; the caller reports its own
+        // original error and the Failed journal line still describes the operation.
+        let _ = file_system.delete(destination);
+    });
+}
+
+/// [`remove_if_partial`] with the caller's own removal, run only when all three conditions hold.
+pub fn remove_if_partial_with(
+    file_system: &dyn FileSystem,
+    destination: &Path,
+    source_size: i64,
+    created: &FileStat,
+    remove: impl FnOnce(),
+) {
     // `&FileStat` cannot be null: C# `ArgumentNullException.ThrowIfNull(created)` has no twin.
     // ONE stat: `None` (missing, or the stat itself failed) means "cannot be inspected" => kept.
     let Some(stat) = file_system.get_file_stat(destination) else {
@@ -26,9 +41,7 @@ pub fn remove_if_partial(file_system: &dyn FileSystem, destination: &Path, sourc
     // C# order: length check first, then `IsSameFile`, both on the same stat. `source_size > 0` makes the `as u64`
     // cast lossless; the stat length is never cast to a signed type.
     if source_size > 0 && stat.length < source_size as u64 && is_same_file(&stat, created) {
-        // Best effort (C# `catch (Exception)`): a file that cannot be deleted stays; the caller reports its own
-        // original error and the Failed journal line still describes the operation.
-        let _ = file_system.delete(destination);
+        remove();
     }
 }
 

@@ -26,7 +26,9 @@ pub use dialog::{BatchReviewItem, DialogService, RenamePromptRequest, RenameVali
 pub use display::{DisplayClock, DisplayTiming};
 pub use explorer::ExplorerOrderProvider;
 pub use file_replacer::FileReplacer;
-pub use file_system::{AppendStream, CopyCreationProof, FileStat, FileSystem, ReadSeek, SkippedEntry, SkippedKind};
+pub use file_system::{
+    AppendStream, CopyCreationProof, FileIdentity, FileStat, FileSystem, ReadSeek, SkippedEntry, SkippedKind,
+};
 pub use journal_files::{JournalCompactionFiles, StagedReplacement};
 pub use live_operations::{InProcessLiveOperationRegistry, LiveMarker, LiveOperationRegistry};
 pub use log::{Log, NullLog};

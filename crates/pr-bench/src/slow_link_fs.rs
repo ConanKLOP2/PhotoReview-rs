@@ -15,7 +15,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use pr_core::abstractions::{AppendStream, CopyCreationProof, FileStat, FileSystem, ReadSeek, SkippedEntry};
+use pr_core::abstractions::{
+    AppendStream, CopyCreationProof, FileIdentity, FileStat, FileSystem, ReadSeek, SkippedEntry,
+};
 
 /// 100 ns ticks per second (C# `TimeSpan.TicksPerSecond`).
 pub const TICKS_PER_SECOND: i64 = 10_000_000;
@@ -331,6 +333,10 @@ impl FileSystem for SlowLinkFileSystem {
 
     fn delete(&self, path: &Path) -> io::Result<()> {
         self.inner.delete(path)
+    }
+
+    fn delete_created_copy(&self, path: &Path, identity: Option<FileIdentity>, created: &FileStat) -> io::Result<bool> {
+        self.inner.delete_created_copy(path, identity, created)
     }
 
     fn open_read_shared(&self, path: &Path, buffer_size: usize) -> io::Result<Box<dyn ReadSeek>> {

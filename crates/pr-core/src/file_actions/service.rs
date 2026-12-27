@@ -10,7 +10,7 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::abstractions::{Clock, CopyCreationProof, FileStat, FileSystem, RecycleBin};
+use crate::abstractions::{Clock, CopyCreationProof, FileIdentity, FileStat, FileSystem, RecycleBin};
 use crate::catalog::types::get_extension;
 use crate::file_actions::case_only_rename::CaseOnlyRename;
 use crate::file_actions::companion_texts::{self, CompanionText};
@@ -725,7 +725,8 @@ impl FileActionService {
         // only a destination this Copy provably created and observed.
         if run.proof.destination_created() {
             if let (Some(destination), Some(created)) = (run.destination_path.as_deref(), run.copied_stat.as_ref()) {
-                self.remove_partial_copy(destination, run.source_size, created);
+                let identity = proven_identity(&run.proof, created, run.source_last_write);
+                self.remove_partial_copy(destination, run.source_size, created, identity);
             }
         }
         let mutation_completed = run.tx.as_ref().is_some_and(JournalTransaction::mutation_completed);
@@ -1159,7 +1160,11 @@ impl FileActionService {
                     }
                     let copied = self.fs.try_get_file_stat(Path::new(destination))?;
                     if let Some(copied) = copied {
-                        run.created_copies.insert(ignore_case_key(destination), copied);
+                        let created = CreatedCopy {
+                            stat: copied,
+                            identity: proven_identity(&run.proof, &copied, member.last_write_utc.value),
+                        };
+                        run.created_copies.insert(ignore_case_key(destination), created);
                     }
                     self.verify_group_destination(member, copied.as_ref())?;
                 }
@@ -1835,7 +1840,7 @@ impl FileActionService {
         done: &[JournalGroupMember],
         in_flight: Option<&JournalGroupMember>,
         in_flight_destination_is_ours: bool,
-        created_copies: &HashMap<String, FileStat>,
+        created_copies: &HashMap<String, CreatedCopy>,
     ) -> usize {
         let mut stuck = 0;
         for member in done.iter().rev() {
@@ -1845,15 +1850,13 @@ impl FileActionService {
                 let Some(stat) = self.stat(destination)? else {
                     return Ok(false);
                 };
-                let ours = created_copies
-                    .get(&ignore_case_key(destination))
-                    .is_some_and(|created| {
-                        length_is(&stat, member.size) && partial_cleanup::is_same_file(&stat, created)
-                    });
-                if !ours {
+                let ours = created_copies.get(&ignore_case_key(destination)).filter(|created| {
+                    length_is(&stat, member.size) && partial_cleanup::is_same_file(&stat, &created.stat)
+                });
+                let Some(created) = ours else {
                     return Ok(true);
-                }
-                self.delete_and_confirm(destination)
+                };
+                self.delete_and_confirm(destination, created)
             };
             if attempt().unwrap_or(true) {
                 stuck += 1;
@@ -1870,11 +1873,11 @@ impl FileActionService {
                     };
                     let ours = created_copies
                         .get(&ignore_case_key(partial))
-                        .is_some_and(|created| partial_cleanup::is_same_file(&now, created));
-                    if !ours {
+                        .filter(|created| partial_cleanup::is_same_file(&now, &created.stat));
+                    let Some(created) = ours else {
                         return Ok(true); // not the file this operation created (or never observed): kept
-                    }
-                    self.delete_and_confirm(partial)
+                    };
+                    self.delete_and_confirm(partial, created)
                 };
                 if attempt().unwrap_or(true) {
                     stuck += 1;
@@ -1884,9 +1887,15 @@ impl FileActionService {
         stuck
     }
 
-    /// `delete(path)` then "is it still there?" (`Ok(true)` = stuck).
-    fn delete_and_confirm(&self, path: &str) -> io::Result<bool> {
-        self.fs.delete(Path::new(path))?;
+    /// Removes the copy, then "is it still there?" (`Ok(true)` = stuck). Differs from C# on purpose (P-473): size and
+    /// time, read by path, also match a file put there right after the copy, so the file system must prove it is ours.
+    fn delete_and_confirm(&self, path: &str, created: &CreatedCopy) -> io::Result<bool> {
+        if !self
+            .fs
+            .delete_created_copy(Path::new(path), created.identity, &created.stat)?
+        {
+            return Ok(true);
+        }
         Ok(self.fs.file_exists(Path::new(path)))
     }
 
@@ -2029,10 +2038,20 @@ impl FileActionService {
         })
     }
 
-    /// C# `RemovePartialCopy` (lines 739-740): `partial_cleanup::remove_if_partial(fs, Path::new(destination),
-    /// source_size, created)`. Only called with a raised creation proof and an observed `created` stat.
-    fn remove_partial_copy(&self, destination: &str, source_size: i64, created: &FileStat) {
-        partial_cleanup::remove_if_partial(&*self.fs, Path::new(destination), source_size, created);
+    /// C# `RemovePartialCopy` (lines 739-740). Only called with a raised creation proof and an observed `created`
+    /// stat. Differs from C# on purpose (P-473): the file system must prove the file is ours, never a delete by path.
+    fn remove_partial_copy(
+        &self,
+        destination: &str,
+        source_size: i64,
+        created: &FileStat,
+        identity: Option<FileIdentity>,
+    ) {
+        let destination = Path::new(destination);
+        partial_cleanup::remove_if_partial_with(&*self.fs, destination, source_size, created, || {
+            // A file that is not proven or cannot be deleted stays for Recovery under the Failed line.
+            let _ = self.fs.delete_created_copy(destination, identity, created);
+        });
     }
 
     /// C# `IsUntouched` (lines 744-756): the source stat is `Some` with `length == size` and
@@ -2088,6 +2107,20 @@ impl FileActionService {
         let message = errors::text(code, &|key| texts.localized(key)).unwrap_or_else(|_| code.to_owned());
         JournalCodedError::new(code, message).into_io_error()
     }
+}
+
+/// The copy's identity, only while `copied` (read by path after the copy closed) still carries the source's write time.
+/// `CopyFileExW` keeps that time; a program that overwrites the copy in place keeps the file id but not the time.
+fn proven_identity(proof: &CopyCreationProof, copied: &FileStat, source_time: DateTimeUtc) -> Option<FileIdentity> {
+    proof
+        .identity()
+        .filter(|_| matches_moved_destination(copied, size_of(copied), source_time))
+}
+
+/// A destination this group Copy created: what it looked like right after, and which file it is.
+struct CreatedCopy {
+    stat: FileStat,
+    identity: Option<FileIdentity>,
 }
 
 /// R4b: what happened to one sidecar of a Delete.
@@ -2161,8 +2194,8 @@ struct GroupRun<'a> {
     in_flight: Option<JournalGroupMember>,
     /// Ownership of the in-flight Copy destination: only the copy implementation's proof counts.
     proof: CopyCreationProof,
-    /// destination key -> what it looked like right after this operation created it (lookup only).
-    created_copies: HashMap<String, FileStat>,
+    /// destination key -> what this operation created there (lookup only).
+    created_copies: HashMap<String, CreatedCopy>,
     created_folders: Vec<String>,
     /// Rust-only (R4a): this action carries sidecars.
     carrying: bool,

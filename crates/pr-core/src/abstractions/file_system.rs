@@ -7,6 +7,7 @@
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::time::DateTimeUtc;
@@ -16,6 +17,13 @@ use crate::time::DateTimeUtc;
 pub struct FileStat {
     pub length: u64,
     pub last_write_utc: DateTimeUtc,
+}
+
+/// Which file on which volume, as an open handle reports it. Unlike path, size and time it tells a replacement apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileIdentity {
+    pub volume: u64,
+    pub index: u64,
 }
 
 /// A readable, seekable byte source (C# `Stream` opened for reading).
@@ -68,6 +76,7 @@ pub struct SkippedEntry {
 #[derive(Debug, Default)]
 pub struct CopyCreationProof {
     destination_created: AtomicBool,
+    identity: OnceLock<FileIdentity>,
 }
 
 impl CopyCreationProof {
@@ -82,6 +91,16 @@ impl CopyCreationProof {
     /// Called by the implementation at (or right after) the moment it created the destination.
     pub fn mark_created(&self) {
         self.destination_created.store(true, Ordering::SeqCst);
+    }
+
+    /// The identity of the created file, when the copy could read it from its own handle.
+    pub fn identity(&self) -> Option<FileIdentity> {
+        self.identity.get().copied()
+    }
+
+    /// Called by the implementation with what the copy's own destination handle reported; the first call wins.
+    pub fn record_identity(&self, identity: FileIdentity) {
+        let _ = self.identity.set(identity);
     }
 }
 
@@ -155,6 +174,15 @@ pub trait FileSystem: Send + Sync {
 
     /// Permanent delete. Deleting a missing file succeeds (C# `File.Delete`).
     fn delete(&self, path: &Path) -> io::Result<()>;
+    /// Rust-only (P-473): removes a copy a failed action made, `identity` being what its [`CopyCreationProof`] holds
+    /// and `created` the stat observed after it. `Ok(false)`: not proven to be that file, so it stays. A missing file
+    /// is `Ok(true)`. Default (fakes, which have no identities): [`delete`](Self::delete). A wrapper of a real file
+    /// system must forward this.
+    fn delete_created_copy(&self, path: &Path, identity: Option<FileIdentity>, created: &FileStat) -> io::Result<bool> {
+        let _ = (identity, created);
+        self.delete(path).map(|()| true)
+    }
+
     /// Read with share ReadWrite | Delete and SequentialScan (INV-8). C# default buffer: 64 KiB.
     fn open_read_shared(&self, path: &Path, buffer_size: usize) -> io::Result<Box<dyn ReadSeek>>;
     /// Append; `durable` adds write-through (ADR 0007: false = "fast" mode, data reaches only the OS cache on flush).

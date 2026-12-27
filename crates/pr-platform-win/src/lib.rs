@@ -90,6 +90,10 @@ pub mod file_mode;
 #[cfg(windows)]
 pub mod package_identity;
 
+// Rust-only (P-473): a copy that knows which file it created, and removes only that one.
+#[cfg(windows)]
+pub mod owned_copy;
+
 // Rust-only: let the file system match `<name>.*` listings (sidecar lookups).
 #[cfg(windows)]
 pub mod filtered_listing;

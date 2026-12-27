@@ -21,7 +21,9 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::abstractions::{AppendStream, CopyCreationProof, FileStat, FileSystem, ReadSeek, SkippedEntry, SkippedKind};
+use crate::abstractions::{
+    AppendStream, CopyCreationProof, FileIdentity, FileStat, FileSystem, ReadSeek, SkippedEntry, SkippedKind,
+};
 use crate::file_actions::errors;
 use crate::text::dotnet_path::{self, PathError};
 use crate::text::ordinal_upper;
@@ -45,6 +47,29 @@ static FILTERED_LISTER: OnceLock<FilteredLister> = OnceLock::new();
 /// Lets [`PhysicalFileSystem`] use `lister` for `<literal>.*` listings. Process-wide; the first call wins.
 pub fn install_filtered_lister(lister: FilteredLister) {
     let _ = FILTERED_LISTER.set(lister);
+}
+
+/// A copy without overwrite of two NUL-terminated full paths, with the identity its own destination handle reported.
+pub type IdentifiedCopy = fn(source: &[u16], destination: &[u16]) -> (io::Result<()>, Option<FileIdentity>);
+
+/// Deletes `path` when it is the file of `identity` and `unchanged` accepts it, checked and deleted on one handle.
+/// `Ok(false)`: it is not, and stays. A missing file is `Ok(true)`.
+pub type VerifiedRemoval =
+    fn(path: &Path, identity: FileIdentity, unchanged: &dyn Fn(&Metadata) -> bool) -> io::Result<bool>;
+
+/// Rust-only (P-473): what the rollback of a copy needs from the OS; `pr-platform-win` supplies it (no FFI here).
+#[derive(Debug, Clone, Copy)]
+pub struct OwnedCopy {
+    pub copy: IdentifiedCopy,
+    pub remove: VerifiedRemoval,
+}
+
+static OWNED_COPY: OnceLock<OwnedCopy> = OnceLock::new();
+
+/// Lets [`PhysicalFileSystem`] know which copies are its own. Process-wide; the first call wins. Without it no copy
+/// has an identity, so a rollback keeps every copy.
+pub fn install_owned_copy(owned: OwnedCopy) {
+    let _ = OWNED_COPY.set(owned);
 }
 
 /// The file system of the machine. Stateless: every call goes to the OS.
@@ -802,6 +827,33 @@ fn move_impl(source: &Path, destination: &Path, overwrite: bool) -> io::Result<(
     win32::move_file(&win32::wide(&source_full), &win32::wide(&destination_full), overwrite)
 }
 
+/// [`FileSystem::copy_file`] of [`PhysicalFileSystem`], with the identity of the created file when one is known.
+fn copy_identified(source: &Path, destination: &Path) -> io::Result<Option<FileIdentity>> {
+    if is_blank(source) || is_blank(destination) {
+        return Err(blank_path_error());
+    }
+    let source_full = full_path(source)?;
+    let destination_full = full_path(destination)?;
+    let from = win32::wide(&source_full);
+    let to = win32::wide(&destination_full);
+    let (copied, identity) = match OWNED_COPY.get() {
+        Some(owned) => (owned.copy)(&from, &to),
+        None => (win32::copy_file_no_overwrite(&from, &to), None),
+    };
+    match copied {
+        Ok(()) => Ok(identity),
+        // FileSystem.CopyFile: access denied onto an existing directory is rethrown as a plain IOException (HResult
+        // 5, not a Win32 HRESULT: golden "copy: onto an existing directory" has win32 0).
+        Err(err) if err.raw_os_error() == Some(ERROR_ACCESS_DENIED) && directory_exists_full(&destination_full) => {
+            Err(io::Error::new(
+                io::ErrorKind::IsADirectory,
+                format!("The target file '{destination_full}' is a directory, not a file."),
+            ))
+        }
+        Err(err) => Err(err),
+    }
+}
+
 // Win32 FFI (kernel32 is linked by std already; no new crate)
 
 #[cfg(windows)]
@@ -1445,23 +1497,7 @@ impl FileSystem for PhysicalFileSystem {
     }
 
     fn copy_file(&self, source: &Path, destination: &Path) -> io::Result<()> {
-        if is_blank(source) || is_blank(destination) {
-            return Err(blank_path_error());
-        }
-        let source_full = full_path(source)?;
-        let destination_full = full_path(destination)?;
-        match win32::copy_file_no_overwrite(&win32::wide(&source_full), &win32::wide(&destination_full)) {
-            Ok(()) => Ok(()),
-            // FileSystem.CopyFile: access denied onto an existing directory is rethrown as a plain IOException (HResult
-            // 5, not a Win32 HRESULT: golden "copy: onto an existing directory" has win32 0).
-            Err(err) if err.raw_os_error() == Some(ERROR_ACCESS_DENIED) && directory_exists_full(&destination_full) => {
-                Err(io::Error::new(
-                    io::ErrorKind::IsADirectory,
-                    format!("The target file '{destination_full}' is a directory, not a file."),
-                ))
-            }
-            Err(err) => Err(err),
-        }
+        copy_identified(source, destination).map(|_| ())
     }
 
     fn try_copy_new_with_proof(
@@ -1473,8 +1509,11 @@ impl FileSystem for PhysicalFileSystem {
         if is_blank(source) || is_blank(destination) {
             return Err(blank_path_error());
         }
-        match self.copy_file(source, destination) {
-            Ok(()) => {
+        match copy_identified(source, destination) {
+            Ok(identity) => {
+                if let Some(identity) = identity {
+                    proof.record_identity(identity);
+                }
                 // R01: raised only once the copy returned; a failed copy is never claimed as ours.
                 proof.mark_created();
                 Ok(true)
@@ -1494,6 +1533,19 @@ impl FileSystem for PhysicalFileSystem {
             Err(err) if err.raw_os_error() == Some(ERROR_FILE_NOT_FOUND) => Ok(()),
             other => other,
         }
+    }
+
+    fn delete_created_copy(&self, path: &Path, identity: Option<FileIdentity>, created: &FileStat) -> io::Result<bool> {
+        if is_blank(path) {
+            return Err(blank_path_error());
+        }
+        let (Some(identity), Some(owned)) = (identity, OWNED_COPY.get()) else {
+            return Ok(false);
+        };
+        let full = ensure_extended_prefix_if_needed(&full_path(path)?);
+        (owned.remove)(Path::new(&full), identity, &|metadata| {
+            attributes_of(metadata) & FILE_ATTRIBUTE_DIRECTORY == 0 && stat_of(metadata) == *created
+        })
     }
 
     fn open_read_shared(&self, path: &Path, buffer_size: usize) -> io::Result<Box<dyn ReadSeek>> {

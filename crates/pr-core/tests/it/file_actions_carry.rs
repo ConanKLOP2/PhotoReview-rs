@@ -332,26 +332,56 @@ fn execute_stops_on_a_different_sidecar_at_the_destination_and_changes_nothing()
 
 #[test]
 fn execute_rolls_the_photo_back_when_a_sidecar_cannot_follow() {
-    for operation in [FileOperationType::Move, FileOperationType::Copy] {
-        let env = Env::new("carry-rollback");
-        env.raw_with_sidecars();
-        // A FOLDER at the second sidecar's destination: the photo and the first sidecar go, the second one fails.
-        std::fs::create_dir_all(env.root.join(r"Sorted\IMG_1.acr")).expect("blocker");
+    // Copy is the next test: the real file system here has no copy identities, so it would keep its copies.
+    let operation = FileOperationType::Move;
+    let env = Env::new("carry-rollback");
+    env.raw_with_sidecars();
+    // A FOLDER at the second sidecar's destination: the photo and the first sidecar go, the second one fails.
+    std::fs::create_dir_all(env.root.join(r"Sorted\IMG_1.acr")).expect("blocker");
 
-        let result = env.run(&env.service(), "IMG_1.cr2", operation);
+    let result = env.run(&env.service(), "IMG_1.cr2", operation);
 
-        assert!(!result.succeeded, "{operation:?}");
-        assert!(!result.source_removed);
-        assert!(!result.rollback_incomplete, "{operation:?}");
-        assert!(result.companions.is_none());
-        assert_eq!(env.files(""), ALL_FOUR, "{operation:?}");
-        assert!(env.files("Sorted").is_empty(), "{operation:?}");
-        assert_eq!(
-            env.entries().last().map(|e| e.state),
-            Some(JournalState::Dismissed),
-            "{operation:?}: fully rolled back"
+    assert!(!result.succeeded, "{operation:?}");
+    assert!(!result.source_removed);
+    assert!(!result.rollback_incomplete, "{operation:?}");
+    assert!(result.companions.is_none());
+    assert_eq!(env.files(""), ALL_FOUR, "{operation:?}");
+    assert!(env.files("Sorted").is_empty(), "{operation:?}");
+    assert_eq!(
+        env.entries().last().map(|e| e.state),
+        Some(JournalState::Dismissed),
+        "{operation:?}: fully rolled back"
+    );
+}
+
+#[test]
+fn execute_copy_removes_its_copies_when_a_sidecar_cannot_follow() {
+    let env = Env::new("carry-rollback-copy");
+    let disk = Arc::new(FakeFileSystem::new());
+    for name in ["IMG_1.cr2", "IMG_1.xmp", "IMG_1.acr"] {
+        disk.add_file(env.path(name), b"bytes");
+    }
+    let hooks = Arc::new(HookFileSystem::new(disk.clone()));
+    hooks.set_copy_hook(Some(Arc::new(|from: &Path, _: &Path| {
+        from.extension()
+            .is_some_and(|e| e == "acr")
+            .then(|| io::Error::other("sidecar refused"))
+    })));
+    let service = FileActionService::new(env.journal.clone(), hooks, Arc::new(FakeClock::new()), env.bin.clone())
+        .with_carry_sidecars(Arc::new(|| true));
+
+    let result = service.execute(&env.request("IMG_1.cr2", FileOperationType::Copy), &CancelToken::none());
+
+    assert!(!result.succeeded);
+    assert!(!result.rollback_incomplete);
+    for name in ["IMG_1.cr2", "IMG_1.xmp", "IMG_1.acr"] {
+        assert!(disk.file_content(env.path(name)).is_some(), "{name} stays");
+        assert!(
+            disk.file_content(env.root.join("Sorted").join(name)).is_none(),
+            "{name}"
         );
     }
+    assert_eq!(env.entries().last().map(|e| e.state), Some(JournalState::Dismissed));
 }
 
 #[test]
