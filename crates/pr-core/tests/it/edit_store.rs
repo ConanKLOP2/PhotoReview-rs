@@ -10,9 +10,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use pr_core::edit::local_store::LocalsKey;
 use pr_core::edit::preset::EditClipboard;
 use pr_core::edit::recipe::{ColorMix, CropRecipe, Detail, DevelopTone, EditRecipe, Geometry, LensRecipe, Vignette};
-use pr_core::edit::store::{EditFailure, EditStore, EditTarget, Fingerprint, Lookup, Match, identify, identify_with};
+use pr_core::edit::store::{
+    EditCopy, EditFailure, EditStore, EditTarget, Fingerprint, LocalsChange, Lookup, Match, identify, identify_with,
+};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
 use pr_core::session::sha256_stream::{PortableSha256Provider, Sha256Provider, Sha256Stream};
@@ -1872,4 +1875,156 @@ fn a_photo_with_only_lens_values_is_saved_and_reloaded_and_a_paste_keeps_them() 
         .expect("update");
 
     assert_eq!(f.found(&a, b"x"), Match::Exact(EditRecipe { lens, ..exposure(7) }));
+}
+
+// ---- many copies in one write ----------------------------------------------------------------------------------------
+
+fn copy_of(path: &str, bytes: &[u8], from: &str) -> EditCopy {
+    EditCopy {
+        path: path.to_owned(),
+        fingerprint: print(bytes),
+        from: from.to_owned(),
+    }
+}
+
+fn copies_of_a_present_source(f: &Fixture) -> Vec<EditCopy> {
+    let [a, b, c] = ["a.jpg", "b.jpg", "c.jpg"].map(|name| f.photo(name, b"x"));
+    f.save(&a, b"x", exposure(5));
+    vec![copy_of(&b, b"x", &a), copy_of(&c, b"x", &a), copy_of(&b, b"x", &a)]
+}
+
+fn copies_of_a_missing_source(f: &Fixture) -> Vec<EditCopy> {
+    let a = f.path("a.jpg");
+    f.save(&a, b"x", developed(5, 30));
+    let [b, c] = ["b.jpg", "c.jpg"].map(|name| f.photo(name, b"x"));
+    vec![copy_of(&b, b"x", &a), copy_of(&c, b"x", &a)]
+}
+
+/// The second target has its own `gone` entry; the copy before it marks the source `gone`.
+fn a_gone_target_after_another(f: &Fixture) -> Vec<EditCopy> {
+    let a = f.path("a.jpg");
+    let [b, c] = ["b.jpg", "c.jpg"].map(|name| f.photo(name, b"x"));
+    let gone = entry(&c, b"x", r#","gone":true,"exposure":9"#);
+    let source = entry(&a, b"x", r#","exposure":5"#);
+    f.put(format!(r#"{{"version":1,"edits":[{gone},{source}]}}"#).as_bytes());
+    vec![copy_of(&b, b"x", &a), copy_of(&c, b"x", &a)]
+}
+
+/// The first target is not there, and is the source of the second.
+fn a_copy_of_a_missing_copy(f: &Fixture) -> Vec<EditCopy> {
+    let (a, b) = (f.path("a.jpg"), f.path("b.jpg"));
+    f.save(&a, b"x", exposure(5));
+    let c = f.photo("c.jpg", b"x");
+    vec![copy_of(&b, b"x", &a), copy_of(&c, b"x", &b)]
+}
+
+fn unknown_keys_and_local_adjustments(f: &Fixture) -> Vec<EditCopy> {
+    let (a, d) = (f.path("a.jpg"), f.path("d.jpg"));
+    let [b, c] = ["b.jpg", "c.jpg"].map(|name| f.photo(name, b"x"));
+    let e = f.photo("e.jpg", b"yy");
+    let source = entry(&a, b"x", r#","note":1,"develop":{"future_value":7,"highlights":5}"#);
+    let gone = entry(&c, b"x", r#","gone":true,"develop":{"future_value":8}"#);
+    f.put(format!(r#"{{"version":1,"extra":2,"edits":[{gone},{source}]}}"#).as_bytes());
+    let masks = LocalsChange::Set(LocalsKey::of(b"masks"));
+    f.store()
+        .save_with(&d, print(b"yy"), &exposure(1), masks)
+        .expect("save");
+    vec![copy_of(&c, b"x", &a), copy_of(&b, b"x", &a), copy_of(&e, b"yy", &d)]
+}
+
+/// One target has its own live entry, one copy names no entry, and one is of another picture.
+fn some_copies_with_nothing_to_do(f: &Fixture) -> Vec<EditCopy> {
+    let [a, b, c, d] = ["a.jpg", "b.jpg", "c.jpg", "d.jpg"].map(|name| f.photo(name, b"x"));
+    f.save(&a, b"x", exposure(5));
+    f.save(&b, b"x", exposure(6));
+    vec![
+        copy_of(&b, b"x", &a),
+        copy_of(&d, b"x", &f.path("no.jpg")),
+        copy_of(&d, b"yy", &a),
+        copy_of(&c, b"x", &a),
+    ]
+}
+
+#[test]
+fn many_copies_at_once_leave_the_file_that_one_by_one_leaves() {
+    let cases: [fn(&Fixture) -> Vec<EditCopy>; 6] = [
+        copies_of_a_present_source,
+        copies_of_a_missing_source,
+        a_gone_target_after_another,
+        a_copy_of_a_missing_copy,
+        unknown_keys_and_local_adjustments,
+        some_copies_with_nothing_to_do,
+    ];
+    for (case, setup) in cases.iter().enumerate() {
+        let f = Fixture::new();
+        let copies = setup(&f);
+        let before = fs::read(&f.file).expect("edits.json");
+        for copy in &copies {
+            f.store()
+                .adopt(&copy.path, copy.fingerprint, &copy.from)
+                .expect("adopt");
+        }
+        let one_by_one = f.text();
+        assert_ne!(one_by_one.as_bytes(), before, "case {case}");
+
+        f.put(&before);
+        f.store().adopt_many(&copies).expect("adopt many");
+
+        assert_eq!(f.text(), one_by_one, "case {case}");
+    }
+}
+
+#[test]
+fn a_gone_target_stays_when_an_earlier_copy_of_the_batch_marked_its_source() {
+    let f = Fixture::new();
+    let copies = a_gone_target_after_another(&f);
+
+    f.store().adopt_many(&copies).expect("adopt many");
+
+    let value = f.json();
+    assert_eq!(value["edits"].as_array().map(Vec::len), Some(3));
+    assert_eq!(value["edits"][0]["exposure"], 9);
+    assert_eq!(value["edits"][0]["gone"], true);
+}
+
+#[test]
+fn many_copies_are_one_write_and_copies_already_made_are_none() {
+    let folder = TempRoot::new("edits-copies");
+    let disk = Arc::new(FakeFileSystem::new());
+    let hooked = Arc::new(HookFileSystem::new(Arc::clone(&disk)));
+    let writes = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&writes);
+    let hook: PathHook = Arc::new(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        None
+    });
+    hooked.set_write_hook(Some(hook));
+    let store = EditStore::new(hooked, folder.path().join("edits.json"));
+    let [a, b, c, d] = ["a", "b", "c", "d"].map(|name| folder.path().join(name).to_string_lossy().into_owned());
+    for path in [&a, &b, &c, &d] {
+        disk.add_file(path, b"x");
+    }
+    store.save(&a, print(b"x"), &exposure(5)).expect("save");
+    writes.store(0, Ordering::SeqCst);
+    let copies = [copy_of(&b, b"x", &a), copy_of(&c, b"x", &a), copy_of(&d, b"x", &a)];
+
+    store.adopt_many(&copies).expect("adopt many");
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+    let book = store.load().expect("load");
+    for path in [&b, &c, &d] {
+        assert_eq!(book.entry(path).map(|entry| entry.recipe.clone()), Some(exposure(5)));
+    }
+
+    store.adopt_many(&copies).expect("again");
+    store.adopt_many(&[]).expect("none");
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn many_copies_without_a_file_create_neither_folder_nor_lock() {
+    let f = Fixture::new();
+    f.store()
+        .adopt_many(&[copy_of(r"C:\b.jpg", b"x", r"C:\a.jpg")])
+        .expect("adopt many");
+    assert!(!f.file.parent().expect("folder").exists());
 }

@@ -53,8 +53,8 @@ use pr_core::edit::local::Locals;
 use pr_core::edit::local_store::{GetError, LocalStore, LocalsKey};
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::{
-    EditBatch, EditBook, EditFailure, EditStore, EditTarget, Fingerprint, LocalsChange, Lookup, Match, PhotoIdentity,
-    Seen, identify_with,
+    EditBatch, EditBook, EditCopy, EditFailure, EditStore, EditTarget, Fingerprint, LocalsChange, Lookup, Match,
+    PhotoIdentity, Seen, identify_with,
 };
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
@@ -255,10 +255,13 @@ pub trait EditSource: Send + Sync {
     /// The edit of the photo at `photo`. Reads files: call it on a worker only.
     fn lookup(&self, photo: &str) -> EditAnswer;
     /// [`Self::lookup`] for a thumbnail cell, asked far more often than a photo is opened: a file is read once while its
-    /// size and write time stay, and no loaded local adjustment is kept beyond the answer. Call it on a worker only.
+    /// size and write time stay, and no loaded local adjustment is kept beyond the answer. A copied photo it finds may
+    /// get its own entry only at [`Self::store_copies`]. Call it on a worker only.
     fn lookup_cell(&self, photo: &str) -> EditAnswer {
         self.lookup(photo)
     }
+    /// Writes what [`Self::lookup_cell`] found to be copies. Call it on a worker only, after the lookups of a job.
+    fn store_copies(&self) {}
     /// Forgets what was read, so that the next lookup reads again. Called on the UI thread: it must not block.
     fn reset(&self);
     /// Low-resource mode: less of what was read is kept. Called on the UI thread: it must not block.
@@ -434,6 +437,8 @@ pub struct StoreEditSource {
     seen: Mutex<HashMap<String, (FileStat, Seen)>>,
     /// The local adjustments the cells loaded, for as long as one of them holds them.
     lent: Mutex<HashMap<LocalsKey, Weak<Locals>>>,
+    /// The copied photos the cells found, for [`EditSource::store_copies`]; it outlives [`EditSource::reset`].
+    copies: Mutex<Vec<EditCopy>>,
     /// The photos (path key, fingerprint) whose local adjustments this source gave to edit mode or stored for it.
     /// Only their removal is written: a recipe without them otherwise says nothing, another window may have stored some.
     held: Mutex<HashSet<(String, Fingerprint)>>,
@@ -466,6 +471,7 @@ impl StoreEditSource {
             loaded: Mutex::new(KeptLocals::new(MAX_LOCALS_PIXEL_BYTES, MAX_KEPT_LOCALS)),
             seen: Mutex::default(),
             lent: Mutex::default(),
+            copies: Mutex::default(),
             held: Mutex::default(),
             noise_held: Mutex::default(),
             swept: AtomicBool::new(false),
@@ -665,12 +671,45 @@ impl StoreEditSource {
         cell.get_or_init(|| loaded).as_ref()
     }
 
-    /// What a lookup found, as its answer.
+    /// Gives a copied photo its own entry now. A failure is only logged: the next lookup finds the copy again.
+    fn copy_now(&self, copy: EditCopy) {
+        if let Err(error) = self.store.adopt(&copy.path, copy.fingerprint, &copy.from) {
+            AppLog::global().error(&format!("Edit could not be copied path={}", copy.path), Some(&error));
+        }
+    }
+
+    /// Keeps a copied photo for [`EditSource::store_copies`].
+    fn copy_later(&self, copy: EditCopy) {
+        let mut copies = self.copies.lock().unwrap_or_else(PoisonError::into_inner);
+        if !copies
+            .iter()
+            .any(|kept| kept.path == copy.path && kept.fingerprint == copy.fingerprint)
+        {
+            copies.push(copy);
+        }
+    }
+
+    /// Writes the kept copies. Every change of an entry calls it first: a copy takes the entry of its original as the
+    /// lookup found it, not as the change leaves it. The list stays locked meanwhile, so that no change overtakes a
+    /// write that has begun.
+    fn write_copies(&self) {
+        let mut kept = self.copies.lock().unwrap_or_else(PoisonError::into_inner);
+        let copies = std::mem::take(&mut *kept);
+        if let Err(error) = self.store.adopt_many(&copies) {
+            AppLog::global().error(
+                &format!("Edits could not be copied count={}", copies.len()),
+                Some(&error),
+            );
+        }
+    }
+
+    /// What a lookup found, as its answer. `copied` is given a copied photo that is to get its own entry.
     fn answer(
         &self,
         photo: &str,
         looked: io::Result<Lookup>,
         locals_of: fn(&Self, LocalsKey) -> Result<Arc<Locals>, LocalsFault>,
+        copied: fn(&Self, EditCopy),
     ) -> EditAnswer {
         let lookup = match looked {
             Ok(lookup) => lookup,
@@ -695,9 +734,13 @@ impl StoreEditSource {
             Match::Cloned { recipe, from } => {
                 if !self.read_only
                     && let Some(identity) = lookup.identity
-                    && let Err(error) = self.store.adopt(photo, identity.fingerprint, &from)
                 {
-                    AppLog::global().error(&format!("Edit could not be copied path={photo}"), Some(&error));
+                    let copy = EditCopy {
+                        path: photo.to_owned(),
+                        fingerprint: identity.fingerprint,
+                        from,
+                    };
+                    copied(self, copy);
                 }
                 recipe
             }
@@ -733,7 +776,7 @@ impl EditSource for StoreEditSource {
                 .open_read_shared(Path::new(photo), 64 * 1024)
                 .and_then(|mut stream| book.match_photo_with(photo, &mut *stream, &exists, self.sha256.as_ref())),
         };
-        self.answer(photo, looked, Self::locals_of)
+        self.answer(photo, looked, Self::locals_of, Self::copy_now)
     }
 
     fn lookup_cell(&self, photo: &str) -> EditAnswer {
@@ -764,7 +807,11 @@ impl EditSource for StoreEditSource {
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(key, (stat, seen));
         }
-        self.answer(photo, looked, Self::lent_locals)
+        self.answer(photo, looked, Self::lent_locals, Self::copy_later)
+    }
+
+    fn store_copies(&self) {
+        self.write_copies();
     }
 
     fn reset(&self) {
@@ -805,6 +852,7 @@ impl EditSource for StoreEditSource {
 
     fn save(&self, photo: &str, handle: &EditHandle) -> Result<(), StoreError> {
         self.writable()?;
+        self.write_copies();
         match self.file_system.open_read_shared(Path::new(photo), 64 * 1024) {
             Ok(mut stream) => {
                 if identify_with(&mut *stream, self.sha256.as_ref())?.fingerprint != handle.fingerprint {
@@ -915,6 +963,7 @@ impl EditSource for StoreEditSource {
 
     fn drop_locals(&self, photo: &str) -> Result<(), StoreError> {
         self.writable()?;
+        self.write_copies();
         let book = self.store.load()?;
         let exists = |path: &str| self.file_system.file_exists(Path::new(path));
         let lookup = self
@@ -953,6 +1002,7 @@ impl EditSource for StoreEditSource {
         change: &dyn Fn(&EditTarget, &EditRecipe) -> Option<EditRecipe>,
     ) -> Result<EditBatch, StoreError> {
         self.writable()?;
+        self.write_copies();
         let book = self.store.load()?;
         let exists = |path: &str| self.file_system.file_exists(Path::new(path));
         // A photo whose local adjustments cannot be loaded could not be shown with its new values.

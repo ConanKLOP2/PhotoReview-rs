@@ -14,6 +14,7 @@
 //!   worker looks it up once the thumbnail is there, a few cells a job; the source reads a file once while its size and
 //!   write time stay, and hashes it only when an entry has its path or length. The mark and the picture arrive
 //!   together. The answers are asked again after a save, in another folder and for another thumbnail of the path.
+//!   The copied photos a job finds get their entries in one write after its lookups.
 //! - A RAW developed from its sensor data is drawn from the developed picture made in this session. Without one its
 //!   cell keeps the preview and says "RAW pending": decoding for every thumbnail costs too much.
 
@@ -415,6 +416,7 @@ impl MainViewModel {
                     image.as_pixels().cloned()
                 };
                 let mut no_edits = false;
+                let mut asked = false;
                 let done = work
                     .into_iter()
                     .take_while(|cell| !(cell.ask && job.is_canceled()))
@@ -432,6 +434,7 @@ impl MainViewModel {
                         } = cell;
                         let answer = match &source {
                             Some(source) if ask && !no_edits => {
+                                asked = true;
                                 Some(catch_job(|| source.lookup_cell(&path), |_| EditAnswer::Unreadable))
                             }
                             _ => None,
@@ -486,6 +489,10 @@ impl MainViewModel {
                         }
                     })
                     .collect();
+                // One write for all the copies the lookups found, also those of a job that was stopped.
+                if let Some(source) = source.as_ref().filter(|_| asked) {
+                    catch_job(|| source.store_copies(), |_| ());
+                }
                 send(WorkspaceEvent::EditedThumbnails(done));
             }),
         );

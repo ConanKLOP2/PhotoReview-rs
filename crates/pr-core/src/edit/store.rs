@@ -906,13 +906,24 @@ pub struct EditBatch {
     pub failed: Vec<(String, EditFailure)>,
 }
 
+/// A [`Match::Cloned`] for [`EditStore::adopt_many`] to persist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditCopy {
+    /// Where the picture is.
+    pub path: String,
+    pub fingerprint: Fingerprint,
+    /// The path of the entry it takes.
+    pub from: String,
+}
+
 /// The raw entries of one change, what they describe, and where to find them. `entries` and `keys` are in the order of
 /// `list`; a removed entry stays in place until [`Draft::finish`], so that the indices hold.
 struct Draft<'a> {
     list: &'a mut Vec<Value>,
     entries: Vec<EditEntry>,
     keys: Vec<String>,
-    /// `gone` as the entries were read: an earlier copy of a batch may have marked a later one's source.
+    /// `gone` as the entries were read: an earlier copy of an [`EditStore::update_many`] may have marked a later one's
+    /// source.
     was_gone: Vec<bool>,
     removed: Vec<bool>,
     by_path: HashMap<String, Vec<usize>>,
@@ -937,6 +948,13 @@ impl<'a> Draft<'a> {
             by_path,
             by_print,
         }
+    }
+
+    /// Takes the `gone` marks of now for those as read, so that the next copy of [`EditStore::adopt_many`] is decided
+    /// as if the ones before it had been written.
+    fn reread_gone(&mut self) {
+        self.was_gone.clear();
+        self.was_gone.extend(self.entries.iter().map(|entry| entry.gone));
     }
 
     /// The entries still there among `indices`, oldest first.
@@ -1274,23 +1292,52 @@ impl EditStore {
     /// `develop` keys, or not readable, stays beside the copy. The copy always has a `develop` object. Call it off the UI
     /// thread: looking for the files can block on an unreachable share.
     pub fn adopt(&self, path: &str, fingerprint: Fingerprint, from: &str) -> Result<(), StoreError> {
-        if !self.store.exists() {
+        self.adopt_many(&[EditCopy {
+            path: path.to_owned(),
+            fingerprint,
+            from: from.to_owned(),
+        }])
+    }
+
+    /// [`Self::adopt`] for each of `copies`, in that order, in one locked write: the file is left as that many calls
+    /// would leave it. An `Err` means nothing was written. Call it off the UI thread: looking for the files can block on
+    /// an unreachable share.
+    pub fn adopt_many(&self, copies: &[EditCopy]) -> Result<(), StoreError> {
+        if copies.is_empty() || !self.store.exists() {
             return Ok(());
         }
-        let source_key = ignore_case_key(from);
+        let mut sources: HashMap<Fingerprint, HashSet<String>> = HashMap::new();
+        for copy in copies {
+            let of_print = sources.entry(copy.fingerprint).or_default();
+            of_print.insert(ignore_case_key(&copy.from));
+        }
         // Before the lock of the change: other windows must not wait for an unreachable share.
-        let missing: HashSet<String> = self
-            .load()?
+        let loaded = self.load()?;
+        let entries = loaded
             .entries
             .iter()
-            .filter(|entry| entry.fingerprint == fingerprint)
-            .filter(|entry| !entry.gone || ignore_case_key(&entry.path) == source_key)
-            .filter(|entry| !self.file_system.file_exists(Path::new(&entry.path)))
-            .map(|entry| ignore_case_key(&entry.path))
-            .collect();
+            .filter(|entry| {
+                sources
+                    .get(&entry.fingerprint)
+                    .is_some_and(|from| !entry.gone || from.contains(&ignore_case_key(&entry.path)))
+            })
+            .map(|entry| entry.path.as_str());
+        // The paths of the copies too: after its copy, each is an entry a later one can ask about.
+        let paths = entries.chain(copies.iter().map(|copy| copy.path.as_str()));
+        let mut probed = HashSet::new();
+        let mut missing = HashSet::new();
+        for path in paths {
+            let key = ignore_case_key(path);
+            if probed.insert(key.clone()) && !self.file_system.file_exists(Path::new(path)) {
+                missing.insert(key);
+            }
+        }
         self.change(|entries, list| {
             let mut draft = Draft::new(entries, list);
-            draft.adopt(path, fingerprint, from, &missing);
+            for copy in copies {
+                draft.adopt(&copy.path, copy.fingerprint, &copy.from, &missing);
+                draft.reread_gone();
+            }
             draft.finish();
             Ok(())
         })
