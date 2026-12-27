@@ -7,6 +7,7 @@ use std::sync::Arc;
 use pr_app::coordinators::develop::{EditLook, EditSource, StoreEditSource};
 use pr_app::coordinators::export::{ExportFailure, drawable_edit};
 use pr_app::coordinators::lens_lookup::{LensAnswers, LensBackend};
+use pr_app::coordinators::metadata_index::ExifReaders;
 use pr_app::coordinators::reduced_picture::{ReducedPicture, ReducedPictureError, ReducedPictureSource, is_plain_jpeg};
 use pr_core::abstractions::{FileSystem, NullLog, PhysicalSourceReader};
 use pr_core::app_paths::AppPaths;
@@ -111,6 +112,23 @@ impl ReducedPictureSource for ReducedPictures {
     }
 }
 
+/// The decoders of a process without the app's shared services.
+fn standalone_decoders() -> DecoderDeps {
+    DecoderDeps {
+        source_reader: Arc::new(PhysicalSourceReader),
+        codec: pr_imaging::pixel_memory::PixelBufferImageCodec::shared(),
+        memory_info: Arc::new(WindowsPhysicalMemory),
+        libraw_api: Arc::new(pr_libraw::decoder::NativeLibRaw),
+        fine_scaler: Arc::new(WicFineScaler),
+        turbojpeg_texts: Arc::new(LocalizedTexts),
+    }
+}
+
+/// The EXIF header readers of the app for a process without its shared services.
+pub fn standalone_exif_readers() -> ExifReaders {
+    exif_readers(&standalone_decoders())
+}
+
 /// [`ReducedPictures`] for a process without the app's shared services: the same decoders, over the edits under
 /// `paths` and the lens database in `program_folder`. It keeps no picture cache, session or journal.
 pub fn standalone(
@@ -120,14 +138,7 @@ pub fn standalone(
     raw_enabled: bool,
     webp_heic_enabled: bool,
 ) -> Result<ReducedPictures, String> {
-    let deps = DecoderDeps {
-        source_reader: Arc::new(PhysicalSourceReader),
-        codec: pr_imaging::pixel_memory::PixelBufferImageCodec::shared(),
-        memory_info: Arc::new(WindowsPhysicalMemory),
-        libraw_api: Arc::new(pr_libraw::decoder::NativeLibRaw),
-        fine_scaler: Arc::new(WicFineScaler),
-        turbojpeg_texts: Arc::new(LocalizedTexts),
-    };
+    let deps = standalone_decoders();
     let webp = super::factories::create_webp_heic_decoder(&deps, None, None, None);
     let decorate = routing_decorator(
         deps.clone(),

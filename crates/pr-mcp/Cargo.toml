@@ -10,12 +10,21 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[[bin]]
+name = "PhotoReviewMcp"
+path = "src/main.rs"
+
 [dependencies]
 pr-app.workspace = true
 pr-core.workspace = true
 pr-imaging.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+pr-platform-win.workspace = true
+# The reduced pictures and the EXIF readers of the composition root, without the app's shared services.
+pr-shell.workspace = true
 
 [dev-dependencies]
 pr-test-support.workspace = true

@@ -1,8 +1,10 @@
 //! Rust-only, no C# counterpart: the methods the server answers.
 
 use std::fmt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use pr_app::coordinators::metadata::SettingsMetadataWriter;
 use pr_app::coordinators::reduced_picture::ReducedPictureSource;
@@ -25,6 +27,10 @@ Change something only when the user asked for it.";
 
 /// Whether a file is a cloud placeholder whose content is not on the disk. Such a file is never opened.
 pub type Offline = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
+
+/// Told once after each call of a known tool: its name, `ok` or the error code, and the time it took. Nothing of the
+/// arguments or the answer.
+pub type CallObserver = fn(tool: &'static str, outcome: &'static str, took: Duration);
 
 /// What the tools work with.
 pub struct Services {
@@ -51,6 +57,7 @@ pub struct Server {
     services: Services,
     limits: Limits,
     initialized: bool,
+    on_call: Option<CallObserver>,
 }
 
 impl Server {
@@ -60,7 +67,14 @@ impl Server {
             services,
             limits,
             initialized: false,
+            on_call: None,
         }
+    }
+
+    #[must_use]
+    pub fn on_call(mut self, observer: CallObserver) -> Self {
+        self.on_call = Some(observer);
+        self
     }
 
     /// The answer to one parsed message; `None` for a notification or a response.
@@ -132,15 +146,38 @@ impl Server {
                 .as_object()
                 .ok_or(RpcError::invalid_params("params.arguments must be an object"))?,
         };
-        match tools::call(&self.services, &mut self.limits, name, arguments) {
-            None => Err(RpcError::invalid_params("params.name is not a known tool")),
-            // A tool execution error, not a protocol error, so that the model sees it and can correct the call.
-            Some(Err(Stop::Arguments(message))) => {
-                Ok(ToolReply::from(Refusal::new("bad_arguments", message)).into_result())
+        let started = (self.services.clock)();
+        // A bug in one tool must not end the session.
+        let run = catch_unwind(AssertUnwindSafe(|| {
+            tools::call(&self.services, &mut self.limits, name, arguments)
+        }));
+        let (outcome, answer) = match run {
+            Err(_) => {
+                let failed = Refusal::new("internal_error", "The tool failed.");
+                (failed.code, Ok(ToolReply::from(failed).into_result()))
             }
-            Some(Err(Stop::Refused(refusal))) => Ok(ToolReply::from(refusal).into_result()),
-            Some(Err(Stop::Params(message))) => Err(RpcError::invalid_params(message)),
-            Some(Ok(reply)) => Ok(reply.into_result()),
+            Ok(None) => return Err(RpcError::invalid_params("params.name is not a known tool")),
+            // A tool execution error, not a protocol error, so that the model sees it and can correct the call.
+            Ok(Some(Err(Stop::Arguments(message)))) => {
+                let refusal = Refusal::new("bad_arguments", message);
+                (refusal.code, Ok(ToolReply::from(refusal).into_result()))
+            }
+            Ok(Some(Err(Stop::Refused(refusal)))) => (refusal.code, Ok(ToolReply::from(refusal).into_result())),
+            Ok(Some(Err(Stop::Params(message)))) => ("invalid_params", Err(RpcError::invalid_params(message))),
+            Ok(Some(Ok(reply))) => {
+                let outcome = match &reply {
+                    ToolReply::Refused { code, .. } => *code,
+                    ToolReply::Untried(_) => "not_done",
+                    ToolReply::Json(_) | ToolReply::Picture { .. } => "ok",
+                };
+                (outcome, Ok(reply.into_result()))
+            }
+        };
+        // The listed name, never the text the client sent.
+        let known = tools::specs().iter().find(|spec| spec.name == name);
+        if let Some((observer, spec)) = self.on_call.zip(known) {
+            observer(spec.name, outcome, (self.services.clock)().saturating_sub(started));
         }
+        answer
     }
 }
