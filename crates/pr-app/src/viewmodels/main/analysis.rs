@@ -177,12 +177,12 @@ enum StoreOp {
         after: FileStat,
     },
     Unmark {
-        path: String,
+        paths: Vec<String>,
         keywords: bool,
         rating: bool,
     },
     Mark {
-        path: String,
+        paths: Vec<String>,
         keywords: bool,
         rating: bool,
     },
@@ -237,8 +237,16 @@ fn store_op(backend: &AnalysisBackend, op: StoreOp) -> Option<AnalysisEvent> {
             return Some(AnalysisEvent::Results { load, results });
         }
         StoreOp::Restat { path, before, after } => backend.results.restat(&path, &before, &after),
-        StoreOp::Unmark { path, keywords, rating } => backend.results.mark_not_applied(&path, keywords, rating),
-        StoreOp::Mark { path, keywords, rating } => backend.results.mark_applied(&path, keywords, rating),
+        StoreOp::Unmark {
+            paths,
+            keywords,
+            rating,
+        } => backend.results.mark_not_applied_many(&paths, keywords, rating),
+        StoreOp::Mark {
+            paths,
+            keywords,
+            rating,
+        } => backend.results.mark_applied_many(&paths, keywords, rating),
         StoreOp::Forget(paths) => {
             return backend.results.forget(paths.as_deref()).err().map(|_| {
                 AppLog::global().error("analysis results not deleted", None);
@@ -1181,6 +1189,7 @@ impl MainViewModel {
     /// Marks the results of `photos` as applied, here and in the store, by the writes with `stamp`.
     fn analysis_mark(&mut self, photos: &[String], keywords: bool, rating: bool, stamp: u64) -> ChangeSet {
         let mut newly = Vec::new();
+        let mut marked = Vec::new();
         for path in photos {
             if let Some(result) = self.analysis.results.get_mut(&ignore_case_key(path)) {
                 if (keywords && !result.applied_keywords) || (rating && !result.applied_rating) {
@@ -1188,12 +1197,15 @@ impl MainViewModel {
                 }
                 result.applied_keywords |= keywords;
                 result.applied_rating |= rating;
-                self.analysis_store(StoreOp::Mark {
-                    path: path.clone(),
-                    keywords,
-                    rating,
-                });
+                marked.push(path.clone());
             }
+        }
+        if !marked.is_empty() {
+            self.analysis_store(StoreOp::Mark {
+                paths: marked,
+                keywords,
+                rating,
+            });
         }
         // An apply that marked nothing new has nothing to take back, and its write may leave the Undo of an earlier
         // one on offer.
@@ -1207,8 +1219,8 @@ impl MainViewModel {
         self.analysis_changed()
     }
 
-    /// Takes a mark of the result of `photo` back; false when it has none of them.
-    fn analysis_unmark(&mut self, photo: &str, keywords: bool, rating: bool) -> bool {
+    /// Takes a mark of the result of `photo` back here, not in the store; false when it has none of them.
+    fn analysis_clear_mark(&mut self, photo: &str, keywords: bool, rating: bool) -> bool {
         let Some(result) = self.analysis.results.get_mut(&ignore_case_key(photo)) else {
             return false;
         };
@@ -1219,11 +1231,6 @@ impl MainViewModel {
         }
         result.applied_keywords &= !keywords;
         result.applied_rating &= !rating;
-        self.analysis_store(StoreOp::Unmark {
-            path: photo.to_owned(),
-            keywords,
-            rating,
-        });
         true
     }
 
@@ -1231,25 +1238,36 @@ impl MainViewModel {
     pub(super) fn analysis_not_applied(&mut self, photo: &str, change: &XmpChange) -> ChangeSet {
         let keywords = matches!(change, XmpChange::Keywords(_));
         let rating = matches!(change, XmpChange::Rating(_));
-        if self.analysis_unmark(photo, keywords, rating) {
-            self.analysis_changed()
-        } else {
-            ChangeSet::default()
+        if !self.analysis_clear_mark(photo, keywords, rating) {
+            return ChangeSet::default();
         }
+        self.analysis_store(StoreOp::Unmark {
+            paths: vec![photo.to_owned()],
+            keywords,
+            rating,
+        });
+        self.analysis_changed()
     }
 
     /// The writes with `stamp` for `photos` were dropped or undone: the results they marked are not applied.
     pub(super) fn analysis_taken_back(&mut self, stamp: u64, photos: &[String]) {
+        let (paths, keywords) = self.analysis_clear_marks(stamp, photos);
+        self.analysis_store_unmark(paths, keywords);
+    }
+
+    /// As [`analysis_taken_back`](Self::analysis_taken_back), here and not in the store: the photos that lost a mark,
+    /// and true when it is the one of the keywords.
+    pub(super) fn analysis_clear_marks(&mut self, stamp: u64, photos: &[String]) -> (Vec<String>, bool) {
         let Some(at) = self.analysis.applied.iter().position(|applied| applied.stamp == stamp) else {
-            return;
+            return (Vec::new(), false);
         };
         let Some(applied) = self.analysis.applied.get_mut(at) else {
-            return;
+            return (Vec::new(), false);
         };
         // A RAW and its JPEG share what is written.
         let written: HashSet<String> = photos.iter().map(|photo| metadata_key(photo)).collect();
         let keywords = applied.keywords;
-        let (gone, kept): (Vec<String>, Vec<String>) = std::mem::take(&mut applied.photos)
+        let (mut gone, kept): (Vec<String>, Vec<String>) = std::mem::take(&mut applied.photos)
             .into_iter()
             .partition(|photo| written.contains(&metadata_key(photo)));
         if kept.is_empty() {
@@ -1257,8 +1275,18 @@ impl MainViewModel {
         } else {
             applied.photos = kept;
         }
-        for photo in gone {
-            self.analysis_unmark(&photo, keywords, !keywords);
+        gone.retain(|photo| self.analysis_clear_mark(photo, keywords, !keywords));
+        (gone, keywords)
+    }
+
+    /// Takes the marks of `paths` back in the store, in one write.
+    pub(super) fn analysis_store_unmark(&mut self, paths: Vec<String>, keywords: bool) {
+        if !paths.is_empty() {
+            self.analysis_store(StoreOp::Unmark {
+                paths,
+                keywords,
+                rating: !keywords,
+            });
         }
     }
 

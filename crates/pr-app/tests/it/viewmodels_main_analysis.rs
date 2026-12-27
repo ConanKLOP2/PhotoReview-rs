@@ -36,7 +36,7 @@ use pr_core::metadata::{KeywordEdit, LabelNames, Rating, XmpChange, read_jpeg_xm
 use pr_core::model::RawPairMode;
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_core::sync::CancelToken;
-use pr_test_support::FakeClock;
+use pr_test_support::{FakeClock, FakeFileSystem, FsOp};
 use serde_json::json;
 use support::main_env::{EnvOptions, MainEnv};
 use support::preview_fakes::lock;
@@ -203,6 +203,11 @@ impl Rig {
     }
 
     fn with_jpeg_writes(files: &[&str], jpeg_on: bool) -> Self {
+        Self::with_results_on(files, jpeg_on, Arc::new(PhysicalFileSystem))
+    }
+
+    /// As [`with_jpeg_writes`](Self::with_jpeg_writes), with the results file kept on `results_files`.
+    fn with_results_on(files: &[&str], jpeg_on: bool, results_files: Arc<dyn FileSystem>) -> Self {
         let mut env = MainEnv::with_options(EnvOptions {
             settings: Box::new(|settings| {
                 settings.raw_support_enabled = true;
@@ -242,7 +247,7 @@ impl Rig {
         ));
         settings.change(&AnalysisSettingChange::Enabled(true)).expect("saved");
         let results = Arc::new(AnalysisResults::new(
-            Arc::clone(&file_system),
+            results_files,
             env.root.join("analysis-results.json"),
         ));
         let transport: Arc<Transport> = Arc::default();
@@ -1129,6 +1134,102 @@ fn a_dropped_or_undone_apply_takes_its_marks_back() {
     rig.env.vm.undo();
     rig.env.settle();
     assert_eq!(applied_ratings(&rig), ["b.cr3"]);
+}
+
+fn applied_keywords(rig: &Rig) -> Vec<String> {
+    let mut applied: Vec<String> = rig
+        .results
+        .load()
+        .expect("results")
+        .iter()
+        .filter(|result| result.applied_keywords)
+        .map(|result| MainEnv::leaf(&result.path))
+        .collect();
+    applied.sort();
+    applied
+}
+
+/// Three described sidecar photos, selected; no write of the store waits. The results file is on the returned fake,
+/// its counts at zero.
+fn described_three() -> (Rig, Arc<FakeFileSystem>) {
+    let results_files = Arc::new(FakeFileSystem::new());
+    let mut rig = Rig::with_results_on(&["a.cr3", "b.cr3", "c.cr3"], false, results_files.clone());
+    rig.show();
+    rig.env.vm.select_all_shown();
+    rig.describe();
+    assert_eq!(rig.env.runner.count_of(STORE), 0);
+    results_files.reset_counts();
+    (rig, results_files)
+}
+
+#[test]
+fn apply_to_each_and_its_undo_write_the_results_once_each() {
+    for keywords in [true, false] {
+        let (mut rig, results_files) = described_three();
+        if keywords {
+            rig.env.vm.analysis_apply_all_keywords();
+        } else {
+            rig.env.vm.analysis_apply_all_ratings();
+        }
+        rig.env.settle();
+        assert_eq!(results_files.count(FsOp::WriteAtomic), 1, "{keywords}");
+        let (marked, other) = if keywords {
+            (applied_keywords(&rig), applied_ratings(&rig))
+        } else {
+            (applied_ratings(&rig), applied_keywords(&rig))
+        };
+        assert_eq!(marked, ["a.cr3", "b.cr3", "c.cr3"], "{keywords}");
+        assert!(other.is_empty(), "{keywords}");
+
+        results_files.reset_counts();
+        rig.env.vm.undo();
+        rig.env.settle();
+        assert_eq!(results_files.count(FsOp::WriteAtomic), 1, "{keywords}");
+        assert!(applied_keywords(&rig).is_empty(), "{keywords}");
+        assert!(applied_ratings(&rig).is_empty(), "{keywords}");
+    }
+}
+
+#[test]
+fn a_dropped_batch_takes_its_marks_back_in_one_write() {
+    let (mut rig, results_files) = described_three();
+    rig.env.vm.analysis_apply_all_ratings();
+    assert!(rig.env.vm.cancel_batch());
+    rig.env.settle();
+    // The marks, then taking all of them back.
+    assert_eq!(results_files.count(FsOp::WriteAtomic), 2);
+    assert!(applied_ratings(&rig).is_empty());
+}
+
+#[test]
+fn a_failed_photo_of_a_batch_loses_only_its_own_mark() {
+    // `b` is a JPEG without a RAW file, with writing into JPEG files off.
+    let mut rig = Rig::shown(&["a.cr3", "b.jpg", "c.cr3"]);
+    rig.env.vm.select_all_shown();
+    rig.describe();
+    rig.env.vm.analysis_apply_all_ratings();
+    rig.env.settle();
+    assert_eq!(applied_ratings(&rig), ["a.cr3", "c.cr3"]);
+}
+
+#[test]
+fn a_close_waits_for_the_one_write_of_a_batch() {
+    let (mut rig, results_files) = described_three();
+    rig.env.vm.analysis_apply_all_ratings();
+    rig.env.settle_holding("the ratings", &[STORE], |_| false);
+    assert_eq!(rig.env.runner.count_of(STORE), 1);
+    assert!(rig.env.vm.defer_close_for_file_action());
+    let ran = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&ran);
+    let waiter = Box::new(move || flag.store(true, Ordering::SeqCst));
+    assert!(!rig.env.vm.when_file_action_idle(waiter));
+    assert!(!ran.load(Ordering::SeqCst));
+
+    rig.env.settle();
+    assert!(ran.load(Ordering::SeqCst));
+    assert!(!rig.env.vm.defer_close_for_file_action());
+    assert_eq!(results_files.count(FsOp::WriteAtomic), 1);
+    assert_eq!(applied_ratings(&rig), ["a.cr3", "b.cr3", "c.cr3"]);
 }
 
 #[test]

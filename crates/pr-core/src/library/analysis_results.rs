@@ -242,29 +242,47 @@ impl AnalysisResults {
 
     /// Takes back what [`mark_applied`](Self::mark_applied) recorded, for a write that failed afterwards.
     pub fn mark_not_applied(&self, path: &str, keywords: bool, rating: bool) -> Result<(), StoreError> {
-        let marks = [(APPLIED_KEYWORDS, keywords), (APPLIED_RATING, rating)];
-        self.change_entry(path, |item| {
-            let mut changed = false;
-            for (name, _) in marks.into_iter().filter(|(_, clear)| *clear) {
-                if item.get(name).and_then(Value::as_bool) == Some(true) {
-                    item.insert(name.into(), false.into());
-                    changed = true;
-                }
-            }
-            changed
-        })
+        self.mark_not_applied_many(&[path.to_owned()], keywords, rating)
+    }
+
+    /// [`mark_not_applied`](Self::mark_not_applied) for every path of `paths`, in one write.
+    pub fn mark_not_applied_many(&self, paths: &[String], keywords: bool, rating: bool) -> Result<(), StoreError> {
+        self.set_marks(paths, keywords, rating, false)
     }
 
     /// Records that the keywords or the rating of the result of `path` were written to the photo. A mark is only set
     /// here; [`mark_not_applied`](Self::mark_not_applied) clears it and a new [`put`](Self::put) replaces it.
     pub fn mark_applied(&self, path: &str, keywords: bool, rating: bool) -> Result<(), StoreError> {
+        self.mark_applied_many(&[path.to_owned()], keywords, rating)
+    }
+
+    /// [`mark_applied`](Self::mark_applied) for every path of `paths`, in one write.
+    pub fn mark_applied_many(&self, paths: &[String], keywords: bool, rating: bool) -> Result<(), StoreError> {
+        self.set_marks(paths, keywords, rating, true)
+    }
+
+    /// Sets the chosen marks of the entries of `paths` to `value`; a mark that is not there counts as not set.
+    /// Writes nothing when none changes and creates nothing when there is no file.
+    fn set_marks(&self, paths: &[String], keywords: bool, rating: bool, value: bool) -> Result<(), StoreError> {
+        if paths.is_empty() || !self.store.exists() {
+            return Ok(());
+        }
+        let keys: HashSet<String> = paths.iter().map(|path| ignore_case_key(path)).collect();
         let marks = [(APPLIED_KEYWORDS, keywords), (APPLIED_RATING, rating)];
-        self.change_entry(path, |item| {
+        self.change(|list| {
             let mut changed = false;
-            for (name, _) in marks.into_iter().filter(|(_, set)| *set) {
-                if item.get(name).and_then(Value::as_bool) != Some(true) {
-                    item.insert(name.into(), true.into());
-                    changed = true;
+            for item in list
+                .iter_mut()
+                .filter(|item| path_key(item).is_some_and(|key| keys.contains(&key)))
+            {
+                let Some(item) = item.as_object_mut() else {
+                    continue;
+                };
+                for (name, _) in marks.into_iter().filter(|(_, chosen)| *chosen) {
+                    if (item.get(name).and_then(Value::as_bool) == Some(true)) != value {
+                        item.insert(name.into(), value.into());
+                        changed = true;
+                    }
                 }
             }
             changed

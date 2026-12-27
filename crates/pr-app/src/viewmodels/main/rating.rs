@@ -935,7 +935,11 @@ impl MainViewModel {
         if let Some((photo, stamp)) = &taken_back
             && not_saved.is_none()
         {
-            self.analysis_taken_back(*stamp, std::slice::from_ref(photo));
+            let (paths, keywords) = self.analysis_clear_marks(*stamp, std::slice::from_ref(photo));
+            match self.rating_batch.as_mut().filter(|_| in_batch) {
+                Some(run) => run.unmarked.extend(paths),
+                None => self.analysis_store_unmark(paths, keywords),
+            }
         }
         if let Some(not_saved) = not_saved {
             // An Undo that waited for this write would now revert something older than what was asked for.
