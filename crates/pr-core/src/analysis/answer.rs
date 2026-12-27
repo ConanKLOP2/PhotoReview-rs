@@ -129,17 +129,33 @@ struct RawDescription {
 
 fn description(text: &str) -> Option<Description> {
     let raw: RawDescription = serde_json::from_str(text).ok()?;
-    if !(1..=5).contains(&raw.rating) {
-        return None;
-    }
-    Some(Description {
-        title: clean_text(&raw.title, TITLE_CHARS),
-        caption: clean_lines(&raw.caption, CAPTION_CHARS),
-        keywords: keywords(&raw.keywords),
-        technical: clean_lines(&raw.technical, NOTE_CHARS),
-        aesthetic: clean_lines(&raw.aesthetic, NOTE_CHARS),
+    Description {
+        title: raw.title,
+        caption: raw.caption,
+        keywords: raw.keywords,
+        technical: raw.technical,
+        aesthetic: raw.aesthetic,
         rating: raw.rating,
-    })
+    }
+    .within_limits()
+}
+
+impl Description {
+    /// The description with every text cleaned and cut to the limits of an answer; `None` when the rating is not one
+    /// of 1 to 5. For an answer and for a stored result alike.
+    pub(crate) fn within_limits(&self) -> Option<Self> {
+        if !(1..=5).contains(&self.rating) {
+            return None;
+        }
+        Some(Self {
+            title: clean_text(&self.title, TITLE_CHARS),
+            caption: clean_lines(&self.caption, CAPTION_CHARS),
+            keywords: keywords(&self.keywords),
+            technical: clean_lines(&self.technical, NOTE_CHARS),
+            aesthetic: clean_lines(&self.aesthetic, NOTE_CHARS),
+            rating: self.rating,
+        })
+    }
 }
 
 /// The keywords that can be written to a photo as they are.
