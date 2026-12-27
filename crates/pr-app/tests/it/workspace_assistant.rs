@@ -278,7 +278,7 @@ fn a_yes_writes_exactly_one_change() {
         (
             AssistantRequest::Pictures(true),
             AssistantChange::Pictures(true),
-            "reduced pictures",
+            "stored AI descriptions",
         ),
         (
             AssistantRequest::Writes(true),
@@ -365,7 +365,7 @@ fn switched_off_keeps_the_other_switches_and_turning_on_names_them() {
     let question = &rig.questions()[0];
     for part in [
         r"D:\Photos",
-        "Also allowed: reduced pictures.",
+        "Also allowed: reduced pictures and stored AI descriptions.",
         "Also allowed: changes.",
     ] {
         assert!(question.contains(part), "{part}: {question}");
@@ -398,7 +398,11 @@ fn a_folder_question_names_what_is_already_allowed() {
     rig.ask(AssistantRequest::AddFolder);
 
     let question = &rig.questions()[0];
-    for part in [r"D:\Other", "Also allowed: reduced pictures.", "Also allowed: changes."] {
+    for part in [
+        r"D:\Other",
+        "Also allowed: reduced pictures and stored AI descriptions.",
+        "Also allowed: changes.",
+    ] {
         assert!(question.contains(part), "{part}: {question}");
     }
 }

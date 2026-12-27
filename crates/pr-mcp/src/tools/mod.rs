@@ -1,5 +1,6 @@
 //! Rust-only, no C# counterpart: the tools, their listing and the shape of their answers.
 
+mod analysis;
 mod collections;
 mod marks;
 mod members;
@@ -101,6 +102,7 @@ pub fn specs() -> &'static [ToolSpec] {
             photos::list_spec(),
             photos::info_spec(),
             preview::spec(),
+            analysis::spec(),
             collections::list_spec(),
             collections::get_spec(),
             marks::set_spec(),
@@ -227,6 +229,7 @@ pub(crate) fn call(
         photos::LIST_NAME => Some(photos::list_photos(services, arguments)),
         photos::INFO_NAME => Some(photos::get_photo_info(services, arguments)),
         preview::NAME => Some(preview::run(services, limits, arguments)),
+        analysis::NAME => Some(analysis::run(services, arguments)),
         collections::LIST_NAME => Some(collections::list_collections(services, arguments)),
         collections::GET_NAME => Some(collections::get_collection(services, arguments)),
         marks::SET_NAME => Some(marks::set_marks(services, limits, arguments)),
