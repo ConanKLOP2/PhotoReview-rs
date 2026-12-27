@@ -12,10 +12,11 @@ use pr_app::input::review_command::ReviewCommand;
 use pr_app::menus::edit::EditAction;
 use pr_app::viewmodels::edit::EditParam;
 use pr_app::viewmodels::main::WorkspaceStore;
-use pr_app::workspace::builder::PanelBuilder;
+use pr_app::workspace::builder::{PanelBuilder, hashed_index};
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::panels::{self, PanelAction, PanelKind, PanelSnapshot, ShellSnapshot, history};
 use pr_app::workspace::scene::{ItemKind, WidgetId};
+use pr_app::workspace::snapshot::PanelCache;
 use pr_core::edit::preset::PresetValues;
 use pr_core::edit::recipe::EditRecipe;
 use pr_core::edit::store::Fingerprint;
@@ -526,4 +527,136 @@ fn outside_develop_there_is_no_history_and_redo_does_nothing() {
     assert!(panel(&env).rows.is_empty());
     assert!(env.vm.edit_redo().is_empty());
     assert!(env.vm.edit_jump(&photo, epoch, 0, toned(0)).is_empty());
+}
+
+/// A click on the row with this item index.
+fn click(index: u32) -> Outcome {
+    Outcome::Click {
+        id: WidgetId {
+            owner: PanelKind::History.owner(),
+            index,
+        },
+        at: PointD::default(),
+        ctrl: false,
+        shift: false,
+    }
+}
+
+#[test]
+fn a_row_id_is_the_hash_of_the_photo_state_and_recipe() {
+    let (mut env, _) = two_steps();
+    let snapshot = panel(&env);
+    assert_eq!(snapshot.rows.len(), 3);
+    for row in &snapshot.rows {
+        let expected = hashed_index(&format!("{}\n{}\n{:?}", snapshot.photo, row.state, row.recipe), 1 << 31);
+        assert_eq!(snapshot.row_index(row), expected);
+    }
+    let old = snapshot.row_index(&snapshot.rows[0]);
+
+    // The kept index is the answer: the recipe is not printed again.
+    let mut copy = snapshot.rows[0].clone();
+    copy.recipe.exposure += 1;
+    assert_eq!(snapshot.row_index(&copy), old);
+
+    // Another recipe takes the place of the newest state.
+    env.vm.edit_undo();
+    env.vm.edit_adjust(-1, false);
+    let after = panel(&env);
+    assert_eq!(after.rows[0].state, snapshot.rows[0].state);
+    assert_ne!(after.rows[0].recipe, snapshot.rows[0].recipe);
+    assert_ne!(after.row_index(&after.rows[0]), old);
+    let after = PanelSnapshot::History(after);
+    assert_eq!(panels::action(&click(old), None, &after), None);
+}
+
+#[test]
+fn snapshots_compare_by_their_values_whether_or_not_the_ids_were_asked() {
+    let (env, _) = two_steps();
+    let asked = panel(&env);
+    let fresh = panel(&env);
+    for row in &asked.rows {
+        asked.row_index(row);
+    }
+    assert!(asked.rows.iter().all(history::Row::id_known));
+    assert!(!fresh.rows.iter().any(history::Row::id_known));
+    assert_eq!(asked, fresh);
+    assert_eq!(fresh, asked);
+
+    let changes: [fn(&mut history::Row); 4] = [
+        |row| row.state += 1,
+        |row| row.recipe.exposure += 1,
+        |row| row.text.push('!'),
+        |row| row.current = !row.current,
+    ];
+    for (case, change) in changes.into_iter().enumerate() {
+        let mut other = fresh.clone();
+        change(&mut other.rows[0]);
+        assert_ne!(asked, other, "case {case}");
+    }
+}
+
+#[test]
+fn a_refresh_with_an_unchanged_history_keeps_the_row_ids() {
+    let (mut env, _) = two_steps();
+    let visible = [PanelKind::History, PanelKind::Develop];
+    let shell = ShellSnapshot::default();
+    let mut cache = PanelCache::default();
+    let known = |cache: &PanelCache| -> Vec<bool> {
+        let Some(PanelSnapshot::History(snapshot)) = cache.get(PanelKind::History) else {
+            panic!("history snapshot");
+        };
+        snapshot.rows.iter().map(history::Row::id_known).collect()
+    };
+    let build = |cache: &PanelCache| {
+        let area = RectD {
+            x: 0.0,
+            y: 0.0,
+            width: 250.0,
+            height: 600.0,
+        };
+        let mut builder = PanelBuilder::new(PanelKind::History.owner(), area, "en");
+        panels::build(cache.get(PanelKind::History).expect("history slot"), &mut builder);
+    };
+    assert!(cache.refresh(&env.vm, &shell, &visible));
+    assert_eq!(known(&cache), [false; 3]);
+    build(&cache);
+    assert_eq!(known(&cache), [true; 3]);
+
+    // A drag step changes the sliders and nothing of the history.
+    let (photo, epoch) = target(&env);
+    env.vm.edit_drag(&photo, epoch, EditParam::Exposure, 50);
+    assert!(cache.refresh(&env.vm, &shell, &visible));
+    assert_eq!(cache.reads(PanelKind::History), 2);
+    assert_eq!(known(&cache), [true; 3]);
+
+    // The drag ends as a new step.
+    env.vm.edit_drag_end();
+    assert!(cache.refresh(&env.vm, &shell, &visible));
+    assert_eq!(known(&cache), [false; 4]);
+}
+
+#[test]
+fn an_equal_snapshot_under_a_new_key_is_no_change_and_is_not_read_again() {
+    let mut env = MainEnv::new();
+    let (first, _) = env.images("album", &["a.jpg"]);
+    env.open(&first);
+    settle(&mut env);
+    let visible = [PanelKind::Presets];
+    let shell = ShellSnapshot::default();
+    let mut cache = PanelCache::default();
+    assert!(cache.refresh(&env.vm, &shell, &visible));
+    let generation = cache.generation();
+    let key = panels::key(PanelKind::Presets, &env.vm.workspace_revisions());
+
+    // Outside Develop the presets show nothing, in any folder.
+    let (second, _) = env.images("other", &["b.jpg"]);
+    env.open(&second);
+    settle(&mut env);
+    assert_ne!(panels::key(PanelKind::Presets, &env.vm.workspace_revisions()), key);
+
+    assert!(!cache.refresh(&env.vm, &shell, &visible));
+    assert_eq!(cache.generation(), generation);
+    assert_eq!(cache.reads(PanelKind::Presets), 2);
+    assert!(!cache.refresh(&env.vm, &shell, &visible));
+    assert_eq!(cache.reads(PanelKind::Presets), 2);
 }
