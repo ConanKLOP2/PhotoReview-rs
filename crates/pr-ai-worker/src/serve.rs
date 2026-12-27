@@ -148,6 +148,7 @@ impl Worker<'_> {
         let spec = SessionSpec {
             env,
             model,
+            digest: Some(digest),
             device: key.device,
             threads: key.threads,
             optimized_copy: request.optimized,

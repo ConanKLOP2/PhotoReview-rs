@@ -35,6 +35,8 @@ impl Device {
 pub(crate) struct SessionSpec<'a> {
     pub(crate) env: &'a Environment,
     pub(crate) model: &'a Path,
+    /// SHA-256 of `model`, only from a caller that has just computed it and keeps the file from changing.
+    pub(crate) digest: Option<[u8; 32]>,
     pub(crate) device: Device,
     pub(crate) threads: Option<usize>,
     pub(crate) optimized_copy: bool,
@@ -130,15 +132,24 @@ fn timed(
     })
 }
 
+/// The given SHA-256 of the model, else the one `read` answers; `read` runs only without a given one.
+fn model_digest(given: Option<[u8; 32]>, read: impl FnOnce() -> Option<[u8; 32]>) -> Option<[u8; 32]> {
+    given.or_else(read)
+}
+
+fn read_digest(model: &Path) -> Option<[u8; 32]> {
+    file_digest(model).ok().map(|(_, digest)| digest)
+}
+
 /// Named by the original, the runtime build and the device kind, so a change of any of them makes a new copy.
+fn copy_name(digest: &[u8; 32], runtime: &str, device: Device) -> String {
+    format!("{}.ort-{runtime}.{}.opt.onnx", hex(digest), device.kind())
+}
+
 fn copy_path(spec: &SessionSpec<'_>) -> Option<PathBuf> {
-    let (_, digest) = file_digest(spec.model).ok()?;
+    let digest = model_digest(spec.digest, || read_digest(spec.model))?;
     let runtime = hex(&sha256(ort::info().as_bytes())[..4]);
-    Some(spec.model.with_file_name(format!(
-        "{}.ort-{runtime}.{}.opt.onnx",
-        hex(&digest),
-        spec.device.kind()
-    )))
+    Some(spec.model.with_file_name(copy_name(&digest, &runtime, spec.device)))
 }
 
 /// The stamp beside the copy holds its digest, so a damaged copy is never handed to the runtime.
@@ -200,4 +211,55 @@ pub(crate) fn open(spec: &SessionSpec<'_>, log: &mut Log) -> Result<Opened, Fail
     log.step("load the model");
     timed(spec, spec.model, GraphOptimizationLevel::Level3, None, "original")
         .map_err(|e| Failure::new(EXIT_MODEL, format!("the model does not load: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::path::PathBuf;
+
+    use pr_ai::manifest::file_digest;
+
+    use super::{Device, copy_name, model_digest, read_digest};
+
+    #[test]
+    fn the_model_is_read_only_without_a_given_digest() {
+        let reads = Cell::new(0);
+        let read = || {
+            reads.set(reads.get() + 1);
+            Some([9; 32])
+        };
+        assert_eq!(model_digest(Some([7; 32]), read), Some([7; 32]));
+        assert_eq!(reads.get(), 0);
+        assert_eq!(model_digest(None, read), Some([9; 32]));
+        assert_eq!(reads.get(), 1);
+    }
+
+    #[test]
+    fn the_read_digest_is_that_of_the_model_file() {
+        // The test program stands for a model: a file that is there and that nothing writes.
+        let model = std::env::current_exe().unwrap();
+        let (_, expected) = file_digest(&model).unwrap();
+        assert_eq!(read_digest(&model), Some(expected));
+
+        let mut absent = model.into_os_string();
+        absent.push(".absent");
+        assert_eq!(read_digest(&PathBuf::from(absent)), None);
+    }
+
+    #[test]
+    fn the_copy_is_named_by_digest_runtime_and_device() {
+        let digest = [0x0f; 32];
+        let hex = "0f".repeat(32);
+        for (device, kind) in [
+            (Device::Cpu, "cpu"),
+            (Device::DirectMl(None), "dml"),
+            (Device::DirectMl(Some(1)), "dml1"),
+        ] {
+            assert_eq!(
+                copy_name(&digest, "01234567", device),
+                format!("{hex}.ort-01234567.{kind}.opt.onnx")
+            );
+        }
+    }
 }

@@ -306,6 +306,7 @@ pub(crate) fn run(args: &Args, exe_dir: &Path) -> Result<(), Failure> {
     let spec = SessionSpec {
         env: &env,
         model,
+        digest: None,
         device,
         threads,
         optimized_copy: args.get("optimized").is_some(),
