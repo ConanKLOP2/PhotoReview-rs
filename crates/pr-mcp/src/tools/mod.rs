@@ -1,12 +1,18 @@
 //! Rust-only, no C# counterpart: the tools, their listing and the shape of their answers.
 
+mod collections;
+mod photos;
+mod preview;
 mod status;
 
 use std::sync::LazyLock;
 
 use pr_core::text::base64;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
+use crate::guard::GuardError;
+use crate::limits::Limits;
 use crate::server::Services;
 
 /// One entry of `tools/list`.
@@ -25,6 +31,27 @@ pub struct ToolSpec {
 }
 
 impl ToolSpec {
+    /// A tool that only reads.
+    fn reading(
+        name: &'static str,
+        title: &'static str,
+        description: &'static str,
+        input_schema: Value,
+        output_schema: Value,
+    ) -> Self {
+        Self {
+            name,
+            title,
+            description,
+            input_schema,
+            output_schema,
+            read_only: true,
+            destructive: false,
+            idempotent: true,
+            writes: false,
+        }
+    }
+
     pub fn listing(&self) -> Value {
         let mut listing = json!({
             "name": self.name,
@@ -49,7 +76,16 @@ impl ToolSpec {
 
 /// Every tool, in the order listed. The list does not depend on the settings.
 pub fn specs() -> &'static [ToolSpec] {
-    static TOOLS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| vec![status::spec()]);
+    static TOOLS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
+        vec![
+            status::spec(),
+            photos::list_spec(),
+            photos::info_spec(),
+            preview::spec(),
+            collections::list_spec(),
+            collections::get_spec(),
+        ]
+    });
     &TOOLS
 }
 
@@ -126,18 +162,47 @@ impl ToolReply {
     }
 }
 
-/// Arguments that do not fit the tool. The text names the field and is fixed, so no value is repeated.
+/// Why a call ends without the answer of the tool.
 #[derive(Debug)]
-pub(crate) struct BadArguments(pub(crate) &'static str);
+pub(crate) enum Stop {
+    Refused(Refusal),
+    /// Arguments that do not fit the tool. The text names the field and is fixed, so no value is repeated.
+    Arguments(&'static str),
+    /// A protocol error (-32602), with a fixed text too.
+    Params(&'static str),
+}
+
+impl From<Refusal> for Stop {
+    fn from(refusal: Refusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl From<GuardError> for Stop {
+    fn from(error: GuardError) -> Self {
+        Self::Refused(error.into())
+    }
+}
+
+/// The arguments as `T`, which refuses unknown fields; `message` says what the tool takes.
+fn parse_arguments<T: DeserializeOwned>(arguments: &Map<String, Value>, message: &'static str) -> Result<T, Stop> {
+    serde_json::from_value(Value::Object(arguments.clone())).map_err(|_| Stop::Arguments(message))
+}
 
 /// Runs the tool `name`; `None` when there is none.
 pub(crate) fn call(
     services: &Services,
+    limits: &mut Limits,
     name: &str,
     arguments: &Map<String, Value>,
-) -> Option<Result<ToolReply, BadArguments>> {
+) -> Option<Result<ToolReply, Stop>> {
     match name {
         status::NAME => Some(status::run(services, arguments)),
+        photos::LIST_NAME => Some(photos::list_photos(services, arguments)),
+        photos::INFO_NAME => Some(photos::get_photo_info(services, arguments)),
+        preview::NAME => Some(preview::run(services, limits, arguments)),
+        collections::LIST_NAME => Some(collections::list_collections(services, arguments)),
+        collections::GET_NAME => Some(collections::get_collection(services, arguments)),
         _ => None,
     }
 }

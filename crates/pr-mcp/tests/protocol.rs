@@ -6,8 +6,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use pr_core::abstractions::FileSystem;
+use pr_app::coordinators::develop::EditLook;
+use pr_app::coordinators::metadata::SettingsMetadataWriter;
+use pr_app::coordinators::reduced_picture::{ReducedPicture, ReducedPictureError, ReducedPictureSource};
+use pr_core::abstractions::{FileReplacer, FileSystem, SourceReadPriority, SystemClock};
 use pr_core::app_paths::AppPaths;
+use pr_core::settings::app_settings::EnglishSettingsTexts;
+use pr_core::sync::CancelToken;
+use pr_imaging::metadata_reader::{ExifRead, ExifReader};
 use pr_mcp::access::Access;
 use pr_mcp::guard::{Guard, GuardError};
 use pr_mcp::limits::{Limits, MonotonicClock};
@@ -23,6 +29,37 @@ const PING: &str = r#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#;
 const STATUS: &str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"photoreview_status"}}"#;
 
 const ON: &str = r#"{"version":1,"enabled":true,"allowPictures":true,"allowWrites":false,"folders":["D:\\Photos"]}"#;
+
+/// Stands for what `photoreview_status` never calls.
+struct Unused;
+
+impl FileReplacer for Unused {
+    fn is_read_only(&self, _: &Path) -> io::Result<bool> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    fn replace(&self, _: &Path, _: &Path, _: &Path) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+impl ExifReader for Unused {
+    fn read_exif(&self, _: &str, _: SourceReadPriority) -> ExifRead {
+        ExifRead::Absent
+    }
+}
+
+impl ReducedPictureSource for Unused {
+    fn render(
+        &self,
+        _: &str,
+        _: Option<EditLook>,
+        _: i32,
+        _: &CancelToken,
+    ) -> Result<ReducedPicture, ReducedPictureError> {
+        Err(ReducedPictureError::Missing)
+    }
+}
 
 struct Fixture {
     file_system: Arc<FakeFileSystem>,
@@ -44,8 +81,20 @@ impl Fixture {
 
     fn server(&self) -> Server {
         let file_system: Arc<dyn FileSystem> = self.file_system.clone();
+        let writer = SettingsMetadataWriter::new(
+            Arc::clone(&file_system),
+            Arc::new(Unused),
+            Arc::new(SystemClock),
+            self.paths.metadata_settings_file(),
+            self.paths.xmp_backup_dir(),
+        );
         Server::new(Services {
             file_system,
+            writer: Arc::new(writer),
+            exif: Arc::new(Unused),
+            pictures: Arc::new(Unused),
+            texts: Arc::new(EnglishSettingsTexts),
+            offline: Arc::new(|_: &Path| false),
             paths: self.paths.clone(),
             clock: Arc::new(|| Duration::ZERO),
         })

@@ -11,7 +11,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+pr-app.workspace = true
 pr-core.workspace = true
+pr-imaging.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
