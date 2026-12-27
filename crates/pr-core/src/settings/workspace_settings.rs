@@ -62,6 +62,7 @@ pub const SECTION_NAMES: &[&str] = &[
     "keywords",
     "assistant",
     "analysis",
+    "bursts",
 ];
 
 const _: () = assert!(SECTION_NAMES.len() <= 64);
@@ -70,7 +71,7 @@ const _: () = assert!(SECTION_NAMES.len() <= 64);
 const KNOWN_WITHOUT_MARKER: usize = 29;
 
 /// The sections that start closed while the user has not chosen.
-const INITIALLY_CLOSED: [&str; 9] = [
+const INITIALLY_CLOSED: [&str; 10] = [
     "curve",
     "mix",
     "grading",
@@ -80,6 +81,7 @@ const INITIALLY_CLOSED: [&str; 9] = [
     "models",
     "assistant",
     "analysis",
+    "bursts",
 ];
 
 /// A set of closed sections, a bit for each of [`SECTION_NAMES`].

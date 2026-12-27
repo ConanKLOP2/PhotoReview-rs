@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use pr_app::coordinators::bursts::BurstDeps;
 use pr_app::coordinators::develop::render_platform_image;
 use pr_app::coordinators::metadata::SettingsMetadataWriter;
 use pr_app::coordinators::sink_callbacks::PresentationSinkFactory;
@@ -444,6 +445,12 @@ pub fn create_main_view_model(
     if let Some(gate) = index_gate {
         let metadata = services.metadata_source()?;
         view_model.set_metadata_index(metadata.clone(), gate.clone());
+        // Rust-only: the photos taken in a row. Nothing is read until "Find bursts".
+        view_model.set_bursts(BurstDeps {
+            source: metadata.clone(),
+            gate: gate.clone(),
+            runner: Arc::new(pr_platform_win::thread_priority::LowPriorityRunner),
+        });
         // Rust-only: the library folders. Nothing is read until their panel is shown. Their index also follows the
         // moves, renames, undos and written values of this window, over the same store.
         view_model.set_library(LibraryDeps {

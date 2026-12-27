@@ -731,6 +731,8 @@ impl MainViewModel {
         // at once: the old list stays when the scan fails.
         unfiltered.merge(self.clear_library_view());
         self.library.reset();
+        // Rust-only: the runs found belong to the folder being left.
+        self.bursts.reset();
         // Rust-only (L8): another window may have changed the collections.
         self.queue_collection_op(CollectionOp::Load);
         self.folder_load_epoch += 1;

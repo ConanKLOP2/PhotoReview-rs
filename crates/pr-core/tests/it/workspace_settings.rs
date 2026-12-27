@@ -165,7 +165,7 @@ fn closed_sections_are_written_in_table_order_and_round_trip() {
     };
     let text = to_text(&value);
     assert!(
-        text.ends_with(r#","cell":180,"known":30,"closed":["navigator","curve","keywords"]}"#),
+        text.ends_with(r#","cell":180,"known":31,"closed":["navigator","curve","keywords"]}"#),
         "{text}"
     );
     save(&fs, &path, &value).expect("save");
@@ -184,7 +184,7 @@ fn closed_sections_are_written_in_table_order_and_round_trip() {
 fn unknown_names_and_damaged_closed_values_keep_the_other_fields() {
     let parse = |closed: &str| parse_text(&format!("{{\"layout\":\"workspace\",\"closed\":{closed}}}"));
     let history = WorkspaceSettings {
-        closed: Some(ClosedSections::from_names(["history", "analysis"])),
+        closed: Some(ClosedSections::from_names(["history", "analysis", "bursts"])),
         ..workspace()
     };
     assert_eq!(parse(r#"["later","history",5,null,["curve"],"History"]"#), history);
@@ -201,10 +201,15 @@ fn a_section_newer_than_the_stored_list_starts_closed() {
     };
     // Written before the list told what it knew, or a marker that is no number.
     for old in ["", r#""known":29,"#, r#""known":"30","#] {
-        assert_eq!(parse(old), ClosedSections::from_names(["curve", "analysis"]), "{old}");
+        assert_eq!(
+            parse(old),
+            ClosedSections::from_names(["curve", "analysis", "bursts"]),
+            "{old}"
+        );
     }
-    // A writer that had the section left it open.
-    assert_eq!(parse(r#""known":30,"#), ClosedSections::from_names(["curve"]));
+    // A writer that had a section left it open.
+    assert_eq!(parse(r#""known":30,"#), ClosedSections::from_names(["curve", "bursts"]));
+    assert_eq!(parse(r#""known":31,"#), ClosedSections::from_names(["curve"]));
     assert_eq!(parse(r#""known":99,"#), ClosedSections::from_names(["curve"]));
 }
 
@@ -230,7 +235,8 @@ fn a_new_install_starts_with_the_rarely_used_sections_closed() {
             "perspective",
             "models",
             "assistant",
-            "analysis"
+            "analysis",
+            "bursts"
         ]
     );
     assert!(ClosedSections::initial().contains("lens"));

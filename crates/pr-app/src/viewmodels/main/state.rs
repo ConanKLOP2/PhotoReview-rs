@@ -38,6 +38,7 @@ use super::assistant::{AssistantEvent, AssistantState};
 use super::batch::BatchState;
 use super::batch_edit::{BatchEditEvent, BatchEditState};
 use super::batch_rating::{Covers, RatingRun};
+use super::bursts::BurstsState;
 use super::collections::{CollectionsEvent, CollectionsState};
 use super::commands::{ExternalEditorLauncher, QueuedFileCommand, UndoContext};
 use super::edit::{EditEvent, EditMode};
@@ -54,6 +55,7 @@ use super::searches::{SearchesEvent, SearchesState};
 use super::versions::{VersionsEvent, VersionsState};
 use super::workspace::{WorkspaceEvent, WorkspaceState};
 use crate::coordinators::batch_files::BatchFilesEvent;
+use crate::coordinators::bursts::BurstEvent;
 use crate::coordinators::develop::{EditSource, ToneRenderer};
 use crate::coordinators::duplicate_cleanup::{DuplicateCleanupController, DuplicateCleanupEvent};
 use crate::coordinators::export::{ExportEvent, ExportSettingsEvent};
@@ -744,6 +746,8 @@ pub enum MainEvent {
     Ai(AiEvent),
     /// Rust-only: a worker of the photo analysis answered.
     Analysis(AnalysisEvent),
+    /// Rust-only: the search for photos taken in a row moved on or ended.
+    Bursts(BurstEvent),
     /// Rust-only: `mcp-settings.json` was read or written.
     Assistant(AssistantEvent),
     /// Rust-only: the versions of a photo were listed or changed.
@@ -1031,6 +1035,8 @@ pub struct MainViewModel {
     /// Rust-only: the photo analysis by a hosted model.
     pub(super) analysis: AnalysisState,
     pub(super) assistant: AssistantState,
+    /// Rust-only: the photos taken in a row.
+    pub(super) bursts: BurstsState,
     pub(super) removal: RemovalState,
 
     // ---- Rust-only (W4): the workspace layout (`workspace`) ----
@@ -1161,6 +1167,7 @@ impl MainViewModel {
             ai: AiState::default(),
             analysis: AnalysisState::default(),
             assistant: AssistantState::default(),
+            bursts: BurstsState::default(),
             removal: RemovalState::default(),
             workspace: WorkspaceState::default(),
         }
@@ -1600,6 +1607,7 @@ impl MainViewModel {
             && self.ai_idle()
             && self.analysis.idle()
             && self.assistant.is_idle()
+            && self.bursts.idle()
             && !self.workspace_outstanding()
             && self.settings_reloads_waiting == 0
             && self.pending_worker_jobs == 0
@@ -1670,6 +1678,7 @@ impl MainViewModel {
             MainEvent::Ai(event) => self.handle_ai_event(event),
             MainEvent::Analysis(event) => self.handle_analysis_event(event),
             MainEvent::Assistant(event) => self.handle_assistant_event(event),
+            MainEvent::Bursts(event) => self.handle_bursts_event(event),
             MainEvent::Versions(event) => self.handle_versions_event(event),
             MainEvent::Workspace(event) => self.handle_workspace_event(event),
             MainEvent::BatchFiles(event) => self.handle_batch_event(event),
