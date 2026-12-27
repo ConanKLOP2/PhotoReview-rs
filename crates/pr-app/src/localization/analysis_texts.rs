@@ -6,7 +6,7 @@ use pr_core::analysis::models::AnalysisModel;
 use pr_core::analysis::secret::{SecretKind, SecretProblem};
 use pr_core::analysis::transport::ApiProblem;
 
-use crate::coordinators::analysis::{ItemFailure, RunEnd, RunStage, StopReason};
+use crate::coordinators::analysis::{ItemFailure, ResultsProblem, RunEnd, RunStage, StopReason};
 
 /// The command that stores the key; it asks for the key itself.
 pub const KEY_COMMAND: &str = "cmdkey /generic:PhotoReviewRs/AnthropicApiKey /user:api /pass";
@@ -114,8 +114,19 @@ pub fn price_line(code: &str, estimate: u64) -> String {
     )
 }
 
-pub fn key_help(code: &str) -> String {
+/// Which workspace the key is used in.
+pub fn key_workspace(code: &str) -> String {
     fixed(
+        code,
+        "The key should belong to one workspace; then leave ANTHROPIC_WORKSPACE_ID unset, or set it to exactly that \
+         workspace. For a key of the whole organization, set it to a workspace id.",
+        "Khoá nên thuộc về một workspace; khi đó đừng đặt ANTHROPIC_WORKSPACE_ID, hoặc đặt đúng workspace của khoá. \
+         Nếu khoá dùng cho cả tổ chức, hãy đặt biến này là mã workspace.",
+    )
+}
+
+pub fn key_help(code: &str) -> String {
+    let help = fixed(
         code,
         "You need an API key of the Claude Console (platform.claude.com). Use is billed to that account, not to a \
          claude.ai plan; you can also set a spending limit there. Copy the command, run it in a terminal and paste the \
@@ -123,7 +134,8 @@ pub fn key_help(code: &str) -> String {
         "Bạn cần khoá API của Claude Console (platform.claude.com). Chi phí tính vào tài khoản đó, không phải gói \
          claude.ai; bạn cũng có thể đặt hạn mức chi tiêu ở đó. Hãy chép lệnh, chạy trong cửa sổ dòng lệnh và dán khoá \
          khi được hỏi. PhotoReview chỉ đọc khoá.",
-    )
+    );
+    format!("{help} {}", key_workspace(code))
 }
 
 pub fn command_not_copied(code: &str) -> String {
@@ -262,8 +274,13 @@ pub fn item_failure(code: &str, failure: ItemFailure) -> String {
         ItemFailure::Busy => busy(code),
         ItemFailure::MaybeBilled => fixed(
             code,
-            "The connection was lost. The request may have been billed.",
-            "Mất kết nối. Yêu cầu có thể đã bị tính tiền.",
+            "No answer arrived. The request may have been billed.",
+            "Không nhận được câu trả lời. Yêu cầu có thể đã bị tính tiền.",
+        ),
+        ItemFailure::StoppedMaybeBilled => fixed(
+            code,
+            "Stopped. The request may have been billed.",
+            "Đã dừng. Yêu cầu có thể đã bị tính tiền.",
         ),
         ItemFailure::NotTried => fixed(code, "The photo was not sent.", "Ảnh chưa được gửi."),
     }
@@ -297,15 +314,19 @@ fn api_problem(code: &str, problem: ApiProblem) -> String {
         ),
         ApiProblem::ModelMissing => fixed(
             code,
-            "The model is not available for this account.",
-            "Tài khoản này không dùng được model đó.",
+            "The model is not available for this account. If ANTHROPIC_WORKSPACE_ID is set, check it, or remove it for \
+             a key of one workspace.",
+            "Tài khoản này không dùng được model đó. Nếu đã đặt ANTHROPIC_WORKSPACE_ID, hãy kiểm tra, hoặc bỏ biến \
+             này nếu khoá chỉ thuộc một workspace.",
         ),
         ApiProblem::BadRequest => fixed(
             code,
             "The request was refused. Possible reasons: no credit, a spending limit, or an account without data \
-             retention, which Claude Opus 5.6 needs. Try another model.",
+             retention, which Claude Opus 5.6 needs. Try another model. If ANTHROPIC_WORKSPACE_ID is set, check it, or \
+             remove it for a key of one workspace.",
             "Yêu cầu bị từ chối. Có thể do hết tín dụng, chạm hạn mức chi tiêu, hoặc tài khoản không lưu dữ liệu trong \
-             khi Claude Opus 5.6 cần điều đó. Hãy thử model khác.",
+             khi Claude Opus 5.6 cần điều đó. Hãy thử model khác. Nếu đã đặt ANTHROPIC_WORKSPACE_ID, hãy kiểm tra, hoặc \
+             bỏ biến này nếu khoá chỉ thuộc một workspace.",
         ),
         ApiProblem::TooLarge => item_failure(code, ItemFailure::TooLarge),
         ApiProblem::Busy | ApiProblem::ServerTimeout => busy(code),
@@ -313,6 +334,31 @@ fn api_problem(code: &str, problem: ApiProblem) -> String {
             code,
             || format!("The request was refused (status {status})."),
             || format!("Yêu cầu bị từ chối (mã {status})."),
+        ),
+    }
+}
+
+fn results_problem(code: &str, problem: ResultsProblem) -> String {
+    match problem {
+        ResultsProblem::Busy => fixed(
+            code,
+            "Another window keeps analysis-results.json busy, so nothing was sent. Try again.",
+            "Cửa sổ khác đang giữ tệp analysis-results.json nên chưa gửi gì. Hãy thử lại.",
+        ),
+        ResultsProblem::Damaged => fixed(
+            code,
+            "The file analysis-results.json is damaged, so nothing was sent. Rename or remove it first.",
+            "Tệp analysis-results.json bị hỏng nên chưa gửi gì. Hãy đổi tên hoặc xoá tệp đó trước.",
+        ),
+        ResultsProblem::Newer => fixed(
+            code,
+            "The file analysis-results.json is from a newer version, so nothing was sent.",
+            "Tệp analysis-results.json thuộc phiên bản mới hơn nên chưa gửi gì.",
+        ),
+        ResultsProblem::Unreadable => fixed(
+            code,
+            "The file analysis-results.json cannot be read or written, so nothing was sent.",
+            "Không đọc hoặc ghi được tệp analysis-results.json nên chưa gửi gì.",
         ),
     }
 }
@@ -343,6 +389,12 @@ pub fn stop(code: &str, reason: StopReason, limit: u64) -> Option<String> {
             "Đã dừng sau ba lần lỗi liên tiếp.",
         ),
         StopReason::Panicked => fixed(code, "The analysis failed.", "Phân tích thất bại."),
+        StopReason::Results(problem) => results_problem(code, problem),
+        StopReason::NotStored => fixed(
+            code,
+            "A description could not be saved to analysis-results.json, so nothing more was sent.",
+            "Không lưu được mô tả vào tệp analysis-results.json nên đã dừng gửi.",
+        ),
     })
 }
 

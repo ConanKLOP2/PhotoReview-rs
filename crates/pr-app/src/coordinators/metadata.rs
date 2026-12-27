@@ -32,11 +32,13 @@ use std::mem::{Discriminant, discriminant};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 
 use pr_core::abstractions::{Clock, FileReplacer, FileStat, FileSystem, UiAction};
 use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::index::LibraryFollow;
+use pr_core::library::json_store::LOCK_HANDOVER;
 use pr_core::metadata::{
     BackupStore, BackupUsage, Flag, LabelNames, Rating, Replaced, SettingsBlock, SettingsExpected, SettingsRefusal,
     SettingsWrite, SidecarError, SidecarWriter, TargetRefusal, TextField, TextValues, WriteOutcome, XmpChange,
@@ -153,6 +155,9 @@ pub trait MetadataWriter: Send + Sync {
             rewritten: None,
         }
     }
+
+    /// Called between two writes of one worker, after one that rewrote a photo and so held the write lock for long.
+    fn give_way(&self) {}
 
     /// Writes or removes develop settings; a writer without that support fails.
     fn write_settings(&self, request: &SettingsRequest<'_>) -> Result<SettingsWrite, MetadataFailure> {
@@ -666,6 +671,13 @@ impl MetadataWriter for SettingsMetadataWriter {
             return Err(MetadataFailure::SettingsSwitchedOff);
         }
         self.sidecars(file.settings).write_settings(request)
+    }
+
+    fn give_way(&self) {
+        // The lock is polled, not queued for: taken again at once, it starves another window and the MCP server.
+        if self.lock_file.is_some() {
+            thread::sleep(LOCK_HANDOVER);
+        }
     }
 
     fn read(&self, photo: &str) -> Option<XmpMetadata> {
@@ -1511,6 +1523,11 @@ impl Queue {
         self.waiting.iter().position(|change| self.allows_change(change))
     }
 
+    /// Whether the worker takes the write lock again next.
+    fn has_runnable_write(&self) -> bool {
+        self.next_runnable().is_some() || self.next_settings().is_some()
+    }
+
     fn next_settings(&self) -> Option<usize> {
         self.settings.iter().position(|job| self.allows(&job.photo))
     }
@@ -2283,10 +2300,14 @@ fn drain(
                 Done::Read { seq, photo, values }
             }
         };
+        let rewrote = matches!(&done, Done::Write { report, .. } if report.rewritten.is_some());
         report(MetadataEvent(done));
         // Not here: a mark may wait for the index, and the next write would wait with it.
         if let Some(library) = library {
             mark_library_later(library, runner);
+        }
+        if rewrote && lock(queue).has_runnable_write() {
+            writer.give_way();
         }
     }
 }

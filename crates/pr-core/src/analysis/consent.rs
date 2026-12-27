@@ -211,10 +211,22 @@ impl AnalysisConsent {
         let sent = self.sent.get_mut(request).ok_or(ConsentRefusal::OutOfOrder)?;
         *sent = true;
         self.open = Some((request, worst));
-        Ok(AuthorizedRequest::new(
-            secret.header_value().to_owned(),
-            body.into_bytes(),
-        ))
+        Ok(
+            AuthorizedRequest::new(secret.header_value().to_owned(), body.into_bytes())
+                .in_workspace(secret.workspace()),
+        )
+    }
+
+    /// The open request is about to be sent again after an attempt that may have been billed: that attempt counts with
+    /// the most it may cost. `false` when one more attempt no longer fits the limit, or `request` is not the open one.
+    pub fn bill_attempt(&mut self, request: usize) -> bool {
+        match self.open {
+            Some((open, worst)) if open == request => {
+                self.settled = self.settled.saturating_add(worst);
+                self.spent() <= self.job.limit
+            }
+            _ => false,
+        }
     }
 
     /// Records how the open request ended. A request that is not the open one changes nothing.
@@ -338,13 +350,13 @@ mod tests {
 
     const KEY: &str = "sk-test-SENTINEL-0123";
     /// The most one description of a 1092 by 728 picture costs with Opus, and one comparison of two of them.
-    const WORST_ONE: u64 = 90_056_000;
-    const WORST_COMPARE: u64 = 174_112_000;
+    const WORST_ONE: u64 = 99_061_600;
+    const WORST_COMPARE: u64 = 191_523_200;
     /// The likely cost of one description with Opus.
     const LIKELY_ONE: u64 = 29_684_000;
     /// The most the first request may cost before the picture sizes are known: all of them squares of 1092.
-    const FIRST_ONE: u64 = 92_084_000;
-    const FIRST_COMPARE: u64 = 178_168_000;
+    const FIRST_ONE: u64 = 101_292_400;
+    const FIRST_COMPARE: u64 = 195_984_800;
     const PLENTY: u64 = 10_000_000_000;
 
     fn stat() -> FileStat {
@@ -667,10 +679,12 @@ mod tests {
         let small = Usage {
             input_tokens: 1000,
             output_tokens: 100,
+            us_inference: false,
         };
         let large = Usage {
             input_tokens: 100_000,
             output_tokens: 10_000,
+            us_inference: false,
         };
         for (outcome, spent, second) in [
             (Billing::Nothing, 0, None),
@@ -686,6 +700,32 @@ mod tests {
             assert_eq!(consent.spent(), spent, "{outcome:?}");
             assert_eq!(send(&mut consent, 1, vec![picture(1)]), second, "{outcome:?}");
         }
+    }
+
+    #[test]
+    fn an_attempt_that_may_have_been_billed_counts_beside_the_next_one() {
+        for (limit, room) in [(2 * WORST_ONE, true), (2 * WORST_ONE - 1, false)] {
+            let mut consent = yes(AnalysisKind::Describe, 1, limit);
+            assert!(!consent.bill_attempt(0), "nothing is open");
+            assert_eq!(send(&mut consent, 0, vec![picture(0)]), None);
+            assert!(!consent.bill_attempt(1));
+            assert_eq!(consent.spent(), WORST_ONE);
+            assert_eq!(consent.bill_attempt(0), room);
+            assert_eq!(consent.spent(), 2 * WORST_ONE);
+            consent.settle(0, Billing::Nothing);
+            assert_eq!(consent.spent(), WORST_ONE);
+        }
+    }
+
+    #[test]
+    fn a_request_names_the_workspace_of_the_key() {
+        let mut consent = yes(AnalysisKind::Describe, 1, PLENTY);
+        let secret = secret().with_workspace(Some("wrkspc_01AbC"));
+        let request = consent.authorize(0, vec![picture(0)], &secret).expect("authorized");
+        assert_eq!(
+            request.headers().last(),
+            Some(&("anthropic-workspace-id", "wrkspc_01AbC"))
+        );
     }
 
     #[test]

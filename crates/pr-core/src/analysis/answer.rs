@@ -100,20 +100,22 @@ fn usage(top: &Value) -> Option<Usage> {
     Some(Usage {
         input_tokens,
         output_tokens: count("output_tokens")?,
+        us_inference: usage.get("inference_geo").and_then(Value::as_str) == Some("us"),
     })
 }
 
 fn answer(kind: AnalysisKind, pictures: usize, top: &Value) -> Option<Answer> {
-    let text: String = top
+    // The asked JSON is the last text block; one before it may lead up to it.
+    let text = top
         .get("content")?
         .as_array()?
         .iter()
+        .rev()
         .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
-        .filter_map(|block| block.get("text").and_then(Value::as_str))
-        .collect();
+        .find_map(|block| block.get("text").and_then(Value::as_str))?;
     match kind {
-        AnalysisKind::Describe => description(&text).map(Answer::Description),
-        AnalysisKind::Compare => comparison(&text, pictures).map(Answer::Comparison),
+        AnalysisKind::Describe => description(text).map(Answer::Description),
+        AnalysisKind::Compare => comparison(text, pictures).map(Answer::Comparison),
     }
 }
 
@@ -233,6 +235,7 @@ mod tests {
     const USED: Option<Usage> = Some(Usage {
         input_tokens: 10,
         output_tokens: 7,
+        us_inference: false,
     });
 
     fn raw_description() -> Value {
@@ -348,8 +351,13 @@ mod tests {
             Some(Usage {
                 input_tokens: 60,
                 output_tokens: 7,
+                us_inference: false,
             })
         );
+        for (geo, us_inference) in [("us", true), ("global", false), ("US ", false)] {
+            let usage = used(json!({"input_tokens": 10, "output_tokens": 7, "inference_geo": geo}));
+            assert_eq!(usage.map(|usage| usage.us_inference), Some(us_inference), "{geo}");
+        }
         assert_eq!(
             used(json!({"input_tokens": 10, "cache_read_input_tokens": null, "output_tokens": 7})),
             USED
@@ -366,14 +374,12 @@ mod tests {
     }
 
     #[test]
-    fn text_blocks_are_joined_and_other_blocks_skipped() {
-        let text = raw_description().to_string();
-        let (first, second) = text.split_at(20);
+    fn the_last_text_block_is_read_and_other_blocks_skipped() {
         let content = json!([
             {"type": "thinking", "thinking": "{", "signature": "s"},
-            {"type": "text", "text": first},
+            {"type": "text", "text": "Here is the description."},
+            {"type": "text", "text": raw_description().to_string()},
             {"type": "new_kind", "text": "}"},
-            {"type": "text", "text": second},
         ]);
         let parsed = parse(AnalysisKind::Describe, 1, &response("end_turn", &content));
         assert!(parsed.result.is_ok(), "{:?}", parsed.result);

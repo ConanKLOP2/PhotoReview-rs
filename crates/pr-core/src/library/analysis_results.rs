@@ -212,6 +212,12 @@ impl AnalysisResults {
             .collect())
     }
 
+    /// Rewrites the file as it is, or writes an empty one, to learn before anything is paid for that a result can be
+    /// kept: a read-only file loads but cannot be replaced.
+    pub fn check_writable(&self) -> Result<(), StoreError> {
+        self.change(|_| true)
+    }
+
     /// Adds `results`, each in place of the entry of its path. Of two for one path the later one counts.
     pub fn put(&self, results: &[StoredResult]) -> Result<(), StoreError> {
         if results.is_empty() {
