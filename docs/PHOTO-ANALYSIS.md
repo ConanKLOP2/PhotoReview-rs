@@ -7,7 +7,8 @@ when you click, and it never rejects, moves or deletes.
 
 Not yet tried for real: no photo has been analysed with a valid key, and costs below are estimates. One request with an
 invalid key and a drawn test picture was sent on 2026-12-27: it was asked for, refused by the API and told as such.
-The panel was looked at in Vietnamese at 1400x860 and 100 % scaling (off, on, without a key and with a placeholder key).
+The panel was looked at in Vietnamese at 1400x860 and 100 % scaling (off, on, without a key and with a placeholder key),
+and at 1100x1000 with a made-up stored result: its title and caption were written after a question that named the old title.
 Design: [ADR](adr/ADR-D-2026-12-27-photo-analysis-api.md).
 
 ## Set it up
@@ -148,6 +149,8 @@ In `%LOCALAPPDATA%\PhotoReviewRs`: `analysis-settings.json` (on or off, model, l
 (descriptions by photo path, at most 2000, plain text, no pictures). A result is shown while the file keeps its size and
 time, and follows a rename or Move made in PhotoReview, and its Undo. Comparisons are not stored. Delete with
 **Delete this result** or **Delete all stored results**; keywords, stars, titles and captions already written stay.
+A connected [assistant](ASSISTANT-ACCESS.md) can read the stored descriptions when you allow it pictures and
+descriptions.
 
 If `analysis-results.json` cannot be used:
 

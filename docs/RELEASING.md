@@ -66,6 +66,9 @@ Before the first release with it, the owner checks by hand with the built exe: c
 once, and in each list a test folder, ask for one preview and set one rating (on copies of test photos). Also check that a
 junction below a listed folder is refused.
 
+With a real Claude Desktop connection, also: does `photoreview_status` report blocked changes (`changes_blocked`), and,
+when it does not, where does a new collection land (does the app show it, or did it go to a private copy of `AppData`)?
+
 ## Photo analysis
 
 Before the first release with it, the owner checks by hand, with their own key and consent (never done by an agent):
@@ -77,6 +80,7 @@ Before the first release with it, the owner checks by hand, with their own key a
 3. The `cmdkey` command of [photo analysis](PHOTO-ANALYSIS.md#set-it-up) stores a key the app accepts.
 4. The panel with real answers and a comparison, at 100, 150 and 200 % in English and Vietnamese.
 5. Read the price and data retention pages again.
+6. One real analysis with a valid key: compare its cost in the panel (and the month record) with what the Console shows.
 
 ## Build and verify locally
 

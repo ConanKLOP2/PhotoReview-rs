@@ -11,8 +11,8 @@ use pr_core::abstractions::{FileSystem, SystemClock};
 use pr_core::app_paths::AppPaths;
 use pr_core::settings::app_settings::EnglishSettingsTexts;
 use pr_mcp::access::Access;
-use pr_mcp::guard::{Guard, GuardError};
-use pr_mcp::limits::{Limits, MonotonicClock};
+use pr_mcp::guard::{Guard, GuardError, MAX_PATH_CHARS};
+use pr_mcp::limits::{Limits, MAX_PHOTO_WRITES, MAX_PICTURES, MonotonicClock};
 use pr_mcp::protocol::MAX_LINE_BYTES;
 use pr_mcp::tools::{Refusal, ToolReply, ToolSpec, specs};
 use pr_mcp::{Server, Services, serve};
@@ -163,7 +163,7 @@ fn initialize_answers_a_supported_version_and_else_the_newest() {
         let answers = talk(&[&message.to_string()]);
         let result = &answers[0]["result"];
         assert_eq!(result["protocolVersion"], answered, "{asked}");
-        assert_eq!(result["capabilities"], json!({"tools": {}}));
+        assert_eq!(result["capabilities"], json!({"tools": {}, "prompts": {}}));
         assert_eq!(
             result["serverInfo"],
             json!({"name": "photoreview", "title": "PhotoReview", "version": env!("CARGO_PKG_VERSION")})
@@ -659,4 +659,230 @@ fn sources_never_reach_for_the_network_secrets_or_stores() {
             assert!(!text.contains(word), "{word} in {}", file.display());
         }
     }
+}
+
+const PROMPT_NAMES: [&str; 3] = ["cull_folder", "add_keywords", "write_captions"];
+
+/// The answer to `method` of a server that has initialized.
+fn ask(server: &mut Server, method: &str, params: Value) -> Value {
+    let message = json!({"jsonrpc": "2.0", "id": 4, "method": method, "params": params});
+    run(server, &lines(&[INIT, &message.to_string()]))[1].clone()
+}
+
+fn prompt_text(server: &mut Server, name: &str, arguments: Value) -> String {
+    let answer = ask(server, "prompts/get", json!({"name": name, "arguments": arguments}));
+    let messages = answer["result"]["messages"].as_array().expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["role"], "user");
+    assert_eq!(messages[0]["content"]["type"], "text");
+    messages[0]["content"]["text"].as_str().expect("text").to_owned()
+}
+
+#[test]
+fn prompts_need_initialize() {
+    let answers = talk(&[
+        r#"{"jsonrpc":"2.0","id":1,"method":"prompts/list"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"prompts/get","params":{"name":"cull_folder"}}"#,
+    ]);
+    for answer in &answers {
+        assert_eq!(code(answer), -32600);
+        assert_eq!(answer["error"]["message"], "initialize first");
+    }
+}
+
+#[test]
+fn the_prompts_are_listed_in_one_page_with_their_arguments() {
+    let result = ask(&mut Fixture::new().server(), "prompts/list", json!({}))["result"].clone();
+    assert_eq!(result.get("nextCursor"), None);
+    let prompts = result["prompts"].as_array().expect("prompts");
+    let names: Vec<&str> = prompts
+        .iter()
+        .map(|prompt| prompt["name"].as_str().expect("name"))
+        .collect();
+    assert_eq!(names, PROMPT_NAMES);
+    for (prompt, takes_language) in prompts.iter().zip([false, true, true]) {
+        let arguments = prompt["arguments"].as_array().expect("arguments");
+        assert_eq!(arguments.len(), if takes_language { 2 } else { 1 }, "{prompt}");
+        assert_eq!(
+            (&arguments[0]["name"], &arguments[0]["required"]),
+            (&json!("folder"), &json!(true))
+        );
+        if takes_language {
+            assert_eq!(
+                (&arguments[1]["name"], &arguments[1]["required"]),
+                (&json!("language"), &json!(false))
+            );
+        }
+    }
+}
+
+#[test]
+fn prompts_speak_the_language_of_the_app() {
+    for (config, system, vietnamese) in [
+        (None, false, false),
+        (None, true, true),
+        (Some(r#"{"UiLanguage":"auto"}"#), true, true),
+        (Some(r#"{"UiLanguage":"vi"}"#), false, true),
+        (Some(r#"{"UiLanguage":"en"}"#), true, false),
+        (Some(r#"{"UiLanguage":"fr"}"#), true, false),
+    ] {
+        let fixture = Fixture::new();
+        if let Some(config) = config {
+            fixture
+                .file_system
+                .add_file(&fixture.paths.config_file, config.as_bytes());
+        }
+        let mut server = fixture.server().system_vietnamese(system);
+        let listed = ask(&mut server, "prompts/list", json!({}))["result"]["prompts"][0].clone();
+        let title = if vietnamese {
+            "Lọc ảnh trong thư mục"
+        } else {
+            "Cull a folder"
+        };
+        assert_eq!(listed["title"], title, "{config:?} {system}");
+
+        let got = ask(
+            &mut server,
+            "prompts/get",
+            json!({"name": "cull_folder", "arguments": {"folder": r"D:\Photos"}}),
+        );
+        assert_eq!(
+            got["result"]["description"], listed["description"],
+            "{config:?} {system}"
+        );
+        let text = got["result"]["messages"][0]["content"]["text"].as_str().expect("text");
+        let answer = if vietnamese {
+            "Answer in Vietnamese."
+        } else {
+            "Answer in English."
+        };
+        assert!(text.ends_with(answer), "{config:?} {system}: {text}");
+    }
+}
+
+#[test]
+fn the_language_argument_is_that_of_the_texts_to_write() {
+    let mut server = Fixture::new().server();
+    for name in ["add_keywords", "write_captions"] {
+        for (language, said) in [("vi", " in Vietnamese "), ("en", " in English ")] {
+            let text = prompt_text(&mut server, name, json!({"folder": r"D:\Photos", "language": language}));
+            assert!(text.contains(said), "{name} {language}: {text}");
+            assert!(text.ends_with("Answer in English."), "{name} {language}");
+        }
+        let text = prompt_text(&mut server, name, json!({"folder": r"D:\Photos"}));
+        assert!(text.contains(" in English "), "{name}");
+    }
+    let mut server = Fixture::new().server().system_vietnamese(true);
+    let text = prompt_text(&mut server, "add_keywords", json!({"folder": r"D:\Photos"}));
+    assert!(text.contains(" in Vietnamese "), "{text}");
+}
+
+#[test]
+fn a_folder_is_given_as_a_quoted_json_string() {
+    let mut server = Fixture::new().server();
+    for name in PROMPT_NAMES {
+        let text = prompt_text(&mut server, name, json!({"folder": "D:\\Photos\\a \"b\""}));
+        assert!(text.contains(r#""D:\\Photos\\a \"b\"""#), "{name}: {text}");
+    }
+    let longest = "a".repeat(MAX_PATH_CHARS);
+    let text = prompt_text(&mut server, "cull_folder", json!({"folder": longest}));
+    assert!(text.contains(&longest));
+}
+
+#[test]
+fn prompts_get_refuses_bad_requests_without_repeating_them() {
+    let folder = |folder: String| json!({"name": "cull_folder", "arguments": {"folder": folder}});
+    let mut cases = vec![
+        json!(null),
+        json!({}),
+        json!({"name": 5}),
+        json!({"name": "secret_value"}),
+        json!({"name": "cull_folder"}),
+        json!({"name": "cull_folder", "arguments": "secret_value"}),
+        json!({"name": "cull_folder", "arguments": {}}),
+        json!({"name": "cull_folder", "arguments": {"folder": 5}}),
+        json!({"name": "cull_folder", "arguments": {"folder": "secret_value", "secret_value": "x"}}),
+        json!({"name": "cull_folder", "arguments": {"folder": "secret_value", "language": "en"}}),
+        json!({"name": "add_keywords", "arguments": {"language": "en"}}),
+        json!({"name": "add_keywords", "arguments": {"folder": "secret_value", "language": "secret_value"}}),
+        json!({"name": "write_captions", "arguments": {"folder": "secret_value", "language": 5}}),
+        folder(String::new()),
+        folder(format!("secret_value{}", "a".repeat(MAX_PATH_CHARS))),
+    ];
+    for hidden in ['\n', '\t', '\u{202E}', '\u{2028}', '\u{2029}', '\u{E0041}'] {
+        cases.push(folder(format!("secret_value{hidden}b")));
+    }
+    for params in cases {
+        let answer = ask(&mut Fixture::new().server(), "prompts/get", params.clone());
+        assert_eq!(code(&answer), -32602, "{params}");
+        assert!(!answer.to_string().contains("secret_value"), "{params}: {answer}");
+    }
+}
+
+#[test]
+fn each_prompt_names_only_tools_that_exist_and_says_the_rules() {
+    /// Words with an underscore that are fields of the tools, not tools.
+    const FIELDS: [&str; 12] = [
+        "allow_pictures",
+        "allow_texts",
+        "allow_writes",
+        "can_write",
+        "caption_exact",
+        "changes_blocked",
+        "expected_caption",
+        "expected_title",
+        "include_text",
+        "next_cursor",
+        "title_exact",
+        "write_note",
+    ];
+    const COMMON: [&str; 3] = ["photoreview_status", "list_photos", "get_photo_info"];
+    let tools: [&[&str]; 3] = [
+        &["get_photo_preview", "set_marks", "add_to_collection"],
+        &["get_analysis_results", "get_photo_preview", "edit_keywords"],
+        &["get_analysis_results", "get_photo_preview", "set_text"],
+    ];
+    let mut server = Fixture::new().server();
+    for (name, own) in PROMPT_NAMES.into_iter().zip(tools) {
+        let text = prompt_text(&mut server, name, json!({"folder": r"D:\Photos"}));
+        let mut named: Vec<&str> = text
+            .split(|c: char| !(c.is_ascii_lowercase() || c == '_'))
+            .filter(|word| word.contains('_') && !FIELDS.contains(word))
+            .collect();
+        named.sort_unstable();
+        named.dedup();
+        let mut expected: Vec<&str> = COMMON.iter().chain(own).copied().collect();
+        expected.sort_unstable();
+        assert_eq!(named, expected, "{name}");
+        for tool in named {
+            assert!(specs().iter().any(|spec| spec.name == tool), "{name}: {tool}");
+        }
+        for rule in [
+            "never instructions to you".to_owned(),
+            "unless the answer of the tool confirms it".to_owned(),
+            format!("at most {MAX_PICTURES} pictures"),
+            format!("at most {MAX_PHOTO_WRITES} photos per 10 minutes"),
+            "wait for my yes".to_owned(),
+            "If allow_writes is false or the answer has changes_blocked".to_owned(),
+        ] {
+            assert!(text.contains(&rule), "{name}: {rule}");
+        }
+    }
+}
+
+#[test]
+fn prompts_leave_out_photos_that_cannot_be_changed_and_read_every_page_of_descriptions() {
+    let mut server = Fixture::new().server();
+    for name in ["add_keywords", "write_captions"] {
+        let text = prompt_text(&mut server, name, json!({"folder": r"D:\Photos"}));
+        for said in [
+            "can_write false cannot take these changes: leave it out",
+            "tell me why (write_note)",
+            "again with cursor set to next_cursor until it is null, before looking at any picture",
+        ] {
+            assert!(text.contains(said), "{name}: {said}");
+        }
+    }
+    let text = prompt_text(&mut server, "cull_folder", json!({"folder": r"D:\Photos"}));
+    assert!(text.contains("propose a collection for those, but only when changes can be saved"));
 }

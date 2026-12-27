@@ -1,6 +1,6 @@
 # ADR-D-2026-12-27: photo analysis through the Claude API
 
-Status: Proposed, acted on (2026-12-27, standing instruction; the choices below are not confirmed, rows P-578..P-583,
+Status: Proposed, acted on (2026-12-27, standing instruction; the choices below are not confirmed, rows P-578..P-583, P-592, P-593,
 P-585, P-588 and P-589).
 
 Rust-only: C# has no twin. User guide: [photo analysis](../PHOTO-ANALYSIS.md).
@@ -30,8 +30,14 @@ Rust-only: C# has no twin. User guide: [photo analysis](../PHOTO-ANALYSIS.md).
   does not judge sharpness.
 - Results are suggestions; a click writes them through the app's own metadata writes (with its Undo), and a question
   comes first when JPEG files would be rewritten. Nothing is rejected, moved or deleted.
-- Stored locally: `analysis-settings.json` and `analysis-results.json` (plain text, no key, picture or request). A
+- Stored locally: `analysis-settings.json`, `analysis-spending.json` and `analysis-results.json` (plain text, no key, picture or request). A
   result follows a rename or Move made in the app, and its Undo.
+- A suggested title or caption replaces a text only after a question that names it, and every write is conditional on
+  the values asked about. The button for the last run only fills empty fields and leaves out a suggestion that ends with
+  an ellipsis.
+- A month limit besides the run limit: per UTC month, what was spent, what may have been billed, the request count and
+  the open reservations (no path, text or key; 24 months). A request is reserved at its worst case before it is sent;
+  one that cannot be recorded is not sent. Other PCs and tools that use the same key are not counted.
 
 ## Known limits
 
