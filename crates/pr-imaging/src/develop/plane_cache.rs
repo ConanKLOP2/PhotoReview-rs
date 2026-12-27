@@ -1,15 +1,16 @@
 //! What the renders of the picture on screen keep so that a move of another slider does not make it again (Rust-only:
 //! no C# counterpart): the analysis planes of clarity, haze removal and surface detail, copies of the picture and its
-//! preview with their removals and spots applied, their range maps with the planes of the last ranges, and the masks of the last
-//! render with their tables. Only a render run under a
-//! [`PlaneLease`] reads or fills the cache. A render without one (prefetch, thumbnail, export) makes everything for
-//! itself and cannot push anything out.
+//! preview with their removals and spots applied, their range maps with the planes of the last ranges, the masks of the
+//! last render with their tables, and one small picture with its noise reduced before the local stages. Only a render run
+//! under a [`PlaneLease`] reads or fills the cache. A render without one (prefetch, thumbnail, export) makes everything
+//! for itself and cannot push anything out.
 
 use std::any::Any;
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pr_core::edit::local::{RangeKind, Spot};
+use pr_core::sync::CancelToken;
 
 use crate::pixels::{PixelBuffer, PixelBufferError};
 
@@ -52,6 +53,10 @@ pub(super) struct PlaneKey {
     pub(super) masked_noise: u64,
 }
 
+/// What a kept denoised picture was made of. The development of the source is part of it because the range of a mask,
+/// which decides where its noise reduction works, is taken with it.
+pub(super) type DenoisedKey = (PlaneKey, RawRecipe);
+
 /// One set of planes of any kind.
 type Set = Arc<dyn Any + Send + Sync>;
 
@@ -76,7 +81,7 @@ struct Found {
 }
 
 /// At most two sets of planes of each kind, two healed pictures (of one [`Healing`], or of spots it starts with) and two
-/// range maps (in each, the one used last at the end), and one mask stage.
+/// range maps (in each, the one used last at the end), one mask stage and one denoised picture.
 #[derive(Debug, Default)]
 pub struct PlaneCache {
     state: Mutex<State>,
@@ -96,6 +101,8 @@ struct State {
     range_planes_made: u64,
     masks: Option<MaskStage>,
     tables: u64,
+    denoised: Option<(DenoisedKey, Arc<PixelBuffer>)>,
+    denoised_made: u64,
 }
 
 impl PlaneCache {
@@ -115,6 +122,7 @@ impl PlaneCache {
         state.healed.clear();
         state.ranges.clear();
         state.masks = None;
+        state.denoised = None;
     }
 
     /// Sets held now.
@@ -159,6 +167,11 @@ impl PlaneCache {
     /// Mask tables built by the renders under a lease since the cache was made: one that was kept is not counted.
     pub fn tables_built(&self) -> u64 {
         self.lock().tables
+    }
+
+    /// Denoised pictures put into the cache since it was made: a render that found its picture adds none.
+    pub fn denoised_made(&self) -> u64 {
+        self.lock().denoised_made
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -299,6 +312,27 @@ impl PlaneLease {
         state.tables = state.tables.saturating_add(built);
     }
 
+    /// The denoised picture of `key`. One of another key is freed here, before its successor is allocated.
+    fn find_denoised(&self, key: DenoisedKey) -> Option<Arc<PixelBuffer>> {
+        let mut state = self.cache.lock();
+        if state.generation != self.generation {
+            return None;
+        }
+        let kept = state.denoised.take().filter(|(held, _)| *held == key);
+        let found = kept.as_ref().map(|(_, picture)| Arc::clone(picture));
+        state.denoised = kept;
+        found
+    }
+
+    fn keep_denoised(&self, key: DenoisedKey, picture: &Arc<PixelBuffer>) {
+        let mut state = self.cache.lock();
+        if state.generation != self.generation {
+            return;
+        }
+        state.denoised = Some((key, Arc::clone(picture)));
+        state.denoised_made = state.denoised_made.saturating_add(1);
+    }
+
     fn find<T: Any + Send + Sync>(&self, key: PlaneKey) -> Option<Arc<T>> {
         let mut state = self.cache.lock();
         if state.generation != self.generation {
@@ -329,6 +363,31 @@ impl PlaneLease {
         state.sets.push((key, set));
         state.made = state.made.saturating_add(1);
     }
+}
+
+/// A lease is on this thread.
+pub(super) fn is_leased() -> bool {
+    LEASE.with_borrow(Option::is_some)
+}
+
+/// The denoised picture of `key` from the cache leased to this thread, else from `make`; it must not be written. One
+/// made while `cancel` was canceled may be done only in part and is not kept. No lock is held while `make` runs.
+pub(super) fn denoised(
+    key: DenoisedKey,
+    cancel: &CancelToken,
+    make: impl FnOnce() -> Result<PixelBuffer, PixelBufferError>,
+) -> Result<Arc<PixelBuffer>, PixelBufferError> {
+    let Some(lease) = LEASE.with_borrow(Clone::clone) else {
+        return make().map(Arc::new);
+    };
+    if let Some(found) = lease.find_denoised(key) {
+        return Ok(found);
+    }
+    let made = Arc::new(make()?);
+    if !cancel.is_canceled() {
+        lease.keep_denoised(key, &made);
+    }
+    Ok(made)
 }
 
 /// The set of `key` from the cache leased to this thread, else from `make`. No lock is held while it runs.
