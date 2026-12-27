@@ -130,6 +130,7 @@ tool name, result and time, without paths or values.
 
 On 2026-12-27 the real `PhotoReviewMcp.exe` was driven over stdio by a small test client on temporary photos: status,
 list, filter, a preview without EXIF, marks and Vietnamese keywords on a RAW, a collection, and the refusals outside the
-folders and with each switch off. The panel was looked at in Vietnamese at 1400x860 and 100 % scaling. No Claude client
-has been connected.
+folders and with each switch off. The panel was looked at in Vietnamese at 1400x860 and 100 % scaling. Claude Code
+2.1.332 was then connected with a temporary configuration: it reported the server as connected and listed its ten tools.
+No tool was called by it, because its sign-in had expired. Claude Desktop has not been tried.
 Design: [ADR](adr/ADR-D-2026-12-27-assistant-access.md).
