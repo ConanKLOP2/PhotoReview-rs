@@ -272,7 +272,7 @@ impl MainViewModel {
                 return Err(self.set_failure_status(&text));
             }
         };
-        if !self.export_set_unchanged(asked.epoch, asked.list, &asked.selected) {
+        if !self.batch_set_unchanged(asked.epoch, asked.list, &asked.selected) {
             return Err(self.refuse_changed_merge());
         }
         let mut found = Vec::with_capacity(seen.len());
@@ -317,7 +317,7 @@ impl MainViewModel {
             return Err(self.show_merge_canceled(kind));
         }
         if self.clock.current_folder() != folder_before
-            || !self.export_set_unchanged(asked.epoch, asked.list, &asked.selected)
+            || !self.batch_set_unchanged(asked.epoch, asked.list, &asked.selected)
             || self.is_file_action_in_progress()
         {
             return Err(self.refuse_changed_merge());

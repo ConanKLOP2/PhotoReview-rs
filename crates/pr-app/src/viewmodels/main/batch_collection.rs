@@ -196,9 +196,7 @@ impl MainViewModel {
         // The dialog ran a nested loop.
         if self.is_closed
             || self.clock.current_folder() != folder_before
-            || epoch != self.folder_load_epoch
-            || list != self.catalog.structural_version()
-            || self.selected_photos() != selected
+            || !self.batch_set_unchanged(epoch, list, &selected)
             || self.batch_refused_now()
         {
             let text = self.with_ctx(|ctx| texts::list_changed(ctx.texts.code()));

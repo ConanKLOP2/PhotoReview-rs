@@ -291,6 +291,34 @@ pub(super) fn brush_load(locals: &Locals) -> (usize, usize) {
     })
 }
 
+/// Adds to `stroke` the pointer positions `from`, the press that begins it, and `to` that are far enough from the
+/// point before. `room` is how many points may still be added; true when one more was due.
+pub(super) fn append_points(
+    stroke: &mut Stroke,
+    look: &EditLook,
+    upright: (i32, i32),
+    from: Option<PointD>,
+    to: &[PointD],
+    mut room: usize,
+) -> bool {
+    for &at in from.iter().chain(to) {
+        let next = spot_point(look, upright, at);
+        if stroke
+            .points
+            .last()
+            .is_some_and(|&last| !keeps_point(last, next, stroke.radius, upright))
+        {
+            continue;
+        }
+        if room == 0 {
+            return true;
+        }
+        stroke.points.push(next);
+        room -= 1;
+    }
+    false
+}
+
 /// [`MaskTool::selected`] in the spot tool while no spot is selected.
 const NO_SPOT: usize = usize::MAX;
 
@@ -971,29 +999,14 @@ impl MainViewModel {
             .edit_recipe()
             .and_then(|recipe| recipe.locals)
             .map_or((0, 0), |locals| brush_load(&locals));
-        let mut room = if current.is_none() && stroke_count >= MAX_BRUSH_STROKES {
+        let room = if current.is_none() && stroke_count >= MAX_BRUSH_STROKES {
             0
         } else {
             MAX_BRUSH_POINTS.saturating_sub(point_count)
         };
         let drawn = stroke.points.len();
-        let mut full = false;
-        for &at in std::iter::once(&from).filter(|_| current.is_none()).chain(to) {
-            let next = spot_point(&look, upright, at);
-            if stroke
-                .points
-                .last()
-                .is_some_and(|&last| !keeps_point(last, next, stroke.radius, upright))
-            {
-                continue;
-            }
-            if room == 0 {
-                full = true;
-                break;
-            }
-            stroke.points.push(next);
-            room -= 1;
-        }
+        let start = current.is_none().then_some(from);
+        let full = append_points(&mut stroke, &look, upright, start, to, room);
         let mut result = ChangeSet::default();
         if stroke.points.len() > drawn {
             let stroke = Arc::new(stroke);

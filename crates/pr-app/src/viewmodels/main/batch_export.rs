@@ -161,13 +161,6 @@ impl MainViewModel {
         }))
     }
 
-    /// The set the question is about is still what a command would act on.
-    pub(super) fn export_set_unchanged(&self, epoch: i64, list: i32, selected: &[String]) -> bool {
-        epoch == self.folder_load_epoch
-            && list == self.catalog.structural_version()
-            && self.selected_photos() == selected
-    }
-
     pub(super) fn on_batch_export_planned(
         &mut self,
         ticket: u64,
@@ -201,7 +194,7 @@ impl MainViewModel {
             let text = self.with_ctx(|ctx| failure_reason(ctx.texts.code(), &ExportFailure::SettingsUnreadable));
             return self.set_failure_status(&text);
         };
-        if !self.export_set_unchanged(epoch, list, &selected) {
+        if !self.batch_set_unchanged(epoch, list, &selected) {
             return self.refuse_changed_export();
         }
         let Some(run) = self.export.batch.as_mut() else {
@@ -232,7 +225,7 @@ impl MainViewModel {
         // The dialog ran a nested loop.
         if cancel.is_canceled()
             || self.clock.current_folder() != folder_before
-            || !self.export_set_unchanged(epoch, list, &selected)
+            || !self.batch_set_unchanged(epoch, list, &selected)
             || self.is_file_action_in_progress()
         {
             return self.refuse_changed_export();
@@ -346,7 +339,7 @@ impl MainViewModel {
         let mut result = ChangeSet::default();
         if left.len() >= 2
             && left.len() < run.selected.len()
-            && self.export_set_unchanged(run.epoch, run.list, &run.selected)
+            && self.batch_set_unchanged(run.epoch, run.list, &run.selected)
         {
             let again: Vec<String> = run
                 .selected

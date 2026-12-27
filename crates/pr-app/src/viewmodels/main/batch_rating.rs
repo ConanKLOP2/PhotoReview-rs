@@ -138,15 +138,7 @@ impl MainViewModel {
     pub(super) fn batch_refused_now(&self) -> bool {
         self.batch_running()
             || self.rating_batch.is_some()
-            || self.is_file_action_in_progress()
-            || !self.queued_file_commands.is_empty()
-            || !self.deferred.is_empty()
-            || self.pending_open.is_some()
-            || self.folder_coordinator.pending_order()
-            || self.is_library_view_pending()
-            || self.metadata_outstanding()
-            || self.collections_outstanding()
-            || self.edit_outstanding()
+            || self.selection_export_waits()
             || self.is_exporting()
             || self.is_merging()
     }
@@ -292,9 +284,7 @@ impl MainViewModel {
         // The dialog ran a nested loop.
         if self.is_closed
             || self.clock.current_folder() != folder_before
-            || epoch != self.folder_load_epoch
-            || list != self.catalog.structural_version()
-            || self.selected_photos() != selected
+            || !self.batch_set_unchanged(epoch, list, &selected)
             || !self.rating_enabled()
             || self.batch_refused_now()
             || self.rating_targets(&selected) != targets
@@ -358,9 +348,7 @@ impl MainViewModel {
         // The dialog ran a nested loop.
         if self.is_closed
             || self.clock.current_folder() != folder_before
-            || epoch != self.folder_load_epoch
-            || list != self.catalog.structural_version()
-            || self.selected_photos() != selected
+            || !self.batch_set_unchanged(epoch, list, &selected)
             || !self.rating_enabled()
             || self.batch_refused_now()
             || self.rating_targets(&photos) != targets

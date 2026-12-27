@@ -16,19 +16,18 @@ use pr_core::edit::local::{
 use pr_core::edit::recipe::{EditRecipe, RawRecipe};
 use pr_core::sync::CancelToken;
 use pr_imaging::ai::{StepError, holes};
-use pr_imaging::develop::mask::{BrushRaster, keeps_point};
+use pr_imaging::develop::mask::BrushRaster;
 use pr_imaging::develop::render::healed_base;
 use pr_imaging::pixels::PixelBuffer;
 
 use super::ai::{AiPrepareError, Ask, Kind};
 use super::edit::{Gesture, Held};
-use super::masks::{MAX_BRUSH_STROKES, brush_load, with_locals};
+use super::masks::{MAX_BRUSH_STROKES, append_points, brush_load, with_locals};
 use super::state::{ChangeSet, MainViewModel};
 use crate::coordinators::develop::EditLook;
 use crate::input::primitives::PointD;
 use crate::localization::ai_texts::AiText;
 use crate::localization::workspace_texts::{self, WorkspaceText};
-use crate::workspace::panels::mask_overlay::spot_point;
 
 /// Picture pixels kept around the painted area in a patch, for the colour match after a change of the sensor values.
 const PATCH_RING: usize = 16;
@@ -462,7 +461,7 @@ impl MainViewModel {
         stored_strokes += strokes.len();
         stored_points += strokes.iter().map(|stroke| stroke.points.len()).sum::<usize>();
         let current = if growing { strokes.pop() } else { None };
-        let mut room = if current.is_none() && stored_strokes >= MAX_BRUSH_STROKES {
+        let room = if current.is_none() && stored_strokes >= MAX_BRUSH_STROKES {
             0
         } else {
             MAX_BRUSH_POINTS.saturating_sub(stored_points)
@@ -478,23 +477,7 @@ impl MainViewModel {
             },
             |stroke| stroke.as_ref().clone(),
         );
-        let mut full = false;
-        for &at in std::iter::once(&from).filter(|_| begins).chain(to) {
-            let next = spot_point(&look, upright, at);
-            if stroke
-                .points
-                .last()
-                .is_some_and(|&last| !keeps_point(last, next, stroke.radius, upright))
-            {
-                continue;
-            }
-            if room == 0 {
-                full = true;
-                break;
-            }
-            stroke.points.push(next);
-            room -= 1;
-        }
+        let full = append_points(&mut stroke, &look, upright, begins.then_some(from), to, room);
         let open = !stroke.points.is_empty();
         if open {
             strokes.push(Arc::new(stroke));

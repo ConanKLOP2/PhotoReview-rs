@@ -1758,52 +1758,11 @@ impl DevelopLoader {
                 }
                 Outcome::Confirmed { look } => self.confirm(&job.key, &look),
                 Outcome::Edited { look, image } => {
-                    self.confirm(&job.key, &look);
-                    if let Some(base) = base {
-                        self.remember(Entry {
-                            key: job.key.clone(),
-                            base,
-                            full: job.full,
-                            look,
-                            image: Some(image),
-                            sensor: job.sensor,
-                            raw_error: None,
-                            lens_missed: job.lens_missed,
-                            stale: false,
-                        });
-                    }
+                    self.remember_job(&job, base, look, Some(image), job.sensor, None);
                 }
-                Outcome::RenderFailed { look } => {
-                    self.confirm(&job.key, &look);
-                    if let Some(base) = base {
-                        self.remember(Entry {
-                            key: job.key.clone(),
-                            base,
-                            full: job.full,
-                            look,
-                            image: None,
-                            sensor: None,
-                            raw_error: None,
-                            lens_missed: job.lens_missed,
-                            stale: false,
-                        });
-                    }
-                }
+                Outcome::RenderFailed { look } => self.remember_job(&job, base, look, None, None, None),
                 Outcome::RawFailed { look, reason } => {
-                    self.confirm(&job.key, &look);
-                    if let Some(base) = base {
-                        self.remember(Entry {
-                            key: job.key.clone(),
-                            base,
-                            full: job.full,
-                            look,
-                            image: None,
-                            sensor: None,
-                            raw_error: Some(reason),
-                            lens_missed: job.lens_missed,
-                            stale: false,
-                        });
-                    }
+                    self.remember_job(&job, base, look, None, None, Some(reason));
                     // The picture itself, not the development of earlier values.
                     if is_current_base && let Some(current) = self.current.as_mut() {
                         current.held = true;
@@ -2289,6 +2248,32 @@ impl DevelopLoader {
             .retain(|entry| entry.key != key || !entry.stale || entry.look == *look);
         for entry in self.edits.iter_mut().filter(|entry| entry.key == key) {
             entry.stale = false;
+        }
+    }
+
+    /// A render job ended with `look`: it is confirmed and, when there is a base to keep it with, remembered.
+    fn remember_job(
+        &mut self,
+        job: &Job,
+        base: Option<PlatformImage>,
+        look: EditLook,
+        image: Option<PlatformImage>,
+        sensor: Option<SensorPicture>,
+        raw_error: Option<String>,
+    ) {
+        self.confirm(&job.key, &look);
+        if let Some(base) = base {
+            self.remember(Entry {
+                key: job.key.clone(),
+                base,
+                full: job.full,
+                look,
+                image,
+                sensor,
+                raw_error,
+                lens_missed: job.lens_missed,
+                stale: false,
+            });
         }
     }
 

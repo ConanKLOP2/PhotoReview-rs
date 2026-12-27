@@ -339,21 +339,8 @@ impl MainViewModel {
     }
 
     fn edit_batch_refused(&self) -> bool {
-        self.batch_running()
-            || self.rating_batch.is_some()
-            || self.is_file_action_in_progress()
-            || !self.queued_file_commands.is_empty()
-            || !self.deferred.is_empty()
-            || self.pending_open.is_some()
-            || self.folder_coordinator.pending_order()
-            || self.is_library_view_pending()
-            || self.metadata_outstanding()
-            || self.collections_outstanding()
-            || self.edit_outstanding()
-            || self.is_exporting()
-            || self.is_merging()
-            // Its answer is a change of one photo, which is refused while many are written.
-            || self.is_ai_running()
+        // An AI answer is a change of one photo, which is refused while many are written.
+        self.batch_refused_now() || self.is_ai_running()
     }
 
     /// Paste, its lens part, a preset or Auto with photos selected.
@@ -415,9 +402,7 @@ impl MainViewModel {
         // The dialog ran a nested loop.
         if self.is_closed
             || self.clock.current_folder() != folder_before
-            || epoch != self.folder_load_epoch
-            || list != self.catalog.structural_version()
-            || self.selected_photos() != selected
+            || !self.batch_set_unchanged(epoch, list, &selected)
             || self.edit_batch_refused()
         {
             let text = self.edit_text(batch_edit_texts::list_changed);
