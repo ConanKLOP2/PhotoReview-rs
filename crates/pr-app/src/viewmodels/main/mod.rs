@@ -35,9 +35,11 @@
 //! | `selection` | Rust-only (multi-select): the selected photos of the workspace layout |
 //! | `workspace` | Rust-only (W4): the workspace layout's module, view, panels and `workspace.json` |
 //! | `thumbnails` | Rust-only (W7): the thumbnails and badges of the workspace cells |
+//! | `features` | Rust-only: the calls into the modules of the features (`second_screen` ... `video`) |
 
 mod ai;
 mod analysis;
+mod app_backup;
 mod assistant;
 mod assistant_undo;
 mod batch;
@@ -52,6 +54,9 @@ pub mod commands;
 mod curve;
 mod edit;
 mod export;
+mod features;
+mod follow;
+mod import;
 mod keywords;
 mod library;
 mod library_roots;
@@ -60,20 +65,30 @@ mod masks;
 mod merge;
 pub mod navigation;
 pub mod notify_move;
+mod people;
+mod photo_book;
 mod photo_info;
+mod places;
+mod print;
+mod proof;
 mod range_map;
 mod rating;
 mod removal;
 pub mod rename;
 pub mod rename_prompt;
 mod searches;
+mod second_screen;
 mod selection;
 pub mod session;
 mod settings_xmp;
+mod slideshow;
+mod stacks;
 pub mod state;
 mod thumbnails;
 mod upright;
 mod versions;
+mod video;
+mod web_gallery;
 mod workspace;
 
 pub use ai::{
@@ -84,6 +99,7 @@ pub use analysis::{
     AnalysisDescriptionView, AnalysisEvent, AnalysisKeywordView, AnalysisPhotoView, AnalysisRow, AnalysisView,
     AnalysisViewState,
 };
+pub use app_backup::AppBackupEvent;
 pub use assistant::{
     AssistantChange, AssistantDeps, AssistantEvent, AssistantRequest, AssistantSaved, AssistantStore, AssistantView,
     FileAssistantStore, claude_code_command, claude_desktop_settings,
@@ -103,6 +119,9 @@ pub use collections::{CollectionDone, CollectionsEvent};
 pub use commands::{ExternalEditorBug, ExternalEditorFailure, ExternalEditorLauncher, ProcessEditorLauncher};
 pub use edit::{EditEvent, LensDatabaseInfo, LensProfileInfo, RawPanelInfo};
 pub use export::ExportDialogAsk;
+pub use features::{FeatureEvent, more_tools_menu};
+pub use follow::FollowEvent;
+pub use import::ImportEvent;
 pub use keywords::{KeywordPrompt, KeywordTarget};
 pub use library_roots::{FoundView, LibraryDeps, LibraryEvent, RootAction, RootRow, RootsView};
 pub use list_view::{MAX_LIST_PHOTOS, list_view_allows};
@@ -113,18 +132,29 @@ pub use masks::{
 };
 pub use navigation::{OpenFolderError, OpenPurpose, OwnershipRequest};
 pub use notify_move::{SinkLog, remember_move_copy_folder};
+pub use people::PeopleEvent;
+pub use photo_book::PhotoBookEvent;
 pub use photo_info::{PhotoInfoPrompt, PhotoInfoRead, PhotoInfoTarget};
+pub use places::PlacesEvent;
+pub use print::PrintEvent;
+pub use proof::ProofEvent;
 pub(crate) use range_map::HeldRangeMap;
 pub use rating::NamedApply;
 pub use removal::{FillInput, RemovalValue, removal_raw_moved};
 pub use searches::{DraftView, FoundRow, RuleField, SearchAction, SearchDone, SearchRow, SearchesEvent, SearchesView};
+pub use second_screen::SecondScreenEvent;
 pub use selection::SelectKind;
+pub use slideshow::SlideshowEvent;
+pub use stacks::StacksEvent;
 pub use state::{
     ChangeSet, FormatContextSource, ImageChangingEventArgs, MainChanges, MainEvent, MainFolderInfoLabels, MainProperty,
     MainViewModel, MainViewModelDeps, MainWorkerPort, PresentationBridge, SettingsEdit, SettingsSource, ViewerHandle,
 };
 pub use thumbnails::{
-    CellDelay, EditedThumbnail, LATER_RETRIES, PhotoBadge, ThumbnailDelay, ThumbnailFactory, ThumbnailReport,
+    CellDelay, EditedThumbnail, LATER_RETRIES, PhotoBadge, StackBadge, ThumbnailDelay, ThumbnailFactory,
+    ThumbnailReport, VideoBadge,
 };
 pub use versions::{VersionCommand, VersionsEvent, VersionsView};
+pub use video::VideoEvent;
+pub use web_gallery::WebGalleryEvent;
 pub use workspace::{Revisions, WorkspaceEvent, WorkspaceStore};

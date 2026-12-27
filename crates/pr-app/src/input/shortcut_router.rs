@@ -5,6 +5,7 @@
 use pr_core::metadata::{Flag, Label, Rating, XmpChange};
 use pr_core::settings::shortcuts::{ReviewAction, ShortcutMappings};
 
+use crate::input::feature_keys::{FeatureKey, FeatureKeySet};
 use crate::input::key_id::KeyId;
 use crate::input::primitives::KeyModifiers;
 use crate::input::review_command::{PanelToggle, ReviewCommand};
@@ -79,6 +80,8 @@ pub struct RouteState {
     pub workspace: WorkspaceKeys,
     /// Rust-only: a point of the tone curve is selected on screen: the recycle key is about it, not the photo.
     pub curve_point: bool,
+    /// Rust-only: the feature keys that are on. Empty: none of them exists.
+    pub features: FeatureKeySet,
 }
 
 impl RouteState {
@@ -97,6 +100,7 @@ impl RouteState {
             is_edit_mode: false,
             workspace: WorkspaceKeys::Off,
             curve_point: false,
+            features: FeatureKeySet::default(),
         }
     }
 }
@@ -259,6 +263,10 @@ impl ShortcutRouter {
 
         if b.fullscreen == Some(pressed) {
             return Some(ReviewCommand::FULLSCREEN);
+        }
+        // Rust-only: before the workspace keys and every Esc rule, also without a photo and in full screen.
+        if let Some(feature) = self.feature_command(key, modifiers, state) {
+            return Some(ReviewCommand::feature(feature));
         }
         // Rust-only (W4): the workspace keys come before every other rule; Classic never gets here.
         if state.workspace != WorkspaceKeys::Off
@@ -434,6 +442,42 @@ impl ShortcutRouter {
             }
         }
         None
+    }
+
+    /// Rust-only: the keys of the features that are on. Esc stops the slideshow whatever else it would do; every other
+    /// key yields to a binding of the user.
+    fn feature_command(&self, key: KeyId, modifiers: KeyModifiers, state: RouteState) -> Option<FeatureKey> {
+        let set = state.features;
+        if set.is_empty() {
+            return None;
+        }
+        let bare = modifiers == KeyModifiers::NONE;
+        let shift = modifiers == KeyModifiers::SHIFT;
+        let ctrl = modifiers == KeyModifiers::CONTROL;
+        let ctrl_shift = modifiers == KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+        let library = matches!(state.workspace, WorkspaceKeys::Loupe | WorkspaceKeys::Grid);
+        let found = match key {
+            KeyId::ESCAPE => Some(FeatureKey::SlideStop),
+            KeyId::F12 if bare && self.is_free(key) => Some(FeatureKey::SecondToggle),
+            KeyId::F12 if shift && self.is_free(key) => Some(FeatureKey::SecondMode),
+            KeyId::F12 if ctrl && self.is_free(key) => Some(FeatureKey::SecondLock),
+            KeyId::SPACE if bare && self.over_default(key) => {
+                if set.contains(FeatureKey::SlidePause) {
+                    Some(FeatureKey::SlidePause)
+                } else {
+                    Some(FeatureKey::VideoPlay)
+                }
+            }
+            KeyId::G if library && ctrl && self.is_free(key) => Some(FeatureKey::StackGroup),
+            KeyId::G if library && ctrl_shift && self.is_free(key) => Some(FeatureKey::StackUngroup),
+            KeyId::G if library && shift && self.is_free(key) => Some(FeatureKey::StackToggle),
+            KeyId::S if library && shift && self.is_free(key) => Some(FeatureKey::StackTop),
+            KeyId::OEM_COMMA if bare && self.is_free(key) => Some(FeatureKey::VideoBack),
+            KeyId::OEM_PERIOD if bare && self.is_free(key) => Some(FeatureKey::VideoForward),
+            KeyId::OEM2 if bare && self.is_free(key) => Some(FeatureKey::VideoMute),
+            _ => None,
+        };
+        found.filter(|feature| set.contains(*feature))
     }
 
     /// Rust-only (W4): the key table of the workspace (plan section 1.7). `None`: the other rules decide. `Some(None)`:
@@ -679,6 +723,7 @@ impl ShortcutRouter {
             (&mut user.zoom_in, KeyId::ADD),
             (&mut user.zoom_out, KeyId::SUBTRACT),
             (&mut user.open_folder, KeyId::O),
+            (&mut user.skip, KeyId::SPACE),
         ] {
             if *binding == Some(default) {
                 *binding = None;

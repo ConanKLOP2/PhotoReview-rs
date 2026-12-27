@@ -6,6 +6,7 @@ use std::fmt;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
+use pr_app::input::feature_keys::FeatureKeySet;
 use pr_app::input::primitives::PointD;
 use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
 use pr_app::input::shortcut_router::WorkspaceKeys;
@@ -312,7 +313,23 @@ impl ShellInputHost for MainWindowInputHost {
     }
 
     fn cancel_batch(&self) -> bool {
-        self.query(|vm| vm.cancel_batch()).unwrap_or(false)
+        if self.query(|vm| vm.cancel_batch()).unwrap_or(false) {
+            return true;
+        }
+        // Rust-only: then the features. Not `query`: what they stopped must be repainted.
+        let mut cancelled = false;
+        self.services.with_view_model(&mut |vm| {
+            cancelled = vm.cancel_features();
+            ChangeSet {
+                features: cancelled,
+                ..ChangeSet::default()
+            }
+        });
+        cancelled
+    }
+
+    fn feature_keys(&self) -> FeatureKeySet {
+        self.query(|vm| vm.feature_keys()).unwrap_or_default()
     }
 
     fn cancel_export(&self) -> bool {
@@ -494,6 +511,8 @@ impl ShellInputHost for MainWindowInputHost {
             | ReviewCommandType::MaskKey
             | ReviewCommandType::GuideKey
             | ReviewCommandType::CurveDelete => self.call(|vm| vm.apply_workspace_command(command)),
+            // Rust-only.
+            ReviewCommandType::Feature => self.call(|vm| vm.apply_feature_command(command)),
             // The viewport commands never arrive here: `ShellInput` handled them.
             ReviewCommandType::ZoomToggleActual
             | ReviewCommandType::ToggleFit

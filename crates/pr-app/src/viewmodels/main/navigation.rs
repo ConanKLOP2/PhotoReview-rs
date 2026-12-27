@@ -733,6 +733,7 @@ impl MainViewModel {
         self.library.reset();
         // Rust-only: the runs found belong to the folder being left.
         self.bursts.reset();
+        self.features_source_left();
         // Rust-only (L8): another window may have changed the collections.
         self.queue_collection_op(CollectionOp::Load);
         self.folder_load_epoch += 1;

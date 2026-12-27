@@ -92,6 +92,27 @@ pub struct PhotoBadge {
     pub edited: bool,
     /// Developed from sensor data, but the cell still shows the preview.
     pub raw_pending: bool,
+    /// The photo is part of a stack.
+    pub stack: Option<StackBadge>,
+    /// The file is a video.
+    pub video: Option<VideoBadge>,
+}
+
+/// The place of a photo in its stack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StackBadge {
+    /// The photos of the stack.
+    pub count: u16,
+    /// Which of them this one is, from 1.
+    pub position: u16,
+    pub collapsed: bool,
+}
+
+/// The cell of a video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VideoBadge {
+    /// Its length; `None` while it is not read.
+    pub seconds: Option<u32>,
 }
 
 /// What the worker did for one cell.
@@ -594,6 +615,8 @@ impl MainViewModel {
             raw_pending: look.is_some_and(|look| {
                 look.raw.is_on() && self.presenter.raw_thumbnail(path, &BaseValues::of(&look)).is_none()
             }),
+            stack: self.stack_badge(path),
+            video: self.video_badge(path),
             ..PhotoBadge::default()
         };
         if !self.rating_enabled() {

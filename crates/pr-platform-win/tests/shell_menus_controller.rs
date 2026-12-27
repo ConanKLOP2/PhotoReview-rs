@@ -130,6 +130,8 @@ struct FakeActions {
     presets: RefCell<Vec<ExportPreset>>,
     /// The workspace layout is on.
     workspace: Cell<bool>,
+    /// The entries of the features.
+    features: RefCell<Vec<MenuItemModel>>,
     /// The state the router is asked with; `None`: the trait default.
     route: Cell<Option<RouteState>>,
 }
@@ -156,6 +158,7 @@ impl FakeActions {
             export: Cell::new(false),
             presets: RefCell::new(Vec::new()),
             workspace: Cell::new(false),
+            features: RefCell::new(Vec::new()),
             route: Cell::new(None),
         }
     }
@@ -217,6 +220,12 @@ impl ContextMenuActions for FakeActions {
     }
     fn switch_layout(&self) -> ActionResult {
         self.record("SwitchLayout")
+    }
+    fn feature_menu(&self) -> Vec<MenuItemModel> {
+        self.features.borrow().clone()
+    }
+    fn apply_feature(&self, id: &str) -> ActionResult {
+        self.record(&format!("Feature:{id}"))
     }
     fn can_undo(&self) -> bool {
         self.can_undo.get()
@@ -588,6 +597,47 @@ fn the_workspace_menu_ends_with_the_way_back_to_classic() {
     env.host.choose("Workspace.Classic");
     env.controller.show(pt(1.0, 1.0));
     assert_eq!(env.actions.log(), strs(&["SwitchLayout"]));
+}
+
+// Rust-only.
+#[test]
+fn the_entries_of_the_features_end_the_menu_and_reach_the_view_model() {
+    let env = create(nothing_hidden());
+    let without = env.controller.build_model().unwrap();
+    let entry = MenuItemModel {
+        id: "Feature.Print.Run".to_owned(),
+        kind: MenuItemKind::Command,
+        text: "Print".to_owned(),
+        shortcut_text: None,
+        is_enabled: true,
+        is_checked: false,
+        children: Vec::new(),
+        automation_name: None,
+    };
+    *env.actions.features.borrow_mut() = vec![entry.clone()];
+    let mut items = env.controller.build_model().unwrap();
+    assert_eq!(items.pop(), Some(entry));
+    assert_eq!(items, without);
+
+    env.host.choose("Feature.Print.Run");
+    env.controller.show(pt(1.0, 1.0));
+    assert_eq!(env.actions.log(), strs(&["Feature:Feature.Print.Run"]));
+}
+
+// Rust-only.
+#[test]
+fn a_file_entry_of_a_feature_is_dropped_when_the_photo_changed() {
+    for (id, expected) in [
+        ("Feature.File.Print.Run", "not-run"),
+        ("Feature.Print.Run", "Feature:Feature.Print.Run"),
+    ] {
+        let env = create(nothing_hidden());
+        env.host.set(Behavior::Retarget(Some("b.jpg"), id.to_owned()));
+
+        env.controller.show(pt(1.0, 1.0));
+
+        assert_eq!(env.actions.log(), strs(&[expected]), "{id}");
+    }
 }
 
 #[test]

@@ -13,6 +13,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use fixture::{LogLevel, Rig};
+use pr_app::input::feature_keys::FeatureKey;
 use pr_app::input::key_id::KeyId;
 use pr_app::input::primitives::KeyModifiers;
 use pr_app::input::review_command::{ReviewCommand, ReviewCommandType};
@@ -212,6 +213,43 @@ fn first_press_of_a_file_action_runs() {
     rig.key_down(KeyId::DELETE, false, false);
     rig.key_down(KeyId::DELETE, true, false);
     assert_eq!(vec![ReviewCommand::RECYCLE], rig.host.commands_snapshot());
+}
+
+// Rust-only: the keys of the features.
+#[test]
+fn a_feature_key_that_is_on_reaches_the_host_and_only_the_video_steps_repeat() {
+    for (key, feature, runs) in [
+        (KeyId::OEM_PERIOD, FeatureKey::VideoForward, 2),
+        (KeyId::SPACE, FeatureKey::VideoPlay, 1),
+    ] {
+        let rig = Rig::new();
+        rig.host.features.set([feature].into_iter().collect());
+
+        assert!(rig.key_down(key, false, false).0, "{feature:?}");
+        assert!(rig.key_down(key, true, false).0, "{feature:?}");
+
+        assert_eq!(
+            vec![ReviewCommand::feature(feature); runs],
+            rig.host.commands_snapshot(),
+            "{feature:?}"
+        );
+    }
+}
+
+// Rust-only.
+#[test]
+fn a_held_escape_that_stopped_a_slideshow_does_not_close_the_window() {
+    let rig = Rig::new();
+    rig.host.features.set([FeatureKey::SlideStop].into_iter().collect());
+    assert!(rig.key_down(KeyId::ESCAPE, false, false).0);
+    rig.host.features.set(Default::default());
+
+    assert!(rig.key_down(KeyId::ESCAPE, true, false).0);
+
+    assert_eq!(
+        vec![ReviewCommand::feature(FeatureKey::SlideStop)],
+        rig.host.commands_snapshot()
+    );
 }
 
 // ---- Esc ----

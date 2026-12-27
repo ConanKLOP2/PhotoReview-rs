@@ -6,6 +6,7 @@
 
 use pr_core::metadata::{Flag, Label, Rating, XmpChange};
 
+use crate::input::feature_keys::FeatureKey;
 use crate::workspace::strip::GridKey;
 
 /// Rust-only (W4): which workspace panels a [`ReviewCommandType::TogglePanels`] command opens or closes.
@@ -172,6 +173,8 @@ pub enum ReviewCommandType {
     AutoTone = 69,
     /// Rust-only: opens or closes the spot tool of the workspace Develop.
     ToggleSpot = 70,
+    /// Rust-only: a key of a feature; `action_index` is the [`FeatureKey`] code.
+    Feature = 71,
 }
 
 impl ReviewCommandType {
@@ -236,6 +239,7 @@ impl ReviewCommandType {
                 | Self::CurveDelete
                 | Self::AutoTone
                 | Self::ToggleSpot
+                | Self::Feature
         )
     }
 
@@ -316,6 +320,27 @@ impl ReviewCommand {
             force_picker,
             ..Self::new(ReviewCommandType::CopyToFolder)
         }
+    }
+
+    /// Rust-only: a key of a feature.
+    pub fn feature(key: FeatureKey) -> Self {
+        Self {
+            action_index: key.code(),
+            ..Self::new(ReviewCommandType::Feature)
+        }
+    }
+
+    /// The key of a `Feature` command; `None` for every other command and a value out of range.
+    pub fn feature_key(self) -> Option<FeatureKey> {
+        if self.kind != ReviewCommandType::Feature {
+            return None;
+        }
+        FeatureKey::from_code(self.action_index)
+    }
+
+    /// [`ReviewCommandType::ignores_auto_repeat`], except for the feature keys that repeat.
+    pub fn ignores_auto_repeat(self) -> bool {
+        self.kind.ignores_auto_repeat() && !self.feature_key().is_some_and(FeatureKey::repeats)
     }
 
     /// Rust-only (R5a): a rating, flag or colour-label key; `advance` = show the next photo afterwards. `None` for a

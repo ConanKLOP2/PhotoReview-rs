@@ -91,6 +91,8 @@ pub fn list_view_allows(kind: ReviewCommandType) -> bool {
             | C::GridMove
             | C::CellSize
             | C::WorkspaceEscape
+            // The feature decides what it does with a list.
+            | C::Feature
             | C::ZoomToggleActual
             | C::ToggleFilterBar
             | C::ToggleBeforeAfter

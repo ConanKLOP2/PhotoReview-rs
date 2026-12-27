@@ -25,6 +25,11 @@ use pr_core::settings::app_settings::AppSettings;
 /// C# `ZoomPresetPrefix`: ids `Zoom.Preset.<percent>` (digits only, invariant culture).
 pub const ZOOM_PRESET_PREFIX: &str = "Zoom.Preset.";
 
+/// Rust-only: the ids of the entries of the features.
+const FEATURE_PREFIX: &str = "Feature.";
+/// The entries among them that act on the photo shown when the menu opened.
+const FEATURE_FILE_PREFIX: &str = "Feature.File.";
+
 /// What a command can end with: `Err` is reported with the command name and never escapes `show`.
 pub type ActionResult = Result<(), Box<dyn Error>>;
 
@@ -150,6 +155,14 @@ pub trait ContextMenuActions {
     }
     /// Rust-only (workspace plan): `MainViewModel::switch_layout`.
     fn switch_layout(&self) -> ActionResult {
+        Ok(())
+    }
+    /// Rust-only: `MainViewModel::feature_menu`, the "More tools" entries of the features. Default: none.
+    fn feature_menu(&self) -> Vec<MenuItemModel> {
+        Vec::new()
+    }
+    /// Rust-only: `MainViewModel::apply_feature` for one entry of [`feature_menu`](Self::feature_menu).
+    fn apply_feature(&self, _id: &str) -> ActionResult {
         Ok(())
     }
     /// C# `ReportActionFailed(actionName, exception)`.
@@ -285,6 +298,7 @@ impl ContextMenuController {
         if let Some(language) = self.actions.workspace_menu() {
             items.extend(workspace::entries(&language));
         }
+        items.extend(self.actions.feature_menu());
         Ok(items)
     }
 
@@ -338,6 +352,9 @@ impl ContextMenuController {
     /// Commands marked guarded in the C# switch report their own failure (`report_action_failed(zoom_action_name, error)`) and return `Ok`.
     pub fn execute(&self, id: &str) -> ActionResult {
         let actions = &*self.actions;
+        if id.starts_with(FEATURE_PREFIX) {
+            return self.run(|| actions.apply_feature(id));
+        }
         // Cloned out first: the action re-enters the window.
         let library = self
             .library_target
@@ -463,6 +480,7 @@ fn acts_on_a_file(id: &str) -> bool {
             | rating::ADD_KEYWORDS_ID
             | rating::APPLY_TEMPLATE_ID
     ) || id.starts_with(EXTERNAL_EDITOR_OPEN_PREFIX)
+        || id.starts_with(FEATURE_FILE_PREFIX)
 }
 
 /// Sets the open flag and clears it again when dropped (C# `try`/`finally`).

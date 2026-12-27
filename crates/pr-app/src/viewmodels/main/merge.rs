@@ -112,6 +112,10 @@ impl MainViewModel {
         if self.is_ai_running() {
             return self.show_ai_waits();
         }
+        // A job of a feature.
+        if self.other_heavy_job() {
+            return self.show_operation_busy();
+        }
         if self.batch_refused_now() {
             return self.show_operation_busy();
         }

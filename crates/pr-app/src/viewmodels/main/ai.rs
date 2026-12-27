@@ -792,7 +792,7 @@ impl MainViewModel {
         self.ai.noise_asked = ask.kind.is_noise();
         let refusal = if self.ai.busy.is_some() {
             Some(AiRefusal::Busy)
-        } else if self.is_exporting() || self.is_merging() || self.batch_edit_running() {
+        } else if self.is_exporting() || self.is_merging() || self.batch_edit_running() || self.features_heavy() {
             Some(AiRefusal::AppBusy)
         } else {
             None
@@ -960,7 +960,7 @@ impl MainViewModel {
                 (AiRequest::Noise(request), None)
             }
         };
-        let app_busy = self.is_exporting() || self.is_merging() || self.batch_edit_running();
+        let app_busy = self.is_exporting() || self.is_merging() || self.batch_edit_running() || self.features_heavy();
         let Some(setup) = &self.ai.setup else {
             return changed;
         };
