@@ -1,0 +1,45 @@
+# ADR-D-2026-12-27: access for an AI assistant (MCP)
+
+Status: Proposed, acted on (2026-12-27, standing instruction; the choices below are not confirmed, rows P-573..P-577,
+P-584, P-586 and P-587).
+
+Rust-only: C# has no twin. User guide: [assistant access](../ASSISTANT-ACCESS.md).
+
+## Decision
+
+- A separate process, `PhotoReviewMcp.exe` (crate `pr-mcp`), serves the assistant over stdio; the app does not host a
+  server.
+- JSON-RPC is written by hand, for the handshake of MCP 2025-11-25 and 2025-06-18; `server/discover` answers
+  "method not found". The `rmcp` crate is not used: it brings tokio and needs Rust 1.88, above the declared 1.86.
+- The app owns `mcp-settings.json`. Access, pictures and changes are three switches, all off, and the folder list comes
+  only from that file, read at every call. There is no folder argument on the command line.
+- The server writes `.xmp` sidecars and `collections.json` only, never a JPEG; it cannot delete, move or rename a photo.
+  Its changes are not in the app's Undo.
+- Previews carry the saved edits and are refused when the edit cannot be read or drawn. They are encoded from pixels,
+  without metadata.
+- The server code makes no network call and reads no API key. It does link `winhttp.dll` through the shared libraries.
+- Limits per process: 60 pictures and 300 photos written to per 10 minutes, at most 50 paths in a changing call.
+- The app and the server hold one lock file, `metadata-write.lock`, around each sidecar or JPEG metadata write; after
+  5 s the write fails as busy. A collection without any member can be added to. After rewriting a JPEG with another
+  write waiting, the app pauses 20 ms so that the other process gets the lock.
+- One spelling per file: below a listed folder, 8.3 short names and junctions or symbolic links are refused, because
+  saved edits, collection members and sidecar names go by the spelling the app browses. A path with hidden characters
+  is left out or refused, never altered.
+- A collection member in a folder whose links lead outside the listed folders does not exist for the client. Each parent
+  folder is resolved once per call.
+
+## Known limits and accepted risks
+
+- A change made by the assistant cannot be taken back with Ctrl+Z. Each reply holds the previous values and replaced
+  `.xmp` files are backed up within the size limit of the backup folder.
+- The app shows a change only when it reads the photo again.
+- A rename or move in the app while the server writes can leave an orphan `.xmp`.
+- Another program does not know the lock. A process killed during a swap can leave a `.tmp` or `<sidecar>.<hex>.old`.
+- What a tool returns goes to the connected app, which may send it to its provider and may save it.
+- The folder list is a boundary this server keeps, not a sandbox for the AI app.
+- A link below a listed folder cannot be opened under its own name, also when it points inside. `list_photos` still
+  names a linked or hidden-character subfolder, the latter under a cleaned name that does not open.
+- The path repeated in a refusal is cleaned, so a refused path with hidden characters can read like another one.
+- A member that is itself a file link is still listed by name in its collection.
+- The real program was driven over stdio by a small test client on temporary photos (2026-12-27), and the panel looked
+  at in Vietnamese at 1400x860 and 100 %. No Claude client has been connected.

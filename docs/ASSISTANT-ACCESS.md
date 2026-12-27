@@ -30,9 +30,11 @@ closed.
 1. **Turn on…** and confirm.
 2. **Add folder…** for each folder the assistant may see, with its subfolders (at most 32; not a whole drive).
 3. **Give reduced pictures** only if the assistant should look at the photos themselves.
-4. **Allow rating and keyword changes** only when you want it to change things; this covers collections too.
+4. **Allow rating and keyword changes** only when you want it to change things; this covers collections too. While
+   ratings are off in the app, the panel says that marks and keywords cannot be changed yet.
 
-A change in the panel applies to the next call; the AI app need not be restarted. The settings are in
+The listed folders and their **Remove** buttons are shown while access is off too, so a folder can be taken out without
+turning access on. A change in the panel applies to the next call; the AI app need not be restarted. The settings are in
 `%LOCALAPPDATA%\PhotoReviewRs\mcp-settings.json`, which only the app writes.
 
 ## Connect an AI app
@@ -63,6 +65,19 @@ tray) and start it again.
 No `.mcp.json` is committed to this repository. `PhotoReviewMcp.exe check` in a terminal prints one line ending in `ok`
 when the program can start.
 
+## Paths and collections
+
+- A path is a plain absolute path on a drive. Below a listed folder it must use the real names: a short (8.3) name, or
+  a junction or symbolic link below the folder, is answered with `bad_path`, even when it points inside the folder. The
+  listed folder itself may be a link.
+- A path with hidden characters (control characters, text-direction overrides and isolates, tag characters other than
+  the England, Scotland and Wales flags, or a variation selector with nothing to vary) is not given out. `list_photos`
+  and `get_collection` leave it out and say how many in `left_out`; a request that names it gets `bad_path`; a listed
+  folder of this kind is not named by `photoreview_status`.
+- A collection shows only members in the listed folders whose folder does not lead outside them through a link. A
+  collection with no such member does not exist for the assistant, also when it asks to add or remove photos. Creating
+  one under its name answers `name_taken`, only when the call names a usable photo and counts against the write limit.
+
 ## What leaves the PC
 
 - What a tool returns (file names, paths, ratings, keywords, collections, camera data and, if allowed, pictures) goes to
@@ -85,6 +100,12 @@ when the program can start.
   changing call takes at most 50 paths.
 - Files that are only in the cloud are not opened.
 - Folders on mapped drives work; network paths (`\\server\share`) do not.
+- The app and the server take turns on metadata files; other programs do not, and a move or rename in the app during a
+  change can leave an `.xmp` behind.
+- Names are cleaned of hidden characters for display. So a subfolder with such a name is listed by `list_photos` under a
+  name that does not open, and the path repeated in a refusal can look like the path of another file.
+- A photo that is itself a link to another name is listed by `list_photos`, but its values cannot be read and it cannot
+  be opened.
 
 ## Problems
 
@@ -94,7 +115,21 @@ when the program can start.
 | `pictures_off`, `writes_off` | Tick the matching box in the panel. |
 | `ratings_off` | Turn ratings on in the app. |
 | `outside_folders` | Add the folder in the panel, or ask for a path inside a listed one. |
+| `bad_path` | Give the real path: no short name, link below the folder or hidden character. |
+| `name_taken` | Choose another collection name. |
 | `rate_limited` | Wait for the time named in the message, or ask for less. |
+| `no_sidecar` | The server has no `.xmp` it may write for this photo. A JPEG without a RAW can be rated in PhotoReview with writing into JPEG files on. PhotoReview cannot rate a DNG, TIFF, PNG or HEIC either (except a DNG shown as one photo with its JPEG: saved into the JPEG, same switch); use a collection. |
+| `value_in_jpeg` | The value to remove is inside the JPEG, which the server never changes; change it in PhotoReview. |
+| `busy` | Another program is writing the file; try again. |
+| `stranded` | An `.xmp` was not saved safely; look for a copy under a temporary name beside the photo before retrying. |
 
 Claude Desktop writes its MCP logs to `%APPDATA%\Claude\logs`. The server writes one line per call to its error output:
 tool name, result and time, without paths or values.
+
+## What has been tried
+
+On 2026-12-27 the real `PhotoReviewMcp.exe` was driven over stdio by a small test client on temporary photos: status,
+list, filter, a preview without EXIF, marks and Vietnamese keywords on a RAW, a collection, and the refusals outside the
+folders and with each switch off. The panel was looked at in Vietnamese at 1400x860 and 100 % scaling. No Claude client
+has been connected.
+Design: [ADR](adr/ADR-D-2026-12-27-assistant-access.md).
