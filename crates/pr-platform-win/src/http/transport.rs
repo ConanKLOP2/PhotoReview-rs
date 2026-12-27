@@ -8,6 +8,7 @@ use super::policy::{
 };
 use pr_core::sync::CancelToken;
 use pr_core::updates::checker::{HttpBody, HttpError, HttpRequest, HttpRequestError, HttpResponse, HttpTransport};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
@@ -105,6 +106,8 @@ struct CallbackState {
     tx: mpsc::Sender<Event>,
     // Stable buffer owned by the callback's Arc through final close, even after a timed-out read.
     buffer: Mutex<Box<[u8; READ_SIZE]>>,
+    // The body of a POST: WinHTTP may read it until the send completes or the handle is closed.
+    upload: Option<Arc<[u8]>>,
 }
 // SAFETY: WinHTTP supplies the registered Arc context and status-specific buffers. Its last
 // HANDLE_CLOSING notification is serialized after all other callbacks for the same request.
@@ -299,6 +302,27 @@ struct Exchange {
     rx: mpsc::Receiver<Event>,
     deadline: Arc<Deadline>,
 }
+/// What is sent. A POST carries no cookies; `headers` are complete CRLF lines.
+enum Call<'a> {
+    Get {
+        download_headers: Option<&'a str>,
+    },
+    Post {
+        headers: &'a str,
+        body: Arc<[u8]>,
+        progress: &'a Cell<Progress>,
+    },
+}
+/// How far a POST got; what its failure means depends on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Progress {
+    /// `WinHttpSendRequest` was not called.
+    NotCalled,
+    /// The send was started and has not completed.
+    Sending,
+    /// The whole request was handed to the connection.
+    Sent,
+}
 // One cookie container per exchange and proxy configuration, retained over redirects. A new
 // manual check starts with an empty pool, like the C# using(new HttpClient()) scope.
 type SessionPool = BTreeMap<(u32, Option<Vec<u16>>), Arc<Handle>>;
@@ -308,7 +332,7 @@ impl Exchange {
         input: &HttpRequest,
         deadline: Arc<Deadline>,
         sessions: &mut SessionPool,
-        download_headers: Option<&str>,
+        call: Call<'_>,
     ) -> Result<Self, HttpError> {
         let remaining = deadline.remaining()?;
         let agent = wide(&input.user_agent)?;
@@ -374,7 +398,10 @@ impl Exchange {
         let request = Handle::new(unsafe {
             WinHttpOpenRequest(
                 connection.raw(),
-                w!("GET"),
+                match call {
+                    Call::Get { .. } => w!("GET"),
+                    Call::Post { .. } => w!("POST"),
+                },
                 PCWSTR(url.path.as_ptr()),
                 w!("HTTP/1.1"),
                 PCWSTR::null(),
@@ -390,7 +417,7 @@ impl Exchange {
             // SAFETY: live request, option expects and copies one DWORD.
             unsafe { WinHttpSetOption(Some(request.raw()), option, Some(&value.to_ne_bytes())) }.map_err(win_error)?;
         }
-        if download_headers.is_some() {
+        if !matches!(call, Call::Get { download_headers: None }) {
             // SAFETY: live request, option expects and copies one DWORD.
             unsafe {
                 WinHttpSetOption(
@@ -401,10 +428,26 @@ impl Exchange {
             }
             .map_err(win_error)?;
         }
+        if matches!(call, Call::Post { .. }) {
+            // The wait for the response headers has a limit of its own, 90 s unless set.
+            // SAFETY: live request, option expects and copies one DWORD.
+            unsafe {
+                WinHttpSetOption(
+                    Some(request.raw()),
+                    WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT,
+                    Some(&milliseconds.unsigned_abs().to_ne_bytes()),
+                )
+            }
+            .map_err(win_error)?;
+        }
         let (tx, rx) = mpsc::channel();
         let state = Arc::new(CallbackState {
             tx,
             buffer: Mutex::new(Box::new([0; READ_SIZE])),
+            upload: match &call {
+                Call::Get { .. } => None,
+                Call::Post { body, .. } => Some(body.clone()),
+            },
         });
         // SAFETY: SDK callback signature; callback never unwinds, context is initially absent.
         let previous = unsafe {
@@ -440,22 +483,35 @@ impl Exchange {
             deadline,
         };
         exchange.deadline.remaining()?;
-        let more = download_headers.unwrap_or_default();
+        let (more, progress) = match call {
+            Call::Get { download_headers } => (download_headers.unwrap_or_default(), None),
+            Call::Post { headers, progress, .. } => (headers, Some(progress)),
+        };
         let headers = wide(&format!("Accept: {}\r\n{more}", input.accept))?;
-        // SAFETY: live request; header slice is copied, no optional upload buffer; context stays live.
+        let upload = exchange.state.upload.as_deref().unwrap_or_default();
+        let length = u32::try_from(upload.len()).map_err(|_| other("HTTP request body too large"))?;
+        let optional = (!upload.is_empty()).then(|| upload.as_ptr().cast::<c_void>());
+        if let Some(progress) = progress {
+            progress.set(Progress::Sending);
+        }
+        // SAFETY: live request; header slice is copied. The upload buffer of `length` bytes belongs to the callback
+        // state, which lives until HANDLE_CLOSING, so it outlasts the send even after a timeout; context stays live.
         unsafe {
             WinHttpSendRequest(
                 exchange.request.raw(),
                 Some(&headers[..headers.len() - 1]),
-                None,
-                0,
-                0,
+                optional,
+                length,
+                length,
                 context,
             )
         }
         .map_err(win_error)?;
         if !matches!(exchange.deadline.wait(&exchange.rx)?, Event::Sent) {
             return Err(other("unexpected send completion"));
+        }
+        if let Some(progress) = progress {
+            progress.set(Progress::Sent);
         }
         // SAFETY: send completed, request live, reserved parameter null.
         unsafe { WinHttpReceiveResponse(exchange.request.raw(), null_mut()) }.map_err(win_error)?;
@@ -565,7 +621,8 @@ impl HttpTransport for WinHttpTransport {
             if !url.https && !url.loopback {
                 return Err(other("HTTPS required; HTTP allowed only for numeric loopback tests"));
             }
-            let exchange = Exchange::open(&url, request, deadline.clone(), &mut sessions, None)?;
+            let call = Call::Get { download_headers: None };
+            let exchange = Exchange::open(&url, request, deadline.clone(), &mut sessions, call)?;
             let (status, headers) = exchange.headers()?;
             let next = headers
                 .iter()
@@ -617,7 +674,10 @@ pub(super) fn get_once(
     if !url.https && !url.loopback {
         return Err(other("HTTPS required; HTTP allowed only for numeric loopback tests"));
     }
-    let exchange = Exchange::open(&url, request, deadline, &mut SessionPool::new(), Some(headers))?;
+    let call = Call::Get {
+        download_headers: Some(headers),
+    };
+    let exchange = Exchange::open(&url, request, deadline, &mut SessionPool::new(), call)?;
     let (status, received) = exchange.headers()?;
     let headers: Vec<(String, String)> = received
         .into_iter()
@@ -637,6 +697,45 @@ pub(super) fn get_once(
         status,
         headers,
         content_length,
+        body: Box::new(Body {
+            exchange: Some(exchange),
+        }),
+    })
+}
+
+/// One POST: no redirect followed, no cookies, `headers` (complete CRLF lines) added; `step` bounds each wait and
+/// `total` the whole exchange, the reading of the body included. `progress` says how far the send got.
+pub(super) fn post_once(
+    request: &HttpRequest,
+    headers: &str,
+    body: Arc<[u8]>,
+    step: Duration,
+    total: Duration,
+    cancel: &CancelToken,
+    progress: &Cell<Progress>,
+) -> Result<HttpResponse, HttpError> {
+    let deadline = Arc::new(Deadline {
+        started: Instant::now(),
+        total,
+        cancel: cancel.clone(),
+        step: Some(step),
+    });
+    deadline.remaining()?;
+    let url = Url::parse(&request.url)?;
+    if !url.https && !url.loopback {
+        return Err(other("HTTPS required; HTTP allowed only for numeric loopback tests"));
+    }
+    let call = Call::Post {
+        headers,
+        body,
+        progress,
+    };
+    let exchange = Exchange::open(&url, request, deadline, &mut SessionPool::new(), call)?;
+    let (status, headers) = exchange.headers()?;
+    Ok(HttpResponse {
+        status,
+        headers,
+        content_length: None,
         body: Box::new(Body {
             exchange: Some(exchange),
         }),
