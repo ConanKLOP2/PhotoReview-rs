@@ -794,6 +794,8 @@ fn visible_panels_follow_module_layout_and_flags() {
             P::Filters,
             P::Searches,
             P::Bursts,
+            P::Places,
+            P::People,
             P::Export,
             P::Histogram,
             P::Rating,
@@ -812,6 +814,8 @@ fn visible_panels_follow_module_layout_and_flags() {
     let in_develop = shown(&develop, 1024.0);
     assert!(in_develop.contains(&P::Presets) && in_develop.contains(&P::Develop));
     assert!(!in_develop.contains(&P::Folders) && !in_develop.contains(&P::Details));
+    assert!(in_develop.contains(&P::Proof) && in_develop.contains(&P::Calibration));
+    assert!(!in_develop.contains(&P::Places) && !in_develop.contains(&P::People));
 
     // Only one panel fits: Library keeps the left one; under 634 neither.
     assert!(!shown(&library, 700.0).contains(&P::Details));
@@ -1053,15 +1057,19 @@ fn the_default_closed_sections_start_no_worker() {
         closed,
         [
             PanelKind::Bursts,
+            PanelKind::Places,
+            PanelKind::People,
             PanelKind::Curve,
             PanelKind::ColourMix,
             PanelKind::Grading,
+            PanelKind::Calibration,
             PanelKind::Lens,
             PanelKind::Geometry,
             PanelKind::Perspective,
             PanelKind::AiModels,
             PanelKind::Analysis,
             PanelKind::Assistant,
+            PanelKind::Proof,
         ]
     );
     assert_eq!(ui.closed(), ClosedSections::initial());

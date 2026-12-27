@@ -175,6 +175,22 @@ pub mod exe_resources;
 #[cfg(all(windows, feature = "test-support"))]
 pub mod ui_driver;
 
+// Rust-only: the colour profile of a display.
+#[cfg(windows)]
+pub mod display_profile;
+
+// Rust-only: printing and what long output jobs need.
+#[cfg(windows)]
+pub mod output;
+
+// Rust-only: the window of the second screen.
+#[cfg(windows)]
+pub mod shell_second;
+
+// Rust-only: video through Media Foundation.
+#[cfg(windows)]
+pub mod video;
+
 // Rust-only: replace a file keeping its NTFS metadata (XMP sidecars).
 #[cfg(windows)]
 pub mod file_replacer;

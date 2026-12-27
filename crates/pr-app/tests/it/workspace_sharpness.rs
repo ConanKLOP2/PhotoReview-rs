@@ -214,6 +214,7 @@ fn both_panels_are_in_develop_between_the_curve_and_the_geometry_only() {
         PanelKind::Grading,
         PanelKind::Sharpness,
         PanelKind::Effects,
+        PanelKind::Calibration,
         PanelKind::Lens,
         PanelKind::Geometry,
     ];

@@ -19,6 +19,7 @@ pub mod gray;
 pub mod pano_geometry;
 pub mod plan;
 mod pyramid;
+pub mod radiance;
 pub mod seam;
 pub mod warp;
 

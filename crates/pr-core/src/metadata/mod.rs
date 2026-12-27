@@ -9,6 +9,7 @@
 //! Nothing was checked against a real Lightroom Classic.
 
 mod crs;
+pub mod gps;
 mod jpeg_writer;
 mod jpeg_xmp;
 mod keywords;

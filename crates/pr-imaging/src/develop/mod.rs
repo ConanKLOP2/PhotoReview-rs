@@ -19,6 +19,8 @@
 pub mod analysis;
 pub mod auto;
 pub mod blemish;
+pub mod calibrate;
+pub mod camera_profile;
 pub mod color;
 pub mod detail;
 pub mod geometry;
