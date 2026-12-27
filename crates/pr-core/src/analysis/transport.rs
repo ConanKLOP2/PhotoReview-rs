@@ -39,12 +39,22 @@ const MAX_REQUEST_ID_CHARS: usize = 100;
 /// A request the user said yes to. `Debug` shows neither the key nor the pictures.
 pub struct AuthorizedRequest {
     key: String,
+    workspace: Option<String>,
     body: Vec<u8>,
 }
 
 impl AuthorizedRequest {
     pub(crate) fn new(key: String, body: Vec<u8>) -> Self {
-        Self { key, body }
+        Self {
+            key,
+            workspace: None,
+            body,
+        }
+    }
+
+    pub(crate) fn in_workspace(mut self, workspace: Option<&str>) -> Self {
+        self.workspace = workspace.map(str::to_owned);
+        self
     }
 
     pub fn url(&self) -> &str {
@@ -52,11 +62,15 @@ impl AuthorizedRequest {
     }
 
     pub fn headers(&self) -> Vec<(&'static str, &str)> {
-        vec![
+        let mut headers = vec![
             ("x-api-key", self.key.as_str()),
             ("anthropic-version", API_VERSION),
             ("content-type", "application/json"),
-        ]
+        ];
+        if let Some(workspace) = &self.workspace {
+            headers.push(("anthropic-workspace-id", workspace.as_str()));
+        }
+        headers
     }
 
     pub fn body(&self) -> &[u8] {
@@ -110,7 +124,8 @@ pub enum Verdict {
     Retry {
         after: Duration,
     },
-    /// Give this request up and go on. After [`ApiProblem::ServerTimeout`] it is unknown whether it is billed.
+    /// Give this request up and go on. After [`ApiProblem::ServerTimeout`] it is unknown whether it is billed; see
+    /// also [`may_be_billed`].
     SkipPhoto(ApiProblem),
     /// Send nothing more.
     Stop(ApiProblem),
@@ -141,7 +156,8 @@ pub fn judge(response: &ApiResponse, attempt: u32) -> Verdict {
     if holds("/error/details/error_code", "enforced_spend_limit_reached") {
         return Verdict::Stop(ApiProblem::SpendLimit);
     }
-    if response.status == 504 || holds("/error/type", "timeout_error") {
+    // 520, 522 and 524 come from a gateway that gave up on the server, as 504 does.
+    if matches!(response.status, 504 | 520 | 522 | 524) || holds("/error/type", "timeout_error") {
         return Verdict::SkipPhoto(ApiProblem::ServerTimeout);
     }
     match response.status {
@@ -155,6 +171,12 @@ pub fn judge(response: &ApiResponse, attempt: u32) -> Verdict {
         408 | 409 | 429 | 500.. => again(response, attempt),
         other => Verdict::Stop(ApiProblem::Other(other)),
     }
+}
+
+/// Whether a request answered with this status may have been billed all the same: a server error, except the two that
+/// say the request was turned away for load. An assumption on the safe side, not a documented rule.
+pub fn may_be_billed(status: u16) -> bool {
+    status >= 500 && !matches!(status, 503 | 529)
 }
 
 fn again(response: &ApiResponse, attempt: u32) -> Verdict {
@@ -242,6 +264,9 @@ mod tests {
             (413, "request_too_large", Verdict::SkipPhoto(ApiProblem::TooLarge)),
             (504, "timeout_error", Verdict::SkipPhoto(ApiProblem::ServerTimeout)),
             (500, "timeout_error", Verdict::SkipPhoto(ApiProblem::ServerTimeout)),
+            (520, "api_error", Verdict::SkipPhoto(ApiProblem::ServerTimeout)),
+            (522, "api_error", Verdict::SkipPhoto(ApiProblem::ServerTimeout)),
+            (524, "", Verdict::SkipPhoto(ApiProblem::ServerTimeout)),
             (418, "invalid_request_error", stop(ApiProblem::Other(418))),
             (201, "", stop(ApiProblem::Other(201))),
         ] {
@@ -260,7 +285,6 @@ mod tests {
             (429, "rate_limit_error", Verdict::Stop(ApiProblem::Busy)),
             (500, "api_error", Verdict::SkipPhoto(ApiProblem::Busy)),
             (502, "api_error", Verdict::SkipPhoto(ApiProblem::Busy)),
-            (522, "api_error", Verdict::SkipPhoto(ApiProblem::Busy)),
             (503, "overloaded_error", Verdict::SkipPhoto(ApiProblem::Busy)),
             (529, "overloaded_error", Verdict::Stop(ApiProblem::Busy)),
         ] {
@@ -289,6 +313,16 @@ mod tests {
         // Not whole seconds: the usual wait.
         assert_eq!(judge(&after("1.5"), 0), retry(2));
         assert_eq!(judge(&after("Wed, 21 Oct 2026 07:28:00 GMT"), 1), retry(8));
+    }
+
+    #[test]
+    fn a_server_error_that_is_not_about_load_may_have_been_billed() {
+        for status in [500, 501, 502, 504, 520, 524, 599] {
+            assert!(may_be_billed(status), "{status}");
+        }
+        for status in [200, 400, 408, 409, 429, 499, 503, 529] {
+            assert!(!may_be_billed(status), "{status}");
+        }
     }
 
     #[test]
@@ -330,6 +364,14 @@ mod tests {
             ]
         );
         assert_eq!(request.body(), b"{}");
+        assert_eq!(format!("{request:?}"), "AuthorizedRequest { body_length: 2, .. }");
+
+        let request = request.in_workspace(Some("wrkspc_01AbC"));
+        assert_eq!(request.headers().len(), 4);
+        assert_eq!(
+            request.headers().last(),
+            Some(&("anthropic-workspace-id", "wrkspc_01AbC"))
+        );
         assert_eq!(format!("{request:?}"), "AuthorizedRequest { body_length: 2, .. }");
     }
 }

@@ -20,9 +20,12 @@ use pr_core::analysis::consent::{
 use pr_core::analysis::models::{AnalysisKind, AnalysisModel, LONG_EDGE, Usage, cost};
 use pr_core::analysis::secret::{Secret, SecretProblem, SecretSource};
 use pr_core::analysis::transport::{
-    ApiProblem, ApiResponse, AuthorizedRequest, MessagesTransport, SendFailure, Verdict, judge, request_id,
+    ApiProblem, ApiResponse, AuthorizedRequest, MessagesTransport, SendFailure, Verdict, judge, may_be_billed,
+    request_id,
 };
+use pr_core::file_actions::undo::RewriteLog;
 use pr_core::library::analysis_results::{AnalysisResults, StoredResult};
+use pr_core::library::json_store::StoreError;
 use pr_core::settings::analysis_settings::AnalysisSettingsFile;
 use pr_core::sync::CancelToken;
 use pr_core::text::eq_ignore_case;
@@ -131,6 +134,8 @@ pub struct RunInput {
     pub consent: AnalysisConsent,
     /// The looks the window shows, by path; they win over the saved edits.
     pub held: Vec<(String, EditLook)>,
+    /// The window's own rewrites of photos: a photo it only rated meanwhile is still the one asked about.
+    pub rewrites: RewriteLog,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,6 +187,8 @@ pub enum ItemFailure {
     TooLarge,
     Busy,
     MaybeBilled,
+    /// The user stopped the run while the answer was on its way.
+    StoppedMaybeBilled,
     NotTried,
 }
 
@@ -208,6 +215,30 @@ pub enum StopReason {
     Limit,
     TooManyFailures,
     Panicked,
+    /// The stored results cannot be read or written, so a paid description could not be kept.
+    Results(ResultsProblem),
+    /// A paid description could not be kept, and the next one would not be either.
+    NotStored,
+}
+
+/// Why `analysis-results.json` cannot take a description.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResultsProblem {
+    Busy,
+    Damaged,
+    Newer,
+    Unreadable,
+}
+
+impl ResultsProblem {
+    fn of(error: &StoreError) -> Self {
+        match error {
+            StoreError::Busy => Self::Busy,
+            StoreError::Damaged | StoreError::TooLarge => Self::Damaged,
+            StoreError::Newer => Self::Newer,
+            StoreError::Io(_) => Self::Unreadable,
+        }
+    }
 }
 
 /// The one line logged for a response: status, error type, request id and token counts, nothing else of it.
@@ -243,7 +274,11 @@ fn log_response(response: &ApiResponse, usage: Option<Usage>) {
 
 /// Does the job the user said yes to. It blocks: call it on a worker. `report` is called on the same thread.
 pub fn run(input: RunInput, backend: &AnalysisBackend, cancel: &CancelToken, report: &dyn Fn(RunEvent)) {
-    let RunInput { consent, held } = input;
+    let RunInput {
+        consent,
+        held,
+        rewrites,
+    } = input;
     let job = consent.job().clone();
     let resolved = vec![false; job.items.len()];
     let mut run = Run {
@@ -252,6 +287,7 @@ pub fn run(input: RunInput, backend: &AnalysisBackend, cancel: &CancelToken, rep
         report,
         consent,
         job,
+        rewrites,
         resolved,
         done: 0,
         failed: 0,
@@ -276,6 +312,7 @@ struct Run<'a> {
     report: &'a dyn Fn(RunEvent),
     consent: AnalysisConsent,
     job: AnalysisJob,
+    rewrites: RewriteLog,
     /// The photos whose outcome is told.
     resolved: Vec<bool>,
     done: usize,
@@ -296,6 +333,14 @@ impl Run<'_> {
     fn work(&mut self, held: &[(String, EditLook)]) -> Result<(), StopReason> {
         if !self.allowed() {
             return Err(StopReason::Off);
+        }
+        // Nothing is paid for that could not be kept. A comparison is not kept.
+        if self.job.kind == AnalysisKind::Describe
+            && let Err(error) = self.backend.results.check_writable()
+        {
+            // The error may name the file.
+            AppLog::global().error("analysis results not usable, nothing sent", None);
+            return Err(StopReason::Results(ResultsProblem::of(&error)));
         }
         let secret: Secret = self.backend.secrets.load(self.job.secret).map_err(StopReason::Secret)?;
         for request in 0..self.consent.requests() {
@@ -388,7 +433,9 @@ impl Run<'_> {
     fn unchanged(&self, item: &AnalysisItem) -> Result<(), Option<ItemFailure>> {
         match self.backend.file_system.get_file_stat(Path::new(&item.path)) {
             None => Err(Some(ItemFailure::Missing)),
-            Some(stat) if stat != item.stat => Err(Some(ItemFailure::Changed)),
+            Some(stat) if stat != item.stat && !self.rewrites.is_rewrite_of(&item.path, item.stat, stat) => {
+                Err(Some(ItemFailure::Changed))
+            }
             Some(_) => Ok(()),
         }
     }
@@ -401,26 +448,40 @@ impl Run<'_> {
         authorized: &AuthorizedRequest,
     ) -> Result<(), StopReason> {
         let mut attempt = 0_u32;
+        // An earlier attempt may have been billed; it is counted already.
+        let mut billed = false;
         loop {
             if self.cancel.is_canceled() {
-                self.settle(request, Billing::Nothing);
-                return Err(StopReason::Canceled);
+                return self.abandon(request, photos, Billing::Nothing, billed, StopReason::Canceled);
             }
             // The user may have switched it off since the last send.
             if !self.allowed() {
-                self.settle(request, Billing::Nothing);
-                return Err(StopReason::Off);
+                return self.abandon(request, photos, Billing::Nothing, billed, StopReason::Off);
             }
             self.stage(request, RunStage::Sending);
             self.open = Some((request, true));
             let response = match self.backend.transport.send(authorized, self.cancel) {
                 Ok(response) => response,
-                Err(failure) => return self.unanswered(request, photos, failure),
+                Err(failure) => return self.unanswered(request, photos, failure, billed),
+            };
+            let perhaps = if may_be_billed(response.status) {
+                Billing::Unknown
+            } else {
+                Billing::Nothing
             };
             match judge(&response, attempt) {
                 Verdict::Answer => return self.answered(request, photos, &response),
                 Verdict::Retry { after } => {
                     log_response(&response, None);
+                    if perhaps == Billing::Unknown {
+                        billed = true;
+                        self.unknown = true;
+                        let room = self.consent.bill_attempt(request);
+                        (self.report)(RunEvent::Spent(self.consent.spent()));
+                        if !room {
+                            return self.abandon(request, photos, Billing::Nothing, billed, StopReason::Limit);
+                        }
+                    }
                     self.stage(
                         request,
                         RunStage::Waiting {
@@ -428,51 +489,72 @@ impl Run<'_> {
                         },
                     );
                     if !self.backend.wait.wait(after, self.cancel) {
-                        self.settle(request, Billing::Nothing);
-                        return Err(StopReason::Canceled);
+                        return self.abandon(request, photos, Billing::Nothing, billed, StopReason::Canceled);
                     }
                     attempt = attempt.saturating_add(1);
                 }
                 Verdict::SkipPhoto(problem) => {
                     log_response(&response, None);
-                    let (billing, failure) = match problem {
-                        ApiProblem::TooLarge => (Billing::Nothing, ItemFailure::TooLarge),
-                        ApiProblem::ServerTimeout => (Billing::Unknown, ItemFailure::MaybeBilled),
-                        _ => (Billing::Nothing, ItemFailure::Busy),
+                    let billing = match problem {
+                        ApiProblem::ServerTimeout => Billing::Unknown,
+                        _ => perhaps,
+                    };
+                    let failure = match problem {
+                        ApiProblem::TooLarge => ItemFailure::TooLarge,
+                        _ if billed || billing == Billing::Unknown => ItemFailure::MaybeBilled,
+                        _ => ItemFailure::Busy,
                     };
                     self.settle(request, billing);
                     return self.lost(photos, failure);
                 }
                 Verdict::Stop(problem) => {
                     log_response(&response, None);
-                    self.settle(request, Billing::Nothing);
-                    return Err(StopReason::Api(problem));
+                    return self.abandon(request, photos, perhaps, billed, StopReason::Api(problem));
                 }
             }
         }
     }
 
-    fn unanswered(&mut self, request: usize, photos: Range<usize>, failure: SendFailure) -> Result<(), StopReason> {
-        match failure {
-            SendFailure::NotSent => {
-                self.settle(request, Billing::Nothing);
-                Err(StopReason::Offline)
+    /// Ends the open request without an answer and stops the run. A photo that may have been paid for says so.
+    fn abandon(
+        &mut self,
+        request: usize,
+        photos: Range<usize>,
+        billing: Billing,
+        billed: bool,
+        reason: StopReason,
+    ) -> Result<(), StopReason> {
+        self.settle(request, billing);
+        if billed || billing == Billing::Unknown {
+            let failure = if reason == StopReason::Canceled {
+                ItemFailure::StoppedMaybeBilled
+            } else {
+                ItemFailure::MaybeBilled
+            };
+            for index in photos {
+                self.item(index, ItemOutcome::Failed(failure));
             }
+        }
+        Err(reason)
+    }
+
+    fn unanswered(
+        &mut self,
+        request: usize,
+        photos: Range<usize>,
+        failure: SendFailure,
+        billed: bool,
+    ) -> Result<(), StopReason> {
+        match failure {
+            SendFailure::NotSent => self.abandon(request, photos, Billing::Nothing, billed, StopReason::Offline),
             // A second try could be billed twice.
             SendFailure::MaybeSent | SendFailure::TooLarge => {
                 self.settle(request, Billing::Unknown);
                 self.lost(photos, ItemFailure::MaybeBilled)
             }
             SendFailure::Canceled { maybe_sent } => {
-                if maybe_sent {
-                    self.settle(request, Billing::Unknown);
-                    for index in photos {
-                        self.item(index, ItemOutcome::Failed(ItemFailure::MaybeBilled));
-                    }
-                } else {
-                    self.settle(request, Billing::Nothing);
-                }
-                Err(StopReason::Canceled)
+                let billing = if maybe_sent { Billing::Unknown } else { Billing::Nothing };
+                self.abandon(request, photos, billing, billed, StopReason::Canceled)
             }
         }
     }
@@ -493,10 +575,17 @@ impl Run<'_> {
                     ItemOutcome::Described {
                         description,
                         cost: paid,
-                        stored,
+                        stored: stored.is_ok(),
                     },
                 );
-                Ok(())
+                match stored {
+                    // Another window lets go of the file by itself.
+                    Ok(()) | Err(StoreError::Busy) => Ok(()),
+                    Err(_) => {
+                        AppLog::global().error("analysis result not saved, run stopped", None);
+                        Err(StopReason::NotStored)
+                    }
+                }
             }
             Ok(Answer::Comparison(comparison)) => {
                 self.failures_in_a_row = 0;
@@ -535,10 +624,8 @@ impl Run<'_> {
         }
     }
 
-    fn store(&self, index: usize, description: &Description, paid: Option<u64>) -> bool {
-        let Some(item) = self.job.items.get(index) else {
-            return false;
-        };
+    fn store(&self, index: usize, description: &Description, paid: Option<u64>) -> Result<(), StoreError> {
+        let item = self.job.items.get(index).ok_or(StoreError::Damaged)?;
         let language = match self.job.language {
             AnswerLanguage::English => "en",
             AnswerLanguage::Vietnamese => "vi",
@@ -555,7 +642,7 @@ impl Run<'_> {
             applied_keywords: false,
             applied_rating: false,
         };
-        self.backend.results.put(&[result]).is_ok()
+        self.backend.results.put(&[result])
     }
 
     fn settle(&mut self, request: usize, billing: Billing) {

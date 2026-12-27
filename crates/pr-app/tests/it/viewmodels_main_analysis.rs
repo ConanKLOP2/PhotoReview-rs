@@ -5,7 +5,7 @@ use crate::support;
 
 use std::collections::VecDeque;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -69,11 +69,16 @@ struct Transport {
     /// Answered in order; after them every request gets the description.
     script: Mutex<VecDeque<String>>,
     calls: AtomicUsize,
+    /// Damaged while the next call is on its way.
+    damage: Mutex<Option<PathBuf>>,
 }
 
 impl MessagesTransport for Transport {
     fn send(&self, _request: &AuthorizedRequest, _cancel: &CancelToken) -> Result<ApiResponse, SendFailure> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(path) = lock(&self.damage).take() {
+            std::fs::write(path, "not json").expect("write");
+        }
         let body = lock(&self.script).pop_front().unwrap_or_else(|| answer(&description()));
         Ok(ApiResponse {
             status: 200,
@@ -586,7 +591,7 @@ fn the_running_view_tells_what_was_spent() {
 #[test]
 fn a_description_that_cannot_be_saved_is_told() {
     let mut rig = Rig::new(&["a.jpg"]);
-    std::fs::write(rig.env.root.join("analysis-results.json"), "not json").expect("write");
+    *lock(&rig.transport.damage) = Some(rig.env.root.join("analysis-results.json"));
     rig.show();
     rig.describe();
     assert!(rig.photo().and_then(|photo| photo.result).is_some());
@@ -853,6 +858,26 @@ fn a_rating_written_into_the_jpeg_keeps_the_result() {
         let written = read_jpeg_xmp(&PhysicalFileSystem, &path, &LabelNames::default()).expect("jpeg");
         assert_eq!(written.rating.map(Rating::stars), Some(4));
     }
+}
+
+#[test]
+fn a_photo_rated_into_its_jpeg_before_it_is_sent_is_still_sent() {
+    let mut rig = Rig::with_jpeg_writes(&["a.jpg"], true);
+    rig.show();
+    let path = rig.paths[0].clone();
+    rig.start();
+    let before = PhysicalFileSystem.get_file_stat(Path::new(&path)).expect("a file");
+    rig.env.vm.apply_to_photo(&path, stars(2));
+    rig.env.settle_holding("the rating", &[RUN], |_| false);
+    let after = PhysicalFileSystem.get_file_stat(Path::new(&path)).expect("a file");
+    assert_ne!(before, after);
+    assert_eq!(rig.calls(), 0);
+
+    rig.env.settle();
+    assert_eq!(rig.calls(), 1);
+    let photo = rig.photo().expect("a photo");
+    assert_eq!(photo.failure, None);
+    assert!(photo.result.is_some());
 }
 
 #[test]

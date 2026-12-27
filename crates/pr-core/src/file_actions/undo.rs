@@ -243,6 +243,15 @@ impl RewriteLog {
         history.push(after);
     }
 
+    /// Whether `current` is what this app's last rewrite at `path` left of the file that was `before`: the same
+    /// picture under a new size and time.
+    pub fn is_rewrite_of(&self, path: &str, before: FileStat, current: FileStat) -> bool {
+        self.lock()
+            .get(&ignore_case_key(path))
+            .and_then(|history| history.split_last())
+            .is_some_and(|(now, earlier)| *now == current && earlier.contains(&before))
+    }
+
     /// The identity to expect at `path` for a file recorded as `size` and `last_write_utc`: that of the last rewrite
     /// when `current` is what it left and the rewritten file was the recorded one, else the recorded identity.
     fn expected(

@@ -3,14 +3,14 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pr_app::coordinators::analysis::{
     AnalysisBackend, AnalysisSettingChange, AnalysisSettingsStore, AnalysisWait, FileAnalysisSettings, ItemFailure,
-    ItemOutcome, RunEnd, RunEvent, RunInput, RunStage, StopReason, TokenWait, request_log_line, run,
+    ItemOutcome, ResultsProblem, RunEnd, RunEvent, RunInput, RunStage, StopReason, TokenWait, request_log_line, run,
 };
 use pr_app::coordinators::develop::EditLook;
 use pr_app::coordinators::reduced_picture::{ReducedPicture, ReducedPictureError, ReducedPictureSource};
@@ -20,6 +20,7 @@ use pr_core::analysis::consent::{AnalysisConsent, AnalysisItem, AnalysisJob};
 use pr_core::analysis::models::{AnalysisKind, AnalysisModel, Usage};
 use pr_core::analysis::secret::{Secret, SecretKind, SecretProblem, SecretSource};
 use pr_core::analysis::transport::{ApiProblem, ApiResponse, AuthorizedRequest, MessagesTransport, SendFailure};
+use pr_core::file_actions::undo::RewriteLog;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::analysis_results::AnalysisResults;
 use pr_core::sync::CancelToken;
@@ -29,8 +30,8 @@ use serde_json::json;
 
 const KEY: &str = "sk-test-SENTINEL-0123";
 const PLENTY: u64 = 10_000_000_000;
-/// The most one description of a tiny picture costs with Opus: 1501 input and 4000 output tokens.
-const WORST_ONE: u64 = 86_004_000;
+/// The most one description of a tiny picture costs with Opus: 1501 input and 4000 output tokens, inside the US.
+const WORST_ONE: u64 = 94_604_400;
 /// 1000 input and 100 output tokens.
 const PAID: u64 = 6_000_000;
 
@@ -94,6 +95,8 @@ struct Transport {
     bodies: Mutex<Vec<String>>,
     /// Saved while the next call is on its way.
     change: Mutex<Option<(Arc<FileAnalysisSettings>, AnalysisSettingChange)>>,
+    /// Damaged while the next call is on its way.
+    damage: Mutex<Option<PathBuf>>,
 }
 
 impl MessagesTransport for Transport {
@@ -103,6 +106,9 @@ impl MessagesTransport for Transport {
         self.bodies.lock().expect("bodies").push(body);
         if let Some((settings, change)) = self.change.lock().expect("change").take() {
             settings.change(&change).expect("saved");
+        }
+        if let Some(path) = self.damage.lock().expect("damage").take() {
+            std::fs::write(path, "[").expect("write");
         }
         let step = self.script.lock().expect("script").pop_front();
         match step.expect("a call that was not scripted") {
@@ -228,6 +234,7 @@ struct Rig {
     wait: Arc<Wait>,
     settings: Arc<FileAnalysisSettings>,
     results: Arc<AnalysisResults>,
+    rewrites: RewriteLog,
     cancel: CancelToken,
 }
 
@@ -259,6 +266,7 @@ impl Rig {
             wait: Arc::default(),
             settings,
             results,
+            rewrites: RewriteLog::default(),
             cancel: CancelToken::new(),
         }
     }
@@ -308,6 +316,7 @@ impl Rig {
         self.run_input(RunInput {
             consent,
             held: Vec::new(),
+            rewrites: self.rewrites.clone(),
         })
     }
 
@@ -473,6 +482,7 @@ fn two_photos_are_two_calls_in_order_and_the_results_are_kept() {
     let events = rig.run_input(RunInput {
         consent,
         held: vec![(rig.paths[1].to_uppercase(), EditLook::default())],
+        rewrites: RewriteLog::default(),
     });
 
     let bodies = rig.transport.bodies.lock().expect("bodies").clone();
@@ -539,7 +549,7 @@ fn two_photos_are_two_calls_in_order_and_the_results_are_kept() {
 #[test]
 fn a_description_that_cannot_be_kept_is_still_told() {
     let rig = Rig::new(1, vec![described()]);
-    std::fs::write(rig.root.join("analysis-results.json"), "[").expect("write");
+    *rig.transport.damage.lock().expect("damage") = Some(rig.root.join("analysis-results.json"));
     let events = rig.describe();
     let stored = events.iter().find_map(|event| match event {
         RunEvent::Item {
@@ -616,13 +626,159 @@ fn a_busy_server_is_asked_twice_more_and_then_the_run_stops() {
 }
 
 #[test]
-fn a_server_error_that_stays_skips_only_that_photo() {
-    let broken = || error(500, "api_error");
+fn an_overloaded_server_that_stays_skips_only_that_photo_for_free() {
+    let broken = || error(503, "overloaded_error");
     let rig = Rig::new(2, vec![broken(), broken(), broken(), described()]);
     let events = rig.describe();
     assert_eq!(rig.waits(), [Duration::from_secs(2), Duration::from_secs(8)]);
     assert_eq!(outcomes(&events), [(0, Some(ItemFailure::Busy)), (1, None)]);
     assert_eq!(end(&events), summary(1, 1, 0, PAID, true, None));
+}
+
+#[test]
+fn every_attempt_after_a_server_error_counts_as_billed() {
+    let broken = || error(502, "api_error");
+    let rig = Rig::new(2, vec![broken(), broken(), broken(), described()]);
+    let events = rig.describe();
+    assert_eq!(outcomes(&events), [(0, Some(ItemFailure::MaybeBilled)), (1, None)]);
+    assert_eq!(end(&events), summary(1, 1, 0, 3 * WORST_ONE + PAID, false, None));
+
+    let rig = Rig::new(1, vec![broken(), described()]);
+    let events = rig.describe();
+    assert_eq!(outcomes(&events), [(0, None)]);
+    assert_eq!(end(&events), summary(1, 0, 0, WORST_ONE + PAID, false, None));
+}
+
+#[test]
+fn an_earlier_attempt_that_may_have_been_billed_is_told_however_the_request_ends() {
+    // The last answers are for free, the first one was not.
+    let busy = || error(503, "overloaded_error");
+    let rig = Rig::new(2, vec![error(502, "api_error"), busy(), busy(), described()]);
+    let events = rig.describe();
+    assert_eq!(outcomes(&events), [(0, Some(ItemFailure::MaybeBilled)), (1, None)]);
+    assert_eq!(end(&events), summary(1, 1, 0, WORST_ONE + PAID, false, None));
+
+    let rig = Rig::new(2, vec![error(500, "api_error"), Step::Fail(SendFailure::NotSent)]);
+    let events = rig.describe();
+    assert_eq!(
+        outcomes(&events),
+        [(0, Some(ItemFailure::MaybeBilled)), (1, Some(ItemFailure::NotTried))]
+    );
+    let stopped = Some(StopReason::Offline);
+    assert_eq!(end(&events), summary(0, 1, 1, WORST_ONE, false, stopped));
+
+    // A server error that stops the run at once.
+    let told = Step::Reply {
+        status: 500,
+        headers: vec![("retry-after", "61")],
+        body: String::new(),
+    };
+    let rig = Rig::new(2, vec![told]);
+    let events = rig.describe();
+    assert_eq!(
+        outcomes(&events),
+        [(0, Some(ItemFailure::MaybeBilled)), (1, Some(ItemFailure::NotTried))]
+    );
+    let stopped = Some(StopReason::Api(ApiProblem::Busy));
+    assert_eq!(end(&events), summary(0, 1, 1, WORST_ONE, false, stopped));
+}
+
+#[test]
+fn no_retry_is_sent_that_the_limit_cannot_pay() {
+    let rig = Rig::new(2, vec![error(500, "api_error")]);
+    // The first request at its largest fits; two attempts do not.
+    let events = rig.run_consent(rig.consent(AnalysisKind::Describe, 150_000_000));
+    assert_eq!(rig.calls(), 1);
+    assert!(rig.waits().is_empty());
+    assert_eq!(
+        outcomes(&events),
+        [(0, Some(ItemFailure::MaybeBilled)), (1, Some(ItemFailure::NotTried))]
+    );
+    let stopped = Some(StopReason::Limit);
+    assert_eq!(end(&events), summary(0, 1, 1, WORST_ONE, false, stopped));
+}
+
+#[test]
+fn a_stop_after_a_server_error_says_the_photo_may_have_been_billed() {
+    let rig = Rig::new(2, vec![error(500, "api_error")]);
+    rig.wait.cancels.store(true, Ordering::Relaxed);
+    let events = rig.describe();
+    assert_eq!(
+        outcomes(&events),
+        [
+            (0, Some(ItemFailure::StoppedMaybeBilled)),
+            (1, Some(ItemFailure::NotTried))
+        ]
+    );
+    let stopped = Some(StopReason::Canceled);
+    assert_eq!(end(&events), summary(0, 1, 1, WORST_ONE, false, stopped));
+}
+
+#[test]
+fn results_that_cannot_be_read_stop_a_description_before_anything_is_paid() {
+    for (content, problem) in [
+        ("[", ResultsProblem::Damaged),
+        (r#"{"version":2}"#, ResultsProblem::Newer),
+    ] {
+        let rig = Rig::new(2, Vec::new());
+        std::fs::write(rig.root.join("analysis-results.json"), content).expect("write");
+        let events = rig.describe();
+        let stopped = Some(StopReason::Results(problem));
+        assert_eq!(end(&events), summary(0, 0, 2, 0, true, stopped), "{content}");
+        assert_eq!(rig.calls(), 0);
+        assert!(rig.pictures.rendered.lock().expect("rendered").is_empty());
+    }
+}
+
+fn set_readonly(path: &Path, readonly: bool) {
+    let mut permissions = std::fs::metadata(path).expect("metadata").permissions();
+    permissions.set_readonly(readonly);
+    std::fs::set_permissions(path, permissions).expect("permissions");
+}
+
+#[test]
+fn results_that_cannot_be_written_stop_a_description_before_anything_is_paid() {
+    let rig = Rig::new(2, Vec::new());
+    let file = rig.root.join("analysis-results.json");
+    std::fs::write(&file, r#"{"version":1,"results":[]}"#).expect("write");
+    set_readonly(&file, true);
+    let events = rig.describe();
+    set_readonly(&file, false);
+    let stopped = Some(StopReason::Results(ResultsProblem::Unreadable));
+    assert_eq!(end(&events), summary(0, 0, 2, 0, true, stopped));
+    assert_eq!(rig.calls(), 0);
+}
+
+#[test]
+fn results_that_stop_taking_descriptions_during_a_run_end_it() {
+    let rig = Rig::new(2, vec![described()]);
+    *rig.transport.damage.lock().expect("damage") = Some(rig.root.join("analysis-results.json"));
+    let events = rig.describe();
+    assert_eq!(rig.calls(), 1);
+    assert_eq!(outcomes(&events), [(0, None), (1, Some(ItemFailure::NotTried))]);
+    let stopped = Some(StopReason::NotStored);
+    assert_eq!(end(&events), summary(1, 0, 1, PAID, true, stopped));
+}
+
+#[test]
+fn a_photo_the_window_itself_rewrote_after_the_yes_is_still_sent() {
+    let rig = Rig::new(2, vec![described()]);
+    let consent = rig.consent(AnalysisKind::Describe, PLENTY);
+    let stat = |photo: usize| {
+        PhysicalFileSystem
+            .get_file_stat(Path::new(&rig.paths[photo]))
+            .expect("a file")
+    };
+    let before = [stat(0), stat(1)];
+    for (photo, before) in before.into_iter().enumerate() {
+        std::fs::write(&rig.paths[photo], b"photo with a rating in it").expect("write");
+        rig.rewrites.note(&rig.paths[photo], before, stat(photo));
+    }
+    // The second one was changed by someone else afterwards.
+    std::fs::write(&rig.paths[1], b"something else").expect("write");
+    let events = rig.run_consent(consent);
+    assert_eq!(outcomes(&events), [(0, None), (1, Some(ItemFailure::Changed))]);
+    assert_eq!(rig.calls(), 1);
 }
 
 #[test]
@@ -666,6 +822,7 @@ fn a_skipped_photo_is_billed_only_when_that_is_unknown() {
     for (step, failure, spent, exact) in [
         (error(413, "request_too_large"), ItemFailure::TooLarge, 0, true),
         (error(504, "timeout_error"), ItemFailure::MaybeBilled, WORST_ONE, false),
+        (error(524, "api_error"), ItemFailure::MaybeBilled, WORST_ONE, false),
     ] {
         let rig = Rig::new(2, vec![step, described()]);
         let events = rig.describe();
@@ -690,7 +847,7 @@ fn a_stop_or_no_connection_sends_nothing_more() {
 #[test]
 fn a_cancelled_call_counts_as_billed_only_when_it_may_have_been_sent() {
     for (maybe_sent, first, failed, spent) in [
-        (true, ItemFailure::MaybeBilled, 1, WORST_ONE),
+        (true, ItemFailure::StoppedMaybeBilled, 1, WORST_ONE),
         (false, ItemFailure::NotTried, 0, 0),
     ] {
         let rig = Rig::new(2, vec![Step::Fail(SendFailure::Canceled { maybe_sent })]);
@@ -706,9 +863,9 @@ fn a_cancelled_call_counts_as_billed_only_when_it_may_have_been_sent() {
 
 #[test]
 fn the_limit_reached_in_the_middle_leaves_the_rest_untried() {
-    // 1000 input and 1000 output tokens are 24 million; a second worst case does not fit in 100 million then.
+    // 1000 input and 1000 output tokens are 24 million; a second worst case does not fit in 110 million then.
     let rig = Rig::new(3, vec![answer("end_turn", &description_text(), 1000)]);
-    let events = rig.run_consent(rig.consent(AnalysisKind::Describe, 100_000_000));
+    let events = rig.run_consent(rig.consent(AnalysisKind::Describe, 110_000_000));
     assert_eq!(
         outcomes(&events),
         [
@@ -866,6 +1023,7 @@ fn the_log_line_holds_the_status_type_id_and_counts_only() {
     let usage = Usage {
         input_tokens: 7,
         output_tokens: 9,
+        us_inference: false,
     };
     let answered = ApiResponse {
         status: 200,

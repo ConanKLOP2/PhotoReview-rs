@@ -99,6 +99,8 @@ impl AnalysisKind {
 pub struct Usage {
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// Run inside the US, which costs a tenth more on every token.
+    pub us_inference: bool,
 }
 
 pub fn picture_tokens(width: u32, height: u32) -> u64 {
@@ -108,7 +110,12 @@ pub fn picture_tokens(width: u32, height: u32) -> u64 {
 pub fn cost(model: AnalysisModel, usage: Usage) -> u64 {
     let input = usage.input_tokens.saturating_mul(model.input_price());
     let output = usage.output_tokens.saturating_mul(model.output_price());
-    input.saturating_add(output)
+    let plain = input.saturating_add(output);
+    if usage.us_inference {
+        plain.saturating_add(plain.div_ceil(10))
+    } else {
+        plain
+    }
 }
 
 /// The likely cost of a run on `photos` photos, each taken as a square of `long_edge`. The output size is an
@@ -124,6 +131,7 @@ pub fn estimate(kind: AnalysisKind, model: AnalysisModel, long_edge: u32, photos
             let one = Usage {
                 input_tokens: picture.saturating_add(ESTIMATE_TEXT_TOKENS),
                 output_tokens: ESTIMATE_DESCRIBE_OUTPUT,
+                us_inference: false,
             };
             cost(model, one).saturating_mul(photos)
         }
@@ -132,12 +140,14 @@ pub fn estimate(kind: AnalysisKind, model: AnalysisModel, long_edge: u32, photos
             Usage {
                 input_tokens: picture.saturating_mul(photos).saturating_add(ESTIMATE_TEXT_TOKENS),
                 output_tokens: ESTIMATE_COMPARE_OUTPUT,
+                us_inference: false,
             },
         ),
     }
 }
 
-/// The most a run on pictures of these sizes may cost: every request writes its whole output limit.
+/// The most a run on pictures of these sizes may cost: every request writes its whole output limit, and runs inside
+/// the US, which the workspace may choose without the request saying so.
 pub fn worst_case(kind: AnalysisKind, model: AnalysisModel, pictures: &[(u32, u32)]) -> u64 {
     if pictures.is_empty() {
         return 0;
@@ -149,6 +159,7 @@ pub fn worst_case(kind: AnalysisKind, model: AnalysisModel, pictures: &[(u32, u3
             Usage {
                 input_tokens: tokens.saturating_add(WORST_CASE_TEXT_TOKENS),
                 output_tokens,
+                us_inference: true,
             },
         )
     };
@@ -194,6 +205,7 @@ mod tests {
         let usage = Usage {
             input_tokens: 1234,
             output_tokens: 567,
+            us_inference: false,
         };
         // (model, 12 descriptions, one comparison of 3, worst descriptions, worst comparison, cost of `usage`)
         for (model, describe, compare, worst_describe, worst_compare, used) in [
@@ -201,24 +213,24 @@ mod tests {
                 AnalysisModel::Opus56,
                 356_208_000,
                 61_852_000,
-                180_112_000,
-                174_112_000,
+                198_123_200,
+                191_523_200,
                 16_276_000,
             ),
             (
                 AnalysisModel::Sonnet56,
                 178_104_000,
                 30_926_000,
-                90_056_000,
-                87_056_000,
+                99_061_600,
+                95_761_600,
                 8_138_000,
             ),
             (
                 AnalysisModel::Haiku55,
                 8_905_200,
                 1_546_300,
-                4_502_800,
-                4_352_800,
+                4_953_080,
+                4_788_080,
                 406_900,
             ),
         ] {
@@ -230,6 +242,16 @@ mod tests {
             assert_eq!(worst_case(kind, model, &WIDE_AND_TALL), worst_compare);
             assert_eq!(cost(model, usage), used);
         }
+    }
+
+    #[test]
+    fn inference_inside_the_us_costs_a_tenth_more() {
+        let usage = Usage {
+            input_tokens: 1234,
+            output_tokens: 567,
+            us_inference: true,
+        };
+        assert_eq!(cost(AnalysisModel::Opus56, usage), 17_903_600);
     }
 
     #[test]
@@ -245,6 +267,7 @@ mod tests {
         let usage = Usage {
             input_tokens: u64::MAX,
             output_tokens: u64::MAX,
+            us_inference: true,
         };
         assert_eq!(cost(AnalysisModel::Opus56, usage), u64::MAX);
         let kind = AnalysisKind::Describe;

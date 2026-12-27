@@ -28,6 +28,10 @@ use crate::abstractions::FileSystem;
 /// How long one access waits for another process to let go of the lock.
 pub const DEFAULT_LOCK_WAIT: Duration = Duration::from_secs(2);
 const LOCK_RETRY: Duration = Duration::from_millis(10);
+/// How long a worker that takes a polled lock over and over stays away from it, so that another process gets a turn:
+/// longer than one retry.
+pub const LOCK_HANDOVER: Duration = Duration::from_millis(20);
+const _: () = assert!(LOCK_HANDOVER.as_millis() > LOCK_RETRY.as_millis());
 /// A larger file is not one of ours.
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 

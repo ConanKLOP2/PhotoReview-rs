@@ -1,9 +1,10 @@
 //! Rust-only, no C# counterpart: where the API key of the photo analysis is read from: the generic credential
 //! `PhotoReviewRs/AnthropicApiKey` of the Credential Manager, else the variable `ANTHROPIC_API_KEY`. The app only
 //! reads; the user puts the key there. A Credential Manager that cannot be read stops the search, so that a key from
-//! elsewhere is never used in its place.
+//! elsewhere is never used in its place. The workspace of the key, needed for one of the whole organization, comes from
+//! the variable `ANTHROPIC_WORKSPACE_ID`.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::ptr::null_mut;
 
@@ -22,6 +23,7 @@ trait Vault: Send + Sync {
 /// The key of this user on this computer.
 pub struct WindowsSecretSource {
     environment: Environment,
+    workspace: Environment,
     vault: Box<dyn Vault>,
 }
 
@@ -29,6 +31,7 @@ impl WindowsSecretSource {
     pub fn new() -> Self {
         Self {
             environment: Box::new(|| std::env::var_os("ANTHROPIC_API_KEY")),
+            workspace: Box::new(|| std::env::var_os("ANTHROPIC_WORKSPACE_ID")),
             vault: Box::new(CredentialManager),
         }
     }
@@ -59,6 +62,14 @@ impl SecretSource for WindowsSecretSource {
     }
 
     fn load(&self, kind: SecretKind) -> Result<Secret, SecretProblem> {
+        let secret = self.key(kind)?;
+        let workspace = (self.workspace)();
+        Ok(secret.with_workspace(workspace.as_deref().and_then(OsStr::to_str)))
+    }
+}
+
+impl WindowsSecretSource {
+    fn key(&self, kind: SecretKind) -> Result<Secret, SecretProblem> {
         match kind {
             SecretKind::CredentialManager => {
                 let blob = self.vault.read().map_err(|()| SecretProblem::Unreadable)?;
@@ -150,6 +161,7 @@ mod tests {
     fn source(vault: Result<Option<Vec<u8>>, ()>, environment: Option<&'static str>) -> WindowsSecretSource {
         WindowsSecretSource {
             environment: Box::new(move || environment.map(OsString::from)),
+            workspace: Box::new(|| None),
             vault: Box::new(Fake(vault)),
         }
     }
@@ -219,6 +231,17 @@ mod tests {
             source(Ok(None), Some("short")).load(SecretKind::Environment).err(),
             Some(SecretProblem::NotUsable)
         );
+    }
+
+    #[test]
+    fn the_workspace_comes_with_the_key_of_either_place() {
+        let mut source = source(Ok(Some(utf16(KEY))), Some(KEY));
+        for kind in [SecretKind::CredentialManager, SecretKind::Environment] {
+            source.workspace = Box::new(|| None);
+            assert_eq!(source.load(kind).expect("a key").workspace(), None);
+            source.workspace = Box::new(|| Some(OsString::from("wrkspc_01AbC")));
+            assert_eq!(source.load(kind).expect("a key").workspace(), Some("wrkspc_01AbC"));
+        }
     }
 
     #[test]

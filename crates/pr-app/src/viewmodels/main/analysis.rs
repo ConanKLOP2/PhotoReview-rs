@@ -715,10 +715,16 @@ impl MainViewModel {
             unsaved: 0,
         });
         let inbox = self.inbox.clone();
+        let rewrites = self.rewrites.clone().unwrap_or_default();
         self.runner.run(
             RUN_THREAD,
             Box::new(move || {
-                run(RunInput { consent, held }, &backend, &cancel, &|event| {
+                let input = RunInput {
+                    consent,
+                    held,
+                    rewrites,
+                };
+                run(input, &backend, &cancel, &|event| {
                     inbox.send(MainEvent::Analysis(AnalysisEvent::Run { id, event }));
                 });
             }),

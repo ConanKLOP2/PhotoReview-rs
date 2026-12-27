@@ -5,6 +5,8 @@ use std::fmt;
 
 const MIN_CHARS: usize = 8;
 const MAX_CHARS: usize = 1024;
+const WORKSPACE_PREFIX: &str = "wrkspc_";
+const MAX_WORKSPACE_CHARS: usize = 128;
 
 /// Where a key was found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,8 +23,11 @@ pub enum SecretProblem {
     Unreadable,
 }
 
-/// An API key.
-pub struct Secret(String);
+/// An API key, and the workspace it is used in when the user named one.
+pub struct Secret {
+    key: String,
+    workspace: Option<String>,
+}
 
 impl Secret {
     /// Trims white space and line ends, then takes 8 to 1024 visible ASCII characters.
@@ -31,14 +36,33 @@ impl Secret {
         if text.is_empty() {
             Err(SecretProblem::Empty)
         } else if (MIN_CHARS..=MAX_CHARS).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_graphic()) {
-            Ok(Self(text.to_owned()))
+            Ok(Self {
+                key: text.to_owned(),
+                workspace: None,
+            })
         } else {
             Err(SecretProblem::NotUsable)
         }
     }
 
+    /// The workspace id a key of the whole organization has to name. Anything but `wrkspc_` followed by visible
+    /// ASCII, at most 128 characters in all, is left out.
+    #[must_use]
+    pub fn with_workspace(mut self, raw: Option<&str>) -> Self {
+        self.workspace = raw
+            .map(str::trim)
+            .filter(|id| id.len() <= MAX_WORKSPACE_CHARS && id.bytes().all(|byte| byte.is_ascii_graphic()))
+            .filter(|id| id.strip_prefix(WORKSPACE_PREFIX).is_some_and(|rest| !rest.is_empty()))
+            .map(str::to_owned);
+        self
+    }
+
+    pub fn workspace(&self) -> Option<&str> {
+        self.workspace.as_deref()
+    }
+
     pub(crate) fn header_value(&self) -> &str {
-        &self.0
+        &self.key
     }
 }
 
@@ -98,6 +122,28 @@ mod tests {
         assert!(read(&"k".repeat(8)).is_ok());
         assert!(read(&"k".repeat(1024)).is_ok());
         assert_eq!(read(&"k".repeat(1025)), Err(SecretProblem::NotUsable));
+    }
+
+    #[test]
+    fn only_a_plain_workspace_id_is_taken() {
+        let taken = |raw: &str| {
+            let secret = Secret::from_text("sk-test-0123456789").expect("a key");
+            secret.with_workspace(Some(raw)).workspace().map(str::to_owned)
+        };
+        assert_eq!(taken(" wrkspc_01AbC\r\n"), Some("wrkspc_01AbC".to_owned()));
+        let longest = format!("wrkspc_{}", "a".repeat(121));
+        assert_eq!(taken(&longest), Some(longest.clone()));
+        for raw in [
+            "",
+            "wrkspc_",
+            "org_01AbC",
+            "wrkspc_01 AbC",
+            "wrkspc_01\r\nx-api-key: other",
+            "wrkspc_\u{e9}",
+            &format!("{longest}a"),
+        ] {
+            assert_eq!(taken(raw), None, "{raw:?}");
+        }
     }
 
     #[test]
