@@ -138,7 +138,8 @@ fn the_write_of_a_template_names_only_the_fields_it_holds() {
     assert_eq!(
         template.edit(),
         TextEdit {
-            set: vec![(TextField::Copyright, vec!["(c)".to_owned()])]
+            set: vec![(TextField::Copyright, vec!["(c)".to_owned()])],
+            only_if: Vec::new(),
         }
     );
     assert!(MetadataTemplate::default().edit().set.is_empty());

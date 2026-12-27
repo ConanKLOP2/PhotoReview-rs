@@ -247,7 +247,11 @@ pub fn export_packet(texts: &TextValues) -> Result<Option<Vec<u8>>, XmpError> {
     // A new file has no time of a change to tell, so the date of the template goes, and the one given below is only
     // there to be valid.
     let template = TEMPLATE.replace("\r\n    xmp:MetadataDate=\"1970-01-01T00:00:00Z\"", "");
-    let packet = patch_text(template.as_bytes(), &TextEdit { set }, "1970-01-01T00:00:00Z")?;
+    let edit = TextEdit {
+        set,
+        only_if: Vec::new(),
+    };
+    let packet = patch_text(template.as_bytes(), &edit, "1970-01-01T00:00:00Z")?;
     match packet {
         Some(packet) if packet.len() > MAX_JPEG_XMP_BYTES => Err(XmpError::TooLarge),
         packet => Ok(packet),

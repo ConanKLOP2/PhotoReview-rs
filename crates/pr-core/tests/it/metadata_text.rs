@@ -84,6 +84,7 @@ fn strings(values: &[&str]) -> Vec<String> {
 fn edit(set: &[(TextField, &[&str])]) -> TextEdit {
     TextEdit {
         set: set.iter().map(|(field, values)| (*field, strings(values))).collect(),
+        only_if: Vec::new(),
     }
 }
 
@@ -198,6 +199,7 @@ fn all_fields_at_once_keep_the_rest_of_the_packet() {
             .into_iter()
             .map(|(field, sample)| (field, strings(&sample)))
             .collect(),
+        only_if: Vec::new(),
     };
     let out = patched(&start, &set);
     for (field, sample) in samples() {
@@ -808,4 +810,301 @@ fn export_text_fails_for_a_sidecar_that_would_lose_the_creator_or_copyright() {
         export_text(&pair(&sidecar), JPEG, &jpeg_with_xmp(&inner)).expect("texts"),
         TextValues::default()
     );
+}
+
+// ---- writes with a condition ------------------------------------------------------------------------------------------------
+
+/// `set`, each field of `only_if` written only over the values given there.
+fn only_if(set: &[(TextField, &[&str])], conditions: &[(TextField, &[&str])]) -> XmpChange {
+    XmpChange::Text(TextEdit {
+        only_if: edit(conditions).set,
+        ..edit(set)
+    })
+}
+
+/// A sidecar with these texts.
+fn sidecar_with(set: &[(TextField, &[&str])]) -> Vec<u8> {
+    patched(TEMPLATE, &edit(set)).into_bytes()
+}
+
+fn seed_with(set: &[(TextField, &[&str])]) -> XmpMetadata {
+    XmpMetadata {
+        text: Some(Arc::new(texts(set))),
+        ..XmpMetadata::default()
+    }
+}
+
+fn write_over_seed(
+    writer: &SidecarWriter,
+    change: &XmpChange,
+    seed: &XmpMetadata,
+) -> Result<(WriteOutcome, Replaced), SidecarError> {
+    let names = LabelNames::default();
+    writer.write_seeded(Path::new(IMAGE), Path::new(SIDECAR), change, &names, None, seed)
+}
+
+fn backups(disk: &FakeFileSystem) -> usize {
+    disk.all_files()
+        .into_iter()
+        .filter(|path| path.starts_with(BACKUPS))
+        .count()
+}
+
+const NONE: &[&str] = &[];
+
+#[test]
+fn a_write_over_an_empty_field_only_is_made_while_there_is_no_value() {
+    let change = only_if(&[(TextField::Caption, &["New"])], &[(TextField::Caption, NONE)]);
+
+    let (disk, writer) = disk();
+    let (outcome, _) = write(&writer, &change, None).unwrap();
+    assert_eq!(outcome, WriteOutcome::Created);
+    assert_eq!(held(&read_disk(&disk), TextField::Caption), ["New"]);
+
+    disk.add_file(SIDECAR, &sidecar_with(&[(TextField::City, &["Hue"])]));
+    let (outcome, _) = write(&writer, &change, None).unwrap();
+    assert_eq!(outcome, WriteOutcome::Updated);
+    assert_eq!(held(&read_disk(&disk), TextField::Caption), ["New"]);
+}
+
+#[test]
+fn a_held_back_write_leaves_the_file_and_makes_no_backup() {
+    let (disk, writer) = disk();
+    let theirs = sidecar_with(&[(TextField::Caption, &["Theirs"])]);
+    disk.add_file(SIDECAR, &theirs);
+
+    let change = only_if(&[(TextField::Caption, &["New"])], &[(TextField::Caption, NONE)]);
+    let result = write(&writer, &change, None);
+    assert!(matches!(result, Err(SidecarError::HeldBack)), "{result:?}");
+    let differing = only_if(&[(TextField::Caption, &["New"])], &[(TextField::Caption, &["Old"])]);
+    let result = write(&writer, &differing, None);
+    assert!(matches!(result, Err(SidecarError::HeldBack)), "{result:?}");
+
+    assert_eq!(disk.file_content(SIDECAR).unwrap(), theirs);
+    assert_eq!(backups(&disk), 0);
+}
+
+#[test]
+fn a_write_over_the_named_value_is_made() {
+    let (disk, writer) = disk();
+    disk.add_file(SIDECAR, &sidecar_with(&[(TextField::Caption, &["Old"])]));
+    let change = only_if(&[(TextField::Caption, &["New"])], &[(TextField::Caption, &["Old"])]);
+    let (outcome, replaced) = write(&writer, &change, None).unwrap();
+    assert_eq!(outcome, WriteOutcome::Updated);
+    assert_eq!(
+        replaced,
+        Replaced::Value {
+            previous: self::change(&[(TextField::Caption, &["Old"])]),
+            written: self::change(&[(TextField::Caption, &["New"])]),
+        }
+    );
+}
+
+#[test]
+fn a_value_that_only_the_seed_holds_counts_as_present() {
+    let (disk, writer) = disk();
+    let seed = seed_with(&[(TextField::Caption, &["From the JPEG"])]);
+    let change = only_if(&[(TextField::Caption, &["New"])], &[(TextField::Caption, NONE)]);
+    let result = write_over_seed(&writer, &change, &seed);
+    assert!(matches!(result, Err(SidecarError::HeldBack)), "{result:?}");
+    assert_eq!(disk.file_content(SIDECAR), None);
+
+    // A shape that is not taken over into the sidecar is still not an empty field.
+    let refused = TextValues {
+        refused: 1 << TextField::Caption.index(),
+        ..TextValues::default()
+    };
+    let seed = XmpMetadata {
+        text: Some(Arc::new(refused)),
+        ..XmpMetadata::default()
+    };
+    let result = write_over_seed(&writer, &change, &seed);
+    assert!(matches!(result, Err(SidecarError::HeldBack)), "{result:?}");
+    assert_eq!(disk.file_content(SIDECAR), None);
+}
+
+#[test]
+fn a_removal_next_to_a_held_back_field_is_made_in_the_new_sidecar() {
+    let (disk, writer) = disk();
+    let seed = seed_with(&[(TextField::Title, &["t"]), (TextField::Caption, &["c"])]);
+    let change = only_if(
+        &[(TextField::Title, &["x"]), (TextField::Caption, NONE)],
+        &[(TextField::Title, NONE)],
+    );
+
+    let (outcome, replaced) = write_over_seed(&writer, &change, &seed).unwrap();
+
+    assert_eq!(outcome, WriteOutcome::Created);
+    assert_eq!(
+        replaced,
+        Replaced::Value {
+            previous: self::change(&[(TextField::Caption, &["c"])]),
+            written: self::change(&[(TextField::Caption, &[])]),
+        }
+    );
+    assert_eq!(held(&read_disk(&disk), TextField::Title), ["t"]);
+    assert_eq!(held(&read_disk(&disk), TextField::Caption), Vec::<String>::new());
+}
+
+#[test]
+fn only_the_fields_that_are_not_held_back_are_written_and_undone() {
+    let (disk, writer) = disk();
+    disk.add_file(SIDECAR, &sidecar_with(&[(TextField::Title, &["Theirs"])]));
+    let change = only_if(
+        &[(TextField::Title, &["Mine"]), (TextField::City, &["Hue"])],
+        &[(TextField::Title, NONE), (TextField::City, NONE)],
+    );
+
+    let (outcome, replaced) = write(&writer, &change, None).unwrap();
+
+    assert_eq!(outcome, WriteOutcome::Updated);
+    let previous = self::change(&[(TextField::City, &[])]);
+    let written = self::change(&[(TextField::City, &["Hue"])]);
+    assert_eq!(
+        replaced,
+        Replaced::Value {
+            previous: previous.clone(),
+            written: written.clone(),
+        }
+    );
+    assert_eq!(held(&read_disk(&disk), TextField::Title), ["Theirs"]);
+    assert_eq!(held(&read_disk(&disk), TextField::City), ["Hue"]);
+
+    write(&writer, &previous, Some(&written)).unwrap();
+    assert_eq!(held(&read_disk(&disk), TextField::Title), ["Theirs"]);
+    assert_eq!(held(&read_disk(&disk), TextField::City), Vec::<String>::new());
+}
+
+#[test]
+fn a_field_that_already_holds_the_wanted_value_is_unchanged_not_held_back() {
+    let (disk, writer) = disk();
+    let theirs = sidecar_with(&[(TextField::Title, &["T"]), (TextField::Caption, &["C"])]);
+    disk.add_file(SIDECAR, &theirs);
+
+    let same = only_if(&[(TextField::Title, &["T"])], &[(TextField::Title, NONE)]);
+    assert_eq!(
+        write(&writer, &same, None).unwrap(),
+        (WriteOutcome::Unchanged, Replaced::Nothing)
+    );
+    // Next to a field that is held back, nothing is written and that is what is said.
+    let mixed = only_if(
+        &[(TextField::Title, &["T"]), (TextField::Caption, &["D"])],
+        &[(TextField::Title, NONE), (TextField::Caption, NONE)],
+    );
+    let result = write(&writer, &mixed, None);
+    assert!(matches!(result, Err(SidecarError::HeldBack)), "{result:?}");
+    assert_eq!(disk.file_content(SIDECAR).unwrap(), theirs);
+}
+
+#[test]
+fn a_write_with_a_condition_keeps_the_other_languages() {
+    let (disk, writer) = disk();
+    let title = "<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Old</rdf:li>\
+                 <rdf:li xml:lang=\"fr\">Vieux</rdf:li></rdf:Alt></dc:title>";
+    disk.add_file(SIDECAR, document("", title).as_bytes());
+    let change = only_if(&[(TextField::Title, &["New"])], &[(TextField::Title, &["Old"])]);
+    write(&writer, &change, None).unwrap();
+    let out = String::from_utf8(disk.file_content(SIDECAR).unwrap()).unwrap();
+    assert!(out.contains("xml:lang=\"fr\">Vieux<"), "{out}");
+    assert_eq!(values(&out, TextField::Title), ["New"]);
+}
+
+#[test]
+fn a_refused_field_with_a_condition_is_held_back_and_without_one_stays_an_error() {
+    let (disk, writer) = disk();
+    let odd = document("", "<dc:title><rdf:Bag/></dc:title>");
+    disk.add_file(SIDECAR, odd.as_bytes());
+    let title = only_if(&[(TextField::Title, &["T"])], &[(TextField::Title, NONE)]);
+    let result = write(&writer, &title, None);
+    assert!(matches!(result, Err(SidecarError::HeldBack)), "{result:?}");
+
+    // The city is held back and the title has no condition.
+    disk.add_file(
+        SIDECAR,
+        document("photoshop:City=\"Hue\"", "<dc:title><rdf:Bag/></dc:title>").as_bytes(),
+    );
+    let unconditioned = only_if(
+        &[(TextField::Title, &["T"]), (TextField::City, &["Vinh"])],
+        &[(TextField::City, NONE)],
+    );
+    let result = write(&writer, &unconditioned, None);
+    assert!(
+        matches!(result, Err(SidecarError::Xmp(XmpError::UnsupportedValue("dc:title")))),
+        "{result:?}"
+    );
+
+    disk.add_file(SIDECAR, odd.as_bytes());
+    let both = only_if(
+        &[(TextField::Title, &["T"]), (TextField::City, &["Vinh"])],
+        &[(TextField::Title, NONE), (TextField::City, NONE)],
+    );
+    let (_, replaced) = write(&writer, &both, None).unwrap();
+    assert_eq!(
+        replaced,
+        Replaced::Value {
+            previous: change(&[(TextField::City, &[])]),
+            written: change(&[(TextField::City, &["Vinh"])]),
+        }
+    );
+}
+
+#[test]
+fn a_value_saved_by_another_program_meanwhile_is_judged_again() {
+    let disk = Arc::new(FakeFileSystem::new());
+    disk.add_file(IMAGE, b"raw");
+    disk.add_dir(r"C:\data");
+    disk.add_file(SIDECAR, &sidecar_with(&[(TextField::City, &["Hue"])]));
+    let replacer = Arc::new(FakeReplacer {
+        disk: disk.clone(),
+        ..Default::default()
+    });
+    let theirs = sidecar_with(&[(TextField::Title, &["Theirs"])]);
+    let saved = theirs.clone();
+    let mut done = false;
+    *replacer.before.lock().unwrap() = Some(Box::new(move |disk: &FakeFileSystem| {
+        if !std::mem::replace(&mut done, true) {
+            disk.add_file(SIDECAR, &saved);
+        }
+    }));
+    let backup_store = BackupStore::new(disk.clone(), PathBuf::from(BACKUPS), MIN_BACKUP_CAP_BYTES);
+    let writer = SidecarWriter::new(disk.clone(), replacer, Arc::new(SystemClock), backup_store);
+
+    let change = only_if(&[(TextField::Title, &["Mine"])], &[(TextField::Title, NONE)]);
+    let result = write(&writer, &change, None);
+
+    assert!(matches!(result, Err(SidecarError::HeldBack)), "{result:?}");
+    assert_eq!(disk.file_content(SIDECAR).unwrap(), theirs);
+}
+
+#[test]
+fn a_jpeg_is_judged_by_its_own_values() {
+    let (disk, writer) = disk();
+    disk.add_file(JPEG, &jpeg());
+    let names = LabelNames::default();
+    let put = |change: &XmpChange| writer.write_jpeg_replacing(Path::new(JPEG), change, &names, None);
+
+    let empty_only = only_if(&[(TextField::Caption, &["C"])], &[(TextField::Caption, NONE)]);
+    assert_eq!(put(&empty_only).unwrap().0, WriteOutcome::Updated);
+    let held_jpeg = disk.file_content(JPEG).unwrap();
+
+    let other = only_if(&[(TextField::Caption, &["D"])], &[(TextField::Caption, NONE)]);
+    let result = put(&other);
+    assert!(matches!(result, Err(SidecarError::HeldBack)), "{result:?}");
+    assert_eq!(disk.file_content(JPEG).unwrap(), held_jpeg);
+    assert_eq!(backups(&disk), 0);
+
+    let mixed = only_if(
+        &[(TextField::Caption, &["D"]), (TextField::City, &["Hue"])],
+        &[(TextField::Caption, NONE)],
+    );
+    let (_, replaced) = put(&mixed).unwrap();
+    assert_eq!(
+        replaced,
+        Replaced::Value {
+            previous: change(&[(TextField::City, &[])]),
+            written: change(&[(TextField::City, &["Hue"])]),
+        }
+    );
+    let shown = read_jpeg_xmp(disk.as_ref(), JPEG, &names).unwrap();
+    assert_eq!(held(&shown, TextField::Caption), ["C"]);
 }

@@ -191,6 +191,7 @@ impl MainViewModel {
         self.apply_metadata(
             XmpChange::Text(TextEdit {
                 set: vec![(field, values)],
+                only_if: Vec::new(),
             }),
             false,
         )

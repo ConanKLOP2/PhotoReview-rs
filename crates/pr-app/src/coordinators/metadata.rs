@@ -245,10 +245,18 @@ fn shows(values: &XmpMetadata, change: &XmpChange) -> bool {
             .remove
             .iter()
             .any(|word| values.keywords.iter().any(|held| eq_ignore_case(held, word))),
-        XmpChange::Text(edit) => values
-            .text
-            .as_deref()
-            .is_some_and(|text| edit.set.iter().any(|&(field, _)| !text.get(field).is_empty())),
+        XmpChange::Text(edit) => values.text.as_deref().is_some_and(|text| {
+            let (edit, _) = edit.narrowed(text);
+            edit.set.iter().any(|&(field, _)| !text.get(field).is_empty())
+        }),
+    }
+}
+
+/// Whether a condition of `change` keeps a field of `values` as it is.
+fn holds_back(values: &XmpMetadata, change: &XmpChange) -> bool {
+    match change {
+        XmpChange::Text(edit) => edit.narrowed(&values.text.as_deref().cloned().unwrap_or_default()).1,
+        _ => false,
     }
 }
 
@@ -347,8 +355,18 @@ impl MetadataWriter for SidecarMetadataWriter {
                         // An undo (`expected`) never creates a sidecar.
                         change => !change.clears() && request.expected.is_none(),
                     };
-                    let shown = if creates && !self.file_system.file_exists(&target.sidecar) {
-                        read_jpeg_xmp(self.file_system.as_ref(), jpeg.path, &names).or_else(|error| {
+                    let removes_conditionally = is_conditional(request.change) && request.change.clears();
+                    // The disk is asked only where the answer matters.
+                    let absent = (creates || removes_conditionally) && !self.file_system.file_exists(&target.sidecar);
+                    // A condition is judged by the texts inside the JPEG, so XMP the parser refuses (for a rating, say)
+                    // must not count as "nothing set".
+                    let seed_from = if is_conditional(request.change) {
+                        try_read_jpeg_xmp
+                    } else {
+                        read_jpeg_xmp
+                    };
+                    let shown = if creates && absent {
+                        seed_from(self.file_system.as_ref(), jpeg.path, &names).or_else(|error| {
                             // A JPEG that is gone shows no word: the RAW still gets its rating, flag or label.
                             if !adds && error.kind() == io::ErrorKind::NotFound {
                                 Ok(XmpMetadata::default())
@@ -364,6 +382,9 @@ impl MetadataWriter for SidecarMetadataWriter {
                         // lists too and says why. A rating, flag or label still gets its sidecar: a refused list shows no
                         // word that it could hide.
                         Ok(values) if adds && values.keywords_refused => None,
+                        // Removals make no sidecar, so there is nothing here to judge the condition by: the JPEG's answer
+                        // is the only one.
+                        Ok(_) if absent && removes_conditionally => None,
                         Ok(values) => Some(
                             locked
                                 .write_seeded(
@@ -830,6 +851,8 @@ impl SettingsMetadataWriter {
                 if change.clears() {
                     return if shows(&values, change) {
                         Err(SidecarOnlyFailure::ValueInJpeg)
+                    } else if holds_back(&values, change) {
+                        Err(MetadataFailure::Sidecar(SidecarError::HeldBack).into())
                     } else {
                         Ok(Replaced::Nothing)
                     };
@@ -1101,6 +1124,15 @@ pub struct NotSaved {
 }
 
 impl NotSaved {
+    /// True when nothing went wrong: every place that was tried kept the value it holds because of a condition of the
+    /// change ([`TextEdit::only_if`](pr_core::metadata::TextEdit)).
+    pub fn held_back(&self) -> bool {
+        match &self.failure {
+            MetadataFailure::InJpeg(cause) => is_held_back(cause),
+            failure => is_held_back(failure),
+        }
+    }
+
     /// The status line, in the language of `language_code`.
     pub fn message(&self, language_code: &str) -> String {
         let (value, file) = (field(&self.change), get_file_name(&self.photo));
@@ -1167,7 +1199,7 @@ pub(crate) fn reason_text(failure: &MetadataFailure, in_jpeg: bool, language_cod
         MetadataFailure::Sidecar(SidecarError::Ambiguous) => FeatureText::AmbiguousSidecar,
         MetadataFailure::Sidecar(SidecarError::Changed) if in_jpeg => FeatureText::JpegBusy,
         MetadataFailure::Sidecar(SidecarError::Changed) => FeatureText::SidecarBusy,
-        MetadataFailure::Sidecar(SidecarError::NotExpected) => FeatureText::ChangedSince,
+        MetadataFailure::Sidecar(SidecarError::NotExpected | SidecarError::HeldBack) => FeatureText::ChangedSince,
         MetadataFailure::Sidecar(SidecarError::Xmp(error)) => {
             detail = error.to_string();
             if in_jpeg {
@@ -1258,6 +1290,28 @@ fn apply(values: &mut XmpMetadata, change: &XmpChange) {
     }
 }
 
+fn is_held_back(failure: &MetadataFailure) -> bool {
+    matches!(failure, MetadataFailure::Sidecar(SidecarError::HeldBack))
+}
+
+/// A text change that may have written only a part of what it names.
+fn is_conditional(change: &XmpChange) -> bool {
+    matches!(change, XmpChange::Text(edit) if !edit.only_if.is_empty())
+}
+
+/// [`learn`] for what a place did with `asked`. Of a change with conditions only the written fields are known to be
+/// saved; with nothing written and nothing held back, every field holds what was asked.
+fn learn_done(saved: &mut HashMap<String, Known>, key: String, asked: &XmpChange, done: &Replaced) {
+    match done {
+        _ if !is_conditional(asked) => learn(saved, key, asked),
+        Replaced::Value { written, .. } => learn(saved, key, written),
+        Replaced::Nothing => learn(saved, key, asked),
+        Replaced::Unknown => {
+            saved.remove(&key);
+        }
+    }
+}
+
 /// Lays a saved `change` over the known values of `key`. A keyword change only adds or removes and a text change names
 /// only some fields, so without known values there is nothing to lay it over: the new word or field alone would be
 /// wrong until the file is read.
@@ -1289,7 +1343,11 @@ fn is_final(failure: &MetadataFailure) -> bool {
         | MetadataFailure::SettingsNotUnderstood
         | MetadataFailure::OldValueUnknown
         | MetadataFailure::Sidecar(
-            SidecarError::NotExpected | SidecarError::ImageMissing | SidecarError::Xmp(_) | SidecarError::Jpeg(_),
+            SidecarError::NotExpected
+            | SidecarError::HeldBack
+            | SidecarError::ImageMissing
+            | SidecarError::Xmp(_)
+            | SidecarError::Jpeg(_),
         ) => true,
         _ => false,
     }
@@ -1929,35 +1987,39 @@ impl MetadataCoordinator {
         }
         // The sidecar is what is shown; the JPEG counts when it is the only place.
         match (&sidecar, &embedded) {
-            (Some(Ok(_)), _) => learn(&mut self.saved, metadata_key(&photo), change),
+            (Some(Ok(done)), _) => learn_done(&mut self.saved, metadata_key(&photo), change, done),
             // An undo of the JPEG alone: a sidecar may hold another value, so only the disk knows what is shown now.
             (None, Some(Ok(_))) if undo && !asked_sidecar => {
                 for key in &keys {
                     self.saved.remove(key);
                 }
             }
-            (None, Some(Ok(_))) => {
+            (None, Some(Ok(done))) => {
                 let value = jpeg.as_ref().map_or(change, |part| &part.value);
                 for key in &keys {
-                    learn(&mut self.saved, key.clone(), value);
+                    learn_done(&mut self.saved, key.clone(), value, done);
                 }
             }
             // A RAW that gets no sidecar, with a key of its own (DNG): only its JPEG holds the value.
-            (Some(Err(MetadataFailure::Refused(_))), Some(Ok(_))) => {
+            (Some(Err(MetadataFailure::Refused(_))), Some(Ok(done))) => {
                 if let Some(part) = jpeg.as_ref() {
                     let key = metadata_key(&part.path);
                     if key != metadata_key(&photo) {
-                        learn(&mut self.saved, key, &part.value);
+                        learn_done(&mut self.saved, key, &part.value, done);
                     }
                 }
             }
             _ => {}
         }
         // The known value is not the file's any more.
-        if [&sidecar, &embedded]
-            .iter()
-            .any(|result| matches!(result, Some(Err(MetadataFailure::Sidecar(SidecarError::NotExpected)))))
-        {
+        if [&sidecar, &embedded].iter().any(|result| {
+            matches!(
+                result,
+                Some(Err(MetadataFailure::Sidecar(
+                    SidecarError::NotExpected | SidecarError::HeldBack
+                )))
+            )
+        }) {
             for key in &keys {
                 self.saved.remove(key);
             }
@@ -2004,7 +2066,15 @@ impl MetadataCoordinator {
         }
         let sidecar_saved = matches!(sidecar, Some(Ok(_)));
         let jpeg_saved = matches!(embedded, Some(Ok(_)));
-        let failure = match (sidecar.and_then(Result::err), embedded.and_then(Result::err)) {
+        let mut errors = (sidecar.and_then(Result::err), embedded.and_then(Result::err));
+        // A value kept in one place is nothing to tell next to a place that was saved, nor next to a real failure.
+        if errors.0.as_ref().is_some_and(is_held_back) && (jpeg_saved || errors.1.is_some()) {
+            errors.0 = None;
+        }
+        if errors.1.as_ref().is_some_and(is_held_back) && (sidecar_saved || errors.0.is_some()) {
+            errors.1 = None;
+        }
+        let failure = match errors {
             (None, None) => skipped.map(|place| MetadataFailure::Partly {
                 saved: match place {
                     Place::Sidecar => Place::Jpeg,
@@ -2041,7 +2111,14 @@ impl MetadataCoordinator {
         for change in self.unsaved.iter().filter(|change| change.has_values_key(&key)) {
             // As in `learn`: keywords and texts are not laid over values that were never read.
             if read || !matches!(change.change, XmpChange::Keywords(_) | XmpChange::Text(_)) {
-                apply(&mut values, &change.change);
+                match &change.change {
+                    // Not over a value that the condition keeps.
+                    XmpChange::Text(edit) if !edit.only_if.is_empty() => {
+                        let (edit, _) = edit.narrowed(&values.text.as_deref().cloned().unwrap_or_default());
+                        apply(&mut values, &XmpChange::Text(edit));
+                    }
+                    other => apply(&mut values, other),
+                }
             }
         }
         values

@@ -17,9 +17,11 @@ use crate::edit::store::{Fingerprint, identify};
 use super::jpeg_xmp::{JpegXmpError, jpeg_packet, patch_jpeg, verify_jpeg_patch};
 use super::model::{LabelNames, XmpChange};
 use super::sidecar::read_up_to;
+use super::text_fields::TextValues;
 use super::writer::{
-    ATTEMPTS, Kind, LockedWriter, Replaced, SidecarError, SidecarWriter, WriteOutcome, held, restoring,
+    ATTEMPTS, Kind, LockedWriter, Replaced, SidecarError, SidecarWriter, WriteOutcome, held, permitted, restoring,
 };
+use super::xmp_text::read_text;
 
 /// Larger files, old or new, are refused: the whole file is held in memory.
 pub const MAX_JPEG_FILE_BYTES: usize = 256 * 1024 * 1024;
@@ -95,7 +97,11 @@ impl SidecarWriter {
                 return Err(JpegXmpError::FileTooLarge.into());
             }
             let packet = jpeg_packet(&old)?;
-            let before_value = held(packet, change)?;
+            let (change, held_back) = permitted(change, || match packet {
+                Some(packet) => read_text(packet),
+                None => Ok(TextValues::default()),
+            })?;
+            let before_value = held(packet, &change)?;
             if let Some(expected) = expected
                 && (packet.is_none() || !before_value.is(expected, names))
             {
@@ -105,7 +111,10 @@ impl SidecarWriter {
                 return Err(SidecarError::ReadOnly);
             }
             let date = self.clock.utc_now().to_json();
-            let Some(new) = patch_jpeg(&old, change, names, &date)? else {
+            let Some(new) = patch_jpeg(&old, &change, names, &date)? else {
+                if held_back {
+                    return Err(SidecarError::HeldBack);
+                }
                 return Ok((WriteOutcome::Unchanged, Replaced::Nothing, None));
             };
             // A file over the limit could not be read back, and no later change or undo would take it.
@@ -118,10 +127,10 @@ impl SidecarWriter {
                 return Err(JpegXmpError::WouldChangePicture.into());
             }
             let new_value = match jpeg_packet(&new)? {
-                Some(packet) => held(Some(packet), change)?,
+                Some(packet) => held(Some(packet), &change)?,
                 None => return Err(JpegXmpError::Unverified.into()),
             };
-            if !new_value.is(change, names) {
+            if !new_value.is(&change, names) {
                 return Err(JpegXmpError::Unverified.into());
             }
             // Only the packet: the rest of the file is the same before and after, and a photo would not fit the cap.
@@ -136,7 +145,7 @@ impl SidecarWriter {
                     .get_file_stat(&target)
                     .filter(|after| after.length == length)
                     .map(|after| Restamp { before, after });
-                return Ok((WriteOutcome::Updated, restoring(change, &before_value, names), restamp));
+                return Ok((WriteOutcome::Updated, restoring(&change, &before_value, names), restamp));
             }
         }
         Err(SidecarError::Changed)

@@ -410,6 +410,7 @@ fn creator(values: &[&str]) -> XmpChange {
             TextField::Creator,
             values.iter().map(|value| (*value).to_owned()).collect(),
         )],
+        only_if: Vec::new(),
     })
 }
 
@@ -542,14 +543,47 @@ fn a_text_removal_looks_at_the_fields_it_names() {
     let rig = pair_holding(true, &jpeg_holding(&[creator(&["Ann"])]));
     let clearing = |fields: &[TextField]| {
         let set = fields.iter().map(|&field| (field, Vec::new())).collect();
-        rig.writer
-            .write_sidecar_only(RAW, &XmpChange::Text(TextEdit { set }), Some(PAIR_JPEG))
+        rig.writer.write_sidecar_only(
+            RAW,
+            &XmpChange::Text(TextEdit {
+                set,
+                only_if: Vec::new(),
+            }),
+            Some(PAIR_JPEG),
+        )
     };
 
     let other = clearing(&[TextField::Copyright]);
     assert!(matches!(other, Ok(Replaced::Nothing)), "{other:?}");
     let both = clearing(&[TextField::Copyright, TextField::Creator]);
     assert!(matches!(both, Err(SidecarOnlyFailure::ValueInJpeg)), "{both:?}");
+    assert_eq!(rig.disk.file_content(PAIR_SIDECAR), None);
+}
+
+#[test]
+fn a_condition_is_checked_against_what_only_the_jpeg_holds() {
+    let rig = pair_holding(true, &jpeg_holding(&[creator(&["Ann"])]));
+    let empty_only = |values: &[&str]| {
+        let XmpChange::Text(mut edit) = creator(values) else {
+            unreachable!("a text")
+        };
+        edit.only_if = vec![(TextField::Creator, Vec::new())];
+        XmpChange::Text(edit)
+    };
+
+    // A new value and a removal: neither touches the creator of the JPEG.
+    for change in [empty_only(&["Bo"]), empty_only(&[])] {
+        let result = rig.writer.write_sidecar_only(RAW, &change, Some(PAIR_JPEG));
+        assert!(
+            matches!(
+                result,
+                Err(SidecarOnlyFailure::Metadata(MetadataFailure::Sidecar(
+                    SidecarError::HeldBack
+                )))
+            ),
+            "{result:?}"
+        );
+    }
     assert_eq!(rig.disk.file_content(PAIR_SIDECAR), None);
 }
 

@@ -75,6 +75,7 @@ impl MetadataTemplate {
                 .map(|field| (field, self.values(field)))
                 .filter(|(_, values)| !values.is_empty())
                 .collect(),
+            only_if: Vec::new(),
         }
     }
 }
