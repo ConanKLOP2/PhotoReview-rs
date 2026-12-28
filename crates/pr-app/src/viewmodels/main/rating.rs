@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use pr_core::abstractions::FileStat;
 use pr_core::catalog::types::{CatalogEntry, JPEG_EXTENSIONS, extension_in, get_extension};
+use pr_core::file_actions::batch::BatchTarget;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::metadata::{TargetRefusal, TextField, XmpChange, XmpMetadata, metadata_key};
 use pr_core::model::FileOperationType;
@@ -45,6 +46,8 @@ fn jpeg_switched_off(failure: &MetadataFailure) -> bool {
 pub(super) enum AfterWrites {
     /// A queued file command; its turn is in its record. `source` is the photo it was about to act on.
     FileTurn { ticket: u64, source: String },
+    /// A file batch whose planning waits for videos to be let go; its turn is `active_gate_turn`.
+    Batch { ticket: u64, targets: Vec<BatchTarget> },
     /// Undo; the turn is `active_gate_turn`. `undo_epoch` is the folder load the key was pressed in.
     Undo { undo_epoch: i64 },
     /// Duplicate cleanup; the turn is `duplicate_gate_turn`. It is dropped when the folder load `epoch` is over or Esc
@@ -1194,6 +1197,14 @@ impl MainViewModel {
                     return self.show_action_not_run();
                 }
                 self.resume_file_turn(ticket)
+            }
+            AfterWrites::Batch { ticket, targets } => {
+                // A writer may end while the player still holds a file.
+                if self.video_holds(&[]) {
+                    self.after_writes = Some(AfterWrites::Batch { ticket, targets });
+                    return ChangeSet::default();
+                }
+                self.start_batch_plan(ticket, targets)
             }
             AfterWrites::Undo { undo_epoch } => self.undo_after_writes(undo_epoch),
             AfterWrites::Duplicates {

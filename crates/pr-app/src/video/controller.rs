@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use pr_core::text::eq_ignore_case;
 
-use super::{PlayerEvent, VideoFailure, VideoInfo, VideoPlayer};
+use super::{PauseHandle, PlayerEvent, VideoFailure, VideoInfo, VideoPlayer};
 
 /// How far one skip key goes.
 pub const SKIP_STEP: Duration = Duration::from_secs(5);
@@ -131,6 +131,20 @@ impl VideoController {
         self.open.as_ref().map(|held| held.path.as_str())
     }
 
+    /// The generation of the newest [`open`](Self::open); the pictures of the video on screen carry it.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Every file the player may still hold: the video on screen and those closed and not let go yet.
+    pub fn held_paths(&self) -> Vec<String> {
+        self.open
+            .iter()
+            .chain(&self.closing)
+            .map(|held| held.path.clone())
+            .collect()
+    }
+
     /// Known from [`PlayerEvent::Ready`] on.
     pub fn info(&self) -> Option<&VideoInfo> {
         self.info.as_ref()
@@ -221,6 +235,10 @@ impl VideoController {
         } else {
             self.play();
         }
+    }
+
+    pub fn pause_handle(&self) -> Option<PauseHandle> {
+        self.player.pause_handle()
     }
 
     pub fn pause_for(&mut self, _reason: PauseReason) {

@@ -157,6 +157,6 @@ pub use thumbnails::{
     ThumbnailReport, VideoBadge,
 };
 pub use versions::{VersionCommand, VersionsEvent, VersionsView};
-pub use video::{VideoEvent, VideoSettingsStore};
+pub use video::{VideoEvent, VideoPlayback, VideoPlayerFactory, VideoSettingsStore, VideoShell, VideoView};
 pub use web_gallery::{GalleryHost, WebGalleryDeps, WebGalleryEvent};
 pub use workspace::{Revisions, WorkspaceEvent, WorkspaceStore};

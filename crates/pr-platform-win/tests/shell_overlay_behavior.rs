@@ -820,6 +820,35 @@ fn hit_test_prefers_the_toolbar_over_the_info_layer_where_they_overlap() {
     assert_eq!(rig.overlay.hit_button(point), Some(button));
 }
 
+#[test]
+fn the_bottom_panels_top_is_the_highest_of_the_shown_status_and_folder_info_panels() {
+    let rig = rig();
+    let client = SizeD {
+        width: 800.0,
+        height: 600.0,
+    };
+    rig.update(|m| {
+        m.status_panel_visible = false;
+        m.folder_info_visible = true;
+        m.folder_info_text = "Folder".to_owned();
+    });
+    rig.overlay.arrange(client, 1.0);
+    assert_eq!(rig.overlay.status_panel_top(), None);
+    assert_eq!(
+        rig.overlay.bottom_panels_top(),
+        Some(rig.bounds_of("FolderInfoPanel").y)
+    );
+
+    rig.update(|m| {
+        m.status_panel_visible = true;
+        m.file_info_visible = true;
+        m.status_text = "Status".to_owned();
+    });
+    rig.overlay.arrange(client, 1.0);
+    let highest = rig.bounds_of("StatusPanel").y.min(rig.bounds_of("FolderInfoPanel").y);
+    assert_eq!(rig.overlay.bottom_panels_top(), Some(highest));
+}
+
 // Dispose --------------------------------------------------------------------------------------------------------------
 
 // C#: ShellOverlayBehaviorTests.Dispose_StopsTimersAndAnimationsAndReleasesTextLayouts

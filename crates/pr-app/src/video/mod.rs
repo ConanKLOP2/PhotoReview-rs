@@ -145,6 +145,9 @@ impl PlayerEvent {
 /// Where a player sends its events, from whatever thread it runs on. Given to the player when it is made.
 pub type PlayerEventSink = Arc<dyn Fn(PlayerEvent) + Send + Sync>;
 
+/// See [`VideoPlayer::pause_handle`].
+pub type PauseHandle = Arc<dyn Fn() + Send + Sync>;
+
 /// Plays one video at a time. No call waits for the file or the device; answers come as [`PlayerEvent`]s and pictures
 /// through a [`FrameSlot`].
 ///
@@ -153,6 +156,11 @@ pub type PlayerEventSink = Arc<dyn Fn(PlayerEvent) + Send + Sync>;
 /// the one a seek lands on, one drawn again for a new target size). Readers repaint on every `Position`, even one whose
 /// time did not change.
 pub trait VideoPlayer: fmt::Debug {
+    /// Pauses the player from where `&mut self` cannot be had; `None` when there is nothing to pause.
+    fn pause_handle(&self) -> Option<PauseHandle> {
+        None
+    }
+
     fn open(&mut self, path: &str, generation: u64);
     fn play(&mut self);
     fn pause(&mut self);
@@ -212,6 +220,16 @@ pub mod test_support {
 
         fn pause(&mut self) {
             self.record(PlayerCall::Pause);
+        }
+
+        fn pause_handle(&self) -> Option<super::PauseHandle> {
+            let calls = Arc::clone(&self.calls);
+            Some(Arc::new(move || {
+                calls
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(PlayerCall::Pause);
+            }))
         }
 
         fn seek(&mut self, time: Duration) {

@@ -40,7 +40,7 @@ use crate::host::error::HostError;
 use crate::host::frame_clock::base::HostFrameClock;
 use crate::host::shell_window::ShellWindow;
 use crate::host::ui_dispatcher::Win32UiDispatcher;
-use crate::render::device::RenderFault;
+use crate::render::device::{DeviceResources, RenderFault};
 use crate::render::image_cache::policy::{DEFAULT_STRIPE_BYTES, StripeScheduler, StripeToken};
 use crate::render::image_cache::upload::{D2dGpuImageCache, DEFAULT_GUTTER, ResourcesBitmapDevice};
 use crate::render::surface::{D2dRenderSurface, SurfaceOptions};
@@ -1162,6 +1162,12 @@ impl MainWindowInner {
     /// Accessor: the options (features read their [`FeatureOptions`] entry here).
     pub(crate) fn options(&self) -> &MainWindowOptions {
         &self.options
+    }
+
+    /// Rust-only: the device of the surface, for a feature that writes its own bitmaps outside a frame.
+    pub(crate) fn device_resources(&self) -> Option<Rc<DeviceResources>> {
+        let surface = self.surface.try_borrow().ok()?;
+        surface.as_ref().map(|surface| Rc::clone(surface.resources()))
     }
 
     /// Rust-only (W7): the GPU cache of the workspace thumbnails.

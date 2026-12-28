@@ -371,8 +371,13 @@ impl MainViewModel {
         if renames_another {
             return self.refuse_queued_command(ticket, turn);
         }
+        // Rust-only: a video is let go by our own player and readers first.
+        let video_held = source
+            .as_ref()
+            .is_some_and(|source| self.video_holds(std::slice::from_ref(source)));
         if let Some(source) = source.as_ref()
-            && (self.collections.toggle_running()
+            && (video_held
+                || self.collections.toggle_running()
                 || self.versions_writing()
                 || self
                     .metadata
@@ -674,8 +679,10 @@ impl MainViewModel {
             self.release_active_turn();
             return self.show_not_in_list();
         }
-        // Rust-only (L8): the undo moves files back; a running collection toggle is over first.
-        if self.collections.toggle_running() || self.versions_writing() {
+        // Rust-only (L8): the undo moves files back; a running collection toggle is over first. So is a video the
+        // player still holds.
+        let played = self.video_player_paths();
+        if self.video_holds(&played) || self.collections.toggle_running() || self.versions_writing() {
             self.after_writes = Some(AfterWrites::Undo { undo_epoch });
             return ChangeSet::default();
         }
@@ -711,6 +718,8 @@ impl MainViewModel {
     /// Rust-only: the window close was deferred because a file action holds the gate; the status line says an operation
     /// is still running, so the window does not look hung. The returned change set goes through the window's `apply_changes`.
     pub fn show_close_deferred_status(&mut self) -> ChangeSet {
+        // Rust-only: a window that waits to close plays nothing.
+        let mut result = self.video_stop();
         // Rust-only (multi-select): the close waits for the running file only, not for the rest of a batch.
         self.cancel_file_batch();
         self.cancel_auto_batch();
@@ -728,7 +737,8 @@ impl MainViewModel {
         } else {
             self.export_sentence(ExportText::Closing)
         };
-        self.set_status_text(&text)
+        result.merge(self.set_status_text(&text));
+        result
     }
 
     /// Rust-only: the launch path does not exist (deleted file, unplugged drive, typo); shows "Could not open the folder: PATH"
@@ -859,6 +869,11 @@ impl MainViewModel {
         // The displayed zoom percent changed with the zoom (C# `MainViewModel.cs` lines 140 to 143: `DisplayZoomPercent` -> `InfoOverlay.Refresh()`),
         let mut changes = ViewerChanges::default();
         changes.insert(ViewerProperty::DisplayZoomPercent);
+        // Rust-only: a video is not zoomed or panned, so whatever zoomed its poster is undone.
+        if self.video_in_loupe().is_some() && !self.viewer.borrow().is_fit() {
+            let reset = self.viewer.borrow_mut().reset_fit(0.0, 0.0);
+            changes = changes.union(reset.changes);
+        }
         self.apply_viewer_update(ViewerUpdate {
             changes,
             zoom_mode_changed: true,

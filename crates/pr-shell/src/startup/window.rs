@@ -240,6 +240,7 @@ impl StartupState {
         self.attach_overlay(&main)?;
         self.register_workspace_frame(&main)?;
         self.register_second_screen(&main);
+        self.register_video(&main);
         (self.mark)("mainWindowConstructed");
         main.render_now();
         if smoke {

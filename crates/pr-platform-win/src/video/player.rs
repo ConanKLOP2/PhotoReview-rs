@@ -13,7 +13,9 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use pr_app::video::{FrameSlot, PlayerEvent, PlayerEventSink, VideoFailure, VideoFrame, VideoInfo, VideoPlayer};
+use pr_app::video::{
+    FrameSlot, PauseHandle, PlayerEvent, PlayerEventSink, VideoFailure, VideoFrame, VideoInfo, VideoPlayer,
+};
 use windows::Win32::Foundation::{E_ACCESSDENIED, RECT};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
@@ -29,8 +31,7 @@ use windows::Win32::Media::MediaFoundation::{
     MF_MEDIA_ENGINE_DXGI_MANAGER, MF_MEDIA_ENGINE_EVENT_ENDED, MF_MEDIA_ENGINE_EVENT_ERROR,
     MF_MEDIA_ENGINE_EVENT_FIRSTFRAMEREADY, MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA, MF_MEDIA_ENGINE_EVENT_SEEKED,
     MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_FRAME_SIZE, MF_MT_VIDEO_ROTATION, MF_VERSION,
-    MFARGB, MFCreateAttributes, MFCreateDXGIDeviceManager, MFCreateMFByteStreamOnStream, MFSTARTUP_FULL, MFShutdown,
-    MFStartup,
+    MFARGB, MFSTARTUP_FULL,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
@@ -40,6 +41,7 @@ use windows_core::implement;
 
 use crate::gfx::com::{DXGI_ERROR_DEVICE_REMOVED_HRESULT, DXGI_ERROR_DEVICE_RESET_HRESULT};
 use crate::gfx::d3d11::{DriverKind, create_device};
+use crate::video::mfplat;
 use crate::wic::interop::ComStream;
 
 /// The long side of a picture is never longer than this.
@@ -117,6 +119,8 @@ trait Engine {
     fn play(&mut self);
     fn pause(&mut self);
     fn seek(&mut self, time: Duration);
+    /// A seek is not finished yet.
+    fn seeking(&self) -> bool;
     fn set_muted(&mut self, muted: bool);
     fn position(&self) -> Duration;
     fn metadata(&mut self) -> Metadata;
@@ -370,7 +374,8 @@ impl<B: Backend> Core<B> {
 
     /// How long the thread may sleep before the next [`pump`](Self::pump); `None`: until a message comes.
     fn wait(&self) -> Option<Duration> {
-        (self.engine.is_some() && self.meta.is_some() && (self.redraw || self.playing)).then_some(POLL)
+        let engine = self.engine.as_ref()?;
+        (self.meta.is_some() && (self.redraw || self.playing || engine.seeking())).then_some(POLL)
     }
 
     /// Draws a picture when one is due and reports the time while playing.
@@ -379,6 +384,11 @@ impl<B: Backend> Core<B> {
             return;
         };
         let mut due = self.redraw;
+        // Frame-server mode: a paused engine may not finish a seek until it is asked for a picture. The picture
+        // itself is drawn on the seeked signal.
+        if !self.playing && engine.seeking() {
+            let _ = engine.tick();
+        }
         if self.playing
             && let Some(pts) = engine.tick()
             && is_new_picture(self.last_pts, pts)
@@ -574,8 +584,8 @@ impl Platform {
     fn start() -> Self {
         // SAFETY: no pointers; a success is balanced by `CoUninitialize` in `drop` on this same thread.
         let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-        // SAFETY: no pointers; a success is balanced by `MFShutdown` in `drop`.
-        let media_foundation = com && unsafe { MFStartup(MF_VERSION, MFSTARTUP_FULL) }.is_ok();
+        // A success is balanced by `mfplat::shutdown` in `drop`. Fails when Windows has no `mfplat.dll` (N editions).
+        let media_foundation = com && mfplat::startup(MF_VERSION, MFSTARTUP_FULL).is_ok();
         Self { com, media_foundation }
     }
 }
@@ -583,8 +593,8 @@ impl Platform {
 impl Drop for Platform {
     fn drop(&mut self) {
         if self.media_foundation {
-            // SAFETY: balances the successful `MFStartup`; every object of the thread was dropped before.
-            let _ = unsafe { MFShutdown() };
+            // Balances the successful `mfplat::startup`; every object of the thread was dropped before.
+            let _ = mfplat::shutdown();
         }
         if self.com {
             // SAFETY: balances the successful `CoInitializeEx` of this thread.
@@ -690,15 +700,13 @@ impl MfEngine {
         let context = unsafe { device.GetImmediateContext() }.map_err(|_| VideoFailure::NoDevice)?;
         let mut token = 0;
         let mut manager: Option<IMFDXGIDeviceManager> = None;
-        // SAFETY: both out pointers are locals that outlive the call.
-        unsafe { MFCreateDXGIDeviceManager(&mut token, &mut manager) }.map_err(|_| VideoFailure::NoDevice)?;
+        mfplat::create_dxgi_device_manager(&mut token, &mut manager).map_err(|_| VideoFailure::NoDevice)?;
         let manager = manager.ok_or(VideoFailure::NoDevice)?;
         // SAFETY: `device` is live and `token` is the one of this manager.
         unsafe { manager.ResetDevice(&device, token) }.map_err(|_| VideoFailure::NoDevice)?;
 
         let mut attributes: Option<IMFAttributes> = None;
-        // SAFETY: the out pointer is a local that outlives the call.
-        unsafe { MFCreateAttributes(&mut attributes, 3) }.map_err(engine_failure)?;
+        mfplat::create_attributes(&mut attributes, 3).map_err(engine_failure)?;
         let attributes = attributes.ok_or(VideoFailure::Decode)?;
         // SAFETY: the keys are constants and `notify` is a live interface the store takes its own reference of.
         unsafe { attributes.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, notify) }.map_err(engine_failure)?;
@@ -733,8 +741,7 @@ impl MfEngine {
     }
 
     fn load(&self, path: &str) -> Result<(), VideoFailure> {
-        // SAFETY: the stream is a live COM object; the byte stream takes its own reference.
-        let bytes = unsafe { MFCreateMFByteStreamOnStream(&self.stream.istream()) }.map_err(engine_failure)?;
+        let bytes = mfplat::create_byte_stream_on_stream(&self.stream.istream()).map_err(engine_failure)?;
         // The name only hints at the container; the real one may hold `#` or `%`, which a URL reads differently.
         let extension = Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("mp4");
         let url = BSTR::from(format!("video.{extension}").as_str());
@@ -835,6 +842,11 @@ impl Engine for MfEngine {
     fn seek(&mut self, time: Duration) {
         // SAFETY: a live engine; a number.
         let _ = unsafe { self.engine.SetCurrentTime(time.as_secs_f64()) };
+    }
+
+    fn seeking(&self) -> bool {
+        // SAFETY: a live engine; returns a flag.
+        unsafe { self.engine.IsSeeking() }.as_bool()
     }
 
     fn set_muted(&mut self, muted: bool) {
@@ -1023,6 +1035,14 @@ impl fmt::Debug for MediaEnginePlayer {
 }
 
 impl VideoPlayer for MediaEnginePlayer {
+    fn pause_handle(&self) -> Option<PauseHandle> {
+        let messages = self.worker.as_ref()?.messages.clone();
+        Some(Arc::new(move || {
+            // A thread that ended plays nothing.
+            let _ = messages.send(Msg::Command(Command::Pause));
+        }))
+    }
+
     fn open(&mut self, path: &str, generation: u64) {
         self.generation = generation;
         if self.worker.is_none() {
@@ -1116,6 +1136,8 @@ mod tests {
         pts: i64,
         position: Duration,
         lose_device: bool,
+        seeking: bool,
+        ticks: u32,
     }
 
     type Shared = Arc<Mutex<Fake>>;
@@ -1143,6 +1165,9 @@ mod tests {
         fn seek(&mut self, time: Duration) {
             lock(&self.fake).seen.push(Seen::Seek(time));
         }
+        fn seeking(&self) -> bool {
+            lock(&self.fake).seeking
+        }
         fn set_muted(&mut self, _muted: bool) {}
         fn position(&self) -> Duration {
             lock(&self.fake).position
@@ -1157,7 +1182,9 @@ mod tests {
             }
         }
         fn tick(&mut self) -> Option<i64> {
-            Some(lock(&self.fake).pts)
+            let mut fake = lock(&self.fake);
+            fake.ticks += 1;
+            Some(fake.pts)
         }
         fn frame(&mut self, size: (u32, u32), turns: u8, pixels: &mut [u8]) -> Result<(), FrameError> {
             let mut fake = lock(&self.fake);
@@ -1281,6 +1308,23 @@ mod tests {
         signal(&mut core, Signal::Seeked);
         core.pump(Instant::now());
         assert_eq!(drawn(&take(&fake)), 1);
+    }
+
+    #[test]
+    fn paused_video_asks_for_pictures_only_while_a_seek_is_unfinished() {
+        let (mut core, fake) = loaded();
+        lock(&fake).ticks = 0;
+        send(&mut core, Command::Seek(Duration::from_secs(1)));
+        lock(&fake).seeking = true;
+        assert_eq!(core.wait(), Some(POLL));
+        core.pump(Instant::now());
+        assert_eq!(lock(&fake).ticks, 1);
+        assert_eq!(drawn(&take(&fake)), 0);
+
+        lock(&fake).seeking = false;
+        assert_eq!(core.wait(), None);
+        core.pump(Instant::now());
+        assert_eq!(lock(&fake).ticks, 1);
     }
 
     #[test]

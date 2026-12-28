@@ -27,8 +27,23 @@ impl ShellOverlay {
 
     /// Rust-only: the top edge (client DIP) of the status panel after the last `arrange`; `None` while the panel is hidden.
     pub fn status_panel_top(&self) -> Option<f64> {
+        self.panel_top(pr_app::overlay::status::PANEL_ID)
+    }
+
+    /// Rust-only: the highest top edge of the shown panels at the bottom of the image area (status and folder info).
+    pub fn bottom_panels_top(&self) -> Option<f64> {
+        [
+            pr_app::overlay::status::PANEL_ID,
+            pr_app::overlay::folder_info::PANEL_ID,
+        ]
+        .into_iter()
+        .filter_map(|id| self.panel_top(id))
+        .reduce(f64::min)
+    }
+
+    fn panel_top(&self, id: &str) -> Option<f64> {
         let state = self.state.borrow();
-        let element = state.host.find(pr_app::overlay::status::PANEL_ID)?;
+        let element = state.host.find(id)?;
         let base = element.base();
         (base.is_visible && base.bounds().height > 0.0).then(|| base.bounds().y)
     }

@@ -103,7 +103,7 @@ pub fn current() -> &'static WicCodecSupport {
 /// The two native probes. `unsafe` COM / FFI lives here only, behind safe functions.
 pub mod native {
     use super::{DecoderEntry, Guid};
-    use std::ffi::c_void;
+    use std::ffi::{CStr, c_void};
     use std::io;
 
     use windows::Win32::Graphics::Imaging::{IWICBitmapCodecInfo, IWICImagingFactory};
@@ -156,9 +156,10 @@ pub mod native {
         count: *mut u32,
     ) -> HRESULT;
 
-    /// Loads `dll` (a bare name: from System32 only) and resolves `MFTEnumEx`; a missing library or entry point is an `Err` (C# `DllNotFoundException` /
-    /// `EntryPointNotFoundException`).
-    fn load_mft_enum_ex(dll: &str) -> io::Result<MftEnumExFn> {
+    /// Loads `dll` (a bare name: from System32 only, never unloaded) and resolves the export `name`; a missing library
+    /// or entry point is an `Err` (C# `DllNotFoundException` / `EntryPointNotFoundException`). The pointer is never
+    /// null. Shared with [`crate::video`], which must not import `mfplat.dll` statically either.
+    pub(crate) fn load_proc(dll: &str, name: &CStr) -> io::Result<*mut c_void> {
         let wide: Vec<u16> = dll.encode_utf16().chain(std::iter::once(0)).collect();
         // SAFETY: `wide` is a NUL-terminated UTF-16 string that outlives the call; the reserved handle is null.
         let module = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
@@ -167,13 +168,19 @@ pub mod native {
             let code = unsafe { GetLastError() };
             return Err(io::Error::other(format!("Unable to load DLL '{dll}': 0x{code:08X}")));
         }
-        // SAFETY: `module` is a live module handle (never unloaded here); the name is a NUL-terminated ASCII string.
-        let proc = unsafe { GetProcAddress(module, c"MFTEnumEx".as_ptr().cast()) };
+        // SAFETY: `module` is a live module handle (never unloaded here); `name` is a NUL-terminated string.
+        let proc = unsafe { GetProcAddress(module, name.as_ptr().cast()) };
         if proc.is_null() {
             return Err(io::Error::other(format!(
-                "Unable to find an entry point named 'MFTEnumEx' in '{dll}'"
+                "Unable to find an entry point named '{}' in '{dll}'",
+                name.to_string_lossy()
             )));
         }
+        Ok(proc)
+    }
+
+    fn load_mft_enum_ex(dll: &str) -> io::Result<MftEnumExFn> {
+        let proc = load_proc(dll, c"MFTEnumEx")?;
         // SAFETY: `MFTEnumEx` has exactly the signature of `MftEnumExFn` (mfapi.h).
         Ok(unsafe { std::mem::transmute::<*mut c_void, MftEnumExFn>(proc) })
     }

@@ -11,4 +11,5 @@ pub mod prefetcher;
 pub mod presentation_sink;
 pub mod scrollbar_native;
 pub mod scrollbars;
+pub mod video_feature;
 pub mod viewport_controller;
