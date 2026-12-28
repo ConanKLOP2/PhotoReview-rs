@@ -29,6 +29,8 @@ The models run in `PhotoReviewAi.exe` with ONNX Runtime and DirectML, not in the
 - Export enlarge (2x or 4x) also tries the graphics card and redoes the whole picture on the processor if that fails
   (measured 2026-12-28, one 320 pixel tile: 0.054 s on an RTX 2080, 1.25 s on the processor); it never writes
   `ai-state.json` and remembers a lost card only until the program ends.
+- Tried again on 2026-12-29, also with DirectML graph fusion off and with a stored optimised graph: no reliable run for
+  subject, sky or removal (P-627). Enlarging a 6000x4000 picture 2x took 67 s on the RTX 2080.
 - Of the other tools, only noise reduction uses the graphics card; the other models are refused by it or crash on it. A lost device or
   timeout on the card is first asked again in a fresh worker. If the card still fails (lost device, crash, timeout,
   unusable answer), the job is run once on the processor and the card with its driver is noted in `ai-state.json` until
