@@ -1407,6 +1407,9 @@ pub(crate) fn reason_text(failure: &MetadataFailure, in_jpeg: bool, language_cod
         MetadataFailure::InJpeg(cause) => return reason_text(cause, true, language_code),
         MetadataFailure::SettingsRefused(refusal) => return settings_xmp_texts::refused(language_code, *refusal),
         MetadataFailure::SettingsSwitchedOff => return settings_xmp_texts::switched_off(language_code),
+        MetadataFailure::Sidecar(SidecarError::Xmp(XmpError::TurnedElsewhere)) => {
+            return settings_xmp_texts::turned(language_code);
+        }
         MetadataFailure::Sidecar(SidecarError::Xmp(XmpError::ForeignSettings)) => {
             return settings_xmp_texts::foreign(language_code);
         }

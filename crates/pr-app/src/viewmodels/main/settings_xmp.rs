@@ -1,14 +1,22 @@
 //! Rust-only, no C# counterpart: "Save settings to XMP" and "Remove saved settings", their Undo and what they report.
 //! The write itself waits in the queue of the rating writes (`coordinators::metadata`).
 
-use pr_core::metadata::{SettingsBlock, SettingsRefusal, WriteOutcome, takes_settings, tone_settings};
+use pr_core::edit::recipe::EditRecipe;
+use pr_core::metadata::{
+    Frame, Placed, RawFrame, SettingsBlock, SettingsRefusal, WriteOutcome, needs_frame, placed_settings, takes_settings,
+};
 use pr_core::text::dotnet_path::get_file_name;
+use pr_imaging::develop::geometry::straightened_size;
 
+use super::edit::EditEvent;
 use super::rating::AfterWrites;
-use super::state::{ChangeSet, MainViewModel};
+use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::metadata::{MetadataEvent, SettingsOutcome, reason_text};
+use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::settings_xmp_texts as texts;
 use crate::menus::edit::SettingsXmpMenu;
+
+const FRAME_THREAD: &str = "PhotoReviewRs.XmpFrame";
 
 impl MainViewModel {
     /// What the "Quick edit" submenu offers of this feature; `None` while no writer is connected.
@@ -49,13 +57,70 @@ impl MainViewModel {
         if !takes_settings(&photo) {
             return self.refuse_settings_of(&photo);
         }
-        let (settings, left_out) = tone_settings(&recipe);
+        // Crop and masks need the frame of the file, which a worker reads.
+        if needs_frame(&recipe)
+            && let Some(source) = self.edit.source.clone()
+        {
+            let id = self.edit.take_id();
+            self.edit.settings_frame = Some(id);
+            let folder_epoch = self.folder_load_epoch;
+            let inbox = self.inbox.clone();
+            self.runner.run(
+                FRAME_THREAD,
+                Box::new(move || {
+                    let frame = catch_job(|| source.raw_frame(&photo), |_| None);
+                    inbox.send(MainEvent::Edit(EditEvent::SettingsFrame {
+                        id,
+                        folder_epoch,
+                        photo,
+                        recipe: Box::new(recipe),
+                        frame,
+                    }));
+                }),
+            );
+            return ChangeSet::default();
+        }
+        self.ask_settings_xmp(photo, recipe, None)
+    }
+
+    /// The frame of the file was read for the save that asked with `id`; only the latest one counts.
+    pub(super) fn on_settings_frame(
+        &mut self,
+        id: u64,
+        folder_epoch: i64,
+        photo: String,
+        recipe: EditRecipe,
+        raw: Option<RawFrame>,
+    ) -> ChangeSet {
+        if self.edit.settings_frame != Some(id) {
+            return ChangeSet::default();
+        }
+        self.edit.settings_frame = None;
+        if self.is_closed
+            || !self.settings_xmp
+            || folder_epoch != self.folder_load_epoch
+            || self.settings_command_refused()
+            || self.edit_photo_and_recipe() != Some((photo.clone(), recipe.clone()))
+        {
+            return self.show_action_not_run();
+        }
+        let frame = raw.zip(self.presenter.uncropped_size()).map(|(raw, picture)| Frame {
+            raw,
+            picture,
+            straightened: straightened_size(picture.0, picture.1, recipe.geometry.straighten),
+        });
+        self.ask_settings_xmp(photo, recipe, frame)
+    }
+
+    fn ask_settings_xmp(&mut self, photo: String, recipe: EditRecipe, frame: Option<Frame>) -> ChangeSet {
+        let (settings, left_out) = placed_settings(&recipe, frame.as_ref());
+        let placed = settings.placed != Placed::default();
         let Some(block) = SettingsBlock::of(&settings) else {
             let text = self.settings_xmp_text(|code| texts::nothing_to_write(code, &left_out));
             return self.set_failure_status(&text);
         };
         let title = self.settings_xmp_text(texts::title);
-        let question = self.settings_xmp_text(|code| texts::question(code, get_file_name(&photo), &left_out));
+        let question = self.settings_xmp_text(|code| texts::question(code, get_file_name(&photo), &left_out, placed));
         let epoch = self.folder_load_epoch;
         if !self.dialog_service.show_confirmation(&title, &question) {
             return ChangeSet::default();

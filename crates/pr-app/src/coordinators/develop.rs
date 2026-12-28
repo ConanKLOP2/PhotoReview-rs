@@ -59,6 +59,7 @@ use pr_core::edit::store::{
 };
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::json_store::StoreError;
+use pr_core::metadata::RawFrame;
 use pr_core::session::sha256_stream::{PortableSha256Provider, Sha256Provider};
 use pr_core::sync::CancelToken;
 use pr_core::text::ignore_case_key;
@@ -268,6 +269,11 @@ pub trait EditSource: Send + Sync {
     fn reset(&self);
     /// Low-resource mode: less of what was read is kept. Called on the UI thread: it must not block.
     fn set_low_resource(&self, _on: bool) {}
+    /// The frame of the RAW at `photo`, for settings that have a place in the picture; `None` when it cannot be told.
+    /// Reads the file: call it on a worker only.
+    fn raw_frame(&self, _photo: &str) -> Option<RawFrame> {
+        None
+    }
     /// Removes files of local adjustments, and pictures of an edit, that nothing names any more
     /// ([`LocalStore::remove_unused_with_blobs`]), the first time it is called. Call it on a worker only, after its job.
     fn remove_unused_locals(&self) {}
@@ -424,6 +430,9 @@ fn handle_of<R: Read + Seek + ?Sized>(
 /// The bytes of a photo that are already in RAM; never reads the file.
 pub type CachedBytes = Box<dyn Fn(&str) -> Option<SourceBytes> + Send + Sync>;
 
+/// Reads the [`RawFrame`] of the file at a path.
+pub type RawFrames = Box<dyn Fn(&str) -> Option<RawFrame> + Send + Sync>;
+
 /// [`EditSource`] over `edits.json`. The file is read once per folder (until [`EditSource::reset`]); a damaged or newer
 /// file is remembered as that, so no photo of it passes for unedited.
 pub struct StoreEditSource {
@@ -458,6 +467,8 @@ pub struct StoreEditSource {
     swept: AtomicBool,
     /// See [`StoreEditSource::read_only`].
     read_only: bool,
+    /// See [`StoreEditSource::with_raw_frames`].
+    frames: Option<RawFrames>,
 }
 
 impl std::fmt::Debug for StoreEditSource {
@@ -486,6 +497,7 @@ impl StoreEditSource {
             profile_held: Mutex::default(),
             swept: AtomicBool::new(false),
             read_only: false,
+            frames: None,
             store: EditStore::new(Arc::clone(&file_system), edits_file),
             file_system,
             cached,
@@ -501,6 +513,13 @@ impl StoreEditSource {
     #[must_use]
     pub fn read_only(mut self) -> Self {
         self.read_only = true;
+        self
+    }
+
+    /// Reads the frame of a RAW for [`EditSource::raw_frame`].
+    #[must_use]
+    pub fn with_raw_frames(mut self, frames: RawFrames) -> Self {
+        self.frames = Some(frames);
         self
     }
 
@@ -775,6 +794,10 @@ impl StoreEditSource {
 }
 
 impl EditSource for StoreEditSource {
+    fn raw_frame(&self, photo: &str) -> Option<RawFrame> {
+        self.frames.as_ref().and_then(|frames| frames(photo))
+    }
+
     fn lookup(&self, photo: &str) -> EditAnswer {
         let cell = Arc::clone(&self.book.lock().unwrap_or_else(PoisonError::into_inner));
         let Some(book) = self.entries(&cell) else {

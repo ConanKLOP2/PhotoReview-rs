@@ -12,9 +12,9 @@ use pr_core::edit::recipe::{
     PointCurve, Presence, RawRecipe, Vignette,
 };
 use pr_core::metadata::{
-    BackupStore, LabelNames, LeftOut, Rating, SettingsBlock, SettingsExpected, SettingsRefusal, SettingsState,
-    SidecarError, SidecarWriter, ToneSettings, WriteOutcome, XmpChange, XmpError, XmpMetadata, patch, patch_settings,
-    read, settings_state, settings_target, tone_settings,
+    BackupStore, Frame, LabelNames, LeftOut, Rating, RawFrame, SettingsBlock, SettingsExpected, SettingsRefusal,
+    SettingsState, SidecarError, SidecarWriter, ToneSettings, WriteOutcome, XmpChange, XmpError, XmpMetadata,
+    needs_frame, patch, patch_settings, placed_settings, read, settings_state, settings_target, tone_settings,
 };
 use pr_core::settings::metadata_settings::{MetadataSettings, MetadataSettingsFile};
 use pr_test_support::FakeFileSystem;
@@ -1003,4 +1003,258 @@ fn camera_calibration_is_written_under_its_names_and_removing_it_gives_the_old_b
     assert!(!text(&written).contains("CameraProfile"));
     assert_eq!(settings_state(&written), Ok(SettingsState::Ours(own)));
     assert_eq!(text(&put(&written, None)), PLAIN);
+}
+
+/// A file of `orientation` whose upright picture the edit was made on.
+fn frame(orientation: i32, picture: (i32, i32), straightened: (i32, i32)) -> Frame {
+    Frame {
+        raw: RawFrame {
+            orientation,
+            width: picture.0,
+            height: picture.1,
+        },
+        picture,
+        straightened,
+    }
+}
+
+fn straightened(hundredths: i32) -> EditRecipe {
+    EditRecipe {
+        geometry: Geometry {
+            straighten: hundredths,
+            ..Geometry::default()
+        },
+        ..EditRecipe::default()
+    }
+}
+
+/// The settings of `recipe` in `frame` over [`PLAIN`], checked to be the app's own and removable byte for byte.
+fn placed(recipe: &EditRecipe, frame: &Frame) -> (String, Vec<LeftOut>) {
+    let (settings, left_out) = placed_settings(recipe, Some(frame));
+    let own = block(settings);
+    let written = put(PLAIN.as_bytes(), Some(&own));
+    assert_eq!(settings_state(&written), Ok(SettingsState::Ours(own)));
+    assert_eq!(text(&put(&written, None)), PLAIN);
+    (text(&written).to_owned(), left_out)
+}
+
+/// A straightened Leica M11-P picture: Lightroom wrote 0.025221, 0, 0.974779, 1 and 1.38 for the same frame.
+#[test]
+fn a_straightened_picture_is_written_as_the_corners_of_the_tilted_frame() {
+    let (written, left_out) = placed(&straightened(-138), &frame(1, (9528, 6328), (9197, 6108)));
+
+    assert!(left_out.is_empty(), "{left_out:?}");
+    assert_parts(
+        &written,
+        &[
+            "crs:HasCrop=\"True\"",
+            "crs:CropLeft=\"0.025229\"",
+            "crs:CropTop=\"0.000022\"",
+            "crs:CropRight=\"0.974771\"",
+            "crs:CropBottom=\"0.999978\"",
+            "crs:CropAngle=\"1.38\"",
+            "crs:CropConstrainToWarp=\"0\"",
+        ],
+    );
+}
+
+#[test]
+fn a_crop_is_written_in_the_stored_picture_of_each_orientation() {
+    // The upper left quarter of the upright picture.
+    let recipe = EditRecipe {
+        crop: Some(CropRecipe {
+            size: 500,
+            offset_x: -1000,
+            offset_y: -1000,
+            ..CropRecipe::default()
+        }),
+        geometry: Geometry {
+            turns: 1,
+            ..Geometry::default()
+        },
+        ..EditRecipe::default()
+    };
+    for (orientation, picture, [left, top, right, bottom]) in [
+        (1, (1000, 500), ["0.000000", "0.000000", "0.500000", "0.500000"]),
+        (3, (1000, 500), ["0.500000", "0.500000", "1.000000", "1.000000"]),
+        (6, (500, 1000), ["0.000000", "0.500000", "0.500000", "1.000000"]),
+        (8, (500, 1000), ["0.500000", "0.000000", "1.000000", "0.500000"]),
+    ] {
+        let (written, left_out) = placed(&recipe, &frame(orientation, picture, picture));
+
+        assert_eq!(left_out, [LeftOut::Turns], "{orientation}");
+        assert_parts(
+            &written,
+            &[
+                &format!("crs:CropLeft=\"{left}\""),
+                &format!("crs:CropTop=\"{top}\""),
+                &format!("crs:CropRight=\"{right}\""),
+                &format!("crs:CropBottom=\"{bottom}\""),
+                "crs:CropAngle=\"0\"",
+            ],
+        );
+    }
+}
+
+#[test]
+fn a_crop_that_cannot_be_placed_is_named() {
+    let mut recipe = straightened(100);
+    recipe.crop = Some(CropRecipe {
+        size: 500,
+        ..CropRecipe::default()
+    });
+    assert!(needs_frame(&recipe));
+    let good = frame(1, (6000, 4000), (5900, 3930));
+    let mirrored = frame(2, (6000, 4000), (5900, 3930));
+    // The file says it is on its side, but its picture is wider than high.
+    let odd = frame(6, (6000, 4000), (5900, 3930));
+    let mut wide = good;
+    wide.raw.height = 3376;
+    for bad in [None, Some(&mirrored), Some(&odd), Some(&wide)] {
+        let (settings, left_out) = placed_settings(&recipe, bad);
+        assert_eq!(left_out, [LeftOut::Crop, LeftOut::Straighten], "{bad:?}");
+        assert_eq!(SettingsBlock::of(&settings), None);
+    }
+    recipe.lens.distortion = 1;
+    let (_, left_out) = placed_settings(&recipe, Some(&good));
+    assert_eq!(left_out, [LeftOut::Crop, LeftOut::Straighten, LeftOut::Lens]);
+}
+
+fn local_mask(invert: bool, shape: Shape) -> Arc<Mask> {
+    Arc::new(Mask {
+        on: true,
+        invert,
+        shape,
+        range: None,
+        tone: MaskTone {
+            exposure: -50,
+            contrast: 20,
+            ..MaskTone::default()
+        },
+    })
+}
+
+fn with_masks(masks: Vec<Arc<Mask>>) -> EditRecipe {
+    EditRecipe {
+        locals: Some(Arc::new(Locals {
+            masks,
+            ..Locals::default()
+        })),
+        ..EditRecipe::default()
+    }
+}
+
+fn radial(angle: i32) -> Shape {
+    Shape::Radial {
+        center: Point { x: 25_000, y: 50_000 },
+        rx: 10_000,
+        ry: 5_000,
+        angle,
+        feather: 40,
+    }
+}
+
+fn linear() -> Shape {
+    Shape::Linear {
+        from: Point::default(),
+        to: Point { x: 0, y: 50_000 },
+    }
+}
+
+#[test]
+fn linear_and_upright_radial_masks_are_written_in_the_stored_picture() {
+    let portrait = frame(6, (4000, 6000), (4000, 6000));
+
+    let (written, left_out) = placed(
+        &with_masks(vec![local_mask(false, linear()), local_mask(false, radial(0))]),
+        &portrait,
+    );
+
+    assert!(left_out.is_empty(), "{left_out:?}");
+    assert_parts(
+        &written,
+        &[
+            "<crs:GradientBasedCorrections>",
+            "crs:What=\"Mask/Gradient\"",
+            "crs:FullX=\"0.000000\"",
+            "crs:FullY=\"1.000000\"",
+            "crs:ZeroX=\"0.500000\"",
+            "crs:ZeroY=\"1.000000\"",
+            "<crs:CircularGradientBasedCorrections>",
+            "crs:What=\"Mask/CircularGradient\"",
+            "crs:Left=\"0.450000\"",
+            "crs:Right=\"0.550000\"",
+            "crs:Top=\"0.600000\"",
+            "crs:Bottom=\"0.900000\"",
+            "crs:Feather=\"40\"",
+            "crs:Flipped=\"true\"",
+            "crs:LocalExposure2012=\"-0.125000\"",
+            "crs:LocalContrast2012=\"0.200000\"",
+        ],
+    );
+    assert!(!written.contains("LocalShadows2012"), "{written}");
+
+    let (turned, _) = placed(
+        &with_masks(vec![local_mask(true, linear()), local_mask(true, radial(-9_000))]),
+        &portrait,
+    );
+    assert_parts(
+        &turned,
+        &[
+            "crs:FullX=\"0.500000\"",
+            "crs:ZeroX=\"0.000000\"",
+            "crs:Left=\"0.400000\"",
+            "crs:Right=\"0.600000\"",
+            "crs:Top=\"0.675000\"",
+            "crs:Bottom=\"0.825000\"",
+            "crs:Flipped=\"false\"",
+        ],
+    );
+}
+
+#[test]
+fn other_masks_are_named_and_changed_masks_are_no_longer_ours() {
+    let landscape = frame(1, (6000, 4000), (6000, 4000));
+    let recipe = with_masks(vec![local_mask(false, radial(4_500)), local_mask(false, Shape::All)]);
+    let (settings, left_out) = placed_settings(&recipe, Some(&landscape));
+    assert_eq!(left_out, [LeftOut::Masks]);
+    assert_eq!(SettingsBlock::of(&settings), None);
+
+    let recipe = with_masks(vec![local_mask(false, linear()), local_mask(false, Shape::All)]);
+    let (written, left_out) = placed(&recipe, &landscape);
+    assert_eq!(left_out, [LeftOut::SomeMasks]);
+    for changed in [
+        written.replacen("crs:FullY=\"0.000000\"", "crs:FullY=\"0.100000\"", 1),
+        written.replacen("crs:What=\"Correction\"", "crs:What=\"Correction\" crs:Extra=\"1\"", 1),
+        written.replacen("</rdf:Seq>", "<rdf:li/></rdf:Seq>", 1),
+        written.replace("GradientBasedCorrections", "CircularGradientBasedCorrections"),
+    ] {
+        assert_ne!(changed, written);
+        assert_eq!(
+            settings_state(changed.as_bytes()),
+            Ok(SettingsState::Foreign),
+            "{changed}"
+        );
+    }
+}
+
+#[test]
+fn masks_are_not_placed_in_a_document_that_says_the_photo_was_turned() {
+    let landscape = frame(1, (6000, 4000), (6000, 4000));
+    let (settings, _) = placed_settings(&with_masks(vec![local_mask(false, linear())]), Some(&landscape));
+    let own = block(settings);
+    let turned = |value: &str| {
+        PLAIN.replace(
+            "xmp:Rating=\"3\"",
+            &format!("xmp:Rating=\"3\" xmlns:tiff=\"http://ns.adobe.com/tiff/1.0/\" tiff:Orientation=\"{value}\""),
+        )
+    };
+
+    assert_eq!(
+        patch_settings(turned("6").as_bytes(), Some(&own), DATE),
+        Err(XmpError::TurnedElsewhere)
+    );
+    assert!(put(turned("1").as_bytes(), Some(&own)).len() > PLAIN.len());
+    // Without a mask the orientation says nothing about the settings.
+    assert!(put(turned("6").as_bytes(), Some(&exposure(50))).len() > PLAIN.len());
 }

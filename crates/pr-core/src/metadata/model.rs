@@ -179,6 +179,8 @@ pub enum XmpError {
     InvalidText,
     /// The document holds develop settings this app did not write, or that were changed since.
     ForeignSettings,
+    /// The document says the photo was turned, other than the file does: masks cannot be placed in it.
+    TurnedElsewhere,
 }
 
 impl std::fmt::Display for XmpError {
@@ -195,6 +197,7 @@ impl std::fmt::Display for XmpError {
             XmpError::UnsupportedValue(name) => write!(f, "XMP {name} has a structured value"),
             XmpError::InvalidText => f.write_str("text cannot be written to XMP"),
             XmpError::ForeignSettings => f.write_str("XMP holds develop settings of another program"),
+            XmpError::TurnedElsewhere => f.write_str("XMP holds another orientation than the photo"),
         }
     }
 }
