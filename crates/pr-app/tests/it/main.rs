@@ -328,6 +328,7 @@ mod workspace_analysis;
 mod workspace_assistant;
 mod workspace_blemishes;
 mod workspace_brush;
+mod workspace_calibration;
 mod workspace_click_zoom;
 mod workspace_colour_mix;
 mod workspace_crop;
