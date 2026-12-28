@@ -394,6 +394,11 @@ impl MainViewModel {
         if let (Some(source), Some(metadata)) = (source.as_ref(), self.metadata.as_mut()) {
             metadata.hold_for(source);
         }
+        // Rust-only: the status line will say how many folded away photos of a stack the command leaves alone.
+        self.stacks_command_starts(match record.kind {
+            QueuedKind::Rename { .. } => None,
+            _ => source.as_deref(),
+        });
         // INV-4: the gate stays held until the controller reports `Done`, i.e. until the catalog update after the file operation.
         self.active_gate_turn = Some(turn);
         self.active_command = Some((ticket, self.undo_slot()));
@@ -481,6 +486,9 @@ impl MainViewModel {
     pub(super) fn handle_step(&mut self, step: FileActionStep) -> ChangeSet {
         // The sink calls the controller recorded (and the debt of a finished present) are replayed BEFORE the turn is released.
         let mut result = self.apply_sink_actions();
+        if let FileActionStep::Done(done) = &step {
+            self.stacks_command_ended(matches!(done, FileActionDone::Finished { succeeded: true }));
+        }
         match step {
             FileActionStep::Pending => {}
             FileActionStep::Done(

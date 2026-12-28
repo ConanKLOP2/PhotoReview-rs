@@ -412,6 +412,8 @@ impl MainViewModel {
         self.workspace.settings.layout = next;
         // The quick edit may stay open across the switch.
         result.merge(self.sync_develop_detail());
+        // Classic shows every photo; the workspace layout folds the stacks.
+        result.merge(self.sync_stacks());
         self.queue_workspace_save();
         if to_classic {
             result.merge(self.leave_list_for_classic());

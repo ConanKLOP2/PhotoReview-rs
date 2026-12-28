@@ -229,6 +229,7 @@ mod shell_viewing_scaling;
 mod shortcut_router;
 mod st28_benchmark_scan_cadence;
 mod stacks_follow;
+mod stacks_vm;
 mod startup_crash;
 mod startup_early_decode;
 mod startup_forwarded_open;

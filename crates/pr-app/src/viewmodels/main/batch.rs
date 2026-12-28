@@ -65,6 +65,8 @@ struct FileRun {
     epoch: i64,
     list: i32,
     selected: Vec<String>,
+    /// Folded away photos of their stacks, which the batch leaves alone.
+    stacks_left: usize,
     cancel: CancelToken,
     /// `None` until the question was answered with yes.
     progress: Option<Progress>,
@@ -306,6 +308,7 @@ impl MainViewModel {
             last_folder,
             epoch,
             list,
+            stacks_left: self.stacks_left(&selected),
             selected,
             cancel: cancel.clone(),
             progress: None,
@@ -775,6 +778,9 @@ impl MainViewModel {
             .map(|(index, item)| (ignore_case_key(&item.target.source), ran.get(index).and_then(fate)))
             .collect();
         let went = fates.values().any(|fate| *fate == Some(true));
+        if went {
+            self.stacks_action_done(run.stacks_left);
+        }
         let mut gone = Vec::new();
         let mut failed = Vec::new();
         let mut unrun = Vec::new();

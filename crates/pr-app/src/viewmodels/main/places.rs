@@ -12,6 +12,11 @@ pub(super) struct PlacesState {}
 pub enum PlacesEvent {}
 
 impl MainViewModel {
+    /// Whether the place filter keeps `path`; no place filter exists yet.
+    pub(super) fn passes_place_filter(&self, _path: &str) -> bool {
+        true
+    }
+
     pub(super) fn places_idle(&self) -> bool {
         true
     }
