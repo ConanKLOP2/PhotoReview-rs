@@ -6,12 +6,14 @@ use std::any::Any;
 use std::fmt;
 use std::rc::Rc;
 
+use pr_app::services::render::surface::ImageTable;
 use pr_app::services::render::tiled::{GpuTile, TiledGpuImage};
 use pr_app::services::render::{DrawContext, GpuImage, OrientedDrawContext, RenderError, TextLayout};
 use pr_app::viewport::render_geometry::{
     for_exif_orientation, intersect, map_to_destination, pixel_rect_to_rect_d, rect_is_empty, try_snap_pixel_exact,
     unoriented_rect,
 };
+use pr_imaging::display_lut::DisplayLut;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use windows::Win32::Foundation::E_OUTOFMEMORY;
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
@@ -31,6 +33,7 @@ use super::device::{DeviceResources, RenderFault};
 use super::text::renderer::DWriteTextLayoutLease;
 use crate::gfx::com::{GfxError, ResultExt};
 use crate::gfx::d2d;
+use crate::gfx::lut::TableEffect;
 
 /// C# `INativeTextLayout` (D2DDrawContext.cs lines 355 to 359): a text layout that `draw_text` can draw. Implemented by the layout of the
 /// DirectWrite text renderer; the `TextLayout` trait object of `pr_app` reaches it through `as_any().downcast_ref()`.
@@ -166,12 +169,61 @@ impl FrameState {
     }
 }
 
+/// One colour table of the surface and its effects, made on first use for one device generation.
+#[derive(Default)]
+struct TableSlot {
+    lut: Option<DisplayLut>,
+    effect: Option<(i64, TableEffect)>,
+}
+
+impl TableSlot {
+    fn set(&mut self, lut: Option<DisplayLut>) {
+        if self.lut != lut {
+            self.lut = lut;
+            self.effect = None;
+        }
+    }
+}
+
+#[derive(Default)]
+struct ImageTables {
+    current: ImageTable,
+    screen: TableSlot,
+    proof: TableSlot,
+}
+
+impl ImageTables {
+    fn current_effect(&self) -> Option<&TableEffect> {
+        let slot = match self.current {
+            ImageTable::None => return None,
+            ImageTable::Screen => &self.screen,
+            ImageTable::Proof => &self.proof,
+        };
+        slot.effect.as_ref().map(|(_, effect)| effect)
+    }
+}
+
+/// The matrix that lays `source` (bitmap pixels) onto `destination` (the DIPs of the draw).
+fn source_to_destination(destination: D2D_RECT_F, source: D2D_RECT_F) -> Matrix3x2 {
+    let sx = (destination.right - destination.left) / (source.right - source.left);
+    let sy = (destination.bottom - destination.top) / (source.bottom - source.top);
+    Matrix3x2::new(
+        sx,
+        0.0,
+        0.0,
+        sy,
+        destination.left - source.left * sx,
+        destination.top - source.top * sy,
+    )
+}
+
 /// Drawing context of one frame (C# `D2DDrawContext`). Obtained from `D2dRenderSurface::begin_draw_context`; it cannot outlive the frame.
 pub struct D2dDrawContext {
     resources: Rc<DeviceResources>,
     frame: FrameState,
     active: bool,
     skipped_image_draws: i64,
+    tables: ImageTables,
 }
 
 impl fmt::Debug for D2dDrawContext {
@@ -266,7 +318,46 @@ impl D2dDrawContext {
             frame: FrameState::new(),
             active: false,
             skipped_image_draws: 0,
+            tables: ImageTables::default(),
         }
+    }
+
+    /// Keeps the tables; their effects are made by [`Self::set_image_table`].
+    pub(crate) fn set_tables(&mut self, screen: Option<DisplayLut>, proof: Option<DisplayLut>) {
+        self.tables.screen.set(screen);
+        self.tables.proof.set(proof);
+    }
+
+    /// Drops the device objects of the tables (the tables stay).
+    pub(crate) fn release_table_effects(&mut self) {
+        self.tables.screen.effect = None;
+        self.tables.proof.effect = None;
+    }
+
+    /// `DrawContext::set_image_table` (Rust only).
+    pub fn set_image_table(&mut self, table: ImageTable) -> Result<(), RenderFault> {
+        self.tables.current = ImageTable::None;
+        let slot = match table {
+            ImageTable::None => return Ok(()),
+            ImageTable::Screen => &mut self.tables.screen,
+            ImageTable::Proof => &mut self.tables.proof,
+        };
+        let Some(lut) = &slot.lut else {
+            return if table == ImageTable::Proof {
+                Err(RenderFault::InvalidOperation {
+                    message: "There is no proof table.",
+                })
+            } else {
+                Ok(())
+            };
+        };
+        let generation = self.resources.generation();
+        if slot.effect.as_ref().is_none_or(|(made, _)| *made != generation) {
+            let context = self.resources.context()?;
+            slot.effect = Some((generation, TableEffect::new(&context, lut)?));
+        }
+        self.tables.current = table;
+        Ok(())
     }
 
     /// C# `SkippedImageDraws`: draws skipped because the image was not drawable (evicted, half uploaded, older device generation,
@@ -372,8 +463,18 @@ impl D2dDrawContext {
         let alpha = opacity.clamp(0.0, 1.0) * self.frame.current_opacity;
         let tiles = tiled.tiles();
         let clip_to_core = tiles.len() != 1;
+        let through = self.tables.current_effect();
+        let frame = self.frame.transform;
+        let paint = |bitmap: &ID2D1Bitmap1, dest_rect: &D2D_RECT_F, source_rect: &D2D_RECT_F| match through {
+            None => d2d_draw_bitmap(&context, bitmap, dest_rect, alpha, mode, source_rect),
+            Some(effect) => {
+                let to_pixels = source_to_destination(*dest_rect, *source_rect).compose(device);
+                effect.draw(&context, bitmap, source_rect, &to_d2d_matrix(to_pixels), alpha, mode);
+                d2d_set_transform(&context, &to_d2d_matrix(frame));
+            }
+        };
         for tile in tiles {
-            draw_tile(&context, tile, source, destination, mode, alpha, clip_to_core);
+            draw_tile(&context, tile, source, destination, clip_to_core, &paint);
         }
     }
 
@@ -548,6 +649,7 @@ impl D2dDrawContext {
     pub(crate) fn begin(&mut self) {
         self.active = true;
         self.frame.reset();
+        self.tables.current = ImageTable::None;
         if let Ok(context) = self.resources.context() {
             self.apply_transform(&context);
         }
@@ -576,9 +678,8 @@ fn draw_tile(
     tile: &GpuTile<ID2D1Bitmap1>,
     source: RectD,
     destination: RectD,
-    mode: D2D1_INTERPOLATION_MODE,
-    alpha: f32,
     clip_to_core: bool,
+    paint: &impl Fn(&ID2D1Bitmap1, &D2D_RECT_F, &D2D_RECT_F),
 ) {
     // A clone (AddRef) so the tile's `RefCell` is not borrowed during the draw.
     let Some(bitmap) = tile.with_bitmap(|bitmap| bitmap.cloned()) else {
@@ -605,10 +706,10 @@ fn draw_tile(
     if clip_to_core {
         let clip = to_d2d_rect(map_to_destination(source, destination, core));
         d2d_push_clip(context, &clip);
-        d2d_draw_bitmap(context, &bitmap, &dest_rect, alpha, mode, &source_rect);
+        paint(&bitmap, &dest_rect, &source_rect);
         d2d_pop_clip(context);
     } else {
-        d2d_draw_bitmap(context, &bitmap, &dest_rect, alpha, mode, &source_rect);
+        paint(&bitmap, &dest_rect, &source_rect);
     }
 }
 
@@ -640,6 +741,10 @@ impl DrawContext for D2dDrawContext {
         opacity: f32,
     ) {
         D2dDrawContext::draw_image(self, image.as_any(), destination, source_pixels, interpolation, opacity);
+    }
+
+    fn set_image_table(&mut self, table: ImageTable) -> Result<(), RenderError> {
+        D2dDrawContext::set_image_table(self, table).map_err(render_error)
     }
 
     fn fill_rectangle(&mut self, rect: RectD, color: ColorF) {
@@ -1091,6 +1196,25 @@ mod tests {
     }
 
     // ------------------------------------------------------------------ pure
+
+    #[test]
+    fn source_to_destination_maps_the_source_corners_onto_the_destination() {
+        let destination = D2D_RECT_F {
+            left: 10.0,
+            top: 20.0,
+            right: 30.0,
+            bottom: 60.0,
+        };
+        let source = D2D_RECT_F {
+            left: 2.0,
+            top: 4.0,
+            right: 12.0,
+            bottom: 14.0,
+        };
+        let matrix = source_to_destination(destination, source);
+        assert_eq!(matrix.transform_point(2.0, 4.0), (10.0, 20.0));
+        assert_eq!(matrix.transform_point(12.0, 14.0), (30.0, 60.0));
+    }
 
     // C#: D2DDrawContext fields `_currentOpacity = 1f`, `_transform = Identity`, `_clipDepth = 0`
     #[test]

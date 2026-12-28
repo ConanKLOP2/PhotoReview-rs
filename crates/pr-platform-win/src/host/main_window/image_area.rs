@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use pr_app::input::primitives::{PointD, RectD, SizeD};
+use pr_app::services::render::surface::ImageTable;
 use pr_app::services::render::{
     ColorF, DrawContext, GpuImage, ImageInterpolation, OrientedDrawContext, RenderError, TextLayout,
 };
@@ -209,6 +210,9 @@ impl DrawContext for OffsetDrawContext<'_> {
         let destination = self.rect(destination);
         self.inner
             .draw_image(image, destination, source_pixels, interpolation, opacity);
+    }
+    fn set_image_table(&mut self, table: ImageTable) -> Result<(), RenderError> {
+        self.inner.set_image_table(table)
     }
     fn fill_rectangle(&mut self, rect: RectD, color: ColorF) {
         let rect = self.rect(rect);

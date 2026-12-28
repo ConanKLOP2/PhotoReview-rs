@@ -61,6 +61,7 @@ mod recycle_eligibility;
 mod recycle_final_path;
 mod recycle_restore_selection;
 mod recycle_restore_timeout;
+mod render_display_lut;
 mod render_image_cache_policy;
 mod render_image_cache_upload;
 mod render_text;

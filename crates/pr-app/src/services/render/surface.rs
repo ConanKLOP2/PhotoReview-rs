@@ -115,6 +115,18 @@ pub trait RenderSurfaceFactory {
 /// The default of the C# optional parameter `float opacity = 1f` of `DrawImage` (Rust has no default arguments).
 pub const DEFAULT_IMAGE_OPACITY: f32 = 1.0;
 
+/// Rust only: which colour table of the surface the following image draws go through.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ImageTable {
+    /// The bitmaps as they are.
+    #[default]
+    None,
+    /// The monitor's table.
+    Screen,
+    /// The soft proof table.
+    Proof,
+}
+
 /// `IDrawContext`. Valid between `begin_draw` and `end_draw_and_present`. Coordinates are DIP.
 pub trait DrawContext {
     /// `Clear(ColorF)`.
@@ -131,6 +143,13 @@ pub trait DrawContext {
         interpolation: ImageInterpolation,
         opacity: f32,
     );
+
+    /// NOT in the C# interface: draws the following images through `table`, until the next call or the end of the frame.
+    /// [`ImageTable::Screen`] without a screen table draws plainly. An `Err` (no proof table, or the effects cannot be made)
+    /// leaves [`ImageTable::None`]: the caller switches the feature off. A context without tables keeps this no-op.
+    fn set_image_table(&mut self, _table: ImageTable) -> Result<(), RenderError> {
+        Ok(())
+    }
 
     /// `FillRectangle(RectD, ColorF)`.
     fn fill_rectangle(&mut self, rect: RectD, color: ColorF);
