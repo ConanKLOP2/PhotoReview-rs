@@ -43,6 +43,9 @@ pub const RAW_EXTENSIONS: &[&str] = &[".cr2", ".cr3", ".nef", ".arw", ".dng", ".
 /// `ImageFileTypes.WebpHeicExtensions`: listed only when WebP/HEIC support is enabled; decoded through WIC.
 pub const WEBP_HEIC_EXTENSIONS: &[&str] = &[".webp", ".heic", ".heif"];
 
+/// Rust-only: video files, listed only when videos are switched on. None of them is a decodable image.
+pub const VIDEO_EXTENSIONS: &[&str] = &[".mp4", ".mov", ".m4v", ".avi", ".mkv", ".wmv", ".3gp", ".mts", ".m2ts"];
+
 /// C# `WicImageFormat`: an image format decoded only through an optional Windows (WIC) codec.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum WicImageFormat {
@@ -128,6 +131,16 @@ pub fn is_supported_with(path: &str, raw_enabled: bool, webp_heic_enabled: bool)
         return true;
     }
     webp_heic_enabled && extension_in(WEBP_HEIC_EXTENSIONS, ext)
+}
+
+/// Rust-only: true when [`get_extension`] of `path` is one of [`VIDEO_EXTENSIONS`] (OrdinalIgnoreCase).
+pub fn is_video_path(path: &str) -> bool {
+    extension_in(VIDEO_EXTENSIONS, get_extension(path))
+}
+
+/// Rust-only: what a folder listing shows: [`is_supported_with`], plus videos when `video_enabled`.
+pub fn is_listed_media(path: &str, raw_enabled: bool, webp_heic_enabled: bool, video_enabled: bool) -> bool {
+    is_supported_with(path, raw_enabled, webp_heic_enabled) || (video_enabled && is_video_path(path))
 }
 
 /// A same-name JPEG+RAW capture and its optional XMP sidecar. Immutable once built, so clones share the paths (a clone

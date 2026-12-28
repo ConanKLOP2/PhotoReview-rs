@@ -190,6 +190,7 @@ mod undo_mutation_killers_2;
 mod updates_checker;
 mod updates_version;
 mod vblank_estimator;
+mod video_files;
 mod w10_release_killers;
 mod w10_release_killers2;
 mod w2_config_mutation_killers;

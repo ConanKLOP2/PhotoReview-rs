@@ -13,12 +13,15 @@
 //! `<file>.<ext>.xmp` (for example `IMG_1.CR2.xmp`) belongs to that one photo, and is never the base-named sidecar of an image
 //! whose base name is `IMG_1.CR2` while the RAW `IMG_1.CR2` exists. A shared companion is reported with
 //! `shared = true` and is never carried.
+//!
+//! A video carries `<name>.<ext>.xmp` only: the base-named files beside it belong to a photo or to nothing. A video is
+//! also a media base: `clip.mp4.xmp` is never the base-named sidecar of `clip.mp4.jpg` while `clip.mp4` exists.
 
 use std::io;
 use std::path::Path;
 
 use crate::abstractions::FileSystem;
-use crate::catalog::types::{extension_in, get_extension, is_raw_path, is_supported_with};
+use crate::catalog::types::{extension_in, get_extension, is_raw_path, is_supported_with, is_video_path};
 use crate::text::dotnet_path::{get_directory_name, get_file_name, get_file_name_without_extension};
 use crate::text::eq_ignore_case;
 
@@ -45,6 +48,11 @@ fn is_orf_by_product(path: &str) -> bool {
 
 fn is_orf(path: &str) -> bool {
     eq_ignore_case(get_extension(path), ".orf")
+}
+
+/// Whether `<base>.xmp` is the sidecar of a file called `base` when that file exists.
+pub(crate) fn is_media_base(base: &str) -> bool {
+    is_sidecar_owning_raw(base) || is_supported_with(base, false, true) || is_video_path(base)
 }
 
 /// Whether the path has a companion extension (`.xmp` or `.acr`, any letter case). No image has one.
@@ -136,9 +144,7 @@ pub(crate) fn find_companions_with_other_raw(fs: &dyn FileSystem, photo: &str) -
     // from a stat: `PhysicalFileSystem::try_get_file_stat` answers `Ok(None)` for a file it cannot inspect (access denied), and
     // "not there" would carry the sidecar of another photo. A listing that fails is `Err`.
     // Only `.xmp` has a `<file>.<ext>` form; `IMG_1.cr2.acr` is the `<base>.acr` of `IMG_1.cr2.jpg` and nothing else.
-    if (is_sidecar_owning_raw(base) || is_supported_with(base, false, true))
-        && !fs.get_stored_file_names(&Path::new(&directory).join(base))?.is_empty()
-    {
+    if is_media_base(base) && !fs.get_stored_file_names(&Path::new(&directory).join(base))?.is_empty() {
         base_xmp.clear();
     }
     if !own_seen {
@@ -155,7 +161,9 @@ pub(crate) fn find_companions_with_other_raw(fs: &dyn FileSystem, photo: &str) -
     }
 
     // Who owns the base-named files: every RAW of that name, else every other image of that name.
-    let (carries_base, shared) = if is_sidecar_owning_raw(photo) {
+    let (carries_base, shared) = if is_video_path(photo) {
+        (false, false)
+    } else if is_sidecar_owning_raw(photo) {
         (!(orf_owns && is_orf_by_product(photo)), raws.len() > 1)
     } else if raws.is_empty() {
         (is_supported_with(photo, false, true), images.len() > 1)
@@ -181,10 +189,8 @@ pub fn would_own_base(fs: &dyn FileSystem, photo: &str, leaving: &[String]) -> i
     let directory = get_directory_name(photo).unwrap_or_default();
     let file_name = get_file_name(photo);
     let base = get_file_name_without_extension(photo);
-    // `<base>` is itself an image: `<base>.xmp` is its sidecar.
-    if (is_sidecar_owning_raw(base) || is_supported_with(base, false, true))
-        && !fs.get_stored_file_names(&Path::new(&directory).join(base))?.is_empty()
-    {
+    // `<base>` is itself an image or a video: `<base>.xmp` is its sidecar.
+    if is_media_base(base) && !fs.get_stored_file_names(&Path::new(&directory).join(base))?.is_empty() {
         return Ok(false);
     }
     let photo_is_raw = is_sidecar_owning_raw(photo);

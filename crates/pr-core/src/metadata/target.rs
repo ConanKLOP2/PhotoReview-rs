@@ -2,7 +2,8 @@
 //!
 //! Rust-only, no C# counterpart (`docs/LIGHTROOM-PLAN.md`, R5a; ADR-D-2026-12-22). A proprietary RAW uses
 //! `<base>.xmp`; a JPEG with a same-name RAW on disk writes that RAW's sidecar (also when RAW support is off, so the
-//! disk is asked, never the catalog); a lone JPEG and every other format are refused.
+//! disk is asked, never the catalog); a lone JPEG and every other image format are refused. A video uses
+//! `<name>.<ext>.xmp`, never `<base>.xmp`, which may belong to a photo of the same base name.
 //!
 //! [`metadata_target`] (R7) also names the JPEG itself, only when its caller asks for embedded XMP.
 
@@ -17,9 +18,9 @@ use super::text_fields::{TextField, TextValues};
 use super::xmp_read::read;
 use super::xmp_text::{EXPORTED, property_name, read_text};
 use crate::abstractions::FileSystem;
-use crate::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_supported_with};
-use crate::file_actions::companions::is_sidecar_owning_raw;
-use crate::text::dotnet_path::{get_directory_name, get_file_name_without_extension};
+use crate::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_video_path};
+use crate::file_actions::companions::{is_media_base, is_sidecar_owning_raw};
+use crate::text::dotnet_path::{get_directory_name, get_file_name, get_file_name_without_extension};
 use crate::text::{eq_ignore_case, ignore_case_key};
 
 /// Why a photo gets no sidecar.
@@ -49,9 +50,18 @@ fn is_jpeg(path: &str) -> bool {
     extension_in(JPEG_EXTENSIONS, get_extension(path))
 }
 
-/// A proprietary RAW or a JPEG: the only photos a sidecar is written for.
+/// A proprietary RAW, a JPEG or a video: the only files a sidecar is written for.
 fn may_own_sidecar(photo: &str) -> bool {
-    (is_sidecar_owning_raw(photo) || is_jpeg(photo)) && !is_dng(photo)
+    is_video_path(photo) || ((is_sidecar_owning_raw(photo) || is_jpeg(photo)) && !is_dng(photo))
+}
+
+/// What the sidecar of `photo`, whose base name is `base`, is named after: a video keeps its extension.
+fn sidecar_stem<'a>(photo: &'a str, base: &'a str) -> &'a str {
+    if is_video_path(photo) {
+        get_file_name(photo)
+    } else {
+        base
+    }
 }
 
 /// The folder and base name of `photo`; `None` when it has no folder or no name.
@@ -88,6 +98,12 @@ pub fn sidecar_target(fs: &dyn FileSystem, photo: &str) -> io::Result<Result<Sid
             "the photo path has no folder or no name",
         ));
     };
+    if is_video_path(photo) {
+        return Ok(Ok(SidecarTarget {
+            image: PathBuf::from(photo),
+            sidecar: sidecar_path(&directory, sidecar_stem(photo, base)),
+        }));
+    }
     let image = if is_sidecar_owning_raw(photo) {
         PathBuf::from(photo)
     } else {
@@ -108,9 +124,7 @@ pub fn sidecar_target(fs: &dyn FileSystem, photo: &str) -> io::Result<Result<Sid
             None => return Ok(Err(TargetRefusal::LoneJpeg)),
         }
     };
-    if (is_sidecar_owning_raw(base) || is_supported_with(base, false, true))
-        && !fs.get_stored_file_names(&directory.join(base))?.is_empty()
-    {
+    if is_media_base(base) && !fs.get_stored_file_names(&directory.join(base))?.is_empty() {
         return Ok(Err(TargetRefusal::SidecarOfAnotherImage));
     }
     Ok(Ok(SidecarTarget {
@@ -250,12 +264,16 @@ impl<'a> FolderSidecars<'a> {
         if base.is_empty() || !may_own_sidecar(name) {
             return None;
         }
-        let sidecar = *self.files.get(&ignore_case_key(&format!("{base}.xmp")))?;
+        let sidecar = *self
+            .files
+            .get(&ignore_case_key(&format!("{}.xmp", sidecar_stem(name, base))))?;
+        if is_video_path(name) {
+            return Some(sidecar);
+        }
         if is_jpeg(name) && !self.raw_bases.contains(&ignore_case_key(base)) {
             return None;
         }
-        let of_another_image = (is_sidecar_owning_raw(base) || is_supported_with(base, false, true))
-            && self.files.contains_key(&ignore_case_key(base));
+        let of_another_image = is_media_base(base) && self.files.contains_key(&ignore_case_key(base));
         (!of_another_image).then_some(sidecar)
     }
 }
@@ -267,7 +285,7 @@ pub fn read_photo_sidecar(fs: &dyn FileSystem, photo: &str) -> io::Result<Option
     if may_own_sidecar(photo)
         && let Some((directory, base)) = folder_and_base(photo)
     {
-        match fs.open_read_shared(&sidecar_path(&directory, base), 64 * 1024) {
+        match fs.open_read_shared(&sidecar_path(&directory, sidecar_stem(photo, base)), 64 * 1024) {
             Ok(stream) => opened = Some(stream),
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             // Opened again below, once the target is known: a refused photo shows nothing whatever this error says.
