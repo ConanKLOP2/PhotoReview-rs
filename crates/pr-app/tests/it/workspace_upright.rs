@@ -121,6 +121,7 @@ impl JpegExporter for FakeExporter {
             bytes: 1,
             preview_only: false,
             levels16: None,
+            notes: Vec::new(),
         })
     }
 }

@@ -10,10 +10,12 @@ use std::sync::{Arc, Mutex};
 
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, render_platform_image};
 use pr_app::coordinators::export::{
-    EXPORT_SETTINGS_THREAD, EXPORT_THREAD, ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter,
+    EXPORT_SETTINGS_THREAD, EXPORT_THREAD, ExportFailure, ExportNote, ExportRequest, ExportStage, Exported,
+    JpegExporter,
 };
 use pr_app::localization::feature_texts::{self, ExportText, FeatureText};
-use pr_app::localization::{batch_export_texts, batch_texts};
+use pr_app::localization::{batch_export_texts, batch_texts, export_texts};
+use pr_app::menus::export::ExportMenuAction;
 use pr_app::viewmodels::main::{SelectKind, WorkspaceStore};
 use pr_app::workspace::layout::WorkspaceView;
 use pr_core::edit::export_format::ExportFormat;
@@ -60,13 +62,25 @@ impl JpegExporter for Exporter {
         if lock(&self.failing).contains(&name.as_str()) {
             return Err(ExportFailure::Write("disk full".to_owned()));
         }
+        let mut path = PathBuf::from("Export").join(&name);
+        let mut notes = Vec::new();
+        if request.options.format == ExportFormat::Dng {
+            path.set_extension("dng");
+            // Out of the order of the report and shared by two photos.
+            notes = match name.as_str() {
+                "0.jpg" => vec![ExportNote::Crop],
+                "1.jpg" => vec![ExportNote::Tone, ExportNote::Crop],
+                _ => Vec::new(),
+            };
+        }
         Ok(Exported {
-            path: PathBuf::from("Export").join(&name),
+            path,
             width: 60,
             height: 40,
             bytes: 12,
             preview_only: lock(&self.previews).contains(&name.as_str()),
             levels16: None,
+            notes,
         })
     }
 }
@@ -211,6 +225,25 @@ fn one_question_then_every_selected_photo_is_exported_and_the_set_stays() {
     assert_eq!(rig.selected(), ["0.jpg", "1.jpg", "2.jpg"]);
     assert_eq!(rig.errors(), Vec::new());
     assert!(!rig.env.vm.is_exporting());
+}
+
+#[test]
+fn a_dng_export_of_the_selection_names_once_what_the_files_leave_out() {
+    let mut rig = Rig::with_three();
+    rig.env
+        .vm
+        .apply_export_action(ExportMenuAction::Format(ExportFormat::Dng));
+
+    rig.export();
+
+    assert_eq!(
+        rig.env.vm.status_text(),
+        format!(
+            "{} {}",
+            batch_export_texts::summary("en", 3, 0, 0),
+            export_texts::dng_done("en", &[ExportNote::Tone, ExportNote::Crop])
+        )
+    );
 }
 
 #[test]

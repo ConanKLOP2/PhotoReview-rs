@@ -1,5 +1,5 @@
-//! `LinearOptions` and the baseline exposure of the app's own DNG files (Rust only, no C# twin): over the scripted
-//! fakes, and over the real DLL in the ignored tests, which decode a synthetic linear DNG written here and the golden
+//! `LinearOptions` and the baseline exposure and default crop of the app's own DNG files (Rust only, no C# twin):
+//! over the scripted fakes, and over the real DLL in the ignored tests, which decode a synthetic linear DNG written here and the golden
 //! DNG of the app's writer.
 
 use std::path::Path;
@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::support::{self, FakeApi, FakeCodec, FakeImage, Log, Script, memory_source, request};
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::DecodeRequest;
-use pr_imaging::decoder_traits::DecodeError;
+use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::memory_headroom::{MemoryInfo, MemoryInfoSource};
 use pr_imaging::pixel_memory::PixelBufferImageCodec;
 use pr_imaging::raw_linear::{
@@ -357,6 +357,122 @@ fn the_baseline_exposure_is_also_read_from_a_file_given_by_path() {
     }
 }
 
+/// An 8 x 6 picture with the default crop `(1, 2)`, 4 x 3, in one IFD.
+fn cropped_dng(software: &str, orientation: u16, exposure: (i32, i32)) -> Vec<u8> {
+    let fields = [
+        longs(256, &[8]),
+        longs(257, &[6]),
+        shorts(274, &[orientation]),
+        ascii(305, software),
+        longs(50_719, &[1, 2]),
+        longs(50_720, &[4, 3]),
+        srationals(50_730, &[exposure]),
+    ];
+    tiff_file(&fields, &[])
+}
+
+/// The picture LibRaw would give for [`cropped_dng`]: red is the column, green the row, blue `blue`.
+fn coordinates(width: u16, height: u16, bits: u16, blue: u16) -> Script {
+    let mut image = FakeImage::bitmap(width, height, 3);
+    let samples = (0..height).flat_map(move |y| (0..width).flat_map(move |x| [x, y, blue]));
+    image.data = if bits == 16 {
+        samples.flat_map(u16::to_ne_bytes).collect()
+    } else {
+        samples.map(|sample| u8::try_from(sample).expect("8 bit")).collect()
+    };
+    image.header.bits = bits;
+    image.header.data_size = u32::try_from(image.data.len()).expect("small picture");
+    Script {
+        image: Ok(image),
+        width: i32::from(width),
+        height: i32::from(height),
+        ..Script::default()
+    }
+}
+
+#[test]
+fn the_default_crop_of_an_own_dng_is_cut_from_the_turned_picture() {
+    // Orientation, the size LibRaw gives, then the corner and size of the crop in it.
+    let cases = [
+        (1, (8, 6), (1, 2), (4, 3)),
+        (3, (8, 6), (3, 1), (4, 3)),
+        (6, (6, 8), (1, 1), (3, 4)),
+        (8, (6, 8), (2, 3), (3, 4)),
+    ];
+    for (orientation, (width, height), (left, top), (kept_width, kept_height)) in cases {
+        let mut request = request("C:\\a.dng");
+        request.bytes = Some(Arc::from(cropped_dng(OWN, orientation, (0, 1))));
+
+        let image = decoder(coordinates(width, height, 16, 7), &Log::default())
+            .decode_linear(&request, HighlightMode::Clip, &CancelToken::new())
+            .expect("linear decode");
+
+        let want: Vec<u16> = (top..top + kept_height)
+            .flat_map(|y| (left..left + kept_width).flat_map(move |x| [x, y, 7]))
+            .collect();
+        assert_eq!(
+            (image.width, image.height),
+            (i32::from(kept_width), i32::from(kept_height)),
+            "orientation {orientation}"
+        );
+        assert_eq!(image.rgb, want, "orientation {orientation}");
+    }
+}
+
+/// The size and BGRA pixels of an 8-bit decode of `file`.
+fn pixels_of(script: Script, file: Vec<u8>) -> ((i32, i32), (i32, i32), Vec<u8>) {
+    let mut request = request("C:\\a.dng");
+    request.bytes = Some(Arc::from(file));
+    let image = LibRawDecoder::new(
+        PixelBufferImageCodec::shared(),
+        FakeApi::arc(script, &Log::default()),
+        memory_source(GIB, 0),
+    )
+    .with_gate(FullDecodeGate::new(MAX_QUEUED_PRELOAD_DECODES))
+    .decode(&request)
+    .expect("decode");
+    let pixels = image.platform_image().as_pixels().expect("pixels");
+    (
+        (image.pixel_width(), image.pixel_height()),
+        (image.original_width(), image.original_height()),
+        pixels.bytes().expect("live buffer").to_vec(),
+    )
+}
+
+#[test]
+fn the_8_bit_decode_of_an_own_dng_has_its_crop_and_baseline_exposure() {
+    // One stop on the BT.709 samples of LibRaw: 1 to 3 -> 2, 4, 6 (the linear toe) and 100 -> 146.
+    let (size, original, pixels) = pixels_of(coordinates(8, 6, 8, 100), cropped_dng(OWN, 1, (1, 1)));
+
+    assert_eq!((size, original), ((4, 3), (4, 3)));
+    let doubled = [0u8, 2, 4, 6, 8];
+    let want: Vec<u8> = (2..5)
+        .flat_map(|y| (1..5).flat_map(move |x| [146, doubled[y], doubled[x], 255]))
+        .collect();
+    assert_eq!(pixels, want);
+}
+
+#[test]
+fn the_8_bit_decode_of_another_dng_keeps_every_sample() {
+    let (size, _, pixels) = pixels_of(coordinates(8, 6, 8, 100), cropped_dng("Camera 1.0", 1, (1, 1)));
+
+    assert_eq!(size, (8, 6));
+    assert_eq!(pixels[..8], [100, 0, 0, 255, 100, 0, 1, 255]);
+}
+
+#[test]
+fn the_size_of_an_own_dng_is_that_of_its_default_crop() {
+    let root = TempRoot::new("linear-options-size");
+    let path = root.join("own.dng");
+    std::fs::write(&path, cropped_dng(OWN, 6, (0, 1))).expect("write the DNG");
+
+    let info = decoder(coordinates(6, 8, 8, 0), &Log::default())
+        .read_info(path.to_str().expect("utf-8 temp path"))
+        .expect("size");
+
+    assert_eq!((info.pixel_width, info.pixel_height), (3, 4));
+}
+
 // ------------------------------------------------------------------------------------------------ the real DLL
 
 /// What a linear DNG says about itself, read back from the file.
@@ -368,6 +484,8 @@ struct Expected {
     orientation: u16,
     neutral: [f64; 3],
     scale: f32,
+    /// `DefaultCropOrigin` then `DefaultCropSize`; the whole picture when the file has none or is not the app's.
+    crop: [usize; 4],
     /// Stored samples, row by row, R, G, B.
     samples: Vec<u16>,
 }
@@ -445,9 +563,18 @@ fn read_linear_dng(file: &[u8]) -> Expected {
         }
         _ => 1.0,
     };
+    let (width, height) = (number(file, raw, 256), number(file, raw, 257));
+    let origin = integers(file, raw, 50_719);
+    let kept = integers(file, raw, 50_720);
+    let crop = if own && !origin.is_empty() && !kept.is_empty() {
+        [origin[0], origin[1], kept[0], kept[1]].map(|value| usize::try_from(value).expect("not negative"))
+    } else {
+        [0, 0, width, height]
+    };
     Expected {
-        width: number(file, raw, 256),
-        height: number(file, raw, 257),
+        width,
+        height,
+        crop,
         orientation: u16::try_from(integers(file, ifd0, 274).first().copied().unwrap_or(1)).expect("orientation"),
         neutral,
         scale,
@@ -456,8 +583,8 @@ fn read_linear_dng(file: &[u8]) -> Expected {
 }
 
 /// Decodes `path` with a fixed white level and compares every sample with the file: the stored value times the camera
-/// white balance, within 1 %. The picture is turned as `Orientation` says and keeps the whole stored size: LibRaw does
-/// not apply `DefaultCropOrigin` / `DefaultCropSize`.
+/// white balance, within 1 %. The picture is the default crop of the stored one (which the decoder cuts, LibRaw does
+/// not), turned as `Orientation` says.
 fn assert_libraw_reads_back(path: &Path) {
     let expected = read_linear_dng(&std::fs::read(path).expect("read the DNG"));
     let memory: Arc<dyn MemoryInfoSource> = Arc::new(|| MemoryInfo {
@@ -473,7 +600,8 @@ fn assert_libraw_reads_back(path: &Path) {
         )
         .expect("LibRaw decodes the linear DNG");
 
-    let (width, height) = (expected.width, expected.height);
+    let stride = expected.width;
+    let [left, top, width, height] = expected.crop;
     let size = if expected.orientation >= 5 {
         (height, width)
     } else {
@@ -503,7 +631,8 @@ fn assert_libraw_reads_back(path: &Path) {
                 other => panic!("orientation {other} is not covered by this test"),
             };
             for (channel, neutral) in expected.neutral.iter().enumerate() {
-                let stored = f64::from(expected.samples[(from_y * width + from_x) * 3 + channel]);
+                let at = ((top + from_y) * stride + left + from_x) * 3 + channel;
+                let stored = f64::from(expected.samples[at]);
                 let want = (stored * largest / neutral).min(65_535.0);
                 let got = f64::from(image.rgb[(y * size.0 + x) * 3 + channel]);
                 assert!(
@@ -638,6 +767,7 @@ fn the_synthetic_linear_dng_reads_back_as_written() {
         assert_eq!((expected.width, expected.height, expected.orientation), (32, 24, 6));
         assert_eq!(expected.neutral, [0.5, 1.0, 0.8]);
         assert_eq!(expected.scale, 2.0);
+        assert_eq!(expected.crop, [2, 2, 28, 20]);
         assert_eq!(expected.samples.len(), 32 * 24 * 3);
         assert_eq!(expected.samples[..6], [2_000, 3_000, 52_000, 2_400, 3_000, 52_000]);
     }

@@ -1982,6 +1982,7 @@ impl JpegExporter for Exports {
             bytes: 1,
             preview_only: false,
             levels16: None,
+            notes: Vec::new(),
         })
     }
 }

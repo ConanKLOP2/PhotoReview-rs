@@ -14,6 +14,8 @@
 //! Several requests of one photo (the versions of its edits) are rendered from one decoded picture; when there is no
 //! memory for a second full-size buffer, the photo is read again for each.
 
+mod dng;
+
 use std::borrow::Cow;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
@@ -36,7 +38,7 @@ use pr_imaging::decode_types::{DecodeBox, DecodeRequest, PlatformImage, SourceBy
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::raw_base::{make_base, make_base16, reduce_rgb16, sensor_values_only};
 use pr_imaging::develop::render::{LookError, render_look_owned};
-use pr_imaging::develop::{LensProfile, Look, ProfileState, RenderScale};
+use pr_imaging::develop::{LensProfile, Look, ProfileState, RawRecipe, RenderScale};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
 use pr_imaging::raw_linear::{Denoise, DenoisedError, DenoisedSource, HighlightMode, LinearImage, LinearRawDecoder};
 use pr_imaging::service::{PreviewImage, PreviewImageService};
@@ -85,6 +87,8 @@ fn encode_photo(
         ExportFormat::Tiff8 | ExportFormat::Tiff16 => {
             Ok(Box::new(TiffContent::new(pixels, options.format.sixteen(), exif)?))
         }
+        // Made from sensor data, not from a rendered picture (`dng`).
+        ExportFormat::Dng => Err(ExportError::BadContent),
     }
 }
 
@@ -280,6 +284,24 @@ type ReadPixels = (PixelBuffer, Option<SourceBytes>, Option<Arc<LensProfile>>);
 impl std::fmt::Debug for WicJpegExporter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WicJpegExporter").finish_non_exhaustive()
+    }
+}
+
+/// The lens profile of the file when `recipe` asks for it. An export without the correction the screen showed would be
+/// another picture.
+fn sensor_profile(
+    linear: &dyn LinearRawDecoder,
+    request: &DecodeRequest,
+    image: &LinearImage,
+    recipe: &RawRecipe,
+) -> Result<Option<Arc<LensProfile>>, ExportFailure> {
+    if recipe.profile <= 0 {
+        return Ok(None);
+    }
+    match linear.lens_profile(request, image.width, image.height) {
+        ProfileState::Usable(profile) => Ok(Some(profile)),
+        ProfileState::Refused(reason) => Err(ExportFailure::LensProfile(Some(reason))),
+        ProfileState::None => Err(ExportFailure::LensProfile(None)),
     }
 }
 
@@ -520,16 +542,7 @@ impl WicJpegExporter {
     ) -> Result<ReadPixels, ExportFailure> {
         let recipe = &look.raw;
         let (linear, request, image) = self.decode_sensor(path, look.noise, cancel)?;
-        // An export without the correction the screen showed would be another picture.
-        let profile = if recipe.profile > 0 {
-            match linear.lens_profile(&request, image.width, image.height) {
-                ProfileState::Usable(profile) => Some(profile),
-                ProfileState::Refused(reason) => return Err(ExportFailure::LensProfile(Some(reason))),
-                ProfileState::None => return Err(ExportFailure::LensProfile(None)),
-            }
-        } else {
-            None
-        };
+        let profile = sensor_profile(linear, &request, &image, recipe)?;
         let base = make_base(&image, recipe, i64::MAX).map_err(|error| ExportFailure::Process(error.to_string()))?;
         drop(image);
         check(cancel)?;
@@ -845,6 +858,7 @@ impl WicJpegExporter {
             bytes: i64::try_from(content.byte_len()).unwrap_or(i64::MAX),
             preview_only: with.preview_only,
             levels16: request.options.format.sixteen().then_some(false),
+            notes: Vec::new(),
         })
     }
 
@@ -911,6 +925,7 @@ impl WicJpegExporter {
             bytes: i64::try_from(content.byte_len()).unwrap_or(i64::MAX),
             preview_only: false,
             levels16: Some(true),
+            notes: Vec::new(),
         })
     }
 
@@ -948,6 +963,9 @@ impl JpegExporter for WicJpegExporter {
         cancel: &CancelToken,
         stage: &dyn Fn(ExportStage),
     ) -> Result<Exported, ExportFailure> {
+        if request.options.format == ExportFormat::Dng {
+            return self.export_dng(request, cancel, stage);
+        }
         if request.options.format.sixteen() && sensor_values_only(&request.edit) {
             return self.export_deep(request, cancel, stage);
         }
@@ -964,11 +982,11 @@ impl JpegExporter for WicJpegExporter {
         let Some(path) = requests.first().map(|request| request.source.as_str()) else {
             return Vec::new();
         };
-        // One decode serves one photo only, and a base from sensor data one set of sensor values only.
-        if requests
-            .iter()
-            .any(|request| request.source != path || request.edit.raw.is_on())
-        {
+        // One decode serves one photo only, a base from sensor data one set of sensor values only, and a DNG takes its
+        // own samples.
+        if requests.iter().any(|request| {
+            request.source != path || request.edit.raw.is_on() || request.options.format == ExportFormat::Dng
+        }) {
             return requests
                 .iter()
                 .map(|request| self.export(request, cancel, stage))

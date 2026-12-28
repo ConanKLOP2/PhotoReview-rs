@@ -12,12 +12,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, NOISE_PICTURE_GONE, ToneRenderer};
-use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, ExportVersion, Exported, JpegExporter};
+use pr_app::coordinators::export::{
+    ExportFailure, ExportNote, ExportRequest, ExportStage, ExportVersion, Exported, JpegExporter,
+};
 use pr_app::input::primitives::{PointD, RectD};
 use pr_app::input::review_command::ReviewCommand;
-use pr_app::localization::batch_export_texts;
 use pr_app::localization::feature_texts::{ExportText, FeatureText, text_for};
 use pr_app::localization::workspace_texts::{self, WorkspaceText};
+use pr_app::localization::{batch_export_texts, export_texts};
+use pr_app::menus::export::ExportMenuAction;
 use pr_app::viewmodels::main::{MaskDrag, MaskKind, SelectKind, SpotFinder, VersionCommand, WorkspaceStore};
 use pr_app::workspace::builder::PanelBuilder;
 use pr_app::workspace::interact::Outcome;
@@ -842,13 +845,20 @@ impl JpegExporter for VersionExporter {
         if self.fails.is_some() && request.version.map(|version| version.id) == self.fails {
             return Err(ExportFailure::OtherPicture);
         }
+        let dng = request.options.format == ExportFormat::Dng;
+        let notes = match request.version {
+            _ if !dng => Vec::new(),
+            None => vec![ExportNote::Crop],
+            Some(_) => vec![ExportNote::Tone, ExportNote::Crop],
+        };
         Ok(Exported {
-            path: PathBuf::from("Export").join("a.jpg"),
+            path: PathBuf::from("Export").join(if dng { "a.dng" } else { "a.jpg" }),
             width: 60,
             height: 40,
             bytes: 12,
             preview_only: false,
             levels16: None,
+            notes,
         })
     }
 }
@@ -916,6 +926,27 @@ fn exporting_all_versions_takes_the_current_edit_and_reports_the_one_that_failed
     assert_eq!(
         *lock(&rig.env.dialog.errors),
         [(batch_export_texts::title("en"), listed)]
+    );
+}
+
+#[test]
+fn a_dng_export_of_all_versions_names_once_what_the_files_leave_out() {
+    let (mut rig, _exporter, _) = exporting(None);
+    rig.env
+        .vm
+        .apply_export_action(ExportMenuAction::Format(ExportFormat::Dng));
+    let view = rig.env.vm.versions_view().expect("view");
+
+    rig.env.vm.export_all_versions(&view.photo, view.folder_epoch);
+    settle(&mut rig.env);
+
+    assert_eq!(
+        rig.env.vm.status_text(),
+        format!(
+            "{} {}",
+            batch_export_texts::summary("en", 3, 0, 0),
+            export_texts::dng_done("en", &[ExportNote::Tone, ExportNote::Crop])
+        )
     );
 }
 

@@ -402,7 +402,11 @@ impl LibRawDecoder {
         session.set_progress_handler(cancel.clone());
         // The output parameters must be set BEFORE the open (trap T3): identify() adopts the embedded camera matrix only then.
         self.configure_output(&mut *session)?;
-        self.open_source(&mut *session, request, cancel, &format_error)?;
+        // The bytes are only looked at here, so that they are freed with the session.
+        let own = {
+            let bytes = self.open_source(&mut *session, request, cancel, &format_error)?;
+            own_dng(&request.path, bytes.as_deref())
+        };
         self.stage(STAGE_OPENED)?;
         self.admit_decode(&SessionProbe { session: &*session }, request, lease)?;
         check_result(session.unpack(), "unpack RAW data", cancel, &format_error)?;
@@ -437,9 +441,27 @@ impl LibRawDecoder {
         let rgb_length = resampler::validate_source_length(width, height, i64::from(header.data_size), colors)
             .map_err(map_resample_error)?;
         let rgb_length = usize::try_from(rgb_length).map_err(|_| invalid_buffer_length())?;
+        let source = image.data().get(..rgb_length).ok_or_else(invalid_buffer_length)?;
+        let crop = own.crop.and_then(|crop| crop.oriented(width, height));
+        let (adjusted, width, height) = if crop.is_some() || own.gain != 1.0 {
+            let full = Rect {
+                x: 0,
+                y: 0,
+                width: usize::try_from(width).map_err(|_| invalid_buffer_length())?,
+                height: usize::try_from(height).map_err(|_| invalid_buffer_length())?,
+            };
+            let kept = crop.unwrap_or(full);
+            let channels = usize::try_from(colors).map_err(|_| invalid_buffer_length())?;
+            let adjusted = adjusted_rgb(source, full.width, channels, kept, own.gain)?;
+            let width = i32::try_from(kept.width).map_err(|_| invalid_buffer_length())?;
+            let height = i32::try_from(kept.height).map_err(|_| invalid_buffer_length())?;
+            (Some(adjusted), width, height)
+        } else {
+            (None, width, height)
+        };
+        let source = adjusted.as_deref().unwrap_or(source);
         let (target_width, target_height) = request.decode_box().fit(width, height);
         resampler::validate_target_length(target_width, target_height).map_err(map_resample_error)?;
-        let source = image.data().get(..rgb_length).ok_or_else(invalid_buffer_length)?;
         let mut pixels =
             resampler::resize_to_buffer(source, width, height, target_width, target_height, colors, cancel)
                 .map_err(map_resample_error)?;
@@ -492,9 +514,9 @@ impl LibRawDecoder {
         session.set_progress_handler(cancel.clone());
         self.configure_linear_output(&mut *session, options)?;
         // The bytes are only looked at here, so that they are freed with the session.
-        let baseline_gain = {
+        let own = {
             let bytes = self.open_source(&mut *session, request, cancel, &format_error)?;
-            own_dng_gain(&request.path, bytes.as_deref())
+            own_dng(&request.path, bytes.as_deref())
         };
         self.stage(STAGE_OPENED)?;
         self.admit_linear_decode(&SessionProbe { session: &*session }, lease)?;
@@ -526,7 +548,10 @@ impl LibRawDecoder {
         drop(session);
         self.stage(STAGE_HANDLE_CLOSED)?;
         canceled_check(cancel)?;
-        let linear = to_linear_image(&image.header(), image.data(), scale * baseline_gain)?;
+        let mut linear = to_linear_image(&image.header(), image.data(), scale * own.gain)?;
+        if let Some(kept) = own.crop.and_then(|crop| crop.oriented(linear.width, linear.height)) {
+            crop_linear(&mut linear, kept)?;
+        }
         canceled_check(cancel)?;
         Ok(linear)
     }
@@ -757,7 +782,16 @@ impl ImageDecoder for LibRawDecoder {
         // orientation is already folded in: report it as 1.
         let (width, height) = (session.iwidth(), session.iheight());
         validate_image_dimensions(width, height)?;
-        Ok(ImageInfo::new(width, height))
+        match own_dng(Path::new(path), None)
+            .crop
+            .and_then(|crop| crop.oriented(width, height))
+        {
+            Some(kept) => Ok(ImageInfo::new(
+                i32::try_from(kept.width).map_err(|_| invalid_buffer_length())?,
+                i32::try_from(kept.height).map_err(|_| invalid_buffer_length())?,
+            )),
+            None => Ok(ImageInfo::new(width, height)),
+        }
     }
 
     /// C# `LibRawDecoder : ICancellableImageDecoder`.
@@ -804,49 +838,123 @@ impl LinearRawDecoder for LibRawDecoder {
 
 /// `Software` of the DNG files this app writes.
 const OWN_DNG_SOFTWARE: &str = "PhotoReviewRs";
+const TAG_IMAGE_WIDTH: u16 = 256;
+const TAG_IMAGE_LENGTH: u16 = 257;
+const TAG_ORIENTATION: u16 = 274;
 /// TIFF tag `Software`.
 const TAG_SOFTWARE: u16 = 305;
+const TAG_SUB_IFDS: u16 = 330;
+const TAG_DEFAULT_CROP_ORIGIN: u16 = 50_719;
+const TAG_DEFAULT_CROP_SIZE: u16 = 50_720;
 /// DNG tag `BaselineExposure` (SRATIONAL, in EV).
 const TAG_BASELINE_EXPOSURE: u16 = 50_730;
 /// No baseline exposure beyond this many EV, either way, is taken from a file.
 const BASELINE_EXPOSURE_LIMIT: f64 = 16.0;
-/// Entries of the first IFD that are looked at.
+/// Entries of an IFD that are looked at.
 const MAX_IFD_ENTRIES: u16 = 512;
 
-/// The factor `2^BaselineExposure` of a DNG written by this app, which LibRaw does not apply; `1.0` for every other
-/// file and for a header that cannot be read. `bytes` is the file when it is in memory, else the header is read from
-/// `path`.
-fn own_dng_gain(path: &Path, bytes: Option<&[u8]>) -> f32 {
+/// What a DNG written by this app asks for and LibRaw does not apply.
+#[derive(Debug, Clone, Copy)]
+struct OwnDng {
+    /// `2^BaselineExposure`.
+    gain: f32,
+    crop: Option<DefaultCrop>,
+}
+
+impl OwnDng {
+    /// Every other file.
+    const NONE: Self = Self { gain: 1.0, crop: None };
+}
+
+/// `DefaultCropOrigin` / `DefaultCropSize` with the size and `Orientation` of the stored picture they are in.
+#[derive(Debug, Clone, Copy)]
+struct DefaultCrop {
+    stored: [u32; 2],
+    origin: [u32; 2],
+    size: [u32; 2],
+    orientation: i64,
+}
+
+/// A rectangle of pixels.
+#[derive(Debug, Clone, Copy)]
+struct Rect {
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+}
+
+impl DefaultCrop {
+    /// The crop inside the `width x height` picture of LibRaw, which is turned as `orientation` says. `None` when
+    /// there is nothing to cut, the rectangle does not fit, or that picture is not the stored one.
+    fn oriented(self, width: i32, height: i32) -> Option<Rect> {
+        let [stored_width, stored_height] = self.stored;
+        let [x, y] = self.origin;
+        let [crop_width, crop_height] = self.size;
+        if crop_width == 0
+            || crop_height == 0
+            || x.checked_add(crop_width)? > stored_width
+            || y.checked_add(crop_height)? > stored_height
+            || self.size == self.stored
+        {
+            return None;
+        }
+        let turned = matches!(self.orientation, 6 | 8);
+        let shown = if turned {
+            [stored_height, stored_width]
+        } else {
+            self.stored
+        };
+        if [u32::try_from(width).ok()?, u32::try_from(height).ok()?] != shown {
+            return None;
+        }
+        let right = stored_width - x - crop_width;
+        let below = stored_height - y - crop_height;
+        let [x, y, width, height] = match self.orientation {
+            1 => [x, y, crop_width, crop_height],
+            3 => [right, below, crop_width, crop_height],
+            6 => [below, x, crop_height, crop_width],
+            8 => [y, right, crop_height, crop_width],
+            _ => return None,
+        }
+        .map(|value| usize::try_from(value).ok());
+        Some(Rect {
+            x: x?,
+            y: y?,
+            width: width?,
+            height: height?,
+        })
+    }
+}
+
+/// [`OwnDng`] of the file at `path`; [`OwnDng::NONE`] for every other file and for a header that cannot be read.
+/// `bytes` is the file when it is in memory, else the header is read from `path`.
+fn own_dng(path: &Path, bytes: Option<&[u8]>) -> OwnDng {
     let dng = path
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("dng"));
     if !dng {
-        return 1.0;
+        return OwnDng::NONE;
     }
-    let stops = match bytes {
-        Some(bytes) => own_baseline_exposure(&mut io::Cursor::new(bytes)),
-        None => File::open(path)
-            .ok()
-            .and_then(|mut file| own_baseline_exposure(&mut file)),
-    };
-    stops.map_or(1.0, |stops| stops.exp2() as f32)
+    match bytes {
+        Some(bytes) => read_own_dng(&mut io::Cursor::new(bytes)),
+        None => File::open(path).ok().and_then(|mut file| read_own_dng(&mut file)),
+    }
+    .unwrap_or(OwnDng::NONE)
 }
 
-/// `BaselineExposure` of the first IFD of a TIFF whose `Software` is this app. Reads the header, the IFD and these two
-/// values only, wherever in the file they are.
-fn own_baseline_exposure<R: Read + Seek>(source: &mut R) -> Option<f64> {
+/// Reads a TIFF whose first IFD has this app as `Software`: the header, that IFD, the first `SubIFD` (the raw picture,
+/// when there is one) and the values needed, wherever in the file they are.
+fn read_own_dng<R: Read + Seek>(source: &mut R) -> Option<OwnDng> {
     let mut header = [0u8; 8];
     read_at(source, 0, &mut header)?;
     let header = tiff::try_read_header(&header).filter(|header| header.magic == 42)?;
     let little_endian = header.little_endian;
-    let ifd = u64::from(header.ifd0_offset);
-    let mut count = [0u8; 2];
-    read_at(source, ifd, &mut count)?;
-    let count = tiff::read_u16(&count, 0, little_endian).min(MAX_IFD_ENTRIES);
-    let mut entries = vec![0u8; usize::from(count) * 12];
-    read_at(source, ifd + 2, &mut entries)?;
+    let entries = read_ifd(source, u64::from(header.ifd0_offset), little_endian)?;
     let mut own = false;
     let mut stops = None;
+    let mut orientation = 1;
+    let mut sub_ifd = None;
     for entry in entries.chunks_exact(12) {
         let tag = tiff::read_u16(entry, 0, little_endian);
         let field_type = tiff::read_u16(entry, 2, little_endian);
@@ -872,10 +980,130 @@ fn own_baseline_exposure<R: Read + Seek>(source: &mut R) -> Option<f64> {
                 let value = numerator as f64 / denominator as f64;
                 stops = (value.abs() <= BASELINE_EXPOSURE_LIMIT).then_some(value);
             }
+            TAG_ORIENTATION => orientation = scalar(entry, little_endian).unwrap_or(1),
+            TAG_SUB_IFDS => sub_ifd = scalar(entry, little_endian).and_then(|offset| u64::try_from(offset).ok()),
             _ => {}
         }
     }
-    stops.filter(|_| own)
+    if !own {
+        return None;
+    }
+    let raw = match sub_ifd {
+        Some(offset) => read_ifd(source, offset, little_endian),
+        None => Some(entries),
+    };
+    Some(OwnDng {
+        gain: stops.map_or(1.0, |stops| stops.exp2() as f32),
+        crop: raw.and_then(|raw| read_default_crop(source, &raw, little_endian, orientation)),
+    })
+}
+
+/// The entries of the IFD at `offset`, 12 bytes each.
+fn read_ifd<R: Read + Seek>(source: &mut R, offset: u64, little_endian: bool) -> Option<Vec<u8>> {
+    let mut count = [0u8; 2];
+    read_at(source, offset, &mut count)?;
+    let count = tiff::read_u16(&count, 0, little_endian).min(MAX_IFD_ENTRIES);
+    let mut entries = vec![0u8; usize::from(count) * 12];
+    read_at(source, offset + 2, &mut entries)?;
+    Some(entries)
+}
+
+/// The value of an entry of one SHORT, LONG or IFD, which is in the entry itself.
+fn scalar(entry: &[u8], little_endian: bool) -> Option<i64> {
+    let field_type = tiff::read_u16(entry, 2, little_endian);
+    (matches!(field_type, 3 | 4 | 13) && tiff::read_u32(entry, 4, little_endian) == 1)
+        .then(|| tiff::read_unsigned(&entry[8..], field_type, little_endian))
+        .flatten()
+}
+
+/// The default crop in the entries of the raw picture; the two crop values as this app writes them, two LONGs each.
+fn read_default_crop<R: Read + Seek>(
+    source: &mut R,
+    entries: &[u8],
+    little_endian: bool,
+    orientation: i64,
+) -> Option<DefaultCrop> {
+    let (mut width, mut height, mut origin, mut size) = (None, None, None, None);
+    for entry in entries.chunks_exact(12) {
+        let tag = tiff::read_u16(entry, 0, little_endian);
+        let number = || scalar(entry, little_endian).and_then(|value| u32::try_from(value).ok());
+        match tag {
+            TAG_IMAGE_WIDTH => width = number(),
+            TAG_IMAGE_LENGTH => height = number(),
+            TAG_DEFAULT_CROP_ORIGIN | TAG_DEFAULT_CROP_SIZE => {
+                if tiff::read_u16(entry, 2, little_endian) != 4 || tiff::read_u32(entry, 4, little_endian) != 2 {
+                    return None;
+                }
+                let mut value = [0u8; 8];
+                read_at(source, u64::from(tiff::read_u32(entry, 8, little_endian)), &mut value)?;
+                let pair = [
+                    tiff::read_u32(&value, 0, little_endian),
+                    tiff::read_u32(&value, 4, little_endian),
+                ];
+                if tag == TAG_DEFAULT_CROP_ORIGIN {
+                    origin = Some(pair);
+                } else {
+                    size = Some(pair);
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(DefaultCrop {
+        stored: [width?, height?],
+        origin: origin?,
+        size: size?,
+        orientation,
+    })
+}
+
+/// `table[v]`: the sample `v` of LibRaw's 8-bit output (the BT.709 curve) with `gain` applied to its linear value.
+fn brightness_table(gain: f32) -> [u8; 256] {
+    const ALPHA: f64 = 1.099_296_826_809_44;
+    const BETA: f64 = 0.018_053_968_510_807;
+    std::array::from_fn(|value| {
+        let encoded = value as f64 / 255.0;
+        let linear = if encoded < 4.5 * BETA {
+            encoded / 4.5
+        } else {
+            ((encoded + ALPHA - 1.0) / ALPHA).powf(1.0 / 0.45)
+        };
+        let linear = (linear * f64::from(gain)).min(1.0);
+        let out = if linear < BETA {
+            4.5 * linear
+        } else {
+            ALPHA * linear.powf(0.45) - (ALPHA - 1.0)
+        };
+        (out * 255.0).round() as u8
+    })
+}
+
+/// The `kept` pixels of the 8-bit picture `source` of `width` pixels per row, with `gain` applied.
+fn adjusted_rgb(source: &[u8], width: usize, channels: usize, kept: Rect, gain: f32) -> Result<Vec<u8>, DecodeError> {
+    let table = brightness_table(gain);
+    let mut adjusted = Vec::new();
+    adjusted
+        .try_reserve_exact(kept.width * kept.height * channels)
+        .map_err(|_| not_enough_memory())?;
+    for row in source.chunks_exact(width * channels).skip(kept.y).take(kept.height) {
+        let row = &row[kept.x * channels..(kept.x + kept.width) * channels];
+        adjusted.extend(row.iter().map(|&value| table[usize::from(value)]));
+    }
+    Ok(adjusted)
+}
+
+/// Cuts `image` down to `kept`, in place.
+fn crop_linear(image: &mut LinearImage, kept: Rect) -> Result<(), DecodeError> {
+    let stride = usize::try_from(image.width).map_err(|_| invalid_buffer_length())? * 3;
+    let row = kept.width * 3;
+    for line in 0..kept.height {
+        let from = (kept.y + line) * stride + kept.x * 3;
+        image.rgb.copy_within(from..from + row, line * row);
+    }
+    image.rgb.truncate(row * kept.height);
+    image.width = i32::try_from(kept.width).map_err(|_| invalid_buffer_length())?;
+    image.height = i32::try_from(kept.height).map_err(|_| invalid_buffer_length())?;
+    Ok(())
 }
 
 /// Fills `buffer` from `offset` of `source`; `None` when the file ends first or cannot be read.

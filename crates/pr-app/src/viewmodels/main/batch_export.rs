@@ -4,7 +4,7 @@
 //! other. The file gate is not held, so photos can be browsed and filed meanwhile; one that changed or left is reported.
 //! Esc, a window close and another folder stop it; what was exported stays.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -14,11 +14,11 @@ use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 
-use super::export::failure_reason;
+use super::export::{failure_reason, gather_dng_notes, push_dng_notes};
 use super::notify_move::SinkAction;
 use super::state::{ChangeSet, EventStatus, MainEvent, MainViewModel};
 use crate::coordinators::export::{
-    ChosenOptions, EXPORT_THREAD, ExportEvent, ExportFailure, ExportOptions, Exported, JpegExporter,
+    ChosenOptions, EXPORT_THREAD, ExportEvent, ExportFailure, ExportNote, ExportOptions, Exported, JpegExporter,
 };
 use crate::coordinators::presenter::state::PresentRequest;
 use crate::coordinators::zoom_detail::catch_job;
@@ -56,6 +56,8 @@ pub(super) struct BatchExport {
     failed: Vec<(String, String)>,
     /// Names of the files written from a RAW's preview.
     previews: Vec<String>,
+    /// What the DNG files written leave out; `None` without one.
+    dng: Option<BTreeSet<ExportNote>>,
 }
 
 impl MainViewModel {
@@ -113,6 +115,7 @@ impl MainViewModel {
             done: 0,
             failed: Vec::new(),
             previews: Vec::new(),
+            dng: None,
         });
         let file_system = Arc::clone(&self.file_system);
         let chosen = self.chosen_options();
@@ -298,6 +301,7 @@ impl MainViewModel {
             Ok(exported) => {
                 run.done += 1;
                 run.ran += 1;
+                gather_dng_notes(&mut run.dng, &exported);
                 if exported.preview_only {
                     run.previews.push(name.to_owned());
                 }
@@ -381,6 +385,7 @@ impl MainViewModel {
                 text.push(' ');
                 text.push_str(&batch_export_texts::preview_count(code, run.previews.len()));
             }
+            push_dng_notes(&mut text, code, run.dng.as_ref());
             if let Some(stop) = stop {
                 text.push(' ');
                 text.push_str(&batch_texts::stop_reason(code, stop));
