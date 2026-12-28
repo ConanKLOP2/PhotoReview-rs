@@ -24,7 +24,7 @@ fn arrived(name: &str) -> WatchEvent {
 fn a_new_file_is_reported_once_and_what_was_there_is_not() {
     let root = TempRoot::new("follow-new");
     fs::write(root.join("old.jpg"), b"old").unwrap();
-    let mut looker = FolderLooker::new(root.path().to_owned(), false, false);
+    let mut looker = FolderLooker::new(root.path().to_owned(), false, false, false);
     assert!(look(&mut looker, 0).is_empty());
     fs::write(root.join("new.jpg"), b"new").unwrap();
     assert!(look(&mut looker, 1).is_empty());
@@ -38,7 +38,7 @@ fn a_new_file_is_reported_once_and_what_was_there_is_not() {
 fn a_stopped_look_is_not_taken_as_a_listing() {
     let root = TempRoot::new("follow-stopped");
     fs::write(root.join("old.jpg"), b"old").unwrap();
-    let mut looker = FolderLooker::new(root.path().to_owned(), false, false);
+    let mut looker = FolderLooker::new(root.path().to_owned(), false, false, false);
     assert!(looker.look(Duration::ZERO, &AtomicBool::new(true)).is_empty());
     // Still the start of the follow: a file that came meanwhile counts as already there.
     fs::write(root.join("second.jpg"), b"second").unwrap();
@@ -50,7 +50,7 @@ fn a_stopped_look_is_not_taken_as_a_listing() {
 #[test]
 fn a_file_held_without_read_sharing_waits_until_it_is_closed() {
     let root = TempRoot::new("follow-held");
-    let mut looker = FolderLooker::new(root.path().to_owned(), false, false);
+    let mut looker = FolderLooker::new(root.path().to_owned(), false, false, false);
     assert!(look(&mut looker, 0).is_empty());
     let path = root.join("a.jpg");
     fs::write(&path, b"data").unwrap();
@@ -65,7 +65,7 @@ fn a_file_held_without_read_sharing_waits_until_it_is_closed() {
 fn a_missing_folder_fails_once_each_time_it_goes_away() {
     let root = TempRoot::new("follow-gone");
     let folder = root.join("shots");
-    let mut looker = FolderLooker::new(folder.clone(), false, false);
+    let mut looker = FolderLooker::new(folder.clone(), false, false, false);
     let failed = [WatchEvent::Failed(io::ErrorKind::NotFound)];
     assert_eq!(look(&mut looker, 0), failed);
     assert!(look(&mut looker, 5).is_empty());
@@ -81,7 +81,7 @@ fn a_missing_folder_fails_once_each_time_it_goes_away() {
 #[ignore = "native: file system notifications"]
 fn the_watch_reports_a_new_file_and_stops_at_once() {
     let root = TempRoot::new("follow-thread");
-    let mut looker = FolderLooker::new(root.path().to_owned(), false, false);
+    let mut looker = FolderLooker::new(root.path().to_owned(), false, false, false);
     assert!(look(&mut looker, 0).is_empty());
     let (sender, events) = mpsc::channel();
     let watch = FolderWatch::start(looker, move |event| {

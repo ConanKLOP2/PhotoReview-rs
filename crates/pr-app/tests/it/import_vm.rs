@@ -625,6 +625,13 @@ fn a_card_whose_photos_are_all_in_a_hidden_folder_does_not_look_empty() {
     assert!(messages[0].1.contains(r"C:\card\DCIM"), "{}", messages[0].1);
     assert!(messages[0].1.contains(".dat: 1"), "{}", messages[0].1);
     assert_eq!(disk.count(FsOp::Copy), 0);
+    let logged = env.log.entries();
+    assert!(
+        logged
+            .iter()
+            .any(|(_, text)| text == "Import did not search 1 folder(s)")
+    );
+    assert!(logged.iter().all(|(_, text)| !text.contains(CARD)), "{logged:?}");
 }
 
 #[test]
@@ -728,4 +735,40 @@ fn a_report_that_cannot_be_saved_is_shown_uncut() {
     let text = &confirmations[0].1;
     assert_eq!(text.matches(".jpg \u{2192} ").count(), 9, "{text}");
     assert!(text.contains("The full report could not be saved"), "{text}");
+}
+
+#[test]
+fn the_log_of_an_import_counts_and_names_no_file() {
+    let tally = ImportTally {
+        renamed: vec![(r"C:\card\a.jpg".to_owned(), "a-2.jpg".to_owned())],
+        failed: vec![
+            (r"C:\card\b.jpg".to_owned(), ImportFailure::NoFreeName),
+            (r"C:\card\c.jpg".to_owned(), ImportFailure::NoFreeName),
+            (
+                r"C:\card\d.jpg".to_owned(),
+                ImportFailure::Differs(r"C:\library\d.jpg".to_owned()),
+            ),
+            (
+                r"C:\card\e.jpg".to_owned(),
+                ImportFailure::Copy(r"cannot write C:\library\e.jpg".to_owned()),
+            ),
+        ],
+        unreadable: vec![(r"C:\card\deep".to_owned(), "access denied".to_owned())],
+        skipped_folders: vec![r"C:\card\hidden".to_owned()],
+        ..ImportTally::default()
+    };
+
+    let lines = texts::log_lines(&tally);
+
+    assert!(
+        lines.contains(&"Import failed for 2 file(s): no free name".to_owned()),
+        "{lines:?}"
+    );
+    assert!(
+        lines.contains(&"Import could not read 1 item(s): access denied".to_owned()),
+        "{lines:?}"
+    );
+    for name in ["card", "library", "a.jpg", "a-2", "deep", "hidden"] {
+        assert!(lines.iter().all(|line| !line.contains(name)), "{name}: {lines:?}");
+    }
 }

@@ -746,3 +746,24 @@ fn the_assistant_server_and_the_analysis_do_not_use_the_faces() {
         }
     }
 }
+
+#[test]
+fn a_window_close_waits_for_a_name_to_be_written() {
+    let mut rig = Rig::scanned();
+    let id = rig.first();
+    *lock(&rig.env.dialog.text_answer) = Some("Anna".to_owned());
+    rig.env.vm.rename_person(id);
+
+    assert!(rig.env.vm.defer_close_for_file_action());
+    let closed = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&closed);
+    assert!(
+        !rig.env
+            .vm
+            .when_file_action_idle(Box::new(move || flag.store(true, Ordering::SeqCst)))
+    );
+    assert!(!closed.load(Ordering::SeqCst));
+    rig.env.settle();
+
+    assert!(closed.load(Ordering::SeqCst));
+}

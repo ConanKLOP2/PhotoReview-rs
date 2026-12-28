@@ -11,7 +11,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, SystemTime};
 
-use crate::catalog::types::{get_extension, is_supported_with};
+use crate::catalog::types::{get_extension, is_listed_media};
 use crate::text::dotnet_path::get_file_name_without_extension;
 use crate::text::{eq_ignore_case, ignore_case_key};
 
@@ -69,16 +69,18 @@ enum Kind {
 pub struct Tracker {
     raw_enabled: bool,
     webp_heic_enabled: bool,
+    video_enabled: bool,
     /// By [`ignore_case_key`] of the name; only photos and sidecars are kept.
     files: HashMap<String, State>,
 }
 
 impl Tracker {
     /// `start` is the folder as it is when following begins: none of it is reported.
-    pub fn new(start: &[Listed], raw_enabled: bool, webp_heic_enabled: bool) -> Self {
+    pub fn new(start: &[Listed], raw_enabled: bool, webp_heic_enabled: bool, video_enabled: bool) -> Self {
         let mut tracker = Self {
             raw_enabled,
             webp_heic_enabled,
+            video_enabled,
             files: HashMap::new(),
         };
         tracker.files = start
@@ -99,7 +101,7 @@ impl Tracker {
             None
         } else if eq_ignore_case(extension, ".xmp") {
             Some(Kind::Sidecar)
-        } else if is_supported_with(name, self.raw_enabled, self.webp_heic_enabled) {
+        } else if is_listed_media(name, self.raw_enabled, self.webp_heic_enabled, self.video_enabled) {
             Some(Kind::Photo)
         } else {
             None

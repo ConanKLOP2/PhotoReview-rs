@@ -493,3 +493,22 @@ fn added_versions_are_listed_again() {
         assert_eq!(rig.env.runner.count_of(VERSIONS), reads, "{added} added");
     }
 }
+
+#[test]
+fn a_merge_stopped_by_a_window_close_logs_the_stores_left_out() {
+    let mut rig = rig();
+    rig.env.vm.apply_feature(ADD);
+    rig.step();
+    assert!(rig.env.vm.defer_close_for_file_action());
+    rig.env.settle();
+
+    let logged = rig.env.log.entries();
+    let line = logged
+        .iter()
+        .map(|(_, text)| text)
+        .find(|text| text.starts_with("A backup merge was stopped"))
+        .expect("logged");
+    for part in [Part::Edits, Part::Collections] {
+        assert!(line.contains(part.file_name()), "{line}");
+    }
+}

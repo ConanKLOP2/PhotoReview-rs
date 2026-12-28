@@ -8,6 +8,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use pr_app::input::feature_keys::FeatureKey;
+use pr_app::viewmodels::main::{SlideTimer, SlideshowSettings, SlideshowStore};
 
 use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
 use pr_app::coordinators::proof::{
@@ -467,4 +471,45 @@ fn an_export_is_asked_for_the_same_with_the_proof_on() {
     let requests = lock(&exporter.0).clone();
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[0], requests[1]);
+}
+
+struct NoTimer;
+
+impl SlideTimer for NoTimer {
+    fn start(&self, _time: Duration, _fire: Box<dyn FnOnce() + Send>) -> Box<dyn Send> {
+        Box::new(())
+    }
+}
+
+struct SlideStore;
+
+impl SlideshowStore for SlideStore {
+    fn load(&self) -> SlideshowSettings {
+        SlideshowSettings::default()
+    }
+
+    fn save(&self, _value: &SlideshowSettings) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn start_slideshow(env: &mut MainEnv) {
+    env.vm.set_slideshow_timer(Arc::new(NoTimer));
+    env.vm.set_slideshow_store(Arc::new(SlideStore));
+    env.settle();
+    env.vm.apply_feature("Feature.Slideshow.Start");
+    env.settle();
+    assert!(env.vm.feature_keys().contains(FeatureKey::SlideStop));
+}
+
+#[test]
+fn a_running_slideshow_ends_before_the_profile_picker() {
+    let mut rig = Rig::new(ColourSettings::default());
+    let (folder, _) = rig.env.images("show", &["a.jpg", "b.jpg"]);
+    rig.env.open(&folder);
+    start_slideshow(&mut rig.env);
+
+    rig.run(ProofCommand::Choose);
+
+    assert!(!rig.env.vm.feature_keys().contains(FeatureKey::SlideStop));
 }

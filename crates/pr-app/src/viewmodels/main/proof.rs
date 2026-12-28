@@ -282,13 +282,15 @@ impl MainViewModel {
 
     fn choose_proof_profile(&mut self) -> ChangeSet {
         let title = texts::choose_title(&self.language());
+        let mut changes = self.slideshow_stop_for_dialog();
         let Some(picked) = self.dialog_service.pick_file(&title, "icc;*.icm") else {
-            return ChangeSet::default();
+            return changes;
         };
         let state = &mut self.features.proof;
         state.settings.proof_profile = Some(picked.to_string_lossy().into_owned());
         state.on = true;
-        self.proof_changed()
+        changes.merge(self.proof_changed());
+        changes
     }
 
     fn proof_changed(&mut self) -> ChangeSet {

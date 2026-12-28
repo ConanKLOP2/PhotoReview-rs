@@ -588,8 +588,8 @@ impl MainViewModel {
             self.keep_merge_waiter(waiter);
             return false;
         }
-        // Rust-only: and a heavy job of a feature.
-        if self.features_heavy() {
+        // Rust-only: and a heavy job of a feature, or a change of stacks or people not written yet.
+        if self.features_heavy() || self.features_writes_pending() {
             self.keep_feature_waiter(waiter);
             return false;
         }
@@ -1302,6 +1302,7 @@ impl MainViewModel {
                 || self.export_settings_writing()
                 || self.library_follow().is_some_and(|follow| follow.is_outstanding())
                 || self.faces_outstanding()
+                || self.features_writes_pending()
         };
         let defer = defer || exporting || merging || heavy || library;
         self.close_deferred.set(self.close_deferred.get() || defer);

@@ -2,6 +2,7 @@
 //! tiny files under a `TempRoot`. Rust-only, no C# counterpart.
 
 use crate::support;
+use crate::video_refusals::show_videos;
 
 use std::cell::Cell;
 use std::io;
@@ -38,6 +39,7 @@ struct Watcher {
     folders: Mutex<Vec<String>>,
     report: Mutex<Option<Report>>,
     stopped: Arc<AtomicUsize>,
+    videos: AtomicBool,
     refuse: AtomicBool,
 }
 
@@ -50,7 +52,15 @@ impl Drop for Handle {
 }
 
 impl FolderFollower for Watcher {
-    fn follow(&self, folder: &str, _raw: bool, _webp_heic: bool, report: Report) -> io::Result<Box<dyn Send>> {
+    fn follow(
+        &self,
+        folder: &str,
+        _raw: bool,
+        _webp_heic: bool,
+        videos: bool,
+        report: Report,
+    ) -> io::Result<Box<dyn Send>> {
+        self.videos.store(videos, Ordering::SeqCst);
         if self.refuse.load(Ordering::SeqCst) {
             return Err(io::Error::other("no watch"));
         }
@@ -635,4 +645,19 @@ fn no_jump_while_the_photo_is_held_or_just_after() {
     rig.later.set(Duration::from_secs(13));
     rig.arrive(&["e.jpg"]);
     assert_eq!(rig.current(), "e.jpg");
+}
+
+#[test]
+fn the_watch_takes_videos_only_while_the_switch_is_on() {
+    for on in [false, true] {
+        let mut rig = Rig::unopened(&["a.jpg"], MainEnv::new());
+        rig.env.open(&rig.folder);
+        if on {
+            show_videos(&mut rig.env);
+            assert!(rig.env.vm.videos_shown());
+        }
+        rig.feature(TOGGLE);
+
+        assert_eq!(rig.watcher.videos.load(Ordering::SeqCst), on);
+    }
 }
