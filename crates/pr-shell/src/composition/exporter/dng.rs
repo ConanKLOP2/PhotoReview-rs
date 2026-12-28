@@ -3,7 +3,8 @@
 //! The samples are the demosaiced sensor data as decoded, with the noise reduction picture mixed in. Exposure and white
 //! balance of the sensor development are values of the file, quarter turns its orientation, and a crop its default crop
 //! unless the picture is also straightened or corrected for perspective. The rest of the edit is only in the preview;
-//! [`Exported::notes`] names it. XMP holds the texts only.
+//! [`Exported::notes`] names it. XMP holds the texts only. A camera profile is among what is left out: the samples
+//! are sRGB.
 
 use std::sync::Arc;
 
@@ -99,6 +100,7 @@ fn left_out(look: &Look, options: &ExportOptions, full: (i32, i32), kept: CropRe
         (ExportNote::Spots, !look.spots().is_empty()),
         (ExportNote::Removal, look.removals().iter().any(|removal| removal.on)),
         (ExportNote::Geometry, bent),
+        (ExportNote::CameraProfile, look.raw.camera_profile.is_some()),
         (
             ExportNote::Lens,
             look.lens != Default::default() || look.raw.profile > 0,
@@ -134,7 +136,7 @@ impl WicJpegExporter {
         stage(ExportStage::Reading);
         check(cancel)?;
         let sidecar = self.sidecar_texts(path)?;
-        let (linear, decode, image) = self.decode_sensor(path, look.noise, cancel)?;
+        let (linear, decode, image, _) = self.decode_sensor(path, look.noise, false, cancel)?;
         let profile = sensor_profile(linear, &decode, &image, &look.raw)?;
         // Without sensor development `look.raw` is neutral.
         let base = make_base(&image, &look.raw, i64::MAX).map_err(process_failure)?;

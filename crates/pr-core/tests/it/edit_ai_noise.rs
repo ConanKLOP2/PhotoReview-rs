@@ -10,7 +10,7 @@ use pr_core::abstractions::FileSystem;
 use pr_core::edit::blob_store::{BlobKey, BlobShape, BlobStore};
 use pr_core::edit::local_store::LocalStore;
 use pr_core::edit::preset::{EditClipboard, PresetStore, PresetValues};
-use pr_core::edit::recipe::{AiNoise, DevelopTone, EditRecipe};
+use pr_core::edit::recipe::{AiNoise, DevelopTone, EditRecipe, RawRecipe};
 use pr_core::edit::store::{EditStore, Fingerprint, Match, PhotoIdentity};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
@@ -210,5 +210,54 @@ fn a_picture_named_only_by_a_version_or_a_backup_is_not_removed() {
         assert_eq!(removed, 1, "{place}");
         assert!(blobs.exists(named), "{place}");
         assert!(!blobs.exists(unused), "{place}");
+    }
+}
+
+#[test]
+fn a_camera_profile_an_edit_names_is_not_removed() {
+    let root = TempRoot::new("camera-profile-unused");
+    let edits = edits(&root);
+    let locals = LocalStore::new(files(), root.join("edit-locals"));
+    let blobs = BlobStore::new(files(), root.join("edit-blobs"));
+    fs::create_dir_all(root.join("edit-locals")).expect("folder");
+    let named = blobs.put_profile(b"named").expect("put");
+    let unused = blobs.put_profile(b"unused").expect("put");
+    age(&blobs.path(named));
+    age(&blobs.path(unused));
+    let recipe = EditRecipe {
+        raw: RawRecipe {
+            source: 1,
+            camera_profile: Some(named),
+            ..RawRecipe::default()
+        },
+        ..EditRecipe::default()
+    };
+    edits.save(PHOTO, PRINT, &recipe).expect("save");
+
+    let removed = locals
+        .remove_unused_with_blobs(&edits, &blobs, DateTimeUtc::now())
+        .expect("remove");
+
+    assert_eq!(removed, 1);
+    assert_eq!(blobs.get_profile(named).expect("kept"), b"named");
+    assert!(!blobs.exists(unused));
+}
+
+#[test]
+fn a_paste_keeps_the_camera_profile_of_the_target() {
+    let profiled = |key: &str| EditRecipe {
+        raw: RawRecipe {
+            source: 1,
+            camera_profile: BlobKey::parse(&key.repeat(32)),
+            ..RawRecipe::default()
+        },
+        ..EditRecipe::default()
+    };
+    let mut clipboard = EditClipboard::default();
+    clipboard.copy(&profiled("ab"));
+
+    for target in [profiled("cd"), EditRecipe::default()] {
+        let pasted = clipboard.paste(&target).expect("pasted");
+        assert_eq!(pasted.raw, target.raw);
     }
 }

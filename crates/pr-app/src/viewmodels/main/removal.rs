@@ -113,7 +113,10 @@ pub(super) struct RemovalState {
 /// exposure, highlight recovery switched on or off, or another source.
 pub fn removal_raw_moved(made: RawRecipe, now: RawRecipe) -> bool {
     let (made, now) = (made.clamped(), now.clamped());
-    made.source != now.source || (made.exposure - now.exposure).abs() > 100 || (made.recovery > 0) != (now.recovery > 0)
+    made.source != now.source
+        || made.camera_profile != now.camera_profile
+        || (made.exposure - now.exposure).abs() > 100
+        || (made.recovery > 0) != (now.recovery > 0)
 }
 
 fn overlaps(a: (Point, Point), b: (Point, Point)) -> bool {

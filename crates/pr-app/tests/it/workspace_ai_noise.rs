@@ -26,7 +26,7 @@ use pr_app::workspace::panels::{self, PanelKind, ShellSnapshot, develop, raw};
 use pr_app::workspace::scene::{ItemKind, SceneItem};
 use pr_core::ai::models::{DiskSpace, DownloadRequest, ModelFile, ModelStore, ModelTransport};
 use pr_core::edit::blob_store::{Blob, BlobKey, BlobKind, BlobShape, BlobStore};
-use pr_core::edit::recipe::EditRecipe;
+use pr_core::edit::recipe::{EditRecipe, RawRecipe};
 use pr_core::edit::store::Fingerprint;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
@@ -39,8 +39,11 @@ use pr_imaging::decode_types::DecodeRequest;
 use pr_imaging::decoder_traits::DecodeError;
 use pr_imaging::memory_headroom::MemoryInfo;
 use pr_imaging::pixels::PixelBuffer;
-use pr_imaging::raw_linear::{Denoise, DenoisedError, DenoisedSource, HighlightMode, LinearImage, LinearRawDecoder};
+use pr_imaging::raw_linear::{
+    CameraTag, Denoise, DenoisedError, DenoisedSource, HighlightMode, LinearImage, LinearRawDecoder,
+};
 
+use crate::camera_profile_vm::profile_file;
 use crate::support::main_env::MainEnv;
 use crate::support::preview_fakes::{GIB, Gate, TIMEOUT, lock};
 use crate::workspace_masks::{settle, states, target};
@@ -85,6 +88,10 @@ impl EditSource for Store {
         held.push((name, handle.recipe.clone()));
         Ok(())
     }
+
+    fn store_camera_profile(&self, _file: &Path) -> Result<BlobKey, String> {
+        Ok(base_key())
+    }
 }
 
 /// Sensor data of 4 x 2 grey, whatever the file; a gate holds the decodes back.
@@ -110,6 +117,20 @@ impl LinearRawDecoder for Linear {
             scale: 1.0,
         })
     }
+
+    fn decode_camera(
+        &self,
+        request: &DecodeRequest,
+        highlight: HighlightMode,
+        cancel: &CancelToken,
+    ) -> Result<(LinearImage, CameraTag), DecodeError> {
+        let camera = CameraTag {
+            multipliers: [1.0; 3],
+            make: "Maker".to_owned(),
+            model: "Model 1".to_owned(),
+        };
+        Ok((self.decode_linear(request, highlight, cancel)?, camera))
+    }
 }
 
 /// Every stored denoised picture can be mixed in, unless it is set to be lost.
@@ -127,6 +148,10 @@ impl DenoisedSource for Mixer {
             return Err(DenoisedError::Unusable("gone".to_owned()));
         }
         Ok(())
+    }
+
+    fn profile_bytes(&self, _key: BlobKey) -> Result<Vec<u8>, String> {
+        Ok(profile_file())
     }
 }
 
@@ -807,6 +832,17 @@ fn make_again_brings_back_a_lost_denoised_picture() {
     assert_eq!(states(&rig.env), 2);
 }
 
+/// The texts of the rows of the History panel, the newest first.
+fn history_rows(env: &MainEnv) -> Vec<String> {
+    items(env, PanelKind::History)
+        .into_iter()
+        .filter_map(|item| match item.kind {
+            ItemKind::Button { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn the_history_names_the_noise_reduction_and_its_strength() {
     let mut rig = rig();
@@ -817,13 +853,7 @@ fn the_history_names_the_noise_reduction_and_its_strength() {
     rig.env.vm.noise_remove(&photo, epoch);
     settle(&mut rig.env);
 
-    let rows: Vec<String> = items(&rig.env, PanelKind::History)
-        .into_iter()
-        .filter_map(|item| match item.kind {
-            ItemKind::Button { text, .. } => Some(text),
-            _ => None,
-        })
-        .collect();
+    let rows = history_rows(&rig.env);
 
     // The newest first; the last one is the start.
     let named = en(AiText::NoiseReduce);
@@ -917,6 +947,7 @@ fn the_state_line_moves_neither_the_sensor_sliders_nor_the_panels_below() {
                 developing,
                 rows: RawField::ALL.into_iter().map(|_| ("row".to_owned(), 0)).collect(),
                 noise: None,
+                profile: None,
             }),
         };
         let area = RectD {
@@ -1023,6 +1054,13 @@ fn no_two_items_of_the_raw_panel_share_a_code() {
                         }),
                         note: Some(long.clone()),
                     },
+                })),
+                profile: Some(Box::new(raw::CameraProfileRows {
+                    choose: "choose".to_owned(),
+                    none: Some("none".to_owned()),
+                    name: Some(long.clone()),
+                    copyright: Some(long.clone()),
+                    note: Some(long.clone()),
                 })),
             }),
         };
@@ -1273,4 +1311,60 @@ fn an_undo_during_the_rebuild_leaves_neither_bar_nor_note() {
     settle(&mut rig.env);
     assert_eq!(progress(&rig.env), None);
     assert_eq!(note(&rig.env), "");
+}
+
+fn developed() -> EditRecipe {
+    EditRecipe {
+        raw: RawRecipe {
+            source: 1,
+            ..RawRecipe::default()
+        },
+        ..EditRecipe::default()
+    }
+}
+
+#[test]
+fn noise_reduction_with_a_camera_profile_asks_and_then_starts() {
+    let mut recipe = developed();
+    recipe.raw.camera_profile = Some(base_key());
+    let mut rig = rig_with(&["a.cr3"], &[("a.cr3", recipe.clone())], u64::MAX);
+    let (photo, epoch) = target(&rig.env);
+    rig.env.dialog.confirm_answer.store(false, Ordering::SeqCst);
+
+    rig.env.vm.reduce_noise_without_profile(&photo, epoch);
+    settle(&mut rig.env);
+
+    assert_eq!(rig.env.vm.edit_recipe(), Some(recipe));
+    assert_eq!(rig.engine.calls.load(Ordering::SeqCst), 0);
+
+    rig.env.dialog.confirm_answer.store(true, Ordering::SeqCst);
+    rig.env.vm.reduce_noise_without_profile(&photo, epoch);
+    settle(&mut rig.env);
+
+    assert_eq!(rig.engine.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(held(&rig.env), Some((base_key(), DEFAULT_NOISE_STRENGTH)));
+    assert_eq!(rig.env.vm.edit_recipe().expect("open").raw.camera_profile, None);
+    assert_eq!(history_rows(&rig.env).first(), Some(&en(AiText::NoiseReduce)));
+}
+
+#[test]
+fn a_camera_profile_chosen_while_the_noise_is_reduced_asks_first() {
+    let mut rig = rig_with(&["a.cr3"], &[("a.cr3", developed())], u64::MAX);
+    start_and_hold_the_job(&mut rig.env);
+    let (photo, epoch) = target(&rig.env);
+    *lock(&rig.env.dialog.picked_file) = Some("chosen.dcp".into());
+    rig.env.dialog.confirm_answer.store(false, Ordering::SeqCst);
+
+    rig.env.vm.camera_profile_choose(&photo, epoch);
+
+    assert_eq!(lock(&rig.env.dialog.confirmations).len(), 1);
+    assert!(rig.env.vm.is_ai_running(), "the job goes on");
+
+    rig.env.dialog.confirm_answer.store(true, Ordering::SeqCst);
+    rig.env.vm.camera_profile_choose(&photo, epoch);
+    settle(&mut rig.env);
+
+    let recipe = rig.env.vm.edit_recipe().expect("open");
+    assert_eq!(recipe.raw.camera_profile, Some(base_key()));
+    assert!(recipe.ai_noise.is_none());
 }

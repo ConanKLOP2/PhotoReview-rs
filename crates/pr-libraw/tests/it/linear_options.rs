@@ -12,7 +12,8 @@ use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::memory_headroom::{MemoryInfo, MemoryInfoSource};
 use pr_imaging::pixel_memory::PixelBufferImageCodec;
 use pr_imaging::raw_linear::{
-    FIXED_WHITE_UNAVAILABLE_MESSAGE, HighlightMode, LinearImage, LinearOptions, LinearRawDecoder,
+    CAMERA_SPACE_UNAVAILABLE_MESSAGE, FIXED_WHITE_UNAVAILABLE_MESSAGE, HighlightMode, LinearImage, LinearOptions,
+    LinearRawDecoder, OWN_DNG_CAMERA_SPACE_MESSAGE,
 };
 use pr_imaging::tiff;
 use pr_libraw::decoder::{LINEAR_UNAVAILABLE_MESSAGE, LibRawDecoder, MAX_QUEUED_PRELOAD_DECODES, NativeLibRaw};
@@ -817,4 +818,44 @@ fn libraw_reads_back_the_golden_dng_of_the_writer() {
     };
 
     assert_libraw_reads_back(&path);
+}
+
+#[test]
+fn a_decoder_that_cannot_give_the_camera_colours_says_so() {
+    let log = Log::default();
+
+    let plain = PlainOnly
+        .decode_camera(&request("C:\\x.raw"), HighlightMode::Blend, &CancelToken::new())
+        .expect_err("refused");
+    // The session of the fake reports no camera multiplier, as a runtime without the symbol does.
+    let without = decoder(script(), &log)
+        .decode_camera(&request("C:\\x.raw"), HighlightMode::Blend, &CancelToken::new())
+        .expect_err("refused");
+
+    for error in [plain, without] {
+        assert!(matches!(error, DecodeError::NotSupported { .. }), "{error:?}");
+        assert_eq!(error.message(), CAMERA_SPACE_UNAVAILABLE_MESSAGE);
+    }
+    let lines = log.lines();
+    assert!(lines.iter().any(|line| line == "set_output_color(0)"), "{lines:?}");
+    assert!(
+        lines.iter().any(|line| line == "try_set_use_camera_wb(0,16,1)"),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn an_own_dng_gives_no_camera_colours() {
+    let log = Log::default();
+    let mut request = request("C:\\a.dng");
+    request.bytes = Some(Arc::from(tagged(Some(OWN), None)));
+
+    let error = decoder(script(), &log)
+        .decode_camera(&request, HighlightMode::Blend, &CancelToken::new())
+        .expect_err("refused");
+
+    assert!(matches!(error, DecodeError::NotSupported { .. }), "{error:?}");
+    assert_eq!(error.message(), OWN_DNG_CAMERA_SPACE_MESSAGE);
+    let lines = log.lines();
+    assert!(!lines.iter().any(|line| line == "unpack"), "{lines:?}");
 }

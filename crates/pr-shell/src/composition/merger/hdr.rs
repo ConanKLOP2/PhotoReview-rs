@@ -71,7 +71,9 @@ fn radiance_failure(error: RadianceError) -> MergeFailure {
 fn base_failure(error: RawBaseError) -> MergeFailure {
     match error {
         RawBaseError::Pixels(error) => pixel_failure(error),
-        RawBaseError::InvalidImage => MergeFailure::Decode(error.to_string()),
+        RawBaseError::InvalidImage | RawBaseError::Camera(_) | RawBaseError::Profile(_) => {
+            MergeFailure::Decode(error.to_string())
+        }
     }
 }
 

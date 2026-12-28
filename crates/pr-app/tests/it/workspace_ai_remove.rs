@@ -814,6 +814,12 @@ fn raw_values_far_from_those_of_the_patch_ask_for_make_again() {
     assert!(removal_raw_moved(made, with(0, 1)));
     assert!(!removal_raw_moved(with(0, 20), with(0, 60)));
     assert!(removal_raw_moved(made, RawRecipe::default()));
+    let profiled = RawRecipe {
+        camera_profile: BlobKey::parse(&"ab".repeat(32)),
+        ..made
+    };
+    assert!(removal_raw_moved(made, profiled));
+    assert!(removal_raw_moved(profiled, made));
 }
 
 fn warnings(env: &MainEnv) -> Vec<AiText> {

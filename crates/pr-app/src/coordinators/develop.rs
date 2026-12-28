@@ -47,8 +47,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use pr_core::abstractions::{FileStat, FileSystem};
+use pr_core::camera_profile::CameraProfile;
 use pr_core::catalog::generation::GenerationClock;
-use pr_core::edit::blob_store::{BlobKey, BlobStore};
+use pr_core::edit::blob_store::{BlobKey, BlobStore, MAX_PROFILE_BYTES};
 use pr_core::edit::local::Locals;
 use pr_core::edit::local_store::{GetError, LocalStore, LocalsKey};
 use pr_core::edit::recipe::EditRecipe;
@@ -63,6 +64,7 @@ use pr_core::sync::CancelToken;
 use pr_core::text::ignore_case_key;
 use pr_core::time::DateTimeUtc;
 use pr_imaging::decode_types::{PlatformImage, SourceBytes};
+use pr_imaging::develop::camera_profile::read_profile;
 use pr_imaging::develop::plane_cache::{PlaneCache, PlaneLease};
 use pr_imaging::develop::proxy::{LIVE_PIXELS, shrink};
 use pr_imaging::develop::render::{LookError, healed_base, render_look_shared};
@@ -283,6 +285,11 @@ pub trait EditSource: Send + Sync {
     fn check_noise_picture(&self, _base: BlobKey) -> io::Result<()> {
         Ok(())
     }
+    /// Reads the camera profile file at `file`, checks it and stores a copy beside the pictures of the edits; `Err`
+    /// says why it cannot be used. Call it on a worker only.
+    fn store_camera_profile(&self, _file: &Path) -> Result<BlobKey, String> {
+        Err("camera profiles cannot be stored here".to_owned())
+    }
     /// The local adjustments of `key` as their file holds them now. Call it on a worker only.
     fn load_locals(&self, _key: LocalsKey) -> Result<Arc<Locals>, String> {
         Err("the local edits of this photo could not be read".to_owned())
@@ -445,6 +452,8 @@ pub struct StoreEditSource {
     /// The denoised picture this source last read or wrote for a photo, by its fingerprint: a save that drops it
     /// renews its file, so that an undo finds it.
     noise_held: Mutex<HashMap<Fingerprint, BlobKey>>,
+    /// The same for the camera profile.
+    profile_held: Mutex<HashMap<Fingerprint, BlobKey>>,
     /// [`EditSource::remove_unused_locals`] ran.
     swept: AtomicBool,
     /// See [`StoreEditSource::read_only`].
@@ -474,6 +483,7 @@ impl StoreEditSource {
             copies: Mutex::default(),
             held: Mutex::default(),
             noise_held: Mutex::default(),
+            profile_held: Mutex::default(),
             swept: AtomicBool::new(false),
             read_only: false,
             store: EditStore::new(Arc::clone(&file_system), edits_file),
@@ -553,16 +563,21 @@ impl StoreEditSource {
         }
     }
 
-    /// Notes the denoised picture of `of` and renews the file of the one it replaces.
-    fn hold_noise(&self, of: Fingerprint, recipe: &EditRecipe) {
+    /// Notes the denoised picture and the camera profile of `of` and renews the files of those they replace.
+    fn hold_blobs(&self, of: Fingerprint, recipe: &EditRecipe) {
         let base = recipe.ai_noise.as_ref().map(|noise| noise.base);
-        let mut held = self.noise_held.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = match base {
-            Some(base) => held.insert(of, base),
+        self.hold_blob(&self.noise_held, of, base);
+        self.hold_blob(&self.profile_held, of, recipe.raw.camera_profile);
+    }
+
+    fn hold_blob(&self, held: &Mutex<HashMap<Fingerprint, BlobKey>>, of: Fingerprint, key: Option<BlobKey>) {
+        let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = match key {
+            Some(key) => held.insert(of, key),
             None => held.remove(&of),
         };
         drop(held);
-        if let Some(before) = before.filter(|&before| Some(before) != base) {
+        if let Some(before) = before.filter(|&before| Some(before) != key) {
             self.blobs.touch(before);
         }
     }
@@ -843,9 +858,9 @@ impl EditSource for StoreEditSource {
             handle.recipe.locals = Some(locals.for_picture(handle.fingerprint));
         }
         self.hold((ignore_case_key(photo), handle.fingerprint), key.is_some());
-        // It renews the file of a replaced picture.
+        // It renews the files of a replaced picture and profile.
         if !self.read_only {
-            self.hold_noise(handle.fingerprint, &handle.recipe);
+            self.hold_blobs(handle.fingerprint, &handle.recipe);
         }
         Ok(handle)
     }
@@ -901,7 +916,7 @@ impl EditSource for StoreEditSource {
         if change != LocalsChange::Keep {
             self.hold(mark, matches!(change, LocalsChange::Set(_)));
         }
-        self.hold_noise(handle.fingerprint, &handle.recipe);
+        self.hold_blobs(handle.fingerprint, &handle.recipe);
         Ok(())
     }
 
@@ -945,6 +960,22 @@ impl EditSource for StoreEditSource {
         } else {
             Err(io::Error::new(io::ErrorKind::NotFound, NOISE_PICTURE_GONE))
         }
+    }
+
+    fn store_camera_profile(&self, file: &Path) -> Result<BlobKey, String> {
+        self.writable().map_err(|error| error.to_string())?;
+        let stream = self
+            .file_system
+            .open_read_shared(file, 64 * 1024)
+            .map_err(|error| error.to_string())?;
+        let mut bytes = Vec::new();
+        // One byte more than the largest, so that a larger file is refused and not cut.
+        stream
+            .take(MAX_PROFILE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| error.to_string())?;
+        read_profile(&bytes).map_err(|error| error.to_string())?;
+        self.blobs.put_profile(&bytes).map_err(|error| error.to_string())
     }
 
     fn load_locals(&self, key: LocalsKey) -> Result<Arc<Locals>, String> {
@@ -1407,6 +1438,11 @@ impl DevelopLoader {
         if let Some(sensor) = &self.sensor {
             sensor.focus(key);
         }
+    }
+
+    /// The camera profile `key` when a render has read it; reads nothing.
+    pub(crate) fn camera_profile(&self, key: BlobKey) -> Option<Arc<CameraProfile>> {
+        self.sensor.as_ref()?.kept_camera_profile(key)
     }
 
     /// What the file of the photo on screen says about its lens profile; none before its sensor data was decoded.
@@ -2490,6 +2526,13 @@ impl DevelopLoader {
             self.edits.retain(|entry| entry.key != key);
         }
         lost
+    }
+
+    /// What was rendered of the photo at `path`, a failure too, is dropped: a file of its edit was stored again.
+    pub(crate) fn drop_renders(&mut self, path: &str) {
+        let key = ignore_case_key(path);
+        self.cancel_jobs_where(|job| job.key == key);
+        self.edits.retain(|entry| entry.key != key);
     }
 
     /// The file at `path` changed, or another file may be there now.

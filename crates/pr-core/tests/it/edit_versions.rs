@@ -186,7 +186,7 @@ fn replace_and_rename_change_one_version_and_keep_unknown_keys() {
 fn a_version_of_a_newer_process_is_listed_but_not_replaced() {
     let f = Fixture::new();
     let mut newer = record(A, 2, "newer", 10);
-    newer["develop"] = json!({"process": 9});
+    newer["develop"] = json!({"process": 10});
     f.put(&json!({"version": 1, "versions": [newer]}));
     let before = f.json();
 

@@ -904,6 +904,14 @@ impl ImagePresenter {
         self.develop.raw_sensor().map(|sensor| sensor.unavailable())
     }
 
+    /// Rust-only: the camera profile `key` when a render has read it.
+    pub(crate) fn camera_profile(
+        &self,
+        key: pr_core::edit::blob_store::BlobKey,
+    ) -> Option<std::sync::Arc<pr_core::camera_profile::CameraProfile>> {
+        self.develop.camera_profile(key)
+    }
+
     /// Rust-only: what the file of the photo on screen says about its lens profile.
     pub(crate) fn raw_profile(&self) -> ProfileState {
         self.develop.raw_profile(&self.clock)
@@ -926,6 +934,11 @@ impl ImagePresenter {
     /// Rust-only: see `DevelopLoader::retry_noise`.
     pub(crate) fn retry_noise(&mut self, path: &str, base: pr_core::edit::blob_store::BlobKey) -> bool {
         self.develop.retry_noise(path, base)
+    }
+
+    /// Rust-only: see `DevelopLoader::drop_renders`.
+    pub(crate) fn drop_renders(&mut self, path: &str) {
+        self.develop.drop_renders(path);
     }
 
     /// Rust-only: frees the sensor data; an export decodes its own.

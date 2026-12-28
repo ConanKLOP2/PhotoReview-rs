@@ -41,6 +41,7 @@ mod benchmark_presentation_golden;
 mod benchmark_presenter;
 mod bursts;
 mod bursts_to_stacks;
+mod camera_profile_vm;
 mod compare_full_res;
 mod compare_synced_view;
 mod coordinators_ai;

@@ -34,6 +34,8 @@ use pr_imaging::develop::render::render_look;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_test_support::{FakeFileSystem, HookFileSystem, PathHook, TempRoot};
 
+use crate::camera_profile_vm::profile_file;
+
 const BYTES: &[u8] = b"not really a picture, but the same bytes are the same photo";
 
 fn no_cache() -> CachedBytes {
@@ -210,7 +212,7 @@ fn an_edit_of_a_newer_process_is_neither_shown_nor_opened() {
     save(&root, &path, EditRecipe { develop, ..brighter() });
     let file = root.join("edits.json");
     let text = std::fs::read_to_string(&file).expect("read");
-    std::fs::write(&file, text.replace(r#""highlights": 5"#, r#""process": 9"#)).expect("write");
+    std::fs::write(&file, text.replace(r#""highlights": 5"#, r#""process": 10"#)).expect("write");
     let source = source(&root, no_cache());
 
     assert_eq!(source.lookup(&path), EditAnswer::Unloadable);
@@ -1668,4 +1670,54 @@ fn a_save_between_a_cell_lookup_and_the_write_of_its_copy_wins() {
         cells.reset();
         assert_eq!(cells.lookup_cell(&copy), answer);
     }
+}
+
+// ---- camera profiles ----
+
+fn blobs_of(root: &TempRoot) -> BlobStore {
+    BlobStore::new(Arc::new(PhysicalFileSystem), root.join("edit-blobs"))
+}
+
+#[test]
+fn a_chosen_file_is_stored_only_when_it_is_a_profile() {
+    let root = TempRoot::new("develop-source");
+    let source = source(&root, no_cache());
+    let junk = root.join("junk.dcp");
+    std::fs::write(&junk, b"not a profile").expect("write");
+
+    assert!(source.store_camera_profile(&junk).is_err());
+    assert!(!root.join("edit-blobs").exists());
+
+    let chosen = root.join("chosen.dcp");
+    std::fs::write(&chosen, profile_file()).expect("write");
+    let key = source.store_camera_profile(&chosen).expect("stored");
+    assert_eq!(blobs_of(&root).get_profile(key).expect("read"), profile_file());
+}
+
+#[test]
+fn a_dropped_profile_is_renewed_so_that_an_undo_finds_it() {
+    let root = TempRoot::new("develop-source");
+    let path = photo(&root, "a.jpg");
+    let source = source(&root, no_cache());
+    let chosen = root.join("chosen.dcp");
+    std::fs::write(&chosen, profile_file()).expect("write");
+    let key = source.store_camera_profile(&chosen).expect("stored");
+    let mut handle = source.open(&path).expect("open");
+    handle.recipe.raw = RawRecipe {
+        source: 1,
+        camera_profile: Some(key),
+        ..RawRecipe::default()
+    };
+    source.save(&path, &handle).expect("save");
+    let file = blobs_of(&root).path(key);
+    age(&file);
+
+    handle.recipe.raw.camera_profile = None;
+    source.save(&path, &handle).expect("save without it");
+
+    let written = std::fs::metadata(&file)
+        .and_then(|data| data.modified())
+        .expect("a time");
+    let age_now = SystemTime::now().duration_since(written).unwrap_or_default();
+    assert!(age_now < Duration::from_secs(86_400), "{age_now:?}");
 }

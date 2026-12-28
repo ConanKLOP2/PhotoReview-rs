@@ -56,6 +56,7 @@ pub(super) fn refusal(failure: ExportFailure) -> ReducedPictureError {
         ExportFailure::RemovalStale
         | ExportFailure::LensDatabase(_)
         | ExportFailure::LensProfile(_)
+        | ExportFailure::CameraProfile(_)
         | ExportFailure::NoiseBase => ReducedPictureError::EditNotDrawable(format!("{failure:?}")),
         other => ReducedPictureError::Unreadable(format!("{other:?}")),
     }

@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use pr_app::coordinators::develop::{EditLook, StoreEditSource, render_platform_image};
 use pr_app::coordinators::export::{
-    ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, ExportVersion, Exported, JpegExporter,
+    ExportEdit, ExportFailure, ExportNote, ExportOptions, ExportRequest, ExportStage, ExportVersion, Exported,
+    JpegExporter,
 };
 use pr_app::coordinators::lens_lookup::{LensAnswers, LensBackend, LensRefusal};
 use pr_app::coordinators::reduced_picture::{PagePhotoSource, PagePicture, PhotoToPrint};
@@ -28,7 +29,8 @@ use pr_imaging::decode_types::{
     DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo, PlatformImage, SourceBytes,
 };
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
-use pr_imaging::develop::raw_base::{make_base, make_base16, reduce_rgb16};
+use pr_imaging::develop::camera_profile::read_profile;
+use pr_imaging::develop::raw_base::{make_base, make_base16, make_profiled_base, make_profiled_base16, reduce_rgb16};
 use pr_imaging::develop::render::{render_look, render_look_owned};
 use pr_imaging::develop::{
     CropRecipe, LensProfile, LensRecipe, Look, ProfileRefusal, ProfileState, RawRecipe, RenderScale, ToneRecipe,
@@ -36,7 +38,9 @@ use pr_imaging::develop::{
 use pr_imaging::exif_summary::{ExifRational, ExifSummary};
 use pr_imaging::metadata_reader::{ExifRead, ExifReader};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
-use pr_imaging::raw_linear::{Denoise, HighlightMode, LinearImage, LinearRawDecoder};
+use pr_imaging::raw_linear::{
+    CAMERA_PROFILE_LOST, CAMERA_PROFILE_WITH_NOISE, CameraTag, Denoise, HighlightMode, LinearImage, LinearRawDecoder,
+};
 use pr_imaging::tiff;
 use pr_imaging::watermark::{WatermarkRaster, stamp16};
 use pr_platform_win::wic::base_picture::BaseWriter;
@@ -2071,4 +2075,176 @@ fn a_page_picture_sees_an_edit_saved_after_an_earlier_picture() {
         .expect("save");
 
     assert_eq!(size(), (8, 8));
+}
+
+/// A decoder of [`sensor_gradient`] in the colours of the camera "Maker Model 1".
+struct CameraLinear;
+
+fn camera_tag() -> CameraTag {
+    CameraTag {
+        multipliers: [1.0; 3],
+        make: "Maker".to_owned(),
+        model: "Model 1".to_owned(),
+    }
+}
+
+impl LinearRawDecoder for CameraLinear {
+    fn decode_linear(
+        &self,
+        _request: &DecodeRequest,
+        _highlight: HighlightMode,
+        _cancel: &CancelToken,
+    ) -> Result<LinearImage, DecodeError> {
+        Ok(sensor_gradient())
+    }
+
+    fn decode_camera(
+        &self,
+        _request: &DecodeRequest,
+        _highlight: HighlightMode,
+        _cancel: &CancelToken,
+    ) -> Result<(LinearImage, CameraTag), DecodeError> {
+        Ok((sensor_gradient(), camera_tag()))
+    }
+}
+
+/// A little-endian `.dcp` of the camera "Maker Model 1": XYZ to linear sRGB as its colour matrix, one stop darker.
+fn darker_profile() -> Vec<u8> {
+    let fraction = |value: f64| {
+        let top = (value * 10_000_000.0).round() as i32;
+        [top.to_le_bytes(), 10_000_000_i32.to_le_bytes()].concat()
+    };
+    let matrix: Vec<u8> = [
+        3.240_454_2,
+        -1.537_138_5,
+        -0.498_531_4,
+        -0.969_266_0,
+        1.876_010_8,
+        0.041_556_0,
+        0.055_643_4,
+        -0.204_025_9,
+        1.057_225_2,
+    ]
+    .into_iter()
+    .flat_map(fraction)
+    .collect();
+    let entries: [(u16, u16, u32, Vec<u8>); 4] = [
+        (50708, 2, 14, b"Maker Model 1\0".to_vec()),
+        (50721, 10, 9, matrix),
+        (50778, 3, 1, 21_u32.to_le_bytes().to_vec()),
+        (51109, 10, 1, fraction(-1.0)),
+    ];
+    let mut file = b"IIRC".to_vec();
+    file.extend(8_u32.to_le_bytes());
+    file.extend(4_u16.to_le_bytes());
+    let mut data_at = 8 + 2 + 12 * 4 + 4_u32;
+    let mut data = Vec::new();
+    for (tag, field_type, count, value) in entries {
+        file.extend(tag.to_le_bytes());
+        file.extend(field_type.to_le_bytes());
+        file.extend(count.to_le_bytes());
+        if value.len() <= 4 {
+            file.extend(value);
+        } else {
+            file.extend(data_at.to_le_bytes());
+            data_at += u32::try_from(value.len()).expect("length");
+            data.extend(value);
+        }
+    }
+    file.extend([0; 4]);
+    file.extend(data);
+    file
+}
+
+/// An exporter of [`CameraLinear`] that reads the stored files from `folder`, and a request with `profile`.
+fn profiled_export(folder: &Path, profile: BlobKey) -> (Arc<FakeFileSystem>, WicJpegExporter, Encoded, ExportRequest) {
+    let disk = disk();
+    disk.add_file(RAW_SOURCE, b"sensor");
+    let (exporter, encoded) = exporter(disk.clone(), Arc::default());
+    let exporter = exporter
+        .with_linear(Arc::new(CameraLinear))
+        .with_denoised(denoised_source(Arc::new(PhysicalFileSystem), folder.to_path_buf()));
+    let mut request = from_sensor();
+    request.edit.raw.camera_profile = Some(profile);
+    (disk, exporter, encoded, request)
+}
+
+fn store_profile(folder: &Path) -> BlobKey {
+    BlobStore::new(Arc::new(PhysicalFileSystem), folder.to_path_buf())
+        .put_profile(&darker_profile())
+        .expect("stored")
+}
+
+#[test]
+fn an_8_bit_and_a_16_bit_export_develop_with_the_camera_profile() {
+    let root = TempRoot::new("export-profile");
+    let key = store_profile(root.path());
+    let (disk, exporter, encoded, mut request) = profiled_export(root.path(), key);
+    let profile = read_profile(&darker_profile()).expect("profile");
+
+    run(&exporter, &request).expect("export");
+
+    let base =
+        make_profiled_base(&sensor_gradient(), &camera_tag(), &request.edit.raw, &profile, i64::MAX).expect("base");
+    assert_eq!(*lock(&encoded), [base.bytes().expect("bytes").to_vec()]);
+    let plain = make_base(&sensor_gradient(), &request.edit.raw, i64::MAX).expect("base");
+    assert_ne!(base.bytes().expect("bytes"), plain.bytes().expect("bytes"));
+
+    request.options.format = ExportFormat::Tiff16;
+    let exported = run(&exporter, &request).expect("export");
+
+    assert_eq!(exported.levels16, Some(true));
+    let expected = make_profiled_base16(sensor_gradient(), &camera_tag(), &request.edit, &profile).expect("picture");
+    let file = read(&disk, r"C:\photos\Export\a.tif");
+    let samples: Vec<u16> = file[file.len() - 40 * 30 * 6..]
+        .chunks_exact(2)
+        .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
+        .collect();
+    assert_eq!(samples, expected.data());
+}
+
+#[test]
+fn an_export_whose_camera_profile_cannot_be_used_is_refused() {
+    let root = TempRoot::new("export-profile-missing");
+    let key = store_profile(root.path());
+    let missing = BlobKey::parse(&"0".repeat(64)).expect("key");
+    let (_, exporter, encoded, lost) = profiled_export(root.path(), missing);
+
+    for format in [ExportFormat::Jpeg, ExportFormat::Tiff16] {
+        let mut request = lost.clone();
+        request.options.format = format;
+        assert_eq!(
+            run(&exporter, &request),
+            Err(ExportFailure::CameraProfile(CAMERA_PROFILE_LOST.to_owned()))
+        );
+    }
+    let mut noisy = lost;
+    noisy.edit.raw.camera_profile = Some(key);
+    noisy.edit.noise = Some(Denoise {
+        base: missing,
+        strength: 50,
+    });
+    assert_eq!(
+        run(&exporter, &noisy),
+        Err(ExportFailure::CameraProfile(CAMERA_PROFILE_WITH_NOISE.to_owned()))
+    );
+    assert!(lock(&encoded).is_empty());
+}
+
+#[test]
+fn an_hdr_jpeg_develops_its_base_with_the_camera_profile() {
+    let root = TempRoot::new("export-profile-hdr");
+    let key = store_profile(root.path());
+    let (_disk, exporter, encoded, mut request) = profiled_export(root.path(), key);
+    // No sample is above white then, so only the base is encoded.
+    request.edit.raw.exposure = 0;
+    request.options.format = ExportFormat::JpegHdr;
+
+    let exported = run(&exporter, &request).expect("export");
+
+    assert_eq!(exported.notes, [ExportNote::NoHighlights]);
+    let profile = read_profile(&darker_profile()).expect("profile");
+    let base =
+        make_profiled_base(&sensor_gradient(), &camera_tag(), &request.edit.raw, &profile, i64::MAX).expect("base");
+    assert_eq!(*lock(&encoded), [base.bytes().expect("bytes").to_vec()]);
 }

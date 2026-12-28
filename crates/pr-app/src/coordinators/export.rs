@@ -152,6 +152,8 @@ pub enum ExportNote {
     Watermark,
     /// Nothing is brighter than white: an HDR JPEG was written as a normal one.
     NoHighlights,
+    /// The camera profile, whose colours the samples of a DNG do not have.
+    CameraProfile,
 }
 
 /// How far an export is.
@@ -215,6 +217,8 @@ pub enum ExportFailure {
     LensProfile(Option<ProfileRefusal>),
     /// The edit names a stored noise reduction picture that cannot be mixed into the photo: not exported without it.
     NoiseBase,
+    /// The camera profile of the edit cannot be used: the reason, as the RAW development gives it.
+    CameraProfile(String),
     /// The enlargement that was asked for was not made: nothing is exported without it.
     Upscale(UpscaleFailure),
 }

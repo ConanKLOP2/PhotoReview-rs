@@ -9,6 +9,7 @@ use crate::input::primitives::RectD;
 use crate::localization::ai_texts::{self, AiText};
 use crate::localization::feature_texts::{self, FeatureText};
 use crate::localization::look_texts::{self, LookText};
+use crate::localization::proof_texts;
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::viewmodels::edit::{EditParam, LookField, RawField, perspective_moves};
 use crate::viewmodels::main::{ChangeSet, MainViewModel, Revisions};
@@ -123,11 +124,20 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
     let Some(before) = before else {
         return text(WorkspaceText::HistoryStart);
     };
-    // The AI noise reduction, which may turn on development from sensor data with it.
+    // The AI noise reduction, which may turn on development from sensor data with it, or switch off the camera profile.
     let sensor_on = !before.raw.is_on() && after.raw.is_on();
     let only_noise = EditRecipe {
         ai_noise: after.ai_noise.clone(),
-        raw: if sensor_on { after.raw } else { before.raw },
+        raw: if sensor_on {
+            after.raw
+        } else if after.ai_noise.is_some() {
+            RawRecipe {
+                camera_profile: after.raw.camera_profile,
+                ..before.raw
+            }
+        } else {
+            before.raw
+        },
         ..before.clone()
     };
     if before.ai_noise != after.ai_noise && only_noise == *after {
@@ -163,6 +173,17 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
         } else {
             WorkspaceText::LocalEdit
         });
+    }
+    // A camera profile takes the AI noise reduction with it.
+    if before.raw.camera_profile != after.raw.camera_profile
+        && *after
+            == (EditRecipe {
+                raw: after.raw,
+                ai_noise: after.ai_noise.clone(),
+                ..before.clone()
+            })
+    {
+        return proof_texts::camera_history(language, after.raw.camera_profile.is_some());
     }
     // The switch of the lens database, alone or with the profile of the file that it switched off (or was switched off
     // by).

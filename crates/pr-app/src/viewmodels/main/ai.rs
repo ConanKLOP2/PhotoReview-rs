@@ -612,6 +612,18 @@ impl MainViewModel {
         })
     }
 
+    /// A noise reduction of the photo in edit mode is asked about, prepared, running or waits for its model.
+    pub(super) fn noise_pending(&self) -> bool {
+        let here =
+            |ask: &Ask| ask.kind.is_noise() && self.edit_photo().is_some_and(|photo| eq_ignore_case(&ask.photo, photo));
+        self.ai.offer.as_ref().is_some_and(|(ask, _)| here(ask))
+            || match &self.ai.busy {
+                Some(Busy::Preparing { ask, .. } | Busy::Running { ask, .. }) => here(ask),
+                Some(Busy::Fetching { ask, .. }) => ask.as_ref().is_some_and(here),
+                None => false,
+            }
+    }
+
     /// The noise reduction was taken out of the recipe: no job asked for it goes on. A download does.
     pub(super) fn cancel_noise(&mut self) -> ChangeSet {
         self.cancel_asked(Kind::is_noise)

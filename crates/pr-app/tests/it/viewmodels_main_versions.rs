@@ -965,7 +965,7 @@ fn exporting_all_versions_writes_no_file_for_an_unreadable_one_and_names_it() {
         .iter_mut()
         .find(|record| record["id"] == broken)
         .expect("record");
-    record["develop"] = serde_json::json!({"process": 9});
+    record["develop"] = serde_json::json!({"process": 10});
     std::fs::write(&rig.file, serde_json::to_vec(&stored).expect("json")).expect("write");
     let current = rig.brighten();
     let exporter = Arc::new(VersionExporter::default());

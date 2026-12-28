@@ -19,7 +19,7 @@ use pr_libraw::native::{
     IPARAMS_FILTERS_OFFSET, IPARAMS_READ_LEN, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
     LibRawHandle, LibraryHandle, LoadError, NativeError, NativeOwner, PINNED_WHITE_BALANCE_LAYOUT,
     PROCESSED_IMAGE_DATA_OFFSET, ProcessedImageHeader, RawStructure, WhiteBalanceLayout, WhiteBalanceTarget, api,
-    format_error, format_error_message, has_interior_nul, library_path_next_to, progress_verdict,
+    format_error, format_error_message, has_interior_nul, library_path_next_to, progress_verdict, try_read_camera_name,
     try_read_raw_structure, try_set_use_camera_wb_core, version_string,
 };
 
@@ -770,4 +770,24 @@ fn version_string_is_pinned() {
     }
     let version = version_string().expect("libraw_version returned a string");
     assert!(version.starts_with("0.22.2"), "version {version}");
+}
+
+#[test]
+fn the_camera_name_is_read_only_from_a_plausible_block_with_ended_texts() {
+    let mut block = iparams_block(512, 3, b"RGBG", BAYER_FILTERS);
+    block[4..9].copy_from_slice(b"Maker");
+    block[68..75].copy_from_slice(b"Model 1");
+    assert_eq!(
+        try_read_camera_name(&block),
+        Some(("Maker".to_owned(), "Model 1".to_owned()))
+    );
+
+    let mut unended = block.clone();
+    unended[68..132].fill(b'x');
+    assert_eq!(try_read_camera_name(&unended), None);
+    let mut unnamed = block.clone();
+    unnamed[68] = 0;
+    assert_eq!(try_read_camera_name(&unnamed), None);
+    let implausible = iparams_block(512, 9, b"RGBG", BAYER_FILTERS);
+    assert_eq!(try_read_camera_name(&implausible), None);
 }
