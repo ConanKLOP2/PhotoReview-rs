@@ -25,6 +25,7 @@ use crate::input::key_id::KeyId;
 use crate::input::primitives::KeyModifiers;
 use crate::input::review_command::ReviewCommand;
 use crate::input::shortcut_router::{RouteState, ShortcutRouter};
+use crate::localization::burst_texts;
 use crate::localization::stack_texts as texts;
 use crate::menus::model::{MenuItemKind, MenuItemModel};
 
@@ -40,6 +41,8 @@ enum StackOp {
         members: Vec<String>,
         collapsed: bool,
     },
+    /// Many collapsed stacks in one write.
+    GroupMany(Vec<Vec<String>>),
     Unstack(Vec<String>),
     /// `own` leaves its stack; `rest` stays one.
     Remove {
@@ -121,32 +124,45 @@ impl StacksState {
     }
 }
 
+/// What a job did to the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Written {
+    Done,
+    /// The store refused the stack; nothing was written.
+    Refused,
+    /// How many stacks of [`StackOp::GroupMany`] were made.
+    Stacked(usize),
+}
+
 /// What a worker of this feature answered.
 #[derive(Debug)]
 pub enum StacksEvent {
     Done {
-        /// `Ok(false)`: the store refused the stack; nothing was written.
-        written: Result<bool, String>,
+        written: Result<Written, String>,
         stacks: Result<Vec<Stack>, String>,
     },
 }
 
-fn run_op(store: &StackStore, op: &StackOp) -> Result<bool, String> {
+fn run_op(store: &StackStore, op: &StackOp) -> Result<Written, String> {
+    let made = |made: bool| if made { Written::Done } else { Written::Refused };
     let done = match op {
-        StackOp::Load => Ok(true),
-        StackOp::Group { members, collapsed } => store.group(members, *collapsed),
-        StackOp::Unstack(paths) => store.unstack(paths).map(|()| true),
+        StackOp::Load => Ok(Written::Done),
+        StackOp::Group { members, collapsed } => store.group(members, *collapsed).map(made),
+        StackOp::GroupMany(groups) => store.group_many(groups).map(Written::Stacked),
+        StackOp::Unstack(paths) => store.unstack(paths).map(|()| Written::Done),
         // Unstacked first: `group` alone would leave `own` with the members that were moved to another folder.
         StackOp::Remove { own, rest, collapsed } => store.unstack(own).and_then(|()| {
             if rest.len() < 2 {
-                Ok(true)
+                Ok(Written::Done)
             } else {
-                store.group(rest, *collapsed)
+                store.group(rest, *collapsed).map(made)
             }
         }),
-        StackOp::Top(path) => store.set_top(path).map(|()| true),
-        StackOp::Collapse { paths, collapsed } => store.set_collapsed(paths, *collapsed).map(|()| true),
-        StackOp::CollapseAll { folders, collapsed } => store.set_all_collapsed(folders, *collapsed).map(|()| true),
+        StackOp::Top(path) => store.set_top(path).map(|()| Written::Done),
+        StackOp::Collapse { paths, collapsed } => store.set_collapsed(paths, *collapsed).map(|()| Written::Done),
+        StackOp::CollapseAll { folders, collapsed } => {
+            store.set_all_collapsed(folders, *collapsed).map(|()| Written::Done)
+        }
     };
     done.map_err(|error| error.to_string())
 }
@@ -330,7 +346,7 @@ impl MainViewModel {
     }
 
     /// The Library Grid or Loupe shows a list and the stored stacks are read.
-    fn stacks_usable(&self) -> bool {
+    pub(super) fn stacks_usable(&self) -> bool {
         self.features.stacks.store.is_some()
             && self.features.stacks.loaded
             && self.selection_view()
@@ -461,6 +477,38 @@ impl MainViewModel {
         ChangeSet::default()
     }
 
+    /// Makes each of `groups` a collapsed stack, its first photo on top.
+    pub(super) fn stacks_group_many(&mut self, groups: Vec<Vec<String>>) {
+        for member in groups.iter().flatten() {
+            self.features.stacks.open_for_now.remove(&ignore_case_key(member));
+        }
+        self.stacks_queue(StackOp::GroupMany(groups));
+    }
+
+    /// The keys of every photo that is in a stored stack.
+    pub(super) fn stacks_member_keys(&self) -> HashSet<String> {
+        self.features
+            .stacks
+            .list
+            .iter()
+            .flat_map(|stack| &stack.members)
+            .map(|member| ignore_case_key(member))
+            .collect()
+    }
+
+    /// Opens the stacks of the listed photos `tops` and selects `members` once that is applied.
+    pub(super) fn stacks_open_and_select(&mut self, tops: &[String], members: Vec<String>) {
+        if !self.stacks_usable() {
+            return;
+        }
+        let paths = tops.iter().flat_map(|top| self.stack_image_paths(top)).collect();
+        self.features.stacks.pending_select = Some(members);
+        self.stacks_queue(StackOp::Collapse {
+            paths,
+            collapsed: false,
+        });
+    }
+
     /// Takes the current photo out of its stack; a stack of one is no stack.
     fn remove_from_stack(&mut self, current: &str) {
         let Some((stack, _)) = self.stored_stack(current) else {
@@ -559,8 +607,10 @@ impl MainViewModel {
         }
         let code = self.with_ctx(|ctx| ctx.texts.code().to_owned());
         let result = match written {
-            Ok(true) => ChangeSet::default(),
-            Ok(false) => {
+            Ok(Written::Done) => ChangeSet::default(),
+            Ok(Written::Stacked(0)) => self.set_status_text(&burst_texts::nothing_to_stack(&code)),
+            Ok(Written::Stacked(made)) => self.set_status_text(&burst_texts::stacked(&code, made)),
+            Ok(Written::Refused) => {
                 self.features.stacks.pending_select = None;
                 self.set_status_text(&texts::one_folder(&code))
             }

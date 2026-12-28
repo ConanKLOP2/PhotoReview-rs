@@ -7,6 +7,7 @@ use std::rc::Rc;
 use pr_app::input::primitives::{PointD, RectD};
 use pr_app::services::render::gpu_image::{GpuImage, GpuImageCache};
 use pr_app::services::render::{ColorF, DrawContext, TextRenderer, TextStyle, TextTrimming};
+use pr_app::viewmodels::main::StackBadge;
 use pr_app::viewport::render_geometry::{ImageInterpolation, color_from_rgb};
 use pr_app::workspace::palette::WorkspacePalette;
 use pr_app::workspace::panels::filmstrip::Cell;
@@ -24,6 +25,12 @@ pub const INSET: f64 = 3.0;
 const BADGE_HEIGHT: f64 = 14.0;
 /// Side of the label and survey marks.
 const MARK: f64 = 8.0;
+/// Space inside the stack plate, at its ends and after the glyph.
+const PLATE_PAD: f64 = 3.0;
+/// Room of the stack glyph: two squares, one behind the other.
+const GLYPH: f64 = 10.0;
+/// Side of each of them.
+const SHEET: f64 = 7.0;
 /// The star badge of 0 to 5 stars.
 const STARS: [&str; 6] = [
     "",
@@ -104,7 +111,73 @@ fn label_color(label: &Label) -> ColorF {
     color_from_rgb(r, g, b, 0xFF)
 }
 
-/// A badge glyph on a shade at `at`, kept left of `right`.
+/// Where the stack plate of `width` goes: at the bottom of `cell`, centred unless the badges of that row (`taken_left`
+/// and `taken_right` wide from the insets, 0 for none) push it aside. `None` when it would cover one of them or the
+/// top row.
+pub fn stack_plate_rect(cell: RectD, width: f64, taken_left: f64, taken_right: f64) -> Option<RectD> {
+    let beside = |taken: f64| if taken > 0.0 { taken + PLATE_PAD } else { 0.0 };
+    let low = cell.x + INSET + beside(taken_left);
+    let high = cell.right() - INSET - beside(taken_right) - width;
+    if high < low || cell.height < 2.0 * (INSET + BADGE_HEIGHT) {
+        return None;
+    }
+    Some(RectD {
+        x: (cell.x + (cell.width - width) / 2.0).max(low).min(high),
+        y: cell.bottom() - INSET - BADGE_HEIGHT,
+        width,
+        height: BADGE_HEIGHT,
+    })
+}
+
+/// The stack plate: a collapsed stack shows its glyph and count, an open one the place of the photo in it.
+fn draw_stack(
+    context: &mut dyn DrawContext,
+    cell: RectD,
+    stack: StackBadge,
+    taken: (f64, f64),
+    shade: ColorF,
+    ink: ColorF,
+    text: &dyn TextRenderer,
+) {
+    let value = if stack.collapsed {
+        stack.count.to_string()
+    } else {
+        format!("{}/{}", stack.position, stack.count)
+    };
+    let Ok(layout) = text.create_layout(&value, &TextStyle::default(), f64::INFINITY, TextTrimming::None) else {
+        return;
+    };
+    let size = layout.size();
+    let glyph = if stack.collapsed { GLYPH + PLATE_PAD } else { 0.0 };
+    let Some(plate) = stack_plate_rect(cell, glyph + size.width + 2.0 * PLATE_PAD, taken.0, taken.1) else {
+        return;
+    };
+    context.fill_rectangle(plate, shade);
+    if stack.collapsed {
+        let step = GLYPH - SHEET;
+        let back = RectD {
+            x: plate.x + PLATE_PAD + step,
+            y: plate.y + (BADGE_HEIGHT - GLYPH) / 2.0,
+            width: SHEET,
+            height: SHEET,
+        };
+        let front = RectD {
+            x: back.x - step,
+            y: back.y + step,
+            ..back
+        };
+        context.draw_rectangle(back, ink, 1.0);
+        context.fill_rectangle(front, ink);
+    }
+    let origin = PointD {
+        x: plate.x + PLATE_PAD + glyph,
+        y: plate.y + (BADGE_HEIGHT - size.height) / 2.0,
+    };
+    // As for the glyphs: the plate then stays without its number.
+    let _ = context.draw_text(layout.as_ref(), origin, ink);
+}
+
+/// A badge glyph on a shade at `at`, kept left of `right`. Its width, 0 when it could not be made.
 fn draw_glyph(
     context: &mut dyn DrawContext,
     at: PointD,
@@ -113,9 +186,9 @@ fn draw_glyph(
     shade: ColorF,
     ink: ColorF,
     text: &dyn TextRenderer,
-) {
+) -> f64 {
     let Ok(layout) = text.create_layout(value, &TextStyle::default(), f64::INFINITY, TextTrimming::None) else {
-        return;
+        return 0.0;
     };
     let size = layout.size();
     let x = at.x.min(right - size.width);
@@ -134,6 +207,7 @@ fn draw_glyph(
     };
     // A layout of another renderer is the only failure; the cell then has no glyph.
     let _ = context.draw_text(layout.as_ref(), origin, ink);
+    size.width
 }
 
 /// Draws the pictures and badges of the `cells` of the panel `owner` in `scene`. `budget`: the uploads left in this
@@ -219,19 +293,27 @@ fn paint_badges(
         ..palette.canvas
     };
     let mut glyph = |x: f64, y: f64, value: &str| {
-        draw_glyph(&mut *context, PointD { x, y }, right, value, shade, palette.text, text);
+        draw_glyph(&mut *context, PointD { x, y }, right, value, shade, palette.text, text)
     };
     match badge.flag {
-        Some(Flag::Picked) => glyph(left, top, "\u{2691}"),
-        Some(Flag::Rejected) => glyph(left, top, "\u{2715}"),
+        Some(Flag::Picked) => {
+            glyph(left, top, "\u{2691}");
+        }
+        Some(Flag::Rejected) => {
+            glyph(left, top, "\u{2715}");
+        }
         Some(Flag::Unflagged) | None => {}
     }
-    if badge.stars > 0 {
-        glyph(left, bottom, STARS[usize::from(badge.stars.min(5))]);
-    }
-    if badge.edited {
-        glyph(right, bottom, "\u{25d1}");
-    }
+    let stars = if badge.stars > 0 {
+        glyph(left, bottom, STARS[usize::from(badge.stars.min(5))])
+    } else {
+        0.0
+    };
+    let edit = if badge.edited {
+        glyph(right, bottom, "\u{25d1}")
+    } else {
+        0.0
+    };
     if badge.raw_pending {
         // The preview, not yet developed from the sensor data.
         glyph(left, bottom - BADGE_HEIGHT, "RAW\u{2026}");
@@ -256,5 +338,73 @@ fn paint_badges(
             height: MARK,
         };
         context.fill_rectangle(square, palette.text);
+    }
+    if let Some(stack) = badge.stack {
+        draw_stack(context, cell, stack, (stars, edit), shade, palette.text, text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cell(side: f64) -> RectD {
+        RectD {
+            x: 0.0,
+            y: 0.0,
+            width: side,
+            height: side,
+        }
+    }
+
+    fn plate(x: f64, y: f64, width: f64) -> RectD {
+        RectD {
+            x,
+            y,
+            width,
+            height: BADGE_HEIGHT,
+        }
+    }
+
+    #[test]
+    fn the_stack_plate_stays_clear_of_the_stars_and_the_edit_mark_at_every_cell_size_and_scale() {
+        // Cell side; x with five stars (60) and the edit mark (10), x alone; y. All in DIP.
+        for (side, beside, alone, y) in [
+            (120.0, 66.0, 42.0, 103.0),
+            (150.0, 66.0, 57.0, 133.0),
+            (180.0, 72.0, 72.0, 163.0),
+            (240.0, 102.0, 102.0, 223.0),
+            (280.0, 122.0, 122.0, 263.0),
+        ] {
+            let with = stack_plate_rect(cell(side), 36.0, 60.0, 10.0);
+            assert_eq!(with, Some(plate(beside, y, 36.0)), "{side}");
+            let without = stack_plate_rect(cell(side), 36.0, 0.0, 0.0);
+            assert_eq!(without, Some(plate(alone, y, 36.0)), "{side}");
+            // The same DIP rectangle at every scale: its pixels stay inside those of the cell.
+            for scale in [1.0, 1.5, 2.0] {
+                let at = plate(beside, y, 36.0);
+                assert!(at.x * scale >= (INSET + 60.0) * scale, "{side} {scale}");
+                assert!(at.right() * scale <= (side - INSET - 10.0) * scale, "{side} {scale}");
+                assert!(at.bottom() * scale <= side * scale, "{side} {scale}");
+                assert!(at.y * scale >= (INSET + BADGE_HEIGHT) * scale, "{side} {scale}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_stack_plate_is_left_out_without_room() {
+        assert_eq!(stack_plate_rect(cell(120.0), 36.0, 100.0, 10.0), None);
+        assert_eq!(stack_plate_rect(cell(120.0), 36.0, 40.0, 50.0), None);
+        // Pushed left by a wide right badge.
+        assert_eq!(
+            stack_plate_rect(cell(120.0), 36.0, 0.0, 70.0),
+            Some(plate(8.0, 103.0, 36.0))
+        );
+        let low = |height: f64| RectD { height, ..cell(120.0) };
+        assert_eq!(stack_plate_rect(low(33.0), 20.0, 0.0, 0.0), None);
+        assert_eq!(
+            stack_plate_rect(low(34.0), 20.0, 0.0, 0.0),
+            Some(plate(50.0, 17.0, 20.0))
+        );
     }
 }

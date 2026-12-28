@@ -39,6 +39,7 @@ mod benchmark_presentation;
 mod benchmark_presentation_golden;
 mod benchmark_presenter;
 mod bursts;
+mod bursts_to_stacks;
 mod compare_full_res;
 mod compare_synced_view;
 mod coordinators_ai;

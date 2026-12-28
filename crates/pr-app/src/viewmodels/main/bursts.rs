@@ -1,12 +1,12 @@
 //! Rust-only, no C# counterpart (ADR-D-2026-12-27-bursts): finding the photos of the shown list that were taken in a
-//! row, and selecting one run. Nothing is rated, moved or written.
+//! row, selecting one run and stacking them all. No photo is rated, moved or written.
 //!
 //! The runs hold the paths read at the start; what is shown of them is checked against the list of now, so a deleted or
 //! moved photo leaves its run and one that comes back with Undo returns, unless a rename gave its name to another file
 //! meanwhile. A filter hides photos without dropping them.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pr_core::file_actions::rename::PathKeyMap;
@@ -15,9 +15,13 @@ use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::untrusted::clean_text;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 
+use super::batch::image_paths;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use super::workspace::workspace_change;
-use crate::coordinators::bursts::{BurstDeps, BurstEvent, BurstPhoto, BurstRun, MIN_RUN, read_bursts};
+use crate::coordinators::bursts::{
+    BurstDeps, BurstEvent, BurstPhoto, BurstRun, DEFAULT_GAP_SECONDS, GAP_SECONDS, MIN_RUN, group, read_bursts,
+    stack_parts,
+};
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::burst_texts;
 
@@ -64,6 +68,10 @@ pub struct BurstsView {
     pub can_find: bool,
     /// The view can hold a selection.
     pub selectable: bool,
+    /// The runs can be made stacks here.
+    pub can_stack: bool,
+    /// The longest pause within a run, one of [`GAP_SECONDS`].
+    pub gap: u32,
 }
 
 struct Job {
@@ -79,6 +87,8 @@ struct Job {
 struct Found {
     id: u64,
     runs: Vec<BurstRun>,
+    /// What was read, to group again with another gap.
+    photos: Vec<BurstPhoto>,
     without_time: usize,
     /// Their paths: only those still in the folder are counted.
     unreadable: Vec<String>,
@@ -95,6 +105,8 @@ pub(super) struct BurstsState {
     found: Option<Found>,
     failed: bool,
     next_id: u64,
+    /// The chosen gap; kept from folder to folder until the window closes.
+    gap: Option<u32>,
     revision: u64,
     /// The rows as last made: the panel is read at every refresh.
     cache: RefCell<Option<(ViewKey, Arc<BurstsResultView>)>>,
@@ -116,25 +128,49 @@ impl BurstsState {
         self.touch();
     }
 
+    fn gap(&self) -> u32 {
+        self.gap.unwrap_or(DEFAULT_GAP_SECONDS)
+    }
+
     fn touch(&mut self) {
         self.revision = self.revision.wrapping_add(1);
     }
 }
 
-/// The paths of a search follow `renames`. One whose name a rename gave to another file is dropped: that file was
-/// gone, and the name no longer means it.
-fn retarget_found(runs: &mut [BurstRun], unreadable: &mut Vec<String>, renames: &PathKeyMap) {
+/// The paths follow `renames`. One whose name a rename gave to another file is dropped (`taken`: the new names): that
+/// file was gone, and the name no longer means it.
+fn retarget_paths(paths: &mut Vec<String>, renames: &PathKeyMap, taken: &HashSet<String>) {
+    // A source of a rename stays: swaps and case-only renames.
+    paths.retain(|path| renames.contains_key(path) || !taken.contains(&ignore_case_key(path)));
+    for path in paths.iter_mut() {
+        if let Some(renamed) = renames.get(path) {
+            path.clone_from(renamed);
+        }
+    }
+}
+
+fn retarget_found(
+    runs: &mut [BurstRun],
+    photos: &mut Vec<BurstPhoto>,
+    unreadable: &mut Vec<String>,
+    renames: &PathKeyMap,
+) {
     let taken: HashSet<String> = renames.iter().map(|(_, new)| ignore_case_key(new)).collect();
     let frames = runs.iter_mut().flat_map(|run| run.frames.iter_mut());
     for paths in frames.chain(std::iter::once(unreadable)) {
-        // A source of a rename stays: swaps and case-only renames.
-        paths.retain(|path| renames.contains_key(path) || !taken.contains(&ignore_case_key(path)));
-        for path in paths.iter_mut() {
-            if let Some(renamed) = renames.get(path) {
-                path.clone_from(renamed);
-            }
-        }
+        retarget_paths(paths, renames, &taken);
     }
+    photos.retain_mut(|photo| {
+        let mut files = vec![std::mem::take(&mut photo.path)];
+        files.append(&mut photo.others);
+        retarget_paths(&mut files, renames, &taken);
+        if files.is_empty() {
+            return false;
+        }
+        photo.path = files.remove(0);
+        photo.others = files;
+        true
+    });
 }
 
 fn names_of(files: &[&String]) -> String {
@@ -186,6 +222,8 @@ impl MainViewModel {
             failed: self.bursts.failed,
             can_find: !self.is_closed && self.bursts.job.is_none() && self.pending_open.is_none() && self.has_images(),
             selectable: self.selection_view(),
+            can_stack: self.stacks_usable(),
+            gap: self.bursts.gap(),
         })
     }
 
@@ -239,7 +277,8 @@ impl MainViewModel {
         }
     }
 
-    /// "Find bursts": reads the photos of the shown list on a worker.
+    /// "Find bursts": reads the photos of the shown list, and those a collapsed stack folds away, on a worker. Photos a
+    /// filter hides are not read.
     pub fn find_bursts(&mut self) -> ChangeSet {
         // While another folder is on its way the list is still the old one.
         if self.is_closed || self.bursts.job.is_some() || self.pending_open.is_some() {
@@ -248,10 +287,23 @@ impl MainViewModel {
         let Some(deps) = self.bursts.deps.clone() else {
             return ChangeSet::default();
         };
+        let folded: HashSet<String> = self
+            .catalog
+            .stack_groups()
+            .iter()
+            .filter(|stack| stack.collapsed)
+            .flat_map(|stack| stack.others.iter().map(|path| ignore_case_key(path)))
+            .collect();
         let photos: Vec<BurstPhoto> = self
             .catalog
             .shared_snapshot()
             .iter()
+            .chain(
+                self.catalog
+                    .hidden_entries()
+                    .iter()
+                    .filter(|entry| folded.contains(&ignore_case_key(entry.path()))),
+            )
             .map(|entry| BurstPhoto {
                 path: entry.path().to_owned(),
                 others: entry.capture_group.as_ref().map_or_else(Vec::new, |pair| {
@@ -345,12 +397,17 @@ impl MainViewModel {
                     Ok(Some(found)) => {
                         let mut runs = found.grouped.runs;
                         let mut unreadable = found.unreadable;
+                        let mut photos = found.photos;
                         for renames in job.renames.lock().unwrap_or_else(PoisonError::into_inner).iter() {
-                            retarget_found(&mut runs, &mut unreadable, renames);
+                            retarget_found(&mut runs, &mut photos, &mut unreadable, renames);
+                        }
+                        if self.bursts.gap() != DEFAULT_GAP_SECONDS {
+                            runs = group(&photos, self.bursts.gap()).runs;
                         }
                         self.bursts.found = Some(Found {
                             id,
                             runs,
+                            photos,
                             without_time: found.grouped.without_time,
                             unreadable,
                         });
@@ -381,13 +438,61 @@ impl MainViewModel {
                 .push(renames.clone());
         }
         if let Some(found) = &mut self.bursts.found {
-            retarget_found(&mut found.runs, &mut found.unreadable, renames);
+            retarget_found(&mut found.runs, &mut found.photos, &mut found.unreadable, renames);
         }
         self.bursts.touch();
     }
 
-    /// A click on a run: selects its files that the list shows now, the first one on screen. Nothing happens where a
-    /// selection cannot be made.
+    /// Another gap: what was read is grouped again, no file is opened. The new runs are another search, so a click on
+    /// an old row does nothing.
+    pub fn set_burst_gap(&mut self, seconds: u32) -> ChangeSet {
+        if seconds == self.bursts.gap() || !GAP_SECONDS.contains(&seconds) {
+            return ChangeSet::default();
+        }
+        self.bursts.gap = Some(seconds);
+        if let Some(found) = &mut self.bursts.found {
+            self.bursts.next_id = self.bursts.next_id.wrapping_add(1);
+            found.id = self.bursts.next_id;
+            found.runs = group(&found.photos, seconds).runs;
+        }
+        self.bursts.touch();
+        self.bursts_changed()
+    }
+
+    /// "Stack the bursts": every run, cut by folder, becomes a collapsed stack. Photos in a stack already stay there.
+    pub fn stack_bursts(&mut self, folder_epoch: i64, search: u64) -> ChangeSet {
+        // A queued store job would leave the list of stacks behind.
+        if folder_epoch != self.folder_load_epoch || !self.stacks_usable() || !self.stacks_idle() {
+            return ChangeSet::default();
+        }
+        let Some(found) = self.bursts.found.as_ref().filter(|found| found.id == search) else {
+            return ChangeSet::default();
+        };
+        let held = self.stacks_member_keys();
+        // Image path key -> entry path of a listed photo that is in no stack.
+        let mut free: HashMap<String, &str> = HashMap::new();
+        for entry in self.catalog.base_entry_refs() {
+            let paths = image_paths(entry);
+            if paths.iter().any(|path| held.contains(&ignore_case_key(path))) {
+                continue;
+            }
+            for path in &paths {
+                free.entry(ignore_case_key(path)).or_insert(entry.path());
+            }
+        }
+        let groups = stack_parts(&found.runs, &|file| {
+            free.get(&ignore_case_key(file)).map(|entry| (*entry).to_owned())
+        });
+        if groups.is_empty() {
+            let text = burst_texts::nothing_to_stack(&self.language());
+            return self.set_status_text(&text);
+        }
+        self.stacks_group_many(groups);
+        ChangeSet::default()
+    }
+
+    /// A click on a run: selects its files that the list shows now, the first one on screen. A collapsed stack that
+    /// folds one of them away is opened first. Nothing happens where a selection cannot be made.
     pub fn select_burst(&mut self, folder_epoch: i64, search: u64, run: usize) -> ChangeSet {
         if folder_epoch != self.folder_load_epoch || !self.can_select() || self.is_library_view_pending() {
             return ChangeSet::default();
@@ -402,17 +507,36 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let shown: HashSet<String> = self.catalog.paths().iter().map(|path| ignore_case_key(path)).collect();
-        let paths: Vec<String> = burst
-            .frames
+        // Folded away photo -> the listed one of its stack.
+        let folded: HashMap<String, &str> = self
+            .catalog
+            .stack_groups()
             .iter()
-            .flatten()
-            .filter(|path| shown.contains(&ignore_case_key(path)))
-            .cloned()
+            .filter(|stack| stack.collapsed)
+            .flat_map(|stack| {
+                let top = stack.shown.as_str();
+                stack.others.iter().map(move |other| (ignore_case_key(other), top))
+            })
             .collect();
+        let mut paths = Vec::new();
+        let mut closed = Vec::new();
+        for path in burst.frames.iter().flatten() {
+            let key = ignore_case_key(path);
+            if let Some(top) = folded.get(&key) {
+                closed.push((*top).to_owned());
+            } else if !shown.contains(&key) {
+                continue;
+            }
+            paths.push(path.clone());
+        }
         if paths.len() < MIN_RUN {
             let text = burst_texts::hidden_by_filter(&self.language());
             return self.set_status_text(&text);
         }
-        self.select_listed(&paths)
+        if closed.is_empty() {
+            return self.select_listed(&paths);
+        }
+        self.stacks_open_and_select(&closed, paths);
+        ChangeSet::default()
     }
 }
