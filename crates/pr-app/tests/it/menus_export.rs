@@ -143,6 +143,7 @@ fn the_format_names_the_run_entry_and_only_jpeg_has_a_quality() {
         (ExportFormat::Tiff8, "Xuất thành TIFF", false, false),
         (ExportFormat::Tiff16, "Xuất thành TIFF", false, true),
         (ExportFormat::Dng, "Xuất thành DNG", false, false),
+        (ExportFormat::JpegHdr, "Xuất thành JPEG HDR", true, false),
     ] {
         let mut chosen = state(false);
         chosen.options.format = format;

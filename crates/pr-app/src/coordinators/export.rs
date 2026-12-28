@@ -125,11 +125,11 @@ pub struct Exported {
     /// Of a 16-bit format: whether the samples of the file are of 16 bits, not 8-bit levels in a larger file. `None` for
     /// an 8-bit format.
     pub levels16: Option<bool>,
-    /// What the edit or the options hold that the file does not; only a DNG leaves anything out.
+    /// What the edit or the options hold that the file does not (a DNG), or that the photo has none of (an HDR JPEG).
     pub notes: Vec<ExportNote>,
 }
 
-/// A part of an export that a DNG does not hold.
+/// A part of an export that the file does not hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ExportNote {
     Tone,
@@ -148,6 +148,8 @@ pub enum ExportNote {
     /// The longest side.
     Size,
     Watermark,
+    /// Nothing is brighter than white: an HDR JPEG was written as a normal one.
+    NoHighlights,
 }
 
 /// How far an export is.
@@ -175,6 +177,10 @@ pub enum ExportFailure {
     VersionGone,
     /// A DNG holds sensor data, which only a RAW has.
     NeedsRaw,
+    /// An HDR JPEG takes its highlights from a RAW developed from its sensor data.
+    NeedsSensorDevelop,
+    /// A removed object is on: the gain map, made from the sensor data, would show it again.
+    HdrRemoval,
     /// Only a reduced stand-in of the photo can be decoded.
     ReducedOnly,
     /// No file name can be made from the photo's path.

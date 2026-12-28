@@ -15,6 +15,7 @@
 //! memory for a second full-size buffer, the photo is read again for each.
 
 mod dng;
+mod hdr;
 
 use std::borrow::Cow;
 use std::io::{Cursor, Read};
@@ -87,8 +88,8 @@ fn encode_photo(
         ExportFormat::Tiff8 | ExportFormat::Tiff16 => {
             Ok(Box::new(TiffContent::new(pixels, options.format.sixteen(), exif)?))
         }
-        // Made from sensor data, not from a rendered picture (`dng`).
-        ExportFormat::Dng => Err(ExportError::BadContent),
+        // Made from sensor data too, not from a rendered picture alone (`dng`, `hdr`).
+        ExportFormat::Dng | ExportFormat::JpegHdr => Err(ExportError::BadContent),
     }
 }
 
@@ -966,6 +967,9 @@ impl JpegExporter for WicJpegExporter {
         if request.options.format == ExportFormat::Dng {
             return self.export_dng(request, cancel, stage);
         }
+        if request.options.format == ExportFormat::JpegHdr {
+            return self.export_hdr(request, cancel, stage);
+        }
         if request.options.format.sixteen() && sensor_values_only(&request.edit) {
             return self.export_deep(request, cancel, stage);
         }
@@ -982,10 +986,12 @@ impl JpegExporter for WicJpegExporter {
         let Some(path) = requests.first().map(|request| request.source.as_str()) else {
             return Vec::new();
         };
-        // One decode serves one photo only, a base from sensor data one set of sensor values only, and a DNG takes its
-        // own samples.
+        // One decode serves one photo only, a base from sensor data one set of sensor values only, and a DNG and an HDR
+        // JPEG take their own samples.
         if requests.iter().any(|request| {
-            request.source != path || request.edit.raw.is_on() || request.options.format == ExportFormat::Dng
+            request.source != path
+                || request.edit.raw.is_on()
+                || matches!(request.options.format, ExportFormat::Dng | ExportFormat::JpegHdr)
         }) {
             return requests
                 .iter()
