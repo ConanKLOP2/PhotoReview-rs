@@ -190,6 +190,12 @@ impl FileActionGate {
         }
     }
 
+    /// Rust-only: posts `action` on the gate's scheduler, so that it runs after the successor and the released-waiters
+    /// that a turn finished before this call has posted.
+    pub fn post(&self, action: UiAction) {
+        self.inner.scheduler.post(action);
+    }
+
     /// C# `IsHeld`: an exclusive holder exists, or a queued action is pending or running. Never blocks behind user work.
     pub fn is_held(&self) -> bool {
         let state = self

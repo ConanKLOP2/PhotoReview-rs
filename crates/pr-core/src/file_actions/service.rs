@@ -362,6 +362,45 @@ impl FileActionService {
         result
     }
 
+    /// Rust-only (import): a journaled Copy of `source` into `destination_folder` under `file_name`. As every Copy it
+    /// never overwrites; unlike [`execute`](Self::execute) it never carries sidecars, so the caller copies each file
+    /// under the name it chose.
+    pub fn execute_copy_as(
+        &self,
+        source: &str,
+        destination_folder: &str,
+        file_name: &str,
+        cancel: &CancelToken,
+    ) -> FileActionResult {
+        let request = FileActionRequest {
+            destination: Some(destination_folder.to_owned()),
+            ..FileActionRequest::new(source, FileOperationType::Copy)
+        };
+        let Some(gate) = self.try_begin() else {
+            return FileActionResult {
+                rejected: true,
+                ..FileActionResult::new(
+                    false,
+                    request.operation,
+                    source,
+                    None,
+                    0,
+                    DateTimeUtc::MIN,
+                    Some(self.texts.core_file_action_busy()),
+                )
+            };
+        };
+        let mut run = SingleRun::new(new_guid_n());
+        run.copy_name = Some(file_name.to_owned());
+        let result = match self.run_single(&request, cancel, &mut run, None) {
+            Ok(result) => result,
+            Err(failure) => self.single_failure(&request, &mut run, failure),
+        };
+        drop(run);
+        drop(gate);
+        result
+    }
+
     /// Execute a FEAT-RENAME request as a journaled same-folder Move.
     pub(crate) fn execute_rename(
         &self,
@@ -448,6 +487,14 @@ impl FileActionService {
                         return Err(io::Error::other(self.texts.core_file_action_rename_invalid_name(name)).into());
                     }
                     combine(&source_folder, name)
+                } else if let Some(name) = run.copy_name.as_deref() {
+                    if name != get_file_name(source)
+                        && (RenameNamePolicy::check_file_name(Some(name)) != RenameNameProblem::None
+                            || get_file_name(name) != name)
+                    {
+                        return Err(io::Error::other(self.texts.core_file_action_rename_invalid_name(name)).into());
+                    }
+                    combine(&destination_folder, name)
                 } else {
                     combine(&destination_folder, get_file_name(source))
                 };
@@ -509,7 +556,7 @@ impl FileActionService {
                     return Ok(result);
                 }
                 // Rust-only (R4a/R4c): the photo and its sidecars go together, as ONE manifest line, or not at all.
-                if self.carries_sidecars() {
+                if self.carries_sidecars() && run.copy_name.is_none() {
                     let mut plan = if rename_file_name.is_some() {
                         self.plan_renamed_companions(source, &destination_path)?
                     } else {
@@ -2153,6 +2200,8 @@ struct SingleRun<'a> {
     /// Folders THIS call created for the destination (deepest first).
     created_folders: Vec<String>,
     rename_operation: bool,
+    /// Rust-only (import): the file name of the copy when the caller chose it; then nothing is carried.
+    copy_name: Option<String>,
     /// R4a: notes about sidecars that did not travel, for a photo that runs the single path.
     companions: Option<Box<CompanionReport>>,
 }
@@ -2177,6 +2226,7 @@ impl SingleRun<'_> {
             copied_stat: None,
             created_folders: Vec::new(),
             rename_operation: false,
+            copy_name: None,
             companions: None,
         }
     }
