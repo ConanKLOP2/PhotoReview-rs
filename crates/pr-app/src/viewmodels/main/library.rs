@@ -969,6 +969,14 @@ impl MainViewModel {
         if !self.catalog.take_view_dropped() {
             return ChangeSet::default();
         }
+        // Rust-only: the place switch may have hidden photos the view still matches.
+        let hidden_by_place = self.places_filter_on()
+            && self
+                .features
+                .stacks
+                .filtered
+                .as_ref()
+                .is_some_and(|shown| shown.iter().any(|path| self.catalog.index_of(path) >= 0));
         self.features.stacks.forget_filter();
         // Only stacks folded the list: there is no filter to report as dropped.
         if self.library.view.is_none() {
@@ -984,7 +992,16 @@ impl MainViewModel {
             catalog_changed: true,
             ..ChangeSet::default()
         };
-        if !waiting {
+        if !waiting && hidden_by_place {
+            // The view did not run empty: it is applied again, and the switch then turns itself off.
+            if let Some(request) = self.library.view.as_mut() {
+                request.applied = false;
+                request.keep_status = true;
+            }
+            if discarded {
+                result.merge(self.show_action_not_run());
+            }
+        } else if !waiting {
             let request = self.library.view.take();
             // An action removes the photo before its file work: if that fails, the view comes back.
             if self.file_action_gate.is_held() {

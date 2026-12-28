@@ -118,6 +118,11 @@ impl StacksState {
         self.dirty = true;
     }
 
+    /// What the layer shows has changed: it is arranged again.
+    pub(super) fn rearrange(&mut self) {
+        self.dirty = true;
+    }
+
     /// A load starts that was asked to show `path`.
     pub(super) fn opened_by(&mut self, path: Option<&str>) {
         self.opened_by_name = path.and_then(|path| get_full_path(path).ok());
@@ -669,14 +674,19 @@ impl MainViewModel {
     /// current photo of a new load that would be folded away was asked for by name, or resumed by the session: its
     /// stack opens for this load.
     pub(super) fn stacks_arrange(&mut self, base: &[String]) -> Option<Arranged> {
-        if !self.workspace_layout_on() || self.features.stacks.list.is_empty() {
+        if !self.workspace_layout_on() || (self.features.stacks.list.is_empty() && !self.places_filter_on()) {
             return None;
         }
-        let base: Vec<String> = base
+        let mut placed: Vec<String> = base
             .iter()
             .filter(|path| self.passes_place_filter(path))
             .cloned()
             .collect();
+        // Nothing with a place: the list stays whole, and the switch turns itself off.
+        if placed.is_empty() {
+            placed = base.to_vec();
+        }
+        let base = placed;
         let entries = self.catalog.base_entries();
         let inputs: Vec<StackInput> = self
             .features
@@ -718,6 +728,8 @@ impl MainViewModel {
             return had;
         };
         self.catalog.set_stack_groups(&arranged.groups);
+        // Photos the place filter hid come back through this layer too.
+        let placed = self.places_filter_on();
         self.features.stacks.adopted = self.catalog.stack_groups().to_vec();
         if let Some(current) = current {
             let target = arranged.representative_of.get(&current).unwrap_or(&current);
@@ -727,7 +739,7 @@ impl MainViewModel {
             }
         }
         let state = &mut self.features.stacks;
-        state.applied = !arranged.groups.is_empty();
+        state.applied = placed || !arranged.groups.is_empty();
         let changed = state.badges != arranged.badges;
         state.badges = arranged.badges;
         changed
@@ -749,8 +761,10 @@ impl MainViewModel {
         if !state.loaded {
             return result;
         }
+        let placed = self.places_filter_on();
+        let state = &mut self.features.stacks;
         // Without a stack, and with none folded, a folder costs nothing here.
-        if !state.applied && state.list.is_empty() {
+        if !state.applied && state.list.is_empty() && !placed {
             state.dirty = false;
             state.settled = true;
             return result;
@@ -798,7 +812,7 @@ impl MainViewModel {
         let was_applied = self.features.stacks.applied;
         let arranged = self.stacks_arrange(&base);
         // No stack of this list, now or before: its order is not this layer's business.
-        if !was_applied && arranged.as_ref().is_none_or(|arranged| arranged.groups.is_empty()) {
+        if !was_applied && !placed && arranged.as_ref().is_none_or(|arranged| arranged.groups.is_empty()) {
             return result;
         }
         let current = self.catalog.current().map(|entry| entry.path().to_owned());
