@@ -560,7 +560,9 @@ impl ExportOptionsContent {
 pub fn control_id(control: ExportControl) -> i32 {
     match control {
         ExportControl::Quality => QUALITY_ID,
+        ExportControl::Side => SIDE_ID,
         ExportControl::SideOther => SIDE_OTHER_ID,
+        ExportControl::Mark => MARK_ID,
         ExportControl::Text => TEXT_ID,
         ExportControl::Colour => COLOUR_ID,
         ExportControl::Shadow => SHADOW_ID,

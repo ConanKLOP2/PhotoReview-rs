@@ -167,7 +167,11 @@ pub enum ExportDialogError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportControl {
     Quality,
+    /// The list of longest sides.
+    Side,
     SideOther,
+    /// The list of watermark kinds.
+    Mark,
     Text,
     Colour,
     Shadow,
@@ -184,9 +188,11 @@ pub enum ExportControl {
 }
 
 impl ExportControl {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::Quality,
+        Self::Side,
         Self::SideOther,
+        Self::Mark,
         Self::Text,
         Self::Colour,
         Self::Shadow,
@@ -285,11 +291,14 @@ impl ExportDialogModel {
     #[must_use]
     pub fn error(&self) -> Option<ExportDialogError> {
         let form = &self.form;
-        if form.format == ExportFormat::Jpeg && number(&form.quality, QUALITY_RANGE).is_none() {
+        if form.format.uses_quality() && number(&form.quality, QUALITY_RANGE).is_none() {
             return Some(ExportDialogError::Quality);
         }
-        if form.side == SIDE_OTHER && number(&form.side_other, SIDE_RANGE).is_none() {
+        if form.format.takes_size() && form.side == SIDE_OTHER && number(&form.side_other, SIDE_RANGE).is_none() {
             return Some(ExportDialogError::Side);
+        }
+        if !form.format.takes_mark() {
+            return None;
         }
         match form.mark {
             MarkKind::None => return None,
@@ -331,7 +340,9 @@ impl ExportDialogModel {
         }
         let form = &self.form;
         let longest_side = match form.side {
-            SIDE_OTHER => number(&form.side_other, SIDE_RANGE),
+            SIDE_OTHER => number(&form.side_other, SIDE_RANGE)
+                // Of a format without a size the box is disabled and may hold anything.
+                .or_else(|| self.original.longest_side.filter(|_| !form.format.takes_size())),
             side => side.checked_sub(1).and_then(|at| SIDE_CHOICES.get(at).copied()),
         };
         let source = match form.mark {
@@ -355,6 +366,11 @@ impl ExportDialogModel {
             };
             mark.clamped().map(Arc::new)
         });
+        // Of a format without a watermark the boxes are disabled: ones that cannot be used keep the stored mark.
+        let watermark = match watermark {
+            None if !form.format.takes_mark() && form.mark != MarkKind::None => self.original.watermark.clone(),
+            watermark => watermark,
+        };
         Some(ExportOptions {
             format: form.format,
             // Of another format the box is disabled and may hold anything.
@@ -366,10 +382,18 @@ impl ExportDialogModel {
 
     #[must_use]
     pub fn enabled(&self, control: ExportControl) -> bool {
-        let mark = self.form.mark;
+        let format = self.form.format;
+        // What the watermark boxes show as chosen; none of them acts on a format without a watermark.
+        let mark = if format.takes_mark() {
+            self.form.mark
+        } else {
+            MarkKind::None
+        };
         match control {
-            ExportControl::Quality => self.form.format == ExportFormat::Jpeg,
-            ExportControl::SideOther => self.form.side == SIDE_OTHER,
+            ExportControl::Quality => format.uses_quality(),
+            ExportControl::Side => format.takes_size(),
+            ExportControl::SideOther => format.takes_size() && self.form.side == SIDE_OTHER,
+            ExportControl::Mark => format.takes_mark(),
             ExportControl::Text | ExportControl::Colour | ExportControl::Shadow => mark == MarkKind::Text,
             ExportControl::Picture | ExportControl::Browse => mark == MarkKind::Picture,
             ExportControl::Anchor | ExportControl::Size | ExportControl::Opacity | ExportControl::Margin => {

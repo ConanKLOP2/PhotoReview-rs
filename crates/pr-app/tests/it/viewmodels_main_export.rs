@@ -12,8 +12,8 @@ use pr_app::coordinators::develop::{
     EditAnswer, EditHandle, EditLook, EditSource, StoreEditSource, render_platform_image,
 };
 use pr_app::coordinators::export::{
-    EXPORT_SETTINGS_THREAD, EXPORT_THREAD, ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage,
-    Exported, JpegExporter, fit_longest_side,
+    EXPORT_SETTINGS_THREAD, EXPORT_THREAD, ExportEdit, ExportFailure, ExportNote, ExportOptions, ExportRequest,
+    ExportStage, Exported, JpegExporter, fit_longest_side,
 };
 use pr_app::localization::export_texts;
 use pr_app::localization::feature_texts::{self, ExportText, FeatureText};
@@ -59,7 +59,14 @@ impl JpegExporter for Exporter {
         match lock(&self.failure).clone() {
             Some(failure) => Err(failure),
             None => Ok(Exported {
-                path: PathBuf::from("Export").join(Path::new(&request.source).file_name().unwrap_or_default()),
+                path: {
+                    let mut path =
+                        PathBuf::from("Export").join(Path::new(&request.source).file_name().unwrap_or_default());
+                    if request.options.format == ExportFormat::Dng {
+                        path.set_extension("dng");
+                    }
+                    path
+                },
                 width: 6000,
                 height: 4000,
                 bytes: 12,
@@ -69,6 +76,11 @@ impl JpegExporter for Exporter {
                     .format
                     .sixteen()
                     .then_some(request.source.ends_with("raw.jpg")),
+                notes: if request.options.format == ExportFormat::Dng {
+                    vec![ExportNote::Tone, ExportNote::Crop]
+                } else {
+                    Vec::new()
+                },
             }),
         }
     }
@@ -422,6 +434,76 @@ fn a_16_bit_export_says_whether_the_file_holds_16_bits() {
             None => assert!(!status.contains("Saved"), "{status}"),
         }
     }
+}
+
+#[test]
+fn a_dng_export_says_what_the_file_is() {
+    let mut rig = Rig::new();
+    rig.env
+        .vm
+        .apply_export_action(ExportMenuAction::Format(ExportFormat::Dng));
+
+    rig.env.vm.export_current();
+    rig.env.settle();
+
+    let status = rig.env.vm.status_text();
+    assert!(status.starts_with("Exported 1.dng ("), "{status}");
+    let said = export_texts::dng_done("en", &[ExportNote::Tone, ExportNote::Crop]);
+    assert!(status.ends_with(&said), "{status}");
+}
+
+#[test]
+fn a_dng_of_a_photo_that_is_not_a_raw_says_why() {
+    let mut rig = Rig::new();
+    *lock(&rig.exporter.failure) = Some(ExportFailure::NeedsRaw);
+
+    rig.env.vm.export_current();
+    rig.env.settle();
+
+    let reason = export_texts::needs_raw("en");
+    assert_eq!(
+        rig.env.vm.status_text(),
+        sentence(ExportText::Failed {
+            file: "1.jpg",
+            reason: &reason,
+        })
+    );
+}
+
+#[test]
+fn the_dng_texts_are_in_both_languages_and_name_every_part_left_out() {
+    let all = [
+        ExportNote::Tone,
+        ExportNote::Colour,
+        ExportNote::Detail,
+        ExportNote::Masks,
+        ExportNote::Spots,
+        ExportNote::Removal,
+        ExportNote::Geometry,
+        ExportNote::Lens,
+        ExportNote::Vignette,
+        ExportNote::Grain,
+        ExportNote::Crop,
+        ExportNote::Size,
+        ExportNote::Watermark,
+    ];
+    assert_eq!(
+        export_texts::dng_done("en", &[ExportNote::Tone, ExportNote::Crop]),
+        "A linear DNG, not a copy of the original RAW mosaic. Not in the DNG: tone, crop."
+    );
+    assert_eq!(
+        export_texts::dng_done("vi", &[ExportNote::Colour]),
+        "DNG tuyến tính, không phải bản sao dữ liệu mosaic của RAW gốc. DNG không chứa: màu."
+    );
+    for note in all {
+        for language in ["en", "vi"] {
+            assert_ne!(
+                export_texts::dng_done(language, &[note]),
+                export_texts::dng_done(language, &[])
+            );
+        }
+    }
+    assert_ne!(export_texts::needs_raw("en"), export_texts::needs_raw("vi"));
 }
 
 #[test]

@@ -897,6 +897,7 @@ impl JpegExporter for NoExporter {
             bytes: 1,
             preview_only: false,
             levels16: None,
+            notes: Vec::new(),
         })
     }
 }

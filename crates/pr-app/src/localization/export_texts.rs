@@ -3,6 +3,8 @@
 use super::fixed as pick;
 use pr_core::edit::export_format::ExportFormat;
 
+use crate::coordinators::export::ExportNote;
+
 /// The name of the submenu of the formats.
 pub fn format_menu(code: &str) -> String {
     pick(code, "Format", "Định dạng")
@@ -16,6 +18,7 @@ pub const fn format_name(format: ExportFormat) -> &'static str {
         ExportFormat::Png16 => "PNG 16 bit",
         ExportFormat::Tiff8 => "TIFF 8 bit",
         ExportFormat::Tiff16 => "TIFF 16 bit",
+        ExportFormat::Dng => "DNG (linear, 16 bit)",
     }
 }
 
@@ -25,6 +28,7 @@ pub const fn file_kind(format: ExportFormat) -> &'static str {
         ExportFormat::Jpeg => "JPEG",
         ExportFormat::Png8 | ExportFormat::Png16 => "PNG",
         ExportFormat::Tiff8 | ExportFormat::Tiff16 => "TIFF",
+        ExportFormat::Dng => "DNG",
     }
 }
 
@@ -55,6 +59,59 @@ pub fn depth_done(code: &str, deep: bool) -> String {
     } else {
         pick(code, "Saved with 8-bit levels.", "Đã lưu với mức 8 bit.")
     }
+}
+
+/// The entry that exports while DNG is chosen.
+pub fn run_dng(code: &str) -> String {
+    pick(code, "Export as DNG", "Xuất thành DNG")
+}
+
+/// Why a photo that is not a RAW gave no DNG.
+pub fn needs_raw(code: &str) -> String {
+    pick(
+        code,
+        "A DNG needs a RAW photo; choose another format",
+        "DNG cần ảnh RAW; hãy chọn định dạng khác",
+    )
+}
+
+/// What the status of a finished DNG export adds: what the file is, and what of the export it does not hold.
+pub fn dng_done(code: &str, notes: &[ExportNote]) -> String {
+    let mut text = pick(
+        code,
+        "A linear DNG, not a copy of the original RAW mosaic.",
+        "DNG tuyến tính, không phải bản sao dữ liệu mosaic của RAW gốc.",
+    );
+    if !notes.is_empty() {
+        let names: Vec<String> = notes.iter().map(|&note| note_name(code, note)).collect();
+        let names = names.join(", ");
+        text.push(' ');
+        text.push_str(&pick(
+            code,
+            &format!("Not in the DNG: {names}."),
+            &format!("DNG không chứa: {names}."),
+        ));
+    }
+    text
+}
+
+fn note_name(code: &str, note: ExportNote) -> String {
+    let (english, vietnamese) = match note {
+        ExportNote::Tone => ("tone", "ánh sáng"),
+        ExportNote::Colour => ("colour", "màu"),
+        ExportNote::Detail => ("detail and noise reduction", "chi tiết và khử nhiễu"),
+        ExportNote::Masks => ("masks", "mặt nạ"),
+        ExportNote::Spots => ("spot removal", "xóa đốm"),
+        ExportNote::Removal => ("removed objects", "vật thể đã xóa"),
+        ExportNote::Geometry => ("straighten and perspective", "chỉnh nghiêng và phối cảnh"),
+        ExportNote::Lens => ("lens corrections", "hiệu chỉnh ống kính"),
+        ExportNote::Vignette => ("vignette", "tối góc"),
+        ExportNote::Grain => ("grain", "hạt film"),
+        ExportNote::Crop => ("crop", "cắt ảnh"),
+        ExportNote::Size => ("longest side", "giới hạn cạnh dài"),
+        ExportNote::Watermark => ("watermark", "watermark"),
+    };
+    pick(code, english, vietnamese)
 }
 
 /// The entry that exports while a TIFF format is chosen.

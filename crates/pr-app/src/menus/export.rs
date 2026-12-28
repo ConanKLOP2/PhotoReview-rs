@@ -76,6 +76,7 @@ pub fn entries(state: &ExportMenuState, settings: &AppSettings, route: RouteStat
         ExportFormat::Jpeg => text(ExportText::Run),
         ExportFormat::Png8 | ExportFormat::Png16 => export_texts::run_png(&state.language),
         ExportFormat::Tiff8 | ExportFormat::Tiff16 => export_texts::run_tiff(&state.language),
+        ExportFormat::Dng => export_texts::run_dng(&state.language),
     };
     let mut run = item(RUN_ID.to_owned(), MenuItemKind::Command, run_text);
     let router = ShortcutRouter::from_settings(&settings.shortcuts, &settings.actions);
@@ -93,7 +94,7 @@ pub fn entries(state: &ExportMenuState, settings: &AppSettings, route: RouteStat
         MenuItemKind::Toggle,
         export_texts::watermark_toggle(&state.language),
     );
-    watermark.is_enabled = state.watermark_set_up;
+    watermark.is_enabled = state.watermark_set_up && state.options.format.takes_mark();
     watermark.is_checked = state.options.watermark.is_some();
     let mut cancel = item(CANCEL_ID.to_owned(), MenuItemKind::Command, text(ExportText::Cancel));
     cancel.is_enabled = state.running;
@@ -130,7 +131,7 @@ pub fn entries(state: &ExportMenuState, settings: &AppSettings, route: RouteStat
         MenuItemKind::Submenu,
         text(ExportText::Quality),
     );
-    quality.is_enabled = state.options.format == ExportFormat::Jpeg;
+    quality.is_enabled = state.options.format.uses_quality();
     // A value from a preset or the file that the list does not have is shown after it.
     let other_quality = Some(state.options.quality).filter(|value| !QUALITY_CHOICES.contains(value));
     quality.children = QUALITY_CHOICES
@@ -152,6 +153,7 @@ pub fn entries(state: &ExportMenuState, settings: &AppSettings, route: RouteStat
         MenuItemKind::Submenu,
         text(ExportText::LongestSide),
     );
+    long_side.is_enabled = state.options.format.takes_size();
     let other_side = Some(state.options.longest_side).filter(|side| !LONG_SIDE_CHOICES.contains(side));
     long_side.children = LONG_SIDE_CHOICES
         .into_iter()

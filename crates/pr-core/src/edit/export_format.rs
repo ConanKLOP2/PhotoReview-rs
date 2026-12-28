@@ -11,10 +11,19 @@ pub enum ExportFormat {
     Tiff8,
     /// 16 bits a channel: true ones for a RAW with sensor values, a crop and quarter turns only, else 8-bit levels.
     Tiff16,
+    /// A linear DNG of the sensor data of a RAW, demosaiced; exposure and white balance are values in it.
+    Dng,
 }
 
 impl ExportFormat {
-    pub const ALL: [Self; 5] = [Self::Jpeg, Self::Png8, Self::Png16, Self::Tiff8, Self::Tiff16];
+    pub const ALL: [Self; 6] = [
+        Self::Jpeg,
+        Self::Png8,
+        Self::Png16,
+        Self::Tiff8,
+        Self::Tiff16,
+        Self::Dng,
+    ];
 
     /// The stable name used in menu ids.
     #[must_use]
@@ -25,6 +34,7 @@ impl ExportFormat {
             Self::Png16 => "png16",
             Self::Tiff8 => "tiff8",
             Self::Tiff16 => "tiff16",
+            Self::Dng => "dng",
         }
     }
 
@@ -41,10 +51,29 @@ impl ExportFormat {
             Self::Jpeg => "jpg",
             Self::Png8 | Self::Png16 => "png",
             Self::Tiff8 | Self::Tiff16 => "tif",
+            Self::Dng => "dng",
         }
     }
 
-    /// Whether a channel takes 16 bits.
+    /// Whether the longest side applies.
+    #[must_use]
+    pub const fn takes_size(self) -> bool {
+        !matches!(self, Self::Dng)
+    }
+
+    /// Whether a watermark can be drawn on it.
+    #[must_use]
+    pub const fn takes_mark(self) -> bool {
+        !matches!(self, Self::Dng)
+    }
+
+    /// Whether the quality applies.
+    #[must_use]
+    pub const fn uses_quality(self) -> bool {
+        matches!(self, Self::Jpeg)
+    }
+
+    /// Whether a channel of a PNG or TIFF takes 16 bits. A DNG, always of 16-bit samples, is not counted.
     #[must_use]
     pub const fn sixteen(self) -> bool {
         matches!(self, Self::Png16 | Self::Tiff16)

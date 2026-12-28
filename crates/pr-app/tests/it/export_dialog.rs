@@ -171,6 +171,53 @@ fn text_and_picture_keep_a_size_each() {
 }
 
 #[test]
+fn dng_disables_the_size_and_the_watermark_and_keeps_them_for_later() {
+    let options = ExportOptions {
+        longest_side: Some(2048),
+        watermark: Some(Arc::new(text_mark())),
+        ..ExportOptions::default()
+    };
+    let mut model = ExportDialogModel::new(&request(options.clone(), Vec::new()));
+    let off = [
+        ExportControl::Quality,
+        ExportControl::Side,
+        ExportControl::SideOther,
+        ExportControl::Mark,
+        ExportControl::Text,
+        ExportControl::Colour,
+        ExportControl::Shadow,
+        ExportControl::Picture,
+        ExportControl::Browse,
+        ExportControl::Anchor,
+        ExportControl::Size,
+        ExportControl::Opacity,
+        ExportControl::Margin,
+    ];
+    model.form.side = SIDE_OTHER;
+    model.form.side_other = "2048".to_owned();
+    model.form.format = ExportFormat::Dng;
+    for control in off {
+        assert!(!model.enabled(control), "{control:?}");
+    }
+    assert!(model.enabled(ExportControl::Export));
+    assert!(!model.shows_sixteen_note());
+
+    // What the disabled boxes hold is not checked, and unusable values keep what was stored.
+    model.form.side_other = "abc".to_owned();
+    model.form.text.clear();
+    assert_eq!(model.error(), None);
+    let chosen = model.options().expect("options");
+    assert_eq!(chosen.format, ExportFormat::Dng);
+    assert_eq!(chosen.longest_side, options.longest_side);
+    assert_eq!(chosen.watermark, options.watermark);
+
+    model.form.format = ExportFormat::Jpeg;
+    assert!(model.enabled(ExportControl::Side));
+    assert!(model.enabled(ExportControl::Mark));
+    assert_eq!(model.error(), Some(ExportDialogError::Side));
+}
+
+#[test]
 fn controls_without_effect_are_disabled() {
     let mut model = model();
     for format in ExportFormat::ALL {

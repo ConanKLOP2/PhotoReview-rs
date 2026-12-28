@@ -13,11 +13,13 @@
 //!   are stored in their order, one job at a time.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
 use pr_core::abstractions::{FileStat, FileSystem, UiAction};
+use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::{
     ExportChanges, ExportDialogRequest, ExportDialogResult, ExportPreset, ExportPresetChange, ExportSaveOutcome,
     ExportStore, Watermark,
@@ -33,7 +35,7 @@ use super::selection::PhotoCommand;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::EditLook;
 use crate::coordinators::export::{
-    ChosenOptions, EXPORT_SETTINGS_THREAD, EXPORT_THREAD, ExportEvent, ExportFailure, ExportOptions,
+    ChosenOptions, EXPORT_SETTINGS_THREAD, EXPORT_THREAD, ExportEvent, ExportFailure, ExportNote, ExportOptions,
     ExportSettingsEvent, ExportStage, Exported, JpegExporter, LONG_SIDE_CHOICES, PresetProblem, QUALITY_CHOICES,
     VersionExport, VersionExportJob, may_read_later, run_export, run_version_export,
 };
@@ -1031,10 +1033,12 @@ impl MainViewModel {
         let (mut done, mut not_run) = (0_usize, 0_usize);
         let mut failed = Vec::new();
         let mut previews = Vec::new();
+        let mut dng = None;
         for VersionExport { version, result } in results {
             match result {
                 Ok(exported) => {
                     done += 1;
+                    gather_dng_notes(&mut dng, &exported);
                     if exported.preview_only {
                         let name = exported.path.file_name().unwrap_or_default();
                         previews.push(name.to_string_lossy().into_owned());
@@ -1063,6 +1067,7 @@ impl MainViewModel {
                 text.push(' ');
                 text.push_str(&batch_export_texts::preview_count(code, previews.len()));
             }
+            push_dng_notes(&mut text, code, dng.as_ref());
             text
         });
         let result = if failed.is_empty() {
@@ -1159,6 +1164,9 @@ impl MainViewModel {
                     text.push(' ');
                     text.push_str(&self.with_ctx(|ctx| export_texts::depth_done(ctx.texts.code(), deep)));
                 }
+                let mut dng = None;
+                gather_dng_notes(&mut dng, &exported);
+                self.with_ctx(|ctx| push_dng_notes(&mut text, ctx.texts.code(), dng.as_ref()));
                 return self.set_status_text(&text);
             }
             Err(ExportFailure::Canceled) => {
@@ -1184,12 +1192,34 @@ impl MainViewModel {
     }
 }
 
+/// Adds what `exported` leaves out to `notes`, which stay `None` while no file is a DNG.
+pub(super) fn gather_dng_notes(notes: &mut Option<BTreeSet<ExportNote>>, exported: &Exported) {
+    // No other format makes a `.dng`.
+    if exported
+        .path
+        .extension()
+        .is_some_and(|extension| extension == ExportFormat::Dng.extension())
+    {
+        notes.get_or_insert_default().extend(exported.notes.iter().copied());
+    }
+}
+
+/// Ends a report that has a DNG among its files with what the file is and what it does not hold.
+pub(super) fn push_dng_notes(text: &mut String, code: &str, notes: Option<&BTreeSet<ExportNote>>) {
+    if let Some(notes) = notes {
+        let notes: Vec<ExportNote> = notes.iter().copied().collect();
+        text.push(' ');
+        text.push_str(&export_texts::dng_done(code, &notes));
+    }
+}
+
 pub(super) fn failure_reason(language: &str, failure: &ExportFailure) -> String {
     let text = match failure {
         ExportFailure::Changed => return batch_export_texts::changed(language),
         ExportFailure::OtherPicture => return batch_export_texts::other_picture(language),
         ExportFailure::RemovalStale => return batch_export_texts::removal_stale(language),
         ExportFailure::VersionGone => return batch_export_texts::version_gone(language),
+        ExportFailure::NeedsRaw => return export_texts::needs_raw(language),
         ExportFailure::Watermark(detail) => return export_texts::watermark_failed(language, detail),
         ExportFailure::SettingsUnreadable => return export_texts::settings_unreadable(language),
         ExportFailure::PhotoInfo(detail) => return export_texts::photo_info_unreadable(language, detail),

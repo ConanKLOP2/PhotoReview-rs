@@ -142,6 +142,7 @@ fn the_format_names_the_run_entry_and_only_jpeg_has_a_quality() {
         (ExportFormat::Png16, "Xuất thành PNG", false, true),
         (ExportFormat::Tiff8, "Xuất thành TIFF", false, false),
         (ExportFormat::Tiff16, "Xuất thành TIFF", false, true),
+        (ExportFormat::Dng, "Xuất thành DNG", false, false),
     ] {
         let mut chosen = state(false);
         chosen.options.format = format;
@@ -149,6 +150,11 @@ fn the_format_names_the_run_entry_and_only_jpeg_has_a_quality() {
 
         assert_eq!(find(&items, "Export.Run").text, run, "{format:?}");
         assert_eq!(find(&items, "Export.QualityMenu").is_enabled, quality, "{format:?}");
+        assert_eq!(
+            find(&items, "Export.LongSideMenu").is_enabled,
+            format != ExportFormat::Dng,
+            "{format:?}"
+        );
         assert_eq!(find(&items, "Export.FormatMenu").text, "Định dạng");
         let shown = flatten(&items)
             .into_iter()
