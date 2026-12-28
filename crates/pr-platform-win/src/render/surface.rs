@@ -24,6 +24,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use pr_app::services::render::{DrawContext, RenderError, RenderSurface, RenderSurfaceFactory};
+use pr_imaging::display_lut::DisplayLut;
 use windows::Win32::Foundation::HANDLE;
 
 pub use pr_app::services::render::surface::DeviceRecreatedHandlerId;
@@ -219,6 +220,12 @@ impl D2dRenderSurface {
         self.last_present
     }
 
+    /// Rust only: the colour tables that `DrawContext::set_image_table` selects. Cheap to call again with equal tables; the
+    /// GPU objects are made at the first selection, and again after a device loss.
+    pub fn set_tables(&mut self, screen: Option<DisplayLut>, proof: Option<DisplayLut>) {
+        self.draw_context.set_tables(screen, proof);
+    }
+
     /// C# `Resize`: `Err(Disposed)` after dispose; `DeviceResources::resize`; `BuffersFailed(hr)` with a device-loss `hr` is
     /// `recreate_device`, any other `hr < 0` is `Err(Device { hresult, operation: "IDXGISwapChain::ResizeBuffers" })`. While a frame is
     /// open it is `Err(InvalidOperation "Resize is not allowed between BeginDraw and EndDrawAndPresent.")`, checked before the
@@ -387,6 +394,7 @@ impl D2dRenderSurface {
 
     /// C# `RecreateDevice`: `DeviceResources::recreate` then every subscribed handler in subscription order (synchronously).
     pub fn recreate_device(&mut self) -> Result<(), RenderFault> {
+        self.draw_context.release_table_effects();
         self.resources.recreate()?;
         for (_, handler) in &mut self.handlers {
             handler();
@@ -414,6 +422,7 @@ impl D2dRenderSurface {
             return;
         }
         self.disposed = true;
+        self.draw_context.release_table_effects();
         self.resources.dispose();
     }
 }
