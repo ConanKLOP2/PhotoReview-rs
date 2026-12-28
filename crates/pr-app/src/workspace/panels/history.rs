@@ -238,7 +238,7 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
     if before.develop.curves != after.develop.curves && only_curve == *after {
         return text(WorkspaceText::PanelCurve);
     }
-    // Colour grading and grain have sliders of their own, which are no parameters.
+    // Colour grading, grain and calibration have sliders of their own, which are no parameters.
     let mut only_grading = before.clone();
     only_grading.develop.grading = after.develop.grading;
     if before.develop.grading != after.develop.grading && only_grading == *after {
@@ -248,6 +248,11 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
     only_grain.develop.grain = after.develop.grain;
     if before.develop.grain != after.develop.grain && only_grain == *after {
         return look_label(language, before, after, LookText::Grain);
+    }
+    let mut only_calibration = before.clone();
+    only_calibration.develop.calibration = after.develop.calibration;
+    if before.develop.calibration != after.develop.calibration && only_calibration == *after {
+        return look_label(language, before, after, LookText::PanelCalibration);
     }
     let mut only_perspective = before.clone();
     only_perspective.geometry.perspective = after.geometry.perspective;
@@ -267,7 +272,7 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
             )
         });
     let crop_changed = before.crop != after.crop;
-    // A turn, the switch of the lens database, grading, grain and perspective have no parameter of their own.
+    // A turn, the switch of the lens database, grading, grain, calibration and perspective have no parameter of their own.
     let other = before.geometry.turns != after.geometry.turns
         || before.lens.database != after.lens.database
         || LookField::ALL
@@ -299,7 +304,7 @@ fn label(language: &str, before: Option<&EditRecipe>, after: &EditRecipe) -> Str
     }
 }
 
-/// A change of colour grading, grain or perspective only: the one value that changed, else `name`.
+/// A change of colour grading, grain, calibration or perspective only: the one value that changed, else `name`.
 fn look_label(language: &str, before: &EditRecipe, after: &EditRecipe, name: LookText) -> String {
     // Without an amount there is no size or roughness: taking the grain away is one change.
     let grain_dropped = before.develop.grain.amount != 0 && after.develop.grain.amount == 0;

@@ -736,8 +736,24 @@ pub fn perspective_moves(values: Perspective) -> bool {
     values.vertical != 0 || values.horizontal != 0 || values.aspect != 0 || values.scale > 0
 }
 
-/// A slider of colour grading, film grain or perspective. Not an [`EditParam`]: the keys do not walk these and the Classic layout
-/// does not list them. Its values are the shown ones, which for some differ from the stored ones.
+/// A primary of camera calibration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Primary {
+    Red,
+    Green,
+    Blue,
+}
+
+/// What camera calibration changes about one primary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrimaryAxis {
+    Hue,
+    Saturation,
+}
+
+/// A slider of colour grading, film grain, perspective or camera calibration. Not an [`EditParam`]: the keys do not
+/// walk these and the Classic layout does not list them. Its values are the shown ones, which for some differ from the
+/// stored ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LookField {
     Grade(GradeRange, GradeAxis),
@@ -753,10 +769,13 @@ pub enum LookField {
     PerspScale,
     PerspOffsetX,
     PerspOffsetY,
+    /// The tint of the shadows of camera calibration.
+    ShadowTint,
+    Primary(Primary, PrimaryAxis),
 }
 
 impl LookField {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 30] = [
         Self::Grade(GradeRange::Shadows, GradeAxis::Hue),
         Self::Grade(GradeRange::Shadows, GradeAxis::Saturation),
         Self::Grade(GradeRange::Shadows, GradeAxis::Luminance),
@@ -780,6 +799,13 @@ impl LookField {
         Self::PerspScale,
         Self::PerspOffsetX,
         Self::PerspOffsetY,
+        Self::ShadowTint,
+        Self::Primary(Primary::Red, PrimaryAxis::Hue),
+        Self::Primary(Primary::Red, PrimaryAxis::Saturation),
+        Self::Primary(Primary::Green, PrimaryAxis::Hue),
+        Self::Primary(Primary::Green, PrimaryAxis::Saturation),
+        Self::Primary(Primary::Blue, PrimaryAxis::Hue),
+        Self::Primary(Primary::Blue, PrimaryAxis::Saturation),
     ];
 
     /// The lowest and highest value a slider offers.
@@ -798,6 +824,7 @@ impl LookField {
             }
             Self::PerspAspect | Self::PerspOffsetX | Self::PerspOffsetY => (-SLIDER_LIMIT, SLIDER_LIMIT),
             Self::PerspScale => (0, SLIDER_LIMIT),
+            Self::ShadowTint | Self::Primary(..) => (-SLIDER_LIMIT, SLIDER_LIMIT),
         }
     }
 
@@ -813,7 +840,9 @@ impl LookField {
             | Self::PerspAspect
             | Self::PerspScale
             | Self::PerspOffsetX
-            | Self::PerspOffsetY => 0,
+            | Self::PerspOffsetY
+            | Self::ShadowTint
+            | Self::Primary(..) => 0,
             Self::GradeBlending => GRADING_BLENDING_LIMIT,
             Self::GrainSize => GRAIN_SIZE_DEFAULT,
             Self::GrainRoughness => GRAIN_ROUGHNESS_DEFAULT,
@@ -846,6 +875,18 @@ impl LookField {
             Self::PerspScale => i32::from(seen.scale),
             Self::PerspOffsetX => i32::from(seen.offset_x),
             Self::PerspOffsetY => i32::from(seen.offset_y),
+            Self::ShadowTint => i32::from(recipe.develop.calibration.shadow_tint),
+            Self::Primary(primary, axis) => {
+                let calibration = recipe.develop.calibration;
+                i32::from(match (primary, axis) {
+                    (Primary::Red, PrimaryAxis::Hue) => calibration.red_hue,
+                    (Primary::Red, PrimaryAxis::Saturation) => calibration.red_saturation,
+                    (Primary::Green, PrimaryAxis::Hue) => calibration.green_hue,
+                    (Primary::Green, PrimaryAxis::Saturation) => calibration.green_saturation,
+                    (Primary::Blue, PrimaryAxis::Hue) => calibration.blue_hue,
+                    (Primary::Blue, PrimaryAxis::Saturation) => calibration.blue_saturation,
+                })
+            }
         }
     }
 
@@ -890,6 +931,19 @@ impl LookField {
                 }
                 recipe.geometry.perspective = seen.turned(4 - turns);
             }
+            Self::ShadowTint => recipe.develop.calibration.shadow_tint = ColorMix::level(value),
+            Self::Primary(primary, axis) => {
+                let calibration = &mut recipe.develop.calibration;
+                let slot = match (primary, axis) {
+                    (Primary::Red, PrimaryAxis::Hue) => &mut calibration.red_hue,
+                    (Primary::Red, PrimaryAxis::Saturation) => &mut calibration.red_saturation,
+                    (Primary::Green, PrimaryAxis::Hue) => &mut calibration.green_hue,
+                    (Primary::Green, PrimaryAxis::Saturation) => &mut calibration.green_saturation,
+                    (Primary::Blue, PrimaryAxis::Hue) => &mut calibration.blue_hue,
+                    (Primary::Blue, PrimaryAxis::Saturation) => &mut calibration.blue_saturation,
+                };
+                *slot = ColorMix::level(value);
+            }
         }
         recipe.clamped()
     }
@@ -905,6 +959,7 @@ impl LookField {
             | Self::PerspScale
             | Self::PerspOffsetX
             | Self::PerspOffsetY => PanelKind::Perspective,
+            Self::ShadowTint | Self::Primary(..) => PanelKind::Calibration,
         }
     }
 }

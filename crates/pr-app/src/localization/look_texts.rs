@@ -1,6 +1,6 @@
-//! Rust-only, no C# counterpart: the texts of the colour grading, film grain and perspective sliders, in English and Vietnamese.
+//! Rust-only, no C# counterpart: the texts of the colour grading, film grain, perspective and camera calibration sliders, in English and Vietnamese.
 
-use crate::viewmodels::edit::{GradeAxis, GradeRange, LookField};
+use crate::viewmodels::edit::{GradeAxis, GradeRange, LookField, Primary, PrimaryAxis};
 
 /// One sentence or label.
 #[derive(Debug, Clone, Copy)]
@@ -13,6 +13,10 @@ pub enum LookText {
     Grain,
     /// The title of the panel, and the history step of several values of it.
     PanelPerspective,
+    /// The title of the panel, and the history step of several values of it.
+    PanelCalibration,
+    /// The heading of the two sliders of a primary.
+    Primary(Primary),
     /// The row of a slider, under its tab or heading.
     Row { field: LookField, value: i32 },
     /// The same value on its own, as the history names it.
@@ -50,6 +54,8 @@ fn english(text: LookText) -> String {
         LookText::Range(range) => english_range(range).to_owned(),
         LookText::Grain => "Grain".to_owned(),
         LookText::PanelPerspective => "Perspective".to_owned(),
+        LookText::PanelCalibration => "Calibration".to_owned(),
+        LookText::Primary(primary) => english_primary(primary).to_owned(),
         LookText::Row { field, value } => {
             let name = match field {
                 LookField::Grade(_, GradeAxis::Hue) => "Hue",
@@ -66,6 +72,9 @@ fn english(text: LookText) -> String {
                 LookField::PerspScale => "Scale",
                 LookField::PerspOffsetX => "Offset X",
                 LookField::PerspOffsetY => "Offset Y",
+                LookField::ShadowTint => "Shadow tint",
+                LookField::Primary(_, PrimaryAxis::Hue) => "Hue",
+                LookField::Primary(_, PrimaryAxis::Saturation) => "Saturation",
             };
             format!("{name} {}", number(field, value))
         }
@@ -90,6 +99,14 @@ fn english(text: LookText) -> String {
                 LookField::PerspScale => "Perspective scale".to_owned(),
                 LookField::PerspOffsetX => "Perspective offset X".to_owned(),
                 LookField::PerspOffsetY => "Perspective offset Y".to_owned(),
+                LookField::ShadowTint => "Shadow tint".to_owned(),
+                LookField::Primary(primary, axis) => {
+                    let axis = match axis {
+                        PrimaryAxis::Hue => "Hue",
+                        PrimaryAxis::Saturation => "Saturation",
+                    };
+                    format!("{} - {axis}", english_primary(primary))
+                }
             };
             format!("{name} {}", number(field, value))
         }
@@ -105,6 +122,22 @@ fn english_range(range: GradeRange) -> &'static str {
     }
 }
 
+fn english_primary(primary: Primary) -> &'static str {
+    match primary {
+        Primary::Red => "Red primary",
+        Primary::Green => "Green primary",
+        Primary::Blue => "Blue primary",
+    }
+}
+
+fn vietnamese_primary(primary: Primary) -> &'static str {
+    match primary {
+        Primary::Red => "Màu gốc đỏ",
+        Primary::Green => "Màu gốc lục",
+        Primary::Blue => "Màu gốc lam",
+    }
+}
+
 fn vietnamese(text: LookText) -> String {
     match text {
         LookText::PanelGrading => "Phân cấp màu".to_owned(),
@@ -117,6 +150,8 @@ fn vietnamese(text: LookText) -> String {
         .to_owned(),
         LookText::Grain => "Hạt phim".to_owned(),
         LookText::PanelPerspective => "Phối cảnh".to_owned(),
+        LookText::PanelCalibration => "Hiệu chỉnh màu máy ảnh".to_owned(),
+        LookText::Primary(primary) => vietnamese_primary(primary).to_owned(),
         LookText::Row { field, value } => {
             let name = match field {
                 LookField::Grade(_, GradeAxis::Hue) => "Tông màu",
@@ -133,6 +168,9 @@ fn vietnamese(text: LookText) -> String {
                 LookField::PerspScale => "Phóng",
                 LookField::PerspOffsetX => "Dời ngang",
                 LookField::PerspOffsetY => "Dời dọc",
+                LookField::ShadowTint => "Ám màu vùng tối",
+                LookField::Primary(_, PrimaryAxis::Hue) => "Sắc độ",
+                LookField::Primary(_, PrimaryAxis::Saturation) => "Bão hoà",
             };
             format!("{name} {}", number(field, value))
         }
@@ -163,6 +201,14 @@ fn vietnamese(text: LookText) -> String {
                 LookField::PerspScale => "Phóng phối cảnh".to_owned(),
                 LookField::PerspOffsetX => "Dời ngang phối cảnh".to_owned(),
                 LookField::PerspOffsetY => "Dời dọc phối cảnh".to_owned(),
+                LookField::ShadowTint => "Ám màu vùng tối".to_owned(),
+                LookField::Primary(primary, axis) => {
+                    let axis = match axis {
+                        PrimaryAxis::Hue => "Sắc độ",
+                        PrimaryAxis::Saturation => "Bão hoà",
+                    };
+                    format!("{} - {axis}", vietnamese_primary(primary))
+                }
             };
             format!("{name} {}", number(field, value))
         }

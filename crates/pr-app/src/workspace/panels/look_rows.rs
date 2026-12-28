@@ -68,7 +68,9 @@ pub(super) fn rows(vm: &MainViewModel, recipe: &EditRecipe, fields: &[LookField]
                         | LookField::PerspVertical
                         | LookField::PerspHorizontal
                         | LookField::PerspAspect
-                        | LookField::PerspScale => true,
+                        | LookField::PerspScale
+                        | LookField::ShadowTint
+                        | LookField::Primary(..) => true,
                     },
                 }
             })
