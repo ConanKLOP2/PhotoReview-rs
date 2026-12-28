@@ -86,6 +86,7 @@ mod folder_load_load;
 mod folder_load_order;
 mod folder_load_pathlossy;
 mod folder_load_probe;
+mod follow_vm;
 mod format_exif;
 mod format_mutation_kills;
 mod format_settings_reload_path;

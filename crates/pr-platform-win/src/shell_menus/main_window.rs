@@ -152,6 +152,9 @@ impl ContextMenuActions for MainWindowMenuActions {
     fn report_file_command_not_run(&self) {
         self.services.with_view_model(&mut |vm| vm.report_menu_action_not_run());
     }
+    fn set_menu_open(&self, open: bool) {
+        self.services.with_view_model(&mut |vm| vm.follow_menu_shown(open));
+    }
     fn can_copy_path(&self) -> bool {
         self.read(MainViewModel::can_copy_current_file_path)
     }

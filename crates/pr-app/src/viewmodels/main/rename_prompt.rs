@@ -47,11 +47,22 @@ impl MainViewModel {
 
     /// Transfer the queued plan to the shell; the caller must release its view-model borrow before showing a modal.
     pub fn take_rename_prompt(&mut self) -> Option<PreparedRenamePrompt> {
-        self.pending_rename_prompt.take()
+        let prompt = self.pending_rename_prompt.take();
+        if prompt.is_some() {
+            self.follow_name_box_opened();
+        }
+        prompt
     }
 
     /// Finish a modal prompt only if its original selected path is still current.
     pub fn finish_rename_prompt(&mut self, source: &str, typed: Option<&str>) -> ChangeSet {
+        let mut result = self.submit_typed_name(source, typed);
+        // Rust-only: after the rename was submitted, so that the list does not change under it.
+        result.merge(self.follow_name_box_closed());
+        result
+    }
+
+    fn submit_typed_name(&mut self, source: &str, typed: Option<&str>) -> ChangeSet {
         self.pending_rename_prompt = None;
         let Some(current) = self
             .presenter

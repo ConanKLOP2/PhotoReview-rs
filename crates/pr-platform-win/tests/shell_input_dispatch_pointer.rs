@@ -172,6 +172,20 @@ fn drag_pans_the_image_by_the_pointer_delta_and_keeps_tracking_outside_the_windo
     assert_eq!(rig.window.cursor.get(), Some(ShellCursor::Arrow));
 }
 
+// Rust-only: following a folder does not change the photo under a drag.
+#[test]
+fn the_host_is_told_when_the_photo_is_pressed_and_let_go() {
+    let rig = no_kinetic();
+    actual_size(&rig);
+
+    rig.mouse(WM_LBUTTONDOWN, 500, 300, 0);
+    rig.mouse(WM_MOUSEMOVE, 440, 270, MKL);
+    assert_eq!(*rig.host.holds.borrow(), [true]);
+
+    rig.mouse(WM_LBUTTONUP, 440, 270, 0);
+    assert_eq!(*rig.host.holds.borrow(), [true, false]);
+}
+
 // C#: PointerInputTests.Drag_ContinuesOutsideTheImageRectangle_WhileTheImageHoldsTheCapture
 #[test]
 fn drag_continues_outside_the_image_rectangle_while_the_image_holds_the_capture() {

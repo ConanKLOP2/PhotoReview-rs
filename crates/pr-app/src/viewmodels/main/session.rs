@@ -292,7 +292,8 @@ impl MainViewModel {
                 ctx.texts
                     .format_with(key, &[LocArg::new("folder", content.as_str())], ctx.numbers)
             });
-            self.apply_instance_label(&text)
+            let title = self.apply_instance_label(&text);
+            self.follow_marked_title(title)
         };
         if self.folder_title == title {
             return ChangeSet::default();

@@ -279,6 +279,13 @@ impl ShellInputHost for MainWindowInputHost {
         self.query(|vm| vm.multi_view_visible()).unwrap_or(false)
     }
 
+    fn set_photo_held(&self, held: bool) {
+        self.call(|vm| {
+            vm.follow_photo_held(held);
+            ChangeSet::default()
+        });
+    }
+
     fn compare_bottom_margin(&self) -> f64 {
         self.services.compare_bottom_margin()
     }
