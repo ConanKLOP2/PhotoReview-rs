@@ -630,6 +630,7 @@ pub struct LibRawApi {
     libraw_set_gamma: Option<unsafe extern "C" fn(data: *mut c_void, index: c_int, value: f32)>,
     libraw_set_highlight: Option<unsafe extern "C" fn(data: *mut c_void, value: c_int)>,
     libraw_get_pre_mul: Option<unsafe extern "C" fn(data: *mut c_void, index: c_int) -> f32>,
+    libraw_set_adjust_maximum_thr: Option<unsafe extern "C" fn(data: *mut c_void, value: f32)>,
 }
 
 impl LibRawApi {
@@ -642,6 +643,7 @@ impl LibRawApi {
                     libraw_set_gamma: resolve_export(&$library, "libraw_set_gamma").ok(),
                     libraw_set_highlight: resolve_export(&$library, "libraw_set_highlight").ok(),
                     libraw_get_pre_mul: resolve_export(&$library, "libraw_get_pre_mul").ok(),
+                    libraw_set_adjust_maximum_thr: resolve_export(&$library, "libraw_set_adjust_maximum_thr").ok(),
                     library: $library,
                 }
             };
@@ -1034,6 +1036,19 @@ impl<'buf> LibRawHandle<'buf> {
             }
             _ => false,
         }
+    }
+
+    /// `libraw_set_adjust_maximum_thr`: how close the brightest sample must be to the white level for LibRaw to take
+    /// it as the white level; `0` switches that off. `false` (nothing called) after close or when the runtime does not
+    /// export it.
+    pub fn set_adjust_maximum_thr(&mut self, value: f32) -> bool {
+        let (Some(function), Some(data)) = (self.api.libraw_set_adjust_maximum_thr, self.data()) else {
+            return false;
+        };
+        // SAFETY: `function` is LibRaw's `void libraw_set_adjust_maximum_thr(libraw_data_t *, float)`; `data` is the live,
+        // open handle.
+        unsafe { function(data, value) };
+        true
     }
 
     /// `libraw_get_pre_mul`: the white balance multiplier of channel `index` (`0..=3`), after `dcraw_process` the one it

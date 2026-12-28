@@ -10,12 +10,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use pr_core::abstractions::PhysicalSourceReader;
 use pr_core::model::enums::DecoderBackend;
+use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::ProfileState;
 use pr_imaging::factory::DecoderProvider;
 use pr_imaging::memory_headroom::MemoryInfo;
 use pr_imaging::pixel_memory::PixelBufferImageCodec;
+use pr_imaging::raw_linear::{HighlightMode, LinearOptions};
 use pr_imaging_raw::{RawFormat, RawPreviewFallback};
 use pr_libraw::decoder::{LibRawApi, LibRawSession};
 use pr_shell::composition::decoders::{
@@ -49,6 +51,21 @@ fn deps() -> DecoderDeps {
         libraw_api: Arc::new(UnreachableLibRaw),
         fine_scaler: Arc::new(|_: &_, _, _| Err(FineScaleError::OutOfMemory)),
         turbojpeg_texts: Arc::new(EnglishTurboJpegTexts),
+    }
+}
+
+/// A `LibRawApi` whose library cannot be opened.
+struct MissingLibRaw;
+
+impl LibRawApi for MissingLibRaw {
+    fn init(&self) -> Result<Box<dyn LibRawSession>, DecodeError> {
+        Err(DecodeError::DllNotFound {
+            message: "fake LibRaw".to_owned(),
+        })
+    }
+
+    fn format_error(&self, error_code: i32) -> String {
+        format!("LibRaw error {error_code}")
     }
 }
 
@@ -343,6 +360,29 @@ fn is_libraw_needed_is_not_called_when_libraw_is_available() {
     assert_eq!(asked.load(Ordering::SeqCst), 1);
 }
 
+// New test: without the forwarding the trait default refuses `fixed_white` and LibRaw is never asked.
+#[test]
+fn the_linear_decoder_takes_a_fixed_white_decode_to_libraw() {
+    let decoder = linear_decoder(&DecoderDeps {
+        libraw_api: Arc::new(MissingLibRaw),
+        ..deps()
+    });
+    let options = LinearOptions {
+        highlight: HighlightMode::Clip,
+        fixed_white: true,
+    };
+
+    let error = decoder
+        .decode_linear_with(
+            &DecodeRequest::new(r"Z:\does\not\exist.dng", 0),
+            options,
+            &CancelToken::new(),
+        )
+        .expect_err("the fake library cannot be opened");
+
+    assert_eq!(error.message(), "fake LibRaw");
+}
+
 fn fallback() -> LibRawPreviewFallback {
     LibRawPreviewFallback::new(Arc::new(UnreachableLibRaw), deps().memory_info)
 }
@@ -466,6 +506,9 @@ impl LibRawSession for OpenOnlySession {
         unreachable!()
     }
     fn set_highlight(&mut self, _: i32) -> bool {
+        unreachable!()
+    }
+    fn set_adjust_maximum_thr(&mut self, _: f32) -> bool {
         unreachable!()
     }
     fn pre_mul(&self, _: i32) -> Option<f32> {

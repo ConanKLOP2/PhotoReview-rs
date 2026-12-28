@@ -15,7 +15,9 @@ use pr_imaging::decoder_traits::{DecodeError, ImageDecoder, PlatformImageCodec};
 use pr_imaging::develop::{ProfileRefusal, ProfileState};
 use pr_imaging::factory::DecoderProvider;
 use pr_imaging::memory_headroom::MemoryInfoSource;
-use pr_imaging::raw_linear::{Denoise, DenoisedError, DenoisedSource, HighlightMode, LinearImage, LinearRawDecoder};
+use pr_imaging::raw_linear::{
+    Denoise, DenoisedError, DenoisedSource, HighlightMode, LinearImage, LinearOptions, LinearRawDecoder,
+};
 use pr_imaging_raw::dng_opcodes::read_lens_profile;
 use pr_imaging_raw::header_source::SourceRawHeaderSource;
 use pr_imaging_raw::{RawFormat, RawPreviewFallback};
@@ -187,6 +189,15 @@ impl LinearRawDecoder for ProfiledLinear {
         cancel: &CancelToken,
     ) -> Result<LinearImage, DecodeError> {
         self.sensor.decode_linear(request, highlight, cancel)
+    }
+
+    fn decode_linear_with(
+        &self,
+        request: &DecodeRequest,
+        options: LinearOptions,
+        cancel: &CancelToken,
+    ) -> Result<LinearImage, DecodeError> {
+        self.sensor.decode_linear_with(request, options, cancel)
     }
 
     fn lens_profile(&self, request: &DecodeRequest, width: i32, height: i32) -> ProfileState {

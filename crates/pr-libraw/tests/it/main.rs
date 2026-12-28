@@ -12,6 +12,7 @@ mod decoder_repair;
 mod full_decode_gate;
 mod full_decode_gate_watchdog;
 mod linear_decode;
+mod linear_options;
 mod measure_linear;
 mod memory_guard;
 mod mut_q10_gate_killers;
