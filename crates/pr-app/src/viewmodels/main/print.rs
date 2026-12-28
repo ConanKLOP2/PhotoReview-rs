@@ -11,10 +11,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc;
 
+use pr_core::catalog::types::is_video_path;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 
 use super::features::FeatureEvent;
+use super::selection::pictures_only;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::print::{
     Decision, LayoutKind, Output, PhotoProblem, PrintAsk, PrintBackend, PrintForm, PrintJob, PrintReport,
@@ -24,6 +26,7 @@ use crate::coordinators::reduced_picture::PhotoToPrint;
 use crate::coordinators::zoom_detail::catch_job;
 use crate::input::feature_keys::FeatureKey;
 use crate::localization::print_texts as texts;
+use crate::localization::video_texts;
 use crate::menus::model::{MenuItemKind, MenuItemModel};
 
 const OPEN_ID: &str = "Feature.File.Print.Open";
@@ -36,6 +39,8 @@ struct Running {
     cancel: CancelToken,
     /// Where the worker waits for the answer; taking it ends the wait.
     answer: RefCell<Option<mpsc::Sender<Option<Decision>>>>,
+    /// Videos left out of the job.
+    videos: usize,
 }
 
 #[derive(Default)]
@@ -205,6 +210,13 @@ impl MainViewModel {
         if selected.is_empty() && current.is_none() {
             return (ChangeSet::default(), None);
         }
+        let (pictures, videos) = pictures_only(selected.clone());
+        if pictures.is_empty() && videos > 0 {
+            return (self.show_videos_skipped(videos), None);
+        }
+        if selected.is_empty() && current.as_deref().is_some_and(is_video_path) {
+            return (self.refuse_video(), None);
+        }
         let shown = self.catalog.paths();
         let folder = current
             .as_deref()
@@ -216,11 +228,11 @@ impl MainViewModel {
             language: self.language(),
             settings,
             printer: self.features.print.printer.clone(),
-            photos: selected.len().max(1),
+            photos: pictures.len().max(1),
             sheet_photos: if selected.is_empty() {
-                shown.len()
+                pictures_only(shown.to_vec()).0.len()
             } else {
-                selected.len()
+                pictures.len()
             },
             folder,
         };
@@ -286,7 +298,7 @@ impl MainViewModel {
             ask.selected.clone()
         } else if settings.layout == LayoutKind::Contact {
             let code = self.language();
-            let question = texts::confirm_all(&code, ask.shown.len());
+            let question = texts::confirm_all(&code, pictures_only(ask.shown.to_vec()).0.len());
             if !self.dialog_service.show_confirmation(&texts::title(&code), &question) {
                 return (ChangeSet::default(), None);
             }
@@ -321,6 +333,7 @@ impl MainViewModel {
         output: Output,
         paths: Vec<String>,
     ) -> ChangeSet {
+        let (paths, videos) = pictures_only(paths);
         if paths.is_empty() {
             return ChangeSet::default();
         }
@@ -349,6 +362,7 @@ impl MainViewModel {
             id,
             cancel: cancel.clone(),
             answer: RefCell::new(Some(answer)),
+            videos,
         });
         let inbox = self.inbox.clone();
         let window_thread = std::thread::current().id();
@@ -488,27 +502,24 @@ impl MainViewModel {
     }
 
     fn finish_print_job(&mut self, id: u64, result: Result<PrintReport, PrintStop>) -> ChangeSet {
-        if !self
-            .features
-            .print
-            .running
-            .as_ref()
-            .is_some_and(|running| running.id == id)
-        {
+        let Some(running) = self.features.print.running.take_if(|running| running.id == id) else {
             return ChangeSet::default();
-        }
-        self.features.print.running = None;
+        };
         let code = self.language();
         let mut changes = match result {
             Ok(report) if report.pages == 0 => self.set_failure_status(&texts::nothing_printed(&code)),
             Ok(report) => {
-                let text = match &report.file {
+                let mut text = match &report.file {
                     Some(file) => {
                         let file = file.to_string_lossy();
                         texts::saved(&code, get_file_name(&file), report.left_out)
                     }
                     None => texts::printed(&code, report.pages, report.left_out),
                 };
+                if running.videos > 0 {
+                    text.push(' ');
+                    text.push_str(&video_texts::videos_skipped(&code, running.videos));
+                }
                 self.set_status_text(&text)
             }
             Err(PrintStop::Cancelled) => self.set_status_text(&texts::cancelled(&code)),

@@ -2,6 +2,7 @@
 //! Temporary photos and a fake exporter only. A held `PhotoReviewRs.Export` job is a photo still being exported.
 
 use crate::support;
+use crate::video_refusals::show_videos;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -14,7 +15,7 @@ use pr_app::coordinators::export::{
     JpegExporter,
 };
 use pr_app::localization::feature_texts::{self, ExportText, FeatureText};
-use pr_app::localization::{batch_export_texts, batch_texts, export_texts};
+use pr_app::localization::{batch_export_texts, batch_texts, export_texts, video_texts};
 use pr_app::menus::export::ExportMenuAction;
 use pr_app::viewmodels::main::{SelectKind, WorkspaceStore};
 use pr_app::workspace::layout::WorkspaceView;
@@ -225,6 +226,33 @@ fn one_question_then_every_selected_photo_is_exported_and_the_set_stays() {
     assert_eq!(rig.selected(), ["0.jpg", "1.jpg", "2.jpg"]);
     assert_eq!(rig.errors(), Vec::new());
     assert!(!rig.env.vm.is_exporting());
+}
+
+#[test]
+fn videos_of_the_selection_are_left_out_of_the_export_and_counted() {
+    let mut rig = Rig::with(EnvOptions::default(), &["0.jpg", "1.jpg", "2.mp4"]);
+    show_videos(&mut rig.env);
+    rig.env.vm.select_all_shown();
+    rig.env.settle();
+
+    rig.export();
+
+    assert_eq!(
+        rig.confirmations(),
+        [(
+            batch_export_texts::title("en"),
+            batch_export_texts::confirm("en", 2, 0, ExportFormat::Jpeg)
+        )]
+    );
+    assert_eq!(rig.exported(), ["0.jpg", "1.jpg"]);
+    assert_eq!(
+        rig.env.vm.status_text(),
+        format!(
+            "{} {}",
+            batch_export_texts::summary("en", 2, 0, 0),
+            video_texts::videos_skipped("en", 1)
+        )
+    );
 }
 
 #[test]

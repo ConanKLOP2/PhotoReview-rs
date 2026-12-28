@@ -2,6 +2,7 @@
 //! Rust-only, no C# counterpart.
 
 use crate::support;
+use crate::video_refusals::show_videos;
 
 use std::any::Any;
 use std::io::{self, Write};
@@ -16,6 +17,7 @@ use pr_app::coordinators::print::{
     PrintStop, PrintStore, Printer, PrinterJob, Printers, ProblemKind, QuestionForm, Target, run_print,
 };
 use pr_app::coordinators::reduced_picture::{PagePhotoSource, PagePicture, PhotoToPrint, ReducedPictureError};
+use pr_app::localization::{print_texts, video_texts};
 use pr_app::menus::model::MenuItemModel;
 use pr_app::viewmodels::main::{SelectKind, WorkspaceStore};
 use pr_core::abstractions::{FormLogic, FormValue, FormValues};
@@ -688,11 +690,15 @@ impl Rig {
         Self::with(env, Pictures::default())
     }
 
-    fn with(mut env: MainEnv, pictures: Pictures) -> Self {
+    fn with(env: MainEnv, pictures: Pictures) -> Self {
+        Self::with_files(env, pictures, &["a.jpg", "b.jpg", "c.jpg"])
+    }
+
+    fn with_files(mut env: MainEnv, pictures: Pictures, names: &[&str]) -> Self {
         let fakes = Fakes::new(pictures, FakePdf::default());
         let store = Arc::new(Store(Mutex::new(PrintSettings::default())));
         env.vm.set_print_backend(fakes.backend(), store.clone());
-        let (folder, files) = env.images("print", &["a.jpg", "b.jpg", "c.jpg"]);
+        let (folder, files) = env.images("print", names);
         env.open(&folder);
         Self {
             env,
@@ -803,6 +809,36 @@ fn the_selection_is_printed_in_place_of_the_current_photo() {
     rig.env.settle();
 
     assert_eq!(rig.printed(), selected);
+}
+
+#[test]
+fn a_video_of_the_selection_is_not_printed_and_is_counted() {
+    let mut env = MainEnv::new();
+    show_videos(&mut env);
+    let mut rig = Rig::with_files(env, Pictures::default(), &["a.jpg", "b.mp4", "c.jpg"]);
+    let workspace = WorkspaceSettings {
+        layout: LayoutChoice::Workspace,
+        ..WorkspaceSettings::default()
+    };
+    rig.env.vm.set_workspace_store(Arc::new(NoWorkspaceStore), workspace);
+    rig.env.settle();
+    for index in [1, 2] {
+        let epoch = rig.env.vm.folder_load_epoch();
+        rig.env.vm.select_photo(&rig.files[index], epoch, SelectKind::Toggle);
+        rig.env.settle();
+    }
+    assert_eq!(rig.env.vm.selected_count(), 3);
+
+    rig.print(&|_| {});
+    rig.env.settle();
+
+    assert_eq!(rig.printed(), ["a.jpg", "c.jpg"]);
+    let expected = format!(
+        "{} {}",
+        print_texts::printed("en", 2, 0),
+        video_texts::videos_skipped("en", 1)
+    );
+    assert_eq!(rig.env.vm.status_text(), expected);
 }
 
 #[test]

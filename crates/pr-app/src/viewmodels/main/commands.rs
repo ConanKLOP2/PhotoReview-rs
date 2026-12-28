@@ -18,6 +18,7 @@ use std::path::Path;
 use std::sync::PoisonError;
 
 use pr_core::abstractions::{SettingsTarget, UiAction};
+use pr_core::catalog::types::is_video_path;
 use pr_core::file_actions::types::UndoResult;
 use pr_core::file_actions::undo::UndoActionIdentity;
 use pr_core::model::{FileOperationType, ScalingQuality};
@@ -989,6 +990,10 @@ impl MainViewModel {
         let Some(shown) = self.current_file_path() else {
             return Ok(ChangeSet::default());
         };
+        // Rust-only: an editor of pictures gets no video.
+        if is_video_path(&shown) {
+            return Ok(self.refuse_video());
+        }
         let title = self.with_ctx(|ctx| ctx.texts.get("dialog.externalEditor.failedTitle"));
         if !self.file_system.file_exists(Path::new(&shown)) {
             let message = self.with_ctx(|ctx| {

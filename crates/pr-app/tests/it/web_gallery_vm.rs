@@ -2,6 +2,7 @@
 //! Rust-only, no C# counterpart.
 
 use crate::support;
+use crate::video_refusals::show_videos;
 
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -11,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, render_platform_image};
 use pr_app::coordinators::reduced_picture::{PagePhotoSource, PagePicture, PhotoToPrint, ReducedPictureError};
 use pr_app::localization::gallery_texts as texts;
+use pr_app::localization::video_texts;
 use pr_app::menus::model::MenuItemModel;
 use pr_app::viewmodels::main::{GalleryHost, SelectKind, WebGalleryDeps, WorkspaceStore};
 use pr_core::abstractions::{FormValue, FormValues};
@@ -351,6 +353,28 @@ fn a_selection_is_taken_without_a_question_and_left_out_photos_are_counted() {
         texts::ready("en", 2, "Trip"),
         texts::skipped("en", 1),
         texts::from_preview("en", 1)
+    );
+    assert_eq!(rig.env.vm.status_text(), expected);
+}
+
+#[test]
+fn a_video_of_the_selection_is_left_out_of_the_gallery_and_counted() {
+    let mut rig = Rig::new(&["a.jpg", "b.mp4", "c.jpg"]);
+    show_videos(&mut rig.env);
+    rig.select(&[1, 2]);
+    rig.answer("Trip", 0, false);
+
+    rig.create();
+
+    let asked: Vec<String> = lock(&rig.pages.asked)
+        .iter()
+        .map(|(photo, _)| MainEnv::leaf(&photo.path))
+        .collect();
+    assert_eq!(asked, ["a.jpg", "c.jpg"]);
+    let expected = format!(
+        "{} {}",
+        texts::ready("en", 2, "Trip"),
+        video_texts::videos_skipped("en", 1)
     );
     assert_eq!(rig.env.vm.status_text(), expected);
 }

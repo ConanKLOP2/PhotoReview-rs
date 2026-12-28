@@ -23,6 +23,7 @@ use pr_imaging::pixels::PixelBuffer;
 use serde_json::{Map, Value};
 
 use super::features::FeatureEvent;
+use super::selection::pictures_only;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::reduced_picture::{
     PagePhotoSource, PagePicture, PhotoToPrint, ReducedPictureError, is_plain_jpeg,
@@ -30,7 +31,7 @@ use crate::coordinators::reduced_picture::{
 use crate::coordinators::zoom_detail::catch_job;
 use crate::input::feature_keys::FeatureKey;
 use crate::localization::gallery_texts as texts;
-use crate::localization::is_vietnamese;
+use crate::localization::{is_vietnamese, video_texts};
 use crate::menus::model::{MenuItemKind, MenuItemModel};
 
 /// Start of every menu id of this feature.
@@ -134,6 +135,8 @@ struct Job {
     total: usize,
     /// Photos of collapsed stacks that were not taken.
     stacked: usize,
+    /// Videos left out of the gallery.
+    videos: usize,
 }
 
 #[derive(Debug, Default)]
@@ -661,16 +664,20 @@ impl MainViewModel {
         if self.web_gallery_refused() || !self.deferred.is_empty() {
             return self.show_operation_busy();
         }
-        let entries = if pending.selected.is_empty() {
-            let shown = self.catalog.paths();
-            let question = texts::all_shown(&code, shown.len());
+        let (entries, videos) = pictures_only(if pending.selected.is_empty() {
+            self.catalog.paths().to_vec()
+        } else {
+            pending.selected.clone()
+        });
+        if entries.is_empty() && videos > 0 {
+            return self.show_videos_skipped(videos);
+        }
+        if pending.selected.is_empty() {
+            let question = texts::all_shown(&code, entries.len());
             if !self.dialog_service.show_confirmation(&texts::name(&code), &question) {
                 return repaint();
             }
-            shown.to_vec()
-        } else {
-            pending.selected.clone()
-        };
+        }
         // The dialog ran a nested loop.
         if !unchanged(self) {
             return self.web_gallery_say(&texts::list_changed(&code), true);
@@ -704,13 +711,14 @@ impl MainViewModel {
             return repaint();
         }
         let title = values.text("title").unwrap_or_default().trim().to_owned();
-        self.web_gallery_run(ticket, &entries, title, chosen)
+        self.web_gallery_run(ticket, &entries, videos, title, chosen)
     }
 
     fn web_gallery_run(
         &mut self,
         ticket: u64,
         entries: &[String],
+        videos: usize,
         title: String,
         chosen: GallerySettings,
     ) -> ChangeSet {
@@ -744,6 +752,7 @@ impl MainViewModel {
             cancel: cancel.clone(),
             total,
             stacked,
+            videos,
         });
         // The pictures are decoded anew: the memory is needed.
         self.presenter.release_raw_sensor();
@@ -838,6 +847,7 @@ impl MainViewModel {
                     (skipped, texts::skipped as fn(&str, usize) -> String),
                     (previews, texts::from_preview),
                     (job.stacked, texts::stacked_left),
+                    (job.videos, video_texts::videos_skipped),
                 ] {
                     if count > 0 {
                         text.push(' ');

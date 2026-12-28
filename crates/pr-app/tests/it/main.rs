@@ -273,6 +273,7 @@ mod video_controller;
 mod video_controls;
 mod video_listing;
 mod video_playback;
+mod video_refusals;
 mod viewer_state;
 mod viewer_state_golden;
 mod viewer_state_kill_gap;

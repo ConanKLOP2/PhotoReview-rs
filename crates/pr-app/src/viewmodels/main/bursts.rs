@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use pr_core::catalog::types::is_video_path;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
@@ -310,6 +311,8 @@ impl MainViewModel {
                     .iter()
                     .filter(|entry| folded.contains(&ignore_case_key(entry.path()))),
             )
+            // A video is no shot of a burst.
+            .filter(|entry| !is_video_path(entry.path()))
             .map(|entry| BurstPhoto {
                 path: entry.path().to_owned(),
                 others: entry.capture_group.as_ref().map_or_else(Vec::new, |pair| {

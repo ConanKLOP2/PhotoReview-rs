@@ -51,6 +51,23 @@ pub fn photos_only(code: &str) -> String {
     fixed(code, "This command works on photos only.", "Lệnh này chỉ dùng cho ảnh.")
 }
 
+/// The refusal of a command for one photo.
+pub fn this_is_a_video(code: &str) -> String {
+    fixed(code, "This is a video", "Đây là video")
+}
+
+/// What a batch says about the videos it left out.
+pub fn videos_skipped(code: &str, videos: usize) -> String {
+    pick(
+        code,
+        || {
+            let noun = if videos == 1 { "video" } else { "videos" };
+            format!("{videos} {noun} skipped.")
+        },
+        || format!("Đã bỏ qua {videos} video."),
+    )
+}
+
 pub fn open_externally(code: &str) -> String {
     fixed(code, "Open in another program", "Mở bằng chương trình khác")
 }

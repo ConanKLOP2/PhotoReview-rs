@@ -4,12 +4,14 @@
 //! Grid and Loupe: Develop, Compare and Survey keep it and do not use it; Classic never has one. While it is live, a
 //! command for one photo acts on all of it (`batch`, `batch_rating`, `batch_collection`, `batch_export`) or is refused.
 
+use pr_core::catalog::types::is_video_path;
 use pr_core::metadata::XmpChange;
 use pr_core::text::eq_ignore_case;
 
 use super::state::{ChangeSet, MainProperty, MainViewModel};
 use super::workspace::workspace_change;
 use crate::input::shortcut_router::WorkspaceKeys;
+use crate::localization::video_texts;
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::edit::EditAction;
 use crate::viewmodels::selection::{ListStamp, SelectOp};
@@ -34,7 +36,32 @@ pub(super) enum PhotoCommand {
     ExternalEditor,
 }
 
+/// The pictures of `paths` in their order, and how many videos were left out.
+pub(super) fn pictures_only(paths: Vec<String>) -> (Vec<String>, usize) {
+    let all = paths.len();
+    let pictures: Vec<String> = paths.into_iter().filter(|path| !is_video_path(path)).collect();
+    let skipped = all - pictures.len();
+    (pictures, skipped)
+}
+
 impl MainViewModel {
+    /// The file on screen is a video: the commands for pictures do not act on it.
+    pub(crate) fn current_is_video(&self) -> bool {
+        self.current_file_path().is_some_and(|path| is_video_path(&path))
+    }
+
+    /// A command for one picture was given on a video.
+    pub(super) fn refuse_video(&mut self) -> ChangeSet {
+        let text = video_texts::this_is_a_video(&self.language());
+        self.set_failure_status(&text)
+    }
+
+    /// A batch had nothing but videos.
+    pub(super) fn show_videos_skipped(&mut self, videos: usize) -> ChangeSet {
+        let text = video_texts::videos_skipped(&self.language(), videos);
+        self.set_status_text(&text)
+    }
+
     /// Ctrl+click or Shift+click on a grid or filmstrip cell; `path` and `folder_epoch` are those of the cell. Nothing
     /// happens outside the Library Grid and Loupe, for another folder load or a photo that left, or while a folder load,
     /// keys or the Explorer order are pending; a range also waits for a pending filter or sort.

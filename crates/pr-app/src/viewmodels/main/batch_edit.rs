@@ -30,12 +30,13 @@ use pr_imaging::service::PreviewImageService;
 
 use super::edit::{with_auto_tone, with_grain_seed};
 use super::notify_move::SinkAction;
+use super::selection::pictures_only;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::{EditLook, EditSource};
 use crate::coordinators::file_action_gate::GateTurn;
 use crate::coordinators::raw_sensor::RawSensorBackend;
 use crate::coordinators::zoom_detail::catch_job;
-use crate::localization::{batch_edit_texts, batch_texts};
+use crate::localization::{batch_edit_texts, batch_texts, video_texts};
 use crate::menus::edit::EditAction;
 
 const WORKER: &str = "PhotoReviewRs.BatchEdit";
@@ -79,6 +80,8 @@ enum RunKind {
         photos: Vec<(String, String)>,
         database: bool,
         auto: bool,
+        /// Selected videos, which nothing is pasted to.
+        videos: usize,
     },
     Undo(PastedUndo),
 }
@@ -380,11 +383,15 @@ impl MainViewModel {
         if selected.is_empty() {
             return ChangeSet::default();
         }
+        let (pictures, videos) = pictures_only(selected.clone());
+        if pictures.is_empty() {
+            return self.show_videos_skipped(videos);
+        }
         let (epoch, list) = (self.folder_load_epoch, self.catalog.structural_version());
         let current = self.catalog.current().map(|entry| entry.path().to_owned());
         // Of the current capture, the member on screen.
         let shown = self.presented_path_of_current_entry();
-        let photos: Vec<(String, String)> = selected
+        let photos: Vec<(String, String)> = pictures
             .iter()
             .map(|entry| {
                 let is_current = current.as_deref().is_some_and(|path| eq_ignore_case(path, entry));
@@ -417,7 +424,12 @@ impl MainViewModel {
         let files: Vec<String> = photos.iter().map(|(_, file)| file.clone()).collect();
         let database = matches!(&change, Change::Lens(lens) if lens.database > 0);
         let auto = matches!(&change, Change::Auto(_));
-        let kind = RunKind::Apply { photos, database, auto };
+        let kind = RunKind::Apply {
+            photos,
+            database,
+            auto,
+            videos,
+        };
         if !auto {
             return self.start_edit_job(kind, move |cancel, _| {
                 write_change(source.as_ref(), &files, change, cancel)
@@ -583,7 +595,12 @@ impl MainViewModel {
         let same_folder = !self.is_closed && run.epoch == self.folder_load_epoch;
         let written = batch.updates.len();
         let (title, summary, again) = match run.kind {
-            RunKind::Apply { photos, database, auto } => {
+            RunKind::Apply {
+                photos,
+                database,
+                auto,
+                videos,
+            } => {
                 if batch.updates.is_empty() {
                     self.note_nothing_to_undo(run.ticket);
                 } else {
@@ -605,6 +622,10 @@ impl MainViewModel {
                     summary.push(' ');
                     summary.push_str(&self.edit_text(batch_edit_texts::lens_database_note));
                 }
+                if videos > 0 {
+                    summary.push(' ');
+                    summary.push_str(&self.edit_text(|code| video_texts::videos_skipped(code, videos)));
+                }
                 // D5: what failed is selected again, while the set of the key is still the selection.
                 let unsaved: Vec<String> = photos
                     .iter()
@@ -612,9 +633,10 @@ impl MainViewModel {
                     .map(|(entry, _)| entry.clone())
                     .collect();
                 let selected: Vec<String> = photos.into_iter().map(|(entry, _)| entry).collect();
-                let again =
-                    (!unsaved.is_empty() && unsaved.len() < selected.len() && self.selected_photos() == selected)
-                        .then_some(unsaved);
+                let again = (!unsaved.is_empty()
+                    && unsaved.len() < selected.len()
+                    && pictures_only(self.selected_photos()).0 == selected)
+                    .then_some(unsaved);
                 (title, summary, again)
             }
             RunKind::Undo(undo) => {

@@ -30,7 +30,9 @@ use crate::video::controller::{
 use crate::video::{
     FrameSlot, PauseHandle, PlayerEvent, PlayerEventSink, VideoFailure, VideoFrame, VideoInfo, VideoPlayer,
 };
+use crate::viewmodels::format::context::FormatContext;
 use crate::viewmodels::format::exif::{ExifLine, SEPARATOR, format_date_time, format_exif};
+use crate::viewmodels::format::status::format_file_size;
 
 /// The menu entry "Show videos".
 const SHOW_ID: &str = "Feature.Video.Show";
@@ -160,6 +162,38 @@ pub enum VideoEvent {
     OpenedExternally(Result<(), String>),
 }
 
+impl VideoBadge {
+    /// What the cell shows: the play glyph and, once it is read, the length.
+    pub fn text(&self) -> String {
+        match self.seconds {
+            Some(seconds) => format!("\u{25b6} {}", duration_text(Duration::from_secs(u64::from(seconds)))),
+            None => "\u{25b6}".to_owned(),
+        }
+    }
+}
+
+/// Length, frame rate, codec, recording date and file size of a video; a value it does not have is left out.
+fn video_facts(info: &VideoInfo, bytes: Option<i64>, ctx: &FormatContext<'_>) -> Vec<String> {
+    let mut parts = Vec::new();
+    if !info.duration.is_zero() {
+        parts.push(duration_text(info.duration));
+    }
+    if info.fps.is_finite() && info.fps > 0.0 {
+        let rate = crate::viewmodels::format::context::format_custom_fixed(info.fps, 2, ctx.numbers);
+        parts.push(format!("{rate} fps"));
+    }
+    if !info.codec.is_empty() {
+        parts.push(info.codec.clone());
+    }
+    if let Some(captured) = info.captured_local {
+        parts.push(format_date_time(captured, ctx));
+    }
+    if let Some(bytes) = bytes {
+        parts.push(format_file_size(bytes, ctx));
+    }
+    parts
+}
+
 /// `m:ss`, or `h:mm:ss` from one hour.
 fn duration_text(duration: Duration) -> String {
     let seconds = duration.as_secs();
@@ -200,14 +234,15 @@ impl MainViewModel {
         self.presenter.current_video()
     }
 
-    /// The photo information line of a video: name (when the settings show it), size, duration, frame rate, codec and
-    /// recording date.
+    /// The photo information line of a video: name (when the settings show it), size, duration, frame rate, codec,
+    /// recording date and file size.
     pub(super) fn video_info_text(&self) -> Option<String> {
         let (path, info) = self.current_video()?;
         let shown = self.presenter.current_photo_info()?;
         // The size is always part of it; the name only when the settings show names.
         let name = self.settings.current().exif_info_fields & ExifInfoFields::FILE_NAME;
         let fields = name | ExifInfoFields::DIMENSIONS;
+        let bytes = self.catalog.find(path).and_then(|entry| entry.length);
         Some(self.with_ctx(|ctx| {
             let line = ExifLine {
                 file_name: Some(get_file_name(path)),
@@ -219,22 +254,19 @@ impl MainViewModel {
                 raw_preview_height: 0,
             };
             let mut parts = vec![format_exif(fields, &line, ctx)];
-            if !info.duration.is_zero() {
-                parts.push(duration_text(info.duration));
-            }
-            if info.fps.is_finite() && info.fps > 0.0 {
-                let rate = crate::viewmodels::format::context::format_custom_fixed(info.fps, 2, ctx.numbers);
-                parts.push(format!("{rate} fps"));
-            }
-            if !info.codec.is_empty() {
-                parts.push(info.codec.clone());
-            }
-            if let Some(captured) = info.captured_local {
-                parts.push(format_date_time(captured, ctx));
-            }
+            parts.extend(video_facts(info, bytes, ctx));
             parts.retain(|part| !part.is_empty());
             parts.join(SEPARATOR)
         }))
+    }
+
+    /// The rows the Details panel adds for the video on screen, after its name and size; none for a photo.
+    pub(crate) fn video_detail_rows(&self) -> Vec<String> {
+        let Some((path, info)) = self.current_video() else {
+            return Vec::new();
+        };
+        let bytes = self.catalog.find(path).and_then(|entry| entry.length);
+        self.with_ctx(|ctx| video_facts(info, bytes, ctx))
     }
 
     /// A video was opened by its path while the switch is off: its folder lists videos.

@@ -65,9 +65,9 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
     let Some(info) = vm.presenter().shown_photo_info() else {
         return Snapshot::default();
     };
-    Snapshot {
-        rows: vm.with_ctx(|ctx| rows_of(&info, ctx)),
-    }
+    let mut rows = vm.with_ctx(|ctx| rows_of(&info, ctx));
+    rows.extend(vm.video_detail_rows());
+    Snapshot { rows }
 }
 
 pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
