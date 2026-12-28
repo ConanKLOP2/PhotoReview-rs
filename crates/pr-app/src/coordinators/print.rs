@@ -5,6 +5,8 @@
 //! RAW or prints below 150 dpi stops the job with a question before its page is sent. An answer to a question that
 //! offered both choices stands for the rest of the job; one that could only leave photos out stands for the photos
 //! that cannot be drawn. The printer job starts with the first page, so a cancel before it sends nothing.
+//!
+//! Which photos a page holds and how it is laid out is a `PagePlan`; a photo book runs the same job with its own.
 
 use std::any::Any;
 use std::io::{self, Write};
@@ -17,7 +19,7 @@ use pr_core::output::layout::{
     Fit, Layout, LayoutError, MAX_CAPTION_LINES, MAX_CONTACT_COLUMNS, MAX_CONTACT_ROWS, Margins, PackagePreset, Page,
     PageSpec, PaperSize, Rect, TextRole, arrange,
 };
-use pr_core::output::pdf::PdfWriter;
+use pr_core::output::pdf::{MAX_BYTES, PdfError, PdfWriter};
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_imaging::pixels::PixelBuffer;
@@ -873,6 +875,99 @@ pub type Ask<'a> = dyn FnMut(Vec<PhotoProblem>) -> Option<Decision> + 'a;
 /// Sends one page of the given size.
 type SendPage<'a> = dyn FnMut(&PixelBuffer, Rect) -> Result<(), PrintStop> + 'a;
 
+/// Which photos are on the next page of a job and how it is laid out: what printing and a photo book do differently.
+pub(crate) trait PagePlan {
+    /// The longest side the pictures are asked at.
+    fn side(&self, dpi: u32) -> Result<i32, PrintStop>;
+    /// The pages of the job; an estimate where only the pictures tell.
+    fn total(&self) -> usize;
+    /// How many photos from the next one it has to see before it can lay a page out.
+    fn lookahead(&self) -> usize;
+    /// The page that starts at photo `next`; `aspects` are those of the photos it saw.
+    fn page(&mut self, next: usize, aspects: &[f64]) -> Result<PlannedPage, PrintStop>;
+    /// The captions of the photos of a page, by their index on it; empty without captions.
+    fn captions(&self, source: &dyn CaptionSource, photos: &[PhotoToPrint]) -> Vec<String>;
+    /// The text of a title or page number slot of page `number` (from 1).
+    fn text(&self, role: TextRole, number: usize) -> Option<String>;
+}
+
+pub(crate) struct PlannedPage {
+    /// `None`: nothing is drawn for these photos.
+    pub page: Option<Page>,
+    /// The photos it takes; its slots name them from 0.
+    pub take: usize,
+    /// A photo of this page that is not drawn counts as left out.
+    pub counted: bool,
+    /// The page is sent even when none of its photos is drawn: it says something of its own. A job whose sent
+    /// pages show no photo at all makes nothing.
+    pub keep_without_photos: bool,
+}
+
+/// The pages of a print job.
+struct PrintPlan<'a> {
+    settings: &'a PrintSettings,
+    spec: PageSpec,
+    layout: Layout,
+    total: usize,
+}
+
+impl<'a> PrintPlan<'a> {
+    fn new(job: &'a PrintJob, printer: Option<&Printer>) -> Result<(Self, Rect), PrintStop> {
+        let settings = &job.settings;
+        let spec = page_spec(settings, printer).map_err(failed)?;
+        let sheet = spec.sheet().map_err(failed)?;
+        let plan = Self {
+            settings,
+            spec,
+            layout: settings.page_layout(),
+            total: job.photos.len().div_ceil(settings.per_page()),
+        };
+        Ok((plan, sheet))
+    }
+}
+
+impl PagePlan for PrintPlan<'_> {
+    fn side(&self, dpi: u32) -> Result<i32, PrintStop> {
+        picture_side(&self.spec, self.layout, dpi).map_err(failed)
+    }
+
+    fn total(&self) -> usize {
+        self.total
+    }
+
+    fn lookahead(&self) -> usize {
+        self.settings.per_page()
+    }
+
+    fn page(&mut self, _next: usize, aspects: &[f64]) -> Result<PlannedPage, PrintStop> {
+        let pages = arrange(&self.spec, self.layout, aspects).map_err(failed)?;
+        Ok(PlannedPage {
+            page: pages.into_iter().next(),
+            take: aspects.len(),
+            counted: true,
+            keep_without_photos: false,
+        })
+    }
+
+    fn captions(&self, source: &dyn CaptionSource, photos: &[PhotoToPrint]) -> Vec<String> {
+        if self.settings.layout != LayoutKind::Contact {
+            return Vec::new();
+        }
+        let wanted = self.settings.wanted();
+        photos
+            .iter()
+            .map(|photo| {
+                let facts = source.facts(&photo.path, wanted);
+                caption(self.settings, get_file_name(&photo.path), &facts)
+            })
+            .collect()
+    }
+
+    fn text(&self, _role: TextRole, _number: usize) -> Option<String> {
+        None
+    }
+}
+
 /// Runs the job. `progress` gets the page that is being made and the number of pages.
 pub fn run_print(
     job: &PrintJob,
@@ -886,22 +981,25 @@ pub fn run_print(
             let mut device = backend.printers.open(printer);
             let mut started = false;
             let dpi = printer.dpi.clamp(1, MAX_PRINTER_DPI);
-            let made = make_pages(
-                job,
-                Some(printer),
-                dpi,
-                backend,
-                cancel,
-                progress,
-                ask,
-                &mut |pixels, _| {
-                    if !started {
-                        device.start(JOB_TITLE)?;
-                        started = true;
-                    }
-                    device.page(pixels)
-                },
-            );
+            let made = PrintPlan::new(job, Some(printer)).and_then(|(mut plan, sheet)| {
+                make_pages(
+                    &job.photos,
+                    &mut plan,
+                    sheet,
+                    dpi,
+                    backend,
+                    cancel,
+                    progress,
+                    ask,
+                    &mut |pixels, _| {
+                        if !started {
+                            device.start(JOB_TITLE)?;
+                            started = true;
+                        }
+                        device.page(pixels)
+                    },
+                )
+            });
             let ended = made.and_then(|report| {
                 if started {
                     check(cancel)?;
@@ -915,31 +1013,84 @@ pub fn run_print(
             ended
         }
         Output::Pdf { folder, stem } => {
-            let mut file = backend.pdf.create().map_err(failed)?;
-            let mut report = {
-                let mut writer = PdfWriter::begin(file.writer(), stem).map_err(failed)?;
-                let dpi = job.settings.dpi;
-                let report = make_pages(job, None, dpi, backend, cancel, progress, ask, &mut |pixels, sheet| {
-                    let jpeg = backend
-                        .composer
-                        .jpeg(pixels, PDF_JPEG_QUALITY)
-                        .map_err(PrintStop::Failed)?;
-                    let width = u32::try_from(pixels.width()).unwrap_or(0);
-                    let height = u32::try_from(pixels.height()).unwrap_or(0);
-                    writer.page(sheet.w, sheet.h, &jpeg, width, height).map_err(failed)
-                })?;
-                if report.pages == 0 {
-                    return Ok(report);
-                }
-                writer.finish().map_err(failed)?;
-                report
+            let (mut plan, sheet) = PrintPlan::new(job, None)?;
+            let pdf = PdfJob {
+                photos: &job.photos,
+                sheet,
+                dpi: job.settings.dpi,
+                folder,
+                stem,
+                title: stem,
+                limit: MAX_BYTES,
             };
-            check(cancel)?;
-            let path = file.publish(folder, &|attempt| Some(pdf_name(stem, attempt)), cancel)?;
-            report.file = Some(path);
-            Ok(report)
+            run_pdf(&pdf, &mut plan, backend, cancel, progress, ask, &mut false)
         }
     }
+}
+
+/// The PDF file a job makes.
+pub(crate) struct PdfJob<'a> {
+    pub photos: &'a [PhotoToPrint],
+    pub sheet: Rect,
+    pub dpi: u32,
+    pub folder: &'a Path,
+    pub stem: &'a str,
+    pub title: &'a str,
+    /// The largest file written.
+    pub limit: u64,
+}
+
+/// Writes the pages to a temporary file and publishes it as a new file; a job without a page publishes none.
+/// `full` is set when the job stopped because the file would pass its size limit.
+pub(crate) fn run_pdf(
+    job: &PdfJob<'_>,
+    plan: &mut dyn PagePlan,
+    backend: &PrintBackend,
+    cancel: &CancelToken,
+    progress: &dyn Fn(usize, usize),
+    ask: &mut Ask<'_>,
+    full: &mut bool,
+) -> Result<PrintReport, PrintStop> {
+    let mut file = backend.pdf.create().map_err(failed)?;
+    let mut report = {
+        let mut writer = PdfWriter::begin_with_limit(file.writer(), job.title, job.limit)
+            .map_err(|error| pdf_failed(&error, full))?;
+        let report = make_pages(
+            job.photos,
+            plan,
+            job.sheet,
+            job.dpi,
+            backend,
+            cancel,
+            progress,
+            ask,
+            &mut |pixels, sheet| {
+                let jpeg = backend
+                    .composer
+                    .jpeg(pixels, PDF_JPEG_QUALITY)
+                    .map_err(PrintStop::Failed)?;
+                let width = u32::try_from(pixels.width()).unwrap_or(0);
+                let height = u32::try_from(pixels.height()).unwrap_or(0);
+                writer
+                    .page(sheet.w, sheet.h, &jpeg, width, height)
+                    .map_err(|error| pdf_failed(&error, full))
+            },
+        )?;
+        if report.pages == 0 {
+            return Ok(report);
+        }
+        writer.finish().map_err(failed)?;
+        report
+    };
+    check(cancel)?;
+    let path = file.publish(job.folder, &|attempt| Some(pdf_name(job.stem, attempt)), cancel)?;
+    report.file = Some(path);
+    Ok(report)
+}
+
+fn pdf_failed(error: &PdfError, full: &mut bool) -> PrintStop {
+    *full |= matches!(error, PdfError::TooLarge);
+    failed(error)
 }
 
 fn failed(error: impl std::fmt::Display) -> PrintStop {
@@ -992,8 +1143,9 @@ pub fn caption(settings: &PrintSettings, name: &str, facts: &CaptionFacts) -> St
 
 #[allow(clippy::too_many_arguments)] // The parts of one job; a struct would only rename them.
 fn make_pages(
-    job: &PrintJob,
-    printer: Option<&Printer>,
+    all: &[PhotoToPrint],
+    plan: &mut dyn PagePlan,
+    sheet: Rect,
     dpi: u32,
     backend: &PrintBackend,
     cancel: &CancelToken,
@@ -1001,59 +1153,64 @@ fn make_pages(
     ask: &mut Ask<'_>,
     send: &mut SendPage<'_>,
 ) -> Result<PrintReport, PrintStop> {
-    let settings = &job.settings;
-    let layout = settings.page_layout();
-    let spec = page_spec(settings, printer).map_err(failed)?;
-    let sheet = spec.sheet().map_err(failed)?;
-    let per_page = settings.per_page();
-    let total = job.photos.len().div_ceil(per_page);
     let mut dpi = dpi.max(1);
     let mut decision = None;
     // The user agreed to go on without photos that cannot be drawn; nothing else was offered then.
     let mut without_undrawable = false;
     let mut report = PrintReport::default();
-    for (number, photos) in job.photos.chunks(per_page).enumerate() {
+    let mut pictured = false;
+    // The pictures made for the photos from `next` on.
+    let mut loaded = Vec::new();
+    // A photo that comes again right after itself (the cover of a book) is decoded once.
+    let mut again_next: Option<Result<PagePicture, ReducedPictureError>> = None;
+    let mut next = 0;
+    let mut number = 0;
+    while next < all.len() {
         check(cancel)?;
-        progress(number + 1, total);
-        let side = picture_side(&spec, layout, dpi).map_err(failed)?;
-        let mut pictures = Vec::with_capacity(photos.len());
-        for photo in photos {
+        number += 1;
+        progress(number, plan.total().max(number));
+        let side = plan.side(dpi)?;
+        let wanted = plan.lookahead().clamp(1, all.len() - next);
+        while loaded.len() < wanted {
             check(cancel)?;
-            let picture = backend.pictures.picture(photo, side, cancel);
+            let at = next + loaded.len();
+            let Some(photo) = all.get(at) else {
+                break;
+            };
+            let picture = match again_next.take() {
+                Some(picture) => picture,
+                None => backend.pictures.picture(photo, side, cancel),
+            };
             if matches!(picture, Err(ReducedPictureError::Canceled)) {
                 return Err(PrintStop::Cancelled);
             }
-            pictures.push(picture);
+            if all.get(at + 1).is_some_and(|following| following == photo) {
+                again_next = Some(picture.clone());
+            }
+            loaded.push(picture);
         }
-        let aspects: Vec<f64> = pictures
+        let aspects: Vec<f64> = loaded
             .iter()
             .map(|picture| match picture {
                 Ok(picture) => f64::from(picture.original_width) / f64::from(picture.original_height.max(1)),
                 Err(_) => 1.0,
             })
             .collect();
-        let pages = arrange(&spec, layout, &aspects).map_err(failed)?;
-        let Some(page) = pages.first() else {
+        let planned = plan.page(next, &aspects)?;
+        let take = planned.take.clamp(1, loaded.len().max(1));
+        let pictures: Vec<_> = loaded.drain(..take.min(loaded.len())).collect();
+        let photos = all.get(next..next + pictures.len()).unwrap_or_default();
+        next += take;
+        let Some(page) = planned.page else {
             continue;
         };
-        let wanted = settings.wanted();
-        let captions: Vec<String> = if settings.layout == LayoutKind::Contact {
-            photos
-                .iter()
-                .map(|photo| {
-                    let facts = backend.captions.facts(&photo.path, wanted);
-                    caption(settings, get_file_name(&photo.path), &facts)
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let captions = plan.captions(&*backend.captions, photos);
 
         let mut left = vec![false; photos.len()];
         let drawn = loop {
             let drawn = backend.composer.compose(
                 sheet,
-                page,
+                &page,
                 dpi,
                 &mut |index, _| match pictures.get(index) {
                     Some(picture) if left.get(index) == Some(&false) => picture.clone(),
@@ -1061,7 +1218,8 @@ fn make_pages(
                 },
                 &|role| match role {
                     TextRole::Caption(index) if left.get(index) == Some(&false) => captions.get(index).cloned(),
-                    _ => None,
+                    TextRole::Caption(_) => None,
+                    TextRole::Title | TextRole::PageNumber => plan.text(role, report.pages + 1),
                 },
                 cancel,
             );
@@ -1127,12 +1285,20 @@ fn make_pages(
 
         // A photo that was left out reports as failed too.
         let missing = drawn.photos.iter().filter(|photo| photo.failed.is_some()).count();
-        report.left_out += missing;
-        if missing < drawn.photos.len() {
+        if planned.counted {
+            report.left_out += missing;
+        }
+        let shows_photo = missing < drawn.photos.len();
+        if shows_photo || planned.keep_without_photos {
             check(cancel)?;
             send(&drawn.pixels, sheet)?;
             report.pages += 1;
+            pictured |= shows_photo;
         }
+    }
+    // A title alone is not a book.
+    if !pictured {
+        report.pages = 0;
     }
     Ok(report)
 }

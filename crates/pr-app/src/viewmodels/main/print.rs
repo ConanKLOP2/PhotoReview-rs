@@ -118,6 +118,11 @@ impl MainViewModel {
         );
     }
 
+    /// The parts of printing, which a photo book is made with too.
+    pub(super) fn print_backend(&self) -> Option<PrintBackend> {
+        self.features.print.backend.clone()
+    }
+
     pub(super) fn print_idle(&self) -> bool {
         let state = &self.features.print;
         let loading = state.store.is_some() && state.settings.is_none();

@@ -183,6 +183,7 @@ mod overlay_panel;
 mod overlay_status_toolbar;
 mod overlay_text;
 mod pan_layout_simplification;
+mod photo_book_vm;
 mod photo_commands_with_selection;
 mod photo_selection;
 mod pointer_click_zoom;
