@@ -8,6 +8,8 @@ use pr_core::sync::CancelToken;
 use crate::decode_types::DecodeRequest;
 use crate::decoder_traits::DecodeError;
 use crate::develop::ProfileState;
+use crate::develop::camera_profile::read_profile;
+use pr_core::camera_profile::CameraProfile;
 
 /// What the decoder does with highlights where some, but not all, colour channels are clipped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -30,7 +32,31 @@ pub struct LinearOptions {
 /// The `NotSupported` text of a decoder that cannot keep the white level fixed.
 pub const FIXED_WHITE_UNAVAILABLE_MESSAGE: &str = "This RAW decoder cannot keep the white level fixed.";
 
-/// A demosaiced RAW photo in linear light, sRGB primaries, camera white balance, orientation applied.
+/// The `NotSupported` text of a decoder that cannot give the colours of the camera itself.
+pub const CAMERA_SPACE_UNAVAILABLE_MESSAGE: &str = "This RAW decoder cannot give the camera colours a profile needs.";
+
+/// The `NotSupported` text of a DNG this app wrote asked for the colours of the camera: its samples are sRGB already,
+/// although it names the camera of its source.
+pub const OWN_DNG_CAMERA_SPACE_MESSAGE: &str = "This DNG holds sRGB colours, so a camera profile does not apply.";
+
+/// Why a photo is not developed with its camera profile: the file in the blob store cannot be used.
+pub const CAMERA_PROFILE_LOST: &str = "the camera profile of this edit is missing or damaged";
+/// The stored noise reduction picture is in sRGB and cannot be mixed into camera colours.
+pub const CAMERA_PROFILE_WITH_NOISE: &str = "a camera profile and AI noise reduction cannot be on together";
+/// The start of the reason for a profile of another camera; the two cameras follow.
+pub const CAMERA_PROFILE_OTHER: &str = "the camera profile is for another camera: ";
+
+/// What belongs to sensor data in the colours of the camera ([`LinearRawDecoder::decode_camera`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CameraTag {
+    /// The white balance multipliers of the camera, red, green, blue.
+    pub multipliers: [f32; 3],
+    pub make: String,
+    pub model: String,
+}
+
+/// A demosaiced RAW photo in linear light, sRGB primaries, camera white balance, orientation applied. The one of
+/// [`LinearRawDecoder::decode_camera`] has the primaries of the camera instead.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LinearImage {
     /// Pixels per row.
@@ -79,6 +105,19 @@ pub trait DenoisedSource: Send + Sync {
         highlight: HighlightMode,
         cancel: &CancelToken,
     ) -> Result<(), DenoisedError>;
+
+    /// The bytes of the stored camera profile `key`. Reads a file: call it on a worker only.
+    fn profile_bytes(&self, _key: BlobKey) -> Result<Vec<u8>, String> {
+        Err(CAMERA_PROFILE_LOST.to_owned())
+    }
+}
+
+/// The camera profile `key` of `source`, or [`CAMERA_PROFILE_LOST`]. Reads a file: call it on a worker only.
+pub fn load_camera_profile(source: Option<&dyn DenoisedSource>, key: BlobKey) -> Result<CameraProfile, String> {
+    source
+        .and_then(|source| source.profile_bytes(key).ok())
+        .and_then(|bytes| read_profile(&bytes).ok())
+        .ok_or_else(|| CAMERA_PROFILE_LOST.to_owned())
 }
 
 /// A decoder that can give the sensor data of a RAW file.
@@ -109,6 +148,22 @@ pub trait LinearRawDecoder: Send + Sync {
             });
         }
         self.decode_linear(request, options.highlight, cancel)
+    }
+
+    /// [`Self::decode_linear`] without the colour matrix of the camera, for a camera profile: the samples are white
+    /// balanced camera values, and the tag says which camera and which white balance. A decoder that does not override
+    /// this answers `Err(DecodeError::NotSupported)`.
+    fn decode_camera(
+        &self,
+        _request: &DecodeRequest,
+        _highlight: HighlightMode,
+        _cancel: &CancelToken,
+    ) -> Result<(LinearImage, CameraTag), DecodeError> {
+        Err(DecodeError::NotSupported {
+            message: CAMERA_SPACE_UNAVAILABLE_MESSAGE.to_owned(),
+            user_text: None,
+            inner_hresult: None,
+        })
     }
 
     /// The lens profile the file of `request` carries, for its decoded `width` x `height` picture. Reads the header of

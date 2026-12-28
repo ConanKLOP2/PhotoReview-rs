@@ -112,6 +112,7 @@ fn note_name(code: &str, note: ExportNote) -> String {
         ExportNote::Size => ("longest side", "giới hạn cạnh dài"),
         ExportNote::Watermark => ("watermark", "watermark"),
         ExportNote::NoHighlights => ("HDR highlights", "vùng sáng HDR"),
+        ExportNote::CameraProfile => ("camera profile", "hồ sơ máy ảnh"),
     };
     pick(code, english, vietnamese)
 }

@@ -762,3 +762,28 @@ fn a_cancelled_merge_writes_no_store() {
     assert!(report.parts.is_empty());
     assert!(b.files().iter().all(Option::is_none));
 }
+
+#[test]
+fn a_camera_profile_goes_with_its_edit() {
+    let root = TempRoot::new("backup");
+    let (a, b) = (Profile::new(&root, "a"), Profile::new(&root, "b"));
+    let key = a.blobs().put_profile(b"profile bytes").expect("profile");
+    let mut edit = recipe(10);
+    edit.raw = RawRecipe {
+        source: 1,
+        camera_profile: Some(key),
+        ..RawRecipe::default()
+    };
+    a.edits().save(ONE, print(1), &edit).expect("save");
+    let folder = a.backup(&root);
+
+    let report = b.merge(&folder, None);
+
+    assert_eq!(report.missing_files, 0);
+    assert_eq!(b.blobs().get_profile(key).expect("profile"), b"profile bytes");
+
+    // Gone before the next backup: it is counted as not copied.
+    fs::remove_file(a.blobs().path(key)).expect("remove");
+    let again = export(&disk(), &a.paths, &root.path().join("chosen"), now()).expect("export");
+    assert_eq!(again.missing_files, 1);
+}

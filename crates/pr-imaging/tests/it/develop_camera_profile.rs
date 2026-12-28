@@ -2,9 +2,10 @@
 //! synthetic and built here.
 
 use pr_core::camera_profile::{CameraProfile, matches_camera};
+use pr_imaging::develop::Look;
 use pr_imaging::develop::camera_profile::{MAX_PROFILE_BYTES, ProfileError, ProfileTransform, read_profile};
-use pr_imaging::develop::raw_base::{RawRecipe, make_base};
-use pr_imaging::raw_linear::LinearImage;
+use pr_imaging::develop::raw_base::{RawBaseError, RawRecipe, make_base, make_profiled_base, make_profiled_base16};
+use pr_imaging::raw_linear::{CameraTag, LinearImage};
 
 type Matrix = [[f64; 3]; 3];
 
@@ -484,4 +485,52 @@ fn the_camera_of_the_profile_is_compared_with_the_usual_spellings() {
     assert!(matches_camera(&profile("Sony ILCE-7M3"), "Canon", "ILCE-7M3").is_err());
     assert!(matches_camera(&profile("Sony ILCE-7M3"), "SONY", "").is_err());
     assert!(matches_camera(&Dcp::camera(SRGB_CAMERA).read(), "SONY", "ILCE-7M3").is_err());
+}
+
+#[test]
+fn a_profiled_base_of_an_srgb_camera_equals_the_base_without_a_profile() {
+    let profile = Dcp::camera(SRGB_CAMERA).text(50708, "Maker Model 1").read();
+    let camera = CameraTag {
+        multipliers: [1.0; 3],
+        make: "Maker".to_owned(),
+        model: "Model 1".to_owned(),
+    };
+    let recipe = RawRecipe {
+        source: 1,
+        exposure: 50,
+        temperature: 20,
+        ..RawRecipe::default()
+    };
+    let image = LinearImage {
+        width: 6,
+        height: 1,
+        rgb: COLOURS.concat(),
+        scale: 1.0,
+    };
+
+    let plain = make_base(&image, &recipe, 6).expect("base");
+    let profiled = make_profiled_base(&image, &camera, &recipe, &profile, 6).expect("profiled");
+    for (&got, &want) in profiled
+        .bytes()
+        .expect("bytes")
+        .iter()
+        .zip(plain.bytes().expect("bytes"))
+    {
+        close(got, want, 2);
+    }
+    let look = Look {
+        raw: recipe,
+        ..Look::default()
+    };
+    let deep = make_profiled_base16(image.clone(), &camera, &look, &profile).expect("16 bit");
+    assert_eq!((deep.width(), deep.height()), (6, 1));
+
+    let other = CameraTag {
+        model: "Model 2".to_owned(),
+        ..camera
+    };
+    assert!(matches!(
+        make_profiled_base(&image, &other, &recipe, &profile, 6),
+        Err(RawBaseError::Camera(_))
+    ));
 }

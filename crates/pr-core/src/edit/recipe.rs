@@ -620,6 +620,9 @@ pub struct RawRecipe {
     pub recovery: i32,
     /// 1: the lens profile inside the file is applied. No preset and no paste carries it.
     pub profile: i32,
+    /// The camera profile (DCP) the photo is developed with: the file in `edit-blobs`, which also holds its name and
+    /// copyright. No preset and no paste carries it.
+    pub camera_profile: Option<BlobKey>,
 }
 
 impl RawRecipe {
@@ -637,6 +640,7 @@ impl RawRecipe {
             tint: self.tint.clamp(-SLIDER_LIMIT, SLIDER_LIMIT),
             recovery: self.recovery.clamp(0, RAW_RECOVERY_LIMIT),
             profile: self.profile.clamp(0, 1),
+            camera_profile: self.camera_profile,
         }
     }
 

@@ -10,7 +10,8 @@
 //!
 //! A RAW developed from its sensor data is decoded in full here and never exported from its preview: without the decoder,
 //! or when it fails, the export is refused. So is one whose edit asks for a lens profile the file does not give, or for the
-//! correction of the lens database when that has no profile for the photo now.
+//! correction of the lens database when that has no profile for the photo now, and so is one whose camera profile is
+//! missing, damaged or of another camera: it is never exported with another colour.
 //!
 //! Several requests of one photo (the versions of its edits) are rendered from one decoded picture; when there is no
 //! memory for a second full-size buffer, the photo is read again for each.
@@ -31,6 +32,7 @@ use pr_app::coordinators::export::{
 use pr_app::coordinators::lens_lookup::{LensAnswers, LensFound, LensRefusal};
 use pr_app::misc::app_log::AppLog;
 use pr_core::abstractions::{FileSystem, SourceReadPriority};
+use pr_core::camera_profile::CameraProfile;
 use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_raw_path};
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::Watermark;
@@ -39,11 +41,16 @@ use pr_core::metadata::{TextValues, XmpError, export_sidecar_text, merge_export_
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest, PlatformImage, SourceBytes};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
-use pr_imaging::develop::raw_base::{make_base, make_base16, reduce_rgb16, sensor_values_only};
+use pr_imaging::develop::raw_base::{
+    RawBaseError, make_base, make_base16, make_profiled_base, make_profiled_base16, reduce_rgb16, sensor_values_only,
+};
 use pr_imaging::develop::render::{LookError, render_look_owned};
 use pr_imaging::develop::{LensProfile, Look, ProfileState, RawRecipe, RenderScale};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
-use pr_imaging::raw_linear::{Denoise, DenoisedError, DenoisedSource, HighlightMode, LinearImage, LinearRawDecoder};
+use pr_imaging::raw_linear::{
+    CAMERA_PROFILE_WITH_NOISE, CAMERA_SPACE_UNAVAILABLE_MESSAGE, CameraTag, Denoise, DenoisedError, DenoisedSource,
+    HighlightMode, LinearImage, LinearRawDecoder, load_camera_profile,
+};
 use pr_imaging::service::{PreviewImage, PreviewImageService};
 use pr_imaging::watermark::{WatermarkRaster, stamp, stamp16};
 use pr_platform_win::wic::export::{
@@ -332,6 +339,30 @@ fn check(cancel: &CancelToken) -> Result<(), ExportFailure> {
     }
 }
 
+fn base_failure(error: RawBaseError) -> ExportFailure {
+    match error {
+        RawBaseError::Camera(_) => ExportFailure::CameraProfile(error.to_string()),
+        other => ExportFailure::Process(other.to_string()),
+    }
+}
+
+/// The 8-bit base of the sensor data: with `profile` for data in the colours of the camera.
+fn base_of(
+    image: &LinearImage,
+    camera: Option<&CameraTag>,
+    recipe: &RawRecipe,
+    profile: Option<&CameraProfile>,
+) -> Result<PixelBuffer, ExportFailure> {
+    match profile {
+        None => make_base(image, recipe, i64::MAX),
+        Some(profile) => {
+            let camera = camera.ok_or_else(|| ExportFailure::Decode(CAMERA_SPACE_UNAVAILABLE_MESSAGE.to_owned()))?;
+            make_profiled_base(image, camera, recipe, profile, i64::MAX)
+        }
+    }
+    .map_err(base_failure)
+}
+
 fn decode_failure(error: DecodeError) -> ExportFailure {
     match error {
         DecodeError::Canceled => ExportFailure::Canceled,
@@ -520,24 +551,47 @@ impl WicJpegExporter {
         Ok((image, bytes, preview_only))
     }
 
+    /// The camera profile of `look`, read from the blob store. Refused beside a denoised picture, which is in sRGB.
+    fn camera_profile_of(&self, look: &Look) -> Result<Option<CameraProfile>, ExportFailure> {
+        let Some(key) = look.raw.camera_profile else {
+            return Ok(None);
+        };
+        if Denoise::visible(look.noise).is_some() {
+            return Err(ExportFailure::CameraProfile(CAMERA_PROFILE_WITH_NOISE.to_owned()));
+        }
+        load_camera_profile(self.denoised.as_deref(), key)
+            .map(Some)
+            .map_err(ExportFailure::CameraProfile)
+    }
+
     /// The sensor data of the RAW at `path` with the picture of `noise` mixed in, with the decoder and the request
-    /// that read it. Both depths of an export get their data here.
+    /// that read it. Both depths of an export get their data here. `camera`: in the colours of the camera, for a
+    /// camera profile; the tag is then given too.
     fn decode_sensor(
         &self,
         path: &str,
         noise: Option<Denoise>,
+        camera: bool,
         cancel: &CancelToken,
-    ) -> Result<(&dyn LinearRawDecoder, DecodeRequest, LinearImage), ExportFailure> {
+    ) -> Result<(&dyn LinearRawDecoder, DecodeRequest, LinearImage, Option<CameraTag>), ExportFailure> {
         let linear = self
             .linear
             .as_ref()
             .filter(|_| is_raw_path(path))
             .ok_or_else(|| ExportFailure::Decode("no decoder for the sensor data of this photo".to_owned()))?;
         let request = DecodeRequest::with_box(path, DecodeBox::UNBOUNDED).with_priority(SourceReadPriority::Viewer);
-        let decoded = linear.decode_linear(&request, HighlightMode::Blend, cancel);
+        let decoded = if camera {
+            linear
+                .decode_camera(&request, HighlightMode::Blend, cancel)
+                .map(|(image, tag)| (image, Some(tag)))
+        } else {
+            linear
+                .decode_linear(&request, HighlightMode::Blend, cancel)
+                .map(|image| (image, None))
+        };
         // A cancel wins over whatever the decode ended with.
         check(cancel)?;
-        let mut image = decoded.map_err(decode_failure).map_err(|failure| {
+        let (mut image, tag) = decoded.map_err(decode_failure).map_err(|failure| {
             if matches!(failure, ExportFailure::Decode(_)) && !self.file_system.file_exists(Path::new(path)) {
                 ExportFailure::PhotoMissing
             } else {
@@ -556,7 +610,7 @@ impl WicJpegExporter {
                 }
             })?;
         }
-        Ok((&**linear, request, image))
+        Ok((&**linear, request, image, tag))
     }
 
     /// The full-size base of a RAW developed with the sensor values and denoised picture of `look`, the bytes of the file
@@ -570,9 +624,10 @@ impl WicJpegExporter {
         cancel: &CancelToken,
     ) -> Result<ReadPixels, ExportFailure> {
         let recipe = &look.raw;
-        let (linear, request, image) = self.decode_sensor(path, look.noise, cancel)?;
+        let camera_profile = self.camera_profile_of(look)?;
+        let (linear, request, image, tag) = self.decode_sensor(path, look.noise, camera_profile.is_some(), cancel)?;
         let profile = sensor_profile(linear, &request, &image, recipe)?;
-        let base = make_base(&image, recipe, i64::MAX).map_err(|error| ExportFailure::Process(error.to_string()))?;
+        let base = base_of(&image, tag.as_ref(), recipe, camera_profile.as_ref())?;
         drop(image);
         check(cancel)?;
         let bytes = if keep_file {
@@ -946,7 +1001,8 @@ impl WicJpegExporter {
         stage(ExportStage::Reading);
         check(cancel)?;
         let sidecar = self.sidecar_texts(path)?;
-        let (_, _, image) = self.decode_sensor(path, request.edit.noise, cancel)?;
+        let camera_profile = self.camera_profile_of(&request.edit)?;
+        let (_, _, image, tag) = self.decode_sensor(path, request.edit.noise, camera_profile.is_some(), cancel)?;
         let source = self.bytes_of(path, request.version.is_some())?;
         Self::check_picture(&source, std::slice::from_ref(request))?;
         let exif = self.exif_of(path, &sidecar, &source)?;
@@ -954,7 +1010,16 @@ impl WicJpegExporter {
 
         stage(ExportStage::Processing);
         check(cancel)?;
-        let mut picture = make_base16(image, &request.edit).map_err(process_failure)?;
+        let mut picture = match &camera_profile {
+            None => make_base16(image, &request.edit),
+            Some(profile) => {
+                let camera = tag
+                    .as_ref()
+                    .ok_or_else(|| ExportFailure::Decode(CAMERA_SPACE_UNAVAILABLE_MESSAGE.to_owned()))?;
+                make_profiled_base16(image, camera, &request.edit, profile)
+            }
+        }
+        .map_err(base_failure)?;
         check(cancel)?;
         let side = request.options.longest_side;
         if let Some((width, height)) = fit_longest_side(picture.width(), picture.height(), side) {

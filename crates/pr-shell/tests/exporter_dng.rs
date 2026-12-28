@@ -12,6 +12,7 @@ use pr_app::coordinators::export::{
     JpegExporter,
 };
 use pr_core::abstractions::FileSystem;
+use pr_core::edit::blob_store::BlobKey;
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::{Watermark, WatermarkAnchor, WatermarkSource};
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape, Spot, SpotMode};
@@ -473,6 +474,18 @@ fn the_notes_name_what_the_file_does_not_hold() {
     );
     // Neither the longest side nor the watermark changes the file.
     assert_eq!((exported.width, exported.height), (WIDTH, HEIGHT));
+    assert_eq!(Dng::read(&rig.disk, DNG).samples(), sensor().rgb);
+}
+
+#[test]
+fn a_camera_profile_is_left_out_of_the_file_and_noted() {
+    let mut edit = sensor_edit(0, 0);
+    edit.raw.camera_profile = BlobKey::parse(&"ab".repeat(32));
+    let rig = rig();
+
+    let exported = run(&rig, &request(edit)).expect("export");
+
+    assert_eq!(exported.notes, [ExportNote::CameraProfile]);
     assert_eq!(Dng::read(&rig.disk, DNG).samples(), sensor().rgb);
 }
 

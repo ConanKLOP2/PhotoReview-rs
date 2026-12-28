@@ -416,8 +416,9 @@ fn keys_in(value: &Value, keys: &mut BTreeSet<String>) {
     }
 }
 
-/// The keys an entry or version names for sure: of its local adjustments and of its denoised picture.
-fn references(item: &Value) -> (Option<&str>, Option<&str>) {
+/// The keys an entry or version names for sure: of its local adjustments, and of its denoised picture and camera
+/// profile.
+fn references(item: &Value) -> (Option<&str>, [Option<&str>; 2]) {
     let develop = item.get("develop");
     let locals = develop
         .and_then(|develop| develop.get("locals"))
@@ -426,7 +427,10 @@ fn references(item: &Value) -> (Option<&str>, Option<&str>) {
         .and_then(|develop| develop.get("ai_noise"))
         .and_then(|noise| noise.get("base"))
         .and_then(Value::as_str);
-    (locals, base)
+    let profile = develop
+        .and_then(|develop| develop.get("camera_profile"))
+        .and_then(Value::as_str);
+    (locals, [base, profile])
 }
 
 fn parse_json(bytes: &[u8]) -> Option<Value> {
@@ -546,9 +550,9 @@ impl Writer<'_> {
         let mut wanted_blobs = HashSet::new();
         for list in EDIT_LISTS {
             for item in edits.get(list).and_then(Value::as_array).into_iter().flatten() {
-                let (locals, base) = references(item);
+                let (locals, blobs) = references(item);
                 wanted_locals.extend(locals.map(str::to_owned));
-                wanted_blobs.extend(base.map(str::to_owned));
+                wanted_blobs.extend(blobs.into_iter().flatten().map(str::to_owned));
             }
         }
         self.file_system.create_directory(&self.folder.join(LOCALS_DIR))?;
@@ -982,8 +986,8 @@ impl Files<'_> {
             }
         };
         for item in items {
-            let (locals, base) = references(item);
-            if let Some(key) = base {
+            let (locals, blobs) = references(item);
+            for key in blobs.into_iter().flatten() {
                 blob(key, &mut missing);
             }
             let Some(key) = locals else {

@@ -1,12 +1,13 @@
 //! Rust-only (no C# counterpart): the RAW panel of Develop: the switch "develop from sensor data" and its four sensor
 //! values. Shown for a RAW in edit mode, and as a hint for the other half of a RAW pair. Without a decoder of sensor
 //! data connected the panel adds nothing. With the AI tools connected it also holds "Reduce noise with AI", which a
-//! photo that is no RAW shows unusable, with the reason.
+//! photo that is no RAW shows unusable, with the reason. While on it also chooses the camera profile (experimental).
 
 use crate::coordinators::raw_sensor::{NOISE_BASE_LOST, RawState};
 use crate::input::primitives::RectD;
 use crate::localization::ai_texts::{self, AiText};
 use crate::localization::feature_texts::{self, FeatureText};
+use crate::localization::proof_texts;
 use crate::viewmodels::edit::RawField;
 use crate::viewmodels::main::{AiNoiseView, ChangeSet, DEFAULT_NOISE_STRENGTH, MainViewModel, RawPanelInfo, Revisions};
 use crate::workspace::builder::{PanelBuilder, ROW};
@@ -40,8 +41,17 @@ const NOISE_REASON_CODE: u32 = 177;
 /// Three rows each: why the switch is unusable, above the sliders; what happens to the photo on screen, at the end.
 const UNAVAILABLE_CODE: u32 = 236;
 const STATE_CODE: u32 = 239;
+/// Camera profile: the two buttons, then three rows each for the name, the copyright and the note.
+const PROFILE_CHOOSE_CODE: u32 = 242;
+const PROFILE_NONE_CODE: u32 = 243;
+const PROFILE_NAME_CODE: u32 = 244;
+const PROFILE_COPYRIGHT_CODE: u32 = 247;
+const PROFILE_NOTE_CODE: u32 = 250;
 const _: () = assert!(
-    UNAVAILABLE_CODE >= ai_status::OFFER_END && UNAVAILABLE_CODE + 3 <= STATE_CODE && STATE_CODE + 3 <= 1 << CODE_BITS
+    UNAVAILABLE_CODE >= ai_status::OFFER_END
+        && UNAVAILABLE_CODE + 3 <= STATE_CODE
+        && STATE_CODE + 3 <= PROFILE_CHOOSE_CODE
+        && PROFILE_NOTE_CODE + 3 <= 1 << CODE_BITS
 );
 
 /// Heights of one value's row, as those of the other sliders.
@@ -77,9 +87,24 @@ pub enum Content {
         rows: Vec<(String, i32)>,
         /// `None` without the AI tools.
         noise: Option<Box<AiNoiseView>>,
+        /// `None` while off.
+        profile: Option<Box<CameraProfileRows>>,
     },
     /// A photo that is no RAW: noise reduction is shown unusable.
     NotRaw { target: Target },
+}
+
+/// The part of the camera profile.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CameraProfileRows {
+    pub choose: String,
+    /// The button that takes the profile off; `None` without one.
+    pub none: Option<String>,
+    /// Name and copyright of the profile.
+    pub name: Option<String>,
+    pub copyright: Option<String>,
+    /// Why it cannot be on with AI noise reduction, while one of the two is on.
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -110,6 +135,8 @@ pub enum Command {
     AiDownload,
     AiInstall,
     AiCancel,
+    ProfileChoose,
+    ProfileNone,
 }
 
 pub fn key(_revisions: &Revisions) -> Option<Revisions> {
@@ -127,14 +154,17 @@ pub fn read(vm: &MainViewModel, _shell: &ShellSnapshot) -> Snapshot {
         };
     };
     let noise = vm.ai_noise_view().map(Box::new);
+    let noise_on = vm.edit_recipe().is_some_and(|recipe| recipe.ai_noise.is_some());
     Snapshot {
-        content: Some(vm.with_ctx(|ctx| content(ctx.texts.code(), info, target, noise))),
+        content: Some(vm.with_ctx(|ctx| content(ctx.texts.code(), info, target, noise, noise_on))),
     }
 }
 
 /// The line for a photo that was not developed. The reason of a lost noise reduction picture is in the UI language;
 /// with `remake` the line says instead what to do about it.
 pub(crate) fn raw_failed_text(language: &str, reason: &str, remake: bool) -> String {
+    let camera = proof_texts::camera_reason(language, reason);
+    let reason = camera.as_deref().unwrap_or(reason);
     let lost;
     let reason = if reason == NOISE_BASE_LOST {
         if remake {
@@ -148,7 +178,13 @@ pub(crate) fn raw_failed_text(language: &str, reason: &str, remake: bool) -> Str
     feature_texts::text_for(language, FeatureText::RawFailed { reason })
 }
 
-fn content(language: &str, info: RawPanelInfo, target: Target, noise: Option<Box<AiNoiseView>>) -> Content {
+fn content(
+    language: &str,
+    info: RawPanelInfo,
+    target: Target,
+    noise: Option<Box<AiNoiseView>>,
+    noise_on: bool,
+) -> Content {
     let text = |text: FeatureText<'_>| feature_texts::text_for(language, text);
     if info.pair_hint {
         return Content::PairHint {
@@ -177,6 +213,22 @@ fn content(language: &str, info: RawPanelInfo, target: Target, noise: Option<Box
     } else {
         Vec::new()
     };
+    let chosen = info.raw.camera_profile.is_some();
+    let rows_of_profile = || CameraProfileRows {
+        choose: proof_texts::camera_choose(language),
+        none: chosen.then(|| proof_texts::camera_none(language)),
+        name: info.camera_profile.as_ref().map_or_else(
+            || chosen.then(|| proof_texts::camera_chosen(language)),
+            |(name, _)| Some(proof_texts::camera_name(language, name)),
+        ),
+        copyright: info
+            .camera_profile
+            .as_ref()
+            .filter(|(_, copyright)| !copyright.is_empty())
+            .map(|(_, copyright)| proof_texts::camera_copyright(language, copyright)),
+        note: (chosen || noise_on).then(|| proof_texts::camera_noise_note(language)),
+    };
+    let profile = on.then(|| Box::new(rows_of_profile()));
     Content::Switch {
         target,
         text: text(FeatureText::RawSwitch),
@@ -188,6 +240,7 @@ fn content(language: &str, info: RawPanelInfo, target: Target, noise: Option<Box
         developing: matches!(info.state, Some(RawState::Developing)),
         rows,
         noise,
+        profile,
     }
 }
 
@@ -211,6 +264,7 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             developing,
             rows,
             noise,
+            profile,
         }) => {
             let area = out.row(ROW);
             out.push(
@@ -253,6 +307,9 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
                     true,
                 );
             }
+            if let Some(profile) = profile {
+                build_profile(profile, target, reason.is_none(), out);
+            }
             if let Some(noise) = noise {
                 build_noise(noise, target, reason.is_none(), out);
             }
@@ -281,6 +338,31 @@ pub fn build(snapshot: &Snapshot, out: &mut PanelBuilder<'_>) {
             ai_status::wrapped(out, target, NOISE_REASON_CODE, &reason);
         }
     }
+}
+
+fn build_profile(profile: &CameraProfileRows, target: &Target, usable: bool, out: &mut PanelBuilder<'_>) {
+    profile_button(out, target.index(PROFILE_CHOOSE_CODE), &profile.choose, usable);
+    if let Some(name) = &profile.name {
+        ai_status::wrapped(out, target, PROFILE_NAME_CODE, name);
+    }
+    if let Some(copyright) = &profile.copyright {
+        ai_status::wrapped(out, target, PROFILE_COPYRIGHT_CODE, copyright);
+    }
+    if let Some(none) = &profile.none {
+        profile_button(out, target.index(PROFILE_NONE_CODE), none, true);
+    }
+    if let Some(note) = &profile.note {
+        ai_status::wrapped(out, target, PROFILE_NOTE_CODE, note);
+    }
+}
+
+fn profile_button(out: &mut PanelBuilder<'_>, id: u32, text: &str, enabled: bool) {
+    let area = out.row(ROW);
+    let item = ItemKind::Button {
+        text: text.to_owned(),
+        active: false,
+    };
+    out.push(id, area, item, enabled);
 }
 
 fn build_noise(noise: &AiNoiseView, target: &Target, usable: bool, out: &mut PanelBuilder<'_>) {
@@ -349,6 +431,8 @@ pub fn action(outcome: &Outcome, item: Option<RectD>, snapshot: &Snapshot) -> Op
     }
     let command = match (field_of(code), *outcome) {
         (None, Outcome::Click { .. }) if code == SWITCH_CODE => Command::Toggle,
+        (None, Outcome::Click { .. }) if code == PROFILE_CHOOSE_CODE => Command::ProfileChoose,
+        (None, Outcome::Click { .. }) if code == PROFILE_NONE_CODE => Command::ProfileNone,
         (Some(field), Outcome::Click { at, .. }) => Command::Set(field, edit_rows::value_at(item?, at, field.range())?),
         (Some(field), Outcome::Drag { at, .. }) => Command::Drag(field, edit_rows::value_at(item?, at, field.range())?),
         // Without the item the drag still ends.
@@ -409,7 +493,9 @@ pub fn apply(vm: &mut MainViewModel, action: &Action) -> ChangeSet {
             changes
         }
         Command::Clear(field) => vm.raw_set(photo, epoch, field, 0),
-        Command::Noise => vm.reduce_noise(photo, epoch),
+        Command::Noise => vm.reduce_noise_without_profile(photo, epoch),
+        Command::ProfileChoose => vm.camera_profile_choose(photo, epoch),
+        Command::ProfileNone => vm.camera_profile_clear(photo, epoch),
         Command::NoiseRemove => vm.noise_remove(photo, epoch),
         Command::NoiseSet(value) => vm.noise_set(photo, epoch, value),
         Command::NoiseDrag(value) => vm.noise_drag(photo, epoch, value),

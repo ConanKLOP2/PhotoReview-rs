@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use pr_core::abstractions::{FileSystem, SourceReader};
-use pr_core::edit::blob_store::BlobStore;
+use pr_core::edit::blob_store::{BlobKey, BlobStore};
 use pr_core::model::enums::DecoderBackend;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::DecodeRequest;
@@ -16,7 +16,7 @@ use pr_imaging::develop::{ProfileRefusal, ProfileState};
 use pr_imaging::factory::DecoderProvider;
 use pr_imaging::memory_headroom::MemoryInfoSource;
 use pr_imaging::raw_linear::{
-    Denoise, DenoisedError, DenoisedSource, HighlightMode, LinearImage, LinearOptions, LinearRawDecoder,
+    CameraTag, Denoise, DenoisedError, DenoisedSource, HighlightMode, LinearImage, LinearOptions, LinearRawDecoder,
 };
 use pr_imaging_raw::dng_opcodes::read_lens_profile;
 use pr_imaging_raw::header_source::SourceRawHeaderSource;
@@ -200,6 +200,15 @@ impl LinearRawDecoder for ProfiledLinear {
         self.sensor.decode_linear_with(request, options, cancel)
     }
 
+    fn decode_camera(
+        &self,
+        request: &DecodeRequest,
+        highlight: HighlightMode,
+        cancel: &CancelToken,
+    ) -> Result<(LinearImage, CameraTag), DecodeError> {
+        self.sensor.decode_camera(request, highlight, cancel)
+    }
+
     fn lens_profile(&self, request: &DecodeRequest, width: i32, height: i32) -> ProfileState {
         let dng = request
             .path
@@ -230,6 +239,10 @@ impl DenoisedSource for StoredDenoised {
             BaseError::Canceled => DenoisedError::Canceled,
             other => DenoisedError::Unusable(other.to_string()),
         })
+    }
+
+    fn profile_bytes(&self, key: BlobKey) -> Result<Vec<u8>, String> {
+        self.0.get_profile(key).map_err(|error| error.to_string())
     }
 }
 

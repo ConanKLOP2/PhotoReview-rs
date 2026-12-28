@@ -24,8 +24,8 @@ use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::{eq_ignore_case, ignore_case_key};
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest};
 use pr_imaging::develop::auto::{AutoTone, SAMPLE_LONG_SIDE, auto_tone};
-use pr_imaging::develop::raw_base::make_base;
-use pr_imaging::raw_linear::{Denoise, HighlightMode};
+use pr_imaging::develop::raw_base::{make_base, make_profiled_base};
+use pr_imaging::raw_linear::{Denoise, HighlightMode, load_camera_profile};
 use pr_imaging::service::PreviewImageService;
 
 use super::edit::{with_auto_tone, with_grain_seed};
@@ -200,19 +200,32 @@ fn measure(
     if look.raw.is_on() && is_raw_path(photo) {
         let backend = sensor.filter(|backend| backend.unavailable.is_none())?;
         let request = DecodeRequest::with_box(photo, DecodeBox::UNBOUNDED).with_priority(SourceReadPriority::Preload);
-        let mut image = backend
-            .decoder
-            .decode_linear(&request, HighlightMode::Blend, cancel)
-            .ok()?;
         // The picture of the view and the export, or no values at all.
-        if let Some(noise) = Denoise::visible(look.noise) {
-            backend
-                .denoised
-                .as_ref()?
-                .mix(noise, &mut image, HighlightMode::Blend, cancel)
+        let noise = Denoise::visible(look.noise);
+        let base = if let Some(key) = look.raw.camera_profile {
+            if noise.is_some() {
+                return None;
+            }
+            let profile = load_camera_profile(backend.denoised.as_deref(), key).ok()?;
+            let (image, camera) = backend
+                .decoder
+                .decode_camera(&request, HighlightMode::Blend, cancel)
                 .ok()?;
-        }
-        let base = make_base(&image, &look.raw, SENSOR_PIXELS).ok()?;
+            make_profiled_base(&image, &camera, &look.raw, &profile, SENSOR_PIXELS).ok()?
+        } else {
+            let mut image = backend
+                .decoder
+                .decode_linear(&request, HighlightMode::Blend, cancel)
+                .ok()?;
+            if let Some(noise) = noise {
+                backend
+                    .denoised
+                    .as_ref()?
+                    .mix(noise, &mut image, HighlightMode::Blend, cancel)
+                    .ok()?;
+            }
+            make_base(&image, &look.raw, SENSOR_PIXELS).ok()?
+        };
         auto_tone(&base, look, cancel).ok()
     } else {
         let preview = previews.get_preview_path(photo).wait().ok()?;

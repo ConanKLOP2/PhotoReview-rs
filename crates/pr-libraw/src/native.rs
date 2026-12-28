@@ -139,6 +139,26 @@ pub fn try_read_raw_structure(block: &[u8]) -> Option<RawStructure> {
     Some(RawStructure::new(colors, filters))
 }
 
+/// Where `make` and `model` lie in `libraw_iparams_t`, each a NUL-terminated text of `IPARAMS_NAME_LEN` bytes.
+pub const IPARAMS_MAKE_OFFSET: usize = 4;
+pub const IPARAMS_MODEL_OFFSET: usize = IPARAMS_MAKE_OFFSET + IPARAMS_NAME_LEN;
+const IPARAMS_NAME_LEN: usize = 64;
+
+/// The camera make and model of the `libraw_iparams_t` block. `None` (fail closed) for a block
+/// [`try_read_raw_structure`] refuses, a text that does not end inside its field or is not ASCII, and an empty model.
+pub fn try_read_camera_name(block: &[u8]) -> Option<(String, String)> {
+    try_read_raw_structure(block)?;
+    let text = |offset: usize| {
+        let field = block.get(offset..offset.checked_add(IPARAMS_NAME_LEN)?)?;
+        let end = field.iter().position(|&byte| byte == 0)?;
+        let text = field.get(..end)?;
+        text.is_ascii().then(|| String::from_utf8_lossy(text).trim().to_owned())
+    };
+    let make = text(IPARAMS_MAKE_OFFSET)?;
+    let model = text(IPARAMS_MODEL_OFFSET)?;
+    (!model.is_empty()).then_some((make, model))
+}
+
 /// The native-endian `i32` at `offset` of `block`, `None` when it does not fit.
 fn read_ne_i32(block: &[u8], offset: usize) -> Option<i32> {
     let bytes = block.get(offset..offset.checked_add(4)?)?;
@@ -631,6 +651,8 @@ pub struct LibRawApi {
     libraw_set_highlight: Option<unsafe extern "C" fn(data: *mut c_void, value: c_int)>,
     libraw_get_pre_mul: Option<unsafe extern "C" fn(data: *mut c_void, index: c_int) -> f32>,
     libraw_set_adjust_maximum_thr: Option<unsafe extern "C" fn(data: *mut c_void, value: f32)>,
+    // Only the decode into the colours of the camera (camera profiles) needs this one.
+    libraw_get_cam_mul: Option<unsafe extern "C" fn(data: *mut c_void, index: c_int) -> f32>,
 }
 
 impl LibRawApi {
@@ -644,6 +666,7 @@ impl LibRawApi {
                     libraw_set_highlight: resolve_export(&$library, "libraw_set_highlight").ok(),
                     libraw_get_pre_mul: resolve_export(&$library, "libraw_get_pre_mul").ok(),
                     libraw_set_adjust_maximum_thr: resolve_export(&$library, "libraw_set_adjust_maximum_thr").ok(),
+                    libraw_get_cam_mul: resolve_export(&$library, "libraw_get_cam_mul").ok(),
                     library: $library,
                 }
             };
@@ -975,6 +998,31 @@ impl<'buf> LibRawHandle<'buf> {
         if !version_pinned() {
             return None;
         }
+        try_read_raw_structure(self.iparams()?)
+    }
+
+    /// The camera make and model LibRaw read, on the exact pinned runtime only ([`try_read_camera_name`]).
+    pub fn camera_name(&self) -> Option<(String, String)> {
+        if !crate::availability::is_exact_pinned_version() {
+            return None;
+        }
+        try_read_camera_name(self.iparams()?)
+    }
+
+    /// `libraw_get_cam_mul`: the white balance multiplier the camera recorded for channel `index` (`0..=3`). `None` for
+    /// another index, after close, or when the runtime does not export it.
+    pub fn cam_mul(&self, index: i32) -> Option<f32> {
+        let (Some(function), Some(data), 0..=3) = (self.api.libraw_get_cam_mul, self.data(), index) else {
+            return None;
+        };
+        // SAFETY: `function` is LibRaw's `float libraw_get_cam_mul(libraw_data_t *, int)`; `data` is the live, open
+        // handle and `index` is inside `color.cam_mul[4]`.
+        Some(unsafe { function(data, index) })
+    }
+
+    /// The first [`IPARAMS_READ_LEN`] bytes of the `libraw_iparams_t` of the open handle. Callers check the pinned
+    /// version first: the offsets inside the block are those of that release.
+    fn iparams(&self) -> Option<&[u8]> {
         let data = self.data()?;
         // SAFETY: `data` is the live handle; `libraw_iparams_t *libraw_get_iparams(libraw_data_t *)`.
         let iparams = unsafe { (self.api.libraw_get_iparams)(data) };
@@ -983,8 +1031,7 @@ impl<'buf> LibRawHandle<'buf> {
         }
         // SAFETY: `libraw_get_iparams` returns `&imgdata.idata`, a `libraw_iparams_t` of more than IPARAMS_READ_LEN bytes
         // inside the live `libraw_data_t`; the slice does not outlive `&self`.
-        let block = unsafe { std::slice::from_raw_parts(iparams.cast::<u8>().cast_const(), IPARAMS_READ_LEN) };
-        try_read_raw_structure(block)
+        Some(unsafe { std::slice::from_raw_parts(iparams.cast::<u8>().cast_const(), IPARAMS_READ_LEN) })
     }
 
     /// Installs `cancellation_progress_callback` with this token (C# `LibRawSetProgressHandler(raw, CancellationCallback,

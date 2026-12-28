@@ -1,7 +1,7 @@
 //! Rust-only, no C# counterpart: the export of a RAW developed from its sensor data as an HDR JPEG (gain map).
 //!
 //! The first picture is the one the JPEG export makes of the same request. The gain comes from the linear sensor data of
-//! the same decode, goes through the geometry of the look only, and is cleared under the watermark. A photo with nothing
+//! the same decode (with a camera profile: in the colours of the camera, weighted as if sRGB), goes through the geometry of the look only, and is cleared under the watermark. A photo with nothing
 //! above white is written as that first picture alone, with [`ExportNote::NoHighlights`].
 
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::ExportOptions;
 use pr_core::sync::CancelToken;
 use pr_imaging::develop::RenderScale;
-use pr_imaging::develop::raw_base::{make_base, sensor_gains};
+use pr_imaging::develop::raw_base::sensor_gains;
 use pr_imaging::hdr::gainmap::{DEFAULT_MAX_STOPS, GainError, GainMap, finish, scene_gain};
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_imaging::watermark::{margin_pixels, origin};
@@ -21,7 +21,7 @@ use pr_platform_win::wic::export_exif::ExportExif;
 use pr_platform_win::wic::export_gainmap::GainMapContent;
 
 use super::{
-    WicJpegExporter, check, export_failure, look_of, process_failure, reduced, render_failure, sensor_profile,
+    WicJpegExporter, base_of, check, export_failure, look_of, process_failure, reduced, render_failure, sensor_profile,
 };
 
 const GAIN_QUALITY: i32 = 90;
@@ -77,7 +77,8 @@ impl WicJpegExporter {
         stage(ExportStage::Reading);
         check(cancel)?;
         let sidecar = self.sidecar_texts(path)?;
-        let (linear, decode, image) = self.decode_sensor(path, look.noise, cancel)?;
+        let camera_profile = self.camera_profile_of(look)?;
+        let (linear, decode, image, tag) = self.decode_sensor(path, look.noise, camera_profile.is_some(), cancel)?;
         let profile = sensor_profile(linear, &decode, &image, &look.raw)?;
         // Both the gain plane (a sixteenth of the pixels) and the base are made while the sensor data is held, which is
         // then released: the peak is that of the JPEG export and the small plane.
@@ -85,7 +86,7 @@ impl WicJpegExporter {
         let plane =
             scene_gain(&image, &sensor_gains(&look.raw), tone_exposure, DEFAULT_MAX_STOPS).map_err(gain_failure)?;
         check(cancel)?;
-        let base = make_base(&image, &look.raw, i64::MAX).map_err(process_failure)?;
+        let base = base_of(&image, tag.as_ref(), &look.raw, camera_profile.as_ref())?;
         drop(image);
         check(cancel)?;
         let source = self.bytes_of(path, request.version.is_some())?;

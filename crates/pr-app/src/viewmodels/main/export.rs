@@ -42,7 +42,9 @@ use crate::coordinators::export::{
 };
 use crate::coordinators::zoom_detail::{BackgroundJob, catch_job};
 use crate::localization::feature_texts::{ExportText, FeatureText, text_for};
-use crate::localization::{batch_export_texts, batch_texts, export_dialog_texts, export_texts, merge_texts};
+use crate::localization::{
+    batch_export_texts, batch_texts, export_dialog_texts, export_texts, merge_texts, proof_texts,
+};
 use crate::menus::export::{ExportMenuAction, ExportMenuState};
 
 /// The export on its way.
@@ -1320,6 +1322,9 @@ pub(super) fn failure_reason(language: &str, failure: &ExportFailure) -> String 
             return export_texts::lens_profile_refused(language, reason.as_deref());
         }
         ExportFailure::NoiseBase => FeatureText::RawNoiseLost,
+        ExportFailure::CameraProfile(reason) => {
+            return proof_texts::camera_reason(language, reason).unwrap_or_else(|| reason.clone());
+        }
         ExportFailure::Canceled => FeatureText::Export(ExportText::Canceled),
         ExportFailure::EditUnreadable => FeatureText::Export(ExportText::EditUnreadable),
         ExportFailure::PhotoMissing => FeatureText::PhotoMissing,

@@ -106,7 +106,7 @@ fn a_damaged_file_is_told_and_put_replaces_it() {
 fn intact_bytes_of_a_later_version_are_unreadable() {
     let fake = Arc::new(FakeFileSystem::new());
     let store = LocalStore::new(Arc::clone(&fake) as _, folder());
-    let bytes = br#"{"v":9}"#;
+    let bytes = br#"{"v":10}"#;
     let key = LocalsKey::of(bytes);
     fake.add_file(store.path(key), bytes);
     assert!(matches!(store.get(key), Err(GetError::Unreadable)));
@@ -233,7 +233,7 @@ fn only_files_named_nowhere_in_edits_are_removed() {
             // Of a newer process, and removed: it can still be brought back.
             entry(
                 "3.jpg",
-                &format!(r#""id":2,"removed":true,"develop":{{"locals":"{versioned}","process":9}}"#)
+                &format!(r#""id":2,"removed":true,"develop":{{"locals":"{versioned}","process":10}}"#)
             ),
         ),
     );

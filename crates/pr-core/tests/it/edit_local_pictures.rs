@@ -155,6 +155,25 @@ fn pictures_and_removals_are_version_6_and_round_trip_without_their_pixels() {
 }
 
 #[test]
+fn a_removal_made_for_a_camera_profile_needs_version_9() {
+    let key = BlobKey::parse(&"ab".repeat(32)).expect("key");
+    let locals = only_removals(vec![Arc::new(Removal {
+        raw: RawRecipe {
+            source: 1,
+            camera_profile: Some(key),
+            ..RawRecipe::default()
+        },
+        ..removal(key, None)
+    })]);
+
+    assert_eq!(locals.needed_version(), 9);
+    let text = locals.encode().expect("encode");
+    assert_eq!(Locals::decode(text.as_bytes()), Ok(locals.clone()));
+    assert_eq!(Locals::decode_for(text.as_bytes(), 8), Err(Unreadable));
+    assert_eq!(locals.encode_for(8), Err(EncodeError::Unsupported(9)));
+}
+
+#[test]
 fn either_of_the_two_needs_version_6_and_empty_content_has_neither() {
     let [mask, patch] = blob_keys(&content(1));
     let pictured = Locals {
@@ -511,7 +530,7 @@ fn one_unreadable_file_of_local_adjustments_keeps_every_picture() {
     }
     age_folder(&root.join("edit-blobs"));
     // Of a later version, and young: it stays, and what it names cannot be told.
-    let newer = br#"{"v":9}"#;
+    let newer = br#"{"v":10}"#;
     fs::write(locals.path(LocalsKey::of(newer)), newer).expect("write");
 
     assert_eq!(sweep(&stores), 0);

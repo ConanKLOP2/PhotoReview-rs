@@ -14,6 +14,10 @@
 //! there is none, and a drag shows the held strength until the rest. A picture that cannot be mixed in is a failure of
 //! its own ([`NOISE_BASE_LOST`]): the photo is never developed without it in silence.
 //!
+//! With a camera profile the data is decoded in the colours of the camera, and the profile is read from the blob store.
+//! A profile that cannot be read, of another camera, or beside a denoised picture (which is in sRGB) is a failure: the
+//! photo is never shown with another colour.
+//!
 //! The lens profile of the file is read with its sensor data and goes with every base made from it. What a file says
 //! about it is remembered per photo, as a photo seen again may be shown without a decode.
 
@@ -22,17 +26,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pr_core::abstractions::SourceReadPriority;
+use pr_core::camera_profile::CameraProfile;
 use pr_core::edit::blob_store::BlobKey;
 use pr_core::edit::recipe::RawRecipe;
 use pr_core::sync::CancelToken;
 use pr_imaging::decode_types::{DecodeBox, DecodeRequest};
 use pr_imaging::decoder_traits::DecodeError;
 use pr_imaging::develop::proxy::shrink;
-use pr_imaging::develop::raw_base::{blend_linear, make_base, reduce_linear};
+use pr_imaging::develop::raw_base::{blend_linear, make_base, make_profiled_base, reduce_linear};
 use pr_imaging::develop::{LensProfile, Look, ProfileState};
 use pr_imaging::memory_headroom::{MemoryInfoSource, has_headroom_from};
 use pr_imaging::pixels::PixelBuffer;
-use pr_imaging::raw_linear::{Denoise, DenoisedError, DenoisedSource, HighlightMode, LinearImage, LinearRawDecoder};
+use pr_imaging::raw_linear::{
+    CAMERA_PROFILE_WITH_NOISE, CAMERA_SPACE_UNAVAILABLE_MESSAGE, CameraTag, Denoise, DenoisedError, DenoisedSource,
+    HighlightMode, LinearImage, LinearRawDecoder, load_camera_profile,
+};
 
 use crate::misc::app_log::AppLog;
 
@@ -48,6 +56,8 @@ const THUMBNAIL_PIXELS: i64 = 320 * 320;
 const MAX_THUMBNAILS: usize = 256;
 /// Most photos whose lens profile is remembered.
 const MAX_PROFILES: usize = 256;
+/// Most camera profiles kept read.
+const MAX_CAMERA_PROFILES: usize = 4;
 /// Bytes per sensor pixel a base at full size, its copy without spots and the render need beside the sensor data itself.
 const RENDER_BYTES_PER_PIXEL: i64 = 12;
 
@@ -170,6 +180,8 @@ struct Held {
     profile: ProfileState,
     /// The denoised picture mixed into `image`.
     noise: Option<Denoise>,
+    /// Set when `image` is in the colours of the camera.
+    camera: Option<CameraTag>,
 }
 
 /// The data of the photo without its denoised picture and with all of it, each at most [`RAW_KEPT_PIXELS`].
@@ -186,7 +198,8 @@ struct Slot {
     key: String,
     cancel: CancelToken,
     held: Option<Arc<Held>>,
-    failed: Option<String>,
+    /// Why the data was not decoded, and whether it was asked in the colours of the camera.
+    failed: Option<(bool, String)>,
     /// A denoised picture that could not be mixed in: not tried again until the photo is left.
     lost: Option<BlobKey>,
     pair: Option<Arc<Pair>>,
@@ -227,6 +240,8 @@ pub(crate) struct RawSensor {
     thumbnails: Mutex<Vec<Thumbnail>>,
     /// Photo key and what its file says about its lens profile, oldest first. Locked after `slot`, never before it.
     profiles: Mutex<Vec<(String, ProfileState)>>,
+    /// The camera profiles read, oldest first. A key names its content, so one that was read stays good.
+    camera_profiles: Mutex<Vec<(BlobKey, Arc<CameraProfile>)>>,
 }
 
 impl RawSensor {
@@ -248,6 +263,7 @@ impl RawSensor {
             decoding: Mutex::new(()),
             thumbnails: Mutex::default(),
             profiles: Mutex::default(),
+            camera_profiles: Mutex::default(),
         }
     }
 
@@ -261,6 +277,33 @@ impl RawSensor {
 
     fn profiles(&self) -> std::sync::MutexGuard<'_, Vec<(String, ProfileState)>> {
         self.profiles.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn camera_profiles(&self) -> std::sync::MutexGuard<'_, Vec<(BlobKey, Arc<CameraProfile>)>> {
+        self.camera_profiles.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The camera profile `key`, read on first use: call it on a worker only.
+    pub(crate) fn camera_profile(&self, key: BlobKey) -> Result<Arc<CameraProfile>, String> {
+        let kept = self.kept_camera_profile(key);
+        if let Some(profile) = kept {
+            return Ok(profile);
+        }
+        let profile = Arc::new(load_camera_profile(self.backend.denoised.as_deref(), key)?);
+        let mut profiles = self.camera_profiles();
+        if profiles.len() >= MAX_CAMERA_PROFILES {
+            profiles.remove(0);
+        }
+        profiles.push((key, Arc::clone(&profile)));
+        Ok(profile)
+    }
+
+    /// The camera profile `key` when it was read already; reads nothing.
+    pub(crate) fn kept_camera_profile(&self, key: BlobKey) -> Option<Arc<CameraProfile>> {
+        self.camera_profiles()
+            .iter()
+            .find(|(of, _)| *of == key)
+            .map(|(_, profile)| Arc::clone(profile))
     }
 
     pub(crate) fn unavailable(&self) -> Option<&str> {
@@ -385,6 +428,11 @@ impl RawSensor {
         if let Some(reason) = &self.backend.unavailable {
             return Err(SensorError::Failed(reason.clone()));
         }
+        let profiled = values.raw.camera_profile;
+        let camera_space = profiled.is_some();
+        if camera_space && Denoise::visible(values.noise).is_some() {
+            return Err(SensorError::Failed(CAMERA_PROFILE_WITH_NOISE.to_owned()));
+        }
         if let Some(made) = self.kept_base(key, &values, max_pixels, drag) {
             // It may be the base of a drag, which left no thumbnail.
             if !drag {
@@ -392,23 +440,34 @@ impl RawSensor {
             }
             return Ok(made);
         }
-        if drag && let Some(made) = self.pair_base(key, values, max_pixels, cancel) {
+        let camera_profile = profiled
+            .map(|profile| self.camera_profile(profile))
+            .transpose()
+            .map_err(SensorError::Failed)?;
+        if drag
+            && !camera_space
+            && let Some(made) = self.pair_base(key, values, max_pixels, cancel)
+        {
             return made;
         }
-        let other = (usage == BaseUse::Drag)
+        let other = (usage == BaseUse::Drag && !camera_space)
             .then(|| self.other_strength(key, values.noise))
             .flatten();
         // Not what was asked for: it is neither kept nor remembered.
         let stale = other.is_some();
         let held = match other {
             Some(held) => held,
-            None => self.held(path, key, values.noise, cancel)?,
+            None => self.held(path, key, values.noise, camera_space, cancel)?,
         };
         if cancel.is_canceled() {
             return Err(SensorError::Canceled);
         }
-        let pixels =
-            make_base(&held.image, &values.raw, max_pixels).map_err(|error| SensorError::Failed(error.to_string()))?;
+        let pixels = match (&camera_profile, &held.camera) {
+            (None, _) => make_base(&held.image, &values.raw, max_pixels),
+            (Some(profile), Some(camera)) => make_profiled_base(&held.image, camera, &values.raw, profile, max_pixels),
+            (Some(_), None) => return Err(SensorError::Failed(CAMERA_SPACE_UNAVAILABLE_MESSAGE.to_owned())),
+        }
+        .map_err(|error| SensorError::Failed(error.to_string()))?;
         // A job replaced meanwhile must not put its older values over those of the job that replaced it.
         if cancel.is_canceled() {
             return Err(SensorError::Canceled);
@@ -469,7 +528,9 @@ impl RawSensor {
         let shown = Denoise::visible(Some(noise));
         slot.held
             .as_ref()
-            .filter(|held| held.noise != shown && held.noise.is_none_or(|of| of.base == noise.base))
+            .filter(|held| {
+                held.camera.is_none() && held.noise != shown && held.noise.is_none_or(|of| of.base == noise.base)
+            })
             .map(Arc::clone)
     }
 
@@ -534,6 +595,7 @@ impl RawSensor {
         path: &str,
         key: &str,
         noise: Option<Denoise>,
+        camera: bool,
         cancel: &CancelToken,
     ) -> Result<Arc<Held>, SensorError> {
         let _turn = self.decoding.lock().unwrap_or_else(PoisonError::into_inner);
@@ -546,13 +608,17 @@ impl RawSensor {
             if slot.key != key {
                 return Err(SensorError::Canceled);
             }
-            if let Some(reason) = &slot.failed {
+            if let Some((_, reason)) = slot.failed.as_ref().filter(|(of, _)| *of == camera) {
                 return Err(SensorError::Failed(reason.clone()));
             }
             if mixed.is_some_and(|noise| slot.lost == Some(noise.base)) {
                 return Err(SensorError::Failed(NOISE_BASE_LOST.to_owned()));
             }
-            if let Some(held) = slot.held.as_ref().filter(|held| held.noise == mixed) {
+            if let Some(held) = slot
+                .held
+                .as_ref()
+                .filter(|held| held.noise == mixed && held.camera.is_some() == camera)
+            {
                 return Ok(Arc::clone(held));
             }
             // Freed before the decode: two full pictures are not held at once.
@@ -560,7 +626,7 @@ impl RawSensor {
             let paired = noise.is_some_and(|noise| slot.pair.as_ref().is_some_and(|pair| pair.base == noise.base));
             (slot.cancel.clone(), slot.releases, paired)
         };
-        let decoded = self.decode(path, noise, paired, &token);
+        let decoded = self.decode(path, noise, paired, camera, &token);
         let mut slot = self.slot();
         // The photo was left: nothing of this decode is kept.
         if token.is_canceled() {
@@ -588,7 +654,7 @@ impl RawSensor {
                             slot.lost = Some(noise.base);
                             slot.pair = None;
                         }
-                        _ => slot.failed = Some(reason.clone()),
+                        _ => slot.failed = Some((camera, reason.clone())),
                     }
                 }
                 Err(SensorError::Failed(reason))
@@ -642,30 +708,38 @@ impl RawSensor {
     }
 
     /// The data of the photo with the picture of `noise` mixed in, and its reduced pair unless it is `paired` already.
+    /// `camera`: in the colours of the camera, which no denoised picture goes into and no pair is made of.
     fn decode(
         &self,
         path: &str,
         noise: Option<Denoise>,
         paired: bool,
+        camera: bool,
         cancel: &CancelToken,
     ) -> Result<(Held, Option<Pair>), SensorError> {
         let request = DecodeRequest::with_box(path, DecodeBox::UNBOUNDED).with_priority(SourceReadPriority::Viewer);
         // Blend keeps the data above white, which exposure and highlight recovery work on.
-        let mut image = self
-            .backend
-            .decoder
-            .decode_linear(&request, HighlightMode::Blend, cancel)
-            .map_err(|error| {
-                if matches!(error, DecodeError::Canceled) {
-                    SensorError::Canceled
-                } else {
-                    SensorError::Failed(error.message())
-                }
-            })?;
+        let decoder = &self.backend.decoder;
+        let decoded = if camera {
+            decoder
+                .decode_camera(&request, HighlightMode::Blend, cancel)
+                .map(|(image, tag)| (image, Some(tag)))
+        } else {
+            decoder
+                .decode_linear(&request, HighlightMode::Blend, cancel)
+                .map(|image| (image, None))
+        };
+        let (mut image, tag) = decoded.map_err(|error| {
+            if matches!(error, DecodeError::Canceled) {
+                SensorError::Canceled
+            } else {
+                SensorError::Failed(error.message())
+            }
+        })?;
         let sensor = (image.width, image.height);
         let profile = self.backend.decoder.lens_profile(&request, image.width, image.height);
         // Before the mix below: the pair needs the data without the picture.
-        let pair = noise.filter(|_| !paired).and_then(|noise| {
+        let pair = noise.filter(|_| !paired && !camera).and_then(|noise| {
             let (plain, mixed) = self.reduced_pair(noise.base, &image, cancel)?;
             Some(Pair {
                 base: noise.base,
@@ -695,6 +769,7 @@ impl RawSensor {
             sensor,
             profile,
             noise,
+            camera: tag,
         };
         Ok((held, pair))
     }
@@ -735,6 +810,7 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use pr_imaging::memory_headroom::MemoryInfo;
+    use pr_imaging::raw_linear::CAMERA_PROFILE_LOST;
 
     use super::*;
 
@@ -1151,6 +1227,32 @@ mod tests {
         linear.fail.store(false, Ordering::SeqCst);
         sensor.focus("");
         sensor.focus("a");
+        assert!(base(&sensor, "a").is_ok());
+    }
+
+    #[test]
+    fn a_camera_profile_is_part_of_the_base_and_excludes_the_noise_reduction() {
+        let (sensor, linear) = sensor(4, 2);
+        sensor.focus("a");
+        let profiled = RawRecipe {
+            camera_profile: BlobKey::parse(&"ab".repeat(32)),
+            ..neutral()
+        };
+        assert!(!plain(profiled).same_base(&plain(neutral())));
+        let noisy = BaseValues {
+            raw: profiled,
+            noise: BlobKey::parse(&"cd".repeat(32)).map(|base| Denoise { base, strength: 50 }),
+        };
+        for (values, expected) in [
+            (noisy, CAMERA_PROFILE_WITH_NOISE),
+            // No store is connected, so the profile cannot be read.
+            (plain(profiled), CAMERA_PROFILE_LOST),
+        ] {
+            let made = sensor.base("a", "a", values, i64::MAX, BaseUse::Rest, &CancelToken::new());
+            assert!(matches!(made, Err(SensorError::Failed(reason)) if reason == expected));
+        }
+        assert_eq!(decodes(&linear), 0);
+        // The failure is not kept: without the profile the photo is developed.
         assert!(base(&sensor, "a").is_ok());
     }
 

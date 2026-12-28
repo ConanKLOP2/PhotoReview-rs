@@ -21,7 +21,8 @@ use pr_imaging::decoder_traits::{CancellableImageDecoder, DecodeError, ImageDeco
 use pr_imaging::memory_headroom::{self, MemoryInfoSource};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
 use pr_imaging::raw_linear::{
-    FIXED_WHITE_UNAVAILABLE_MESSAGE, HighlightMode, LinearImage, LinearOptions, LinearRawDecoder,
+    CAMERA_SPACE_UNAVAILABLE_MESSAGE, CameraTag, FIXED_WHITE_UNAVAILABLE_MESSAGE, HighlightMode, LinearImage,
+    LinearOptions, LinearRawDecoder, OWN_DNG_CAMERA_SPACE_MESSAGE,
 };
 use pr_imaging::tiff;
 
@@ -137,6 +138,14 @@ pub trait LibRawSession {
     fn set_adjust_maximum_thr(&mut self, value: f32) -> bool;
     /// `libraw_get_pre_mul` (linear decode only). `None` when it could not be read.
     fn pre_mul(&self, index: i32) -> Option<f32>;
+    /// `libraw_get_cam_mul` (camera-colour decode only). `None` when it could not be read.
+    fn cam_mul(&self, _index: i32) -> Option<f32> {
+        None
+    }
+    /// The camera make and model (camera-colour decode only). `None` when they could not be read.
+    fn camera_name(&self) -> Option<(String, String)> {
+        None
+    }
     /// `libraw_open_wfile` with `path` as a NUL-terminated UTF-16 string. LibRaw error code, `0` = success.
     fn open_wfile(&mut self, path: &OsStr) -> i32;
     /// `libraw_open_buffer(raw, bytes.as_ptr(), bytes.len())`. LibRaw keeps a pointer into the buffer (no copy) that
@@ -506,18 +515,28 @@ impl LibRawDecoder {
         &self,
         request: &DecodeRequest,
         options: LinearOptions,
+        camera: bool,
         lease: &FullDecodeLease,
         cancel: &CancelToken,
-    ) -> Result<LinearImage, DecodeError> {
+    ) -> Result<(LinearImage, Option<CameraTag>), DecodeError> {
         let format_error = |code: i32| self.api.format_error(code);
         let mut session = self.api.init()?;
         session.set_progress_handler(cancel.clone());
-        self.configure_linear_output(&mut *session, options)?;
+        // Output colour 0 leaves out the colour matrix of the camera, 1 is sRGB.
+        self.configure_linear_output(&mut *session, options, if camera { 0 } else { 1 })?;
         // The bytes are only looked at here, so that they are freed with the session.
         let own = {
             let bytes = self.open_source(&mut *session, request, cancel, &format_error)?;
             own_dng(&request.path, bytes.as_deref())
         };
+        // Its samples are not those of the camera it names.
+        if camera && own.written_here {
+            return Err(DecodeError::NotSupported {
+                message: OWN_DNG_CAMERA_SPACE_MESSAGE.to_owned(),
+                user_text: None,
+                inner_hresult: None,
+            });
+        }
         self.stage(STAGE_OPENED)?;
         self.admit_linear_decode(&SessionProbe { session: &*session }, lease)?;
         check_result(session.unpack(), "unpack RAW data", cancel, &format_error)?;
@@ -537,6 +556,8 @@ impl LibRawDecoder {
             }
         };
 
+        let tag = if camera { Some(camera_tag(&*session)?) } else { None };
+
         let image = match session.make_mem_image() {
             Ok(image) => image,
             Err(code) => {
@@ -553,19 +574,20 @@ impl LibRawDecoder {
             crop_linear(&mut linear, kept)?;
         }
         canceled_check(cancel)?;
-        Ok(linear)
+        Ok((linear, tag))
     }
 
-    /// The output settings of the linear decode (before the open, like [`Self::configure_output`]): sRGB primaries,
-    /// 16 bit, no auto brightness, gamma 1/1, the highlight mode, for a fixed white level no maximum adjustment, then
+    /// The output settings of the linear decode (before the open, like [`Self::configure_output`]): `colour` (sRGB
+    /// primaries or those of the camera), 16 bit, no auto brightness, gamma 1/1, the highlight mode, for a fixed white level no maximum adjustment, then
     /// the camera white balance. The layout proof of the last step writes the three output values again, so it gets
     /// the 16-bit ones. Anything not set refuses the decode: it would silently give other data.
     fn configure_linear_output(
         &self,
         session: &mut dyn LibRawSession,
         options: LinearOptions,
+        colour: i32,
     ) -> Result<(), DecodeError> {
-        session.set_output_color(1); // sRGB
+        session.set_output_color(colour);
         session.set_output_bps(16);
         session.set_no_auto_bright(1);
         let highlight = match options.highlight {
@@ -580,7 +602,7 @@ impl LibRawDecoder {
                 inner_hresult: None,
             });
         }
-        if !(configured && session.try_set_use_camera_wb(1, 16, 1)) {
+        if !(configured && session.try_set_use_camera_wb(colour, 16, 1)) {
             return Err(DecodeError::NotSupported {
                 message: LINEAR_UNAVAILABLE_MESSAGE.to_owned(),
                 user_text: None,
@@ -832,8 +854,52 @@ impl LinearRawDecoder for LibRawDecoder {
         cancel: &CancelToken,
     ) -> Result<LinearImage, DecodeError> {
         let lease = self.enter_full_decode(request, cancel)?;
-        map_out_of_memory(self.decode_linear_core(request, options, &lease, cancel))
+        map_out_of_memory(self.decode_linear_core(request, options, false, &lease, cancel)).map(|(image, _)| image)
     }
+
+    fn decode_camera(
+        &self,
+        request: &DecodeRequest,
+        highlight: HighlightMode,
+        cancel: &CancelToken,
+    ) -> Result<(LinearImage, CameraTag), DecodeError> {
+        let options = LinearOptions {
+            highlight,
+            fixed_white: false,
+        };
+        let lease = self.enter_full_decode(request, cancel)?;
+        let (image, tag) = map_out_of_memory(self.decode_linear_core(request, options, true, &lease, cancel))?;
+        Ok((image, tag.ok_or_else(camera_unavailable)?))
+    }
+}
+
+fn camera_unavailable() -> DecodeError {
+    DecodeError::NotSupported {
+        message: CAMERA_SPACE_UNAVAILABLE_MESSAGE.to_owned(),
+        user_text: None,
+        inner_hresult: None,
+    }
+}
+
+/// The camera and white balance of the open `session`, after its processing. A runtime that cannot tell is
+/// `NotSupported`; a file without a recorded white balance is refused, as LibRaw would have used another one.
+fn camera_tag(session: &dyn LibRawSession) -> Result<CameraTag, DecodeError> {
+    let mut multipliers = [0.0; 3];
+    for (slot, channel) in multipliers.iter_mut().zip(0..) {
+        let multiplier = session.cam_mul(channel).ok_or_else(camera_unavailable)?;
+        if !(multiplier.is_finite() && multiplier > 0.0) {
+            return Err(DecodeError::InvalidData {
+                message: NO_MULTIPLIERS_MESSAGE.to_owned(),
+            });
+        }
+        *slot = multiplier;
+    }
+    let (make, model) = session.camera_name().ok_or_else(camera_unavailable)?;
+    Ok(CameraTag {
+        multipliers,
+        make,
+        model,
+    })
 }
 
 /// `Software` of the DNG files this app writes.
@@ -856,6 +922,8 @@ const MAX_IFD_ENTRIES: u16 = 512;
 /// What a DNG written by this app asks for and LibRaw does not apply.
 #[derive(Debug, Clone, Copy)]
 struct OwnDng {
+    /// This app wrote the file: its samples are linear sRGB.
+    written_here: bool,
     /// `2^BaselineExposure`.
     gain: f32,
     crop: Option<DefaultCrop>,
@@ -863,7 +931,11 @@ struct OwnDng {
 
 impl OwnDng {
     /// Every other file.
-    const NONE: Self = Self { gain: 1.0, crop: None };
+    const NONE: Self = Self {
+        written_here: false,
+        gain: 1.0,
+        crop: None,
+    };
 }
 
 /// `DefaultCropOrigin` / `DefaultCropSize` with the size and `Orientation` of the stored picture they are in.
@@ -993,6 +1065,7 @@ fn read_own_dng<R: Read + Seek>(source: &mut R) -> Option<OwnDng> {
         None => Some(entries),
     };
     Some(OwnDng {
+        written_here: true,
         gain: stops.map_or(1.0, |stops| stops.exp2() as f32),
         crop: raw.and_then(|raw| read_default_crop(source, &raw, little_endian, orientation)),
     })
@@ -1725,6 +1798,14 @@ impl LibRawSession for NativeSession {
 
     fn pre_mul(&self, index: i32) -> Option<f32> {
         self.handle.pre_mul(index)
+    }
+
+    fn cam_mul(&self, index: i32) -> Option<f32> {
+        self.handle.cam_mul(index)
+    }
+
+    fn camera_name(&self) -> Option<(String, String)> {
+        self.handle.camera_name()
     }
 
     fn open_wfile(&mut self, path: &OsStr) -> i32 {

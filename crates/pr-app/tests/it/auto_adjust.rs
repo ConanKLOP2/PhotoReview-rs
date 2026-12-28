@@ -38,13 +38,17 @@ use pr_imaging::decode_types::{
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::RenderScale;
 use pr_imaging::develop::auto::{auto_balance, auto_tone};
+use pr_imaging::develop::camera_profile::read_profile;
 use pr_imaging::develop::neutral::WhiteBalance;
-use pr_imaging::develop::raw_base::make_base;
+use pr_imaging::develop::raw_base::{make_base, make_profiled_base};
 use pr_imaging::develop::render::LookError;
 use pr_imaging::memory_headroom::MemoryInfo;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
-use pr_imaging::raw_linear::{Denoise, DenoisedError, DenoisedSource, HighlightMode, LinearImage, LinearRawDecoder};
+use pr_imaging::raw_linear::{
+    CameraTag, Denoise, DenoisedError, DenoisedSource, HighlightMode, LinearImage, LinearRawDecoder,
+};
 
+use crate::camera_profile_vm::darker_profile_file;
 use crate::support::main_env::{EnvOptions, MainEnv};
 use crate::support::preview_fakes::lock;
 
@@ -546,6 +550,23 @@ impl LinearRawDecoder for Ramp {
     ) -> Result<LinearImage, DecodeError> {
         Ok(ramp())
     }
+
+    fn decode_camera(
+        &self,
+        _request: &DecodeRequest,
+        _highlight: HighlightMode,
+        _cancel: &CancelToken,
+    ) -> Result<(LinearImage, CameraTag), DecodeError> {
+        Ok((ramp(), ramp_camera()))
+    }
+}
+
+fn ramp_camera() -> CameraTag {
+    CameraTag {
+        multipliers: [1.0; 3],
+        make: "Maker".to_owned(),
+        model: "Model 1".to_owned(),
+    }
 }
 
 /// Makes the data four times as light; the picture of strength 13 is lost.
@@ -569,32 +590,25 @@ impl DenoisedSource for Brighter {
         }
         Ok(())
     }
+
+    fn profile_bytes(&self, _key: BlobKey) -> Result<Vec<u8>, String> {
+        Ok(darker_profile_file())
+    }
 }
 
-#[test]
-fn auto_for_the_selection_measures_the_denoised_data_and_nothing_without_it() {
-    let names = ["a.cr3", "b.cr3", "c.cr3"];
-    let plain = EditRecipe {
+fn sensor_recipe() -> EditRecipe {
+    EditRecipe {
         raw: RawRecipe {
             source: 1,
             ..RawRecipe::default()
         },
         ..EditRecipe::default()
-    };
-    let denoised = |strength: u8| EditRecipe {
-        ai_noise: Some(Arc::new(AiNoise {
-            base: BlobKey::parse(&"ab".repeat(32)).expect("key"),
-            model: "rawnind".to_owned(),
-            version: "1".to_owned(),
-            strength,
-        })),
-        ..plain.clone()
-    };
-    let edits = Arc::new(Edits::default());
-    edits.set("a.cr3", denoised(100));
-    edits.set("b.cr3", denoised(13));
-    edits.set("c.cr3", plain.clone());
-    let source = Arc::new(Brighter::default());
+    }
+}
+
+/// The workspace grid with three RAW photos of [`Ramp`] data selected.
+fn raws_selected(edits: &Arc<Edits>, source: &Arc<Brighter>) -> MainEnv {
+    let names = ["a.cr3", "b.cr3", "c.cr3"];
     let mut env = MainEnv::with_options(EnvOptions {
         decoder: Arc::new(SceneDecoder {
             scene: Scene::DimWarm,
@@ -604,14 +618,14 @@ fn auto_for_the_selection_measures_the_denoised_data_and_nothing_without_it() {
     });
     let renderer: ToneRenderer =
         Arc::new(|_: &PlatformImage, _: &EditLook, _: RenderScale, _: &CancelToken| Ok::<_, LookError>(None));
-    env.vm.set_develop(Arc::clone(&edits) as Arc<dyn EditSource>, renderer);
+    env.vm.set_develop(Arc::clone(edits) as Arc<dyn EditSource>, renderer);
     env.vm.set_raw_sensor(RawSensorBackend {
         decoder: Arc::new(Ramp),
         memory: Arc::new(|| MemoryInfo {
             total_available: 1 << 33,
             load: 0,
         }),
-        denoised: Some(Arc::clone(&source) as Arc<dyn DenoisedSource>),
+        denoised: Some(Arc::clone(source) as Arc<dyn DenoisedSource>),
         unavailable: None,
     });
     env.vm.set_workspace_store(
@@ -629,6 +643,50 @@ fn auto_for_the_selection_measures_the_denoised_data_and_nothing_without_it() {
     let third = env.vm.catalog().paths()[2].clone();
     env.vm.select_photo(&third, epoch, SelectKind::Range);
     env.settle();
+    env
+}
+
+#[test]
+fn auto_for_the_selection_measures_a_photo_with_a_camera_profile_through_it() {
+    let mut profiled = sensor_recipe();
+    profiled.raw.camera_profile = BlobKey::parse(&"ab".repeat(32));
+    let edits = Arc::new(Edits::default());
+    edits.set("a.cr3", profiled.clone());
+    edits.set("b.cr3", sensor_recipe());
+    edits.set("c.cr3", sensor_recipe());
+    let mut env = raws_selected(&edits, &Arc::new(Brighter::default()));
+
+    choose_auto(&mut env);
+    env.settle();
+
+    let profile = read_profile(&darker_profile_file()).expect("profile");
+    let base = make_profiled_base(&ramp(), &ramp_camera(), &profiled.raw, &profile, i64::MAX).expect("base");
+    let through = auto_tone(&base, &EditLook::of(&profiled), &CancelToken::new()).expect("measured");
+    let base = make_base(&ramp(), &sensor_recipe().raw, i64::MAX).expect("base");
+    let without = auto_tone(&base, &EditLook::of(&sensor_recipe()), &CancelToken::new()).expect("measured");
+    assert_ne!(through.exposure, without.exposure, "the two can be told apart");
+    assert_eq!(edits.recipe("a.cr3").exposure, through.exposure);
+    assert_eq!(edits.recipe("b.cr3").exposure, without.exposure);
+}
+
+#[test]
+fn auto_for_the_selection_measures_the_denoised_data_and_nothing_without_it() {
+    let plain = sensor_recipe();
+    let denoised = |strength: u8| EditRecipe {
+        ai_noise: Some(Arc::new(AiNoise {
+            base: BlobKey::parse(&"ab".repeat(32)).expect("key"),
+            model: "rawnind".to_owned(),
+            version: "1".to_owned(),
+            strength,
+        })),
+        ..plain.clone()
+    };
+    let edits = Arc::new(Edits::default());
+    edits.set("a.cr3", denoised(100));
+    edits.set("b.cr3", denoised(13));
+    edits.set("c.cr3", plain.clone());
+    let source = Arc::new(Brighter::default());
+    let mut env = raws_selected(&edits, &source);
 
     choose_auto(&mut env);
     env.settle();

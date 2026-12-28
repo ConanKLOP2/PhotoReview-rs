@@ -23,6 +23,9 @@
 //! `blue_hue`, `blue_saturation`, `shadow_tint`; an absent one is 0), written only when one is not 0, and needs
 //! `process` 8. A name this build does not know makes the whole object [`Unreadable`].
 //!
+//! `camera_profile` is the key of the camera profile (DCP) of a sensor development in `edit-blobs`, written only when
+//! there is one, and needs `process` 9. Anything else than a key makes the whole object [`Unreadable`].
+//!
 //! `ai_noise` is an object that names the denoised picture of a RAW and its strength, and needs `process` 7 (5 is not
 //! used), in an entry and in a stored version alike. A field missing, unknown or out of range makes the whole object
 //! [`Unreadable`].
@@ -46,7 +49,7 @@ use super::recipe::{
 /// The newest `process` this build reads. `ai_noise` (7) is read and kept but not rendered yet: no release may be made
 /// before view and export render it, or a stored strength would be shown and exported as noise without a warning. The
 /// same holds for `calibration` (8): no release may be made before view and export render it (K2).
-const NEWEST_PROCESS: u64 = 8;
+const NEWEST_PROCESS: u64 = 9;
 /// The `process` of a stored version with local adjustments. The builds before versions held them read 2 and would apply
 /// such a version with the adjustments the photo has.
 const VERSION_LOCALS_PROCESS: u64 = 3;
@@ -62,8 +65,10 @@ const PROFILE_PROCESS: u64 = 4;
 const PERSPECTIVE_PROCESS: u64 = 6;
 /// A build without AI noise reduction would show and export the noisy photo.
 const AI_NOISE_PROCESS: u64 = 7;
-/// A build without camera calibration would show and export the photo without it. 9 is for camera profiles.
+/// A build without camera calibration would show and export the photo without it.
 const CALIBRATION_PROCESS: u64 = 8;
+/// A build without camera profiles would show and export other colours.
+const CAMERA_PROFILE_PROCESS: u64 = 9;
 
 const HIGHLIGHTS: &str = "highlights";
 const SHADOWS: &str = "shadows";
@@ -133,6 +138,7 @@ const RAW_TEMPERATURE: &str = "raw_temperature";
 const RAW_TINT: &str = "raw_tint";
 const RAW_RECOVERY: &str = "raw_recovery";
 const LENS_PROFILE: &str = "lens_profile";
+const CAMERA_PROFILE: &str = "camera_profile";
 const PROCESS: &str = "process";
 const LOCALS: &str = "locals";
 const AI_NOISE: &str = "ai_noise";
@@ -153,7 +159,7 @@ const CALIBRATION_KEYS: [&str; 7] = [
     "blue_saturation",
     "shadow_tint",
 ];
-const KNOWN: [&str; 60] = [
+const KNOWN: [&str; 61] = [
     HIGHLIGHTS,
     SHADOWS,
     WHITES,
@@ -214,6 +220,7 @@ const KNOWN: [&str; 60] = [
     PERSP_Y,
     AI_NOISE,
     CALIBRATION,
+    CAMERA_PROFILE,
 ];
 
 /// The object cannot be used by this build.
@@ -316,6 +323,7 @@ pub(super) fn read_up_to(develop: &Value, newest: u64) -> Result<DevelopSet, Unr
         tint: value(RAW_TINT)?,
         recovery: value(RAW_RECOVERY)?,
         profile: value(LENS_PROFILE)?,
+        camera_profile: read_camera_profile(fields)?,
     };
     Ok(DevelopSet {
         tone,
@@ -325,6 +333,13 @@ pub(super) fn read_up_to(develop: &Value, newest: u64) -> Result<DevelopSet, Unr
         ai_noise: read_ai_noise(fields)?,
     }
     .clamped())
+}
+
+fn read_camera_profile(fields: &Map<String, Value>) -> Result<Option<BlobKey>, Unreadable> {
+    let Some(value) = fields.get(CAMERA_PROFILE) else {
+        return Ok(None);
+    };
+    value.as_str().and_then(BlobKey::parse).map(Some).ok_or(Unreadable)
 }
 
 /// The AI noise reduction of `fields`, with exactly its four fields. Nothing is clamped: a strength or a name outside
@@ -575,6 +590,14 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
     }
     write_ai_noise(fields, ai_noise.as_deref());
     write_calibration(fields, tone.calibration);
+    match raw.camera_profile {
+        Some(key) => {
+            fields.insert(CAMERA_PROFILE.into(), key.to_hex().into());
+        }
+        None => {
+            fields.remove(CAMERA_PROFILE);
+        }
+    }
     // Absent means the first process.
     match needed_process(set).max(locals_process(fields)) {
         1 => {
@@ -590,7 +613,7 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
 /// loss gives a less finished version of the same picture stays at 1. One whose loss would bring back something removed,
 /// drop a local edit or need another decode needs a higher number: developing from sensor data does, and so do the
 /// local adjustments ([`locals_process`]), perspective, without which a crop lies on another frame, AI noise
-/// reduction and camera calibration, without which the colours would be others.
+/// reduction, camera calibration and camera profiles, without which the colours would be others.
 fn needed_process(set: &DevelopSet) -> u64 {
     let raw = set.raw.clamped();
     let tilted = !set.geometry.perspective.is_neutral();
@@ -602,6 +625,7 @@ fn needed_process(set: &DevelopSet) -> u64 {
         // At strength 0 too: the picture stays named, and only a build that knows the key vouches for it.
         (AiNoise::canonical(set.ai_noise.as_ref()).is_some(), AI_NOISE_PROCESS),
         (!set.tone.calibration.is_neutral(), CALIBRATION_PROCESS),
+        (raw.camera_profile.is_some(), CAMERA_PROFILE_PROCESS),
     ]
     .into_iter()
     .filter_map(|(needed, process)| needed.then_some(process))
@@ -757,6 +781,7 @@ mod tests {
             tint: -13,
             recovery: 60,
             profile: 1,
+            camera_profile: None,
         };
         DevelopSet {
             tone,
@@ -777,6 +802,33 @@ mod tests {
             })),
             ..DevelopSet::default()
         }
+    }
+
+    #[test]
+    fn a_camera_profile_needs_process_nine_and_is_read_back() {
+        let set = DevelopSet {
+            raw: RawRecipe {
+                source: 1,
+                camera_profile: BlobKey::parse(&"cd".repeat(32)),
+                ..RawRecipe::default()
+            },
+            ..DevelopSet::default()
+        };
+
+        let mut fields = written(&set);
+        let object = Value::Object(fields.clone());
+
+        assert_eq!(
+            object,
+            json!({"raw_source": 1, "camera_profile": "cd".repeat(32), "process": 9})
+        );
+        assert_eq!(read(&object), Ok(set));
+        assert_eq!(read_up_to(&object, 8), Err(Unreadable));
+        assert!(!has_unknown_keys(&fields));
+        assert_eq!(read(&json!({"camera_profile": 3, "process": 9})), Err(Unreadable));
+
+        write(&mut fields, &DevelopSet::default());
+        assert!(fields.is_empty(), "{fields:?}");
     }
 
     #[test]
@@ -1140,7 +1192,7 @@ mod tests {
             json!({"curve": [1, 2, 3, 4]}),
             json!({"curve": [1, "2", 3]}),
             json!({"curve": 3}),
-            json!({"process": 9}),
+            json!({"process": 10}),
             json!({"process": "1"}),
             json!({"raw_source": "1"}),
             json!({"process": -1}),

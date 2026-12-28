@@ -14,15 +14,21 @@
 //! The three steps are one table per channel, 4096 entries spread evenly over `sqrt(sample)` so that the dark end, where
 //! the curve is steep, gets the most of them. A reduced base averages the samples, that is in linear light.
 //!
+//! With a camera profile ([`make_profiled_base`]) the samples are in the colours of the camera: the same three steps give
+//! linear camera values, which the profile then turns into the picture.
+//!
 //! [`make_base16`] is the same development with 16 bits a channel, for an export of a look that holds nothing else than
 //! sensor values, a crop and quarter turns ([`sensor_values_only`]): it has one entry for every sample value.
 
 use std::fmt;
 
+use pr_core::camera_profile::{CameraMismatch, CameraProfile, matches_camera};
+
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout};
-use crate::raw_linear::LinearImage;
+use crate::raw_linear::{CAMERA_PROFILE_OTHER, CameraTag, LinearImage};
 
 use super::Look;
+use super::camera_profile::{ProfileError, ProfileTransform};
 use super::geometry::{pixel_steps, turned_size};
 use super::lut::{Shape, white_balance_stops};
 use super::render::worker_count;
@@ -44,6 +50,10 @@ pub enum RawBaseError {
     /// A side below 1, a sample count that is not `width x height x 3`, or a scale that is not a positive number.
     InvalidImage,
     Pixels(PixelBufferError),
+    /// The camera profile is of another camera than the photo.
+    Camera(CameraMismatch),
+    /// The camera profile cannot be applied to this photo.
+    Profile(ProfileError),
 }
 
 impl fmt::Display for RawBaseError {
@@ -51,6 +61,12 @@ impl fmt::Display for RawBaseError {
         match self {
             Self::InvalidImage => f.write_str("the sensor data is not a valid image"),
             Self::Pixels(error) => fmt::Display::fmt(error, f),
+            Self::Camera(mismatch) => write!(
+                f,
+                "{CAMERA_PROFILE_OTHER}{} / {}",
+                mismatch.profile_camera, mismatch.photo_camera
+            ),
+            Self::Profile(error) => fmt::Display::fmt(error, f),
         }
     }
 }
@@ -67,6 +83,59 @@ impl From<PixelBufferError> for RawBaseError {
 /// image is reduced by the smallest whole factor that gets there, the blocks of the last column and row being smaller if
 /// needed. A recipe with `source` 0 gives the neutral picture. The only large allocation is the result.
 pub fn make_base(image: &LinearImage, recipe: &RawRecipe, max_pixels: i64) -> Result<PixelBuffer, RawBaseError> {
+    let tables = Tables::new(image.scale, recipe.clamped());
+    paint_base(image, max_pixels, |samples| tables.pixel(samples))
+}
+
+/// [`make_base`] of sensor data in the colours of the camera, developed with its camera profile. Refused for a profile
+/// of another camera: it would give other colours.
+pub fn make_profiled_base(
+    image: &LinearImage,
+    camera: &CameraTag,
+    recipe: &RawRecipe,
+    profile: &CameraProfile,
+    max_pixels: i64,
+) -> Result<PixelBuffer, RawBaseError> {
+    let transform = camera_transform(camera, profile)?;
+    let development = Development::new(image.scale, recipe.clamped());
+    let last = (ENTRIES - 1) as f64;
+    let channels = development.gains.map(|gain| {
+        let mut table = [0u16; ENTRIES];
+        for (index, slot) in table.iter_mut().enumerate() {
+            let root = index as f64 / last;
+            *slot = camera_value(&development, root * root, gain);
+        }
+        table
+    });
+    let per_root = (ENTRIES - 1) as f32 / f32::from(u16::MAX).sqrt();
+    paint_base(image, max_pixels, |[red, green, blue]| {
+        let [blues, greens, reds] = &channels;
+        let at = |table: &[u16; ENTRIES], sample: u16| {
+            table[((f32::from(sample).sqrt() * per_root + 0.5) as usize).min(ENTRIES - 1)]
+        };
+        transform.bgrx([at(reds, red), at(greens, green), at(blues, blue)], 1.0)
+    })
+}
+
+/// The profile prepared for the white balance of `camera`. The exposure is applied before it, with the other values.
+fn camera_transform(camera: &CameraTag, profile: &CameraProfile) -> Result<ProfileTransform, RawBaseError> {
+    matches_camera(profile, &camera.make, &camera.model).map_err(RawBaseError::Camera)?;
+    let neutral = camera.multipliers.map(|multiplier| 1.0 / f64::from(multiplier));
+    ProfileTransform::new(profile, neutral, 0.0).map_err(RawBaseError::Profile)
+}
+
+/// The linear camera value, in 65535ths, of the sample `share` of 65535 in a channel of `gain`, developed.
+fn camera_value(development: &Development, share: f64, gain: f64) -> u16 {
+    // The developed value is in 0..=1, so the conversion cannot truncate.
+    (decode(development.value(share, gain)).clamp(0.0, 1.0) * 65_535.0).round() as u16
+}
+
+/// `image` reduced to at most `max_pixels` pixels, each mean sample made a pixel by `pixel`.
+fn paint_base(
+    image: &LinearImage,
+    max_pixels: i64,
+    pixel: impl Fn([u16; SAMPLES]) -> [u8; PIXEL] + Sync,
+) -> Result<PixelBuffer, RawBaseError> {
     let (width, height) = checked_sides(image)?;
     let pixels = (width as u64) * (height as u64);
     let factor = reduction_factor(width, height, max_pixels);
@@ -75,12 +144,11 @@ pub fn make_base(image: &LinearImage, recipe: &RawRecipe, max_pixels: i64) -> Re
     let mut base = PixelBuffer::allocate(side(width), side(height), PixelLayout::Bgr32)?;
     let stride = usize::try_from(base.stride()).unwrap_or(0);
     let rows = usize::try_from(base.height()).unwrap_or(1);
-    let tables = Tables::new(image.scale, recipe.clamped());
     let painter = Painter {
         rgb: &image.rgb,
         width,
         factor,
-        tables: &tables,
+        pixel,
     };
     let target = base.bytes_mut()?;
     let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
@@ -297,14 +365,14 @@ pub(super) fn decode(encoded: f64) -> f64 {
 }
 
 /// The samples cut into squares of `factor` pixels.
-struct Painter<'a> {
+struct Painter<'a, F> {
     rgb: &'a [u16],
     width: usize,
     factor: usize,
-    tables: &'a Tables,
+    pixel: F,
 }
 
-impl Painter<'_> {
+impl<F: Fn([u16; SAMPLES]) -> [u8; PIXEL]> Painter<'_, F> {
     /// Fills `band`, whole rows of `stride` bytes of the result starting at row `first_row`.
     fn paint(&self, first_row: usize, band: &mut [u8], stride: usize) {
         // `chunks_exact(0)` panics.
@@ -316,7 +384,7 @@ impl Painter<'_> {
             let lines = self.rgb.chunks_exact(line_samples).skip(first_row);
             for (from, line) in lines.zip(band.chunks_exact_mut(stride)) {
                 for (pixel, to) in from.chunks_exact(SAMPLES).zip(line.chunks_exact_mut(PIXEL)) {
-                    to.copy_from_slice(&self.tables.pixel([pixel[0], pixel[1], pixel[2]]));
+                    to.copy_from_slice(&(self.pixel)([pixel[0], pixel[1], pixel[2]]));
                 }
             }
             return;
@@ -341,7 +409,7 @@ impl Painter<'_> {
                 let count = (rows * columns).max(1);
                 // The mean of `u16` samples fits a `u16`.
                 let mean = sum.map(|total| u16::try_from((total + count / 2) / count).unwrap_or(u16::MAX));
-                to.copy_from_slice(&self.tables.pixel(mean));
+                to.copy_from_slice(&(self.pixel)(mean));
             }
         }
     }
@@ -420,7 +488,43 @@ pub fn make_base16(image: LinearImage, look: &Look) -> Result<RgbU16, RawBaseErr
             pixel[2] = blues[usize::from(pixel[2])];
         }
     });
+    crop_turn16(data, sides, look)
+}
 
+/// [`make_base16`] of sensor data in the colours of the camera, developed with its camera profile.
+pub fn make_profiled_base16(
+    image: LinearImage,
+    camera: &CameraTag,
+    look: &Look,
+    profile: &CameraProfile,
+) -> Result<RgbU16, RawBaseError> {
+    let (width, height) = checked_sides(&image)?;
+    let sides = (image.width, image.height);
+    let transform = camera_transform(camera, profile)?;
+    let development = Development::new(image.scale, look.raw.clamped());
+    let channels = development.gains.map(|gain| {
+        (0..=u16::MAX)
+            .map(|sample| camera_value(&development, f64::from(sample) / 65_535.0, gain))
+            .collect::<Vec<u16>>()
+    });
+    let mut data = image.rgb;
+    let [blues, greens, reds] = &channels;
+    for_rows(&mut data, width * SAMPLES, width * height, |_, band| {
+        for pixel in band.chunks_exact_mut(SAMPLES) {
+            let developed = [
+                reds[usize::from(pixel[0])],
+                greens[usize::from(pixel[1])],
+                blues[usize::from(pixel[2])],
+            ];
+            pixel.copy_from_slice(&transform.rgb16(developed, 1.0));
+        }
+    });
+    crop_turn16(data, sides, look)
+}
+
+/// The developed samples of a `sides` picture, cropped and turned as `look` says.
+fn crop_turn16(mut data: Vec<u16>, sides: (i32, i32), look: &Look) -> Result<RgbU16, RawBaseError> {
+    let width = usize::try_from(sides.0).map_err(|_| RawBaseError::InvalidImage)?;
     let rect = look.crop.map_or(
         CropRect {
             x: 0,

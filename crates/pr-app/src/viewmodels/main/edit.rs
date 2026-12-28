@@ -24,6 +24,7 @@ use std::sync::Arc;
 
 use pr_core::abstractions::UiAction;
 use pr_core::catalog::types::{is_raw_path, is_video_path};
+use pr_core::edit::blob_store::BlobKey;
 use pr_core::edit::local::Point;
 use pr_core::edit::preset::{EditClipboard, Preset, PresetStore, PresetValues, SaveOutcome, preset_name};
 use pr_core::edit::recipe::{
@@ -66,6 +67,7 @@ use crate::input::review_command::{ReviewCommand, ReviewCommandType};
 use crate::localization::batch_edit_texts;
 use crate::localization::curve_texts::{self, CurveText};
 use crate::localization::feature_texts::{FeatureText, text_for};
+use crate::localization::proof_texts;
 use crate::localization::range_texts;
 use crate::localization::workspace_texts::{self, WorkspaceText};
 use crate::menus::edit::{EditAction, EditMenuState};
@@ -85,6 +87,8 @@ use crate::workspace::panels::{PanelKind, edit_rows};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawPanelInfo {
     pub raw: RawRecipe,
+    /// Name and copyright of the camera profile, once a render has read it.
+    pub camera_profile: Option<(String, String)>,
     /// Why no photo can be developed from sensor data.
     pub unavailable: Option<String>,
     /// The photo shown is not the RAW of its pair: the RAW is to be shown.
@@ -164,6 +168,12 @@ pub enum EditEvent {
     AutoMeasured { id: u64, found: Option<AutoFound> },
     /// The colours of the photo were read for a range mask; `None` when they could not be.
     RangeMapped { id: u64, result: Option<RangeMap> },
+    /// The chosen camera profile file was read and stored, or refused.
+    CameraProfileStored {
+        photo: String,
+        folder_epoch: i64,
+        result: Result<BlobKey, String>,
+    },
     /// The running preset job ended.
     Presets {
         /// What the save did; `None` for a job that only reads.
@@ -1057,8 +1067,14 @@ impl MainViewModel {
                 return None;
             }
         }
+        let camera_profile = recipe
+            .raw
+            .camera_profile
+            .and_then(|key| self.presenter.camera_profile(key))
+            .map(|profile| (profile.name.clone(), profile.copyright.clone()));
         Some(RawPanelInfo {
             raw: recipe.raw,
+            camera_profile,
             unavailable,
             pair_hint,
             state: self.presenter.raw_state(),
@@ -1210,6 +1226,126 @@ impl MainViewModel {
         self.change_held(gesture, Held::Raw(field), move |_, recipe| field.set_to(recipe, value))
     }
 
+    /// Asks for a camera profile file; a worker stores it and the photo is then developed with it. AI noise reduction
+    /// cannot be on with it, so that is asked first.
+    pub fn camera_profile_choose(&mut self, photo: &str, folder_epoch: i64) -> ChangeSet {
+        if !self.camera_profile_target(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        let Some(source) = self.edit.source.clone() else {
+            return ChangeSet::default();
+        };
+        // A noise reduction that is still on its way would be cancelled too.
+        let noise_on = self.noise_pending() || self.edit_recipe().is_some_and(|recipe| recipe.ai_noise.is_some());
+        if noise_on && !self.confirm_camera_switch(proof_texts::camera_confirm_noise_off) {
+            return ChangeSet::default();
+        }
+        let title = self.with_ctx(|ctx| proof_texts::camera_choose_title(ctx.texts.code()));
+        let Some(file) = self.dialog_service.pick_file(&title, "dcp") else {
+            return ChangeSet::default();
+        };
+        // The dialogs ran nested loops.
+        if !self.camera_profile_target(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        let (inbox, photo) = (self.inbox.clone(), photo.to_owned());
+        self.runner.run(
+            OPEN_THREAD,
+            Box::new(move || {
+                let result = catch_job(|| source.store_camera_profile(&file), Err);
+                inbox.send(MainEvent::Edit(EditEvent::CameraProfileStored {
+                    photo,
+                    folder_epoch,
+                    result,
+                }));
+            }),
+        );
+        ChangeSet::default()
+    }
+
+    /// Takes the camera profile out of the recipe, as one step.
+    pub fn camera_profile_clear(&mut self, photo: &str, folder_epoch: i64) -> ChangeSet {
+        if !self.camera_profile_target(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        self.change_edit(Gesture::Step, |_, mut recipe| {
+            recipe.raw.camera_profile = None;
+            recipe
+        })
+    }
+
+    /// "Reduce noise with AI": a camera profile cannot be on with it, so switching the profile off is asked first. The
+    /// profile goes only when the denoised picture is stored (`add_noise`): a job that does not start or fails
+    /// takes nothing away.
+    pub fn reduce_noise_without_profile(&mut self, photo: &str, folder_epoch: i64) -> ChangeSet {
+        if self
+            .edit_recipe()
+            .is_some_and(|recipe| recipe.raw.camera_profile.is_some())
+            && (!self.camera_profile_target(photo, folder_epoch)
+                || !self.confirm_camera_switch(proof_texts::camera_confirm_profile_off))
+        {
+            return ChangeSet::default();
+        }
+        self.reduce_noise(photo, folder_epoch)
+    }
+
+    /// A camera profile command for `photo` would act on a photo developed from sensor data.
+    fn camera_profile_target(&self, photo: &str, folder_epoch: i64) -> bool {
+        self.raw_target(photo, folder_epoch) && self.edit_recipe().is_some_and(|recipe| recipe.raw.is_on())
+    }
+
+    fn confirm_camera_switch(&mut self, question: fn(&str) -> String) -> bool {
+        let (title, question) = self.with_ctx(|ctx| {
+            let code = ctx.texts.code();
+            (proof_texts::camera_confirm_title(code), question(code))
+        });
+        self.dialog_service.show_confirmation(&title, &question)
+    }
+
+    /// The chosen profile file was stored, or refused.
+    fn on_camera_profile_stored(
+        &mut self,
+        photo: &str,
+        folder_epoch: i64,
+        result: Result<BlobKey, String>,
+    ) -> ChangeSet {
+        if !self.camera_profile_target(photo, folder_epoch) {
+            return ChangeSet::default();
+        }
+        match result {
+            Err(detail) => {
+                let text = self.with_ctx(|ctx| proof_texts::camera_not_used(ctx.texts.code(), &detail));
+                self.log.error(&text, None);
+                self.set_failure_status(&text)
+            }
+            Ok(key) => {
+                let held = self
+                    .edit_photo_and_recipe()
+                    .filter(|(_, recipe)| recipe.raw.camera_profile == Some(key) && recipe.ai_noise.is_none());
+                let mut changes = if let Some((photo, recipe)) = held {
+                    // The same file again, maybe because the stored copy was lost: developed again, with no step.
+                    self.presenter.drop_renders(&photo);
+                    let shown = self.presenter.edit_preview(&photo, EditLook::of(&recipe));
+                    self.finish_presenter_call(shown)
+                } else {
+                    let change = move |mut recipe: EditRecipe| {
+                        recipe.raw.camera_profile = Some(key);
+                        recipe.ai_noise = None;
+                        recipe
+                    };
+                    // What the user holds stays held.
+                    if self.is_edit_dragging() {
+                        self.change_beneath_drag(change)
+                    } else {
+                        self.change_edit(Gesture::Step, move |_, recipe| change(recipe))
+                    }
+                };
+                changes.merge(self.cancel_noise());
+                changes
+            }
+        }
+    }
+
     /// Names the denoised picture a job stored in the recipe and, with `develop`, turns on development from sensor
     /// data, as one step.
     pub(super) fn add_noise(&mut self, noise: AiNoise, develop: bool) -> ChangeSet {
@@ -1226,6 +1362,8 @@ impl MainViewModel {
                 named.strength = held.strength;
             }
             recipe.ai_noise = Some(Arc::new(named));
+            // The stored picture is in sRGB.
+            recipe.raw.camera_profile = None;
             recipe
         };
         // What the user holds stays held.
@@ -2583,6 +2721,11 @@ impl MainViewModel {
             EditEvent::AutoMeasured { id, found } => self.on_auto_measured(id, found),
             EditEvent::RangeMapped { id, result } => self.on_range_mapped(id, result),
             EditEvent::Presets { saved, list } => self.on_presets_done(saved, list),
+            EditEvent::CameraProfileStored {
+                photo,
+                folder_epoch,
+                result,
+            } => self.on_camera_profile_stored(&photo, folder_epoch, result),
         }
     }
 

@@ -93,7 +93,7 @@ fn a_range_on_a_mask_that_is_off_needs_version_5_too() {
 
 #[test]
 fn this_build_writes_and_reads_version_5_which_a_build_of_version_4_does_not() {
-    assert_eq!(NEWEST_LOCALS_VERSION, 8);
+    assert_eq!(NEWEST_LOCALS_VERSION, 9);
     for locals in [one(linear(), Some(luma())), one(Shape::All, None)] {
         assert_eq!(locals.encode_for(4), Err(EncodeError::Unsupported(5)));
         let text = locals.encode().expect("encode");

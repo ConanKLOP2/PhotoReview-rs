@@ -8,7 +8,8 @@
 //! - a mask: one byte a pixel, run-length coded row by row. A control byte below 128 is followed by that many plus one
 //!   literal bytes; any other says how often (control - 125 times) the one byte after it repeats;
 //! - a patch: BGRA, 4 bytes a pixel, row by row;
-//! - a base picture: bytes this store does not look into, written and read in chunks.
+//! - a base picture: bytes this store does not look into, written and read in chunks;
+//! - a camera profile: the bytes of the `.dcp` file the user chose. Its sizes are 1 and mean nothing.
 //!
 //! A file is never changed, only moved into place whole, so writing needs no lock.
 //! [`LocalStore::remove_unused_with_blobs`](super::local_store::LocalStore::remove_unused_with_blobs) removes the files
@@ -33,6 +34,7 @@ const CHUNK: usize = 64 * 1024;
 const TAG_MASK: u8 = 1;
 const TAG_PATCH: u8 = 2;
 const TAG_BASE: u8 = 3;
+const TAG_PROFILE: u8 = 4;
 
 /// A run shorter than this is stored as literals.
 const MIN_RUN: usize = 3;
@@ -45,6 +47,8 @@ pub const MAX_BLOB_SIDE: u32 = 2048;
 pub const MAX_MASK_BYTES: u64 = 5 * 1024 * 1024;
 pub const MAX_PATCH_BYTES: u64 = 18 * 1024 * 1024;
 pub const MAX_BASE_BYTES: u64 = 1024 * 1024 * 1024;
+/// Largest camera profile, header not included.
+pub const MAX_PROFILE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// The name of a stored content: the SHA-256 of its file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -193,7 +197,7 @@ impl Header {
             TAG_MASK => small,
             // Both sides are at most `MAX_BLOB_SIDE` where the product is taken.
             TAG_PATCH => small && header.payload_len == u64::from(width) * u64::from(height) * 4,
-            TAG_BASE => true,
+            TAG_BASE | TAG_PROFILE => true,
             _ => false,
         };
         let length = header.payload_len.checked_add(HEADER_LEN as u64)?;
@@ -205,6 +209,7 @@ fn limit(tag: u8) -> u64 {
     match tag {
         TAG_MASK => MAX_MASK_BYTES,
         TAG_PATCH => MAX_PATCH_BYTES,
+        TAG_PROFILE => MAX_PROFILE_BYTES + HEADER_LEN as u64,
         _ => MAX_BASE_BYTES,
     }
 }
@@ -429,7 +434,7 @@ impl BlobStore {
     /// The mask or patch of `key`, checked against it.
     pub fn get(&self, key: BlobKey) -> Result<Blob, GetError> {
         let mut payload = Vec::new();
-        let header = self.read_checked(key, |tag| tag != TAG_BASE, &mut |part| {
+        let header = self.read_checked(key, |tag| matches!(tag, TAG_MASK | TAG_PATCH), &mut |part| {
             payload.extend_from_slice(part);
             Ok(())
         })?;
@@ -449,6 +454,35 @@ impl BlobStore {
     pub fn get_base(&self, key: BlobKey, sink: &mut dyn Write) -> Result<BlobShape, GetError> {
         let header = self.read_checked(key, |tag| tag == TAG_BASE, &mut |part| sink.write_all(part))?;
         Ok(header.shape)
+    }
+
+    /// Stores the bytes of a camera profile durably and returns their key.
+    pub fn put_profile(&self, bytes: &[u8]) -> Result<BlobKey, PutError> {
+        if bytes.is_empty() || bytes.len() as u64 > MAX_PROFILE_BYTES {
+            return Err(PutError::Invalid);
+        }
+        let header = Header {
+            tag: TAG_PROFILE,
+            shape: BlobShape {
+                width: 1,
+                height: 1,
+                source_width: 1,
+                source_height: 1,
+            },
+            payload_len: bytes.len() as u64,
+        };
+        let mut source = bytes;
+        self.write(header, &mut source)
+    }
+
+    /// The bytes of the camera profile of `key`, checked against it.
+    pub fn get_profile(&self, key: BlobKey) -> Result<Vec<u8>, GetError> {
+        let mut payload = Vec::new();
+        self.read_checked(key, |tag| tag == TAG_PROFILE, &mut |part| {
+            payload.extend_from_slice(part);
+            Ok(())
+        })?;
+        Ok(payload)
     }
 
     fn holds(&self, key: BlobKey) -> bool {
