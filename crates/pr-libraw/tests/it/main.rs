@@ -14,6 +14,7 @@ mod full_decode_gate_watchdog;
 mod linear_decode;
 mod linear_options;
 mod measure_linear;
+mod measure_raw_jpeg;
 mod memory_guard;
 mod mut_q10_gate_killers;
 mod native;
