@@ -533,20 +533,23 @@ fn the_shipped_list_has_every_model_and_where_it_is_published() {
             "erase",
             "raw-denoise",
             "face-detect",
-            "face-embed"
+            "face-embed",
+            "upscale"
         ]
     );
     let zoo =
         "https://media.githubusercontent.com/media/opencv/opencv_zoo/f12e12798e8314f7c074a6656816c048dcc95b7a/models";
     for model in &shipped {
         let address = match model.feature.as_str() {
-            "face-detect" => format!("{zoo}/face_detection_yunet/{}", model.file),
-            "face-embed" => format!("{zoo}/face_recognition_sface/{}", model.file),
-            _ => format!(
+            "face-detect" => Some(format!("{zoo}/face_detection_yunet/{}", model.file)),
+            "face-embed" => Some(format!("{zoo}/face_recognition_sface/{}", model.file)),
+            // Not published: installed from a file the user makes (tools/models/README.md).
+            "upscale" => None,
+            _ => Some(format!(
                 "https://github.com/ConanKLOP2/PhotoReview-rs/releases/download/ai-models-v1/{}",
                 model.file
-            ),
+            )),
         };
-        assert_eq!(model.url.as_deref(), Some(address.as_str()));
+        assert_eq!(model.url, address);
     }
 }
