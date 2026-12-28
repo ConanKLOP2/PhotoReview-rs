@@ -20,7 +20,7 @@ use crate::wic::export_exif::{
 };
 
 /// A strip holds whole rows, about this many bytes of them (one row when a row is longer).
-const STRIP_BYTES: u64 = 64 * 1024;
+pub(crate) const STRIP_BYTES: u64 = 64 * 1024;
 /// The buffer the pixels are converted in.
 const BAND_BYTES: usize = 256 * 1024;
 
@@ -43,13 +43,13 @@ const TAG_ICC_PROFILE: u16 = 34675;
 /// Dots per inch of the file, as the JPEG export writes.
 const DPI: u32 = 96;
 
-fn too_large(bytes: u64) -> ExportError {
+pub(crate) fn too_large(bytes: u64) -> ExportError {
     ExportError::Encode(EncodeError::TooLarge {
         byte_count: i64::try_from(bytes).unwrap_or(i64::MAX),
     })
 }
 
-fn longs(values: &[u32]) -> Field {
+pub(crate) fn longs(values: &[u32]) -> Field {
     Field {
         field_type: LONG,
         // At most one value for each row of a file below 4 GiB.
@@ -208,7 +208,7 @@ fn header(mut main: Fields, exif: &Fields, counts: &[u32], image_bytes: u64) -> 
 }
 
 /// `samples` in the byte order of the file.
-fn write_samples(samples: &[u16], out: &mut dyn Write) -> io::Result<()> {
+pub(crate) fn write_samples(samples: &[u16], out: &mut dyn Write) -> io::Result<()> {
     let mut band = vec![0u8; BAND_BYTES.min(samples.len() * 2)];
     for source in samples.chunks(BAND_BYTES / 2) {
         let target = &mut band[..source.len() * 2];

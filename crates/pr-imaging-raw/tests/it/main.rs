@@ -24,6 +24,7 @@ mod mut2_n4_selector_proofs;
 mod mut3_raw_selector_proofs;
 mod mut_raw3_killers;
 mod mut_raw4_killers;
+mod own_dng;
 mod preview_selector;
 mod preview_selector_gaps;
 mod preview_selector_ifd_bounds;
