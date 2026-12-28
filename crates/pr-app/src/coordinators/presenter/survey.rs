@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use pr_core::catalog::types::is_video_path;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::eq_ignore_case;
@@ -54,7 +55,14 @@ impl ImagePresenter {
     /// Opens a survey of `paths` with `selected` selected: supersedes the present in progress, clears the single and
     /// Compare views and starts loading the previews. Nothing changes unless there are 2 to 4 paths, all of them in the
     /// catalog, and `selected` is one of them.
-    pub fn open_survey(&mut self, env: &mut PresenterEnv<'_>, paths: Vec<String>, selected: &str) -> PresenterChanges {
+    pub fn open_survey(
+        &mut self,
+        env: &mut PresenterEnv<'_>,
+        mut paths: Vec<String>,
+        selected: &str,
+    ) -> PresenterChanges {
+        // Rust-only: the survey never shows a video.
+        paths.retain(|path| !is_video_path(path));
         if !(MIN_SURVEY_CELLS..=MAX_SURVEY_CELLS).contains(&paths.len())
             || paths.iter().any(|path| env.catalog.index_of(path) < 0)
             || !paths.iter().any(|path| eq_ignore_case(path, selected))

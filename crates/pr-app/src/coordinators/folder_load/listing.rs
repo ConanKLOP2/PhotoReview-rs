@@ -43,6 +43,8 @@ pub fn list_folder_photos(
         token: CancelToken::new(),
         raw_enabled,
         webp_heic_enabled: settings.webp_heic_support_enabled,
+        // Videos are a switch of the window, not of `AppSettings`.
+        video_enabled: false,
         raw_pair_mode: if raw_enabled {
             settings.raw_pair_mode
         } else {

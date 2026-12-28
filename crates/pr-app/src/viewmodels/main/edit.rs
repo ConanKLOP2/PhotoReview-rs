@@ -23,7 +23,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use pr_core::abstractions::UiAction;
-use pr_core::catalog::types::is_raw_path;
+use pr_core::catalog::types::{is_raw_path, is_video_path};
 use pr_core::edit::local::Point;
 use pr_core::edit::preset::{EditClipboard, Preset, PresetStore, PresetValues, SaveOutcome, preset_name};
 use pr_core::edit::recipe::{
@@ -738,7 +738,13 @@ impl MainViewModel {
         {
             return ChangeSet::default();
         }
-        let Some(photo) = self.presenter.current_presented_path().map(str::to_owned) else {
+        // Rust-only: a video is not edited, and looking its edit up would read it.
+        let Some(photo) = self
+            .presenter
+            .current_presented_path()
+            .filter(|path| !is_video_path(path))
+            .map(str::to_owned)
+        else {
             return ChangeSet::default();
         };
         // Each time the mode opens: another window may have saved a preset.
@@ -2521,7 +2527,7 @@ impl MainViewModel {
         let shown = self
             .presenter
             .current_presented_path()
-            .filter(|_| !self.presenter.multi_view_visible());
+            .filter(|path| !self.presenter.multi_view_visible() && !is_video_path(path));
         let Some(shown) = shown else {
             return self.leave_edit_mode();
         };

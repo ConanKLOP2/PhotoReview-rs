@@ -4,13 +4,14 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use std::path::Path;
 
 use pr_core::abstractions::FileSystem;
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::catalog::sorting::get_sorted_siblings;
-use pr_core::catalog::types::is_supported_with;
+use pr_core::catalog::types::is_listed_media;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::{PathError, get_directory_name, get_full_path, trim_ending_directory_separator};
 use pr_core::text::eq_ignore_case;
@@ -82,6 +83,8 @@ pub struct SiblingFolderNavigator {
     file_system: Arc<dyn FileSystem>,
     get_raw_enabled: Option<SettingGetter>,
     get_webp_heic_enabled: Option<SettingGetter>,
+    /// Rust-only: a folder of videos counts too. Atomic: the search runs on a worker.
+    videos_listed: AtomicBool,
 }
 
 impl SiblingFolderNavigator {
@@ -98,7 +101,13 @@ impl SiblingFolderNavigator {
             file_system,
             get_raw_enabled,
             get_webp_heic_enabled,
+            videos_listed: AtomicBool::new(false),
         }
+    }
+
+    /// Rust-only: "Show videos".
+    pub fn set_videos_listed(&self, listed: bool) {
+        self.videos_listed.store(listed, Ordering::Relaxed);
     }
 
     /// C# `NavigateSiblingFolderAsync` up to `Task.Run`, UI thread. In this order: `direction` not -1 or +1 is `Err(InvalidDirection)` before anything else is read (direction 0 never advanced the loop);
@@ -215,7 +224,7 @@ impl SiblingFolderNavigator {
     /// Reads the two getters ONCE per call (absent means `false`). Walks `index + direction`, `index + 2 * direction`, ... while
     /// inside the list; before each one `cancel.check()`; the sibling qualifies when
     /// `file_system.any_file(folder, ..)` finds a path with
-    /// `pr_core::catalog::types::is_supported_with(path, raw_enabled, webp_heic_enabled)`. ANY `io::Error` of the listing skips that sibling (C# catches `IOException` and `UnauthorizedAccessException` only).
+    /// `pr_core::catalog::types::is_listed_media(path, raw_enabled, webp_heic_enabled, videos_listed)`. ANY `io::Error` of the listing skips that sibling (C# catches `IOException` and `UnauthorizedAccessException` only).
     fn find_image_folder(
         &self,
         folders: &[String],
@@ -228,12 +237,14 @@ impl SiblingFolderNavigator {
         }
         let raw_enabled = self.get_raw_enabled.as_ref().is_some_and(|g| g());
         let webp_heic_enabled = self.get_webp_heic_enabled.as_ref().is_some_and(|g| g());
+        let video_enabled = self.videos_listed.load(Ordering::Relaxed);
         let mut i = index as i64 + i64::from(direction);
         while i >= 0 && (i as usize) < folders.len() {
             cancel.check().map_err(|_| SiblingNavError::Cancelled)?;
             let folder = &folders[i as usize];
             // Any listing error skips the sibling.
-            let supported = |p: &Path| is_supported_with(&p.to_string_lossy(), raw_enabled, webp_heic_enabled);
+            let supported =
+                |p: &Path| is_listed_media(&p.to_string_lossy(), raw_enabled, webp_heic_enabled, video_enabled);
             if matches!(self.file_system.any_file(Path::new(folder), &supported), Ok(true)) {
                 return Ok(Some(folder.clone()));
             }
