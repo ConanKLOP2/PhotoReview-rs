@@ -519,6 +519,11 @@ impl MainViewModel {
                 ));
             }
         }
+        if !not_done.is_empty() {
+            let names: Vec<&str> = not_done.iter().map(|part| part.file_name()).collect();
+            self.log
+                .warn(&format!("A backup merge was stopped; not merged: {}", names.join(", ")));
+        }
         let report = texts::merge_report(&code, &merge, &not_done);
         let summary = if not_done.is_empty() {
             texts::summary_add(&code)

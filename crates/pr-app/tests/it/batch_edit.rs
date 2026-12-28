@@ -7,7 +7,7 @@ use crate::video_refusals::show_videos;
 
 use std::collections::HashMap;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -18,7 +18,7 @@ use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Ex
 use pr_app::input::review_command::ReviewCommand;
 use pr_app::localization::{batch_edit_texts, batch_texts, video_texts};
 use pr_app::menus::edit::EditAction;
-use pr_app::viewmodels::main::{SelectKind, WorkspaceStore};
+use pr_app::viewmodels::main::{AppBackupHost, SelectKind, WorkspaceStore};
 use pr_app::workspace::layout::WorkspaceView;
 use pr_core::edit::local::Locals;
 use pr_core::edit::preset::PresetValues;
@@ -27,6 +27,7 @@ use pr_core::edit::store::{EditBatch, EditFailure, EditTarget, EditUpdate, Finge
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::collections::CollectionStore;
 use pr_core::library::json_store::StoreError;
+use pr_core::output::app_backup::{BackupError, ExportReport, MergeReport, Plan, PrefixChange};
 use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_core::sync::CancelToken;
 use pr_test_support::TempRoot;
@@ -1088,4 +1089,37 @@ fn a_paste_on_a_selection_leaves_the_videos_alone_and_counts_them() {
     assert!(!lock(&rig.edits.recipes).contains_key("4.mp4"));
     let status = rig.env.vm.status_text();
     assert!(status.ends_with(&video_texts::videos_skipped("en", 1)), "{status}");
+}
+
+/// A backup that is never run: its job only holds the place of a heavy job.
+struct IdleBackup;
+
+impl AppBackupHost for IdleBackup {
+    fn export(&self, _chosen: &Path, _cancel: &CancelToken) -> Result<ExportReport, BackupError> {
+        Err(BackupError::Canceled)
+    }
+
+    fn plan(&self, _folder: &Path, _prefix: Option<PrefixChange>) -> Result<Plan, BackupError> {
+        Err(BackupError::Canceled)
+    }
+
+    fn apply(&self, _plan: &Plan, _cancel: &CancelToken) -> Result<MergeReport, BackupError> {
+        Err(BackupError::Canceled)
+    }
+}
+
+#[test]
+fn the_undo_of_a_paste_waits_for_another_heavy_job() {
+    let mut rig = Rig::new();
+    rig.apply(&EditAction::Paste);
+    rig.env.vm.set_app_backup_host(Arc::new(IdleBackup));
+    *lock(&rig.env.dialog.picked) = Some(rig.env.root.join("picked"));
+    rig.env.vm.apply_feature("Feature.AppBackup.Export");
+    assert!(rig.env.vm.other_heavy_job());
+    let asked = rig.questions().len();
+
+    rig.env.vm.undo();
+    rig.env.settle_holding("the undo", &["app-backup"], |_| false);
+
+    assert_eq!(rig.questions().len(), asked);
 }

@@ -651,6 +651,14 @@ impl MainViewModel {
         else {
             return ChangeSet::default();
         };
+        // A slideshow ends before a dialog covers it.
+        let mut changes = self.slideshow_interrupt();
+        changes.merge(self.web_gallery_dialogs(&pending, settings));
+        changes
+    }
+
+    fn web_gallery_dialogs(&mut self, pending: &Pending, settings: GallerySettings) -> ChangeSet {
+        let ticket = pending.ticket;
         let code = self.language();
         let folder_before = self.clock.current_folder();
         let unchanged = |vm: &Self| {

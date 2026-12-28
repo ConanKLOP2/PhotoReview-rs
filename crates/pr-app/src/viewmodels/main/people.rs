@@ -451,6 +451,11 @@ impl MainViewModel {
         state.scan.is_none() && !state.loading && state.listing == 0 && state.writing == 0 && state.crop_job.is_none()
     }
 
+    /// A change of the face data is being written; a window close waits for it.
+    pub(super) fn people_writes_pending(&self) -> bool {
+        self.features.people.writing > 0
+    }
+
     /// A job runs that no other heavy job may run beside; a window close waits for it.
     pub(super) fn people_heavy(&self) -> bool {
         self.features.people.scan.is_some() || self.features.people.wiping > 0
@@ -1011,6 +1016,9 @@ impl MainViewModel {
                 self.log.error("Face data could not be saved", None);
                 face_texts::save_failed(&code)
             };
+            if self.close_deferred.get() {
+                self.close_failures.push(text.clone());
+            }
             result.merge(self.set_failure_status(&text));
         } else {
             match write {
@@ -1039,6 +1047,7 @@ impl MainViewModel {
                 _ => {}
             }
         }
+        self.show_close_failures();
         self.people_load();
         result.merge(self.people_changed());
         result

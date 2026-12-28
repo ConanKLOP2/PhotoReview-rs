@@ -54,6 +54,7 @@ pub trait FolderFollower: Send + Sync {
         folder: &str,
         raw_enabled: bool,
         webp_heic_enabled: bool,
+        video_enabled: bool,
         report: Box<dyn Fn(Followed) + Send>,
     ) -> io::Result<Box<dyn Send>>;
 }
@@ -226,6 +227,7 @@ impl MainViewModel {
             &folder,
             settings.raw_support_enabled,
             settings.webp_heic_support_enabled,
+            self.videos_shown(),
             report,
         );
         match started {

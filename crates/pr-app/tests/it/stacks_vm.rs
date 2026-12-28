@@ -683,3 +683,23 @@ fn a_rating_of_another_photo_does_not_report_the_stack_of_a_failing_delete() {
     let status = rig.env.vm.status_text();
     assert!(!status.contains(&not_changed(1)), "{status}");
 }
+
+#[test]
+fn a_window_close_waits_for_the_stacks_to_be_written() {
+    let mut rig = Rig::with(&FOUR, &[]);
+    rig.toggle_selected(1);
+    rig.env.vm.apply_feature("Feature.File.Stacks.Group");
+
+    assert!(rig.env.vm.defer_close_for_file_action());
+    let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = Arc::clone(&closed);
+    assert!(
+        !rig.env
+            .vm
+            .when_file_action_idle(Box::new(move || flag.store(true, Ordering::SeqCst)))
+    );
+    rig.env.settle();
+
+    assert!(closed.load(Ordering::SeqCst));
+    assert_eq!(rig.store.load().expect("stacks").len(), 1);
+}

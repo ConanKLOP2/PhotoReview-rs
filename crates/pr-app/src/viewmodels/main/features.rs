@@ -137,6 +137,11 @@ impl MainViewModel {
             || self.video_heavy()
     }
 
+    /// A feature has a change of user data that is not written yet; a window close waits for it.
+    pub(super) fn features_writes_pending(&self) -> bool {
+        self.stacks_writes_pending() || self.people_writes_pending()
+    }
+
     /// The window closes: cancels the heavy jobs, the way a running export is cancelled.
     pub(super) fn features_stop_jobs(&self) {
         self.second_screen_stop_job();
@@ -154,13 +159,13 @@ impl MainViewModel {
         self.video_stop_job();
     }
 
-    /// Asks `when_file_action_idle` again for `waiter` once no feature has a heavy job.
+    /// Asks `when_file_action_idle` again for `waiter` once no feature has a heavy job or a pending write.
     pub(super) fn keep_feature_waiter(&self, waiter: UiAction) {
         self.features.close_waiters.0.borrow_mut().push(waiter);
     }
 
     fn release_feature_waiters(&mut self) {
-        if self.features_heavy() {
+        if self.features_heavy() || self.features_writes_pending() {
             return;
         }
         let waiters = std::mem::take(self.features.close_waiters.0.get_mut());

@@ -50,17 +50,19 @@ pub struct FolderLooker {
     folder: PathBuf,
     raw_enabled: bool,
     webp_heic_enabled: bool,
+    video_enabled: bool,
     /// `None` until the folder was listed once: that listing is what was there at the start.
     tracker: Option<Tracker>,
     failed: bool,
 }
 
 impl FolderLooker {
-    pub fn new(folder: PathBuf, raw_enabled: bool, webp_heic_enabled: bool) -> Self {
+    pub fn new(folder: PathBuf, raw_enabled: bool, webp_heic_enabled: bool, video_enabled: bool) -> Self {
         Self {
             folder,
             raw_enabled,
             webp_heic_enabled,
+            video_enabled,
             tracker: None,
             failed: false,
         }
@@ -81,7 +83,12 @@ impl FolderLooker {
         let listed = now.saturating_add(listing_started.elapsed());
         self.failed = false;
         let Some(tracker) = self.tracker.as_mut() else {
-            self.tracker = Some(Tracker::new(&listing, self.raw_enabled, self.webp_heic_enabled));
+            self.tracker = Some(Tracker::new(
+                &listing,
+                self.raw_enabled,
+                self.webp_heic_enabled,
+                self.video_enabled,
+            ));
             return Vec::new();
         };
         let mut events = Vec::new();

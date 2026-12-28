@@ -2,7 +2,7 @@
 
 use std::time::{Duration, SystemTime};
 
-use pr_core::output::arrivals::{Check, Listed, Tracker};
+use pr_core::output::arrivals::{Check, Listed, SETTLE, Tracker};
 
 fn file(name: &str, size: u64) -> Listed {
     Listed {
@@ -21,7 +21,7 @@ fn photo(name: &str) -> Check {
 }
 
 fn tracker() -> Tracker {
-    Tracker::new(&[], true, false)
+    Tracker::new(&[], true, false, false)
 }
 
 /// One look, confirming every check as opened.
@@ -92,7 +92,7 @@ fn temporary_and_other_names_are_ignored_until_renamed_to_a_photo() {
 #[test]
 fn raw_files_count_only_when_raw_is_enabled() {
     let listing = [file("a.cr2", 10)];
-    let mut tracker = Tracker::new(&[], false, false);
+    let mut tracker = Tracker::new(&[], false, false, false);
     assert!(look(&mut tracker, &listing, 0).is_empty());
     assert!(look(&mut tracker, &listing, 700).is_empty());
 }
@@ -100,7 +100,7 @@ fn raw_files_count_only_when_raw_is_enabled() {
 #[test]
 fn what_was_there_at_the_start_is_not_reported_until_it_is_gone_and_back() {
     let old = [file("old.jpg", 10)];
-    let mut tracker = Tracker::new(&old, true, false);
+    let mut tracker = Tracker::new(&old, true, false, false);
     assert!(!tracker.wants("OLD.jpg"));
     assert!(tracker.wants("new.jpg"));
     assert!(look(&mut tracker, &old, 0).is_empty());
@@ -172,7 +172,7 @@ fn a_second_burst_reports_only_its_own_files() {
 
 #[test]
 fn sidecars_follow_their_reported_photo() {
-    let mut tracker = Tracker::new(&[file("old.jpg", 10)], true, false);
+    let mut tracker = Tracker::new(&[file("old.jpg", 10)], true, false, false);
     let listing = [
         file("IMG.xmp", 5),
         file("IMG.CR2.XMP", 5),
@@ -193,4 +193,17 @@ fn sidecars_follow_their_reported_photo() {
         ]
     );
     assert!(look(&mut tracker, &listing, 2100).is_empty());
+}
+
+#[test]
+fn videos_arrive_only_when_they_are_listed() {
+    for video_enabled in [false, true] {
+        let mut tracker = Tracker::new(&[], false, false, video_enabled);
+        let listing = [file("clip.mp4", 10)];
+        tracker.seen(&listing, Duration::ZERO, Duration::ZERO);
+        let found = tracker.seen(&listing, SETTLE, SETTLE);
+
+        let expected = video_enabled.then(|| Check::Photo("clip.mp4".to_owned()));
+        assert_eq!(found, Vec::from_iter(expected));
+    }
 }

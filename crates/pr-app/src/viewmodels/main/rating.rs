@@ -1069,6 +1069,7 @@ impl MainViewModel {
             || self.metadata_outstanding()
             || self.collections_outstanding()
             || self.edit_outstanding()
+            || self.features_writes_pending()
         {
             return;
         }

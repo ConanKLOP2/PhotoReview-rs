@@ -22,10 +22,11 @@ impl FolderFollower for WatchFollower {
         folder: &str,
         raw_enabled: bool,
         webp_heic_enabled: bool,
+        video_enabled: bool,
         report: Box<dyn Fn(Followed) + Send>,
     ) -> io::Result<Box<dyn Send>> {
         let root = PathBuf::from(folder);
-        let looker = FolderLooker::new(root.clone(), raw_enabled, webp_heic_enabled);
+        let looker = FolderLooker::new(root.clone(), raw_enabled, webp_heic_enabled, video_enabled);
         let file_system = Arc::clone(&self.file_system);
         // The stat is read here, on the watch thread.
         let watch = FolderWatch::start(looker, move |event| match event {

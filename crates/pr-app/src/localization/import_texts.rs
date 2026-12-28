@@ -1,5 +1,7 @@
 //! Rust-only (no C# counterpart): the texts of import, in English and Vietnamese.
 
+use std::collections::BTreeMap;
+
 use pr_core::output::import_plan::{DestinationProblem, ImportFailure};
 use pr_core::text::dotnet_path::get_file_name;
 
@@ -260,33 +262,40 @@ pub fn report_not_saved(code: &str, error: &str) -> String {
     )
 }
 
-/// Every entry of the lists of `tally`, uncut, for the log.
+/// What `tally` holds beyond the copies, for the log: counts and reasons, never a name or a path (those are in the
+/// dialog and the report file).
 pub fn log_lines(tally: &ImportTally) -> Vec<String> {
     let mut lines = Vec::new();
+    let mut failed: BTreeMap<String, usize> = BTreeMap::new();
+    for (_, failure) in &tally.failed {
+        *failed.entry(log_reason(failure)).or_default() += 1;
+    }
     lines.extend(
-        tally
-            .failed
+        failed
             .iter()
-            .map(|(source, failure)| format!("Import failed: {source}: {}", reason("en", failure))),
+            .map(|(why, count)| format!("Import failed for {count} file(s): {why}")),
     );
+    let mut unreadable: BTreeMap<&str, usize> = BTreeMap::new();
+    for (_, error) in &tally.unreadable {
+        *unreadable.entry(path_free(error)).or_default() += 1;
+    }
     lines.extend(
-        tally
-            .unreadable
+        unreadable
             .iter()
-            .map(|(path, error)| format!("Import could not read: {path}: {error}")),
+            .map(|(why, count)| format!("Import could not read {count} item(s): {why}")),
     );
-    lines.extend(
-        tally
-            .renamed
-            .iter()
-            .map(|(source, name)| format!("Import copied under another name: {source} -> {name}")),
-    );
-    lines.extend(
-        tally
-            .skipped_folders
-            .iter()
-            .map(|folder| format!("Import did not search: {folder}")),
-    );
+    if !tally.renamed.is_empty() {
+        lines.push(format!(
+            "Import copied {} file(s) under another name",
+            tally.renamed.len()
+        ));
+    }
+    if !tally.skipped_folders.is_empty() {
+        lines.push(format!(
+            "Import did not search {} folder(s)",
+            tally.skipped_folders.len()
+        ));
+    }
     lines.extend(
         tally
             .not_copied
@@ -300,6 +309,27 @@ pub fn log_lines(tally: &ImportTally) -> Vec<String> {
         ));
     }
     lines
+}
+
+/// An error text that names no file: one with a path separator is left to the report.
+fn path_free(error: &str) -> &str {
+    if error.contains(['\\', '/']) {
+        "see the report"
+    } else {
+        error
+    }
+}
+
+fn log_reason(failure: &ImportFailure) -> String {
+    match failure {
+        ImportFailure::Read(error) => format!("cannot be read: {}", path_free(error)),
+        ImportFailure::Copy(error) => path_free(error).to_owned(),
+        ImportFailure::Differs(_) => "the copy is NOT equal to the source".to_owned(),
+        ImportFailure::Unverified { error, .. } => {
+            format!("copied, but the copy could not be checked ({})", path_free(error))
+        }
+        other => reason("en", other),
+    }
 }
 
 /// The one-line end of an import.

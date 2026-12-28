@@ -82,6 +82,8 @@ pub(super) struct StacksState {
     list: Vec<Stack>,
     ops: VecDeque<StackOp>,
     running: bool,
+    /// The running job writes the store.
+    writing: bool,
     dirty: bool,
     /// The layout at the last look: a switch marks the layer dirty.
     workspace: bool,
@@ -221,6 +223,12 @@ impl MainViewModel {
 
     pub(super) fn stacks_idle(&self) -> bool {
         !self.features.stacks.running && self.features.stacks.ops.is_empty()
+    }
+
+    /// A change of the stacks is queued or being written; a window close waits for it.
+    pub(super) fn stacks_writes_pending(&self) -> bool {
+        let state = &self.features.stacks;
+        state.writing || state.ops.iter().any(|op| !matches!(op, StackOp::Load))
     }
 
     /// A job runs that no other heavy job may run beside.
@@ -589,6 +597,7 @@ impl MainViewModel {
             return;
         };
         state.running = true;
+        state.writing = !matches!(op, StackOp::Load);
         let inbox = self.inbox.clone();
         self.runner.run(
             WORKER,
@@ -611,6 +620,7 @@ impl MainViewModel {
         let StacksEvent::Done { written, stacks } = event;
         let state = &mut self.features.stacks;
         state.running = false;
+        state.writing = false;
         state.loaded = true;
         state.dirty = true;
         match stacks {
@@ -630,10 +640,14 @@ impl MainViewModel {
                 self.features.stacks.pending_select = None;
                 let text = texts::not_saved(&code, &detail);
                 self.log.error(&text, None);
+                if self.close_deferred.get() {
+                    self.close_failures.push(text.clone());
+                }
                 self.set_failure_status(&text)
             }
         };
         self.stacks_next();
+        self.show_close_failures();
         result
     }
 

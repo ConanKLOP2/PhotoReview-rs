@@ -356,8 +356,9 @@ impl MainViewModel {
         let result = self.import_abandon(&head, failed);
         let not_copied: Vec<(String, usize)> = scan.not_media().into_iter().collect();
         if !scan.skipped.is_empty() || !not_copied.is_empty() {
-            for folder in &scan.skipped {
-                self.log.warn(&format!("Import did not search: {folder}"));
+            if !scan.skipped.is_empty() {
+                let count = scan.skipped.len();
+                self.log.warn(&format!("Import did not search {count} folder(s)"));
             }
             let text = texts::nothing_to_import(code, &head, &scan.skipped, &not_copied);
             self.dialog_service.show_message(&texts::title(code), &text);
