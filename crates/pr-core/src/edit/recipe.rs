@@ -371,6 +371,41 @@ impl Presence {
     }
 }
 
+/// Camera calibration: hue and saturation of the three primaries and the tint of the shadows, each `-100..=100`. `i8`,
+/// as in [`ColorMix`], keeps [`EditRecipe`] small.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Calibration {
+    pub red_hue: i8,
+    pub red_saturation: i8,
+    pub green_hue: i8,
+    pub green_saturation: i8,
+    pub blue_hue: i8,
+    pub blue_saturation: i8,
+    pub shadow_tint: i8,
+}
+
+impl Calibration {
+    /// Every value inside its range.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        let level = |value: i8| ColorMix::level(i32::from(value));
+        Self {
+            red_hue: level(self.red_hue),
+            red_saturation: level(self.red_saturation),
+            green_hue: level(self.green_hue),
+            green_saturation: level(self.green_saturation),
+            blue_hue: level(self.blue_hue),
+            blue_saturation: level(self.blue_saturation),
+            shadow_tint: level(self.shadow_tint),
+        }
+    }
+
+    /// Changes nothing.
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// The light, colour and curve values added after the first four sliders, each `-100..=100`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DevelopTone {
@@ -390,6 +425,7 @@ pub struct DevelopTone {
     pub vignette: Vignette,
     pub presence: Presence,
     pub grain: Grain,
+    pub calibration: Calibration,
 }
 
 impl DevelopTone {
@@ -415,6 +451,7 @@ impl DevelopTone {
             vignette: self.vignette.clamped(),
             presence: self.presence.clamped(),
             grain: self.grain.clamped(),
+            calibration: self.calibration.clamped(),
         }
     }
 

@@ -8,7 +8,7 @@ use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::edit::blob_store::BlobKey;
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Removal, RemovalMade, Shape};
 use pr_core::edit::recipe::{
-    CropRecipe, Curves, DevelopTone, EditRecipe, Geometry, Grading, Grain, PointCurve, RawRecipe,
+    Calibration, CropRecipe, Curves, DevelopTone, EditRecipe, Geometry, Grading, Grain, PointCurve, RawRecipe,
 };
 use pr_core::metadata::{
     BackupStore, LabelNames, LeftOut, Rating, SettingsBlock, SettingsExpected, SettingsRefusal, SettingsState,
@@ -642,4 +642,44 @@ fn a_removal_takes_only_the_own_settings_out_of_a_shared_element() {
         assert!(!removed.contains("crs:Exposure2012"), "{other}: {removed}");
         assert_eq!(settings_state(removed.as_bytes()), Ok(SettingsState::Absent), "{other}");
     }
+}
+
+#[test]
+fn camera_calibration_is_written_under_its_names_and_removing_it_gives_the_old_bytes_back() {
+    let recipe = EditRecipe {
+        develop: DevelopTone {
+            calibration: Calibration {
+                red_hue: 1,
+                red_saturation: -2,
+                green_hue: 3,
+                green_saturation: -4,
+                blue_hue: 100,
+                blue_saturation: -100,
+                shadow_tint: 7,
+            },
+            ..DevelopTone::default()
+        },
+        ..EditRecipe::default()
+    };
+    let (settings, left_out) = tone_settings(&recipe);
+    assert!(left_out.is_empty(), "{left_out:?}");
+    let own = block(settings);
+    assert_eq!(own.digest(), "250ae588e489e27c8a1ee3fcc8de7ef4");
+
+    let written = put(PLAIN.as_bytes(), Some(&own));
+
+    for part in [
+        "crs:RedHue=\"+1\"",
+        "crs:RedSaturation=\"-2\"",
+        "crs:GreenHue=\"+3\"",
+        "crs:GreenSaturation=\"-4\"",
+        "crs:BlueHue=\"+100\"",
+        "crs:BlueSaturation=\"-100\"",
+        "crs:ShadowTint=\"+7\"",
+    ] {
+        assert!(text(&written).contains(part), "{part}: {}", text(&written));
+    }
+    assert!(!text(&written).contains("CameraProfile"));
+    assert_eq!(settings_state(&written), Ok(SettingsState::Ours(own)));
+    assert_eq!(text(&put(&written, None)), PLAIN);
 }

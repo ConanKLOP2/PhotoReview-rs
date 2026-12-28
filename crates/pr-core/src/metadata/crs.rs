@@ -7,7 +7,7 @@
 
 use roxmltree::{Document, Node};
 
-use crate::edit::recipe::{CURVE_UNIT, EditRecipe, PointCurve};
+use crate::edit::recipe::{CURVE_UNIT, Calibration, EditRecipe, PointCurve};
 use crate::session::store::sha256;
 
 use super::model::{LabelNames, XmpError};
@@ -44,6 +44,7 @@ pub struct ToneSettings {
     pub curve: [i32; 3],
     /// The curve of free points for all channels; it takes the place of `curve`.
     pub points: PointCurve,
+    pub calibration: Calibration,
 }
 
 /// What a recipe holds that is not written.
@@ -90,6 +91,7 @@ pub fn tone_settings(recipe: &EditRecipe) -> (ToneSettings, Vec<LeftOut>) {
             .map(|curves| curves.all.clone())
             .filter(|all| !all.is_identity())
             .unwrap_or_default(),
+        calibration: develop.calibration,
     };
     let channel_curves = develop.curves.as_deref().is_some_and(|curves| {
         [&curves.red, &curves.green, &curves.blue]
@@ -169,6 +171,20 @@ impl SettingsBlock {
             ("Blacks2012", settings.blacks),
             ("Vibrance", settings.vibrance),
             ("Saturation", settings.saturation),
+        ] {
+            if value != 0 {
+                values.push((name.to_owned(), format!("{value:+}")));
+            }
+        }
+        let calibration = settings.calibration;
+        for (name, value) in [
+            ("RedHue", calibration.red_hue),
+            ("RedSaturation", calibration.red_saturation),
+            ("GreenHue", calibration.green_hue),
+            ("GreenSaturation", calibration.green_saturation),
+            ("BlueHue", calibration.blue_hue),
+            ("BlueSaturation", calibration.blue_saturation),
+            ("ShadowTint", calibration.shadow_tint),
         ] {
             if value != 0 {
                 values.push((name.to_owned(), format!("{value:+}")));
