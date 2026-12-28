@@ -1,6 +1,6 @@
 //! Rust-only (no C# counterpart): the texts of video, in English and Vietnamese.
 
-use super::fixed;
+use super::{fixed, pick_with as pick};
 use crate::video::VideoFailure;
 
 pub fn name(code: &str) -> String {
@@ -41,6 +41,22 @@ pub fn loading(code: &str) -> String {
 
 pub fn photos_only(code: &str) -> String {
     fixed(code, "This command works on photos only.", "Lệnh này chỉ dùng cho ảnh.")
+}
+
+pub fn open_externally(code: &str) -> String {
+    fixed(code, "Open in another program", "Mở bằng chương trình khác")
+}
+
+pub fn codec_line(code: &str, codec: &str) -> String {
+    pick(code, || format!("Codec: {codec}"), || format!("Bộ mã hóa: {codec}"))
+}
+
+pub fn install_hint(code: &str, extension: &str) -> String {
+    pick(
+        code,
+        || format!("To play it, install \"{extension}\" from the Microsoft Store."),
+        || format!("Để phát video, hãy cài \"{extension}\" từ Microsoft Store."),
+    )
 }
 
 pub fn failed(code: &str, file: &str, failure: VideoFailure) -> String {
