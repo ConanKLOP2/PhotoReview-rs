@@ -135,6 +135,7 @@ mod menus_library;
 mod menus_zoom_rules;
 mod merge_command;
 mod merge_coordinator;
+mod merge_hdr_vm;
 mod metadata_badge_reads;
 mod metadata_batch;
 mod metadata_index;

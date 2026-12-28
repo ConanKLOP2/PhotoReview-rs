@@ -870,8 +870,9 @@ impl SharedServices {
         exif_readers(&self.decoder_deps())
     }
 
-    /// Rust-only: the exposure blend. It decodes like [`Self::jpeg_exporter`] and lowers the RAM preview cache while it
-    /// runs. Resolving it builds the preview service: call it only after the settings are loaded. A new value per call.
+    /// Rust-only: the exposure blend, the panorama and the HDR merge. It decodes like [`Self::jpeg_exporter`] and lowers
+    /// the RAM preview cache while it runs. Resolving it builds the preview service: call it only after the settings are
+    /// loaded. A new value per call.
     pub fn merger(&self) -> Result<Arc<WicMerger>, RegistryError> {
         let decoder = self
             .decoder_factory()?
@@ -892,7 +893,9 @@ impl SharedServices {
         .with_full_raw_check(Box::new(move |photo: &str| {
             full_raw_previews.is_raw_full_decode_request(photo)
         }))
-        .with_cache_trim(trim_previews(previews));
+        .with_cache_trim(trim_previews(previews))
+        .with_linear(linear_decoder(&self.decoder_deps()))
+        .with_raw_exif(self.exif_readers().raw);
         Ok(Arc::new(merger))
     }
 

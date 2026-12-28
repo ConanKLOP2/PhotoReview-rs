@@ -1,10 +1,13 @@
-//! Rust-only, no C# counterpart: the texts of "Blend exposures" and, in [`panorama`], of "Make panorama", in English
-//! and Vietnamese.
+//! Rust-only, no C# counterpart: the texts of "Blend exposures" and, in [`panorama`] and [`hdr`], of "Make panorama"
+//! and "Merge to HDR", in English and Vietnamese.
 
 use std::path::Path;
 
 use super::{fixed, pick_with as pick};
 use crate::coordinators::merge::{MAX_MERGE_PHOTOS, MIN_MERGE_PHOTOS, MergeFailure, MergeOptions, MergeStage};
+
+/// The texts of "Merge to HDR" that differ from those of a blend.
+pub mod hdr;
 
 /// The texts of "Make panorama" that differ from those of a blend.
 pub mod panorama;
@@ -280,6 +283,21 @@ fn reason(code: &str, failure: &MergeFailure) -> String {
             code,
             "too many photos, or a photo is too large.",
             "quá nhiều ảnh, hoặc có ảnh quá lớn.",
+        ),
+        MergeFailure::NeedsRawBracket => fixed(
+            code,
+            "HDR merge takes RAW photos only (no JPEG, no video).",
+            "gộp HDR chỉ nhận ảnh RAW (không nhận JPEG, video).",
+        ),
+        MergeFailure::ExposureUnknown => fixed(
+            code,
+            "the exposure of a photo is not known.",
+            "không rõ độ phơi sáng của một ảnh.",
+        ),
+        MergeFailure::NoSensorDecoder => fixed(
+            code,
+            "the RAW sensor data cannot be decoded.",
+            "không giải mã được dữ liệu cảm biến RAW.",
         ),
         MergeFailure::NoFreeName => fixed(
             code,

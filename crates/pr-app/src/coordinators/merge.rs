@@ -1,8 +1,10 @@
-//! Rust-only, no C# counterpart: what one exposure blend ("Blend exposures") or panorama ("Make panorama") is.
+//! Rust-only, no C# counterpart: what one exposure blend ("Blend exposures"), panorama ("Make panorama") or HDR merge
+//! ("Merge to HDR") is.
 //!
-//! A blend takes 2 to 7 shots of one scene, a panorama 2 to 12 photos of one row. The job looks up the stored quarter turn of each ([`run_merge`]) and hands them to
-//! a [`Merger`] that reads them, merges them and writes one new JPEG. No other saved edit is applied. The sources are
-//! only read. Everything here runs on a worker.
+//! A blend takes 2 to 7 shots of one scene, a panorama 2 to 12 photos of one row, an HDR merge 2 to 7 RAW shots. The job
+//! looks up the stored quarter turn of each ([`run_merge`]) and hands them to a [`Merger`] that reads them, merges them
+//! and writes one new file (a JPEG, a DNG for HDR). No other saved edit is applied. The sources are only read.
+//! Everything here runs on a worker.
 
 use std::path::{Path, PathBuf};
 
@@ -140,6 +142,12 @@ pub enum MergeFailure {
     NotEnoughMemory,
     /// More than [`MAX_MERGE_PHOTOS`], or a photo too large to be processed.
     TooLarge,
+    /// An HDR merge takes RAW photos only.
+    NeedsRawBracket,
+    /// The EXIF of a photo does not say how much light it got.
+    ExposureUnknown,
+    /// The sensor data cannot be decoded here.
+    NoSensorDecoder,
     NoFreeName,
     Decode(String),
     Write(String),
@@ -178,11 +186,13 @@ pub fn exposure_range(seen: &[MergeSeen]) -> Option<f64> {
 }
 
 /// Looks at the files before the question: the stat of each (`None`: not found) and its exposure. EXIF comes from
-/// `cached` when it has it, else from the header of the file; a RAW header is not read. Reads files: worker only.
+/// `cached` when it has it, else from the header of the file, a RAW one through `raw` ([`Merger::raw_exif`]). Reads
+/// files: worker only.
 pub fn look_at(
     file_system: &dyn FileSystem,
     paths: &[String],
     cached: &dyn Fn(&str) -> Option<ExifSummary>,
+    raw: &dyn Fn(&str) -> Option<ExifSummary>,
     cancel: &CancelToken,
 ) -> Vec<Option<MergeSeen>> {
     paths
@@ -192,7 +202,14 @@ pub fn look_at(
                 return None;
             }
             let stat = file_system.get_file_stat(Path::new(path))?;
-            let exif = cached(path).or_else(|| header_exif(file_system, path));
+            let exif = if is_raw_path(path) {
+                // A cached preview may hold the EXIF without the values the exposure is made of.
+                cached(path)
+                    .filter(|exif| exposure_of(Some(exif)).is_some())
+                    .or_else(|| raw(path))
+            } else {
+                cached(path).or_else(|| header_exif(file_system, path))
+            };
             Some(MergeSeen {
                 stat,
                 exposure: exposure_of(exif.as_ref()),
@@ -202,9 +219,6 @@ pub fn look_at(
 }
 
 fn header_exif(file_system: &dyn FileSystem, path: &str) -> Option<ExifSummary> {
-    if is_raw_path(path) {
-        return None;
-    }
     let mut stream = file_system.open_read_shared(Path::new(path), JPEG_HEADER_CHUNK).ok()?;
     match read_jpeg_header(&mut *stream) {
         ExifRead::Found(summary) => Some(summary),
@@ -231,8 +245,13 @@ pub enum MergeEvent {
     },
 }
 
-/// Reads photos, blends them and writes the JPEG.
+/// Reads photos, blends them and writes the new file.
 pub trait Merger: Send + Sync {
+    /// The EXIF in the header of a RAW; `None` when it cannot be read. Reads the file: worker only.
+    fn raw_exif(&self, _path: &str) -> Option<ExifSummary> {
+        None
+    }
+
     /// Reads and writes files: call it on a worker only. `stage` is told when the next step starts. A failure writes
     /// nothing.
     fn merge(

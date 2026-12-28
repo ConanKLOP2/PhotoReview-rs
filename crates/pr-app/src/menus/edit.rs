@@ -42,7 +42,7 @@ pub struct EditMenuState {
     /// A preset store is connected.
     pub presets_enabled: bool,
     pub presets: Vec<Preset>,
-    /// "Blend exposures" and "Make panorama"; `None` adds nothing.
+    /// "Blend exposures", "Make panorama" and "Merge to HDR"; `None` adds nothing.
     pub merge: Option<MergeMenuState>,
     /// "Save settings to XMP" and its switch; `None` adds nothing.
     pub settings_xmp: Option<SettingsXmpMenu>,
@@ -57,25 +57,30 @@ pub struct SettingsXmpMenu {
     pub can_save: bool,
 }
 
-/// The entries of "Blend exposures" and "Make panorama".
+/// The entries of "Blend exposures", "Make panorama" and "Merge to HDR".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MergeMenuState {
     /// The selected photos can be blended now.
     pub can_run: bool,
     /// The selected photos can be joined into a panorama now.
     pub can_join: bool,
+    /// The selected photos are RAWs that can be merged to HDR now.
+    pub can_hdr: bool,
     /// A blend or a panorama is under way: it can be cancelled.
     pub running: bool,
     /// What is under way is a panorama.
     pub joining: bool,
+    /// What is under way is an HDR merge.
+    pub merging_hdr: bool,
     pub options: MergeOptions,
 }
 
-/// What an entry of "Blend exposures" or "Make panorama" does.
+/// What an entry of "Blend exposures", "Make panorama" or "Merge to HDR" does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergeAction {
     Run,
     Panorama,
+    Hdr,
     Cancel,
     Trim,
     Align,
@@ -207,7 +212,7 @@ fn merge_menu(menu: &mut EditMenu, language: &str, state: MergeMenuState) -> Men
         "Cancel",
         MenuItemKind::Command,
         merge_texts::cancel(language),
-        state.running && !state.joining,
+        state.running && !state.joining && !state.merging_hdr,
         MergeAction::Cancel,
     );
     let mut align = entry(
@@ -310,6 +315,47 @@ fn panorama_menu(menu: &mut EditMenu, language: &str, state: MergeMenuState) -> 
     let [size, quality] = output_menus(menu, language, state.options, "Pano");
     let children = vec![run, cancel, options, trim, size, quality];
     submenu("Pano", merge_texts::panorama::title(language), children)
+}
+
+/// The submenu "Merge to HDR": the command, its cancel and the options it shares with the blend.
+fn hdr_menu(menu: &mut EditMenu, language: &str, state: MergeMenuState) -> MenuItemModel {
+    let run = command(
+        menu,
+        "Hdr.Run",
+        MenuItemKind::Command,
+        merge_texts::hdr::run(language),
+        state.can_hdr,
+        EditAction::Merge(MergeAction::Hdr),
+    );
+    let cancel = command(
+        menu,
+        "Hdr.Cancel",
+        MenuItemKind::Command,
+        merge_texts::hdr::cancel(language),
+        state.running && state.merging_hdr,
+        EditAction::Merge(MergeAction::Cancel),
+    );
+    let mut align = command(
+        menu,
+        "Hdr.Align",
+        MenuItemKind::Toggle,
+        merge_texts::align(language),
+        true,
+        EditAction::Merge(MergeAction::Align),
+    );
+    align.is_checked = state.options.align;
+    let mut moving = command(
+        menu,
+        "Hdr.ReduceMoving",
+        MenuItemKind::Toggle,
+        merge_texts::reduce_moving(language),
+        true,
+        EditAction::Merge(MergeAction::ReduceMoving),
+    );
+    moving.is_checked = state.options.reduce_moving;
+    let options = separator(format!("Separator.{SUBMENU_ID}.Hdr"));
+    let children = vec![run, cancel, options, align, moving];
+    submenu("Hdr", merge_texts::hdr::title(language), children)
 }
 
 /// The switch of "Save settings to XMP" and, with it on, its two commands.
@@ -462,6 +508,7 @@ pub fn entries(state: &EditMenuState, settings: &AppSettings, route: RouteState)
     if let Some(merge) = state.merge {
         children.push(merge_menu(&mut menu, &state.language, merge));
         children.push(panorama_menu(&mut menu, &state.language, merge));
+        children.push(hdr_menu(&mut menu, &state.language, merge));
     }
 
     let title = text(FeatureText::QuickEdit);

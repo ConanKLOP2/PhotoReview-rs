@@ -1,4 +1,5 @@
-//! Rust-only, no C# counterpart: the production [`Merger`], the exposure blend and the panorama.
+//! Rust-only, no C# counterpart: the production [`Merger`], the exposure blend, the panorama and the HDR merge (its own
+//! module, `hdr`).
 //!
 //! For a blend, sizes are read from the headers first, so that photos of different sizes are refused and
 //! [`plan_scale`] can say how large the frames may be before anything is decoded. Then every photo is decoded at that
@@ -19,6 +20,8 @@
 //! other edges than those. It is planned at the size of the smallest preview when that is under the size of the photos,
 //! so that no preview is enlarged.
 
+mod hdr;
+
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -29,7 +32,7 @@ use pr_app::coordinators::merge::{
     MAX_MERGE_PHOTOS, MAX_PANORAMA_PHOTOS, MIN_MERGE_PHOTOS, MergeFailure, MergePhoto, MergeRequest, MergeStage,
     Merged, Merger, exposure_of,
 };
-use pr_core::abstractions::FileSystem;
+use pr_core::abstractions::{FileSystem, SourceReadPriority};
 use pr_core::catalog::types::is_raw_path;
 use pr_core::edit::export_name::{MergeKind, merged_file_name, merged_folder};
 use pr_core::sync::CancelToken;
@@ -38,6 +41,7 @@ use pr_imaging::decoder_traits::{DecodeError, ImageDecoder};
 use pr_imaging::develop::render::{LookError, render_look_owned};
 use pr_imaging::develop::{Geometry, Look, RenderScale};
 use pr_imaging::exif_parser::try_read_focal_length_35mm;
+use pr_imaging::exif_summary::ExifSummary;
 use pr_imaging::memory_headroom::MemoryInfoSource;
 use pr_imaging::merge::AlignError;
 use pr_imaging::merge::align::{Homography, align};
@@ -51,7 +55,9 @@ use pr_imaging::merge::plan::{
     plan_scale,
 };
 use pr_imaging::merge::warp::covered_area;
+use pr_imaging::metadata_reader::{ExifRead, ExifReader};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError, PixelLayout};
+use pr_imaging::raw_linear::LinearRawDecoder;
 use pr_imaging::service::{PreviewImage, PreviewImageService};
 use pr_platform_win::wic::export::{ExportError, encode_export_jpeg, publish_new_file};
 use pr_platform_win::wic::export_exif::ExportExif;
@@ -127,6 +133,10 @@ pub struct WicMerger {
     memory: Arc<dyn MemoryInfoSource>,
     trim: CacheTrim,
     encoder: ExportEncoder,
+    /// The sensor data of an HDR merge; without it there is none.
+    linear: Option<Arc<dyn LinearRawDecoder>>,
+    /// The headers of RAW photos.
+    exif_reader: Option<Arc<dyn ExifReader>>,
 }
 
 impl std::fmt::Debug for WicMerger {
@@ -350,6 +360,26 @@ impl WicMerger {
             memory,
             trim: Box::new(|| Restore(None)),
             encoder: Box::new(encode_export_jpeg),
+            linear: None,
+            exif_reader: None,
+        }
+    }
+
+    /// Where an HDR merge takes its sensor data from.
+    #[must_use]
+    pub fn with_linear(self, linear: Arc<dyn LinearRawDecoder>) -> Self {
+        Self {
+            linear: Some(linear),
+            ..self
+        }
+    }
+
+    /// Who reads the EXIF of a RAW header.
+    #[must_use]
+    pub fn with_raw_exif(self, reader: Arc<dyn ExifReader>) -> Self {
+        Self {
+            exif_reader: Some(reader),
+            ..self
         }
     }
 
@@ -912,6 +942,13 @@ impl WicMerger {
 }
 
 impl Merger for WicMerger {
+    fn raw_exif(&self, path: &str) -> Option<ExifSummary> {
+        match self.exif_reader.as_ref()?.read_exif(path, SourceReadPriority::Viewer) {
+            ExifRead::Found(summary) => Some(summary),
+            ExifRead::Absent | ExifRead::Failed => None,
+        }
+    }
+
     fn merge(
         &self,
         request: &MergeRequest,
@@ -922,6 +959,7 @@ impl Merger for WicMerger {
         match request.options.kind {
             MergeKind::Blend => self.exposure_blend(request, cancel, stage),
             MergeKind::Panorama => self.panorama(request, cancel, stage),
+            MergeKind::Hdr => self.hdr(request, cancel, stage),
         }
     }
 }

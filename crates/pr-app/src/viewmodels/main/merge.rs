@@ -1,5 +1,5 @@
-//! Rust-only, no C# counterpart: "Blend exposures" and "Make panorama" of the view model. They are one kind of job
-//! ([`MergeKind`]); "blend" below means either.
+//! Rust-only, no C# counterpart: "Blend exposures", "Make panorama" and "Merge to HDR" of the view model. They are one
+//! kind of job ([`MergeKind`]); "blend" below means any of them.
 //!
 //! The command looks at the selected files on a worker, asks one question, then runs the one blend job. Only its
 //! `Done` event ends it, so a cancel leaves it running until the worker is done. A window close cancels it and waits.
@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use pr_core::abstractions::UiAction;
+use pr_core::catalog::types::{is_raw_path, is_video_path};
 use pr_core::edit::export_name::merged_folder;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::get_file_name;
@@ -23,7 +24,7 @@ use crate::coordinators::merge::{
     MergeKind, MergeOptions, MergeSeen, MergeStage, Merged, Merger, exposure_range, look_at, run_merge,
 };
 use crate::coordinators::zoom_detail::catch_job;
-use crate::localization::merge_texts::{self, panorama};
+use crate::localization::merge_texts::{self, hdr, panorama};
 use crate::menus::edit::{MergeAction, MergeMenuState};
 
 /// What the question is about.
@@ -95,19 +96,43 @@ impl MainViewModel {
         self.start_planning(MergeKind::Panorama)
     }
 
+    /// Merges the selected RAW photos to an HDR DNG (workspace Library). One question comes first.
+    pub fn hdr_selection(&mut self) -> ChangeSet {
+        self.start_planning(MergeKind::Hdr)
+    }
+
+    /// The files a job would read for `selected`: of the current photo, the member of its capture on screen.
+    fn merge_sources(&self, selected: &[String]) -> Vec<String> {
+        let current = self.catalog.current().map(|entry| entry.path().to_owned());
+        let shown = self.presented_path_of_current_entry();
+        selected
+            .iter()
+            .map(|entry| {
+                let is_current = current.as_deref().is_some_and(|path| eq_ignore_case(path, entry));
+                shown.clone().filter(|_| is_current).unwrap_or_else(|| entry.clone())
+            })
+            .collect()
+    }
+
     fn start_planning(&mut self, kind: MergeKind) -> ChangeSet {
-        let Some(merger) = self.merge.merger.clone() else {
+        let Some(job_merger) = self.merge.merger.clone() else {
             return ChangeSet::default();
         };
         if self.is_closed || !self.workspace_layout_on() {
             return ChangeSet::default();
         }
         if self.is_merging() {
-            let busy = of_kind(self.running_kind(), merge_texts::busy, panorama::busy);
+            let busy = of_kind(self.running_kind(), merge_texts::busy, panorama::busy, hdr::busy);
             return self.show_merge_text(busy);
         }
         if self.is_exporting() {
-            return self.show_merge_text(of_kind(kind, merge_texts::blend_waits, panorama::waits_for_export));
+            let waits = of_kind(
+                kind,
+                merge_texts::blend_waits,
+                panorama::waits_for_export,
+                hdr::waits_for_export,
+            );
+            return self.show_merge_text(waits);
         }
         if self.is_ai_running() {
             return self.show_ai_waits();
@@ -120,25 +145,26 @@ impl MainViewModel {
             return self.show_operation_busy();
         }
         let selected = self.selected_photos();
-        if !(MIN_MERGE_PHOTOS..=most_photos(kind)).contains(&selected.len()) {
-            return self.show_merge_text(of_kind(kind, merge_texts::limits, panorama::limits));
+        let mut sources = self.merge_sources(&selected);
+        // A video is left out of a blend or a panorama; an HDR merge refuses it with the other files that are no RAW.
+        if kind != MergeKind::Hdr {
+            sources.retain(|source| !is_video_path(source));
         }
-        let current = self.catalog.current().map(|entry| entry.path().to_owned());
-        let shown = self.presented_path_of_current_entry();
-        let sources: Vec<String> = selected
-            .iter()
-            .map(|entry| {
-                let is_current = current.as_deref().is_some_and(|path| eq_ignore_case(path, entry));
-                shown.clone().filter(|_| is_current).unwrap_or_else(|| entry.clone())
-            })
-            .collect();
+        if !(MIN_MERGE_PHOTOS..=most_photos(kind)).contains(&sources.len()) {
+            let limits = of_kind(kind, merge_texts::limits, panorama::limits, hdr::limits);
+            return self.show_merge_text(limits);
+        }
+        if kind == MergeKind::Hdr && !sources.iter().all(|source| is_raw_path(source)) {
+            let text = self.with_ctx(|ctx| hdr::failed(ctx.texts.code(), &MergeFailure::NeedsRawBracket));
+            return self.set_failure_status(&text);
+        }
         self.merge.next_id = self.merge.next_id.wrapping_add(1);
         let id = self.merge.next_id;
         let cancel = CancelToken::new();
         self.merge.job = Some(Job {
             id,
             cancel: cancel.clone(),
-            merger,
+            merger: Arc::clone(&job_merger),
             options: MergeOptions {
                 kind,
                 ..self.merge.options
@@ -152,6 +178,7 @@ impl MainViewModel {
         });
         let file_system = Arc::clone(&self.file_system);
         let previews = Arc::clone(&self.preview_service);
+        let reader = Arc::clone(&job_merger);
         let inbox = self.inbox.clone();
         self.runner.run(
             MERGE_THREAD,
@@ -163,7 +190,8 @@ impl MainViewModel {
                                 .peek_cached_preview_path(path)
                                 .and_then(|image| image.exif().cloned())
                         };
-                        Ok(look_at(file_system.as_ref(), &sources, &cached, &cancel))
+                        let raw = |path: &str| reader.raw_exif(path);
+                        Ok(look_at(file_system.as_ref(), &sources, &cached, &raw, &cancel))
                     },
                     Err,
                 );
@@ -184,11 +212,19 @@ impl MainViewModel {
         if !running && (self.is_edit_mode() || selected < MIN_MERGE_PHOTOS) {
             return None;
         }
+        let in_range = |most: usize| !running && (MIN_MERGE_PHOTOS..=most).contains(&selected);
+        let can_hdr = in_range(MAX_MERGE_PHOTOS)
+            && self
+                .merge_sources(&self.selected_photos())
+                .iter()
+                .all(|source| is_raw_path(source));
         Some(MergeMenuState {
-            can_run: !running && (MIN_MERGE_PHOTOS..=MAX_MERGE_PHOTOS).contains(&selected),
-            can_join: !running && (MIN_MERGE_PHOTOS..=MAX_PANORAMA_PHOTOS).contains(&selected),
+            can_run: in_range(MAX_MERGE_PHOTOS),
+            can_join: in_range(MAX_PANORAMA_PHOTOS),
+            can_hdr,
             running,
             joining: running && self.running_kind() == MergeKind::Panorama,
+            merging_hdr: running && self.running_kind() == MergeKind::Hdr,
             options: self.merge.options,
         })
     }
@@ -198,6 +234,7 @@ impl MainViewModel {
         match action {
             MergeAction::Run => return self.merge_selection(),
             MergeAction::Panorama => return self.panorama_selection(),
+            MergeAction::Hdr => return self.hdr_selection(),
             MergeAction::Trim => self.merge.options.trim = !self.merge.options.trim,
             MergeAction::Cancel => {
                 self.cancel_merge();
@@ -286,6 +323,7 @@ impl MainViewModel {
                 let missing = match kind {
                     MergeKind::Blend => merge_texts::missing,
                     MergeKind::Panorama => panorama::missing,
+                    MergeKind::Hdr => hdr::missing,
                 };
                 let text = self.with_ctx(|ctx| missing(ctx.texts.code(), name));
                 return Err(self.set_failure_status(&text));
@@ -299,6 +337,11 @@ impl MainViewModel {
             .collect();
         let folder = common_merged_folder(&asked.sources);
         let range = exposure_range(&found);
+        // Known now, so no decode is wasted on a bracket that cannot be merged.
+        if kind == MergeKind::Hdr && range.is_none() {
+            let text = self.with_ctx(|ctx| hdr::failed(ctx.texts.code(), &MergeFailure::ExposureUnknown));
+            return Err(self.set_failure_status(&text));
+        }
         let (title, question) = self.with_ctx(|ctx| {
             let code = ctx.texts.code();
             let question = merge_texts::Question {
@@ -310,6 +353,7 @@ impl MainViewModel {
             match kind {
                 MergeKind::Blend => (merge_texts::title(code), merge_texts::confirm(code, &question)),
                 MergeKind::Panorama => (panorama::title(code), panorama::confirm(code, &question)),
+                MergeKind::Hdr => (hdr::title(code), hdr::confirm(code, &question)),
             }
         });
         let folder_before = self.clock.current_folder();
@@ -384,6 +428,7 @@ impl MainViewModel {
             self.running_kind(),
             merge_texts::selection_changed,
             panorama::selection_changed,
+            hdr::selection_changed,
         );
         let text = self.with_ctx(|ctx| changed(ctx.texts.code()));
         self.set_failure_status(&text)
@@ -403,10 +448,16 @@ impl MainViewModel {
                     let done = match kind {
                         MergeKind::Blend => merge_texts::done,
                         MergeKind::Panorama => panorama::done,
+                        MergeKind::Hdr => hdr::done,
                     };
                     let mut text = done(code, &name, merged.width, merged.height, &size);
                     if merged.reduced {
-                        let reduced = of_kind(kind, merge_texts::done_reduced, panorama::done_reduced);
+                        let reduced = of_kind(
+                            kind,
+                            merge_texts::done_reduced,
+                            panorama::done_reduced,
+                            hdr::done_reduced,
+                        );
                         text.push(' ');
                         text.push_str(&reduced(code));
                     }
@@ -423,6 +474,7 @@ impl MainViewModel {
                 let (what, failed): (_, fn(&str, &MergeFailure) -> String) = match kind {
                     MergeKind::Blend => ("Blend", merge_texts::failed),
                     MergeKind::Panorama => ("Panorama", panorama::failed),
+                    MergeKind::Hdr => ("HDR merge", hdr::failed),
                 };
                 self.log.error(&format!("{what} failed: {failure:?}"), None);
                 let text = self.with_ctx(|ctx| failed(ctx.texts.code(), &failure));
@@ -446,7 +498,7 @@ impl MainViewModel {
     }
 
     fn show_merge_canceled(&mut self, kind: MergeKind) -> ChangeSet {
-        let sentence = of_kind(kind, merge_texts::canceled, panorama::canceled);
+        let sentence = of_kind(kind, merge_texts::canceled, panorama::canceled, hdr::canceled);
         let text = self.with_ctx(|ctx| sentence(ctx.texts.code()));
         self.set_status_beside_failure(&text)
     }
@@ -464,6 +516,7 @@ impl MainViewModel {
             Phase::Running(stage) => match job.options.kind {
                 MergeKind::Blend => merge_texts::progress(ctx.texts.code(), *stage),
                 MergeKind::Panorama => panorama::progress(ctx.texts.code(), *stage),
+                MergeKind::Hdr => hdr::progress(ctx.texts.code(), *stage),
             },
         }))
     }
@@ -475,13 +528,23 @@ impl MainViewModel {
 
     /// An export asked for while a blend or a panorama runs.
     pub(super) fn show_export_waits(&mut self) -> ChangeSet {
-        let waits = of_kind(self.running_kind(), merge_texts::export_waits, panorama::export_waits);
+        let waits = of_kind(
+            self.running_kind(),
+            merge_texts::export_waits,
+            panorama::export_waits,
+            hdr::export_waits,
+        );
         self.show_merge_text(waits)
     }
 
     /// The status line of a close that waits for the job.
     pub(super) fn merge_closing_text(&self) -> String {
-        let closing = of_kind(self.running_kind(), merge_texts::closing, panorama::closing);
+        let closing = of_kind(
+            self.running_kind(),
+            merge_texts::closing,
+            panorama::closing,
+            hdr::closing,
+        );
         self.with_ctx(|ctx| closing(ctx.texts.code()))
     }
 
@@ -507,16 +570,17 @@ impl MainViewModel {
 
 type Sentence = fn(&str) -> String;
 
-fn of_kind(kind: MergeKind, blend: Sentence, panorama: Sentence) -> Sentence {
+fn of_kind(kind: MergeKind, blend: Sentence, panorama: Sentence, hdr: Sentence) -> Sentence {
     match kind {
         MergeKind::Blend => blend,
         MergeKind::Panorama => panorama,
+        MergeKind::Hdr => hdr,
     }
 }
 
 fn most_photos(kind: MergeKind) -> usize {
     match kind {
-        MergeKind::Blend => MAX_MERGE_PHOTOS,
+        MergeKind::Blend | MergeKind::Hdr => MAX_MERGE_PHOTOS,
         MergeKind::Panorama => MAX_PANORAMA_PHOTOS,
     }
 }

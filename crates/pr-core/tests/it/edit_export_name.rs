@@ -76,6 +76,9 @@ fn merged_names_carry_the_kind_and_are_numbered_from_two() {
         merged_file_name(source, MergeKind::Panorama, 1).as_deref(),
         Some("a.b-pano.jpg")
     );
+    let hdr = |attempt| merged_file_name(source, MergeKind::Hdr, attempt);
+    assert_eq!(hdr(1).as_deref(), Some("a.b-hdr.dng"));
+    assert_eq!(hdr(2).as_deref(), Some("a.b-hdr (2).dng"));
 }
 
 #[test]
