@@ -144,6 +144,7 @@ mod n1_proof_transaction_drop;
 mod n1_service_result_killers;
 mod n1_stj_string_cursor_killers;
 mod natural_cmp;
+mod output_arrivals;
 mod output_gallery;
 mod output_layout;
 mod output_pdf;
