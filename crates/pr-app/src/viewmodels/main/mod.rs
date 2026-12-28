@@ -158,5 +158,5 @@ pub use thumbnails::{
 };
 pub use versions::{VersionCommand, VersionsEvent, VersionsView};
 pub use video::VideoEvent;
-pub use web_gallery::WebGalleryEvent;
+pub use web_gallery::{GalleryHost, WebGalleryDeps, WebGalleryEvent};
 pub use workspace::{Revisions, WorkspaceEvent, WorkspaceStore};
