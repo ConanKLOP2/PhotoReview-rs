@@ -115,9 +115,12 @@ fn on_screen(vm: &MainViewModel) -> Option<(String, PlatformImage)> {
 
 /// Computes the histogram of the photo on screen while the panel is open.
 pub fn want(vm: &mut MainViewModel, visible: bool) -> ChangeSet {
-    // The grid, Compare and Survey do not show the one photo.
-    let shown =
-        visible && vm.has_images() && !vm.multi_view_visible() && vm.workspace_chrome().view != WorkspaceView::Grid;
+    // The grid, Compare and Survey do not show the one photo. A video has no histogram: its poster is not it.
+    let shown = visible
+        && vm.has_images()
+        && !vm.multi_view_visible()
+        && !vm.current_is_video()
+        && vm.workspace_chrome().view != WorkspaceView::Grid;
     let target = if shown { on_screen(vm) } else { None };
     if target.is_some() && vm.panel_states().histogram.coordinator.is_none() {
         let runner = vm.panel_runner();

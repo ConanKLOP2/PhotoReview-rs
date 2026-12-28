@@ -19,6 +19,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use pr_core::abstractions::{FileStat, FileSystem, UiAction};
+use pr_core::catalog::types::is_video_path;
 use pr_core::edit::export_format::ExportFormat;
 use pr_core::edit::export_settings::{
     ExportChanges, ExportDialogRequest, ExportDialogResult, ExportPreset, ExportPresetChange, ExportSaveOutcome,
@@ -31,7 +32,7 @@ use pr_core::text::dotnet_path::get_file_name;
 use pr_core::text::eq_ignore_case;
 
 use super::batch_export::BatchExport;
-use super::selection::PhotoCommand;
+use super::selection::{PhotoCommand, pictures_only};
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::develop::EditLook;
 use crate::coordinators::export::{
@@ -487,6 +488,9 @@ impl MainViewModel {
         if let Some(refused) = self.route_photo_command(PhotoCommand::Export) {
             return refused;
         }
+        if self.export_source().is_some_and(|source| is_video_path(&source)) {
+            return self.refuse_video();
+        }
         if self.is_exporting() {
             let text = self.export_sentence(ExportText::Busy);
             return self.set_status_text(&text);
@@ -790,14 +794,21 @@ impl MainViewModel {
             return (refused, None);
         }
         let code = self.with_ctx(|ctx| ctx.texts.code().to_owned());
+        let (pictures, videos) = pictures_only(selected.clone());
+        if pictures.is_empty() && videos > 0 {
+            return (self.show_videos_skipped(videos), None);
+        }
         let (scope, text) = if selected.is_empty() {
             let Some(source) = self.export_source() else {
                 return (ChangeSet::default(), None);
             };
+            if is_video_path(&source) {
+                return (self.refuse_video(), None);
+            }
             let text = export_dialog_texts::scope_one(&code, get_file_name(&source));
             (ExportScope::Photo(source), text)
         } else {
-            let text = export_dialog_texts::scope_many(&code, selected.len());
+            let text = export_dialog_texts::scope_many(&code, pictures.len());
             (ExportScope::Selection(selected), text)
         };
         (ChangeSet::default(), Some(self.export_dialog_ask(scope, code, text)))

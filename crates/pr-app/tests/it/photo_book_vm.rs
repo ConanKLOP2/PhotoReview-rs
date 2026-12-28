@@ -2,6 +2,7 @@
 //! The question about problem photos is the one of printing and is tested there.
 
 use crate::support;
+use crate::video_refusals::show_videos;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -13,11 +14,14 @@ use pr_app::coordinators::print::{
     PrintBackend, PrintSettings, PrintStop, PrintStore, Printer, PrinterJob, Printers,
 };
 use pr_app::coordinators::reduced_picture::{PagePhotoSource, PagePicture, PhotoToPrint, ReducedPictureError};
+use pr_app::localization::video_texts;
+use pr_app::viewmodels::main::{SelectKind, WorkspaceStore};
 use pr_core::abstractions::{FormValue, FormValues};
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::JsonStore;
 use pr_core::output::layout::{Page, Rect, TextRole};
 use pr_core::output::pdf::MAX_BYTES;
+use pr_core::settings::workspace_settings::{LayoutChoice, WorkspaceSettings};
 use pr_core::sync::CancelToken;
 use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use support::main_env::MainEnv;
@@ -228,6 +232,14 @@ impl PrintStore for NoPrintStore {
     }
 }
 
+struct NoWorkspaceStore;
+
+impl WorkspaceStore for NoWorkspaceStore {
+    fn save(&self, _value: &WorkspaceSettings) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 struct Rig {
     env: MainEnv,
     pictures: Arc<Pictures>,
@@ -354,6 +366,31 @@ fn the_photos_follow_the_cover_on_the_pages_of_the_mixed_layout() {
     let saved: serde_json::Value = serde_json::from_str(&saved).expect("json");
     assert_eq!(saved["book"]["captions"], serde_json::Value::Bool(true));
     assert_eq!(saved["book"]["style"], "mixed");
+}
+
+#[test]
+fn a_video_of_the_selection_is_left_out_of_the_book_and_counted() {
+    let mut rig = Rig::new(&["a.jpg", "b.mp4", "c.jpg"]);
+    show_videos(&mut rig.env);
+    let workspace = WorkspaceSettings {
+        layout: LayoutChoice::Workspace,
+        ..WorkspaceSettings::default()
+    };
+    rig.env.vm.set_workspace_store(Arc::new(NoWorkspaceStore), workspace);
+    rig.env.settle();
+    let paths = rig.env.vm.catalog().paths().to_vec();
+    for path in &paths[1..] {
+        let epoch = rig.env.vm.folder_load_epoch();
+        rig.env.vm.select_photo(path, epoch, SelectKind::Toggle);
+        rig.env.settle();
+    }
+    assert_eq!(rig.env.vm.selected_count(), 3);
+
+    rig.make(|_| {});
+
+    assert_eq!(*lock(&rig.pictures.asked), ["a.jpg", "c.jpg"]);
+    let expected = format!("PDF saved: Photo book.pdf. {}", video_texts::videos_skipped("en", 1));
+    assert_eq!(rig.env.vm.status_text(), expected);
 }
 
 #[test]

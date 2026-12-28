@@ -16,6 +16,7 @@ use pr_core::text::{eq_ignore_case, ignore_case_key};
 
 use super::export::{failure_reason, gather_dng_notes, push_dng_notes};
 use super::notify_move::SinkAction;
+use super::selection::pictures_only;
 use super::state::{ChangeSet, EventStatus, MainEvent, MainViewModel};
 use crate::coordinators::export::{
     ChosenOptions, EXPORT_THREAD, ExportEvent, ExportFailure, ExportNote, ExportOptions, Exported, JpegExporter,
@@ -23,7 +24,7 @@ use crate::coordinators::export::{
 use crate::coordinators::presenter::state::PresentRequest;
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::feature_texts::ExportText;
-use crate::localization::{batch_export_texts, batch_texts};
+use crate::localization::{batch_export_texts, batch_texts, video_texts};
 
 /// One selected photo.
 struct Item {
@@ -58,6 +59,8 @@ pub(super) struct BatchExport {
     previews: Vec<String>,
     /// What the DNG files written leave out; `None` without one.
     dng: Option<BTreeSet<ExportNote>>,
+    /// Selected videos, which are not exported.
+    videos: usize,
 }
 
 impl MainViewModel {
@@ -86,9 +89,13 @@ impl MainViewModel {
         if selected.is_empty() {
             return ChangeSet::default();
         }
+        let (pictures, videos) = pictures_only(selected.clone());
+        if pictures.is_empty() {
+            return self.show_videos_skipped(videos);
+        }
         let current = self.catalog.current().map(|entry| entry.path().to_owned());
         let shown = self.presented_path_of_current_entry();
-        let items: Vec<Item> = selected
+        let items: Vec<Item> = pictures
             .iter()
             .map(|entry| {
                 let is_current = current.as_deref().is_some_and(|path| eq_ignore_case(path, entry));
@@ -116,6 +123,7 @@ impl MainViewModel {
             failed: Vec::new(),
             previews: Vec::new(),
             dng: None,
+            videos,
         });
         let file_system = Arc::clone(&self.file_system);
         let chosen = self.chosen_options();
@@ -386,6 +394,10 @@ impl MainViewModel {
                 text.push_str(&batch_export_texts::preview_count(code, run.previews.len()));
             }
             push_dng_notes(&mut text, code, run.dng.as_ref());
+            if run.videos > 0 {
+                text.push(' ');
+                text.push_str(&video_texts::videos_skipped(code, run.videos));
+            }
             if let Some(stop) = stop {
                 text.push(' ');
                 text.push_str(&batch_texts::stop_reason(code, stop));

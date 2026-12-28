@@ -680,6 +680,9 @@ impl MainViewModel {
 
     /// Q. Without an open recipe the tool refuses.
     fn toggle_spot_here(&mut self) -> ChangeSet {
+        if self.current_is_video() {
+            return self.refuse_video();
+        }
         let Some(photo) = self.edit_photo().map(str::to_owned) else {
             return ChangeSet::default();
         };

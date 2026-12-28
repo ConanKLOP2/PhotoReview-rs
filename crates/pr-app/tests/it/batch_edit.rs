@@ -3,6 +3,7 @@
 //! batch not written yet.
 
 use crate::support;
+use crate::video_refusals::show_videos;
 
 use std::collections::HashMap;
 use std::io;
@@ -15,7 +16,7 @@ use pr_app::coordinators::develop::{
 };
 use pr_app::coordinators::export::{ExportFailure, ExportRequest, ExportStage, Exported, JpegExporter};
 use pr_app::input::review_command::ReviewCommand;
-use pr_app::localization::{batch_edit_texts, batch_texts};
+use pr_app::localization::{batch_edit_texts, batch_texts, video_texts};
 use pr_app::menus::edit::EditAction;
 use pr_app::viewmodels::main::{SelectKind, WorkspaceStore};
 use pr_app::workspace::layout::WorkspaceView;
@@ -1068,4 +1069,23 @@ fn save_cpu_and_ram_reaches_the_edit_source_connected_before_or_after_it() {
     env.vm.toggle_low_resource();
 
     assert_eq!(*lock(&edits.low_resource), [true, false, true]);
+}
+
+#[test]
+fn a_paste_on_a_selection_leaves_the_videos_alone_and_counts_them() {
+    let mut rig = Rig::new();
+    let folder = rig.env.folder("album");
+    rig.env.add_image(&folder, "4.mp4");
+    show_videos(&mut rig.env);
+    rig.env.vm.select_all_shown();
+    rig.env.settle();
+    assert_eq!(rig.selected(), ["0.jpg", "1.jpg", "2.jpg", "3.jpg", "4.mp4"]);
+
+    rig.apply(&EditAction::Paste);
+
+    assert_eq!(rig.questions().len(), 1);
+    assert_eq!(rig.edits.recipe("1.jpg"), pasted(second()));
+    assert!(!lock(&rig.edits.recipes).contains_key("4.mp4"));
+    let status = rig.env.vm.status_text();
+    assert!(status.ends_with(&video_texts::videos_skipped("en", 1)), "{status}");
 }

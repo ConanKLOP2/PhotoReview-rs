@@ -16,7 +16,7 @@ use pr_core::analysis::consent::{AnalysisConsent, AnalysisItem, AnalysisJob, Ana
 use pr_core::analysis::models::{AnalysisKind, AnalysisModel, COMPARE_MAX, COMPARE_MIN, LONG_EDGE, estimate};
 use pr_core::analysis::secret::{SecretKind, SecretProblem};
 use pr_core::analysis::transport::ApiProblem;
-use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_raw_path};
+use pr_core::catalog::types::{JPEG_EXTENSIONS, extension_in, get_extension, is_raw_path, is_video_path};
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::library::analysis_results::StoredResult;
 use pr_core::library::analysis_spending::MonthSpending;
@@ -32,6 +32,7 @@ use pr_core::text::{eq_ignore_case, ignore_case_key};
 use super::batch_rating::EachQuestion;
 use super::photo_info::PhotoInfoRead;
 use super::rating::NamedApply;
+use super::selection::pictures_only;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::analysis::{
     AnalysisBackend, AnalysisSettingChange, ItemFailure, ItemOutcome, ResultsProblem, RunEnd, RunEvent, RunInput,
@@ -39,7 +40,7 @@ use crate::coordinators::analysis::{
 };
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::analysis_texts::{self, PanelText};
-use crate::localization::photo_info_texts;
+use crate::localization::{photo_info_texts, video_texts};
 use crate::misc::app_log::AppLog;
 use crate::workspace::panels::photo_info as info_panel;
 
@@ -314,6 +315,8 @@ struct Running {
     limit: u64,
     items: Vec<RunItem>,
     left_out: usize,
+    /// Selected videos, which are never sent.
+    videos: usize,
     stage: RunStage,
     done: usize,
     /// One for each photo of a description, one for a comparison.
@@ -695,13 +698,15 @@ impl MainViewModel {
             || self.pending_open.is_some()
     }
 
-    /// The photos a run of `kind` is about: the selection, else for a description the photo on screen.
-    fn analysis_targets(&self, kind: AnalysisKind) -> Vec<String> {
+    /// The photos a run of `kind` is about: the selection, else for a description the photo on screen. Videos are
+    /// never among them; how many were left out comes second.
+    fn analysis_targets(&self, kind: AnalysisKind) -> (Vec<String>, usize) {
         let mut photos = self.selected_photos();
         if photos.is_empty() && kind == AnalysisKind::Describe {
             photos.extend(self.action_source());
         }
-        one_per_pair(photos)
+        let (pictures, videos) = pictures_only(photos);
+        (one_per_pair(pictures), videos)
     }
 
     /// How many photos "Describe" would send; 0 while the panel does not show it.
@@ -711,7 +716,7 @@ impl MainViewModel {
         }
         let selected = self.selected_count();
         if selected == 0 {
-            return usize::from(self.action_source().is_some());
+            return usize::from(self.action_source().is_some_and(|path| !is_video_path(&path)));
         }
         let revisions = self.workspace_revisions();
         let key = (revisions.folder, revisions.list, revisions.selection, selected);
@@ -723,7 +728,7 @@ impl MainViewModel {
         {
             return count;
         }
-        let count = self.analysis_targets(AnalysisKind::Describe).len();
+        let count = self.analysis_targets(AnalysisKind::Describe).0.len();
         self.analysis.selected_count.set(Some((key, count)));
         count
     }
@@ -804,7 +809,14 @@ impl MainViewModel {
             }
             KeyState::Unknown => return ChangeSet::default(),
         };
-        let targets = self.analysis_targets(kind);
+        let (targets, videos) = self.analysis_targets(kind);
+        if targets.is_empty() && videos > 0 {
+            return if self.selected_count() == 0 {
+                self.refuse_video()
+            } else {
+                self.show_videos_skipped(videos)
+            };
+        }
         if kind == AnalysisKind::Compare && !(COMPARE_MIN..=COMPARE_MAX).contains(&targets.len()) {
             return self.analysis_tell(analysis_texts::compare_needs(&code));
         }
@@ -833,7 +845,7 @@ impl MainViewModel {
             || epoch != self.folder_load_epoch
             || self.analysis.settings.as_ref().map(|file| &file.settings) != Some(&settings)
             || self.analysis.key != KeyState::Found(Some(secret))
-            || self.analysis_targets(kind) != targets
+            || self.analysis_targets(kind).0 != targets
             || self.analysis_items(&targets) != items
         {
             return self.analysis_tell(analysis_texts::changed_list(&code));
@@ -853,7 +865,10 @@ impl MainViewModel {
         if kind == AnalysisKind::Compare {
             self.analysis.comparison = None;
         }
-        self.analysis.note = (left_out > 0).then(|| analysis_texts::left_out(&code, left_out));
+        self.analysis.note = joined(&[
+            &(left_out > 0).then(|| analysis_texts::left_out(&code, left_out)),
+            &(videos > 0).then(|| video_texts::videos_skipped(&code, videos)),
+        ]);
         self.analysis.key_rejected = false;
         self.analysis.key_note = None;
         self.analysis.running = Some(Running {
@@ -872,6 +887,7 @@ impl MainViewModel {
                 })
                 .collect(),
             left_out,
+            videos,
             stage: RunStage::Preparing,
             done: 0,
             requests,
@@ -1104,6 +1120,7 @@ impl MainViewModel {
         let failed = end.stopped.is_some_and(|reason| reason != StopReason::Canceled) || run.unsaved > 0;
         let parts = [
             (run.left_out > 0).then(|| analysis_texts::left_out(&code, run.left_out)),
+            (run.videos > 0).then(|| video_texts::videos_skipped(&code, run.videos)),
             stop,
             Some(analysis_texts::end(&code, end)),
             (run.unsaved > 0).then(|| analysis_texts::not_saved(&code, run.unsaved)),

@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::sync::mpsc;
 
 use pr_core::abstractions::{FormField, FormFieldKind, FormLogic, FormState, FormValue, FormValues};
+use pr_core::catalog::types::is_video_path;
 use pr_core::library::json_store::JsonStore;
 use pr_core::output::layout::{Fit, Layout, Margins, Page, PageSpec, PaperSize, Rect, TextAlign, TextRole, TextSlot};
 use pr_core::output::templates::{BookPage, BookStyle, Template, assign, compose};
@@ -22,6 +23,7 @@ use pr_core::text::eq_ignore_case;
 use serde_json::{Map, Value};
 
 use super::features::FeatureEvent;
+use super::selection::pictures_only;
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::print::{
     CaptionSource, CaptionWanted, Decision, PagePlan, PdfJob, PhotoProblem, PlannedPage, PrintBackend, PrintReport,
@@ -30,7 +32,7 @@ use crate::coordinators::print::{
 use crate::coordinators::reduced_picture::PhotoToPrint;
 use crate::coordinators::zoom_detail::catch_job;
 use crate::input::feature_keys::FeatureKey;
-use crate::localization::{book_texts as texts, print_texts};
+use crate::localization::{book_texts as texts, print_texts, video_texts};
 use crate::menus::model::{MenuItemKind, MenuItemModel};
 
 const OPEN_ID: &str = "Feature.File.PhotoBook.Open";
@@ -474,6 +476,8 @@ struct Running {
     dpi: u32,
     /// Where the worker waits for the answer; taking it ends the wait.
     answer: RefCell<Option<mpsc::Sender<Option<Decision>>>>,
+    /// Videos left out of the book.
+    videos: usize,
 }
 
 #[derive(Default)]
@@ -691,7 +695,7 @@ impl MainViewModel {
             epoch: self.folder_load_epoch,
             list: self.catalog.structural_version(),
             selected: self.selected_photos(),
-            current: self.export_source(),
+            current: self.export_source().filter(|path| !is_video_path(path)),
         });
         let inbox = self.inbox.clone();
         self.runner.run(
@@ -733,11 +737,14 @@ impl MainViewModel {
         if self.photo_book_refused() || !self.deferred.is_empty() {
             return self.show_operation_busy();
         }
-        let mut entries = if pending.selected.is_empty() {
+        let (mut entries, videos) = pictures_only(if pending.selected.is_empty() {
             self.catalog.paths().to_vec()
         } else {
             pending.selected.clone()
-        };
+        });
+        if entries.is_empty() && videos > 0 {
+            return self.show_videos_skipped(videos);
+        }
         // A slideshow ends before a dialog covers it.
         let mut changes = self.slideshow_interrupt();
         let question = if entries.len() > MAX_PHOTOS {
@@ -781,7 +788,7 @@ impl MainViewModel {
         } else if self.photo_book_refused() || !self.deferred.is_empty() {
             changes.merge(self.show_operation_busy());
         } else {
-            changes.merge(self.photo_book_run(ticket, &entries, pending.current, &form, &values));
+            changes.merge(self.photo_book_run(ticket, &entries, videos, pending.current, &form, &values));
         }
         changes
     }
@@ -790,6 +797,7 @@ impl MainViewModel {
         &mut self,
         ticket: u64,
         entries: &[String],
+        videos: usize,
         current: Option<String>,
         form: &BookForm,
         values: &FormValues,
@@ -865,6 +873,7 @@ impl MainViewModel {
             cancel: cancel.clone(),
             dpi: settings.dpi,
             answer: RefCell::new(Some(answer)),
+            videos,
         });
         let inbox = self.inbox.clone();
         let log = Arc::clone(&self.log);
@@ -962,7 +971,11 @@ impl MainViewModel {
             Ok(report) => match &report.file {
                 Some(file) => {
                     let file = file.to_string_lossy();
-                    let text = print_texts::saved(&code, get_file_name(&file), report.left_out);
+                    let mut text = print_texts::saved(&code, get_file_name(&file), report.left_out);
+                    if running.videos > 0 {
+                        text.push(' ');
+                        text.push_str(&video_texts::videos_skipped(&code, running.videos));
+                    }
                     self.set_status_text(&text)
                 }
                 None => self.set_failure_status(&texts::nothing_made(&code)),

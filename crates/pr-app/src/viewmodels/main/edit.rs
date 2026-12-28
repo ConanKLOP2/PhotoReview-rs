@@ -598,6 +598,10 @@ impl MainViewModel {
         {
             return refused;
         }
+        // Rust-only: no edit command for a video. A blend and the settings switch are not about the photo on screen.
+        if !matches!(action, EditAction::Merge(_) | EditAction::ToggleSettingsXmp) && is_video_path(photo) {
+            return self.refuse_video();
+        }
         match action {
             EditAction::Toggle => self.toggle_edit_mode(),
             EditAction::Auto => self.auto_adjust(photo, folder_epoch, AutoKind::Tone),
@@ -746,14 +750,12 @@ impl MainViewModel {
             return ChangeSet::default();
         }
         // Rust-only: a video is not edited, and looking its edit up would read it.
-        let Some(photo) = self
-            .presenter
-            .current_presented_path()
-            .filter(|path| !is_video_path(path))
-            .map(str::to_owned)
-        else {
+        let Some(photo) = self.presenter.current_presented_path().map(str::to_owned) else {
             return ChangeSet::default();
         };
+        if is_video_path(&photo) {
+            return self.refuse_video();
+        }
         // Each time the mode opens: another window may have saved a preset.
         self.queue_preset_job(PresetJob::Load);
         let mut result = self.open_edit_session(photo, EditParam::Exposure, MixAxis::Hue);
@@ -1455,6 +1457,9 @@ impl MainViewModel {
         }
         if self.is_closed || !self.workspace_layout_on() || !self.deferred.is_empty() {
             return ChangeSet::default();
+        }
+        if self.current_is_video() {
+            return self.refuse_video();
         }
         let Some(recipe) = self.edit_recipe() else {
             return ChangeSet::default();

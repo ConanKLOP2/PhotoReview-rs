@@ -7,7 +7,7 @@ use std::rc::Rc;
 use pr_app::input::primitives::{PointD, RectD};
 use pr_app::services::render::gpu_image::{GpuImage, GpuImageCache};
 use pr_app::services::render::{ColorF, DrawContext, TextRenderer, TextStyle, TextTrimming};
-use pr_app::viewmodels::main::StackBadge;
+use pr_app::viewmodels::main::{StackBadge, VideoBadge};
 use pr_app::viewport::render_geometry::{ImageInterpolation, color_from_rgb};
 use pr_app::workspace::palette::WorkspacePalette;
 use pr_app::workspace::panels::filmstrip::Cell;
@@ -127,6 +127,48 @@ pub fn stack_plate_rect(cell: RectD, width: f64, taken_left: f64, taken_right: f
         width,
         height: BADGE_HEIGHT,
     })
+}
+
+/// Where the plate of a video of `width` goes: at the left of the row above the stars and the stack plate, clear of
+/// the Quick Collection mark (`taken_right` wide, 0 for none). `None` when it would cover that mark or the top row.
+pub fn video_plate_rect(cell: RectD, width: f64, taken_right: f64) -> Option<RectD> {
+    let beside = if taken_right > 0.0 {
+        taken_right + PLATE_PAD
+    } else {
+        0.0
+    };
+    let x = cell.x + INSET;
+    if x + width > cell.right() - INSET - beside || cell.height < 2.0 * INSET + 3.0 * BADGE_HEIGHT {
+        return None;
+    }
+    Some(RectD {
+        x,
+        y: cell.bottom() - INSET - 2.0 * BADGE_HEIGHT,
+        width,
+        height: BADGE_HEIGHT,
+    })
+}
+
+/// The plate of a video: the play glyph with the length, the glyph alone where that does not fit.
+fn draw_video(
+    context: &mut dyn DrawContext,
+    cell: RectD,
+    video: VideoBadge,
+    taken_right: f64,
+    shade: ColorF,
+    ink: ColorF,
+    text: &dyn TextRenderer,
+) {
+    for value in [video.text(), VideoBadge { seconds: None }.text()] {
+        let Ok(layout) = text.create_layout(&value, &TextStyle::default(), f64::INFINITY, TextTrimming::None) else {
+            return;
+        };
+        if let Some(plate) = video_plate_rect(cell, layout.size().width, taken_right) {
+            let at = PointD { x: plate.x, y: plate.y };
+            draw_glyph(context, at, cell.right() - INSET, &value, shade, ink, text);
+            return;
+        }
+    }
 }
 
 /// The stack plate: a collapsed stack shows its glyph and count, an open one the place of the photo in it.
@@ -318,9 +360,11 @@ pub(crate) fn paint_badges(
         // The preview, not yet developed from the sensor data.
         glyph(left, bottom - BADGE_HEIGHT, "RAW\u{2026}");
     }
-    if badge.quick {
-        glyph(right, bottom - BADGE_HEIGHT, "\u{25c6}");
-    }
+    let quick = if badge.quick {
+        glyph(right, bottom - BADGE_HEIGHT, "\u{25c6}")
+    } else {
+        0.0
+    };
     if let Some(label) = &badge.label {
         let square = RectD {
             x: right - MARK,
@@ -338,6 +382,9 @@ pub(crate) fn paint_badges(
             height: MARK,
         };
         context.fill_rectangle(square, palette.text);
+    }
+    if let Some(video) = badge.video {
+        draw_video(context, cell, video, quick, shade, palette.text, text);
     }
     if let Some(stack) = badge.stack {
         draw_stack(context, cell, stack, (stars, edit), shade, palette.text, text);
@@ -389,6 +436,34 @@ mod tests {
                 assert!(at.y * scale >= (INSET + BADGE_HEIGHT) * scale, "{side} {scale}");
             }
         }
+    }
+
+    #[test]
+    fn the_video_plate_stays_clear_of_the_stars_the_stack_plate_and_the_quick_mark() {
+        // Cell side; top of the plate.
+        for (side, y) in [(120.0, 89.0), (150.0, 119.0), (240.0, 209.0)] {
+            let video = video_plate_rect(cell(side), 50.0, 10.0);
+            assert_eq!(video, Some(plate(3.0, y, 50.0)), "{side}");
+            let video = plate(3.0, y, 50.0);
+            // The stars and the stack plate are in the row below.
+            let stack = stack_plate_rect(cell(side), 36.0, 60.0, 0.0).map(|stack| stack.y);
+            assert_eq!(stack, Some(video.bottom()), "{side}");
+            assert!(video.y >= INSET + BADGE_HEIGHT, "{side}");
+        }
+    }
+
+    #[test]
+    fn the_video_plate_is_left_out_without_room() {
+        assert_eq!(video_plate_rect(cell(120.0), 114.0, 0.0), Some(plate(3.0, 89.0, 114.0)));
+        assert_eq!(video_plate_rect(cell(120.0), 115.0, 0.0), None);
+        assert_eq!(
+            video_plate_rect(cell(120.0), 101.0, 10.0),
+            Some(plate(3.0, 89.0, 101.0))
+        );
+        assert_eq!(video_plate_rect(cell(120.0), 102.0, 10.0), None);
+        let low = |height: f64| RectD { height, ..cell(120.0) };
+        assert_eq!(video_plate_rect(low(47.0), 20.0, 0.0), None);
+        assert_eq!(video_plate_rect(low(48.0), 20.0, 0.0), Some(plate(3.0, 17.0, 20.0)));
     }
 
     #[test]

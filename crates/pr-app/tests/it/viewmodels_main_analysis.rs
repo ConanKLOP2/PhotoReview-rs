@@ -2,6 +2,7 @@
 //! dialog. Rust-only, no C# counterpart. A queued `photo-analysis` job is a run still going.
 
 use crate::support;
+use crate::video_refusals::show_videos;
 
 use std::collections::VecDeque;
 use std::io;
@@ -19,7 +20,7 @@ use pr_app::coordinators::metadata::SettingsMetadataWriter;
 use pr_app::coordinators::metadata_index::{MetadataSource, PreloadGate};
 use pr_app::coordinators::reduced_picture::{ReducedPicture, ReducedPictureError, ReducedPictureSource};
 use pr_app::input::review_command::ReviewCommand;
-use pr_app::localization::{analysis_texts, batch_rating_texts};
+use pr_app::localization::{analysis_texts, batch_rating_texts, video_texts};
 use pr_app::menus::library::LibraryAction;
 use pr_app::services::contracts::ClipboardService;
 use pr_app::viewmodels::main::{
@@ -421,6 +422,33 @@ fn off_no_key_or_a_no_sends_and_draws_nothing() {
     no.describe();
     assert_eq!(no.questions().len(), 1);
     no.assert_nothing_sent();
+}
+
+#[test]
+fn a_video_is_never_sent() {
+    let mut rig = Rig::shown(&["a.jpg", "b.mp4"]);
+    show_videos(&mut rig.env);
+
+    rig.env.vm.select_all_shown();
+    rig.env.settle();
+    rig.describe();
+
+    assert_eq!(rig.questions().len(), 1);
+    assert_eq!(rig.rendered(), 1);
+    assert_eq!(rig.transport.calls.load(Ordering::SeqCst), 1);
+    let status = rig.env.vm.status_text();
+    assert!(status.contains(&video_texts::videos_skipped("en", 1)), "{status}");
+
+    // The video alone on screen, without a selection.
+    let mut alone = Rig::shown(&["a.jpg", "b.mp4"]);
+    show_videos(&mut alone.env);
+    alone.env.vm.next();
+    alone.env.settle();
+    alone.describe();
+
+    assert_eq!(alone.env.vm.status_text(), video_texts::this_is_a_video("en"));
+    assert!(alone.questions().is_empty());
+    alone.assert_nothing_sent();
 }
 
 #[test]
