@@ -18,6 +18,18 @@ pub enum HighlightMode {
     Blend,
 }
 
+/// How [`LinearRawDecoder::decode_linear_with`] decodes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LinearOptions {
+    pub highlight: HighlightMode,
+    /// The white level is the one of the camera or file, never adapted to the brightest sample of this picture, so
+    /// that the frames of a bracket share one scale.
+    pub fixed_white: bool,
+}
+
+/// The `NotSupported` text of a decoder that cannot keep the white level fixed.
+pub const FIXED_WHITE_UNAVAILABLE_MESSAGE: &str = "This RAW decoder cannot keep the white level fixed.";
+
 /// A demosaiced RAW photo in linear light, sRGB primaries, camera white balance, orientation applied.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LinearImage {
@@ -28,7 +40,7 @@ pub struct LinearImage {
     /// `width x height x 3` samples, row by row, in R, G, B order.
     pub rgb: Vec<u16>,
     /// `sample / 65535 * scale` is the linear value with `1.0` = display white. Above `1.0` is recoverable highlight
-    /// data; `1.0` for [`HighlightMode::Clip`].
+    /// data; `1.0` for [`HighlightMode::Clip`]. A DNG written by this app also has its baseline exposure in here.
     pub scale: f32,
 }
 
@@ -80,6 +92,24 @@ pub trait LinearRawDecoder: Send + Sync {
         highlight: HighlightMode,
         cancel: &CancelToken,
     ) -> Result<LinearImage, DecodeError>;
+
+    /// [`Self::decode_linear`] with every option. A decoder that does not override this cannot keep the white level
+    /// fixed and answers `Err(DecodeError::NotSupported)` for `fixed_white`.
+    fn decode_linear_with(
+        &self,
+        request: &DecodeRequest,
+        options: LinearOptions,
+        cancel: &CancelToken,
+    ) -> Result<LinearImage, DecodeError> {
+        if options.fixed_white {
+            return Err(DecodeError::NotSupported {
+                message: FIXED_WHITE_UNAVAILABLE_MESSAGE.to_owned(),
+                user_text: None,
+                inner_hresult: None,
+            });
+        }
+        self.decode_linear(request, options.highlight, cancel)
+    }
 
     /// The lens profile the file of `request` carries, for its decoded `width` x `height` picture. Reads the header of
     /// the file: call it on a worker only.

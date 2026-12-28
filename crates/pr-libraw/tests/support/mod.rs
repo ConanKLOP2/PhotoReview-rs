@@ -319,6 +319,8 @@ pub struct Script {
     pub camera_wb_ok: bool,
     /// Answer of `set_gamma` / `set_highlight` (`false`: the runtime does not export them).
     pub linear_setters_ok: bool,
+    /// Answer of `set_adjust_maximum_thr`.
+    pub fixed_white_ok: bool,
     /// Answers of `pre_mul(0..=3)`.
     pub pre_mul: [f32; 4],
     /// Canceled inside `make_mem_image`, before it returns (a cancel that lands during the native call).
@@ -345,6 +347,7 @@ impl Default for Script {
             structure: Some(RawStructure::new(3, 0)),
             camera_wb_ok: true,
             linear_setters_ok: true,
+            fixed_white_ok: true,
             pre_mul: [1.0; 4],
             cancel_in_make_mem_image: None,
         }
@@ -442,6 +445,11 @@ impl LibRawSession for FakeSession {
     fn set_highlight(&mut self, value: i32) -> bool {
         self.log.push(format!("set_highlight({value})"));
         self.with_script(|s| s.linear_setters_ok)
+    }
+
+    fn set_adjust_maximum_thr(&mut self, value: f32) -> bool {
+        self.log.push(format!("set_adjust_maximum_thr({value})"));
+        self.with_script(|s| s.fixed_white_ok)
     }
 
     fn pre_mul(&self, index: i32) -> Option<f32> {

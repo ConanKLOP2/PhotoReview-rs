@@ -4,6 +4,7 @@
 
 use std::ffi::OsStr;
 use std::fmt;
+use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
@@ -19,7 +20,10 @@ use pr_imaging::decode_types::{
 use pr_imaging::decoder_traits::{CancellableImageDecoder, DecodeError, ImageDecoder, PlatformImageCodec};
 use pr_imaging::memory_headroom::{self, MemoryInfoSource};
 use pr_imaging::pixels::{PixelBuffer, PixelBufferError};
-use pr_imaging::raw_linear::{HighlightMode, LinearImage, LinearRawDecoder};
+use pr_imaging::raw_linear::{
+    FIXED_WHITE_UNAVAILABLE_MESSAGE, HighlightMode, LinearImage, LinearOptions, LinearRawDecoder,
+};
+use pr_imaging::tiff;
 
 use crate::full_decode_gate::{FullDecodeGate, FullDecodeLease};
 use crate::memory_guard::{self, RawStructure};
@@ -129,6 +133,8 @@ pub trait LibRawSession {
     fn set_gamma(&mut self, index: i32, value: f32) -> bool;
     /// `libraw_set_highlight` (linear decode only). `false` when it could not be set.
     fn set_highlight(&mut self, value: i32) -> bool;
+    /// `libraw_set_adjust_maximum_thr` (fixed-white linear decode only). `false` when it could not be set.
+    fn set_adjust_maximum_thr(&mut self, value: f32) -> bool;
     /// `libraw_get_pre_mul` (linear decode only). `None` when it could not be read.
     fn pre_mul(&self, index: i32) -> Option<f32>;
     /// `libraw_open_wfile` with `path` as a NUL-terminated UTF-16 string. LibRaw error code, `0` = success.
@@ -444,26 +450,31 @@ impl LibRawDecoder {
     }
 
     /// The open step of both decodes: the request's bytes, else the file (shared read or `libraw_open_wfile`).
+    /// Returns the bytes LibRaw was opened on, when the file is in memory.
     fn open_source(
         &self,
         session: &mut dyn LibRawSession,
         request: &DecodeRequest,
         cancel: &CancelToken,
         format_error: &dyn Fn(i32) -> String,
-    ) -> Result<(), DecodeError> {
+    ) -> Result<Option<SourceBytes>, DecodeError> {
         match &request.bytes {
             // The session keeps the bytes alive until after `libraw_close` (trap T5).
             Some(bytes) => {
                 let code = session.open_buffer(Arc::clone(bytes));
-                check_result(code, "open RAW buffer", cancel, format_error)
+                check_result(code, "open RAW buffer", cancel, format_error)?;
+                Ok(Some(Arc::clone(bytes)))
             }
-            None if self.shared_file_read => self.open_shared(session, request, cancel, format_error),
-            None => open_file_with(
-                &mut |path: &OsStr| session.open_wfile(path),
-                request.path.as_os_str(),
-                cancel,
-                format_error,
-            ),
+            None if self.shared_file_read => self.open_shared(session, request, cancel, format_error).map(Some),
+            None => {
+                open_file_with(
+                    &mut |path: &OsStr| session.open_wfile(path),
+                    request.path.as_os_str(),
+                    cancel,
+                    format_error,
+                )?;
+                Ok(None)
+            }
         }
     }
 
@@ -472,15 +483,19 @@ impl LibRawDecoder {
     fn decode_linear_core(
         &self,
         request: &DecodeRequest,
-        highlight: HighlightMode,
+        options: LinearOptions,
         lease: &FullDecodeLease,
         cancel: &CancelToken,
     ) -> Result<LinearImage, DecodeError> {
         let format_error = |code: i32| self.api.format_error(code);
         let mut session = self.api.init()?;
         session.set_progress_handler(cancel.clone());
-        self.configure_linear_output(&mut *session, highlight)?;
-        self.open_source(&mut *session, request, cancel, &format_error)?;
+        self.configure_linear_output(&mut *session, options)?;
+        // The bytes are only looked at here, so that they are freed with the session.
+        let baseline_gain = {
+            let bytes = self.open_source(&mut *session, request, cancel, &format_error)?;
+            own_dng_gain(&request.path, bytes.as_deref())
+        };
         self.stage(STAGE_OPENED)?;
         self.admit_linear_decode(&SessionProbe { session: &*session }, lease)?;
         check_result(session.unpack(), "unpack RAW data", cancel, &format_error)?;
@@ -490,7 +505,7 @@ impl LibRawDecoder {
         self.stage(STAGE_PROCESSED)?;
         canceled_check(cancel)?;
         // Read after the processing, which is what normalises the multipliers.
-        let scale = match highlight {
+        let scale = match options.highlight {
             HighlightMode::Clip => 1.0,
             HighlightMode::Blend => {
                 let pre_mul = [0, 1, 2, 3].map(|channel| session.pre_mul(channel).unwrap_or(0.0));
@@ -511,32 +526,36 @@ impl LibRawDecoder {
         drop(session);
         self.stage(STAGE_HANDLE_CLOSED)?;
         canceled_check(cancel)?;
-        let linear = to_linear_image(&image.header(), image.data(), scale)?;
+        let linear = to_linear_image(&image.header(), image.data(), scale * baseline_gain)?;
         canceled_check(cancel)?;
         Ok(linear)
     }
 
     /// The output settings of the linear decode (before the open, like [`Self::configure_output`]): sRGB primaries,
-    /// 16 bit, no auto brightness, gamma 1/1, the highlight mode, then the camera white balance. The layout proof of
-    /// the last step writes the three output values again, so it gets the 16-bit ones. Anything not set refuses the
-    /// decode: it would silently give other data.
+    /// 16 bit, no auto brightness, gamma 1/1, the highlight mode, for a fixed white level no maximum adjustment, then
+    /// the camera white balance. The layout proof of the last step writes the three output values again, so it gets
+    /// the 16-bit ones. Anything not set refuses the decode: it would silently give other data.
     fn configure_linear_output(
         &self,
         session: &mut dyn LibRawSession,
-        highlight: HighlightMode,
+        options: LinearOptions,
     ) -> Result<(), DecodeError> {
         session.set_output_color(1); // sRGB
         session.set_output_bps(16);
         session.set_no_auto_bright(1);
-        let highlight = match highlight {
+        let highlight = match options.highlight {
             HighlightMode::Clip => 0,
             HighlightMode::Blend => 2,
         };
-        let configured = session.set_gamma(0, 1.0)
-            && session.set_gamma(1, 1.0)
-            && session.set_highlight(highlight)
-            && session.try_set_use_camera_wb(1, 16, 1);
-        if !configured {
+        let configured = session.set_gamma(0, 1.0) && session.set_gamma(1, 1.0) && session.set_highlight(highlight);
+        if configured && options.fixed_white && !session.set_adjust_maximum_thr(0.0) {
+            return Err(DecodeError::NotSupported {
+                message: FIXED_WHITE_UNAVAILABLE_MESSAGE.to_owned(),
+                user_text: None,
+                inner_hresult: None,
+            });
+        }
+        if !(configured && session.try_set_use_camera_wb(1, 16, 1)) {
             return Err(DecodeError::NotSupported {
                 message: LINEAR_UNAVAILABLE_MESSAGE.to_owned(),
                 user_text: None,
@@ -573,7 +592,7 @@ impl LibRawDecoder {
         request: &DecodeRequest,
         cancel: &CancelToken,
         format_error: &dyn Fn(i32) -> String,
-    ) -> Result<(), DecodeError> {
+    ) -> Result<SourceBytes, DecodeError> {
         let mut loaded: Option<SourceBytes> = None;
         open_file_with(
             &mut |path: &OsStr| match read_file_shared(Path::new(path), cancel, self.memory_info.as_ref()) {
@@ -589,8 +608,9 @@ impl LibRawDecoder {
             format_error,
         )?;
         let bytes = loaded.ok_or_else(|| create_failure(LIBRAW_IO_ERROR, "open RAW file", format_error))?;
-        let code = session.open_buffer(bytes);
-        check_result(code, "open RAW file", cancel, format_error)
+        let code = session.open_buffer(Arc::clone(&bytes));
+        check_result(code, "open RAW file", cancel, format_error)?;
+        Ok(bytes)
     }
 
     /// C# `AdmitDecode`: `Self::ensure_memory_headroom` first, then (only when it passes) `lease.mark_worked()`. A refusal is an
@@ -764,9 +784,104 @@ impl LinearRawDecoder for LibRawDecoder {
         highlight: HighlightMode,
         cancel: &CancelToken,
     ) -> Result<LinearImage, DecodeError> {
-        let lease = self.enter_full_decode(request, cancel)?;
-        map_out_of_memory(self.decode_linear_core(request, highlight, &lease, cancel))
+        let options = LinearOptions {
+            highlight,
+            fixed_white: false,
+        };
+        self.decode_linear_with(request, options, cancel)
     }
+
+    fn decode_linear_with(
+        &self,
+        request: &DecodeRequest,
+        options: LinearOptions,
+        cancel: &CancelToken,
+    ) -> Result<LinearImage, DecodeError> {
+        let lease = self.enter_full_decode(request, cancel)?;
+        map_out_of_memory(self.decode_linear_core(request, options, &lease, cancel))
+    }
+}
+
+/// `Software` of the DNG files this app writes.
+const OWN_DNG_SOFTWARE: &str = "PhotoReviewRs";
+/// TIFF tag `Software`.
+const TAG_SOFTWARE: u16 = 305;
+/// DNG tag `BaselineExposure` (SRATIONAL, in EV).
+const TAG_BASELINE_EXPOSURE: u16 = 50_730;
+/// No baseline exposure beyond this many EV, either way, is taken from a file.
+const BASELINE_EXPOSURE_LIMIT: f64 = 16.0;
+/// Entries of the first IFD that are looked at.
+const MAX_IFD_ENTRIES: u16 = 512;
+
+/// The factor `2^BaselineExposure` of a DNG written by this app, which LibRaw does not apply; `1.0` for every other
+/// file and for a header that cannot be read. `bytes` is the file when it is in memory, else the header is read from
+/// `path`.
+fn own_dng_gain(path: &Path, bytes: Option<&[u8]>) -> f32 {
+    let dng = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("dng"));
+    if !dng {
+        return 1.0;
+    }
+    let stops = match bytes {
+        Some(bytes) => own_baseline_exposure(&mut io::Cursor::new(bytes)),
+        None => File::open(path)
+            .ok()
+            .and_then(|mut file| own_baseline_exposure(&mut file)),
+    };
+    stops.map_or(1.0, |stops| stops.exp2() as f32)
+}
+
+/// `BaselineExposure` of the first IFD of a TIFF whose `Software` is this app. Reads the header, the IFD and these two
+/// values only, wherever in the file they are.
+fn own_baseline_exposure<R: Read + Seek>(source: &mut R) -> Option<f64> {
+    let mut header = [0u8; 8];
+    read_at(source, 0, &mut header)?;
+    let header = tiff::try_read_header(&header).filter(|header| header.magic == 42)?;
+    let little_endian = header.little_endian;
+    let ifd = u64::from(header.ifd0_offset);
+    let mut count = [0u8; 2];
+    read_at(source, ifd, &mut count)?;
+    let count = tiff::read_u16(&count, 0, little_endian).min(MAX_IFD_ENTRIES);
+    let mut entries = vec![0u8; usize::from(count) * 12];
+    read_at(source, ifd + 2, &mut entries)?;
+    let mut own = false;
+    let mut stops = None;
+    for entry in entries.chunks_exact(12) {
+        let tag = tiff::read_u16(entry, 0, little_endian);
+        let field_type = tiff::read_u16(entry, 2, little_endian);
+        let length = tiff::read_u32(entry, 4, little_endian);
+        match tag {
+            TAG_SOFTWARE if field_type == 2 => {
+                let mut value = [0u8; 32];
+                let length = usize::try_from(length).ok().filter(|length| *length <= value.len())?;
+                let value = &mut value[..length];
+                if length <= 4 {
+                    value.copy_from_slice(&entry[8..8 + length]);
+                } else {
+                    read_at(source, u64::from(tiff::read_u32(entry, 8, little_endian)), value)?;
+                }
+                own = tiff::read_ascii(value, field_type).as_deref() == Some(OWN_DNG_SOFTWARE);
+            }
+            TAG_BASELINE_EXPOSURE if field_type == 10 && length == 1 => {
+                let mut value = [0u8; 8];
+                read_at(source, u64::from(tiff::read_u32(entry, 8, little_endian)), &mut value)?;
+                let numerator = tiff::read_unsigned(&value[..4], 9, little_endian)?;
+                let denominator = tiff::read_unsigned(&value[4..], 9, little_endian)?;
+                // Both are `i32` values, exact in an `f64`; a zero denominator fails the range test.
+                let value = numerator as f64 / denominator as f64;
+                stops = (value.abs() <= BASELINE_EXPOSURE_LIMIT).then_some(value);
+            }
+            _ => {}
+        }
+    }
+    stops.filter(|_| own)
+}
+
+/// Fills `buffer` from `offset` of `source`; `None` when the file ends first or cannot be read.
+fn read_at<R: Read + Seek>(source: &mut R, offset: u64, buffer: &mut [u8]) -> Option<()> {
+    source.seek(SeekFrom::Start(offset)).ok()?;
+    source.read_exact(buffer).ok()
 }
 
 /// The brightness factor of a blended decode: `1 / min` over the positive, finite multipliers (LibRaw scales them so the
@@ -1374,6 +1489,10 @@ impl LibRawSession for NativeSession {
 
     fn set_highlight(&mut self, value: i32) -> bool {
         self.handle.set_highlight(value)
+    }
+
+    fn set_adjust_maximum_thr(&mut self, value: f32) -> bool {
+        self.handle.set_adjust_maximum_thr(value)
     }
 
     fn pre_mul(&self, index: i32) -> Option<f32> {

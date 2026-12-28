@@ -193,6 +193,26 @@ pub fn blend_linear(plain: &LinearImage, mixed: &LinearImage, strength: u8) -> R
     })
 }
 
+/// The linear factors `recipe` applies to sensor data, as [`make_base`] does, without the scale of the image.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SensorGains {
+    /// The exposure as a factor, `2^stops`.
+    pub exposure: f64,
+    /// The white balance gains in the order red, green, blue.
+    pub rgb: [f64; 3],
+}
+
+/// The [`SensorGains`] of `raw`; all ones when its `source` is 0.
+#[must_use]
+pub fn sensor_gains(raw: &RawRecipe) -> SensorGains {
+    let raw = raw.clamped();
+    let [blue, green, red] = white_balance_stops(raw.temperature, raw.tint).map(f64::exp2);
+    SensorGains {
+        exposure: (f64::from(raw.exposure) / 100.0).exp2(),
+        rgb: [red, green, blue],
+    }
+}
+
 /// The development of one recipe, the same for a table of any width.
 struct Development {
     shape: Shape,
@@ -540,5 +560,64 @@ fn for_rows(data: &mut [u16], row: usize, pixels: usize, work: impl Fn(usize, &m
                 scope.spawn(move || work(index * band_rows, band));
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(got: f64, want: f64) -> bool {
+        (got - want).abs() <= want.abs() * 1e-12
+    }
+
+    #[test]
+    fn sensor_gains_are_the_development_gains_in_red_green_blue_order() {
+        let recipe = RawRecipe {
+            source: 1,
+            exposure: 150,
+            temperature: 40,
+            tint: -20,
+            ..RawRecipe::default()
+        };
+
+        let gains = sensor_gains(&recipe);
+
+        // 2^1.5; 2^0.2, 2^0.06, 2^-0.2.
+        assert!(close(gains.exposure, 2.828_427_124_746_19), "{gains:?}");
+        let rgb = [1.148_698_354_997_035, 1.042_465_760_841_121_4, 0.870_550_563_296_124_1];
+        assert!(
+            gains.rgb.iter().zip(rgb).all(|(&got, want)| close(got, want)),
+            "{gains:?}"
+        );
+
+        let development = Development::new(2.0, recipe);
+        let [red, green, blue] = gains.rgb;
+        for (channel, gain) in development.gains.into_iter().zip([blue, green, red]) {
+            assert!(close(channel, 2.0 * gains.exposure * gain), "{channel} {gains:?}");
+        }
+    }
+
+    #[test]
+    fn sensor_gains_are_neutral_without_sensor_development_and_clamp_the_values() {
+        let off = RawRecipe {
+            exposure: 100,
+            temperature: 50,
+            ..RawRecipe::default()
+        };
+        assert_eq!(
+            sensor_gains(&off),
+            SensorGains {
+                exposure: 1.0,
+                rgb: [1.0; 3],
+            }
+        );
+
+        let beyond = RawRecipe {
+            source: 1,
+            exposure: 10_000,
+            ..RawRecipe::default()
+        };
+        assert_eq!(sensor_gains(&beyond).exposure, 8.0);
     }
 }
