@@ -14,6 +14,7 @@ mod batch_actions;
 mod batch_undo;
 mod bounded_lru;
 mod capture_group_rename_plan;
+mod catalog_add;
 mod catalog_batch;
 mod catalog_capture_groups;
 mod catalog_compare;
