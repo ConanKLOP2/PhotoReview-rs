@@ -11,10 +11,11 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::Duration;
 
+use pr_app::coordinators::proof::{ColourTables, ColourWindow};
 use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::services::render::gpu_image::PrefetchStatus;
 use pr_app::services::render::{DrawContext, GpuImageCache};
-use pr_app::viewmodels::main::MainViewModel;
+use pr_app::viewmodels::main::{ChangeSet, MainViewModel};
 use pr_core::abstractions::{UiDispatcher, UiPriority};
 use pr_core::diagnostics::perf::STOPWATCH_FREQUENCY;
 use pr_core::model::enums::ImageTransition;
@@ -30,7 +31,7 @@ use super::core::{
 use super::lookup_pool::{LookupPool, lookup_work};
 use pr_app::viewport::sync_view::SyncView;
 
-use crate::host::contracts::ShellWindowApi;
+use crate::host::contracts::{ShellWindowApi, ShellWindowEvent};
 use crate::shell_second::MainCells;
 use crate::shell_viewing::compare::{CompareFrame, CompareSide, GridFrame, layout};
 use crate::shell_viewing::composer::{
@@ -276,6 +277,74 @@ impl Default for ViewingState {
     }
 }
 
+const COLOUR_FEATURE: &str = "colour";
+
+/// Rust-only (C3): gives the surface and the composer of the main window the colour tables of the view model.
+struct ColourFeature {
+    window: Weak<MainWindowInner>,
+    /// The tables the surface has.
+    applied: RefCell<ColourTables>,
+}
+
+impl ColourFeature {
+    fn apply(&self) {
+        let Some(window) = self.window.upgrade().filter(|window| !window.disposed.get()) else {
+            return;
+        };
+        let Ok(tables) = window
+            .view_model
+            .try_borrow()
+            .map(|view_model| view_model.proof_tables(ColourWindow::Main))
+        else {
+            return;
+        };
+        if *self.applied.borrow() == tables {
+            return;
+        }
+        {
+            let Ok(mut guard) = window.surface.try_borrow_mut() else {
+                return;
+            };
+            let Some(surface) = guard.as_mut() else {
+                return;
+            };
+            surface.set_tables(tables.screen.clone(), tables.proof.clone());
+        }
+        // After the surface: a proof without its table would read as a device failure.
+        if let Some(composer) = window.current_composer() {
+            composer.set_proof(tables.proof.is_some());
+        }
+        *self.applied.borrow_mut() = tables;
+        window.window.invalidate();
+    }
+}
+
+impl MainWindowFeature for ColourFeature {
+    fn name(&self) -> &'static str {
+        COLOUR_FEATURE
+    }
+
+    fn release_renderer(&self) {
+        *self.applied.borrow_mut() = ColourTables::default();
+    }
+
+    fn on_changes(&self, changes: &ChangeSet) {
+        if changes.features {
+            self.apply();
+        }
+    }
+
+    fn on_monitor_changed(&self) {
+        if let Some(window) = self.window.upgrade() {
+            window.refresh_colour();
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
 impl MainWindowInner {
     /// The composer, cloned out of its cell (no cell borrow is held across a call into it).
     pub(super) fn current_composer(&self) -> Option<Rc<PresentationComposer>> {
@@ -390,6 +459,60 @@ impl MainWindowInner {
         });
         let prefetcher = Rc::new(PresentationPrefetcher::new(prefetch_cache, host));
         self.attach_viewing_with(composer, prefetcher);
+        self.register_colour();
+    }
+
+    /// Rust-only (C3): adds the colour feature, once, and asks for the tables of this window. Posted: attaching the
+    /// renderer must not run the view model.
+    fn register_colour(&self) {
+        if self
+            .features
+            .borrow()
+            .iter()
+            .any(|feature| feature.name() == COLOUR_FEATURE)
+        {
+            return;
+        }
+        self.features.borrow_mut().push(Rc::new(ColourFeature {
+            window: self.weak_self.clone(),
+            applied: RefCell::default(),
+        }));
+        let weak = self.weak_self.clone();
+        // A changed Windows profile sends no reliable message: activation asks again, for every window.
+        self.window.subscribe(
+            ShellWindowEvent::Activated,
+            Box::new(move || {
+                if let Some(window) = weak.upgrade() {
+                    post_to_window(
+                        &window.dispatcher,
+                        window.id,
+                        UiPriority::Background,
+                        Self::refresh_all_colour,
+                    );
+                }
+            }),
+        );
+        post_to_window(&self.dispatcher, self.id, UiPriority::Background, Self::refresh_colour);
+    }
+
+    /// Rust-only (C3): the tables of this window, for the monitor it is on now.
+    fn refresh_colour(&self) {
+        if self.disposed.get() || self.window.is_destroyed() {
+            return;
+        }
+        let hwnd = self.window.hwnd();
+        self.update_view_model(|view_model| view_model.proof_window_shown(ColourWindow::Main, hwnd));
+    }
+
+    fn refresh_all_colour(&self) {
+        if self.disposed.get() || self.window.is_destroyed() {
+            return;
+        }
+        self.update_view_model(MainViewModel::proof_refresh);
+    }
+
+    fn report_colour_failure(&self) {
+        self.update_view_model(MainViewModel::proof_effect_failed);
     }
 
     /// The part of `attach_viewing` after construction, so tests can inject composers and prefetchers built over fakes: store both, subscribe `CurrentChanged` ->
@@ -700,7 +823,16 @@ impl MainWindowInner {
             selected: Some(paint.selected),
         });
         composer.set_compare_view(if grid.is_some() { SyncView::fit() } else { compare_view });
-        let frame = match composer.draw_with_grid(context, &inputs, grid.as_ref()) {
+        let drawn = composer.draw_with_grid(context, &inputs, grid.as_ref());
+        if composer.take_table_failure() {
+            post_to_window(
+                &self.dispatcher,
+                self.id,
+                UiPriority::Normal,
+                Self::report_colour_failure,
+            );
+        }
+        let frame = match drawn {
             Ok(frame) => frame,
             Err(error) => {
                 // The composer popped its clips before reporting, so the frame can still end.

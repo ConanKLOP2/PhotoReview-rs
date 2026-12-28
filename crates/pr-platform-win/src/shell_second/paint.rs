@@ -12,6 +12,7 @@ use std::time::Duration;
 use pr_app::input::primitives::{PointD, RectD, SizeD};
 use pr_app::services::render::DrawContext;
 use pr_app::services::render::gpu_image::PrefetchStatus;
+use pr_app::services::render::surface::ImageTable;
 use pr_app::services::render::text::{TextRenderer, TextStyle, TextTrimming};
 use pr_app::viewport::render_geometry::{ColorF, color_from_rgb, image_interpolation_from_scaling_quality};
 use pr_app::viewport::sync_view::SyncView;
@@ -278,8 +279,18 @@ impl SecondPainter for Painter {
         let _ = self.composer.set_incoming(picture, is_file_change, DEFER_UPLOAD_BYTES);
     }
 
+    fn set_proof(&self, on: bool) {
+        self.composer.set_proof(on);
+    }
+
+    fn take_table_failure(&self) -> bool {
+        self.composer.take_table_failure()
+    }
+
     fn draw(&self, context: &mut dyn DrawContext, frame: &SecondFrame) {
         context.clear(canvas_color());
+        // Also for the grid thumbnails drawn after this.
+        let _ = context.set_image_table(ImageTable::Screen);
         if self.disposed.get() {
             return;
         }
@@ -341,6 +352,7 @@ impl SecondPainter for Painter {
                         left_selected: false,
                         right_selected: false,
                     };
+                    self.composer.select_photo_table(context);
                     let _ = compare::draw_synced(
                         &*self.cache,
                         context,
@@ -350,6 +362,7 @@ impl SecondPainter for Painter {
                         bottom,
                         SyncView::fit(),
                     );
+                    let _ = context.set_image_table(ImageTable::Screen);
                 }
                 DrawItem::Cells { bottom } => {
                     let Some(cells) = &frame.cells else {
@@ -360,6 +373,7 @@ impl SecondPainter for Painter {
                         images: &images,
                         selected: cells.selected,
                     };
+                    self.composer.select_photo_table(context);
                     let _ = compare::draw_grid(
                         &*self.cache,
                         context,
@@ -369,6 +383,7 @@ impl SecondPainter for Painter {
                         bottom,
                         cells.view,
                     );
+                    let _ = context.set_image_table(ImageTable::Screen);
                 }
                 DrawItem::Caption { max_text_width } => {
                     if let Some(caption) = &frame.caption {

@@ -26,6 +26,7 @@ const ALLOWED: &[&str] = &[
     "gdi32.dll",
     "imm32.dll",
     "kernel32.dll",
+    "mscms.dll",
     "ntdll.dll",
     "ole32.dll",
     "oleaut32.dll",

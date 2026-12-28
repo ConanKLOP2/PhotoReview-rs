@@ -202,6 +202,7 @@ mod presenters_recovery_presentation;
 mod presenters_secondary;
 mod presenters_settings_form_state;
 mod print_vm;
+mod proof_vm;
 mod rating_keys;
 mod rating_surface;
 mod rc_dialogs_startup_forwarded;

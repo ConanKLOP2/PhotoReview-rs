@@ -70,6 +70,12 @@ pub struct SecondFrame {
 pub trait SecondPainter {
     fn set_picture(&self, picture: Option<Arc<PixelBuffer>>, is_file_change: bool);
     fn draw(&self, context: &mut dyn DrawContext, frame: &SecondFrame);
+    /// The photos of the next frames go through the proof table.
+    fn set_proof(&self, _on: bool) {}
+    /// True once after a colour table was refused.
+    fn take_table_failure(&self) -> bool {
+        false
+    }
     /// The ids of the bitmaps the GPU cache must keep.
     fn retained_ids(&self) -> Vec<i64>;
     /// Forgets the pictures.

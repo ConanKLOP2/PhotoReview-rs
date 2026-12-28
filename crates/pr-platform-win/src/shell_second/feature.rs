@@ -8,6 +8,7 @@ use std::mem::discriminant;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
+use pr_app::coordinators::proof::{ColourTables, ColourWindow};
 use pr_app::input::mouse_gestures::{WheelGestureInterpreter, WheelOutcomeKind};
 use pr_app::input::primitives::{PointD, SizeD};
 use pr_app::services::render::text::TextRenderer;
@@ -277,6 +278,10 @@ pub struct SecondScreenFeature {
     grid_posted: Cell<bool>,
     /// The view model was busy when the grid was to be laid out.
     grid_missed: Cell<bool>,
+    /// The colour tables the window has.
+    colour: RefCell<ColourTables>,
+    /// The monitor the tables were last asked for.
+    colour_monitor: Cell<Option<ScreenRect>>,
     /// The last press of the left button was on a cell: a double click there is not one of the window.
     pressed_cell: Cell<bool>,
     fell_back: Cell<bool>,
@@ -317,6 +322,8 @@ pub fn register(main: &MainWindow, deps: SecondScreenDeps) {
         painted_grid: RefCell::default(),
         grid_posted: Cell::new(false),
         grid_missed: Cell::new(false),
+        colour: RefCell::default(),
+        colour_monitor: Cell::new(None),
         pressed_cell: Cell::new(false),
         fell_back: Cell::new(false),
         replan_due: Cell::new(false),
@@ -658,6 +665,33 @@ impl SecondScreenFeature {
         self.report_placement(&main, placement);
         self.update_sharpness();
         window.invalidate();
+        self.post(UiPriority::Background, SecondScreenFeature::refresh_colour);
+    }
+
+    /// Asks for the colour tables of the monitor the window is on now.
+    fn refresh_colour(&self) {
+        let (Some(main), Some(window)) = (self.main(), self.window()) else {
+            return;
+        };
+        let hwnd = window.hwnd();
+        self.colour_monitor.set(self.deps.monitors.rect_of(hwnd));
+        main.update_view_model(|view_model| view_model.proof_window_shown(ColourWindow::Second, hwnd));
+    }
+
+    fn apply_colour(&self) {
+        let (Some(main), Some(window)) = (self.main(), self.window()) else {
+            return;
+        };
+        let Ok(tables) = main
+            .view_model()
+            .try_borrow()
+            .map(|view_model| view_model.proof_tables(ColourWindow::Second))
+        else {
+            return;
+        };
+        if *self.colour.borrow() != tables && window.set_colour(&tables) {
+            *self.colour.borrow_mut() = tables;
+        }
     }
 
     /// Tells the view model how the plan was carried out.
@@ -698,10 +732,16 @@ impl SecondScreenFeature {
         *self.grid.borrow_mut() = Rc::default();
         *self.painted_grid.borrow_mut() = Rc::default();
         self.pressed_cell.set(false);
+        *self.colour.borrow_mut() = ColourTables::default();
+        self.colour_monitor.set(None);
         if let Some(window) = window {
             window.dispose();
             if let Some(main) = self.main.upgrade() {
                 main.refresh_decode_box();
+                // Skipped while a modal command holds the view model: the next open names a new window anyway.
+                if let Ok(mut view_model) = main.view_model().try_borrow_mut() {
+                    view_model.proof_window_closed(ColourWindow::Second);
+                }
             }
         }
     }
@@ -808,6 +848,7 @@ impl SecondScreenFeature {
         window.place(placement.rect, full_screen);
         self.fell_back.set(false);
         main.update_view_model(|view_model| view_model.second_screen_placed(chosen, placement.rect, full_screen));
+        self.refresh_colour();
     }
 
     /// The end of a move by the user: stored.
@@ -826,6 +867,7 @@ impl SecondScreenFeature {
         let (chosen, full_screen) = (saved_monitor(monitor), window.is_full_screen());
         self.fell_back.set(false);
         main.update_view_model(|view_model| view_model.second_screen_placed(chosen, rect, full_screen));
+        self.refresh_colour();
     }
 
     /// The monitors changed: plan again.
@@ -847,6 +889,7 @@ impl SecondScreenFeature {
         window.place(windowed, placement.full_screen);
         self.report_placement(&main, placement);
         self.update_sharpness();
+        self.refresh_colour();
     }
 
     fn navigate(&self, delta: i32) {
@@ -938,6 +981,13 @@ impl SecondWindowEvents for SecondScreenFeature {
             }
         };
         let lost = window.present(scene_of, &shown_grid.cells);
+        if window.take_table_failure() {
+            self.post(UiPriority::Normal, |feature| {
+                if let Some(main) = feature.main() {
+                    main.update_view_model(MainViewModel::proof_effect_failed);
+                }
+            });
+        }
         if lost {
             // Posted: the window is not torn down inside its own frame.
             let generation = self.generation.get();
@@ -994,6 +1044,15 @@ impl SecondWindowEvents for SecondScreenFeature {
         self.post(UiPriority::Normal, SecondScreenFeature::store_place);
     }
 
+    fn position_changed(&self) {
+        let Some(window) = self.window() else {
+            return;
+        };
+        if self.deps.monitors.rect_of(window.hwnd()) != self.colour_monitor.get() {
+            self.post(UiPriority::Background, SecondScreenFeature::refresh_colour);
+        }
+    }
+
     fn displays_changed(&self) {
         self.post(UiPriority::Render, SecondScreenFeature::replan);
     }
@@ -1031,6 +1090,9 @@ impl MainWindowFeature for SecondScreenFeature {
 
     fn on_changes(&self, changes: &ChangeSet) {
         self.reconcile();
+        if changes.features {
+            self.apply_colour();
+        }
         let shown = self.grid_mode.get() || !self.grid.borrow().cells.is_empty();
         if grid_due(!changes.is_empty(), self.grid_missed.take(), shown) {
             self.schedule_grid();

@@ -19,6 +19,8 @@ ui-spike = ["pr-platform-win/ui-spike"]
 pr-ai.workspace = true
 serde_json.workspace = true
 pr-app.workspace = true
+# Soft proofing: the display tables of monitor and proof profiles.
+pr-colour.workspace = true
 pr-core.workspace = true
 pr-imaging.workspace = true
 pr-imaging-raw.workspace = true
