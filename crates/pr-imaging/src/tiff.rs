@@ -194,6 +194,32 @@ pub fn try_get_value_span(
     slice_at(tiff, i64::from(offset), total)
 }
 
+/// As [`try_get_value_span`] for large tables, with the caller's cap instead of the fixed ones and nothing cut: `None`
+/// unless the whole value is at most `max_bytes` long and lies inside `tiff`.
+#[must_use]
+pub fn try_get_whole_value(
+    tiff: &[u8],
+    entry_offset: i32,
+    field_type: u16,
+    count: u32,
+    little_endian: bool,
+    max_bytes: usize,
+) -> Option<&[u8]> {
+    let entry = i64::from(entry_offset);
+    // The 12-byte entry must lie inside the block.
+    slice_at(tiff, entry, 12)?;
+    let size = i64::from(type_size(field_type));
+    let total = size.checked_mul(i64::from(count))?;
+    if total <= 0 || !usize::try_from(total).is_ok_and(|total| total <= max_bytes) {
+        return None;
+    }
+    if total <= 4 {
+        return slice_at(tiff, entry + 8, total);
+    }
+    let offset = window::<4>(tiff, entry + 8)?;
+    slice_at(tiff, i64::from(u32_of(offset, little_endian)), total)
+}
+
 /// `len` bytes at `start`, or `None` when the range is negative or runs past the end of `data`.
 fn slice_at(data: &[u8], start: i64, len: i64) -> Option<&[u8]> {
     let start = usize::try_from(start).ok()?;
