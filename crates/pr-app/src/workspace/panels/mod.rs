@@ -404,7 +404,6 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
                 | PanelKind::Retouch
                 | PanelKind::Masks
                 | PanelKind::Removal
-                | PanelKind::AiModels
                 | PanelKind::Crop
                 | PanelKind::MaskOverlay
                 | PanelKind::NeutralPick

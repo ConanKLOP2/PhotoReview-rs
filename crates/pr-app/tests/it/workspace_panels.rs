@@ -800,6 +800,7 @@ fn visible_panels_follow_module_layout_and_flags() {
             P::Histogram,
             P::Rating,
             P::Details,
+            P::AiModels,
             P::PhotoInfo,
             P::Keywords,
             P::Analysis,

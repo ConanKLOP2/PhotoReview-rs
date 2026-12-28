@@ -38,6 +38,9 @@ pub enum AiFeature {
     Sky,
     Fill,
     Noise,
+    FaceDetect,
+    FaceEmbed,
+    Upscale,
 }
 
 impl AiFeature {
@@ -49,17 +52,22 @@ impl AiFeature {
             Self::Sky => "segmentation",
             Self::Fill => "erase",
             Self::Noise => "raw-denoise",
+            Self::FaceDetect => "face-detect",
+            Self::FaceEmbed => "face-embed",
+            Self::Upscale => "upscale",
         }
     }
 
-    /// Measured peak memory of the worker with this model, the upper end (subject 5.1 GB; sky 2.2 GB, more for wide photos).
+    /// Peak memory of the worker with this model, the upper end. Measured for the first four (subject 5.1 GB; sky
+    /// 2.2 GB, more for wide photos); estimates for the face models and upscaling.
     #[must_use]
     pub fn peak_bytes(self) -> u64 {
         match self {
             Self::Subject => 5300 * MIB,
             Self::Sky => 2900 * MIB,
             Self::Fill => 922 * MIB,
-            Self::Noise => 512 * MIB,
+            Self::Noise | Self::FaceDetect | Self::FaceEmbed => 512 * MIB,
+            Self::Upscale => 2048 * MIB,
         }
     }
 
@@ -469,6 +477,16 @@ fn lock(slot: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
     slot.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// An idle timer is not left to end the worker under its new holder.
+fn take_place(slot: &mut Slot) -> CancelToken {
+    if let Some(timer) = slot.idle_timer.take() {
+        timer.cancel();
+    }
+    let cancel = CancelToken::new();
+    slot.running = Some(cancel.clone());
+    cancel
+}
+
 /// The one AI job of the app and the life of its worker. Clones share it. An export or a merge must not start while
 /// [`is_running`](Self::is_running), and a full RAW export calls [`end_worker`](Self::end_worker) first.
 #[derive(Clone)]
@@ -509,12 +527,8 @@ impl AiJobs {
         if app_busy {
             return Err(AiRefusal::AppBusy);
         }
-        if let Some(timer) = slot.idle_timer.take() {
-            timer.cancel();
-        }
         slot.last_job = slot.last_job.wrapping_add(1);
-        let cancel = CancelToken::new();
-        slot.running = Some(cancel.clone());
+        let cancel = take_place(&mut slot);
         Ok(AiJob {
             place: Place(self.clone()),
             ticket: AiTicket {
@@ -523,6 +537,22 @@ impl AiJobs {
                 stat,
             },
             request,
+            cancel,
+        })
+    }
+
+    /// Takes the one place for a long job of many calls to the engine, as a scan of a folder. `None` while a job or
+    /// a reservation holds it, and once closed. The caller refuses it first while an export or a merge runs.
+    #[must_use]
+    pub fn reserve(&self, feature: AiFeature) -> Option<AiReservation> {
+        let mut slot = lock(&self.slot);
+        if slot.closed || slot.running.is_some() {
+            return None;
+        }
+        let cancel = take_place(&mut slot);
+        Some(AiReservation {
+            place: Place(self.clone()),
+            feature,
             cancel,
         })
     }
@@ -594,6 +624,41 @@ impl AiJobs {
                 engine.end_worker();
             }
         });
+    }
+}
+
+/// The one place, held for many calls to the engine; free again on drop. The worker is not ended meanwhile, and
+/// [`AiJobs::cancel`] and [`AiJobs::close`] cancel its token.
+pub struct AiReservation {
+    place: Place,
+    feature: AiFeature,
+    cancel: CancelToken,
+}
+
+impl std::fmt::Debug for AiReservation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AiReservation")
+            .field("feature", &self.feature)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AiReservation {
+    #[must_use]
+    pub fn feature(&self) -> AiFeature {
+        self.feature
+    }
+
+    /// For every call made under this reservation.
+    #[must_use]
+    pub fn cancel_token(&self) -> &CancelToken {
+        &self.cancel
+    }
+
+    /// The models; its calls block.
+    #[must_use]
+    pub fn engine(&self) -> &dyn AiEngine {
+        self.place.0.engine.as_ref()
     }
 }
 

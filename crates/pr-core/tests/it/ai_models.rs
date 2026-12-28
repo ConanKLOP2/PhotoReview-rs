@@ -522,15 +522,31 @@ fn a_model_without_an_address_is_never_asked_for() {
 }
 
 #[test]
-fn the_shipped_list_has_the_four_models_and_where_they_are_published() {
+fn the_shipped_list_has_every_model_and_where_it_is_published() {
     let shipped = models::builtin().expect("the shipped list is valid");
     let features: Vec<&str> = shipped.iter().map(|model| model.feature.as_str()).collect();
-    assert_eq!(features, ["subject-mask", "segmentation", "erase", "raw-denoise"]);
+    assert_eq!(
+        features,
+        [
+            "subject-mask",
+            "segmentation",
+            "erase",
+            "raw-denoise",
+            "face-detect",
+            "face-embed"
+        ]
+    );
+    let zoo =
+        "https://media.githubusercontent.com/media/opencv/opencv_zoo/f12e12798e8314f7c074a6656816c048dcc95b7a/models";
     for model in &shipped {
-        let address = format!(
-            "https://github.com/ConanKLOP2/PhotoReview-rs/releases/download/ai-models-v1/{}",
-            model.file
-        );
+        let address = match model.feature.as_str() {
+            "face-detect" => format!("{zoo}/face_detection_yunet/{}", model.file),
+            "face-embed" => format!("{zoo}/face_recognition_sface/{}", model.file),
+            _ => format!(
+                "https://github.com/ConanKLOP2/PhotoReview-rs/releases/download/ai-models-v1/{}",
+                model.file
+            ),
+        };
         assert_eq!(model.url.as_deref(), Some(address.as_str()));
     }
 }

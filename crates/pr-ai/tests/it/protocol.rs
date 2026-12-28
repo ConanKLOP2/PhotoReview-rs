@@ -95,6 +95,27 @@ fn a_foreign_header_is_refused() {
 }
 
 #[test]
+fn a_frame_takes_the_outputs_of_the_face_detector_and_no_more_than_sixteen() {
+    let tensor = Tensor {
+        shape: vec![1],
+        data: TensorData::U8(vec![7]),
+    };
+    let with = |count: usize| Frame {
+        kind: Kind::Output,
+        text: String::new(),
+        tensors: vec![tensor.clone(); count],
+    };
+    for count in [12, 16] {
+        let frame = with(count);
+        let bytes = encode(&frame).unwrap();
+        assert_eq!(decode(&bytes), Ok((frame, bytes.len())), "{count}");
+    }
+    assert_eq!(encode(&with(17)), Err(ProtocolError::TooLarge));
+    // No text, then a count of 17.
+    assert_eq!(decode(&framed(&[0, 0, 0, 0, 17])), Err(ProtocolError::TooLarge));
+}
+
+#[test]
 fn a_tensor_that_does_not_fill_its_shape_is_not_written() {
     let mut frame = sample();
     frame.tensors[1].shape = vec![4];

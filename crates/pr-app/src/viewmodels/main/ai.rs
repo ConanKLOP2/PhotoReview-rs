@@ -34,7 +34,7 @@ use super::removal::{self, FillInput, RemovalAsk};
 use super::state::{ChangeSet, MainEvent, MainViewModel};
 use crate::coordinators::ai::{
     AI_IDLE_LIMIT, AI_THREAD, AiAnswer, AiEngine, AiError, AiFailure, AiFeature, AiJobs, AiNoiseRequest, AiOutput,
-    AiRefusal, AiRequest, AiStage, AiStateStore, AiUnavailable,
+    AiRefusal, AiRequest, AiReservation, AiStage, AiStateStore, AiUnavailable,
 };
 use crate::coordinators::develop::{EditLook, SensorSource};
 use crate::coordinators::raw_sensor::{BaseValues, RawState};
@@ -185,7 +185,10 @@ impl Kind {
         match self.feature() {
             AiFeature::Subject => AiText::SubjectWait,
             AiFeature::Fill => AiText::RemoveWait,
-            AiFeature::Sky | AiFeature::Noise => AiText::SkyWait,
+            // No `Kind` asks for the last three.
+            AiFeature::Sky | AiFeature::Noise | AiFeature::FaceDetect | AiFeature::FaceEmbed | AiFeature::Upscale => {
+                AiText::SkyWait
+            }
         }
     }
 }
@@ -228,6 +231,8 @@ pub(super) struct AiState {
     offer: Option<(Ask, ModelFile)>,
     /// What the last job had to say.
     note: Option<String>,
+    /// Why the last download or installation failed, for the AI models panel.
+    fetch_error: Option<String>,
     /// The last thing asked for was a noise reduction: the note is for the RAW panel.
     pub(super) noise_asked: bool,
     /// `None`: the clock of the machine.
@@ -481,6 +486,20 @@ impl MainViewModel {
     pub fn is_ai_running(&self) -> bool {
         matches!(self.ai.busy, Some(Busy::Preparing { .. }))
             || self.ai.setup.as_ref().is_some_and(|setup| setup.jobs.is_running())
+    }
+
+    /// The place of the AI tools for a long job of many calls: while it is held no other AI job, export, blend or
+    /// removal of a model starts. `None` while one of those runs.
+    pub fn reserve_ai(&self, feature: AiFeature) -> Option<AiReservation> {
+        if self.is_closed
+            || self.close_deferred.get()
+            || self.ai.removing
+            || self.other_heavy_job()
+            || self.batch_edit_running()
+        {
+            return None;
+        }
+        self.ai.setup.as_ref()?.jobs.reserve(feature)
     }
 
     pub(super) fn ai_idle(&self) -> bool {
@@ -790,7 +809,7 @@ impl MainViewModel {
         self.ai.offer = None;
         self.ai.note = None;
         self.ai.noise_asked = ask.kind.is_noise();
-        let refusal = if self.ai.busy.is_some() {
+        let refusal = if self.ai.busy.is_some() || self.is_ai_running() {
             Some(AiRefusal::Busy)
         } else if self.is_exporting() || self.is_merging() || self.batch_edit_running() || self.features_heavy() {
             Some(AiRefusal::AppBusy)
@@ -1325,7 +1344,7 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let consent = DownloadConsent::given(&model);
-        self.fetch_model(ask, model, move |setup, id, cancel, progress| {
+        self.fetch_model(Some(ask), model, move |setup, id, cancel, progress| {
             setup
                 .0
                 .download(id, &consent, setup.1.as_ref(), setup.2.as_ref(), cancel, progress)
@@ -1346,16 +1365,123 @@ impl MainViewModel {
         if !self.takes_mask_commands(&ask.photo, ask.folder_epoch) {
             return self.crop_changed();
         }
-        self.fetch_model(ask, model, move |setup, id, cancel, progress| {
+        self.fetch_model(Some(ask), model, move |setup, id, cancel, progress| {
             setup
                 .0
                 .install_from_file(id, &source, setup.2.as_ref(), cancel, progress)
         })
     }
 
+    /// The model of `id` when the AI models panel may fetch it now: listed, not installed, nothing else under way.
+    fn model_to_fetch(&self, id: &str) -> Option<ModelFile> {
+        if self.is_closed || self.close_deferred.get() || self.ai.busy.is_some() || self.ai.removing {
+            return None;
+        }
+        self.ai_model_states()
+            .into_iter()
+            .find(|(model, installed)| model.id == id && !installed)
+            .map(|(model, _)| model.clone())
+    }
+
+    /// "Download" of the AI models panel: only a Yes to the question that names the model agrees to it.
+    pub fn ai_download_model(&mut self, id: &str) -> ChangeSet {
+        let Some(model) = self.model_to_fetch(id) else {
+            return ChangeSet::default();
+        };
+        let Some(host) = model.url.as_deref().and_then(host_of) else {
+            return ChangeSet::default();
+        };
+        let lines = ai_texts::offer_lines(
+            &self.language(),
+            &model.id,
+            Some(host),
+            model.bytes,
+            &model.licence,
+            &model.attribution,
+        );
+        let title = self.ai_text(AiText::DownloadTitle);
+        if !self.dialog_service.show_confirmation(&title, &lines.join("\n")) {
+            return ChangeSet::default();
+        }
+        // The dialog ran a message loop.
+        if self.model_to_fetch(id).is_none() {
+            return ChangeSet::default();
+        }
+        let consent = DownloadConsent::given(&model);
+        self.fetch_model(None, model, move |setup, id, cancel, progress| {
+            setup
+                .0
+                .download(id, &consent, setup.1.as_ref(), setup.2.as_ref(), cancel, progress)
+        })
+    }
+
+    /// "Install from file" of the AI models panel.
+    pub fn ai_install_model(&mut self, id: &str) -> ChangeSet {
+        let Some(model) = self.model_to_fetch(id) else {
+            return ChangeSet::default();
+        };
+        let title = self.ai_text(AiText::PickTitle);
+        let Some(source) = self.dialog_service.pick_file(&title, "onnx") else {
+            return ChangeSet::default();
+        };
+        // The dialog ran a message loop.
+        if self.model_to_fetch(id).is_none() {
+            return ChangeSet::default();
+        }
+        self.fetch_model(None, model, move |setup, id, cancel, progress| {
+            setup
+                .0
+                .install_from_file(id, &source, setup.2.as_ref(), cancel, progress)
+        })
+    }
+
+    /// Cancel of the AI models panel: of the download or the copy only.
+    pub fn ai_cancel_fetch(&mut self) -> ChangeSet {
+        if let Some(Busy::Fetching { ask, cancel, .. }) = &mut self.ai.busy {
+            *ask = None;
+            cancel.cancel();
+        }
+        self.crop_changed()
+    }
+
+    /// The running download or copy, whatever asked for it.
+    pub fn ai_fetch_view(&self) -> Option<AiProgressView> {
+        let Some(Busy::Fetching { done, total, .. }) = &self.ai.busy else {
+            return None;
+        };
+        Some(AiProgressView {
+            text: ai_texts::fetch_text(&self.language(), *done, *total),
+            fraction: share(*done, *total),
+            cancel: true,
+        })
+    }
+
+    /// Why the last download or installation failed.
+    pub fn ai_fetch_error(&self) -> Option<&str> {
+        self.ai.fetch_error.as_deref()
+    }
+
+    /// A model can neither be fetched nor installed now.
+    pub fn ai_fetch_blocked(&self) -> bool {
+        self.ai.busy.is_some() || self.ai.removing
+    }
+
+    /// Every model of the list and whether its file is there; empty until the folder was looked at.
+    pub fn ai_model_states(&self) -> Vec<(&ModelFile, bool)> {
+        let (Some(setup), Some(installed)) = (&self.ai.setup, &self.ai.installed) else {
+            return Vec::new();
+        };
+        setup
+            .store
+            .models()
+            .iter()
+            .map(|model| (model, installed.iter().any(|held| held.id == model.id)))
+            .collect()
+    }
+
     fn fetch_model(
         &mut self,
-        ask: Ask,
+        ask: Option<Ask>,
         model: ModelFile,
         work: impl FnOnce(&FetchPorts, &str, &CancelToken, &mut dyn FnMut(u64, u64)) -> Result<PathBuf, ModelError>
         + Send
@@ -1369,11 +1495,15 @@ impl MainViewModel {
             Arc::clone(&setup.transport),
             Arc::clone(&setup.space),
         );
+        self.ai.fetch_error = None;
+        // A pending question goes, whatever model it names: during a fetch its buttons do nothing and its Cancel would
+        // stop the fetch.
+        self.ai.offer = None;
         let cancel = CancelToken::new();
         let id = self.ai.take_id();
         self.ai.busy = Some(Busy::Fetching {
             id,
-            ask: Some(ask),
+            ask,
             cancel: cancel.clone(),
             done: 0,
             total: model.bytes,
@@ -1424,6 +1554,7 @@ impl MainViewModel {
             Err(error) => {
                 AppLog::global().error("A model was not installed", Some(&error));
                 self.ai.note = ai_texts::model_error_text(&self.language(), &error);
+                self.ai.fetch_error.clone_from(&self.ai.note);
             }
         }
         changes
@@ -1491,6 +1622,10 @@ impl MainViewModel {
         }
         if self.ai.busy.is_some() || self.is_ai_running() {
             let text = ai_texts::refusal_text(&self.language(), AiRefusal::Busy);
+            return self.set_status_text(&text);
+        }
+        if self.is_exporting() {
+            let text = ai_texts::refusal_text(&self.language(), AiRefusal::AppBusy);
             return self.set_status_text(&text);
         }
         let Some(model) = self

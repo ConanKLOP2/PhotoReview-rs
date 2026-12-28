@@ -422,3 +422,60 @@ fn in_low_resource_mode_the_worker_ends_with_the_job() {
     assert!(rig.run(noise()).is_ok());
     assert!(rig.ended.try_recv().is_ok());
 }
+
+#[test]
+fn a_reservation_holds_the_one_place_until_it_is_dropped() {
+    let rig = rig();
+    let start = || rig.jobs.start(PHOTO.to_owned(), rig.stat, noise(), false);
+    let job = start().expect("free");
+    assert!(rig.jobs.reserve(AiFeature::Upscale).is_none());
+    drop(job);
+    let held = rig.jobs.reserve(AiFeature::Upscale).expect("free");
+    assert_eq!(held.feature(), AiFeature::Upscale);
+    assert!(rig.jobs.is_running());
+    assert_eq!(start().err(), Some(AiRefusal::Busy));
+    assert!(rig.jobs.reserve(AiFeature::FaceDetect).is_none());
+    drop(held);
+    assert!(!rig.jobs.is_running());
+    assert!(start().is_ok());
+}
+
+#[test]
+fn a_reservation_is_freed_by_a_panic() {
+    let rig = rig();
+    let jobs = rig.jobs.clone();
+    let worker: std::thread::JoinHandle<()> = std::thread::spawn(move || {
+        let _held = jobs.reserve(AiFeature::FaceEmbed).expect("free");
+        panic!("the scan failed");
+    });
+    assert!(worker.join().is_err());
+    assert!(!rig.jobs.is_running());
+    assert!(rig.jobs.reserve(AiFeature::FaceEmbed).is_some());
+}
+
+#[test]
+fn the_worker_is_left_alone_while_a_reservation_is_held() {
+    let rig = rig_with_idle(Duration::ZERO);
+    let held = rig.jobs.reserve(AiFeature::Upscale).expect("free");
+    rig.jobs.end_worker();
+    rig.jobs.set_low_resource(true);
+    assert!(rig.ended.try_recv().is_err());
+    drop(held);
+    // In low resource mode the worker ends with its holder.
+    assert!(rig.ended.try_recv().is_ok());
+    rig.jobs.set_low_resource(false);
+    let _ = rig.ended.try_recv();
+    drop(rig.jobs.reserve(AiFeature::Upscale).expect("free"));
+    assert!(rig.ended.recv_timeout(LIMIT).is_ok(), "the idle timer");
+}
+
+#[test]
+fn closing_the_window_cancels_a_reservation_and_refuses_the_next() {
+    let rig = rig();
+    let held = rig.jobs.reserve(AiFeature::Upscale).expect("free");
+    assert!(!held.cancel_token().is_canceled());
+    rig.jobs.close();
+    assert!(held.cancel_token().is_canceled());
+    drop(held);
+    assert!(rig.jobs.reserve(AiFeature::Upscale).is_none());
+}

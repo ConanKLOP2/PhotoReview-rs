@@ -15,7 +15,7 @@ pub const VERSION: u16 = 1;
 pub const HEADER_LEN: usize = 12;
 pub const MAX_BODY: usize = 256 << 20;
 pub const MAX_TEXT: usize = 64 << 10;
-pub const MAX_TENSORS: usize = 8;
+pub const MAX_TENSORS: usize = 16;
 pub const MAX_RANK: usize = 6;
 
 const DTYPE_F32: u8 = 1;
