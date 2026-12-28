@@ -353,6 +353,24 @@ impl MainViewModel {
         std::mem::take(&mut self.features.second_screen.next_monitor)
     }
 
+    /// The second window shows the current photo at `zoom` device pixels per source pixel: the original is loaded when
+    /// the preview is too small for that. The zoom of the main window stays.
+    pub fn second_screen_wants_zoom(&mut self, zoom: f64) -> ChangeSet {
+        if !self.has_images() {
+            return ChangeSet::default();
+        }
+        let (_, changes) = self.presenter.refresh_zoom_detail(zoom);
+        self.finish_presenter_call(changes)
+    }
+
+    /// The entries of the right-click menu of the second window: those of the submenu of the main window's menu.
+    pub fn second_screen_window_menu(&self) -> Vec<MenuItemModel> {
+        self.second_screen_menu()
+            .into_iter()
+            .next()
+            .map_or_else(Vec::new, |menu| menu.children)
+    }
+
     /// What the second window does with `command`.
     pub fn second_screen_key_policy(&self, command: ReviewCommand) -> SecondKeyPolicy {
         use ReviewCommandType as C;

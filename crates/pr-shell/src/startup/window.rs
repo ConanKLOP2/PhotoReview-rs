@@ -239,6 +239,7 @@ impl StartupState {
         main.attach_renderer(None)?;
         self.attach_overlay(&main)?;
         self.register_workspace_frame(&main)?;
+        self.register_second_screen(&main);
         (self.mark)("mainWindowConstructed");
         main.render_now();
         if smoke {
@@ -356,6 +357,7 @@ mod tests {
             start_perf_listener: false,
             apply_appearance: false,
             load_workspace: false,
+            load_second_screen: false,
             set_cloaked: Some(Arc::new(move |hwnd, cloaked| {
                 if cloaked {
                     assert!(!pr_platform_win::win32::api::user32::is_window_visible(hwnd));

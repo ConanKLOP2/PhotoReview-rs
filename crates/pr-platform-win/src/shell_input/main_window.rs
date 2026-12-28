@@ -51,6 +51,8 @@ pub enum SecondKeyPolicy {
     CloseSecond,
     ToggleSecondFullScreen,
     Refuse,
+    /// Nothing happens.
+    Ignore,
 }
 
 /// What the input wiring needs from the main window. Everything runs on the UI thread; `&self` because the window is re-entered.
@@ -1063,6 +1065,34 @@ impl MainWindowInputServices for MainWindowInputAdapter {
         // A modal dialog disables the main window; a borrowed view model means a command is running.
         is_window_enabled(self.window.hwnd())
             && with_window(self.id, |inner| inner.view_model().try_borrow_mut().is_ok()).unwrap_or(false)
+    }
+    fn second_key_policy(&self, command: ReviewCommand) -> SecondKeyPolicy {
+        use pr_app::viewmodels::main::SecondKeyPolicy as Rule;
+        let rule = with_window(self.id, |inner| {
+            inner
+                .view_model()
+                .try_borrow()
+                .ok()
+                .map(|view_model| view_model.second_screen_key_policy(command))
+        })
+        .flatten();
+        match rule {
+            Some(Rule::Pass) => SecondKeyPolicy::Pass,
+            Some(Rule::CloseSecond) => SecondKeyPolicy::CloseSecond,
+            Some(Rule::ToggleSecondFullScreen) => SecondKeyPolicy::ToggleSecondFullScreen,
+            Some(Rule::Refuse) => SecondKeyPolicy::Refuse,
+            Some(Rule::Ignore) | None => SecondKeyPolicy::Ignore,
+        }
+    }
+    fn apply_second_key_policy(&self, policy: SecondKeyPolicy) {
+        with_window(self.id, |inner| match policy {
+            SecondKeyPolicy::CloseSecond => inner.update_view_model(MainViewModel::second_screen_closed_by_user),
+            SecondKeyPolicy::ToggleSecondFullScreen => {
+                inner.update_view_model(MainViewModel::second_screen_toggle_full_screen);
+            }
+            SecondKeyPolicy::Refuse => inner.update_view_model(MainViewModel::second_screen_refused),
+            SecondKeyPolicy::Pass | SecondKeyPolicy::Ignore => {}
+        });
     }
 }
 

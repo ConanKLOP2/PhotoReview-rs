@@ -23,6 +23,7 @@ fn shell_startup_options_use_environment_and_leave_every_optional_seam_empty() {
     assert!(options.prefer_warp);
     assert!(!options.warm_graphics);
     assert!(options.activate && options.install_process_hooks && options.start_perf_listener);
+    assert!(options.load_second_screen);
     assert_eq!(options.smoke_timeout.as_secs(), 30);
     // the real run reads the number culture from Windows.
     assert!(options.number_culture.is_none());
