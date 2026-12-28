@@ -11,6 +11,7 @@ use windows::Win32::UI::Controls::Dialogs::{
     PD_HIDEPRINTTOFILE, PD_NOCURRENTPAGE, PD_NOPAGENUMS, PD_NOSELECTION, PD_RESULT_PRINT, PD_RETURNIC,
     PD_USEDEVMODECOPIESANDCOLLATE, PRINTDLGEXW, PRINTPAGERANGE, PrintDlgExW, START_PAGE_GENERAL,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
 
 use super::print_spool::{DeviceGeometry, PrintError, device_geometry};
 use crate::win32::structs::Hwnd;
@@ -143,6 +144,18 @@ pub fn show_print_dialog(owner: Hwnd, previous: Option<&PrinterSettings>) -> Res
         driver: names.driver,
         settings,
     }))
+}
+
+/// [`show_print_dialog`] over the window of this thread that is active now, for a caller that holds no handle.
+pub fn show_print_dialog_on_active_window(
+    previous: Option<&PrinterSettings>,
+) -> Result<Option<PrinterChoice>, PrintError> {
+    // SAFETY: reads which window of the calling thread is active; it takes and dereferences nothing.
+    let owner = unsafe { GetActiveWindow() };
+    if owner.0.is_null() {
+        return Err(PrintError::Dialog("no window of the app is active".to_owned()));
+    }
+    show_print_dialog(owner.0 as Hwnd, previous)
 }
 
 /// Owns what the dialog allocated or was given: both global blocks and the information context.

@@ -17,6 +17,7 @@ const ALLOWED: &[&str] = &[
     "bcryptprimitives.dll",
     "combase.dll",
     "comctl32.dll",
+    "comdlg32.dll",
     "d2d1.dll",
     "d3d11.dll",
     "dwmapi.dll",

@@ -9,6 +9,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread::ThreadId;
@@ -35,8 +36,8 @@ use pr_app::viewmodels::main::{
 };
 use pr_app::viewmodels::viewer_state::ViewerState;
 use pr_core::abstractions::{
-    BatchReviewItem, DialogService, ExplorerOrderProvider, FileSystem, Log, RecycleBin, RestoreSession, SettingsTarget,
-    SkippedEntry, SystemClock,
+    BatchReviewItem, DialogService, ExplorerOrderProvider, FileSystem, FormLogic, FormValues, Log, RecycleBin,
+    RestoreSession, SettingsTarget, SkippedEntry, SystemClock,
 };
 use pr_core::app_paths::AppPaths;
 use pr_core::catalog::explorer_types::{
@@ -121,6 +122,13 @@ impl ManualRunner {
             }
             None => false,
         }
+    }
+
+    /// Removes the oldest queued job with this tag, for a test that runs it on a thread of its own.
+    pub fn take_tagged(&self, tag: &str) -> Option<BackgroundJob> {
+        let mut jobs = lock(&self.jobs);
+        let at = jobs.iter().position(|(t, _)| t == tag)?;
+        jobs.remove(at).map(|(_, job)| job)
     }
 
     /// Runs the queued job number `index` (0 = oldest) on the calling thread.
@@ -358,6 +366,10 @@ pub struct TestDialog {
     /// How the export options dialog is left; `None` is Cancel with nothing changed.
     pub export_answer: Mutex<Option<ExportDialogResult>>,
     pub export_requests: Mutex<Vec<ExportDialogRequest>>,
+    /// What an option form answers; `None` is Cancel.
+    pub form_answer: Mutex<Option<FormValues>>,
+    /// The title of each option form shown.
+    pub forms: Mutex<Vec<String>>,
 }
 
 impl std::fmt::Debug for TestDialog {
@@ -394,6 +406,8 @@ impl TestDialog {
             text_prompts: Mutex::new(Vec::new()),
             export_answer: Mutex::new(None),
             export_requests: Mutex::new(Vec::new()),
+            form_answer: Mutex::new(None),
+            forms: Mutex::new(Vec::new()),
         })
     }
 
@@ -432,6 +446,11 @@ impl DialogService for TestDialog {
     fn show_export_options(&self, request: &ExportDialogRequest) -> Option<ExportDialogResult> {
         lock(&self.export_requests).push(request.clone());
         lock(&self.export_answer).clone()
+    }
+
+    fn show_form(&self, title: &str, _logic: Rc<dyn FormLogic>) -> Option<FormValues> {
+        lock(&self.forms).push(title.to_owned());
+        lock(&self.form_answer).clone()
     }
 
     fn show_confirmation(&self, title: &str, message: &str) -> bool {
