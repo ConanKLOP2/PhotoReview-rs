@@ -29,6 +29,7 @@ mod diagnostics_file_log;
 mod diagnostics_review_metrics;
 mod edit_ai_noise;
 mod edit_blob_store;
+mod edit_calibration;
 mod edit_export_name;
 mod edit_local;
 mod edit_local_pictures;

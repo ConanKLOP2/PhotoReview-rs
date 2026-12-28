@@ -18,7 +18,8 @@
 //! The released build replaces a preset by writing a new stamp of the four values and keeps the `develop` keys it does
 //! not know. So a stamp of a preset with colour mix, sharpening, noise reduction or vignette also holds `"fields": 2`,
 //! and without it those values count as 0. Local contrast came later and needs `"fields": 3` in the same way, haze removal
-//! and surface detail `"fields": 4`, the curves of free points `"fields": 5`, colour grading `"fields": 6`, film grain `"fields": 7`. The seed of the grain belongs to a photo, so a preset and a copy
+//! and surface detail `"fields": 4`, the curves of free points `"fields": 5`, colour grading `"fields": 6`, film grain
+//! `"fields": 7`, camera calibration `"fields": 8`. The seed of the grain belongs to a photo, so a preset and a copy
 //! hold none.
 
 use std::collections::HashSet;
@@ -64,6 +65,8 @@ const FIELDS_CURVES: u64 = 5;
 const FIELDS_GRADING: u64 = 6;
 /// The marker of film grain; it covers the values of the earlier ones.
 const FIELDS_GRAIN: u64 = 7;
+/// The marker of camera calibration; it covers the values of the earlier ones.
+const FIELDS_CALIBRATION: u64 = 8;
 
 /// The values a preset or a copy carries. Applying them sets all of them; nothing is added to what was there.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -241,6 +244,9 @@ fn read_develop(item: &Map<String, Value>, first: &PresetValues) -> Option<Devel
                 fields.remove(key);
             }
         }
+        if marker.is_none_or(|marker| marker < FIELDS_CALIBRATION) {
+            fields.remove(develop_json::CALIBRATION);
+        }
     }
     let mut tone = develop_json::read(&develop).ok()?.tone;
     tone.grain.seed = 0;
@@ -340,7 +346,9 @@ fn fill_develop(item: &mut Map<String, Value>, values: &PresetValues) {
         let mut stamp = Map::new();
         fill_first(&mut stamp, values);
         let tone = &values.develop;
-        let marker = if tone.grain != Grain::default() {
+        let marker = if !tone.calibration.is_neutral() {
+            Some(FIELDS_CALIBRATION)
+        } else if tone.grain != Grain::default() {
             Some(FIELDS_GRAIN)
         } else if tone.grading != Grading::default() {
             Some(FIELDS_GRADING)
