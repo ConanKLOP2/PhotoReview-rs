@@ -10,6 +10,7 @@ mod recovery_retry_support;
 mod undo_support;
 
 mod ai_models;
+mod app_backup;
 mod batch_actions;
 mod batch_undo;
 mod bounded_lru;
