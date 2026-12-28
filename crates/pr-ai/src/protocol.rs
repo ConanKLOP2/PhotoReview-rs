@@ -222,7 +222,7 @@ impl WorkerTimes {
     #[must_use]
     pub fn parse(text: &str) -> Self {
         let mut times = Self::default();
-        let line = text.lines().last().and_then(|line| line.strip_prefix(TIMING_MARK));
+        let line = text.lines().next_back().and_then(|line| line.strip_prefix(TIMING_MARK));
         for (name, value) in line
             .unwrap_or_default()
             .split_whitespace()
