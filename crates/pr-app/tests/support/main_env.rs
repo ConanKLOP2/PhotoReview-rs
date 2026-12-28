@@ -331,10 +331,15 @@ impl ExplorerOrderProvider for FakeExplorer {
 
 type SettingsHook = Box<dyn FnMut(SettingsTarget) -> bool + Send>;
 
+/// What a form dialog "open" with this title and logic answers.
+pub type FormHook = Box<dyn FnMut(&str, &dyn FormLogic) -> Option<FormValues> + Send>;
+
 /// A scripted [`DialogService`] that records every call.
 pub type EditorChoiceCall = (Vec<pr_core::settings::external_editors::ExternalEditor>, Option<String>);
 
 pub struct TestDialog {
+    /// How a form dialog is left; without one it is cancelled.
+    pub on_form: Mutex<Option<FormHook>>,
     pub added_editor: Mutex<Option<pr_core::settings::external_editors::ExternalEditor>>,
     pub editor_initials: Mutex<Vec<Option<PathBuf>>>,
     pub chosen_editor: Mutex<Option<String>>,
@@ -381,6 +386,7 @@ impl std::fmt::Debug for TestDialog {
 impl TestDialog {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
+            on_form: Mutex::new(None),
             added_editor: Mutex::new(None),
             editor_initials: Mutex::new(Vec::new()),
             chosen_editor: Mutex::new(None),
@@ -448,8 +454,11 @@ impl DialogService for TestDialog {
         lock(&self.export_answer).clone()
     }
 
-    fn show_form(&self, title: &str, _logic: Rc<dyn FormLogic>) -> Option<FormValues> {
+    fn show_form(&self, title: &str, logic: Rc<dyn FormLogic>) -> Option<FormValues> {
         lock(&self.forms).push(title.to_owned());
+        if let Some(hook) = lock(&self.on_form).as_mut() {
+            return hook(title, &*logic);
+        }
         lock(&self.form_answer).clone()
     }
 

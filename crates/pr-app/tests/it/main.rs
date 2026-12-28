@@ -315,6 +315,7 @@ mod w8_lane_b_overlay_killers;
 mod w8_presenter_killers2;
 mod w8_rest2_killers;
 mod w8_zoom_killers2;
+mod web_gallery_vm;
 mod window_helpers;
 mod windowing_contracts;
 mod windowing_fullscreen;
