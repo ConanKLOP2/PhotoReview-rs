@@ -49,6 +49,11 @@ impl PointerInputController {
         self.press_stopped_glide = self.stop_kinetic(surface);
     }
 
+    /// A press on the photo is tracked (a click or a drag-pan) until its release or cancel.
+    pub fn is_press_tracked(&self) -> bool {
+        self.is_panning
+    }
+
     /// C# `OnImagePress(changedButton, clickCount, position, timestamp)`; returns `e.Handled`. In this order:
     /// 1. `stopped = press_stopped_glide | stop_kinetic()` with a NON-short-circuit or: `stop_kinetic` runs even when the flag is
     ///    already set; then `press_stopped_glide = false`;

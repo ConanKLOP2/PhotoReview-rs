@@ -428,3 +428,54 @@ fn report_text(code: &str, tally: &ImportTally, card_untouched: bool, full: bool
 pub fn open_question(code: &str) -> String {
     fixed(code, "Open the folder?", "Mở thư mục đích?")
 }
+
+pub fn follow_menu(code: &str) -> String {
+    fixed(code, "Follow new photos", "Tự hiện ảnh mới")
+}
+
+pub fn follow_jump(code: &str) -> String {
+    fixed(code, "Jump to the newest photo", "Nhảy tới ảnh mới nhất")
+}
+
+pub fn follow_mark(code: &str) -> String {
+    fixed(code, "following new photos", "đang theo dõi ảnh mới")
+}
+
+pub fn follow_on(code: &str) -> String {
+    fixed(
+        code,
+        "Following new photos. Let the camera program save into this folder.",
+        "Đang theo dõi ảnh mới. Hãy để phần mềm của máy ảnh lưu vào thư mục này.",
+    )
+}
+
+pub fn follow_off(code: &str) -> String {
+    fixed(code, "No longer following new photos.", "Đã tắt theo dõi ảnh mới.")
+}
+
+pub fn follow_not_started(code: &str, detail: &str) -> String {
+    pick(
+        code,
+        || format!("The folder cannot be followed: {detail}"),
+        || format!("Không theo dõi được thư mục: {detail}"),
+    )
+}
+
+pub fn follow_unreadable(code: &str) -> String {
+    fixed(
+        code,
+        "The followed folder cannot be read. It is still watched.",
+        "Không đọc được thư mục đang theo dõi. Ứng dụng vẫn tiếp tục theo dõi.",
+    )
+}
+
+pub fn follow_arrived(code: &str, photos: usize) -> String {
+    pick(
+        code,
+        || {
+            let noun = if photos == 1 { "photo" } else { "photos" };
+            format!("{photos} new {noun}")
+        },
+        || format!("{photos} ảnh mới"),
+    )
+}

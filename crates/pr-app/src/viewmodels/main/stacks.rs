@@ -814,7 +814,7 @@ impl MainViewModel {
             }
             return result;
         }
-        let selected = self.selected_photos();
+        let selected = self.held_selection();
         let status = self.event_status.clone();
         if !filtered && order[..] == base[..] {
             self.catalog.clear_view();
@@ -822,7 +822,7 @@ impl MainViewModel {
             self.catalog.apply_view(order);
         }
         self.stacks_adopt(arranged, current);
-        result.merge(self.present_changed_view());
+        result.merge(self.follow_present());
         self.event_status = status;
         result.main.insert(MainProperty::StatusText);
         if !selected.is_empty() && selected.iter().all(|path| self.catalog.index_of(path) >= 0) {
@@ -831,6 +831,11 @@ impl MainViewModel {
         self.note_library_values(&mut result);
         result.features = true;
         result
+    }
+
+    /// Rust-only: the layer folds something of the list now.
+    pub(super) fn stacks_folding(&self) -> bool {
+        self.features.stacks.applied
     }
 
     /// Opens the stack that folds `path` away: the photo was asked for by name.

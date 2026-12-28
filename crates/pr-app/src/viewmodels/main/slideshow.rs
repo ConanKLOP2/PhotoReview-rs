@@ -254,6 +254,11 @@ impl MainViewModel {
         self.slideshow_end(End::Stopped)
     }
 
+    /// A show runs or is paused.
+    pub(super) fn slideshow_running(&self) -> bool {
+        self.features.slideshow.run.is_some()
+    }
+
     /// The view or the edit mode changed: a show that no longer fits ends at once, not at the next pump.
     pub(super) fn slideshow_view_changed(&mut self, result: &mut ChangeSet) {
         if self.features.slideshow.run.is_some() && !self.slideshow_view_fits() {

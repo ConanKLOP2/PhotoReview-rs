@@ -300,6 +300,8 @@ pub struct RecordingHost {
     pub several_selected: Cell<bool>,
     /// How often `reveal_grid_selection` was called.
     pub reveals: Cell<u32>,
+    /// Every `set_photo_held(held)` call in order.
+    pub holds: RefCell<Vec<bool>>,
 }
 
 impl RecordingHost {
@@ -335,6 +337,7 @@ impl RecordingHost {
             selection_hidden: Cell::new(false),
             several_selected: Cell::new(false),
             reveals: Cell::new(0),
+            holds: RefCell::new(Vec::new()),
         })
     }
 
@@ -348,6 +351,9 @@ impl RecordingHost {
 }
 
 impl ShellInputHost for RecordingHost {
+    fn set_photo_held(&self, held: bool) {
+        self.holds.borrow_mut().push(held);
+    }
     fn has_images(&self) -> bool {
         self.has_images.get()
     }
