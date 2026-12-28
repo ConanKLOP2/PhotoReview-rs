@@ -4,7 +4,10 @@
 //! It writes no file and adopts no edit, and never gives the unedited photo in place of an edit it cannot draw. The
 //! JPEG carries no metadata ([`is_plain_jpeg`]).
 
+use std::sync::Arc;
+
 use pr_core::sync::CancelToken;
+use pr_imaging::pixels::PixelBuffer;
 
 use super::develop::EditLook;
 
@@ -54,6 +57,49 @@ pub trait ReducedPictureSource: Send + Sync {
         longest_side: i32,
         cancel: &CancelToken,
     ) -> Result<ReducedPicture, ReducedPictureError>;
+}
+
+/// A photo of a page, with what the window knows about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoToPrint {
+    pub path: String,
+    /// The look the window shows for this photo, which wins over the saved one.
+    pub held: Option<EditLook>,
+}
+
+/// The pixels of a photo with its edit, for a page. The export watermark is not on it.
+#[derive(Debug, Clone)]
+pub struct PagePicture {
+    pub pixels: Arc<PixelBuffer>,
+    /// Made from the preview of a RAW.
+    pub preview_only: bool,
+    /// Size of the edited picture before it was reduced: what says how sharp it prints.
+    pub original_width: i32,
+    pub original_height: i32,
+}
+
+/// Gives the pictures of a page, refused where an export is; never the unedited photo in place of an edit.
+pub trait PagePhotoSource: Send + Sync {
+    /// `photo` with its edit for each of `sizes` (a longest side, never enlarged), in that order, from one decode.
+    /// Call it on a worker only.
+    fn picture_sizes(
+        &self,
+        photo: &PhotoToPrint,
+        sizes: &[i32],
+        cancel: &CancelToken,
+    ) -> Result<Vec<PagePicture>, ReducedPictureError>;
+
+    /// [`Self::picture_sizes`] for one size.
+    fn picture(
+        &self,
+        photo: &PhotoToPrint,
+        longest_side: i32,
+        cancel: &CancelToken,
+    ) -> Result<PagePicture, ReducedPictureError> {
+        self.picture_sizes(photo, &[longest_side], cancel)?
+            .pop()
+            .ok_or_else(|| ReducedPictureError::Unreadable("no picture was made".to_owned()))
+    }
 }
 
 /// `bytes` is a JPEG with no metadata segment before its image data: none of APP1 to APP13 (EXIF, XMP, IPTC, colour

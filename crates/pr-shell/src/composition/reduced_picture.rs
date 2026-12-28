@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use pr_app::coordinators::develop::{EditLook, EditSource, StoreEditSource};
-use pr_app::coordinators::export::{ExportFailure, drawable_edit};
+use pr_app::coordinators::export::{ExportEdit, ExportFailure, drawable_edit};
 use pr_app::coordinators::lens_lookup::{LensAnswers, LensBackend};
 use pr_app::coordinators::metadata_index::ExifReaders;
 use pr_app::coordinators::reduced_picture::{ReducedPicture, ReducedPictureError, ReducedPictureSource, is_plain_jpeg};
@@ -48,7 +48,7 @@ impl ReducedPictures {
     }
 }
 
-fn refusal(failure: ExportFailure) -> ReducedPictureError {
+pub(super) fn refusal(failure: ExportFailure) -> ReducedPictureError {
     match failure {
         ExportFailure::Canceled => ReducedPictureError::Canceled,
         ExportFailure::PhotoMissing => ReducedPictureError::Missing,
@@ -69,6 +69,27 @@ fn check(cancel: &CancelToken) -> Result<(), ReducedPictureError> {
     }
 }
 
+/// The edit to draw `photo` with, read as an export reads it: `held` wins over the saved one.
+pub(super) fn edit_to_draw(
+    exporter: &WicJpegExporter,
+    edits: &dyn EditSource,
+    held: Option<EditLook>,
+    photo: &str,
+    cancel: &CancelToken,
+) -> Result<ExportEdit, ReducedPictureError> {
+    check(cancel)?;
+    let edit = drawable_edit(Some(edits), held, photo);
+    check(cancel)?;
+    edit.map_err(|failure| {
+        // The lookup of a photo that is gone cannot tell it from one that cannot be read.
+        if failure == ExportFailure::EditUnreadable && !exporter.has_file(photo) {
+            ReducedPictureError::Missing
+        } else {
+            refusal(failure)
+        }
+    })
+}
+
 impl ReducedPictureSource for ReducedPictures {
     fn render(
         &self,
@@ -80,21 +101,13 @@ impl ReducedPictureSource for ReducedPictures {
         check(cancel)?;
         // Another process may have saved since the last picture.
         self.edits.reset();
-        let edit = drawable_edit(Some(&*self.edits), held, photo);
-        check(cancel)?;
-        let edit = edit.map_err(|failure| {
-            // The lookup of a photo that is gone cannot tell it from one that cannot be read.
-            if failure == ExportFailure::EditUnreadable && !self.exporter.has_file(photo) {
-                ReducedPictureError::Missing
-            } else {
-                refusal(failure)
-            }
-        })?;
+        let edit = edit_to_draw(&self.exporter, &*self.edits, held, photo, cancel)?;
         let side = longest_side.clamp(SHORTEST_SIDE, LONGEST_SIDE);
         let pixels = self
             .exporter
             .render_reduced(photo, &edit, side, cancel)
-            .map_err(refusal)?;
+            .map_err(refusal)?
+            .pixels;
         let mut jpeg = Vec::new();
         encode_jpeg(&pixels, &mut jpeg, JPEG_QUALITY)
             .map_err(|error| ReducedPictureError::Unreadable(error.to_string()))?;
