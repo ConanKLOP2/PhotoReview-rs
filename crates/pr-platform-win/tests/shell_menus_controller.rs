@@ -134,6 +134,8 @@ struct FakeActions {
     features: RefCell<Vec<MenuItemModel>>,
     /// The state the router is asked with; `None`: the trait default.
     route: Cell<Option<RouteState>>,
+    /// Every `set_menu_open` call, with the number of commands that had run by then.
+    menu_open: RefCell<Vec<(bool, usize)>>,
 }
 
 impl FakeActions {
@@ -160,6 +162,7 @@ impl FakeActions {
             workspace: Cell::new(false),
             features: RefCell::new(Vec::new()),
             route: Cell::new(None),
+            menu_open: RefCell::new(Vec::new()),
         }
     }
 
@@ -193,6 +196,10 @@ impl ContextMenuActions for FakeActions {
     }
     fn report_file_command_not_run(&self) {
         self.log.borrow_mut().push("not-run".to_owned());
+    }
+    fn set_menu_open(&self, open: bool) {
+        let ran = self.log.borrow().len();
+        self.menu_open.borrow_mut().push((open, ran));
     }
     fn can_copy_path(&self) -> bool {
         self.can_copy_path.get()
@@ -622,6 +629,17 @@ fn the_entries_of_the_features_end_the_menu_and_reach_the_view_model() {
     env.host.choose("Feature.Print.Run");
     env.controller.show(pt(1.0, 1.0));
     assert_eq!(env.actions.log(), strs(&["Feature:Feature.Print.Run"]));
+}
+
+// Rust-only.
+#[test]
+fn the_menu_is_said_closed_only_after_the_chosen_command_ran() {
+    let env = create(default_settings());
+    env.host.choose("Undo");
+
+    env.controller.show(pt(1.0, 1.0));
+
+    assert_eq!(*env.actions.menu_open.borrow(), [(true, 0), (false, 1)]);
 }
 
 // Rust-only.

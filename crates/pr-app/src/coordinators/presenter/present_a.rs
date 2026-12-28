@@ -2,41 +2,170 @@
 //! One `Navigation` record per present is resumed from `ImagePresenter::pump` when a worker completion arrives.
 //! INV-1 / INV-9: every continuation finds ITS record (token and phase), then asks the clock whether the token is still current before it touches the sink, the catalog or a cache.
 
-use std::time::Instant;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use pr_core::abstractions::FileStat;
+use pr_core::abstractions::{FileStat, FileSystem};
 use pr_core::catalog::review_catalog::ReviewCatalog;
-use pr_core::catalog::types::CatalogEntry;
+use pr_core::catalog::types::{CatalogEntry, is_video_path};
 use pr_core::diagnostics::perf::{self, PhotoReviewPerf};
 use pr_core::model::LoadingMode;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::{PathError, get_file_name};
+use pr_core::text::ignore_case_key;
 use pr_imaging::cache::thumbnails::{ThumbnailError, ThumbnailResult};
 use pr_imaging::cache_key::CacheKeyError;
+use pr_imaging::decode_types::{DecodeBox, PlatformImage};
 use pr_imaging::decoder_traits::DecodeError;
+use pr_imaging::pixels::{PixelBuffer, PixelLayout};
 use pr_imaging::service::{PreviewImage, PreviewResult};
 use pr_l10n::template::describe;
 
-use crate::coordinators::zoom_detail::catch_job;
+use crate::coordinators::zoom_detail::{CompletionInbox, catch_job};
 use crate::misc::app_log::AppLog;
+use crate::video::{VideoFrame, VideoInfo};
 use crate::viewmodels::format::status;
 
-use super::photo_info::{PhotoInfo, StatOutcome, StatResult};
+use super::compare_pair::BusyRetryDelay;
+use super::photo_info::{PhotoInfo, StatOutcome, StatResult, stat_now};
 use super::present_b::PresentFailure;
 use super::state::ImagePresenter;
 use super::state::{
     EntryMetadata, Navigation, Phase, PresentError, PresentRequest, PresentSettings, PresenterChanges, PresenterEnv,
-    PresenterEvent, StatPurpose, ThumbnailRace, YieldPurpose,
+    PresenterEvent, StatPurpose, ThumbnailRace, VideoOutcome, VideoPresentSources, YieldPurpose,
 };
 
 /// Thread name of the job that waits for the viewer preview.
 const PREVIEW_WAIT_THREAD: &str = "PhotoReviewRs.PresentPreviewWait";
 /// Thread name of the job that waits for the thumbnail.
 const THUMBNAIL_WAIT_THREAD: &str = "PhotoReviewRs.PresentThumbnailWait";
+/// Thread name of the job that reads the info and poster of a video.
+pub(super) const VIDEO_THREAD: &str = "PhotoReviewRs.PresentVideo";
+/// The longest side of a poster.
+const MAX_POSTER_SIDE: u32 = 1280;
 
 /// `Stopwatch.ElapsedMilliseconds` of an [`Instant`].
 fn elapsed_ms(since: Instant) -> i64 {
     i64::try_from(since.elapsed().as_millis()).unwrap_or(i64::MAX)
+}
+
+/// Width and height of a frame as it is shown.
+fn shown_video_size(info: &VideoInfo) -> (i32, i32) {
+    let width = i32::try_from(info.width).unwrap_or(0);
+    let height = i32::try_from(info.height).unwrap_or(0);
+    if info.rotation == 90 || info.rotation == 270 {
+        (height, width)
+    } else {
+        (width, height)
+    }
+}
+
+/// `frame` as a picture of the viewer; `None` when it is not `width * height` pixels or memory is short.
+fn poster_of(frame: &VideoFrame) -> Option<(PlatformImage, i32, i32)> {
+    let width = i32::try_from(frame.width).ok()?;
+    let height = i32::try_from(frame.height).ok()?;
+    let mut buffer = PixelBuffer::allocate(width, height, PixelLayout::Bgr32).ok()?;
+    let stride = usize::try_from(buffer.stride()).ok()?;
+    let rows = usize::try_from(height).ok()?;
+    if frame.pixels.len() < stride.checked_mul(rows)? {
+        return None;
+    }
+    for (y, row) in (0..height).zip(frame.pixels.chunks_exact(stride)) {
+        buffer.get_row_mut(y).ok()?.copy_from_slice(row);
+    }
+    Some((PlatformImage::Pixels(Arc::new(buffer)), width, height))
+}
+
+/// A plain dark picture in the shape of the video (16:9 when it is not known), for one without a thumbnail.
+fn placeholder_of(info: Option<&VideoInfo>, max_side: u32) -> Option<(PlatformImage, i32, i32)> {
+    let side = i32::try_from(max_side).ok()?;
+    let (width, height) = info
+        .map(shown_video_size)
+        .filter(|&(width, height)| width > 0 && height > 0)
+        .unwrap_or((1920, 1080));
+    let (width, height) = DecodeBox::new(side, side).fit(width, height);
+    let mut buffer = PixelBuffer::allocate(width, height, PixelLayout::Bgr32).ok()?;
+    for y in 0..height {
+        for pixel in buffer.get_row_mut(y).ok()?.chunks_exact_mut(4) {
+            pixel.copy_from_slice(&[32, 32, 32, 255]);
+        }
+    }
+    Some((PlatformImage::Pixels(Arc::new(buffer)), width, height))
+}
+
+/// The worker part of a video present. The video file is never opened by the image decoders.
+fn read_video(
+    sources: &VideoPresentSources,
+    file_system: &dyn FileSystem,
+    path: &str,
+    max_side: u32,
+    cancel: &CancelToken,
+) -> VideoOutcome {
+    let mut outcome = VideoOutcome::default();
+    if cancel.is_canceled() {
+        return outcome;
+    }
+    outcome.info = sources.info.info(path).ok();
+    if cancel.is_canceled() {
+        return outcome;
+    }
+    outcome.picture = sources
+        .thumbnails
+        .thumbnail(path, max_side)
+        .ok()
+        .and_then(|frame| poster_of(&frame));
+    if outcome.picture.is_none() {
+        outcome.missing = outcome.info.is_none() && stat_now(file_system, path).outcome == StatOutcome::Missing;
+        outcome.picture = placeholder_of(outcome.info.as_ref(), max_side);
+    }
+    outcome
+}
+
+/// Sends the `Video` event of `token` when it is dropped, so a request replaced before it ran is answered too.
+struct VideoReply {
+    inbox: CompletionInbox<PresenterEvent>,
+    token: i64,
+    outcome: VideoOutcome,
+}
+
+impl Drop for VideoReply {
+    fn drop(&mut self) {
+        let outcome = std::mem::take(&mut self.outcome);
+        self.inbox.send(PresenterEvent::Video {
+            token: self.token,
+            outcome,
+        });
+    }
+}
+
+/// One video for the video job: one is read at a time and only the latest one waits, as for a held key.
+pub(super) struct VideoRequest {
+    reply: VideoReply,
+    sources: VideoPresentSources,
+    file_system: Arc<dyn FileSystem>,
+    path: String,
+    max_side: u32,
+    delay: Duration,
+    wait: BusyRetryDelay,
+    /// Of the navigation that asked.
+    cancel: CancelToken,
+}
+
+pub(super) fn run_video_request(request: VideoRequest, _ticket: u64, _cancel: &CancelToken) {
+    let VideoRequest {
+        mut reply,
+        sources,
+        file_system,
+        path,
+        max_side,
+        delay,
+        wait,
+        cancel,
+    } = request;
+    if !delay.is_zero() {
+        wait(delay, &cancel);
+    }
+    reply.outcome = read_video(&sources, file_system.as_ref(), &path, max_side, &cancel);
 }
 
 /// The catalog size as the `int` the status formatters take.
@@ -246,6 +375,11 @@ impl ImagePresenter {
         mut nav: Navigation,
         stat: FileStat,
     ) {
+        // Rust-only: no cache key, preview, zoom detail, hash or source bytes for a video.
+        if is_video_path(&nav.path) {
+            self.begin_video(env, nav, stat);
+            return;
+        }
         let token = nav.token;
         let path = nav.path.clone();
         let length = i64::try_from(stat.length).unwrap_or(i64::MAX);
@@ -354,6 +488,112 @@ impl ImagePresenter {
             Some(image) => self.present_preview(env, nav, image),
             None => self.begin_preview_race(env, nav, stat),
         }
+    }
+
+    /// Rust-only: the Found stat of a video. A worker reads its info and poster; like a viewer decode it first waits
+    /// out a held key, and does nothing once a newer navigation superseded it.
+    fn begin_video(&mut self, env: &mut PresenterEnv<'_>, mut nav: Navigation, stat: FileStat) {
+        let token = nav.token;
+        let length = i64::try_from(stat.length).unwrap_or(i64::MAX);
+        if env.catalog.find(&nav.path).is_some_and(|entry| !entry.matches(&stat)) {
+            env.catalog
+                .update_metadata(&nav.path, length, stat.last_write_utc, None, None);
+        }
+        nav.initial_size = length;
+        let text = status::loading(nav.request.index, catalog_count(env), length, &env.format);
+        self.update_status(text, true);
+        nav.phase = Phase::AwaitVideo;
+
+        let Some(sources) = self.video_sources.clone() else {
+            let outcome = VideoOutcome {
+                info: None,
+                picture: placeholder_of(None, MAX_POSTER_SIDE),
+                missing: false,
+            };
+            self.navigation = Some(nav);
+            self.on_video(env, token, outcome);
+            return;
+        };
+        let max_side = match (sources.max_side)() {
+            0 => MAX_POSTER_SIDE,
+            side => side.min(MAX_POSTER_SIDE),
+        };
+        let request = VideoRequest {
+            reply: VideoReply {
+                inbox: self.inbox.clone(),
+                token,
+                outcome: VideoOutcome::default(),
+            },
+            sources,
+            file_system: Arc::clone(&self.file_system),
+            path: nav.path.clone(),
+            max_side,
+            delay: self.preload.get_viewer_decode_delay(),
+            wait: Arc::clone(&self.busy_retry_delay),
+            cancel: nav.viewer_cancel.clone(),
+        };
+        self.navigation = Some(nav);
+        self.video_job.submit(request);
+    }
+
+    /// Rust-only: the poster is in. It is presented as a picture of its own full size, so the zoom detail stays
+    /// disarmed, and no edit is looked up for it.
+    pub(super) fn on_video(&mut self, env: &mut PresenterEnv<'_>, token: i64, outcome: VideoOutcome) {
+        let Some(mut nav) = self.take_navigation(token, |phase| matches!(phase, Phase::AwaitVideo)) else {
+            return;
+        };
+        if !self.clock.is_navigation_current(token) {
+            return;
+        }
+        if outcome.missing {
+            self.begin_missing_run(env, &nav.path, token, true);
+            return;
+        }
+        let current_index_now = env.catalog.current_index();
+        if current_index_now >= 0 && current_index_now == env.catalog.index_of(&nav.path) {
+            nav.request.index = current_index_now;
+        }
+
+        let (width, height) = outcome.info.as_ref().map_or((0, 0), shown_video_size);
+        let key = ignore_case_key(&nav.path);
+        match outcome.info {
+            Some(info) => self.video_infos.insert(key, info),
+            None => self.video_infos.remove(&key),
+        };
+        self.current_photo_info = Some(PhotoInfo {
+            file_name: get_file_name(&nav.path).to_owned(),
+            width,
+            height,
+            exif: None,
+            raw_preview_width: 0,
+            raw_preview_height: 0,
+        });
+        self.changes |= PresenterChanges::PHOTO_INFO;
+        let changes = self.compare.clear(&env.format);
+        if !changes.is_empty() {
+            self.changes |= PresenterChanges::COMPARE;
+        }
+        self.develop.clear_current();
+        match outcome.picture {
+            Some((image, poster_width, poster_height)) => {
+                self.assign_image(Some(image), poster_width, poster_height, Some(&nav.path), None);
+            }
+            None => self.assign_image(None, 0, 0, None, None),
+        }
+        self.sink.apply_initial_view_mode();
+        self.sync_viewer_zoom_from_sink();
+        self.notify_presented(env, &nav);
+
+        let index = nav.request.index;
+        let count = catalog_count(env);
+        let file_name = get_file_name(&nav.path);
+        let text = if width > 0 && height > 0 {
+            status::with_dimensions(index, count, nav.initial_size, width, height, file_name, &env.format)
+        } else {
+            status::ready(index, count, nav.initial_size, file_name, &env.format)
+        };
+        self.update_status(text, false);
+        self.finish_present(env, nav);
     }
 
     /// Lines 379 to 411: the viewer preview starts immediately (so it runs concurrently with the thumbnail); one worker job waits on it and sends `PresenterEvent::Preview`.
@@ -557,6 +797,16 @@ impl ImagePresenter {
             ));
         }
 
+        self.notify_presented(env, &nav);
+
+        nav.image = Some(image);
+        self.after_preview_presented(env, nav);
+    }
+
+    /// `sink.on_presented`, the hook, then the preload kick (deferred one frame at startup, or held).
+    fn notify_presented(&mut self, env: &mut PresenterEnv<'_>, nav: &Navigation) {
+        let token = nav.token;
+        let perf_log = PhotoReviewPerf::log();
         self.sink.on_presented(&nav.path);
         if let Some(hook) = self.on_presented_hook.as_mut() {
             hook(&nav.path);
@@ -593,9 +843,6 @@ impl ImagePresenter {
         if nav.perf {
             perf_log.post_end(token, "preloadKick", perf::ms(perf_kick));
         }
-
-        nav.image = Some(image);
-        self.after_preview_presented(env, nav);
     }
 
     /// The deferred preload kick came due (the C# `await ui.YieldAsync()` returned inside `FireAndLog`): `preload.preload_around(index)` only if
@@ -627,7 +874,8 @@ impl ImagePresenter {
         let slot = next
             .and_then(|next| usize::try_from(next).ok())
             .filter(|slot| *slot < catalog.count());
-        if let Some(slot) = slot {
+        // Rust-only: a video has no edit, and looking one up would read it.
+        if let Some(slot) = slot.filter(|slot| !is_video_path(catalog.path_at(*slot))) {
             self.develop.prefetch(catalog.path_at(slot));
         }
     }

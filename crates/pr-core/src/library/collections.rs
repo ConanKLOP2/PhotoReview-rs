@@ -18,6 +18,7 @@ use serde_json::{Map, Value};
 use super::json_store::{JsonStore, StoreError};
 use crate::abstractions::FileSystem;
 use crate::file_actions::rename::PathKeyMap;
+use crate::output::app_backup::StoreMerge;
 use crate::text::ignore_case_key;
 
 /// The collection the `B` key toggles (L8). This is the name in the file: it is not translated.
@@ -154,6 +155,40 @@ fn take_out(stored: &mut [Stored], name: &str, paths: &[String]) -> Vec<String> 
     taken
 }
 
+/// For a restore of a backup: the collections and members of `incoming` that `fields` lacks are added, member paths
+/// mapped by `map`. Nothing is removed or reordered.
+pub(crate) fn merge_backup(
+    fields: &mut Map<String, Value>,
+    incoming: &Map<String, Value>,
+    map: &dyn Fn(&str) -> String,
+) -> Result<StoreMerge, StoreError> {
+    let theirs = parse(incoming)?;
+    let mut ours = parse(fields)?;
+    let mut merge = StoreMerge::default();
+    for Stored {
+        collection,
+        fields: unknown,
+    } in theirs
+    {
+        let members: Vec<String> = collection.members.iter().map(|member| map(member)).collect();
+        let before = ours.len();
+        let Some(added) = insert(&mut ours, &collection.name, &members) else {
+            continue;
+        };
+        merge.added += added.len();
+        if ours.len() > before {
+            merge.added += 1;
+            if let Some(new) = ours.last_mut() {
+                new.fields = unknown;
+            }
+        }
+    }
+    if merge.added > 0 {
+        put(fields, ours);
+    }
+    Ok(merge)
+}
+
 impl CollectionStore {
     pub fn new(file_system: Arc<dyn FileSystem>, path: PathBuf) -> Self {
         Self {
@@ -165,6 +200,11 @@ impl CollectionStore {
     pub fn with_lock_wait(mut self, wait: Duration) -> Self {
         self.store = self.store.with_lock_wait(wait);
         self
+    }
+
+    /// The file itself, for the backup.
+    pub(crate) fn json(&self) -> &JsonStore {
+        &self.store
     }
 
     /// Every collection, in file order. Without a file there is none, and nothing is created (no lock file either).

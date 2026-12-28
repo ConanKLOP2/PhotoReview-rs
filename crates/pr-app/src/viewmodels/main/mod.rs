@@ -120,7 +120,7 @@ pub use commands::{ExternalEditorBug, ExternalEditorFailure, ExternalEditorLaunc
 pub use edit::{EditEvent, LensDatabaseInfo, LensProfileInfo, RawPanelInfo};
 pub use export::ExportDialogAsk;
 pub use features::{FeatureEvent, more_tools_menu};
-pub use follow::FollowEvent;
+pub use follow::{FolderFollower, FollowEvent, Followed};
 pub use import::ImportEvent;
 pub use keywords::{KeywordPrompt, KeywordTarget};
 pub use library_roots::{FoundView, LibraryDeps, LibraryEvent, RootAction, RootRow, RootsView};
@@ -157,6 +157,6 @@ pub use thumbnails::{
     ThumbnailReport, VideoBadge,
 };
 pub use versions::{VersionCommand, VersionsEvent, VersionsView};
-pub use video::VideoEvent;
+pub use video::{VideoEvent, VideoSettingsStore};
 pub use web_gallery::{GalleryHost, WebGalleryDeps, WebGalleryEvent};
 pub use workspace::{Revisions, WorkspaceEvent, WorkspaceStore};

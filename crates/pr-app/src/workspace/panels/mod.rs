@@ -148,6 +148,7 @@ pub(crate) fn want(vm: &mut MainViewModel, visible: &[PanelKind]) -> ChangeSet {
     result.merge(ai_models::want(vm, visible.contains(&PanelKind::AiModels)));
     result.merge(analysis::want(vm, visible.contains(&PanelKind::Analysis)));
     result.merge(assistant::want(vm, visible.contains(&PanelKind::Assistant)));
+    result.merge(places::want(vm, visible.contains(&PanelKind::Places)));
     if !visible.contains(&PanelKind::Curve) {
         result.merge(vm.curve_panel_hidden());
     }
@@ -404,7 +405,6 @@ pub fn visible(chrome: &Chrome, layout: &WorkspaceLayout) -> Vec<PanelKind> {
                 | PanelKind::Retouch
                 | PanelKind::Masks
                 | PanelKind::Removal
-                | PanelKind::AiModels
                 | PanelKind::Crop
                 | PanelKind::MaskOverlay
                 | PanelKind::NeutralPick

@@ -53,6 +53,8 @@ pub trait ContextMenuActions {
     fn file_target(&self) -> Option<MenuFileTarget>;
     /// Rust-only (L6): a file command was dropped because its photo changed while the menu was open.
     fn report_file_command_not_run(&self);
+    /// Rust-only: the menu opened, or it closed and the chosen command has run (`MainViewModel::follow_menu_shown`).
+    fn set_menu_open(&self, _open: bool) {}
     /// C# `CanCopyPath` (`MainViewModel.CanCopyCurrentFilePath`).
     fn can_copy_path(&self) -> bool;
     /// C# `CanUndo` (always true in the window: an empty history is a no-op).
@@ -310,6 +312,8 @@ impl ContextMenuController {
         if self.is_open.get() {
             return;
         }
+        // Lives past the command: what waits for the menu must not come in before the command found its photo.
+        let _shown = ShownGuard::new(&*self.actions);
         let chosen = {
             // The flag is cleared on every exit of this block (C# `finally`), a panic of the host included.
             let _open = OpenGuard::set(&self.is_open);
@@ -481,6 +485,22 @@ fn acts_on_a_file(id: &str) -> bool {
             | rating::APPLY_TEMPLATE_ID
     ) || id.starts_with(EXTERNAL_EDITOR_OPEN_PREFIX)
         || id.starts_with(FEATURE_FILE_PREFIX)
+}
+
+/// Tells the actions that the menu is up, and again when dropped.
+struct ShownGuard<'a>(&'a dyn ContextMenuActions);
+
+impl<'a> ShownGuard<'a> {
+    fn new(actions: &'a dyn ContextMenuActions) -> Self {
+        actions.set_menu_open(true);
+        Self(actions)
+    }
+}
+
+impl Drop for ShownGuard<'_> {
+    fn drop(&mut self) {
+        self.0.set_menu_open(false);
+    }
 }
 
 /// Sets the open flag and clears it again when dropped (C# `try`/`finally`).

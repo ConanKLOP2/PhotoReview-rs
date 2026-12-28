@@ -141,6 +141,8 @@ pub trait ShellInputHost {
     /// borrow of the pointer state, the surface and the viewer was released, so the host can lend the view model (and defer when it is busy). The zoom
     /// detail loader starts the full-resolution decode from it. Default: nothing (hosts that have no presenter).
     fn on_viewer_zoom_mode_changed(&self) {}
+    /// Rust-only: the pointer pressed the single photo (`true`) or let it go. Default: nothing.
+    fn set_photo_held(&self, _held: bool) {}
     /// C# `ShellMainWindow.TrySelectCompareAt` -> `Compare.SelectLeft()` / `SelectRight()` (the WPF `CompareLeft_Click` / `CompareRight_Click`): a left press on a compare cell
     /// selects it (`left` = the left cell). The Win32 baseline never wired the press to it , so the status line "click to select" did nothing.
     /// Default: nothing (hosts without a compare view).
@@ -263,6 +265,8 @@ struct InputCore {
     /// Rust-only (C3): the drag that pans the compare cells.
     compare_drag: Cell<Option<CompareDrag>>,
     capture_lost_while_busy: Cell<bool>,
+    /// What the host was last told by `set_photo_held`.
+    photo_held: Cell<bool>,
     /// The `Deactivated` subscription, removed by `dispose`.
     deactivated_subscription: Cell<Option<EventHandlerId>>,
     disposed: Cell<bool>,
@@ -544,6 +548,7 @@ impl ShellInput {
             in_pointer_call: Cell::new(false),
             compare_drag: Cell::new(None),
             capture_lost_while_busy: Cell::new(false),
+            photo_held: Cell::new(false),
             deactivated_subscription: Cell::new(None),
             disposed: Cell::new(false),
         });
@@ -869,7 +874,18 @@ impl InputCore {
         if !update.changes.is_empty() {
             self.deps.window.invalidate();
         }
+        self.report_photo_held();
         result
+    }
+
+    /// Tells the host when a press on the photo began or ended, after the borrows of the call are gone.
+    fn report_photo_held(&self) {
+        let Ok(held) = self.state.try_borrow().map(|state| state.pointer.is_press_tracked()) else {
+            return;
+        };
+        if self.photo_held.replace(held) != held {
+            self.deps.host.set_photo_held(held);
+        }
     }
 
     /// Like [`InputCore::run_pointer`] for the calls that only need the controller and the surface (`stop_kinetic`, `cancel_pan`, ...): the viewer and
@@ -882,6 +898,7 @@ impl InputCore {
             f(&mut guard.pointer, &mut *surface)
         };
         self.replay_capture_lost();
+        self.report_photo_held();
         result
     }
 
@@ -945,6 +962,7 @@ impl InputCore {
     /// viewer keeps it pending), repaint, and post the next pass.
     fn finish_fit_step(&self, step: FitStep) {
         self.replay_capture_lost();
+        self.report_photo_held();
         let zoom_mode_changed = self.deps.viewer.borrow_mut().take_pending_zoom_mode_changed();
         if zoom_mode_changed {
             self.stop_kinetic_impl();

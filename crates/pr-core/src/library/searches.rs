@@ -26,6 +26,7 @@ use super::meta::{CaptureDay, FlagValue, Stars};
 use super::query::{CapturedRule, IsoRule, LastDays, MatchMode, PhotoKind, Query, RatingRule, Rule};
 use super::view::{SortKey, SortSpec};
 use crate::abstractions::FileSystem;
+use crate::output::app_backup::StoreMerge;
 use crate::text::{eq_ignore_case, ignore_case_key};
 use crate::time::DateTimeUtc;
 
@@ -150,6 +151,71 @@ pub struct SearchStore {
     store: JsonStore,
 }
 
+/// The folders a search names are moved by `map`; one made by a newer version stays as it is.
+fn mapped_search(item: &Value, map: &dyn Fn(&str) -> String) -> Value {
+    let Some(mut search) = parse_search(item) else {
+        return item.clone();
+    };
+    let folders = match &mut search.scope {
+        Scope::Folders(folders) => folders.as_mut_slice(),
+        Scope::View | Scope::Library => &mut [],
+    };
+    let rules = search.query.rules.iter_mut().filter_map(|rule| match rule {
+        Rule::FolderUnder(folder) => Some(folder),
+        _ => None,
+    });
+    let mut changed = false;
+    for folder in folders.iter_mut().chain(rules) {
+        let moved = map(folder);
+        if moved != *folder {
+            *folder = moved;
+            changed = true;
+        }
+    }
+    if changed { search_json(&search) } else { item.clone() }
+}
+
+/// For a restore of a backup: searches under a new name are added; one whose name is taken by another stays out.
+pub(crate) fn merge_backup(
+    fields: &mut Map<String, Value>,
+    incoming: &Map<String, Value>,
+    map: &dyn Fn(&str) -> String,
+) -> Result<StoreMerge, StoreError> {
+    let mut merge = StoreMerge::default();
+    let theirs = match incoming.get(SEARCHES) {
+        Some(list) => list.as_array().ok_or(StoreError::Damaged)?.as_slice(),
+        None => &[],
+    };
+    let mut ours = match fields.get(SEARCHES) {
+        Some(list) => list.as_array().ok_or(StoreError::Damaged)?.clone(),
+        None => Vec::new(),
+    };
+    for item in theirs {
+        // One without a name cannot be listed here either.
+        let Some(name) = stored_name(item) else {
+            continue;
+        };
+        let item = mapped_search(item, map);
+        match position(&ours, &ignore_case_key(name)).and_then(|at| ours.get(at)) {
+            Some(own) => {
+                let same = *own == item || parse_search(own).is_some_and(|own| parse_search(&item) == Some(own));
+                if !same {
+                    merge.conflicts.push(name.to_owned());
+                }
+            }
+            None if ours.len() >= MAX_SEARCHES => merge.skipped.push(name.to_owned()),
+            None => {
+                ours.push(item);
+                merge.added += 1;
+            }
+        }
+    }
+    if merge.added > 0 {
+        fields.insert(SEARCHES.into(), ours.into());
+    }
+    Ok(merge)
+}
+
 impl SearchStore {
     /// `path`: `AppPaths::searches_file`.
     pub fn new(file_system: Arc<dyn FileSystem>, path: PathBuf) -> Self {
@@ -162,6 +228,11 @@ impl SearchStore {
     pub fn with_lock_wait(mut self, wait: Duration) -> Self {
         self.store = self.store.with_lock_wait(wait);
         self
+    }
+
+    /// The file itself, for the backup.
+    pub(crate) fn json(&self) -> &JsonStore {
+        &self.store
     }
 
     /// Every search, in file order. One without a name cannot be listed; it stays in the file. Without a file there is

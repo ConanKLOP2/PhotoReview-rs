@@ -11,6 +11,7 @@ use std::time::Instant;
 use pr_core::abstractions::{FileStat, FileSystem, UiScheduler};
 use pr_core::catalog::generation::GenerationClock;
 use pr_core::catalog::review_catalog::ReviewCatalog;
+use pr_core::catalog::types::is_video_path;
 use pr_core::diagnostics::metrics::ReviewMetrics;
 use pr_core::io::navigation_stat::NavigationStatWorker;
 use pr_core::io::physical::PhysicalFileSystem;
@@ -29,12 +30,14 @@ use pr_imaging::pixels::PixelBuffer;
 use pr_imaging::raw_linear::Denoise;
 use pr_imaging::service::{PreviewError, PreviewImage, PreviewImageService, PreviewResult};
 
+use crate::coordinators::latest_job::LatestJob;
 use crate::coordinators::traits::{IPreloadController, IPresentationSink};
 use crate::coordinators::transition::ImageTransitionDecision;
 use crate::coordinators::zoom_detail::{
     BackgroundRunner, CompletionInbox, IndicatorDelay, ThreadRunner, WakeFn, ZoomDetailLoader, same_platform_image,
 };
 use crate::misc::file_hash::{FileHashError, FileHasher};
+use crate::video::{VideoInfo, VideoInfoSource, VideoThumbnailSource};
 use crate::viewmodels::compare::CompareViewModel;
 use crate::viewmodels::format::context::FormatContext;
 use crate::viewmodels::survey::SurveyViewModel;
@@ -47,6 +50,7 @@ use crate::coordinators::raw_sensor::{BaseValues, RawSensorBackend, RawState};
 use super::compare_pair::{BusyRetryDelay, ComparePairCache, default_busy_retry_delay};
 use super::missing::MissingRun;
 use super::photo_info::{PhotoInfo, StatResult};
+use super::present_a::{VIDEO_THREAD, VideoRequest, run_video_request};
 use super::present_b::{CompareProgress, CompareStage, PresentFailure};
 use super::survey::SurveyLoad;
 
@@ -203,6 +207,32 @@ impl fmt::Debug for ImagePresenterDeps {
 
 // ---- Internal protocol (visible to the other files of this module) -----------------------------------------------------------
 
+/// Rust-only: what the presenter shows a video with. Both sources block and are only called on workers.
+#[derive(Clone)]
+pub struct VideoPresentSources {
+    pub info: Arc<dyn VideoInfoSource>,
+    pub thumbnails: Arc<dyn VideoThumbnailSource>,
+    /// The longest side of the current decode box, read on the UI thread at each present; 0 = unbounded.
+    pub max_side: Arc<dyn Fn() -> u32 + Send + Sync>,
+}
+
+impl fmt::Debug for VideoPresentSources {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VideoPresentSources").finish_non_exhaustive()
+    }
+}
+
+/// Rust-only: what the worker of a video present found.
+#[derive(Default)]
+pub(super) struct VideoOutcome {
+    /// `None` when the info could not be read.
+    pub(super) info: Option<VideoInfo>,
+    /// The poster, or the placeholder that stands for it, with its size.
+    pub(super) picture: Option<(PlatformImage, i32, i32)>,
+    /// The file is gone.
+    pub(super) missing: bool,
+}
+
 /// The settings read ONCE per present (C# `var settings = _getSettings()` after the initial stat, line 369) and reused by every later step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct PresentSettings {
@@ -251,6 +281,8 @@ pub(super) enum Phase {
     AwaitCompare(CompareProgress),
     /// Line 659: the stat that re-checks a stale FileNotFound.
     AwaitRecheckStat,
+    /// Rust-only: the info and poster of a video.
+    AwaitVideo,
 }
 
 /// The suspended awaits of a superseded `PresentAsync`. Only event identities are retained; payloads (notably decoded pixels) are dropped.
@@ -264,6 +296,7 @@ pub(super) enum RetiredWait {
     ComparePreviews { left: bool, right: bool },
     CompareSizes,
     CompareHashes { left: bool, right: bool },
+    Video,
 }
 
 impl RetiredWait {
@@ -292,6 +325,7 @@ impl RetiredWait {
                 !*left && !*right
             }
             (Self::CompareSizes, PresenterEvent::CompareSizes { .. }) => true,
+            (Self::Video, PresenterEvent::Video { .. }) => true,
             (Self::CompareHashes { left, right }, PresenterEvent::CompareHash { side, .. }) => {
                 match side {
                     CompareSide::Left => *left = false,
@@ -441,6 +475,11 @@ pub(super) enum PresenterEvent {
         path: String,
         result: Result<Arc<DecodedImage>, PreviewError>,
     },
+    /// Rust-only: the info and poster of a video.
+    Video {
+        token: i64,
+        outcome: VideoOutcome,
+    },
 }
 
 impl PresenterEvent {
@@ -455,7 +494,8 @@ impl PresenterEvent {
             | Self::ComparePreview { token, .. }
             | Self::CompareSizes { token, .. }
             | Self::CompareHash { token, .. }
-            | Self::SurveyPreview { token, .. } => *token,
+            | Self::SurveyPreview { token, .. }
+            | Self::Video { token, .. } => *token,
         }
     }
 }
@@ -512,6 +552,11 @@ pub struct ImagePresenter {
     pub(super) rewriting: HashSet<String>,
     /// Rust-only (R7b): how often a survey cell of one of them was asked again.
     pub(super) survey_reloads: HashMap<String, u8>,
+    /// Rust-only: without them a video is shown as a placeholder.
+    pub(super) video_sources: Option<VideoPresentSources>,
+    pub(super) video_job: LatestJob<VideoRequest>,
+    /// Rust-only: what was read about the videos of this folder load, by `ignore_case_key`.
+    pub(super) video_infos: HashMap<String, VideoInfo>,
     /// C# `_currentNavigationPath` (= `CurrentPresentedPath`).
     pub(super) current_navigation_path: Option<String>,
     /// C# `_infoWhileOriginalShown`.
@@ -586,6 +631,7 @@ impl ImagePresenter {
         let file_system: Arc<dyn FileSystem> = file_system.unwrap_or_else(|| Arc::new(PhysicalFileSystem));
         let multi_detail = MultiDetailLoader::new(Arc::clone(&preview_service), Arc::clone(&runner), Arc::clone(&wake));
         let develop = DevelopLoader::new(Arc::clone(&preview_service), Arc::clone(&runner), Arc::clone(&wake));
+        let video_job = LatestJob::new(VIDEO_THREAD, Arc::clone(&runner), run_video_request);
         Self {
             clock,
             preview_service,
@@ -620,6 +666,9 @@ impl ImagePresenter {
             presented_file_path: None,
             rewriting: HashSet::new(),
             survey_reloads: HashMap::new(),
+            video_sources: None,
+            video_job,
+            video_infos: HashMap::new(),
             current_navigation_path: None,
             info_while_original_shown: None,
             current_image: None,
@@ -679,7 +728,7 @@ impl ImagePresenter {
             self.clock.is_navigation_current(nav.token)
                 && matches!(
                     nav.phase,
-                    Phase::AwaitInitialStat | Phase::AwaitPreview { .. } | Phase::AwaitRecheckStat
+                    Phase::AwaitInitialStat | Phase::AwaitPreview { .. } | Phase::AwaitRecheckStat | Phase::AwaitVideo
                 )
         })
     }
@@ -804,6 +853,25 @@ impl ImagePresenter {
     /// Rust-only: connects the decoder of "develop from sensor data". Without it such a photo keeps its preview.
     pub fn set_raw_sensor(&mut self, backend: RawSensorBackend) {
         self.develop.set_raw_sensor(backend);
+    }
+
+    /// Rust-only: connects what reads videos.
+    pub fn set_video_sources(&mut self, sources: VideoPresentSources) {
+        self.video_sources = Some(sources);
+    }
+
+    /// Rust-only: what a present of this folder load read about the video at `path`; never reads a file.
+    pub fn video_info(&self, path: &str) -> Option<&VideoInfo> {
+        self.video_infos.get(&ignore_case_key(path))
+    }
+
+    /// Rust-only: the video navigated to and what is known about it; `None` for a photo and while it is read.
+    pub fn current_video(&self) -> Option<(&str, &VideoInfo)> {
+        let path = self.current_navigation_path.as_deref()?;
+        if !is_video_path(path) {
+            return None;
+        }
+        Some((path, self.video_info(path)?))
     }
 
     /// Rust-only: connects the lens database. Without it no photo is corrected by it.
@@ -1058,6 +1126,7 @@ impl ImagePresenter {
         self.presented_file_path = None;
         self.rewriting.clear();
         self.survey_reloads.clear();
+        self.video_infos.clear();
         self.develop.reset(); // Rust-only (E3): the edits are read again for the new folder
     }
 
@@ -1183,6 +1252,7 @@ impl ImagePresenter {
             PresenterEvent::CompareSizes { token, left, right } => self.on_compare_sizes(env, token, left, right),
             PresenterEvent::CompareHash { token, side, result } => self.on_compare_hash(env, token, side, result),
             PresenterEvent::SurveyPreview { token, path, result } => self.on_survey_preview(env, token, path, result),
+            PresenterEvent::Video { token, outcome } => self.on_video(env, token, outcome),
         }
         if !self.has_wait_for(token) {
             self.retire_child_waiters(token);
@@ -1233,6 +1303,7 @@ impl ImagePresenter {
             Phase::AwaitDimensions => Some(RetiredWait::Dimensions),
             Phase::AwaitRefreshStat => Some(RetiredWait::Stat(StatPurpose::Refresh)),
             Phase::AwaitRecheckStat => Some(RetiredWait::Stat(StatPurpose::Recheck)),
+            Phase::AwaitVideo => Some(RetiredWait::Video),
             Phase::AwaitCompare(progress) => Some(match progress.stage {
                 CompareStage::Previews { left, right } => RetiredWait::ComparePreviews {
                     left: left.is_none(),

@@ -19,7 +19,7 @@ use pr_core::session::store::SessionStore;
 use pr_core::session::writer::SessionWriter;
 use pr_core::settings::store::SettingsStore;
 use pr_core::sync::CancelToken;
-use pr_core::text::dotnet_path::PathError;
+use pr_core::text::dotnet_path::{PathError, get_full_path, trim_ending_directory_separator};
 
 use crate::coordinators::traits::IFolderLoadSink;
 
@@ -314,6 +314,8 @@ pub(super) struct ActiveLoad {
     /// This load owns the pending-order gate (file open whose snapshot was not in at catalog time).
     pub owns_order_gate: bool,
     pub probe: ProbeState,
+    /// Rust-only: this load lists videos.
+    pub videos_listed: bool,
 }
 
 /// C# `FolderLoadCoordinator`. Owned by the UI thread; not `Send`.
@@ -325,6 +327,10 @@ pub struct FolderLoadCoordinator {
     pub(super) order_gate_open: bool,
     pub(super) next_load_id: u64,
     pub(super) disposed: bool,
+    /// Rust-only: "Show videos".
+    pub(super) videos_listed: bool,
+    /// Rust-only: the normalized folder that lists videos although "Show videos" is off.
+    pub(super) videos_folder: Option<String>,
 }
 
 impl fmt::Debug for FolderLoadCoordinator {
@@ -346,7 +352,30 @@ impl FolderLoadCoordinator {
             order_gate_open: false,
             next_load_id: 0,
             disposed: false,
+            videos_listed: false,
+            videos_folder: None,
         }
+    }
+
+    /// Rust-only: whether the loads from now on list videos. Switching it off also forgets
+    /// [`show_videos_in`](Self::show_videos_in).
+    pub fn set_videos_listed(&mut self, listed: bool) {
+        if self.videos_listed && !listed {
+            self.videos_folder = None;
+        }
+        self.videos_listed = listed;
+    }
+
+    /// Rust-only: the loads of `folder` list videos until another folder is loaded (a video opened from Explorer).
+    pub fn show_videos_in(&mut self, folder: &str) {
+        self.videos_folder = get_full_path(folder)
+            .ok()
+            .map(|full| trim_ending_directory_separator(&full).to_owned());
+    }
+
+    /// Rust-only: the folder of [`show_videos_in`](Self::show_videos_in).
+    pub fn videos_folder(&self) -> Option<&str> {
+        self.videos_folder.as_deref()
     }
 
     /// Which `await` the active load is parked on; `Idle` when none.

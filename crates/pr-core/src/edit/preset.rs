@@ -36,6 +36,7 @@ use super::recipe::{
 use super::store::slider;
 use crate::abstractions::FileSystem;
 use crate::library::json_store::{JsonStore, StoreError};
+use crate::output::app_backup::StoreMerge;
 use crate::text::ignore_case_key;
 
 /// The longest preset name, in characters.
@@ -370,6 +371,46 @@ fn fill_develop(item: &mut Map<String, Value>, values: &PresetValues) {
     }
 }
 
+/// For a restore of a backup: presets under a new name are added; one whose name is taken by another stays out.
+pub(crate) fn merge_backup(
+    fields: &mut Map<String, Value>,
+    incoming: &Map<String, Value>,
+) -> Result<StoreMerge, StoreError> {
+    let parsed = parse(incoming)?;
+    let their_raw = incoming.get(PRESETS).and_then(Value::as_array).into_iter().flatten();
+    let mut ours = parse(fields)?;
+    let mut list = fields
+        .get(PRESETS)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut merge = StoreMerge::default();
+    for (theirs, item) in parsed.into_iter().zip(their_raw) {
+        let key = ignore_case_key(&theirs.preset.name);
+        let found = ours.iter().position(|own| ignore_case_key(&own.preset.name) == key);
+        match found {
+            Some(at) => {
+                let same = list.get(at) == Some(item)
+                    || ours.get(at).is_some_and(|own| {
+                        own.readable && theirs.readable && own.preset.values == theirs.preset.values
+                    });
+                if !same {
+                    merge.conflicts.push(theirs.preset.name);
+                }
+            }
+            None => {
+                list.push(item.clone());
+                ours.push(theirs);
+                merge.added += 1;
+            }
+        }
+    }
+    if merge.added > 0 {
+        fields.insert(PRESETS.into(), list.into());
+    }
+    Ok(merge)
+}
+
 /// The presets of `presets.json`. Names are compared ignoring case.
 #[derive(Debug)]
 pub struct PresetStore {
@@ -387,6 +428,11 @@ impl PresetStore {
     pub fn with_lock_wait(mut self, wait: Duration) -> Self {
         self.store = self.store.with_lock_wait(wait);
         self
+    }
+
+    /// The file itself, for the backup.
+    pub(crate) fn json(&self) -> &JsonStore {
+        &self.store
     }
 
     /// In the order of the file, the first of two entries of one name. One with new values this build cannot use is

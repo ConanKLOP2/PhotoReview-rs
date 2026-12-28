@@ -33,6 +33,7 @@ use super::export_format::ExportFormat;
 use super::preset::preset_name;
 use crate::abstractions::FileSystem;
 use crate::library::json_store::{JsonStore, StoreError};
+use crate::output::app_backup::StoreMerge;
 use crate::text::ignore_case_key;
 
 const VERSION: u64 = 1;
@@ -559,6 +560,47 @@ fn fill(item: &mut Map<String, Value>, name: &str, options: &ExportOptions) {
     ExportChanges::all(options.clone()).write(item);
 }
 
+/// For a restore of a backup: export presets under a new name are added; one whose name is taken by another stays out.
+/// The last used options are not part of it.
+pub(crate) fn merge_backup(
+    fields: &mut Map<String, Value>,
+    incoming: &Map<String, Value>,
+) -> Result<StoreMerge, StoreError> {
+    let parsed = parse(incoming)?.presets;
+    let their_raw = incoming.get(PRESETS).and_then(Value::as_array).into_iter().flatten();
+    let mut ours = parse(fields)?.presets;
+    let mut list = fields
+        .get(PRESETS)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut merge = StoreMerge::default();
+    for (theirs, item) in parsed.into_iter().zip(their_raw) {
+        let key = ignore_case_key(&theirs.name);
+        match ours.iter().position(|own| ignore_case_key(&own.name) == key) {
+            Some(at) => {
+                let same = list.get(at) == Some(item)
+                    || ours
+                        .get(at)
+                        .is_some_and(|own| own.options.is_some() && own.options == theirs.options);
+                if !same {
+                    merge.conflicts.push(theirs.name);
+                }
+            }
+            None if ours.len() >= MAX_PRESETS => merge.skipped.push(theirs.name),
+            None => {
+                list.push(item.clone());
+                ours.push(theirs);
+                merge.added += 1;
+            }
+        }
+    }
+    if merge.added > 0 {
+        fields.insert(PRESETS.into(), list.into());
+    }
+    Ok(merge)
+}
+
 /// `export.json`. Names are compared ignoring case.
 #[derive(Debug)]
 pub struct ExportStore {
@@ -576,6 +618,11 @@ impl ExportStore {
     pub fn with_lock_wait(mut self, wait: Duration) -> Self {
         self.store = self.store.with_lock_wait(wait);
         self
+    }
+
+    /// The file itself, for the backup.
+    pub(crate) fn json(&self) -> &JsonStore {
+        &self.store
     }
 
     /// The defaults when there is no file; this then takes no lock and creates nothing.

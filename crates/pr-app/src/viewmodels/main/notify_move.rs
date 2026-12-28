@@ -747,6 +747,10 @@ impl MainViewModel {
         let Some(info) = self.presenter.shown_photo_info() else {
             return String::new();
         };
+        // Rust-only: a video has its own line.
+        if let Some(line) = self.video_info_text() {
+            return line;
+        }
         let fields = self.settings.current().exif_info_fields;
         // ModifiedDate: the catalog entry from the folder scan, no extra disk read.
         let modified_local = self

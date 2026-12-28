@@ -69,6 +69,12 @@ impl MainViewModel {
             .unwrap_or_default()
     }
 
+    /// The selected photos also where the selection is only kept (Develop, Compare, Survey): to select them again after
+    /// the list changed by itself.
+    pub(super) fn held_selection(&self) -> Vec<String> {
+        self.selection.ordered(&self.catalog.paths(), self.selection_stamp())
+    }
+
     /// Two or more, or zero.
     pub fn selected_count(&self) -> usize {
         self.live_selection().map_or(0, |stamp| self.selection.len(stamp))

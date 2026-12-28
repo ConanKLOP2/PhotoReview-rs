@@ -13,16 +13,19 @@ pub enum ExportFormat {
     Tiff16,
     /// A linear DNG of the sensor data of a RAW, demosaiced; exposure and white balance are values in it.
     Dng,
+    /// A JPEG with a gain map for the highlights of a RAW developed from its sensor data.
+    JpegHdr,
 }
 
 impl ExportFormat {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Jpeg,
         Self::Png8,
         Self::Png16,
         Self::Tiff8,
         Self::Tiff16,
         Self::Dng,
+        Self::JpegHdr,
     ];
 
     /// The stable name used in menu ids.
@@ -35,6 +38,7 @@ impl ExportFormat {
             Self::Tiff8 => "tiff8",
             Self::Tiff16 => "tiff16",
             Self::Dng => "dng",
+            Self::JpegHdr => "jpeghdr",
         }
     }
 
@@ -48,7 +52,7 @@ impl ExportFormat {
     #[must_use]
     pub const fn extension(self) -> &'static str {
         match self {
-            Self::Jpeg => "jpg",
+            Self::Jpeg | Self::JpegHdr => "jpg",
             Self::Png8 | Self::Png16 => "png",
             Self::Tiff8 | Self::Tiff16 => "tif",
             Self::Dng => "dng",
@@ -70,7 +74,7 @@ impl ExportFormat {
     /// Whether the quality applies.
     #[must_use]
     pub const fn uses_quality(self) -> bool {
-        matches!(self, Self::Jpeg)
+        matches!(self, Self::Jpeg | Self::JpegHdr)
     }
 
     /// Whether a channel of a PNG or TIFF takes 16 bits. A DNG, always of 16-bit samples, is not counted.

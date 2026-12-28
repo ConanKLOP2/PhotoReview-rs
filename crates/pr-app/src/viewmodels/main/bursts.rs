@@ -22,6 +22,7 @@ use crate::coordinators::bursts::{
     BurstDeps, BurstEvent, BurstPhoto, BurstRun, DEFAULT_GAP_SECONDS, GAP_SECONDS, MIN_RUN, group, read_bursts,
     stack_parts,
 };
+use crate::coordinators::metadata_index::PreloadGate;
 use crate::coordinators::zoom_detail::catch_job;
 use crate::localization::burst_texts;
 
@@ -126,6 +127,11 @@ impl BurstsState {
         self.found = None;
         self.failed = false;
         self.touch();
+    }
+
+    /// What background reads yield to; `None` without a preload.
+    pub(super) fn preload_gate(&self) -> Option<Arc<dyn PreloadGate>> {
+        self.deps.as_ref().map(|deps| Arc::clone(&deps.gate))
     }
 
     fn gap(&self) -> u32 {

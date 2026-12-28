@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use pr_core::catalog::compare::{CompareIndex, build_index};
 use pr_core::catalog::review_catalog::ReviewCatalog;
+use pr_core::catalog::types::is_video_path;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::sync::CancelToken;
 use pr_core::text::dotnet_path::PathError;
@@ -93,6 +94,10 @@ impl ImagePresenter {
         path: &str,
         include_capture_group: bool,
     ) -> Result<Option<(String, String)>, PathError> {
+        // Rust-only: Compare never shows a video.
+        if is_video_path(path) {
+            return Ok(None);
+        }
         if include_capture_group {
             if let Some(group) = catalog.find(path).and_then(|entry| entry.capture_group.as_ref()) {
                 return Ok(Some((group.jpeg_path().to_owned(), group.raw_path().to_owned())));
@@ -102,7 +107,9 @@ impl ImagePresenter {
         if cache.version != catalog.structural_version() || cache.index.is_none() {
             // Certainly no pair and no error: skip the full-path pass and sort that follow every file action.
             let index = if catalog.needs_compare_index() {
-                build_index(&catalog.compare_candidates())?
+                let mut candidates = catalog.compare_candidates();
+                candidates.retain(|candidate| !is_video_path(candidate));
+                build_index(&candidates)?
             } else {
                 CompareIndex::default()
             };

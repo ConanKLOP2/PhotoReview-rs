@@ -76,10 +76,10 @@ impl JpegExporter for Exporter {
                     .format
                     .sixteen()
                     .then_some(request.source.ends_with("raw.jpg")),
-                notes: if request.options.format == ExportFormat::Dng {
-                    vec![ExportNote::Tone, ExportNote::Crop]
-                } else {
-                    Vec::new()
+                notes: match request.options.format {
+                    ExportFormat::Dng => vec![ExportNote::Tone, ExportNote::Crop],
+                    ExportFormat::JpegHdr => vec![ExportNote::NoHighlights],
+                    _ => Vec::new(),
                 },
             }),
         }
@@ -450,6 +450,22 @@ fn a_dng_export_says_what_the_file_is() {
     assert!(status.starts_with("Exported 1.dng ("), "{status}");
     let said = export_texts::dng_done("en", &[ExportNote::Tone, ExportNote::Crop]);
     assert!(status.ends_with(&said), "{status}");
+}
+
+#[test]
+fn an_hdr_jpeg_without_highlights_says_it_is_a_normal_jpeg() {
+    let mut rig = Rig::new();
+    rig.env
+        .vm
+        .apply_export_action(ExportMenuAction::Format(ExportFormat::JpegHdr));
+
+    rig.env.vm.export_current();
+    rig.env.settle();
+
+    let status = rig.env.vm.status_text();
+    assert!(status.starts_with("Exported 1.jpg ("), "{status}");
+    assert!(status.ends_with(&export_texts::no_highlights("en")), "{status}");
+    assert!(!status.contains("DNG"), "{status}");
 }
 
 #[test]

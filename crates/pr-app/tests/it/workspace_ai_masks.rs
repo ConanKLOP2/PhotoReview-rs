@@ -280,6 +280,11 @@ struct Rig {
 
 /// Develop open on the first photo with the AI tools connected; `installed`: both model files are there.
 fn rig(installed: bool) -> Rig {
+    rig_listing(installed, Some(URL))
+}
+
+/// As [`rig`], with `url` as the address the list gives for both models.
+fn rig_listing(installed: bool, url: Option<&str>) -> Rig {
     let mut env = MainEnv::with_options(EnvOptions {
         decoder: Arc::new(Grey),
         ..EnvOptions::default()
@@ -298,7 +303,10 @@ fn rig(installed: bool) -> Rig {
         },
     );
     let data = env.root.join("ai");
-    let models = vec![model("subject", AiFeature::Subject), model("sky", AiFeature::Sky)];
+    let mut models = vec![model("subject", AiFeature::Subject), model("sky", AiFeature::Sky)];
+    for model in &mut models {
+        model.url = url.map(str::to_owned);
+    }
     let store = Arc::new(ModelStore::new(&data, models.clone()).expect("list"));
     if installed {
         std::fs::create_dir_all(store.folder()).expect("folder");
@@ -1139,4 +1147,209 @@ fn a_download_and_the_job_after_it_keep_cancel_in_one_place() {
         settle(&mut rig.env);
         assert!(bar_and_cancel(&rig.env, language).is_none(), "{language}");
     }
+}
+
+/// The AI models panel after the folder was looked at.
+fn listed(mut rig: Rig) -> Rig {
+    rig.env.vm.ai_models_want(true);
+    settle(&mut rig.env);
+    rig
+}
+
+fn labels(items: &[SceneItem], text: &str) -> usize {
+    items
+        .iter()
+        .filter(|item| matches!(&item.kind, ItemKind::Label { text: found } if found == text))
+        .count()
+}
+
+fn buttons(items: &[SceneItem], text: &str) -> usize {
+    items
+        .iter()
+        .filter(|item| matches!(&item.kind, ItemKind::Button { text: found, .. } if found == text))
+        .count()
+}
+
+#[test]
+fn every_listed_model_shows_its_state_and_buttons_in_both_languages() {
+    let rig = listed(rig(false));
+    for language in ["en", "vi"] {
+        let snapshot = panels::read(PanelKind::AiModels, &rig.env.vm, &ShellSnapshot::default());
+        let area = RectD {
+            x: 0.0,
+            y: 0.0,
+            width: 220.0,
+            height: 3000.0,
+        };
+        let mut builder = PanelBuilder::new(PanelKind::AiModels.owner(), area, language);
+        panels::build(&snapshot, &mut builder);
+        let items = builder.finish(false).items;
+        let text = |text| ai_texts::text_for(language, text);
+        assert_eq!(labels(&items, &text(AiText::ModelMissing)), 2, "{language}");
+        assert_eq!(buttons(&items, &text(AiText::Download)), 2, "{language}");
+        assert_eq!(buttons(&items, &text(AiText::InstallFromFile)), 2, "{language}");
+        assert_eq!(buttons(&items, &text(AiText::ModelDelete)), 0, "{language}");
+    }
+}
+
+#[test]
+fn a_no_to_the_question_of_the_panel_downloads_nothing() {
+    let mut rig = listed(rig(false));
+    rig.env.dialog.confirm_answer.store(false, Ordering::SeqCst);
+
+    click(&mut rig.env, PanelKind::AiModels, AiText::Download, 0);
+    settle(&mut rig.env);
+
+    assert_eq!(rig.server.0.load(Ordering::SeqCst), 0);
+    assert!(!rig.store.folder().join("subject.onnx").exists());
+    let asked = lock(&rig.env.dialog.confirmations).clone();
+    let (_, question) = asked.last().expect("asked");
+    for part in [
+        "subject",
+        "github.com",
+        "0.0 MB",
+        "Apache-2.0",
+        "The authors of a model",
+    ] {
+        assert!(question.contains(part), "{part}: {question}");
+    }
+}
+
+#[test]
+fn a_download_of_the_panel_installs_the_model_and_starts_no_job() {
+    let mut rig = listed(rig(false));
+
+    click(&mut rig.env, PanelKind::AiModels, AiText::Download, 0);
+    settle(&mut rig.env);
+
+    assert_eq!(rig.server.0.load(Ordering::SeqCst), 1);
+    assert!(rig.store.folder().join("subject.onnx").exists());
+    assert_eq!(rig.engine.calls.load(Ordering::SeqCst), 0);
+    assert!(rig.env.vm.masks().is_empty());
+    let items = items_of(&rig.env, PanelKind::AiModels);
+    assert_eq!(labels(&items, &ai_texts::text_for("en", AiText::ModelInstalled)), 1);
+    assert_eq!(buttons(&items, &ai_texts::text_for("en", AiText::ModelDelete)), 1);
+}
+
+#[test]
+fn a_download_of_the_panel_drops_the_question_about_another_model() {
+    let mut rig = listed(rig(false));
+    select(&mut rig.env, PictureOrigin::Subject);
+    assert!(rig.env.vm.ai_view().is_some_and(|view| view.offer.is_some()));
+
+    // The second row of the panel: sky.
+    click(&mut rig.env, PanelKind::AiModels, AiText::Download, 1);
+
+    assert!(rig.env.vm.ai_view().is_some_and(|view| view.offer.is_none()));
+    let (_, items) = panel(&rig.env, "en");
+    assert_eq!(buttons(&items, &ai_texts::text_for("en", AiText::Cancel)), 1);
+    settle(&mut rig.env);
+    assert!(rig.store.folder().join("sky.onnx").exists());
+    assert!(!rig.store.folder().join("subject.onnx").exists());
+}
+
+#[test]
+fn a_file_with_another_hash_is_said_in_the_panel() {
+    let mut rig = listed(rig(false));
+    let file: PathBuf = rig.env.root.join("brought.onnx");
+    std::fs::write(&file, b"other bytes").expect("file");
+    *lock(&rig.env.dialog.picked_file) = Some(file);
+
+    click(&mut rig.env, PanelKind::AiModels, AiText::InstallFromFile, 0);
+    settle(&mut rig.env);
+
+    assert!(!rig.store.folder().join("subject.onnx").exists());
+    let said = ai_texts::model_error_text("en", &ModelError::Damaged);
+    assert_eq!(rig.env.vm.ai_fetch_error().map(str::to_owned), said);
+}
+
+#[test]
+fn a_model_without_an_address_only_takes_a_file() {
+    let mut rig = listed(rig_listing(false, None));
+    let items = items_of(&rig.env, PanelKind::AiModels);
+    assert_eq!(buttons(&items, &ai_texts::text_for("en", AiText::Download)), 0);
+    assert_eq!(buttons(&items, &ai_texts::text_for("en", AiText::InstallFromFile)), 2);
+
+    rig.env.vm.ai_download_model("subject");
+
+    assert!(lock(&rig.env.dialog.confirmations).is_empty());
+    assert_eq!(rig.env.runner.count_of(MODEL_THREAD), 0);
+}
+
+#[test]
+fn the_cancel_of_the_panel_stops_its_download() {
+    let mut rig = listed(rig(false));
+    click(&mut rig.env, PanelKind::AiModels, AiText::Download, 0);
+    assert!(rig.env.vm.ai_fetch_view().is_some());
+
+    click(&mut rig.env, PanelKind::AiModels, AiText::Cancel, 0);
+    settle(&mut rig.env);
+
+    assert_eq!(rig.server.0.load(Ordering::SeqCst), 0);
+    assert!(!rig.store.folder().join("subject.onnx").exists());
+    assert!(rig.env.vm.ai_fetch_view().is_none());
+    assert_eq!(rig.env.vm.ai_fetch_error(), None);
+}
+
+#[test]
+fn a_reservation_keeps_jobs_exports_blends_and_removals_out() {
+    let mut rig = listed(rig(true));
+    rig.env.vm.set_exporter(Arc::new(NoExporter));
+    rig.env.vm.set_merger(Arc::new(NoMerger));
+    let held = rig.env.vm.reserve_ai(AiFeature::Upscale).expect("free");
+
+    let (photo, epoch) = target(&rig.env);
+    rig.env.vm.select_ai_mask(&photo, epoch, PictureOrigin::Subject);
+    assert_eq!(note(&rig.env), Some(ai_texts::refusal_text("en", AiRefusal::Busy)));
+    assert_eq!(rig.env.runner.count_of(AI_THREAD), 0);
+
+    rig.env.vm.ai_remove_model("sky");
+    assert_eq!(rig.env.vm.status_text(), ai_texts::refusal_text("en", AiRefusal::Busy));
+    assert!(lock(&rig.env.dialog.confirmations).is_empty());
+
+    select_both(&mut rig.env);
+    let waits = ai_texts::text_for("en", AiText::ExportWaits);
+    rig.env.vm.merge_selection();
+    assert_eq!(rig.env.vm.status_text(), waits);
+    assert!(!rig.env.vm.is_merging());
+    rig.env.vm.export_current();
+    assert_eq!(rig.env.vm.status_text(), waits);
+    assert!(!rig.env.vm.is_exporting());
+
+    drop(held);
+    assert!(!rig.env.vm.is_ai_running());
+    settle(&mut rig.env);
+}
+
+#[test]
+fn no_reservation_and_no_removal_while_an_export_runs() {
+    let mut rig = listed(rig(true));
+    rig.env.vm.set_exporter(Arc::new(NoExporter));
+    rig.env.vm.export_current();
+    assert!(rig.env.vm.is_exporting());
+
+    assert!(rig.env.vm.reserve_ai(AiFeature::Upscale).is_none());
+    rig.env.vm.ai_remove_model("sky");
+    assert_eq!(
+        rig.env.vm.status_text(),
+        ai_texts::refusal_text("en", AiRefusal::AppBusy)
+    );
+    assert!(lock(&rig.env.dialog.confirmations).is_empty());
+
+    settle(&mut rig.env);
+    assert!(rig.store.folder().join("sky.onnx").exists());
+}
+
+#[test]
+fn no_reservation_while_a_blend_runs() {
+    let mut rig = rig(true);
+    rig.env.vm.set_merger(Arc::new(NoMerger));
+    select_both(&mut rig.env);
+    settle(&mut rig.env);
+    rig.env.vm.merge_selection();
+    assert!(rig.env.vm.is_merging());
+
+    assert!(rig.env.vm.reserve_ai(AiFeature::Upscale).is_none());
+
+    settle(&mut rig.env);
 }

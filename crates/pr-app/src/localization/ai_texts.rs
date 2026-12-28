@@ -64,10 +64,13 @@ pub enum AiText {
     Rebuilding,
     PhotoChanged,
     MaskAdded,
+    DownloadTitle,
+    ModelInstalled,
+    ModelMissing,
 }
 
 impl AiText {
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 51] = [
         Self::SelectSubject,
         Self::SelectSky,
         Self::SubjectWait,
@@ -116,6 +119,9 @@ impl AiText {
         Self::Rebuilding,
         Self::PhotoChanged,
         Self::MaskAdded,
+        Self::DownloadTitle,
+        Self::ModelInstalled,
+        Self::ModelMissing,
     ];
 }
 
@@ -236,6 +242,9 @@ pub fn text_for(language_code: &str, text: AiText) -> String {
             "The mask is ready in the Masks list",
             "Vùng chỉnh đã có trong danh sách Vùng chỉnh",
         ),
+        AiText::DownloadTitle => ("Download the model?", "Tải mô hình?"),
+        AiText::ModelInstalled => ("Installed", "Đã cài"),
+        AiText::ModelMissing => ("Not installed", "Chưa cài"),
     };
     pick(language_code, english, vietnamese)
 }

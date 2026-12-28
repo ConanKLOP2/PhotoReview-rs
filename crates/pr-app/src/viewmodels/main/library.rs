@@ -124,6 +124,8 @@ pub(super) struct LibraryState {
     parked: Option<(Vec<String>, ViewRequest)>,
     /// The last view matched no photo and was dropped.
     no_match: bool,
+    /// Rust-only: files arrived in a followed folder; a filtered view still has to show the ones it matches.
+    arrived: bool,
     /// Counts the reports of the index, to tell the filter panel about the progress now and then.
     events: u64,
     /// `events` when the panel was last told to count again.
@@ -158,6 +160,7 @@ impl LibraryState {
         self.view = None;
         self.dropped = None;
         self.parked = None;
+        self.arrived = false;
         self.no_match = false;
         if let Some(index) = self.index.as_mut() {
             index.reset();
@@ -244,6 +247,11 @@ impl LibraryState {
         if let Some(index) = self.index.as_mut() {
             index.settle_change(photo, change);
         }
+    }
+
+    /// Rust-only: see `arrived`.
+    pub(super) fn note_arrivals(&mut self) {
+        self.arrived = true;
     }
 
     /// `photo` was deleted or moved away; see [`MetadataIndex::forget_removed`].
@@ -779,6 +787,11 @@ impl MainViewModel {
         self.view_blocked(filtering) || self.is_library_view_pending() || (filtering && self.catalog.has_unplaced())
     }
 
+    /// Rust-only: under a filter, a sort or folded stacks an arrival presents the list anew, which closes Compare.
+    pub(super) fn arrivals_would_close_compare(&self) -> bool {
+        self.multi_view_visible() && (self.library.view.is_some() || self.stacks_folding())
+    }
+
     /// A filter, sort, collection or saved filter is applied.
     pub(super) fn filter_applied(&self) -> bool {
         self.library.view.as_ref().is_some_and(|request| request.applied)
@@ -812,27 +825,51 @@ impl MainViewModel {
         }
     }
 
-    /// Puts the photos an Undo brought back at their place in a sorted view; the others stay as they are.
+    /// Rust-only: another program wrote a sidecar of these photos: read their values again.
+    pub(super) fn reread_sidecars_of(&mut self, photos: &[String]) {
+        for photo in photos {
+            // What this window noted and has not written yet stays.
+            self.library.forget_removed(photo, true);
+        }
+        if self.library.view.as_ref().is_some_and(|request| request.needs().xmp) {
+            self.request_view_values();
+        }
+        self.read_badges();
+        self.workspace.rating_rev = self.workspace.rating_rev.wrapping_add(1);
+        if self
+            .catalog
+            .current()
+            .is_some_and(|current| photos.iter().any(|photo| photo == current.path()))
+        {
+            self.metadata_requested = None;
+            self.refresh_metadata_read();
+        }
+    }
+
+    /// Puts the photos an Undo brought back at their place in a sorted view; the others stay as they are. Files that
+    /// arrived in a followed folder are hidden until here: the view shows the ones it matches.
     fn place_restored(&mut self) -> ChangeSet {
         if !self.catalog.has_unplaced() || self.view_blocked(true) || self.presenter.survey().is_open() {
             return ChangeSet::default();
         }
-        let sort = self
-            .library
-            .view
-            .as_ref()
-            .filter(|request| request.applied)
-            .and_then(|request| request.sort);
-        // Without a sort the unfiltered order already placed them.
-        let Some(sort) = sort else {
+        let applied = self.library.view.as_ref().filter(|request| request.applied);
+        let sort = applied.and_then(|request| request.sort);
+        // Without a sort the unfiltered order already placed them; only arrivals may still be hidden.
+        if applied.is_none() || (sort.is_none() && !self.library.arrived) {
             self.catalog.take_unplaced();
+            self.library.arrived = false;
             return ChangeSet::default();
-        };
+        }
+        // Presenting anew closes Compare: arrivals wait for the user to leave it.
+        if self.library.arrived && self.multi_view_visible() {
+            return ChangeSet::default();
+        }
         self.request_view_values();
         if self.library.index_busy() {
             return ChangeSet::default();
         }
-        let Some(index) = self.library.index.as_ref() else {
+        let today = self.today();
+        let (Some(index), Some(request)) = (self.library.index.as_ref(), self.library.view.as_ref()) else {
             return ChangeSet::default();
         };
         let entries = self.catalog.base_entries();
@@ -840,22 +877,69 @@ impl MainViewModel {
             .iter()
             .map(|entry| (entry.path(), index.meta(entry.path())))
             .collect();
-        let plan = plan_view(
-            &entries,
-            |entry| values.get(entry.path()),
-            &Filter::default(),
-            Some(sort),
-        );
+        let plan = plan_view(&entries, |entry| values.get(entry.path()), &Filter::default(), sort);
         let order: Vec<String> = plan.visible.iter().map(|&at| entries[at].path().to_owned()).collect();
         let paths = self.catalog.take_unplaced();
-        if !self.catalog.place_in_view(&paths, &order) {
-            return ChangeSet::default();
+        let arrived = std::mem::take(&mut self.library.arrived);
+        let matched: Vec<String> = if arrived {
+            let by_path: HashMap<&str, &CatalogEntry> = entries.iter().map(|entry| (entry.path(), entry)).collect();
+            let search = request.search.as_ref().map(|search| &search.query);
+            let collections = search
+                .is_some_and(|query| query.needs().collections)
+                .then(|| self.collections.index())
+                .flatten();
+            paths
+                .iter()
+                .filter(|path| self.catalog.index_of(path) < 0)
+                .filter_map(|path| by_path.get(path.as_str()).copied())
+                .filter(|entry| {
+                    let meta = values.get(entry.path());
+                    request.filter.matches(meta) == MatchState::Match
+                        && request
+                            .collection
+                            .as_deref()
+                            .is_none_or(|name| self.collections.holds(name, entry))
+                        && search.is_none_or(|query| {
+                            match_entry(query, entry, meta, collections.as_ref(), today) == MatchState::Match
+                        })
+                })
+                .map(|entry| entry.path().to_owned())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let selected = if arrived { self.held_selection() } else { Vec::new() };
+        let mut changed = false;
+        if !matched.is_empty() {
+            let visible: Vec<String> = self
+                .catalog
+                .paths()
+                .iter()
+                .cloned()
+                .chain(matched.iter().cloned())
+                .collect();
+            changed = matches!(self.catalog.apply_view(&visible), ViewOutcome::Applied { .. });
         }
-        // The status line tells what was undone: keep it.
-        let status = self.event_status.clone();
-        let mut result = self.present_changed_view();
-        self.event_status = status;
-        result.main.insert(MainProperty::StatusText);
+        // Hidden photos have no place to move to, and asking for none would still renumber the list.
+        let moved: Vec<String> = if sort.is_some() { &paths } else { &matched }
+            .iter()
+            .filter(|path| self.catalog.index_of(path) >= 0)
+            .cloned()
+            .collect();
+        if !moved.is_empty() {
+            changed |= self.catalog.place_in_view(&moved, &order);
+        }
+        let mut result = ChangeSet::default();
+        if changed {
+            // The status line tells what was undone: keep it.
+            let status = self.event_status.clone();
+            result = self.follow_present();
+            self.event_status = status;
+            result.main.insert(MainProperty::StatusText);
+        }
+        if !selected.is_empty() && selected.iter().all(|path| self.catalog.index_of(path) >= 0) {
+            result.merge(self.select_again(&selected));
+        }
         result
     }
 
@@ -929,6 +1013,8 @@ impl MainViewModel {
             return result;
         }
         request.applied = true;
+        // The whole view is planned here, arrivals included.
+        self.library.arrived = false;
         let restore = request.restore.take();
         let keep_status = std::mem::take(&mut request.keep_status) || restore.is_some();
         let status = keep_status.then(|| self.event_status.clone());
@@ -969,6 +1055,14 @@ impl MainViewModel {
         if !self.catalog.take_view_dropped() {
             return ChangeSet::default();
         }
+        // Rust-only: the place switch may have hidden photos the view still matches.
+        let hidden_by_place = self.places_filter_on()
+            && self
+                .features
+                .stacks
+                .filtered
+                .as_ref()
+                .is_some_and(|shown| shown.iter().any(|path| self.catalog.index_of(path) >= 0));
         self.features.stacks.forget_filter();
         // Only stacks folded the list: there is no filter to report as dropped.
         if self.library.view.is_none() {
@@ -984,7 +1078,16 @@ impl MainViewModel {
             catalog_changed: true,
             ..ChangeSet::default()
         };
-        if !waiting {
+        if !waiting && hidden_by_place {
+            // The view did not run empty: it is applied again, and the switch then turns itself off.
+            if let Some(request) = self.library.view.as_mut() {
+                request.applied = false;
+                request.keep_status = true;
+            }
+            if discarded {
+                result.merge(self.show_action_not_run());
+            }
+        } else if !waiting {
             let request = self.library.view.take();
             // An action removes the photo before its file work: if that fails, the view comes back.
             if self.file_action_gate.is_held() {

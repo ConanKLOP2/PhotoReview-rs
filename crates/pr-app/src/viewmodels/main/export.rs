@@ -1192,24 +1192,31 @@ impl MainViewModel {
     }
 }
 
-/// Adds what `exported` leaves out to `notes`, which stay `None` while no file is a DNG.
+/// Adds what `exported` leaves out to `notes`, which stay `None` while there is nothing to say: no DNG and no HDR
+/// JPEG without highlights. One job has one format, so both are never mixed.
 pub(super) fn gather_dng_notes(notes: &mut Option<BTreeSet<ExportNote>>, exported: &Exported) {
     // No other format makes a `.dng`.
     if exported
         .path
         .extension()
         .is_some_and(|extension| extension == ExportFormat::Dng.extension())
+        || exported.notes.contains(&ExportNote::NoHighlights)
     {
         notes.get_or_insert_default().extend(exported.notes.iter().copied());
     }
 }
 
-/// Ends a report that has a DNG among its files with what the file is and what it does not hold.
+/// Ends a report that has a DNG among its files with what the file is and what it does not hold, or one of HDR JPEGs
+/// with what a photo without highlights became.
 pub(super) fn push_dng_notes(text: &mut String, code: &str, notes: Option<&BTreeSet<ExportNote>>) {
     if let Some(notes) = notes {
-        let notes: Vec<ExportNote> = notes.iter().copied().collect();
         text.push(' ');
-        text.push_str(&export_texts::dng_done(code, &notes));
+        if notes.contains(&ExportNote::NoHighlights) {
+            text.push_str(&export_texts::no_highlights(code));
+        } else {
+            let notes: Vec<ExportNote> = notes.iter().copied().collect();
+            text.push_str(&export_texts::dng_done(code, &notes));
+        }
     }
 }
 
@@ -1220,6 +1227,8 @@ pub(super) fn failure_reason(language: &str, failure: &ExportFailure) -> String 
         ExportFailure::RemovalStale => return batch_export_texts::removal_stale(language),
         ExportFailure::VersionGone => return batch_export_texts::version_gone(language),
         ExportFailure::NeedsRaw => return export_texts::needs_raw(language),
+        ExportFailure::NeedsSensorDevelop => return export_texts::needs_sensor_develop(language),
+        ExportFailure::HdrRemoval => return export_texts::hdr_removal(language),
         ExportFailure::Watermark(detail) => return export_texts::watermark_failed(language, detail),
         ExportFailure::SettingsUnreadable => return export_texts::settings_unreadable(language),
         ExportFailure::PhotoInfo(detail) => return export_texts::photo_info_unreadable(language, detail),

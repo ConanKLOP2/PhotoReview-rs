@@ -202,6 +202,45 @@ impl GainPlane {
         &self.gain
     }
 
+    /// The plane for a picture of `picture_width` x `picture_height`: not finer than [`scene_gain`] would make it for
+    /// that size, each cell the mean gain of those it covers. One that is coarse enough stays as it is.
+    #[must_use]
+    pub fn fitted_to(self, picture_width: i32, picture_height: i32) -> Self {
+        let side = |picture: i32, held: i32| {
+            let held = usize::try_from(held).unwrap_or(0);
+            let wanted = usize::try_from(picture).unwrap_or(0).div_ceil(REDUCTION);
+            (held, wanted.min(held).max(1))
+        };
+        let (width, out_width) = side(picture_width, self.width);
+        let (height, out_height) = side(picture_height, self.height);
+        if (out_width, out_height) == (width, height) || width == 0 || height == 0 {
+            return self;
+        }
+        let mut gain = Vec::with_capacity(out_width * out_height);
+        for row in 0..out_height {
+            let top = scaled_down(row, out_height, height);
+            let bottom = scaled_down(row + 1, out_height, height);
+            for column in 0..out_width {
+                let left = scaled_down(column, out_width, width);
+                let right = scaled_down(column + 1, out_width, width);
+                let sum: f64 = (top..bottom)
+                    .flat_map(|y| &self.gain[y * width + left..y * width + right])
+                    .map(|&value| f64::from(value))
+                    .sum();
+                // The new plane is not larger, so no box is empty.
+                let count = ((bottom - top) * (right - left)).max(1);
+                gain.push((sum / count as f64) as f32);
+            }
+        }
+        Self {
+            // Not larger than the sides it had.
+            width: i32::try_from(out_width).unwrap_or(self.width),
+            height: i32::try_from(out_height).unwrap_or(self.height),
+            max_stops: self.max_stops,
+            gain,
+        }
+    }
+
     /// The plane as the picture of `look` shows it: its crop, turns, straighten, perspective, lens distortion and
     /// spots. Where a removed object was, whose own light is gone, the gain is that of what surrounds it.
     pub fn shaped(&self, look: &Look, cancel: &CancelToken) -> Result<Self, GainError> {

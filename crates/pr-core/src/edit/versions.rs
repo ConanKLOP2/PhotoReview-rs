@@ -24,7 +24,8 @@
 //! A picture without any record at its path gets copies of the records it has at another path, on the first call that
 //! names it: [`EditStore::versions`] or a change. A path whose file is missing, the one the picture just left, is taken
 //! before one whose file is there. Of several such paths the one whose versions were added or changed last is taken: a
-//! record that a change alters moves to the end of the array.
+//! record that a change alters moves to the end of the array. A record that a backup brought has `imported` until it is
+//! changed here: while there is a live one made here, it is not taken.
 //!
 //! A picture that is not a JPEG and is rewritten in place has another fingerprint: [`EditStore::carry_versions`] copies
 //! its records to it.
@@ -58,6 +59,7 @@ const NAME: &str = "name";
 const REMOVED: &str = "removed";
 const DEVELOP: &str = "develop";
 const NO_MASKS: &str = "no_masks";
+const IMPORTED: &str = "imported";
 /// The keys of the values that `no_masks` copies.
 const VALUES: [&str; 6] = ["exposure", "temperature", "tint", "contrast", "crop", DEVELOP];
 const FIRST_ID: u64 = 2;
@@ -116,6 +118,7 @@ struct Record {
     name: String,
     removed: bool,
     locals: LocalsChange,
+    imported: bool,
 }
 
 impl Record {
@@ -135,6 +138,7 @@ fn parse_record(item: &Value) -> Option<Record> {
     Some(Record {
         entry,
         locals,
+        imported: fields.get(IMPORTED).and_then(Value::as_bool).unwrap_or(false),
         id: fields.get(ID)?.as_u64().filter(|&id| id >= FIRST_ID)?,
         name: match fields.get(NAME) {
             None => String::new(),
@@ -225,16 +229,20 @@ fn has_records(records: &[Value], path: &str, fingerprint: Fingerprint) -> bool 
 
 /// Gives the picture at `path` copies of the live records it has at another path, when `path` has none of it. The other
 /// path is that of the last record, removed or not, whose path is in `missing` (the keys of paths without a file), else
-/// that of the last live one. Returns whether records were added.
+/// that of the last live one. While a live record was made here, those of a backup are not looked at. Returns whether
+/// records were added.
 fn adopt(records: &mut Vec<Value>, path: &str, fingerprint: Fingerprint, missing: &HashSet<String>) -> bool {
     if has_records(records, path, fingerprint) {
         return false;
     }
-    let of_picture: Vec<Record> = records
+    let mut of_picture: Vec<Record> = records
         .iter()
         .filter_map(parse_record)
         .filter(|record| record.entry.fingerprint == fingerprint)
         .collect();
+    if of_picture.iter().any(|record| !record.imported && !record.removed) {
+        of_picture.retain(|record| !record.imported);
+    }
     let Some(source) = of_picture
         .iter()
         .rev()
@@ -330,6 +338,7 @@ fn edit_record(
     let before = fields.clone();
     edit(fields, record)?;
     if *fields != before {
+        fields.remove(IMPORTED);
         let item = records.remove(index);
         records.push(item);
     }
@@ -438,6 +447,91 @@ fn transfer(records: &mut Vec<Value>, from: &str, to: &str, keep: bool) -> bool 
         });
     }
     added
+}
+
+/// What a record holds apart from where it is, its id and whether it was removed.
+fn words_of(item: &Value) -> Value {
+    let mut item = item.clone();
+    if let Some(fields) = item.as_object_mut() {
+        for key in [PATH, ID, REMOVED, IMPORTED] {
+            fields.remove(key);
+        }
+    }
+    item
+}
+
+/// For a restore of a backup: the live records of `theirs` that `records` does not hold at their (mapped) path are
+/// added, under a new id where theirs is taken by another. A record removed here stays removed. Returns the added
+/// records, marked `imported`, and the paths of those that could not be added. The added ones are put first: the order
+/// of the array says which records changed last ([`adopt`], [`carry`]), and those are the local ones.
+pub(super) fn merge_records(
+    records: &mut Vec<Value>,
+    theirs: &[Value],
+    map: &dyn Fn(&str) -> String,
+) -> (Vec<Value>, Vec<String>) {
+    let mut added = Vec::new();
+    let mut skipped = Vec::new();
+    for item in theirs {
+        let Some(record) = parse_record(item) else {
+            skipped.push(item.get(PATH).and_then(Value::as_str).map(map).unwrap_or_default());
+            continue;
+        };
+        if record.removed {
+            continue;
+        }
+        let path = map(&record.entry.path);
+        let key = ignore_case_key(&path);
+        let mut item = item.clone();
+        set_path(&mut item, &path);
+        let words = words_of(&item);
+        let picture = raw_picture(&item);
+        let same_place =
+            |other: &Value| raw_picture(other) == picture && raw_key(other).as_deref() == Some(key.as_str());
+        if records
+            .iter()
+            .any(|other| same_place(other) && words_of(other) == words)
+        {
+            continue;
+        }
+        if live_count(records, &key, record.entry.fingerprint) >= MAX_VERSIONS {
+            skipped.push(path);
+            continue;
+        }
+        // The same id of the picture at another path stands for the same version only with the same content.
+        let taken = records.iter().any(|other| {
+            raw_picture(other) == picture
+                && raw_id(other) == Some(record.id)
+                && (same_place(other) || words_of(other) != words)
+        });
+        if taken {
+            let free = picture.as_ref().and_then(|picture| next_id(records, picture));
+            let Some((free, fields)) = free.zip(item.as_object_mut()) else {
+                skipped.push(path);
+                continue;
+            };
+            fields.insert(ID.into(), free.into());
+        }
+        if let Some(fields) = item.as_object_mut() {
+            fields.insert(IMPORTED.into(), true.into());
+        }
+        records.push(item.clone());
+        added.push(item);
+    }
+    records.rotate_right(added.len());
+    (added, skipped)
+}
+
+/// The version records of the object of an `edits.json`.
+pub(super) fn records(fields: &Map<String, Value>) -> Result<&[Value], StoreError> {
+    match fields.get(VERSIONS) {
+        None => Ok(&[]),
+        Some(Value::Array(records)) => Ok(records),
+        Some(_) => Err(StoreError::Newer),
+    }
+}
+
+pub(super) fn put_records(fields: &mut Map<String, Value>, records: Vec<Value>) {
+    fields.insert(VERSIONS.into(), records.into());
 }
 
 /// The path and fingerprint of every version that is not removed.
