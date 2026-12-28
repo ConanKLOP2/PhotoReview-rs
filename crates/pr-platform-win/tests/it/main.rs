@@ -38,6 +38,7 @@ mod explorer_com_interop;
 mod explorer_order_provider;
 mod explorer_window_selector;
 mod export_dng;
+mod export_gainmap;
 mod filtered_listing;
 mod forward_client;
 mod g19_golden_startup;
