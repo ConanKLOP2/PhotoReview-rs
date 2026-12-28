@@ -62,6 +62,7 @@ mod exif_summary;
 mod factory;
 mod fallback;
 mod golden_disk_cache;
+mod gps;
 mod histogram;
 mod imaging_mutation_killers;
 mod jpeg_coefficients;

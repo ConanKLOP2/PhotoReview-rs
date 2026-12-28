@@ -17,6 +17,7 @@ mod dng_reader_golden;
 mod header_source;
 mod jpeg_probe;
 mod jpeg_probe_adversarial;
+mod location;
 mod metadata_reader;
 mod mut2_n4_reader_proofs;
 mod mut2_n4_selector_proofs;

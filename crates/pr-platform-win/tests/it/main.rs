@@ -114,6 +114,7 @@ mod wic_export_png;
 mod wic_imaging_twins_embedded;
 mod wic_imaging_twins_preview;
 mod wic_imaging_twins_thumbnail;
+mod wic_location;
 mod wic_preview_service_broken_entry;
 mod wic_repair1;
 mod wic_watermark;
