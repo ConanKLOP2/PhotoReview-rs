@@ -407,6 +407,7 @@ dependencies = [
  "pr-l10n",
  "pr-perf",
  "pr-test-support",
+ "roxmltree",
  "serde_json",
  "windows",
  "windows-core",

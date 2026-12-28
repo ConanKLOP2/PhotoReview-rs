@@ -45,4 +45,6 @@ windows-numerics = { workspace = true }
 
 [dev-dependencies]
 pr-test-support.workspace = true
+# Parses the XMP written by `wic/export_gainmap.rs`.
+roxmltree.workspace = true
 serde_json.workspace = true

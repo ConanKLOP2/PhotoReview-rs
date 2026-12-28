@@ -179,4 +179,11 @@ Copyright (c) 2005 Adobe Systems Incorporated, licensed under MIT license
 ```
 
 
+## Gain Map (HDR JPEG)
+
+This product includes Gain Map technology under license by Adobe.
+
+- **Format:** Ultra HDR 1.1 (https://developer.android.com/media/platform/hdr-image-format).
+- **Reference:** the Multi-Picture Format index is laid out as in libultrahdr (https://github.com/google/libultrahdr, Apache License 2.0 or MIT); no libultrahdr code is included.
+
 Rust packaging review: adapted read-only from C# 7eaee2a2. Cargo dependency licence audit is separate. The TurboJPEG BSD summary above is not a substitute for the complete upstream IJG/zlib texts; P-55 blocks publication until those are reviewed and staged.

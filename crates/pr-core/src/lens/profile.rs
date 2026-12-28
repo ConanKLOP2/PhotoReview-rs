@@ -59,6 +59,12 @@ impl LensProfile {
         self.falloff = self.falloff.or(other.falloff);
     }
 
+    /// The same profile without its corner light: only what moves pixels.
+    #[must_use]
+    pub fn without_vignetting(self) -> Self {
+        Self { falloff: None, ..self }
+    }
+
     pub fn has_distortion(&self) -> bool {
         self.distortion.is_some()
     }
