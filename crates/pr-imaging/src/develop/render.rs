@@ -45,6 +45,7 @@ use pr_core::sync::CancelToken;
 use crate::pixels::{BYTES_PER_PIXEL, PixelBuffer, PixelBufferError, PixelLayout};
 
 use super::analysis::{Analysis, AnalysisError, Haze, PLANE_LONG_SIDE, TEXTURE_MIN_LONG_SIDE, TextureBand};
+use super::calibrate::CalibrationTable;
 use super::color::{ColorTable, apply_color};
 use super::detail::DetailPlan;
 use super::geometry::{Positions, SourceRun};
@@ -191,10 +192,12 @@ struct Place<'a> {
     at: &'a SourceRun,
 }
 
-/// What is done to every pixel by itself: the tone tables (or the wide stage), the mix, the colour, the grading, then
-/// the vignette.
+/// What is done to every pixel by itself: the calibration, the tone tables (or the wide stage), the mix, the colour, the
+/// grading, then the vignette.
 #[derive(Clone, Copy)]
 struct Painter<'a> {
+    /// Comes before the tone.
+    calibration: Option<&'a CalibrationTable>,
     lut: &'a ToneLut,
     /// Replaces `lut`.
     wide: Option<Wide<'a>>,
@@ -527,6 +530,8 @@ fn finish(buffer: &mut PixelBuffer, plan: &Plan, cancel: &CancelToken) -> Result
         }
         let lut = ToneLut::identity();
         let painter = Painter {
+            // The pixels are calibrated already.
+            calibration: None,
             lut: &lut,
             wide: None,
             mix: None,
@@ -550,6 +555,7 @@ fn finish(buffer: &mut PixelBuffer, plan: &Plan, cancel: &CancelToken) -> Result
 
 /// What a [`Look`] asks of one picture.
 struct Plan {
+    calibration: Option<CalibrationTable>,
     table: ToneLut,
     /// With presence, corner light, masks or a local stage: every pixel is painted through the stages and these curves.
     wide: Option<WideLut>,
@@ -603,6 +609,7 @@ impl Plan {
     /// `Err` when the masks or their ranges cannot be allocated. `cached`: `src` keeps its content, so what the ranges
     /// take from it may be kept, see [`plane_cache`].
     fn of(src: &PixelBuffer, look: &Look, scale: RenderScale, cached: bool) -> Result<Self, PixelBufferError> {
+        let calibration = CalibrationTable::of(&look.develop.calibration);
         let table = ToneLut::from_look(&look.tone, &look.develop);
         let mix = MixTable::of(&look.develop.mix);
         let color = ColorTable::of(&look.develop);
@@ -702,6 +709,7 @@ impl Plan {
         let (across, down) = geometry::turned_size(rect.width, rect.height, shape.turns);
         let vignette = VignetteMap::of(&look.develop.vignette, across, down);
         Ok(Self {
+            calibration,
             table,
             wide,
             masks,
@@ -764,7 +772,8 @@ impl Plan {
                 vibrance,
             });
         let color = self.color.as_ref().filter(|_| local_color.is_none());
-        let paints = !self.table.is_identity()
+        let paints = self.calibration.is_some()
+            || !self.table.is_identity()
             || wide.is_some()
             || self.mix.is_some()
             || color.is_some()
@@ -772,6 +781,7 @@ impl Plan {
             || self.grade.is_some()
             || vignette.is_some();
         paints.then_some(Painter {
+            calibration: self.calibration.as_ref(),
             lut: &self.table,
             wide,
             mix: self.mix.as_ref(),
@@ -958,6 +968,7 @@ pub fn render_edit(
 /// A new buffer holding `src` mapped through `lut`, even when `lut` is the identity.
 pub fn render_with_lut(src: &PixelBuffer, lut: &ToneLut) -> Result<PixelBuffer, PixelBufferError> {
     let painter = Painter {
+        calibration: None,
         lut,
         wide: None,
         mix: None,
@@ -1127,6 +1138,11 @@ fn paint_wide(
         let colours = &mut colours[..count];
         at.fill(first, across, down);
         read_colours(layout, pixels, colours);
+        if let Some(calibration) = painter.calibration {
+            for colour in colours.iter_mut() {
+                *colour = calibration.apply(*colour);
+            }
+        }
         spread(colours, &mut values);
         wide.local.apply_run(across, down, &mut values);
         wide.lut.apply_run(&values, colours);
@@ -1231,8 +1247,9 @@ fn paint_rows(layout: PixelLayout, painter: Painter<'_>, y: usize, at: SourceRun
     }
 }
 
-/// The opaque pixel at `place`, blue first, without a wide stage: the tables, then [`finished`].
+/// The opaque pixel at `place`, blue first, without a wide stage: the calibration, the tables, then [`finished`].
 fn painted(painter: Painter<'_>, place: Place<'_>, bgr: [u8; 3]) -> [u8; 3] {
+    let bgr = painter.calibration.map_or(bgr, |calibration| calibration.apply(bgr));
     let toned = [
         painter.lut.blue[usize::from(bgr[0])],
         painter.lut.green[usize::from(bgr[1])],
@@ -1530,6 +1547,7 @@ mod tests {
         };
         let lut = ToneLut::identity();
         let painter = Painter {
+            calibration: None,
             lut: &lut,
             wide: None,
             mix: None,
