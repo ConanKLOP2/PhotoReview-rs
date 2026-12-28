@@ -39,13 +39,16 @@ impl MainViewModel {
         let previous_raw_full_decode = before.raw_full_decode;
         let previous_sort_mode = before.image_sort_mode_or_default();
         let previous_webp_heic = before.webp_heic_support_enabled;
+        // Rust-only: a slideshow ends before the dialog covers it.
+        let interrupted = self.slideshow_stop_for_dialog();
         // 2. The dialog is modal and synchronous: nothing else can happen while it is open.
         if !self.dialog_service.show_settings_at(target) {
-            return ChangeSet::default();
+            return interrupted;
         }
         // 3. The user saved: a provisional override of a failed save must not hide the new values, then the shared settings apply.
         self.settings.clear_provisional_override();
         let mut result = self.update_folder_title(None);
+        result.merge(interrupted);
         result.merge(self.refresh_overlay());
         let settings = self.settings();
         {

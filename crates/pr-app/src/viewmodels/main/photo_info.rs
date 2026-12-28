@@ -99,10 +99,13 @@ impl MainViewModel {
                 photo_info_texts::prompt_label(code, field, line_breaks),
             )
         });
+        // Rust-only: a slideshow ends before the box covers it.
+        let mut changes = self.slideshow_interrupt();
         let typed = self
             .dialog_service
             .prompt_text_allow_empty(&title, &label, &asked.initial);
-        self.finish_photo_text_prompt(&asked, typed.as_deref())
+        changes.merge(self.finish_photo_text_prompt(&asked, typed.as_deref()));
+        changes
     }
 
     /// The first half of [`prompt_photo_text`](Self::prompt_photo_text): what the box is for, or `None` and what was
@@ -212,9 +215,16 @@ impl MainViewModel {
                 photo_info_texts::prompt_label(code, field, line_breaks),
             )
         });
-        let Some(typed) = self.dialog_service.prompt_text_allow_empty(&title, &label, &initial) else {
-            return ChangeSet::default();
-        };
+        // Rust-only: a slideshow ends before the box covers it.
+        let mut changes = self.slideshow_stop_for_dialog();
+        if let Some(typed) = self.dialog_service.prompt_text_allow_empty(&title, &label, &initial) {
+            changes.merge(self.finish_template_text(field, &old, &initial, &typed));
+        }
+        changes
+    }
+
+    /// The box of [`prompt_template_text`](Self::prompt_template_text) closed with `typed`.
+    fn finish_template_text(&mut self, field: TextField, old: &[String], initial: &str, typed: &str) -> ChangeSet {
         // The box ran a nested message loop.
         if self.is_closed || !self.rating_enabled() {
             return self.show_action_not_run();
@@ -231,7 +241,7 @@ impl MainViewModel {
                 return self.set_failure_status(&text);
             }
         };
-        if values == old {
+        if values.as_slice() == old {
             return ChangeSet::default();
         }
         self.set_metadata_template(field, values);

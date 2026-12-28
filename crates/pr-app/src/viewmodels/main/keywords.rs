@@ -55,9 +55,12 @@ impl MainViewModel {
             let code = ctx.texts.code();
             (keyword_texts::dialog_title(code), keyword_texts::dialog_label(code))
         });
+        // Rust-only: a slideshow ends before the box covers it.
+        let mut changes = self.slideshow_interrupt();
         // Never filled in: the box selects all of its text, so typing would replace a list.
         let typed = self.dialog_service.prompt_text(&title, &label, "");
-        self.finish_keyword_prompt(&asked, typed.as_deref())
+        changes.merge(self.finish_keyword_prompt(&asked, typed.as_deref()));
+        changes
     }
 
     /// The first half of [`prompt_keywords`](Self::prompt_keywords): what the box is for, or `None` and what was told.

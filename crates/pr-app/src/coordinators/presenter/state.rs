@@ -977,6 +977,11 @@ impl ImagePresenter {
         self.develop.busy()
     }
 
+    /// Rust-only: an edit of the photo on screen is being looked up or rendered.
+    pub fn is_developing_current(&self) -> bool {
+        self.develop.busy_with_current()
+    }
+
     // ---- commands ----
 
     /// C# `ClearPresentation()`: `current_navigation_path = None`, `current_photo_info = None`, `info_while_original_shown = None`, `zoom_detail.reset()` (apply effects),

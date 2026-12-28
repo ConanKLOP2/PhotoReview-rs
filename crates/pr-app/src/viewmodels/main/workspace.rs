@@ -438,6 +438,7 @@ impl MainViewModel {
             WorkspaceView::Compare => self.show_two_photos(),
         };
         result.workspace = true;
+        self.slideshow_view_changed(&mut result);
         result
     }
 
@@ -457,7 +458,9 @@ impl MainViewModel {
                 }
                 self.forget_develop_wish();
                 if self.deferred.is_empty() {
-                    return self.enter_develop();
+                    let mut result = self.enter_develop();
+                    self.slideshow_view_changed(&mut result);
+                    return result;
                 }
                 // Keys still wait to move on: Develop waits behind them, for the photo they lead to.
                 let folder_epoch = self.folder_load_epoch;
@@ -467,6 +470,7 @@ impl MainViewModel {
             }
         };
         result.workspace = true;
+        self.slideshow_view_changed(&mut result);
         result
     }
 

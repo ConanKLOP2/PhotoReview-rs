@@ -231,6 +231,7 @@ impl MainViewModel {
                 include_capture_group_in_compare: enable,
             }));
         }
+        self.slideshow_view_changed(&mut result);
         result
     }
 
@@ -390,7 +391,9 @@ impl MainViewModel {
         if self.survey_candidates(None).is_empty() {
             return self.show_survey_needs_two();
         }
-        self.open_survey()
+        let mut result = self.open_survey();
+        self.slideshow_view_changed(&mut result);
+        result
     }
 
     /// The status line for fewer than two photos; it names the mark key only while that key marks.
