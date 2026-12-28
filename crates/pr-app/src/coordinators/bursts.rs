@@ -1,22 +1,26 @@
 //! Rust-only, no C# counterpart (ADR-D-2026-12-27-bursts): the runs of photos taken in a row, and the worker that reads
 //! when each listed photo was taken. All on this PC: nothing is sent, stored or written.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pr_core::catalog::natural_cmp::compare_natural;
 use pr_core::catalog::types::get_extension;
 use pr_core::file_actions::rename::PathKeyMap;
 use pr_core::sync::CancelToken;
-use pr_core::text::dotnet_path::get_file_name;
+use pr_core::text::dotnet_path::{get_directory_name_raw, get_file_name};
 use pr_core::text::ignore_case_key;
 use pr_core::time::DateTimeUtc;
 
 use crate::coordinators::metadata_index::{CheckedMetadataSource, GATE_SLICE, PreloadGate};
 use crate::coordinators::zoom_detail::BackgroundRunner;
 
-/// The longest step between two shots of one run: 2 s in .NET ticks. Capture times have a resolution of 1 s here.
-pub const MAX_GAP_TICKS: i64 = 20_000_000;
+/// The choices for the longest step between two shots of one run. Capture times have a resolution of 1 s here.
+pub const GAP_SECONDS: [u32; 4] = [1, 2, 5, 10];
+
+pub const DEFAULT_GAP_SECONDS: u32 = 2;
+
+const TICKS_PER_SECOND: i64 = 10_000_000;
 
 /// Shots a run needs.
 pub const MIN_RUN: usize = 2;
@@ -59,8 +63,10 @@ struct Frame {
     readable: usize,
 }
 
-/// Groups `photos` (in list order). Files of one folder with the same base name are one shot.
-pub fn group(photos: &[BurstPhoto]) -> Grouped {
+/// Groups `photos` (in list order). Files of one folder with the same base name are one shot. A run goes on while the
+/// next shot of the same camera follows within `gap_seconds`.
+pub fn group(photos: &[BurstPhoto], gap_seconds: u32) -> Grouped {
+    let gap = i64::from(gap_seconds) * TICKS_PER_SECOND;
     let mut frames: Vec<Frame> = Vec::new();
     let mut by_key: HashMap<String, usize> = HashMap::new();
     for photo in photos {
@@ -105,7 +111,7 @@ pub fn group(photos: &[BurstPhoto]) -> Grouped {
     for (camera, time, files) in timed {
         let follows = last
             .as_ref()
-            .is_some_and(|(before, at)| *before == camera && time.ticks().saturating_sub(at.ticks()) <= MAX_GAP_TICKS);
+            .is_some_and(|(before, at)| *before == camera && time.ticks().saturating_sub(at.ticks()) <= gap);
         match runs.last_mut().filter(|_| follows) {
             Some(run) => run.frames.push(files),
             None => runs.push(BurstRun {
@@ -129,10 +135,48 @@ fn first_name(files: &[String]) -> &str {
     files.first().map_or("", |path| get_file_name(path))
 }
 
+/// The stacks the `runs` make: each run cut by folder, a part kept when it has [`MIN_RUN`] shots, its members in the
+/// order taken. `entry_of` gives the listed photo of a file, `None` when the file is not to be stacked.
+pub fn stack_parts(runs: &[BurstRun], entry_of: &dyn Fn(&str) -> Option<String>) -> Vec<Vec<String>> {
+    let mut parts = Vec::new();
+    let mut taken = HashSet::new();
+    for run in runs {
+        // Folder key, members, shots.
+        let mut folders: Vec<(String, Vec<String>, usize)> = Vec::new();
+        for frame in &run.frames {
+            let mut counted = HashSet::new();
+            for entry in frame.iter().filter_map(|file| entry_of(file)) {
+                if !taken.insert(ignore_case_key(&entry)) {
+                    continue;
+                }
+                let folder = ignore_case_key(get_directory_name_raw(&entry));
+                let at = folders.iter().position(|part| part.0 == folder).unwrap_or_else(|| {
+                    folders.push((folder, Vec::new(), 0));
+                    folders.len() - 1
+                });
+                folders[at].1.push(entry);
+                if counted.insert(at) {
+                    folders[at].2 += 1;
+                }
+            }
+        }
+        parts.extend(
+            folders
+                .into_iter()
+                .filter(|(_, _, shots)| *shots >= MIN_RUN)
+                .map(|(_, members, _)| members),
+        );
+    }
+    parts
+}
+
 /// What a finished read found.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BurstsFound {
+    /// With [`DEFAULT_GAP_SECONDS`].
     pub grouped: Grouped,
+    /// The photos with what was read of them: another gap regroups them without reading a file.
+    pub photos: Vec<BurstPhoto>,
     /// Photos whose file could not be read, by the path they were listed with.
     pub unreadable: Vec<String>,
 }
@@ -188,7 +232,8 @@ pub fn read_bursts(
         }
     }
     Some(BurstsFound {
-        grouped: group(&photos),
+        grouped: group(&photos, DEFAULT_GAP_SECONDS),
+        photos,
         unreadable,
     })
 }

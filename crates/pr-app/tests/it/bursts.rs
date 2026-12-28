@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pr_app::coordinators::bursts::{BurstDeps, BurstPhoto, group, read_bursts};
+use pr_app::coordinators::bursts::{BurstDeps, BurstPhoto, DEFAULT_GAP_SECONDS, group, read_bursts};
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditSource, render_platform_image};
 use pr_app::coordinators::metadata_index::{CheckedMetadataSource, MetadataSource, PreloadGate};
 use pr_app::input::primitives::{PointD, RectD};
@@ -52,7 +52,11 @@ fn photo(path: &str, camera: &str, seconds: Option<i64>) -> BurstPhoto {
 
 /// The files of each shot of each run.
 fn runs(photos: &[BurstPhoto]) -> Vec<Vec<Vec<String>>> {
-    group(photos).runs.into_iter().map(|run| run.frames).collect()
+    group(photos, DEFAULT_GAP_SECONDS)
+        .runs
+        .into_iter()
+        .map(|run| run.frames)
+        .collect()
 }
 
 fn frames(names: &[&[&str]]) -> Vec<Vec<String>> {
@@ -106,7 +110,8 @@ fn equal_times_are_in_natural_name_order() {
 fn a_shot_without_a_time_is_never_grouped_and_is_counted() {
     let mut unreadable = photo("c.jpg", "X", None);
     unreadable.unreadable = true;
-    let grouped = group(&[photo("a.jpg", "X", Some(0)), photo("b.jpg", "X", None), unreadable]);
+    let photos = [photo("a.jpg", "X", Some(0)), photo("b.jpg", "X", None), unreadable];
+    let grouped = group(&photos, DEFAULT_GAP_SECONDS);
     assert!(grouped.runs.is_empty());
     assert_eq!(grouped.without_time, 1);
 }
@@ -126,7 +131,7 @@ fn the_files_of_one_shot_are_one_frame_with_the_first_time_there_is() {
             &[r"D:\p\b.jpg", r"D:\p\B.cr2"]
         ])]
     );
-    assert_eq!(group(&photos).without_time, 0);
+    assert_eq!(group(&photos, DEFAULT_GAP_SECONDS).without_time, 0);
     // Two files of one shot are not a run, and the same name in another folder is another shot.
     assert!(runs(&photos[..2]).is_empty());
     let elsewhere = [photo(r"D:\p\a.jpg", "X", Some(0)), photo(r"D:\q\a.jpg", "X", Some(1))];
@@ -524,6 +529,20 @@ fn a_run_follows_a_rename_and_loses_what_is_deleted_until_undo() {
     rig.env.vm.undo();
     rig.env.settle();
     assert_eq!(rig.rows(), [2]);
+}
+
+#[test]
+fn another_gap_after_a_rename_groups_the_photo_by_its_new_name() {
+    let mut rig = Rig::new(&[("b.jpg", Some(0)), ("c.jpg", Some(1)), ("d.jpg", Some(2))]);
+    rig.find();
+    rig.env.vm.rename_current("zz");
+    rig.env.settle();
+
+    rig.env.vm.set_burst_gap(5);
+    rig.env.settle();
+
+    assert_eq!(rig.rows(), [3]);
+    assert_eq!(rig.result().rows[0].names, "zz.jpg, c.jpg, d.jpg");
 }
 
 #[test]

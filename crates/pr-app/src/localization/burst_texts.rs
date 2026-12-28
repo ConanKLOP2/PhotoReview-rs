@@ -72,6 +72,41 @@ pub fn note(code: &str) -> String {
     )
 }
 
+pub fn gap(code: &str, seconds: u32) -> String {
+    pick(code, || format!("{seconds} s"), || format!("{seconds} giây"))
+}
+
+pub fn gap_tip(code: &str) -> String {
+    fixed(
+        code,
+        "The longest pause between two shots of one burst.",
+        "Khoảng nghỉ dài nhất giữa hai ảnh của một loạt.",
+    )
+}
+
+pub fn stack_all(code: &str) -> String {
+    fixed(code, "Stack the bursts", "Gộp các chuỗi thành stack")
+}
+
+pub fn stacked(code: &str, stacks: usize) -> String {
+    pick(
+        code,
+        || {
+            let noun = if stacks == 1 { "stack" } else { "stacks" };
+            format!("Made {stacks} {noun}.")
+        },
+        || format!("Đã tạo {stacks} stack."),
+    )
+}
+
+pub fn nothing_to_stack(code: &str) -> String {
+    fixed(
+        code,
+        "There is no burst left to stack.",
+        "Không còn chuỗi nào để gộp thành stack.",
+    )
+}
+
 pub fn hidden_by_filter(code: &str) -> String {
     fixed(
         code,
