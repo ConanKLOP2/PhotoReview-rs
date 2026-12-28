@@ -52,6 +52,7 @@ mod mut7_wic_decoder_proofs;
 mod owned_copy;
 mod physical_memory;
 mod preview_cache_wic;
+mod print_spool;
 mod rc_dialogs_startup_dialogs;
 mod recycle_bin_contract;
 mod recycle_eligibility;
