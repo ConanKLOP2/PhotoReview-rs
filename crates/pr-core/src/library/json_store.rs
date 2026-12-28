@@ -33,7 +33,7 @@ const LOCK_RETRY: Duration = Duration::from_millis(10);
 pub const LOCK_HANDOVER: Duration = Duration::from_millis(20);
 const _: () = assert!(LOCK_HANDOVER.as_millis() > LOCK_RETRY.as_millis());
 /// A larger file is not one of ours.
-const MAX_BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug)]
 pub enum StoreError {

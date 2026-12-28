@@ -20,6 +20,7 @@ use serde_json::{Map, Value};
 use super::json_store::{JsonStore, StoreError};
 use crate::abstractions::FileSystem;
 use crate::file_actions::rename::PathKeyMap;
+use crate::output::app_backup::StoreMerge;
 use crate::text::dotnet_path::get_directory_name;
 use crate::text::ignore_case_key;
 
@@ -172,6 +173,63 @@ fn collapse(stored: &mut [Stored], collapsed: bool, which: impl Fn(&Stack) -> bo
     changed
 }
 
+/// For a restore of a backup: a stack that shares no photo with one here is added as it is; one that shares photos with
+/// one stack gives that stack its other photos, below the ones it has. One that shares photos with several is a
+/// conflict and changes nothing.
+pub(crate) fn merge_backup(
+    fields: &mut Map<String, Value>,
+    incoming: &Map<String, Value>,
+    map: &dyn Fn(&str) -> String,
+) -> Result<StoreMerge, StoreError> {
+    let theirs = parse(incoming)?;
+    let mut ours = parse(fields)?;
+    let mut merge = StoreMerge::default();
+    for Stored {
+        mut stack,
+        fields: unknown,
+    } in theirs
+    {
+        let mut seen = HashSet::new();
+        stack.members = stack
+            .members
+            .iter()
+            .map(|member| map(member))
+            .filter(|member| seen.insert(ignore_case_key(member)))
+            .collect();
+        if stack.members.len() < 2 {
+            continue;
+        }
+        let shared: Vec<usize> = ours
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| holds_any(&item.stack, &seen))
+            .map(|(at, _)| at)
+            .collect();
+        match shared.as_slice() {
+            [] => {
+                ours.push(Stored { stack, fields: unknown });
+                merge.added += 1;
+            }
+            &[at] => {
+                if let Some(item) = ours.get_mut(at) {
+                    let present = keys(&item.stack.members);
+                    for member in stack.members {
+                        if !present.contains(&ignore_case_key(&member)) {
+                            item.stack.members.push(member);
+                            merge.added += 1;
+                        }
+                    }
+                }
+            }
+            _ => merge.conflicts.extend(stack.members.first().cloned()),
+        }
+    }
+    if merge.added > 0 {
+        put(fields, ours);
+    }
+    Ok(merge)
+}
+
 impl StackStore {
     pub fn new(file_system: Arc<dyn FileSystem>, path: PathBuf) -> Self {
         Self {
@@ -183,6 +241,11 @@ impl StackStore {
     pub fn with_lock_wait(mut self, wait: Duration) -> Self {
         self.store = self.store.with_lock_wait(wait);
         self
+    }
+
+    /// The file itself, for the backup.
+    pub(crate) fn json(&self) -> &JsonStore {
+        &self.store
     }
 
     /// Whether there can be any stack; takes no lock and creates nothing.

@@ -47,7 +47,7 @@ use super::local_store::LocalsKey;
 use super::recipe::{CROP_SIZE_FULL, CropRecipe, DevelopSet, EditRecipe};
 use super::versions;
 use crate::abstractions::{FileSystem, ReadSeek};
-use crate::library::json_store::{JsonStore, StoreError};
+use crate::library::json_store::{JsonStore, MAX_BYTES, StoreError};
 use crate::session::sha256_stream::{PortableSha256Provider, Sha256Provider};
 use crate::text::ignore_case_key;
 
@@ -1182,6 +1182,150 @@ impl<'a> Draft<'a> {
     }
 }
 
+/// What [`merge_backup`] added to `edits.json`, and what it left.
+#[derive(Debug, Default)]
+pub(crate) struct EditsMerge {
+    /// The added entries and version records, as written.
+    pub added: Vec<Value>,
+    pub entries: usize,
+    pub versions: usize,
+    /// Paths where the local edit differs; it stays.
+    pub conflicts: Vec<String>,
+    /// Paths of versions that could not be added.
+    pub skipped: Vec<String>,
+}
+
+/// Whether two entries of one picture say the same. What cannot be read is compared as it is stored.
+fn alike(a: &EditEntry, raw_a: &Value, b: &EditEntry, raw_b: &Value) -> bool {
+    a.recipe == b.recipe
+        && a.locals == b.locals
+        && a.readable == b.readable
+        && (a.readable || raw_a.get(DEVELOP) == raw_b.get(DEVELOP))
+}
+
+/// Merges the object of another `edits.json` into `fields`, paths mapped by `map`. It only adds:
+///
+/// - an entry for a path and picture that has none here; one marked `gone` here stays so;
+/// - no entry for a picture whose live entries here say something else ([`EditsMerge::conflicts`]); with no live one,
+///   the `gone` entries count, since a lookup still answers with them;
+/// - as `gone` where another picture has a live entry at the path;
+/// - the versions, as [`versions::merge_records`] says.
+///
+/// Raw objects are carried, unknown keys and newer `process` values included. Versions that would take a file with
+/// edits of its own past [`versions::MAX_VERSIONED_BYTES`] are left out and listed; into a file without any, the whole
+/// backup fits as far as the store allows. [`StoreError::TooLarge`] when the result would not fit; `fields` is then not
+/// to be written.
+pub(crate) fn merge_backup(
+    fields: &mut Map<String, Value>,
+    incoming: &Map<String, Value>,
+    map: &dyn Fn(&str) -> String,
+) -> Result<EditsMerge, StoreError> {
+    let (their_list, their_entries) = healed(incoming)?;
+    let their_versions = versions::records(incoming)?;
+    let (mut list, ours) = healed(fields)?;
+    let mut records = versions::records(fields)?.to_vec();
+    // The entries as they are here, so that two incoming entries do not count against each other.
+    let book = EditBook::new(ours);
+    let ours_raw = list.clone();
+    let restore = ours_raw.is_empty() && records.is_empty();
+    let mut merged = EditsMerge::default();
+    let mut taken: HashSet<(String, Fingerprint)> = HashSet::new();
+    let mut live: HashSet<String> = book
+        .entries
+        .iter()
+        .filter(|entry| !entry.gone)
+        .map(|entry| ignore_case_key(&entry.path))
+        .collect();
+    // The live ones first, and the newest of a place first: it is the one a lookup answers with.
+    let mut theirs: Vec<(&Value, &EditEntry)> = their_list.iter().zip(&their_entries).rev().collect();
+    theirs.sort_by_key(|(_, entry)| entry.gone);
+    for (item, entry) in theirs {
+        let path = map(&entry.path);
+        let key = ignore_case_key(&path);
+        if !taken.insert((key.clone(), entry.fingerprint)) {
+            continue;
+        }
+        let differs = |index: &usize| {
+            book.entries
+                .get(*index)
+                .zip(ours_raw.get(*index))
+                .is_some_and(|(own, raw)| !alike(own, raw, entry, item))
+        };
+        let of_print = book
+            .by_print
+            .get(&entry.fingerprint)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let at_path = of_print.iter().rev().copied().find(|&index| {
+            book.entries
+                .get(index)
+                .is_some_and(|own| ignore_case_key(&own.path) == key)
+        });
+        if let Some(own) = at_path {
+            if differs(&own) {
+                merged.conflicts.push(path);
+            }
+            continue;
+        }
+        let is_live = |index: &usize| book.entries.get(*index).is_some_and(|own| !own.gone);
+        let any_live = of_print.iter().any(is_live);
+        let conflict = of_print
+            .iter()
+            .any(|index| (!any_live || is_live(index)) && differs(index));
+        if conflict {
+            merged.conflicts.push(path);
+            continue;
+        }
+        let mut item = item.clone();
+        if let Some(object) = item.as_object_mut() {
+            object.insert(PATH.into(), path.into());
+        }
+        if !entry.gone && !live.insert(key) {
+            set_gone(&mut item);
+        }
+        list.push(item.clone());
+        merged.added.push(item);
+        merged.entries += 1;
+    }
+    let (mut added, skipped) = versions::merge_records(&mut records, their_versions, map);
+    merged.skipped = skipped;
+    if merged.added.is_empty() && added.is_empty() {
+        return Ok(merged);
+    }
+    let backups: Vec<Value> = list.iter().filter_map(backup_of).collect();
+    if backups.is_empty() {
+        fields.remove(BACKUP);
+    } else {
+        fields.insert(BACKUP.into(), backups.into());
+    }
+    fields.insert(EDITS.into(), list.into());
+    if !added.is_empty() {
+        versions::put_records(fields, records.clone());
+    }
+    fields.insert("version".into(), VERSION.into());
+    // Measured as the store writes it.
+    let measure = |fields: &Map<String, Value>| -> Result<u64, StoreError> {
+        let text = serde_json::to_string_pretty(fields).map_err(io::Error::other)?;
+        Ok(text.len() as u64)
+    };
+    let mut length = measure(fields)?;
+    if !added.is_empty() && !restore && length > versions::MAX_VERSIONED_BYTES as u64 {
+        // The entries alone then. The added records are the first ones.
+        records.drain(..added.len().min(records.len()));
+        versions::put_records(fields, records);
+        let paths = added.iter().filter_map(|item| item.get(PATH).and_then(Value::as_str));
+        merged.skipped.extend(paths.map(str::to_owned));
+        added.clear();
+        length = measure(fields)?;
+    }
+    if length > MAX_BYTES {
+        return Err(StoreError::TooLarge);
+    }
+    merged.versions = added.len();
+    merged.added.append(&mut added);
+    Ok(merged)
+}
+
 pub struct EditStore {
     pub(super) store: JsonStore,
     pub(super) file_system: Arc<dyn FileSystem>,
@@ -1208,6 +1352,11 @@ impl EditStore {
     pub fn with_lock_wait(mut self, wait: Duration) -> Self {
         self.store = self.store.with_lock_wait(wait);
         self
+    }
+
+    /// The file itself, for the backup.
+    pub(crate) fn json(&self) -> &JsonStore {
+        &self.store
     }
 
     /// With no file this takes no lock and creates nothing.
