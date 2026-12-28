@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use pr_ai::protocol::{Frame, Kind, RunRequest, Tensor, TensorData};
 use pr_ai::upscale::{INPUT_SIDE, OUTPUT_SIDE};
-use pr_app::coordinators::ai::AiMemory;
+use pr_app::coordinators::ai::{AI_STATE_FILE, AiAdapter, AiMemory};
 use pr_app::coordinators::export::{
     ExportEdit, ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported, JpegExporter, Upscale,
     UpscaleFailure,
@@ -324,12 +324,36 @@ fn every_picture_of_one_photo_is_enlarged_by_itself() {
 
 type Seen = Arc<Mutex<Vec<RunRequest>>>;
 
+/// What a request for the graphics card ends in.
+#[derive(Clone, Default)]
+enum OnCard {
+    #[default]
+    Answers,
+    Ends(Outcome),
+    /// An answer that is not a number.
+    Nonsense,
+    /// The export is cancelled while the card is lost.
+    Cancels(CancelToken),
+}
+
 /// Answers each tile with its pixels repeated four times each way.
-struct Worker(Seen);
+struct Worker(Seen, OnCard);
 
 impl AiWorker for Worker {
     fn run(&mut self, request: &Frame, _limit: Duration) -> Outcome {
-        lock(&self.0).push(serde_json::from_str(&request.text).expect("a run request"));
+        let asked: RunRequest = serde_json::from_str(&request.text).expect("a run request");
+        let on_card = !asked.cpu;
+        lock(&self.0).push(asked);
+        if on_card {
+            match &self.1 {
+                OnCard::Answers | OnCard::Nonsense => {}
+                OnCard::Ends(outcome) => return outcome.clone(),
+                OnCard::Cancels(cancel) => {
+                    cancel.cancel();
+                    return Outcome::DeviceLost;
+                }
+            }
+        }
         let TensorData::F32(data) = &request.tensors[0].data else {
             return Outcome::Failed("not floats".to_owned());
         };
@@ -340,6 +364,9 @@ impl AiWorker for Worker {
                     out.push(plane[y / 4 * INPUT_SIDE + x / 4]);
                 }
             }
+        }
+        if on_card && matches!(self.1, OnCard::Nonsense) {
+            out.fill(f32::NAN);
         }
         let side = u32::try_from(OUTPUT_SIDE).expect("side");
         Outcome::Done(Frame {
@@ -366,10 +393,21 @@ struct Rig {
     seen: Seen,
     started: Arc<AtomicUsize>,
     // Removed last.
-    _root: TempRoot,
+    root: TempRoot,
+}
+
+fn card() -> AiAdapter {
+    AiAdapter {
+        name: "card".to_owned(),
+        driver: "1".to_owned(),
+    }
 }
 
 fn rig(installed: bool, free: u64) -> Rig {
+    rig_with(installed, free, None, OnCard::Answers)
+}
+
+fn rig_with(installed: bool, free: u64, adapter: Option<AiAdapter>, on_card: OnCard) -> Rig {
     let root = TempRoot::new("ai-upscale");
     let model = ModelFile {
         id: "upscale".to_owned(),
@@ -403,10 +441,10 @@ fn rig(installed: bool, free: u64) -> Rig {
             })
         }),
         disk: Box::new(|_| None),
-        adapter: Box::new(|_: &CancelToken| None),
+        adapter: Box::new(move |_: &CancelToken| adapter.clone()),
         start: Box::new(move || {
             count.fetch_add(1, Ordering::SeqCst);
-            Ok(Box::new(Worker(log.clone())) as Box<dyn AiWorker>)
+            Ok(Box::new(Worker(log.clone(), on_card.clone())) as Box<dyn AiWorker>)
         }),
         threads: 3,
     };
@@ -414,7 +452,7 @@ fn rig(installed: bool, free: u64) -> Rig {
         engine: WorkerAiEngine::new(root.path().to_path_buf(), store, system),
         seen,
         started,
-        _root: root,
+        root,
     }
 }
 
@@ -425,7 +463,7 @@ fn enlarge(rig: &Rig) -> Result<Vec<u8>, ExportFailure> {
 }
 
 #[test]
-fn the_engine_asks_the_processor_and_ends_its_worker_after_each_picture() {
+fn without_an_adapter_the_engine_asks_the_processor_and_ends_its_worker_after_each_picture() {
     let rig = rig(true, u64::MAX);
     assert!(rig.engine.is_installed());
 
@@ -453,4 +491,82 @@ fn a_missing_model_or_too_little_memory_is_said_before_a_worker_starts() {
 
     assert_eq!(missing.started.load(Ordering::SeqCst), 0);
     assert_eq!(full.started.load(Ordering::SeqCst), 0);
+}
+
+/// For each request since the last call, whether it was for the processor.
+fn processors(rig: &Rig) -> Vec<bool> {
+    lock(&rig.seen).drain(..).map(|request| request.cpu).collect()
+}
+
+#[test]
+fn a_known_card_enlarges() {
+    let rig = rig_with(true, u64::MAX, Some(card()), OnCard::Answers);
+
+    assert_eq!(enlarge(&rig), Ok(nearest(2)));
+
+    assert_eq!(processors(&rig), [false]);
+}
+
+#[test]
+fn a_picture_that_fails_on_the_card_is_made_on_the_processor_and_a_lost_card_is_not_asked_again() {
+    // A lost device and a timeout are first asked again in a new worker.
+    for (on_card, attempts) in [
+        (OnCard::Ends(Outcome::DeviceLost), 2),
+        (OnCard::Ends(Outcome::TimedOut), 2),
+        (OnCard::Ends(Outcome::Crashed(1)), 1),
+        (OnCard::Nonsense, 1),
+    ] {
+        let rig = rig_with(true, u64::MAX, Some(card()), on_card);
+        let mut expected = vec![false; attempts];
+        expected.push(true);
+
+        assert_eq!(enlarge(&rig), Ok(nearest(2)));
+        assert_eq!(processors(&rig), expected);
+
+        assert_eq!(enlarge(&rig), Ok(nearest(2)));
+        assert_eq!(processors(&rig), [true]);
+        // The state of noise reduction is left as it was.
+        assert!(!rig.root.path().join(AI_STATE_FILE).exists());
+    }
+}
+
+#[test]
+fn another_failure_on_the_card_is_not_remembered() {
+    let rig = rig_with(true, u64::MAX, Some(card()), OnCard::Ends(Outcome::OutOfMemory));
+
+    for _ in 0..2 {
+        assert_eq!(enlarge(&rig), Ok(nearest(2)));
+        assert_eq!(processors(&rig), [false, true]);
+    }
+}
+
+#[test]
+fn a_cancel_or_a_damaged_model_does_not_go_to_the_processor() {
+    let cancel = CancelToken::new();
+    let canceled = rig_with(true, u64::MAX, Some(card()), OnCard::Cancels(cancel.clone()));
+    let result = canceled
+        .engine
+        .enlarge(&source_picture(), Upscale::X2, &cancel, &|_| {});
+    assert!(matches!(result, Err(ExportFailure::Canceled)));
+    assert_eq!(processors(&canceled), [false]);
+
+    let damaged = rig_with(true, u64::MAX, Some(card()), OnCard::Ends(Outcome::ModelRefused));
+    assert!(matches!(
+        enlarge(&damaged),
+        Err(ExportFailure::Upscale(UpscaleFailure::Model(_)))
+    ));
+    assert_eq!(processors(&damaged), [false]);
+}
+
+#[test]
+fn a_card_noted_as_unusable_is_not_used() {
+    let rig = rig_with(true, u64::MAX, Some(card()), OnCard::Answers);
+    let state = rig.root.path().join(AI_STATE_FILE);
+    let noted = r#"{"unusable":[{"adapter":"card","driver":"1"}]}"#;
+    std::fs::write(&state, noted).expect("write");
+
+    assert_eq!(enlarge(&rig), Ok(nearest(2)));
+
+    assert_eq!(processors(&rig), [true]);
+    assert_eq!(std::fs::read_to_string(&state).expect("read"), noted);
 }
