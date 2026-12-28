@@ -983,6 +983,11 @@ impl ImagePresenter {
         self.take_changes()
     }
 
+    /// Rust-only (B2): a merged backup added edits to the store.
+    pub fn stored_edits_added(&mut self) {
+        self.develop.stored_edits_added();
+    }
+
     /// Rust-only (W10): shows the photo on screen with `look` instead of its own, or (`None`) with its own again. Only the
     /// screen: `window_look`, the save and the export do not see it. A change of the photo drops it.
     pub fn set_display_look(&mut self, look: Option<EditLook>) -> PresenterChanges {

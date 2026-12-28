@@ -22,8 +22,10 @@ use pr_core::library::query::{MatchMode, Query, Rule};
 use pr_core::library::searches::{SavedSearch, Scope, SearchEntry, SearchStore};
 use pr_core::library::stacks::StackStore;
 use pr_core::output::app_backup::{
-    BackupError, MergeReport, Part, PartFailure, PartReport, PrefixChange, apply, export, plan,
+    BackupError, MergeReport, Part, PartFailure, PartReport, PrefixChange, apply, apply_cancellable, export,
+    export_cancellable, plan,
 };
+use pr_core::sync::CancelToken;
 use pr_core::time::DateTimeUtc;
 use pr_test_support::TempRoot;
 use serde_json::{Value, json};
@@ -462,6 +464,8 @@ struct Sweeping {
     /// A file whose reads are counted.
     watched: PathBuf,
     watched_reads: AtomicUsize,
+    /// Cancelled at the first write.
+    cancel_on_write: Option<CancelToken>,
 }
 
 impl FileSystem for Sweeping {
@@ -498,6 +502,9 @@ impl FileSystem for Sweeping {
         PhysicalFileSystem.open_append(path, durable)
     }
     fn write_all_text_atomic(&self, path: &Path, text: &str, durable: bool) -> io::Result<()> {
+        if let Some(cancel) = &self.cancel_on_write {
+            cancel.cancel();
+        }
         PhysicalFileSystem.write_all_text_atomic(path, text, durable)
     }
     fn read_all_text(&self, path: &Path) -> io::Result<String> {
@@ -527,6 +534,7 @@ fn files_swept_between_their_copy_and_the_write_of_the_edits_are_put_back() {
         reads: AtomicUsize::new(0),
         watched: PathBuf::new(),
         watched_reads: AtomicUsize::new(0),
+        cancel_on_write: None,
     });
     let file_system: Arc<dyn FileSystem> = sweeping.clone();
     // With a file here, the dry run reads it once and the change a second time.
@@ -553,6 +561,7 @@ fn the_backup_is_not_read_again_under_the_lock_for_files_that_are_there() {
         reads: AtomicUsize::new(0),
         watched: folder.join("edit-locals").join(format!("{}.json", key.to_hex())),
         watched_reads: AtomicUsize::new(0),
+        cancel_on_write: None,
     });
     let file_system: Arc<dyn FileSystem> = counting.clone();
     let planned = plan(&disk(), &b.paths, &folder, None).expect("plan");
@@ -708,4 +717,48 @@ fn versions_past_12_mib_are_restored_to_an_empty_profile_and_listed_beside_local
     assert_eq!(edits.failed, None);
     assert_eq!((edits.added, edits.versions), (2, 0));
     assert_eq!(edits.skipped, [ONE]);
+}
+
+#[test]
+fn a_cancelled_export_leaves_no_folder_of_its_own() {
+    let root = TempRoot::new("backup");
+    let a = Profile::new(&root, "a");
+    a.fill();
+    let chosen = root.path().join("chosen");
+    fs::create_dir_all(&chosen).expect("chosen");
+    fs::write(chosen.join("theirs.txt"), b"kept").expect("theirs");
+    let cancel = CancelToken::new();
+    let cancelling: Arc<dyn FileSystem> = Arc::new(Sweeping {
+        edits: PathBuf::new(),
+        doomed: Vec::new(),
+        reads: AtomicUsize::new(0),
+        watched: PathBuf::new(),
+        watched_reads: AtomicUsize::new(0),
+        cancel_on_write: Some(cancel.clone()),
+    });
+
+    let result = export_cancellable(&cancelling, &a.paths, &chosen, now(), &cancel);
+
+    assert!(matches!(result, Err(BackupError::Canceled)), "{result:?}");
+    let left: Vec<_> = fs::read_dir(&chosen)
+        .expect("chosen")
+        .map(|entry| entry.expect("entry").file_name())
+        .collect();
+    assert_eq!(left, ["theirs.txt"]);
+}
+
+#[test]
+fn a_cancelled_merge_writes_no_store() {
+    let root = TempRoot::new("backup");
+    let (a, b) = (Profile::new(&root, "a"), Profile::new(&root, "b"));
+    a.fill();
+    let folder = a.backup(&root);
+    let planned = plan(&disk(), &b.paths, &folder, None).expect("plan");
+    let cancel = CancelToken::new();
+    cancel.cancel();
+
+    let report = apply_cancellable(&disk(), &b.paths, &planned, &cancel).expect("apply");
+
+    assert!(report.parts.is_empty());
+    assert!(b.files().iter().all(Option::is_none));
 }

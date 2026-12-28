@@ -2156,6 +2156,15 @@ impl DevelopLoader {
         shown
     }
 
+    /// Edits were added to the store by something that names no photo (a merged backup): what was read is asked again.
+    pub(crate) fn stored_edits_added(&mut self) {
+        if let Some((source, _)) = &self.backend {
+            source.reset();
+        }
+        self.no_edits = false;
+        self.ask_again("");
+    }
+
     /// The save of the look of the photo at `path` ended. When it failed, the stored edit counts again.
     pub(crate) fn saved(&mut self, path: &str, stored: bool) {
         let key = ignore_case_key(path);

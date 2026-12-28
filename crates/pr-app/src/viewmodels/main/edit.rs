@@ -676,6 +676,13 @@ impl MainViewModel {
         }
     }
 
+    /// Recipes were added to the store from outside: a session without a change of its own reads its photo again. The
+    /// steps stay, as no stored recipe was changed.
+    pub(super) fn edits_added_elsewhere(&mut self) {
+        // No photo has the empty path, so the session is never taken for the one just saved.
+        self.refresh_edit("");
+    }
+
     /// What the panel shows; `None` outside edit mode and while the recipe is read.
     pub(super) fn edit_panel_model(&self) -> Option<EditPanelModel> {
         let session = self.edit.session.as_ref()?;

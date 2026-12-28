@@ -38,6 +38,7 @@ use crate::library::json_store::{JsonStore, MAX_BYTES, StoreError};
 use crate::library::searches::{self, SearchStore};
 use crate::library::stacks::{self, StackStore};
 use crate::session::store::{Sha256, sha256};
+use crate::sync::CancelToken;
 use crate::time::DateTimeUtc;
 
 /// The newest format of a backup folder this build reads, and the one it writes.
@@ -227,6 +228,8 @@ pub enum BackupError {
     /// A store could not be read for the export.
     Store(Part, StoreError),
     Io(io::Error),
+    /// The export was cancelled; what it had written is removed.
+    Canceled,
 }
 
 impl fmt::Display for BackupError {
@@ -237,6 +240,7 @@ impl fmt::Display for BackupError {
             Self::Damaged(name) => write!(f, "the backup is damaged: {name}"),
             Self::Store(part, error) => write!(f, "{}: {error}", part.file_name()),
             Self::Io(error) => write!(f, "{error}"),
+            Self::Canceled => f.write_str("the backup was cancelled"),
         }
     }
 }
@@ -482,6 +486,7 @@ struct Writer<'a> {
     file_system: &'a dyn FileSystem,
     folder: PathBuf,
     files: Vec<Value>,
+    cancel: &'a CancelToken,
 }
 
 impl Writer<'_> {
@@ -550,6 +555,9 @@ impl Writer<'_> {
         self.file_system.create_directory(&self.folder.join(BLOBS_DIR))?;
         let mut blob_keys = keys.clone();
         for key in &keys {
+            if self.cancel.is_canceled() {
+                break;
+            }
             let source = paths.edit_locals_dir().join(format!("{key}.json"));
             let Some(bytes) = self.locals(&source, key)? else {
                 continue;
@@ -562,6 +570,9 @@ impl Writer<'_> {
             wanted_blobs.extend(pictures_of(&bytes));
         }
         for key in &blob_keys {
+            if self.cancel.is_canceled() {
+                break;
+            }
             let source = paths.edit_blobs_dir().join(format!("{key}.blob"));
             if self.blob(&source, key)? {
                 counts.blobs += 1;
@@ -569,6 +580,25 @@ impl Writer<'_> {
             }
         }
         Ok(wanted_locals.len() + wanted_blobs.len())
+    }
+
+    /// Removes what this writer made, and the folders that are then empty: a file someone else put there stays.
+    fn discard(&self) {
+        for name in self
+            .files
+            .iter()
+            .filter_map(|file| file.get("name").and_then(Value::as_str))
+        {
+            // What cannot be removed stays in a folder without a manifest, which is not a backup.
+            let _ = self.file_system.delete(&self.folder.join(name));
+        }
+        for folder in [
+            self.folder.join(LOCALS_DIR),
+            self.folder.join(BLOBS_DIR),
+            self.folder.clone(),
+        ] {
+            let _ = std::fs::remove_dir(folder);
+        }
     }
 }
 
@@ -579,6 +609,17 @@ pub fn export(
     paths: &AppPaths,
     chosen: &Path,
     now: DateTimeUtc,
+) -> Result<ExportReport, BackupError> {
+    export_cancellable(file_system, paths, chosen, now, &CancelToken::new())
+}
+
+/// [`export`] that `cancel` stops between two files; the new folder's own files are then removed.
+pub fn export_cancellable(
+    file_system: &Arc<dyn FileSystem>,
+    paths: &AppPaths,
+    chosen: &Path,
+    now: DateTimeUtc,
+    cancel: &CancelToken,
 ) -> Result<ExportReport, BackupError> {
     let mut documents = Vec::new();
     let mut unreadable = Vec::new();
@@ -593,20 +634,32 @@ pub fn export(
             Err(error) => return Err(BackupError::Store(part, error)),
         }
     }
+    if cancel.is_canceled() {
+        return Err(BackupError::Canceled);
+    }
     let mut writer = Writer {
         file_system: file_system.as_ref(),
         folder: new_folder(file_system.as_ref(), chosen, now)?,
         files: Vec::new(),
+        cancel,
     };
     let mut counts = Counts::default();
     let mut missing_files = 0;
     for (part, fields) in &documents {
+        if cancel.is_canceled() {
+            break;
+        }
         counts.add_store(*part, fields);
         let text = serde_json::to_string_pretty(fields).map_err(io::Error::other)?;
         writer.text(part.file_name().to_owned(), &text)?;
         if *part == Part::Edits {
             missing_files = writer.edit_files(paths, fields, &mut counts)?;
         }
+    }
+    // Without a manifest the folder is not a backup, so nothing half written is ever taken for one.
+    if cancel.is_canceled() {
+        writer.discard();
+        return Err(BackupError::Canceled);
     }
     let manifest = json!({
         "format": FORMAT,
@@ -990,7 +1043,7 @@ impl Files<'_> {
         })
     }
 
-    fn merge_all(&self, prefix: Option<&PrefixChange>, write: bool) -> MergeReport {
+    fn merge_all(&self, prefix: Option<&PrefixChange>, write: bool, cancel: &CancelToken) -> MergeReport {
         let map = |path: &str| {
             prefix
                 .filter(|change| !change.to.is_empty())
@@ -999,6 +1052,9 @@ impl Files<'_> {
         };
         let mut report = MergeReport::default();
         for (part, incoming) in &self.backup.documents {
+            if cancel.is_canceled() {
+                break;
+            }
             let (merged, failed) = match self.merge(*part, incoming, &map, write) {
                 Ok(merged) => (merged, None),
                 Err(error) => (Merged::default(), Some(error.into())),
@@ -1031,7 +1087,7 @@ pub fn plan(
         paths,
         backup: &backup,
     };
-    let merge = files.merge_all(prefix.as_ref(), false);
+    let merge = files.merge_all(prefix.as_ref(), false, &CancelToken::new());
     Ok(Plan {
         folder: backup.folder.clone(),
         prefix,
@@ -1045,11 +1101,21 @@ pub fn plan(
 /// Merges the backup of `plan`. The backup is checked again and each store is merged with what it holds now, so the
 /// report can differ from the plan. A failure of one store is in its [`PartReport`]; the others go on.
 pub fn apply(file_system: &Arc<dyn FileSystem>, paths: &AppPaths, plan: &Plan) -> Result<MergeReport, BackupError> {
+    apply_cancellable(file_system, paths, plan, &CancelToken::new())
+}
+
+/// [`apply`] that `cancel` stops between two stores; the report holds the stores that were merged.
+pub fn apply_cancellable(
+    file_system: &Arc<dyn FileSystem>,
+    paths: &AppPaths,
+    plan: &Plan,
+    cancel: &CancelToken,
+) -> Result<MergeReport, BackupError> {
     let backup = read_backup(file_system.as_ref(), &plan.folder)?;
     let files = Files {
         file_system,
         paths,
         backup: &backup,
     };
-    Ok(files.merge_all(plan.prefix.as_ref(), true))
+    Ok(files.merge_all(plan.prefix.as_ref(), true, cancel))
 }
