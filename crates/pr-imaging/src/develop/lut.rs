@@ -93,6 +93,7 @@ fn per_channel(develop: &DevelopTone) -> DevelopTone {
         vignette: Vignette::default(),
         presence: Presence::default(),
         grain: Grain::default(),
+        calibration: Default::default(),
         ..develop.clamped()
     }
 }
