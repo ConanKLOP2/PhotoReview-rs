@@ -302,6 +302,18 @@ impl MainViewModel {
         ChangeSet::default()
     }
 
+    /// Reads the list again: versions were added to the store from outside this panel.
+    pub(super) fn reload_versions(&mut self) {
+        // A read already queued or running may be older than the change: another one follows it.
+        let subject = self.versions.listed.take().map(|(subject, _)| subject).or_else(|| {
+            let job = self.versions.queue.back().or(self.versions.running.as_ref());
+            job.map(|job| job.subject.clone())
+        });
+        if let Some(subject) = subject {
+            self.queue_version_job(subject, VersionOp::List);
+        }
+    }
+
     /// One command of the versions panel, for the `photo` and folder load it was built from.
     pub fn apply_version_command(&mut self, photo: &str, folder_epoch: i64, command: VersionCommand) -> ChangeSet {
         if self.is_closed

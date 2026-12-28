@@ -99,7 +99,7 @@ pub use analysis::{
     AnalysisDescriptionView, AnalysisEvent, AnalysisKeywordView, AnalysisPhotoView, AnalysisRow, AnalysisView,
     AnalysisViewState,
 };
-pub use app_backup::AppBackupEvent;
+pub use app_backup::{AppBackupEvent, AppBackupHost};
 pub use assistant::{
     AssistantChange, AssistantDeps, AssistantEvent, AssistantRequest, AssistantSaved, AssistantStore, AssistantView,
     FileAssistantStore, claude_code_command, claude_desktop_settings,

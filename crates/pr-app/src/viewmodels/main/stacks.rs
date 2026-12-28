@@ -198,6 +198,13 @@ impl MainViewModel {
         self.roots.set_stacks(store);
     }
 
+    /// The file of stacks was changed elsewhere in the app; nothing is read that was not read before.
+    pub(super) fn reload_stacks(&mut self) {
+        if self.features.stacks.asked {
+            self.stacks_queue(StackOp::Load);
+        }
+    }
+
     /// Logs the stacks a file action could not take along; the last sentence is for the status line.
     pub(super) fn note_stack_follow_failures(&mut self) -> Option<String> {
         let mut last = None;

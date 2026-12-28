@@ -190,6 +190,31 @@ impl MainViewModel {
         self.export.remembered.store = Some(store);
     }
 
+    /// Presets were added to `export.json` elsewhere in the app: reads them again. A write that runs reads them
+    /// itself, and a file not asked for yet is read later.
+    pub(super) fn reload_export_presets(&mut self) {
+        let remembered = &mut self.export.remembered;
+        if !remembered.asked || remembered.storing_presets {
+            return;
+        }
+        let Some(store) = remembered.store.clone() else {
+            return;
+        };
+        remembered.storing_presets = true;
+        let inbox = self.inbox.clone();
+        self.runner.run(
+            EXPORT_SETTINGS_THREAD,
+            Box::new(move || {
+                let read = catch_job(|| store.load(), |text| Err(StoreError::Io(io::Error::other(text))));
+                inbox.send(MainEvent::ExportSettings(ExportSettingsEvent::PresetsStored {
+                    problem: None,
+                    made: Vec::new(),
+                    read,
+                }));
+            }),
+        );
+    }
+
     /// Starts the one read of `export.json`, once a photo is on screen.
     pub(super) fn read_export_settings(&mut self) {
         if self.export.remembered.asked || self.is_closed || self.presenter.current_image().is_none() {
