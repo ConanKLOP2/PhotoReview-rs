@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use pr_core::abstractions::FileStat;
-pub use pr_core::edit::export_settings::ExportOptions;
 use pr_core::edit::export_settings::{ExportChanges, ExportPresetChange, ExportSettings, ExportStore};
+pub use pr_core::edit::export_settings::{ExportOptions, Upscale};
 use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange};
 use pr_core::edit::versions::Version;
 use pr_core::library::json_store::StoreError;
@@ -70,6 +70,8 @@ pub fn may_read_later(error: &StoreError) -> bool {
 #[derive(Debug)]
 pub enum ExportSettingsEvent {
     Loaded(Result<ExportSettings, StoreError>),
+    /// Whether the model that enlarges an export is installed.
+    CanEnlarge(bool),
     Written(Result<(), StoreError>),
     /// The preset changes of the options dialog were tried, in their order.
     PresetsStored {
@@ -157,7 +159,19 @@ pub enum ExportNote {
 pub enum ExportStage {
     Reading,
     Processing,
+    Enlarging { upscale: Upscale, percent: u8 },
     Writing,
+}
+
+/// Why a photo could not be enlarged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpscaleFailure {
+    NotInstalled,
+    /// The result would be larger than an export can be.
+    TooLarge,
+    /// Not enough free memory.
+    Memory,
+    Model(String),
 }
 
 /// Why an export made no file. The `String`s are the message of the system, in its own language.
@@ -201,6 +215,8 @@ pub enum ExportFailure {
     LensProfile(Option<ProfileRefusal>),
     /// The edit names a stored noise reduction picture that cannot be mixed into the photo: not exported without it.
     NoiseBase,
+    /// The enlargement that was asked for was not made: nothing is exported without it.
+    Upscale(UpscaleFailure),
 }
 
 /// Reads a photo and writes its export.
@@ -212,6 +228,11 @@ pub trait JpegExporter: Send + Sync {
         cancel: &CancelToken,
         stage: &dyn Fn(ExportStage),
     ) -> Result<Exported, ExportFailure>;
+
+    /// Whether the model that enlarges an export is installed. It looks at files: call it on a worker only.
+    fn can_enlarge(&self) -> bool {
+        false
+    }
 
     /// [`Self::export`] of several requests of one photo, so that it can be read once. One result for each request, in
     /// their order; a failed one does not stop the others. Call it on a worker only.

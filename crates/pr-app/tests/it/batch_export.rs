@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 
 use pr_app::coordinators::develop::{EditAnswer, EditHandle, EditLook, EditSource, render_platform_image};
 use pr_app::coordinators::export::{
-    EXPORT_SETTINGS_THREAD, EXPORT_THREAD, ExportFailure, ExportNote, ExportRequest, ExportStage, Exported,
-    JpegExporter,
+    EXPORT_SETTINGS_THREAD, EXPORT_THREAD, ExportFailure, ExportNote, ExportOptions, ExportRequest, ExportStage,
+    Exported, JpegExporter, Upscale,
 };
 use pr_app::localization::feature_texts::{self, ExportText, FeatureText};
 use pr_app::localization::{batch_export_texts, batch_texts, export_texts, video_texts};
@@ -20,7 +20,7 @@ use pr_app::menus::export::ExportMenuAction;
 use pr_app::viewmodels::main::{SelectKind, WorkspaceStore};
 use pr_app::workspace::layout::WorkspaceView;
 use pr_core::edit::export_format::ExportFormat;
-use pr_core::edit::export_settings::{ExportChanges, ExportStore};
+use pr_core::edit::export_settings::{ExportChanges, ExportDialogResult, ExportStore};
 use pr_core::file_actions::batch::BatchStop;
 use pr_core::io::physical::PhysicalFileSystem;
 use pr_core::library::json_store::StoreError;
@@ -226,6 +226,33 @@ fn one_question_then_every_selected_photo_is_exported_and_the_set_stays() {
     assert_eq!(rig.selected(), ["0.jpg", "1.jpg", "2.jpg"]);
     assert_eq!(rig.errors(), Vec::new());
     assert!(!rig.env.vm.is_exporting());
+}
+
+#[test]
+fn the_question_of_an_enlarged_batch_names_the_factor_and_every_photo_gets_it() {
+    let mut rig = Rig::with_three();
+    let options = ExportOptions {
+        upscale: Some(Upscale::X4),
+        ..ExportOptions::default()
+    };
+    *lock(&rig.env.dialog.export_answer) = Some(ExportDialogResult {
+        options: options.clone(),
+        run: true,
+        preset_changes: Vec::new(),
+    });
+
+    rig.env.vm.export_with_options();
+    rig.env.settle();
+
+    let question = format!(
+        "{}\n\n{}",
+        batch_export_texts::confirm("en", 3, 0, ExportFormat::Jpeg),
+        export_texts::enlarge_question("en", Upscale::X4)
+    );
+    assert_eq!(rig.confirmations(), [(batch_export_texts::title("en"), question)]);
+    let requests = lock(&rig.exporter.requests);
+    assert_eq!(requests.len(), 3);
+    assert!(requests.iter().all(|request| request.options == options));
 }
 
 #[test]

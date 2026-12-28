@@ -158,6 +158,7 @@ impl WicJpegExporter {
             quality: PREVIEW_QUALITY,
             longest_side: None,
             watermark: None,
+            upscale: None,
         };
         // The texts and camera tags are those of the DNG itself.
         let encoded = (self.encoder)(rendered, &options, &ExportExif::of(&[]), cancel).map_err(export_failure)?;

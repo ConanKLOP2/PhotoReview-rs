@@ -63,6 +63,24 @@ pub fn side_other(code: &str) -> String {
     pick(code, "Other", "Số khác")
 }
 
+/// The list that enlarges with a local model.
+pub fn enlarge(code: &str) -> String {
+    pick(code, "Enlarge", "Phóng to")
+}
+
+pub fn enlarge_off(code: &str) -> String {
+    pick(code, "Off", "Tắt")
+}
+
+/// A row of that list; it says that the work is slow.
+pub fn enlarge_row(code: &str, factor: u32) -> String {
+    pick(
+        code,
+        &format!("{factor}x, takes minutes"),
+        &format!("{factor}x, mất vài phút"),
+    )
+}
+
 /// The label of the box of a typed side.
 pub fn pixels(code: &str) -> String {
     pick(code, "Pixels", "Số pixel")

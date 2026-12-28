@@ -10,6 +10,9 @@
 //! entry with a format this build does not know was written by a newer one: as `last` it reads as the defaults, as a
 //! preset it is neither offered nor replaced nor deleted.
 //!
+//! `"upscale":2` or `4` enlarges with a local model; no key keeps the size. Any other number reads as an unknown format
+//! does. It excludes a longest side, which wins over it.
+//!
 //! An entry may hold a watermark (E5); switched off it keeps its values:
 //!
 //! ```json
@@ -44,6 +47,7 @@ const FORMAT: &str = "format";
 const QUALITY: &str = "quality";
 const LONGEST_SIDE: &str = "longest_side";
 const WATERMARK: &str = "watermark";
+const UPSCALE: &str = "upscale";
 const ON: &str = "on";
 const KIND: &str = "kind";
 const KIND_TEXT: &str = "text";
@@ -201,6 +205,38 @@ impl Watermark {
     }
 }
 
+/// How much an export enlarges a photo with a local model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Upscale {
+    X2,
+    X4,
+}
+
+impl Upscale {
+    pub const ALL: [Self; 2] = [Self::X2, Self::X4];
+
+    /// Also the number in the file.
+    #[must_use]
+    pub const fn factor(self) -> u32 {
+        match self {
+            Self::X2 => 2,
+            Self::X4 => 4,
+        }
+    }
+
+    /// Whether an export in `format` can be enlarged.
+    #[must_use]
+    pub const fn takes(format: ExportFormat) -> bool {
+        matches!(format, ExportFormat::Jpeg | ExportFormat::Png8 | ExportFormat::Tiff8)
+    }
+
+    fn parse(factor: i64) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|upscale| i64::from(upscale.factor()) == factor)
+    }
+}
+
 /// The options of one export.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportOptions {
@@ -211,6 +247,8 @@ pub struct ExportOptions {
     pub longest_side: Option<i32>,
     /// `None`: no watermark.
     pub watermark: Option<Arc<Watermark>>,
+    /// Kept also for a format that is never enlarged; see [`Self::effective_upscale`].
+    pub upscale: Option<Upscale>,
 }
 
 impl Default for ExportOptions {
@@ -220,6 +258,7 @@ impl Default for ExportOptions {
             quality: 92,
             longest_side: None,
             watermark: None,
+            upscale: None,
         }
     }
 }
@@ -228,15 +267,25 @@ impl ExportOptions {
     /// With the numbers the file takes: a quality of 1 to 100, a side of 16 to 65535 (0 or less keeps the size).
     #[must_use]
     pub fn clamped(self) -> Self {
+        let longest_side = self
+            .longest_side
+            .filter(|side| *side > 0)
+            .map(|side| side.clamp(16, 65_535));
         Self {
             format: self.format,
             quality: self.quality.clamp(1, 100),
-            longest_side: self
-                .longest_side
-                .filter(|side| *side > 0)
-                .map(|side| side.clamp(16, 65_535)),
+            longest_side,
             watermark: self.watermark.and_then(|mark| mark.clamped().map(Arc::new)),
+            upscale: self.upscale.filter(|_| longest_side.is_none()),
         }
+    }
+
+    /// The enlargement an export with these options makes: none with a longest side, and none for a 16-bit format, a
+    /// DNG or an HDR JPEG.
+    #[must_use]
+    pub fn effective_upscale(&self) -> Option<Upscale> {
+        self.upscale
+            .filter(|_| Upscale::takes(self.format) && self.longest_side.is_none())
     }
 }
 
@@ -247,6 +296,7 @@ pub struct ExportChanges {
     pub quality: Option<i32>,
     pub longest_side: Option<Option<i32>>,
     pub watermark: Option<Option<Arc<Watermark>>>,
+    pub upscale: Option<Option<Upscale>>,
 }
 
 impl ExportChanges {
@@ -258,6 +308,7 @@ impl ExportChanges {
             quality: Some(options.quality),
             longest_side: Some(options.longest_side),
             watermark: Some(options.watermark),
+            upscale: Some(options.upscale),
         }
     }
 
@@ -266,25 +317,40 @@ impl ExportChanges {
         *self == Self::default()
     }
 
-    /// `options` with these values.
+    /// `options` with these values. Of the longest side and the enlargement, choosing one clears the other.
     #[must_use]
     pub fn over(&self, options: ExportOptions) -> ExportOptions {
-        ExportOptions {
+        let mut over = ExportOptions {
             format: self.format.unwrap_or(options.format),
             quality: self.quality.unwrap_or(options.quality),
             longest_side: self.longest_side.unwrap_or(options.longest_side),
             watermark: self.watermark.clone().unwrap_or(options.watermark),
+            upscale: self.upscale.unwrap_or(options.upscale),
+        };
+        match (self.longest_side.flatten(), self.upscale.flatten()) {
+            (Some(_), None) => over.upscale = None,
+            (None, Some(_)) => over.longest_side = None,
+            _ => {}
         }
+        over
     }
 
     /// These and then `newer`, which wins where both chose.
     #[must_use]
     pub fn then(self, newer: Self) -> Self {
+        let mut longest_side = newer.longest_side.or(self.longest_side);
+        let mut upscale = newer.upscale.or(self.upscale);
+        match (newer.longest_side.flatten(), newer.upscale.flatten()) {
+            (Some(_), None) => upscale = Some(None),
+            (None, Some(_)) => longest_side = Some(None),
+            _ => {}
+        }
         Self {
             format: newer.format.or(self.format),
             quality: newer.quality.or(self.quality),
-            longest_side: newer.longest_side.or(self.longest_side),
+            longest_side,
             watermark: newer.watermark.or(self.watermark),
+            upscale,
         }
     }
 
@@ -298,6 +364,20 @@ impl ExportChanges {
         }
         if self.longest_side.is_some() {
             item.insert(LONGEST_SIDE.into(), values.longest_side.unwrap_or(0).into());
+            if values.longest_side.is_some() {
+                item.remove(UPSCALE);
+            }
+        }
+        if self.upscale.is_some() {
+            match values.upscale {
+                Some(upscale) => {
+                    item.insert(UPSCALE.into(), upscale.factor().into());
+                    item.insert(LONGEST_SIDE.into(), 0.into());
+                }
+                None => {
+                    item.remove(UPSCALE);
+                }
+            }
         }
         if self.watermark.is_none() {
             return;
@@ -333,6 +413,8 @@ pub struct ExportDialogRequest {
     pub options: ExportOptions,
     /// The watermark set up last: it fills the watermark controls while `options` has none.
     pub mark: Option<Arc<Watermark>>,
+    /// Whether the dialog shows the choice to enlarge.
+    pub upscale_offered: bool,
     /// The presets [`ExportStore::load`] offers.
     pub presets: Vec<ExportPreset>,
     /// The language code of the texts.
@@ -490,7 +572,7 @@ fn set_up_watermark(fields: &Map<String, Value>) -> Option<Arc<Watermark>> {
     mark.filter(|mark| mark.clamped().is_some())
 }
 
-/// The options of an entry; `None` for an unknown format. The flag: its watermark is unknown here and reads as none.
+/// The options of an entry; `None` for an unknown format or enlargement. The flag: its watermark is unknown here and reads as none.
 fn options(fields: &Map<String, Value>) -> Result<Option<(ExportOptions, bool)>, StoreError> {
     let defaults = ExportOptions::default();
     let format = match fields.get(FORMAT) {
@@ -504,14 +586,19 @@ fn options(fields: &Map<String, Value>) -> Result<Option<(ExportOptions, bool)>,
         None => defaults.longest_side,
         Some(value) => i32::try_from(value.clamp(0, 65_535)).ok(),
     };
+    let upscale = match integer(fields, UPSCALE)? {
+        None => Some(None),
+        Some(factor) => Upscale::parse(factor).map(Some),
+    };
     let mark = watermark(fields)?;
     let unknown_mark = mark.is_none();
-    Ok(format.map(|format| {
+    Ok(format.zip(upscale).map(|(format, upscale)| {
         let mut options = ExportOptions {
             format,
             quality,
             longest_side,
             watermark: None,
+            upscale,
         }
         .clamped();
         // Set after the clamp, which would drop a mark that has nothing to draw.

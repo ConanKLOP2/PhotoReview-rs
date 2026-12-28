@@ -38,6 +38,7 @@ use pr_imaging::metadata_reader::{ExifRead, JpegHeaderExifReader, exif_from_jpeg
 use pr_imaging::preload::scheduler::{EntriesSnapshotFn, PreloadScheduler, SnapshotVersionFn};
 use pr_imaging::service::PreviewImageService;
 
+use super::ai::production_upscaler;
 use super::contracts::SharedServiceOptions;
 use super::decoders::{DecoderDeps, denoised_source, linear_decoder};
 use super::exporter::{WicJpegExporter, full_raw_decode};
@@ -836,17 +837,27 @@ impl SharedServices {
         let cached = Box::new(move |photo: &str| -> Option<SourceBytes> {
             source_bytes.as_ref()?.peek_file(std::path::Path::new(photo))
         });
-        Ok(Arc::new(
-            WicJpegExporter::new(
-                self.file_system(),
-                decoder,
-                full_raw_decode(self.preview_service()?),
-                cached,
-            )
-            .with_linear(linear_decoder(&self.decoder_deps()))
-            .with_denoised(denoised_source(self.file_system(), self.paths().edit_blobs_dir()))
-            .with_lens(Arc::new(LensAnswers::new(self.lens_backend()))),
-        ))
+        let exporter = WicJpegExporter::new(
+            self.file_system(),
+            decoder,
+            full_raw_decode(self.preview_service()?),
+            cached,
+        )
+        .with_linear(linear_decoder(&self.decoder_deps()))
+        .with_denoised(denoised_source(self.file_system(), self.paths().edit_blobs_dir()))
+        .with_lens(Arc::new(LensAnswers::new(self.lens_backend())));
+        // The worker lies beside the app; the models beside the edits.
+        let app_folder = std::env::current_exe()
+            .ok()
+            .and_then(|app| app.parent().map(std::path::Path::to_path_buf));
+        let data_folder = self.paths().edits_file().parent().map(std::path::Path::to_path_buf);
+        let upscaler = app_folder
+            .zip(data_folder)
+            .and_then(|(app, data)| production_upscaler(app, data));
+        Ok(Arc::new(match upscaler {
+            Some(upscaler) => exporter.with_upscaler(upscaler),
+            None => exporter,
+        }))
     }
 
     /// Rust-only: what a window and an exporter need to ask the lens database. The database is one for the process and

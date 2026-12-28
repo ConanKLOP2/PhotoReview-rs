@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use pr_app::coordinators::export::{
     EXPORT_SETTINGS_THREAD, EXPORT_THREAD, ExportFailure, ExportOptions, ExportRequest, ExportStage, Exported,
-    JpegExporter,
+    JpegExporter, Upscale,
 };
 use pr_app::localization::export_texts;
 use pr_app::localization::feature_texts::{self, ExportText, FeatureText};
@@ -498,4 +498,52 @@ fn without_a_watermark_set_up_the_entry_does_nothing() {
 
     assert!(!rig.env.vm.export_menu_state().expect("menu").watermark_set_up);
     assert!(!rig.file().exists());
+}
+
+struct Installed;
+
+impl JpegExporter for Installed {
+    fn export(
+        &self,
+        _request: &ExportRequest,
+        _cancel: &CancelToken,
+        _stage: &dyn Fn(ExportStage),
+    ) -> Result<Exported, ExportFailure> {
+        Err(ExportFailure::Canceled)
+    }
+
+    fn can_enlarge(&self) -> bool {
+        true
+    }
+}
+
+fn enlarged() -> ExportOptions {
+    ExportOptions {
+        upscale: Some(Upscale::X2),
+        ..ExportOptions::default()
+    }
+}
+
+#[test]
+fn the_dialog_offers_to_enlarge_with_the_model_or_with_a_stored_choice() {
+    let offered = |rig: &Rig| {
+        lock(&rig.env.dialog.export_requests)
+            .iter()
+            .map(|request| request.upscale_offered)
+            .collect::<Vec<_>>()
+    };
+
+    let mut with_model = Rig::unread(|_| {});
+    with_model.env.vm.set_exporter(Arc::new(Installed));
+    with_model.env.settle();
+    with_model.open_dialog();
+    assert_eq!(offered(&with_model), [true]);
+
+    let mut without = Rig::new();
+    without.answer(answer(enlarged(), true, Vec::new()));
+    without.open_dialog();
+    assert_eq!(lock(&without.exporter.requests)[0].options, enlarged());
+    // The stored choice can still be switched off.
+    without.open_dialog();
+    assert_eq!(offered(&without), [false, true]);
 }

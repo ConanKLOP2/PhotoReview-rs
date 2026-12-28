@@ -3,7 +3,7 @@
 use super::fixed as pick;
 use pr_core::edit::export_format::ExportFormat;
 
-use crate::coordinators::export::ExportNote;
+use crate::coordinators::export::{ExportNote, Upscale};
 
 /// The name of the submenu of the formats.
 pub fn format_menu(code: &str) -> String {
@@ -171,6 +171,59 @@ pub fn photo_info_unreadable(code: &str, detail: &str) -> String {
         code,
         &format!("The photo information could not be read: {detail}"),
         &format!("Không đọc được thông tin ảnh: {detail}"),
+    )
+}
+
+/// The status line while the model enlarges a photo.
+pub fn enlarging(code: &str, file: &str, upscale: Upscale, percent: u8) -> String {
+    let factor = upscale.factor();
+    pick(
+        code,
+        &format!("Exporting {file}: enlarging {factor}x, {percent}% (takes minutes)..."),
+        &format!("Đang xuất {file}: đang phóng to {factor}x, {percent}% (mất vài phút)..."),
+    )
+}
+
+/// What the question of a batch export adds while the photos are enlarged.
+pub fn enlarge_question(code: &str, upscale: Upscale) -> String {
+    let factor = upscale.factor();
+    pick(
+        code,
+        &format!("Each photo is enlarged {factor}x with a local model. This takes minutes for each photo."),
+        &format!("Mỗi ảnh được phóng to {factor}x bằng mô hình chạy trên máy. Mỗi ảnh mất vài phút."),
+    )
+}
+
+/// Why an export with an enlargement made no file.
+pub fn upscale_not_installed(code: &str) -> String {
+    pick(
+        code,
+        "The model that enlarges photos is not installed; switch \"Enlarge\" off in the export options",
+        "Chưa cài mô hình phóng to ảnh; hãy tắt \"Phóng to\" trong tùy chọn xuất",
+    )
+}
+
+pub fn upscale_too_large(code: &str) -> String {
+    pick(
+        code,
+        "The enlarged picture would be too large (at most 400 megapixels, 65535 pixels a side)",
+        "Ảnh phóng to sẽ quá lớn (tối đa 400 megapixel, 65535 pixel mỗi cạnh)",
+    )
+}
+
+pub fn upscale_memory(code: &str) -> String {
+    pick(
+        code,
+        "Not enough free memory to enlarge the photo",
+        "Không đủ bộ nhớ trống để phóng to ảnh",
+    )
+}
+
+pub fn upscale_failed(code: &str, detail: &str) -> String {
+    pick(
+        code,
+        &format!("The photo could not be enlarged: {detail}"),
+        &format!("Không phóng to được ảnh: {detail}"),
     )
 }
 
