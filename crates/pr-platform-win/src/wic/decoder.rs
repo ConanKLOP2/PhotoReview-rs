@@ -13,6 +13,7 @@ use pr_core::catalog::explorer_types::Guid as DotnetGuid;
 use pr_core::model::enums::DecoderBackend;
 use pr_imaging::decode_types::{DecodeRequest, DecodedImage, DecodedImageOptions, DecodedImageView, ImageInfo};
 use pr_imaging::decoder_traits::{DecodeError, ImageDecoder, PlatformImageCodec};
+use pr_imaging::gps::{LocationRead, LocationReader};
 use pr_imaging::jpeg_coefficients::{HeaderScan, coefficients_have_headroom, scan_jpeg_slice, scan_jpeg_source};
 use pr_imaging::memory_headroom::{GUARD_THRESHOLD_BYTES, MemoryInfoSource, output_has_headroom};
 use pr_imaging::metadata_reader::{ExifRead, ExifReader};
@@ -37,7 +38,7 @@ use windows::core::{GUID, Interface, PCWSTR};
 
 use super::exif_reader::{
     DecoderContainer, FrameMetadata, HResult, MetadataQueryReader, PropVariant, exif_ifd_root_of, read_frame_exif,
-    read_frame_metadata, read_orientation,
+    read_frame_location, read_frame_metadata, read_orientation,
 };
 use super::interop::{
     Com, ComStream, DotnetExceptionKind, StreamBackend, StreamFault, WicError, create_bitmap_flip_rotator,
@@ -324,6 +325,15 @@ impl WicDirectDecoder {
         Ok(ImageInfo::with_orientation(width, height, orientation))
     }
 
+    /// Frame 0 for its position only.
+    fn read_location_core(stream: &ComStream) -> Result<LocationRead, DecodeError> {
+        let factory = create_factory().map_err(|e| decode_error_from_wic(&e))?;
+        let decoder = create_decoder_from_stream(&factory, &stream.istream(), WICDecodeMetadataCacheOnDemand)
+            .map_err(|e| decode_error_from_wic(&e))?;
+        let frame = get_frame(&decoder, 0).map_err(|e| decode_error_from_wic(&e))?;
+        Ok(read_frame_location(&FrameView(&frame), &DecoderView(&decoder)))
+    }
+
     /// Opens frame 0 for its metadata only: no size, no scaler, no pixel is asked for.
     fn read_exif_core(stream: &ComStream) -> Result<ExifRead, DecodeError> {
         let factory = create_factory().map_err(|e| decode_error_from_wic(&e))?;
@@ -417,6 +427,29 @@ impl ExifReader for WicDirectDecoder {
         // INV-8: the stream (and the file handle) is dropped when this returns, after every WIC object.
         if matches!(stream.take_last_fault(), Some(StreamFault::Io(_))) {
             ExifRead::Failed
+        } else {
+            read
+        }
+    }
+}
+
+impl LocationReader for WicDirectDecoder {
+    /// Rust-only: the position in a TIFF or HEIC file, through the same window as `read_exif`.
+    fn read_location(&self, path: &str, priority: SourceReadPriority) -> LocationRead {
+        let Ok(source) = self
+            .source_reader
+            .open_source(Path::new(path), priority, READ_INFO_SOURCE_BUFFER_SIZE)
+        else {
+            return LocationRead::Failed("open error");
+        };
+        let stream = ComStream::new(Box::new(SourceStreamBackend::with_buffer_size(
+            source,
+            READ_INFO_SOURCE_BUFFER_SIZE,
+        )));
+        let read = Self::read_location_core(&stream).unwrap_or(LocationRead::Failed("WIC cannot read the file"));
+        // As in `read_exif`: WIC answers a failed source read like a missing tag.
+        if matches!(stream.take_last_fault(), Some(StreamFault::Io(_))) {
+            LocationRead::Failed("read error")
         } else {
             read
         }

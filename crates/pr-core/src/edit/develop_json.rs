@@ -19,6 +19,10 @@
 //! ([`LocalsKey`](super::local_store::LocalsKey)), is written only when there are some, and needs `process` 2. In a
 //! stored version ([`versions`](super::versions)) it needs `process` 3.
 //!
+//! `calibration` is an object of named numbers (`red_hue`, `red_saturation`, `green_hue`, `green_saturation`,
+//! `blue_hue`, `blue_saturation`, `shadow_tint`; an absent one is 0), written only when one is not 0, and needs
+//! `process` 8. A name this build does not know makes the whole object [`Unreadable`].
+//!
 //! `ai_noise` is an object that names the denoised picture of a RAW and its strength, and needs `process` 7 (5 is not
 //! used), in an entry and in a stored version alike. A field missing, unknown or out of range makes the whole object
 //! [`Unreadable`].
@@ -34,14 +38,15 @@ use serde_json::{Map, Value};
 use super::blob_store::BlobKey;
 use super::local_store::LocalsKey;
 use super::recipe::{
-    AI_NOISE_STRENGTH_MAX, AiNoise, COLOR_BANDS, CURVE_POINTS_MAX, CURVE_UNIT, ColorMix, Curves, Detail, DevelopSet,
-    DevelopTone, GRADING_RANGES, Geometry, Grading, Grain, LensRecipe, Perspective, PointCurve, Presence, RawRecipe,
-    Vignette,
+    AI_NOISE_STRENGTH_MAX, AiNoise, COLOR_BANDS, CURVE_POINTS_MAX, CURVE_UNIT, Calibration, ColorMix, Curves, Detail,
+    DevelopSet, DevelopTone, GRADING_RANGES, Geometry, Grading, Grain, LensRecipe, Perspective, PointCurve, Presence,
+    RawRecipe, Vignette,
 };
 
 /// The newest `process` this build reads. `ai_noise` (7) is read and kept but not rendered yet: no release may be made
-/// before view and export render it, or a stored strength would be shown and exported as noise without a warning.
-const NEWEST_PROCESS: u64 = 7;
+/// before view and export render it, or a stored strength would be shown and exported as noise without a warning. The
+/// same holds for `calibration` (8): no release may be made before view and export render it (K2).
+const NEWEST_PROCESS: u64 = 8;
 /// The `process` of a stored version with local adjustments. The builds before versions held them read 2 and would apply
 /// such a version with the adjustments the photo has.
 const VERSION_LOCALS_PROCESS: u64 = 3;
@@ -57,6 +62,8 @@ const PROFILE_PROCESS: u64 = 4;
 const PERSPECTIVE_PROCESS: u64 = 6;
 /// A build without AI noise reduction would show and export the noisy photo.
 const AI_NOISE_PROCESS: u64 = 7;
+/// A build without camera calibration would show and export the photo without it. 9 is for camera profiles.
+const CALIBRATION_PROCESS: u64 = 8;
 
 const HIGHLIGHTS: &str = "highlights";
 const SHADOWS: &str = "shadows";
@@ -135,7 +142,18 @@ const AI_VERSION: &str = "version";
 const AI_STRENGTH: &str = "strength";
 /// The fields of `ai_noise`.
 const AI_NOISE_KEYS: [&str; 4] = [AI_BASE, AI_MODEL, AI_VERSION, AI_STRENGTH];
-const KNOWN: [&str; 59] = [
+/// The key of camera calibration.
+pub(super) const CALIBRATION: &str = "calibration";
+const CALIBRATION_KEYS: [&str; 7] = [
+    "red_hue",
+    "red_saturation",
+    "green_hue",
+    "green_saturation",
+    "blue_hue",
+    "blue_saturation",
+    "shadow_tint",
+];
+const KNOWN: [&str; 60] = [
     HIGHLIGHTS,
     SHADOWS,
     WHITES,
@@ -195,6 +213,7 @@ const KNOWN: [&str; 59] = [
     PERSP_X,
     PERSP_Y,
     AI_NOISE,
+    CALIBRATION,
 ];
 
 /// The object cannot be used by this build.
@@ -262,6 +281,7 @@ pub(super) fn read_up_to(develop: &Value, newest: u64) -> Result<DevelopSet, Unr
             roughness: ColorMix::level(value(GRAIN_ROUGHNESS)?),
             seed: value(GRAIN_SEED)?,
         },
+        calibration: read_calibration(fields)?,
     };
     // `level` saturates to the widest range; `clamped` narrows the others.
     let level = |key: &str| value(key).map(ColorMix::level);
@@ -353,6 +373,71 @@ fn write_ai_noise(fields: &mut Map<String, Value>, noise: Option<&AiNoise>) {
     object.insert(AI_VERSION.into(), noise.version.as_str().into());
     object.insert(AI_STRENGTH.into(), noise.strength.into());
     fields.insert(AI_NOISE.into(), Value::Object(object));
+}
+
+/// The camera calibration of `fields`. A value outside the range is clamped, as the sliders are.
+fn read_calibration(fields: &Map<String, Value>) -> Result<Calibration, Unreadable> {
+    let Some(value) = fields.get(CALIBRATION) else {
+        return Ok(Calibration::default());
+    };
+    let object = value.as_object().ok_or(Unreadable)?;
+    if object.keys().any(|key| !CALIBRATION_KEYS.contains(&key.as_str())) {
+        return Err(Unreadable);
+    }
+    let mut values = [0; CALIBRATION_KEYS.len()];
+    for (slot, key) in values.iter_mut().zip(CALIBRATION_KEYS) {
+        *slot = ColorMix::level(object.get(key).map_or(Ok(0), integer)?);
+    }
+    let [
+        red_hue,
+        red_saturation,
+        green_hue,
+        green_saturation,
+        blue_hue,
+        blue_saturation,
+        shadow_tint,
+    ] = values;
+    Ok(Calibration {
+        red_hue,
+        red_saturation,
+        green_hue,
+        green_saturation,
+        blue_hue,
+        blue_saturation,
+        shadow_tint,
+    })
+}
+
+fn write_calibration(fields: &mut Map<String, Value>, calibration: Calibration) {
+    let Calibration {
+        red_hue,
+        red_saturation,
+        green_hue,
+        green_saturation,
+        blue_hue,
+        blue_saturation,
+        shadow_tint,
+    } = calibration;
+    let values = [
+        red_hue,
+        red_saturation,
+        green_hue,
+        green_saturation,
+        blue_hue,
+        blue_saturation,
+        shadow_tint,
+    ];
+    let object: Map<String, Value> = CALIBRATION_KEYS
+        .into_iter()
+        .zip(values)
+        .filter(|&(_, value)| value != 0)
+        .map(|(key, value)| (key.to_owned(), value.into()))
+        .collect();
+    if object.is_empty() {
+        fields.remove(CALIBRATION);
+    } else {
+        fields.insert(CALIBRATION.into(), Value::Object(object));
+    }
 }
 
 /// The key of the local adjustments of `develop`; anything else than a key is unreadable.
@@ -489,6 +574,7 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
         }
     }
     write_ai_noise(fields, ai_noise.as_deref());
+    write_calibration(fields, tone.calibration);
     // Absent means the first process.
     match needed_process(set).max(locals_process(fields)) {
         1 => {
@@ -503,8 +589,8 @@ pub(super) fn write(fields: &mut Map<String, Value>, set: &DevelopSet) {
 /// The smallest `process` whose builds show `set` as the user saw it; a build reads nothing above its own. A value whose
 /// loss gives a less finished version of the same picture stays at 1. One whose loss would bring back something removed,
 /// drop a local edit or need another decode needs a higher number: developing from sensor data does, and so do the
-/// local adjustments ([`locals_process`]), perspective, without which a crop lies on another frame, and AI noise
-/// reduction.
+/// local adjustments ([`locals_process`]), perspective, without which a crop lies on another frame, AI noise
+/// reduction and camera calibration, without which the colours would be others.
 fn needed_process(set: &DevelopSet) -> u64 {
     let raw = set.raw.clamped();
     let tilted = !set.geometry.perspective.is_neutral();
@@ -515,6 +601,7 @@ fn needed_process(set: &DevelopSet) -> u64 {
         (tilted, PERSPECTIVE_PROCESS),
         // At strength 0 too: the picture stays named, and only a build that knows the key vouches for it.
         (AiNoise::canonical(set.ai_noise.as_ref()).is_some(), AI_NOISE_PROCESS),
+        (!set.tone.calibration.is_neutral(), CALIBRATION_PROCESS),
     ]
     .into_iter()
     .filter_map(|(needed, process)| needed.then_some(process))
@@ -639,6 +726,7 @@ mod tests {
                 roughness: 6,
                 seed: 123_456,
             },
+            calibration: Calibration::default(),
         };
         let geometry = Geometry {
             turns: 3,
@@ -689,6 +777,19 @@ mod tests {
             })),
             ..DevelopSet::default()
         }
+    }
+
+    #[test]
+    fn calibration_needs_process_eight_only_when_set() {
+        let mut set = DevelopSet::default();
+        set.tone.calibration.blue_hue = -3;
+
+        let object = Value::Object(written(&set));
+
+        assert_eq!(object, json!({"calibration": {"blue_hue": -3}, "process": 8}));
+        assert_eq!(read(&object), Ok(set));
+        assert_eq!(read_up_to(&object, 7), Err(Unreadable));
+        assert!(!has_unknown_keys(object.as_object().expect("object")));
     }
 
     fn noise_object(strength: u8) -> Value {
@@ -1039,7 +1140,7 @@ mod tests {
             json!({"curve": [1, 2, 3, 4]}),
             json!({"curve": [1, "2", 3]}),
             json!({"curve": 3}),
-            json!({"process": 8}),
+            json!({"process": 9}),
             json!({"process": "1"}),
             json!({"raw_source": "1"}),
             json!({"process": -1}),
@@ -1052,6 +1153,7 @@ mod tests {
         assert!(read(&json!({"process": 4})).is_ok());
         assert!(read(&json!({"process": 6})).is_ok());
         assert!(read(&json!({"process": 7})).is_ok());
+        assert!(read(&json!({"process": 8})).is_ok());
     }
 
     #[test]

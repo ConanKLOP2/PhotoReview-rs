@@ -22,6 +22,8 @@ pub mod cloud_files;
 pub mod graph;
 pub mod main_view_model;
 pub mod merger;
+/// The pictures of printed pages.
+pub mod page_source;
 pub mod platform;
 pub mod reduced_picture;
 pub mod registry;

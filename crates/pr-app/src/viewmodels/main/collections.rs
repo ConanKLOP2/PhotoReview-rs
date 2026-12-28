@@ -679,23 +679,25 @@ impl MainViewModel {
             CollectionAction::OpenAll(name) => self.open_collection_everywhere(name),
             CollectionAction::RunAgain => self.run_list_again(),
             CollectionAction::LeaveList => self.leave_list_view(),
-            CollectionAction::New => match self.ask_collection_name(FeatureText::NewCollectionTitle, "") {
-                Some(name) if is_quick_name(&name) => self.show_name_taken(&name),
-                Some(name) => {
-                    self.queue_collection_op(CollectionOp::Create { name });
-                    ChangeSet::default()
+            CollectionAction::New => {
+                let (mut changes, name) = self.ask_collection_name(FeatureText::NewCollectionTitle, "");
+                match name {
+                    Some(name) if is_quick_name(&name) => changes.merge(self.show_name_taken(&name)),
+                    Some(name) => self.queue_collection_op(CollectionOp::Create { name }),
+                    None => {}
                 }
-                None => ChangeSet::default(),
-            },
+                changes
+            }
             CollectionAction::Rename(from) if !is_quick_name(from) => {
-                match self.ask_collection_name(FeatureText::RenameCollection, from) {
-                    Some(to) if is_quick_name(&to) => self.show_name_taken(&to),
+                let (mut changes, to) = self.ask_collection_name(FeatureText::RenameCollection, from);
+                match to {
+                    Some(to) if is_quick_name(&to) => changes.merge(self.show_name_taken(&to)),
                     Some(to) if to != *from => {
                         self.queue_collection_op(CollectionOp::Rename { from: from.clone(), to });
-                        ChangeSet::default()
                     }
-                    _ => ChangeSet::default(),
+                    _ => {}
                 }
+                changes
             }
             CollectionAction::Delete(name) if !is_quick_name(name) => {
                 let (title, question) = self.with_ctx(|ctx| {
@@ -705,20 +707,26 @@ impl MainViewModel {
                         text_for(code, FeatureText::DeleteCollectionQuestion { name }),
                     )
                 });
+                // Rust-only: a slideshow ends before the question covers it.
+                let changes = self.slideshow_stop_for_dialog();
                 if self.dialog_service.show_confirmation(&title, &question) {
                     self.queue_collection_op(CollectionOp::Delete { name: name.clone() });
                 }
-                ChangeSet::default()
+                changes
             }
             CollectionAction::Rename(_) | CollectionAction::Delete(_) => ChangeSet::default(),
         }
     }
 
-    fn ask_collection_name(&self, title: FeatureText<'_>, initial: &str) -> Option<String> {
+    /// The name typed, if any, and what the end of a slideshow changed.
+    fn ask_collection_name(&mut self, title: FeatureText<'_>, initial: &str) -> (ChangeSet, Option<String>) {
         let (title, label) = self.with_ctx(|ctx| {
             let code = ctx.texts.code();
             (text_for(code, title), text_for(code, FeatureText::CollectionNameLabel))
         });
-        clean_name(&self.dialog_service.prompt_text(&title, &label, initial)?)
+        // Rust-only: a slideshow ends before the box covers it.
+        let changes = self.slideshow_stop_for_dialog();
+        let typed = self.dialog_service.prompt_text(&title, &label, initial);
+        (changes, typed.and_then(|typed| clean_name(&typed)))
     }
 }

@@ -729,6 +729,52 @@ fn a_window_the_plan_did_not_put_on_the_full_screen_is_treated_as_a_window() {
 }
 
 #[test]
+fn the_menu_of_the_second_window_holds_the_entries_of_the_submenu() {
+    let mut env = MainEnv::new();
+    assert!(env.vm.second_screen_window_menu().is_empty());
+    connect(&mut env, SecondScreenSettings::default());
+
+    let ids = |items: &[MenuItemModel]| items.iter().map(|item| item.id.clone()).collect::<Vec<_>>();
+    let ours = ids(&env.vm.second_screen_window_menu());
+
+    assert!(ours.contains(&"Feature.SecondScreen.Toggle".to_owned()), "{ours:?}");
+    assert_eq!(ours, ids(&entries(&env)));
+}
+
+#[test]
+fn a_zoom_beyond_the_preview_loads_the_original_and_keeps_the_view() {
+    let decoder = SizedDecoder::new();
+    let gate = decoder.gate("a.png");
+    let env = MainEnv::with_options(EnvOptions {
+        decoder,
+        ..EnvOptions::default()
+    });
+    let (mut env, _, _) = opened(env, &["a.png"]);
+    env.viewer.borrow_mut().set_dpi_scale(1.0);
+    // Fit is 600 px wide here: the preview is enough for the main window.
+    env.viewer.borrow_mut().update_viewport(600.0, 400.0, true);
+    let zoom = env.viewer.borrow().zoom();
+    assert!(!env.vm.presenter().zoom_detail().is_showing_original());
+
+    env.vm.second_screen_wants_zoom(2.0);
+
+    assert!(env.vm.presenter().zoom_detail().pending_load());
+    gate.open();
+    env.settle();
+    assert!(env.vm.presenter().zoom_detail().is_showing_original());
+    assert!(env.viewer.borrow().is_fit());
+    assert_eq!(env.viewer.borrow().zoom(), zoom);
+}
+
+#[test]
+fn a_zoom_without_photos_does_nothing() {
+    let (mut env, _, _) = opened(MainEnv::new(), &[]);
+
+    assert!(env.vm.second_screen_wants_zoom(2.0).is_empty());
+    assert!(!env.vm.presenter().zoom_detail().pending_load());
+}
+
+#[test]
 fn the_next_monitor_is_asked_for_once() {
     let (mut env, _, _) = opened(MainEnv::new(), &["a.png"]);
     assert!(!env.vm.second_screen_take_next_monitor());

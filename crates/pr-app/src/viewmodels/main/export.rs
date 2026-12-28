@@ -482,6 +482,7 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let options = self.chosen_options();
+        self.stacks_action_done(self.stacks_left(std::slice::from_ref(&source)));
         self.start_export_job(exporter, source, options, CancelToken::new(), None);
         self.show_export_progress()
     }
@@ -740,8 +741,11 @@ impl MainViewModel {
     }
 
     fn show_export_dialog(&mut self, asked: ExportDialogAsk) -> ChangeSet {
+        // Rust-only: a slideshow ends before the dialog covers it.
+        let mut changes = self.slideshow_interrupt();
         let result = self.dialog_service.show_export_options(&asked.request);
-        self.finish_export_options(asked, result)
+        changes.merge(self.finish_export_options(asked, result));
+        changes
     }
 
     /// The first half of [`Self::export_with_options`]: what the dialog is for, or `None` and what was told.

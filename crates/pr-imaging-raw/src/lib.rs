@@ -9,6 +9,7 @@ pub mod dng_opcodes;
 pub mod formats;
 pub mod header_source;
 pub mod jpeg_probe;
+pub mod location;
 pub mod preview_selector;
 pub mod raw_exif;
 pub mod readers;

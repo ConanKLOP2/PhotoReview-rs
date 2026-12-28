@@ -136,6 +136,7 @@ fn options(prefix: String, builder: GraphBuilder) -> ShellStartupOptions {
         instance_name_prefix: prefix,
         install_process_hooks: false,
         graph_builder: Some(builder),
+        load_second_screen: false,
         ..ShellStartupOptions::default()
     }
 }

@@ -10,8 +10,8 @@ use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Shape};
 use pr_core::edit::local_store::{LocalStore, LocalsKey};
 use pr_core::edit::preset::{PresetStore, PresetValues};
 use pr_core::edit::recipe::{
-    ColorMix, CropRecipe, Curves, Detail, DevelopSet, DevelopTone, EditRecipe, Geometry, Grading, Grain, LensRecipe,
-    PointCurve, Presence, RawRecipe, Vignette,
+    Calibration, ColorMix, CropRecipe, Curves, Detail, DevelopSet, DevelopTone, EditRecipe, Geometry, Grading, Grain,
+    LensRecipe, PointCurve, Presence, RawRecipe, Vignette,
 };
 use pr_core::edit::store::{EditStore, Fingerprint, LocalsChange, identify};
 use pr_core::io::physical::PhysicalFileSystem;
@@ -479,6 +479,35 @@ fn a_reader_without_sensor_development_refuses_a_photo_that_uses_it() {
         json_of(&file)["edits"][0]["develop"],
         json!({"raw_source": 1, "raw_exposure": 50, "process": 3})
     );
+    let older = previous_store(&file);
+
+    let book = older.load().expect("previous load");
+    let identity = previous::store::identify(&mut Cursor::new(b"one")).expect("identity");
+    assert_eq!(
+        book.find(PHOTO, &identity, &|_| true),
+        previous::store::Match::Unreadable
+    );
+    let reset = older.save(PHOTO, previous_print(b"one"), &old::EditRecipe::default());
+    assert!(reset.is_err(), "{reset:?}");
+    assert_eq!(text(&file), before);
+}
+
+#[test]
+fn a_reader_without_camera_calibration_refuses_a_photo_that_uses_it() {
+    let root = TempRoot::new("edit-previous-calibration");
+    let file = root.path().join("edits.json");
+    let recipe = EditRecipe {
+        develop: DevelopTone {
+            calibration: Calibration {
+                red_hue: 20,
+                ..Calibration::default()
+            },
+            ..DevelopTone::default()
+        },
+        ..EditRecipe::default()
+    };
+    store(&file).save(PHOTO, print(b"one"), &recipe).expect("save");
+    let before = text(&file);
     let older = previous_store(&file);
 
     let book = older.load().expect("previous load");

@@ -16,6 +16,7 @@ pub mod forward_target;
 pub mod overlay_vm;
 pub mod recovery;
 pub mod run;
+mod second_screen;
 pub mod shutdown;
 pub mod smoke;
 pub mod window;

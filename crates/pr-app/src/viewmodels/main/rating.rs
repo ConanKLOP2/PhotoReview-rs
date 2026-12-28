@@ -681,7 +681,12 @@ impl MainViewModel {
         let Some(photo) = self.action_source() else {
             return false;
         };
-        self.submit_change(&photo, change, pressed_at)
+        let started = self.submit_change(&photo, change, pressed_at);
+        if started {
+            // Rust-only: says how many folded away photos of a stack the change leaves alone.
+            self.stacks_action_done(self.stacks_left(std::slice::from_ref(&photo)));
+        }
+        started
     }
 
     /// [`submit_metadata`](Self::submit_metadata) for `photo`. False without a writer.

@@ -195,7 +195,9 @@ impl OverlayViewModel for MainWindowOverlayViewModel {
 
     /// `view_model.borrow().show_skipped_files()` (`&self` on the view model: a SHARED borrow, so the nested loop of the dialog can still paint).
     fn show_skipped_files(&self) {
-        if let Some(_window) = self.window() {
+        if let Some(window) = self.window() {
+            // A slideshow ends first; the dialog itself only borrows.
+            window.update_view_model(pr_app::viewmodels::main::MainViewModel::slideshow_stop_for_dialog);
             self.with_shared_view_model(
                 "show_skipped_files",
                 pr_app::viewmodels::main::MainViewModel::show_skipped_files,
@@ -205,14 +207,18 @@ impl OverlayViewModel for MainWindowOverlayViewModel {
 
     /// `view_model.borrow().show_recovery()` (shared borrow, as above).
     fn show_recovery(&self) {
-        if let Some(_window) = self.window() {
+        if let Some(window) = self.window() {
+            // A slideshow ends first; the dialog itself only borrows.
+            window.update_view_model(pr_app::viewmodels::main::MainViewModel::slideshow_stop_for_dialog);
             self.with_shared_view_model("show_recovery", pr_app::viewmodels::main::MainViewModel::show_recovery);
         }
     }
 
     /// `view_model.borrow().show_diagnostics()` (shared borrow).
     fn show_diagnostics(&self) {
-        if let Some(_window) = self.window() {
+        if let Some(window) = self.window() {
+            // A slideshow ends first; the dialog itself only borrows.
+            window.update_view_model(pr_app::viewmodels::main::MainViewModel::slideshow_stop_for_dialog);
             self.with_shared_view_model(
                 "show_diagnostics",
                 pr_app::viewmodels::main::MainViewModel::show_diagnostics,
@@ -222,7 +228,9 @@ impl OverlayViewModel for MainWindowOverlayViewModel {
 
     /// `view_model.borrow().show_benchmark()` (shared borrow).
     fn show_benchmark(&self) {
-        if let Some(_window) = self.window() {
+        if let Some(window) = self.window() {
+            // A slideshow ends first; the dialog itself only borrows.
+            window.update_view_model(pr_app::viewmodels::main::MainViewModel::slideshow_stop_for_dialog);
             self.with_shared_view_model(
                 "show_benchmark",
                 pr_app::viewmodels::main::MainViewModel::show_benchmark,

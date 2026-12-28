@@ -66,3 +66,19 @@ pub fn refused(code: &str) -> String {
         "Màn hình phụ đang hiện ảnh đã khóa; hãy dùng cửa sổ chính",
     )
 }
+
+pub fn open_failed(code: &str) -> String {
+    fixed(
+        code,
+        "The second screen could not be opened",
+        "Không mở được màn hình phụ",
+    )
+}
+
+pub fn monitor_gone(code: &str) -> String {
+    fixed(
+        code,
+        "The monitor of the second screen is not connected",
+        "Màn hình của cửa sổ phụ không còn được kết nối",
+    )
+}

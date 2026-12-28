@@ -12,6 +12,39 @@ This project incorporates components from the open source software projects list
 
 ---
 
+## Little CMS
+
+- **Project URL:** https://www.littlecms.com / https://github.com/mm2/Little-CMS
+- **Version:** the sources in the `lcms2-sys` 4.1.0 crate, compiled into the program. The GPL plug-ins (fast_float, threaded) are not used.
+- **License:** MIT, Copyright (c) 2023 Marti Maria Saguer
+- **Rust bindings:** `lcms2` 6.0.4 and `lcms2-sys` 4.1.0, https://github.com/kornelski/rust-lcms2, MIT, Copyright Kornel Lesiński
+- **Use:** ICC profiles for monitor colour management and soft proofing.
+
+### MIT License Text:
+
+```text
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject
+to the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+---
+
 ## Lensfun database
 
 - **Project URL:** https://github.com/lensfun/lensfun

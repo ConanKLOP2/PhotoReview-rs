@@ -231,6 +231,7 @@ impl MainViewModel {
                 include_capture_group_in_compare: enable,
             }));
         }
+        self.slideshow_view_changed(&mut result);
         result
     }
 
@@ -390,7 +391,9 @@ impl MainViewModel {
         if self.survey_candidates(None).is_empty() {
             return self.show_survey_needs_two();
         }
-        self.open_survey()
+        let mut result = self.open_survey();
+        self.slideshow_view_changed(&mut result);
+        result
     }
 
     /// The status line for fewer than two photos; it names the mark key only while that key marks.
@@ -734,6 +737,8 @@ impl MainViewModel {
         // Rust-only: the runs found belong to the folder being left.
         self.bursts.reset();
         self.features_source_left();
+        // Rust-only: a photo asked for by name opens the stack that folds it away.
+        self.features.stacks.opened_by(initial_path);
         // Rust-only (L8): another window may have changed the collections.
         self.queue_collection_op(CollectionOp::Load);
         self.folder_load_epoch += 1;
@@ -1109,13 +1114,17 @@ impl MainViewModel {
         if folder_epoch != self.folder_load_epoch || self.is_closed {
             return ChangeSet::default();
         }
+        // Rust-only: a photo a collapsed stack folds away is shown by opening the stack.
+        let mut result = ChangeSet::default();
+        if self.catalog.index_of(path) < 0 {
+            result = self.stacks_reveal(path);
+        }
         let Ok(slot) = usize::try_from(self.catalog.index_of(path)) else {
-            return ChangeSet::default();
+            return result;
         };
         let Ok(index) = i32::try_from(slot) else {
-            return ChangeSet::default();
+            return result;
         };
-        let mut result = ChangeSet::default();
         if self.presenter.survey().is_open() {
             let cell = self
                 .presenter
@@ -1126,7 +1135,7 @@ impl MainViewModel {
             if let Some(cell) = cell {
                 return self.survey_select(cell);
             }
-            result = self.close_survey();
+            result.merge(self.close_survey());
         }
         // A member of a capture group other than the entry's own path is asked for by name.
         let path_override = (!eq_ignore_case(path, self.catalog.path_at(slot))).then(|| path.to_owned());

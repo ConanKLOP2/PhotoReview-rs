@@ -7,10 +7,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use pr_app::coordinators::metadata::{MetadataFailure, MetadataWriter, RatingStore, WriteReport, WriteRequest};
+use pr_app::input::feature_keys::FeatureKey;
 use pr_app::input::primitives::{PointD, RectD};
 use pr_app::localization::feature_texts::{self, FeatureText};
 use pr_app::localization::photo_info_texts;
-use pr_app::viewmodels::main::{PhotoInfoRead, WorkspaceStore};
+use pr_app::viewmodels::main::{PhotoInfoRead, SlideTimer, SlideshowSettings, SlideshowStore, WorkspaceStore};
 use pr_app::workspace::builder::{Built, HEADER_INDEX, PanelBuilder};
 use pr_app::workspace::interact::Outcome;
 use pr_app::workspace::panels::{self, PanelKind, PanelSnapshot, ShellSnapshot, photo_info};
@@ -984,4 +985,57 @@ fn a_save_writes_only_the_changed_field_over_what_the_file_holds_by_then() {
         ..ann()
     };
     assert_eq!(*lock(&store.template), expected);
+}
+
+struct DefaultShow;
+
+impl SlideshowStore for DefaultShow {
+    fn load(&self) -> SlideshowSettings {
+        SlideshowSettings::default()
+    }
+
+    fn save(&self, _value: &SlideshowSettings) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// No photo is ever left.
+struct StoppedTimer;
+
+impl SlideTimer for StoppedTimer {
+    fn start(&self, _time: std::time::Duration, _fire: Box<dyn FnOnce() + Send>) -> Box<dyn Send> {
+        Box::new(())
+    }
+}
+
+/// A show that the user then took out of full screen, where the panel can be clicked.
+fn start_show(rig: &mut Rig) {
+    rig.env.vm.set_slideshow_timer(Arc::new(StoppedTimer));
+    rig.env.vm.set_slideshow_store(Arc::new(DefaultShow));
+    rig.env.settle();
+    rig.env.vm.apply_feature("Feature.Slideshow.Start");
+    rig.env.vm.toggle_fullscreen();
+    rig.refresh();
+    assert!(show_runs(rig));
+}
+
+fn show_runs(rig: &Rig) -> bool {
+    rig.env.vm.feature_keys().contains(FeatureKey::SlideStop)
+}
+
+#[test]
+fn the_boxes_of_the_info_panel_end_a_slideshow() {
+    let mut rig = with_store(1, holding(MetadataTemplate::default()), |_| {});
+
+    start_show(&mut rig);
+    let target = rig.env.vm.photo_info_target().expect("a photo");
+    rig.env.vm.prompt_photo_text(&target, TextField::Title);
+    assert!(!show_runs(&rig));
+    assert!(rig.env.vm.settings().show_info_overlay);
+
+    start_show(&mut rig);
+    rig.env.vm.prompt_template_text(TextField::Creator);
+    assert!(!show_runs(&rig));
+    assert!(rig.env.vm.settings().show_info_overlay);
+    assert_eq!(rig.prompts().len(), 2);
 }

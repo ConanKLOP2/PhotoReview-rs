@@ -31,3 +31,24 @@ pub fn connect(view_model: &mut MainViewModel, services: &SharedServices) {
         path: services.paths().second_screen_file(),
     }));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pr_test_support::TempRoot;
+
+    #[test]
+    fn the_store_reads_the_defaults_without_a_file_and_reads_back_what_it_saved() {
+        let root = TempRoot::new("second-screen-store");
+        let store = FileSecondScreenStore {
+            path: root.path().join("second-screen.json"),
+        };
+        assert_eq!(store.load(), SecondScreenSettings::default());
+        let open = SecondScreenSettings {
+            open: true,
+            ..SecondScreenSettings::default()
+        };
+        store.save(&open).unwrap();
+        assert_eq!(store.load(), open);
+    }
+}
