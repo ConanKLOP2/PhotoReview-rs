@@ -31,16 +31,8 @@ fn left_out_name(code: &str, what: LeftOut) -> String {
         LeftOut::Perspective => ("perspective", "phối cảnh"),
         LeftOut::Masks => ("masks and brush", "vùng chỉnh và cọ"),
         LeftOut::Spots => ("spot removal", "xoá mụn"),
-        LeftOut::ChannelCurves => ("channel curves", "đường cong từng kênh màu"),
-        LeftOut::ColourMix => ("colour mix", "trộn màu"),
-        LeftOut::ColourGrading => ("colour grading", "phân cấp màu"),
-        LeftOut::Clarity => ("local contrast", "tương phản cục bộ"),
-        LeftOut::Dehaze => ("haze removal", "khử mù"),
-        LeftOut::Texture => ("surface detail", "chi tiết bề mặt"),
-        LeftOut::Sharpening => ("sharpening", "làm nét"),
-        LeftOut::NoiseReduction => ("noise reduction", "khử nhiễu"),
-        LeftOut::Vignette => ("vignette", "tối góc"),
-        LeftOut::Grain => ("grain", "hạt phim"),
+        LeftOut::SharpenThreshold => ("sharpening threshold", "ngưỡng làm nét"),
+        LeftOut::AiNoise => ("AI noise reduction", "khử nhiễu AI"),
         LeftOut::Lens => ("lens corrections", "chỉnh ống kính"),
     };
     fixed(code, english, vietnamese)
@@ -59,10 +51,10 @@ pub fn question(code: &str, file: &str, left_out: &[LeftOut]) -> String {
     let mut text = fixed(
         code,
         &format!(
-            "Save the tone settings of {file} to its XMP file?\n\nOther software will show a similar look, not the same one."
+            "Save the settings of {file} to its XMP file?\n\nOther software will show a similar look, not the same one; this has not been tried in Lightroom. A slider that is not written takes that program's own default (in Lightroom, for example, sharpening and colour noise reduction)."
         ),
         &format!(
-            "Lưu thông số tông màu của {file} vào tệp XMP của ảnh?\n\nPhần mềm khác sẽ hiện ảnh gần giống, không giống hệt."
+            "Lưu thông số của {file} vào tệp XMP của ảnh?\n\nPhần mềm khác sẽ hiện ảnh gần giống, không giống hệt; chưa thử trong Lightroom. Thanh trượt không được ghi sẽ nhận giá trị mặc định của phần mềm đó (ví dụ trong Lightroom là làm nét và khử nhiễu màu)."
         ),
     );
     if !left_out.is_empty() {
@@ -86,8 +78,8 @@ pub fn nothing_to_write(code: &str, left_out: &[LeftOut]) -> String {
     let mut text = if left_out.is_empty() {
         fixed(
             code,
-            "No settings to save: the tone values are all zero.",
-            "Không có gì để lưu: mọi thông số tông màu đều bằng 0.",
+            "No settings to save: every value that can be written is zero.",
+            "Không có gì để lưu: mọi thông số ghi được đều bằng 0.",
         )
     } else {
         let names = listed(code, left_out);

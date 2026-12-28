@@ -8,7 +8,8 @@ use pr_core::abstractions::{FileReplacer, FileSystem, SystemClock};
 use pr_core::edit::blob_store::BlobKey;
 use pr_core::edit::local::{Locals, Mask, MaskTone, Point, Removal, RemovalMade, Shape};
 use pr_core::edit::recipe::{
-    Calibration, CropRecipe, Curves, DevelopTone, EditRecipe, Geometry, Grading, Grain, PointCurve, RawRecipe,
+    AiNoise, Calibration, ColorMix, CropRecipe, Curves, Detail, DevelopTone, EditRecipe, Geometry, Grading, Grain,
+    PointCurve, Presence, RawRecipe, Vignette,
 };
 use pr_core::metadata::{
     BackupStore, LabelNames, LeftOut, Rating, SettingsBlock, SettingsExpected, SettingsRefusal, SettingsState,
@@ -216,6 +217,7 @@ fn what_cannot_be_written_is_named_and_not_written() {
         raw: RawRecipe {
             source: 1,
             exposure: 100,
+            recovery: 10,
             ..RawRecipe::default()
         },
         locals: Some(Arc::new(Locals {
@@ -231,7 +233,7 @@ fn what_cannot_be_written_is_named_and_not_written() {
     assert_eq!(
         settings,
         ToneSettings {
-            exposure: 200,
+            exposure: 300,
             shadows: 20,
             ..ToneSettings::default()
         }
@@ -463,13 +465,14 @@ fn free_points_are_written_as_the_curve_and_the_older_curve_keeps_its_digest() {
 }
 
 #[test]
-fn the_curve_of_all_channels_is_taken_over_and_the_channel_curves_are_left_out() {
+fn the_curve_of_all_channels_and_the_channel_curves_are_taken_over() {
     let all = PointCurve(vec![(0, 500), (10_000, 9500)]);
+    let green = PointCurve(vec![(0, 0), (5000, 6000)]);
     let recipe = EditRecipe {
         develop: DevelopTone {
             curves: Some(Arc::new(Curves {
                 all: all.clone(),
-                green: PointCurve(vec![(0, 0), (5000, 6000)]),
+                green: green.clone(),
                 ..Curves::default()
             })),
             ..DevelopTone::default()
@@ -483,19 +486,21 @@ fn the_curve_of_all_channels_is_taken_over_and_the_channel_curves_are_left_out()
         settings,
         ToneSettings {
             points: all,
+            channels: [PointCurve::default(), green, PointCurve::default()],
             ..ToneSettings::default()
         }
     );
-    assert_eq!(left_out, [LeftOut::ChannelCurves]);
+    assert!(left_out.is_empty(), "{left_out:?}");
 }
 
 #[test]
-fn colour_grading_is_named_as_left_out_and_a_hue_alone_is_not() {
+fn colour_grading_is_written_only_when_it_changes_pixels() {
     let graded = |saturation| EditRecipe {
         develop: DevelopTone {
             grading: Grading {
-                hue: [40, 0, 0, 0],
+                hue: [40, 0, 0, 359],
                 saturation: [saturation, 0, 0, 0],
+                luminance: [0; 4],
                 ..Grading::default()
             },
             ..DevelopTone::default()
@@ -503,24 +508,343 @@ fn colour_grading_is_named_as_left_out_and_a_hue_alone_is_not() {
         ..EditRecipe::default()
     };
 
-    assert_eq!(tone_settings(&graded(10)).1, [LeftOut::ColourGrading]);
-    assert!(tone_settings(&graded(0)).1.is_empty());
+    let (settings, left_out) = tone_settings(&graded(10));
+    assert!(left_out.is_empty(), "{left_out:?}");
+    let written = put(PLAIN.as_bytes(), Some(&block(settings)));
+    for part in [
+        "crs:SplitToningShadowHue=\"40\"",
+        "crs:SplitToningShadowSaturation=\"10\"",
+        "crs:ColorGradeGlobalHue=\"359\"",
+        "crs:ColorGradeBlending=\"50\"",
+    ] {
+        assert!(text(&written).contains(part), "{part}: {}", text(&written));
+    }
+    assert!(!text(&written).contains("SplitToningBalance"));
+    let (settings, left_out) = tone_settings(&graded(0));
+    assert!(left_out.is_empty());
+    assert_eq!(SettingsBlock::of(&settings), None);
+}
+
+/// The settings of `develop` as written over [`PLAIN`], checked to be the app's own and removable.
+fn written_of(develop: DevelopTone) -> String {
+    let recipe = EditRecipe {
+        develop,
+        ..EditRecipe::default()
+    };
+    let (settings, left_out) = tone_settings(&recipe);
+    assert!(left_out.is_empty(), "{left_out:?}");
+    let own = block(settings);
+    let written = put(PLAIN.as_bytes(), Some(&own));
+    assert_eq!(settings_state(&written), Ok(SettingsState::Ours(own)));
+    assert_eq!(text(&put(&written, None)), PLAIN);
+    text(&written).to_owned()
+}
+
+fn assert_parts(written: &str, parts: &[&str]) {
+    for part in parts {
+        assert!(written.contains(part), "{part}: {written}");
+    }
 }
 
 #[test]
-fn grain_is_named_as_left_out() {
-    let recipe = EditRecipe {
-        develop: DevelopTone {
-            grain: Grain {
-                amount: 20,
-                ..Grain::default()
+fn every_grading_range_is_written_under_its_names() {
+    let written = written_of(DevelopTone {
+        grading: Grading {
+            hue: [1, 2, 3, 4],
+            saturation: [5, 6, 7, 100],
+            luminance: [-100, -9, 10, 100],
+            blending: -50,
+            balance: -100,
+        },
+        ..DevelopTone::default()
+    });
+
+    assert_parts(
+        &written,
+        &[
+            "crs:SplitToningShadowHue=\"1\"",
+            "crs:ColorGradeMidtoneHue=\"2\"",
+            "crs:SplitToningHighlightHue=\"3\"",
+            "crs:ColorGradeGlobalHue=\"4\"",
+            "crs:SplitToningShadowSaturation=\"5\"",
+            "crs:ColorGradeMidtoneSat=\"6\"",
+            "crs:SplitToningHighlightSaturation=\"7\"",
+            "crs:ColorGradeGlobalSat=\"100\"",
+            "crs:ColorGradeShadowLum=\"-100\"",
+            "crs:ColorGradeMidtoneLum=\"-9\"",
+            "crs:ColorGradeHighlightLum=\"+10\"",
+            "crs:ColorGradeGlobalLum=\"+100\"",
+            "crs:ColorGradeBlending=\"0\"",
+            "crs:SplitToningBalance=\"-100\"",
+        ],
+    );
+    let wide = written_of(DevelopTone {
+        grading: Grading {
+            luminance: [1, 0, 0, 0],
+            blending: 50,
+            ..Grading::default()
+        },
+        ..DevelopTone::default()
+    });
+    assert_parts(&wide, &["crs:ColorGradeBlending=\"100\""]);
+}
+
+#[test]
+fn the_colour_mix_is_written_per_band() {
+    let written = written_of(DevelopTone {
+        mix: ColorMix {
+            hue: [1, 2, 3, 4, 5, 6, 7, 8],
+            saturation: [-100, 0, 0, 0, 0, 0, 0, 100],
+            luminance: [0, -2, 0, 0, 0, 0, 0, 0],
+        },
+        ..DevelopTone::default()
+    });
+
+    assert_parts(
+        &written,
+        &[
+            "crs:HueAdjustmentRed=\"+1\"",
+            "crs:HueAdjustmentOrange=\"+2\"",
+            "crs:HueAdjustmentYellow=\"+3\"",
+            "crs:HueAdjustmentGreen=\"+4\"",
+            "crs:HueAdjustmentAqua=\"+5\"",
+            "crs:HueAdjustmentBlue=\"+6\"",
+            "crs:HueAdjustmentPurple=\"+7\"",
+            "crs:HueAdjustmentMagenta=\"+8\"",
+            "crs:SaturationAdjustmentRed=\"-100\"",
+            "crs:SaturationAdjustmentMagenta=\"+100\"",
+            "crs:LuminanceAdjustmentOrange=\"-2\"",
+        ],
+    );
+    assert!(!written.contains("SaturationAdjustmentOrange"), "{written}");
+}
+
+#[test]
+fn presence_and_detail_are_written_and_the_threshold_is_named() {
+    let written = written_of(DevelopTone {
+        presence: Presence {
+            clarity: 100,
+            dehaze: -100,
+            texture: 5,
+        },
+        detail: Detail {
+            sharpen: 150,
+            radius: -5,
+            noise_luminance: 100,
+            noise_color: 20,
+            threshold: 0,
+        },
+        ..DevelopTone::default()
+    });
+    assert_parts(
+        &written,
+        &[
+            "crs:Clarity2012=\"+100\"",
+            "crs:Dehaze=\"-100\"",
+            "crs:Texture=\"+5\"",
+            "crs:Sharpness=\"150\"",
+            "crs:SharpenRadius=\"+0.5\"",
+            "crs:LuminanceSmoothing=\"100\"",
+            "crs:ColorNoiseReduction=\"20\"",
+        ],
+    );
+
+    let mut recipe = EditRecipe::default();
+    recipe.develop.detail.radius = 20;
+    recipe.develop.detail.threshold = 30;
+    let (settings, left_out) = tone_settings(&recipe);
+    assert!(left_out.is_empty(), "{left_out:?}");
+    assert_eq!(SettingsBlock::of(&settings), None, "nothing shapes without sharpening");
+    recipe.develop.detail.sharpen = 1;
+    let (settings, left_out) = tone_settings(&recipe);
+    assert_eq!(left_out, [LeftOut::SharpenThreshold]);
+    let written = put(PLAIN.as_bytes(), Some(&block(settings)));
+    assert_parts(text(&written), &["crs:SharpenRadius=\"+3.0\""]);
+    assert!(!text(&written).contains("Threshold"));
+}
+
+#[test]
+fn the_vignette_and_the_grain_are_written_on_their_scales() {
+    let vignette = |amount, midpoint, feather| {
+        written_of(DevelopTone {
+            vignette: Vignette {
+                amount,
+                midpoint,
+                feather,
             },
             ..DevelopTone::default()
+        })
+    };
+    assert_parts(
+        &vignette(-100, -100, 100),
+        &[
+            "crs:PostCropVignetteAmount=\"-100\"",
+            "crs:PostCropVignetteMidpoint=\"0\"",
+            "crs:PostCropVignetteFeather=\"100\"",
+        ],
+    );
+    assert_parts(
+        &vignette(100, 100, 0),
+        &[
+            "crs:PostCropVignetteAmount=\"+100\"",
+            "crs:PostCropVignetteMidpoint=\"100\"",
+            "crs:PostCropVignetteFeather=\"50\"",
+        ],
+    );
+
+    let grain = |size, roughness| {
+        written_of(DevelopTone {
+            grain: Grain {
+                amount: 20,
+                size,
+                roughness,
+                seed: 7,
+            },
+            ..DevelopTone::default()
+        })
+    };
+    assert_parts(
+        &grain(0, 0),
+        &[
+            "crs:GrainAmount=\"20\"",
+            "crs:GrainSize=\"25\"",
+            "crs:GrainFrequency=\"50\"",
+        ],
+    );
+    assert_parts(&grain(-25, 50), &["crs:GrainSize=\"0\"", "crs:GrainFrequency=\"100\""]);
+    assert!(!grain(75, -50).contains("Seed"));
+    assert_parts(&grain(75, -50), &["crs:GrainSize=\"100\"", "crs:GrainFrequency=\"0\""]);
+
+    let mut recipe = EditRecipe::default();
+    recipe.develop.vignette.midpoint = 10;
+    assert_eq!(SettingsBlock::of(&tone_settings(&recipe).0), None);
+}
+
+#[test]
+fn the_exposure_of_a_sensor_development_is_added() {
+    let mut recipe = EditRecipe {
+        exposure: -50,
+        raw: RawRecipe {
+            source: 1,
+            exposure: 200,
+            ..RawRecipe::default()
         },
         ..EditRecipe::default()
     };
 
-    assert_eq!(tone_settings(&recipe).1, [LeftOut::Grain]);
+    let (settings, left_out) = tone_settings(&recipe);
+
+    assert!(left_out.is_empty(), "{left_out:?}");
+    let written = put(PLAIN.as_bytes(), Some(&block(settings)));
+    assert_parts(text(&written), &["crs:Exposure2012=\"+1.50\""]);
+
+    let others: [fn(&mut RawRecipe); 5] = [
+        |raw| raw.temperature = 1,
+        |raw| raw.tint = 1,
+        |raw| raw.recovery = 1,
+        |raw| raw.profile = 1,
+        |raw| raw.camera_profile = BlobKey::parse(&"cd".repeat(32)),
+    ];
+    for change in others {
+        let mut changed = recipe.clone();
+        change(&mut changed.raw);
+        assert_eq!(tone_settings(&changed).1, [LeftOut::SensorDevelopment]);
+    }
+    // Without a sensor development its values mean nothing.
+    recipe.raw.source = 0;
+    assert_eq!(tone_settings(&recipe).0.exposure, -50);
+}
+
+#[test]
+fn ai_noise_reduction_is_named_while_it_shows() {
+    let recipe = |strength| EditRecipe {
+        ai_noise: Some(Arc::new(AiNoise {
+            base: BlobKey::parse(&"ab".repeat(32)).expect("key"),
+            model: "m".to_owned(),
+            version: "1".to_owned(),
+            strength,
+        })),
+        ..EditRecipe::default()
+    };
+
+    assert_eq!(tone_settings(&recipe(1)).1, [LeftOut::AiNoise]);
+    assert!(tone_settings(&recipe(0)).1.is_empty());
+}
+
+#[test]
+fn a_channel_curve_is_written_under_its_name_and_marked_with_it() {
+    let points = PointCurve(vec![(0, 0), (5000, 6000), (10_000, 10_000)]);
+    let of = |curves: Curves| {
+        written_of(DevelopTone {
+            curves: Some(Arc::new(curves)),
+            ..DevelopTone::default()
+        })
+    };
+    let red = of(Curves {
+        red: points.clone(),
+        ..Curves::default()
+    });
+    let green = of(Curves {
+        green: points.clone(),
+        ..Curves::default()
+    });
+
+    assert_parts(&red, &["<crs:ToneCurvePV2012Red>", "crs:ToneCurveName2012=\"Custom\""]);
+    assert!(!red.contains("<crs:ToneCurvePV2012>"), "{red}");
+    assert_eq!(curve_lines(&red), ["0, 0", "128, 153", "255, 255"]);
+    assert_parts(&green, &["<crs:ToneCurvePV2012Green>"]);
+    let digest = |written: &str| match settings_state(written.as_bytes()) {
+        Ok(SettingsState::Ours(block)) => block.digest(),
+        state => panic!("{state:?}"),
+    };
+    assert_ne!(digest(&red), digest(&green));
+    // The mark tells the channels apart, so a renamed element is no longer the app's own.
+    let renamed = red.replace("ToneCurvePV2012Red", "ToneCurvePV2012Blue");
+    assert_eq!(settings_state(renamed.as_bytes()), Ok(SettingsState::Foreign));
+
+    let all = of(Curves {
+        all: points.clone(),
+        red: points.clone(),
+        green: points.clone(),
+        blue: points,
+    });
+    assert_eq!(curve_lines(&all).len(), 12);
+}
+
+/// The bytes an earlier version wrote for a curve, which has to stay the app's own.
+#[test]
+fn a_block_of_an_earlier_version_is_still_ours_and_removed_byte_for_byte() {
+    let old = [
+        "",
+        "  <rdf:Description rdf:about=\"\"",
+        "    xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\"",
+        "    xmlns:prrs=\"urn:photoreview-rs:develop:1.0\"",
+        "    prrs:SettingsDigest=\"ecb27bcd8478a354150cc4647f709292\"",
+        "    crs:HasSettings=\"True\"",
+        "    crs:ProcessVersion=\"11.0\"",
+        "    crs:ToneCurveName2012=\"Custom\">",
+        "   <crs:ToneCurvePV2012>",
+        "    <rdf:Seq>",
+        "     <rdf:li>0, 0</rdf:li>",
+        "     <rdf:li>64, 67</rdf:li>",
+        "     <rdf:li>128, 121</rdf:li>",
+        "     <rdf:li>191, 191</rdf:li>",
+        "     <rdf:li>255, 255</rdf:li>",
+        "    </rdf:Seq>",
+        "   </crs:ToneCurvePV2012>",
+        "  </rdf:Description>",
+    ]
+    .join("\r\n");
+    let written = PLAIN.replace("\r\n </rdf:RDF>", &format!("{old}\r\n </rdf:RDF>"));
+    let own = block(ToneSettings {
+        curve: [10, -20, 0],
+        ..ToneSettings::default()
+    });
+
+    assert_eq!(settings_state(written.as_bytes()), Ok(SettingsState::Ours(own.clone())));
+    assert_eq!(patch_settings(written.as_bytes(), Some(&own), DATE), Ok(None));
+    assert_eq!(text(&put(PLAIN.as_bytes(), Some(&own))), written);
+    assert_eq!(text(&put(written.as_bytes(), None)), PLAIN);
 }
 
 /// The app's own settings, with a curve, and `change` made to their text. The values, and so the digest, stay the same.
@@ -596,17 +920,14 @@ fn a_digest_of_another_namespace_says_nothing() {
 }
 
 #[test]
-fn colour_noise_alone_is_named_and_neutral_channel_curves_are_not() {
-    let mut recipe = EditRecipe {
-        exposure: 10,
-        ..EditRecipe::default()
-    };
-    recipe.develop.detail.noise_color = 20;
-    assert_eq!(tone_settings(&recipe).1, [LeftOut::NoiseReduction]);
-
-    recipe.develop.detail.noise_color = 0;
+fn neutral_channel_curves_are_not_written() {
+    let mut recipe = EditRecipe::default();
     recipe.develop.curves = Some(Arc::new(Curves::default()));
-    assert!(tone_settings(&recipe).1.is_empty());
+
+    let (settings, left_out) = tone_settings(&recipe);
+
+    assert!(left_out.is_empty());
+    assert_eq!(SettingsBlock::of(&settings), None);
 }
 
 /// Another program may merge the app's settings with its own values into one element.
