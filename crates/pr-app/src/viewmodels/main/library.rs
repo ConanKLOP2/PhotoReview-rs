@@ -555,15 +555,24 @@ impl MainViewModel {
         self.library.no_match = false;
         self.library.parked = None;
         result.merge(self.drop_library_view());
+        // Rust-only: the stacks fold the list of all photos again.
+        result.merge(self.sync_stacks());
         self.note_shown_collection(before.as_deref(), &mut result);
         self.note_library_values(&mut result);
         result
     }
 
     fn drop_library_view(&mut self) -> ChangeSet {
-        self.library.view = None;
+        // A request that still waits changed no list: the commands behind it are not for a view.
+        let had_view = self
+            .library
+            .view
+            .take()
+            .is_some_and(|request| request.applied || request.previous.is_some());
         self.library.dropped = None;
-        if !self.catalog.clear_view() {
+        self.features.stacks.forget_filter();
+        // Without an applied request only the stacks fold the list, and that is not a view to clear.
+        if !had_view || !self.catalog.clear_view() {
             return ChangeSet::default();
         }
         let discarded = self.discard_waiting_commands();
@@ -588,7 +597,12 @@ impl MainViewModel {
             .unwrap_or_default();
         Some(LibraryMenuState {
             total: entries.len(),
-            shown: self.catalog.count(),
+            // The photos a collapsed stack folds away are not filtered out.
+            shown: self
+                .catalog
+                .stack_groups()
+                .iter()
+                .fold(self.catalog.count(), |shown, group| shown + group.others.len()),
             reading: index.pending_count(),
             filter,
             sort,
@@ -756,15 +770,27 @@ impl MainViewModel {
         result
     }
 
+    /// The stacks may not change the list now.
+    pub(super) fn list_change_blocked(&self) -> bool {
+        let filtering = self.library.view.is_some();
+        // A waiting view arranges the stacks itself; a restored photo takes its sorted place first.
+        self.view_blocked(filtering) || self.is_library_view_pending() || (filtering && self.catalog.has_unplaced())
+    }
+
+    /// A filter, sort, collection or saved filter is applied.
+    pub(super) fn filter_applied(&self) -> bool {
+        self.library.view.as_ref().is_some_and(|request| request.applied)
+    }
+
     /// Something runs that a change of the visible list must wait for.
-    fn view_blocked(&self) -> bool {
+    fn view_blocked(&self, needs_index: bool) -> bool {
         self.is_closed
             || self.pending_open.is_some()
             || self.folder_coordinator.pending_order()
             || self.file_action_gate.is_held()
             || !self.queued_file_commands.is_empty()
             || !self.deferred.is_empty()
-            || self.library.index_busy()
+            || (needs_index && self.library.index_busy())
             || self.catalog.count() == 0
     }
 
@@ -786,7 +812,7 @@ impl MainViewModel {
 
     /// Puts the photos an Undo brought back at their place in a sorted view; the others stay as they are.
     fn place_restored(&mut self) -> ChangeSet {
-        if !self.catalog.has_unplaced() || self.view_blocked() || self.presenter.survey().is_open() {
+        if !self.catalog.has_unplaced() || self.view_blocked(true) || self.presenter.survey().is_open() {
             return ChangeSet::default();
         }
         let sort = self
@@ -844,7 +870,7 @@ impl MainViewModel {
         if !self.is_library_view_pending() {
             return self.place_restored();
         }
-        if self.view_blocked()
+        if self.view_blocked(true)
             || (self.library.view.as_ref().is_some_and(ViewRequest::needs_collections) && !self.collections.idle())
         {
             return ChangeSet::default();
@@ -904,16 +930,22 @@ impl MainViewModel {
         let restore = request.restore.take();
         let keep_status = std::mem::take(&mut request.keep_status) || restore.is_some();
         let status = keep_status.then(|| self.event_status.clone());
-        if let Some(photo) = restore {
-            let at = self.catalog.index_of(&photo);
+        if let Some(photo) = &restore {
+            let at = self.catalog.index_of(photo);
             self.catalog.set_current(at);
         }
-        let mut result = match self.catalog.apply_view(&visible) {
+        let current = restore.or_else(|| self.catalog.current().map(|entry| entry.path().to_owned()));
+        let arranged = self.stacks_arrange(&visible);
+        let order = arranged.as_ref().map_or(&visible, |arranged| &arranged.order);
+        let mut result = match self.catalog.apply_view(order) {
             ViewOutcome::Applied { .. } => {
                 self.library.no_match = false;
+                self.stacks_adopt(arranged, current);
+                self.features.stacks.filtered = Some(visible);
                 self.present_changed_view()
             }
             ViewOutcome::Dropped => {
+                self.features.stacks.forget_filter();
                 self.library.view = None;
                 self.library.no_match = true;
                 let mut result = self.present_changed_view();
@@ -934,6 +966,14 @@ impl MainViewModel {
     pub(super) fn settle_dropped_view(&mut self) -> ChangeSet {
         if !self.catalog.take_view_dropped() {
             return ChangeSet::default();
+        }
+        self.features.stacks.forget_filter();
+        // Only stacks folded the list: there is no filter to report as dropped.
+        if self.library.view.is_none() {
+            return ChangeSet {
+                catalog_changed: true,
+                ..ChangeSet::default()
+            };
         }
         // A request that still waits is not the view that ran empty: it stays.
         let waiting = self.is_library_view_pending();
@@ -1013,7 +1053,7 @@ impl MainViewModel {
     }
 
     /// The visible photos or their order changed: preload and present the current one anew.
-    fn present_changed_view(&mut self) -> ChangeSet {
+    pub(super) fn present_changed_view(&mut self) -> ChangeSet {
         if let Some(preload) = &self.preload_controller {
             preload.cancel();
         }

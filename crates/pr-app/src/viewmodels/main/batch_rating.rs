@@ -311,6 +311,7 @@ impl MainViewModel {
         }
 
         let writes = targets.into_iter().map(|one| (one, change.clone())).collect();
+        self.stacks_action_done(self.stacks_left(&selected));
         self.start_rating_run(writes, selected, change)
     }
 

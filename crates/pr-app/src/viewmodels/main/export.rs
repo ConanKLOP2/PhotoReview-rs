@@ -482,6 +482,7 @@ impl MainViewModel {
             return ChangeSet::default();
         };
         let options = self.chosen_options();
+        self.stacks_action_done(self.stacks_left(std::slice::from_ref(&source)));
         self.start_export_job(exporter, source, options, CancelToken::new(), None);
         self.show_export_progress()
     }
